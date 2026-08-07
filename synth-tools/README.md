@@ -22,6 +22,7 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`wavetable_listening_samples`](src/bin/wavetable_listening_samples.rs) | Short WAV listening samples for the wavetable prototype report |
 | [`factory_corpus_acceptance`](src/bin/factory_corpus_acceptance.rs) | Full 512-program, two-layer topology/filter acceptance with per-program CSV |
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
+| [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 
 ### `filter_perf`
 
@@ -153,3 +154,55 @@ MIDI import convention (`F1-001-Name.json`, `U1`–`U4` for user banks).
 
 Default `output-dir` is the Noctum patches directory
 (`~/Library/Application Support/Noctum/patches` on macOS).
+
+### `retrieve_rev2_program`
+
+```bash
+cargo run --release -p synth-tools --bin retrieve_rev2_program -- --list-ports
+
+# Single stored program
+cargo run --release -p synth-tools --bin retrieve_rev2_program -- \
+  --out-port "Prophet Rev2 MIDI Out" \
+  --in-port "Prophet Rev2 MIDI In" \
+  --bank 0 --program 1 \
+  --output /tmp/patch-0-1.syx \
+  --json /tmp/patch-0-1.json \
+  --strict
+
+# Bulk banks 0–3 (factory F1–F4), then byte-compare to the official file
+cargo run --release -p synth-tools --bin retrieve_rev2_program -- \
+  --out-port "Prophet Rev2 MIDI Out" \
+  --in-port "Prophet Rev2 MIDI In" \
+  --banks 0-3 \
+  --output /tmp/rev2-banks-0-3.syx \
+  --compare Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
+
+# Offline byte compare (no MIDI)
+cargo run --release -p synth-tools --bin retrieve_rev2_program -- \
+  --compare-only /tmp/rev2-banks-0-3.syx \
+  Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
+```
+
+Sends a Prophet Rev2 SysEx request (`0x05` stored program, or `0x06` edit buffer
+with `--edit-buffer`), waits for the matching Program Data response, and writes
+the raw SysEx. Optional `--json` decodes through the same schema as
+`export_rev2_patches` (single-program mode only).
+
+Bulk mode (`--banks <spec>` or `--all-banks`) loops Request Program Dump for
+every program in each selected bank and concatenates Program Data messages into
+one `.syx` file (same layout as Sequential’s factory dump). `--banks` accepts
+`0`, `0,2,4`, `0-3`, or `0-3,6`. Default inter-request delay is 100 ms
+(`--delay-ms`); expect roughly one minute per 128-program bank. Bulk mode
+defaults to strict bank/program matching; pass `--no-strict` to skip unexpected
+dumps instead of failing.
+
+`--compare <ref.syx>` byte-compares `--output` to a reference after retrieve.
+`--compare-only left.syx right.syx` compares two files with no MIDI. Exit status
+is non-zero when files differ. Bank/program labels in the report come from each
+SysEx header. Length mismatches are reported explicitly.
+
+For single-program mode, unrelated Rev2 dumps on the bus are skipped by default;
+pass `--strict` to fail on bank/program mismatch.
+
+Set the Rev2 global **MIDI Sysex Cable** to include the port you use. Default
+per-program timeout is 3000 ms (`--timeout-ms`).

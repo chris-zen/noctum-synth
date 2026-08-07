@@ -1,41 +1,11 @@
 use directories::ProjectDirs;
-use serde::Serialize;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use synth_core::{LayerMode, LayerPatch, Patch, midi::rev2};
-
-const PATCH_SCHEMA_VERSION: u8 = 1;
-
-#[derive(Serialize)]
-struct PatchLayersFile {
-    a: LayerPatch,
-    b: LayerPatch,
-}
-
-#[derive(Serialize)]
-struct PatchFile {
-    schema_version: u8,
-    mode: LayerMode,
-    split_point: u8,
-    layers: PatchLayersFile,
-}
-
-impl From<&Patch> for PatchFile {
-    fn from(patch: &Patch) -> Self {
-        Self {
-            schema_version: PATCH_SCHEMA_VERSION,
-            mode: patch.mode,
-            split_point: patch.split_point,
-            layers: PatchLayersFile {
-                a: patch.layer_a.clone(),
-                b: patch.layer_b.clone(),
-            },
-        }
-    }
-}
+use synth_core::midi::rev2;
+use synth_tools::{patch_json, sysex::iter_messages};
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
@@ -80,7 +50,7 @@ fn main() -> ExitCode {
 
     let mut written = 0usize;
     let mut skipped = 0usize;
-    for message in sysex_messages(&bytes) {
+    for message in iter_messages(&bytes) {
         match rev2::decode::program_data(message) {
             Ok(program) => match write_program(&output_dir, &program) {
                 Ok(path) => {
@@ -115,42 +85,6 @@ fn default_patches_dir() -> Option<PathBuf> {
     ProjectDirs::from("", "", "Noctum").map(|dirs| dirs.config_dir().join("patches"))
 }
 
-fn sysex_messages(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
-    SysexMessages { bytes, index: 0 }
-}
-
-struct SysexMessages<'a> {
-    bytes: &'a [u8],
-    index: usize,
-}
-
-impl<'a> Iterator for SysexMessages<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while self.index < self.bytes.len() {
-            if self.bytes[self.index] != 0xf0 {
-                self.index += 1;
-                continue;
-            }
-            let start = self.index;
-            self.index += 1;
-            while self.index < self.bytes.len() {
-                let byte = self.bytes[self.index];
-                self.index += 1;
-                if byte == 0xf7 {
-                    return Some(&self.bytes[start..self.index]);
-                }
-                if byte == 0xf0 {
-                    self.index -= 1;
-                    break;
-                }
-            }
-        }
-        None
-    }
-}
-
 fn write_program(output_dir: &Path, program: &rev2::ProgramData) -> Result<PathBuf, String> {
     let name = rev2_program_filename(
         program.bank,
@@ -164,7 +98,7 @@ fn write_program(output_dir: &Path, program: &rev2::ProgramData) -> Result<PathB
         )
     })?;
     let path = output_dir.join(format!("{name}.json"));
-    let json = serde_json::to_string_pretty(&PatchFile::from(&program.patch))
+    let json = patch_json::to_pretty_json(&program.patch)
         .map_err(|error| format!("failed to serialize {}: {error}", path.display()))?;
     fs::write(&path, json)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))?;

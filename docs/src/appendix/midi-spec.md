@@ -422,11 +422,38 @@ Prophet '08: 439 packed bytes unpack to 384 raw bytes.
 |---|---|---|
 | `0x02` | Program Data (stored patch import) | 2,346 bytes |
 | `0x03` | Program Edit Buffer (live patch load/send) | 2,344 bytes |
+| `0x05` | Request Program Dump | 7 bytes |
+| `0x06` | Request Program Edit Buffer Dump | 5 bytes |
 
 Framing: `F0 01 2F <cmd> ... F7`
 
 Program Data messages include bank (0–7) and program (0–127) bytes after the
 command byte. Program Edit Buffer messages omit bank and program.
+
+#### Request Messages
+
+Host-initiated retrieval uses short request frames documented in the Rev2 User's
+Guide (Appendix E). The synth replies with the corresponding dump message
+(`0x02` or `0x03`).
+
+| Command | Name | Bytes after model ID |
+|---|---|---|
+| `0x05` | Request Program Dump | bank (0–7), program (0–127) |
+| `0x06` | Request Program Edit Buffer Dump | (none) |
+
+Examples:
+
+- Request bank 0, program 0: `F0 01 2F 05 00 00 F7`
+- Request edit buffer: `F0 01 2F 06 F7`
+
+The host tool `retrieve_rev2_program` in `synth-tools` sends these requests and
+saves the response. Ensure the Rev2 global **MIDI Sysex Cable** setting includes
+the port you use.
+
+Multi-bank `.syx` files (including Sequential’s official factory dump) are a
+concatenation of per-program `0x02` Program Data messages. There is no documented
+host SysEx command to request a whole bank; bulk retrieve loops `0x05` once per
+program (128 times per bank) and appends each response.
 
 #### Prophet Rev2 Program Image Layout
 

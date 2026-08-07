@@ -4,6 +4,7 @@ use crate::{LayerMode, Patch, midi::prophet::packed_program_len};
 
 pub mod decode;
 pub mod encode;
+pub mod request;
 
 pub const SYSEX_START: u8 = 0xf0;
 pub const SYSEX_END: u8 = 0xf7;
@@ -11,6 +12,10 @@ pub const SYSEX_MANUFACTURER: u8 = 0x01;
 pub const SYSEX_MODEL: u8 = 0x2f;
 pub const PROGRAM_DATA_COMMAND: u8 = 0x02;
 pub const EDIT_BUFFER_COMMAND: u8 = 0x03;
+pub const REQUEST_PROGRAM_COMMAND: u8 = 0x05;
+pub const REQUEST_EDIT_BUFFER_COMMAND: u8 = 0x06;
+pub const REQUEST_PROGRAM_SYSEX_LEN: usize = 7;
+pub const REQUEST_EDIT_BUFFER_SYSEX_LEN: usize = 5;
 pub const BANK_OFFSET: usize = 4;
 pub const PROGRAM_OFFSET: usize = 5;
 pub const PROGRAM_DATA_PAYLOAD_OFFSET: usize = 6;
