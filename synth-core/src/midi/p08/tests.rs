@@ -142,7 +142,7 @@ fn oscillator_shape_uses_p08_waveform_order() {
         [
             Some(MidiUpdate::Param(ParamId::Osc1Enabled, 1.0)),
             Some(MidiUpdate::Param(ParamId::Osc1Waveform, 2.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.0)),
+            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.5)),
         ]
     );
 
@@ -162,7 +162,7 @@ fn oscillator_shape_uses_p08_waveform_order() {
         [
             Some(MidiUpdate::Param(ParamId::Osc1Enabled, 1.0)),
             Some(MidiUpdate::Param(ParamId::Osc1Waveform, 1.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.0)),
+            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.5)),
         ]
     );
 }
@@ -250,7 +250,7 @@ fn combined_shape_raw_value_decodes_pulse_and_shape_mod() {
         [
             Some(MidiUpdate::Param(ParamId::Osc1Enabled, 1.0)),
             Some(MidiUpdate::Param(ParamId::Osc1Waveform, 3.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 50.0 / 99.0)),
+            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.5)),
         ]
     );
 }

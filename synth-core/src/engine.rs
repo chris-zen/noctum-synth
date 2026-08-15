@@ -720,24 +720,9 @@ where
         destination: ModDestination,
         amount: f32,
     ) {
-        let patch = self.patch.layer_mut(layer);
-        match route {
-            ModRoute::Free(index) => {
-                if let Some(slot) = patch.mod_matrix.free_slots.get_mut(index) {
-                    slot.enabled = enabled;
-                    slot.source = source;
-                    slot.destination = destination;
-                    slot.amount = amount;
-                }
-            }
-            ModRoute::Dedicated(dedicated) => {
-                if let Some(slot) = patch.mod_matrix.dedicated.get_mut(dedicated.index()) {
-                    slot.enabled = enabled;
-                    slot.destination = destination;
-                    slot.amount = amount;
-                }
-            }
-        }
+        self.patch
+            .layer_mut(layer)
+            .set_modulation(route, enabled, source, destination, amount);
     }
 
     fn external_tempo(&self) -> Option<f32> {

@@ -32,6 +32,10 @@ pub const MAX_SPLIT_POINT: u8 = 120;
 /// [Prophet Rev2 range]: https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf
 pub const DEFAULT_SPLIT_POINT: u8 = 60;
 
+/// Version of the stable patch-file JSON envelope.
+#[cfg(feature = "serde")]
+pub const PATCH_SCHEMA_VERSION: u8 = 2;
+
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -72,6 +76,71 @@ pub struct Patch {
     pub mode: LayerMode,
     #[cfg_attr(feature = "serde", serde(deserialize_with = "deserialize_split_point"))]
     pub split_point: u8,
+}
+
+/// Stable, versioned representation used for patch files.
+///
+/// Keeping this envelope in `synth-core` gives the desktop app and host tools
+/// one serialization contract without coupling the core to `serde_json`.
+#[cfg(feature = "serde")]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PatchFile {
+    schema_version: u8,
+    mode: LayerMode,
+    split_point: u8,
+    layers: PatchFileLayers,
+}
+
+#[cfg(feature = "serde")]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PatchFileLayers {
+    a: LayerPatch,
+    b: LayerPatch,
+}
+
+#[cfg(feature = "serde")]
+impl From<&Patch> for PatchFile {
+    fn from(patch: &Patch) -> Self {
+        Self {
+            schema_version: PATCH_SCHEMA_VERSION,
+            mode: patch.mode,
+            split_point: patch.split_point,
+            layers: PatchFileLayers {
+                a: patch.layer_a.clone(),
+                b: patch.layer_b.clone(),
+            },
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl PatchFile {
+    /// Converts a supported, valid file envelope into the engine patch model.
+    pub fn into_patch(self) -> Option<Patch> {
+        if self.split_point > MAX_SPLIT_POINT {
+            return None;
+        }
+        let mut patch = Patch::new(self.layers.a, self.layers.b, self.mode, self.split_point);
+        match self.schema_version {
+            1 => {
+                migrate_shape_mod_v1_to_v2(&mut patch);
+                Some(patch)
+            }
+            PATCH_SCHEMA_VERSION => Some(patch),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+fn migrate_shape_mod_v1_to_v2(patch: &mut Patch) {
+    const SCALE: f32 = 99.0 / 100.0;
+    patch.layer_a.osc1.shape_mod *= SCALE;
+    patch.layer_a.osc2.shape_mod *= SCALE;
+    patch.layer_b.osc1.shape_mod *= SCALE;
+    patch.layer_b.osc2.shape_mod *= SCALE;
 }
 
 impl Patch {
@@ -198,5 +267,42 @@ mod tests {
         let decoded: Patch = serde_json::from_str(&json).unwrap();
 
         assert_eq!(decoded.split_point, MAX_SPLIT_POINT);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn patch_file_round_trip_preserves_the_versioned_contract() {
+        let mut patch = Patch::default();
+        patch.layer_a.name.push_str("Layer A").unwrap();
+        patch.layer_b.name.push_str("Layer B").unwrap();
+        patch.mode = LayerMode::Split;
+        patch.set_split_point(48);
+
+        let json = serde_json::to_string(&PatchFile::from(&patch)).unwrap();
+        let decoded = serde_json::from_str::<PatchFile>(&json)
+            .unwrap()
+            .into_patch()
+            .unwrap();
+
+        assert_eq!(decoded.layer_a.name, patch.layer_a.name);
+        assert_eq!(decoded.layer_b.name, patch.layer_b.name);
+        assert_eq!(decoded.mode, patch.mode);
+        assert_eq!(decoded.split_point, patch.split_point);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn patch_file_v1_migrates_shape_mod_onto_percent_scale() {
+        let mut patch = Patch::default();
+        patch.layer_a.osc1.shape_mod = 50.0 / 99.0;
+        patch.layer_a.osc2.shape_mod = 1.0;
+        let mut file = PatchFile::from(&patch);
+        file.schema_version = 1;
+        file.layers.a.osc1.shape_mod = 50.0 / 99.0;
+        file.layers.a.osc2.shape_mod = 1.0;
+
+        let decoded = file.into_patch().unwrap();
+        assert!((decoded.layer_a.osc1.shape_mod - 0.5).abs() < 1.0e-6);
+        assert!((decoded.layer_a.osc2.shape_mod - 0.99).abs() < 1.0e-6);
     }
 }

@@ -1197,7 +1197,7 @@ fn shape_mod_nrpn_round_trips() {
     map_nrpn(number, value, &mut |update| decoded = Some(update));
     assert_eq!(
         decoded,
-        Some(MappedUpdate::Param(ParamId::Osc1ShapeMod, 50.0 / 99.0,))
+        Some(MappedUpdate::Param(ParamId::Osc1ShapeMod, 0.5,))
     );
 }
 

@@ -92,11 +92,13 @@ pub use patch::{
     ClockDivision, DedicatedModSlot, DedicatedModSource, EffectParams, EffectType, FilterParams,
     GlideMode, KeyMode, LFO_COUNT, LayerPatch, LfoParams, LfoSyncDivision,
     MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute, ModSource,
-    OscillatorPatch, PanModMode, PatchName, UnisonMode,
+    OscillatorPatch, PanModMode, PatchName, REV2_SHAPE_MOD_CENTER, UnisonMode,
 };
 pub use patch_storage::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError};
 pub use profiling::{RenderProfiler, RenderStage};
 pub use program::{LayerId, LayerMode, LayerTarget, MAX_SPLIT_POINT, Patch};
+#[cfg(feature = "serde")]
+pub use program::{PATCH_SCHEMA_VERSION, PatchFile};
 pub use sequencer::model::{
     GatedDestination, GatedSequence, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence,
     PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity, SequenceClear, SequenceUpdate,

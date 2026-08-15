@@ -545,9 +545,12 @@ impl OscillatorPreview {
 
 #[cfg(test)]
 mod tests {
-    use super::{BankId, OscillatorEngineType, OscillatorEngines, OscillatorPreview};
+    use super::{OscillatorEngineType, OscillatorEngines};
+    #[cfg(feature = "osc-wavetable")]
+    use super::{BankId, OscillatorPreview};
+    #[cfg(feature = "osc-wavetable")]
+    use crate::GlideMode;
     use crate::{
-        GlideMode,
         dsp::Waveform,
         math::WideF32,
         voice::oscillators::{OscillatorModulation, Oscillators},

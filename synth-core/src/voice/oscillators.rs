@@ -4,7 +4,7 @@ use crate::dsp::analog_oscillator::{EngineOscillator, OscillatorStep};
 #[cfg(feature = "osc-wavetable")]
 use crate::dsp::live_wavetable::LiveWavetable;
 use crate::{
-    GlideMode, ParamId,
+    GlideMode, ParamId, REV2_SHAPE_MOD_CENTER,
     dsp::{SawMethod, Waveform, analog_sub_oscillator::AnalogSubOscillator, noise::WhiteNoise},
     math::{F32, WideF32},
     patch::{LayerPatch, OscillatorPatch},
@@ -892,7 +892,7 @@ impl Default for OscillatorParams {
             waveform: Waveform::Saw,
             frequency_semitones: FREQ_HOME_SEMITONES,
             fine_tune_cents: 0.0,
-            shape_mod: 0.0,
+            shape_mod: REV2_SHAPE_MOD_CENTER,
             keyboard_on: true,
             note_reset: true,
             glide: 0.0,
@@ -1239,16 +1239,16 @@ mod tests {
             positive as f32 / period as f32
         }
 
-        let square = positive_ratio(0.0);
-        let modulated = positive_ratio(1.0);
+        let square = positive_ratio(0.5);
+        let modulated = positive_ratio(0.99);
 
         assert!(
             (square - 0.5).abs() < 0.05,
-            "Pulse shape 0 should be a 50% square, got duty {square:.3}"
+            "Pulse shape 0.5 should be a 50% square, got duty {square:.3}"
         );
         assert!(
             modulated > 0.9,
-            "Pulse shape 1 should widen pulse width for PWM, got duty {modulated:.3}"
+            "Pulse shape 0.99 should widen pulse width for PWM, got duty {modulated:.3}"
         );
     }
 

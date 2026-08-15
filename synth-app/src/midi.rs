@@ -1,10 +1,14 @@
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use parking_lot::Mutex;
-use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
 use wmidi::MidiMessage;
 
 use synth_core::{
@@ -18,11 +22,12 @@ use synth_core::{
     },
 };
 
-use crate::{engine::SynthEngineControl, ui::settings_view::MidiInputEntry};
+use crate::{engine::SynthEngineControl, patch_store, ui::settings_view::MidiInputEntry};
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
 const MIDI_ECHO_TTL: Duration = Duration::from_secs(1);
 const MIDI_ECHO_CAPACITY: usize = 128;
+
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PortConnectionState {
@@ -62,6 +67,21 @@ pub fn list_output_ports() -> Vec<String> {
         .filter_map(|port| midi_out.port_name(port).ok())
         .collect()
 }
+
+pub(crate) fn midi_program_import_name(program: &ProgramData) -> Option<String> {
+    let title = program.patch().layer_a.name.as_str();
+    match program {
+        ProgramData::Rev2(program) if program.bank < 4 => {
+            patch_store::factory_patch_name(program.bank + 1, program.program + 1, title)
+        }
+        ProgramData::Rev2(_) => Some(patch_store::patch_filename(title)),
+        ProgramData::P08(program) if program.bank <= 1 => {
+            patch_store::factory_patch_name(program.bank + 5, program.program + 1, title)
+        }
+        ProgramData::P08(_) => None,
+    }
+}
+
 
 pub struct MidiInputFlags {
     control: AtomicBool,
@@ -457,6 +477,10 @@ impl MidiOutputHandle {
         }
     }
 
+    pub fn cached_patch(&self) -> Option<Patch> {
+        self.state.lock().desired_patch.clone()
+    }
+
     fn consume_echo_from(&self, input_port: &str, message: &[u8]) -> bool {
         let mut state = self.state.lock();
         let Some(output_port) = state.configured_port.as_deref() else {
@@ -564,25 +588,9 @@ impl MidiOutputHandle {
     ) {
         let mut state = self.state.lock();
         if let Some(patch) = state.desired_patch.as_mut() {
-            let layer_patch = patch.layer_mut(layer);
-            match route {
-                ModRoute::Free(index) => {
-                    if let Some(slot) = layer_patch.mod_matrix.free_slots.get_mut(index) {
-                        slot.enabled = enabled;
-                        slot.source = source;
-                        slot.destination = destination;
-                        slot.amount = amount;
-                    }
-                }
-                ModRoute::Dedicated(dedicated) => {
-                    if let Some(slot) = layer_patch.mod_matrix.dedicated.get_mut(dedicated.index())
-                    {
-                        slot.enabled = enabled;
-                        slot.destination = destination;
-                        slot.amount = amount;
-                    }
-                }
-            }
+            patch
+                .layer_mut(layer)
+                .set_modulation(route, enabled, source, destination, amount);
         }
         if state.connection.is_none() {
             return;
@@ -926,6 +934,12 @@ fn handle_midi_sysex_message(message: &[u8], control: &SynthEngineControl) {
                 message.len()
             ),
         },
+        (0x2f, rev2::program::REQUEST_PROGRAM_COMMAND) => {
+            respond_rev2_program_dump_request(message, control);
+        }
+        (0x2f, rev2::program::REQUEST_EDIT_BUFFER_COMMAND) => {
+            respond_rev2_edit_buffer_dump_request(control);
+        }
         (0x23, 0x02) => match p08::decode::program_data(message) {
             Ok(program) => {
                 if !control.queue_midi_program(ProgramData::P08(program)) {
@@ -945,6 +959,39 @@ fn handle_midi_sysex_message(message: &[u8], control: &SynthEngineControl) {
             ),
         },
         _ => eprintln!("Unsupported SysEx message"),
+    }
+}
+
+fn respond_rev2_program_dump_request(message: &[u8], control: &SynthEngineControl) {
+    if message.len() != rev2::REQUEST_PROGRAM_SYSEX_LEN {
+        eprintln!(
+            "Invalid Rev2 Request Program Dump message ({} bytes)",
+            message.len()
+        );
+        return;
+    }
+    let bank = message[4];
+    let program = message[5];
+    let patch = (bank < 4)
+        .then(|| patch_store::load_factory_slot(bank + 1, program.saturating_add(1)))
+        .flatten()
+        .or_else(|| control.midi_output().cached_patch())
+        .unwrap_or_default();
+    let mut response = [0_u8; rev2::PROGRAM_DATA_SYSEX_LEN];
+    match rev2::encode::program_data(bank, program, &patch, &mut response) {
+        Ok(length) => control.midi_output().send_raw(&response[..length]),
+        Err(err) => eprintln!(
+            "Failed to encode Rev2 Program Data response for bank {bank} program {program}: {err:?}"
+        ),
+    }
+}
+
+fn respond_rev2_edit_buffer_dump_request(control: &SynthEngineControl) {
+    let patch = control.midi_output().cached_patch().unwrap_or_default();
+    let mut response = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
+    match rev2::encode::program_edit_buffer(&patch, &mut response) {
+        Ok(length) => control.midi_output().send_raw(&response[..length]),
+        Err(err) => eprintln!("Failed to encode Rev2 Program Edit Buffer response: {err:?}"),
     }
 }
 

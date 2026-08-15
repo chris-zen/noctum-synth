@@ -1,7 +1,10 @@
 //! External pitch-conditioned, multirate wavetable bank and scalar oscillator.
 
 use crate::{
-    dsp::{Waveform, WavetableSupportStatus},
+    dsp::{
+        Waveform, WavetableSupportStatus,
+        analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH, shape_mod_offset},
+    },
     math::F32,
 };
 
@@ -250,16 +253,21 @@ impl WavetableTableOscillator {
         output
     }
 
-    pub(crate) fn next_shaped_sample(&mut self, shape: f32) -> f32 {
-        let shape = shape.clamp(0.0, 1.0);
+    pub(crate) fn next_shaped_sample(&mut self, shape_mod: f32) -> f32 {
+        let offset = shape_mod_offset(shape_mod);
+        let amount = offset.abs();
         let raw = self.sample_at_phase_offset(0.0);
-        let shifted = self.sample_at_phase_offset(shape * 0.5);
+        if amount == 0.0 {
+            self.advance_phase();
+            return raw;
+        }
+        let shifted = self.sample_at_phase_offset(offset * 0.5);
         self.advance_phase();
-        raw + (shifted - raw) * shape
+        raw + (shifted - raw) * amount
     }
 
     pub(crate) fn next_pwm_from_saw(&mut self, width: f32) -> (f32, f32) {
-        let width = width.clamp(0.5, 0.99);
+        let width = width.clamp(MIN_PULSE_WIDTH, MAX_PULSE_WIDTH);
         let first = self.sample_at_phase_offset(0.0);
         let shifted = self.sample_at_phase_offset(width);
         let half_shifted = self.sample_at_phase_offset(0.5);

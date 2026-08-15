@@ -1174,6 +1174,9 @@ pub struct OscillatorPatch {
     pub glide: f32,
 }
 
+/// Rev2 Shape Mod center: NRPN raw `50` maps to this float (square / neutral morph).
+pub const REV2_SHAPE_MOD_CENTER: f32 = 0.5;
+
 impl Default for OscillatorPatch {
     fn default() -> Self {
         Self {
@@ -1181,7 +1184,7 @@ impl Default for OscillatorPatch {
             enabled: false,
             frequency: 24.0,
             fine_tune: 0.0,
-            shape_mod: 0.0,
+            shape_mod: REV2_SHAPE_MOD_CENTER,
             level: 1.0,
             note_reset: true,
             keyboard_on: true,
@@ -1655,6 +1658,33 @@ impl LayerPatch {
                 self.sequence.gated_mode = crate::GatedSequencerMode::from_index(value as usize)
             }
             ParamId::VcaDrive => {}
+        }
+    }
+
+    pub fn set_modulation(
+        &mut self,
+        route: ModRoute,
+        enabled: bool,
+        source: ModSource,
+        destination: ModDestination,
+        amount: f32,
+    ) {
+        match route {
+            ModRoute::Free(index) => {
+                if let Some(slot) = self.mod_matrix.free_slots.get_mut(index) {
+                    slot.enabled = enabled;
+                    slot.source = source;
+                    slot.destination = destination;
+                    slot.amount = amount;
+                }
+            }
+            ModRoute::Dedicated(dedicated) => {
+                if let Some(slot) = self.mod_matrix.dedicated.get_mut(dedicated.index()) {
+                    slot.enabled = enabled;
+                    slot.destination = destination;
+                    slot.amount = amount;
+                }
+            }
         }
     }
 

@@ -48,11 +48,6 @@ impl Lfo {
         self.last_output
     }
 
-    #[cfg(test)]
-    pub(crate) fn destination(&self) -> ModDestination {
-        self.destination
-    }
-
     pub fn base_depth(&self) -> f32 {
         self.base_depth
     }

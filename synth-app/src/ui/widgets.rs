@@ -2,11 +2,11 @@ use eframe::egui;
 use egui_knob::{Knob, KnobStyle};
 
 use synth_core::{
-    ParamId,
     midi::prophet::{
-        FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX, cutoff_hz_to_raw, cutoff_raw_to_hz,
-        key_track_from_raw, key_track_to_raw,
+        cutoff_hz_to_raw, cutoff_raw_to_hz, key_track_from_raw, key_track_to_raw,
+        FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX, SHAPE_MOD_RAW_MAX, SHAPE_MOD_SCALE,
     },
+    ParamId, REV2_SHAPE_MOD_CENTER,
 };
 
 use crate::engine::SynthEngineControl;
@@ -20,98 +20,9 @@ const KNOB_SWEEP_START: f32 = 1.0 / 12.0;
 const KNOB_SWEEP_RANGE: f32 = 10.0 / 12.0;
 const KNOB_LABEL_OVERLAP: f32 = -6.0;
 
-fn linear_gain_to_db(linear: f32) -> f32 {
-    if linear <= 0.0 {
-        f32::NEG_INFINITY
-    } else {
-        20.0 * linear.log10()
-    }
-}
-
-fn db_to_linear_gain(db: f32) -> f32 {
-    10.0f32.powf(db / 20.0).clamp(0.0, 1.0)
-}
-
-fn format_master_volume(linear: f32) -> String {
-    let db = linear_gain_to_db(linear);
-    if db.is_infinite() {
-        "-inf dB".to_string()
-    } else {
-        format!("{db:.1} dB")
-    }
-}
-
-fn parse_master_volume(input: &str) -> Option<f32> {
-    let trimmed = input.trim().to_lowercase();
-    if trimmed == "-inf" || trimmed == "-∞" {
-        Some(0.0)
-    } else if let Ok(db) = trimmed.replace("db", "").trim().parse::<f32>() {
-        Some(db_to_linear_gain(db))
-    } else {
-        None
-    }
-}
-
-fn knob_edit_id(param: ParamId) -> egui::Id {
-    egui::Id::new(format!("knob_txt_{param:?}"))
-}
-
-fn discrete_knob_drag_id(param: ParamId) -> egui::Id {
-    egui::Id::new(format!("knob_discrete_drag_{param:?}"))
-}
-
-fn knob_value_edit(
-    ui: &mut egui::Ui,
-    edit_id: egui::Id,
-    value: &mut f32,
-    min: f32,
-    max: f32,
-    display_offset: f32,
-    format: impl Fn(f32) -> String,
-    font_id: egui::FontId,
-    text_color: egui::Color32,
-) -> bool {
-    let display = *value - display_offset;
-    let mut edit_text = ui
-        .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
-        .unwrap_or_default();
-
-    let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
-
-    if !edit_has_focus {
-        edit_text = format(display);
-    }
-
-    if edit_text.is_empty() {
-        edit_text = format(display);
-    }
-
-    let edit_response = ui.add(
-        egui::TextEdit::singleline(&mut edit_text)
-            .id(edit_id)
-            .font(font_id)
-            .horizontal_align(egui::Align::Center)
-            .frame(egui::Frame::NONE)
-            .text_color(text_color),
-    );
-
-    let mut changed = false;
-    if edit_response.lost_focus() && !edit_text.trim().is_empty() {
-        if let Ok(new_val) = edit_text.trim().parse::<f32>() {
-            let clamped = (new_val + display_offset).clamp(min, max);
-            if (*value - clamped).abs() > f32::EPSILON {
-                *value = clamped;
-                changed = true;
-            }
-            edit_text = format(*value - display_offset);
-        } else {
-            edit_text = format(*value - display_offset);
-        }
-    }
-
-    ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
-    changed
-}
+const NOTE_NAMES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
 
 pub fn param_knob_f32(
     ui: &mut egui::Ui,
@@ -120,9 +31,18 @@ pub fn param_knob_f32(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
-    param_knob_f32_offset(ui, label, value, range, reset_value, 0.0, param, control);
+    param_knob_f32_offset(
+        ui,
+        label,
+        value,
+        range,
+        reset_value,
+        0.0,
+        param,
+        engine,
+    );
 }
 
 pub(crate) fn param_knob_f32_offset(
@@ -133,7 +53,7 @@ pub(crate) fn param_knob_f32_offset(
     reset_value: f32,
     display_offset: f32,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     if param_knob_f32_offset_inner(
         ui,
@@ -144,7 +64,7 @@ pub(crate) fn param_knob_f32_offset(
         display_offset,
         knob_edit_id(param),
     ) {
-        control.set_param(param, *value);
+        engine.set_param(param, *value);
     }
 }
 
@@ -214,12 +134,84 @@ pub fn param_knob_f32_custom(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     let changed = param_knob_f32_custom_inner(ui, &label, &display, value, range, reset_value, 0.0);
     if changed {
-        control.set_param(param, *value);
+        engine.set_param(param, *value);
     }
+}
+
+pub fn param_knob_shape_mod(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    param: ParamId,
+    engine: &SynthEngineControl,
+) {
+    let panel_max = f32::from(SHAPE_MOD_RAW_MAX);
+    let panel_center = REV2_SHAPE_MOD_CENTER * SHAPE_MOD_SCALE;
+    let drag_id = shape_mod_knob_drag_id(param);
+    let edit_id = knob_edit_id(param);
+    let cached = ui.memory_mut(|memory| memory.data.get_temp::<(f32, f32)>(drag_id));
+    let mut panel = match cached {
+        Some((drag_panel, synced)) if (synced - *value).abs() <= f32::EPSILON => drag_panel,
+        _ => (*value * SHAPE_MOD_SCALE).clamp(0.0, panel_max),
+    };
+
+    let text_color = ui.visuals().text_color();
+    let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
+    let accent = ui.visuals().selection.bg_fill;
+
+    ui.spacing_mut().item_spacing.y = 0.0;
+
+    let response = ui.add(
+        Knob::new(&mut panel, 0.0, panel_max, KnobStyle::Wiper)
+            .with_size(KNOB_SIZE)
+            .with_stroke_width(2.0)
+            .with_colors(knob_color, accent, text_color)
+            .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
+            .with_double_click_reset(panel_center)
+            .with_background_arc(true)
+            .with_show_filled_segments(true),
+    );
+
+    ui.add_space(KNOB_LABEL_OVERLAP);
+
+    ui.label(
+        egui::RichText::new("Shape Mod")
+            .font(egui::FontId::proportional(KNOB_FONT_SIZE))
+            .color(text_color),
+    );
+
+    let edited = knob_value_edit(
+        ui,
+        edit_id,
+        &mut panel,
+        0.0,
+        panel_max,
+        0.0,
+        |value| format!("{value:.0}"),
+        egui::FontId::proportional(KNOB_FONT_SIZE),
+        text_color,
+    );
+
+    let normalized = (panel / SHAPE_MOD_SCALE).clamp(0.0, panel_max / SHAPE_MOD_SCALE);
+    let changed = (edited || response.changed() || response.double_clicked())
+        && (*value - normalized).abs() > f32::EPSILON;
+    if changed {
+        *value = normalized;
+        engine.set_param(param, *value);
+    }
+
+    let edit_focused = ui.memory(|memory| memory.has_focus(edit_id));
+    let retained_panel = if response.dragged() || edit_focused {
+        panel
+    } else {
+        (*value * SHAPE_MOD_SCALE).clamp(0.0, panel_max)
+    };
+    ui.memory_mut(|memory| {
+        memory.data.insert_temp(drag_id, (retained_panel, *value));
+    });
 }
 
 pub(crate) fn linked_param_knob_f32_custom(
@@ -230,12 +222,12 @@ pub(crate) fn linked_param_knob_f32_custom(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     params: [ParamId; 2],
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) -> bool {
     let changed = param_knob_f32_custom_inner(ui, &label, &display, value, range, reset_value, 0.0);
     if changed {
         for param in params {
-            control.set_param(param, *value);
+            engine.set_param(param, *value);
         }
     }
     changed
@@ -296,9 +288,17 @@ pub fn param_knob_bipolar(
     value: &mut f32,
     reset_value: f32,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
-    param_knob_f32(ui, label, value, -1.0..=1.0, reset_value, param, control);
+    param_knob_f32(
+        ui,
+        label,
+        value,
+        -1.0..=1.0,
+        reset_value,
+        param,
+        engine,
+    );
 }
 
 pub fn param_knob_log_hz(
@@ -309,7 +309,7 @@ pub fn param_knob_log_hz(
     max_hz: f32,
     reset_hz: f32,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     let min_log = min_hz.ln();
     let max_log = max_hz.ln();
@@ -353,7 +353,7 @@ pub fn param_knob_log_hz(
     );
 
     if edited || response.changed() {
-        control.set_param(param, *value_hz);
+        engine.set_param(param, *value_hz);
     }
 }
 
@@ -362,7 +362,7 @@ pub fn param_knob_filter_cutoff(
     label: &str,
     value_hz: &mut f32,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     let max_raw = f32::from(FILTER_CUTOFF_RAW_MAX);
     let min_hz = cutoff_raw_to_hz(0);
@@ -417,7 +417,7 @@ pub fn param_knob_filter_cutoff(
     );
 
     if edited || response.changed() {
-        control.set_param(param, *value_hz);
+        engine.set_param(param, *value_hz);
     }
 }
 
@@ -426,7 +426,7 @@ pub fn param_knob_filter_key_amount(
     label: &str,
     value: &mut f32,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     let max_raw = f32::from(FILTER_KEY_TRACK_RAW_MAX);
     let mut raw = f32::from(key_track_to_raw(*value));
@@ -478,7 +478,7 @@ pub fn param_knob_filter_key_amount(
     }
 
     if edited || response.changed() {
-        control.set_param(param, *value);
+        engine.set_param(param, *value);
     }
 }
 
@@ -489,7 +489,7 @@ pub fn param_knob_discrete(
     names: &[&str],
     reset_value: usize,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     if names.is_empty() {
         return;
@@ -521,7 +521,7 @@ pub fn param_knob_discrete(
     let snapped_value = round_to_usize(knob_value).min(maximum);
     if snapped_value != previous_value {
         *value = snapped_value;
-        control.set_param(param, *value as f32);
+        engine.set_param(param, *value as f32);
     }
     let retained_drag_value = if response.dragged() {
         knob_value
@@ -556,11 +556,11 @@ pub fn param_toggle(
     label: &str,
     value: &mut bool,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     if framed_selectable(ui, *value, label).clicked() {
         *value = !*value;
-        control.set_param(param, if *value { 1.0 } else { 0.0 });
+        engine.set_param(param, if *value { 1.0 } else { 0.0 });
     }
 }
 
@@ -570,11 +570,11 @@ pub fn param_toggle_sized(
     label: &str,
     value: &mut bool,
     param: ParamId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     if framed_selectable_sized(ui, size, *value, label).clicked() {
         *value = !*value;
-        control.set_param(param, if *value { 1.0 } else { 0.0 });
+        engine.set_param(param, if *value { 1.0 } else { 0.0 });
     }
 }
 
@@ -601,7 +601,7 @@ pub fn framed_selectable_sized<'a>(
 pub fn master_volume(
     ui: &mut egui::Ui,
     value: &mut f32,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     echo_midi: bool,
 ) {
     let mut knob_value = *value;
@@ -647,7 +647,7 @@ pub fn master_volume(
         if knob_response.changed() {
             *value = knob_value;
             if echo_midi {
-                control.set_master_volume(*value);
+                engine.set_master_volume(*value);
             }
         }
 
@@ -683,7 +683,7 @@ pub fn master_volume(
                 if (*value - new_linear).abs() > f32::EPSILON {
                     *value = new_linear;
                     if echo_midi {
-                        control.set_master_volume(*value);
+                        engine.set_master_volume(*value);
                     }
                 }
                 edit_text = format_master_volume(*value);
@@ -694,6 +694,56 @@ pub fn master_volume(
 
         ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
     });
+}
+
+pub fn param_knob_note(
+    ui: &mut egui::Ui,
+    label: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    reset_value: f32,
+    param: ParamId,
+    engine: &SynthEngineControl,
+) {
+    let min = *range.start();
+    let max = *range.end();
+    let text_color = ui.visuals().text_color();
+    let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
+    let accent = ui.visuals().selection.bg_fill;
+    let mut knob_value = *value;
+
+    ui.spacing_mut().item_spacing.y = 0.0;
+
+    let response = ui.add(
+        Knob::new(&mut knob_value, min, max, KnobStyle::Wiper)
+            .with_size(KNOB_SIZE)
+            .with_stroke_width(2.0)
+            .with_colors(knob_color, accent, text_color)
+            .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
+            .with_double_click_reset(reset_value)
+            .with_background_arc(true)
+            .with_show_filled_segments(true),
+    );
+    if response.changed() {
+        *value = knob_value;
+    }
+
+    ui.add_space(KNOB_LABEL_OVERLAP);
+
+    ui.label(
+        egui::RichText::new(label)
+            .font(egui::FontId::proportional(KNOB_FONT_SIZE))
+            .color(text_color),
+    );
+
+    let edit_id = knob_edit_id(param);
+    let font_id = egui::FontId::proportional(KNOB_FONT_SIZE);
+
+    let edited = knob_note_edit(ui, edit_id, value, min, max, font_id, text_color);
+
+    if edited || response.changed() {
+        engine.set_param(param, *value);
+    }
 }
 
 fn format_hz(value: f32) -> String {
@@ -792,10 +842,6 @@ fn format_knob_value(min: f32, max: f32) -> impl Fn(f32) -> String + 'static {
         }
     }
 }
-
-const NOTE_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
 
 fn value_to_note_name(value: f32) -> String {
     let v = value.clamp(0.0, 120.0) as i32;
@@ -903,54 +949,101 @@ fn knob_note_edit(
     changed
 }
 
-pub fn param_knob_note(
+fn linear_gain_to_db(linear: f32) -> f32 {
+    if linear <= 0.0 {
+        f32::NEG_INFINITY
+    } else {
+        20.0 * linear.log10()
+    }
+}
+
+fn db_to_linear_gain(db: f32) -> f32 {
+    10.0f32.powf(db / 20.0).clamp(0.0, 1.0)
+}
+
+fn format_master_volume(linear: f32) -> String {
+    let db = linear_gain_to_db(linear);
+    if db.is_infinite() {
+        "-inf dB".to_string()
+    } else {
+        format!("{db:.1} dB")
+    }
+}
+
+fn parse_master_volume(input: &str) -> Option<f32> {
+    let trimmed = input.trim().to_lowercase();
+    if trimmed == "-inf" || trimmed == "-∞" {
+        Some(0.0)
+    } else if let Ok(db) = trimmed.replace("db", "").trim().parse::<f32>() {
+        Some(db_to_linear_gain(db))
+    } else {
+        None
+    }
+}
+
+fn knob_edit_id(param: ParamId) -> egui::Id {
+    egui::Id::new(format!("knob_txt_{param:?}"))
+}
+
+fn discrete_knob_drag_id(param: ParamId) -> egui::Id {
+    egui::Id::new(format!("knob_discrete_drag_{param:?}"))
+}
+
+fn shape_mod_knob_drag_id(param: ParamId) -> egui::Id {
+    egui::Id::new(format!("knob_shape_mod_drag_{param:?}"))
+}
+
+fn knob_value_edit(
     ui: &mut egui::Ui,
-    label: &str,
+    edit_id: egui::Id,
     value: &mut f32,
-    range: std::ops::RangeInclusive<f32>,
-    reset_value: f32,
-    param: ParamId,
-    control: &SynthEngineControl,
-) {
-    let min = *range.start();
-    let max = *range.end();
-    let text_color = ui.visuals().text_color();
-    let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
-    let accent = ui.visuals().selection.bg_fill;
-    let mut knob_value = *value;
+    min: f32,
+    max: f32,
+    display_offset: f32,
+    format: impl Fn(f32) -> String,
+    font_id: egui::FontId,
+    text_color: egui::Color32,
+) -> bool {
+    let display = *value - display_offset;
+    let mut edit_text = ui
+        .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
+        .unwrap_or_default();
 
-    ui.spacing_mut().item_spacing.y = 0.0;
+    let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
 
-    let response = ui.add(
-        Knob::new(&mut knob_value, min, max, KnobStyle::Wiper)
-            .with_size(KNOB_SIZE)
-            .with_stroke_width(2.0)
-            .with_colors(knob_color, accent, text_color)
-            .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
-            .with_double_click_reset(reset_value)
-            .with_background_arc(true)
-            .with_show_filled_segments(true),
-    );
-    if response.changed() {
-        *value = knob_value;
+    if !edit_has_focus {
+        edit_text = format(display);
     }
 
-    ui.add_space(KNOB_LABEL_OVERLAP);
+    if edit_text.is_empty() {
+        edit_text = format(display);
+    }
 
-    ui.label(
-        egui::RichText::new(label)
-            .font(egui::FontId::proportional(KNOB_FONT_SIZE))
-            .color(text_color),
+    let edit_response = ui.add(
+        egui::TextEdit::singleline(&mut edit_text)
+            .id(edit_id)
+            .font(font_id)
+            .horizontal_align(egui::Align::Center)
+            .frame(egui::Frame::NONE)
+            .text_color(text_color),
     );
 
-    let edit_id = knob_edit_id(param);
-    let font_id = egui::FontId::proportional(KNOB_FONT_SIZE);
-
-    let edited = knob_note_edit(ui, edit_id, value, min, max, font_id, text_color);
-
-    if edited || response.changed() {
-        control.set_param(param, *value);
+    let mut changed = false;
+    if edit_response.lost_focus() && !edit_text.trim().is_empty() {
+        if let Ok(new_val) = edit_text.trim().parse::<f32>() {
+            let clamped = (new_val + display_offset).clamp(min, max);
+            if (*value - clamped).abs() > f32::EPSILON {
+                *value = clamped;
+                changed = true;
+            }
+            edit_text = format(*value - display_offset);
+        } else {
+            edit_text = format(*value - display_offset);
+        }
     }
+
+    ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
+    changed
 }
 
 #[cfg(test)]

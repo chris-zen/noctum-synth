@@ -1,15 +1,16 @@
-use std::f32::consts::TAU;
-
-use eframe::egui;
-use eframe::egui::PointerButton;
-use eframe::egui::epaint::PathShape;
+use eframe::egui::{self, PointerButton, epaint::PathShape};
 use rustfft::{FftPlanner, num_complex::Complex32};
 use serde::{Deserialize, Serialize};
+use std::f32::consts::TAU;
 
-use synth_core::dsp::{SawMethod, Waveform};
-use synth_core::{BankId, OscillatorEngineType, OscillatorPreview, WavetableSupportStatus};
+use synth_core::{
+    dsp::{SawMethod, Waveform},
+    BankId, OscillatorEngineType, OscillatorPreview, WavetableSupportStatus,
+};
 
 use crate::ui::analysis::spectrum::{self, SpectrumConfig};
+
+const WF_BOTTOM_H: f32 = 14.0;
 
 pub struct OscillatorViewState {
     pub waveform: usize,
@@ -59,7 +60,7 @@ impl Default for OscillatorViewState {
             saw_method: SawMethod::Blep,
             oscillator_engine: OscillatorEngineType::default_engine(),
             wavetable_bank: BankId::Monologue,
-            shape: 0.0,
+            shape: 0.5,
             note: 60.0,
             sample_rate: 44100.0,
             cycles: 1,
@@ -633,8 +634,6 @@ fn run_fft(data: &[f32], state: &mut OscillatorViewState, fft_size: usize) {
     }
     state.fft_db = db_values;
 }
-
-const WF_BOTTOM_H: f32 = 14.0;
 
 fn draw_waveform(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     let available = ui.available_size();

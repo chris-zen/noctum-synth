@@ -190,6 +190,7 @@ impl VoiceParamSnapshot {
         self.aux_release_raw = release_raw(seconds);
     }
 
+    #[cfg(test)]
     pub fn aux_attack_raw(&self) -> u16 {
         self.aux_attack_raw
     }

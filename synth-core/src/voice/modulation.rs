@@ -209,18 +209,8 @@ impl PatchModulation {
     }
 
     #[cfg(test)]
-    pub(crate) fn aux_destination(&self) -> ModDestination {
-        self.aux.destination
-    }
-
-    #[cfg(test)]
     pub(crate) fn matrix_free_slots(&self) -> &[ModMatrixSlot; MOD_MATRIX_FREE_SLOT_COUNT] {
         &self.matrix.free_slots
-    }
-
-    #[cfg(test)]
-    pub(crate) fn matrix_dedicated_slots(&self) -> &[DedicatedModSlot; DedicatedModSource::COUNT] {
-        &self.matrix.dedicated
     }
 }
 

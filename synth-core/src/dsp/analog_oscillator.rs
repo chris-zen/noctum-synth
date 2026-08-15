@@ -1,5 +1,5 @@
 use crate::{
-    DEFAULT_SAMPLE_RATE,
+    DEFAULT_SAMPLE_RATE, REV2_SHAPE_MOD_CENTER,
     dsp::{
         blep::{
             PulseBlepState, SawMethod, blep_pulse, blep_pulse_prepared, blep_saw,
@@ -238,7 +238,7 @@ impl Default for AnalogOscillator<RuntimeOscillatorKernel> {
             kernel: RuntimeOscillatorKernel {
                 method: SawMethod::Blep,
             },
-            shape: 0.0,
+            shape: REV2_SHAPE_MOD_CENTER,
             sample_rate: DEFAULT_SAMPLE_RATE,
             phase: WideF32::ZERO,
             phase_inc: WideF32::ZERO,
@@ -313,7 +313,7 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         Self {
             waveform: Waveform::Saw,
             kernel,
-            shape: 0.0,
+            shape: REV2_SHAPE_MOD_CENTER,
             sample_rate,
             phase: WideF32::ZERO,
             phase_inc: WideF32::ZERO,
@@ -461,7 +461,7 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
             Waveform::SawTri => {
                 let saw = self.kernel.saw(phi, self.phase_inc);
                 let tri = self.triangle(phi);
-                let mix = WideF32::splat(self.shape.abs());
+                let mix = WideF32::splat(self.shape);
                 saw + (tri - saw) * mix
             }
             Waveform::Triangle => self.triangle(phi),
@@ -480,13 +480,14 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         if !matches!(self.waveform, Waveform::Saw | Waveform::Triangle) {
             return raw;
         }
-        let shape = self.shape.abs();
-        if shape == 0.0 {
+        let offset = shape_mod_offset(self.shape);
+        let amount = offset.abs();
+        if amount == 0.0 {
             return raw;
         }
-        let shifted_phi = wrap01(phi + WideF32::splat(self.shape * 0.5));
+        let shifted_phi = wrap01(phi + WideF32::splat(offset * 0.5));
         let shifted = self.sample_waveform_at(shifted_phi);
-        let amount = WideF32::splat(shape);
+        let amount = WideF32::splat(amount);
         raw + (shifted - raw) * amount
     }
 
@@ -506,13 +507,14 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         match self.waveform {
             Waveform::Saw => {
                 let raw = self.kernel.saw(phi, phase_inc);
-                let shape = self.shape.abs();
-                if shape == 0.0 {
+                let offset = shape_mod_offset(self.shape);
+                let amount = offset.abs();
+                if amount == 0.0 {
                     return Some(raw);
                 }
-                let shifted_phi = wrap01(phi + WideF32::splat(self.shape * 0.5));
+                let shifted_phi = wrap01(phi + WideF32::splat(offset * 0.5));
                 let shifted = self.kernel.saw(shifted_phi, phase_inc);
-                Some(raw + (shifted - raw) * WideF32::splat(shape))
+                Some(raw + (shifted - raw) * WideF32::splat(amount))
             }
             Waveform::Pulse => Some(blep_pulse(
                 phi,
@@ -936,9 +938,15 @@ fn bipolar_random(rng: &mut DspRng) -> f32 {
     rng.f32() * 2.0 - 1.0
 }
 
-/// Maps a shape value in `[0, 1]` to a pulse duty cycle in `[0.5, 0.99]`.
+/// Maps Shape Mod to a safe pulse duty. `0.5` is square and the endpoints
+/// remain clear of degenerate zero/full-duty pulses in every oscillator backend.
 pub fn pulse_width_from_shape(shape_mod: f32) -> f32 {
-    0.5 + shape_mod.clamp(0.0, 1.0) * 0.49
+    shape_mod.clamp(MIN_PULSE_WIDTH, MAX_PULSE_WIDTH)
+}
+
+/// Signed morph depth around [`REV2_SHAPE_MOD_CENTER`] (`-1` at `0.0`, `+0.98` at `0.99`).
+pub fn shape_mod_offset(shape_mod: f32) -> f32 {
+    (shape_mod - REV2_SHAPE_MOD_CENTER) / REV2_SHAPE_MOD_CENTER
 }
 
 #[cfg(test)]
@@ -1503,7 +1511,7 @@ mod tests {
     fn pulse_50_percent_is_square() {
         let mut osc = AnalogOscillator::new(44100.0);
         osc.set_waveform(Waveform::Pulse);
-        osc.set_shape(0.0);
+        osc.set_shape(0.5);
         osc.set_frequency(WideF32::splat(440.0));
         let out1 = next_output(&mut osc);
         let arr1 = out1.to_array();
@@ -1527,21 +1535,26 @@ mod tests {
 
     #[test]
     fn waveshape_modulation_on_saw() {
-        let mut osc = AnalogOscillator::new(44100.0);
-        osc.set_waveform(Waveform::Saw);
-        osc.set_shape(0.0);
-        osc.set_frequency(WideF32::splat(440.0));
+        let mut center = AnalogOscillator::new(44100.0);
+        center.set_waveform(Waveform::Saw);
+        center.set_shape(0.5);
+        center.set_frequency(WideF32::splat(440.0));
 
-        let unshaped = next_output(&mut osc).to_array()[0];
+        let mut morphed = AnalogOscillator::new(44100.0);
+        morphed.set_waveform(Waveform::Saw);
+        morphed.set_shape(0.0);
+        morphed.set_frequency(WideF32::splat(440.0));
 
-        osc.set_shape(0.5);
-        osc.set_phase(WideF32::ZERO);
-        osc.set_frequency(WideF32::splat(440.0));
-        let shaped = next_output(&mut osc).to_array()[0];
+        let mut max_diff = 0.0f32;
+        for _ in 0..200 {
+            let a = next_output(&mut center).to_array()[0];
+            let b = next_output(&mut morphed).to_array()[0];
+            max_diff = max_diff.max((a - b).abs());
+        }
 
         assert!(
-            (unshaped - shaped).abs() > 0.001,
-            "shape 0.5 should change saw output, got {unshaped} vs {shaped}"
+            max_diff > 0.001,
+            "shape away from center should change saw output, max_diff={max_diff}"
         );
     }
 
@@ -1724,7 +1737,7 @@ mod tests {
 
         let mut osc = AnalogOscillator::new(sr);
         osc.set_waveform(Waveform::Pulse);
-        osc.set_shape(0.0);
+        osc.set_shape(0.5);
         osc.set_frequency(WideF32::splat(freq));
 
         let mut prev = next_output(&mut osc).to_array()[0];
@@ -1749,7 +1762,7 @@ mod tests {
 
         let mut osc = AnalogOscillator::new(sr);
         osc.set_waveform(Waveform::Pulse);
-        osc.set_shape(0.0);
+        osc.set_shape(0.5);
         osc.set_frequency(WideF32::splat(freq));
 
         let period = (1.0 / dt) as usize;
@@ -1796,16 +1809,16 @@ mod tests {
             (positive as f32 / period as f32, peak)
         }
 
-        let (square_ratio, square_peak) = measure(0.0);
-        let (wide_ratio, wide_peak) = measure(0.51);
+        let (square_ratio, square_peak) = measure(0.5);
+        let (wide_ratio, wide_peak) = measure(0.8);
 
         assert!(
-            (square_ratio - pulse_width_from_shape(0.0)).abs() < 0.05,
-            "shape 0.0 should produce a ~50% square duty, got {square_ratio:.3}"
+            (square_ratio - pulse_width_from_shape(0.5)).abs() < 0.05,
+            "shape 0.5 should produce a ~50% square duty, got {square_ratio:.3}"
         );
         assert!(
-            (wide_ratio - pulse_width_from_shape(0.51)).abs() < 0.05,
-            "shape 0.51 should track its mapped pulse width, got {wide_ratio:.3}"
+            (wide_ratio - pulse_width_from_shape(0.8)).abs() < 0.05,
+            "shape 0.8 should track its mapped pulse width, got {wide_ratio:.3}"
         );
         assert!(
             wide_ratio > square_ratio + 0.1,
@@ -1815,6 +1828,13 @@ mod tests {
             square_peak < 1.25 && wide_peak < 1.25,
             "PWM should stay bounded, peaks square={square_peak:.3} wide={wide_peak:.3}"
         );
+    }
+
+    #[test]
+    fn pulse_shape_mod_clamps_degenerate_endpoints_for_all_backends() {
+        assert_eq!(pulse_width_from_shape(0.0), MIN_PULSE_WIDTH);
+        assert_eq!(pulse_width_from_shape(0.5), 0.5);
+        assert_eq!(pulse_width_from_shape(1.0), MAX_PULSE_WIDTH);
     }
 
     #[test]

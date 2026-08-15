@@ -9,7 +9,7 @@ use crate::{
         clock::MidiClockMode,
         prophet::{
             FILTER_CUTOFF_RAW_MAX, MAX_BPM, MIDI_CC_STATUS_BASE, MIDI_CHANNEL_MASK, MIN_BPM,
-            attack_decay_raw, cutoff_hz_to_raw, key_track_to_raw, release_raw,
+            attack_decay_raw, cutoff_hz_to_raw, key_track_to_raw, release_raw, shape_mod_to_raw,
         },
         rev2::{
             ids::*,
@@ -114,7 +114,7 @@ impl ControllerEncoder {
             }
             ParamId::Osc1Frequency => (NRPN_OSC1_FREQUENCY, quantize(value, 0.0, 120.0, 120)),
             ParamId::Osc1FineTune => (NRPN_OSC1_FINE_TUNE, quantize(value, -50.0, 50.0, 100)),
-            ParamId::Osc1ShapeMod => (NRPN_OSC1_SHAPE_MOD, quantize(value, 0.0, 1.0, 99)),
+            ParamId::Osc1ShapeMod => (NRPN_OSC1_SHAPE_MOD, shape_mod_to_raw(value)),
             ParamId::Osc2Waveform => {
                 self.oscillator_waveforms[layer_index][1] = value as u8;
                 (
@@ -131,7 +131,7 @@ impl ControllerEncoder {
             }
             ParamId::Osc2Frequency => (NRPN_OSC2_FREQUENCY, quantize(value, 0.0, 120.0, 120)),
             ParamId::Osc2FineTune => (NRPN_OSC2_FINE_TUNE, quantize(value, -50.0, 50.0, 100)),
-            ParamId::Osc2ShapeMod => (NRPN_OSC2_SHAPE_MOD, quantize(value, 0.0, 1.0, 99)),
+            ParamId::Osc2ShapeMod => (NRPN_OSC2_SHAPE_MOD, shape_mod_to_raw(value)),
             ParamId::OscMix => (NRPN_OSC_MIX, quantize(value, 0.0, 1.0, 127)),
             ParamId::SubOscLevel => (NRPN_SUB_OSC_LEVEL, quantize(value, 0.0, 1.0, 127)),
             ParamId::NoiseLevel => (NRPN_NOISE_LEVEL, quantize(value, 0.0, 1.0, 127)),

@@ -9,7 +9,7 @@ the Rust parameter identifiers used by hosts.
 | --- | --- |
 | Waveform | Choose saw, saw/triangle, triangle, or pulse as the starting harmonic content. |
 | Frequency and fine tune | Set interval and detuning between the two main oscillators. Frequency is a note index (0–120). |
-| Shape Mod | Vary pulse width / waveshape depth. |
+| Shape Mod | Pulse duty / morph fraction (`0.5` = square / neutral; Rev2 panel `0..=99` via `×100`). |
 | Level and oscillator mix | Balance the two main oscillators. |
 | Sub oscillator and noise | Add bass weight or noisy texture. |
 | Hard sync | Reset oscillator 2 from oscillator 1 for harmonically intense sweep sounds. |

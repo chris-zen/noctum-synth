@@ -2,14 +2,14 @@
 
 use crate::{
     DedicatedModSource, LfoSyncDivision, ModDestination, ModRoute, ModSource, ModulationParam,
-    ParamId,
+    ParamId, REV2_SHAPE_MOD_CENTER,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     math::F32,
     midi::{
         p08::ids::*,
         prophet::{
             FILTER_CUTOFF_RAW_MAX, attack_decay_seconds, cutoff_raw_to_hz, key_track_from_raw,
-            release_seconds,
+            release_seconds, shape_mod_from_raw,
         },
     },
 };
@@ -190,21 +190,21 @@ pub(super) fn emit_osc_shape(emit: &mut impl FnMut(MidiUpdate), osc1: bool, raw:
     match raw {
         1 => {
             emit(MidiUpdate::Param(waveform_param, 0.0));
-            emit(MidiUpdate::Param(shape_param, 0.0));
+            emit(MidiUpdate::Param(shape_param, REV2_SHAPE_MOD_CENTER));
         }
         2 => {
             emit(MidiUpdate::Param(waveform_param, 2.0));
-            emit(MidiUpdate::Param(shape_param, 0.0));
+            emit(MidiUpdate::Param(shape_param, REV2_SHAPE_MOD_CENTER));
         }
         3 => {
             emit(MidiUpdate::Param(waveform_param, 1.0));
-            emit(MidiUpdate::Param(shape_param, 0.0));
+            emit(MidiUpdate::Param(shape_param, REV2_SHAPE_MOD_CENTER));
         }
         _ => {
             emit(MidiUpdate::Param(waveform_param, 3.0));
             emit(MidiUpdate::Param(
                 shape_param,
-                unit(raw.saturating_sub(4), 99),
+                shape_mod_from_raw(raw.saturating_sub(4)),
             ));
         }
     }

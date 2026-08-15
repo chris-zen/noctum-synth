@@ -9,7 +9,7 @@ use synth_core::{
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
-    ui::params_view::{UiState, layer_control_bar},
+    ui::params::layer_control_bar,
 };
 
 const TRANSPORT_BUTTON_WIDTH: f32 = 72.0;
@@ -87,19 +87,11 @@ pub fn show(
     state: &mut SequencerViewState,
     patch: &mut Patch,
     edit_layer: &mut LayerId,
-    parameter_state: &mut UiState,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     layer_playback: LayerPlaybackStatus,
     playback: [SequencerPlaybackStatus; 2],
 ) -> bool {
-    let layer_changed = layer_control_bar(
-        ui,
-        parameter_state,
-        patch,
-        edit_layer,
-        layer_playback,
-        control,
-    );
+    let layer_changed = layer_control_bar(ui, patch, edit_layer, layer_playback, engine);
     if layer_changed {
         state.confirm_clear_gated = false;
         state.confirm_clear_poly = false;
@@ -107,13 +99,13 @@ pub fn show(
 
     ui.add_space(8.0);
     let playback = playback[layer_index(*edit_layer)];
-    sequencer_control_bar(ui, state, patch, *edit_layer, control, playback);
+    sequencer_control_bar(ui, state, patch, *edit_layer, engine, playback);
 
     ui.add_space(8.0);
     let sequence_type = patch.layer(*edit_layer).sequence.sequencer_type;
     match sequence_type {
-        SequencerType::Gated => gated_editor(ui, state, patch, *edit_layer, control, playback),
-        SequencerType::Polyphonic => poly_editor(ui, state, patch, *edit_layer, control, playback),
+        SequencerType::Gated => gated_editor(ui, state, patch, *edit_layer, engine, playback),
+        SequencerType::Polyphonic => poly_editor(ui, state, patch, *edit_layer, engine, playback),
     }
     layer_changed
 }
@@ -123,7 +115,7 @@ pub(crate) fn sequencer_control_bar(
     state: &mut SequencerViewState,
     patch: &mut Patch,
     layer: LayerId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     playback: SequencerPlaybackStatus,
 ) {
     let index = layer_index(layer);
@@ -182,7 +174,7 @@ pub(crate) fn sequencer_control_bar(
                     }
                 });
                 if sequence.sequencer_type != previous_type {
-                    control.set_sequence(
+                    engine.set_sequence(
                         LayerTarget::Explicit(layer),
                         SequenceUpdate::Type(sequence.sequencer_type),
                     );
@@ -211,7 +203,7 @@ pub(crate) fn sequencer_control_bar(
                                 }
                             });
                         if sequence.gated_mode != previous_mode {
-                            control.set_sequence(
+                            engine.set_sequence(
                                 LayerTarget::Explicit(layer),
                                 SequenceUpdate::GatedMode(sequence.gated_mode),
                             );
@@ -223,7 +215,7 @@ pub(crate) fn sequencer_control_bar(
                                 .min_size(egui::vec2(TRANSPORT_BUTTON_WIDTH, 0.0)),
                         );
                         if transport.clicked() {
-                            control.set_patch_sequencers_running(
+                            engine.set_patch_sequencers_running(
                                 layer_mode,
                                 layer,
                                 !playback.running,
@@ -237,7 +229,7 @@ pub(crate) fn sequencer_control_bar(
                             record_button = record_button.fill(egui::Color32::from_gray(80));
                         }
                         if ui.add(record_button).clicked() {
-                            control
+                            engine
                                 .set_sequencer_recording(LayerTarget::Explicit(layer), !recording);
                         }
                     }
@@ -254,12 +246,12 @@ pub(crate) fn sequencer_control_bar(
                     .min(position_count - 1);
                 if ui.button("<").clicked() {
                     let next = offset_position(position, position_count, -1);
-                    set_position(state, layer, sequence.sequencer_type, next, control);
+                    set_position(state, layer, sequence.sequencer_type, next, engine);
                 }
                 ui.monospace(format!("{:02}", position + 1));
                 if ui.button(">").clicked() {
                     let next = offset_position(position, position_count, 1);
-                    set_position(state, layer, sequence.sequencer_type, next, control);
+                    set_position(state, layer, sequence.sequencer_type, next, engine);
                 }
                 if state.overflow[index] {
                     ui.colored_label(ui.visuals().warn_fg_color, "Chord limited to six notes");
@@ -273,14 +265,14 @@ fn set_position(
     layer: LayerId,
     sequencer_type: SequencerType,
     position: u8,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     let index = layer_index(layer);
     match sequencer_type {
         SequencerType::Gated => state.gated_position[index] = position.min(15),
         SequencerType::Polyphonic => {
             state.cursor[index] = position.min(63);
-            control.sequencer_record_command(
+            engine.sequencer_record_command(
                 LayerTarget::Explicit(layer),
                 SequencerRecordCommand::SetCursor(position),
             );
@@ -297,7 +289,7 @@ fn gated_editor(
     state: &mut SequencerViewState,
     patch: &mut Patch,
     layer: LayerId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     playback: SequencerPlaybackStatus,
 ) {
     ui.horizontal(|ui| {
@@ -309,7 +301,7 @@ fn gated_editor(
             ui.colored_label(ui.visuals().warn_fg_color, "Clear all four tracks?");
             if ui.button("Confirm clear").clicked() {
                 patch.layer_mut(layer).sequence.gated = synth_core::GatedSequence::default();
-                control.clear_sequence(LayerTarget::Explicit(layer), SequenceClear::Gated);
+                engine.clear_sequence(LayerTarget::Explicit(layer), SequenceClear::Gated);
                 state.confirm_clear_gated = false;
             }
             if ui.button("Cancel").clicked() {
@@ -344,7 +336,7 @@ fn gated_editor(
 
                     for track in 0..4 {
                         ui.strong(format!("{}", track + 1));
-                        gated_destination(ui, patch, layer, track, control);
+                        gated_destination(ui, patch, layer, track, engine);
                         for step in 0..16 {
                             let current =
                                 patch.layer(layer).sequence.gated.tracks[track].steps[step];
@@ -361,7 +353,7 @@ fn gated_editor(
                                 let value = GatedStep::from_rev2_raw(raw as u16);
                                 patch.layer_mut(layer).sequence.gated.tracks[track].steps[step] =
                                     value;
-                                control.set_sequence(
+                                engine.set_sequence(
                                     LayerTarget::Explicit(layer),
                                     SequenceUpdate::GatedStep {
                                         track: track as u8,
@@ -382,7 +374,7 @@ fn gated_destination(
     patch: &mut Patch,
     layer: LayerId,
     track: usize,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
 ) {
     let current = patch.layer(layer).sequence.gated.tracks[track].destination;
     let mut selected = current;
@@ -406,7 +398,7 @@ fn gated_destination(
         });
     if selected != current {
         patch.layer_mut(layer).sequence.gated.tracks[track].destination = selected;
-        control.set_sequence(
+        engine.set_sequence(
             LayerTarget::Explicit(layer),
             SequenceUpdate::GatedDestination {
                 track: track as u8,
@@ -421,30 +413,30 @@ fn poly_editor(
     state: &mut SequencerViewState,
     patch: &mut Patch,
     layer: LayerId,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     playback: SequencerPlaybackStatus,
 ) {
     ui.horizontal_wrapped(|ui| {
         if ui.button("Rest").clicked() {
-            control.sequencer_record_command(
+            engine.sequencer_record_command(
                 LayerTarget::Explicit(layer),
                 SequencerRecordCommand::InsertRest,
             );
         }
         if ui.button("Tie").clicked() {
-            control.sequencer_record_command(
+            engine.sequencer_record_command(
                 LayerTarget::Explicit(layer),
                 SequencerRecordCommand::InsertTie,
             );
         }
         if ui.button("End / Reset").clicked() {
-            control.sequencer_record_command(
+            engine.sequencer_record_command(
                 LayerTarget::Explicit(layer),
                 SequencerRecordCommand::InsertReset,
             );
         }
         if ui.button("Clear cursor step").clicked() {
-            control.sequencer_record_command(
+            engine.sequencer_record_command(
                 LayerTarget::Explicit(layer),
                 SequencerRecordCommand::ClearStep,
             );
@@ -457,7 +449,7 @@ fn poly_editor(
             ui.colored_label(ui.visuals().warn_fg_color, "Clear all 64 steps?");
             if ui.button("Confirm clear").clicked() {
                 patch.layer_mut(layer).sequence.poly = synth_core::PolySequence::default();
-                control.clear_sequence(LayerTarget::Explicit(layer), SequenceClear::Polyphonic);
+                engine.clear_sequence(LayerTarget::Explicit(layer), SequenceClear::Polyphonic);
                 state.confirm_clear_poly = false;
             }
             if ui.button("Cancel").clicked() {
@@ -490,7 +482,7 @@ fn poly_editor(
                 patch,
                 layer,
                 lane,
-                control,
+                engine,
                 visible_steps.clone(),
                 &mut cell_editing,
             );
@@ -528,7 +520,7 @@ fn poly_lane_rows(
     patch: &mut Patch,
     layer: LayerId,
     lane: usize,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     visible_steps: Range<usize>,
     cell_editing: &mut bool,
 ) {
@@ -545,10 +537,10 @@ fn poly_lane_rows(
         );
         ui.vertical(|ui| {
             poly_editor_row(ui, "Event", visible_steps.clone(), |ui, step| {
-                poly_event_cell(ui, patch, layer, step, lane, control, cell_editing);
+                poly_event_cell(ui, patch, layer, step, lane, engine, cell_editing);
             });
             poly_editor_row(ui, "Velocity", visible_steps, |ui, step| {
-                poly_velocity_cell(ui, patch, layer, step, lane, control, cell_editing);
+                poly_velocity_cell(ui, patch, layer, step, lane, engine, cell_editing);
             });
         });
     });
@@ -628,7 +620,7 @@ fn poly_event_cell(
     layer: LayerId,
     step: usize,
     lane: usize,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     cell_editing: &mut bool,
 ) {
     #[cfg(test)]
@@ -651,7 +643,7 @@ fn poly_event_cell(
     if response.changed() {
         let value = poly_lane_for_event(lane_step, raw as u16);
         patch.layer_mut(layer).sequence.poly.steps[step].lanes[lane] = value;
-        control.set_sequence(
+        engine.set_sequence(
             LayerTarget::Explicit(layer),
             SequenceUpdate::PolyLaneStep {
                 step: step as u8,
@@ -668,7 +660,7 @@ fn poly_velocity_cell(
     layer: LayerId,
     step: usize,
     lane: usize,
-    control: &SynthEngineControl,
+    engine: &SynthEngineControl,
     cell_editing: &mut bool,
 ) {
     #[cfg(test)]
@@ -703,7 +695,7 @@ fn poly_velocity_cell(
     if response.changed() {
         let value = PolyVelocity::from_rev2_raw(raw as u16);
         patch.layer_mut(layer).sequence.poly.steps[step].lanes[lane].velocity = value;
-        control.set_sequence(
+        engine.set_sequence(
             LayerTarget::Explicit(layer),
             SequenceUpdate::PolyVelocity {
                 step: step as u8,
@@ -1109,8 +1101,6 @@ mod tests {
             velocity: PolyVelocity::Velocity(91),
         };
         let mut edit_layer = LayerId::A;
-        let mut parameter_state = UiState::default();
-        parameter_state.apply_from_patch(patch.layer(edit_layer));
         let layer_playback = LayerPlaybackStatus {
             mode: synth_core::LayerMode::Normal,
             edit_layer,
@@ -1128,7 +1118,6 @@ mod tests {
                 &mut state,
                 &mut patch,
                 &mut edit_layer,
-                &mut parameter_state,
                 &bridge.control,
                 layer_playback,
                 [SequencerPlaybackStatus::default(); 2],
@@ -1146,7 +1135,6 @@ mod tests {
 
         patch.layer_a.sequence.sequencer_type = SequencerType::Gated;
         let expected = patch.layer_a.sequence;
-        parameter_state.apply_from_patch(&patch.layer_a);
         egui::__run_test_ui(|ui| {
             ui.set_width(640.0);
             ui.set_min_height(800.0);
@@ -1155,7 +1143,6 @@ mod tests {
                 &mut state,
                 &mut patch,
                 &mut edit_layer,
-                &mut parameter_state,
                 &bridge.control,
                 layer_playback,
                 [SequencerPlaybackStatus::default(); 2],

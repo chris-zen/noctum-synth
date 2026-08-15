@@ -3690,6 +3690,7 @@ dependencies = [
 name = "synth-tools"
 version = "0.1.0"
 dependencies = [
+ "clap",
  "directories",
  "midir",
  "ndarray",

@@ -1,14 +1,14 @@
-use std::env;
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use clap::Parser;
+use synth_core::PatchFile;
 use synth_core::midi::rev2::{self, REQUEST_PROGRAM_SYSEX_LEN};
 use synth_tools::{
-    midi_io::{list_input_names, list_output_names, MidiInputHandle, MidiOutputHandle},
-    patch_json,
+    midi_io::{MidiInputHandle, MidiOutputHandle, list_input_names, list_output_names},
     rev2_banks::{all_banks, parse_banks_spec},
     rev2_retrieve::{
         BankRetrieveOptions, RetrieveError, RetrieveOptions, retrieve_banks, wait_for_program_data,
@@ -21,8 +21,84 @@ const DEFAULT_TIMEOUT_MS: u64 = 3_000;
 const DEFAULT_DELAY_MS: u64 = 100;
 const DEFAULT_COMPARE_MISMATCHES: usize = 32;
 
+#[derive(Debug, Parser)]
+#[command(
+    about = "Retrieve and compare Sequential Prophet Rev2 program dumps",
+    arg_required_else_help = true
+)]
+struct Cli {
+    /// List MIDI input and output ports, then exit.
+    #[arg(long, exclusive = true)]
+    list_ports: bool,
+
+    /// Compare two Rev2 SysEx files without opening MIDI ports.
+    #[arg(
+        long,
+        num_args = 2,
+        value_names = ["LEFT", "RIGHT"],
+        exclusive = true
+    )]
+    compare_only: Option<Vec<String>>,
+
+    /// Exact MIDI output port name.
+    #[arg(long)]
+    out_port: Option<String>,
+
+    /// Exact MIDI input port name.
+    #[arg(long)]
+    in_port: Option<String>,
+
+    /// Stored-program bank (0-7).
+    #[arg(long, value_parser = parse_bank)]
+    bank: Option<u8>,
+
+    /// Stored-program number (0-127).
+    #[arg(long, value_parser = parse_program)]
+    program: Option<u8>,
+
+    /// Bulk bank selection, for example 0-3 or 0,2,4.
+    #[arg(long, conflicts_with = "all_banks")]
+    banks: Option<String>,
+
+    /// Retrieve all banks.
+    #[arg(long, conflicts_with = "banks")]
+    all_banks: bool,
+
+    /// Output SysEx file.
+    #[arg(long)]
+    output: Option<String>,
+
+    /// Also write decoded patch JSON (single-program mode only).
+    #[arg(long)]
+    json: Option<String>,
+
+    /// Compare the retrieved output against this SysEx file.
+    #[arg(long)]
+    compare: Option<String>,
+
+    /// Per-program response timeout in milliseconds.
+    #[arg(long, default_value_t = DEFAULT_TIMEOUT_MS)]
+    timeout_ms: u64,
+
+    /// Delay between bulk requests in milliseconds.
+    #[arg(long, default_value_t = DEFAULT_DELAY_MS)]
+    delay_ms: u64,
+
+    /// Request the current edit buffer instead of a stored program.
+    #[arg(long)]
+    edit_buffer: bool,
+
+    /// Fail on an unexpected bank/program response.
+    #[arg(long, conflicts_with = "no_strict")]
+    strict: bool,
+
+    /// Skip unexpected bank/program responses.
+    #[arg(long, conflicts_with = "strict")]
+    no_strict: bool,
+}
+
 fn main() -> ExitCode {
-    match run() {
+    match run(Cli::parse()) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("{error}");
@@ -31,101 +107,39 @@ fn main() -> ExitCode {
     }
 }
 
-fn run() -> Result<ExitCode, String> {
-    let args: Vec<String> = env::args().skip(1).collect();
-    if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        print_usage();
-        return Ok(ExitCode::SUCCESS);
-    }
-    if args == ["--list-ports"] {
+fn run(cli: Cli) -> Result<ExitCode, String> {
+    if cli.list_ports {
         list_ports()?;
         return Ok(ExitCode::SUCCESS);
     }
-    if args.first().map(String::as_str) == Some("--compare-only") {
-        return compare_only(&args);
+    if let Some(paths) = cli.compare_only.as_deref() {
+        return compare_files(&paths[0], &paths[1]);
     }
 
-    let mut out_port = None;
-    let mut in_port = None;
-    let mut bank = None;
-    let mut program = None;
-    let mut banks_spec = None;
-    let mut all_banks_flag = false;
-    let mut output = None;
-    let mut json_output = None;
-    let mut compare_path = None;
-    let mut timeout_ms = DEFAULT_TIMEOUT_MS;
-    let mut delay_ms = DEFAULT_DELAY_MS;
-    let mut edit_buffer = false;
-    let mut strict_flag = None;
-
-    let mut index = 0;
-    while index < args.len() {
-        match args[index].as_str() {
-            "--out-port" => {
-                out_port = Some(required_value(&args, &mut index, "--out-port")?);
-            }
-            "--in-port" => {
-                in_port = Some(required_value(&args, &mut index, "--in-port")?);
-            }
-            "--bank" => {
-                bank = Some(parse_bank(&required_value(&args, &mut index, "--bank")?)?);
-            }
-            "--program" => {
-                program = Some(parse_program(
-                    &required_value(&args, &mut index, "--program")?,
-                )?);
-            }
-            "--banks" => {
-                banks_spec = Some(required_value(&args, &mut index, "--banks")?);
-            }
-            "--all-banks" => all_banks_flag = true,
-            "--output" => {
-                output = Some(required_value(&args, &mut index, "--output")?);
-            }
-            "--json" => {
-                json_output = Some(required_value(&args, &mut index, "--json")?);
-            }
-            "--compare" => {
-                compare_path = Some(required_value(&args, &mut index, "--compare")?);
-            }
-            "--timeout-ms" => {
-                timeout_ms = parse_u64(
-                    &required_value(&args, &mut index, "--timeout-ms")?,
-                    "--timeout-ms",
-                )?;
-            }
-            "--delay-ms" => {
-                delay_ms = parse_u64(
-                    &required_value(&args, &mut index, "--delay-ms")?,
-                    "--delay-ms",
-                )?;
-            }
-            "--edit-buffer" => edit_buffer = true,
-            "--strict" => strict_flag = Some(true),
-            "--no-strict" => strict_flag = Some(false),
-            "--list-ports" => {
-                return Err("--list-ports must be used alone".to_string());
-            }
-            "--compare-only" => {
-                return Err("--compare-only must be used alone as: --compare-only <left.syx> <right.syx>".to_string());
-            }
-            other => return Err(format!("unknown argument: {other}")),
-        }
-        index += 1;
-    }
-
-    let out_port = out_port.ok_or_else(|| "missing required --out-port".to_string())?;
-    let in_port = in_port.ok_or_else(|| "missing required --in-port".to_string())?;
-    let output = output.ok_or_else(|| "missing required --output".to_string())?;
+    let out_port = cli
+        .out_port
+        .ok_or_else(|| "missing required --out-port".to_string())?;
+    let in_port = cli
+        .in_port
+        .ok_or_else(|| "missing required --in-port".to_string())?;
+    let output = cli
+        .output
+        .ok_or_else(|| "missing required --output".to_string())?;
+    let strict_flag = if cli.strict {
+        Some(true)
+    } else if cli.no_strict {
+        Some(false)
+    } else {
+        None
+    };
 
     let bulk_banks = resolve_bulk_banks(
-        banks_spec.as_deref(),
-        all_banks_flag,
-        bank,
-        program,
-        edit_buffer,
-        json_output.is_some(),
+        cli.banks.as_deref(),
+        cli.all_banks,
+        cli.bank,
+        cli.program,
+        cli.edit_buffer,
+        cli.json.is_some(),
     )?;
 
     let mut midi_out = MidiOutputHandle::open_exact(&out_port)
@@ -136,28 +150,28 @@ fn run() -> Result<ExitCode, String> {
     if let Some(banks) = bulk_banks {
         let strict = strict_flag.unwrap_or(true);
         let mut options = BankRetrieveOptions::all_programs_in_banks(banks);
-        options.per_program_timeout = Duration::from_millis(timeout_ms);
-        options.inter_request_delay = Duration::from_millis(delay_ms);
+        options.per_program_timeout = Duration::from_millis(cli.timeout_ms);
+        options.inter_request_delay = Duration::from_millis(cli.delay_ms);
         options.strict_bank_program = strict;
         retrieve_banks_to_file(&mut midi_out, &midi_in, &options, &output)?;
     } else {
-        let bank = bank.unwrap_or(0);
-        let program = program.unwrap_or(0);
+        let bank = cli.bank.unwrap_or(0);
+        let program = cli.program.unwrap_or(0);
         let strict = strict_flag.unwrap_or(false);
         retrieve_single(
             &mut midi_out,
             &midi_in,
             bank,
             program,
-            edit_buffer,
-            timeout_ms,
+            cli.edit_buffer,
+            cli.timeout_ms,
             strict,
             &output,
-            json_output.as_deref(),
+            cli.json.as_deref(),
         )?;
     }
 
-    if let Some(reference) = compare_path {
+    if let Some(reference) = cli.compare {
         return compare_files(&output, &reference);
     }
 
@@ -255,7 +269,7 @@ fn retrieve_single(
                 .map_err(|error| format!("failed to decode program data: {error:?}"))?
                 .patch
         };
-        let json = patch_json::to_pretty_json(&patch)
+        let json = serde_json::to_string_pretty(&PatchFile::from(&patch))
             .map_err(|error| format!("failed to serialize json: {error}"))?;
         write_output_file(json_path, json.as_bytes())?;
     }
@@ -325,10 +339,7 @@ fn retrieve_banks_to_file(
 
     fs::rename(&temp_path, output_path).map_err(|error| {
         let _ = fs::remove_file(&temp_path);
-        format!(
-            "failed to finalize {}: {error}",
-            output_path.display()
-        )
+        format!("failed to finalize {}: {error}", output_path.display())
     })?;
 
     let bytes = fs::metadata(output_path)
@@ -344,18 +355,11 @@ fn temp_output_path(output: &Path) -> PathBuf {
     PathBuf::from(temp)
 }
 
-fn compare_only(args: &[String]) -> Result<ExitCode, String> {
-    if args.len() != 3 {
-        return Err("usage: retrieve_rev2_program --compare-only <left.syx> <right.syx>".to_string());
-    }
-    compare_files(&args[1], &args[2])
-}
-
 fn compare_files(left_path: &str, right_path: &str) -> Result<ExitCode, String> {
-    let left = fs::read(left_path)
-        .map_err(|error| format!("failed to read {left_path}: {error}"))?;
-    let right = fs::read(right_path)
-        .map_err(|error| format!("failed to read {right_path}: {error}"))?;
+    let left =
+        fs::read(left_path).map_err(|error| format!("failed to read {left_path}: {error}"))?;
+    let right =
+        fs::read(right_path).map_err(|error| format!("failed to read {right_path}: {error}"))?;
     let report = compare_rev2_syx(&left, &right, DEFAULT_COMPARE_MISMATCHES)
         .map_err(|error| error.to_string())?;
     println!("{}", format_compare_report(left_path, right_path, &report));
@@ -374,7 +378,8 @@ fn write_output_file(path: &str, bytes: &[u8]) -> Result<(), String> {
                 .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
         }
     }
-    fs::write(path, bytes).map_err(|error| format!("failed to write {}: {error}", path.display()))?;
+    fs::write(path, bytes)
+        .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
     println!("wrote {} ({} bytes)", path.display(), bytes.len());
     Ok(())
 }
@@ -410,13 +415,6 @@ fn list_ports() -> Result<(), String> {
     Ok(())
 }
 
-fn required_value(args: &[String], index: &mut usize, flag: &str) -> Result<String, String> {
-    *index += 1;
-    args.get(*index)
-        .cloned()
-        .ok_or_else(|| format!("missing value for {flag}"))
-}
-
 fn parse_bank(value: &str) -> Result<u8, String> {
     parse_u8_in_range(value, "--bank", 0, rev2::program::MAX_BANK)
 }
@@ -434,32 +432,51 @@ fn parse_u8_in_range(value: &str, flag: &str, min: u8, max: u8) -> Result<u8, St
         .ok_or_else(|| format!("{flag} must be an integer from {min} to {max}"))
 }
 
-fn parse_u64(value: &str, flag: &str) -> Result<u64, String> {
-    value
-        .parse()
-        .map_err(|_| format!("{flag} must be a positive integer"))
-}
+#[cfg(test)]
+mod tests {
+    use clap::Parser;
 
-fn print_usage() {
-    println!(
-        "usage:
-  retrieve_rev2_program --out-port <name> --in-port <name> \\
-    --bank <0-7> --program <0-127> --output <file.syx> [--json <file.json>] \\
-    [--timeout-ms <ms>] [--strict]
+    use super::Cli;
 
-  retrieve_rev2_program --out-port <name> --in-port <name> \\
-    --banks <spec>|--all-banks --output <file.syx> \\
-    [--delay-ms <ms>] [--timeout-ms <ms>] [--no-strict] [--compare <ref.syx>]
+    #[test]
+    fn clap_parses_the_documented_single_program_command() {
+        let cli = Cli::try_parse_from([
+            "retrieve_rev2_program",
+            "--out-port",
+            "Rev2 Out",
+            "--in-port",
+            "Rev2 In",
+            "--bank",
+            "3",
+            "--program",
+            "127",
+            "--output",
+            "patch.syx",
+            "--strict",
+        ])
+        .unwrap();
 
-  retrieve_rev2_program --compare-only <left.syx> <right.syx>
-  retrieve_rev2_program --list-ports
+        assert_eq!(cli.bank, Some(3));
+        assert_eq!(cli.program, Some(127));
+        assert!(cli.strict);
+    }
 
-  Single-program mode requests one stored dump (or --edit-buffer).
-  Bulk mode loops Request Program Dump for every program in the selected banks
-  and concatenates Program Data messages into one .syx file.
-  --banks accepts forms like 0, 0,2,4, 0-3, or 0-3,6.
-  Bulk mode defaults to --strict; pass --no-strict to skip unexpected dumps.
-  --compare byte-compares --output against a reference after retrieve.
-  Default inter-request delay is {DEFAULT_DELAY_MS} ms."
-    );
+    #[test]
+    fn clap_rejects_conflicting_modes_and_flags() {
+        assert!(
+            Cli::try_parse_from([
+                "retrieve_rev2_program",
+                "--compare-only",
+                "left.syx",
+                "right.syx",
+                "--strict",
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["retrieve_rev2_program", "--banks", "0-3", "--all-banks"])
+                .is_err()
+        );
+        assert!(Cli::try_parse_from(["retrieve_rev2_program", "--strict", "--no-strict"]).is_err());
+    }
 }

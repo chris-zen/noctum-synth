@@ -4,8 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use synth_core::PatchFile;
 use synth_core::midi::rev2;
-use synth_tools::{patch_json, sysex::iter_messages};
+use synth_tools::sysex::iter_messages;
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1);
@@ -98,7 +99,7 @@ fn write_program(output_dir: &Path, program: &rev2::ProgramData) -> Result<PathB
         )
     })?;
     let path = output_dir.join(format!("{name}.json"));
-    let json = patch_json::to_pretty_json(&program.patch)
+    let json = serde_json::to_string_pretty(&PatchFile::from(&program.patch))
         .map_err(|error| format!("failed to serialize {}: {error}", path.display()))?;
     fs::write(&path, json)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))?;

@@ -22,7 +22,6 @@ use crate::{
     },
     effects::EffectModulation,
     math::{F32, WideF32},
-    midi::prophet::attack_decay_seconds,
     patch::{
         ClockDivision, LFO_COUNT, MOD_MATRIX_FREE_SLOT_COUNT, LayerPatch, LfoSyncDivision,
         ModDestination, PanModMode,
@@ -1629,10 +1628,13 @@ impl PreparedCutoffModulation {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::MAX_LFO_RATE_HZ;
-    use crate::patch::{DedicatedModSource, ModMatrixSlot, ModRoute};
-    use crate::voice::layer_engine::TestLayerEngine;
-    use crate::{ControlMessage, ParamId};
+    use crate::{
+        ControlMessage, ParamId,
+        dsp::MAX_LFO_RATE_HZ,
+        midi::prophet::attack_decay_seconds,
+        patch::{DedicatedModSource, ModMatrixSlot, ModRoute},
+        voice::layer_engine::TestLayerEngine,
+    };
 
     fn test_block(sample_rate: f32, patch: &LayerPatch) -> (VoiceBlock, PatchModulation) {
         let modulation = PatchModulation::new(patch);

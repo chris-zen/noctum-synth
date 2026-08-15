@@ -3,7 +3,7 @@
 use crate::{
     dsp::{
         Waveform, WavetableSupportStatus,
-        analog_oscillator::{EngineOscillator, OscillatorStep, pulse_width_from_shape},
+        analog_oscillator::{EngineOscillator, OscillatorStep, pulse_width_from_shape, shape_mod_offset},
         blep::{table_blep_post_step_correction_lane, table_points_per_side_lane},
         wavetable_bank::{WavetableBank, WavetableTableOscillator},
     },
@@ -191,8 +191,14 @@ impl LiveWavetable {
         match self.waveform {
             Waveform::Saw | Waveform::Triangle => {
                 let raw = self.measured[lane].sample_at_phase(phase);
-                let shifted = self.measured[lane].sample_at_phase(phase + self.shape * 0.5);
-                raw + (shifted - raw) * self.shape
+                let offset = shape_mod_offset(self.shape);
+                let amount = offset.abs();
+                if amount == 0.0 {
+                    raw
+                } else {
+                    let shifted = self.measured[lane].sample_at_phase(phase + offset * 0.5);
+                    raw + (shifted - raw) * amount
+                }
             }
             Waveform::SawTri => {
                 let saw = self.measured[lane].sample_at_phase(phase);
@@ -207,7 +213,8 @@ impl LiveWavetable {
                 let half_shifted = self.measured_secondary[lane].sample_at_phase(phase + 0.5);
                 let pwm = shifted - first - (width * 2.0 - 1.0);
                 let generated_half = half_shifted - first;
-                pwm + (measured_pulse - generated_half) * (1.0 - self.shape)
+                let character_amount = 1.0 - shape_mod_offset(self.shape).abs();
+                pwm + (measured_pulse - generated_half) * character_amount
             }
         }
     }
@@ -277,7 +284,7 @@ impl LiveWavetable {
                         let width = pulse_width_from_shape(self.shape);
                         let (pwm, generated_half) =
                             self.measured_secondary[lane].next_pwm_from_saw(width);
-                        let character_amount = 1.0 - self.shape;
+                        let character_amount = 1.0 - shape_mod_offset(self.shape).abs();
                         pwm + (measured_pulse - generated_half) * character_amount
                     }
                 };

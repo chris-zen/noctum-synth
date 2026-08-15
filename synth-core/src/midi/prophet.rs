@@ -15,6 +15,24 @@ pub const MAX_BPM: u8 = 250;
 pub const MIDI_CC_STATUS_BASE: u8 = 0xb0;
 pub const MIDI_CHANNEL_MASK: u8 = 0x0f;
 
+/// Rev2 Shape Mod NRPN / program-image raw maximum (`0..=99`).
+pub const SHAPE_MOD_RAW_MAX: u16 = 99;
+/// Float scale for Shape Mod so raw `50` → `0.5` and raw `99` → `0.99`.
+pub const SHAPE_MOD_SCALE: f32 = 100.0;
+
+/// Decode Rev2 Shape Mod raw (`0..=99`) to a duty-like fraction.
+pub fn shape_mod_from_raw(raw: u16) -> f32 {
+    f32::from(raw.min(SHAPE_MOD_RAW_MAX)) / SHAPE_MOD_SCALE
+}
+
+/// Encode a duty-like Shape Mod fraction to Rev2 raw (`0..=99`).
+pub fn shape_mod_to_raw(value: f32) -> u16 {
+    F32(value.clamp(0.0, 1.0) * SHAPE_MOD_SCALE)
+        .round()
+        .as_f32()
+        .clamp(0.0, f32::from(SHAPE_MOD_RAW_MAX)) as u16
+}
+
 /// Prophet cutoff raw maximum from the
 /// [Rev2 User's Guide, Appendix E](https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf).
 pub const FILTER_CUTOFF_RAW_MAX: u16 = 164;
@@ -264,5 +282,16 @@ mod tests {
         let lfo_four = LFO_OSC_FREQ_SEMITONES_AT_FULL * 4.0 / 127.0;
         let matrix_one = MATRIX_OSC_FREQ_SEMITONES_AT_FULL / 127.0;
         assert!((lfo_four - matrix_one).abs() < 1.0e-4);
+    }
+
+    #[test]
+    fn shape_mod_raw_maps_through_percent_scale() {
+        assert_eq!(shape_mod_from_raw(0), 0.0);
+        assert_eq!(shape_mod_from_raw(50), 0.5);
+        assert_eq!(shape_mod_from_raw(99), 0.99);
+        assert_eq!(shape_mod_to_raw(0.0), 0);
+        assert_eq!(shape_mod_to_raw(0.5), 50);
+        assert_eq!(shape_mod_to_raw(0.99), 99);
+        assert_eq!(shape_mod_to_raw(1.0), 99);
     }
 }

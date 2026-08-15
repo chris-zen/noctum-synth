@@ -273,8 +273,8 @@ a matching Note Off on another channel releases the recorded physical pitch.
 | 14 | Noise Level | 0–127 → 0%–100% | 127 |
 | 99 | Oscillator 1 Note Reset | 0=off, 1=on | 1 |
 | 100 | Pitch Bend Range | 0–12 semitones | 12 |
-| 102 | Oscillator 1 Shape Mod | 0–99 → 0%–100% | 99 |
-| 103 | Oscillator 2 Shape Mod | 0–99 → 0%–100% | 99 |
+| 102 | Oscillator 1 Shape Mod | 0–99 → 0%–99% (`50` = 50% square) | 99 |
+| 103 | Oscillator 2 Shape Mod | 0–99 → 0%–99% (`50` = 50% square) | 99 |
 | 104 | Oscillator 2 Note Reset | 0=off, 1=on | 1 |
 | 110 | Sub Oscillator Level | 0–127 → 0%–100% | 127 |
 

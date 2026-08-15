@@ -1,0 +1,590 @@
+use eframe::egui;
+
+use synth_core::{
+    dsp::SawMethod, glide_seconds, BankId, GlideMode, KeyMode, LayerPatch,
+    OscillatorEngineType, ParamId, UnisonMode,
+};
+
+use crate::{
+    engine::SynthEngineControl,
+    ui::{
+        params::layout::{
+            apply_param, control_cell, fixed_panel_scroll, strong_label, CONTROL_CELL_H,
+        },
+        widgets::{
+            framed_selectable_sized, linked_param_knob_f32_custom, param_knob_f32,
+            param_knob_f32_custom, param_knob_f32_offset, param_knob_note, param_knob_shape_mod,
+            param_toggle_sized,
+        },
+    },
+};
+
+const OSC_GRID_WIDTH: f32 = 840.0;
+const WAVE_CELL_W: f32 = 112.0;
+const WAVE_BUTTON_SIZE: egui::Vec2 = egui::vec2(56.0, 22.0);
+const COMBO_COLUMN_W: f32 = 80.0;
+const COMBO_CONTROL_W: f32 = 78.0;
+const COMBO_BUTTON_SIZE: egui::Vec2 = egui::vec2(COMBO_CONTROL_W, 22.0);
+const GLIDE_COLUMN_W: f32 = 98.0;
+const GLIDE_CONTROL_W: f32 = 96.0;
+const GLIDE_BUTTON_SIZE: egui::Vec2 = egui::vec2(GLIDE_CONTROL_W, 22.0);
+const GLIDE_CELL_H: f32 = 64.0;
+const UNISON_COLUMN_W: f32 = 90.0;
+const UNISON_CONTROL_W: f32 = 88.0;
+const UNISON_BUTTON_SIZE: egui::Vec2 = egui::vec2(UNISON_CONTROL_W, 22.0);
+const UNISON_CELL_H: f32 = 80.0;
+
+pub(crate) fn oscillators_module(
+    ui: &mut egui::Ui,
+    layer: &mut LayerPatch,
+    engine: &SynthEngineControl,
+) {
+    fixed_panel_scroll(ui, "oscillators_grid_scroll", OSC_GRID_WIDTH, |ui| {
+        egui::Grid::new("oscillators_grid")
+            .num_columns(12)
+            .spacing(egui::vec2(8.0, 10.0))
+            .show(ui, |ui| {
+                strong_label(ui, "OSC 1");
+                control_cell(ui, |ui| {
+                    if layer.osc1.keyboard_on {
+                        param_knob_f32_offset(
+                            ui,
+                            "Freq",
+                            &mut layer.osc1.frequency,
+                            0.0..=120.0,
+                            24.0,
+                            24.0,
+                            ParamId::Osc1Frequency,
+                            engine,
+                        );
+                    } else {
+                        param_knob_note(
+                            ui,
+                            "Freq",
+                            &mut layer.osc1.frequency,
+                            0.0..=120.0,
+                            24.0,
+                            ParamId::Osc1Frequency,
+                            engine,
+                        );
+                    }
+                });
+                control_cell(ui, |ui| {
+                    param_knob_f32(
+                        ui,
+                        "Fine",
+                        &mut layer.osc1.fine_tune,
+                        -50.0..=50.0,
+                        0.0,
+                        ParamId::Osc1FineTune,
+                        engine,
+                    );
+                });
+                control_cell(ui, |ui| {
+                    param_knob_shape_mod(
+                        ui,
+                        &mut layer.osc1.shape_mod,
+                        ParamId::Osc1ShapeMod,
+                        engine,
+                    );
+                });
+                control_cell(ui, |ui| {
+                    let mode = layer.glide_mode;
+                    param_knob_f32_custom(
+                        ui,
+                        || {
+                            if mode.is_fixed_time() {
+                                "Time".into()
+                            } else {
+                                "Rate".into()
+                            }
+                        },
+                        |val| format_glide_display(val),
+                        &mut layer.osc1.glide,
+                        0.0..=1.0,
+                        0.0,
+                        ParamId::Osc1Glide,
+                        engine,
+                    );
+                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(32.0, CONTROL_CELL_H),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        ui.vertical(|ui| {
+                            param_toggle_sized(
+                                ui,
+                                WAVE_BUTTON_SIZE,
+                                "On",
+                                &mut layer.osc1.enabled,
+                                ParamId::Osc1Enabled,
+                                engine,
+                            );
+                            param_toggle_sized(
+                                ui,
+                                WAVE_BUTTON_SIZE,
+                                "Key",
+                                &mut layer.osc1.keyboard_on,
+                                ParamId::Osc1KeyboardOn,
+                                engine,
+                            );
+                            param_toggle_sized(
+                                ui,
+                                WAVE_BUTTON_SIZE,
+                                "Reset",
+                                &mut layer.osc1.note_reset,
+                                ParamId::Osc1NoteReset,
+                                engine,
+                            );
+                        });
+                    },
+                );
+                wave_selector_cell(
+                    ui,
+                    &mut layer.osc1.waveform,
+                    &mut layer.osc1.enabled,
+                    ParamId::Osc1Waveform,
+                    ParamId::Osc1Enabled,
+                    engine,
+                );
+                control_cell(ui, |ui| {
+                    param_knob_f32(
+                        ui,
+                        "Sub",
+                        &mut layer.sub_osc_level,
+                        0.0..=1.0,
+                        0.0,
+                        ParamId::SubOscLevel,
+                        engine,
+                    );
+                });
+                control_cell(ui, |ui| {
+                    param_knob_f32(
+                        ui,
+                        "Noise",
+                        &mut layer.noise_level,
+                        0.0..=1.0,
+                        0.0,
+                        ParamId::NoiseLevel,
+                        engine,
+                    );
+                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(UNISON_COLUMN_W, UNISON_CELL_H),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(UNISON_COLUMN_W);
+                        ui.vertical(|ui| {
+                            if framed_selectable_sized(
+                                ui,
+                                UNISON_BUTTON_SIZE,
+                                layer.unison_enabled,
+                                "Unison",
+                            )
+                            .clicked()
+                            {
+                                let captured = (layer.unison_mode == UnisonMode::Chord)
+                                    .then(|| engine.capture_unison_chord())
+                                    .flatten();
+                                if let Some(chord) = captured {
+                                    layer.unison_chord = chord;
+                                    layer.unison_enabled = true;
+                                    engine.set_unison_chord(chord);
+                                    apply_param(layer, engine, ParamId::UnisonEnabled, 1.0);
+                                } else {
+                                    layer.unison_enabled = !layer.unison_enabled;
+                                    apply_param(
+                                        layer,
+                                        engine,
+                                        ParamId::UnisonEnabled,
+                                        f32::from(layer.unison_enabled),
+                                    );
+                                }
+                            }
+                            ui.add_space(4.0);
+                            egui::ComboBox::from_id_salt("unison_mode")
+                                .width(UNISON_CONTROL_W)
+                                .truncate()
+                                .selected_text(layer.unison_mode.name())
+                                .show_ui(ui, |ui| {
+                                    for mode in UnisonMode::ALL {
+                                        if ui
+                                            .selectable_value(&mut layer.unison_mode, mode, mode.name())
+                                            .clicked()
+                                        {
+                                            apply_param(
+                                                layer,
+                                                engine,
+                                                ParamId::UnisonMode,
+                                                mode.index() as f32,
+                                            );
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            ui.add_space(4.0);
+                            egui::ComboBox::from_id_salt("key_mode")
+                                .width(UNISON_CONTROL_W)
+                                .truncate()
+                                .selected_text(layer.key_mode.name())
+                                .show_ui(ui, |ui| {
+                                    for mode in KeyMode::ALL {
+                                        if ui
+                                            .selectable_value(&mut layer.key_mode, mode, mode.name())
+                                            .clicked()
+                                        {
+                                            apply_param(
+                                                layer,
+                                                engine,
+                                                ParamId::KeyMode,
+                                                mode.index() as f32,
+                                            );
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        });
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(GLIDE_COLUMN_W, GLIDE_CELL_H),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(GLIDE_COLUMN_W);
+                        ui.vertical(|ui| {
+                            param_toggle_sized(
+                                ui,
+                                GLIDE_BUTTON_SIZE,
+                                "Glide",
+                                &mut layer.glide_enabled,
+                                ParamId::GlideEnabled,
+                                engine,
+                            );
+                            ui.add_space(4.0);
+                            egui::ComboBox::from_id_salt("glide_mode")
+                                .width(GLIDE_CONTROL_W)
+                                .truncate()
+                                .selected_text(layer.glide_mode.name())
+                                .show_ui(ui, |ui| {
+                                    for mode in GlideMode::ALL {
+                                        if ui
+                                            .selectable_value(&mut layer.glide_mode, mode, mode.name())
+                                            .clicked()
+                                        {
+                                            apply_param(
+                                                layer,
+                                                engine,
+                                                ParamId::GlideMode,
+                                                mode.index() as f32,
+                                            );
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                        });
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(COMBO_COLUMN_W, CONTROL_CELL_H),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        param_toggle_sized(
+                            ui,
+                            COMBO_BUTTON_SIZE,
+                            "Sync",
+                            &mut layer.hard_sync,
+                            ParamId::HardSync,
+                            engine,
+                        );
+                    },
+                );
+                ui.end_row();
+
+                strong_label(ui, "OSC 2");
+                control_cell(ui, |ui| {
+                    if layer.osc2.keyboard_on {
+                        param_knob_f32_offset(
+                            ui,
+                            "Freq",
+                            &mut layer.osc2.frequency,
+                            0.0..=120.0,
+                            24.0,
+                            24.0,
+                            ParamId::Osc2Frequency,
+                            engine,
+                        );
+                    } else {
+                        param_knob_note(
+                            ui,
+                            "Freq",
+                            &mut layer.osc2.frequency,
+                            0.0..=120.0,
+                            24.0,
+                            ParamId::Osc2Frequency,
+                            engine,
+                        );
+                    }
+                });
+                control_cell(ui, |ui| {
+                    param_knob_f32(
+                        ui,
+                        "Fine",
+                        &mut layer.osc2.fine_tune,
+                        -50.0..=50.0,
+                        0.0,
+                        ParamId::Osc2FineTune,
+                        engine,
+                    );
+                });
+                control_cell(ui, |ui| {
+                    param_knob_shape_mod(
+                        ui,
+                        &mut layer.osc2.shape_mod,
+                        ParamId::Osc2ShapeMod,
+                        engine,
+                    );
+                });
+                control_cell(ui, |ui| {
+                    let mode = layer.glide_mode;
+                    param_knob_f32_custom(
+                        ui,
+                        || {
+                            if mode.is_fixed_time() {
+                                "Time".into()
+                            } else {
+                                "Rate".into()
+                            }
+                        },
+                        |val| format_glide_display(val),
+                        &mut layer.osc2.glide,
+                        0.0..=1.0,
+                        0.0,
+                        ParamId::Osc2Glide,
+                        engine,
+                    );
+                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(32.0, CONTROL_CELL_H),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        ui.vertical(|ui| {
+                            param_toggle_sized(
+                                ui,
+                                WAVE_BUTTON_SIZE,
+                                "On",
+                                &mut layer.osc2.enabled,
+                                ParamId::Osc2Enabled,
+                                engine,
+                            );
+                            param_toggle_sized(
+                                ui,
+                                WAVE_BUTTON_SIZE,
+                                "Key",
+                                &mut layer.osc2.keyboard_on,
+                                ParamId::Osc2KeyboardOn,
+                                engine,
+                            );
+                            param_toggle_sized(
+                                ui,
+                                WAVE_BUTTON_SIZE,
+                                "Reset",
+                                &mut layer.osc2.note_reset,
+                                ParamId::Osc2NoteReset,
+                                engine,
+                            );
+                        });
+                    },
+                );
+                wave_selector_cell(
+                    ui,
+                    &mut layer.osc2.waveform,
+                    &mut layer.osc2.enabled,
+                    ParamId::Osc2Waveform,
+                    ParamId::Osc2Enabled,
+                    engine,
+                );
+                control_cell(ui, |ui| {
+                    param_knob_f32(
+                        ui,
+                        "Mix",
+                        &mut layer.osc_mix,
+                        0.0..=1.0,
+                        0.0,
+                        ParamId::OscMix,
+                        engine,
+                    );
+                });
+                control_cell(ui, |ui| {
+                    param_knob_f32(
+                        ui,
+                        "Slop",
+                        &mut layer.osc_slop,
+                        0.0..=1.0,
+                        0.0,
+                        ParamId::OscSlop,
+                        engine,
+                    );
+                });
+                ui.allocate_ui_with_layout(
+                    egui::vec2(UNISON_COLUMN_W, CONTROL_CELL_H),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        param_knob_f32(
+                            ui,
+                            "Detune",
+                            &mut layer.unison_detune,
+                            0.0..=1.0,
+                            0.0,
+                            ParamId::UnisonDetune,
+                            engine,
+                        );
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(GLIDE_COLUMN_W, GLIDE_CELL_H),
+                    egui::Layout::top_down(egui::Align::Center),
+                    |ui| {
+                        linked_glide_knob(ui, layer, engine);
+                    },
+                );
+                ui.allocate_ui_with_layout(
+                    egui::vec2(COMBO_COLUMN_W, CONTROL_CELL_H),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |_| {},
+                );
+                ui.end_row();
+            });
+    });
+}
+
+pub(crate) fn oscillator_engine_combo(
+    ui: &mut egui::Ui,
+    selected: &mut OscillatorEngineType,
+    blep_method: &mut SawMethod,
+    wavetable_bank: &mut BankId,
+    engine: &SynthEngineControl,
+) {
+    egui::ComboBox::from_id_salt("oscillator_engine")
+        .selected_text(selected.selection_name(*blep_method, *wavetable_bank))
+        .show_ui(ui, |ui| {
+            for &(_, candidate) in OscillatorEngineType::ALL {
+                for &method in candidate.blep_methods() {
+                    if ui
+                        .selectable_label(
+                            *selected == candidate && *blep_method == method,
+                            method.name(),
+                        )
+                        .clicked()
+                    {
+                        *selected = candidate;
+                        *blep_method = method;
+                        engine.set_oscillator_engine(candidate);
+                        engine.set_blep_method(method);
+                        ui.close();
+                    }
+                }
+                for &(_, bank) in candidate.wavetable_banks() {
+                    if ui
+                        .selectable_label(
+                            *selected == candidate && *wavetable_bank == bank,
+                            bank.name(),
+                        )
+                        .clicked()
+                    {
+                        *selected = candidate;
+                        *wavetable_bank = bank;
+                        engine.set_wavetable_bank(bank);
+                        engine.set_oscillator_engine(candidate);
+                        ui.close();
+                    }
+                }
+                if candidate.blep_methods().is_empty()
+                    && candidate.wavetable_banks().is_empty()
+                    && ui
+                        .selectable_label(*selected == candidate, candidate.name())
+                        .clicked()
+                {
+                    *selected = candidate;
+                    engine.set_oscillator_engine(candidate);
+                    ui.close();
+                }
+            }
+        });
+}
+
+fn wave_selector_cell(
+    ui: &mut egui::Ui,
+    waveform: &mut u8,
+    enabled: &mut bool,
+    waveform_param: ParamId,
+    enabled_param: ParamId,
+    engine: &SynthEngineControl,
+) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(WAVE_CELL_W, CONTROL_CELL_H),
+        egui::Layout::top_down(egui::Align::LEFT),
+        |ui| {
+            egui::Grid::new(ui.id().with("wave_selector"))
+                .num_columns(2)
+                .spacing(egui::vec2(4.0, 4.0))
+                .show(ui, |ui| {
+                    for (index, name) in ["Saw", "Saw+Tri", "Triangle", "Pulse"].iter().enumerate()
+                    {
+                        if framed_selectable_sized(
+                            ui,
+                            WAVE_BUTTON_SIZE,
+                            *waveform as usize == index,
+                            *name,
+                        )
+                        .clicked()
+                        {
+                            *waveform = index as u8;
+                            *enabled = true;
+                            engine.set_param(enabled_param, 1.0);
+                            engine.set_param(waveform_param, index as f32);
+                        }
+                        if index % 2 == 1 {
+                            ui.end_row();
+                        }
+                    }
+                });
+        },
+    );
+}
+
+fn linked_glide_knob(
+    ui: &mut egui::Ui,
+    layer: &mut LayerPatch,
+    engine: &SynthEngineControl,
+) {
+    let mode = layer.glide_mode;
+    let mut glide = (layer.osc1.glide + layer.osc2.glide) * 0.5;
+    if linked_param_knob_f32_custom(
+        ui,
+        || {
+            if mode.is_fixed_time() {
+                "Time".into()
+            } else {
+                "Rate".into()
+            }
+        },
+        format_glide_display,
+        &mut glide,
+        0.0..=1.0,
+        0.0,
+        [ParamId::Osc1Glide, ParamId::Osc2Glide],
+        engine,
+    ) {
+        layer.osc1.glide = glide;
+        layer.osc2.glide = glide;
+    }
+}
+
+fn format_glide_display(amount: f32) -> String {
+    let seconds = glide_seconds(amount);
+    if seconds < 1.0 {
+        format!("{:.0}\u{a0}ms", seconds * 1000.0)
+    } else {
+        format!("{:.2}\u{a0}s", seconds)
+    }
+}

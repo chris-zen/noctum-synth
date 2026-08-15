@@ -1,25 +1,26 @@
 use eframe::egui;
 use parking_lot::Mutex;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use synth_core::{
-    BankId, LayerId, LayerTarget, OscillatorEngineType, Patch, SequencerFeedback,
     dsp::{FilterType, SawMethod},
+    BankId, LayerId, LayerTarget, OscillatorEngineType, Patch, SequencerFeedback,
 };
 
 use crate::{
     audio::AudioManager,
     config::Config,
-    engine::{AudioMetrics, SynthEngineBridge},
-    midi::MidiInputManager,
+    engine::{AudioMetrics, MidiUiUpdate, SynthEngineBridge},
+    midi::{self, MidiInputManager},
+    patch_store::PatchManager,
     ui::{
-        analysis::{self, AnalysisState, config::AnalysisConfig},
-        params_view,
-        params_view::{PatchManager, UiState},
+        analysis::{self, config::AnalysisConfig, AnalysisState},
+        params::{self, ParamsState},
         sequencer_view::SequencerViewState,
-        settings_view,
-        settings_view::{AudioBaseline, MidiInputEntry},
+        settings_view::{self, AudioBaseline, MidiInputEntry},
         viewport::{DeferredViewport, RootViewport},
     },
 };
@@ -44,7 +45,7 @@ pub struct App {
     pub analysis: Arc<Mutex<AnalysisState>>,
     pub analysis_viewport: DeferredViewport,
     pub main_viewport: RootViewport,
-    pub ui_state: UiState,
+    pub params_state: ParamsState,
     pub sequencer_state: SequencerViewState,
     pub patch: Patch,
     pub edit_layer: LayerId,
@@ -117,18 +118,17 @@ impl App {
         }
 
         let mut patch_mgr = PatchManager::new();
-        let mut ui_state = UiState::default();
+        let mut params_state = ParamsState::default();
         let (oscillator_engine, blep_method, wavetable_bank) =
             restore_oscillator_selection(&config);
-        ui_state.oscillator_engine = oscillator_engine;
-        ui_state.blep_method = blep_method;
-        ui_state.wavetable_bank = wavetable_bank;
+        params_state.oscillator_engine = oscillator_engine;
+        params_state.blep_method = blep_method;
+        params_state.wavetable_bank = wavetable_bank;
         let mut patch = Patch::default();
         if let Some((restored, loaded_name, baseline, save_name)) = patch_mgr.load_autosave() {
-            patch_mgr.restore_autosave_metadata(loaded_name, baseline, save_name, &restored);
+            patch_mgr.restore_autosave_metadata(loaded_name, baseline, save_name);
             patch = restored;
         }
-        ui_state.apply_from_patch(&patch.layer_a);
         let muted = config.muted;
         engine.control.load_program_respecting_mute(&patch, muted);
         engine.control.set_blep_method(blep_method);
@@ -148,7 +148,7 @@ impl App {
                 config.analysis_viewport,
             ),
             main_viewport: RootViewport::from_config(config.main_viewport),
-            ui_state,
+            params_state,
             sequencer_state: SequencerViewState::default(),
             patch,
             edit_layer: LayerId::A,
@@ -176,7 +176,6 @@ impl App {
         if applied.error.is_none() {
             self.config.settings.sample_rate = applied.sample_rate_setting;
             self.audio_baseline = AudioBaseline::from_settings(&self.config.settings);
-            self.sync_current_layer();
             self.engine.control.all_notes_off();
             self.engine.control.reload_program_preserving_edit(
                 &self.patch,
@@ -186,7 +185,7 @@ impl App {
             if !self.muted {
                 self.engine
                     .control
-                    .set_master_volume_audio_only(self.ui_state.master_volume);
+                    .set_master_volume_audio_only(self.params_state.master_volume);
             }
             self.engine
                 .control
@@ -196,13 +195,13 @@ impl App {
                 .set_filter_type(*self.filter_type.lock());
             self.engine
                 .control
-                .set_oscillator_engine(self.ui_state.oscillator_engine);
+                .set_oscillator_engine(self.params_state.oscillator_engine);
             self.engine
                 .control
-                .set_blep_method(self.ui_state.blep_method);
+                .set_blep_method(self.params_state.blep_method);
             self.engine
                 .control
-                .set_wavetable_bank(self.ui_state.wavetable_bank);
+                .set_wavetable_bank(self.params_state.wavetable_bank);
             self.engine
                 .control
                 .set_midi_clock_mode(self.config.settings.midi_clock_mode);
@@ -218,42 +217,25 @@ impl App {
         self.config.filter_type = *self.filter_type.lock();
         self.config.muted = self.muted;
         self.config.input_enabled = self.engine.control.input_enabled();
-        self.config.settings.oscillator_engine_id = self.ui_state.oscillator_engine.id().to_owned();
-        self.config.settings.wavetable_bank_id = self.ui_state.wavetable_bank.id().to_owned();
-        self.config.settings.blep_method_id = Some(self.ui_state.blep_method.id().to_owned());
+        self.config.settings.oscillator_engine_id = self.params_state.oscillator_engine.id().to_owned();
+        self.config.settings.wavetable_bank_id = self.params_state.wavetable_bank.id().to_owned();
+        self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
         self.config.save();
-        self.sync_current_layer();
         self.patch_mgr.save_program_autosave(&self.patch);
     }
 
-    fn sync_current_layer(&mut self) {
-        self.ui_state
-            .write_to_patch(self.patch.layer_mut(self.edit_layer));
-    }
-
-    fn select_edit_layer(&mut self, layer: LayerId) {
-        if layer == self.edit_layer {
-            return;
-        }
-        self.sync_current_layer();
-        self.edit_layer = layer;
-        self.ui_state.apply_from_patch(self.patch.layer(layer));
-    }
-
-    fn apply_midi_ui_update(&mut self, update: crate::engine::MidiUiUpdate) {
-        use crate::engine::MidiUiUpdate;
+    fn apply_midi_ui_update(&mut self, update: MidiUiUpdate) {
         match update {
             MidiUiUpdate::Program(program) => {
                 self.patch = *program;
                 self.edit_layer = LayerId::A;
-                self.ui_state.apply_from_patch(&self.patch.layer_a);
             }
             MidiUiUpdate::EditLayer(layer) => self.select_edit_layer(layer),
             MidiUiUpdate::LayerMode(mode) => self.patch.mode = mode,
             MidiUiUpdate::SplitPoint(split_point) => self.patch.set_split_point(split_point),
             MidiUiUpdate::MasterVolume(volume) => {
                 if !self.muted {
-                    self.ui_state.master_volume = volume.clamp(0.0, 1.0);
+                    self.params_state.master_volume = volume.clamp(0.0, 1.0);
                 }
             }
             MidiUiUpdate::Param {
@@ -266,13 +248,6 @@ impl App {
                     LayerTarget::Explicit(layer) => layer,
                 };
                 self.patch.layer_mut(layer).set_param(param, value);
-                if layer == self.edit_layer {
-                    self.ui_state.apply_midi_update(MidiUiUpdate::Param {
-                        target,
-                        param,
-                        value,
-                    });
-                }
             }
             MidiUiUpdate::Modulation {
                 target,
@@ -286,13 +261,6 @@ impl App {
                 self.patch
                     .layer_mut(layer)
                     .set_modulation_param(route, parameter);
-                if layer == self.edit_layer {
-                    self.ui_state.apply_midi_update(MidiUiUpdate::Modulation {
-                        target,
-                        route,
-                        parameter,
-                    });
-                }
             }
             MidiUiUpdate::Sequence { target, update } => {
                 let layer = match target {
@@ -300,12 +268,15 @@ impl App {
                     LayerTarget::Explicit(layer) => layer,
                 };
                 self.patch.layer_mut(layer).sequence.apply(update);
-                if layer == self.edit_layer {
-                    self.ui_state
-                        .apply_midi_update(MidiUiUpdate::Sequence { target, update });
-                }
             }
         }
+    }
+
+    fn select_edit_layer(&mut self, layer: LayerId) {
+        if layer == self.edit_layer {
+            return;
+        }
+        self.edit_layer = layer;
     }
 }
 
@@ -332,9 +303,6 @@ impl eframe::App for App {
             match feedback {
                 SequencerFeedback::StepChanged { layer, step, value } => {
                     self.patch.layer_mut(layer).sequence.poly.steps[usize::from(step)] = value;
-                    if layer == self.edit_layer {
-                        self.ui_state.sequence.poly.steps[usize::from(step)] = value;
-                    }
                 }
                 SequencerFeedback::RecordOverflow { layer, cursor } => {
                     eprintln!("Layer {layer:?} sequencer record overflow at step {cursor}");
@@ -358,7 +326,15 @@ impl eframe::App for App {
             .drain_midi_program_imports(|program| imports.push(program));
         let mut saved_any = false;
         for program in imports {
-            match self.patch_mgr.save_midi_program(&program) {
+            let Some(name) = midi::midi_program_import_name(&program) else {
+                eprintln!(
+                    "Failed to import bank {} program {}: unsupported library slot",
+                    program.bank(),
+                    program.program()
+                );
+                continue;
+            };
+            match self.patch_mgr.write_patch(&name, program.patch()) {
                 Ok(path) => {
                     saved_any = true;
                     eprintln!(
@@ -452,9 +428,9 @@ impl eframe::App for App {
                     self.engine.view.sequencer_playback_status(LayerId::A),
                     self.engine.view.sequencer_playback_status(LayerId::B),
                 ];
-                params_view::show(
+                params::show(
                     ui,
-                    &mut self.ui_state,
+                    &mut self.params_state,
                     &mut self.patch,
                     &mut self.edit_layer,
                     playback_status,
@@ -467,8 +443,6 @@ impl eframe::App for App {
                     self.config.settings.midi_output_port.as_deref(),
                     &mut self.muted,
                 );
-                self.ui_state
-                    .write_to_patch(self.patch.layer_mut(self.edit_layer));
             }
             Tab::Sequencer => {
                 let status = [
@@ -476,25 +450,17 @@ impl eframe::App for App {
                     self.engine.view.sequencer_playback_status(LayerId::B),
                 ];
                 let layer_playback = self.engine.view.layer_playback_status();
-                let layer_changed = crate::ui::sequencer_view::show(
+                crate::ui::sequencer_view::show(
                     ui,
                     &mut self.sequencer_state,
                     &mut self.patch,
                     &mut self.edit_layer,
-                    &mut self.ui_state,
                     &self.engine.control,
                     layer_playback,
                     status,
                 );
-                if layer_changed {
-                    self.ui_state
-                        .apply_from_patch(self.patch.layer(self.edit_layer));
-                } else {
-                    self.ui_state.sequence = self.patch.layer(self.edit_layer).sequence;
-                }
             }
             Tab::Settings => {
-                self.sync_current_layer();
                 let applied = self.audio_manager.applied();
                 let filter_type = *self.filter_type.lock();
                 settings_view::show(

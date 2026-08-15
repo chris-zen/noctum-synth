@@ -4,6 +4,7 @@ mod audio;
 mod config;
 mod engine;
 mod midi;
+mod patch_store;
 mod ui;
 
 use crate::{

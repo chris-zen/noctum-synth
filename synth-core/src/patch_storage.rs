@@ -13,7 +13,7 @@ use crate::{
 pub const PATCH_RECORD_SIZE: usize = 3072;
 
 const MAGIC: [u8; 4] = *b"ASPG";
-const VERSION: u8 = 2;
+const VERSION: u8 = 3;
 const HEADER_LEN: usize = 12;
 const PARAM_COUNT: usize = PARAM_IDS.len();
 const SEQUENCE_PAYLOAD_LEN: usize =
@@ -84,7 +84,8 @@ impl PatchRecord {
         if input[..4] != MAGIC {
             return Err(PatchRecordError::InvalidMagic);
         }
-        if input[4] != VERSION {
+        let version = input[4];
+        if version != VERSION && version != 2 {
             return Err(PatchRecordError::UnsupportedVersion);
         }
         if usize::from(input[5]) != PARAM_COUNT {
@@ -116,12 +117,24 @@ impl PatchRecord {
         if cursor.position() != PAYLOAD_LEN {
             return Err(PatchRecordError::InvalidLength);
         }
-        Ok(Patch::new(layer_a, layer_b, mode, split_point))
+        let mut patch = Patch::new(layer_a, layer_b, mode, split_point);
+        if version == 2 {
+            migrate_shape_mod_v2_to_v3(&mut patch);
+        }
+        Ok(patch)
     }
 
     pub fn is_erased(input: &[u8; PATCH_RECORD_SIZE]) -> bool {
         input.iter().all(|byte| *byte == 0xff)
     }
+}
+
+fn migrate_shape_mod_v2_to_v3(patch: &mut Patch) {
+    const SCALE: f32 = 99.0 / 100.0;
+    patch.layer_a.osc1.shape_mod *= SCALE;
+    patch.layer_a.osc2.shape_mod *= SCALE;
+    patch.layer_b.osc1.shape_mod *= SCALE;
+    patch.layer_b.osc2.shape_mod *= SCALE;
 }
 
 fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), PatchRecordError> {
@@ -600,6 +613,20 @@ mod tests {
                 .iter()
                 .all(|byte| *byte == 0xff)
         );
+    }
+
+    #[test]
+    fn version_2_record_migrates_shape_mod_onto_percent_scale() {
+        let mut old_patch = Patch::default();
+        old_patch.layer_a.osc1.shape_mod = 50.0 / 99.0;
+        old_patch.layer_a.osc2.shape_mod = 1.0;
+        let mut record = [0; PATCH_RECORD_SIZE];
+        PatchRecord::encode(&old_patch, &mut record).unwrap();
+        record[4] = 2;
+
+        let decoded = PatchRecord::decode(&record).unwrap();
+        assert_close(0.5, decoded.layer_a.osc1.shape_mod);
+        assert_close(0.99, decoded.layer_a.osc2.shape_mod);
     }
 
     #[test]
