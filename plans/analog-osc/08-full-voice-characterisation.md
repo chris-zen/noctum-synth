@@ -1,7 +1,7 @@
 # Full-Voice Characterisation Programme
 
-**Order:** 08 · **Depends on:** plans 06–07 · **State:** `[ ]` planned; the
-static oscillator protocol used as its host proof is complete.
+**Order:** 08 · **Depends on:** plans 06–07 · **State:** `[~]` Tier A software
+and live rehearsals complete; scarce-hardware session remains open.
 
 ## DSP background
 
@@ -45,6 +45,42 @@ for that project. Do not fork per-synth protocol crates.
 | Sequential Prophet Rev2 | First hardware example (NRPN/SysEx adapter). |
 | Peak, Prophet-5 HW, … | Same protocol catalog once adapters exist. |
 
+## Implementation status (2026-08-15)
+
+- [x] Shared Tier A protocol IDs, deterministic case matrices, CLI project
+  creation, target-capability rejection, dry runs, and simulated matrix tests.
+- [x] `rev2-v1` and `pro2-v1` NRPN adapters with explicit identity,
+  capabilities, reset/panic/session preparation, exact-port host routing, and
+  native-value provenance.
+- [x] Tier A JSON extraction with project/adapter/protocol fingerprints, WAV
+  checksums, native control values, measurement tables, diagnostic fits, and
+  residuals; oscillator-static retains its NPZ/JSON extractor.
+- [x] Time-boxed Pro 2 operator pack:
+  [`synth-capture/docs/pro2-v1-session.md`](../../synth-capture/docs/pro2-v1-session.md).
+- [x] Automate deterministic chain-loopback impulse/sweep playback,
+  synchronization, exact-reference provenance, latency measurement, and
+  complex sweep deconvolution in hardware-independent tests; a live 96 kHz
+  BlackHole route also passed capture, verify, and extraction.
+- [x] Rehearse the full-duplex chain-loopback route twice through a Scarlett
+  16i16 4th Gen at 96 kHz; both runs verify/extract cleanly and transfer
+  magnitude agrees within 0.033 dB.
+- [x] Arturia live science-path smoke for every newly implemented protocol its
+  revision-7 map can exercise: cutoff 65/65, resonance 51/51, and amp envelope
+  68/68, with clean verify/extract. Evidence:
+  [`synth-capture/docs/plan08-arturia-live-smoke.md`](../../synth-capture/docs/plan08-arturia-live-smoke.md).
+- [x] Rev2-self live MIDI/adapter smoke at 96 kHz for the minimum-day protocols
+  intended for the Pro 2 booking: 12/12 bounded takes captured and verified
+  through `synth-app`; evidence:
+  [`synth-capture/docs/plan08-rev2-self-live-smoke.md`](../../synth-capture/docs/plan08-rev2-self-live-smoke.md).
+- [ ] Run the Pro 2 unit session. No physical-unit measurements are claimed by
+  this implementation status.
+
+Current extractor caveats are deliberate and must stay in derived-data claims:
+filter-envelope timing is inferred from a 5 ms RMS amplitude proxy and envelope
+extremes can be censored by the fixed capture window. Chain-loopback reports a
+deconvolved, latency-compensated transfer function and now has repeatable live
+converter evidence for the documented Scarlett route.
+
 ## Goals and non-goals
 
 Goals:
@@ -63,6 +99,31 @@ Non-goals:
 - Conflating software and hardware targets.
 - Replacing research fitting plans (03, 04, 07, 09, …); those consume derived
   artifacts, they do not define capture protocols here.
+
+## How captured data enters the synth
+
+Capture output is evidence, not an automatically installed model:
+
+1. Source WAVs and project metadata remain the immutable, checksummed record of
+   the named target and unit.
+2. Protocol extractors turn those recordings into attributable measurement
+   tables: cycles/harmonics, raw-control-to-physical-value points, envelope
+   landmarks, LFO rates, and interface diagnostics.
+3. A protocol-specific research fitter selects an appropriate physical or
+   perceptual model and validates it against held-out measurements. The generic
+   linear fits in Tier A summaries are diagnostics only.
+4. Candidate tables or coefficients are evaluated through the `synth-core`
+   research harness against the derived measurements and residual gates.
+5. Promotion into a production oscillator, filter, envelope, or modulation
+   implementation is a separate reviewed change. Capture never rewrites
+   `synth-core` automatically.
+
+The static-oscillator path already has a consumer: `synth-tools wavetable_bank`
+turns extracted cycles into a measured bank and generated `synth-core` profile.
+The new Tier A filter, envelope, pitch, resonance, PWM, and LFO summaries do not
+yet have production fitters; until those consumers and held-out validations
+exist, they are characterised measurements rather than finished emulation
+parameters.
 
 ## Architecture
 
@@ -83,7 +144,8 @@ CaptureProtocol      ─┼─→ runner / audio / project ─→ extractor (per
 
 ## Protocol catalog
 
-Each protocol below is a planned `CaptureProtocol` (+ matching extractor).
+Each Tier A protocol below is an implemented `CaptureProtocol` with a matching
+extractor; Tier B/C remain planned.
 Wall times assume 96 kHz float capture, ~250 ms settle, and typical Rev2-like
 MIDI latency. Treat them as planning budgets, not SLAs.
 
@@ -94,8 +156,8 @@ Column meanings:
 
 ### Tier A — required before first hardware day
 
-Ship software, `--dry-run`, simulated tests, and at least one live smoke
-(Arturia and/or Rev2) before booking hardware for Tier A.
+Software, `--dry-run`, and simulated tests are complete. At least one live smoke
+(Arturia and/or Rev2) remains required before booking hardware for Tier A.
 
 | Protocol ID | Measures | Stimulus / MIDI | Takes (approx.) | Wall | Validation (sketch) | Extractor outputs | Depends on |
 | --- | --- | --- | ---: | ---: | --- | --- | --- |
@@ -182,8 +244,8 @@ drift protocol, and modulation-depth spots.
 All of the following must pass simulated tests and `--dry-run`, plus at least
 one live smoke on Arturia and/or Rev2:
 
-1. **Plan 07 host proven** — Arturia oscillator-static acceptance and Phase 6
-   extraction, recorded in the status section of
+1. **Plan 07 host proven** — Arturia oscillator-static acceptance and extraction
+   closeout, recorded in the status section of
    [`07-automated-synth-reference-capture.md`](07-automated-synth-reference-capture.md).
 2. **Hardware target adapter** for the booked instrument (Rev2 first): prefer
    NRPN for continuous controls, fall back to CC only when needed, full
@@ -201,6 +263,13 @@ one live smoke on Arturia and/or Rev2:
 
 Do not book a scarce Prophet day until gates 1–5 are green for the protocols
 you intend to run that day. Tier B software may land between sessions.
+
+Status at the implementation checkpoint: gate 1 is green from Plan 07, gates
+2–4 are green in simulation and live software rehearsal, and the applicable
+Arturia science-path and Rev2-self adapter smokes are green. Gate 5 has a
+concrete Pro 2 checklist, a rehearsed Rev2 MIDI workflow, and a repeated
+physical Scarlett audio route. The actual Pro 2 unit session remains open;
+no physical-unit measurements are claimed.
 
 ## Relation to existing plans
 
@@ -233,5 +302,7 @@ you intend to run that day. Tier B software may land between sessions.
 - Drift/calibration (WIP): `plans/analog-osc/15-drift-variation-and-calibration.md`
 - Sequential Prophet Rev2 User's Guide (MIDI/NRPN):
   <https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf>
+- DSI Pro 2 Operation Manual 1.2 (MIDI/NRPN):
+  <https://www.sequential.com/wp-content/uploads/2017/04/Pro-2-Operation-Manual-1.2.pdf>
 - Arturia Prophet V manual (software rehearsal only):
   <https://downloads.arturia.net/products/prophet-v/manual/Prophet_V_Manual_3_0_0_EN.pdf>

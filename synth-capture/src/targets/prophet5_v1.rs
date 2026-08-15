@@ -143,24 +143,11 @@ impl SynthTarget for Prophet5V1 {
     }
 
     fn capabilities(&self) -> TargetCapabilities {
-        TargetCapabilities {
-            oscillators: vec![OscillatorId::One, OscillatorId::Two],
-            waveforms: vec![
-                OscillatorWaveform::Saw,
-                OscillatorWaveform::Triangle,
-                OscillatorWaveform::Pulse,
-            ],
-            min_midi_note: MidiNote::try_new(0).expect("0 is valid"),
-            max_midi_note: MidiNote::try_new(127).expect("127 is valid"),
-            supports_silence: true,
-        }
+        capabilities()
     }
 
     fn audio_requirements(&self) -> AudioRequirements {
-        AudioRequirements {
-            required_sample_rate_hz: Some(REQUIRED_SAMPLE_RATE_HZ),
-            require_native_float32: true,
-        }
+        audio_requirements()
     }
 
     fn operator_setup_steps(&self) -> Vec<OperatorSetupStep> {
@@ -297,7 +284,20 @@ impl SynthTarget for Prophet5V1 {
             ParameterSetting::MasterLevel(level) => {
                 self.cc(midi, "master_level", unit_to_cc(*level))
             }
-            ParameterSetting::NoiseLevel(_)
+            ParameterSetting::NoiseLevel(level) => self.cc(midi, "noise_level", unit_to_cc(*level)),
+            ParameterSetting::FilterCutoffNormalized(value) => {
+                self.cc(midi, "filter_cutoff", unit_to_cc(*value))
+            }
+            ParameterSetting::FilterResonance(value) => {
+                self.cc(midi, "filter_resonance", unit_to_cc(*value))
+            }
+            ParameterSetting::AmplifierEnvelope(envelope) => {
+                self.cc(midi, "amp_attack", unit_to_cc(envelope.attack))?;
+                self.cc(midi, "amp_decay", unit_to_cc(envelope.decay))?;
+                self.cc(midi, "amp_sustain", unit_to_cc(envelope.sustain))?;
+                self.cc(midi, "amp_release", unit_to_cc(envelope.release))
+            }
+            ParameterSetting::OscillatorFineTune { .. }
             | ParameterSetting::OscillatorLevel {
                 oscillator: OscillatorId::One,
                 ..
@@ -305,14 +305,14 @@ impl SynthTarget for Prophet5V1 {
             | ParameterSetting::OscillatorTuneSemitones { .. }
             | ParameterSetting::OscillatorKeyboardTracking { .. }
             | ParameterSetting::OscillatorLowFrequencyMode { .. }
-            | ParameterSetting::FilterCutoffNormalized(_)
-            | ParameterSetting::FilterResonance(_)
             | ParameterSetting::FilterEnvelopeAmount(_)
-            | ParameterSetting::AmplifierEnvelope(_)
             | ParameterSetting::FilterEnvelope(_)
             | ParameterSetting::UnisonEnabled(_)
             | ParameterSetting::OscillatorSyncEnabled(_)
-            | ParameterSetting::VoiceDispersion(_) => Err(TargetError::UnsupportedParameter(
+            | ParameterSetting::VoiceDispersion(_)
+            | ParameterSetting::LfoRate { .. }
+            | ParameterSetting::LfoDepth { .. }
+            | ParameterSetting::LfoDestination { .. } => Err(TargetError::UnsupportedParameter(
                 "parameter is owned by reset() for prophet5-v1",
             )),
         }
@@ -358,6 +358,46 @@ impl SynthTarget for Prophet5V1 {
             reset_settle: DurationSecs::try_new(0.250).expect("0.250 is valid"),
             parameter_settle: DurationSecs::try_new(0.250).expect("0.250 is valid"),
         }
+    }
+}
+
+pub fn capabilities() -> TargetCapabilities {
+    TargetCapabilities {
+        // Oscillator 1 participates in reset/mix neutralization, but the
+        // revision-7 capture mapping deliberately characterises oscillator 2.
+        oscillators: vec![OscillatorId::Two],
+        waveforms: vec![
+            OscillatorWaveform::Saw,
+            OscillatorWaveform::Triangle,
+            OscillatorWaveform::Pulse,
+        ],
+        min_midi_note: MidiNote::try_new(0).expect("0 is valid"),
+        max_midi_note: MidiNote::try_new(127).expect("127 is valid"),
+        supports_silence: true,
+        pitch_control: false,
+        pulse_width_sweep: None,
+        filter_control: true,
+        amplifier_envelope_control: true,
+        filter_envelope_control: false,
+        lfo_control: false,
+    }
+}
+
+pub fn audio_requirements() -> AudioRequirements {
+    AudioRequirements {
+        required_sample_rate_hz: Some(REQUIRED_SAMPLE_RATE_HZ),
+        require_native_float32: true,
+    }
+}
+
+pub fn native_value(setting: &ParameterSetting) -> Option<u16> {
+    match setting {
+        ParameterSetting::NoiseLevel(value)
+        | ParameterSetting::FilterCutoffNormalized(value)
+        | ParameterSetting::FilterResonance(value)
+        | ParameterSetting::MasterLevel(value) => Some(u16::from(unit_to_cc(*value))),
+        ParameterSetting::AmplifierEnvelope(_) => None,
+        _ => None,
     }
 }
 

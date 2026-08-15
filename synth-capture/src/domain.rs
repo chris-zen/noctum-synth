@@ -382,6 +382,35 @@ impl fmt::Display for OscillatorWaveform {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LfoId {
+    One,
+    Two,
+    Three,
+    Four,
+}
+
+impl fmt::Display for LfoId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::One => write!(f, "lfo1"),
+            Self::Two => write!(f, "lfo2"),
+            Self::Three => write!(f, "lfo3"),
+            Self::Four => write!(f, "lfo4"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LfoDestination {
+    Off,
+    Pitch,
+    FilterCutoff,
+    PulseWidth,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EnvelopeSetting {
     pub attack: UnitInterval,
@@ -409,6 +438,10 @@ pub enum ParameterSetting {
         oscillator: OscillatorId,
         semitones: i16,
     },
+    OscillatorFineTune {
+        oscillator: OscillatorId,
+        normalized: BipolarUnit,
+    },
     OscillatorKeyboardTracking {
         oscillator: OscillatorId,
         enabled: bool,
@@ -427,6 +460,18 @@ pub enum ParameterSetting {
     OscillatorSyncEnabled(bool),
     VoiceDispersion(UnitInterval),
     MasterLevel(UnitInterval),
+    LfoRate {
+        lfo: LfoId,
+        normalized: UnitInterval,
+    },
+    LfoDepth {
+        lfo: LfoId,
+        normalized: UnitInterval,
+    },
+    LfoDestination {
+        lfo: LfoId,
+        destination: LfoDestination,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -477,6 +522,12 @@ pub struct CaptureCase {
     pub permitted_pitch_error_cents: PitchErrorCents,
     pub role: ScientificRole,
     pub tags: CaseTags,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_off_offset: Option<DurationSecs>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rms_floor_dbfs: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peak_floor_dbfs: Option<f32>,
 }
 
 fn require_finite(field: &'static str, value: f32) -> Result<(), DomainError> {

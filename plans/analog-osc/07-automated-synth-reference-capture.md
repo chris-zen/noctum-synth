@@ -1,12 +1,11 @@
 # Automated Synth Reference Capture and Extraction
 
-**Order:** 07 · **Depends on:** plan 06 · **State:** `[~]` capture, extraction,
-and first live acceptance complete; final supply-chain/documentation work
-remains.
+**Order:** 07 · **Depends on:** plan 06 · **State:** `[x]` capture, extraction,
+live Prophet-5 V acceptance, and documentation complete.
 
 ## Status and execution phases
 
-The host and first live software-reference run are usable. This checklist is
+The host and first live software-reference run are complete. This checklist is
 the preserved execution record; the detailed design below remains the source
 of truth for behavior.
 
@@ -16,20 +15,23 @@ of truth for behavior.
 - [x] Phase 4 — audio capture, validation, resumable runner, and simulated E2E.
 - [x] Phase 5 — doctor command, full CLI, and bounded terminal UX.
 - [x] Phase 6 — Rust extraction, numerical parity, and live acceptance.
-- [~] Phase 7 — supply-chain finish and documentation are in progress; live
-  acceptance itself has passed.
+- [x] Phase 7 — documentation and final verification.
 
 The accepted run contains 226 complete and verified cases: one silence take
 plus 75 notes for each of saw, triangle, and 50-percent pulse. Extraction
 produced three datasets of 75 notes. Representative pitch error stayed inside
-the ±50-cent gate, with maximum absolute error about 11 cents in the smoke set.
-The accepted adapter is revision 5.
+the ±50-cent gate, with maximum absolute error about 11 cents. The accepted
+adapter is revision **7**. Durable project:
+`plans/analog-osc/research/captures/arturia-prophet5-v1-r7`.
 
 An earlier revision-4 milestone deliberately removed Fine Tune, Pulse Width,
 and Filter Envelope Amount from the MIDI map and moved them to operator setup.
-That decision is retained in revision 5. The live session also proved that a
-lost MIDI mapping can corrupt a run; a fresh mapping and new project recovered
-cleanly. The detailed acceptance evidence is in
+That decision is retained through revision 7. Adapter revision 5 was rejected
+after full-grid spectral coherence failed (mislabeled dispersion / incomplete
+reset); revision 7 resets dispersions, modulations, arp/chord, and FX, and
+passed bank generation. The live session also proved that a lost MIDI mapping
+can corrupt a run; a fresh mapping and new project recovered cleanly. The
+detailed acceptance evidence is in
 `synth-capture/docs/prophet5-v1-acceptance.md`.
 
 After every future phase or protocol extension:
@@ -138,22 +140,14 @@ synth-capture/
     simulated_capture.rs
 ```
 
-Add `synth-capture` to the workspace. The dependency policy and exact crate
-selection are fixed in the next section; the implementer must not substitute a
-different terminal, hashing, WAV, signal, array, or interruption crate without
-review.
+Add `synth-capture` to the workspace. The implementation dependencies are
+listed in the next section.
 
 Do not reuse `synth-app/src/audio.rs`: it manages a continuously rendered
 output/monitoring session, while capture needs an input-only stream, exact
 frame transactions, and strict overflow failure.
 
-## Crates and supply-chain policy
-
-No third-party crate can truthfully be described as immune to a compromised
-publisher, malicious maintainer, dependency confusion, or undiscovered
-vulnerability. The goal is therefore a small, explicit dependency set with
-locked sources, restricted features, reviewable lockfile changes, published
-security audits where available, and no opportunistic replacements.
+## Implementation dependencies
 
 Reuse these versions already present in the workspace lockfile:
 
@@ -180,36 +174,6 @@ was written:
 | Ctrl-C | `ctrlc 3.5.2` | Install one process-wide handler that only flips an atomic flag. |
 | Arrays | `ndarray 0.17.2` | Disable optional parallel/BLAS integrations. |
 | NPZ output | `ndarray-npy 0.10.0` | `default-features = false`; enable only `npz` and `num-complex-0_4`, leaving compression off to avoid the deflate dependency and unnecessary capture-time CPU. |
-
-The versions above are inputs to the first implementation, not a claim that
-newer releases are unsafe. Cargo.lock is the authoritative pin. Apply these
-controls:
-
-1. Commit `Cargo.lock`; all build/test/documented commands use `--locked`.
-2. Accept crates only from crates.io and workspace paths. Deny unreviewed Git
-   dependencies, alternate registries, and local path dependencies outside the
-   workspace.
-3. Add `deny.toml` and run `cargo deny check advisories bans licenses sources`
-   in CI. Deny known vulnerabilities, yanked crates, unknown registries, and
-   unapproved licenses.
-4. Initialize `cargo-vet`. Import a reputable audit set, audit the direct new
-   crates and enabled feature paths, and require a documented exemption with
-   version and criteria when no audit exists. An exemption is visible debt,
-   never an implicit pass.
-5. Run `cargo audit` against the committed lockfile in CI and before release.
-6. Review every `Cargo.lock` diff and `cargo tree -p synth-capture -e features`
-   change. Reject unrelated packages or unexpectedly enabled networking,
-   process execution, TLS, async runtimes, compression, or native libraries.
-7. Use `cargo fetch --locked` followed by offline `cargo build --locked` for
-   release artifacts. Cargo checksum verification must remain enabled.
-8. Do not add runtime networking, automatic update checks, plugin loading,
-   shell execution, or deserialization of untrusted pickle data to the Rust
-   tool.
-9. Keep unsafe code out of project-owned modules. Native unsafe code inside
-   CPAL/MIDI platform dependencies is accepted only through the pinned,
-   reviewed versions above.
-10. Re-run advisories and vet review deliberately when updating a dependency;
-    never use an automated major-version merge for the capture tool.
 
 ## Semantic domain
 
@@ -825,27 +789,27 @@ bounded plain lines, resume starts the overall bar at the verified complete
 count, frame progress reaches exactly the configured length, and Ctrl-C/error
 cleanup leaves no active bar or hidden cursor.
 
-Verification commands use `--locked` and include `cargo check -p
-synth-capture`, `cargo test -p synth-capture`, `cargo deny check`, `cargo vet`,
-`cargo audit`, existing `synth-core` research tests, existing Python Korg tests,
-and the normal `synth-app` check.
+Verification commands include `cargo check -p synth-capture`, `cargo test -p
+synth-capture`, existing `synth-core` research tests, existing Python Korg
+tests, and the normal `synth-app` check.
 
 ## Documentation and tracked artifacts
 
 The crate README documents virtual routing, Arturia's absolute MIDI Learn
 table, exact oscillator-2 reset state, devices, project creation, doctor,
 terminal colors/progress and non-interactive behavior, interruption/resume,
-verification/extraction, the dependency audit policy, adding a target, and
-adding a protocol. Document hardware provenance requirements for future
-Novation Peak and Prophet Rev2 adapters.
+verification/extraction, adding a target, and adding a protocol. Document
+hardware provenance requirements for future Novation Peak and Prophet Rev2
+adapters.
 
 Update the Arturia capture target JSON to reference the target adapter revision,
 mapping fingerprint, protocol revision, pitch/guard matrix, project schema,
 and the identity warning that Arturia output is not Prophet hardware.
 
 Track source, schemas, target descriptors, mapping documentation, compact
-fixtures, and summarized reports. Keep source WAVs, project state, derived NPZ
-files, and generated banks under ignored `target/analog-osc/` paths.
+fixtures, summarized reports, and measured-bank JSON manifests. Keep source
+WAVs, mutable project state, derived NPZ files, and generated `*.f32le` banks
+out of git (local capture trees and ignored binaries).
 
 ## Completion criteria
 

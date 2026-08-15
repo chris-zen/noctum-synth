@@ -10,7 +10,9 @@ use cpal::{
 };
 use rtrb::{Consumer, Producer, RingBuffer};
 
-use crate::audio::{AudioCounters, AudioError, AudioFormat, AudioHealth, AudioInput};
+use crate::audio::{
+    AudioCounters, AudioError, AudioFormat, AudioHealth, AudioInput, stimulus::AudioOutputRoute,
+};
 
 const RING_SECONDS: usize = 8;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -45,7 +47,7 @@ impl CpalAudioInput {
         let host = cpal::default_host();
         let device = find_exact_input_device(&host, &config.device_name)?;
         let supported = choose_input_config(&device, &config)?;
-        let stream_config: StreamConfig = supported.clone().into();
+        let stream_config: StreamConfig = supported.into();
         let channel_count = stream_config.channels as usize;
         let channel_index = config.input_channel as usize;
         if channel_index >= channel_count {
@@ -165,6 +167,63 @@ impl AudioInput for CpalAudioInput {
         self.drain_available();
         self.counters.reset();
     }
+
+    fn play_and_record(
+        &mut self,
+        route: &AudioOutputRoute,
+        stimulus: &[f32],
+        dest: &mut Vec<f32>,
+    ) -> Result<(), AudioError> {
+        let host = cpal::default_host();
+        let device = find_exact_output_device(&host, &route.device)?;
+        let supported = choose_output_config(&device, self.format.sample_rate_hz, route.channel)?;
+        let config: StreamConfig = supported.into();
+        let channels = config.channels as usize;
+        let output_channel = route.channel as usize;
+        let required_output_frames = stimulus
+            .iter()
+            .rposition(|sample| *sample != 0.0)
+            .map_or(0, |index| index + 1);
+        let samples = Arc::new(stimulus.to_vec());
+        let cursor = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let callback_errors = self.counters.error_handle();
+        let stream = match supported.sample_format() {
+            SampleFormat::F32 => build_output_stream(
+                &device,
+                &config,
+                Arc::clone(&samples),
+                Arc::clone(&cursor),
+                channels,
+                output_channel,
+                callback_errors,
+            )?,
+            other => {
+                return Err(AudioError::Config(format!(
+                    "output device `{}` does not provide float32 at {} Hz (found {other:?})",
+                    route.device, self.format.sample_rate_hz
+                )));
+            }
+        };
+        stream
+            .play()
+            .map_err(|err| AudioError::Stream(err.to_string()))?;
+        dest.clear();
+        dest.reserve(stimulus.len());
+        let mut chunk = Vec::with_capacity(4_800);
+        while dest.len() < stimulus.len() {
+            let wanted = 4_800.min(stimulus.len() - dest.len());
+            self.drain_frames(wanted, &mut chunk)?;
+            dest.extend_from_slice(&chunk);
+        }
+        drop(stream);
+        if cursor.load(Ordering::Acquire) < required_output_frames {
+            return Err(AudioError::Underrun {
+                expected: required_output_frames,
+                got: cursor.load(Ordering::Acquire),
+            });
+        }
+        Ok(())
+    }
 }
 
 impl Drop for CpalAudioInput {
@@ -229,6 +288,87 @@ fn find_exact_input_device(host: &cpal::Host, requested: &str) -> Result<cpal::D
         requested: requested.to_string(),
         available: available.join(", "),
     })
+}
+
+fn find_exact_output_device(
+    host: &cpal::Host,
+    requested: &str,
+) -> Result<cpal::Device, AudioError> {
+    let devices = host
+        .output_devices()
+        .map_err(|err| AudioError::Config(err.to_string()))?;
+    let mut available = Vec::new();
+    let mut match_device = None;
+    for device in devices {
+        let Ok(description) = device.description() else {
+            continue;
+        };
+        let name = description.name().to_string();
+        if name == requested {
+            if match_device.is_some() {
+                return Err(AudioError::Config(format!(
+                    "ambiguous audio output name `{requested}`"
+                )));
+            }
+            match_device = Some(device);
+        }
+        available.push(name);
+    }
+    match_device.ok_or_else(|| AudioError::DeviceNotFound {
+        requested: requested.to_string(),
+        available: available.join(", "),
+    })
+}
+
+fn choose_output_config(
+    device: &cpal::Device,
+    sample_rate: u32,
+    output_channel: u32,
+) -> Result<SupportedStreamConfig, AudioError> {
+    device
+        .supported_output_configs()
+        .map_err(|err| AudioError::Config(err.to_string()))?
+        .filter(|range| {
+            range.channels() as u32 > output_channel
+                && range.contains_rate(sample_rate)
+                && matches!(range.sample_format(), SampleFormat::F32)
+        })
+        .map(|range| range.with_sample_rate(sample_rate))
+        .next()
+        .ok_or_else(|| {
+            AudioError::Config(format!(
+                "output device has no float32 config for {sample_rate} Hz channel {output_channel}"
+            ))
+        })
+}
+
+fn build_output_stream(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    samples: Arc<Vec<f32>>,
+    cursor: Arc<std::sync::atomic::AtomicUsize>,
+    channel_count: usize,
+    output_channel: usize,
+    errors: Arc<std::sync::atomic::AtomicU64>,
+) -> Result<Stream, AudioError> {
+    device
+        .build_output_stream(
+            *config,
+            move |data: &mut [f32], _| {
+                for frame in data.chunks_mut(channel_count) {
+                    frame.fill(0.0);
+                    let index = cursor.fetch_add(1, Ordering::AcqRel);
+                    if let Some(sample) = samples.get(index) {
+                        frame[output_channel] = *sample;
+                    }
+                }
+            },
+            move |_err| {
+                errors.fetch_add(1, Ordering::AcqRel);
+            },
+            None,
+        )
+        .map_err(|err| AudioError::Stream(err.to_string()))
 }
 
 fn build_input_stream<T, F>(

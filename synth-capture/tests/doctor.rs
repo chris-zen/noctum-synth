@@ -8,8 +8,8 @@ use synth_capture::{
         fake::{FakeAudioInput, RenderEngine},
     },
     doctor::{
-        DoctorConfig, DoctorError, DoctorRecord, read_doctor_record, require_doctor_success,
-        run_doctor, write_doctor_record,
+        DoctorConfig, DoctorError, DoctorRecord, probe_plans, read_doctor_record,
+        require_doctor_success, run_doctor, write_doctor_record,
     },
     domain::{
         CaptureCase, CaseKind, CaseTags, DurationSecs, MidiChannel, MidiNote, MidiVelocity,
@@ -409,6 +409,46 @@ impl SynthTarget for StuckWaveformTarget {
     }
 }
 
+#[test]
+fn chain_loopback_doctor_uses_only_the_silence_routing_probe() {
+    assert_eq!(probe_plans("chain-loopback-v1").len(), 1);
+    let dir = tempdir().unwrap();
+    let project = CaptureProject::create(NewProjectRequest {
+        root: dir.path().join("chain-doctor"),
+        target_id: fake_render::TARGET_ID.to_string(),
+        protocol_id: "chain-loopback-v1".to_string(),
+        midi_port: "fake".to_string(),
+        audio_device: "fake".to_string(),
+        input_channel: 0,
+        stimulus_output: Some(synth_capture::audio::stimulus::AudioOutputRoute {
+            device: "fake".to_string(),
+            channel: 0,
+        }),
+        sample_rate_hz: SAMPLE_RATE,
+        plugin_version: "test".to_string(),
+    })
+    .unwrap();
+    let engine = engine();
+    let mut target = FakeRenderTarget::new(channel(), Arc::clone(&engine));
+    let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
+    let mut audio = FakeAudioInput::new(engine);
+    let record = run_doctor(
+        &project,
+        &mut target,
+        &mut midi,
+        &mut audio,
+        &StopFlag::new(),
+        &config(),
+        &mut SkipOperatorConfirmer,
+        &mut NullReporter,
+    )
+    .unwrap();
+    assert_eq!(record.probes.len(), 1);
+    assert_eq!(record.probes[0].label, "silence");
+    assert!(record.distinctness.is_empty());
+    assert!(record.coherence.is_empty());
+}
+
 fn config() -> DoctorConfig {
     DoctorConfig {
         probe_duration: DurationSecs::try_new(0.25).unwrap(),
@@ -433,6 +473,7 @@ fn project_with_cases(root: std::path::PathBuf, cases: Vec<CaptureCase>) -> Capt
             midi_port: "fake".to_string(),
             audio_device: "fake".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: SAMPLE_RATE,
             plugin_version: "test".to_string(),
         },
@@ -491,6 +532,9 @@ fn short_cases() -> Vec<CaptureCase> {
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
             },
+            note_off_offset: None,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
         },
         CaptureCase {
             id: "test/saw-a4".to_string(),
@@ -518,6 +562,9 @@ fn short_cases() -> Vec<CaptureCase> {
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
             },
+            note_off_offset: None,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
         },
     ]
 }

@@ -5,12 +5,26 @@ use thiserror::Error;
 use crate::{project::CaptureProject, protocols::ProtocolDescriptor};
 
 pub mod oscillator_static_v1;
+pub mod tier_a_v1;
 pub mod wav_reader;
 
 pub use oscillator_static_v1::{
     EXTRACTOR_ID, EXTRACTOR_REVISION, HARMONICS, MAX_CYCLES, OscillatorStaticExtractorV1,
     PHASE_BINS, PitchExtraction, estimate_frequency, extract_pitch,
 };
+pub use tier_a_v1::{TIER_A_EXTRACTOR_ID, TIER_A_EXTRACTOR_REVISION, TierAExtractorV1};
+
+pub fn resolve_extractor(protocol_id: &str) -> Option<Box<dyn CaptureExtractor>> {
+    if protocol_id == crate::protocols::OSCILLATOR_STATIC_V1_ID {
+        return Some(Box::new(OscillatorStaticExtractorV1));
+    }
+    let extractor = TierAExtractorV1;
+    let protocol = ProtocolDescriptor {
+        id: protocol_id.to_string(),
+        revision: protocol_id.to_string(),
+    };
+    extractor.supports(&protocol).then_some(Box::new(extractor))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExtractorDescriptor {

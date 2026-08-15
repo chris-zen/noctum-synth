@@ -1,5 +1,3 @@
-use sha2::{Digest, Sha256};
-
 use crate::{
     domain::{
         CaptureCase, CaseKind, CaseTags, DurationSecs, MidiChannel, MidiNote, MidiVelocity,
@@ -8,6 +6,7 @@ use crate::{
     },
     protocols::{
         CaptureProtocol, ProtocolConfig, ProtocolDescriptor, ProtocolError, TargetCapabilities,
+        order_key,
     },
 };
 
@@ -47,6 +46,7 @@ impl OscillatorStaticV1 {
             silence_duration: DurationSecs::try_new(10.0)?,
             permitted_pitch_error_cents: PitchErrorCents::try_new(50.0)?,
             pulse_width: UnitInterval::try_new(0.5)?,
+            oscillator: OscillatorId::Two,
         })
     }
 }
@@ -60,8 +60,8 @@ impl CaptureProtocol for OscillatorStaticV1 {
     }
 
     fn validate_target(&self, capabilities: &TargetCapabilities) -> Result<(), ProtocolError> {
-        if !capabilities.oscillators.contains(&OscillatorId::Two) {
-            return Err(ProtocolError::MissingCapability("oscillator 2"));
+        if capabilities.oscillators.is_empty() {
+            return Err(ProtocolError::MissingCapability("capture oscillator"));
         }
         for waveform in WAVEFORMS {
             if !capabilities.waveforms.contains(&waveform) {
@@ -142,6 +142,9 @@ fn silence_case(config: &ProtocolConfig) -> Result<CaptureCase, ProtocolError> {
             protocol_revision: OSCILLATOR_STATIC_V1_REVISION.to_string(),
             target_revision: config.target_revision.clone(),
         },
+        note_off_offset: None,
+        rms_floor_dbfs: None,
+        peak_floor_dbfs: None,
     })
 }
 
@@ -157,12 +160,12 @@ fn stimulated_case(
     };
 
     let mut settings = vec![ParameterSetting::OscillatorWaveform {
-        oscillator: OscillatorId::Two,
+        oscillator: config.oscillator,
         waveform,
     }];
     if let Some(width) = pulse_width {
         settings.push(ParameterSetting::OscillatorPulseWidth {
-            oscillator: OscillatorId::Two,
+            oscillator: config.oscillator,
             normalized: width,
         });
     }
@@ -195,20 +198,14 @@ fn stimulated_case(
             waveform: Some(waveform),
             note: Some(note),
             pulse_width,
-            oscillator: Some(OscillatorId::Two),
+            oscillator: Some(config.oscillator),
             protocol_revision: OSCILLATOR_STATIC_V1_REVISION.to_string(),
             target_revision: config.target_revision.clone(),
         },
+        note_off_offset: None,
+        rms_floor_dbfs: None,
+        peak_floor_dbfs: None,
     })
-}
-
-fn order_key(seed: &str, case_id: &str) -> [u8; 32] {
-    let mut hasher = Sha256::new();
-    hasher.update((seed.len() as u64).to_le_bytes());
-    hasher.update(seed.as_bytes());
-    hasher.update((case_id.len() as u64).to_le_bytes());
-    hasher.update(case_id.as_bytes());
-    hasher.finalize().into()
 }
 
 #[cfg(test)]
@@ -216,7 +213,7 @@ mod tests {
     use crate::{
         domain::{MidiNote, OscillatorId, OscillatorWaveform, ScientificRole},
         protocols::{
-            CaptureProtocol, TargetCapabilities,
+            CaptureProtocol, TargetCapabilities, order_key,
             oscillator_static_v1::{
                 FIRST_NOTE, GUARD_TRAINING_NOTE, GUARD_VALIDATION_NOTE, LAST_GUARD_NOTE,
                 LAST_PLAYABLE_NOTE, OscillatorStaticV1,
@@ -344,8 +341,8 @@ mod tests {
             reordered.iter().map(|case| &case.id).collect::<Vec<_>>()
         );
 
-        let ambiguous_a = super::order_key("ab", "c");
-        let ambiguous_b = super::order_key("a", "bc");
+        let ambiguous_a = order_key("ab", "c");
+        let ambiguous_b = order_key("a", "bc");
         assert_ne!(ambiguous_a, ambiguous_b);
 
         let ids: std::collections::BTreeSet<_> =
@@ -395,6 +392,12 @@ mod tests {
             min_midi_note: MidiNote::try_new(FIRST_NOTE).unwrap(),
             max_midi_note: MidiNote::try_new(LAST_GUARD_NOTE).unwrap(),
             supports_silence: true,
+            pitch_control: true,
+            pulse_width_sweep: None,
+            filter_control: false,
+            amplifier_envelope_control: false,
+            filter_envelope_control: false,
+            lfo_control: false,
         };
         assert!(protocol.validate_target(&ok).is_ok());
 

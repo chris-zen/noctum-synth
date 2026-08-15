@@ -31,6 +31,8 @@ pub struct ValidationInput<'a> {
     pub permitted_pitch_error_cents: PitchErrorCents,
     pub sample_rate_hz: u32,
     pub overflow: bool,
+    pub rms_floor_dbfs: Option<f32>,
+    pub peak_floor_dbfs: Option<f32>,
 }
 
 pub fn validate_take(input: ValidationInput<'_>) -> Result<SignalMetrics, ValidationError> {
@@ -78,10 +80,25 @@ pub fn validate_take(input: ValidationInput<'_>) -> Result<SignalMetrics, Valida
             }
         }
         CaseKind::Stimulated => {
-            if rms_db < -48.0 {
-                return Err(ValidationError::Failed(format!(
-                    "stimulated RMS too low: {rms_db:.2} dBFS"
-                )));
+            if let Some(floor) = input.peak_floor_dbfs {
+                let peak_db = if metrics.peak > 0.0 {
+                    20.0 * metrics.peak.log10()
+                } else {
+                    f32::NEG_INFINITY
+                };
+                if peak_db < floor {
+                    return Err(ValidationError::Failed(format!(
+                        "stimulated peak too low: {peak_db:.2} dBFS (floor {floor:.2} dBFS)"
+                    )));
+                }
+            }
+            if input.peak_floor_dbfs.is_none() || input.rms_floor_dbfs.is_some() {
+                let floor = input.rms_floor_dbfs.unwrap_or(-48.0);
+                if rms_db < floor {
+                    return Err(ValidationError::Failed(format!(
+                        "stimulated RMS too low: {rms_db:.2} dBFS (floor {floor:.2} dBFS)"
+                    )));
+                }
             }
             if let (Some(expected), Some(measured)) = (
                 input.expected_fundamental_hz,
@@ -93,7 +110,7 @@ pub fn validate_take(input: ValidationInput<'_>) -> Result<SignalMetrics, Valida
                         "pitch error {cents:.2} cents exceeds limit"
                     )));
                 }
-            } else {
+            } else if input.expected_fundamental_hz.is_some() {
                 return Err(ValidationError::Failed(
                     "unable to estimate fundamental frequency".to_string(),
                 ));
@@ -227,6 +244,8 @@ mod tests {
             permitted_pitch_error_cents: PitchErrorCents::try_new(50.0).unwrap(),
             sample_rate_hz: sample_rate,
             overflow: false,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
         })
         .unwrap();
         assert!(metrics.estimated_frequency_hz.unwrap() > 430.0);
@@ -243,8 +262,48 @@ mod tests {
             permitted_pitch_error_cents: PitchErrorCents::try_new(50.0).unwrap(),
             sample_rate_hz: 48_000,
             overflow: false,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
         })
         .unwrap_err();
         assert!(err.to_string().contains("silence"));
+    }
+
+    #[test]
+    fn sparse_impulse_uses_peak_floor_instead_of_window_rms() {
+        let mut samples = vec![0.0f32; 192_000];
+        samples[24_000] = 0.12;
+        let metrics = validate_take(ValidationInput {
+            samples: &samples,
+            kind: CaseKind::Stimulated,
+            expected_frames: samples.len() as u64,
+            expected_fundamental_hz: None,
+            permitted_pitch_error_cents: PitchErrorCents::try_new(50.0).unwrap(),
+            sample_rate_hz: 96_000,
+            overflow: false,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: Some(-40.0),
+        })
+        .unwrap();
+        assert!(20.0 * metrics.rms.log10() < -70.0);
+    }
+
+    #[test]
+    fn sparse_impulse_rejects_peak_below_floor() {
+        let mut samples = vec![0.0f32; 192_000];
+        samples[24_000] = 0.005;
+        let error = validate_take(ValidationInput {
+            samples: &samples,
+            kind: CaseKind::Stimulated,
+            expected_frames: samples.len() as u64,
+            expected_fundamental_hz: None,
+            permitted_pitch_error_cents: PitchErrorCents::try_new(50.0).unwrap(),
+            sample_rate_hz: 96_000,
+            overflow: false,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: Some(-40.0),
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("peak too low"));
     }
 }

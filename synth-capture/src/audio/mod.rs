@@ -8,6 +8,7 @@ use thiserror::Error;
 
 pub mod cpal_input;
 pub mod fake;
+pub mod stimulus;
 pub mod wav;
 
 pub use fake::{FakeAudioInput, RenderEngine};
@@ -110,6 +111,17 @@ pub trait AudioInput {
     fn drain_frames(&mut self, frame_count: usize, dest: &mut Vec<f32>) -> Result<(), AudioError>;
     fn health(&self) -> AudioHealth;
     fn reset_health(&mut self);
+
+    fn play_and_record(
+        &mut self,
+        _route: &stimulus::AudioOutputRoute,
+        _stimulus: &[f32],
+        _dest: &mut Vec<f32>,
+    ) -> Result<(), AudioError> {
+        Err(AudioError::Config(
+            "this audio backend does not support synchronized stimulus playback".to_string(),
+        ))
+    }
 }
 
 #[derive(Clone)]

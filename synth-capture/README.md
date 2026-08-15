@@ -1,11 +1,15 @@
 # synth-capture
 
 Host-only tool that controls an external synth over MIDI, records audio input,
-validates each take, and extracts pitch-conditioned cycles for oscillator
-research. It does not host plugins and does not depend on Python at runtime.
+validates each take, and extracts oscillator, filter, envelope, LFO, and
+control-law measurements. It does not host plugins and does not depend on
+Python at runtime.
 
 **Characterise a synth (end-to-end):**
 [`docs/characterise-a-synth.md`](docs/characterise-a-synth.md)
+
+**Scarce DSI Pro 2 session:**
+[`docs/pro2-v1-session.md`](docs/pro2-v1-session.md)
 
 Build and test with a locked lockfile:
 
@@ -32,7 +36,7 @@ required for the loopback input.
 ```bash
 cargo run --release -p synth-capture --locked -- devices
 cargo run --release -p synth-capture --locked -- new \
-  --project target/analog-osc/captures/prophet5-v1 \
+  --project plans/analog-osc/research/captures/prophet5-v1 \
   --target prophet5-v1 \
   --protocol oscillator-static-v1 \
   --midi-port "IAC Driver Bus 2" \
@@ -41,18 +45,19 @@ cargo run --release -p synth-capture --locked -- new \
   --sample-rate 96000 \
   --plugin-version "3.0.0"
 
-cargo run --release -p synth-capture --locked -- doctor --project target/analog-osc/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- run --project target/analog-osc/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- status --project target/analog-osc/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- verify --project target/analog-osc/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --failed
-cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --all
-cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --complete
-cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --session session-…
-cargo run --release -p synth-capture --locked -- extract --project target/analog-osc/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- doctor --project plans/analog-osc/research/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- run --project plans/analog-osc/research/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- status --project plans/analog-osc/research/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- verify --project plans/analog-osc/research/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --failed
+cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --all
+cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --complete
+cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --session session-…
+cargo run --release -p synth-capture --locked -- extract --project plans/analog-osc/research/captures/prophet5-v1
 ```
 
 `--dry-run` works on `doctor` and `run` (no ports opened, no audio written).
+`run --dry-run` does not require a prior live doctor record.
 
 Global `--color auto|always|never` controls terminal styling. `--json` keeps
 stdout machine-readable and disables animated bars. `NO_COLOR` overrides
@@ -80,6 +85,40 @@ equivalent). It writes under `<project>/derived/`:
 - `{saw,triangle,pulse50}-summary-v1.json` — per-note scalars and fingerprints
 
 Parity fixtures live under `tests/fixtures/extraction/`.
+
+The Tier A full-voice protocols write
+`<protocol-id>-summary-v1.json`. Each artifact includes target/adapter/protocol
+revisions, mapping and scientific fingerprints, WAV checksums, native raw
+control values, measurements, and diagnostic fits with residuals.
+
+## Full-voice protocols and targets
+
+Implemented protocol IDs:
+
+- `chain-loopback-v1`
+- `oscillator-static-v1`
+- `oscillator-pwm-static-v1`
+- `control-law-pitch-v1`
+- `control-law-cutoff-v1`
+- `control-law-resonance-v1`
+- `amp-env-shape-v1`
+- `filter-env-shape-v1`
+- `lfo-rate-law-v1`
+
+`rev2-v1` and `pro2-v1` advertise all Tier A synth-control capabilities.
+`prophet5-v1` supports the subset backed by its explicit MIDI Learn mapping;
+unsupported target/protocol pairs fail during `new`. `fake-render-v1` is for
+simulated tests only.
+
+`chain-loopback-v1` generates and synchronously plays a versioned impulse and
+10-second exponential sine sweep. Create these projects with both
+`--stimulus-output-device "EXACT OUTPUT NAME"` and
+`--stimulus-output-channel 0`; this immutable route is included in the project
+fingerprint. Capture metadata records the exact float-buffer hash. Extraction
+verifies that hash, measures sync-marker latency, and reports
+latency-compensated transfer-function magnitude (dB) and phase (radians) from
+complex sweep deconvolution. The implementation is covered without hardware;
+the real 96 kHz converter/cable path still needs a live rehearsal.
 
 ## Prophet-5 V (v1)
 
@@ -118,31 +157,14 @@ Doctor probes must show three spectrally distinct osc-2 waves.
 5. `extract` → three NPZs × 75 notes; spot-check cycles/spectra.
 6. Record pass/fail + plugin/OS versions (see acceptance notes below).
 
-## Dependency policy
-
-- Commit `Cargo.lock`; use `--locked` for build/test/docs commands.
-- Crates.io + workspace paths only (`deny.toml` sources).
-- `cargo deny check advisories bans licenses sources`
-- `cargo vet check` (Mozilla + Google imports; exemptions are visible debt in
-  `supply-chain/config.toml`, with notes on synth-capture direct pins)
-- `cargo audit` (ignores aligned with `deny.toml` via `.cargo/audit.toml`)
-- Review `Cargo.lock` and `cargo tree -p synth-capture -e features` on dependency
-  changes; reject surprise networking, TLS, async runtimes, compression, or
-  native libs beyond CPAL/MIDI platform backends.
-
-```bash
-cargo deny check advisories bans licenses sources
-cargo vet check
-cargo audit
-cargo tree -p synth-capture -e features --locked
-```
-
 ## Adding a target
 
 1. Implement `SynthTarget` under `src/targets/` (descriptor, capabilities,
    reset, parameters, notes, panic / `prepare_session`, optional
    `operator_setup_steps`).
-2. Register in `targets::resolve_target` / descriptor lookup.
+2. Register descriptor/build/capability/native-value dispatch in
+   `targets::{resolve_target, build_target, resolve_target_capabilities,
+   native_value_for}`.
 3. Add mapping doc + optional Learn artifact; bump adapter revision on map
    changes.
 4. Do not edit runner, audio ring, project persistence, or validation to teach
@@ -155,9 +177,9 @@ cargo tree -p synth-capture -e features --locked
    needs derived products beyond raw WAVs.
 3. Wire CLI `new` / extract dispatch. Reuse the same project/transport/recorder.
 
-## Future hardware provenance (Peak / Rev2)
+## Hardware provenance
 
-Novation Peak and Prophet Rev2 adapters must document:
+Every hardware adapter and capture set (including Pro 2 and Rev2) must document:
 
 - Exact hardware revision / firmware / OS host used for the capture set
 - MIDI path (DIN vs USB class-compliant) and audio interface identity
@@ -186,5 +208,6 @@ their DOI/authors when discussing that dataset or methods derived from it.
 ## Tracked vs ignored artifacts
 
 Tracked: crate source, schemas, target JSON, mapping docs, compact fixtures,
-acceptance stubs. Ignored under `target/`: source WAVs, project state, derived
-NPZ/banks (`target/analog-osc/…`).
+acceptance notes, measured-bank JSON manifests under
+`plans/analog-osc/research/banks/`. Ignored: source WAVs, mutable project
+state under capture trees, derived NPZ binaries, and `*.f32le` bank binaries.

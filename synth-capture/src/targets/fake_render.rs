@@ -59,17 +59,7 @@ impl SynthTarget for FakeRenderTarget {
     }
 
     fn capabilities(&self) -> TargetCapabilities {
-        TargetCapabilities {
-            oscillators: vec![OscillatorId::Two],
-            waveforms: vec![
-                OscillatorWaveform::Saw,
-                OscillatorWaveform::Triangle,
-                OscillatorWaveform::Pulse,
-            ],
-            min_midi_note: MidiNote::try_new(0).expect("valid"),
-            max_midi_note: MidiNote::try_new(127).expect("valid"),
-            supports_silence: true,
-        }
+        capabilities()
     }
 
     fn audio_requirements(&self) -> AudioRequirements {
@@ -167,5 +157,37 @@ impl SynthTarget for FakeRenderTarget {
             reset_settle: DurationSecs::try_new(0.0).expect("valid"),
             parameter_settle: DurationSecs::try_new(0.0).expect("valid"),
         }
+    }
+}
+
+pub fn capabilities() -> TargetCapabilities {
+    TargetCapabilities {
+        oscillators: vec![OscillatorId::Two],
+        waveforms: vec![
+            OscillatorWaveform::Saw,
+            OscillatorWaveform::Triangle,
+            OscillatorWaveform::Pulse,
+        ],
+        min_midi_note: MidiNote::try_new(0).expect("valid"),
+        max_midi_note: MidiNote::try_new(127).expect("valid"),
+        supports_silence: true,
+        pitch_control: false,
+        pulse_width_sweep: Some((
+            crate::domain::UnitInterval::try_new(0.0).expect("valid"),
+            crate::domain::UnitInterval::try_new(1.0).expect("valid"),
+        )),
+        filter_control: false,
+        amplifier_envelope_control: false,
+        filter_envelope_control: false,
+        lfo_control: false,
+    }
+}
+
+pub fn native_value(setting: &ParameterSetting) -> Option<u16> {
+    match setting {
+        ParameterSetting::OscillatorPulseWidth { normalized, .. } => {
+            Some(crate::targets::unit_to_raw(*normalized, 127))
+        }
+        _ => None,
     }
 }

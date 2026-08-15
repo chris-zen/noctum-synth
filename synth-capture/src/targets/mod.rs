@@ -9,7 +9,9 @@ use crate::{
 };
 
 pub mod fake_render;
+pub mod pro2_v1;
 pub mod prophet5_v1;
+pub mod rev2_v1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetDescriptor {
@@ -90,7 +92,7 @@ impl OperatorConfirmer for StdinOperatorConfirmer {
     }
 }
 
-pub fn confirm_target_setup<T: SynthTarget>(
+pub fn confirm_target_setup<T: SynthTarget + ?Sized>(
     target: &T,
     confirmer: &mut dyn OperatorConfirmer,
 ) -> Result<(), OperatorSetupError> {
@@ -144,7 +146,36 @@ pub trait SynthTarget {
 pub fn resolve_target(target_id: &str) -> Option<TargetDescriptor> {
     match target_id {
         prophet5_v1::TARGET_ID => Some(prophet5_v1::descriptor()),
+        rev2_v1::TARGET_ID => Some(rev2_v1::descriptor()),
+        pro2_v1::TARGET_ID => Some(pro2_v1::descriptor()),
         fake_render::TARGET_ID => Some(fake_render::descriptor()),
+        _ => None,
+    }
+}
+
+pub fn build_target(target_id: &str, channel: MidiChannel) -> Option<Box<dyn SynthTarget>> {
+    match target_id {
+        prophet5_v1::TARGET_ID => Some(Box::new(prophet5_v1::Prophet5V1::new(channel))),
+        rev2_v1::TARGET_ID => Some(Box::new(rev2_v1::Rev2V1::new(channel))),
+        pro2_v1::TARGET_ID => Some(Box::new(pro2_v1::Pro2V1::new(channel))),
+        _ => None,
+    }
+}
+
+pub fn resolve_target_capabilities(target_id: &str) -> Option<TargetCapabilities> {
+    if target_id == fake_render::TARGET_ID {
+        return Some(fake_render::capabilities());
+    }
+    let channel = MidiChannel::try_new(1).expect("MIDI channel 1 is valid");
+    build_target(target_id, channel).map(|target| target.capabilities())
+}
+
+pub fn native_value_for(target_id: &str, setting: &ParameterSetting) -> Option<u16> {
+    match target_id {
+        prophet5_v1::TARGET_ID => prophet5_v1::native_value(setting),
+        rev2_v1::TARGET_ID => rev2_v1::native_value(setting),
+        pro2_v1::TARGET_ID => pro2_v1::native_value(setting),
+        fake_render::TARGET_ID => fake_render::native_value(setting),
         _ => None,
     }
 }
@@ -153,6 +184,15 @@ pub fn fingerprint_mapping_table(rows: &[(u8, &str, u8)]) -> String {
     let mut lines = Vec::with_capacity(rows.len());
     for (cc, semantic, neutral) in rows {
         lines.push(format!("{cc}\t{semantic}\t{neutral}"));
+    }
+    lines.sort();
+    sha256_bytes(lines.join("\n").as_bytes())
+}
+
+pub fn fingerprint_nrpn_mapping_table(rows: &[(u16, &str, u16, u16)]) -> String {
+    let mut lines = Vec::with_capacity(rows.len());
+    for (number, semantic, maximum, neutral) in rows {
+        lines.push(format!("{number}\t{semantic}\t{maximum}\t{neutral}"));
     }
     lines.sort();
     sha256_bytes(lines.join("\n").as_bytes())
@@ -178,6 +218,36 @@ pub(crate) fn send_cc(
 ) -> Result<(), TargetError> {
     midi.send(&[cc_status(channel), controller, value])?;
     Ok(())
+}
+
+pub(crate) fn send_nrpn(
+    midi: &mut dyn MidiTransport,
+    channel: MidiChannel,
+    number: u16,
+    value: u16,
+) -> Result<(), TargetError> {
+    if number > 0x3fff || value > 0x3fff {
+        return Err(TargetError::Message(format!(
+            "NRPN number/value out of 14-bit range: {number}/{value}"
+        )));
+    }
+    send_cc(midi, channel, 99, ((number >> 7) & 0x7f) as u8)?;
+    send_cc(midi, channel, 98, (number & 0x7f) as u8)?;
+    send_cc(midi, channel, 6, ((value >> 7) & 0x7f) as u8)?;
+    send_cc(midi, channel, 38, (value & 0x7f) as u8)?;
+    Ok(())
+}
+
+pub(crate) fn unit_to_raw(value: crate::domain::UnitInterval, maximum: u16) -> u16 {
+    (value.get() * f32::from(maximum))
+        .round()
+        .clamp(0.0, f32::from(maximum)) as u16
+}
+
+pub(crate) fn bipolar_to_raw(value: crate::domain::BipolarUnit, maximum: u16) -> u16 {
+    ((value.get() + 1.0) * 0.5 * f32::from(maximum))
+        .round()
+        .clamp(0.0, f32::from(maximum)) as u16
 }
 
 pub(crate) fn unit_to_cc(value: crate::domain::UnitInterval) -> u8 {

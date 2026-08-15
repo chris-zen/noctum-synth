@@ -11,12 +11,14 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
+    audio::stimulus::AudioOutputRoute,
     domain::CaptureCase,
-    protocols::{ProtocolConfig, ProtocolDescriptor},
-    targets::{TargetDescriptor, resolve_target},
+    protocols::{ProtocolConfig, ProtocolDescriptor, default_config_for, resolve_protocol},
+    targets::{TargetDescriptor, resolve_target, resolve_target_capabilities},
 };
 
-pub const PROJECT_SCHEMA_ID: &str = "synth-capture-project-v1";
+pub const PROJECT_SCHEMA_ID: &str = "synth-capture-project-v2";
+const PROJECT_SCHEMA_ID_V1: &str = "synth-capture-project-v1";
 
 #[derive(Debug, Error)]
 pub enum ProjectError {
@@ -88,6 +90,8 @@ pub struct ProjectDocument {
     pub midi_port: String,
     pub audio_device: String,
     pub input_channel: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stimulus_output: Option<AudioOutputRoute>,
     pub plugin_version: String,
     pub host_os: String,
     pub created_at_unix_ms: u64,
@@ -109,6 +113,7 @@ pub struct NewProjectRequest {
     pub midi_port: String,
     pub audio_device: String,
     pub input_channel: u32,
+    pub stimulus_output: Option<AudioOutputRoute>,
     pub sample_rate_hz: u32,
     pub plugin_version: String,
 }
@@ -196,6 +201,10 @@ enum SettingFingerprintMaterial {
         oscillator: crate::domain::OscillatorId,
         semitones: i16,
     },
+    OscillatorFineTune {
+        oscillator: crate::domain::OscillatorId,
+        normalized_milli: i32,
+    },
     OscillatorKeyboardTracking {
         oscillator: crate::domain::OscillatorId,
         enabled: bool,
@@ -240,6 +249,18 @@ enum SettingFingerprintMaterial {
     MasterLevel {
         normalized_milli: u32,
     },
+    LfoRate {
+        lfo: crate::domain::LfoId,
+        normalized_milli: u32,
+    },
+    LfoDepth {
+        lfo: crate::domain::LfoId,
+        normalized_milli: u32,
+    },
+    LfoDestination {
+        lfo: crate::domain::LfoId,
+        destination: crate::domain::LfoDestination,
+    },
 }
 
 fn unit_milli(value: crate::domain::UnitInterval) -> u32 {
@@ -282,6 +303,13 @@ fn setting_fingerprint_material(
         } => SettingFingerprintMaterial::OscillatorTuneSemitones {
             oscillator: *oscillator,
             semitones: *semitones,
+        },
+        ParameterSetting::OscillatorFineTune {
+            oscillator,
+            normalized,
+        } => SettingFingerprintMaterial::OscillatorFineTune {
+            oscillator: *oscillator,
+            normalized_milli: bipolar_milli(*normalized),
         },
         ParameterSetting::OscillatorKeyboardTracking {
             oscillator,
@@ -343,10 +371,63 @@ fn setting_fingerprint_material(
         ParameterSetting::MasterLevel(normalized) => SettingFingerprintMaterial::MasterLevel {
             normalized_milli: unit_milli(*normalized),
         },
+        ParameterSetting::LfoRate { lfo, normalized } => SettingFingerprintMaterial::LfoRate {
+            lfo: *lfo,
+            normalized_milli: unit_milli(*normalized),
+        },
+        ParameterSetting::LfoDepth { lfo, normalized } => SettingFingerprintMaterial::LfoDepth {
+            lfo: *lfo,
+            normalized_milli: unit_milli(*normalized),
+        },
+        ParameterSetting::LfoDestination { lfo, destination } => {
+            SettingFingerprintMaterial::LfoDestination {
+                lfo: *lfo,
+                destination: *destination,
+            }
+        }
     }
 }
 
 fn scientific_fingerprint(document: &ProjectDocument) -> Result<String, ProjectError> {
+    if document.schema_id != PROJECT_SCHEMA_ID_V1 {
+        #[derive(Serialize)]
+        struct Material<'a> {
+            schema_id: &'a str,
+            target: &'a TargetDescriptor,
+            protocol: &'a ProtocolDescriptor,
+            protocol_config: &'a ProtocolConfig,
+            cases: &'a [CaptureCase],
+            midi_port: &'a str,
+            audio_device: &'a str,
+            input_channel: u32,
+            target_version_and_unit: &'a str,
+        }
+
+        let legacy = Material {
+            schema_id: &document.schema_id,
+            target: &document.target,
+            protocol: &document.protocol,
+            protocol_config: &document.protocol_config,
+            cases: &document.cases,
+            midi_port: &document.midi_port,
+            audio_device: &document.audio_device,
+            input_channel: document.input_channel,
+            target_version_and_unit: &document.plugin_version,
+        };
+        if let Some(stimulus_output) = &document.stimulus_output {
+            #[derive(Serialize)]
+            struct RoutedMaterial<'a> {
+                #[serde(flatten)]
+                legacy: Material<'a>,
+                stimulus_output: &'a AudioOutputRoute,
+            }
+            return Ok(sha256_bytes(&serde_json::to_vec(&RoutedMaterial {
+                legacy,
+                stimulus_output,
+            })?));
+        }
+        return Ok(sha256_bytes(&serde_json::to_vec(&legacy)?));
+    }
     let config = &document.protocol_config;
     let sample_rate = config.sample_rate;
     let material = ScientificFingerprintMaterial {
@@ -411,23 +492,37 @@ impl CaptureProject {
         let target = resolve_target(&request.target_id)
             .ok_or_else(|| ProjectError::UnknownTarget(request.target_id.clone()))?;
 
-        if request.protocol_id != "oscillator-static-v1" {
-            return Err(ProjectError::UnknownProtocol(request.protocol_id));
-        }
-        if target.id == crate::targets::prophet5_v1::TARGET_ID && request.sample_rate_hz != 96_000 {
+        if request.sample_rate_hz != 96_000 {
             return Err(ProjectError::Invalid(
-                "prophet5-v1 requires sample rate 96000".to_string(),
+                "Tier A capture profiles require sample rate 96000".to_string(),
             ));
         }
 
-        let protocol = crate::protocols::OscillatorStaticV1;
+        let protocol = resolve_protocol(&request.protocol_id)
+            .ok_or_else(|| ProjectError::UnknownProtocol(request.protocol_id.clone()))?;
+        if request.protocol_id == crate::protocols::CHAIN_LOOPBACK_V1_ID
+            && request.stimulus_output.is_none()
+        {
+            return Err(ProjectError::Invalid(
+                "chain-loopback-v1 requires an immutable stimulus output device/channel"
+                    .to_string(),
+            ));
+        }
+        let capabilities = resolve_target_capabilities(&request.target_id)
+            .ok_or_else(|| ProjectError::UnknownTarget(request.target_id.clone()))?;
+        protocol.validate_target(&capabilities)?;
         let mut protocol_config =
-            crate::protocols::OscillatorStaticV1::default_config(target.revision.clone())?;
+            default_config_for(&request.protocol_id, target.revision.clone())?;
         protocol_config.sample_rate = crate::domain::SampleRateHz::try_new(request.sample_rate_hz)
             .map_err(|err| ProjectError::Invalid(err.to_string()))?;
+        protocol_config.oscillator = capabilities
+            .oscillators
+            .first()
+            .copied()
+            .unwrap_or(crate::domain::OscillatorId::Two);
 
-        let cases = crate::protocols::CaptureProtocol::build_cases(&protocol, &protocol_config)?;
-        let protocol_descriptor = crate::protocols::CaptureProtocol::descriptor(&protocol);
+        let cases = protocol.build_cases(&protocol_config)?;
+        let protocol_descriptor = protocol.descriptor();
 
         let mut document = ProjectDocument {
             schema_id: PROJECT_SCHEMA_ID.to_string(),
@@ -443,6 +538,7 @@ impl CaptureProject {
             midi_port: request.midi_port,
             audio_device: request.audio_device,
             input_channel: request.input_channel,
+            stimulus_output: request.stimulus_output,
             plugin_version: request.plugin_version,
             host_os: std::env::consts::OS.to_string(),
             created_at_unix_ms: unix_now_ms(),
@@ -1095,6 +1191,31 @@ impl CaptureProject {
 }
 
 fn write_mapping_instructions(project: &CaptureProject) -> Result<(), ProjectError> {
+    if project.document.target.id != crate::targets::prophet5_v1::TARGET_ID {
+        let path = project.root.join("TARGET_PROFILE.txt");
+        let operator_note = if project.document.target.id == crate::targets::pro2_v1::TARGET_ID {
+            "For Pro 2, confirm Global MIDI Parameter Receive = NRPN from the panel.\n"
+        } else {
+            ""
+        };
+        let body = format!(
+            "Synth capture target profile\n\
+             target: {}\n\
+             target_revision: {}\n\
+             adapter_revision: {}\n\
+             mapping_fingerprint: {}\n\
+             target_version_and_unit: {}\n\
+             \n\
+             Do not substitute a different model or physical unit in this project.\n\
+             {operator_note}",
+            project.document.target.id,
+            project.document.target.revision,
+            project.document.target.adapter_revision,
+            project.document.target.mapping_fingerprint,
+            project.document.plugin_version,
+        );
+        return atomic_write_bytes(&path, body.as_bytes());
+    }
     let path = project.root.join("PROPHET5_MIDI_LEARN.txt");
     let body = format!(
         "Prophet-5 V absolute MIDI Learn\n\
@@ -1146,6 +1267,10 @@ fn case_fingerprint(case: &CaptureCase) -> Result<String, ProjectError> {
         permitted_pitch_error_cents_milli: u64,
         protocol_revision: &'a str,
         target_revision: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        note_off_ms: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        rms_floor_millidbfs: Option<i64>,
     }
 
     let material = Material {
@@ -1176,6 +1301,12 @@ fn case_fingerprint(case: &CaptureCase) -> Result<String, ProjectError> {
             as u64,
         protocol_revision: &case.tags.protocol_revision,
         target_revision: &case.tags.target_revision,
+        note_off_ms: case
+            .note_off_offset
+            .map(|value| (value.get() * 1000.0).round() as u64),
+        rms_floor_millidbfs: case
+            .rms_floor_dbfs
+            .map(|value| (f64::from(value) * 1000.0).round() as i64),
     };
     Ok(sha256_bytes(&serde_json::to_vec(&material)?))
 }
@@ -1272,8 +1403,11 @@ mod tests {
 
     use tempfile::tempdir;
 
-    use crate::project::{
-        CaptureProject, CaseStatus, NewProjectRequest, ProjectError, atomic_write_bytes,
+    use crate::{
+        audio::stimulus::AudioOutputRoute,
+        project::{
+            CaptureProject, CaseStatus, NewProjectRequest, ProjectError, atomic_write_bytes,
+        },
     };
 
     #[test]
@@ -1287,12 +1421,17 @@ mod tests {
             midi_port: "Noctum Capture".to_string(),
             audio_device: "BlackHole 2ch".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "3.0.0".to_string(),
         })
         .unwrap();
 
         assert_eq!(project.document().cases.len(), 226);
+        assert_eq!(
+            project.document().protocol_config.oscillator,
+            crate::domain::OscillatorId::Two
+        );
         assert!(!project.document().scientific_fingerprint.is_empty());
         let status = project.status_report();
         assert_eq!(status.total_cases, 226);
@@ -1306,7 +1445,7 @@ mod tests {
     }
 
     #[test]
-    fn fingerprint_changes_with_scientific_settings() {
+    fn v2_fingerprint_covers_routing_and_target_identity() {
         let dir = tempdir().unwrap();
         let a = CaptureProject::create(NewProjectRequest {
             root: dir.path().join("a"),
@@ -1315,6 +1454,7 @@ mod tests {
             midi_port: "port-a".to_string(),
             audio_device: "dev-a".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "1".to_string(),
         })
@@ -1326,6 +1466,7 @@ mod tests {
             midi_port: "port-b".to_string(),
             audio_device: "dev-b".to_string(),
             input_channel: 1,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "1".to_string(),
         })
@@ -1334,7 +1475,7 @@ mod tests {
             a.document().scientific_fingerprint,
             b.document().scientific_fingerprint
         );
-        assert_eq!(
+        assert_ne!(
             a.document().scientific_fingerprint,
             CaptureProject::create(NewProjectRequest {
                 root: dir.path().join("c"),
@@ -1343,12 +1484,69 @@ mod tests {
                 midi_port: "other-port".to_string(),
                 audio_device: "other-dev".to_string(),
                 input_channel: 0,
+                stimulus_output: None,
                 sample_rate_hz: 96_000,
                 plugin_version: "9".to_string(),
             })
             .unwrap()
             .document()
             .scientific_fingerprint
+        );
+
+        let same = CaptureProject::create(NewProjectRequest {
+            root: dir.path().join("same"),
+            target_id: "prophet5-v1".to_string(),
+            protocol_id: "oscillator-static-v1".to_string(),
+            midi_port: "port-a".to_string(),
+            audio_device: "dev-a".to_string(),
+            input_channel: 0,
+            stimulus_output: None,
+            sample_rate_hz: 96_000,
+            plugin_version: "1".to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            a.document().scientific_fingerprint,
+            same.document().scientific_fingerprint
+        );
+    }
+
+    #[test]
+    fn chain_loopback_requires_and_fingerprints_output_route() {
+        let dir = tempdir().unwrap();
+        let request = |name: &str, route: Option<AudioOutputRoute>| NewProjectRequest {
+            root: dir.path().join(name),
+            target_id: "pro2-v1".to_string(),
+            protocol_id: "chain-loopback-v1".to_string(),
+            midi_port: "midi".to_string(),
+            audio_device: "input".to_string(),
+            input_channel: 0,
+            stimulus_output: route,
+            sample_rate_hz: 96_000,
+            plugin_version: "firmware=test;unit=test".to_string(),
+        };
+        let missing = CaptureProject::create(request("missing", None)).unwrap_err();
+        assert!(missing.to_string().contains("stimulus output"));
+
+        let a = CaptureProject::create(request(
+            "a",
+            Some(AudioOutputRoute {
+                device: "output-a".to_string(),
+                channel: 0,
+            }),
+        ))
+        .unwrap();
+        let b = CaptureProject::create(request(
+            "b",
+            Some(AudioOutputRoute {
+                device: "output-b".to_string(),
+                channel: 1,
+            }),
+        ))
+        .unwrap();
+        assert_ne!(
+            a.document().scientific_fingerprint,
+            b.document().scientific_fingerprint
         );
     }
 
@@ -1363,6 +1561,7 @@ mod tests {
             midi_port: "midi".to_string(),
             audio_device: "audio".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "1".to_string(),
         })
@@ -1395,6 +1594,7 @@ mod tests {
             midi_port: "midi".to_string(),
             audio_device: "audio".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "1".to_string(),
         })
@@ -1448,6 +1648,7 @@ mod tests {
             midi_port: "midi".to_string(),
             audio_device: "audio".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "1".to_string(),
         })
@@ -1504,6 +1705,7 @@ mod tests {
             midi_port: "midi".to_string(),
             audio_device: "audio".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 48_000,
             plugin_version: "1".to_string(),
         })
@@ -1522,6 +1724,7 @@ mod tests {
             midi_port: "midi".to_string(),
             audio_device: "audio".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "1".to_string(),
         })
@@ -1541,6 +1744,7 @@ mod tests {
             midi_port: "midi".to_string(),
             audio_device: "audio".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "1".to_string(),
         })

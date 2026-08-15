@@ -4,10 +4,12 @@
 
 virtual routing → MIDI Learn → capture → extract → wavetable bank.
 
-This covers the **`oscillator-static-v1`** protocol only. Broader full-voice
-protocols (filter, envelopes, control laws) are catalogued in
-[`plans/analog-osc/16-full-voice-characterisation.md`](../../plans/analog-osc/16-full-voice-characterisation.md)
-and are not required for a static wavetable bank.
+This page covers the **`oscillator-static-v1`** protocol only. The broader
+full-voice protocols (filter, envelopes, LFO, and control laws) are implemented
+and tracked in
+[`plans/analog-osc/08-full-voice-characterisation.md`](../../plans/analog-osc/08-full-voice-characterisation.md)
+but are not required for a static wavetable bank. For a hardware-day recipe,
+see the [`pro2-v1` session runbook](pro2-v1-session.md).
 
 Worked example: **Prophet-5 V** (`prophet5-v1`).
 

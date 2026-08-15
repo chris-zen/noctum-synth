@@ -1,4 +1,5 @@
 use std::{
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::ExitCode,
     time::{Duration, Instant},
@@ -9,6 +10,7 @@ use cpal::traits::{DeviceTrait, HostTrait};
 use serde::Serialize;
 
 use crate::{
+    audio::stimulus::AudioOutputRoute,
     audio::{
         AudioInput,
         cpal_input::{CpalAudioInput, CpalInputConfig},
@@ -19,17 +21,13 @@ use crate::{
     },
     domain::{CaptureCase, OscillatorId, OscillatorWaveform, ParameterSetting},
     events::{Outcome, OutcomeStatus, Reporter},
-    extraction::CaptureExtractor,
     midi::{
         FakeMidiTransport, TranscriptTransport, list_midi_output_names,
         midir_output::MidirOutputTransport,
     },
     project::{CaptureProject, CaseStatus, NewProjectRequest, ProjectDocument},
     runner::{RunConfig, RunSummary, install_ctrlc_flag, run_capture_with_reporter},
-    targets::{
-        StdinOperatorConfirmer, SynthTarget,
-        prophet5_v1::{self, Prophet5V1},
-    },
+    targets::{StdinOperatorConfirmer, SynthTarget, build_target, resolve_target},
     terminal::{ColorChoice, Palette, ReporterConfig, TerminalReporter, format_duration},
 };
 
@@ -41,7 +39,7 @@ const PLAN_PREVIEW_CASES: usize = 10;
 #[command(
     name = "synth-capture",
     version = env!("CARGO_PKG_VERSION"),
-    about = "Capture oscillator references from external synths"
+    about = "Capture full-voice references from external synths"
 )]
 pub struct Cli {
     #[arg(long, global = true, value_enum, default_value = "auto")]
@@ -69,9 +67,13 @@ pub enum Command {
         audio_device: String,
         #[arg(long, default_value_t = 0)]
         input_channel: u32,
+        #[arg(long, requires = "stimulus_output_channel")]
+        stimulus_output_device: Option<String>,
+        #[arg(long, requires = "stimulus_output_device")]
+        stimulus_output_channel: Option<u32>,
         #[arg(long, default_value_t = 96_000)]
         sample_rate: u32,
-        #[arg(long)]
+        #[arg(long, alias = "firmware-version", alias = "target-version")]
         plugin_version: String,
     },
     Doctor {
@@ -85,6 +87,9 @@ pub enum Command {
     Run {
         #[arg(long)]
         project: PathBuf,
+        /// Stop after capturing this many pending cases (for bounded rehearsals).
+        #[arg(long)]
+        max_cases: Option<NonZeroUsize>,
         #[arg(long, default_value_t = false)]
         dry_run: bool,
         #[arg(long, default_value_t = false)]
@@ -134,6 +139,8 @@ pub fn run(cli: Cli) -> ExitCode {
             midi_port,
             audio_device,
             input_channel,
+            stimulus_output_device,
+            stimulus_output_channel,
             sample_rate,
             plugin_version,
         } => new_command(NewProjectRequest {
@@ -143,6 +150,10 @@ pub fn run(cli: Cli) -> ExitCode {
             midi_port,
             audio_device,
             input_channel,
+            stimulus_output: stimulus_output_device.map(|device| AudioOutputRoute {
+                device,
+                channel: stimulus_output_channel.expect("clap requires paired output route"),
+            }),
             sample_rate_hz: sample_rate,
             plugin_version,
         }),
@@ -153,9 +164,16 @@ pub fn run(cli: Cli) -> ExitCode {
         } => doctor_command(project, dry_run, json, cli.color),
         Command::Run {
             project,
+            max_cases,
             dry_run,
             json,
-        } => run_command(project, dry_run, json, cli.color),
+        } => run_command(
+            project,
+            max_cases.map(NonZeroUsize::get),
+            dry_run,
+            json,
+            cli.color,
+        ),
         Command::Status { project, json } => status_command(project, json),
         Command::Verify { project, json } => verify_command(project, json),
         Command::Retry {
@@ -200,6 +218,23 @@ fn devices_command(json: bool, color: ColorChoice) -> ExitCode {
         eprintln!("  (none)");
     } else {
         for device in &report.audio_inputs {
+            let marker = if device.float32 {
+                palette.ok("float32")
+            } else {
+                palette.warn("no-float32")
+            };
+            eprintln!(
+                "  {marker} {}  rates={:?}",
+                palette.item(&device.name),
+                device.sample_rates
+            );
+        }
+    }
+    eprintln!("Audio outputs:");
+    if report.audio_outputs.is_empty() {
+        eprintln!("  (none)");
+    } else {
+        for device in &report.audio_outputs {
             let marker = if device.float32 {
                 palette.ok("float32")
             } else {
@@ -260,10 +295,15 @@ fn doctor_body(
     let document = project.document();
     let mut target = build_live_target(document)?;
     if dry_run {
-        print_doctor_plan(&mut target, reporter)?;
+        print_doctor_plan(
+            target.as_mut(),
+            document.protocol_config.oscillator,
+            &document.protocol.id,
+            reporter,
+        )?;
         return Ok(CommandSuccess::new(format!(
             "dry run listed {} doctor probes",
-            probe_plans().len()
+            probe_plans(&document.protocol.id).len()
         )));
     }
 
@@ -286,7 +326,7 @@ fn doctor_body(
     let mut confirmer = StdinOperatorConfirmer;
     let record = run_doctor(
         project,
-        &mut target,
+        target.as_mut(),
         &mut midi,
         &mut audio,
         &stop,
@@ -314,7 +354,13 @@ fn doctor_body(
     )
 }
 
-fn run_command(project_path: PathBuf, dry_run: bool, json: bool, color: ColorChoice) -> ExitCode {
+fn run_command(
+    project_path: PathBuf,
+    max_cases: Option<usize>,
+    dry_run: bool,
+    json: bool,
+    color: ColorChoice,
+) -> ExitCode {
     let mut project = match CaptureProject::open(&project_path) {
         Ok(project) => project,
         Err(err) => return print_error(&format!("{err}")),
@@ -326,28 +372,23 @@ fn run_command(project_path: PathBuf, dry_run: bool, json: bool, color: ColorCho
         project.document().protocol_config.sample_rate.get(),
     );
     let mut reporter = TerminalReporter::stderr(&config);
-    let result = run_body(&mut project, dry_run, json, &mut reporter);
+    let result = run_body(&mut project, max_cases, dry_run, json, &mut reporter);
     finish_command(&mut reporter, started, result)
 }
 
 fn run_body(
     project: &mut CaptureProject,
+    max_cases: Option<usize>,
     dry_run: bool,
     json: bool,
     reporter: &mut TerminalReporter,
 ) -> Result<CommandSuccess, CommandFailure> {
     let mut target = build_live_target(project.document())?;
     if dry_run {
-        let pending = print_run_plan(project, &mut target, reporter)?;
-        let record = require_doctor_success(project)
-            .map_err(|err| CommandFailure::Error(err.to_string()))?;
-        return Ok(
-            CommandSuccess::new(format!("dry run listed {pending} case(s) to capture"))
-                .with_detail(format!(
-                    "doctor record created at {} is compatible",
-                    record.created_at_unix_ms
-                )),
-        );
+        let pending = print_run_plan(project, target.as_mut(), max_cases, reporter)?;
+        return Ok(CommandSuccess::new(format!(
+            "dry run listed {pending} case(s) to capture"
+        )));
     }
     require_doctor_success(project).map_err(|err| CommandFailure::Error(err.to_string()))?;
 
@@ -378,11 +419,14 @@ fn run_body(
     let mut confirmer = StdinOperatorConfirmer;
     let summary = run_capture_with_reporter(
         project,
-        &mut target,
+        target.as_mut(),
         &mut midi,
         &mut audio,
         &stop,
-        RunConfig::default(),
+        RunConfig {
+            max_cases,
+            ..RunConfig::default()
+        },
         &mut confirmer,
         reporter,
     )
@@ -574,11 +618,16 @@ fn extract_project(
     let project = CaptureProject::open(project_path)
         .map_err(|err| crate::extraction::ExtractionError::Io(err.to_string()))?;
     let output = project.root().join("derived");
-    let extractor = crate::extraction::OscillatorStaticExtractorV1;
+    let extractor = crate::extraction::resolve_extractor(&project.document().protocol.id)
+        .ok_or_else(|| {
+            crate::extraction::ExtractionError::UnsupportedProtocol(
+                project.document().protocol.id.clone(),
+            )
+        })?;
     extractor.extract(&project, &output)
 }
 
-fn print_operator_setup_plan(target: &Prophet5V1, reporter: &mut TerminalReporter) {
+fn print_operator_setup_plan(target: &dyn SynthTarget, reporter: &mut TerminalReporter) {
     let steps = target.operator_setup_steps();
     if steps.is_empty() {
         return;
@@ -596,7 +645,9 @@ fn print_operator_setup_plan(target: &Prophet5V1, reporter: &mut TerminalReporte
 }
 
 fn print_doctor_plan(
-    target: &mut Prophet5V1,
+    target: &mut dyn SynthTarget,
+    oscillator: OscillatorId,
+    protocol_id: &str,
     reporter: &mut TerminalReporter,
 ) -> Result<(), CommandFailure> {
     reporter.line("doctor dry run: no ports opened, no audio written");
@@ -604,11 +655,11 @@ fn print_doctor_plan(
     for line in render_reset_sequence(target)? {
         reporter.line(&line);
     }
-    for plan in probe_plans() {
+    for plan in probe_plans(protocol_id) {
         match plan.waveform {
             None => reporter.line(&format!("probe {}: silence, no note", plan.label)),
             Some(waveform) => {
-                let ops = render_waveform_ops(target, waveform)?;
+                let ops = render_waveform_ops(target, oscillator, waveform)?;
                 reporter.line(&format!(
                     "probe {}: MIDI {} for {} operation(s)",
                     plan.label,
@@ -626,10 +677,17 @@ fn print_doctor_plan(
 
 fn print_run_plan(
     project: &CaptureProject,
-    target: &mut Prophet5V1,
+    target: &mut dyn SynthTarget,
+    max_cases: Option<usize>,
     reporter: &mut TerminalReporter,
 ) -> Result<usize, CommandFailure> {
     reporter.line("run dry run: no ports opened, no audio written");
+    if let Some(route) = &project.document().stimulus_output {
+        reporter.line(&format!(
+            "audio stimulus output: exact device `{}` channel {}",
+            route.device, route.channel
+        ));
+    }
     print_operator_setup_plan(target, reporter);
     for line in render_reset_sequence(target)? {
         reporter.line(&line);
@@ -647,19 +705,18 @@ fn print_run_plan(
         }
         pending.push(case);
     }
+    let selected = pending.len().min(max_cases.unwrap_or(usize::MAX));
     reporter.line(&format!(
-        "{} of {} case(s) still need capture",
+        "{} of {} pending case(s) selected ({} total project cases)",
+        selected,
         pending.len(),
         project.document().cases.len()
     ));
-    for case in pending.iter().take(PLAN_PREVIEW_CASES) {
+    for case in pending.iter().take(selected).take(PLAN_PREVIEW_CASES) {
         reporter.line(&format!("  {}", case.id));
     }
-    if pending.len() > PLAN_PREVIEW_CASES {
-        reporter.line(&format!(
-            "  ... {} more",
-            pending.len() - PLAN_PREVIEW_CASES
-        ));
+    if selected > PLAN_PREVIEW_CASES {
+        reporter.line(&format!("  ... {} more", selected - PLAN_PREVIEW_CASES));
     }
     if let Some(first) = pending.first() {
         reporter.line(&format!("operations for {}", first.id));
@@ -667,10 +724,10 @@ fn print_run_plan(
             reporter.line(&format!("  {line}"));
         }
     }
-    Ok(pending.len())
+    Ok(selected)
 }
 
-fn render_reset_sequence(target: &mut Prophet5V1) -> Result<Vec<String>, CommandFailure> {
+fn render_reset_sequence(target: &mut dyn SynthTarget) -> Result<Vec<String>, CommandFailure> {
     let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
     target
         .reset(&mut midi)
@@ -683,7 +740,8 @@ fn render_reset_sequence(target: &mut Prophet5V1) -> Result<Vec<String>, Command
 }
 
 fn render_waveform_ops(
-    target: &mut Prophet5V1,
+    target: &mut dyn SynthTarget,
+    oscillator: OscillatorId,
     waveform: OscillatorWaveform,
 ) -> Result<Vec<String>, CommandFailure> {
     let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
@@ -691,7 +749,7 @@ fn render_waveform_ops(
         .set_parameter(
             &mut midi,
             &ParameterSetting::OscillatorWaveform {
-                oscillator: OscillatorId::Two,
+                oscillator,
                 waveform,
             },
         )
@@ -704,7 +762,7 @@ fn render_waveform_ops(
 }
 
 fn render_case_ops(
-    target: &mut Prophet5V1,
+    target: &mut dyn SynthTarget,
     case: &CaptureCase,
 ) -> Result<Vec<String>, CommandFailure> {
     let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
@@ -728,21 +786,25 @@ fn render_case_ops(
         .collect())
 }
 
-fn build_live_target(document: &ProjectDocument) -> Result<Prophet5V1, CommandFailure> {
-    if document.target.id != prophet5_v1::TARGET_ID {
-        return Err(CommandFailure::Error(format!(
+fn build_live_target(document: &ProjectDocument) -> Result<Box<dyn SynthTarget>, CommandFailure> {
+    let live = resolve_target(&document.target.id).ok_or_else(|| {
+        CommandFailure::Error(format!(
             "no live adapter for target `{}`",
             document.target.id
-        )));
-    }
-    let live = prophet5_v1::descriptor();
+        ))
+    })?;
     if live != document.target {
         return Err(CommandFailure::Error(
             "target adapter revision or MIDI mapping changed since the project was created"
                 .to_string(),
         ));
     }
-    Ok(Prophet5V1::new(document.protocol_config.midi_channel))
+    build_target(&document.target.id, document.protocol_config.midi_channel).ok_or_else(|| {
+        CommandFailure::Error(format!(
+            "no live adapter for target `{}`",
+            document.target.id
+        ))
+    })
 }
 
 fn finish_command(
@@ -800,7 +862,42 @@ fn collect_devices() -> DevicesReport {
         midi_outputs,
         midi_error,
         audio_inputs: list_audio_inputs(),
+        audio_outputs: list_audio_outputs(),
     }
+}
+
+fn list_audio_outputs() -> Vec<AudioInputDevice> {
+    let host = cpal::default_host();
+    let Ok(devices) = host.output_devices() else {
+        return Vec::new();
+    };
+    let mut outputs = Vec::new();
+    for device in devices {
+        let Ok(description) = device.description() else {
+            continue;
+        };
+        let name = description.name().to_string();
+        let mut sample_rates = Vec::new();
+        let mut float32 = false;
+        if let Ok(configs) = device.supported_output_configs() {
+            for range in configs {
+                sample_rates.push(range.min_sample_rate());
+                sample_rates.push(range.max_sample_rate());
+                if matches!(range.sample_format(), cpal::SampleFormat::F32) {
+                    float32 = true;
+                }
+            }
+        }
+        sample_rates.sort_unstable();
+        sample_rates.dedup();
+        outputs.push(AudioInputDevice {
+            name,
+            sample_rates,
+            float32,
+        });
+    }
+    outputs.sort_by(|left, right| left.name.cmp(&right.name));
+    outputs
 }
 
 fn list_audio_inputs() -> Vec<AudioInputDevice> {
@@ -866,6 +963,7 @@ struct DevicesReport {
     midi_outputs: Vec<String>,
     midi_error: Option<String>,
     audio_inputs: Vec<AudioInputDevice>,
+    audio_outputs: Vec<AudioInputDevice>,
 }
 
 #[derive(Serialize)]
@@ -932,6 +1030,38 @@ mod tests {
         .unwrap();
         assert_eq!(cli.color, ColorChoice::Never);
         assert!(matches!(cli.command, Command::Run { dry_run: true, .. }));
+    }
+
+    #[test]
+    fn parses_positive_run_case_limit_and_rejects_zero() {
+        let cli = Cli::try_parse_from([
+            "synth-capture",
+            "run",
+            "--project",
+            "/tmp/project",
+            "--max-cases",
+            "3",
+        ])
+        .unwrap();
+        assert!(matches!(
+            cli.command,
+            Command::Run {
+                max_cases: Some(value),
+                ..
+            } if value.get() == 3
+        ));
+
+        assert!(
+            Cli::try_parse_from([
+                "synth-capture",
+                "run",
+                "--project",
+                "/tmp/project",
+                "--max-cases",
+                "0",
+            ])
+            .is_err()
+        );
     }
 
     #[test]

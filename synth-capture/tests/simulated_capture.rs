@@ -6,6 +6,7 @@ use synth_capture::{
     audio::{
         StopFlag,
         fake::{FakeAudioInput, RenderEngine},
+        wav::read_float_wav,
     },
     domain::{
         CaptureCase, CaseKind, CaseTags, DurationSecs, MidiChannel, MidiNote, MidiVelocity,
@@ -33,6 +34,7 @@ fn simulated_capture_completes_and_skips_on_resume() {
             midi_port: "fake".to_string(),
             audio_device: "fake".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "test".to_string(),
         },
@@ -54,13 +56,30 @@ fn simulated_capture_completes_and_skips_on_resume() {
         &stop,
         RunConfig {
             session_id: "s1".to_string(),
-            max_cases: None,
+            max_cases: Some(1),
             sleep_enabled: false,
         },
     )
     .unwrap();
-    assert_eq!(summary.completed, 2);
+    assert_eq!(summary.completed, 1);
     assert_eq!(summary.skipped, 0);
+    assert_eq!(project.status_report().complete, 1);
+
+    let summary2 = run_capture(
+        &mut project,
+        &mut target,
+        &mut midi,
+        &mut audio,
+        &stop,
+        RunConfig {
+            session_id: "s2".to_string(),
+            max_cases: Some(1),
+            sleep_enabled: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(summary2.completed, 1);
+    assert_eq!(summary2.skipped, 1);
     assert_eq!(project.status_report().complete, 2);
     assert_eq!(project.verified_complete_count().unwrap(), 2);
 
@@ -80,21 +99,21 @@ fn simulated_capture_completes_and_skips_on_resume() {
     assert!(project.final_audio_path(&saw.id).exists());
     assert!(!midi.entries().is_empty());
 
-    let summary2 = run_capture(
+    let summary3 = run_capture(
         &mut project,
         &mut target,
         &mut midi,
         &mut audio,
         &stop,
         RunConfig {
-            session_id: "s2".to_string(),
+            session_id: "s3".to_string(),
             max_cases: None,
             sleep_enabled: false,
         },
     )
     .unwrap();
-    assert_eq!(summary2.completed, 0);
-    assert_eq!(summary2.skipped, 2);
+    assert_eq!(summary3.completed, 0);
+    assert_eq!(summary3.skipped, 2);
 }
 
 #[test]
@@ -110,6 +129,7 @@ fn overflow_fails_case_without_overwriting_completed() {
             midi_port: "fake".to_string(),
             audio_device: "fake".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "test".to_string(),
         },
@@ -174,6 +194,7 @@ fn resume_rejects_complete_case_with_missing_metadata() {
             midi_port: "fake".to_string(),
             audio_device: "fake".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "test".to_string(),
         },
@@ -232,6 +253,7 @@ fn stop_flag_marks_case_interrupted() {
             midi_port: "fake".to_string(),
             audio_device: "fake".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "test".to_string(),
         },
@@ -279,6 +301,7 @@ fn reporter_receives_phase_and_frame_events() {
             midi_port: "fake".to_string(),
             audio_device: "fake".to_string(),
             input_channel: 0,
+            stimulus_output: None,
             sample_rate_hz: 96_000,
             plugin_version: "test".to_string(),
         },
@@ -412,6 +435,55 @@ fn reporter_receives_phase_and_frame_events() {
     assert!(term.frame().trim().is_empty());
 }
 
+#[test]
+fn note_off_offset_is_elapsed_time_from_capture_start() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("note-off-offset");
+    let mut case = short_cases().pop().unwrap();
+    case.id = "test/release-gate".to_string();
+    case.capture = DurationSecs::try_new(0.2).unwrap();
+    case.note_off_offset = Some(DurationSecs::try_new(0.1).unwrap());
+    case.expected_fundamental_hz = None;
+    let mut project = CaptureProject::create_with_cases(
+        NewProjectRequest {
+            root,
+            target_id: "prophet5-v1".to_string(),
+            protocol_id: "oscillator-static-v1".to_string(),
+            midi_port: "fake".to_string(),
+            audio_device: "fake".to_string(),
+            input_channel: 0,
+            stimulus_output: None,
+            sample_rate_hz: 96_000,
+            plugin_version: "test".to_string(),
+        },
+        vec![case],
+    )
+    .unwrap();
+
+    let engine = Arc::new(Mutex::new(RenderEngine::new(96_000.0)));
+    let mut target = FakeRenderTarget::new(MidiChannel::try_new(1).unwrap(), Arc::clone(&engine));
+    let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
+    let mut audio = FakeAudioInput::new(engine);
+    run_capture(
+        &mut project,
+        &mut target,
+        &mut midi,
+        &mut audio,
+        &StopFlag::new(),
+        RunConfig {
+            session_id: "release-s1".to_string(),
+            max_cases: None,
+            sleep_enabled: false,
+        },
+    )
+    .unwrap();
+
+    let (_, samples) = read_float_wav(&project.final_audio_path("test/release-gate")).unwrap();
+    let split = samples.len() / 2;
+    assert!(samples[..split].iter().any(|sample| sample.abs() > 0.1));
+    assert!(samples[split..].iter().all(|sample| *sample == 0.0));
+}
+
 #[derive(Default)]
 struct RecordingReporter {
     events: Vec<CaptureEvent>,
@@ -496,6 +568,9 @@ fn short_cases() -> Vec<CaptureCase> {
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
             },
+            note_off_offset: None,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
         },
         CaptureCase {
             id: "test/saw-a4".to_string(),
@@ -523,6 +598,9 @@ fn short_cases() -> Vec<CaptureCase> {
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
             },
+            note_off_offset: None,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
         },
     ]
 }

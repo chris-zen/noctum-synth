@@ -74,8 +74,8 @@ method that could target a faster embedded platform.
 | [04](04-desktop-audition-and-pass-through-filter.md) | `[~]` playable foundation complete | MIDI audition and an exact raw filter path |
 | [05](05-oscillator-lab.md) | `[~]` first UI increment complete | Independent visual comparison surface |
 | [06](06-reference-capture-and-identification.md) | `[~]` Monologue and Prophet-5 V static data available | Named, reproducible reference datasets |
-| [07](07-automated-synth-reference-capture.md) | `[~]` phases 1–6 and live acceptance complete | Resumable MIDI/audio acquisition and extraction |
-| [08](08-full-voice-characterisation.md) | `[ ]` planned | Protocols for oscillator, filter, modulation, and control laws |
+| [07](07-automated-synth-reference-capture.md) | `[x]` host + Prophet-5 V oscillator-static accepted | Resumable MIDI/audio acquisition and extraction |
+| [08](08-full-voice-characterisation.md) | `[~]` Tier A software + Pro 2 pack; live gates pending | Protocols for oscillator, filter, modulation, and control laws |
 | [09](09-target-conditioned-phase-filter.md) | `[x]` closed; retained evidence | Compact fitted phase/filter hypothesis |
 | [10](10-measured-wavetable-residual.md) | `[x]` frozen desktop experiment | Measured deterministic waveform candidate |
 | [11](11-multirate-measured-wavetables.md) | `[x]` closed; both-bank residual/runtime gates pass | Sample-rate-independent pitch-by-mip banks |

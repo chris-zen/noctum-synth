@@ -529,10 +529,6 @@ criteria = "safe-to-deploy"
 version = "0.14.0"
 criteria = "safe-to-deploy"
 
-[[exemptions.glob]]
-version = "0.3.3"
-criteria = "safe-to-deploy"
-
 [[exemptions.glow]]
 version = "0.17.0"
 criteria = "safe-to-deploy"
@@ -640,10 +636,6 @@ criteria = "safe-to-deploy"
 
 [[exemptions.image]]
 version = "0.25.10"
-criteria = "safe-to-deploy"
-
-[[exemptions.indexmap]]
-version = "2.14.0"
 criteria = "safe-to-deploy"
 
 [[exemptions.indicatif]]
@@ -1844,10 +1836,17 @@ criteria = "safe-to-deploy"
 [[exemptions.zip]]
 version = "6.0.0"
 criteria = "safe-to-deploy"
+notes = "ndarray-npy npz container; compression crates remain even when capture writes uncompressed entries"
 
-[[exemptions.zmij]]
-version = "1.0.21"
+[[exemptions.zlib-rs]]
+version = "0.6.6"
 criteria = "safe-to-deploy"
+notes = "transitive via flate2 (zip / image); not invoked by synth-capture write path"
+
+[[exemptions.zopfli]]
+version = "0.8.3"
+criteria = "safe-to-deploy"
+notes = "transitive via zip default features through ndarray-npy"
 
 [[exemptions.zune-core]]
 version = "0.5.1"

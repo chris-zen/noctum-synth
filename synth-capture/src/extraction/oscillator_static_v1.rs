@@ -718,7 +718,7 @@ fn linspace_indices(count: usize, take: usize) -> Vec<usize> {
         .collect()
 }
 
-fn ensure_project_complete(project: &CaptureProject) -> Result<(), ExtractionError> {
+pub(crate) fn ensure_project_complete(project: &CaptureProject) -> Result<(), ExtractionError> {
     let report = project
         .verify()
         .map_err(|err| ExtractionError::Io(err.to_string()))?;

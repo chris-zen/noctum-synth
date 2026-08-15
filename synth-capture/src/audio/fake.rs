@@ -1,6 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use crate::{
+    audio::stimulus::AudioOutputRoute,
     audio::{AudioError, AudioFormat, AudioHealth, AudioInput},
     domain::OscillatorWaveform,
 };
@@ -155,6 +156,17 @@ impl AudioInput for FakeAudioInput {
 
     fn reset_health(&mut self) {
         self.overflow_seen = false;
+    }
+
+    fn play_and_record(
+        &mut self,
+        _route: &AudioOutputRoute,
+        stimulus: &[f32],
+        dest: &mut Vec<f32>,
+    ) -> Result<(), AudioError> {
+        dest.clear();
+        dest.extend_from_slice(stimulus);
+        Ok(())
     }
 }
 
