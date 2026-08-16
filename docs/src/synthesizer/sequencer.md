@@ -83,8 +83,10 @@ active header uses the theme selection color and the grid scrolls to keep that
 position visible.
 
 The Parameters and Sequencer views render the same full-width **Layers** and
-**Sequencer** bars. The Layers bar is the only layer selector. The Sequencer bar
-contains a segmented Gated/Polyphonic Type selector and a one-based
+**Sequencer** bars above their scrolling content. The Parameters view also has a
+**Patches** bar for load, save, send, and adjacent-program navigation. The Layers
+bar is the only layer selector. The Sequencer bar contains BPM and Clock Divide,
+a segmented Gated/Polyphonic Type selector, and a one-based
 `Position [<] [value] [>]` edit/record cursor. Polyphonic type shows equal-width
 Play/Stop and Record controls; Gated type replaces them with the Mode selector.
 Position state is independent for each layer and sequencer type.

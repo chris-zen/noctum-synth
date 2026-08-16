@@ -2,10 +2,7 @@ use eframe::egui;
 
 use synth_core::{LayerPatch, ParamId};
 
-use crate::{
-    engine::SynthEngineControl,
-    ui::widgets::KNOB_SIZE,
-};
+use crate::{engine::SynthEngineControl, ui::widgets::KNOB_SIZE};
 
 pub(crate) const CONTROL_CELL_W: f32 = 46.0;
 pub(crate) const CONTROL_CELL_H: f32 = 64.0;
@@ -16,11 +13,17 @@ pub(crate) enum ModulePanelPart {
     Contents,
 }
 
-pub(crate) fn module_panel(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
+pub(crate) fn module_panel(
+    ui: &mut egui::Ui,
+    title: &str,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) {
     let mut add_contents = Some(add_contents);
     module_panel_with_header(ui, title, 0.0, |part, ui| {
-        if let (ModulePanelPart::Contents, Some(add)) = (part, add_contents.take()) {
-            add(ui);
+        if matches!(part, ModulePanelPart::Contents) {
+            if let Some(add) = add_contents.take() {
+                add(ui);
+            }
         }
     });
 }
@@ -109,6 +112,11 @@ pub(crate) fn fixed_panel_scroll(
         .id_salt(id)
         .auto_shrink([false, true])
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(egui::containers::scroll_area::ScrollSource {
+            scroll_bar: false,
+            drag: true,
+            mouse_wheel: false,
+        })
         .show(ui, |ui| {
             ui.set_min_width(min_width);
             add_contents(ui);
@@ -139,7 +147,12 @@ pub(crate) fn strong_label(ui: &mut egui::Ui, text: &str) {
     );
 }
 
-pub(crate) fn apply_param(layer: &mut LayerPatch, engine: &SynthEngineControl, param: ParamId, value: f32) {
+pub(crate) fn apply_param(
+    layer: &mut LayerPatch,
+    engine: &SynthEngineControl,
+    param: ParamId,
+    value: f32,
+) {
     layer.set_param(param, value);
     engine.set_param(param, value);
 }

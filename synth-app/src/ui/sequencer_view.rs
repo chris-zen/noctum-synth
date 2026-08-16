@@ -2,9 +2,10 @@ use eframe::egui;
 use std::ops::Range;
 
 use synth_core::{
-    GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerPlaybackStatus, LayerTarget,
-    ModDestination, Patch, PolyLaneStep, PolyNote, PolyVelocity, SequenceClear, SequenceUpdate,
-    SequencerFeedback, SequencerRecordCommand, SequencerType,
+    midi::clock::MidiClockMode, ClockDivision, GatedDestination, GatedSequencerMode, GatedStep,
+    LayerId, LayerPlaybackStatus, LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep,
+    PolyNote, PolyVelocity, SequenceClear, SequenceUpdate, SequencerFeedback,
+    SequencerRecordCommand, SequencerType,
 };
 
 use crate::{
@@ -134,6 +135,59 @@ pub(crate) fn sequencer_control_bar(
                         ui.strong("Sequencer");
                     },
                 );
+                ui.separator();
+                ui.label("BPM");
+                let clock_status = engine.clock_status_for_ui();
+                let slave = clock_status.is_some_and(|status| {
+                    matches!(
+                        status.configured_mode,
+                        MidiClockMode::Slave | MidiClockMode::SlaveNoStartStop
+                    )
+                });
+                let layer_bpm = patch.layer(layer).bpm;
+                let mut bpm = if slave {
+                    clock_status.map_or(layer_bpm, |status| status.effective_bpm)
+                } else {
+                    layer_bpm
+                };
+                let bpm_response = ui.add_enabled(
+                    !slave,
+                    egui::DragValue::new(&mut bpm)
+                        .range(30.0..=250.0)
+                        .speed(0.5)
+                        .fixed_decimals(0),
+                );
+                if !slave && bpm_response.changed() {
+                    let layer_patch = patch.layer_mut(layer);
+                    layer_patch.set_param(ParamId::Bpm, bpm);
+                    engine.set_param(ParamId::Bpm, bpm);
+                }
+                bpm_response.on_hover_text(if slave {
+                    "Effective BPM estimated from MIDI clock; switch MIDI Clock away from Slave to edit"
+                } else {
+                    "Beats per minute (30–250)"
+                });
+
+                ui.label("Div");
+                let current_divide = patch.layer(layer).clock_divide;
+                egui::ComboBox::from_id_salt("sequencer_bar_clock_divide")
+                    .width(72.0)
+                    .selected_text(current_divide.name())
+                    .show_ui(ui, |ui| {
+                        for division in ClockDivision::ALL {
+                            if ui
+                                .selectable_label(current_divide == division, division.name())
+                                .clicked()
+                            {
+                                let value = division.index() as f32;
+                                let layer_patch = patch.layer_mut(layer);
+                                layer_patch.set_param(ParamId::ClockDivide, value);
+                                engine.set_param(ParamId::ClockDivide, value);
+                                ui.close();
+                            }
+                        }
+                    });
+
                 ui.separator();
                 let sequence = &mut patch.layer_mut(layer).sequence;
                 let previous_type = sequence.sequencer_type;

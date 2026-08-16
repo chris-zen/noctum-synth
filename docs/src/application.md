@@ -13,9 +13,10 @@ runs and shows live voice and timing status.
 
 - **Parameters** is the sound-design view: oscillators, filter, envelopes, LFOs,
   modulation, effects, and master volume. Use it to audition and shape patches
-  while the engine is running. It also exposes layer mode (Normal, Stack, or
-  Split) and sequencer transport shared with the Sequencer view. Open
-  **Analysis** from here when you need live spectrum or scope feedback.
+  while the engine is running. It also exposes a **Patches** bar for program
+  load/save/send, layer mode (Normal, Stack, or Split), and sequencer transport
+  shared with the Sequencer view. Open **Analysis** from the top row when you
+  need live spectrum or scope feedback.
 - **Sequencer** is for writing and playing the four-track gated and six-lane
   polyphonic sequencers. Use it for step entry, recording, transport, and
   clearing patterns. Musical states such as tie, rest, and reset are editable
@@ -37,8 +38,8 @@ or used only for Analysis comparison.
 
 **MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
 selected MIDI output at 24 pulses per quarter note. Slave takes tempo from the
-MIDI input marked as the clock source and shows the live effective BPM in
-Parameters without overwriting the patch's local BPM; Off or Master restores
+MIDI input marked as the clock source and shows the live effective BPM in the
+Sequencer bar without overwriting the patch's local BPM; Off or Master restores
 that editable local value.
 
 **MIDI Output Clock** configures a connected Rev2-compatible device through
@@ -84,7 +85,7 @@ flowchart LR
 
 ## Analysis window
 
-Open the window with the **Analysis** button in the Parameters view. It is a
+Open the window with the **Analysis** button in the Parameters top row. It is a
 detached egui viewport with three tabs. Only **Real Time** consumes live audio
 from the engine; the design tabs render offline probes used while developing
 DSP.
@@ -209,11 +210,11 @@ without being copied to MIDI output, preventing feedback loops. The desktop and
 Daisy firmware use the same codec, so their parameter numbers and value scaling
 remain identical.
 
-The **Send** button beside the program **Save** button retransmits the current UI patch as a full
-Program Edit Buffer without changing local state. Use it to resynchronize after
-the connected hardware restarts or otherwise loses its edit buffer. If the
-previous output connection became stale, the action reconnects to the selected
-output and retries once.
+The **Send** button in the Parameters **Patches** bar retransmits the current UI
+patch as a full Program Edit Buffer without changing local state. Use it to
+resynchronize after the connected hardware restarts or otherwise loses its edit
+buffer. If the previous output connection became stale, the action reconnects to
+the selected output and retries once.
 
 ## Running it
 

@@ -13,8 +13,8 @@ use crate::engine::SynthEngineControl;
 
 pub const KNOB_SIZE: f32 = 32.0;
 pub const MASTER_KNOB_SIZE: f32 = 22.0;
+pub const MASTER_KNOB_STROKE: f32 = 1.5;
 pub const MASTER_FONT_SIZE: f32 = 12.0;
-const MASTER_KNOB_STROKE: f32 = 1.5;
 const KNOB_FONT_SIZE: f32 = 11.0;
 const KNOB_SWEEP_START: f32 = 1.0 / 12.0;
 const KNOB_SWEEP_RANGE: f32 = 10.0 / 12.0;
@@ -609,91 +609,86 @@ pub fn master_volume(
     let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
     let accent = ui.visuals().selection.bg_fill;
     let font_id = egui::FontId::proportional(MASTER_FONT_SIZE);
+    let knob_visual = MASTER_KNOB_SIZE + MASTER_KNOB_STROKE * 2.0;
+    let row_width = 160.0;
 
-    ui.horizontal_centered(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
+    ui.allocate_ui_with_layout(
+        egui::vec2(row_width, knob_visual),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
 
-        ui.label(
-            egui::RichText::new("Master")
-                .font(font_id.clone())
-                .color(text_color),
-        );
+            ui.label(
+                egui::RichText::new("Master")
+                    .font(font_id.clone())
+                    .color(text_color),
+            );
 
-        let knob_visual = MASTER_KNOB_SIZE + MASTER_KNOB_STROKE * 2.0;
-        let (knob_rect, _) =
-            ui.allocate_exact_size(egui::vec2(knob_visual, knob_visual), egui::Sense::hover());
-        let knob_response = ui
-            .scope_builder(
-                egui::UiBuilder::new()
-                    .max_rect(egui::Rect::from_min_size(
-                        knob_rect.min,
-                        egui::vec2(knob_visual, knob_visual + 16.0),
-                    ))
-                    .layout(egui::Layout::top_down(egui::Align::Center)),
-                |ui| {
-                    ui.add(
-                        Knob::new(&mut knob_value, 0.0, 1.0, KnobStyle::Wiper)
-                            .with_size(MASTER_KNOB_SIZE)
-                            .with_stroke_width(MASTER_KNOB_STROKE)
-                            .with_colors(knob_color, accent, text_color)
-                            .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
-                            .with_double_click_reset(1.0)
-                            .with_background_arc(false)
-                            .with_show_filled_segments(false),
-                    )
-                },
-            )
-            .inner;
-        if knob_response.changed() {
-            *value = knob_value;
-            if echo_midi {
-                engine.set_master_volume(*value);
-            }
-        }
-
-        let edit_id = egui::Id::new("knob_txt_master_volume");
-
-        let mut edit_text = ui
-            .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
-            .unwrap_or_default();
-
-        let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
-        if !edit_has_focus {
-            edit_text = format_master_volume(*value);
-        }
-
-        if edit_text.is_empty() {
-            edit_text = format_master_volume(*value);
-        }
-
-        let edit_response = ui.add(
-            egui::TextEdit::singleline(&mut edit_text)
-                .id(edit_id)
-                .font(font_id)
-                .desired_width(56.0)
-                .margin(egui::Margin::ZERO)
-                .horizontal_align(egui::Align::Center)
-                .frame(egui::Frame::NONE)
-                .text_color(text_color),
-        );
-
-        let apply = edit_response.lost_focus() && !edit_text.trim().is_empty();
-        if apply {
-            if let Some(new_linear) = parse_master_volume(&edit_text) {
-                if (*value - new_linear).abs() > f32::EPSILON {
-                    *value = new_linear;
-                    if echo_midi {
-                        engine.set_master_volume(*value);
-                    }
+            let (knob_rect, _) =
+                ui.allocate_exact_size(egui::vec2(knob_visual, knob_visual), egui::Sense::hover());
+            let knob_response = ui.put(
+                knob_rect,
+                Knob::new(&mut knob_value, 0.0, 1.0, KnobStyle::Wiper)
+                    .with_size(MASTER_KNOB_SIZE)
+                    .with_stroke_width(MASTER_KNOB_STROKE)
+                    .with_colors(knob_color, accent, text_color)
+                    .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
+                    .with_double_click_reset(1.0)
+                    .with_background_arc(false)
+                    .with_show_filled_segments(false),
+            );
+            if knob_response.changed() {
+                *value = knob_value;
+                if echo_midi {
+                    engine.set_master_volume(*value);
                 }
-                edit_text = format_master_volume(*value);
-            } else {
+            }
+
+            let edit_id = egui::Id::new("knob_txt_master_volume");
+
+            let mut edit_text = ui
+                .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
+                .unwrap_or_default();
+
+            let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
+            if !edit_has_focus {
                 edit_text = format_master_volume(*value);
             }
-        }
 
-        ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
-    });
+            if edit_text.is_empty() {
+                edit_text = format_master_volume(*value);
+            }
+
+            let edit_response = ui.add(
+                egui::TextEdit::singleline(&mut edit_text)
+                    .id(edit_id)
+                    .font(font_id)
+                    .desired_width(56.0)
+                    .margin(egui::Margin::ZERO)
+                    .horizontal_align(egui::Align::Center)
+                    .vertical_align(egui::Align::Center)
+                    .frame(egui::Frame::NONE)
+                    .text_color(text_color),
+            );
+
+            let apply = edit_response.lost_focus() && !edit_text.trim().is_empty();
+            if apply {
+                if let Some(new_linear) = parse_master_volume(&edit_text) {
+                    if (*value - new_linear).abs() > f32::EPSILON {
+                        *value = new_linear;
+                        if echo_midi {
+                            engine.set_master_volume(*value);
+                        }
+                    }
+                    edit_text = format_master_volume(*value);
+                } else {
+                    edit_text = format_master_volume(*value);
+                }
+            }
+
+            ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
+        },
+    );
 }
 
 pub fn param_knob_note(
