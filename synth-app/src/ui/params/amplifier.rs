@@ -15,7 +15,7 @@ use crate::{
         params::layout::{
             apply_param, control_cell, fixed_panel_scroll, CONTROL_CELL_H,
         },
-        widgets::param_knob_f32,
+        widgets::{format_seconds_display, param_knob_f32, param_knob_f32_custom},
     },
 };
 
@@ -65,9 +65,10 @@ pub(crate) fn amplifier_module(
                     );
                 });
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Delay",
+                        || "Delay".into(),
+                        format_seconds_display,
                         &mut layer.amplifier.eg_delay,
                         0.0..=5.0,
                         0.0,
@@ -89,9 +90,10 @@ pub(crate) fn amplifier_module(
                 ui.end_row();
 
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Attack",
+                        || "Attack".into(),
+                        format_seconds_display,
                         &mut layer.amplifier.eg_attack,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_ATTACK_SECONDS,
@@ -100,9 +102,10 @@ pub(crate) fn amplifier_module(
                     );
                 });
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Decay",
+                        || "Decay".into(),
+                        format_seconds_display,
                         &mut layer.amplifier.eg_decay,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_DECAY_SECONDS,
@@ -122,9 +125,10 @@ pub(crate) fn amplifier_module(
                     );
                 });
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Release",
+                        || "Release".into(),
+                        format_seconds_display,
                         &mut layer.amplifier.eg_release,
                         MIN_TIME_SECONDS..=ENVELOPE_RELEASE_MAX_SECONDS,
                         DEFAULT_RELEASE_SECONDS,

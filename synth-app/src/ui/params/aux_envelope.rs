@@ -15,7 +15,10 @@ use crate::{
         params::layout::{
             apply_param, control_cell, fixed_panel_scroll, CONTROL_CELL_H, CONTROL_CELL_W,
         },
-        widgets::{param_knob_bipolar, param_knob_f32, KNOB_SIZE},
+        widgets::{
+            format_seconds_display, param_knob_bipolar, param_knob_f32, param_knob_f32_custom,
+            KNOB_SIZE,
+        },
     },
 };
 
@@ -54,9 +57,10 @@ pub(crate) fn auxiliary_envelope_module(
                     );
                 });
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Delay",
+                        || "Delay".into(),
+                        format_seconds_display,
                         &mut layer.aux_envelope.delay,
                         0.0..=5.0,
                         0.0,
@@ -101,9 +105,10 @@ pub(crate) fn auxiliary_envelope_module(
                 ui.end_row();
 
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Attack",
+                        || "Attack".into(),
+                        format_seconds_display,
                         &mut layer.aux_envelope.attack,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_ATTACK_SECONDS,
@@ -112,9 +117,10 @@ pub(crate) fn auxiliary_envelope_module(
                     );
                 });
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Decay",
+                        || "Decay".into(),
+                        format_seconds_display,
                         &mut layer.aux_envelope.decay,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_DECAY_SECONDS,
@@ -134,9 +140,10 @@ pub(crate) fn auxiliary_envelope_module(
                     );
                 });
                 control_cell(ui, |ui| {
-                    param_knob_f32(
+                    param_knob_f32_custom(
                         ui,
-                        "Release",
+                        || "Release".into(),
+                        format_seconds_display,
                         &mut layer.aux_envelope.release,
                         MIN_TIME_SECONDS..=ENVELOPE_RELEASE_MAX_SECONDS,
                         DEFAULT_RELEASE_SECONDS,

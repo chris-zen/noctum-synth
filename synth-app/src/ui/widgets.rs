@@ -843,6 +843,14 @@ fn format_knob_value(min: f32, max: f32) -> impl Fn(f32) -> String + 'static {
     }
 }
 
+pub(crate) fn format_seconds_display(seconds: f32) -> String {
+    if seconds < 1.0 {
+        format!("{:.0}\u{a0}ms", seconds * 1000.0)
+    } else {
+        format!("{:.2}\u{a0}s", seconds)
+    }
+}
+
 fn value_to_note_name(value: f32) -> String {
     let v = value.clamp(0.0, 120.0) as i32;
     let note = NOTE_NAMES[(v % 12) as usize];
@@ -1050,6 +1058,16 @@ fn knob_value_edit(
 mod tests {
     use super::*;
     use crate::engine::create_synth_engine_bridge;
+
+    #[test]
+    fn format_seconds_display_switches_units_at_one_second() {
+        assert_eq!(format_seconds_display(0.0), "0\u{a0}ms");
+        assert_eq!(format_seconds_display(0.003), "3\u{a0}ms");
+        assert_eq!(format_seconds_display(0.5), "500\u{a0}ms");
+        assert_eq!(format_seconds_display(0.999), "999\u{a0}ms");
+        assert_eq!(format_seconds_display(1.0), "1.00\u{a0}s");
+        assert_eq!(format_seconds_display(24.66), "24.66\u{a0}s");
+    }
 
     #[test]
     fn idle_knobs_do_not_change_parameter_bits() {

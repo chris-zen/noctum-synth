@@ -12,9 +12,9 @@ use crate::{
             apply_param, control_cell, fixed_panel_scroll, strong_label, CONTROL_CELL_H,
         },
         widgets::{
-            framed_selectable_sized, linked_param_knob_f32_custom, param_knob_f32,
-            param_knob_f32_custom, param_knob_f32_offset, param_knob_note, param_knob_shape_mod,
-            param_toggle_sized,
+            format_seconds_display, framed_selectable_sized, linked_param_knob_f32_custom,
+            param_knob_f32, param_knob_f32_custom, param_knob_f32_offset, param_knob_note,
+            param_knob_shape_mod, param_toggle_sized,
         },
     },
 };
@@ -581,10 +581,5 @@ fn linked_glide_knob(
 }
 
 fn format_glide_display(amount: f32) -> String {
-    let seconds = glide_seconds(amount);
-    if seconds < 1.0 {
-        format!("{:.0}\u{a0}ms", seconds * 1000.0)
-    } else {
-        format!("{:.2}\u{a0}s", seconds)
-    }
+    format_seconds_display(glide_seconds(amount))
 }
