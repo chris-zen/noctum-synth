@@ -973,6 +973,7 @@ struct Renderer {
     last_midi_clock_status: MidiClockStatus,
     last_layer_playback_status: synth_core::LayerPlaybackStatus,
     last_sequencer_playback: [SequencerPlaybackStatus; 2],
+    analysis_frame_position: u64,
 }
 
 impl Renderer {
@@ -1016,6 +1017,7 @@ impl Renderer {
             last_midi_clock_status,
             last_layer_playback_status,
             last_sequencer_playback: [SequencerPlaybackStatus::default(); 2],
+            analysis_frame_position: 0,
         })
     }
 
@@ -1052,20 +1054,28 @@ impl Renderer {
 
         let render_start = Instant::now();
         self.engine.process_interleaved(data, self.channels);
-        let mut analysis_block = self
-            .analysis_enabled
-            .load(Ordering::Relaxed)
-            .then(|| capture_synth_block(data, self.channels));
-        if let Some(consumer) = self.input.as_mut() {
+        let analysis_enabled = self.analysis_enabled.load(Ordering::Relaxed);
+        if analysis_enabled {
+            capture_analysis_chunks(
+                data,
+                self.input.as_mut(),
+                self.channels,
+                frames,
+                self.input_enabled.load(Ordering::Relaxed),
+                self.analysis_frame_position,
+                &mut self.engine_audio.feedback,
+            );
+        } else if let Some(consumer) = self.input.as_mut() {
             consume_input(
                 data,
                 consumer,
                 self.channels,
                 frames,
                 self.input_enabled.load(Ordering::Relaxed),
-                analysis_block.as_mut(),
+                None,
             );
         }
+        self.analysis_frame_position = self.analysis_frame_position.wrapping_add(frames as u64);
         let render_elapsed = render_start.elapsed();
 
         self.engine_audio
@@ -1076,10 +1086,6 @@ impl Renderer {
             if !self.engine_audio.feedback.push_sequencer_feedback(feedback) {
                 break;
             }
-        }
-
-        if let Some(analysis_block) = analysis_block {
-            self.engine_audio.feedback.push_audio_block(analysis_block);
         }
 
         let clock_status = self.engine.midi_clock_status();
@@ -1126,18 +1132,70 @@ impl Renderer {
     }
 }
 
-/// Copies the pre-input synth render into a synchronized analysis block.
-fn capture_synth_block(data: &[f32], channels: usize) -> AudioBlock {
-    let mut block = AudioBlock::default();
-    let frame_count = (data.len() / channels).min(engine::MAX_AUDIO_BUF);
-    for (index, frame) in data[..frame_count * channels]
-        .chunks_exact(channels)
-        .enumerate()
-    {
-        block.output_left[index] = frame[0];
-        block.output_right[index] = frame.get(1).copied().unwrap_or(frame[0]);
+#[cfg(test)]
+fn capture_synth_channels(data: &[f32], channels: usize, left: &mut [f32], right: &mut [f32]) {
+    debug_assert_eq!(left.len(), right.len());
+    debug_assert_eq!(data.len(), left.len() * channels);
+    for (index, frame) in data.chunks_exact(channels).enumerate() {
+        left[index] = frame[0];
+        right[index] = frame.get(1).copied().unwrap_or(frame[0]);
     }
-    block.len = frame_count as u16;
+}
+
+/// Captures and publishes the full callback without allocating on the audio thread.
+/// Output samples are copied before the corresponding input is mixed in.
+fn capture_analysis_chunks(
+    data: &mut [f32],
+    mut input: Option<&mut rtrb::Consumer<f32>>,
+    channels: usize,
+    block_frames: usize,
+    mix_enabled: bool,
+    callback_start_frame: u64,
+    feedback: &mut crate::engine::SynthEngineFeedback,
+) {
+    debug_assert_eq!(data.len(), block_frames * channels);
+    if let Some(consumer) = input.as_deref_mut() {
+        trim_input(consumer, channels, block_frames);
+    }
+
+    let mut offset = 0;
+    while offset < block_frames {
+        let chunk = (block_frames - offset).min(engine::MAX_AUDIO_BUF);
+        let mut block = AudioBlock::default();
+        let end = offset + chunk;
+        block.start_frame = callback_start_frame.wrapping_add(offset as u64);
+
+        for (index, frame) in data[offset * channels..end * channels]
+            .chunks_exact_mut(channels)
+            .enumerate()
+        {
+            block.output_left[index] = frame[0];
+            block.output_right[index] = frame.get(1).copied().unwrap_or(frame[0]);
+            if let Some(consumer) = input.as_deref_mut()
+                && consumer.slots() >= channels
+            {
+                let (left, right) = consume_input_frame(frame, consumer, mix_enabled);
+                block.input_left[index] = left;
+                block.input_right[index] = right;
+            }
+        }
+        block.len = chunk as u16;
+        feedback.push_audio_block(block);
+        offset = end;
+    }
+}
+
+#[cfg(test)]
+fn capture_synth_block(data: &[f32], channels: usize) -> AudioBlock {
+    let frames = data.len() / channels;
+    let mut left = vec![0.0; frames];
+    let mut right = vec![0.0; frames];
+    capture_synth_channels(data, channels, &mut left, &mut right);
+    let mut block = AudioBlock::default();
+    let chunk = frames.min(engine::MAX_AUDIO_BUF);
+    block.output_left[..chunk].copy_from_slice(&left[..chunk]);
+    block.output_right[..chunk].copy_from_slice(&right[..chunk]);
+    block.len = chunk as u16;
     block
 }
 
@@ -1180,8 +1238,25 @@ fn consume_input(
     channels: usize,
     block_frames: usize,
     mix_enabled: bool,
-    mut analysis_block: Option<&mut AudioBlock>,
+    mut analysis_input: Option<(&mut [f32], &mut [f32])>,
 ) {
+    trim_input(consumer, channels, block_frames);
+
+    for (frame_index, frame) in data.chunks_exact_mut(channels).enumerate() {
+        if consumer.slots() < channels {
+            break;
+        }
+        let (input_left, input_right) = consume_input_frame(frame, consumer, mix_enabled);
+        if let Some((left, right)) = analysis_input.as_mut()
+            && frame_index < left.len()
+        {
+            left[frame_index] = input_left;
+            right[frame_index] = input_right;
+        }
+    }
+}
+
+fn trim_input(consumer: &mut rtrb::Consumer<f32>, channels: usize, block_frames: usize) {
     // Keep at most a couple of output blocks buffered to absorb jitter without
     // accumulating unbounded latency.
     let target_frames = (block_frames * 2).max(1);
@@ -1194,32 +1269,29 @@ fn consume_input(
             }
         }
     }
+}
 
-    for (frame_index, frame) in data.chunks_exact_mut(channels).enumerate() {
-        if consumer.slots() < channels {
-            break;
-        }
-        let mut input_left = 0.0;
-        let mut input_right = None;
-        for (channel, sample) in frame.iter_mut().enumerate() {
-            if let Ok(input) = consumer.pop() {
-                if channel == 0 {
-                    input_left = input;
-                } else if channel == 1 {
-                    input_right = Some(input);
-                }
-                if mix_enabled {
-                    *sample = (*sample + input).clamp(-1.0, 1.0);
-                }
+fn consume_input_frame(
+    frame: &mut [f32],
+    consumer: &mut rtrb::Consumer<f32>,
+    mix_enabled: bool,
+) -> (f32, f32) {
+    debug_assert!(consumer.slots() >= frame.len());
+    let mut input_left = 0.0;
+    let mut input_right = None;
+    for (channel, sample) in frame.iter_mut().enumerate() {
+        if let Ok(input) = consumer.pop() {
+            if channel == 0 {
+                input_left = input;
+            } else if channel == 1 {
+                input_right = Some(input);
+            }
+            if mix_enabled {
+                *sample = (*sample + input).clamp(-1.0, 1.0);
             }
         }
-        if frame_index < engine::MAX_AUDIO_BUF
-            && let Some(analysis_block) = analysis_block.as_deref_mut()
-        {
-            analysis_block.input_left[frame_index] = input_left;
-            analysis_block.input_right[frame_index] = input_right.unwrap_or(input_left);
-        }
     }
+    (input_left, input_right.unwrap_or(input_left))
 }
 
 /// Accumulates callback/render timing and emits an [`AudioMetrics`] snapshot
@@ -1285,8 +1357,8 @@ impl AudioTiming {
 
 #[cfg(test)]
 mod tests {
-    use super::{Renderer, capture_synth_block, consume_input};
-    use crate::engine::AudioBlock;
+    use super::{Renderer, capture_analysis_chunks, capture_synth_block, consume_input};
+    use crate::engine;
     use rtrb::RingBuffer;
     use std::time::Instant;
     use synth_core::dsp::{FilterOversampling, FilterType};
@@ -1360,12 +1432,20 @@ mod tests {
         }
 
         let mut data = [0.0f32; 8];
-        let mut analysis = AudioBlock::default();
-        consume_input(&mut data, &mut consumer, 2, 1024, true, Some(&mut analysis));
+        let mut analysis_l = [0.0f32; 4];
+        let mut analysis_r = [0.0f32; 4];
+        consume_input(
+            &mut data,
+            &mut consumer,
+            2,
+            1024,
+            true,
+            Some((&mut analysis_l, &mut analysis_r)),
+        );
 
         assert_eq!(data, [0.1, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
-        assert_eq!(analysis.input_left[0], 0.1);
-        assert_eq!(analysis.input_right[0], 0.2);
+        assert_eq!(analysis_l[0], 0.1);
+        assert_eq!(analysis_r[0], 0.2);
         assert_eq!(consumer.slots(), 1, "partial frame stays buffered");
     }
 
@@ -1377,14 +1457,15 @@ mod tests {
         producer.push(0.3).unwrap();
 
         let mut first = [0.0f32; 4];
-        let mut analysis = AudioBlock::default();
+        let mut analysis_l = [0.0f32; 2];
+        let mut analysis_r = [0.0f32; 2];
         consume_input(
             &mut first,
             &mut consumer,
             2,
             1024,
             true,
-            Some(&mut analysis),
+            Some((&mut analysis_l, &mut analysis_r)),
         );
         assert_eq!(first, [0.1, 0.2, 0.0, 0.0]);
 
@@ -1396,7 +1477,7 @@ mod tests {
             2,
             1024,
             true,
-            Some(&mut analysis),
+            Some((&mut analysis_l, &mut analysis_r)),
         );
         assert_eq!(
             second,
@@ -1412,8 +1493,16 @@ mod tests {
         producer.push(-2.0).unwrap();
 
         let mut data = [0.5f32, 0.5];
-        let mut analysis = AudioBlock::default();
-        consume_input(&mut data, &mut consumer, 2, 1024, true, Some(&mut analysis));
+        let mut analysis_l = [0.0f32; 1];
+        let mut analysis_r = [0.0f32; 1];
+        consume_input(
+            &mut data,
+            &mut consumer,
+            2,
+            1024,
+            true,
+            Some((&mut analysis_l, &mut analysis_r)),
+        );
         assert_eq!(data, [1.0, -1.0]);
     }
 
@@ -1426,8 +1515,16 @@ mod tests {
         }
 
         let mut data = [0.0f32; 4];
-        let mut analysis = AudioBlock::default();
-        consume_input(&mut data, &mut consumer, 2, 1, true, Some(&mut analysis));
+        let mut analysis_l = [0.0f32; 2];
+        let mut analysis_r = [0.0f32; 2];
+        consume_input(
+            &mut data,
+            &mut consumer,
+            2,
+            1,
+            true,
+            Some((&mut analysis_l, &mut analysis_r)),
+        );
 
         assert_eq!(data, [0.25, 0.28125, 0.3125, 0.34375]);
         assert_eq!(consumer.slots(), 0, "no stale frames left buffered");
@@ -1440,19 +1537,86 @@ mod tests {
         producer.push(-0.5).unwrap();
 
         let mut data = [0.75f32, 0.75];
-        let mut analysis = AudioBlock::default();
+        let mut analysis_l = [0.0f32; 1];
+        let mut analysis_r = [0.0f32; 1];
         consume_input(
             &mut data,
             &mut consumer,
             2,
             1024,
             false,
-            Some(&mut analysis),
+            Some((&mut analysis_l, &mut analysis_r)),
         );
 
         assert_eq!(data, [0.75, 0.75]);
-        assert_eq!(analysis.input_left[0], 0.25);
-        assert_eq!(analysis.input_right[0], -0.5);
+        assert_eq!(analysis_l[0], 0.25);
+        assert_eq!(analysis_r[0], -0.5);
         assert_eq!(consumer.slots(), 0);
+    }
+
+    #[test]
+    fn renderer_chunks_callbacks_larger_than_max_audio_buf() {
+        let (audio, bridge) = crate::engine::create_synth_engine_bridge(16);
+        let mut renderer = Renderer::new(
+            audio,
+            48_000.0,
+            2,
+            None,
+            FilterOversampling::Off,
+            FilterType::default(),
+        )
+        .unwrap();
+        bridge.control.set_analysis_enabled(true);
+
+        let frames = engine::MAX_AUDIO_BUF + 200;
+        let mut output = vec![0.0_f32; frames * 2];
+        for (i, frame) in output.chunks_exact_mut(2).enumerate() {
+            let sample = (i as f32) * 0.001;
+            frame[0] = sample;
+            frame[1] = -sample;
+        }
+
+        // Render overwrites with silence/synth; just check block count and total frames.
+        renderer.render(&mut output);
+        bridge.view.drain_feedback();
+        let blocks = bridge.view.drain_audio_blocks();
+        assert_eq!(blocks.len(), 2);
+        let total: usize = blocks.iter().map(|b| b.len as usize).sum();
+        assert_eq!(total, frames);
+        assert_eq!(blocks[0].len as usize, engine::MAX_AUDIO_BUF);
+        assert_eq!(blocks[1].len as usize, 200);
+        assert_eq!(blocks[0].start_frame, 0);
+        assert_eq!(blocks[1].start_frame, engine::MAX_AUDIO_BUF as u64);
+    }
+
+    #[test]
+    fn analysis_chunks_preserve_samples_and_positions_across_boundary() {
+        let (mut audio, bridge) = crate::engine::create_synth_engine_bridge(16);
+        let frames = engine::MAX_AUDIO_BUF + 2;
+        let mut output = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            output.extend_from_slice(&[frame as f32, -(frame as f32)]);
+        }
+
+        capture_analysis_chunks(
+            &mut output,
+            None,
+            2,
+            frames,
+            false,
+            50_000,
+            &mut audio.feedback,
+        );
+
+        let blocks = bridge.view.drain_audio_blocks();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].start_frame, 50_000);
+        assert_eq!(blocks[1].start_frame, 50_000 + engine::MAX_AUDIO_BUF as u64);
+        assert_eq!(
+            blocks[0].output_left[engine::MAX_AUDIO_BUF - 1],
+            (engine::MAX_AUDIO_BUF - 1) as f32
+        );
+        assert_eq!(blocks[1].output_left[0], engine::MAX_AUDIO_BUF as f32);
+        assert_eq!(blocks[1].output_right[1], -((engine::MAX_AUDIO_BUF + 1) as f32));
     }
 }

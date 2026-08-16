@@ -93,8 +93,12 @@ DSP.
 ### Real Time
 
 The audio callback publishes synchronized stereo blocks of synth output and,
-when an input device is open in Settings, the captured input. The Real Time tab
-drains those blocks and shows an oscilloscope and a spectrum analyzer.
+when an input device is open in Settings, the captured input. Host callbacks
+longer than the analysis block size are split into consecutive chunks so no
+frames are truncated. Those blocks travel on a dedicated ring (separate from
+metrics and sequencer feedback) so other UI traffic cannot starve the scope.
+The Real Time tab drains those blocks and shows an oscilloscope and a spectrum
+analyzer.
 
 Both plots share a **Signal** selector:
 

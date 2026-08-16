@@ -17,7 +17,6 @@ use crate::{
 const MAX_CAPTURE_DURATION_MS: f32 = 5000.0;
 const DEFAULT_CLICK_SENSITIVITY: f32 = 0.5;
 const PRE_TRIGGER_FRAC: f32 = 0.2;
-const VIEW_PRE_TRIGGER_SAMPLES: f32 = 8.0;
 const DEFAULT_ACTIVITY_THRESHOLD_DB: f32 = -60.0;
 const MIN_ACTIVITY_THRESHOLD_DB: f32 = -120.0;
 const MAX_ACTIVITY_THRESHOLD_DB: f32 = -20.0;
@@ -234,6 +233,7 @@ pub struct OscilloscopeState {
     capture_trig_pos: f32,
     acq_wait_samples: usize,
     trigger_prev_sample: Option<f32>,
+    next_audio_frame: Option<u64>,
     activity_rest_observed: bool,
     pub(crate) captured_input_l: Vec<f32>,
     pub(crate) captured_input_r: Vec<f32>,
@@ -279,6 +279,7 @@ impl Default for OscilloscopeState {
             capture_trig_pos: 0.0,
             acq_wait_samples: 0,
             trigger_prev_sample: None,
+            next_audio_frame: None,
             activity_rest_observed: false,
             captured_input_l: Vec::new(),
             captured_input_r: Vec::new(),
@@ -326,6 +327,13 @@ pub(crate) fn feed_audio(
 
     for block in audio_blocks {
         let block_len = (block.len as usize).min(MAX_AUDIO_BUF);
+        if osc
+            .next_audio_frame
+            .is_some_and(|next| next != block.start_frame)
+        {
+            reset_after_audio_gap(osc, sample_rate);
+        }
+        osc.next_audio_frame = Some(block.start_frame.wrapping_add(block_len as u64));
 
         osc.input_buffer_l
             .extend_from_slice(&block.input_left[..block_len]);
@@ -358,6 +366,23 @@ pub(crate) fn feed_audio(
     }
 
     completed
+}
+
+fn reset_after_audio_gap(osc: &mut OscilloscopeState, sample_rate: f32) {
+    osc.input_buffer_l.clear();
+    osc.input_buffer_r.clear();
+    osc.output_buffer_l.clear();
+    osc.output_buffer_r.clear();
+    osc.buf_len = 0;
+    if osc.trigger_mode.is_triggered() {
+        arm_acquisition(osc, sample_rate);
+    } else {
+        osc.capture_armed = false;
+        osc.capture_trigger_found = false;
+        osc.capture_circ_target = 0;
+        osc.trigger_prev_sample = None;
+        osc.activity_rest_observed = false;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -535,6 +560,22 @@ fn pre_trigger_samples_for(kind: TriggerKind, mode: TriggerMode, tgt: usize) -> 
     }
 }
 
+fn acquisition_pre_trigger_samples(osc: &OscilloscopeState, tgt: usize, sample_rate: f32) -> usize {
+    let preferred = pre_trigger_samples_for(osc.trigger_kind, osc.trigger_mode, tgt);
+    if osc.trigger_kind == TriggerKind::Activity || osc.trigger_mode == TriggerMode::Single {
+        return preferred;
+    }
+
+    // Auto/Normal should open with the level crossing at the left edge. Keep
+    // only as much pre-trigger history as leaves the requested X span after it;
+    // otherwise viewport clamping moves the crossing visibly to the right.
+    let visible = ((osc.timebase_ms / 1000.0) * sample_rate.max(1.0)) as usize;
+    let available_pre = tgt
+        .saturating_sub(visible.max(2).min(tgt))
+        .max(usize::from(tgt > 1));
+    preferred.min(available_pre)
+}
+
 fn auto_timeout_samples(osc: &OscilloscopeState, sample_rate: f32) -> usize {
     let ms = (2.0 * osc.capture_duration_ms).max(100.0);
     ((ms / 1000.0) * sample_rate) as usize
@@ -565,28 +606,44 @@ fn trigger_channel_from_block<'a>(
     }
 }
 
-fn write_circ_samples(osc: &mut OscilloscopeState, block: &AudioBlock, write_len: usize) {
+fn write_circ_samples_from(
+    osc: &mut OscilloscopeState,
+    block: &AudioBlock,
+    source_start: usize,
+    write_len: usize,
+) {
     if write_len == 0 {
         return;
     }
+    debug_assert!(source_start + write_len <= block.len as usize);
     let tgt = osc.capture_circ_target;
     let mut write = osc.capture_circ_write;
     let first = write_len.min(tgt - write);
-    osc.capture_circ_il[write..write + first].copy_from_slice(&block.input_left[..first]);
-    osc.capture_circ_ir[write..write + first].copy_from_slice(&block.input_right[..first]);
-    osc.capture_circ_ol[write..write + first].copy_from_slice(&block.output_left[..first]);
-    osc.capture_circ_or[write..write + first].copy_from_slice(&block.output_right[..first]);
+    let source_mid = source_start + first;
+    osc.capture_circ_il[write..write + first]
+        .copy_from_slice(&block.input_left[source_start..source_mid]);
+    osc.capture_circ_ir[write..write + first]
+        .copy_from_slice(&block.input_right[source_start..source_mid]);
+    osc.capture_circ_ol[write..write + first]
+        .copy_from_slice(&block.output_left[source_start..source_mid]);
+    osc.capture_circ_or[write..write + first]
+        .copy_from_slice(&block.output_right[source_start..source_mid]);
     write = (write + first) % tgt;
     if write_len > first {
         let second = write_len - first;
-        osc.capture_circ_il[0..second].copy_from_slice(&block.input_left[first..write_len]);
-        osc.capture_circ_ir[0..second].copy_from_slice(&block.input_right[first..write_len]);
-        osc.capture_circ_ol[0..second].copy_from_slice(&block.output_left[first..write_len]);
-        osc.capture_circ_or[0..second].copy_from_slice(&block.output_right[first..write_len]);
+        let source_end = source_mid + second;
+        osc.capture_circ_il[0..second].copy_from_slice(&block.input_left[source_mid..source_end]);
+        osc.capture_circ_ir[0..second].copy_from_slice(&block.input_right[source_mid..source_end]);
+        osc.capture_circ_ol[0..second].copy_from_slice(&block.output_left[source_mid..source_end]);
+        osc.capture_circ_or[0..second].copy_from_slice(&block.output_right[source_mid..source_end]);
         write = second % tgt;
     }
     osc.capture_circ_write = write;
     osc.capture_circ_filled = (osc.capture_circ_filled + write_len).min(tgt);
+}
+
+fn write_circ_samples(osc: &mut OscilloscopeState, block: &AudioBlock, write_len: usize) {
+    write_circ_samples_from(osc, block, 0, write_len);
 }
 
 fn unwrap_capture_to_display(state: &mut OscilloscopeState) {
@@ -638,13 +695,19 @@ fn finalize_acquisition(
     stop: bool,
 ) {
     let trig = osc.capture_trig_pos;
+    // A completed circular capture contains exactly `capture_circ_target`
+    // consecutive samples, so the next write position is the authoritative
+    // oldest sample. Deriving the unwrap point from the trigger-time cursor can
+    // leave a single stale join if callback/block accounting differs later in
+    // the acquisition.
+    if osc.capture_circ_target > 0 && osc.capture_circ_filled == osc.capture_circ_target {
+        osc.capture_circ_start = osc.capture_circ_write % osc.capture_circ_target;
+    }
     unwrap_capture_to_display(osc);
     osc.captured_view_offset = if osc.trigger_kind == TriggerKind::Activity {
         0.0
-    } else if osc.trigger_mode == TriggerMode::Single {
-        trig
     } else {
-        (trig - VIEW_PRE_TRIGGER_SAMPLES).max(0.0)
+        trig
     };
     compute_fft_on_capture(fft, osc, sample_rate);
     if stop {
@@ -734,17 +797,19 @@ fn stop_acquisition(osc: &mut OscilloscopeState, fft: &mut FftState, sample_rate
     freeze_from_live(osc, fft, sample_rate);
 }
 
-fn mark_trigger(osc: &mut OscilloscopeState, trig_circ_idx: usize, crossing_fraction: f32) {
+fn mark_trigger(
+    osc: &mut OscilloscopeState,
+    trig_circ_idx: usize,
+    crossing_fraction: f32,
+    pre: usize,
+) {
     let tgt = osc.capture_circ_target;
-    let pre = pre_trigger_samples_for(osc.trigger_kind, osc.trigger_mode, tgt);
     osc.capture_trigger_found = true;
     osc.capture_circ_start = (trig_circ_idx + tgt - pre) % tgt;
     osc.capture_trig_pos = if osc.trigger_kind == TriggerKind::Activity {
         0.0
-    } else if osc.trigger_mode == TriggerMode::Single {
-        pre.saturating_sub(1) as f32 + crossing_fraction
     } else {
-        pre as f32
+        pre.saturating_sub(1) as f32 + crossing_fraction
     };
     osc.capture_post_needed = tgt.saturating_sub(pre + 1);
     osc.capture_circ_count = 0;
@@ -765,10 +830,11 @@ fn process_triggered_block(
     let trig_chan = trigger_channel_from_block(block, block_len, osc.source, osc.display_mode);
     let write_before = osc.capture_circ_write;
     let mut completed = false;
+    let mut consumed = block_len;
 
     if !osc.capture_trigger_found {
         osc.acq_wait_samples = osc.acq_wait_samples.saturating_add(block_len);
-        let pre = pre_trigger_samples_for(osc.trigger_kind, osc.trigger_mode, tgt);
+        let pre = acquisition_pre_trigger_samples(osc, tgt, sample_rate);
         let first_eligible = pre.saturating_sub(osc.capture_circ_filled).min(block_len);
         let eligible_prev = if first_eligible == 0 {
             osc.trigger_prev_sample
@@ -797,8 +863,9 @@ fn process_triggered_block(
             let samples_after = block_len.saturating_sub(off + 1);
             let write_after = samples_after.min(post_needed);
             let write_len = off + 1 + write_after;
+            consumed = write_len;
             write_circ_samples(osc, block, write_len);
-            mark_trigger(osc, trig_circ_idx, crossing_fraction);
+            mark_trigger(osc, trig_circ_idx, crossing_fraction, pre);
             osc.capture_circ_count = write_after;
         } else if osc.trigger_mode == TriggerMode::Auto
             && osc.capture_circ_filled >= tgt
@@ -816,11 +883,16 @@ fn process_triggered_block(
             .capture_post_needed
             .saturating_sub(osc.capture_circ_count);
         let write_len = block_len.min(need);
+        consumed = write_len;
         write_circ_samples(osc, block, write_len);
         osc.capture_circ_count += write_len;
     }
 
-    if let Some(last) = trig_chan.last().copied() {
+    if let Some(last) = consumed
+        .checked_sub(1)
+        .and_then(|index| trig_chan.get(index))
+        .copied()
+    {
         osc.trigger_prev_sample = Some(last);
     }
 
@@ -828,6 +900,21 @@ fn process_triggered_block(
     {
         let stop = osc.trigger_mode == TriggerMode::Single;
         finalize_acquisition(osc, fft, sample_rate, stop);
+        if !stop && consumed < block_len {
+            // Auto/Normal may complete partway through a queued analysis block.
+            // Preserve the unconsumed tail as the newly armed acquisition's
+            // pre-trigger history instead of silently splicing to the next block.
+            let tail_len = block_len - consumed;
+            write_circ_samples_from(osc, block, consumed, tail_len);
+            osc.acq_wait_samples = tail_len;
+            osc.trigger_prev_sample = trig_chan.last().copied();
+            if osc.trigger_kind == TriggerKind::Activity {
+                let threshold = activity_threshold_amplitude(osc.activity_threshold_db);
+                osc.activity_rest_observed = trig_chan[consumed..]
+                    .iter()
+                    .any(|sample| sample.abs() <= threshold);
+            }
+        }
         completed = true;
     }
 
@@ -1347,23 +1434,18 @@ pub(crate) fn draw_oscilloscope(
     // -- Bar 2: View parameters --
     ui.horizontal_wrapped(|ui| {
         ui.label("X:");
-        let buf_duration_ms = if state.captured || uses_display_hold(state) {
-            state.captured_len as f32 / sample_rate * 1000.0
-        } else if state.capture_armed {
-            state.capture_duration_ms
-        } else {
-            state.buf_len as f32 / sample_rate * 1000.0
-        };
-
-        let clamp_ms = timebase_max_ms(state, sample_rate);
-        state.timebase_ms = state.timebase_ms.clamp(1.0, clamp_ms);
-
-        let slider_max = buf_duration_ms.max(state.timebase_ms).max(1.0);
+        // Preferred viewport span is capped by acquisition Length only — never by
+        // the current hold/live buffer, which can be shorter (incomplete capture).
+        let preference_max_ms = timebase_preference_max_ms(state);
+        state.timebase_ms = state.timebase_ms.clamp(1.0, preference_max_ms);
         ui.add(
-            egui::Slider::new(&mut state.timebase_ms, 1.0..=slider_max)
+            egui::Slider::new(&mut state.timebase_ms, 1.0..=preference_max_ms)
                 .logarithmic(true)
                 .text("ms"),
         );
+        if has_inspectable_buffer(state) {
+            clamp_captured_view_offset(state, sample_rate);
+        }
         ui.separator();
         ui.label("Y:");
         ui.add(
@@ -1469,14 +1551,11 @@ pub(crate) fn draw_oscilloscope(
         if has_inspectable_buffer(state) {
             lock_scope_view(state, fft, sample_rate);
             if state.trigger_mode.is_triggered() {
-                state.captured_view_offset =
-                    (state.capture_trig_pos - VIEW_PRE_TRIGGER_SAMPLES).max(0.0);
+                state.captured_view_offset = state.capture_trig_pos;
             } else {
                 state.captured_view_offset = 0.0;
             }
-            let visible = (state.timebase_ms / 1000.0 * sample_rate).max(2.0);
-            let max_offset = (state.captured_len as f32 - visible).max(0.0);
-            state.captured_view_offset = state.captured_view_offset.clamp(0.0, max_offset);
+            clamp_captured_view_offset(state, sample_rate);
         }
     }
 
@@ -1496,7 +1575,7 @@ pub(crate) fn draw_oscilloscope(
 
         if cmd && has_zoom {
             let old_ms = state.timebase_ms;
-            let max_ms = timebase_max_ms(state, sample_rate);
+            let max_ms = timebase_preference_max_ms(state);
             state.timebase_ms = (state.timebase_ms * zoom).clamp(1.0, max_ms);
             if inspectable {
                 lock_scope_view(state, fft, sample_rate);
@@ -1504,14 +1583,13 @@ pub(crate) fn draw_oscilloscope(
                 let new_samples = state.timebase_ms / 1000.0 * sample_rate;
                 let anchor = state.captured_view_offset + x_frac * old_samples;
                 state.captured_view_offset = (anchor - x_frac * new_samples).round();
-                let max_offset = (state.captured_len as f32 - new_samples).max(0.0);
-                state.captured_view_offset = state.captured_view_offset.clamp(0.0, max_offset);
+                clamp_captured_view_offset(state, sample_rate);
             }
         }
 
         if cmd && scroll.y != 0.0 && !has_zoom {
             let old_ms = state.timebase_ms;
-            let max_ms = timebase_max_ms(state, sample_rate);
+            let max_ms = timebase_preference_max_ms(state);
             state.timebase_ms = (state.timebase_ms * (1.0 - scroll.y * 0.005)).clamp(1.0, max_ms);
             if inspectable {
                 lock_scope_view(state, fft, sample_rate);
@@ -1519,8 +1597,7 @@ pub(crate) fn draw_oscilloscope(
                 let new_samples = state.timebase_ms / 1000.0 * sample_rate;
                 let anchor = state.captured_view_offset + x_frac * old_samples;
                 state.captured_view_offset = (anchor - x_frac * new_samples).round();
-                let max_offset = (state.captured_len as f32 - new_samples).max(0.0);
-                state.captured_view_offset = state.captured_view_offset.clamp(0.0, max_offset);
+                clamp_captured_view_offset(state, sample_rate);
             }
         }
 
@@ -1567,10 +1644,7 @@ pub(crate) fn draw_oscilloscope(
             let samples_per_px = visible_samples / plot_rect.width();
             let shift = scroll.x * samples_per_px * 2.0;
             state.captured_view_offset = (state.captured_view_offset - shift).round();
-            if state.captured_len > 1 {
-                let max_offset = (state.captured_len as f32 - visible_samples).max(0.0);
-                state.captured_view_offset = state.captured_view_offset.clamp(0.0, max_offset);
-            }
+            clamp_captured_view_offset(state, sample_rate);
         }
     }
 
@@ -1754,12 +1828,8 @@ pub(crate) fn draw_oscilloscope(
             );
 
             let x_frac = ((cursor.x - plot_rect.left()) / plot_rect.width()).clamp(0.0, 1.0);
-            let offset_ms = if state.captured || use_hold {
-                state.captured_view_offset / sample_rate * 1000.0
-            } else {
-                0.0
-            };
-            let time_ms = offset_ms + x_frac * state.timebase_ms;
+            let (offset_ms, visible_ms) = scope_time_window(state, use_hold, sample_rate);
+            let time_ms = offset_ms + x_frac * visible_ms;
             let sample_idx = ((start as f32 + x_frac * samples_to_show as f32).round() as usize)
                 .clamp(start, end.saturating_sub(1).max(start));
             let levels = format_scope_levels(
@@ -1775,12 +1845,7 @@ pub(crate) fn draw_oscilloscope(
     }
 
     // X-axis time labels
-    let visible_ms = state.timebase_ms;
-    let offset_ms = if state.captured || use_hold {
-        state.captured_view_offset / sample_rate * 1000.0
-    } else {
-        0.0
-    };
+    let (offset_ms, visible_ms) = scope_time_window(state, use_hold, sample_rate);
     let tick_interval = nice_tick_interval(visible_ms, 5.0);
     let first_tick = (offset_ms / tick_interval).ceil() * tick_interval;
     let mut tick_ms = first_tick;
@@ -1985,11 +2050,32 @@ fn lock_scope_view(osc: &mut OscilloscopeState, fft: &mut FftState, sample_rate:
     }
 }
 
-fn timebase_max_ms(state: &OscilloscopeState, sample_rate: f32) -> f32 {
-    if state.captured || uses_display_hold(state) {
-        (state.captured_len as f32 / sample_rate * 1000.0).max(1.0)
+fn clamp_captured_view_offset(state: &mut OscilloscopeState, sample_rate: f32) {
+    if state.captured_len <= 1 {
+        state.captured_view_offset = 0.0;
+        return;
+    }
+    let visible_samples = (state.timebase_ms / 1000.0 * sample_rate).max(2.0);
+    let max_offset = (state.captured_len as f32 - visible_samples).max(0.0);
+    state.captured_view_offset = state.captured_view_offset.clamp(0.0, max_offset);
+}
+
+fn timebase_preference_max_ms(state: &OscilloscopeState) -> f32 {
+    state.capture_duration_ms.max(1.0)
+}
+
+fn scope_time_window(
+    state: &OscilloscopeState,
+    use_hold: bool,
+    sample_rate: f32,
+) -> (f32, f32) {
+    if state.captured || use_hold {
+        let offset_ms = state.captured_view_offset / sample_rate * 1000.0;
+        let buffer_ms = state.captured_len as f32 / sample_rate * 1000.0;
+        let visible_ms = state.timebase_ms.min((buffer_ms - offset_ms).max(0.0));
+        (offset_ms, visible_ms)
     } else {
-        state.capture_duration_ms.max(1.0)
+        (0.0, state.timebase_ms)
     }
 }
 
@@ -2032,7 +2118,7 @@ fn format_scope_levels(
 
 #[cfg(test)]
 mod tests {
-    use std::io::Cursor;
+    use std::{collections::VecDeque, io::Cursor};
 
     use synth_core::{
         dsp::{AnalogOscillator, Waveform},
@@ -2040,18 +2126,151 @@ mod tests {
     };
 
     use crate::{
-        engine::AudioBlock,
+        engine::{AudioBlock, MAX_AUDIO_BUF},
         ui::analysis::{real_time::SignalSource, spectrum_analyzer::FftState},
     };
 
     use super::{
-        DEFAULT_ACTIVITY_THRESHOLD_DB, MAX_CAPTURE_DURATION_MS, OscilloscopeDisplayMode,
-        OscilloscopeState, OscilloscopeViewConfig, TriggerKind, TriggerMode, TriggerSlope,
+        DEFAULT_ACTIVITY_THRESHOLD_DB, MAX_CAPTURE_DURATION_MS, PRE_TRIGGER_FRAC,
+        OscilloscopeDisplayMode, OscilloscopeState, OscilloscopeViewConfig, TriggerKind,
+        TriggerMode, TriggerSlope, acquisition_pre_trigger_samples,
         activity_threshold_amplitude, arm_acquisition, capture_target_samples,
-        click_sensitivity_to_z, find_click_indices, find_trigger_offset_with_prev,
-        format_scope_levels, mark_trigger, pre_trigger_samples, process_triggered_block,
-        second_diff_residual, selected_wav_channels, unwrap_capture_to_display, write_scope_wav,
+        clamp_captured_view_offset, click_sensitivity_to_z,
+        feed_audio, find_click_indices, find_trigger_offset_with_prev, format_scope_levels,
+        mark_trigger, pre_trigger_samples, process_triggered_block, scope_time_window,
+        second_diff_residual, selected_wav_channels, timebase_preference_max_ms,
+        unwrap_capture_to_display, write_scope_wav,
     };
+
+    #[test]
+    fn audio_frame_gap_restarts_triggered_acquisition() {
+        let sample_rate = 48_000.0;
+        let mut osc = OscilloscopeState::default();
+        osc.trigger_mode = TriggerMode::Single;
+        let mut fft = FftState::default();
+        let mut first = audio_block(&[-0.5, -0.4]);
+        first.start_frame = 100;
+        let mut after_gap = audio_block(&[-0.3, -0.2]);
+        after_gap.start_frame = 104;
+
+        feed_audio(
+            &mut osc,
+            &mut fft,
+            VecDeque::from([first, after_gap]),
+            sample_rate,
+        );
+
+        assert_eq!(osc.output_buffer_l, [-0.3, -0.2]);
+        assert_eq!(osc.capture_circ_filled, 2);
+        assert_eq!(osc.next_audio_frame, Some(106));
+    }
+
+    #[test]
+    fn single_capture_is_sample_contiguous_across_large_block_boundaries() {
+        let sample_rate = 48_000.0;
+        let mut osc = OscilloscopeState::default();
+        osc.trigger_mode = TriggerMode::Single;
+        osc.capture_duration_ms = 100.0;
+        osc.trigger_level = 0.0;
+        let mut fft = FftState::default();
+        let total = 8_000;
+        let crossing = 1_500;
+        let left: Vec<f32> = (0..total)
+            .map(|index| (index as f32 - crossing as f32) * 0.0001)
+            .collect();
+        let right: Vec<f32> = left.iter().map(|sample| sample * 0.5 + 0.1).collect();
+        let mut blocks = VecDeque::new();
+        for (block_index, offset) in (0..total).step_by(MAX_AUDIO_BUF).enumerate() {
+            let len = (total - offset).min(MAX_AUDIO_BUF);
+            let mut block = AudioBlock::default();
+            block.start_frame = offset as u64;
+            block.len = len as u16;
+            block.output_left[..len].copy_from_slice(&left[offset..offset + len]);
+            block.output_right[..len].copy_from_slice(&right[offset..offset + len]);
+            assert_eq!(block.start_frame, (block_index * MAX_AUDIO_BUF) as u64);
+            blocks.push_back(block);
+        }
+
+        feed_audio(&mut osc, &mut fft, blocks, sample_rate);
+
+        let expected_start = crossing - 1;
+        let expected_len = capture_target_samples(osc.capture_duration_ms, sample_rate);
+        assert!(osc.captured);
+        assert_eq!(osc.captured_len, expected_len);
+        assert_eq!(osc.capture_circ_start, osc.capture_circ_write);
+        assert_eq!(
+            osc.captured_output_l,
+            left[expected_start..expected_start + expected_len]
+        );
+        assert_eq!(
+            osc.captured_output_r,
+            right[expected_start..expected_start + expected_len]
+        );
+    }
+
+    #[test]
+    fn repeated_auto_captures_are_contiguous_at_the_circular_seam() {
+        let sample_rate = 96_000.0;
+        let mut osc = OscilloscopeState::default();
+        osc.trigger_mode = TriggerMode::Auto;
+        osc.capture_duration_ms = 120.0;
+        osc.trigger_level = 0.05;
+        osc.trigger_slope = TriggerSlope::Rising;
+        osc.display_mode = OscilloscopeDisplayMode::Left;
+        let mut fft = FftState::default();
+        let period = 550.0_f32;
+        let total = 80_000;
+        let mut completed_captures = 0;
+
+        for offset in (0..total).step_by(MAX_AUDIO_BUF) {
+            let len = (total - offset).min(MAX_AUDIO_BUF);
+            let mut block = AudioBlock::default();
+            block.start_frame = offset as u64;
+            block.len = len as u16;
+            for index in 0..len {
+                let absolute = offset + index;
+                let phase = (absolute as f32 / period).fract();
+                block.output_left[index] = 1.0 - 4.0 * (phase - 0.5).abs();
+                block.output_right[index] = absolute as f32;
+            }
+
+            if feed_audio(&mut osc, &mut fft, VecDeque::from([block]), sample_rate) {
+                completed_captures += 1;
+                let bad = osc
+                    .captured_output_r
+                    .windows(2)
+                    .position(|pair| pair[1] - pair[0] != 1.0);
+                assert_eq!(
+                    bad,
+                    None,
+                    "capture {completed_captures}, start={}, write={}, bad samples={:?}",
+                    osc.capture_circ_start,
+                    osc.capture_circ_write,
+                    bad.map(|index| &osc.captured_output_r[index..index + 2])
+                );
+                let nearest_trigger = osc
+                    .captured_output_l
+                    .windows(2)
+                    .enumerate()
+                    .filter(|(_, pair)| pair[0] < osc.trigger_level && pair[1] >= osc.trigger_level)
+                    .map(|(index, _)| index as f32)
+                    .min_by(|a, b| {
+                        (a - osc.capture_trig_pos)
+                            .abs()
+                            .partial_cmp(&(b - osc.capture_trig_pos).abs())
+                            .unwrap()
+                    })
+                    .unwrap();
+                assert!(
+                    (nearest_trigger - osc.capture_trig_pos).abs() <= 1.0,
+                    "capture {completed_captures}: trigger marker={}, nearest crossing={nearest_trigger}",
+                    osc.capture_trig_pos
+                );
+            }
+        }
+
+        assert!(completed_captures >= 4);
+    }
 
     #[test]
     fn scope_levels_format_by_source_and_mode() {
@@ -2099,6 +2318,43 @@ mod tests {
     }
 
     #[test]
+    fn full_buffer_timebase_clamps_view_to_start() {
+        let sample_rate = 48_000.0;
+        let mut state = OscilloscopeState::default();
+        state.captured = true;
+        state.captured_len = capture_target_samples(120.0, sample_rate);
+        state.timebase_ms = 120.0;
+        state.captured_view_offset = state.captured_len as f32 * PRE_TRIGGER_FRAC;
+
+        clamp_captured_view_offset(&mut state, sample_rate);
+
+        assert_eq!(state.captured_view_offset, 0.0);
+        let (offset_ms, visible_ms) = scope_time_window(&state, false, sample_rate);
+        assert_eq!(offset_ms, 0.0);
+        assert!((visible_ms - 120.0).abs() < 0.05);
+    }
+
+    #[test]
+    fn short_hold_does_not_overwrite_timebase_preference() {
+        let sample_rate = 48_000.0;
+        let mut state = OscilloscopeState::default();
+        state.capture_duration_ms = 120.0;
+        state.timebase_ms = 120.0;
+        state.captured = true;
+        state.captured_len = capture_target_samples(55.125, sample_rate);
+        state.captured_view_offset = 0.0;
+
+        state.timebase_ms = state
+            .timebase_ms
+            .clamp(1.0, timebase_preference_max_ms(&state));
+        clamp_captured_view_offset(&mut state, sample_rate);
+
+        assert!((state.timebase_ms - 120.0).abs() < f32::EPSILON);
+        let (_, visible_ms) = scope_time_window(&state, false, sample_rate);
+        assert!((visible_ms - 55.125).abs() < 0.05);
+    }
+
+    #[test]
     fn trigger_offset_detects_block_boundary_crossing() {
         let buf = [0.2, 0.4, 0.5];
         let hit = find_trigger_offset_with_prev(Some(-0.1), &buf, 0.0, TriggerSlope::Rising);
@@ -2136,13 +2392,33 @@ mod tests {
         osc.capture_circ_or = vec![0.0; tgt];
         osc.capture_circ_target = tgt;
         let trig_idx = 50;
-        mark_trigger(&mut osc, trig_idx, 0.5);
         let pre = pre_trigger_samples(tgt);
-        assert_eq!(osc.capture_trig_pos, pre as f32);
+        mark_trigger(&mut osc, trig_idx, 0.5, pre);
+        assert_eq!(osc.capture_trig_pos, pre.saturating_sub(1) as f32 + 0.5);
         assert_eq!(osc.capture_circ_start, (trig_idx + tgt - pre) % tgt);
         unwrap_capture_to_display(&mut osc);
         assert_eq!(osc.captured_len, tgt);
         assert!((osc.captured_input_l[pre] - trig_idx as f32).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn auto_and_normal_leave_the_requested_view_after_the_trigger() {
+        let sample_rate = 48_000.0;
+        for mode in [TriggerMode::Auto, TriggerMode::Normal] {
+            let mut osc = OscilloscopeState::default();
+            osc.trigger_mode = mode;
+            osc.capture_duration_ms = 120.0;
+            osc.timebase_ms = 100.0;
+            let tgt = capture_target_samples(osc.capture_duration_ms, sample_rate);
+
+            let pre = acquisition_pre_trigger_samples(&osc, tgt, sample_rate);
+            assert_eq!(pre, capture_target_samples(20.0, sample_rate));
+
+            osc.captured_len = tgt;
+            osc.captured_view_offset = pre.saturating_sub(1) as f32 + 0.5;
+            clamp_captured_view_offset(&mut osc, sample_rate);
+            assert!((osc.captured_view_offset - (pre as f32 - 0.5)).abs() < f32::EPSILON);
+        }
     }
 
     #[test]
@@ -2209,6 +2485,10 @@ mod tests {
         let sample_rate = 64_000.0;
         for mode in [TriggerMode::Auto, TriggerMode::Normal] {
             let mut osc = armed_scope(mode, sample_rate);
+            // This synthetic 1 ms capture is below the UI's minimum Length;
+            // give it a proportionally smaller X span so the normal 20%
+            // pre-trigger history remains applicable.
+            osc.timebase_ms = 0.5;
             let mut fft = FftState::default();
             let early = audio_block(&[-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
             assert!(!process_triggered_block(
@@ -2241,7 +2521,7 @@ mod tests {
                 sample_rate,
             ));
             assert_eq!(osc.captured_output_l[12], 0.0);
-            assert_eq!(osc.captured_view_offset, 4.0);
+            assert_eq!(osc.captured_view_offset, 12.0);
         }
     }
 

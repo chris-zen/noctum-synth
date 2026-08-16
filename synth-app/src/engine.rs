@@ -4,7 +4,7 @@ use parking_lot::{Mutex, RwLock};
 use rtrb::{PushError, RingBuffer};
 use std::collections::VecDeque;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use synth_core::{
     BankId, ChordMemory, ControlMessage, LayerId, LayerMode, LayerPlaybackStatus, LayerTarget,
@@ -20,6 +20,9 @@ use synth_core::{
 use crate::midi::MidiOutputHandle;
 
 pub const MAX_AUDIO_BUF: usize = 1024;
+/// Analysis callbacks are queued separately so metrics/sequencer traffic cannot
+/// starve scope capture. Sized for several seconds of typical host block rates.
+const ANALYSIS_AUDIO_QUEUE_CAPACITY: usize = 2048;
 
 /// Synchronized stereo input and synth-output samples for real-time analysis.
 pub struct AudioBlock {
@@ -27,6 +30,8 @@ pub struct AudioBlock {
     pub input_right: [f32; MAX_AUDIO_BUF],
     pub output_left: [f32; MAX_AUDIO_BUF],
     pub output_right: [f32; MAX_AUDIO_BUF],
+    /// Absolute output-stream frame position of the first sample in this block.
+    pub start_frame: u64,
     pub len: u16,
 }
 
@@ -37,12 +42,12 @@ impl Default for AudioBlock {
             input_right: [0.0; MAX_AUDIO_BUF],
             output_left: [0.0; MAX_AUDIO_BUF],
             output_right: [0.0; MAX_AUDIO_BUF],
+            start_frame: 0,
             len: 0,
         }
     }
 }
 
-const MAX_PENDING_BLOCKS: usize = 512;
 const CONTROL_QUEUE_CAPACITY: usize = 256;
 const FEEDBACK_QUEUE_CAPACITY: usize = 1024;
 const MIDI_UI_QUEUE_CAPACITY: usize = 1024;
@@ -92,7 +97,6 @@ pub struct SequencerPlaybackStatus {
 }
 
 pub enum FeedbackMessage {
-    Audio(AudioBlock),
     Metrics(AudioMetrics),
     MidiClock(MidiClockStatus),
     LayerPlayback(LayerPlaybackStatus),
@@ -106,6 +110,8 @@ pub enum FeedbackMessage {
 pub struct SynthEngineFeedback {
     active_voices: Arc<AtomicUsize>,
     sender: rtrb::Producer<FeedbackMessage>,
+    analysis_sender: rtrb::Producer<AudioBlock>,
+    analysis_drops: Arc<AtomicU64>,
 }
 
 impl SynthEngineFeedback {
@@ -114,7 +120,9 @@ impl SynthEngineFeedback {
     }
 
     pub fn push_audio_block(&mut self, block: AudioBlock) {
-        let _ = self.sender.push(FeedbackMessage::Audio(block));
+        if self.analysis_sender.push(block).is_err() {
+            self.analysis_drops.fetch_add(1, Ordering::Relaxed);
+        }
     }
 
     pub fn push_metrics(&mut self, metrics: AudioMetrics) {
@@ -152,7 +160,8 @@ impl SynthEngineFeedback {
 #[derive(Clone)]
 pub struct SynthEngineView {
     active_voices: Arc<AtomicUsize>,
-    audio_blocks: Arc<RwLock<VecDeque<AudioBlock>>>,
+    analysis_receiver: Arc<Mutex<rtrb::Consumer<AudioBlock>>>,
+    analysis_drops: Arc<AtomicU64>,
     metrics: Arc<RwLock<Option<AudioMetrics>>>,
     midi_clock: Arc<RwLock<Option<MidiClockStatus>>>,
     layer_playback: Arc<RwLock<LayerPlaybackStatus>>,
@@ -181,13 +190,6 @@ impl SynthEngineView {
         let mut receiver = self.feedback_receiver.lock();
         while let Ok(message) = receiver.pop() {
             match message {
-                FeedbackMessage::Audio(block) => {
-                    let mut blocks = self.audio_blocks.write();
-                    if blocks.len() >= MAX_PENDING_BLOCKS {
-                        blocks.pop_front();
-                    }
-                    blocks.push_back(block);
-                }
                 FeedbackMessage::Metrics(m) => {
                     *self.metrics.write() = Some(m);
                 }
@@ -215,7 +217,16 @@ impl SynthEngineView {
     }
 
     pub fn drain_audio_blocks(&self) -> VecDeque<AudioBlock> {
-        std::mem::take(&mut *self.audio_blocks.write())
+        let mut blocks = VecDeque::new();
+        let mut receiver = self.analysis_receiver.lock();
+        while let Ok(block) = receiver.pop() {
+            blocks.push_back(block);
+        }
+        let drops = self.analysis_drops.swap(0, Ordering::Relaxed);
+        if drops > 0 {
+            eprintln!("analysis audio: dropped {drops} block(s) (UI drain behind realtime)");
+        }
+        blocks
     }
 
     pub fn layer_playback_status(&self) -> LayerPlaybackStatus {
@@ -829,12 +840,13 @@ pub struct SynthEngineAudio {
 /// Creates the control ring buffer and UI-facing engine bridge.
 pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, SynthEngineBridge) {
     let (feedback_sender, feedback_receiver) = RingBuffer::new(FEEDBACK_QUEUE_CAPACITY);
+    let (analysis_sender, analysis_receiver) = RingBuffer::new(ANALYSIS_AUDIO_QUEUE_CAPACITY);
     let (control_sender, control_receiver) = RingBuffer::new(CONTROL_QUEUE_CAPACITY);
     let (midi_ui_sender, midi_ui_receiver) = RingBuffer::new(MIDI_UI_QUEUE_CAPACITY);
     let (midi_program_sender, midi_program_receiver) =
         RingBuffer::new(MIDI_PROGRAM_IMPORT_QUEUE_CAPACITY);
     let active_voices = Arc::new(AtomicUsize::new(0));
-    let audio_blocks = Arc::new(RwLock::new(VecDeque::new()));
+    let analysis_drops = Arc::new(AtomicU64::new(0));
     let metrics = Arc::new(RwLock::new(None));
     let midi_clock = Arc::new(RwLock::new(None));
     let layer_playback = Arc::new(RwLock::new(LayerPlaybackStatus {
@@ -849,6 +861,7 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
     let analysis_enabled = Arc::new(AtomicBool::new(false));
     let edit_layer = Arc::new(AtomicU8::new(0));
     let feedback_receiver = Arc::new(Mutex::new(feedback_receiver));
+    let analysis_receiver = Arc::new(Mutex::new(analysis_receiver));
 
     let bridge = SynthEngineBridge {
         control: SynthEngineControl {
@@ -865,7 +878,8 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
         },
         view: SynthEngineView {
             active_voices: active_voices.clone(),
-            audio_blocks,
+            analysis_receiver,
+            analysis_drops: analysis_drops.clone(),
             metrics,
             midi_clock,
             layer_playback,
@@ -882,6 +896,8 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
         feedback: SynthEngineFeedback {
             active_voices,
             sender: feedback_sender,
+            analysis_sender,
+            analysis_drops,
         },
         input_enabled,
         analysis_enabled,
@@ -894,13 +910,18 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
 pub fn rebind_audio_channels(bridge: &SynthEngineBridge) -> SynthEngineAudio {
     let (control_sender, control_receiver) = RingBuffer::new(CONTROL_QUEUE_CAPACITY);
     let (feedback_sender, feedback_receiver) = RingBuffer::new(FEEDBACK_QUEUE_CAPACITY);
+    let (analysis_sender, analysis_receiver) = RingBuffer::new(ANALYSIS_AUDIO_QUEUE_CAPACITY);
     *bridge.control.sender.lock() = control_sender;
     *bridge.view.feedback_receiver.lock() = feedback_receiver;
+    *bridge.view.analysis_receiver.lock() = analysis_receiver;
+    bridge.view.analysis_drops.store(0, Ordering::Relaxed);
     SynthEngineAudio {
         control: SynthEngineControlReceiver(control_receiver),
         feedback: SynthEngineFeedback {
             active_voices: bridge.view.active_voices.clone(),
             sender: feedback_sender,
+            analysis_sender,
+            analysis_drops: bridge.view.analysis_drops.clone(),
         },
         input_enabled: bridge.control.input_enabled.clone(),
         analysis_enabled: bridge.control.analysis_enabled.clone(),
