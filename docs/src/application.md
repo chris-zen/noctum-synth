@@ -111,10 +111,12 @@ together in time and frequency. Input capture for analysis does not require
 audible output.
 
 Oscilloscope controls cover trigger mode (Free / Auto / Normal / Single),
-timebase, trigger level and slope, acquisition length, vertical range, and
-left / right / stereo traces. The spectrum analyzer offers FFT size, window type,
-linear or log frequency axis, optional peak hold, and left / right / sum
-channel selection. Hover readouts report frequency, level, and nearest note.
+level-crossing or rest-to-activity triggering, acquisition length, timebase,
+vertical range, and left / right / stereo traces. A held capture can be exported
+as a 32-bit float WAV containing the currently visible traces. The spectrum
+analyzer offers FFT size, window type, linear or log frequency axis, optional
+peak hold, and left / right / sum channel selection. Hover readouts report
+frequency, level, and nearest note.
 
 ### Osc Design
 

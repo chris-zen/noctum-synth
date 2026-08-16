@@ -7,8 +7,9 @@ pub mod spectrum;
 pub mod spectrum_analyzer;
 pub mod vu_meter;
 
-use eframe::egui;
 use std::collections::VecDeque;
+
+use eframe::egui;
 
 use synth_core::dsp::FilterType;
 
@@ -49,9 +50,12 @@ impl Default for AnalysisState {
     }
 }
 
+pub fn feed_real_time_audio(state: &mut AnalysisState, audio_blocks: VecDeque<AudioBlock>) {
+    real_time::feed_audio(&mut state.real_time, audio_blocks);
+}
+
 pub fn show(
     ui: &mut egui::Ui,
-    audio_blocks: VecDeque<AudioBlock>,
     state: &mut AnalysisState,
     control: &SynthEngineControl,
     filter_type: &mut FilterType,
@@ -68,7 +72,7 @@ pub fn show(
     ui.separator();
 
     match state.active_tab {
-        AnalysisTab::RealTime => real_time::show(ui, audio_blocks, &mut state.real_time),
+        AnalysisTab::RealTime => real_time::show(ui, &mut state.real_time),
         AnalysisTab::OscDesign => osc_design::show(ui, &mut state.osc_design),
         AnalysisTab::FilterDesign => {
             filter_design::show(ui, &mut state.filter_design, control, filter_type)

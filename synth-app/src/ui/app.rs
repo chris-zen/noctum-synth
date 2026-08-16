@@ -1,9 +1,10 @@
-use eframe::egui;
-use parking_lot::Mutex;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+use eframe::egui;
+use parking_lot::Mutex;
 
 use synth_core::{
     dsp::{FilterType, SawMethod},
@@ -291,7 +292,10 @@ impl eframe::App for App {
             .set_analysis_enabled(self.analysis_viewport.open);
         self.sync_applied_audio();
         self.engine.view.drain_feedback();
-        if !self.analysis_viewport.open {
+        if self.analysis_viewport.open {
+            let audio_blocks = self.engine.view.drain_audio_blocks();
+            analysis::feed_real_time_audio(&mut self.analysis.lock(), audio_blocks);
+        } else {
             drop(self.engine.view.drain_audio_blocks());
         }
         let mut sequencer_feedback = Vec::new();
@@ -366,18 +370,15 @@ impl eframe::App for App {
             self.engine.control.mute_all_layers();
         }
 
-        let engine_view = self.engine.view.clone();
         let analysis = self.analysis.clone();
         let filter_type = self.filter_type.clone();
         let analysis_control = self.engine.control.clone();
 
         self.analysis_viewport.show_deferred(ctx, move |ui| {
-            let audio_blocks = engine_view.drain_audio_blocks();
             let mut state = analysis.lock();
             let mut selected_filter = filter_type.lock();
             analysis::show(
                 ui,
-                audio_blocks,
                 &mut state,
                 &analysis_control,
                 &mut selected_filter,

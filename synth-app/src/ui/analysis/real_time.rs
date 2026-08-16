@@ -1,6 +1,7 @@
+use std::collections::VecDeque;
+
 use eframe::egui;
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 use crate::{
     engine::AudioBlock,
@@ -10,6 +11,8 @@ use crate::{
         vu_meter::{self, VU_WIDTH, VuMeterState},
     },
 };
+
+const STATUS_H: f32 = 24.0;
 
 // ---------------------------------------------------------------------------
 // Shared enums
@@ -51,63 +54,6 @@ pub(crate) enum HoverStatus {
         levels: String,
         note: String,
     },
-}
-
-const STATUS_H: f32 = 24.0;
-
-fn draw_hover_status(ui: &mut egui::Ui, hover: Option<&HoverStatus>) {
-    ui.allocate_ui(egui::vec2(ui.available_width(), STATUS_H), |ui| {
-        ui.horizontal(|ui| {
-            let help_button = ui
-                .small_button("❔")
-                .on_hover_text("Keyboard & gesture help");
-            egui::Popup::menu(&help_button)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .show(|ui| {
-                    ui.set_min_width(280.0);
-                    ui.strong("Oscilloscope");
-                    ui.label("Mode: Free / Auto / Normal / Single");
-                    ui.label("Space: Run / Stop");
-                    ui.label("Cmd + two-finger vertical: X zoom (around cursor)");
-                    ui.label("Opt + two-finger vertical: Y range (down increases, up decreases)");
-                    ui.label("Two-finger horizontal: pan left/right (inspectable buffer)");
-                    ui.label("Right-click: reset timebase / view offset");
-                    ui.label("Cmd + hover: set FFT window (inspectable buffer)");
-                    ui.add_space(8.0);
-                    ui.strong("Spectrum");
-                    ui.label("Hover: frequency, level, note in status bar");
-                    ui.add_space(8.0);
-                    ui.strong("VU");
-                    ui.label("Click meter: reset peak holds");
-                });
-
-            match hover {
-                Some(HoverStatus::Scope { time_ms, levels }) => {
-                    let time = if *time_ms < 1.0 {
-                        format!("{time_ms:.1} ms")
-                    } else {
-                        format!("{time_ms:.0} ms")
-                    };
-                    ui.label(format!("Time: {time}   {levels}"));
-                }
-                Some(HoverStatus::Spectrum {
-                    freq_hz,
-                    levels,
-                    note,
-                }) => {
-                    ui.label(format!(
-                        "Freq: {}   {}   Note: {}",
-                        spectrum_analyzer::format_hz(*freq_hz),
-                        levels,
-                        note
-                    ));
-                }
-                None => {
-                    ui.label("Hover: -");
-                }
-            }
-        });
-    });
 }
 
 // ---------------------------------------------------------------------------
@@ -162,23 +108,24 @@ impl RealTimeViewConfig {
 // Main show
 // ---------------------------------------------------------------------------
 
-pub fn show(ui: &mut egui::Ui, audio_blocks: VecDeque<AudioBlock>, state: &mut RealTimeState) {
-    // Free Opt/Alt for oscilloscope Y zoom. egui defaults ALT to
-    // vertical_scroll_modifier, which remaps wheel deltas while Opt is held.
-    ui.ctx().options_mut(|options| {
-        options.input_options.vertical_scroll_modifier = egui::Modifiers::NONE;
-    });
-
+pub fn feed_audio(state: &mut RealTimeState, audio_blocks: VecDeque<AudioBlock>) {
     for block in &audio_blocks {
         state.vu.feed(block, state.sample_rate);
     }
-
     oscilloscope::feed_audio(
         &mut state.osc,
         &mut state.fft,
         audio_blocks,
         state.sample_rate,
     );
+}
+
+pub fn show(ui: &mut egui::Ui, state: &mut RealTimeState) {
+    // Free Opt/Alt for oscilloscope Y zoom. egui defaults ALT to
+    // vertical_scroll_modifier, which remaps wheel deltas while Opt is held.
+    ui.ctx().options_mut(|options| {
+        options.input_options.vertical_scroll_modifier = egui::Modifiers::NONE;
+    });
 
     let available = ui.available_size();
     let gap = 12.0;
@@ -249,10 +196,67 @@ pub fn show(ui: &mut egui::Ui, audio_blocks: VecDeque<AudioBlock>, state: &mut R
     draw_hover_status(ui, hover.as_ref());
 }
 
+fn draw_hover_status(ui: &mut egui::Ui, hover: Option<&HoverStatus>) {
+    ui.allocate_ui(egui::vec2(ui.available_width(), STATUS_H), |ui| {
+        ui.horizontal(|ui| {
+            let help_button = ui
+                .small_button("❔")
+                .on_hover_text("Keyboard & gesture help");
+            egui::Popup::menu(&help_button)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .show(|ui| {
+                    ui.set_min_width(280.0);
+                    ui.strong("Oscilloscope");
+                    ui.label("Mode: Free / Auto / Normal / Single");
+                    ui.label("Space: Run / Stop");
+                    ui.label("Cmd + two-finger vertical: X zoom (around cursor)");
+                    ui.label("Opt + two-finger vertical: Y range (down increases, up decreases)");
+                    ui.label("Two-finger horizontal: pan left/right (inspectable buffer)");
+                    ui.label("Right-click: reset timebase / view offset");
+                    ui.label("Cmd + hover: set FFT window (inspectable buffer)");
+                    ui.add_space(8.0);
+                    ui.strong("Spectrum");
+                    ui.label("Hover: frequency, level, note in status bar");
+                    ui.add_space(8.0);
+                    ui.strong("VU");
+                    ui.label("Click meter: reset peak holds");
+                });
+
+            match hover {
+                Some(HoverStatus::Scope { time_ms, levels }) => {
+                    let time = if *time_ms < 1.0 {
+                        format!("{time_ms:.1} ms")
+                    } else {
+                        format!("{time_ms:.0} ms")
+                    };
+                    ui.label(format!("Time: {time}   {levels}"));
+                }
+                Some(HoverStatus::Spectrum {
+                    freq_hz,
+                    levels,
+                    note,
+                }) => {
+                    ui.label(format!(
+                        "Freq: {}   {}   Note: {}",
+                        spectrum_analyzer::format_hz(*freq_hz),
+                        levels,
+                        note
+                    ));
+                }
+                None => {
+                    ui.label("Hover: -");
+                }
+            }
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
-    use super::super::oscilloscope::{TriggerSlope, find_combined_trigger};
-    use super::SignalSource;
+    use crate::ui::analysis::{
+        oscilloscope::{TriggerSlope, find_combined_trigger, find_trigger},
+        real_time::SignalSource,
+    };
 
     #[test]
     fn source_defaults_to_internal_output() {
@@ -274,8 +278,7 @@ mod tests {
     #[test]
     fn falling_edge_trigger() {
         let buf = [0.3, 0.2, -0.1, -0.2];
-        let trigger =
-            super::super::oscilloscope::find_trigger(&buf, buf.len(), 0.0, TriggerSlope::Falling);
+        let trigger = find_trigger(&buf, buf.len(), 0.0, TriggerSlope::Falling);
         assert!(trigger.is_some());
         assert!((trigger.unwrap() - (1.0 + 2.0 / 3.0)).abs() < 0.001);
     }

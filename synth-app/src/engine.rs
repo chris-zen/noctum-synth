@@ -42,9 +42,9 @@ impl Default for AudioBlock {
     }
 }
 
-const MAX_PENDING_BLOCKS: usize = 32;
+const MAX_PENDING_BLOCKS: usize = 512;
 const CONTROL_QUEUE_CAPACITY: usize = 256;
-const FEEDBACK_QUEUE_CAPACITY: usize = 64;
+const FEEDBACK_QUEUE_CAPACITY: usize = 1024;
 const MIDI_UI_QUEUE_CAPACITY: usize = 1024;
 const MIDI_PROGRAM_IMPORT_QUEUE_CAPACITY: usize = 1024;
 

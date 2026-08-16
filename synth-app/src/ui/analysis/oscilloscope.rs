@@ -1,8 +1,10 @@
-use eframe::egui;
-use eframe::egui::PointerButton;
-use eframe::egui::epaint::PathShape;
+use std::{
+    collections::VecDeque,
+    io::{Seek, Write},
+};
+
+use eframe::egui::{self, epaint::PathShape, PointerButton};
 use serde::{Deserialize, Serialize};
-use std::collections::VecDeque;
 
 use crate::{
     engine::{AudioBlock, MAX_AUDIO_BUF},
@@ -12,10 +14,13 @@ use crate::{
     },
 };
 
-pub(crate) const MAX_SCOPE_SAMPLES: usize = 65536;
+const MAX_CAPTURE_DURATION_MS: f32 = 5000.0;
 const DEFAULT_CLICK_SENSITIVITY: f32 = 0.5;
 const PRE_TRIGGER_FRAC: f32 = 0.2;
 const VIEW_PRE_TRIGGER_SAMPLES: f32 = 8.0;
+const DEFAULT_ACTIVITY_THRESHOLD_DB: f32 = -60.0;
+const MIN_ACTIVITY_THRESHOLD_DB: f32 = -120.0;
+const MAX_ACTIVITY_THRESHOLD_DB: f32 = -20.0;
 const CLICK_MAD_EPS: f32 = 1e-4;
 const CLICK_MAD_SCALE: f32 = 1.4826;
 const CLICK_MIN_PERIOD: usize = 8;
@@ -76,6 +81,18 @@ impl TriggerMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TriggerKind {
+    Level,
+    Activity,
+}
+
+impl Default for TriggerKind {
+    fn default() -> Self {
+        Self::Level
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OscilloscopeDisplayMode {
     Left,
@@ -84,7 +101,6 @@ pub(crate) enum OscilloscopeDisplayMode {
 }
 
 // ---------------------------------------------------------------------------
-// Config
 // Config
 // ---------------------------------------------------------------------------
 
@@ -100,6 +116,10 @@ pub struct OscilloscopeViewConfig {
     pub trigger_slope: TriggerSlope,
     #[serde(default)]
     pub trigger_mode: TriggerMode,
+    #[serde(default)]
+    pub trigger_kind: TriggerKind,
+    #[serde(default = "default_activity_threshold_db")]
+    pub activity_threshold_db: f32,
     #[serde(default = "default_click_sensitivity_val", alias = "jump_threshold")]
     pub click_sensitivity: f32,
     #[serde(default = "default_capture_duration")]
@@ -108,6 +128,10 @@ pub struct OscilloscopeViewConfig {
 
 fn default_capture_duration() -> f32 {
     500.0
+}
+
+fn default_activity_threshold_db() -> f32 {
+    DEFAULT_ACTIVITY_THRESHOLD_DB
 }
 
 fn default_click_sensitivity_val() -> f32 {
@@ -130,6 +154,8 @@ impl OscilloscopeViewConfig {
             source: state.source,
             trigger_slope: state.trigger_slope,
             trigger_mode: state.trigger_mode,
+            trigger_kind: state.trigger_kind,
+            activity_threshold_db: state.activity_threshold_db,
             click_sensitivity: state.click_sensitivity,
             capture_duration_ms: state.capture_duration_ms,
         }
@@ -143,6 +169,8 @@ impl OscilloscopeViewConfig {
         state.source = self.source;
         state.trigger_slope = self.trigger_slope;
         state.trigger_mode = self.trigger_mode;
+        state.trigger_kind = self.trigger_kind;
+        state.activity_threshold_db = self.activity_threshold_db;
         state.click_sensitivity = self.click_sensitivity;
         state.capture_duration_ms = self.capture_duration_ms;
     }
@@ -185,6 +213,8 @@ pub struct OscilloscopeState {
     pub(crate) source: SignalSource,
     pub(crate) trigger_slope: TriggerSlope,
     pub(crate) trigger_mode: TriggerMode,
+    pub(crate) trigger_kind: TriggerKind,
+    pub(crate) activity_threshold_db: f32,
     pub(crate) click_sensitivity: f32,
     pub(crate) capture_duration_ms: f32,
 
@@ -204,6 +234,7 @@ pub struct OscilloscopeState {
     capture_trig_pos: f32,
     acq_wait_samples: usize,
     trigger_prev_sample: Option<f32>,
+    activity_rest_observed: bool,
     pub(crate) captured_input_l: Vec<f32>,
     pub(crate) captured_input_r: Vec<f32>,
     pub(crate) captured_output_l: Vec<f32>,
@@ -216,10 +247,10 @@ pub struct OscilloscopeState {
 impl Default for OscilloscopeState {
     fn default() -> Self {
         Self {
-            input_buffer_l: Vec::with_capacity(MAX_SCOPE_SAMPLES),
-            input_buffer_r: Vec::with_capacity(MAX_SCOPE_SAMPLES),
-            output_buffer_l: Vec::with_capacity(MAX_SCOPE_SAMPLES),
-            output_buffer_r: Vec::with_capacity(MAX_SCOPE_SAMPLES),
+            input_buffer_l: Vec::new(),
+            input_buffer_r: Vec::new(),
+            output_buffer_l: Vec::new(),
+            output_buffer_r: Vec::new(),
             buf_len: 0,
             timebase_ms: 5.0,
             trigger_level: 0.0,
@@ -228,6 +259,8 @@ impl Default for OscilloscopeState {
             source: SignalSource::Output,
             trigger_slope: TriggerSlope::Rising,
             trigger_mode: TriggerMode::Auto,
+            trigger_kind: TriggerKind::Level,
+            activity_threshold_db: DEFAULT_ACTIVITY_THRESHOLD_DB,
             click_sensitivity: DEFAULT_CLICK_SENSITIVITY,
             capture_duration_ms: 500.0,
             captured: false,
@@ -246,6 +279,7 @@ impl Default for OscilloscopeState {
             capture_trig_pos: 0.0,
             acq_wait_samples: 0,
             trigger_prev_sample: None,
+            activity_rest_observed: false,
             captured_input_l: Vec::new(),
             captured_input_r: Vec::new(),
             captured_output_l: Vec::new(),
@@ -255,6 +289,75 @@ impl Default for OscilloscopeState {
             fft_window_start: None,
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Audio feed
+// ---------------------------------------------------------------------------
+
+/// Feeds audio blocks into live buffers and triggered acquisition.
+/// Returns true if an acquisition just completed.
+pub(crate) fn feed_audio(
+    osc: &mut OscilloscopeState,
+    fft: &mut FftState,
+    audio_blocks: VecDeque<AudioBlock>,
+    sample_rate: f32,
+) -> bool {
+    let mut completed = false;
+    if osc.captured {
+        return false;
+    }
+
+    if osc.trigger_mode.is_triggered() && !osc.capture_armed {
+        arm_acquisition(osc, sample_rate);
+    } else if osc.trigger_mode == TriggerMode::Free && osc.capture_armed {
+        osc.capture_armed = false;
+        osc.capture_trigger_found = false;
+        osc.capture_circ_target = 0;
+        osc.trigger_prev_sample = None;
+    }
+
+    if osc.trigger_mode.is_triggered() && osc.capture_armed {
+        let tgt = capture_target_samples(osc.capture_duration_ms, sample_rate);
+        if tgt != osc.capture_circ_target {
+            arm_acquisition(osc, sample_rate);
+        }
+    }
+
+    for block in audio_blocks {
+        let block_len = (block.len as usize).min(MAX_AUDIO_BUF);
+
+        osc.input_buffer_l
+            .extend_from_slice(&block.input_left[..block_len]);
+        osc.input_buffer_r
+            .extend_from_slice(&block.input_right[..block_len]);
+        osc.output_buffer_l
+            .extend_from_slice(&block.output_left[..block_len]);
+        osc.output_buffer_r
+            .extend_from_slice(&block.output_right[..block_len]);
+
+        let excess = osc
+            .input_buffer_l
+            .len()
+            .saturating_sub((osc.capture_duration_ms / 1000.0 * sample_rate) as usize);
+        if excess > 0 {
+            osc.input_buffer_l.drain(..excess);
+            osc.input_buffer_r.drain(..excess);
+            osc.output_buffer_l.drain(..excess);
+            osc.output_buffer_r.drain(..excess);
+        }
+        osc.buf_len = osc.input_buffer_l.len();
+
+        if osc.trigger_mode.is_triggered() {
+            if process_triggered_block(osc, fft, &block, block_len, sample_rate) {
+                completed = true;
+            }
+        }
+
+        fft.frame_count += 1;
+    }
+
+    completed
 }
 
 // ---------------------------------------------------------------------------
@@ -350,12 +453,22 @@ pub(crate) fn find_combined_trigger(
     None
 }
 
+#[cfg(test)]
 pub(crate) fn find_trigger_offset_with_prev(
     prev: Option<f32>,
     buf: &[f32],
     level: f32,
     slope: TriggerSlope,
 ) -> Option<usize> {
+    find_trigger_crossing_with_prev(prev, buf, level, slope).map(|(offset, _)| offset)
+}
+
+fn find_trigger_crossing_with_prev(
+    prev: Option<f32>,
+    buf: &[f32],
+    level: f32,
+    slope: TriggerSlope,
+) -> Option<(usize, f32)> {
     if buf.is_empty() {
         return None;
     }
@@ -368,19 +481,58 @@ pub(crate) fn find_trigger_offset_with_prev(
     };
     if let Some(p) = prev {
         if crosses(p, buf[0]) {
-            return Some(0);
+            return Some((0, trigger_crossing_fraction(p, buf[0], level)));
         }
     }
     for i in 1..buf.len() {
         if crosses(buf[i - 1], buf[i]) {
-            return Some(i);
+            return Some((i, trigger_crossing_fraction(buf[i - 1], buf[i], level)));
         }
+    }
+    None
+}
+
+fn trigger_crossing_fraction(previous: f32, current: f32, level: f32) -> f32 {
+    ((level - previous) / (current - previous)).clamp(0.0, 1.0)
+}
+
+fn activity_threshold_amplitude(threshold_db: f32) -> f32 {
+    10.0_f32.powf(threshold_db.clamp(MIN_ACTIVITY_THRESHOLD_DB, MAX_ACTIVITY_THRESHOLD_DB) / 20.0)
+}
+
+fn find_activity_offset_with_prev(
+    rest_observed: &mut bool,
+    prev: Option<f32>,
+    buf: &[f32],
+    threshold: f32,
+) -> Option<usize> {
+    let is_rest = |sample: f32| sample.abs() <= threshold;
+    let mut previous = prev;
+    if previous.is_some_and(is_rest) {
+        *rest_observed = true;
+    }
+    for (offset, &sample) in buf.iter().enumerate() {
+        if *rest_observed && previous.is_some_and(is_rest) && !is_rest(sample) {
+            return Some(offset);
+        }
+        if is_rest(sample) {
+            *rest_observed = true;
+        }
+        previous = Some(sample);
     }
     None
 }
 
 fn pre_trigger_samples(tgt: usize) -> usize {
     ((tgt as f32 * PRE_TRIGGER_FRAC) as usize).min(tgt.saturating_sub(1))
+}
+
+fn pre_trigger_samples_for(kind: TriggerKind, mode: TriggerMode, tgt: usize) -> usize {
+    if kind == TriggerKind::Activity || mode == TriggerMode::Single {
+        tgt.saturating_sub(1).min(1)
+    } else {
+        pre_trigger_samples(tgt)
+    }
 }
 
 fn auto_timeout_samples(osc: &OscilloscopeState, sample_rate: f32) -> usize {
@@ -476,6 +628,7 @@ fn rearm_trigger(osc: &mut OscilloscopeState) {
     osc.capture_post_needed = 0;
     osc.acq_wait_samples = 0;
     osc.trigger_prev_sample = None;
+    osc.activity_rest_observed = false;
 }
 
 fn finalize_acquisition(
@@ -486,7 +639,13 @@ fn finalize_acquisition(
 ) {
     let trig = osc.capture_trig_pos;
     unwrap_capture_to_display(osc);
-    osc.captured_view_offset = (trig - VIEW_PRE_TRIGGER_SAMPLES).max(0.0);
+    osc.captured_view_offset = if osc.trigger_kind == TriggerKind::Activity {
+        0.0
+    } else if osc.trigger_mode == TriggerMode::Single {
+        trig
+    } else {
+        (trig - VIEW_PRE_TRIGGER_SAMPLES).max(0.0)
+    };
     compute_fft_on_capture(fft, osc, sample_rate);
     if stop {
         osc.captured = true;
@@ -507,21 +666,24 @@ fn force_auto_sweep(osc: &mut OscilloscopeState) {
 }
 
 fn arm_acquisition(osc: &mut OscilloscopeState, sample_rate: f32) {
-    let tgt = ((osc.capture_duration_ms / 1000.0 * sample_rate) as usize)
-        .max(64)
-        .min(MAX_SCOPE_SAMPLES);
+    let tgt = capture_target_samples(osc.capture_duration_ms, sample_rate);
     if osc.capture_circ_target != tgt || osc.capture_circ_il.len() != tgt {
         osc.capture_circ_il = vec![0.0f32; tgt];
         osc.capture_circ_ir = vec![0.0f32; tgt];
         osc.capture_circ_ol = vec![0.0f32; tgt];
         osc.capture_circ_or = vec![0.0f32; tgt];
         osc.capture_circ_target = tgt;
-        osc.capture_circ_write = 0;
-        osc.capture_circ_start = 0;
-        osc.capture_circ_filled = 0;
     }
+    osc.capture_circ_write = 0;
+    osc.capture_circ_start = 0;
+    osc.capture_circ_filled = 0;
     osc.capture_armed = true;
     rearm_trigger(osc);
+}
+
+fn capture_target_samples(duration_ms: f32, sample_rate: f32) -> usize {
+    let ms = duration_ms.clamp(0.0, MAX_CAPTURE_DURATION_MS);
+    (((ms / 1000.0) * sample_rate.max(1.0)) as usize).max(64)
 }
 
 fn start_run(osc: &mut OscilloscopeState, sample_rate: f32) {
@@ -534,6 +696,8 @@ fn start_run(osc: &mut OscilloscopeState, sample_rate: f32) {
         osc.capture_trigger_found = false;
         osc.capture_circ_target = 0;
         osc.trigger_prev_sample = None;
+        osc.activity_rest_observed = false;
+        osc.activity_rest_observed = false;
     }
 }
 
@@ -570,12 +734,18 @@ fn stop_acquisition(osc: &mut OscilloscopeState, fft: &mut FftState, sample_rate
     freeze_from_live(osc, fft, sample_rate);
 }
 
-fn mark_trigger(osc: &mut OscilloscopeState, trig_circ_idx: usize) {
+fn mark_trigger(osc: &mut OscilloscopeState, trig_circ_idx: usize, crossing_fraction: f32) {
     let tgt = osc.capture_circ_target;
-    let pre = pre_trigger_samples(tgt);
+    let pre = pre_trigger_samples_for(osc.trigger_kind, osc.trigger_mode, tgt);
     osc.capture_trigger_found = true;
     osc.capture_circ_start = (trig_circ_idx + tgt - pre) % tgt;
-    osc.capture_trig_pos = pre as f32;
+    osc.capture_trig_pos = if osc.trigger_kind == TriggerKind::Activity {
+        0.0
+    } else if osc.trigger_mode == TriggerMode::Single {
+        pre.saturating_sub(1) as f32 + crossing_fraction
+    } else {
+        pre as f32
+    };
     osc.capture_post_needed = tgt.saturating_sub(pre + 1);
     osc.capture_circ_count = 0;
 }
@@ -598,20 +768,37 @@ fn process_triggered_block(
 
     if !osc.capture_trigger_found {
         osc.acq_wait_samples = osc.acq_wait_samples.saturating_add(block_len);
-        if let Some(off) = find_trigger_offset_with_prev(
-            osc.trigger_prev_sample,
-            trig_chan,
-            osc.trigger_level,
-            osc.trigger_slope,
-        ) {
+        let pre = pre_trigger_samples_for(osc.trigger_kind, osc.trigger_mode, tgt);
+        let first_eligible = pre.saturating_sub(osc.capture_circ_filled).min(block_len);
+        let eligible_prev = if first_eligible == 0 {
+            osc.trigger_prev_sample
+        } else {
+            trig_chan.get(first_eligible - 1).copied()
+        };
+        let trigger_crossing = match osc.trigger_kind {
+            TriggerKind::Level => find_trigger_crossing_with_prev(
+                eligible_prev,
+                &trig_chan[first_eligible..],
+                osc.trigger_level,
+                osc.trigger_slope,
+            )
+            .map(|(off, fraction)| (first_eligible + off, fraction)),
+            TriggerKind::Activity => find_activity_offset_with_prev(
+                &mut osc.activity_rest_observed,
+                eligible_prev,
+                &trig_chan[first_eligible..],
+                activity_threshold_amplitude(osc.activity_threshold_db),
+            )
+            .map(|off| (first_eligible + off, 0.0)),
+        };
+        if let Some((off, crossing_fraction)) = trigger_crossing {
             let trig_circ_idx = (write_before + off) % tgt;
-            let pre = pre_trigger_samples(tgt);
             let post_needed = tgt.saturating_sub(pre + 1);
             let samples_after = block_len.saturating_sub(off + 1);
             let write_after = samples_after.min(post_needed);
             let write_len = off + 1 + write_after;
             write_circ_samples(osc, block, write_len);
-            mark_trigger(osc, trig_circ_idx);
+            mark_trigger(osc, trig_circ_idx, crossing_fraction);
             osc.capture_circ_count = write_after;
         } else if osc.trigger_mode == TriggerMode::Auto
             && osc.capture_circ_filled >= tgt
@@ -702,74 +889,84 @@ fn compute_fft_on_capture(fft_state: &mut FftState, osc: &OscilloscopeState, sam
 }
 
 // ---------------------------------------------------------------------------
-// Audio feed
+// WAV export
 // ---------------------------------------------------------------------------
 
-/// Feeds audio blocks into live buffers and triggered acquisition.
-/// Returns true if an acquisition just completed.
-pub(crate) fn feed_audio(
-    osc: &mut OscilloscopeState,
-    fft: &mut FftState,
-    audio_blocks: VecDeque<AudioBlock>,
+fn save_scope_wav_dialog(
+    state: &OscilloscopeState,
     sample_rate: f32,
-) -> bool {
-    let mut completed = false;
-    if osc.captured {
-        return false;
+) -> Option<Result<(), String>> {
+    let mut path = rfd::FileDialog::new()
+        .add_filter("WAV audio", &["wav"])
+        .set_file_name("oscilloscope-capture.wav")
+        .save_file()?;
+    if path.extension().is_none() {
+        path.set_extension("wav");
     }
+    Some(
+        std::fs::File::create(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))
+            .and_then(|file| {
+                write_scope_wav(file, state, sample_rate)
+                    .map_err(|error| format!("{}: {error}", path.display()))
+            }),
+    )
+}
 
-    if osc.trigger_mode.is_triggered() && !osc.capture_armed {
-        arm_acquisition(osc, sample_rate);
-    } else if osc.trigger_mode == TriggerMode::Free && osc.capture_armed {
-        osc.capture_armed = false;
-        osc.capture_trigger_found = false;
-        osc.capture_circ_target = 0;
-        osc.trigger_prev_sample = None;
-    }
-
-    if osc.trigger_mode.is_triggered() && osc.capture_armed {
-        let tgt = ((osc.capture_duration_ms / 1000.0 * sample_rate) as usize)
-            .max(64)
-            .min(MAX_SCOPE_SAMPLES);
-        if tgt != osc.capture_circ_target {
-            arm_acquisition(osc, sample_rate);
+fn write_scope_wav<W: Write + Seek>(
+    writer: W,
+    state: &OscilloscopeState,
+    sample_rate: f32,
+) -> hound::Result<()> {
+    let channels = selected_wav_channels(state);
+    let spec = hound::WavSpec {
+        channels: channels.len() as u16,
+        sample_rate: sample_rate.round() as u32,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut wav = hound::WavWriter::new(writer, spec)?;
+    for sample_index in 0..state.captured_len {
+        for channel in &channels {
+            wav.write_sample(channel[sample_index])?;
         }
     }
+    wav.finalize()
+}
 
-    for block in audio_blocks {
-        let block_len = (block.len as usize).min(MAX_AUDIO_BUF);
-
-        osc.input_buffer_l
-            .extend_from_slice(&block.input_left[..block_len]);
-        osc.input_buffer_r
-            .extend_from_slice(&block.input_right[..block_len]);
-        osc.output_buffer_l
-            .extend_from_slice(&block.output_left[..block_len]);
-        osc.output_buffer_r
-            .extend_from_slice(&block.output_right[..block_len]);
-
-        let excess = osc
-            .input_buffer_l
-            .len()
-            .saturating_sub((osc.capture_duration_ms / 1000.0 * sample_rate) as usize);
-        if excess > 0 {
-            osc.input_buffer_l.drain(..excess);
-            osc.input_buffer_r.drain(..excess);
-            osc.output_buffer_l.drain(..excess);
-            osc.output_buffer_r.drain(..excess);
+fn selected_wav_channels(state: &OscilloscopeState) -> Vec<&[f32]> {
+    match (state.source, state.display_mode) {
+        (SignalSource::Input, OscilloscopeDisplayMode::Left) => {
+            vec![&state.captured_input_l]
         }
-        osc.buf_len = osc.input_buffer_l.len();
-
-        if osc.trigger_mode.is_triggered() {
-            if process_triggered_block(osc, fft, &block, block_len, sample_rate) {
-                completed = true;
-            }
+        (SignalSource::Input, OscilloscopeDisplayMode::Right) => {
+            vec![&state.captured_input_r]
         }
-
-        fft.frame_count += 1;
+        (SignalSource::Input, OscilloscopeDisplayMode::Stereo) => {
+            vec![&state.captured_input_l, &state.captured_input_r]
+        }
+        (SignalSource::Output, OscilloscopeDisplayMode::Left) => {
+            vec![&state.captured_output_l]
+        }
+        (SignalSource::Output, OscilloscopeDisplayMode::Right) => {
+            vec![&state.captured_output_r]
+        }
+        (SignalSource::Output, OscilloscopeDisplayMode::Stereo) => {
+            vec![&state.captured_output_l, &state.captured_output_r]
+        }
+        (SignalSource::InputAndOutput, OscilloscopeDisplayMode::Left) => {
+            vec![&state.captured_input_l, &state.captured_output_l]
+        }
+        (SignalSource::InputAndOutput, OscilloscopeDisplayMode::Right) => {
+            vec![&state.captured_input_r, &state.captured_output_r]
+        }
+        (SignalSource::InputAndOutput, OscilloscopeDisplayMode::Stereo) => vec![
+            &state.captured_input_l,
+            &state.captured_input_r,
+            &state.captured_output_l,
+            &state.captured_output_r,
+        ],
     }
-
-    completed
 }
 
 // ---------------------------------------------------------------------------
@@ -999,125 +1196,6 @@ fn find_click_indices(buffer: &[f32], start: usize, end: usize, sensitivity: f32
 // Drawing
 // ---------------------------------------------------------------------------
 
-fn draw_discontinuities(
-    painter: &egui::Painter,
-    plot_rect: egui::Rect,
-    _center_y: f32,
-    buffer: &[f32],
-    start: usize,
-    end: usize,
-    trig_f32: f32,
-    samples_to_show: usize,
-    sensitivity: f32,
-    color: egui::Color32,
-) {
-    let stroke = egui::Stroke::new(1.0_f32, color);
-    for idx in find_click_indices(buffer, start, end, sensitivity) {
-        let x =
-            plot_rect.left() + plot_rect.width() * (idx as f32 - trig_f32) / samples_to_show as f32;
-        if x >= plot_rect.left() && x <= plot_rect.right() {
-            painter.add(PathShape::line(
-                vec![
-                    egui::pos2(x, plot_rect.top()),
-                    egui::pos2(x, plot_rect.bottom()),
-                ],
-                stroke,
-            ));
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_scope_source(
-    painter: &egui::Painter,
-    plot_rect: egui::Rect,
-    center_y: f32,
-    display_yscale: f32,
-    left: &[f32],
-    right: &[f32],
-    mode: OscilloscopeDisplayMode,
-    start: usize,
-    end: usize,
-    trigger: f32,
-    samples_to_show: usize,
-    left_color: egui::Color32,
-    right_color: egui::Color32,
-    translucent: bool,
-) {
-    let color = |color: egui::Color32| {
-        if translucent {
-            egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 190)
-        } else {
-            color
-        }
-    };
-    if matches!(
-        mode,
-        OscilloscopeDisplayMode::Left | OscilloscopeDisplayMode::Stereo
-    ) {
-        draw_oscilloscope_trace(
-            painter,
-            plot_rect,
-            center_y,
-            display_yscale,
-            left,
-            start,
-            end,
-            trigger,
-            samples_to_show,
-            color(left_color),
-        );
-    }
-    if matches!(
-        mode,
-        OscilloscopeDisplayMode::Right | OscilloscopeDisplayMode::Stereo
-    ) {
-        draw_oscilloscope_trace(
-            painter,
-            plot_rect,
-            center_y,
-            display_yscale,
-            right,
-            start,
-            end,
-            trigger,
-            samples_to_show,
-            color(right_color),
-        );
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn draw_oscilloscope_trace(
-    painter: &egui::Painter,
-    plot_rect: egui::Rect,
-    center_y: f32,
-    display_yscale: f32,
-    buffer: &[f32],
-    start: usize,
-    end: usize,
-    trig_f32: f32,
-    samples_to_show: usize,
-    color: egui::Color32,
-) {
-    let pts: Vec<egui::Pos2> = (start..end.min(buffer.len()))
-        .map(|sample_index| {
-            let point_x = plot_rect.left()
-                + plot_rect.width() * (sample_index as f32 - trig_f32) / samples_to_show as f32;
-            let point_y = center_y - buffer[sample_index] * display_yscale;
-            egui::pos2(point_x, point_y.clamp(plot_rect.top(), plot_rect.bottom()))
-        })
-        .collect();
-
-    if pts.len() >= 2 {
-        painter.add(PathShape::line(pts, egui::Stroke::new(1.2_f32, color)));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Main render
-// ---------------------------------------------------------------------------
-
 pub(crate) fn draw_oscilloscope(
     ui: &mut egui::Ui,
     state: &mut OscilloscopeState,
@@ -1175,7 +1253,7 @@ pub(crate) fn draw_oscilloscope(
             (
                 TriggerMode::Single,
                 "Single",
-                "One triggered acquisition, then stop",
+                "Capture from the detected trigger until Length is full, then stop",
             ),
         ] {
             if ui
@@ -1191,58 +1269,78 @@ pub(crate) fn draw_oscilloscope(
         }
 
         ui.separator();
-        ui.label("Level:");
-        ui.add(
-            egui::Slider::new(&mut state.trigger_level, -1.0..=1.0)
-                .text("")
-                .trailing_fill(true),
-        )
-        .on_hover_text("Trigger threshold");
-        ui.separator();
-        ui.label("Slope:");
-        if ui
-            .selectable_label(
-                state.trigger_slope == TriggerSlope::Rising,
-                egui::RichText::new("↗"),
-            )
-            .on_hover_text("Rising edge trigger")
-            .clicked()
-        {
-            state.trigger_slope = TriggerSlope::Rising;
+        ui.label("Trigger:");
+        let prev_kind = state.trigger_kind;
+        ui.selectable_value(&mut state.trigger_kind, TriggerKind::Level, "Level")
+            .on_hover_text("Trigger on a level crossing");
+        ui.selectable_value(&mut state.trigger_kind, TriggerKind::Activity, "Activity")
+            .on_hover_text("Trigger when the signal leaves the configured rest threshold");
+        if state.trigger_kind != prev_kind && !state.captured {
+            start_run(state, sample_rate);
         }
-        if ui
-            .selectable_label(
-                state.trigger_slope == TriggerSlope::Falling,
-                egui::RichText::new("↘"),
-            )
-            .on_hover_text("Falling edge trigger")
-            .clicked()
-        {
-            state.trigger_slope = TriggerSlope::Falling;
-        }
-        if ui
-            .selectable_label(
-                state.trigger_slope == TriggerSlope::Both,
-                egui::RichText::new("↕"),
-            )
-            .on_hover_text("Either edge trigger")
-            .clicked()
-        {
-            state.trigger_slope = TriggerSlope::Both;
+
+        match state.trigger_kind {
+            TriggerKind::Level => {
+                ui.separator();
+                ui.label("Level:");
+                ui.add(
+                    egui::Slider::new(&mut state.trigger_level, -1.0..=1.0)
+                        .text("")
+                        .trailing_fill(true),
+                )
+                .on_hover_text("Trigger threshold");
+                ui.separator();
+                ui.label("Slope:");
+                for (slope, label, tip) in [
+                    (TriggerSlope::Rising, "↗", "Rising edge trigger"),
+                    (TriggerSlope::Falling, "↘", "Falling edge trigger"),
+                    (TriggerSlope::Both, "↕", "Either edge trigger"),
+                ] {
+                    if ui
+                        .selectable_label(state.trigger_slope == slope, egui::RichText::new(label))
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        state.trigger_slope = slope;
+                    }
+                }
+            }
+            TriggerKind::Activity => {
+                ui.separator();
+                ui.label("Rest:");
+                ui.add(
+                    egui::Slider::new(
+                        &mut state.activity_threshold_db,
+                        MIN_ACTIVITY_THRESHOLD_DB..=MAX_ACTIVITY_THRESHOLD_DB,
+                    )
+                    .suffix(" dBFS"),
+                )
+                .on_hover_text("Signal levels at or below this threshold count as rest");
+            }
         }
         ui.separator();
         ui.label("Length:");
         ui.add(
-            egui::Slider::new(&mut state.capture_duration_ms, 100.0..=5000.0)
+            egui::Slider::new(
+                &mut state.capture_duration_ms,
+                100.0..=MAX_CAPTURE_DURATION_MS,
+            )
                 .logarithmic(true)
                 .text("ms"),
         )
         .on_hover_text("Acquisition buffer length");
-        if state.captured {
+        if has_inspectable_buffer(state) {
             ui.separator();
-            ui.label("Click:");
-            ui.add(egui::Slider::new(&mut state.click_sensitivity, 0.0..=1.0).text(""))
-                .on_hover_text("Click sensitivity: 0 = off, higher marks more candidates");
+            if ui.button("Save").clicked() {
+                if let Some(Err(error)) = save_scope_wav_dialog(state, sample_rate) {
+                    let _ = rfd::MessageDialog::new()
+                        .set_level(rfd::MessageLevel::Error)
+                        .set_title("Could not save WAV")
+                        .set_description(error)
+                        .set_buttons(rfd::MessageButtons::Ok)
+                        .show();
+                }
+            }
         }
     });
 
@@ -1288,6 +1386,12 @@ pub(crate) fn draw_oscilloscope(
             {
                 state.display_mode = mode;
             }
+        }
+        if has_inspectable_buffer(state) {
+            ui.separator();
+            ui.label("Click:");
+            ui.add(egui::Slider::new(&mut state.click_sensitivity, 0.0..=1.0).text(""))
+                .on_hover_text("Click sensitivity: 0 = off, higher marks more candidates");
         }
     });
     ui.add_space(6.0);
@@ -1535,7 +1639,7 @@ pub(crate) fn draw_oscilloscope(
         }
     }
 
-    if state.captured && state.click_sensitivity > 0.0 {
+    if (state.captured || use_hold) && state.click_sensitivity > 0.0 {
         let disc_color = egui::Color32::from_rgba_unmultiplied(220, 40, 40, 90);
         draw_discontinuities(
             &painter,
@@ -1707,6 +1811,161 @@ pub(crate) fn draw_oscilloscope(
         tick_ms += tick_interval;
     }
 }
+fn draw_discontinuities(
+    painter: &egui::Painter,
+    plot_rect: egui::Rect,
+    _center_y: f32,
+    buffer: &[f32],
+    start: usize,
+    end: usize,
+    trig_f32: f32,
+    samples_to_show: usize,
+    sensitivity: f32,
+    color: egui::Color32,
+) {
+    let stroke = egui::Stroke::new(1.0_f32, color);
+    for idx in find_click_indices(buffer, start, end, sensitivity) {
+        let x =
+            plot_rect.left() + plot_rect.width() * (idx as f32 - trig_f32) / samples_to_show as f32;
+        if x >= plot_rect.left() && x <= plot_rect.right() {
+            painter.add(PathShape::line(
+                vec![
+                    egui::pos2(x, plot_rect.top()),
+                    egui::pos2(x, plot_rect.bottom()),
+                ],
+                stroke,
+            ));
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_scope_source(
+    painter: &egui::Painter,
+    plot_rect: egui::Rect,
+    center_y: f32,
+    display_yscale: f32,
+    left: &[f32],
+    right: &[f32],
+    mode: OscilloscopeDisplayMode,
+    start: usize,
+    end: usize,
+    trigger: f32,
+    samples_to_show: usize,
+    left_color: egui::Color32,
+    right_color: egui::Color32,
+    translucent: bool,
+) {
+    let color = |color: egui::Color32| {
+        if translucent {
+            egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 190)
+        } else {
+            color
+        }
+    };
+    if matches!(
+        mode,
+        OscilloscopeDisplayMode::Left | OscilloscopeDisplayMode::Stereo
+    ) {
+        draw_oscilloscope_trace(
+            painter,
+            plot_rect,
+            center_y,
+            display_yscale,
+            left,
+            start,
+            end,
+            trigger,
+            samples_to_show,
+            color(left_color),
+        );
+    }
+    if matches!(
+        mode,
+        OscilloscopeDisplayMode::Right | OscilloscopeDisplayMode::Stereo
+    ) {
+        draw_oscilloscope_trace(
+            painter,
+            plot_rect,
+            center_y,
+            display_yscale,
+            right,
+            start,
+            end,
+            trigger,
+            samples_to_show,
+            color(right_color),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_oscilloscope_trace(
+    painter: &egui::Painter,
+    plot_rect: egui::Rect,
+    center_y: f32,
+    display_yscale: f32,
+    buffer: &[f32],
+    start: usize,
+    end: usize,
+    trig_f32: f32,
+    samples_to_show: usize,
+    color: egui::Color32,
+) {
+    let end = end.min(buffer.len());
+    let visible = end.saturating_sub(start);
+    if visible < 2 || samples_to_show == 0 {
+        return;
+    }
+
+    let max_buckets = ((plot_rect.width() * 2.0) as usize).max(2);
+    let step = (visible / max_buckets).max(1);
+    let mut pts = Vec::with_capacity((visible / step + 1).saturating_mul(2));
+    let push_sample = |sample_index: usize, pts: &mut Vec<egui::Pos2>| {
+        let point_x = plot_rect.left()
+            + plot_rect.width() * (sample_index as f32 - trig_f32) / samples_to_show as f32;
+        let point_y = center_y - buffer[sample_index] * display_yscale;
+        pts.push(egui::pos2(
+            point_x,
+            point_y.clamp(plot_rect.top(), plot_rect.bottom()),
+        ));
+    };
+
+    let mut index = start;
+    while index < end {
+        let bucket_end = (index + step).min(end);
+        let mut min_i = index;
+        let mut max_i = index;
+        let mut min_v = buffer[index];
+        let mut max_v = buffer[index];
+        for sample_index in (index + 1)..bucket_end {
+            let value = buffer[sample_index];
+            if value < min_v {
+                min_v = value;
+                min_i = sample_index;
+            }
+            if value > max_v {
+                max_v = value;
+                max_i = sample_index;
+            }
+        }
+        if min_i == max_i {
+            push_sample(min_i, &mut pts);
+        } else if min_i < max_i {
+            push_sample(min_i, &mut pts);
+            push_sample(max_i, &mut pts);
+        } else {
+            push_sample(max_i, &mut pts);
+            push_sample(min_i, &mut pts);
+        }
+        index = bucket_end;
+    }
+
+    if pts.len() >= 2 {
+        painter.add(PathShape::line(pts, egui::Stroke::new(1.2_f32, color)));
+    }
+}
+
 
 fn sample_at(buf: &[f32], index: usize) -> f32 {
     buf.get(index).copied().unwrap_or(0.0)
@@ -1773,54 +2032,26 @@ fn format_scope_levels(
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        OscilloscopeDisplayMode, OscilloscopeState, TriggerMode, TriggerSlope,
-        click_sensitivity_to_z, find_click_indices, find_trigger_offset_with_prev,
-        format_scope_levels, mark_trigger, pre_trigger_samples, second_diff_residual,
-        unwrap_capture_to_display,
+    use std::io::Cursor;
+
+    use synth_core::{
+        dsp::{AnalogOscillator, Waveform},
+        math::WideF32,
     };
-    use crate::ui::analysis::real_time::SignalSource;
-    use synth_core::dsp::{AnalogOscillator, Waveform};
-    use synth_core::math::WideF32;
 
-    fn flags_near(flags: &[usize], target: usize, tol: usize) -> bool {
-        flags.iter().any(|&i| i.abs_diff(target) <= tol)
-    }
+    use crate::{
+        engine::AudioBlock,
+        ui::analysis::{real_time::SignalSource, spectrum_analyzer::FftState},
+    };
 
-    fn render_oscillator(waveform: Waveform, freq_hz: f32, n: usize) -> Vec<f32> {
-        let sample_rate = 48_000.0;
-        let mut osc = AnalogOscillator::new(sample_rate);
-        osc.set_waveform(waveform);
-        osc.set_frequency(WideF32::splat(freq_hz));
-        let mut ctx = synth_core::create_render_context!();
-        let mut buf = Vec::with_capacity(n);
-        for _ in 0..n {
-            buf.push(osc.next(&mut ctx).output.to_array()[0]);
-        }
-        buf
-    }
-
-    fn inject_sample_drop(buf: &mut [f32], index: usize) {
-        buf[index] = 0.0;
-    }
-
-    fn inject_impulse(buf: &mut [f32], index: usize, value: f32) {
-        buf[index] = value;
-    }
-
-    fn inject_dc_step(buf: &mut [f32], index: usize, delta: f32) {
-        for sample in &mut buf[index..] {
-            *sample += delta;
-        }
-    }
-
-    fn inject_phase_splice(buf: &mut [f32], index: usize, shift: usize) {
-        let tail = buf[index..].to_vec();
-        let n = tail.len();
-        for (i, sample) in buf[index..].iter_mut().enumerate() {
-            *sample = tail[(i + shift) % n];
-        }
-    }
+    use super::{
+        DEFAULT_ACTIVITY_THRESHOLD_DB, MAX_CAPTURE_DURATION_MS, OscilloscopeDisplayMode,
+        OscilloscopeState, OscilloscopeViewConfig, TriggerKind, TriggerMode, TriggerSlope,
+        activity_threshold_amplitude, arm_acquisition, capture_target_samples,
+        click_sensitivity_to_z, find_click_indices, find_trigger_offset_with_prev,
+        format_scope_levels, mark_trigger, pre_trigger_samples, process_triggered_block,
+        second_diff_residual, selected_wav_channels, unwrap_capture_to_display, write_scope_wav,
+    };
 
     #[test]
     fn scope_levels_format_by_source_and_mode() {
@@ -1860,6 +2091,14 @@ mod tests {
     }
 
     #[test]
+    fn capture_target_matches_duration_at_high_sample_rate() {
+        let sample_rate = 96_000.0;
+        let tgt = capture_target_samples(MAX_CAPTURE_DURATION_MS, sample_rate);
+        assert_eq!(tgt, (MAX_CAPTURE_DURATION_MS / 1000.0 * sample_rate) as usize);
+        assert_eq!(tgt, 480_000);
+    }
+
+    #[test]
     fn trigger_offset_detects_block_boundary_crossing() {
         let buf = [0.2, 0.4, 0.5];
         let hit = find_trigger_offset_with_prev(Some(-0.1), &buf, 0.0, TriggerSlope::Rising);
@@ -1874,6 +2113,20 @@ mod tests {
     }
 
     #[test]
+    fn legacy_config_defaults_to_level_trigger_and_minus_sixty_dbfs() {
+        let mut value = serde_json::to_value(OscilloscopeViewConfig::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("trigger_kind");
+        object.remove("activity_threshold_db");
+
+        let config: OscilloscopeViewConfig = serde_json::from_value(value).unwrap();
+
+        assert_eq!(config.trigger_kind, TriggerKind::Level);
+        assert_eq!(config.activity_threshold_db, DEFAULT_ACTIVITY_THRESHOLD_DB);
+        assert!((activity_threshold_amplitude(-60.0) - 0.001).abs() < 1.0e-7);
+    }
+
+    #[test]
     fn pre_trigger_places_trigger_near_twenty_percent() {
         let mut osc = OscilloscopeState::default();
         let tgt = 100;
@@ -1883,13 +2136,350 @@ mod tests {
         osc.capture_circ_or = vec![0.0; tgt];
         osc.capture_circ_target = tgt;
         let trig_idx = 50;
-        mark_trigger(&mut osc, trig_idx);
+        mark_trigger(&mut osc, trig_idx, 0.5);
         let pre = pre_trigger_samples(tgt);
         assert_eq!(osc.capture_trig_pos, pre as f32);
         assert_eq!(osc.capture_circ_start, (trig_idx + tgt - pre) % tgt);
         unwrap_capture_to_display(&mut osc);
         assert_eq!(osc.captured_len, tgt);
         assert!((osc.captured_input_l[pre] - trig_idx as f32).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn single_capture_starts_at_block_boundary_trigger() {
+        let sample_rate = 64_000.0;
+        let mut osc = armed_scope(TriggerMode::Single, sample_rate);
+        let mut fft = FftState::default();
+        let before = audio_block(&[-8.0, -7.0, -6.0, -5.0, -4.0, -3.0, -2.0, -1.0]);
+        let from_trigger: Vec<f32> = (1..=64).map(|sample| sample as f32).collect();
+
+        assert!(!process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &before,
+            before.len as usize,
+            sample_rate,
+        ));
+        let trigger_block = audio_block(&from_trigger);
+        assert!(process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &trigger_block,
+            trigger_block.len as usize,
+            sample_rate,
+        ));
+
+        assert_eq!(osc.captured_len, 64);
+        let expected: Vec<f32> = std::iter::once(-1.0)
+            .chain(from_trigger[..63].iter().copied())
+            .collect();
+        assert_eq!(osc.captured_output_l, expected);
+        assert_eq!(osc.captured_view_offset, 0.5);
+        assert_eq!(sample_at_trigger(&osc), 0.0);
+        assert!(osc.captured);
+    }
+
+    #[test]
+    fn single_capture_preserves_from_trigger_stream_across_ring_wrap() {
+        let sample_rate = 64_000.0;
+        let mut osc = armed_scope(TriggerMode::Single, sample_rate);
+        let mut fft = FftState::default();
+        let stream: Vec<f32> = (-4..0).chain(1..65).map(|sample| sample as f32).collect();
+
+        for (index, chunk) in stream.chunks(8).enumerate() {
+            let block = audio_block(chunk);
+            let completed = process_triggered_block(
+                &mut osc,
+                &mut fft,
+                &block,
+                block.len as usize,
+                sample_rate,
+            );
+            assert_eq!(completed, index == 8);
+        }
+
+        assert_eq!(osc.captured_len, 64);
+        assert_eq!(osc.captured_output_l, stream[3..67]);
+        assert_eq!(osc.captured_view_offset, 0.5);
+        assert_eq!(sample_at_trigger(&osc), 0.0);
+    }
+
+    #[test]
+    fn auto_and_normal_require_fresh_history_at_edge_offset() {
+        let sample_rate = 64_000.0;
+        for mode in [TriggerMode::Auto, TriggerMode::Normal] {
+            let mut osc = armed_scope(mode, sample_rate);
+            let mut fft = FftState::default();
+            let early = audio_block(&[-4.0, -3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
+            assert!(!process_triggered_block(
+                &mut osc,
+                &mut fft,
+                &early,
+                early.len as usize,
+                sample_rate,
+            ));
+            assert!(!osc.capture_trigger_found);
+
+            let eligible = audio_block(&[-1.0, 1.0, -1.0, -1.0, 0.0, 1.0, 2.0, 3.0]);
+            assert!(!process_triggered_block(
+                &mut osc,
+                &mut fft,
+                &eligible,
+                eligible.len as usize,
+                sample_rate,
+            ));
+            assert!(osc.capture_trigger_found);
+            assert_eq!(osc.capture_trig_pos, 12.0);
+
+            let tail: Vec<f32> = (4..52).map(|sample| sample as f32).collect();
+            let tail = audio_block(&tail);
+            assert!(process_triggered_block(
+                &mut osc,
+                &mut fft,
+                &tail,
+                tail.len as usize,
+                sample_rate,
+            ));
+            assert_eq!(osc.captured_output_l[12], 0.0);
+            assert_eq!(osc.captured_view_offset, 4.0);
+        }
+    }
+
+    #[test]
+    fn fresh_arm_invalidates_previous_ring_history() {
+        let sample_rate = 64_000.0;
+        let mut osc = armed_scope(TriggerMode::Auto, sample_rate);
+        osc.capture_circ_filled = osc.capture_circ_target;
+        osc.capture_circ_write = 17;
+        osc.capture_circ_start = 9;
+
+        arm_acquisition(&mut osc, sample_rate);
+
+        assert_eq!(osc.capture_circ_filled, 0);
+        assert_eq!(osc.capture_circ_write, 0);
+        assert_eq!(osc.capture_circ_start, 0);
+    }
+
+    #[test]
+    fn activity_requires_rest_then_captures_from_last_rest_sample() {
+        let sample_rate = 64_000.0;
+        let mut osc = armed_activity_scope(TriggerMode::Single, sample_rate);
+        let mut fft = FftState::default();
+        let already_active = audio_block(&[0.01, 0.02, 0.03]);
+
+        assert!(!process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &already_active,
+            already_active.len as usize,
+            sample_rate,
+        ));
+        assert!(!osc.capture_trigger_found);
+
+        let onset = audio_block(&[0.0005, 0.002, 0.003, 0.004]);
+        assert!(!process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &onset,
+            onset.len as usize,
+            sample_rate,
+        ));
+        assert!(osc.capture_trigger_found);
+
+        let tail: Vec<f32> = (0..60).map(|index| 0.01 + index as f32 * 0.001).collect();
+        let tail = audio_block(&tail);
+        assert!(process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &tail,
+            tail.len as usize,
+            sample_rate,
+        ));
+        assert_eq!(osc.captured_output_l[0], 0.0005);
+        assert_eq!(&osc.captured_output_l[1..4], &[0.002, 0.003, 0.004]);
+        assert_eq!(osc.captured_view_offset, 0.0);
+    }
+
+    #[test]
+    fn activity_detects_onset_across_block_boundary() {
+        let sample_rate = 64_000.0;
+        let mut osc = armed_activity_scope(TriggerMode::Single, sample_rate);
+        let mut fft = FftState::default();
+        let rest = audio_block(&[0.0, 0.0005]);
+        assert!(!process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &rest,
+            rest.len as usize,
+            sample_rate,
+        ));
+
+        let active: Vec<f32> = (0..63).map(|index| 0.002 + index as f32 * 0.001).collect();
+        let active = audio_block(&active);
+        assert!(process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &active,
+            active.len as usize,
+            sample_rate,
+        ));
+        assert_eq!(osc.captured_output_l[0], 0.0005);
+        assert_eq!(osc.captured_output_l[1], 0.002);
+        assert_eq!(osc.captured_len, 64);
+    }
+
+    #[test]
+    fn activity_capture_remains_contiguous_across_ring_wrap() {
+        let sample_rate = 64_000.0;
+        let mut osc = armed_activity_scope(TriggerMode::Single, sample_rate);
+        let mut fft = FftState::default();
+        let active = audio_block(&vec![0.01; 70]);
+        assert!(!process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &active,
+            active.len as usize,
+            sample_rate,
+        ));
+
+        let onset = audio_block(&[0.0, 0.02]);
+        assert!(!process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &onset,
+            onset.len as usize,
+            sample_rate,
+        ));
+        let tail: Vec<f32> = (0..62).map(|index| 0.03 + index as f32 * 0.001).collect();
+        let tail_block = audio_block(&tail);
+        assert!(process_triggered_block(
+            &mut osc,
+            &mut fft,
+            &tail_block,
+            tail_block.len as usize,
+            sample_rate,
+        ));
+
+        let expected: Vec<f32> = [0.0, 0.02].into_iter().chain(tail).collect();
+        assert_eq!(osc.captured_output_l, expected);
+        assert_eq!(osc.captured_view_offset, 0.0);
+    }
+
+    #[test]
+    fn activity_rearm_requires_a_new_rest_interval() {
+        let sample_rate = 64_000.0;
+        for mode in [TriggerMode::Auto, TriggerMode::Normal] {
+            let mut osc = armed_activity_scope(mode, sample_rate);
+            let mut fft = FftState::default();
+            let mut first = vec![0.0];
+            first.extend((0..63).map(|_| 0.01));
+            let first = audio_block(&first);
+            assert!(process_triggered_block(
+                &mut osc,
+                &mut fft,
+                &first,
+                first.len as usize,
+                sample_rate,
+            ));
+
+            let active = audio_block(&[0.02, 0.03, 0.04]);
+            assert!(!process_triggered_block(
+                &mut osc,
+                &mut fft,
+                &active,
+                active.len as usize,
+                sample_rate,
+            ));
+            assert!(!osc.capture_trigger_found);
+
+            let new_onset = audio_block(&[0.0, 0.02]);
+            assert!(!process_triggered_block(
+                &mut osc,
+                &mut fft,
+                &new_onset,
+                new_onset.len as usize,
+                sample_rate,
+            ));
+            assert!(osc.capture_trigger_found);
+        }
+    }
+
+    #[test]
+    fn wav_channel_mapping_matches_visible_traces() {
+        let mut osc = captured_scope_with_channel_markers();
+        for (source, mode, expected) in [
+            (
+                SignalSource::Input,
+                OscilloscopeDisplayMode::Left,
+                vec![1.0],
+            ),
+            (
+                SignalSource::Input,
+                OscilloscopeDisplayMode::Right,
+                vec![2.0],
+            ),
+            (
+                SignalSource::Input,
+                OscilloscopeDisplayMode::Stereo,
+                vec![1.0, 2.0],
+            ),
+            (
+                SignalSource::Output,
+                OscilloscopeDisplayMode::Left,
+                vec![3.0],
+            ),
+            (
+                SignalSource::Output,
+                OscilloscopeDisplayMode::Right,
+                vec![4.0],
+            ),
+            (
+                SignalSource::Output,
+                OscilloscopeDisplayMode::Stereo,
+                vec![3.0, 4.0],
+            ),
+            (
+                SignalSource::InputAndOutput,
+                OscilloscopeDisplayMode::Left,
+                vec![1.0, 3.0],
+            ),
+            (
+                SignalSource::InputAndOutput,
+                OscilloscopeDisplayMode::Right,
+                vec![2.0, 4.0],
+            ),
+            (
+                SignalSource::InputAndOutput,
+                OscilloscopeDisplayMode::Stereo,
+                vec![1.0, 2.0, 3.0, 4.0],
+            ),
+        ] {
+            osc.source = source;
+            osc.display_mode = mode;
+            let actual: Vec<f32> = selected_wav_channels(&osc)
+                .iter()
+                .map(|channel| channel[0])
+                .collect();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn wav_writer_preserves_float_samples_and_channel_order() {
+        let mut osc = captured_scope_with_channel_markers();
+        osc.source = SignalSource::InputAndOutput;
+        osc.display_mode = OscilloscopeDisplayMode::Stereo;
+        let mut cursor = Cursor::new(Vec::new());
+        write_scope_wav(&mut cursor, &osc, 48_000.0).unwrap();
+
+        let mut reader = hound::WavReader::new(Cursor::new(cursor.into_inner())).unwrap();
+        let spec = reader.spec();
+        assert_eq!(spec.channels, 4);
+        assert_eq!(spec.sample_rate, 48_000);
+        assert_eq!(spec.bits_per_sample, 32);
+        assert_eq!(spec.sample_format, hound::SampleFormat::Float);
+        let samples: Vec<f32> = reader.samples::<f32>().map(Result::unwrap).collect();
+        assert_eq!(samples, vec![1.0, 2.0, 3.0, 4.0, 1.5, 2.5, 3.5, 4.5]);
     }
 
     #[test]
@@ -2078,5 +2668,91 @@ mod tests {
             flags_near(&flags, 3000, 3),
             "missing second click; got {flags:?}"
         );
+    }
+
+    fn armed_scope(mode: TriggerMode, sample_rate: f32) -> OscilloscopeState {
+        let mut osc = OscilloscopeState {
+            trigger_mode: mode,
+            capture_duration_ms: 1.0,
+            ..OscilloscopeState::default()
+        };
+        arm_acquisition(&mut osc, sample_rate);
+        assert_eq!(osc.capture_circ_target, 64);
+        osc
+    }
+
+    fn armed_activity_scope(mode: TriggerMode, sample_rate: f32) -> OscilloscopeState {
+        let mut osc = OscilloscopeState {
+            trigger_kind: TriggerKind::Activity,
+            ..armed_scope(mode, sample_rate)
+        };
+        arm_acquisition(&mut osc, sample_rate);
+        osc
+    }
+
+    fn captured_scope_with_channel_markers() -> OscilloscopeState {
+        OscilloscopeState {
+            captured: true,
+            captured_len: 2,
+            captured_input_l: vec![1.0, 1.5],
+            captured_input_r: vec![2.0, 2.5],
+            captured_output_l: vec![3.0, 3.5],
+            captured_output_r: vec![4.0, 4.5],
+            ..OscilloscopeState::default()
+        }
+    }
+
+    fn audio_block(samples: &[f32]) -> AudioBlock {
+        let mut block = AudioBlock::default();
+        block.len = samples.len() as u16;
+        block.input_left[..samples.len()].copy_from_slice(samples);
+        block.input_right[..samples.len()].copy_from_slice(samples);
+        block.output_left[..samples.len()].copy_from_slice(samples);
+        block.output_right[..samples.len()].copy_from_slice(samples);
+        block
+    }
+
+    fn sample_at_trigger(osc: &OscilloscopeState) -> f32 {
+        let fraction = osc.captured_view_offset.fract();
+        osc.captured_output_l[0] + fraction * (osc.captured_output_l[1] - osc.captured_output_l[0])
+    }
+
+    fn flags_near(flags: &[usize], target: usize, tol: usize) -> bool {
+        flags.iter().any(|&i| i.abs_diff(target) <= tol)
+    }
+
+    fn render_oscillator(waveform: Waveform, freq_hz: f32, n: usize) -> Vec<f32> {
+        let sample_rate = 48_000.0;
+        let mut osc = AnalogOscillator::new(sample_rate);
+        osc.set_waveform(waveform);
+        osc.set_frequency(WideF32::splat(freq_hz));
+        let mut ctx = synth_core::create_render_context!();
+        let mut buf = Vec::with_capacity(n);
+        for _ in 0..n {
+            buf.push(osc.next(&mut ctx).output.to_array()[0]);
+        }
+        buf
+    }
+
+    fn inject_sample_drop(buf: &mut [f32], index: usize) {
+        buf[index] = 0.0;
+    }
+
+    fn inject_impulse(buf: &mut [f32], index: usize, value: f32) {
+        buf[index] = value;
+    }
+
+    fn inject_dc_step(buf: &mut [f32], index: usize, delta: f32) {
+        for sample in &mut buf[index..] {
+            *sample += delta;
+        }
+    }
+
+    fn inject_phase_splice(buf: &mut [f32], index: usize, shift: usize) {
+        let tail = buf[index..].to_vec();
+        let n = tail.len();
+        for (i, sample) in buf[index..].iter_mut().enumerate() {
+            *sample = tail[(i + shift) % n];
+        }
     }
 }
