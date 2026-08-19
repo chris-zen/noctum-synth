@@ -1,0 +1,50 @@
+[package]
+name = "synth-rpi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Noctum Mini — ALSA frontend for synth-core on Raspberry Pi"
+
+[lib]
+name = "synth_rpi"
+path = "src/lib.rs"
+
+[[bin]]
+name = "synth-rpi"
+path = "src/main.rs"
+
+[[bin]]
+name = "bench-dsp"
+path = "src/bin/bench-dsp.rs"
+
+[[bin]]
+name = "bench-factory-banks"
+path = "src/bin/bench-factory-banks.rs"
+
+[features]
+default = ["perf-zero2"]
+perf-zero = [
+	"synth-core/wide-1",
+	"synth-core/filter-gain-limited",
+	"synth-core/profiling",
+	"synth-core/fast-math",
+]
+perf-zero2 = [
+	"synth-core/wide-1",
+	"synth-core/filter-gain-limited",
+	"synth-core/profiling",
+	"synth-core/fast-math",
+]
+perf-rpi4 = [
+	"synth-core/wide-4",
+	"synth-core/filter-all",
+	"synth-core/serde",
+	"synth-core/profiling",
+]
+
+[dependencies]
+alsa = { workspace = true }
+libc = { workspace = true }
+synth-core = { workspace = true }
+wmidi = { workspace = true }

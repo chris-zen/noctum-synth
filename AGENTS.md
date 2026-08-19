@@ -10,6 +10,7 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-capture/`](synth-capture/) | Host MIDI/audio capture + extraction |
 | [`hardware/daisy/firmware/`](hardware/daisy/firmware/) | Micro firmware |
 | [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy/) | Daisy BSP |
+| [`hardware/rpi/`](hardware/rpi/) | Pi Buildroot images + `synth-rpi` firmware |
 
 Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules/) (do not restate here).
 

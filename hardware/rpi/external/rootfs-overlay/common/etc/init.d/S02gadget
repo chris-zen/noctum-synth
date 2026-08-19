@@ -1,0 +1,43 @@
+#!/bin/sh
+# Configure the USB composite gadget (MIDI + UAC2; Ethernet in dev).
+# Skipped on platforms without USB OTG gadget (e.g. Raspberry Pi 3B/B+).
+
+case "$1" in
+start)
+	ENV=dev
+	PLATFORM=zero
+	if [ -f /etc/synth-env ]; then
+		# shellcheck disable=SC1091
+		. /etc/synth-env
+		ENV="${SYNTH_ENV:-dev}"
+		PLATFORM="${SYNTH_PLATFORM:-zero}"
+	fi
+	case "${PLATFORM}" in
+	rpi3)
+		echo "S02gadget: skipped on ${PLATFORM} (no USB OTG gadget)"
+		exit 0
+		;;
+	esac
+	if /usr/sbin/configure-gadget.sh "${ENV}"; then
+		echo "S02gadget: gadget configured (${ENV})"
+	else
+		echo "S02gadget: configure-gadget.sh failed"
+		exit 1
+	fi
+	;;
+stop)
+	if [ -d /sys/kernel/config/usb_gadget/synth ]; then
+		echo "" > /sys/kernel/config/usb_gadget/synth/UDC 2>/dev/null || true
+	fi
+	;;
+restart|reload)
+	"$0" stop
+	"$0" start
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac
+
+exit 0

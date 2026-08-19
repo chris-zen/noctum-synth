@@ -1,0 +1,3 @@
+[submodule "hardware/rpi/buildroot"]
+	path = hardware/rpi/buildroot
+	url = https://github.com/buildroot/buildroot.git

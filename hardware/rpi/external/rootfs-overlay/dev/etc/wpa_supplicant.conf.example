@@ -1,0 +1,9 @@
+ctrl_interface=/var/run/wpa_supplicant
+update_config=0
+country=GB
+
+network={
+	ssid="YOUR_SSID"
+	psk="YOUR_PASSPHRASE"
+	key_mgmt=WPA-PSK
+}

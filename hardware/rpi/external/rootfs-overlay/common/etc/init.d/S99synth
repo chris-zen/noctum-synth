@@ -1,0 +1,75 @@
+#!/bin/sh
+# Start the Noctum Mini synthesizer.
+
+SYNTH_BIN=/usr/bin/synth-rpi
+PIDFILE=/var/run/synth-rpi.pid
+LOG=/data/logs/synth.log
+
+start_synth() {
+	if [ ! -x "${SYNTH_BIN}" ]; then
+		echo "S99synth: ${SYNTH_BIN} missing"
+		exit 1
+	fi
+	mkdir -p /data/logs
+	if [ -f /etc/synth-env ]; then
+		# shellcheck disable=SC1091
+		. /etc/synth-env
+	fi
+	# UAC2 gadget is S24_3LE (p_ssize=3); synth-rpi writes that natively on hw:.
+	export SYNTH_AUDIO_DEVICE="${SYNTH_AUDIO_DEVICE:-hw:UAC2Gadget,0}"
+	# Defaults: ~11 ms period, ~32 ms buffer @ 48 kHz.
+	export SYNTH_PERIOD_FRAMES="${SYNTH_PERIOD_FRAMES:-512}"
+	export SYNTH_BUFFER_PERIODS="${SYNTH_BUFFER_PERIODS:-3}"
+
+	printf "Starting synth-rpi: "
+	# BusyBox start-stop-daemon -b does not keep shell redirects for the child.
+	# Launch via sh so stdout/stderr land in the log.
+	if command -v start-stop-daemon >/dev/null 2>&1; then
+		start-stop-daemon -S -b -m -p "${PIDFILE}" -x /bin/sh -- -c \
+			"exec ${SYNTH_BIN} >>'${LOG}' 2>&1"
+	else
+		/bin/sh -c "exec ${SYNTH_BIN} >>'${LOG}' 2>&1" &
+		echo $! > "${PIDFILE}"
+	fi
+	sleep 0.2
+	if command -v chrt >/dev/null 2>&1 && [ -f "${PIDFILE}" ]; then
+		chrt -f -p 50 "$(cat "${PIDFILE}")" 2>/dev/null || true
+	fi
+	if [ -f "${PIDFILE}" ] && kill -0 "$(cat "${PIDFILE}")" 2>/dev/null; then
+		echo "OK"
+	else
+		echo "FAIL (see ${LOG})"
+		exit 1
+	fi
+}
+
+stop_synth() {
+	printf "Stopping synth-rpi: "
+	if command -v start-stop-daemon >/dev/null 2>&1; then
+		start-stop-daemon -K -q -p "${PIDFILE}" 2>/dev/null || true
+	elif [ -f "${PIDFILE}" ]; then
+		kill "$(cat "${PIDFILE}")" 2>/dev/null || true
+	fi
+	rm -f "${PIDFILE}"
+	killall synth-rpi 2>/dev/null || true
+	echo "OK"
+}
+
+case "$1" in
+start)
+	start_synth
+	;;
+stop)
+	stop_synth
+	;;
+restart|reload)
+	stop_synth
+	start_synth
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac
+
+exit 0

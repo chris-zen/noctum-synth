@@ -1,0 +1,9 @@
+/dl/
+/images/
+/output/
+/logs/
+/local/
+/target/
+*.log
+.DS_Store
+external/rootfs-overlay/dev/root/.ssh/authorized_keys

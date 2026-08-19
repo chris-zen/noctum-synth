@@ -1,9 +1,13 @@
-# Mini (Planned)
+# Mini (In Development)
 
 A Raspberry Pi–class model between Micro and Pro, targeting the Raspberry Pi
-Zero 2. Boards are out of stock right now; performance will be evaluated once
-one can be obtained. Voice count, internal sample rate, and physical I/O remain
-TBD until that evaluation.
+Zero 2 W. Buildroot appliance images and the `synth-rpi` userspace firmware live
+under [`hardware/rpi/`](../../hardware/rpi/). See the
+[Raspberry Pi hardware guide](../hardware/rpi.md) for build, flash, and bench
+workflows.
+
+Voice count, internal sample rate, and physical I/O remain TBD until on-device
+performance evaluation completes.
 
 ## Raspberry Pi Zero (discarded)
 

@@ -1,5 +1,8 @@
-# Pro Digital (Planned)
+# Pro Digital (In Development)
 
-A future higher-voice model built around the Raspberry Pi 4. Voice count,
-internal sample rate, and physical I/O are not yet determined. This page will
-be updated when development begins.
+A higher-voice model built around the Raspberry Pi 4. Buildroot scaffolding and
+`synth-rpi` with `perf-rpi4` features (`wide-4`, `filter-all`, `serde`) exist
+under [`hardware/rpi/`](../../hardware/rpi/). See the
+[Raspberry Pi hardware guide](../hardware/rpi.md).
+
+Voice count, internal sample rate, and physical I/O are not yet determined.

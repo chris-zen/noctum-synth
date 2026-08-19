@@ -1,0 +1,2 @@
+source "$BR2_EXTERNAL_SYNTH_PATH/package/synth/Config.in"
+source "$BR2_EXTERNAL_SYNTH_PATH/package/oh-my-zsh/Config.in"

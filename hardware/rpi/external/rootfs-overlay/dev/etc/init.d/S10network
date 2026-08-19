@@ -1,0 +1,195 @@
+#!/bin/sh
+# Dev networking:
+#   zero / zero2 — USB ECM gadget (usb0) + udhcpd
+#   rpi3         — eth0 DHCP; optional Wi-Fi via /data/config/wpa_supplicant.conf
+
+USB_IFACE=usb0
+USB_ADDR=192.168.42.1/24
+UDHCPD_CONF=/etc/udhcpd.conf
+UDHCPD_PID=/var/run/udhcpd.pid
+WPA_CONF=/data/config/wpa_supplicant.conf
+WPA_PID=/var/run/wpa_supplicant.pid
+
+synth_platform() {
+	PLATFORM=zero
+	if [ -f /etc/synth-env ]; then
+		# shellcheck disable=SC1091
+		. /etc/synth-env
+		PLATFORM="${SYNTH_PLATFORM:-zero}"
+	fi
+	printf '%s' "${PLATFORM}"
+}
+
+wait_iface() {
+	iface="$1"
+	tries="${2:-50}"
+	i=0
+	while [ "$i" -lt "$tries" ]; do
+		if [ -d "/sys/class/net/${iface}" ]; then
+			return 0
+		fi
+		i=$((i + 1))
+		sleep 0.1
+	done
+	return 1
+}
+
+dhcp_client() {
+	iface="$1"
+	pidfile="/var/run/udhcpc.${iface}.pid"
+	if ! command -v udhcpc >/dev/null 2>&1; then
+		echo "S10network: udhcpc not installed"
+		return 1
+	fi
+	if [ -f "${pidfile}" ] && kill -0 "$(cat "${pidfile}")" 2>/dev/null; then
+		return 0
+	fi
+	udhcpc -i "${iface}" -b -p "${pidfile}" -S
+	echo "S10network: udhcpc on ${iface}"
+}
+
+stop_dhcp_client() {
+	iface="$1"
+	pidfile="/var/run/udhcpc.${iface}.pid"
+	if [ -f "${pidfile}" ]; then
+		kill "$(cat "${pidfile}")" 2>/dev/null || true
+		rm -f "${pidfile}"
+	fi
+}
+
+link_up() {
+	iface="$1"
+	ip link set "${iface}" up 2>/dev/null || ifconfig "${iface}" up
+}
+
+link_down() {
+	iface="$1"
+	if [ -d "/sys/class/net/${iface}" ]; then
+		ip link set "${iface}" down 2>/dev/null || ifconfig "${iface}" down || true
+	fi
+}
+
+start_usb_gadget_net() {
+	if ! wait_iface "${USB_IFACE}" 50; then
+		echo "S10network: ${USB_IFACE} not present"
+		return 1
+	fi
+
+	link_up "${USB_IFACE}"
+	if command -v ip >/dev/null 2>&1; then
+		ip addr flush dev "${USB_IFACE}" 2>/dev/null || true
+		ip addr add "${USB_ADDR}" dev "${USB_IFACE}"
+	else
+		ifconfig "${USB_IFACE}" 192.168.42.1 netmask 255.255.255.0
+	fi
+	echo "S10network: ${USB_IFACE} ${USB_ADDR}"
+
+	if ! command -v udhcpd >/dev/null 2>&1; then
+		echo "S10network: udhcpd not installed"
+		return 0
+	fi
+	if [ ! -f "${UDHCPD_CONF}" ]; then
+		echo "S10network: missing ${UDHCPD_CONF}"
+		return 0
+	fi
+	mkdir -p /var/lib/misc /var/run
+	touch /var/lib/misc/udhcpd.leases
+	if [ -f "${UDHCPD_PID}" ] && kill -0 "$(cat "${UDHCPD_PID}")" 2>/dev/null; then
+		return 0
+	fi
+	udhcpd "${UDHCPD_CONF}"
+	echo "S10network: udhcpd on ${USB_IFACE} (192.168.42.2-20)"
+}
+
+stop_usb_gadget_net() {
+	if [ -f "${UDHCPD_PID}" ]; then
+		kill "$(cat "${UDHCPD_PID}")" 2>/dev/null || true
+		rm -f "${UDHCPD_PID}"
+	fi
+	killall udhcpd 2>/dev/null || true
+	link_down "${USB_IFACE}"
+}
+
+start_wifi() {
+	if [ ! -f "${WPA_CONF}" ]; then
+		echo "S10network: no ${WPA_CONF} (skip Wi-Fi)"
+		return 0
+	fi
+	if ! command -v wpa_supplicant >/dev/null 2>&1; then
+		echo "S10network: wpa_supplicant not installed"
+		return 0
+	fi
+	if ! wait_iface wlan0 100; then
+		echo "S10network: wlan0 not present"
+		return 0
+	fi
+
+	link_up wlan0
+	mkdir -p /var/run
+	if [ -f "${WPA_PID}" ] && kill -0 "$(cat "${WPA_PID}")" 2>/dev/null; then
+		:
+	else
+		wpa_supplicant -B -i wlan0 -c "${WPA_CONF}" -P "${WPA_PID}"
+		echo "S10network: wpa_supplicant on wlan0"
+	fi
+	dhcp_client wlan0
+}
+
+stop_wifi() {
+	stop_dhcp_client wlan0
+	if [ -f "${WPA_PID}" ]; then
+		kill "$(cat "${WPA_PID}")" 2>/dev/null || true
+		rm -f "${WPA_PID}"
+	fi
+	killall wpa_supplicant 2>/dev/null || true
+	link_down wlan0
+}
+
+start_lan() {
+	if wait_iface eth0 50; then
+		link_up eth0
+		dhcp_client eth0
+	else
+		echo "S10network: eth0 not present"
+	fi
+	start_wifi
+}
+
+stop_lan() {
+	stop_wifi
+	stop_dhcp_client eth0
+	link_down eth0
+}
+
+case "$1" in
+start)
+	case "$(synth_platform)" in
+	rpi3)
+		start_lan
+		;;
+	*)
+		start_usb_gadget_net
+		;;
+	esac
+	;;
+stop)
+	case "$(synth_platform)" in
+	rpi3)
+		stop_lan
+		;;
+	*)
+		stop_usb_gadget_net
+		;;
+	esac
+	;;
+restart|reload)
+	"$0" stop
+	"$0" start
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac
+
+exit 0

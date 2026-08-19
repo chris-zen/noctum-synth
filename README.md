@@ -19,8 +19,8 @@ voice counts and form factors, one shared engine.
 | --- | --- | --- | --- |
 | [Micro 4](docs/src/models/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
 | [Micro 1](docs/src/models/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/src/models/mini.md) | Raspberry Pi Zero 2 | TBD | Planned — awaiting stock to evaluate |
-| [Pro Digital](docs/src/models/pro-digital.md) | Raspberry Pi 4 | TBD | Planned |
+| [Mini](docs/src/models/mini.md) | Raspberry Pi Zero 2 | TBD | In development |
+| [Pro Digital](docs/src/models/pro-digital.md) | Raspberry Pi 4 | TBD | In development |
 | [Pro Analog](docs/src/models/pro-analog.md) | TBD | TBD | Far roadmap |
 
 ## Project structure
@@ -31,6 +31,7 @@ voice counts and form factors, one shared engine.
 - `synth-capture` — host-only MIDI/audio capture and cycle extraction for external synth references
 - `hardware/daisy/firmware` — Micro firmware (`noctum-micro`) for Daisy Seed 1.1
 - `hardware/daisy/embassy-daisy` — Embassy-based Board Support Package (BSP) for Daisy Seed
+- `hardware/rpi` — Mini / Pro Digital Buildroot images and `synth-rpi` userspace firmware
 
 ## Running the development harness
 

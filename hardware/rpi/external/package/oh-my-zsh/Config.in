@@ -1,0 +1,8 @@
+config BR2_PACKAGE_OH_MY_ZSH
+	bool "oh-my-zsh"
+	depends on BR2_PACKAGE_ZSH
+	help
+	  Trimmed Oh My Zsh framework for Noctum Mini development images
+	  (risto theme; no plugin bulk).
+
+	  https://github.com/ohmyzsh/ohmyzsh

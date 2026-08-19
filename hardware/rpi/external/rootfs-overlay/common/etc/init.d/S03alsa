@@ -1,0 +1,29 @@
+#!/bin/sh
+# Wait for ALSA gadget devices after USB ConfigFS bind.
+
+case "$1" in
+start)
+	i=0
+	while [ "$i" -lt 50 ]; do
+		if ls /dev/snd/pcm*c >/dev/null 2>&1 || ls /dev/snd/pcm*p >/dev/null 2>&1; then
+			echo "S03alsa: ALSA devices present"
+			exit 0
+		fi
+		i=$((i + 1))
+		sleep 0.1
+	done
+	echo "S03alsa: no ALSA PCM devices yet (continuing)"
+	;;
+stop)
+	;;
+restart|reload)
+	"$0" stop
+	"$0" start
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac
+
+exit 0

@@ -1,0 +1,16 @@
+auto lo
+iface lo inet loopback
+
+# Zero / Zero 2: USB ECM gadget (managed by S10network + udhcpd)
+auto usb0
+iface usb0 inet static
+	address 192.168.42.1
+	netmask 255.255.255.0
+
+# Raspberry Pi 3: onboard Ethernet / Wi-Fi (managed by S10network + udhcpc)
+auto eth0
+iface eth0 inet dhcp
+
+# Wi-Fi requires /data/config/wpa_supplicant.conf (see wpa_supplicant.conf.example)
+allow-hotplug wlan0
+iface wlan0 inet dhcp

@@ -1,0 +1,39 @@
+--- a/drivers/usb/gadget/function/f_midi.c
++++ b/drivers/usb/gadget/function/f_midi.c
+@@ -40,8 +40,8 @@
+ MODULE_AUTHOR("Ben Williamson");
+ MODULE_LICENSE("GPL v2");
+ 
+-static const char f_midi_shortname[] = "f_midi";
+-static const char f_midi_longname[] = "MIDI Gadget";
++static const char f_midi_shortname[] = "NoctumMini";
++static const char f_midi_longname[] = "Noctum Mini";
+ 
+ /*
+  * We can only handle 16 cables on one single endpoint, as cable numbers are
+@@ -210,7 +210,7 @@
+ #define STRING_FUNC_IDX			0
+ 
+ static struct usb_string midi_string_defs[] = {
+-	[STRING_FUNC_IDX].s = "MIDI function",
++	[STRING_FUNC_IDX].s = "Noctum Mini",
+ 	{  } /* end of list */
+ };
+ 
+--- a/drivers/usb/gadget/function/f_uac2.c
++++ b/drivers/usb/gadget/function/f_uac2.c
+@@ -117,10 +117,10 @@
+ 	[STR_IO_OT].s = "USBD In",
+ 	[STR_FU_IN].s = "Capture Volume",
+ 	[STR_FU_OUT].s = "Playback Volume",
+-	[STR_AS_OUT_ALT0].s = "Playback Inactive",
+-	[STR_AS_OUT_ALT1].s = "Playback Active",
+-	[STR_AS_IN_ALT0].s = "Capture Inactive",
+-	[STR_AS_IN_ALT1].s = "Capture Active",
++	[STR_AS_OUT_ALT0].s = "Noctum Mini",
++	[STR_AS_OUT_ALT1].s = "Noctum Mini",
++	[STR_AS_IN_ALT0].s = "Noctum Mini",
++	[STR_AS_IN_ALT1].s = "Noctum Mini",
+ 	{ },
+ };
+ 

@@ -1,0 +1,47 @@
+#!/bin/sh
+# Mount the writable data partition and create appliance directories.
+
+case "$1" in
+start)
+	mkdir -p /dev/pts
+	if ! grep -q ' /dev/pts ' /proc/mounts 2>/dev/null; then
+		mount -t devpts devpts /dev/pts 2>/dev/null || true
+	fi
+
+	mkdir -p /data
+	if ! grep -q ' /data ' /proc/mounts 2>/dev/null; then
+		mount /data || mount -t ext4 /dev/mmcblk0p3 /data || {
+			echo "S01mount: failed to mount /data"
+			exit 1
+		}
+	fi
+
+	mkdir -p /data/presets /data/config /data/logs
+	if [ -f /etc/synth-env ]; then
+		# shellcheck disable=SC1091
+		. /etc/synth-env
+	fi
+	if [ "${SYNTH_ENV:-}" = "dev" ]; then
+		mkdir -p /data/bin
+	fi
+	if [ ! -f /data/config/wpa_supplicant.conf.example ] \
+		&& [ -f /etc/wpa_supplicant.conf.example ]; then
+		cp /etc/wpa_supplicant.conf.example /data/config/wpa_supplicant.conf.example
+	fi
+	;;
+stop)
+	if grep -q ' /data ' /proc/mounts 2>/dev/null; then
+		umount /data || true
+	fi
+	;;
+restart|reload)
+	"$0" stop
+	"$0" start
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac
+
+exit 0

@@ -1,0 +1,19 @@
+[workspace]
+members = ["firmware"]
+resolver = "2"
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.93"
+
+[workspace.dependencies]
+synth-core = { path = "../../synth-core", default-features = false }
+alsa = "0.9"
+libc = "0.2"
+wmidi = "4.0.11"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+opt-level = 3

@@ -1,0 +1,15 @@
+start_file=start.elf
+fixup_file=fixup.dat
+
+kernel=Image
+
+disable_overscan=1
+
+gpu_mem_256=64
+gpu_mem_512=64
+gpu_mem_1024=64
+
+dtoverlay=miniuart-bt
+dtparam=krnbt=on
+
+arm_64bit=1
