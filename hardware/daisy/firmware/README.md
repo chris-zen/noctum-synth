@@ -13,4 +13,4 @@ Model feature sets: [Makefile](../Makefile). Filter defaults: [`src/model.rs`](s
 | --- | --- |
 | On-target factory-bank layout + flash | [`tools-micro/`](tools-micro/) |
 | Host compress | [`tools-host/`](tools-host/) |
-| Factory bench | `bench-factory-banks` → `make bench-factory-banks-micro-*` |
+| Factory bench | `bench-factory-banks` → `make bench-factory-banks-micro-*` / `bench-factory-banks-pass-*` |

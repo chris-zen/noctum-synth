@@ -39,8 +39,8 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 
 | Model | Features |
 | --- | --- |
-| Micro 4 | `fast-math,wide-4,downsampling,filter-gain-limited` |
-| Micro 1 | `fast-math,wide-1,filter-huovilainen` |
+| Micro 4 | `fast-math,wide-4,downsampling,filter-gain-limited,osc-blep` |
+| Micro 1 | `fast-math,wide-1,filter-huovilainen,osc-blep` |
 
 | Feature | Effect |
 | --- | --- |
@@ -50,6 +50,8 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 | `downsampling` | Runs DSP at 24 kHz and reconstructs 48 kHz output (default for four voices) |
 | `filter-gain-limited` | Compiles Gain-Limited TPT (Micro 4; default) |
 | `filter-huovilainen` | Compiles Huovilainen Ladder (Micro 1) |
+| `filter-pass-through` | Compiles Pass Through (Raw) for oscillator-floor / voice-budget benches |
+| `voice-packs-2` | Factory bench only: two `VoiceBlock` packs (2 voices with `wide-1`) |
 | `oscillator-polyblep` | Uses PolyBLEP anti-aliasing instead of the default BLEP |
 | `diagnostics` | Enables RTT logging, MIDI debug output, and overrun warnings |
 | `audio-profiling` | Enables DWT cycle-count profiling per DSP stage |
@@ -59,7 +61,9 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 Exactly one `filter-*` feature must be enabled (or the build fails). Model
 defaults live in `firmware/src/model.rs` and are driven by these features.
 Makefile targets `run-micro-4` / `run-micro-1` (and the matching
-`bench-*-micro-*` targets) pass the feature sets above.
+`bench-*-micro-*` targets) pass the feature sets above. Pass Through
+factory-bank sweeps: `bench-factory-banks-pass-1`,
+`bench-factory-banks-pass-2`, `bench-factory-banks-pass-4`.
 
 Examples:
 
@@ -141,6 +145,15 @@ then run the benchmark:
 cd hardware/daisy
 make factory-banks-flash
 make bench-factory-banks-micro-4
+```
+
+Pass Through voice-budget sweeps (same corpus and effects; filter forced to
+Pass Through) at 1, 2, and 4 compile-time voices:
+
+```sh
+make bench-factory-banks-pass-1
+make bench-factory-banks-pass-2
+make bench-factory-banks-pass-4
 ```
 
 `make factory-banks-flash` compresses the Rev2 factory `.syx` via

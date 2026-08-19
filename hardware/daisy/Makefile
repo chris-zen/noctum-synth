@@ -7,10 +7,15 @@ FACTORY_ZLIB := target/factory-bank.zlib
 
 # ── Models ──────────────────────────────────────────
 # Micro 4 — 4 voices, half-rate DSP, Gain-Limited TPT
-FEATURES_micro-4 = fast-math,wide-4,downsampling,filter-gain-limited
+FEATURES_micro-4 = fast-math,wide-4,downsampling,filter-gain-limited,osc-blep
 
 # Micro 1 — 1 voice, full-rate DSP, Huovilainen ladder
-FEATURES_micro-1 = fast-math,wide-1,filter-huovilainen
+FEATURES_micro-1 = fast-math,wide-1,filter-huovilainen,osc-blep
+
+# Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
+FEATURES_pass-1 = fast-math,wide-1,downsampling,filter-pass-through,osc-blep
+FEATURES_pass-2 = fast-math,wide-1,downsampling,filter-pass-through,voice-packs-2,osc-blep
+FEATURES_pass-4 = fast-math,wide-4,downsampling,filter-pass-through,osc-blep
 
 # ── Targets ─────────────────────────────────────────
 # Do not list pattern-stem targets (build-micro-4, …) in .PHONY: Make 4.4+
@@ -18,6 +23,7 @@ FEATURES_micro-1 = fast-math,wide-1,filter-huovilainen
 .PHONY: factory-banks-flash clean
 
 MODELS = micro-4 micro-1
+PASS_MODELS = pass-1 pass-2 pass-4
 
 define model_rules
 .PHONY: build-$(1) check-$(1) run-$(1) bench-dsp-$(1) bench-factory-banks-$(1)
@@ -52,7 +58,24 @@ bench-factory-banks-$(1):
 		--bin bench-factory-banks
 endef
 
+define pass_model_rules
+.PHONY: check-$(1) bench-factory-banks-$(1)
+
+check-$(1):
+	cargo check --release -p noctum-micro \
+		--no-default-features \
+		--features "$(FEATURES_$(1))" \
+		--target $(TARGET)
+
+bench-factory-banks-$(1):
+	cargo run --release -p noctum-micro \
+		--no-default-features \
+		--features "$(FEATURES_$(1)),audio-profiling,bench-factory-banks" \
+		--bin bench-factory-banks
+endef
+
 $(foreach m,$(MODELS),$(eval $(call model_rules,$(m))))
+$(foreach m,$(PASS_MODELS),$(eval $(call pass_model_rules,$(m))))
 
 $(FACTORY_ZLIB): $(FACTORY_SYX)
 	mkdir -p $(dir $@)

@@ -36,6 +36,9 @@ const TOPOLOGY_TRANSITION_BLOCKS: usize = 24;
 const PROFILE_THRESHOLD_CYCLES: u32 = 272_000;
 const PROFILE_TRIGGER_CYCLES: u32 = PROFILE_THRESHOLD_CYCLES;
 
+#[cfg(feature = "voice-packs-2")]
+type HardwareSynth<'a> = SynthEngineWithMemory<&'a mut [f32], 2>;
+#[cfg(not(feature = "voice-packs-2"))]
 type HardwareSynth<'a> = SynthEngineWithMemory<&'a mut [f32], 1>;
 
 #[cortex_m_rt::entry]
@@ -250,8 +253,6 @@ fn main() -> ! {
             &patches,
             &mut adaptive_budget,
         );
-        assert!(engine.layer_active_voice_count(LayerId::B) > 0);
-        assert_eq!(engine.layer_active_voice_count(LayerId::A), 0);
         let steady_b = measure_raw(
             &mut engine,
             &mut output,

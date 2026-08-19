@@ -11,11 +11,12 @@ use synth_core::dsp::{FilterOversampling, FilterType};
     feature = "filter-gain-limited",
     feature = "filter-huovilainen",
     feature = "filter-cascaded-svf",
+    feature = "filter-pass-through",
 )))]
 compile_error!(
     "enable exactly one filter feature: filter-distributed-newton, \
      filter-scalar-feedback, filter-gain-limited, filter-huovilainen, \
-     or filter-cascaded-svf"
+     filter-cascaded-svf, or filter-pass-through"
 );
 
 #[cfg(feature = "filter-distributed-newton")]
@@ -28,5 +29,7 @@ pub const FILTER_TYPE: FilterType = FilterType::GainLimitedTpt;
 pub const FILTER_TYPE: FilterType = FilterType::HuovilainenLadder;
 #[cfg(feature = "filter-cascaded-svf")]
 pub const FILTER_TYPE: FilterType = FilterType::CascadedTptSvf;
+#[cfg(feature = "filter-pass-through")]
+pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;

@@ -95,6 +95,18 @@ impl Default for FilterType {
         {
             Self::CascadedTptSvf
         }
+        #[cfg(all(
+            not(feature = "filter-all"),
+            feature = "filter-pass-through",
+            not(feature = "filter-distributed-newton"),
+            not(feature = "filter-scalar-feedback"),
+            not(feature = "filter-gain-limited"),
+            not(feature = "filter-huovilainen"),
+            not(feature = "filter-cascaded-svf"),
+        ))]
+        {
+            Self::PassThrough
+        }
     }
 }
 
@@ -273,12 +285,53 @@ impl FilterAlgorithmState {
     feature = "filter-gain-limited",
     feature = "filter-huovilainen",
     feature = "filter-cascaded-svf",
+    feature = "filter-pass-through",
 )))]
 compile_error!(
     "enable exactly one filter feature: filter-distributed-newton, \
      filter-scalar-feedback, filter-gain-limited, filter-huovilainen, \
-     or filter-cascaded-svf (or use filter-all)"
+     filter-cascaded-svf, or filter-pass-through (or use filter-all)"
 );
+
+#[cfg(all(
+    not(feature = "filter-all"),
+    feature = "filter-pass-through",
+    not(feature = "filter-distributed-newton"),
+    not(feature = "filter-scalar-feedback"),
+    not(feature = "filter-gain-limited"),
+    not(feature = "filter-huovilainen"),
+    not(feature = "filter-cascaded-svf"),
+))]
+struct PassThroughAlgorithm;
+
+#[cfg(all(
+    not(feature = "filter-all"),
+    feature = "filter-pass-through",
+    not(feature = "filter-distributed-newton"),
+    not(feature = "filter-scalar-feedback"),
+    not(feature = "filter-gain-limited"),
+    not(feature = "filter-huovilainen"),
+    not(feature = "filter-cascaded-svf"),
+))]
+impl FilterAlgorithm for PassThroughAlgorithm {
+    fn reset(&mut self) {}
+
+    fn reset_lane(&mut self, _lane: usize) {}
+
+    fn invalidate_coefficients(&mut self) {}
+
+    fn clear_oversampling_state(&mut self) {}
+
+    fn set_self_osc_pitch_tuning_cents(&mut self, _cents: f32) {}
+
+    fn self_osc_pitch_tuning_cents(&self) -> f32 {
+        0.0
+    }
+
+    fn process(&mut self, frame: FilterFrame) -> WideF32 {
+        frame.input
+    }
+}
 
 #[cfg(all(not(feature = "filter-all"), feature = "filter-distributed-newton"))]
 struct FilterAlgorithmState(DistributedNewtonTpt);
@@ -290,6 +343,16 @@ struct FilterAlgorithmState(GainLimitedTpt);
 struct FilterAlgorithmState(HuovilainenLadder);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
 struct FilterAlgorithmState(CascadedTptSvf);
+#[cfg(all(
+    not(feature = "filter-all"),
+    feature = "filter-pass-through",
+    not(feature = "filter-distributed-newton"),
+    not(feature = "filter-scalar-feedback"),
+    not(feature = "filter-gain-limited"),
+    not(feature = "filter-huovilainen"),
+    not(feature = "filter-cascaded-svf"),
+))]
+struct FilterAlgorithmState(PassThroughAlgorithm);
 
 #[cfg(not(feature = "filter-all"))]
 impl FilterAlgorithmState {
@@ -305,6 +368,28 @@ impl FilterAlgorithmState {
             FilterType::HuovilainenLadder => Self(HuovilainenLadder::default()),
             #[cfg(feature = "filter-cascaded-svf")]
             FilterType::CascadedTptSvf => Self(CascadedTptSvf::default()),
+            #[cfg(all(
+                feature = "filter-pass-through",
+                feature = "filter-distributed-newton",
+            ))]
+            FilterType::PassThrough => Self(DistributedNewtonTpt::default()),
+            #[cfg(all(feature = "filter-pass-through", feature = "filter-scalar-feedback"))]
+            FilterType::PassThrough => Self(ScalarFeedbackTpt::default()),
+            #[cfg(all(feature = "filter-pass-through", feature = "filter-gain-limited"))]
+            FilterType::PassThrough => Self(GainLimitedTpt::default()),
+            #[cfg(all(feature = "filter-pass-through", feature = "filter-huovilainen"))]
+            FilterType::PassThrough => Self(HuovilainenLadder::default()),
+            #[cfg(all(feature = "filter-pass-through", feature = "filter-cascaded-svf"))]
+            FilterType::PassThrough => Self(CascadedTptSvf::default()),
+            #[cfg(all(
+                feature = "filter-pass-through",
+                not(feature = "filter-distributed-newton"),
+                not(feature = "filter-scalar-feedback"),
+                not(feature = "filter-gain-limited"),
+                not(feature = "filter-huovilainen"),
+                not(feature = "filter-cascaded-svf"),
+            ))]
+            FilterType::PassThrough => Self(PassThroughAlgorithm),
             _ => panic!("filter model not enabled in this build"),
         }
     }

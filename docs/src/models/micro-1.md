@@ -32,5 +32,5 @@ make bench-dsp-micro-1
 make bench-factory-banks-micro-1
 ```
 
-Feature set: `fast-math,wide-1,filter-huovilainen`. See the
+Feature set: `fast-math,wide-1,filter-huovilainen,osc-blep`. See the
 [Daisy Seed](../hardware/daisy.md) guide for the full flag list.
