@@ -17,7 +17,11 @@ pub mod lfo;
 #[cfg(feature = "osc-wavetable")]
 pub(crate) mod live_wavetable;
 pub(crate) mod lookahead_limiter;
+#[cfg(feature = "oscillator-research")]
+mod lp_blit_oscillator;
 pub mod noise;
+#[cfg(feature = "oscillator-research")]
+mod nonlinear_phase_oscillator;
 #[cfg(feature = "oscillator-research")]
 pub mod oscillator_research;
 pub mod parameter_smoother;

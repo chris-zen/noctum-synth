@@ -240,6 +240,8 @@ fn registry_order_and_descriptors_are_stable() {
     assert_eq!(descriptors[6].id, "target-conditioned-phase-filter-v1");
     assert_eq!(descriptors[7].id, "target-conditioned-phase-filter-v2");
     assert_eq!(descriptors[8].id, "korg-monologue-gray-box-saw-core-v1");
+    assert_eq!(descriptors[9].id, "nonlinear-phase-blep-v1");
+    assert_eq!(descriptors[10].id, "lp-blit-v1");
     assert!(
         descriptors[..7]
             .iter()
@@ -264,6 +266,14 @@ fn registry_order_and_descriptors_are_stable() {
     assert!(descriptors[8].bounded_render_cost);
     assert!(descriptors[8].capabilities.saw_triangle);
     assert!(!descriptors[8].capabilities.real_time_safe);
+    assert!(descriptors[9].capabilities.saw);
+    assert!(descriptors[9].capabilities.pulse);
+    assert!(descriptors[9].bounded_render_cost);
+    assert!(descriptors[10].capabilities.saw);
+    assert!(descriptors[10].capabilities.triangle);
+    assert!(descriptors[10].capabilities.pulse);
+    assert!(descriptors[10].bounded_render_cost);
+    assert!(descriptors[10].latency_samples > 0);
     let profile = ResearchRegistry::target_profile_metadata(ResearchModelId::TargetConditioned)
         .expect("fitted model has profile provenance");
     assert_eq!(profile.0, "korg-monologue-phase-filter-v1");
@@ -290,6 +300,136 @@ fn registry_order_and_descriptors_are_stable() {
     assert_eq!(gray_box.0, "korg-monologue-gray-box-saw-core-v1");
     assert_eq!(gray_box.1, "korg-monologue-v1");
     assert_eq!(gray_box.2.len(), 64);
+}
+
+#[test]
+fn plan13_models_render_supported_waveforms_deterministically() {
+    for (id, waveforms) in [
+        (
+            ResearchModelId::NonlinearPhaseBlep,
+            &[Waveform::Saw, Waveform::Pulse][..],
+        ),
+        (
+            ResearchModelId::LpBlit,
+            &[Waveform::Saw, Waveform::Triangle, Waveform::Pulse][..],
+        ),
+    ] {
+        for &waveform in waveforms {
+            let mut case = static_case(waveform);
+            case.warmup_samples = 8_192;
+            let mut model = ResearchRegistry::create(id, case.sample_rate_hz, None).unwrap();
+            let mut first = vec![0.0; case.render_samples];
+            let mut second = vec![0.0; case.render_samples];
+            let first_summary = render_research_case(&mut model, case, &mut first).unwrap();
+            let second_summary = render_research_case(&mut model, case, &mut second).unwrap();
+            assert_eq!(
+                first_summary.sample_hash_fnv1a64,
+                second_summary.sample_hash_fnv1a64
+            );
+            assert!(first.iter().all(|sample| sample.is_finite()));
+            assert!(first.iter().any(|sample| sample.abs() > 1.0e-4));
+            assert!(first_summary.signal.peak < 3.0, "{id:?} {waveform:?}");
+        }
+    }
+}
+
+#[test]
+fn plan13_capability_failures_return_errors_without_panicking() {
+    for id in [ResearchModelId::NonlinearPhaseBlep, ResearchModelId::LpBlit] {
+        let mut model = ResearchRegistry::create(id, 48_000.0, None).unwrap();
+        assert_eq!(
+            model.configure(static_case(Waveform::SawTri)),
+            Err(ResearchError::UnsupportedEvent)
+        );
+        model.configure(static_case(Waveform::Saw)).unwrap();
+        assert_eq!(
+            model.apply_event(ResearchEvent::HardSync {
+                subsample_offset: 0.25,
+            }),
+            Err(ResearchError::UnsupportedEvent)
+        );
+    }
+}
+
+#[test]
+fn plan13_parameters_are_validated_and_survive_case_rebuilds() {
+    let mut nonlinear =
+        ResearchRegistry::create(ResearchModelId::NonlinearPhaseBlep, 48_000.0, None).unwrap();
+    nonlinear.set_parameter("prototype", 0.0).unwrap();
+    nonlinear.configure(static_case(Waveform::Saw)).unwrap();
+    assert_eq!(nonlinear.parameter_value("prototype"), Some(0.0));
+    assert_eq!(
+        nonlinear.set_parameter("prototype", f32::NAN),
+        Err(ResearchError::InvalidParameterValue)
+    );
+
+    let mut lp = ResearchRegistry::create(ResearchModelId::LpBlit, 48_000.0, None).unwrap();
+    lp.set_parameter("harmonics", 24.0).unwrap();
+    lp.set_parameter("alpha", 0.4).unwrap();
+    lp.configure(static_case(Waveform::Saw)).unwrap();
+    assert_eq!(lp.parameter_value("harmonics"), Some(24.0));
+    assert_eq!(lp.parameter_value("alpha"), Some(0.4));
+    assert_eq!(
+        lp.set_parameter("harmonics", 0.0),
+        Err(ResearchError::InvalidParameterValue)
+    );
+    assert_eq!(
+        lp.set_parameter("alpha", f32::INFINITY),
+        Err(ResearchError::InvalidParameterValue)
+    );
+}
+
+#[test]
+fn plan13_frequency_and_pwm_transitions_stay_finite_and_bounded() {
+    for id in [ResearchModelId::NonlinearPhaseBlep, ResearchModelId::LpBlit] {
+        let mut model = ResearchRegistry::create(id, 48_000.0, None).unwrap();
+        let mut case = static_case(Waveform::Pulse);
+        case.frequency_hz = 110.0;
+        case.shape = 0.0;
+        model.configure(case).unwrap();
+        for _ in 0..8_192 {
+            let _ = model.next_sample();
+        }
+        model
+            .apply_event(ResearchEvent::SetFrequency(1_760.0))
+            .unwrap();
+        let mut peak = 0.0_f32;
+        let mut previous = model.next_sample();
+        for index in 0..4_096 {
+            if index % 31 == 0 {
+                let shape = if index % 62 == 0 { 1.0 } else { 0.0 };
+                model.apply_event(ResearchEvent::SetShape(shape)).unwrap();
+            }
+            let sample = model.next_sample();
+            assert!(sample.is_finite(), "{id:?} sample {index}");
+            peak = peak.max(sample.abs()).max((sample - previous).abs());
+            previous = sample;
+        }
+        assert!(peak < 4.0, "{id:?} transition peak/step {peak}");
+    }
+}
+
+#[test]
+fn plan13_models_remain_stable_across_supported_sample_rates() {
+    for id in [ResearchModelId::NonlinearPhaseBlep, ResearchModelId::LpBlit] {
+        for sample_rate_hz in [44_100.0, 48_000.0, 96_000.0] {
+            let mut case = static_case(Waveform::Saw);
+            case.sample_rate_hz = sample_rate_hz;
+            case.frequency_hz = 997.0;
+            case.warmup_samples = (sample_rate_hz / 6.0) as usize;
+            case.render_samples = sample_rate_hz as usize;
+            let mut model = ResearchRegistry::create(id, sample_rate_hz, None).unwrap();
+            let mut output = vec![0.0; case.render_samples];
+            let summary = render_research_case(&mut model, case, &mut output).unwrap();
+            let measured = summary.signal.measured_frequency_hz.unwrap();
+            let cents = 1_200.0 * (measured / f64::from(case.frequency_hz)).log2();
+            assert!(
+                cents.abs() < 0.1,
+                "{id:?} at {sample_rate_hz} Hz: {cents} cents"
+            );
+            assert!(summary.signal.peak < 3.0, "{id:?} at {sample_rate_hz} Hz");
+        }
+    }
 }
 
 #[test]

@@ -1,7 +1,32 @@
 # Nonlinear-Phase BLEP and LP-BLIT Exploration
 
 **Order:** 13 · **Depends on:** plans 01–06; compare against plans 09–12 ·
-**State:** `[ ]` planned.
+**State:** `[x]` closed; nonlinear-phase BLEP retained as an analysis/audition
+candidate, LP-BLIT rejected for integration.
+
+## Closeout
+
+The experiment is implemented behind `oscillator-research` and closed by
+[`research/reports/nonlinear-phase-lp-blit-v1.md`](research/reports/nonlinear-phase-lp-blit-v1.md).
+The retained model ID is `nonlinear-phase-blep-v1`; it provides Butterworth-5
+and elliptic-5 causal BLEP prototypes for saw and pulse. The LP-BLIT model ID
+remains available in the isolated registry so its negative result is
+reproducible, but it is not a production or live-engine option.
+
+The closeout review invalidated the prototype report's original alias metric:
+off-harmonic FFT bins cannot observe aliases that fold onto other harmonics of
+a coherent periodic oscillator. The replacement gate compares each base-rate
+render with a physically bandwidth-matched 8× render before brickwall
+decimation. On that conservative implementation-residual gate the elliptic
+BLEP retains a large, repeatable advantage for saw and pulse. LP-BLIT does not;
+its result is pitch-dependent and its bandwidth character is closely bracketed
+by a cheap filtered-PolyBLEP control.
+
+No production `SawMethod`, voice dispatch, firmware selector, or asset bank was
+changed. The registered descriptors and `analog_osc_research --list` output are
+the desktop research surface. A playable Params/Oscillator Lab engine was not
+added because neither branch completed a listening/promotion gate; exposing
+LP-BLIT would also contradict its rejection.
 
 ## DSP background
 
