@@ -85,6 +85,8 @@ method that could target a faster embedded platform.
 | [15](15-drift-variation-and-calibration.md) | `[ ]` planned | Measured static and time-varying differences |
 | [16](16-neural-offline-reference.md) | `[ ]` optional reference branch | Learned quality ceiling and distillation teacher |
 | [17](17-full-circuit-wdf-model.md) | `[ ]` gated reference branch | Schematic-level physical model |
+| [18](18-pro2-characterisation.md) | `[ ]` planned | Pro-2 hardware profile: control laws, filters, and plans 14/15 entry evidence |
+| [19](19-rev2-characterisation.md) | `[~]` software preparation implemented | Rev2 hardware profile with mandatory synth-app protocol rehearsal and paired gap reporting |
 
 The minimum pre-candidate foundation is implemented:
 
@@ -276,7 +278,11 @@ The file numbers encode this default route:
 01 isolation -> 02 architecture -> 03 evaluation -> 04 audition -> 05 lab
                                                     |
 06 references -> 07 automated capture -> 08 full-voice programme
-       |
+       |                                      |
+       |                                      +-> 18 Pro-2 hardware profile
+       |                                            (feeds 14/15 entry gates)
+       |                                      +-> 19 Rev2 hardware profile
+       |                                            (synth-app preflight -> hardware evidence)
        +-> 09 compact fitted model (closed)
        +-> 10 measured wavetable (frozen) -> 11 multirate revision
        +-> 12 gray-box core -> 13 edge/bandwidth alternatives
@@ -291,7 +297,12 @@ Plans 01–08 are shared infrastructure and evidence collection. Plans 09–13 a
 independent deterministic oscillator hypotheses. Plans 14–15 are cross-cutting
 character layers and must be evaluated both alone and on surviving parent
 oscillators. Plans 16–17 are expensive reference ceilings, not presumed product
-implementations.
+implementations. Plan 18 applies the plan 07–08 capture stack to a
+limited-availability hardware unit and produces named-profile evidence that
+feeds the entry gates of plans 14 and 15.
+Plan 19 applies the same stack to the actual target lineage. Its synth-app run
+is a required transport/extraction rehearsal and a separately named comparison
+baseline, never a substitute for Rev2 hardware evidence.
 
 ## Execution policy
 
@@ -306,6 +317,15 @@ well-documented negative promotion result. Plan 10 is the retained desktop
 candidate. Plan 11 is its next required engineering revision. Plans 12 and 13
 may then run independently. Do not add plans 14 or 15 to a parent oscillator
 until ablation proves that the parent still needs that effect.
+
+Plan 18 is scheduled by hardware availability rather than by the candidate
+sequence: once its registry, transport, and adapter preparation phases land,
+its staged sessions may run ahead of plans 14 and 15 because it produces
+the evidence those entry gates consume.
+
+Plan 19 follows the same hardware-availability exception, but no Rev2 hardware
+protocol runs until its matching `rev2-emulation-v1` synth-app preflight is
+green. This gate validates the protocol and extractor, not model fidelity.
 
 Promotion remains a separate decision after blind listening and cost data. A
 candidate may be archived, retained for desktop research, assigned to a more

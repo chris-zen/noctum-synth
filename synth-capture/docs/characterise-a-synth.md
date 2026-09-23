@@ -6,10 +6,21 @@ virtual routing → MIDI Learn → capture → extract → wavetable bank.
 
 This covers the **`oscillator-static-v1`** protocol only. Broader full-voice
 protocols (filter, envelopes, control laws) are catalogued in
-[`plans/analog-osc/16-full-voice-characterisation.md`](../../plans/analog-osc/16-full-voice-characterisation.md)
+[`plans/analog-osc/08-full-voice-characterisation.md`](../../plans/analog-osc/08-full-voice-characterisation.md)
 and are not required for a static wavetable bank.
 
-Worked example: **Prophet-5 V** (`prophet5-v1`).
+Worked example: **Prophet-5 V** (`prophet5-v1`). Hardware targets such as
+**Sequential Pro-2** (`pro2-v1`) follow the same loop; see the Pro-2 section
+in [`../README.md`](../README.md) for the NRPN mapping, the device-identity
+probe, and the `--midi-input-port` requirement.
+
+Plan 19 adds two Prophet Rev2 profiles. Rehearse each applicable protocol with
+`rev2-emulation-v1` routed to `synth-app` at 96 kHz, then run the identical
+case matrix against `rev2-v1`. The emulator project skips device identity but
+is permanently labeled software; the hardware project requires a Rev2 family
+`0x2F` device-inquiry response. Use `synth-capture compare` only after both
+projects verify and extract. See
+[`19-rev2-characterisation.md`](../../plans/analog-osc/19-rev2-characterisation.md).
 
 ```text
 devices → new → doctor → run → verify → extract → wavetable_bank

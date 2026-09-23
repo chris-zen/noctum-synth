@@ -1,0 +1,37 @@
+{
+  "schema_id": "analog-osc-capture-profile-v1",
+  "profile_id": "rev2-characterisation-v1",
+  "state": "software_ready_live_rehearsal_pending",
+  "hardware_target": "rev2-v1",
+  "emulator_target": "rev2-emulation-v1",
+  "sample_rate_hz": 96000,
+  "hardware_is_authoritative": true,
+  "emulator_disposition": "protocol-preflight-and-descriptive-baseline-only",
+  "supported_voice_counts": [8, 16],
+  "protocols": [
+    "chain-loopback-v1",
+    "oscillator-static-v1",
+    "control-law-pitch-v1",
+    "oscillator-pwm-static-v1",
+    "control-law-cutoff-v1",
+    "control-law-resonance-v1",
+    "filter-frf-v1",
+    "amp-env-shape-v1",
+    "filter-env-shape-v1",
+    "lfo-rate-law-v1",
+    "level-nonlinearity-v1",
+    "drift-longform-v1",
+    "voice-variation-v1"
+  ],
+  "excluded_protocols": {
+    "drive-level-v1": "The Prophet Rev2 has no Pro-2 Character Drive stage."
+  },
+  "pending_artifacts": [
+    "reports/rev2-synth-app-preflight-v1.md",
+    "reports/rev2-synth-app-preflight-v1.json",
+    "reports/rev2-characterisation-v1.md",
+    "reports/rev2-characterisation-v1.json",
+    "reports/rev2-app-hardware-gap-v1.md",
+    "reports/rev2-app-hardware-gap-v1.json"
+  ]
+}
