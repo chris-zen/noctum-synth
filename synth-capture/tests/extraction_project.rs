@@ -12,7 +12,9 @@ use synth_capture::{
         NoteStimulus, OscillatorId, OscillatorWaveform, ParameterSetting, PitchErrorCents,
         ScientificRole,
     },
-    extraction::{CaptureExtractor, OscillatorStaticExtractorV1},
+    extraction::{
+        CaptureExtractor, OscillatorStaticExtractorV1, protocol_suite_v1::ProtocolSuiteExtractorV1,
+    },
     midi::{FakeMidiTransport, TranscriptTransport},
     project::{CaptureProject, NewProjectRequest},
     runner::{RunConfig, run_capture},
@@ -29,6 +31,7 @@ fn extract_writes_npz_for_completed_fake_project() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -90,6 +93,7 @@ fn extract_refuses_incomplete_project() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -103,6 +107,57 @@ fn extract_refuses_incomplete_project() {
         .extract(&project, &project.root().join("derived"))
         .unwrap_err();
     assert!(err.to_string().contains("incomplete") || err.to_string().contains("Pending"));
+}
+
+#[test]
+fn protocol_suite_extracts_versioned_json() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("pitch-extract");
+    let mut case = extract_cases().remove(1);
+    case.id = "control-law-pitch-v1/midi-060".to_string();
+    let mut project = CaptureProject::create_with_cases(
+        NewProjectRequest {
+            root,
+            target_id: "prophet5-v1".to_string(),
+            protocol_id: "control-law-pitch-v1".to_string(),
+            midi_port: "fake".to_string(),
+            midi_input_port: None,
+            audio_device: "fake".to_string(),
+            input_channel: 0,
+            sample_rate_hz: 96_000,
+            plugin_version: "test".to_string(),
+        },
+        vec![case],
+    )
+    .unwrap();
+    let engine = Arc::new(Mutex::new(RenderEngine::new(96_000.0)));
+    let mut target = FakeRenderTarget::new(MidiChannel::try_new(1).unwrap(), Arc::clone(&engine));
+    let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
+    let mut audio = FakeAudioInput::new(engine);
+    run_capture(
+        &mut project,
+        &mut target,
+        &mut midi,
+        &mut audio,
+        &StopFlag::new(),
+        RunConfig {
+            session_id: "pitch-s1".to_string(),
+            max_cases: None,
+            sleep_enabled: false,
+        },
+    )
+    .unwrap();
+
+    let output = project.root().join("derived");
+    let extractor = ProtocolSuiteExtractorV1::for_protocol("control-law-pitch-v1").unwrap();
+    let summary = extractor.extract(&project, &output).unwrap();
+    assert_eq!(summary.note_count, 1);
+    let report: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(output.join("control-law-pitch-v1-summary-v1.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(report["schema_id"], "synth-capture-protocol-extraction-v1");
+    assert!(report["cases"][0]["analysis"]["measured_frequency_hz"].is_number());
 }
 
 fn extract_cases() -> Vec<CaptureCase> {
@@ -120,6 +175,7 @@ fn extract_cases() -> Vec<CaptureCase> {
         settle,
         attack_discard: discard,
         capture: DurationSecs::try_new(0.05).unwrap(),
+        release_capture: DurationSecs::default(),
         post_note: post,
         expected_fundamental_hz: None,
         permitted_pitch_error_cents: pitch,
@@ -131,6 +187,7 @@ fn extract_cases() -> Vec<CaptureCase> {
             oscillator: None,
             protocol_revision: "test".to_string(),
             target_revision: "test".to_string(),
+            ..Default::default()
         },
     }];
     for (slug, waveform) in [
@@ -151,6 +208,7 @@ fn extract_cases() -> Vec<CaptureCase> {
             settle,
             attack_discard: discard,
             capture,
+            release_capture: DurationSecs::default(),
             post_note: post,
             expected_fundamental_hz: Some(note.frequency_hz()),
             permitted_pitch_error_cents: pitch,
@@ -162,6 +220,7 @@ fn extract_cases() -> Vec<CaptureCase> {
                 oscillator: Some(OscillatorId::Two),
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
+                ..Default::default()
             },
         });
     }

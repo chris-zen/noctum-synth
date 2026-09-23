@@ -1,7 +1,11 @@
-use std::time::Instant;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use thiserror::Error;
 
+pub mod midir_input;
 pub mod midir_output;
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -24,6 +28,37 @@ pub enum MidiError {
 pub trait MidiTransport {
     fn send(&mut self, bytes: &[u8]) -> Result<(), MidiError>;
     fn flush(&mut self) -> Result<(), MidiError>;
+}
+
+pub trait MidiReceiver {
+    fn receive(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, MidiError>;
+}
+
+pub fn receive_sysex_message(
+    receiver: &mut dyn MidiReceiver,
+    timeout: Duration,
+) -> Result<Option<Vec<u8>>, MidiError> {
+    let deadline = Instant::now() + timeout;
+    let mut pending: Vec<u8> = Vec::new();
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(None);
+        }
+        let Some(message) = receiver.receive(remaining)? else {
+            return Ok(None);
+        };
+        if pending.is_empty() && message.first() != Some(&0xF0) {
+            continue;
+        }
+        if message.first() == Some(&0xF0) {
+            pending.clear();
+        }
+        pending.extend_from_slice(&message);
+        if pending.last() == Some(&0xF7) {
+            return Ok(Some(pending));
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +127,7 @@ impl<T: MidiTransport> MidiTransport for TranscriptTransport<T> {
 pub struct FakeMidiTransport {
     pub sent: Vec<Vec<u8>>,
     pub flushed: u32,
+    pub responses: VecDeque<Vec<u8>>,
 }
 
 impl MidiTransport for FakeMidiTransport {
@@ -106,6 +142,16 @@ impl MidiTransport for FakeMidiTransport {
     }
 }
 
+impl MidiReceiver for FakeMidiTransport {
+    fn receive(&mut self, _timeout: Duration) -> Result<Option<Vec<u8>>, MidiError> {
+        Ok(self.responses.pop_front())
+    }
+}
+
 pub fn list_midi_output_names() -> Result<Vec<String>, MidiError> {
     midir_output::list_output_names()
+}
+
+pub fn list_midi_input_names() -> Result<Vec<String>, MidiError> {
+    midir_input::list_input_names()
 }

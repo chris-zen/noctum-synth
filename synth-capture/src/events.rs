@@ -132,6 +132,7 @@ impl Reporter for NullReporter {
 pub fn case_label(case: &CaptureCase) -> String {
     match case.kind {
         CaseKind::Silence => "silence".to_string(),
+        CaseKind::Response => "response (silence permitted)".to_string(),
         CaseKind::Stimulated => match (case.tags.waveform, case.tags.note) {
             (Some(waveform), Some(note)) => format!("{waveform}  MIDI {}", note.get()),
             (Some(waveform), None) => waveform.to_string(),

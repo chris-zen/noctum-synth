@@ -224,6 +224,12 @@ impl DurationSecs {
     }
 }
 
+impl Default for DurationSecs {
+    fn default() -> Self {
+        Self(0.0)
+    }
+}
+
 impl TryFrom<f64> for DurationSecs {
     type Error = DomainError;
 
@@ -370,6 +376,7 @@ pub enum OscillatorWaveform {
     Saw,
     Triangle,
     Pulse,
+    Noise,
 }
 
 impl fmt::Display for OscillatorWaveform {
@@ -378,8 +385,91 @@ impl fmt::Display for OscillatorWaveform {
             Self::Saw => write!(f, "saw"),
             Self::Triangle => write!(f, "triangle"),
             Self::Pulse => write!(f, "pulse"),
+            Self::Noise => write!(f, "noise"),
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "u8", into = "u8")]
+pub struct LfoId(u8);
+
+impl LfoId {
+    pub const MIN: u8 = 1;
+    pub const MAX: u8 = 8;
+
+    pub fn try_new(value: u8) -> Result<Self, DomainError> {
+        if (Self::MIN..=Self::MAX).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err(DomainError::OutOfRange {
+                field: "lfo_id",
+                value: value.to_string(),
+                min: Self::MIN.to_string(),
+                max: Self::MAX.to_string(),
+            })
+        }
+    }
+
+    pub fn get(self) -> u8 {
+        self.0
+    }
+}
+
+impl TryFrom<u8> for LfoId {
+    type Error = DomainError;
+
+    fn try_from(value: u8) -> Result<Self, Self::Error> {
+        Self::try_new(value)
+    }
+}
+
+impl From<LfoId> for u8 {
+    fn from(value: LfoId) -> Self {
+        value.0
+    }
+}
+
+impl fmt::Display for LfoId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "lfo{}", self.0)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LfoDestination {
+    OscillatorFrequency { oscillator: OscillatorId },
+    FilterCutoff,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterId {
+    One,
+    Two,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterTopology {
+    LowPass2Pole,
+    LowPass4Pole,
+    StateVariable2Pole,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterPoles {
+    Two,
+    Four,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SlopScope {
+    Global,
+    PerOscillator,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -405,6 +495,7 @@ pub enum ParameterSetting {
         oscillator: OscillatorId,
         normalized: UnitInterval,
     },
+    OscillatorMix(UnitInterval),
     OscillatorTuneSemitones {
         oscillator: OscillatorId,
         semitones: i16,
@@ -420,6 +511,12 @@ pub enum ParameterSetting {
     NoiseLevel(UnitInterval),
     FilterCutoffNormalized(UnitInterval),
     FilterResonance(UnitInterval),
+    FilterPoles(FilterPoles),
+    FilterSelection(FilterId),
+    Filter2CutoffNormalized(UnitInterval),
+    Filter2Resonance(UnitInterval),
+    Filter2Mode(UnitInterval),
+    Filter2BandPass(UnitInterval),
     FilterEnvelopeAmount(BipolarUnit),
     AmplifierEnvelope(EnvelopeSetting),
     FilterEnvelope(EnvelopeSetting),
@@ -427,6 +524,25 @@ pub enum ParameterSetting {
     OscillatorSyncEnabled(bool),
     VoiceDispersion(UnitInterval),
     MasterLevel(UnitInterval),
+    ProgramLevel(UnitInterval),
+    OscillatorFineTune {
+        oscillator: OscillatorId,
+        normalized: BipolarUnit,
+    },
+    OscillatorSlop {
+        oscillator: OscillatorId,
+        normalized: UnitInterval,
+    },
+    DriveAmount(UnitInterval),
+    LfoRate {
+        lfo: LfoId,
+        normalized: UnitInterval,
+    },
+    LfoModulation {
+        lfo: LfoId,
+        destination: LfoDestination,
+        amount: UnitInterval,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -434,6 +550,7 @@ pub enum ParameterSetting {
 pub enum CaseKind {
     Silence,
     Stimulated,
+    Response,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -447,12 +564,18 @@ pub enum ScientificRole {
     NoiseFloor,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct CaseTags {
     pub waveform: Option<OscillatorWaveform>,
     pub note: Option<MidiNote>,
     pub pulse_width: Option<UnitInterval>,
     pub oscillator: Option<OscillatorId>,
+    #[serde(default)]
+    pub filter_poles: Option<FilterPoles>,
+    #[serde(default)]
+    pub repetition: Option<u16>,
+    #[serde(default)]
+    pub voice_cycle_position: Option<u8>,
     pub protocol_revision: String,
     pub target_revision: String,
 }
@@ -472,6 +595,8 @@ pub struct CaptureCase {
     pub settle: DurationSecs,
     pub attack_discard: DurationSecs,
     pub capture: DurationSecs,
+    #[serde(default)]
+    pub release_capture: DurationSecs,
     pub post_note: DurationSecs,
     pub expected_fundamental_hz: Option<FrequencyHz>,
     pub permitted_pitch_error_cents: PitchErrorCents,
@@ -498,8 +623,8 @@ fn require_finite_f64(field: &'static str, value: f64) -> Result<(), DomainError
 #[cfg(test)]
 mod tests {
     use crate::domain::{
-        BipolarUnit, DomainError, DurationSecs, FrequencyHz, MidiChannel, MidiNote, MidiVelocity,
-        PitchErrorCents, SampleRateHz, UnitInterval,
+        BipolarUnit, DomainError, DurationSecs, FrequencyHz, LfoId, MidiChannel, MidiNote,
+        MidiVelocity, OscillatorId, ParameterSetting, PitchErrorCents, SampleRateHz, UnitInterval,
     };
 
     #[test]
@@ -607,5 +732,64 @@ mod tests {
         let duration = DurationSecs::try_new(8.0).unwrap();
         let rate = SampleRateHz::try_new(96_000).unwrap();
         assert_eq!(duration.frames(rate), 768_000);
+    }
+
+    #[test]
+    fn lfo_id_rejects_out_of_range() {
+        assert!(LfoId::try_new(1).is_ok());
+        assert!(LfoId::try_new(8).is_ok());
+        assert!(matches!(
+            LfoId::try_new(0),
+            Err(DomainError::OutOfRange { .. })
+        ));
+        assert!(matches!(
+            LfoId::try_new(9),
+            Err(DomainError::OutOfRange { .. })
+        ));
+        assert_eq!(LfoId::try_new(3).unwrap().to_string(), "lfo3");
+        assert!(serde_json::from_str::<LfoId>("0").is_err());
+        assert!(serde_json::from_str::<LfoId>("1").is_ok());
+    }
+
+    #[test]
+    fn new_parameter_settings_have_stable_serde_names() {
+        let fine_tune = ParameterSetting::OscillatorFineTune {
+            oscillator: OscillatorId::Two,
+            normalized: BipolarUnit::try_new(-0.25).unwrap(),
+        };
+        assert_eq!(
+            serde_json::to_string(&fine_tune).unwrap(),
+            r#"{"oscillator_fine_tune":{"oscillator":"two","normalized":-0.25}}"#
+        );
+
+        let slop = ParameterSetting::OscillatorSlop {
+            oscillator: OscillatorId::One,
+            normalized: UnitInterval::try_new(0.5).unwrap(),
+        };
+        assert_eq!(
+            serde_json::to_string(&slop).unwrap(),
+            r#"{"oscillator_slop":{"oscillator":"one","normalized":0.5}}"#
+        );
+
+        let drive = ParameterSetting::DriveAmount(UnitInterval::try_new(1.0).unwrap());
+        assert_eq!(
+            serde_json::to_string(&drive).unwrap(),
+            r#"{"drive_amount":1.0}"#
+        );
+
+        let lfo_rate = ParameterSetting::LfoRate {
+            lfo: LfoId::try_new(4).unwrap(),
+            normalized: UnitInterval::try_new(0.75).unwrap(),
+        };
+        assert_eq!(
+            serde_json::to_string(&lfo_rate).unwrap(),
+            r#"{"lfo_rate":{"lfo":4,"normalized":0.75}}"#
+        );
+
+        for setting in [&fine_tune, &slop, &drive, &lfo_rate] {
+            let round_trip: ParameterSetting =
+                serde_json::from_str(&serde_json::to_string(setting).unwrap()).unwrap();
+            assert_eq!(&round_trip, setting);
+        }
     }
 }

@@ -337,6 +337,7 @@ where
     let settle_frames = case.settle.frames(sample_rate) as usize;
     let discard_frames = case.attack_discard.frames(sample_rate) as usize;
     let capture_frames = case.capture.frames(sample_rate) as usize;
+    let release_frames = case.release_capture.frames(sample_rate) as usize;
     let post_frames = case.post_note.frames(sample_rate) as usize;
 
     reporter.event(&CaptureEvent::CasePhaseChanged {
@@ -345,11 +346,9 @@ where
     });
     if settle_frames > 0 {
         drain(audio, settle_frames, stop)?;
-    } else {
-        maybe_sleep(
-            config.sleep_enabled,
-            target.settle_policy().reset_settle.get(),
-        );
+    } else if config.sleep_enabled {
+        let reset_settle_frames = target.settle_policy().reset_settle.frames(sample_rate) as usize;
+        drain(audio, reset_settle_frames, stop)?;
     }
 
     if let Some(stimulus) = &case.stimulus {
@@ -365,7 +364,7 @@ where
         case_id: case.id.clone(),
         phase: CasePhase::Record,
     });
-    let samples = record_exact_frames(audio, capture_frames, &case.id, reporter)?;
+    let mut samples = record_exact_frames(audio, capture_frames, 0, &case.id, reporter)?;
     if stop.is_stopped() {
         project.interrupt_in_flight_case(&case.id, "stopped by operator")?;
         return Err(RunnerError::Stopped);
@@ -376,6 +375,11 @@ where
 
     if let Some(stimulus) = &case.stimulus {
         target.note_off(midi, stimulus.note)?;
+    }
+    if release_frames > 0 {
+        let release =
+            record_exact_frames(audio, release_frames, capture_frames, &case.id, reporter)?;
+        samples.extend(release);
     }
     target.panic(midi)?;
     drain(audio, post_frames, stop)?;
@@ -392,7 +396,7 @@ where
     let metrics = validate_take(ValidationInput {
         samples: &loaded,
         kind: case.kind,
-        expected_frames: capture_frames as u64,
+        expected_frames: (capture_frames + release_frames) as u64,
         expected_fundamental_hz: case.expected_fundamental_hz,
         permitted_pitch_error_cents: case.permitted_pitch_error_cents,
         sample_rate_hz: sample_rate.get(),
@@ -407,7 +411,7 @@ where
     let metadata = CaseMetadata {
         case_id: case.id.clone(),
         kind: case.kind,
-        exact_frames: capture_frames as u64,
+        exact_frames: (capture_frames + release_frames) as u64,
         sample_rate_hz: sample_rate.get(),
         metrics: metrics.clone(),
         transcript_fingerprint: transcript_fingerprint.clone(),
@@ -435,7 +439,7 @@ where
     project.commit_case_complete(
         &case.id,
         &config.session_id,
-        capture_frames as u64,
+        (capture_frames + release_frames) as u64,
         wav_sha256,
         Some(transcript_fingerprint),
         metrics,
@@ -446,6 +450,7 @@ where
 fn record_exact_frames<A: AudioInput>(
     audio: &mut A,
     capture_frames: usize,
+    progress_offset_frames: usize,
     case_id: &str,
     reporter: &mut dyn Reporter,
 ) -> Result<Vec<f32>, RunnerError> {
@@ -463,7 +468,7 @@ fn record_exact_frames<A: AudioInput>(
         samples.append(&mut chunk);
         reporter.event(&CaptureEvent::CaseProgress {
             case_id: case_id.to_string(),
-            frames: samples.len() as u64,
+            frames: (progress_offset_frames + samples.len()) as u64,
         });
     }
     Ok(samples)

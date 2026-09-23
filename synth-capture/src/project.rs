@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 
 use crate::{
-    domain::CaptureCase,
+    domain::{CaptureCase, CaseKind},
     protocols::{ProtocolConfig, ProtocolDescriptor},
     targets::{TargetDescriptor, resolve_target},
 };
@@ -77,6 +77,16 @@ pub struct ProjectState {
     pub cases: BTreeMap<String, CaseStateEntry>,
 }
 
+#[derive(Deserialize)]
+struct CommittedCaseMetadata {
+    case_id: String,
+    kind: CaseKind,
+    exact_frames: u64,
+    sample_rate_hz: u32,
+    metrics: crate::validation::SignalMetrics,
+    transcript_fingerprint: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProjectDocument {
     pub schema_id: String,
@@ -86,12 +96,49 @@ pub struct ProjectDocument {
     pub protocol_config: ProtocolConfig,
     pub cases: Vec<CaptureCase>,
     pub midi_port: String,
+    #[serde(default)]
+    pub midi_input_port: Option<String>,
     pub audio_device: String,
     pub input_channel: u32,
     pub plugin_version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_metadata: Option<TargetMetadata>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub emulator_provenance: Option<EmulatorProvenance>,
     pub host_os: String,
     pub created_at_unix_ms: u64,
     pub scientific_fingerprint: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EmulatorProvenance {
+    pub source_commit: String,
+    pub oscillator_engine: String,
+    pub filter_model: String,
+    pub oversampling: String,
+    pub sample_rate_hz: u32,
+    pub midi_route: String,
+    pub audio_route: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EmulatorEngineSettings {
+    pub oscillator_engine: String,
+    pub filter_model: String,
+    pub oversampling: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TargetMetadata {
+    pub model: String,
+    pub voice_count: u8,
+    pub serial: String,
+    pub os_version: String,
+    pub calibration_state: String,
+    pub midi_path: String,
+    pub audio_interface: String,
+    pub input_gain: String,
+    pub warm_up_minutes: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -107,6 +154,7 @@ pub struct NewProjectRequest {
     pub target_id: String,
     pub protocol_id: String,
     pub midi_port: String,
+    pub midi_input_port: Option<String>,
     pub audio_device: String,
     pub input_channel: u32,
     pub sample_rate_hz: u32,
@@ -162,6 +210,10 @@ struct ScientificFingerprintMaterial<'a> {
     permitted_pitch_error_cents_milli: u64,
     pulse_width_milli: u32,
     input_channel: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    emulator_provenance: Option<&'a EmulatorProvenance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target_metadata: Option<&'a TargetMetadata>,
     cases: Vec<CaseFingerprintMaterial>,
 }
 
@@ -174,6 +226,14 @@ struct CaseFingerprintMaterial {
     waveform: Option<crate::domain::OscillatorWaveform>,
     pulse_width_milli: Option<u32>,
     oscillator: Option<crate::domain::OscillatorId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    filter_poles: Option<crate::domain::FilterPoles>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    repetition: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    voice_cycle_position: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    release_capture_frames: Option<u64>,
     settings: Vec<SettingFingerprintMaterial>,
 }
 
@@ -190,6 +250,9 @@ enum SettingFingerprintMaterial {
     },
     OscillatorLevel {
         oscillator: crate::domain::OscillatorId,
+        normalized_milli: u32,
+    },
+    OscillatorMix {
         normalized_milli: u32,
     },
     OscillatorTuneSemitones {
@@ -211,6 +274,24 @@ enum SettingFingerprintMaterial {
         normalized_milli: u32,
     },
     FilterResonance {
+        normalized_milli: u32,
+    },
+    FilterPoles {
+        poles: crate::domain::FilterPoles,
+    },
+    FilterSelection {
+        filter: crate::domain::FilterId,
+    },
+    Filter2CutoffNormalized {
+        normalized_milli: u32,
+    },
+    Filter2Resonance {
+        normalized_milli: u32,
+    },
+    Filter2Mode {
+        normalized_milli: u32,
+    },
+    Filter2BandPass {
         normalized_milli: u32,
     },
     FilterEnvelopeAmount {
@@ -239,6 +320,29 @@ enum SettingFingerprintMaterial {
     },
     MasterLevel {
         normalized_milli: u32,
+    },
+    ProgramLevel {
+        normalized_milli: u32,
+    },
+    OscillatorFineTune {
+        oscillator: crate::domain::OscillatorId,
+        bipolar_milli: i32,
+    },
+    OscillatorSlop {
+        oscillator: crate::domain::OscillatorId,
+        normalized_milli: u32,
+    },
+    DriveAmount {
+        normalized_milli: u32,
+    },
+    LfoRate {
+        lfo: crate::domain::LfoId,
+        normalized_milli: u32,
+    },
+    LfoModulation {
+        lfo: crate::domain::LfoId,
+        destination: crate::domain::LfoDestination,
+        amount_milli: u32,
     },
 }
 
@@ -276,6 +380,9 @@ fn setting_fingerprint_material(
             oscillator: *oscillator,
             normalized_milli: unit_milli(*normalized),
         },
+        ParameterSetting::OscillatorMix(normalized) => SettingFingerprintMaterial::OscillatorMix {
+            normalized_milli: unit_milli(*normalized),
+        },
         ParameterSetting::OscillatorTuneSemitones {
             oscillator,
             semitones,
@@ -307,6 +414,30 @@ fn setting_fingerprint_material(
         }
         ParameterSetting::FilterResonance(normalized) => {
             SettingFingerprintMaterial::FilterResonance {
+                normalized_milli: unit_milli(*normalized),
+            }
+        }
+        ParameterSetting::FilterPoles(poles) => {
+            SettingFingerprintMaterial::FilterPoles { poles: *poles }
+        }
+        ParameterSetting::FilterSelection(filter) => {
+            SettingFingerprintMaterial::FilterSelection { filter: *filter }
+        }
+        ParameterSetting::Filter2CutoffNormalized(normalized) => {
+            SettingFingerprintMaterial::Filter2CutoffNormalized {
+                normalized_milli: unit_milli(*normalized),
+            }
+        }
+        ParameterSetting::Filter2Resonance(normalized) => {
+            SettingFingerprintMaterial::Filter2Resonance {
+                normalized_milli: unit_milli(*normalized),
+            }
+        }
+        ParameterSetting::Filter2Mode(normalized) => SettingFingerprintMaterial::Filter2Mode {
+            normalized_milli: unit_milli(*normalized),
+        },
+        ParameterSetting::Filter2BandPass(normalized) => {
+            SettingFingerprintMaterial::Filter2BandPass {
                 normalized_milli: unit_milli(*normalized),
             }
         }
@@ -343,6 +474,39 @@ fn setting_fingerprint_material(
         ParameterSetting::MasterLevel(normalized) => SettingFingerprintMaterial::MasterLevel {
             normalized_milli: unit_milli(*normalized),
         },
+        ParameterSetting::ProgramLevel(normalized) => SettingFingerprintMaterial::ProgramLevel {
+            normalized_milli: unit_milli(*normalized),
+        },
+        ParameterSetting::OscillatorFineTune {
+            oscillator,
+            normalized,
+        } => SettingFingerprintMaterial::OscillatorFineTune {
+            oscillator: *oscillator,
+            bipolar_milli: bipolar_milli(*normalized),
+        },
+        ParameterSetting::OscillatorSlop {
+            oscillator,
+            normalized,
+        } => SettingFingerprintMaterial::OscillatorSlop {
+            oscillator: *oscillator,
+            normalized_milli: unit_milli(*normalized),
+        },
+        ParameterSetting::DriveAmount(normalized) => SettingFingerprintMaterial::DriveAmount {
+            normalized_milli: unit_milli(*normalized),
+        },
+        ParameterSetting::LfoRate { lfo, normalized } => SettingFingerprintMaterial::LfoRate {
+            lfo: *lfo,
+            normalized_milli: unit_milli(*normalized),
+        },
+        ParameterSetting::LfoModulation {
+            lfo,
+            destination,
+            amount,
+        } => SettingFingerprintMaterial::LfoModulation {
+            lfo: *lfo,
+            destination: *destination,
+            amount_milli: unit_milli(*amount),
+        },
     }
 }
 
@@ -367,6 +531,8 @@ fn scientific_fingerprint(document: &ProjectDocument) -> Result<String, ProjectE
             .round() as u64,
         pulse_width_milli: (config.pulse_width.get() * 1000.0).round() as u32,
         input_channel: document.input_channel,
+        emulator_provenance: document.emulator_provenance.as_ref(),
+        target_metadata: document.target_metadata.as_ref(),
         cases: document
             .cases
             .iter()
@@ -381,6 +547,11 @@ fn scientific_fingerprint(document: &ProjectDocument) -> Result<String, ProjectE
                     .pulse_width
                     .map(|width| (width.get() * 1000.0).round() as u32),
                 oscillator: case.tags.oscillator,
+                filter_poles: case.tags.filter_poles,
+                repetition: case.tags.repetition,
+                voice_cycle_position: case.tags.voice_cycle_position,
+                release_capture_frames: (case.release_capture.get() > 0.0)
+                    .then(|| case.release_capture.frames(sample_rate)),
                 settings: case
                     .settings
                     .iter()
@@ -394,6 +565,21 @@ fn scientific_fingerprint(document: &ProjectDocument) -> Result<String, ProjectE
 
 impl CaptureProject {
     pub fn create(request: NewProjectRequest) -> Result<Self, ProjectError> {
+        Self::create_with_target_metadata(request, None)
+    }
+
+    pub fn create_with_target_metadata(
+        request: NewProjectRequest,
+        target_metadata: Option<TargetMetadata>,
+    ) -> Result<Self, ProjectError> {
+        Self::create_with_target_metadata_and_emulator_settings(request, target_metadata, None)
+    }
+
+    pub(crate) fn create_with_target_metadata_and_emulator_settings(
+        request: NewProjectRequest,
+        target_metadata: Option<TargetMetadata>,
+        emulator_settings: Option<EmulatorEngineSettings>,
+    ) -> Result<Self, ProjectError> {
         let root = request.root;
         if root.join("project.json").exists() {
             return Err(ProjectError::AlreadyExists(root));
@@ -410,25 +596,104 @@ impl CaptureProject {
 
         let target = resolve_target(&request.target_id)
             .ok_or_else(|| ProjectError::UnknownTarget(request.target_id.clone()))?;
-
-        if request.protocol_id != "oscillator-static-v1" {
-            return Err(ProjectError::UnknownProtocol(request.protocol_id));
+        if target.id == crate::targets::rev2_v1::TARGET_ID {
+            let metadata = target_metadata.as_ref().ok_or_else(|| {
+                ProjectError::Invalid(
+                    "rev2-v1 requires --target-metadata with unit and session provenance"
+                        .to_string(),
+                )
+            })?;
+            if !matches!(metadata.voice_count, 8 | 16) {
+                return Err(ProjectError::Invalid(
+                    "Rev2 voice_count must be 8 or 16".to_string(),
+                ));
+            }
+            if metadata.warm_up_minutes < 30 {
+                return Err(ProjectError::Invalid(
+                    "Rev2 warm_up_minutes must be at least 30".to_string(),
+                ));
+            }
+            for (field, value) in [
+                ("model", metadata.model.as_str()),
+                ("serial", metadata.serial.as_str()),
+                ("os_version", metadata.os_version.as_str()),
+                ("calibration_state", metadata.calibration_state.as_str()),
+                ("midi_path", metadata.midi_path.as_str()),
+                ("audio_interface", metadata.audio_interface.as_str()),
+                ("input_gain", metadata.input_gain.as_str()),
+            ] {
+                if value.trim().is_empty() {
+                    return Err(ProjectError::Invalid(format!(
+                        "Rev2 target metadata `{field}` must not be empty"
+                    )));
+                }
+            }
         }
-        if target.id == crate::targets::prophet5_v1::TARGET_ID && request.sample_rate_hz != 96_000 {
-            return Err(ProjectError::Invalid(
-                "prophet5-v1 requires sample rate 96000".to_string(),
-            ));
+
+        let protocol = crate::protocols::resolve_protocol(&request.protocol_id)
+            .ok_or_else(|| ProjectError::UnknownProtocol(request.protocol_id.clone()))?;
+        if let Some(requirements) = crate::targets::resolve_target_audio_requirements(&target.id)
+            && let Some(required) = requirements.required_sample_rate_hz
+            && request.sample_rate_hz != required
+        {
+            return Err(ProjectError::Invalid(format!(
+                "{} requires sample rate {required}",
+                target.id
+            )));
         }
 
-        let protocol = crate::protocols::OscillatorStaticV1;
-        let mut protocol_config =
-            crate::protocols::OscillatorStaticV1::default_config(target.revision.clone())?;
-        protocol_config.sample_rate = crate::domain::SampleRateHz::try_new(request.sample_rate_hz)
+        let capabilities = crate::targets::resolve_target_capabilities(&target.id)
+            .ok_or_else(|| ProjectError::UnknownTarget(target.id.clone()))?;
+        protocol
+            .validate_target(&capabilities)
             .map_err(|err| ProjectError::Invalid(err.to_string()))?;
 
-        let cases = crate::protocols::CaptureProtocol::build_cases(&protocol, &protocol_config)?;
-        let protocol_descriptor = crate::protocols::CaptureProtocol::descriptor(&protocol);
+        let mut protocol_config = protocol.default_config(&target.revision)?;
+        protocol_config.sample_rate = crate::domain::SampleRateHz::try_new(request.sample_rate_hz)
+            .map_err(|err| ProjectError::Invalid(err.to_string()))?;
+        if let Some(preferred) = capabilities.preferred_capture_oscillator {
+            protocol_config.capture_oscillator = preferred;
+        }
+        if capabilities.recommended_settle > protocol_config.settle {
+            protocol_config.settle = capabilities.recommended_settle;
+        }
+        protocol
+            .validate_config(&protocol_config, &capabilities)
+            .map_err(|err| ProjectError::Invalid(err.to_string()))?;
 
+        let mut cases = protocol.build_cases_for_target(&protocol_config, &capabilities)?;
+        if protocol.descriptor().id == crate::protocols::voice_variation_v1::VOICE_VARIATION_V1_ID
+            && let Some(voice_count) = target_metadata
+                .as_ref()
+                .map(|metadata| metadata.voice_count)
+            && matches!(voice_count, 8 | 16)
+        {
+            for case in &mut cases {
+                case.tags.voice_cycle_position = case
+                    .tags
+                    .repetition
+                    .map(|repetition| (repetition % u16::from(voice_count)) as u8);
+            }
+        }
+        let protocol_descriptor = protocol.descriptor();
+
+        let emulator_provenance =
+            (target.id == crate::targets::rev2_v1::EMULATION_TARGET_ID).then(|| {
+                let settings = emulator_settings.unwrap_or(EmulatorEngineSettings {
+                    oscillator_engine: "production-default".to_string(),
+                    filter_model: "production-default".to_string(),
+                    oversampling: "auto".to_string(),
+                });
+                EmulatorProvenance {
+                    source_commit: request.plugin_version.clone(),
+                    oscillator_engine: settings.oscillator_engine,
+                    filter_model: settings.filter_model,
+                    oversampling: settings.oversampling,
+                    sample_rate_hz: request.sample_rate_hz,
+                    midi_route: request.midi_port.clone(),
+                    audio_route: request.audio_device.clone(),
+                }
+            });
         let mut document = ProjectDocument {
             schema_id: PROJECT_SCHEMA_ID.to_string(),
             project_id: root
@@ -441,9 +706,12 @@ impl CaptureProject {
             protocol_config,
             cases: cases.clone(),
             midi_port: request.midi_port,
+            midi_input_port: request.midi_input_port,
             audio_device: request.audio_device,
             input_channel: request.input_channel,
             plugin_version: request.plugin_version,
+            target_metadata,
+            emulator_provenance,
             host_os: std::env::consts::OS.to_string(),
             created_at_unix_ms: unix_now_ms(),
             scientific_fingerprint: String::new(),
@@ -679,6 +947,59 @@ impl CaptureProject {
     }
 
     pub fn prepare_resume(&mut self) -> Result<Vec<String>, ProjectError> {
+        // The WAV and metadata are committed before state.json. If the process exits
+        // in that narrow window, recover the completed take instead of either
+        // overwriting it or forcing the operator to recapture it.
+        let recoverable: Vec<_> = self
+            .document
+            .cases
+            .iter()
+            .filter(|case| {
+                self.state
+                    .cases
+                    .get(&case.id)
+                    .is_some_and(|entry| entry.status != CaseStatus::Complete)
+                    && self.final_audio_path(&case.id).exists()
+                    && self.case_metadata_path(&case.id).exists()
+            })
+            .map(|case| case.id.clone())
+            .collect();
+        for case_id in recoverable {
+            let case = self
+                .document
+                .cases
+                .iter()
+                .find(|case| case.id == case_id)
+                .ok_or_else(|| ProjectError::CaseNotFound(case_id.clone()))?;
+            let metadata: CommittedCaseMetadata =
+                serde_json::from_slice(&fs::read(self.case_metadata_path(&case_id))?)?;
+            if metadata.case_id != case_id
+                || metadata.kind != case.kind
+                || metadata.sample_rate_hz != self.document.protocol_config.sample_rate.get()
+                || metadata.exact_frames == 0
+            {
+                return Err(ProjectError::Invalid(format!(
+                    "committed metadata does not match orphan audio for case `{case_id}`"
+                )));
+            }
+            let wav_sha256 = sha256_file(&self.final_audio_path(&case_id))?;
+            let entry = self
+                .state
+                .cases
+                .get_mut(&case_id)
+                .ok_or_else(|| ProjectError::CaseNotFound(case_id.clone()))?;
+            entry.status = CaseStatus::Complete;
+            entry.session_id = Some("recovered-atomic-commit".to_string());
+            entry.updated_at_unix_ms = unix_now_ms();
+            entry.reason = Some("recovered committed WAV and metadata on resume".to_string());
+            entry.audio_relpath = Some(format!("audio/{case_id}.wav"));
+            entry.metadata_relpath = Some(format!("cases/{case_id}.json"));
+            entry.exact_frames = Some(metadata.exact_frames);
+            entry.wav_sha256 = Some(wav_sha256);
+            entry.transcript_fingerprint = Some(metadata.transcript_fingerprint);
+            entry.signal_metrics = Some(metadata.metrics);
+        }
+
         let mut interrupted = Vec::new();
         for case in &self.document.cases {
             let Some(entry) = self.state.cases.get(&case.id) else {
@@ -1118,11 +1439,15 @@ fn write_mapping_instructions(project: &CaptureProject) -> Result<(), ProjectErr
 }
 
 fn case_capture_ms(case: &CaptureCase) -> u64 {
-    (case.capture.get() * 1000.0).round() as u64
+    ((case.capture.get() + case.release_capture.get()) * 1000.0).round() as u64
 }
 
 fn case_wall_clock_ms(case: &CaptureCase) -> u64 {
-    ((case.settle.get() + case.attack_discard.get() + case.capture.get() + case.post_note.get())
+    ((case.settle.get()
+        + case.attack_discard.get()
+        + case.capture.get()
+        + case.release_capture.get()
+        + case.post_note.get())
         * 1000.0)
         .round() as u64
 }
@@ -1142,6 +1467,8 @@ fn case_fingerprint(case: &CaptureCase) -> Result<String, ProjectError> {
         settle_ms: u64,
         attack_discard_ms: u64,
         capture_ms: u64,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        release_capture_ms: Option<u64>,
         post_note_ms: u64,
         permitted_pitch_error_cents_milli: u64,
         protocol_revision: &'a str,
@@ -1171,6 +1498,8 @@ fn case_fingerprint(case: &CaptureCase) -> Result<String, ProjectError> {
         settle_ms: (case.settle.get() * 1000.0).round() as u64,
         attack_discard_ms: (case.attack_discard.get() * 1000.0).round() as u64,
         capture_ms: (case.capture.get() * 1000.0).round() as u64,
+        release_capture_ms: (case.release_capture.get() > 0.0)
+            .then(|| (case.release_capture.get() * 1000.0).round() as u64),
         post_note_ms: (case.post_note.get() * 1000.0).round() as u64,
         permitted_pitch_error_cents_milli: (case.permitted_pitch_error_cents.get() * 1000.0).round()
             as u64,
@@ -1273,7 +1602,8 @@ mod tests {
     use tempfile::tempdir;
 
     use crate::project::{
-        CaptureProject, CaseStatus, NewProjectRequest, ProjectError, atomic_write_bytes,
+        CaptureProject, CaseStatus, NewProjectRequest, ProjectError, TargetMetadata,
+        atomic_write_bytes,
     };
 
     #[test]
@@ -1285,6 +1615,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "Noctum Capture".to_string(),
+            midi_input_port: None,
             audio_device: "BlackHole 2ch".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -1305,6 +1636,207 @@ mod tests {
         );
     }
 
+    fn request(root: std::path::PathBuf, target: &str, protocol: &str) -> NewProjectRequest {
+        NewProjectRequest {
+            root,
+            target_id: target.to_string(),
+            protocol_id: protocol.to_string(),
+            midi_port: "midi".to_string(),
+            midi_input_port: None,
+            audio_device: "audio".to_string(),
+            input_channel: 0,
+            sample_rate_hz: 96_000,
+            plugin_version: "1".to_string(),
+        }
+    }
+
+    fn rev2_metadata(voice_count: u8) -> TargetMetadata {
+        TargetMetadata {
+            model: "Prophet Rev2 desktop".to_string(),
+            voice_count,
+            serial: "TEST-REV2".to_string(),
+            os_version: "1.2.0".to_string(),
+            calibration_state: "calibrated before capture".to_string(),
+            midi_path: "virtual-midi".to_string(),
+            audio_interface: "test-interface".to_string(),
+            input_gain: "unity".to_string(),
+            warm_up_minutes: 30,
+        }
+    }
+
+    #[test]
+    fn rev2_hardware_requires_complete_8_or_16_voice_metadata() {
+        let dir = tempdir().unwrap();
+        let missing = CaptureProject::create(request(
+            dir.path().join("missing"),
+            "rev2-v1",
+            "oscillator-static-v1",
+        ))
+        .unwrap_err();
+        assert!(
+            matches!(missing, ProjectError::Invalid(message) if message.contains("target-metadata"))
+        );
+
+        let invalid = CaptureProject::create_with_target_metadata(
+            request(
+                dir.path().join("invalid"),
+                "rev2-v1",
+                "oscillator-static-v1",
+            ),
+            Some(rev2_metadata(12)),
+        )
+        .unwrap_err();
+        assert!(matches!(invalid, ProjectError::Invalid(message) if message.contains("8 or 16")));
+
+        for voice_count in [8, 16] {
+            let project = CaptureProject::create_with_target_metadata(
+                request(
+                    dir.path().join(format!("voices-{voice_count}")),
+                    "rev2-v1",
+                    "voice-variation-v1",
+                ),
+                Some(rev2_metadata(voice_count)),
+            )
+            .unwrap();
+            assert_eq!(
+                project
+                    .document()
+                    .target_metadata
+                    .as_ref()
+                    .unwrap()
+                    .voice_count,
+                voice_count
+            );
+            assert!(project.document().cases.iter().all(|case| {
+                case.tags.voice_cycle_position
+                    == case
+                        .tags
+                        .repetition
+                        .map(|repetition| (repetition % u16::from(voice_count)) as u8)
+            }));
+        }
+    }
+
+    #[test]
+    fn rev2_emulation_records_software_route_provenance() {
+        let dir = tempdir().unwrap();
+        let project = CaptureProject::create(request(
+            dir.path().join("emulation"),
+            "rev2-emulation-v1",
+            "level-nonlinearity-v1",
+        ))
+        .unwrap();
+
+        let provenance = project.document().emulator_provenance.as_ref().unwrap();
+        assert_eq!(provenance.source_commit, "1");
+        assert_eq!(provenance.sample_rate_hz, 96_000);
+        assert_eq!(provenance.midi_route, "midi");
+        assert_eq!(provenance.audio_route, "audio");
+        assert_eq!(provenance.oscillator_engine, "production-default");
+        assert_eq!(provenance.filter_model, "production-default");
+        assert!(project.document().target_metadata.is_none());
+    }
+
+    #[test]
+    fn create_rejects_unknown_protocol() {
+        let dir = tempdir().unwrap();
+        let err = CaptureProject::create(request(
+            dir.path().join("p"),
+            "prophet5-v1",
+            "control-law-pitch-v2",
+        ))
+        .unwrap_err();
+        assert!(matches!(err, ProjectError::UnknownProtocol(id) if id == "control-law-pitch-v2"));
+    }
+
+    #[test]
+    fn create_rejects_unknown_target() {
+        let dir = tempdir().unwrap();
+        let err = CaptureProject::create(request(
+            dir.path().join("p"),
+            "moog-sub-37",
+            "oscillator-static-v1",
+        ))
+        .unwrap_err();
+        assert!(matches!(err, ProjectError::UnknownTarget(id) if id == "moog-sub-37"));
+    }
+
+    #[test]
+    fn legacy_project_documents_still_open_without_newer_fields() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("legacy");
+        CaptureProject::create(request(root.clone(), "prophet5-v1", "oscillator-static-v1"))
+            .unwrap();
+
+        let path = root.join("project.json");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let document = value.as_object_mut().unwrap();
+        document.remove("midi_input_port");
+        document["protocol_config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("capture_oscillator");
+        for case in document["cases"].as_array_mut().unwrap() {
+            let tags = case["tags"].as_object_mut().unwrap();
+            tags.remove("filter_poles");
+            tags.remove("repetition");
+            tags.remove("voice_cycle_position");
+        }
+        fs::write(&path, serde_json::to_vec_pretty(&value).unwrap()).unwrap();
+
+        let reopened = CaptureProject::open(&root).unwrap();
+        assert_eq!(
+            reopened.document().protocol_config.capture_oscillator,
+            crate::domain::OscillatorId::Two
+        );
+        assert_eq!(reopened.document().midi_input_port, None);
+    }
+
+    #[test]
+    fn create_accepts_pro2_target_on_capture_oscillator_one() {
+        let dir = tempdir().unwrap();
+        let project = CaptureProject::create(request(
+            dir.path().join("p"),
+            "pro2-v1",
+            "oscillator-static-v1",
+        ))
+        .unwrap();
+        assert_eq!(project.document().target.id, "pro2-v1");
+        assert_eq!(
+            project.document().protocol_config.capture_oscillator,
+            crate::domain::OscillatorId::One
+        );
+        assert!(
+            project
+                .document()
+                .cases
+                .iter()
+                .all(|case| case.id.starts_with("oscillator-static-v1/silence")
+                    || case.id.contains("/osc1/"))
+        );
+        assert!(
+            project
+                .document()
+                .cases
+                .iter()
+                .any(|case| case.id == "oscillator-static-v1/osc1/saw/midi-069")
+        );
+    }
+
+    #[test]
+    fn create_accepts_fake_target_through_registry() {
+        let dir = tempdir().unwrap();
+        let project = CaptureProject::create(request(
+            dir.path().join("p"),
+            "fake-render-v1",
+            "oscillator-static-v1",
+        ))
+        .unwrap();
+        assert_eq!(project.document().protocol.id, "oscillator-static-v1");
+        assert_eq!(project.document().target.id, "fake-render-v1");
+    }
+
     #[test]
     fn fingerprint_changes_with_scientific_settings() {
         let dir = tempdir().unwrap();
@@ -1313,6 +1845,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "port-a".to_string(),
+            midi_input_port: None,
             audio_device: "dev-a".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -1324,6 +1857,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "port-b".to_string(),
+            midi_input_port: None,
             audio_device: "dev-b".to_string(),
             input_channel: 1,
             sample_rate_hz: 96_000,
@@ -1341,6 +1875,7 @@ mod tests {
                 target_id: "prophet5-v1".to_string(),
                 protocol_id: "oscillator-static-v1".to_string(),
                 midi_port: "other-port".to_string(),
+                midi_input_port: None,
                 audio_device: "other-dev".to_string(),
                 input_channel: 0,
                 sample_rate_hz: 96_000,
@@ -1361,6 +1896,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "midi".to_string(),
+            midi_input_port: None,
             audio_device: "audio".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -1393,6 +1929,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "midi".to_string(),
+            midi_input_port: None,
             audio_device: "audio".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -1438,6 +1975,62 @@ mod tests {
     }
 
     #[test]
+    fn resume_recovers_audio_committed_before_state() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("proj");
+        let mut project = CaptureProject::create(NewProjectRequest {
+            root: root.clone(),
+            target_id: "prophet5-v1".to_string(),
+            protocol_id: "oscillator-static-v1".to_string(),
+            midi_port: "midi".to_string(),
+            midi_input_port: None,
+            audio_device: "audio".to_string(),
+            input_channel: 0,
+            sample_rate_hz: 96_000,
+            plugin_version: "1".to_string(),
+        })
+        .unwrap();
+
+        let case = project.document().cases[1].clone();
+        project
+            .mark_status(&case.id, CaseStatus::Validating, None)
+            .unwrap();
+        let audio = project.final_audio_path(&case.id);
+        let metadata = project.case_metadata_path(&case.id);
+        fs::create_dir_all(audio.parent().unwrap()).unwrap();
+        fs::create_dir_all(metadata.parent().unwrap()).unwrap();
+        fs::write(&audio, b"committed-wav").unwrap();
+        fs::write(
+            &metadata,
+            serde_json::to_vec(&serde_json::json!({
+                "case_id": case.id,
+                "kind": case.kind,
+                "exact_frames": 96_000,
+                "sample_rate_hz": 96_000,
+                "metrics": {
+                    "rms": 0.1,
+                    "peak": 0.2,
+                    "dc": 0.0,
+                    "estimated_frequency_hz": 440.0,
+                    "clipping": false,
+                    "overflow": false,
+                    "dc_warning": false
+                },
+                "transcript_fingerprint": "midi-fingerprint"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        assert!(project.prepare_resume().unwrap().is_empty());
+        let entry = &project.state().cases[&case.id];
+        assert_eq!(entry.status, CaseStatus::Complete);
+        assert_eq!(entry.exact_frames, Some(96_000));
+        assert_eq!(entry.session_id.as_deref(), Some("recovered-atomic-commit"));
+        assert!(project.complete_take_is_resumable(&case.id).unwrap());
+    }
+
+    #[test]
     fn archive_and_reset_cases_batches_under_one_stamp() {
         let dir = tempdir().unwrap();
         let root = dir.path().join("proj");
@@ -1446,6 +2039,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "midi".to_string(),
+            midi_input_port: None,
             audio_device: "audio".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -1502,6 +2096,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "midi".to_string(),
+            midi_input_port: None,
             audio_device: "audio".to_string(),
             input_channel: 0,
             sample_rate_hz: 48_000,
@@ -1520,6 +2115,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "midi".to_string(),
+            midi_input_port: None,
             audio_device: "audio".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,
@@ -1539,6 +2135,7 @@ mod tests {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "midi".to_string(),
+            midi_input_port: None,
             audio_device: "audio".to_string(),
             input_channel: 0,
             sample_rate_hz: 96_000,

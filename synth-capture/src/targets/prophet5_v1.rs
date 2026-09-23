@@ -1,7 +1,7 @@
 use crate::{
     domain::{
-        DurationSecs, MidiChannel, MidiNote, MidiVelocity, OscillatorId, OscillatorWaveform,
-        ParameterSetting,
+        DurationSecs, FilterTopology, MidiChannel, MidiNote, MidiVelocity, OscillatorId,
+        OscillatorWaveform, ParameterSetting,
     },
     midi::MidiTransport,
     protocols::TargetCapabilities,
@@ -112,6 +112,11 @@ impl Prophet5V1 {
             OscillatorWaveform::Saw => (127, 0, 0),
             OscillatorWaveform::Triangle => (0, 127, 0),
             OscillatorWaveform::Pulse => (0, 0, 127),
+            OscillatorWaveform::Noise => {
+                return Err(TargetError::UnsupportedParameter(
+                    "prophet5-v1 capture has no noise waveform",
+                ));
+            }
         };
         self.cc(midi, "osc2_saw", saw)?;
         self.cc(midi, "osc2_triangle", triangle)?;
@@ -129,6 +134,31 @@ pub fn descriptor() -> TargetDescriptor {
     }
 }
 
+pub fn capabilities() -> TargetCapabilities {
+    TargetCapabilities {
+        oscillators: vec![OscillatorId::One, OscillatorId::Two],
+        waveforms: vec![
+            OscillatorWaveform::Saw,
+            OscillatorWaveform::Triangle,
+            OscillatorWaveform::Pulse,
+        ],
+        min_midi_note: MidiNote::try_new(0).expect("0 is valid"),
+        max_midi_note: MidiNote::try_new(127).expect("127 is valid"),
+        supports_silence: true,
+        lfo_count: 0,
+        supports_slop: false,
+        supports_drive: false,
+        has_resonant_filter: true,
+        filter_topologies: vec![FilterTopology::LowPass4Pole],
+        has_filter2: false,
+        slop_scope: None,
+        supports_level_nonlinearity: false,
+        supported_voice_counts: Vec::new(),
+        preferred_capture_oscillator: Some(OscillatorId::Two),
+        recommended_settle: DurationSecs::try_new(0.250).expect("0.250 is valid"),
+    }
+}
+
 pub fn mapping_fingerprint() -> String {
     fingerprint_mapping_table(MAPPING_ROWS)
 }
@@ -143,17 +173,7 @@ impl SynthTarget for Prophet5V1 {
     }
 
     fn capabilities(&self) -> TargetCapabilities {
-        TargetCapabilities {
-            oscillators: vec![OscillatorId::One, OscillatorId::Two],
-            waveforms: vec![
-                OscillatorWaveform::Saw,
-                OscillatorWaveform::Triangle,
-                OscillatorWaveform::Pulse,
-            ],
-            min_midi_note: MidiNote::try_new(0).expect("0 is valid"),
-            max_midi_note: MidiNote::try_new(127).expect("127 is valid"),
-            supports_silence: true,
-        }
+        capabilities()
     }
 
     fn audio_requirements(&self) -> AudioRequirements {
@@ -298,6 +318,9 @@ impl SynthTarget for Prophet5V1 {
                 self.cc(midi, "master_level", unit_to_cc(*level))
             }
             ParameterSetting::NoiseLevel(_)
+            | ParameterSetting::OscillatorMix(_)
+            | ParameterSetting::FilterPoles(_)
+            | ParameterSetting::ProgramLevel(_)
             | ParameterSetting::OscillatorLevel {
                 oscillator: OscillatorId::One,
                 ..
@@ -307,12 +330,22 @@ impl SynthTarget for Prophet5V1 {
             | ParameterSetting::OscillatorLowFrequencyMode { .. }
             | ParameterSetting::FilterCutoffNormalized(_)
             | ParameterSetting::FilterResonance(_)
+            | ParameterSetting::FilterSelection(_)
+            | ParameterSetting::Filter2CutoffNormalized(_)
+            | ParameterSetting::Filter2Resonance(_)
+            | ParameterSetting::Filter2Mode(_)
+            | ParameterSetting::Filter2BandPass(_)
             | ParameterSetting::FilterEnvelopeAmount(_)
             | ParameterSetting::AmplifierEnvelope(_)
             | ParameterSetting::FilterEnvelope(_)
             | ParameterSetting::UnisonEnabled(_)
             | ParameterSetting::OscillatorSyncEnabled(_)
-            | ParameterSetting::VoiceDispersion(_) => Err(TargetError::UnsupportedParameter(
+            | ParameterSetting::VoiceDispersion(_)
+            | ParameterSetting::OscillatorFineTune { .. }
+            | ParameterSetting::OscillatorSlop { .. }
+            | ParameterSetting::DriveAmount(_)
+            | ParameterSetting::LfoRate { .. }
+            | ParameterSetting::LfoModulation { .. } => Err(TargetError::UnsupportedParameter(
                 "parameter is owned by reset() for prophet5-v1",
             )),
         }

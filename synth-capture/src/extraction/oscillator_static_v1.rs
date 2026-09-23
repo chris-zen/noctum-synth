@@ -12,7 +12,7 @@ use crate::{
     extraction::{
         CaptureExtractor, ExtractionError, ExtractionSummary, ExtractorDescriptor, wav_reader,
     },
-    project::{CaptureProject, CaseStatus, sha256_file},
+    project::{CaptureProject, sha256_file},
     protocols::{OSCILLATOR_STATIC_V1_ID, ProtocolDescriptor},
 };
 
@@ -719,42 +719,7 @@ fn linspace_indices(count: usize, take: usize) -> Vec<usize> {
 }
 
 fn ensure_project_complete(project: &CaptureProject) -> Result<(), ExtractionError> {
-    let report = project
-        .verify()
-        .map_err(|err| ExtractionError::Io(err.to_string()))?;
-    if !report.ok {
-        let message = report
-            .issues
-            .iter()
-            .map(|issue| {
-                format!(
-                    "{}{}",
-                    issue
-                        .case_id
-                        .as_ref()
-                        .map(|id| format!("{id}: "))
-                        .unwrap_or_default(),
-                    issue.message
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("; ");
-        return Err(ExtractionError::Incomplete(message));
-    }
-    for case in &project.document().cases {
-        let entry = project
-            .state()
-            .cases
-            .get(&case.id)
-            .ok_or_else(|| ExtractionError::Incomplete(case.id.clone()))?;
-        if entry.status != CaseStatus::Complete {
-            return Err(ExtractionError::Incomplete(format!(
-                "case {} is {:?}",
-                case.id, entry.status
-            )));
-        }
-    }
-    Ok(())
+    crate::extraction::ensure_project_complete(project)
 }
 
 fn write_waveform_npz(

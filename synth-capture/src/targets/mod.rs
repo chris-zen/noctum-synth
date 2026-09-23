@@ -3,13 +3,16 @@ use thiserror::Error;
 
 use crate::{
     domain::{DurationSecs, MidiChannel, MidiNote, MidiVelocity, ParameterSetting},
-    midi::MidiTransport,
+    midi::{MidiReceiver, MidiTransport},
     project::sha256_bytes,
     protocols::TargetCapabilities,
 };
 
 pub mod fake_render;
+pub mod nrpn;
+pub mod pro2_v1;
 pub mod prophet5_v1;
+pub mod rev2_v1;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TargetDescriptor {
@@ -139,12 +142,121 @@ pub trait SynthTarget {
         self.panic(midi)
     }
     fn settle_policy(&self) -> SettlePolicy;
+
+    fn identity_probe_label(&self) -> Option<&'static str> {
+        None
+    }
+    fn verify_identity(
+        &mut self,
+        _midi: &mut dyn MidiTransport,
+        _input: Option<&mut dyn MidiReceiver>,
+    ) -> Result<String, TargetError> {
+        Err(TargetError::Message(
+            "identity probe is not supported by this target".to_string(),
+        ))
+    }
+}
+
+impl<T: SynthTarget + ?Sized> SynthTarget for Box<T> {
+    fn descriptor(&self) -> TargetDescriptor {
+        (**self).descriptor()
+    }
+    fn capabilities(&self) -> TargetCapabilities {
+        (**self).capabilities()
+    }
+    fn audio_requirements(&self) -> AudioRequirements {
+        (**self).audio_requirements()
+    }
+    fn operator_setup_steps(&self) -> Vec<OperatorSetupStep> {
+        (**self).operator_setup_steps()
+    }
+    fn reset(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        (**self).reset(midi)
+    }
+    fn set_parameter(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        setting: &ParameterSetting,
+    ) -> Result<(), TargetError> {
+        (**self).set_parameter(midi, setting)
+    }
+    fn note_on(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        note: MidiNote,
+        velocity: MidiVelocity,
+    ) -> Result<(), TargetError> {
+        (**self).note_on(midi, note, velocity)
+    }
+    fn note_off(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        note: MidiNote,
+    ) -> Result<(), TargetError> {
+        (**self).note_off(midi, note)
+    }
+    fn panic(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        (**self).panic(midi)
+    }
+    fn prepare_session(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        (**self).prepare_session(midi)
+    }
+    fn settle_policy(&self) -> SettlePolicy {
+        (**self).settle_policy()
+    }
+    fn identity_probe_label(&self) -> Option<&'static str> {
+        (**self).identity_probe_label()
+    }
+    fn verify_identity(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        input: Option<&mut dyn MidiReceiver>,
+    ) -> Result<String, TargetError> {
+        (**self).verify_identity(midi, input)
+    }
 }
 
 pub fn resolve_target(target_id: &str) -> Option<TargetDescriptor> {
     match target_id {
         prophet5_v1::TARGET_ID => Some(prophet5_v1::descriptor()),
+        pro2_v1::TARGET_ID => Some(pro2_v1::descriptor()),
+        rev2_v1::TARGET_ID => Some(rev2_v1::descriptor()),
+        rev2_v1::EMULATION_TARGET_ID => Some(rev2_v1::emulation_descriptor()),
         fake_render::TARGET_ID => Some(fake_render::descriptor()),
+        _ => None,
+    }
+}
+
+pub fn resolve_target_capabilities(
+    target_id: &str,
+) -> Option<crate::protocols::TargetCapabilities> {
+    match target_id {
+        prophet5_v1::TARGET_ID => Some(prophet5_v1::capabilities()),
+        pro2_v1::TARGET_ID => Some(pro2_v1::capabilities()),
+        rev2_v1::TARGET_ID | rev2_v1::EMULATION_TARGET_ID => Some(rev2_v1::capabilities()),
+        fake_render::TARGET_ID => Some(fake_render::capabilities()),
+        _ => None,
+    }
+}
+
+pub fn resolve_target_audio_requirements(target_id: &str) -> Option<AudioRequirements> {
+    match target_id {
+        prophet5_v1::TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(prophet5_v1::REQUIRED_SAMPLE_RATE_HZ),
+            require_native_float32: true,
+        }),
+        pro2_v1::TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(pro2_v1::REQUIRED_SAMPLE_RATE_HZ),
+            require_native_float32: true,
+        }),
+        rev2_v1::TARGET_ID | rev2_v1::EMULATION_TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(rev2_v1::REQUIRED_SAMPLE_RATE_HZ),
+            require_native_float32: true,
+        }),
+        fake_render::TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(96_000),
+            require_native_float32: true,
+        }),
         _ => None,
     }
 }
@@ -153,6 +265,15 @@ pub fn fingerprint_mapping_table(rows: &[(u8, &str, u8)]) -> String {
     let mut lines = Vec::with_capacity(rows.len());
     for (cc, semantic, neutral) in rows {
         lines.push(format!("{cc}\t{semantic}\t{neutral}"));
+    }
+    lines.sort();
+    sha256_bytes(lines.join("\n").as_bytes())
+}
+
+pub fn fingerprint_nrpn_mapping_table(rows: &[(u16, &str, u16, u16)]) -> String {
+    let mut lines = Vec::with_capacity(rows.len());
+    for (nrpn, semantic, min, neutral) in rows {
+        lines.push(format!("{nrpn}\t{semantic}\t{min}\t{neutral}"));
     }
     lines.sort();
     sha256_bytes(lines.join("\n").as_bytes())
