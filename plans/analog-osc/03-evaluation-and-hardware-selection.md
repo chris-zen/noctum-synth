@@ -212,6 +212,8 @@ Only evaluate candidates explicitly nominated for Daisy:
 
 - Existing 24 kHz internal and 48 kHz codec configuration.
 - Standalone DSP and factory-preset corpus benchmarks.
+- Pass Through factory-bank voice sweep (non-filter floor): see
+  [`plans/DAISY_PASS_THROUGH_VOICE_BUDGET_REPORT.md`](../DAISY_PASS_THROUGH_VOICE_BUDGET_REPORT.md).
 - Raw production-matched timing for acceptance; profiling for attribution.
 - Existing reliability target and overrun criteria from
   plans/DAISY_SAMPLE_RATE_QUALITY_REPORT.md and
