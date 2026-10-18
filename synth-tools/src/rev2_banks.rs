@@ -32,9 +32,7 @@ pub fn parse_banks_spec(spec: &str) -> Result<Vec<u8>, String> {
             let start = parse_bank_value(start.trim(), "--banks")?;
             let end = parse_bank_value(end.trim(), "--banks")?;
             if start > end {
-                return Err(format!(
-                    "--banks range `{part}` must have start <= end"
-                ));
+                return Err(format!("--banks range `{part}` must have start <= end"));
             }
             for bank in start..=end {
                 banks.push(bank);

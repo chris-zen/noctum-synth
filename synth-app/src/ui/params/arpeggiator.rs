@@ -5,7 +5,7 @@ use synth_core::{ArpMode, ArpSustainMode, LayerPatch, ParamId};
 use crate::{
     engine::SynthEngineControl,
     ui::{
-        params::layout::{apply_param, control_cell, CONTROL_CELL_H},
+        params::layout::{CONTROL_CELL_H, apply_param, control_cell},
         widgets::{param_knob_discrete, param_toggle_sized},
     },
 };
@@ -37,13 +37,7 @@ pub(crate) fn arpeggiator_module(
             });
 
             control_cell(ui, |ui| {
-                param_knob_one_based(
-                    ui,
-                    "Range",
-                    &mut layer.arp.range,
-                    ParamId::ArpRange,
-                    engine,
-                );
+                param_knob_one_based(ui, "Range", &mut layer.arp.range, ParamId::ArpRange, engine);
             });
 
             ui.allocate_ui_with_layout(
@@ -112,11 +106,7 @@ pub(crate) fn arpeggiator_module(
         });
 }
 
-fn arp_mode_combo(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+fn arp_mode_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
     let label_text = match layer.arp.mode {
         ArpMode::Up => "Up",
         ArpMode::Down => "Down",
@@ -147,11 +137,7 @@ fn arp_mode_combo(
         });
 }
 
-fn arp_sustain_combo(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+fn arp_sustain_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
     let label_text = match layer.arp.sustain_mode {
         ArpSustainMode::ArpHold => "Arp Hold",
         ArpSustainMode::ArpHoldMom => "Arp Hold Mom",

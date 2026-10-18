@@ -99,9 +99,7 @@ impl<'a> Iterator for SysexMessages<'a> {
 mod tests {
     use synth_core::{
         Patch,
-        midi::rev2::{
-            PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode,
-        },
+        midi::rev2::{PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode},
     };
 
     use super::{SysexAssembler, iter_messages};
@@ -209,7 +207,9 @@ mod tests {
         stream.extend_from_slice(&MESSAGE);
         stream.extend_from_slice(&MESSAGE);
 
-        let collected: Vec<_> = iter_messages(&stream).map(|message| message.to_vec()).collect();
+        let collected: Vec<_> = iter_messages(&stream)
+            .map(|message| message.to_vec())
+            .collect();
         assert_eq!(collected, vec![MESSAGE.to_vec(), MESSAGE.to_vec()]);
     }
 }

@@ -244,7 +244,7 @@ mod tests {
     use synth_core::{LayerMode, Patch};
 
     use crate::patch_store::{
-        PatchManager, factory_patch_name, load_factory_slot_from_dir, patches_equal, patch_filename,
+        PatchManager, factory_patch_name, load_factory_slot_from_dir, patch_filename, patches_equal,
     };
 
     #[test]

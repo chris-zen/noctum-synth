@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::{dsp::FilterType, LayerId, LayerPlaybackStatus, ParamId, Patch};
+use synth_core::{LayerId, LayerPlaybackStatus, ParamId, Patch, dsp::FilterType};
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
@@ -14,8 +14,8 @@ use crate::{
             filter::{filter_model_combo, filter_module},
             layers::{layer_control_bar, layer_index},
             layout::{
-                control_cell, equal_height_columns, module_panel, module_panel_with_header,
-                ModulePanelPart,
+                ModulePanelPart, control_cell, equal_height_columns, module_panel,
+                module_panel_with_header,
             },
             lfo::lfo_module,
             modulation::modulation_matrix_panel,

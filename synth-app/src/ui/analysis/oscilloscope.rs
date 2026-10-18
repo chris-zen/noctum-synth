@@ -3,7 +3,7 @@ use std::{
     io::{Seek, Write},
 };
 
-use eframe::egui::{self, epaint::PathShape, PointerButton};
+use eframe::egui::{self, PointerButton, epaint::PathShape};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -1412,8 +1412,8 @@ pub(crate) fn draw_oscilloscope(
                 &mut state.capture_duration_ms,
                 100.0..=MAX_CAPTURE_DURATION_MS,
             )
-                .logarithmic(true)
-                .text("ms"),
+            .logarithmic(true)
+            .text("ms"),
         )
         .on_hover_text("Acquisition buffer length");
         if has_inspectable_buffer(state) {
@@ -2031,7 +2031,6 @@ fn draw_oscilloscope_trace(
     }
 }
 
-
 fn sample_at(buf: &[f32], index: usize) -> f32 {
     buf.get(index).copied().unwrap_or(0.0)
 }
@@ -2064,11 +2063,7 @@ fn timebase_preference_max_ms(state: &OscilloscopeState) -> f32 {
     state.capture_duration_ms.max(1.0)
 }
 
-fn scope_time_window(
-    state: &OscilloscopeState,
-    use_hold: bool,
-    sample_rate: f32,
-) -> (f32, f32) {
+fn scope_time_window(state: &OscilloscopeState, use_hold: bool, sample_rate: f32) -> (f32, f32) {
     if state.captured || use_hold {
         let offset_ms = state.captured_view_offset / sample_rate * 1000.0;
         let buffer_ms = state.captured_len as f32 / sample_rate * 1000.0;
@@ -2131,14 +2126,13 @@ mod tests {
     };
 
     use super::{
-        DEFAULT_ACTIVITY_THRESHOLD_DB, MAX_CAPTURE_DURATION_MS, PRE_TRIGGER_FRAC,
-        OscilloscopeDisplayMode, OscilloscopeState, OscilloscopeViewConfig, TriggerKind,
-        TriggerMode, TriggerSlope, acquisition_pre_trigger_samples,
-        activity_threshold_amplitude, arm_acquisition, capture_target_samples,
-        clamp_captured_view_offset, click_sensitivity_to_z,
-        feed_audio, find_click_indices, find_trigger_offset_with_prev, format_scope_levels,
-        mark_trigger, pre_trigger_samples, process_triggered_block, scope_time_window,
-        second_diff_residual, selected_wav_channels, timebase_preference_max_ms,
+        DEFAULT_ACTIVITY_THRESHOLD_DB, MAX_CAPTURE_DURATION_MS, OscilloscopeDisplayMode,
+        OscilloscopeState, OscilloscopeViewConfig, PRE_TRIGGER_FRAC, TriggerKind, TriggerMode,
+        TriggerSlope, acquisition_pre_trigger_samples, activity_threshold_amplitude,
+        arm_acquisition, capture_target_samples, clamp_captured_view_offset,
+        click_sensitivity_to_z, feed_audio, find_click_indices, find_trigger_offset_with_prev,
+        format_scope_levels, mark_trigger, pre_trigger_samples, process_triggered_block,
+        scope_time_window, second_diff_residual, selected_wav_channels, timebase_preference_max_ms,
         unwrap_capture_to_display, write_scope_wav,
     };
 
@@ -2313,7 +2307,10 @@ mod tests {
     fn capture_target_matches_duration_at_high_sample_rate() {
         let sample_rate = 96_000.0;
         let tgt = capture_target_samples(MAX_CAPTURE_DURATION_MS, sample_rate);
-        assert_eq!(tgt, (MAX_CAPTURE_DURATION_MS / 1000.0 * sample_rate) as usize);
+        assert_eq!(
+            tgt,
+            (MAX_CAPTURE_DURATION_MS / 1000.0 * sample_rate) as usize
+        );
         assert_eq!(tgt, 480_000);
     }
 

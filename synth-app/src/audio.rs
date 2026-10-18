@@ -1617,6 +1617,9 @@ mod tests {
             (engine::MAX_AUDIO_BUF - 1) as f32
         );
         assert_eq!(blocks[1].output_left[0], engine::MAX_AUDIO_BUF as f32);
-        assert_eq!(blocks[1].output_right[1], -((engine::MAX_AUDIO_BUF + 1) as f32));
+        assert_eq!(
+            blocks[1].output_right[1],
+            -((engine::MAX_AUDIO_BUF + 1) as f32)
+        );
     }
 }

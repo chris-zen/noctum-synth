@@ -1,15 +1,15 @@
 use eframe::egui;
 
 use synth_core::{
-    dsp::SawMethod, glide_seconds, BankId, GlideMode, KeyMode, LayerPatch,
-    OscillatorEngineType, ParamId, UnisonMode,
+    BankId, GlideMode, KeyMode, LayerPatch, OscillatorEngineType, ParamId, UnisonMode,
+    dsp::SawMethod, glide_seconds,
 };
 
 use crate::{
     engine::SynthEngineControl,
     ui::{
         params::layout::{
-            apply_param, control_cell, fixed_panel_scroll, strong_label, CONTROL_CELL_H,
+            CONTROL_CELL_H, apply_param, control_cell, fixed_panel_scroll, strong_label,
         },
         widgets::{
             format_seconds_display, framed_selectable_sized, linked_param_knob_f32_custom,
@@ -209,7 +209,11 @@ pub(crate) fn oscillators_module(
                                 .show_ui(ui, |ui| {
                                     for mode in UnisonMode::ALL {
                                         if ui
-                                            .selectable_value(&mut layer.unison_mode, mode, mode.name())
+                                            .selectable_value(
+                                                &mut layer.unison_mode,
+                                                mode,
+                                                mode.name(),
+                                            )
                                             .clicked()
                                         {
                                             apply_param(
@@ -230,7 +234,11 @@ pub(crate) fn oscillators_module(
                                 .show_ui(ui, |ui| {
                                     for mode in KeyMode::ALL {
                                         if ui
-                                            .selectable_value(&mut layer.key_mode, mode, mode.name())
+                                            .selectable_value(
+                                                &mut layer.key_mode,
+                                                mode,
+                                                mode.name(),
+                                            )
                                             .clicked()
                                         {
                                             apply_param(
@@ -268,7 +276,11 @@ pub(crate) fn oscillators_module(
                                 .show_ui(ui, |ui| {
                                     for mode in GlideMode::ALL {
                                         if ui
-                                            .selectable_value(&mut layer.glide_mode, mode, mode.name())
+                                            .selectable_value(
+                                                &mut layer.glide_mode,
+                                                mode,
+                                                mode.name(),
+                                            )
                                             .clicked()
                                         {
                                             apply_param(
@@ -552,11 +564,7 @@ fn wave_selector_cell(
     );
 }
 
-fn linked_glide_knob(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+fn linked_glide_knob(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
     let mode = layer.glide_mode;
     let mut glide = (layer.osc1.glide + layer.osc2.glide) * 0.5;
     if linked_param_knob_f32_custom(

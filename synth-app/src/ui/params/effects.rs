@@ -6,7 +6,7 @@ use crate::{
     engine::SynthEngineControl,
     ui::{
         params::{
-            layout::{control_cell, fixed_panel_scroll, CONTROL_CELL_H},
+            layout::{CONTROL_CELL_H, control_cell, fixed_panel_scroll},
             state::ParamsState,
         },
         widgets::{param_knob_f32, param_toggle},
@@ -54,8 +54,7 @@ pub(crate) fn effects_module(
                 );
             });
 
-            let (param1_label, param2_label) =
-                effect_param_labels(layer.effects.effect_type);
+            let (param1_label, param2_label) = effect_param_labels(layer.effects.effect_type);
             control_cell(ui, |ui| {
                 param_knob_f32(
                     ui,

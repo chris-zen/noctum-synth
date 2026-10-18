@@ -7,7 +7,7 @@ use crate::{
     patch_store::PatchManager,
     ui::{
         params::state::ParamsState,
-        widgets::{framed_selectable, master_volume, MASTER_KNOB_SIZE, MASTER_KNOB_STROKE},
+        widgets::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE, framed_selectable, master_volume},
     },
 };
 
@@ -171,14 +171,7 @@ pub(crate) fn patch_control_bar(
                 if prev.clicked() {
                     patch_mgr.refresh();
                     if let Some(name) = patch_mgr.adjacent_patch_name(-1).map(str::to_string) {
-                        load_patch_by_name(
-                            patch_mgr,
-                            engine,
-                            patch,
-                            edit_layer,
-                            &name,
-                            muted,
-                        );
+                        load_patch_by_name(patch_mgr, engine, patch, edit_layer, &name, muted);
                     }
                 }
                 prev.on_hover_text("Previous patch");
@@ -220,14 +213,7 @@ pub(crate) fn patch_control_bar(
                 if next.clicked() {
                     patch_mgr.refresh();
                     if let Some(name) = patch_mgr.adjacent_patch_name(1).map(str::to_string) {
-                        load_patch_by_name(
-                            patch_mgr,
-                            engine,
-                            patch,
-                            edit_layer,
-                            &name,
-                            muted,
-                        );
+                        load_patch_by_name(patch_mgr, engine, patch, edit_layer, &name, muted);
                     }
                 }
                 next.on_hover_text("Next patch");
@@ -290,8 +276,7 @@ pub(crate) fn patch_control_bar(
                             }
                         });
                         ui.data_mut(|data| {
-                            *data.get_temp_mut_or_default::<Option<usize>>(bank_id) =
-                                selected_bank
+                            *data.get_temp_mut_or_default::<Option<usize>>(bank_id) = selected_bank
                         });
 
                         ui.separator();
@@ -316,17 +301,14 @@ pub(crate) fn patch_control_bar(
                                 .max_height(PATCH_LOAD_POPUP_HEIGHT)
                                 .show(ui, |ui| {
                                     if selected_bank.is_none() {
-                                        if filter.is_empty() || filter.contains("reset")
-                                        {
+                                        if filter.is_empty() || filter.contains("reset") {
                                             if ui
                                                 .selectable_label(false, PATCH_RESET_LABEL)
                                                 .clicked()
                                             {
                                                 *patch = Patch::default();
                                                 *edit_layer = LayerId::A;
-                                                engine.load_program_respecting_mute(
-                                                    patch, muted,
-                                                );
+                                                engine.load_program_respecting_mute(patch, muted);
                                                 patch_mgr.set_loaded_patch("", patch);
                                                 ui.close();
                                             }
@@ -358,12 +340,7 @@ pub(crate) fn patch_control_bar(
                             if let Some(name) = selected_name {
                                 ui.close();
                                 load_patch_by_name(
-                                    patch_mgr,
-                                    engine,
-                                    patch,
-                                    edit_layer,
-                                    &name,
-                                    muted,
+                                    patch_mgr, engine, patch, edit_layer, &name, muted,
                                 );
                             } else if !filter.is_empty() || selected_bank.is_some() {
                                 let any_match = patch_mgr.patch_names.iter().any(|name| {

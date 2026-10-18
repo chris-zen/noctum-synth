@@ -1,20 +1,18 @@
 use eframe::egui;
 
 use synth_core::{
+    LayerPatch, PanModMode, ParamId,
     dsp::envelope::{
         DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS,
         DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
     },
     midi::prophet::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
-    LayerPatch, PanModMode, ParamId,
 };
 
 use crate::{
     engine::SynthEngineControl,
     ui::{
-        params::layout::{
-            apply_param, control_cell, fixed_panel_scroll, CONTROL_CELL_H,
-        },
+        params::layout::{CONTROL_CELL_H, apply_param, control_cell, fixed_panel_scroll},
         widgets::{format_seconds_display, param_knob_f32, param_knob_f32_custom},
     },
 };
@@ -154,7 +152,11 @@ pub(crate) fn amplifier_module(
                                     (PanModMode::Fixed, "Fixed"),
                                 ] {
                                     if ui
-                                        .selectable_value(&mut layer.amplifier.pan_mod_mode, mode, label)
+                                        .selectable_value(
+                                            &mut layer.amplifier.pan_mod_mode,
+                                            mode,
+                                            label,
+                                        )
                                         .clicked()
                                     {
                                         apply_param(

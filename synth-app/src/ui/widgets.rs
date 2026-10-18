@@ -2,11 +2,11 @@ use eframe::egui;
 use egui_knob::{Knob, KnobStyle};
 
 use synth_core::{
-    midi::prophet::{
-        cutoff_hz_to_raw, cutoff_raw_to_hz, key_track_from_raw, key_track_to_raw,
-        FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX, SHAPE_MOD_RAW_MAX, SHAPE_MOD_SCALE,
-    },
     ParamId, REV2_SHAPE_MOD_CENTER,
+    midi::prophet::{
+        FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX, SHAPE_MOD_RAW_MAX, SHAPE_MOD_SCALE,
+        cutoff_hz_to_raw, cutoff_raw_to_hz, key_track_from_raw, key_track_to_raw,
+    },
 };
 
 use crate::engine::SynthEngineControl;
@@ -33,16 +33,7 @@ pub fn param_knob_f32(
     param: ParamId,
     engine: &SynthEngineControl,
 ) {
-    param_knob_f32_offset(
-        ui,
-        label,
-        value,
-        range,
-        reset_value,
-        0.0,
-        param,
-        engine,
-    );
+    param_knob_f32_offset(ui, label, value, range, reset_value, 0.0, param, engine);
 }
 
 pub(crate) fn param_knob_f32_offset(
@@ -290,15 +281,7 @@ pub fn param_knob_bipolar(
     param: ParamId,
     engine: &SynthEngineControl,
 ) {
-    param_knob_f32(
-        ui,
-        label,
-        value,
-        -1.0..=1.0,
-        reset_value,
-        param,
-        engine,
-    );
+    param_knob_f32(ui, label, value, -1.0..=1.0, reset_value, param, engine);
 }
 
 pub fn param_knob_log_hz(

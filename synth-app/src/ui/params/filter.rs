@@ -1,22 +1,22 @@
 use eframe::egui;
 
 use synth_core::{
+    LayerPatch, ParamId,
     dsp::{
+        FilterType,
         envelope::{
             DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS,
             DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
         },
-        FilterType,
     },
     midi::prophet::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
-    LayerPatch, ParamId,
 };
 
 use crate::{
     engine::SynthEngineControl,
     ui::{
         params::layout::{
-            apply_param, control_cell, fixed_panel_scroll, CONTROL_CELL_H, CONTROL_CELL_W,
+            CONTROL_CELL_H, CONTROL_CELL_W, apply_param, control_cell, fixed_panel_scroll,
         },
         widgets::{
             format_seconds_display, framed_selectable, param_knob_bipolar, param_knob_f32,
@@ -197,11 +197,7 @@ pub(crate) fn filter_module(
     });
 }
 
-fn pole_toggle(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+fn pole_toggle(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
     let four_pole = layer.filter.poles >= 4;
     if framed_selectable(ui, four_pole, "4 Pole").clicked() {
         apply_param(

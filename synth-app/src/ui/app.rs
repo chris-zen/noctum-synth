@@ -7,8 +7,8 @@ use eframe::egui;
 use parking_lot::Mutex;
 
 use synth_core::{
-    dsp::{FilterType, SawMethod},
     BankId, LayerId, LayerTarget, OscillatorEngineType, Patch, SequencerFeedback,
+    dsp::{FilterType, SawMethod},
 };
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
     midi::{self, MidiInputManager},
     patch_store::PatchManager,
     ui::{
-        analysis::{self, config::AnalysisConfig, AnalysisState},
+        analysis::{self, AnalysisState, config::AnalysisConfig},
         params::{self, ParamsState},
         sequencer_view::SequencerViewState,
         settings_view::{self, AudioBaseline, MidiInputEntry},
@@ -218,7 +218,8 @@ impl App {
         self.config.filter_type = *self.filter_type.lock();
         self.config.muted = self.muted;
         self.config.input_enabled = self.engine.control.input_enabled();
-        self.config.settings.oscillator_engine_id = self.params_state.oscillator_engine.id().to_owned();
+        self.config.settings.oscillator_engine_id =
+            self.params_state.oscillator_engine.id().to_owned();
         self.config.settings.wavetable_bank_id = self.params_state.wavetable_bank.id().to_owned();
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
         self.config.save();
@@ -377,12 +378,7 @@ impl eframe::App for App {
         self.analysis_viewport.show_deferred(ctx, move |ui| {
             let mut state = analysis.lock();
             let mut selected_filter = filter_type.lock();
-            analysis::show(
-                ui,
-                &mut state,
-                &analysis_control,
-                &mut selected_filter,
-            );
+            analysis::show(ui, &mut state, &analysis_control, &mut selected_filter);
         });
 
         let sequencer_active = [LayerId::A, LayerId::B]

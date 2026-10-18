@@ -1,14 +1,12 @@
 use eframe::egui;
 
-use synth_core::{
-    DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource,
-};
+use synth_core::{DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource};
 
 use crate::{
     engine::SynthEngineControl,
     ui::{
         params::{
-            layout::{fixed_panel_scroll, module_panel_with_header, ModulePanelPart},
+            layout::{ModulePanelPart, fixed_panel_scroll, module_panel_with_header},
             state::ParamsState,
         },
         widgets::framed_selectable,
@@ -199,8 +197,7 @@ fn dedicated_mod_route_row(
         ui.add_space(8.0);
     } else if framed_selectable(ui, layer.mod_matrix.dedicated[index].enabled, "Enabled").clicked()
     {
-        layer.mod_matrix.dedicated[index].enabled =
-            !layer.mod_matrix.dedicated[index].enabled;
+        layer.mod_matrix.dedicated[index].enabled = !layer.mod_matrix.dedicated[index].enabled;
         changed = true;
     }
 
@@ -240,11 +237,7 @@ fn mod_slot_label_button(ui: &mut egui::Ui, layer: &mut LayerPatch, index: usize
     }
     false
 }
-fn dedicated_slot_label_button(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    index: usize,
-) -> bool {
+fn dedicated_slot_label_button(ui: &mut egui::Ui, layer: &mut LayerPatch, index: usize) -> bool {
     let enabled = layer.mod_matrix.dedicated[index].enabled;
     let label = DedicatedModSource::ALL[index].name();
     let mut button = egui::Button::new(label).frame_when_inactive(true);
@@ -341,8 +334,20 @@ fn mod_amount_control(ui: &mut egui::Ui, amount: &mut f32) -> bool {
 fn send_free_mod_route(layer: &mut LayerPatch, engine: &SynthEngineControl, index: usize) {
     let slot = layer.mod_matrix.free_slots[index];
     let route = ModRoute::Free(index);
-    layer.set_modulation(route, slot.enabled, slot.source, slot.destination, slot.amount);
-    engine.set_modulation(route, slot.enabled, slot.source, slot.destination, slot.amount);
+    layer.set_modulation(
+        route,
+        slot.enabled,
+        slot.source,
+        slot.destination,
+        slot.amount,
+    );
+    engine.set_modulation(
+        route,
+        slot.enabled,
+        slot.source,
+        slot.destination,
+        slot.amount,
+    );
 }
 
 fn send_dedicated_mod_route(layer: &mut LayerPatch, engine: &SynthEngineControl, index: usize) {

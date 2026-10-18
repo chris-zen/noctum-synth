@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::{LayerId, LayerMode, LayerPlaybackStatus, Patch, MAX_SPLIT_POINT};
+use synth_core::{LayerId, LayerMode, LayerPlaybackStatus, MAX_SPLIT_POINT, Patch};
 
 use crate::engine::SynthEngineControl;
 

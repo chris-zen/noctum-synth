@@ -12,6 +12,6 @@ mod patches;
 mod state;
 mod view;
 
+pub(crate) use layers::layer_control_bar;
 pub use state::ParamsState;
 pub use view::show;
-pub(crate) use layers::layer_control_bar;

@@ -4,8 +4,8 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 use synth_core::{
-    dsp::{SawMethod, Waveform},
     BankId, OscillatorEngineType, OscillatorPreview, WavetableSupportStatus,
+    dsp::{SawMethod, Waveform},
 };
 
 use crate::ui::analysis::spectrum::{self, SpectrumConfig};

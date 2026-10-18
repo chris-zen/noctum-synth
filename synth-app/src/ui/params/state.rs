@@ -1,12 +1,8 @@
 use synth_core::{
-    dsp::SawMethod,
-    BankId, EffectParams, EffectType, LayerPatch, OscillatorEngineType, ParamId,
+    BankId, EffectParams, EffectType, LayerPatch, OscillatorEngineType, ParamId, dsp::SawMethod,
 };
 
-use crate::{
-    engine::SynthEngineControl,
-    ui::params::layout::apply_param,
-};
+use crate::{engine::SynthEngineControl, ui::params::layout::apply_param};
 
 const EFFECT_TYPE_COUNT: usize = 13;
 

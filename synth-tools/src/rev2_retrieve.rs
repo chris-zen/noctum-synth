@@ -16,11 +16,7 @@ use synth_core::midi::rev2::{
 };
 use thiserror::Error;
 
-use crate::{
-    midi_io::MidiError,
-    rev2_banks::programs_per_bank,
-    sysex::SysexAssembler,
-};
+use crate::{midi_io::MidiError, rev2_banks::programs_per_bank, sysex::SysexAssembler};
 
 #[derive(Debug, Clone, Copy)]
 pub struct RetrieveOptions {
@@ -39,7 +35,9 @@ pub enum RetrieveError {
     MidiDisconnected,
     #[error("midi input queue overflow; incoming data was dropped")]
     InputOverflow,
-    #[error("received bank {actual_bank} program {actual_program}, expected bank {expected_bank} program {expected_program}")]
+    #[error(
+        "received bank {actual_bank} program {actual_program}, expected bank {expected_bank} program {expected_program}"
+    )]
     BankProgramMismatch {
         expected_bank: u8,
         expected_program: u8,
@@ -77,7 +75,9 @@ pub fn wait_for_program_data(
         if now >= deadline {
             return Err(RetrieveError::Timeout);
         }
-        let wait_for = deadline.saturating_duration_since(now).min(Duration::from_millis(50));
+        let wait_for = deadline
+            .saturating_duration_since(now)
+            .min(Duration::from_millis(50));
         match inbox.recv_timeout(wait_for) {
             Ok(chunk) => {
                 for message in assembler.push(&chunk) {
@@ -204,13 +204,14 @@ where
     for &bank in &options.banks {
         for &program in &options.programs {
             let mut request = [0_u8; REQUEST_PROGRAM_SYSEX_LEN];
-            let request_len = request::program_dump(bank, program, &mut request).map_err(
-                |error| BankRetrieveError::Request {
-                    bank,
-                    program,
-                    error,
-                },
-            )?;
+            let request_len =
+                request::program_dump(bank, program, &mut request).map_err(|error| {
+                    BankRetrieveError::Request {
+                        bank,
+                        program,
+                        error,
+                    }
+                })?;
             send(&request[..request_len])?;
 
             let message = wait_for_program_data(

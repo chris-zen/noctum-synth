@@ -142,7 +142,10 @@ pub fn format_compare_report(
         }
         lines.push("result: differ".to_string());
     } else {
-        lines.push(format!("mismatched bytes: {}", report.total_mismatched_bytes));
+        lines.push(format!(
+            "mismatched bytes: {}",
+            report.total_mismatched_bytes
+        ));
         for mismatch in &report.mismatches {
             lines.push(format_mismatch_line(mismatch));
         }
@@ -167,7 +170,7 @@ fn format_mismatch_line(mismatch: &SyxMismatch) -> String {
 mod tests {
     use synth_core::{Patch, midi::rev2::encode};
 
-    use super::{compare_rev2_syx, SyxCompareError};
+    use super::{SyxCompareError, compare_rev2_syx};
 
     fn encode_slot(bank: u8, program: u8) -> Vec<u8> {
         let mut message = vec![0_u8; synth_core::midi::rev2::PROGRAM_DATA_SYSEX_LEN];

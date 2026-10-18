@@ -2,10 +2,10 @@ use eframe::egui;
 use std::ops::Range;
 
 use synth_core::{
-    midi::clock::MidiClockMode, ClockDivision, GatedDestination, GatedSequencerMode, GatedStep,
-    LayerId, LayerPlaybackStatus, LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep,
-    PolyNote, PolyVelocity, SequenceClear, SequenceUpdate, SequencerFeedback,
-    SequencerRecordCommand, SequencerType,
+    ClockDivision, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerPlaybackStatus,
+    LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity,
+    SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SequencerType,
+    midi::clock::MidiClockMode,
 };
 
 use crate::{

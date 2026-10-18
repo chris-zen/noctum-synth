@@ -1,8 +1,8 @@
 use eframe::egui;
 
 use synth_core::{
-    dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     LayerPatch, LfoSyncDivision, ModDestination, ParamId,
+    dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
 };
 
 use crate::{
@@ -122,7 +122,12 @@ pub(crate) fn lfo_module(
                             layer.lfos[index].sync_division.index() as f32,
                         );
                     } else {
-                        apply_param(layer, engine, lfo_rate_param(index), layer.lfos[index].rate_hz);
+                        apply_param(
+                            layer,
+                            engine,
+                            lfo_rate_param(index),
+                            layer.lfos[index].rate_hz,
+                        );
                     }
                 }
                 param_toggle_sized(

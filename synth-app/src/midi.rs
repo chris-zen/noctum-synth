@@ -28,7 +28,6 @@ const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
 const MIDI_ECHO_TTL: Duration = Duration::from_secs(1);
 const MIDI_ECHO_CAPACITY: usize = 128;
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PortConnectionState {
     Connected,
@@ -81,7 +80,6 @@ pub(crate) fn midi_program_import_name(program: &ProgramData) -> Option<String> 
         ProgramData::P08(_) => None,
     }
 }
-
 
 pub struct MidiInputFlags {
     control: AtomicBool,

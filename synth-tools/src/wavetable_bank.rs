@@ -726,7 +726,7 @@ fn repository_root() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use ndarray::Array2;
-    use rustfft::{num_complex::Complex, FftPlanner};
+    use rustfft::{FftPlanner, num_complex::Complex};
     use tempfile::tempdir;
 
     use super::*;
@@ -821,9 +821,11 @@ mod tests {
         let derived = directory.path().join("derived");
         write_fixture(&derived, true);
         let error = build_bank(&request(&derived, &directory.path().join("output"))).unwrap_err();
-        assert!(error
-            .to_string()
-            .contains("incoherent adjacent training cycles"));
+        assert!(
+            error
+                .to_string()
+                .contains("incoherent adjacent training cycles")
+        );
     }
 
     fn request(derived: &Path, output: &Path) -> BankRequest {

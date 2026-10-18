@@ -1,23 +1,23 @@
 use eframe::egui;
 
 use synth_core::{
+    LayerPatch, ModDestination, ParamId,
     dsp::envelope::{
         DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS,
         DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
     },
     midi::prophet::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
-    LayerPatch, ModDestination, ParamId,
 };
 
 use crate::{
     engine::SynthEngineControl,
     ui::{
         params::layout::{
-            apply_param, control_cell, fixed_panel_scroll, CONTROL_CELL_H, CONTROL_CELL_W,
+            CONTROL_CELL_H, CONTROL_CELL_W, apply_param, control_cell, fixed_panel_scroll,
         },
         widgets::{
-            format_seconds_display, param_knob_bipolar, param_knob_f32, param_knob_f32_custom,
-            KNOB_SIZE,
+            KNOB_SIZE, format_seconds_display, param_knob_bipolar, param_knob_f32,
+            param_knob_f32_custom,
         },
     },
 };
@@ -156,11 +156,7 @@ pub(crate) fn auxiliary_envelope_module(
     });
 }
 
-fn aux_destination_cell(
-    ui: &mut egui::Ui,
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-) {
+fn aux_destination_cell(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
     ui.allocate_ui_with_layout(
         egui::vec2(DEST_CELL_W, CONTROL_CELL_H),
         egui::Layout::top_down(egui::Align::LEFT),
