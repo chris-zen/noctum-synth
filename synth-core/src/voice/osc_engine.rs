@@ -145,9 +145,9 @@ pub struct BlepEngine {
 
 #[cfg(feature = "osc-blep")]
 impl BlepEngine {
-    fn new(sample_rate: f32) -> Self {
+    fn new(sample_rate: f32, block_index: usize) -> Self {
         let method = default_blep_method();
-        let mut section = Oscillators::new(sample_rate);
+        let mut section = Oscillators::new_seeded(sample_rate, block_index);
         section.set_saw_method(method);
         Self { section, method }
     }
@@ -196,10 +196,14 @@ pub struct WavetableEngine {
 
 #[cfg(feature = "osc-wavetable")]
 impl WavetableEngine {
-    fn new(sample_rate: f32) -> Self {
+    fn new(sample_rate: f32, block_index: usize) -> Self {
         let bank = BankId::Monologue;
         Self {
-            section: Oscillators::new_wavetable(sample_rate, wavetable_banks::bank(bank)),
+            section: Oscillators::new_wavetable_seeded(
+                sample_rate,
+                wavetable_banks::bank(bank),
+                block_index,
+            ),
             bank,
         }
     }
@@ -253,12 +257,16 @@ macro_rules! broadcast {
 
 impl OscillatorEngines {
     pub fn new(sample_rate: f32) -> Self {
+        Self::new_seeded(sample_rate, 0)
+    }
+
+    pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         Self {
             selected: OscillatorEngineType::default_engine(),
             #[cfg(feature = "osc-blep")]
-            blep: BlepEngine::new(sample_rate),
+            blep: BlepEngine::new(sample_rate, block_index),
             #[cfg(feature = "osc-wavetable")]
-            wavetable: WavetableEngine::new(sample_rate),
+            wavetable: WavetableEngine::new(sample_rate, block_index),
         }
     }
 
@@ -351,10 +359,9 @@ impl OscillatorEngines {
     pub fn next(
         &mut self,
         modulation: OscillatorModulation,
-        shape_modulation: [f32; 2],
         context: &mut RenderContext<'_>,
     ) -> OscillatorsOutput {
-        selected!(self, next(modulation, shape_modulation, context))
+        selected!(self, next(modulation, context))
     }
 
     pub fn set_note_frequency(&mut self, frequency: WideF32) {
@@ -479,6 +486,10 @@ impl OscillatorEngines {
     pub fn set_slop(&mut self, value: f32) {
         broadcast!(self, set_slop(value));
     }
+
+    pub(crate) fn set_slop_lanes(&mut self, value: WideF32) {
+        broadcast!(self, set_slop_lanes(value));
+    }
 }
 
 /// Isolated single-oscillator renderer used by desktop analysis views.
@@ -533,7 +544,7 @@ impl OscillatorPreview {
 
     pub fn next_sample(&mut self, context: &mut RenderContext<'_>) -> f32 {
         self.engines
-            .next(OscillatorModulation::default(), [0.0; 2], context)
+            .next(OscillatorModulation::default(), context)
             .audio
             .to_array()[0]
     }
@@ -545,9 +556,9 @@ impl OscillatorPreview {
 
 #[cfg(test)]
 mod tests {
-    use super::{OscillatorEngineType, OscillatorEngines};
     #[cfg(feature = "osc-wavetable")]
     use super::{BankId, OscillatorPreview};
+    use super::{OscillatorEngineType, OscillatorEngines};
     #[cfg(feature = "osc-wavetable")]
     use crate::GlideMode;
     use crate::{
@@ -579,16 +590,8 @@ mod tests {
         for _ in 0..512 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
-            let reference = reference.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut reference_context,
-            );
-            let owned = owner.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut owner_context,
-            );
+            let reference = reference.next(OscillatorModulation::default(), &mut reference_context);
+            let owned = owner.next(OscillatorModulation::default(), &mut owner_context);
             assert_eq!(
                 reference.audio.to_array().map(f32::to_bits),
                 owned.audio.to_array().map(f32::to_bits)
@@ -610,16 +613,8 @@ mod tests {
         for _ in 0..127 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
-            let _ = reference.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut reference_context,
-            );
-            let _ = owner.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut owner_context,
-            );
+            let _ = reference.next(OscillatorModulation::default(), &mut reference_context);
+            let _ = owner.next(OscillatorModulation::default(), &mut owner_context);
         }
 
         reference.set_saw_method(crate::dsp::SawMethod::PolyBlep);
@@ -628,16 +623,8 @@ mod tests {
         for _ in 0..32 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
-            let expected = reference.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut reference_context,
-            );
-            let actual = owner.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut owner_context,
-            );
+            let expected = reference.next(OscillatorModulation::default(), &mut reference_context);
+            let actual = owner.next(OscillatorModulation::default(), &mut owner_context);
             assert_eq!(
                 expected.audio.to_array().map(f32::to_bits),
                 actual.audio.to_array().map(f32::to_bits),
@@ -662,16 +649,8 @@ mod tests {
         for _ in 0..127 {
             let mut reference_context = crate::create_render_context!();
             let mut changed_context = crate::create_render_context!();
-            let _ = reference.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut reference_context,
-            );
-            let _ = changed.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut changed_context,
-            );
+            let _ = reference.next(OscillatorModulation::default(), &mut reference_context);
+            let _ = changed.next(OscillatorModulation::default(), &mut changed_context);
         }
         changed.set_wavetable_bank(BankId::Prophet5);
         changed.set_wavetable_bank(BankId::Monologue);
@@ -679,16 +658,8 @@ mod tests {
         for _ in 0..32 {
             let mut reference_context = crate::create_render_context!();
             let mut changed_context = crate::create_render_context!();
-            let expected = reference.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut reference_context,
-            );
-            let actual = changed.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut changed_context,
-            );
+            let expected = reference.next(OscillatorModulation::default(), &mut reference_context);
+            let actual = changed.next(OscillatorModulation::default(), &mut changed_context);
             assert_eq!(
                 expected.audio.to_array().map(f32::to_bits),
                 actual.audio.to_array().map(f32::to_bits),
@@ -715,16 +686,8 @@ mod tests {
         for _ in 0..128 {
             let mut reference_context = crate::create_render_context!();
             let mut switched_context = crate::create_render_context!();
-            let _ = reference.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut reference_context,
-            );
-            let _ = switched.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut switched_context,
-            );
+            let _ = reference.next(OscillatorModulation::default(), &mut reference_context);
+            let _ = switched.next(OscillatorModulation::default(), &mut switched_context);
         }
 
         let pitch_before = switched.current_keyboard_semitones();
@@ -734,16 +697,8 @@ mod tests {
 
         let mut reference_context = crate::create_render_context!();
         let mut switched_context = crate::create_render_context!();
-        let expected = reference.next(
-            OscillatorModulation::default(),
-            [0.0; 2],
-            &mut reference_context,
-        );
-        let actual = switched.next(
-            OscillatorModulation::default(),
-            [0.0; 2],
-            &mut switched_context,
-        );
+        let expected = reference.next(OscillatorModulation::default(), &mut reference_context);
+        let actual = switched.next(OscillatorModulation::default(), &mut switched_context);
         assert_eq!(
             expected.audio.to_array().map(f32::to_bits),
             actual.audio.to_array().map(f32::to_bits),
@@ -772,7 +727,7 @@ mod tests {
         owner.note_on_with_glide(0, [72.0; WideF32::LANES], Some(48.0), true);
         let before = owner.osc1_frequency_hz().to_array()[0];
         let mut context = crate::create_render_context!();
-        let _ = owner.next(OscillatorModulation::default(), [0.0; 2], &mut context);
+        let _ = owner.next(OscillatorModulation::default(), &mut context);
         assert!(owner.osc1_frequency_hz().to_array()[0] > before);
     }
 
@@ -811,7 +766,7 @@ mod tests {
                 let mut preview_context = crate::create_render_context!();
                 let mut live_context = crate::create_render_context!();
                 let expected = live
-                    .next(OscillatorModulation::default(), [0.0; 2], &mut live_context)
+                    .next(OscillatorModulation::default(), &mut live_context)
                     .audio
                     .to_array()[0];
                 let actual = preview.next_sample(&mut preview_context);
@@ -882,8 +837,14 @@ mod tests {
     #[test]
     fn compiled_banks_report_domain_status_across_captured_midi() {
         for (bank_id, max_hz) in [
-            (BankId::Monologue, crate::MONOLOGUE_WAVETABLE_BANK_PROFILE.saw_max_hz),
-            (BankId::Prophet5, crate::PROPHET5_WAVETABLE_BANK_PROFILE.saw_max_hz),
+            (
+                BankId::Monologue,
+                crate::MONOLOGUE_WAVETABLE_BANK_PROFILE.saw_max_hz,
+            ),
+            (
+                BankId::Prophet5,
+                crate::PROPHET5_WAVETABLE_BANK_PROFILE.saw_max_hz,
+            ),
         ] {
             let mut preview = OscillatorPreview::new(
                 48_000.0,
@@ -961,16 +922,8 @@ mod tests {
         for _ in 0..512 {
             let mut monologue_context = crate::create_render_context!();
             let mut prophet5_context = crate::create_render_context!();
-            let first = monologue.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut monologue_context,
-            );
-            let second = prophet5.next(
-                OscillatorModulation::default(),
-                [0.0; 2],
-                &mut prophet5_context,
-            );
+            let first = monologue.next(OscillatorModulation::default(), &mut monologue_context);
+            let second = prophet5.next(OscillatorModulation::default(), &mut prophet5_context);
             maximum_difference = maximum_difference
                 .max((first.audio.to_array()[0] - second.audio.to_array()[0]).abs());
         }

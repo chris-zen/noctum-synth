@@ -1,9 +1,12 @@
 //! Pitch-conditioned measured wavetable oscillator used by the live engine and research tools.
 
 use crate::{
+    REV2_SHAPE_MOD_CENTER,
     dsp::{
         Waveform, WavetableSupportStatus,
-        analog_oscillator::{EngineOscillator, OscillatorStep, pulse_width_from_shape, shape_mod_offset},
+        analog_oscillator::{
+            EngineOscillator, OscillatorStep, pulse_width_from_shape, shape_mod_offset,
+        },
         blep::{table_blep_post_step_correction_lane, table_points_per_side_lane},
         wavetable_bank::{WavetableBank, WavetableTableOscillator},
     },
@@ -31,13 +34,13 @@ pub(crate) struct LiveWavetable {
     pitch_grid_refresh_countdown: u8,
     pitch_grid_dirty: bool,
     waveform: Waveform,
-    shape: f32,
+    shape: WideF32,
 }
 
 impl LiveWavetable {
-    pub(crate) fn new(bank: WavetableBank, sample_rate: f32) -> Self {
+    pub(crate) fn new_seeded(bank: WavetableBank, sample_rate: f32, seed_salt: u32) -> Self {
         Self {
-            baseline: EngineOscillator::new_engine(sample_rate),
+            baseline: EngineOscillator::new_engine_seeded(sample_rate, seed_salt),
             measured: core::array::from_fn(|_| WavetableTableOscillator::new(bank, sample_rate)),
             measured_secondary: core::array::from_fn(|_| {
                 WavetableTableOscillator::new(bank, sample_rate)
@@ -53,7 +56,7 @@ impl LiveWavetable {
             pitch_grid_refresh_countdown: 0,
             pitch_grid_dirty: false,
             waveform: Waveform::Saw,
-            shape: 0.0,
+            shape: WideF32::splat(REV2_SHAPE_MOD_CENTER),
         }
     }
 
@@ -113,9 +116,9 @@ impl LiveWavetable {
         }
     }
 
-    pub(crate) fn set_shape(&mut self, shape: f32) {
-        self.shape = shape.clamp(0.0, 1.0);
-        self.baseline.set_shape(shape);
+    pub(crate) fn set_shape_lanes(&mut self, shape: WideF32) {
+        self.shape = shape.clamp(WideF32::ZERO, WideF32::splat(1.0));
+        self.baseline.set_shape_lanes(self.shape);
     }
 
     pub(crate) fn set_enabled(&mut self, enabled: bool) {
@@ -123,9 +126,9 @@ impl LiveWavetable {
         self.baseline.set_enabled(enabled);
     }
 
-    pub(crate) fn set_slop_amount(&mut self, amount: f32) {
-        self.baseline.set_slop_amount(amount);
-        self.slop_enabled = amount > 0.0;
+    pub(crate) fn set_slop_lanes(&mut self, amount: WideF32) {
+        self.baseline.set_slop_lanes(amount);
+        self.slop_enabled = amount.max(WideF32::ZERO) != WideF32::ZERO;
         self.update_measured_frequencies(self.baseline.frequency_hz(), true);
         self.pitch_grid_dirty = false;
         self.pitch_grid_refresh_countdown = if self.slop_enabled {
@@ -188,10 +191,11 @@ impl LiveWavetable {
     }
 
     fn measured_sample_at_phase(&self, lane: usize, phase: f32) -> f32 {
+        let shape = self.shape.to_array()[lane];
         match self.waveform {
             Waveform::Saw | Waveform::Triangle => {
                 let raw = self.measured[lane].sample_at_phase(phase);
-                let offset = shape_mod_offset(self.shape);
+                let offset = shape_mod_offset(shape);
                 let amount = offset.abs();
                 if amount == 0.0 {
                     raw
@@ -203,17 +207,17 @@ impl LiveWavetable {
             Waveform::SawTri => {
                 let saw = self.measured[lane].sample_at_phase(phase);
                 let triangle = self.measured_secondary[lane].sample_at_phase(phase);
-                saw + (triangle - saw) * self.shape
+                saw + (triangle - saw) * shape
             }
             Waveform::Pulse => {
                 let measured_pulse = self.measured[lane].sample_at_phase(phase);
-                let width = pulse_width_from_shape(self.shape);
+                let width = pulse_width_from_shape(shape);
                 let first = self.measured_secondary[lane].sample_at_phase(phase);
                 let shifted = self.measured_secondary[lane].sample_at_phase(phase + width);
                 let half_shifted = self.measured_secondary[lane].sample_at_phase(phase + 0.5);
                 let pwm = shifted - first - (width * 2.0 - 1.0);
                 let generated_half = half_shifted - first;
-                let character_amount = 1.0 - shape_mod_offset(self.shape).abs();
+                let character_amount = 1.0 - shape_mod_offset(shape).abs();
                 pwm + (measured_pulse - generated_half) * character_amount
             }
         }
@@ -265,26 +269,27 @@ impl LiveWavetable {
             self.pitch_grid_refresh_countdown = PITCH_GRID_REFRESH_SAMPLES - 1;
         }
         let mut output = step.output.to_array();
+        let shapes = self.shape.to_array();
         for lane in 0..WideF32::LANES {
             let sync_correction = self.take_sync_correction(lane);
             if self.measured_lanes[lane] {
                 let measured = match self.waveform {
                     Waveform::Saw | Waveform::Triangle => {
-                        let value = self.measured[lane].next_shaped_sample(self.shape);
+                        let value = self.measured[lane].next_shaped_sample(shapes[lane]);
                         self.measured_secondary[lane].advance_phase_only();
                         value
                     }
                     Waveform::SawTri => {
                         let saw = self.measured[lane].next_sample();
                         let triangle = self.measured_secondary[lane].next_sample();
-                        saw + (triangle - saw) * self.shape
+                        saw + (triangle - saw) * shapes[lane]
                     }
                     Waveform::Pulse => {
                         let measured_pulse = self.measured[lane].next_sample();
-                        let width = pulse_width_from_shape(self.shape);
+                        let width = pulse_width_from_shape(shapes[lane]);
                         let (pwm, generated_half) =
                             self.measured_secondary[lane].next_pwm_from_saw(width);
-                        let character_amount = 1.0 - shape_mod_offset(self.shape).abs();
+                        let character_amount = 1.0 - shape_mod_offset(shapes[lane]).abs();
                         pwm + (measured_pulse - generated_half) * character_amount
                     }
                 };
@@ -376,7 +381,7 @@ mod tests {
 
     #[test]
     fn measured_live_source_renders_supported_lanes_and_falls_back_safely() {
-        let mut source = LiveWavetable::new(constant_measured_bank(), 48_000.0);
+        let mut source = LiveWavetable::new_seeded(constant_measured_bank(), 48_000.0, 0);
         source.set_waveform(Waveform::Triangle);
         source.set_frequency(WideF32::splat(220.0));
         let mut context = crate::create_render_context!();
@@ -390,7 +395,7 @@ mod tests {
         );
 
         source.set_waveform(Waveform::Pulse);
-        source.set_shape(0.0);
+        source.set_shape_lanes(WideF32::splat(0.0));
         let mut context = crate::create_render_context!();
         let neutral_pulse = source.next(&mut context).output.to_array();
         assert!(
@@ -398,7 +403,7 @@ mod tests {
                 .iter()
                 .all(|sample| (*sample - 0.25).abs() < 1.0e-6)
         );
-        source.set_shape(1.0);
+        source.set_shape_lanes(WideF32::splat(1.0));
         let mut context = crate::create_render_context!();
         let narrow_pulse = source.next(&mut context).output.to_array();
         assert!(
@@ -426,13 +431,13 @@ mod tests {
     #[test]
     fn measured_live_source_applies_slop_to_the_audible_phase() {
         let bank = ramp_measured_bank();
-        let mut stable = LiveWavetable::new(bank, 48_000.0);
-        let mut sloppy = LiveWavetable::new(bank, 48_000.0);
+        let mut stable = LiveWavetable::new_seeded(bank, 48_000.0, 0);
+        let mut sloppy = LiveWavetable::new_seeded(bank, 48_000.0, 0);
         for source in [&mut stable, &mut sloppy] {
             source.set_waveform(Waveform::Saw);
             source.set_frequency(WideF32::splat(220.0));
         }
-        sloppy.set_slop_amount(1.0);
+        sloppy.set_slop_lanes(WideF32::splat(1.0));
         for lane in 0..WideF32::LANES {
             stable.trigger_lane(lane, true);
             sloppy.trigger_lane(lane, true);
@@ -465,8 +470,8 @@ mod tests {
 
     #[test]
     fn set_frequency_after_slop_init_does_not_defer_pitch_grid() {
-        let mut source = LiveWavetable::new(ramp_measured_bank(), 48_000.0);
-        source.set_slop_amount(0.0);
+        let mut source = LiveWavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0);
+        source.set_slop_lanes(WideF32::splat(0.0));
         source.set_waveform(Waveform::Saw);
         let before = source.measured[0].pitch_grid_refreshes_for_test();
         source.set_frequency(WideF32::splat(1_244.5));
@@ -494,10 +499,10 @@ mod tests {
 
     #[test]
     fn slop_updates_phase_increment_per_sample_but_pitch_grid_at_control_rate() {
-        let mut source = LiveWavetable::new(ramp_measured_bank(), 48_000.0);
+        let mut source = LiveWavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0);
         source.set_waveform(Waveform::Saw);
         source.set_frequency(WideF32::splat(220.0));
-        source.set_slop_amount(1.0);
+        source.set_slop_lanes(WideF32::splat(1.0));
         let initial_refreshes = source.measured[0].pitch_grid_refreshes_for_test();
 
         for _ in 0..256 {
@@ -520,7 +525,7 @@ mod tests {
 
     #[test]
     fn glide_updates_mips_per_sample_but_pitch_grid_at_control_rate() {
-        let mut source = LiveWavetable::new(ramp_measured_bank(), 48_000.0);
+        let mut source = LiveWavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0);
         source.set_waveform(Waveform::Saw);
         source.set_frequency(WideF32::splat(110.0));
         let initial_refreshes = source.measured[0].pitch_grid_refreshes_for_test();

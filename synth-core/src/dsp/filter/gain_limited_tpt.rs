@@ -4,7 +4,7 @@ use crate::{
     dsp::filter::{
         FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
     },
-    math::{F32, WideF32},
+    math::{F32, WideF32, uniform_lane_value},
 };
 
 const TWO_POLE_MAX_RESONANCE: f32 = 1.9;
@@ -31,15 +31,6 @@ const SELF_OSC_COLOR_B2: f32 = 0.014912;
 const SELF_OSC_COLOR_B3: f32 = -0.00434;
 const SELF_OSC_COLOR_B4: f32 = 0.000288;
 const SELF_OSC_COLOR_B5: f32 = -0.00024;
-
-#[inline(always)]
-fn uniform_lane_value(value: WideF32) -> Option<f32> {
-    let lanes = value.to_array();
-    lanes[1..]
-        .iter()
-        .all(|lane| lane.to_bits() == lanes[0].to_bits())
-        .then_some(lanes[0])
-}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct StaticCoefficientCache {

@@ -91,10 +91,13 @@ The four LFOs share the same control model:
 | Depth | Set its intensity. |
 | Destination | Select the parameter the LFO controls. |
 | Clock sync | Lock modulation frequency to BPM, Clock Divide, and the selected step ratio. |
-| Key sync | Restart the LFO with a new first-held note. |
+| Key sync | Restart the LFO on each voice that starts a note. |
 
-When key sync is on, the LFO restarts when playing begins from silence; adding a
-note while another is held does not restart the shared phase.
+Every voice has its own copy of each LFO. When key sync is on, a voice restarts
+its LFO phase when it starts a note; voices that keep playing are unaffected, so
+chords and overlapping notes each follow their own cycle. Modulation that
+targets an LFO's rate or amount, and every other voice-level destination, is
+also evaluated per voice.
 
 The synchronized ratios are 32, 16, 8, 6, 4, 3, 2, 1.5, 1, 2/3, 1/2, 1/3,
 1/4, 1/6, 1/8, and 1/16 step. Each LFO remembers its free-running hertz value

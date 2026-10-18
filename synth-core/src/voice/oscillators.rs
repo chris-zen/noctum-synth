@@ -5,7 +5,10 @@ use crate::dsp::analog_oscillator::{EngineOscillator, OscillatorStep};
 use crate::dsp::live_wavetable::LiveWavetable;
 use crate::{
     GlideMode, ParamId, REV2_SHAPE_MOD_CENTER,
-    dsp::{SawMethod, Waveform, analog_sub_oscillator::AnalogSubOscillator, noise::WhiteNoise},
+    dsp::{
+        SawMethod, Waveform, analog_sub_oscillator::AnalogSubOscillator, noise::WhiteNoise,
+        rng::seed_salt,
+    },
     math::{F32, WideF32},
     patch::{LayerPatch, OscillatorPatch},
     profiling::{RenderContext, RenderStage},
@@ -45,14 +48,17 @@ const MIN_GLIDE_SECONDS: f32 = 0.001;
 const MAX_GLIDE_SECONDS: f32 = 2.0;
 const MIDI_GLIDE_STEP: f32 = 1.0 / 127.0;
 const GLIDE_PITCH_SCALE: f32 = 65_536.0;
+const OSC1_SEED_ROLE: usize = 0;
+const OSC2_SEED_ROLE: usize = 1;
+const NOISE_SEED_ROLE: usize = 0;
 
 trait VoiceOscillatorSource {
     fn set_waveform(&mut self, waveform: Waveform);
-    fn set_shape(&mut self, shape: f32);
+    fn set_shape_lanes(&mut self, shape: WideF32);
     fn set_enabled(&mut self, enabled: bool);
     fn set_frequency(&mut self, frequency: WideF32);
     fn frequency_hz(&self) -> WideF32;
-    fn set_slop_amount(&mut self, amount: f32);
+    fn set_slop_lanes(&mut self, amount: WideF32);
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool);
     fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32);
     fn next(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep;
@@ -63,8 +69,8 @@ impl VoiceOscillatorSource for EngineOscillator {
         self.set_waveform(waveform);
     }
 
-    fn set_shape(&mut self, shape: f32) {
-        self.set_shape(shape);
+    fn set_shape_lanes(&mut self, shape: WideF32) {
+        self.set_shape_lanes(shape);
     }
 
     fn set_enabled(&mut self, enabled: bool) {
@@ -79,8 +85,8 @@ impl VoiceOscillatorSource for EngineOscillator {
         self.frequency_hz()
     }
 
-    fn set_slop_amount(&mut self, amount: f32) {
-        self.set_slop_amount(amount);
+    fn set_slop_lanes(&mut self, amount: WideF32) {
+        self.set_slop_lanes(amount);
     }
 
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
@@ -102,8 +108,8 @@ impl VoiceOscillatorSource for LiveWavetable {
         self.set_waveform(waveform);
     }
 
-    fn set_shape(&mut self, shape: f32) {
-        self.set_shape(shape);
+    fn set_shape_lanes(&mut self, shape: WideF32) {
+        self.set_shape_lanes(shape);
     }
 
     fn set_enabled(&mut self, enabled: bool) {
@@ -118,8 +124,8 @@ impl VoiceOscillatorSource for LiveWavetable {
         self.frequency_hz()
     }
 
-    fn set_slop_amount(&mut self, amount: f32) {
-        self.set_slop_amount(amount);
+    fn set_slop_lanes(&mut self, amount: WideF32) {
+        self.set_slop_lanes(amount);
     }
 
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
@@ -175,16 +181,28 @@ pub struct Oscillators<Source = EngineOscillator> {
     params: OscillatorsParams,
     glide: [GlideState; 2],
     last_frequency_modulation: [WideF32; 2],
-    last_shape_modulation: [f32; 2],
+    last_shape_modulation: [WideF32; 2],
     sample_rate: f32,
 }
 
 impl Oscillators<EngineOscillator> {
+    #[cfg(test)]
     pub fn new(sample_rate: f32) -> Self {
+        Self::new_seeded(sample_rate, 0)
+    }
+
+    pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         Self::with_sources(
             sample_rate,
-            EngineOscillator::new_engine(sample_rate),
-            EngineOscillator::new_engine(sample_rate),
+            EngineOscillator::new_engine_seeded(
+                sample_rate,
+                seed_salt(block_index, OSC1_SEED_ROLE),
+            ),
+            EngineOscillator::new_engine_seeded(
+                sample_rate,
+                seed_salt(block_index, OSC2_SEED_ROLE),
+            ),
+            WhiteNoise::new_seeded(seed_salt(block_index, NOISE_SEED_ROLE)),
         )
     }
 
@@ -196,11 +214,16 @@ impl Oscillators<EngineOscillator> {
 
 #[cfg(feature = "osc-wavetable")]
 impl Oscillators<LiveWavetable> {
-    pub fn new_wavetable(sample_rate: f32, bank: crate::dsp::WavetableBank) -> Self {
+    pub fn new_wavetable_seeded(
+        sample_rate: f32,
+        bank: crate::dsp::WavetableBank,
+        block_index: usize,
+    ) -> Self {
         Self::with_sources(
             sample_rate,
-            LiveWavetable::new(bank, sample_rate),
-            LiveWavetable::new(bank, sample_rate),
+            LiveWavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC1_SEED_ROLE)),
+            LiveWavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC2_SEED_ROLE)),
+            WhiteNoise::new_seeded(seed_salt(block_index, NOISE_SEED_ROLE)),
         )
     }
 
@@ -216,16 +239,16 @@ impl Oscillators<LiveWavetable> {
 
 #[allow(private_bounds)]
 impl<Source: VoiceOscillatorSource> Oscillators<Source> {
-    fn with_sources(sample_rate: f32, osc1: Source, osc2: Source) -> Self {
+    fn with_sources(sample_rate: f32, osc1: Source, osc2: Source, noise: WhiteNoise) -> Self {
         let mut oscillators = Self {
             osc1,
             osc2,
             sub_osc: AnalogSubOscillator::default(),
-            noise: WhiteNoise::default(),
+            noise,
             params: OscillatorsParams::default(),
             glide: [GlideState::default(); 2],
             last_frequency_modulation: [WideF32::ZERO; 2],
-            last_shape_modulation: [0.0; 2],
+            last_shape_modulation: [WideF32::ZERO; 2],
             sample_rate,
         };
         oscillators.apply_params_without_frequency();
@@ -264,7 +287,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
 
         // The dormant source did not receive the latest per-sample shape
         // modulation. Force the first rendered sample to apply it.
-        self.last_shape_modulation = [f32::NAN; 2];
+        self.last_shape_modulation = [WideF32::splat(f32::NAN); 2];
     }
 
     pub fn apply_params(&mut self, patch: &LayerPatch) {
@@ -365,14 +388,14 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         self.params.osc1.waveform = waveform;
         self.osc1.set_waveform(waveform);
         apply_shape_mod(&mut self.osc1, &self.params.osc1);
-        self.last_shape_modulation[0] = 0.0;
+        self.last_shape_modulation[0] = WideF32::ZERO;
     }
 
     pub fn set_osc2_waveform(&mut self, waveform: Waveform) {
         self.params.osc2.waveform = waveform;
         self.osc2.set_waveform(waveform);
         apply_shape_mod(&mut self.osc2, &self.params.osc2);
-        self.last_shape_modulation[1] = 0.0;
+        self.last_shape_modulation[1] = WideF32::ZERO;
     }
 
     pub fn set_osc1_frequency_semitones(&mut self, semitones: f32) {
@@ -398,13 +421,13 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     pub fn set_osc1_shape_mod(&mut self, shape_mod: f32) {
         self.params.osc1.shape_mod = shape_mod.clamp(0.0, 1.0);
         apply_shape_mod(&mut self.osc1, &self.params.osc1);
-        self.last_shape_modulation[0] = 0.0;
+        self.last_shape_modulation[0] = WideF32::ZERO;
     }
 
     pub fn set_osc2_shape_mod(&mut self, shape_mod: f32) {
         self.params.osc2.shape_mod = shape_mod.clamp(0.0, 1.0);
         apply_shape_mod(&mut self.osc2, &self.params.osc2);
-        self.last_shape_modulation[1] = 0.0;
+        self.last_shape_modulation[1] = WideF32::ZERO;
     }
 
     pub fn set_osc1_note_reset(&mut self, note_reset: bool) {
@@ -477,8 +500,12 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
 
     pub fn set_slop(&mut self, slop: f32) {
         self.params.osc_slop = slop.clamp(0.0, 1.0);
-        self.osc1.set_slop_amount(self.params.osc_slop);
-        self.osc2.set_slop_amount(self.params.osc_slop);
+        self.set_slop_lanes(WideF32::splat(self.params.osc_slop));
+    }
+
+    pub(crate) fn set_slop_lanes(&mut self, slop: WideF32) {
+        self.osc1.set_slop_lanes(slop);
+        self.osc2.set_slop_lanes(slop);
     }
 
     pub fn set_note_frequency(&mut self, note_frequency_hz: WideF32) {
@@ -691,7 +718,6 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     pub fn next(
         &mut self,
         modulation: OscillatorModulation,
-        shape_modulation: [f32; 2],
         ctx: &mut RenderContext<'_>,
     ) -> OscillatorsOutput {
         crate::profiler_begin!(ctx, RenderStage::OscillatorControl);
@@ -703,13 +729,18 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
             self.update_frequencies_modulated(frequency_modulation[0], frequency_modulation[1]);
         }
 
+        let shape_modulation = [modulation.osc1_shape, modulation.osc2_shape];
         if shape_modulation[0] != self.last_shape_modulation[0] {
-            self.osc1
-                .set_shape((self.params.osc1.shape_mod + shape_modulation[0]).clamp(0.0, 1.0));
+            self.osc1.set_shape_lanes(modulated_shape(
+                self.params.osc1.shape_mod,
+                shape_modulation[0],
+            ));
         }
         if shape_modulation[1] != self.last_shape_modulation[1] {
-            self.osc2
-                .set_shape((self.params.osc2.shape_mod + shape_modulation[1]).clamp(0.0, 1.0));
+            self.osc2.set_shape_lanes(modulated_shape(
+                self.params.osc2.shape_mod,
+                shape_modulation[1],
+            ));
         }
         self.last_shape_modulation = shape_modulation;
         crate::profiler_end!(ctx, RenderStage::OscillatorControl);
@@ -902,7 +933,11 @@ impl Default for OscillatorParams {
 
 fn apply_shape_mod(osc: &mut impl VoiceOscillatorSource, params: &OscillatorParams) {
     let shape_mod = params.shape_mod.clamp(0.0, 1.0);
-    osc.set_shape(shape_mod);
+    osc.set_shape_lanes(WideF32::splat(shape_mod));
+}
+
+fn modulated_shape(shape_mod: f32, modulation: WideF32) -> WideF32 {
+    (WideF32::splat(shape_mod) + modulation).clamp(WideF32::ZERO, WideF32::splat(1.0))
 }
 
 fn oscillator_frequency(
@@ -962,20 +997,12 @@ mod tests {
 
     const SAMPLE_RATE: f32 = 44_100.0;
 
-    fn scalar_shape_modulation(modulation: OscillatorModulation) -> [f32; 2] {
-        [
-            modulation.osc1_shape.reduce_mean(),
-            modulation.osc2_shape.reduce_mean(),
-        ]
-    }
-
     fn next(
         oscillators: &mut Oscillators,
         modulation: OscillatorModulation,
     ) -> super::OscillatorsOutput {
-        let shape_modulation = scalar_shape_modulation(modulation);
         let mut ctx = crate::create_render_context!();
-        oscillators.next(modulation, shape_modulation, &mut ctx)
+        oscillators.next(modulation, &mut ctx)
     }
 
     fn settle(oscillators: &mut Oscillators, frames: usize) {
@@ -1502,7 +1529,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_shape_modulation_averages_across_lanes() {
+    fn runtime_shape_modulation_matches_shape_param() {
         let frequency = WideF32::splat(110.0);
         let period = (SAMPLE_RATE / 110.0).round() as usize;
 
@@ -1531,7 +1558,7 @@ mod tests {
 
         assert!(
             (param_only - modulated).abs() < 0.05,
-            "shape param 0.5 and +0.5 lane modulation should match, got {param_only} vs {modulated}"
+            "shape param 0.5 and +0.5 modulation should match, got {param_only} vs {modulated}"
         );
     }
 
@@ -1604,5 +1631,59 @@ mod tests {
             freq_after_many < max_target,
             "frequency {freq_after_many} must not overshoot target (72 semitones)"
         );
+    }
+
+    #[test]
+    fn shape_modulation_is_applied_per_lane() {
+        if WideF32::LANES < 2 {
+            return;
+        }
+        let period = (SAMPLE_RATE / 110.0).round() as usize;
+        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        oscillators.set_osc1_waveform(Waveform::Pulse);
+        oscillators.set_osc1_shape_mod(0.0);
+        oscillators.set_note_frequency(WideF32::splat(110.0));
+
+        let mut modulation = OscillatorModulation::default();
+        modulation.osc1_shape =
+            WideF32::new(core::array::from_fn(
+                |lane| {
+                    if lane == 0 { 0.0 } else { 0.9 }
+                },
+            ));
+
+        let mut positive = [0usize; WideF32::LANES];
+        for _ in 0..period {
+            let output = next(&mut oscillators, modulation);
+            for (lane, sample) in output.osc1.to_array().into_iter().enumerate() {
+                positive[lane] += usize::from(sample > 0.0);
+            }
+        }
+
+        assert!(
+            positive[1] > positive[0] + period / 10,
+            "lane 1 should follow its own shape modulation, got {positive:?} over {period}"
+        );
+    }
+
+    #[test]
+    fn slop_lanes_leave_the_base_slop_parameter_untouched() {
+        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        oscillators.set_slop(0.25);
+        oscillators.set_slop_lanes(WideF32::splat(0.75));
+        assert_eq!(oscillators.params().osc_slop, 0.25);
+    }
+
+    #[test]
+    fn oscillator_seed_roles_decorrelate_noise_across_blocks() {
+        let mut first = Oscillators::new_seeded(SAMPLE_RATE, 0);
+        let mut second = Oscillators::new_seeded(SAMPLE_RATE, 1);
+        for oscillators in [&mut first, &mut second] {
+            oscillators.set_noise(1.0);
+        }
+
+        let first_noise = next(&mut first, OscillatorModulation::default()).noise;
+        let second_noise = next(&mut second, OscillatorModulation::default()).noise;
+        assert!(first_noise != second_noise);
     }
 }

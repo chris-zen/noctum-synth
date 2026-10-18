@@ -1,6 +1,9 @@
 use crate::{
     ParamId,
-    dsp::{DEFAULT_PARAMETER_SMOOTHING_SECONDS, parameter_smoother::ParameterSmoother},
+    dsp::{
+        DEFAULT_PARAMETER_SMOOTHING_SECONDS,
+        parameter_smoother::{ParameterSmoother, WideParameterSmoother},
+    },
     math::WideF32,
     patch::AmplifierParams,
 };
@@ -8,7 +11,7 @@ use crate::{
 pub struct Amplifier {
     envelope: crate::dsp::envelope::DadsrEnvelope,
     initial_level: ParameterSmoother,
-    env_amount: ParameterSmoother,
+    env_amount: WideParameterSmoother,
     velocity_amount: ParameterSmoother,
 }
 
@@ -21,7 +24,7 @@ impl Amplifier {
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
             ),
-            env_amount: ParameterSmoother::new(
+            env_amount: WideParameterSmoother::new(
                 0.0,
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
@@ -103,11 +106,21 @@ impl Amplifier {
     }
 
     pub fn set_env_amount(&mut self, amount: f32) {
-        self.env_amount.set_target(amount.clamp(0.0, 1.0));
+        self.env_amount.set_target_all(amount.clamp(0.0, 1.0));
+    }
+
+    pub fn set_env_amount_lanes(&mut self, amount: WideF32) {
+        self.env_amount
+            .set_target_lanes(amount.clamp(WideF32::ZERO, WideF32::splat(1.0)));
     }
 
     fn snap_env_amount(&mut self, amount: f32) {
-        self.env_amount.snap(amount.clamp(0.0, 1.0));
+        self.env_amount.snap_all(amount.clamp(0.0, 1.0));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn env_amount(&self) -> WideF32 {
+        self.env_amount.target()
     }
 
     pub fn shutdown_lane(&mut self, lane: usize, seconds: f32) {
@@ -130,8 +143,16 @@ impl Amplifier {
         self.envelope.set_attack_seconds(seconds);
     }
 
+    pub fn set_attack_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_attack_seconds_lane(lane, seconds);
+    }
+
     pub fn set_decay_seconds(&mut self, seconds: f32) {
         self.envelope.set_decay_seconds(seconds);
+    }
+
+    pub fn set_decay_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_decay_seconds_lane(lane, seconds);
     }
 
     pub fn set_sustain_level(&mut self, sustain: f32) {
@@ -142,6 +163,15 @@ impl Amplifier {
         self.envelope.set_release_seconds(seconds);
     }
 
+    pub fn set_release_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_release_seconds_lane(lane, seconds);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn attack_seconds(&self, lane: usize) -> f32 {
+        self.envelope.attack_seconds(lane)
+    }
+
     /// Computes the Rev2 VCA control signal.
     ///
     /// `Velocity Amount` modulates (adds to) `VCA Envelope Amount`; it is not a
@@ -150,7 +180,7 @@ impl Amplifier {
     /// [Prophet Rev2 User's Guide](https://www.sequential.com/wp-content/uploads/2021/02/Prophet-Rev2-Users-Guide-1.2.4.pdf#page=35).
     pub fn gain(&self, amp_env: WideF32, velocities: WideF32, amp_modulation: WideF32) -> WideF32 {
         let velocity_amount = self.velocity_amount.value();
-        let effective_env_amount = (WideF32::splat(self.env_amount.value())
+        let effective_env_amount = (self.env_amount.value()
             + velocities.clamp(WideF32::ZERO, WideF32::splat(1.0))
                 * WideF32::splat(velocity_amount))
         .clamp(WideF32::ZERO, WideF32::splat(1.0));

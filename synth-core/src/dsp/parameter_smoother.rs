@@ -130,6 +130,14 @@ impl WideParameterSmoother {
         self.coefficient = WideF32::splat(coeff);
     }
 
+    pub fn set_target_all(&mut self, target: f32) {
+        self.target = WideF32::splat(target);
+    }
+
+    pub fn set_target_lanes(&mut self, target: WideF32) {
+        self.target = target;
+    }
+
     pub fn set_target_lane(&mut self, lane: usize, target: f32) {
         self.target = self.target.replace_lane(lane, target);
     }
@@ -229,5 +237,16 @@ mod tests {
         assert_eq!(smoother.value().to_array()[2], 0.9);
         assert_eq!(smoother.target().to_array()[2], 0.9);
         assert_eq!(smoother.value().to_array()[0], 0.25);
+    }
+
+    #[test]
+    fn wide_target_setters_cover_all_lanes_or_each_lane() {
+        let mut smoother = WideParameterSmoother::new(0.0, 44_100.0, 0.005);
+        smoother.set_target_all(0.5);
+        assert_eq!(smoother.target(), WideF32::splat(0.5));
+
+        let targets: [f32; WideF32::LANES] = core::array::from_fn(|lane| lane as f32 * 0.25);
+        smoother.set_target_lanes(WideF32::new(targets));
+        assert_eq!(smoother.target().to_array(), targets);
     }
 }

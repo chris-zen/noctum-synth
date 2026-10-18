@@ -22,6 +22,15 @@ pub(crate) use micro::WideI32;
 #[allow(unused_imports)]
 pub(crate) use simd::WideI32;
 
+#[inline(always)]
+pub fn uniform_lane_value(value: WideF32) -> Option<f32> {
+    let lanes = value.to_array();
+    lanes[1..]
+        .iter()
+        .all(|lane| lane.to_bits() == lanes[0].to_bits())
+        .then_some(lanes[0])
+}
+
 /// Circle constant π.
 pub const PI: f32 = core::f32::consts::PI;
 /// Full circle in radians (2π).

@@ -17,6 +17,16 @@ pub(crate) const MAX_PHASE_INC: f32 = 0.499;
 pub(crate) const MIN_PULSE_WIDTH: f32 = 0.01;
 pub(crate) const MAX_PULSE_WIDTH: f32 = 0.99;
 const MAX_SLOP_CENTS: f32 = 14.0;
+const SLOP_RNG_SEEDS: [(u64, u64); 8] = [
+    (0x0a50_0001, 0x51ab_0001),
+    (0x0a50_0002, 0x51ab_0002),
+    (0x0a50_0003, 0x51ab_0003),
+    (0x0a50_0004, 0x51ab_0004),
+    (0x0a50_0005, 0x51ab_0005),
+    (0x0a50_0006, 0x51ab_0006),
+    (0x0a50_0007, 0x51ab_0007),
+    (0x0a50_0008, 0x51ab_0008),
+];
 const MAX_POLYBLAMP2_PHASE_INC: f32 = 0.25;
 const MIN_POLYBLAMP2_PHASE_INC: f32 = 1.0e-12;
 /// Correction-only crossfade length; requested pitch and phase change immediately.
@@ -215,7 +225,7 @@ pub struct OscillatorStep {
 pub struct AnalogOscillator<K = RuntimeOscillatorKernel> {
     waveform: Waveform,
     kernel: K,
-    shape: f32,
+    shape: WideF32,
     sample_rate: f32,
     phase: WideF32,
     phase_inc: WideF32,
@@ -238,7 +248,7 @@ impl Default for AnalogOscillator<RuntimeOscillatorKernel> {
             kernel: RuntimeOscillatorKernel {
                 method: SawMethod::Blep,
             },
-            shape: REV2_SHAPE_MOD_CENTER,
+            shape: WideF32::splat(REV2_SHAPE_MOD_CENTER),
             sample_rate: DEFAULT_SAMPLE_RATE,
             phase: WideF32::ZERO,
             phase_inc: WideF32::ZERO,
@@ -281,17 +291,12 @@ impl AnalogOscillator<RuntimeOscillatorKernel> {
 }
 
 impl EngineOscillator {
-    pub(crate) fn new_engine(sample_rate: f32) -> Self {
-        #[cfg(not(feature = "oscillator-polyblep"))]
-        {
-            AnalogOscillator::new(sample_rate)
-        }
+    pub(crate) fn new_engine_seeded(sample_rate: f32, seed_salt: u32) -> Self {
+        let mut oscillator = AnalogOscillator::new(sample_rate);
+        oscillator.slop = OscSlopState::new_seeded(seed_salt);
         #[cfg(feature = "oscillator-polyblep")]
-        {
-            let mut oscillator = AnalogOscillator::new(sample_rate);
-            oscillator.set_saw_method(SawMethod::PolyBlep);
-            oscillator
-        }
+        oscillator.set_saw_method(SawMethod::PolyBlep);
+        oscillator
     }
 }
 
@@ -313,7 +318,7 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         Self {
             waveform: Waveform::Saw,
             kernel,
-            shape: REV2_SHAPE_MOD_CENTER,
+            shape: WideF32::splat(REV2_SHAPE_MOD_CENTER),
             sample_rate,
             phase: WideF32::ZERO,
             phase_inc: WideF32::ZERO,
@@ -342,11 +347,14 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         }
     }
 
-    /// Sets the waveform shape/morph amount, clamped to `[0, 1]`.
+    /// Sets the waveform shape/morph amount of every lane, clamped to `[0, 1]`.
     pub fn set_shape(&mut self, shape: f32) {
-        self.shape = shape.clamp(0.0, 1.0);
-        self.pulse_blep
-            .set_width(WideF32::splat(pulse_width_from_shape(self.shape)));
+        self.set_shape_lanes(WideF32::splat(shape));
+    }
+
+    pub fn set_shape_lanes(&mut self, shape: WideF32) {
+        self.shape = shape.clamp(WideF32::ZERO, WideF32::splat(1.0));
+        self.pulse_blep.set_width(self.shape);
     }
 
     /// Enables or mutes all lanes uniformly.
@@ -401,9 +409,9 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         self.effective_frequency_hz
     }
 
-    /// Sets the normalized pitch-drift ("slop") amount in `[0, 1]`.
-    pub(crate) fn set_slop_amount(&mut self, amount: f32) {
-        self.slop.set_amount(amount);
+    /// Sets the normalized pitch-drift ("slop") amount per lane in `[0, 1]`.
+    pub(crate) fn set_slop_lanes(&mut self, amount: WideF32) {
+        self.slop.set_amount_lanes(amount);
         self.refresh_effective_frequency();
     }
 
@@ -461,8 +469,7 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
             Waveform::SawTri => {
                 let saw = self.kernel.saw(phi, self.phase_inc);
                 let tri = self.triangle(phi);
-                let mix = WideF32::splat(self.shape);
-                saw + (tri - saw) * mix
+                saw + (tri - saw) * self.shape
             }
             Waveform::Triangle => self.triangle(phi),
             Waveform::Pulse => self.kernel.pulse(phi, self.phase_inc, &self.pulse_blep),
@@ -480,14 +487,13 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         if !matches!(self.waveform, Waveform::Saw | Waveform::Triangle) {
             return raw;
         }
-        let offset = shape_mod_offset(self.shape);
+        let offset = shape_mod_offset_lanes(self.shape);
         let amount = offset.abs();
-        if amount == 0.0 {
+        if amount == WideF32::ZERO {
             return raw;
         }
-        let shifted_phi = wrap01(phi + WideF32::splat(offset * 0.5));
+        let shifted_phi = wrap01(phi + offset * WideF32::splat(0.5));
         let shifted = self.sample_waveform_at(shifted_phi);
-        let amount = WideF32::splat(amount);
         raw + (shifted - raw) * amount
     }
 
@@ -507,14 +513,14 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         match self.waveform {
             Waveform::Saw => {
                 let raw = self.kernel.saw(phi, phase_inc);
-                let offset = shape_mod_offset(self.shape);
+                let offset = shape_mod_offset_lanes(self.shape);
                 let amount = offset.abs();
-                if amount == 0.0 {
+                if amount == WideF32::ZERO {
                     return Some(raw);
                 }
-                let shifted_phi = wrap01(phi + WideF32::splat(offset * 0.5));
+                let shifted_phi = wrap01(phi + offset * WideF32::splat(0.5));
                 let shifted = self.kernel.saw(shifted_phi, phase_inc);
-                Some(raw + (shifted - raw) * WideF32::splat(amount))
+                Some(raw + (shifted - raw) * amount)
             }
             Waveform::Pulse => Some(blep_pulse(
                 phi,
@@ -632,7 +638,7 @@ fn correction_step_needs_transition(previous: f32, current: f32, method: SawMeth
 /// Combines a fixed per-note pitch ratio with a slow random-walk pitch ratio,
 /// both scaled by `amount`.
 struct OscSlopState {
-    amount: f32,
+    amount: WideF32,
     static_ratio: WideF32,
     drift_ratio: WideF32,
     drift_target_ratio: WideF32,
@@ -644,70 +650,65 @@ struct OscSlopState {
 impl OscSlopState {
     /// Creates a cleared slop state with zero amount.
     fn new() -> Self {
+        Self::new_seeded(0)
+    }
+
+    fn new_seeded(seed_salt: u32) -> Self {
         Self {
-            amount: 0.0,
+            amount: WideF32::ZERO,
             static_ratio: WideF32::splat(1.0),
             drift_ratio: WideF32::splat(1.0),
             drift_target_ratio: WideF32::splat(1.0),
             drift_ratio_step: WideF32::splat(1.0),
             samples_until_target: [0; WideF32::LANES],
-            rng: core::array::from_fn(|i| {
-                let seeds = [
-                    (0x0a50_0001, 0x51ab_0001),
-                    (0x0a50_0002, 0x51ab_0002),
-                    (0x0a50_0003, 0x51ab_0003),
-                    (0x0a50_0004, 0x51ab_0004),
-                    (0x0a50_0005, 0x51ab_0005),
-                    (0x0a50_0006, 0x51ab_0006),
-                    (0x0a50_0007, 0x51ab_0007),
-                    (0x0a50_0008, 0x51ab_0008),
-                ];
-                DspRng::new(seeds[i].0, seeds[i].1)
+            rng: core::array::from_fn(|lane| {
+                DspRng::new_salted(SLOP_RNG_SEEDS[lane].0, SLOP_RNG_SEEDS[lane].1, seed_salt)
             }),
         }
     }
 
-    /// Sets the normalized amount in `[0, 1]`, clearing state when zero.
-    fn set_amount(&mut self, amount: f32) {
-        self.amount = amount.clamp(0.0, 1.0);
-        if self.amount == 0.0 {
-            self.clear();
+    /// Sets the normalized amount per lane in `[0, 1]`, clearing lanes at zero.
+    fn set_amount_lanes(&mut self, amount: WideF32) {
+        self.amount = amount.clamp(WideF32::ZERO, WideF32::splat(1.0));
+        for (lane, amount) in self.amount.to_array().into_iter().enumerate() {
+            if amount == 0.0 {
+                self.clear_lane(lane);
+            }
         }
     }
 
     fn is_enabled(&self) -> bool {
-        self.amount > 0.0
+        self.amount != WideF32::ZERO
     }
 
-    /// Zeroes all accumulated detune and drift state.
-    fn clear(&mut self) {
-        self.static_ratio = WideF32::splat(1.0);
-        self.drift_ratio = WideF32::splat(1.0);
-        self.drift_target_ratio = WideF32::splat(1.0);
-        self.drift_ratio_step = WideF32::splat(1.0);
-        self.samples_until_target = [0; WideF32::LANES];
+    /// Zeroes one lane's accumulated detune and drift state.
+    fn clear_lane(&mut self, lane: usize) {
+        let one = 1.0;
+        self.static_ratio = self.static_ratio.replace_lane(lane, one);
+        self.drift_ratio = self.drift_ratio.replace_lane(lane, one);
+        self.drift_target_ratio = self.drift_target_ratio.replace_lane(lane, one);
+        self.drift_ratio_step = self.drift_ratio_step.replace_lane(lane, one);
+        self.samples_until_target[lane] = 0;
     }
 
     /// Reseeds one lane's fixed per-note detune with a fresh random offset.
     fn trigger_lane(&mut self, lane: usize) {
         let mut static_ratio = self.static_ratio.to_array();
         static_ratio[lane] =
-            cents_to_ratio(bipolar_random(&mut self.rng[lane]) * self.depth_cents() * 0.5);
+            cents_to_ratio(bipolar_random(&mut self.rng[lane]) * self.depth_cents(lane) * 0.5);
         self.static_ratio = WideF32::new(static_ratio);
     }
 
     /// Advances the per-lane drift random walk by one sample.
     fn advance(&mut self, sample_rate: f32) {
-        let depth_cents = self.depth_cents();
-        if depth_cents <= 0.0 {
-            self.clear();
-            return;
-        }
-
         let mut drift_ratio = self.drift_ratio.to_array();
         let mut drift_target_ratio = self.drift_target_ratio.to_array();
         let mut drift_ratio_step = self.drift_ratio_step.to_array();
         for lane in 0..WideF32::LANES {
+            let depth_cents = self.depth_cents(lane);
+            if depth_cents <= 0.0 {
+                continue;
+            }
             if self.samples_until_target[lane] == 0 {
                 let sample_rate = sample_rate.max(1.0);
                 let min_samples = ((0.5 * sample_rate) as u32).max(1);
@@ -740,9 +741,10 @@ impl OscSlopState {
         self.static_ratio * self.drift_ratio
     }
 
-    /// Returns the peak detune depth in cents for the current amount.
-    fn depth_cents(&self) -> f32 {
-        MAX_SLOP_CENTS * self.amount * self.amount
+    /// Returns one lane's peak detune depth in cents for its current amount.
+    fn depth_cents(&self, lane: usize) -> f32 {
+        let amount = self.amount.to_array()[lane];
+        MAX_SLOP_CENTS * amount * amount
     }
 }
 
@@ -947,6 +949,10 @@ pub fn pulse_width_from_shape(shape_mod: f32) -> f32 {
 /// Signed morph depth around [`REV2_SHAPE_MOD_CENTER`] (`-1` at `0.0`, `+0.98` at `0.99`).
 pub fn shape_mod_offset(shape_mod: f32) -> f32 {
     (shape_mod - REV2_SHAPE_MOD_CENTER) / REV2_SHAPE_MOD_CENTER
+}
+
+pub(crate) fn shape_mod_offset_lanes(shape_mod: WideF32) -> WideF32 {
+    (shape_mod - WideF32::splat(REV2_SHAPE_MOD_CENTER)) / WideF32::splat(REV2_SHAPE_MOD_CENTER)
 }
 
 #[cfg(test)]
@@ -1869,5 +1875,86 @@ mod tests {
             peak < 1.25,
             "Pulse shape mapping should add no phase-blend overshoot, peak {peak:.3}"
         );
+    }
+
+    #[test]
+    fn shape_helpers_match_scalar_helpers_lane_by_lane() {
+        let shapes = [0.0, 0.1, 0.25, 0.5, 0.75, 0.9, 1.0, 0.33];
+        let lanes = WideF32::new(core::array::from_fn(|lane| shapes[lane % shapes.len()]));
+        let offsets = shape_mod_offset_lanes(lanes).to_array();
+
+        let mut osc = AnalogOscillator::new(44100.0);
+        osc.set_shape_lanes(lanes);
+        let widths = osc.pulse_blep.width().to_array();
+
+        for lane in 0..WideF32::LANES {
+            let shape = shapes[lane % shapes.len()];
+            assert_eq!(offsets[lane].to_bits(), shape_mod_offset(shape).to_bits());
+            assert_eq!(
+                widths[lane].to_bits(),
+                pulse_width_from_shape(shape).to_bits()
+            );
+        }
+    }
+
+    #[test]
+    fn pulse_width_follows_each_lanes_shape() {
+        if WideF32::LANES < 2 {
+            return;
+        }
+        let mut osc = AnalogOscillator::new(44100.0);
+        osc.set_waveform(Waveform::Pulse);
+        osc.set_frequency(WideF32::splat(110.0));
+        osc.set_shape_lanes(WideF32::new(core::array::from_fn(|lane| {
+            if lane == 0 { 0.5 } else { 0.9 }
+        })));
+
+        let period = (44100.0f32 / 110.0).round() as usize;
+        let mut positive = [0usize; WideF32::LANES];
+        for _ in 0..period {
+            for (lane, sample) in next_output(&mut osc).to_array().into_iter().enumerate() {
+                positive[lane] += usize::from(sample > 0.0);
+            }
+        }
+
+        assert!(
+            positive[1] > positive[0] + period / 10,
+            "lane 1 should have a wider pulse than lane 0, got {positive:?} over {period}"
+        );
+    }
+
+    #[test]
+    fn slop_depth_and_state_are_per_lane() {
+        if WideF32::LANES < 2 {
+            return;
+        }
+        let mut slop = OscSlopState::new();
+        slop.set_amount_lanes(WideF32::new(core::array::from_fn(|lane| {
+            if lane == 0 { 0.0 } else { 1.0 }
+        })));
+        for lane in 0..WideF32::LANES {
+            slop.trigger_lane(lane);
+        }
+        for _ in 0..4_800 {
+            slop.advance(48_000.0);
+        }
+
+        let ratios = slop.frequency_ratio().to_array();
+        assert_eq!(ratios[0], 1.0);
+        assert!(ratios[1] != 1.0, "lane 1 ratio {}", ratios[1]);
+    }
+
+    #[test]
+    fn slop_seed_salt_decorrelates_detune() {
+        let mut first = OscSlopState::new_seeded(0);
+        let mut second = OscSlopState::new_seeded(1);
+        for slop in [&mut first, &mut second] {
+            slop.set_amount_lanes(WideF32::splat(1.0));
+            for lane in 0..WideF32::LANES {
+                slop.trigger_lane(lane);
+            }
+        }
+
+        assert!(first.frequency_ratio() != second.frequency_ratio());
     }
 }

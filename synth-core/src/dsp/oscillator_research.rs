@@ -293,7 +293,7 @@ impl RegisteredResearchModel {
         }
         match id {
             ResearchModelId::Baseline => Ok(RegisteredSource::Baseline(
-                EngineOscillator::new_engine(sample_rate_hz),
+                EngineOscillator::new_engine_seeded(sample_rate_hz, 0),
             )),
             ResearchModelId::TableBlep | ResearchModelId::PolyBlep => {
                 let mut oscillator = AnalogOscillator::new(sample_rate_hz);
@@ -313,9 +313,10 @@ impl RegisteredResearchModel {
             }
             ResearchModelId::WavetableMonologue | ResearchModelId::WavetableProphet5 => {
                 let bank = wavetable_bank.ok_or(ResearchError::MissingWavetableBank)?;
-                Ok(RegisteredSource::PitchWavetable(LiveWavetable::new(
+                Ok(RegisteredSource::PitchWavetable(LiveWavetable::new_seeded(
                     bank,
                     sample_rate_hz,
+                    0,
                 )))
             }
             ResearchModelId::TargetConditioned | ResearchModelId::TargetConditionedV2 => {
@@ -379,7 +380,7 @@ impl RegisteredResearchModel {
                 return Err(ResearchError::UnsupportedEvent);
             }
             oscillator.set_waveform(case.waveform);
-            oscillator.set_shape(case.shape);
+            oscillator.set_shape_lanes(WideF32::splat(case.shape));
             oscillator.set_frequency(WideF32::splat(case.frequency_hz));
             if case.reset_phase {
                 for lane in 0..WideF32::LANES {
@@ -397,7 +398,7 @@ impl RegisteredResearchModel {
             oscillator.set_shape(case.shape);
             oscillator.set_frequency(WideF32::splat(case.frequency_hz));
             oscillator.set_enabled(true);
-            oscillator.set_slop_amount(0.0);
+            oscillator.set_slop_lanes(WideF32::splat(0.0));
             if case.reset_phase {
                 for lane in 0..WideF32::LANES {
                     oscillator.start_phase_lane(lane);
@@ -480,7 +481,9 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                 match &mut self.source {
                     RegisteredSource::GrayBox(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::TargetConditioned(oscillator) => oscillator.set_shape(shape),
-                    RegisteredSource::PitchWavetable(oscillator) => oscillator.set_shape(shape),
+                    RegisteredSource::PitchWavetable(oscillator) => {
+                        oscillator.set_shape_lanes(WideF32::splat(shape))
+                    }
                     source => with_source_mut!(source, oscillator => oscillator.set_shape(shape)),
                 }
                 if let Some(case) = self.configured_case.as_mut() {

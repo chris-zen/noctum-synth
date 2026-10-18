@@ -1,7 +1,20 @@
-use crate::math::{WideF32, WideI32};
+use crate::{
+    dsp::rng::seed_scramble,
+    math::{WideF32, WideI32},
+};
 
 /// Scales a signed 32-bit lane to the bipolar `[-1, 1)` range.
 const NOISE_SCALE: f32 = 2.0 / 0xffff_ffffu32 as f32;
+const SEEDS: [i32; 8] = [
+    0x67452301u32 as i32,
+    0x98badcfeu32 as i32,
+    0x70f4f854u32 as i32,
+    0x1f83d9abu32 as i32,
+    0xefcdab89u32 as i32,
+    0x10325476u32 as i32,
+    0xe1e9f0a7u32 as i32,
+    0x5be0cd19u32 as i32,
+];
 
 /// A 4-lane (SIMD) white-noise generator.
 ///
@@ -15,36 +28,21 @@ pub struct WhiteNoise {
 
 impl Default for WhiteNoise {
     fn default() -> Self {
-        Self {
-            x1: WideI32::new(core::array::from_fn(|i| {
-                [
-                    0x67452301u32 as i32,
-                    0x98badcfeu32 as i32,
-                    0x70f4f854u32 as i32,
-                    0x1f83d9abu32 as i32,
-                    0xefcdab89u32 as i32,
-                    0x10325476u32 as i32,
-                    0xe1e9f0a7u32 as i32,
-                    0x5be0cd19u32 as i32,
-                ][i]
-            })),
-            x2: WideI32::new(core::array::from_fn(|i| {
-                [
-                    0xefcdab89u32 as i32,
-                    0x10325476u32 as i32,
-                    0xe1e9f0a7u32 as i32,
-                    0x5be0cd19u32 as i32,
-                    0x67452301u32 as i32,
-                    0x98badcfeu32 as i32,
-                    0x70f4f854u32 as i32,
-                    0x1f83d9abu32 as i32,
-                ][i]
-            })),
-        }
+        Self::new_seeded(0)
     }
 }
 
 impl WhiteNoise {
+    pub(crate) fn new_seeded(seed_salt: u32) -> Self {
+        let scramble = seed_scramble(seed_salt) as i32;
+        Self {
+            x1: WideI32::new(core::array::from_fn(|lane| SEEDS[lane] ^ scramble)),
+            x2: WideI32::new(core::array::from_fn(|lane| {
+                SEEDS[(lane + 4) % SEEDS.len()] ^ scramble.rotate_left(16)
+            })),
+        }
+    }
+
     /// Advances all lanes and returns 4 lanes of uniform white noise in
     /// `[-1, 1)`.
     pub fn next(&mut self) -> WideF32 {
@@ -73,4 +71,20 @@ fn pink_filter(bn: &mut [WideF32; 3], white: WideF32) -> WideF32 {
     bn[1] = WideF32::splat(0.96300) * bn[1] + white * WideF32::splat(0.2965164);
     bn[2] = WideF32::splat(0.57000) * bn[2] + white * WideF32::splat(1.0526913);
     (bn[0] + bn[1] + bn[2] + white * WideF32::splat(0.1848)) * WideF32::splat(0.25)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn salt_zero_matches_default_and_other_salts_differ() {
+        let mut default = WhiteNoise::default();
+        let mut salt_zero = WhiteNoise::new_seeded(0);
+        let mut salt_one = WhiteNoise::new_seeded(1);
+
+        let default_bits = default.next().to_array().map(f32::to_bits);
+        assert_eq!(default_bits, salt_zero.next().to_array().map(f32::to_bits));
+        assert_ne!(default_bits, salt_one.next().to_array().map(f32::to_bits));
+    }
 }

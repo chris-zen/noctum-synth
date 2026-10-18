@@ -18,12 +18,12 @@ use crate::{
     DEFAULT_TEMPO_BPM, GlideMode, ModSource, ParamId, VOICE_COUNT,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform, Waveform,
-        dc_blocker::DcBlocker, parameter_smoother::ParameterSmoother,
+        dc_blocker::DcBlocker, parameter_smoother::WideParameterSmoother, rng::seed_salt,
     },
     effects::EffectModulation,
-    math::{F32, WideF32},
+    math::{F32, WideF32, uniform_lane_value},
     patch::{
-        ClockDivision, LFO_COUNT, MOD_MATRIX_FREE_SLOT_COUNT, LayerPatch, LfoSyncDivision,
+        ClockDivision, LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT,
         ModDestination, PanModMode,
     },
     profiling::{RenderContext, RenderStage},
@@ -35,11 +35,11 @@ use filter::Filter;
 use lanes::Lanes;
 use lfo::Lfo;
 use modulation::{ModSignalContext, OscFreqPitchScale};
-use param_mod::{
-    EnvelopeTimeTarget, ParamModulation, PreviousParamSignals, VoiceParamSnapshot,
-    apply_envelope_time_modulation, is_modulatable_param, matrix_amount_slot,
-};
 use pan::Pan;
+use param_mod::{
+    EnvelopeTimeTarget, ParamBases, ParamModulation, PreviousParamSignals, ResolvedParams,
+    is_modulatable_param, matrix_amount_slot,
+};
 
 pub use modulation::PatchModulation;
 pub use osc_engine::{BankId, OscillatorEngineType, OscillatorEngines, OscillatorPreview};
@@ -50,13 +50,15 @@ pub use oscillators::{
 };
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;
+const LFO_RATE_MOD_OCTAVES: f32 = 4.0;
+const LFO_SEED_ROLE_BASE: usize = 0;
 /// Short smooth release used before replacing an audible voice (SynthLab precedent).
 const VOICE_STEAL_SHUTDOWN_SECONDS: f32 = 0.005;
 
 fn effective_matrix_amounts(
-    base: [f32; MOD_MATRIX_FREE_SLOT_COUNT],
+    base: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
     param: &ParamModulation,
-) -> [f32; MOD_MATRIX_FREE_SLOT_COUNT] {
+) -> [WideF32; MOD_MATRIX_FREE_SLOT_COUNT] {
     core::array::from_fn(|index| base[index] + param.matrix_amounts[index])
 }
 
@@ -157,7 +159,7 @@ pub struct VoiceBlock {
     amplifier: Amplifier,
     dc_blocker: DcBlocker,
     aux: AuxEnv,
-    aux_amount: ParameterSmoother,
+    aux_amount: WideParameterSmoother,
     pan: Pan,
     lfos: [Lfo; LFO_COUNT],
     last_effect_modulation: EffectModulation,
@@ -165,8 +167,9 @@ pub struct VoiceBlock {
     tempo_bpm: f32,
     clock_division: ClockDivision,
 
-    param_bases: VoiceParamSnapshot,
-    applied_params: VoiceParamSnapshot,
+    param_bases: ParamBases,
+    applied_params: ResolvedParams,
+    param_modulation_active: bool,
     last_param_signals: PreviousParamSignals,
     #[cfg(test)]
     envelope_time_writes: u32,
@@ -176,39 +179,48 @@ pub struct VoiceBlock {
 
 impl VoiceBlock {
     pub fn new(sample_rate: f32) -> Self {
-        let block = Self {
+        Self::new_seeded(sample_rate, 0)
+    }
+
+    pub(crate) fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
+        Self {
             lanes: Lanes::new(sample_rate),
-            oscillators: OscillatorEngines::new(sample_rate),
+            oscillators: OscillatorEngines::new_seeded(sample_rate, block_index),
             filter: Filter::new(sample_rate),
             amplifier: Amplifier::new(sample_rate),
             dc_blocker: DcBlocker::new(sample_rate),
             aux: AuxEnv::new(sample_rate),
-            aux_amount: ParameterSmoother::new(
+            aux_amount: WideParameterSmoother::new(
                 0.0,
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
             ),
             pan: Pan::new(),
-            lfos: core::array::from_fn(|_| Lfo::new(sample_rate)),
+            lfos: core::array::from_fn(|index| {
+                Lfo::new_seeded(
+                    sample_rate,
+                    seed_salt(block_index, LFO_SEED_ROLE_BASE + index),
+                )
+            }),
             last_effect_modulation: EffectModulation::default(),
             pitch_bend_range: 0.0,
             tempo_bpm: DEFAULT_TEMPO_BPM,
             clock_division: ClockDivision::default(),
-            param_bases: VoiceParamSnapshot::default(),
-            applied_params: VoiceParamSnapshot::default(),
+            param_bases: ParamBases::default(),
+            applied_params: ParamBases::default().resolved(),
+            param_modulation_active: false,
             last_param_signals: PreviousParamSignals::default(),
             #[cfg(test)]
             envelope_time_writes: 0,
             sample_rate,
-        };
-        block
+        }
     }
 
     pub(crate) fn refresh_lfo_engines(&mut self) {
         for lfo in &mut self.lfos {
             let depth = lfo.base_depth();
             lfo.refresh_engine_rate(self.tempo_bpm, self.clock_division);
-            lfo.apply_engine_depth(depth);
+            lfo.apply_engine_depth(WideF32::splat(depth));
         }
     }
 
@@ -268,7 +280,7 @@ impl VoiceBlock {
         self.aux.trigger_lane(lane);
 
         if reset_key_synced_lfos {
-            self.reset_key_synced_lfos();
+            self.reset_key_synced_lfos(lane);
         }
         let semitones = self.lanes.note_semitones();
         let start = glide
@@ -283,6 +295,7 @@ impl VoiceBlock {
         lane: usize,
         note: u8,
         velocity: f32,
+        reset_key_synced_lfos: bool,
         tuning_cents: [f32; WideF32::LANES],
         should_glide: bool,
     ) {
@@ -296,6 +309,9 @@ impl VoiceBlock {
         self.amplifier.trigger_lane(lane);
         self.filter.trigger_lane(lane);
         self.aux.trigger_lane(lane);
+        if reset_key_synced_lfos {
+            self.reset_key_synced_lfos(lane);
+        }
         self.oscillators
             .retune_with_glide(lane, self.lanes.note_semitones(), should_glide);
     }
@@ -413,30 +429,40 @@ impl VoiceBlock {
         crate::profiler_begin!(ctx, RenderStage::EnvelopesAndModulation);
         let velocities = self.lanes.velocities();
         let plan = modulation.plan();
+        let evaluated_param;
         let effective_amounts;
-        let (param_mod, matrix_amounts): (ParamModulation, &[f32; MOD_MATRIX_FREE_SLOT_COUNT]) =
-            if plan.param_count > 0 {
-                let param_context = ModSignalContext {
-                    performance,
-                    velocities,
-                    filter_env: self.last_param_signals.filter_env,
-                    amp_env: self.last_param_signals.amp_env,
-                    aux_env: self.last_param_signals.aux_env,
-                    aux_signal: self.last_param_signals.aux_signal,
-                };
-                let (param_mod, amounts) = self.evaluate_param_routes(modulation, param_context);
-                self.apply_param_modulation(&param_mod);
-                effective_amounts = amounts;
-                (param_mod, &effective_amounts)
-            } else {
-                (ParamModulation::default(), &plan.matrix_amounts)
+        let (param_mod, matrix_amounts): (
+            &ParamModulation,
+            &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
+        ) = if plan.param_count > 0 {
+            let param_context = ModSignalContext {
+                performance,
+                velocities,
+                filter_env: self.last_param_signals.filter_env,
+                amp_env: self.last_param_signals.amp_env,
+                aux_env: self.last_param_signals.aux_env,
+                aux_signal: self.last_param_signals.aux_signal,
             };
+            let (param, amounts) = self.evaluate_param_routes(modulation, param_context);
+            self.apply_param_modulation(&param);
+            self.param_modulation_active = true;
+            evaluated_param = param;
+            effective_amounts = amounts;
+            (&evaluated_param, &effective_amounts)
+        } else {
+            if self.param_modulation_active {
+                self.apply_param_modulation(&ParamModulation::NONE);
+                self.param_modulation_active = false;
+            }
+            (&ParamModulation::NONE, &plan.matrix_amounts)
+        };
 
         crate::profiler_begin!(ctx, RenderStage::EnvelopeAdvance);
-        let aux_amount =
-            (modulation.aux_amount() + param_mod.aux_env_amount + param_mod.env_all_amount)
-                .clamp(0.0, 1.0);
-        self.aux_amount.set_target(aux_amount);
+        let aux_amount = (WideF32::splat(modulation.aux_amount())
+            + param_mod.aux_env_amount
+            + param_mod.env_all_amount)
+            .clamp(WideF32::ZERO, WideF32::splat(1.0));
+        self.aux_amount.set_target_lanes(aux_amount);
         self.aux_amount.next();
         self.aux.advance_smoothers();
         let (aux_env, aux_signal) = self.aux.next_signal(velocities, self.aux_amount.value());
@@ -462,9 +488,9 @@ impl VoiceBlock {
             aux_signal,
         };
         let pitch_bend = WideF32::splat(performance.pitch_bend * self.pitch_bend_range);
-        let mut lfo_modulation = LfoModulation::default();
-        lfo_modulation.oscillators.osc1_frequency_semitones = pitch_bend;
-        lfo_modulation.oscillators.osc2_frequency_semitones = pitch_bend;
+        let mut audio_modulation = AudioModulation::default();
+        audio_modulation.oscillators.osc1_frequency_semitones = pitch_bend;
+        audio_modulation.oscillators.osc2_frequency_semitones = pitch_bend;
         if plan.any_modulation {
             crate::profiler_begin!(ctx, RenderStage::LfoControlRouting);
             let lfo_control = if plan.control_count == 0 {
@@ -480,34 +506,33 @@ impl VoiceBlock {
 
             crate::profiler_begin!(ctx, RenderStage::AudioModulationRouting);
             if let Some(route) = plan.single_pwm_route {
-                lfo_modulation.osc1_shape =
-                    self.lfos[route.lfo_index as usize].output().reduce_mean() * route.amount;
+                audio_modulation.oscillators.osc1_shape =
+                    self.lfos[route.lfo_index as usize].output() * WideF32::splat(route.amount);
             } else if let Some(route) = plan.single_filter_cutoff_route {
                 let index = route.lfo_index as usize;
                 let scale = route.amount * LFO_CUTOFF_DEPTH_SEMITONES;
-                if self.lfos[index].output_is_uniform() {
-                    lfo_modulation
-                        .filter_cutoff
-                        .set_uniform(self.lfos[index].output().to_array()[0] * scale);
+                if let Some(output) = self.lfos[index].output_uniform_value() {
+                    audio_modulation.filter_cutoff.set_uniform(output * scale);
                 } else {
-                    lfo_modulation
+                    audio_modulation
                         .filter_cutoff
                         .add(self.lfos[index].output() * WideF32::splat(scale));
                 }
             } else {
-                self.apply_audio_modulation_routes(modulation, &mut lfo_modulation, context, matrix_amounts);
+                self.apply_audio_modulation_routes(
+                    modulation,
+                    &mut audio_modulation,
+                    context,
+                    matrix_amounts,
+                );
             }
             crate::profiler_end!(ctx, RenderStage::AudioModulationRouting);
         }
-        self.last_effect_modulation = lfo_modulation.effects;
+        self.last_effect_modulation = audio_modulation.effects;
         crate::profiler_end!(ctx, RenderStage::EnvelopesAndModulation);
 
         crate::profiler_begin!(ctx, RenderStage::Oscillators);
-        let osc = self.oscillators.next(
-            lfo_modulation.oscillators,
-            [lfo_modulation.osc1_shape, lfo_modulation.osc2_shape],
-            ctx,
-        );
+        let osc = self.oscillators.next(audio_modulation.oscillators, ctx);
         let mix = osc.audio;
         self.filter
             .set_self_oscillation_color_enabled(!osc.audio_source_active);
@@ -521,10 +546,10 @@ impl VoiceBlock {
             filter_env,
             velocities,
             osc.osc1,
-            lfo_modulation.filter_cutoff.lanes,
-            lfo_modulation.filter_cutoff.uniform,
-            lfo_modulation.filter_resonance,
-            lfo_modulation.filter_audio_mod,
+            audio_modulation.filter_cutoff.lanes,
+            audio_modulation.filter_cutoff.uniform,
+            audio_modulation.filter_resonance,
+            audio_modulation.filter_audio_mod,
             self.sample_rate,
         );
         crate::profiler_end!(ctx, RenderStage::Filter);
@@ -534,12 +559,12 @@ impl VoiceBlock {
         let output = self.dc_blocker.process(filtered)
             * self
                 .amplifier
-                .gain(amp, velocities, lfo_modulation.amp_gain)
+                .gain(amp, velocities, audio_modulation.amp_gain)
             * lifecycle_gain;
 
         let stereo = self
             .pan
-            .pan_lanes(output, lfo_modulation.pan, self.lanes.pan_positions());
+            .pan_lanes(output, audio_modulation.pan, self.lanes.pan_positions());
         crate::profiler_end!(ctx, RenderStage::AmplifierAndPan);
         stereo
     }
@@ -548,14 +573,14 @@ impl VoiceBlock {
         &self,
         modulation: &PatchModulation,
         context: ModSignalContext,
-        matrix_amounts: &[f32; MOD_MATRIX_FREE_SLOT_COUNT],
+        matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
     ) -> LfoControlModulation {
         let mut lfo_control = LfoControlModulation::default();
         for route in modulation.plan().control_routes() {
-            if route.effective_amount(matrix_amounts) == 0.0 {
+            if route.is_inactive(matrix_amounts) {
                 continue;
             }
-            let signal = route.signal_mean(self, context, matrix_amounts);
+            let signal = route.signal(self, context, matrix_amounts);
             lfo_control.apply(route.destination(), signal);
         }
         lfo_control
@@ -568,23 +593,23 @@ impl VoiceBlock {
         &self,
         modulation: &PatchModulation,
         context: ModSignalContext,
-    ) -> (ParamModulation, [f32; MOD_MATRIX_FREE_SLOT_COUNT]) {
+    ) -> (ParamModulation, [WideF32; MOD_MATRIX_FREE_SLOT_COUNT]) {
         let plan = modulation.plan();
         let mut param = ParamModulation::default();
         for route in plan.param_routes() {
             if matrix_amount_slot(route.destination()).is_none() {
                 continue;
             }
-            if route.effective_amount(&plan.matrix_amounts) == 0.0 {
+            if route.is_inactive(&plan.matrix_amounts) {
                 continue;
             }
             param.accumulate(
                 route.destination(),
-                route.signal_mean(self, context, &plan.matrix_amounts),
+                route.signal(self, context, &plan.matrix_amounts),
             );
         }
         let matrix_amounts = if param.matrix_amount_mask != 0 {
-            effective_matrix_amounts(plan.matrix_amounts, &param)
+            effective_matrix_amounts(&plan.matrix_amounts, &param)
         } else {
             plan.matrix_amounts
         };
@@ -592,68 +617,73 @@ impl VoiceBlock {
             if matrix_amount_slot(route.destination()).is_some() {
                 continue;
             }
-            if route.effective_amount(&matrix_amounts) == 0.0 {
+            if route.is_inactive(&matrix_amounts) {
                 continue;
             }
             param.accumulate(
                 route.destination(),
-                route.signal_mean(self, context, &matrix_amounts),
+                route.signal(self, context, &matrix_amounts),
             );
         }
         (param, matrix_amounts)
     }
 
     fn apply_param_modulation(&mut self, param: &ParamModulation) {
-        let bases = self.param_bases;
-        let applied = &mut self.applied_params;
-        let filter_env_amount = (bases.filter_env_amount()
-            + param.filter_env_amount
-            + param.env_all_amount)
-            .clamp(-1.0, 1.0);
-        if applied.filter_env_amount() != filter_env_amount {
-            self.filter.set_env_amount(filter_env_amount);
-            applied.set_filter_env_amount(filter_env_amount);
+        let resolved = param.resolve(&self.param_bases);
+        self.apply_resolved_params(&resolved);
+    }
+
+    fn apply_resolved_params(&mut self, resolved: &ResolvedParams) {
+        let applied = self.applied_params;
+        if applied.filter_env_amount != resolved.filter_env_amount {
+            self.filter.set_env_amount_lanes(resolved.filter_env_amount);
         }
-        let amp_env_amount =
-            (bases.amp_env_amount() + param.amp_env_amount + param.env_all_amount).clamp(0.0, 1.0);
-        if applied.amp_env_amount() != amp_env_amount {
-            self.amplifier.set_env_amount(amp_env_amount);
-            applied.set_amp_env_amount(amp_env_amount);
+        if applied.amp_env_amount != resolved.amp_env_amount {
+            self.amplifier.set_env_amount_lanes(resolved.amp_env_amount);
         }
-        let osc_slop = (bases.osc_slop() + param.osc_slop).clamp(0.0, 1.0);
-        if applied.osc_slop() != osc_slop {
-            self.oscillators.set_slop(osc_slop);
-            applied.set_osc_slop(osc_slop);
+        if applied.osc_slop != resolved.osc_slop {
+            self.oscillators.set_slop_lanes(resolved.osc_slop);
         }
 
-        let time_writes = apply_envelope_time_modulation(&bases, applied, param, |target, seconds| {
-            match target {
-                EnvelopeTimeTarget::FilterAttack => self.filter.set_attack_seconds(seconds),
-                EnvelopeTimeTarget::FilterDecay => self.filter.set_decay_seconds(seconds),
-                EnvelopeTimeTarget::FilterRelease => self.filter.set_release_seconds(seconds),
-                EnvelopeTimeTarget::AmpAttack => self.amplifier.set_attack_seconds(seconds),
-                EnvelopeTimeTarget::AmpDecay => self.amplifier.set_decay_seconds(seconds),
-                EnvelopeTimeTarget::AmpRelease => self.amplifier.set_release_seconds(seconds),
-                EnvelopeTimeTarget::AuxAttack => self.aux.set_attack_seconds(seconds),
-                EnvelopeTimeTarget::AuxDecay => self.aux.set_decay_seconds(seconds),
-                EnvelopeTimeTarget::AuxRelease => self.aux.set_release_seconds(seconds),
-            }
-        });
+        let time_writes = resolved.for_each_changed_envelope_time(
+            &applied,
+            |target, lane, seconds| match target {
+                EnvelopeTimeTarget::FilterAttack => {
+                    self.filter.set_attack_seconds_lane(lane, seconds)
+                }
+                EnvelopeTimeTarget::FilterDecay => {
+                    self.filter.set_decay_seconds_lane(lane, seconds)
+                }
+                EnvelopeTimeTarget::FilterRelease => {
+                    self.filter.set_release_seconds_lane(lane, seconds)
+                }
+                EnvelopeTimeTarget::AmpAttack => {
+                    self.amplifier.set_attack_seconds_lane(lane, seconds)
+                }
+                EnvelopeTimeTarget::AmpDecay => {
+                    self.amplifier.set_decay_seconds_lane(lane, seconds)
+                }
+                EnvelopeTimeTarget::AmpRelease => {
+                    self.amplifier.set_release_seconds_lane(lane, seconds)
+                }
+                EnvelopeTimeTarget::AuxAttack => self.aux.set_attack_seconds_lane(lane, seconds),
+                EnvelopeTimeTarget::AuxDecay => self.aux.set_decay_seconds_lane(lane, seconds),
+                EnvelopeTimeTarget::AuxRelease => self.aux.set_release_seconds_lane(lane, seconds),
+            },
+        );
         #[cfg(test)]
         {
             self.envelope_time_writes += time_writes;
         }
         #[cfg(not(test))]
         let _ = time_writes;
+        self.applied_params = *resolved;
     }
 
     fn advance_lfos(&mut self, lfo_control: LfoControlModulation, modulation: &PatchModulation) {
         let plan = modulation.plan();
         let tempo_bpm = self.tempo_bpm;
         let clock_division = self.clock_division;
-        let base_rates = lfo::base_rates(&self.lfos);
-        let base_depths = lfo::base_depths(&self.lfos);
-
         if plan.rate_target_mask == 0 && plan.depth_target_mask == 0 {
             for (index, lfo) in self.lfos.iter_mut().enumerate() {
                 if plan.active_lfo_mask & (1 << index) != 0 {
@@ -665,31 +695,23 @@ impl VoiceBlock {
             return;
         }
 
-        let rates = if lfo_control.rate_mod == [0.0; LFO_COUNT] {
-            base_rates
-        } else {
-            core::array::from_fn(|i| {
-                base_rates[i] * F32(lfo_control.rate_mod[i] * 4.0).exp2().as_f32()
-            })
-        };
-        let depths = if lfo_control.depth_mod == [0.0; LFO_COUNT] {
-            base_depths
-        } else {
-            core::array::from_fn(|i| (base_depths[i] + lfo_control.depth_mod[i]).clamp(0.0, 1.0))
-        };
-
+        let base_rates = lfo::base_rates(&self.lfos);
+        let base_depths = lfo::base_depths(&self.lfos);
         for (index, lfo) in self.lfos.iter_mut().enumerate() {
             let bit = 1 << index;
             if plan.rate_target_mask & bit != 0 {
                 let rate_hz = if lfo.clock_sync() {
-                    lfo.effective_rate_hz(tempo_bpm, clock_division)
+                    WideF32::splat(lfo.effective_rate_hz(tempo_bpm, clock_division))
                 } else {
-                    rates[index]
+                    modulated_lfo_rate(base_rates[index], lfo_control.rate_mod[index])
                 };
                 lfo.apply_engine_rate(rate_hz);
             }
             if plan.depth_target_mask & bit != 0 {
-                lfo.apply_engine_depth(depths[index]);
+                lfo.apply_engine_depth(modulated_lfo_depth(
+                    base_depths[index],
+                    lfo_control.depth_mod[index],
+                ));
             }
             if plan.active_lfo_mask & bit != 0 {
                 lfo.generate();
@@ -699,9 +721,9 @@ impl VoiceBlock {
         }
     }
 
-    pub(crate) fn reset_key_synced_lfos(&mut self) {
+    pub(crate) fn reset_key_synced_lfos(&mut self, lane: usize) {
         for lfo in &mut self.lfos {
-            lfo.reset_if_key_synced();
+            lfo.reset_lane_if_key_synced(lane);
         }
     }
 
@@ -906,7 +928,7 @@ impl VoiceBlock {
 
     pub fn set_osc_slop(&mut self, slop: f32) {
         self.param_bases.set_osc_slop(slop);
-        self.applied_params.set_osc_slop(slop.clamp(0.0, 1.0));
+        self.applied_params.set_osc_slop(slop);
         self.oscillators.set_slop(slop);
     }
 
@@ -948,8 +970,7 @@ impl VoiceBlock {
 
     pub fn set_filter_env_amount(&mut self, env_amount: f32) {
         self.param_bases.set_filter_env_amount(env_amount);
-        self.applied_params
-            .set_filter_env_amount(env_amount.clamp(-1.0, 1.0));
+        self.applied_params.set_filter_env_amount(env_amount);
         self.filter.set_env_amount(env_amount);
     }
 
@@ -966,14 +987,12 @@ impl VoiceBlock {
     }
 
     pub fn set_filter_attack(&mut self, seconds: f32) {
-        self.param_bases.set_filter_attack_seconds(seconds);
-        self.applied_params.set_filter_attack_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::FilterAttack, seconds);
         self.filter.set_attack_seconds(seconds);
     }
 
     pub fn set_filter_decay(&mut self, seconds: f32) {
-        self.param_bases.set_filter_decay_seconds(seconds);
-        self.applied_params.set_filter_decay_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::FilterDecay, seconds);
         self.filter.set_decay_seconds(seconds);
     }
 
@@ -982,14 +1001,12 @@ impl VoiceBlock {
     }
 
     pub fn set_filter_release(&mut self, seconds: f32) {
-        self.param_bases.set_filter_release_seconds(seconds);
-        self.applied_params.set_filter_release_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::FilterRelease, seconds);
         self.filter.set_release_seconds(seconds);
     }
 
     pub fn set_amp_attack(&mut self, seconds: f32) {
-        self.param_bases.set_amp_attack_seconds(seconds);
-        self.applied_params.set_amp_attack_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::AmpAttack, seconds);
         self.amplifier.set_attack_seconds(seconds);
     }
 
@@ -998,8 +1015,7 @@ impl VoiceBlock {
     }
 
     pub fn set_amp_decay(&mut self, seconds: f32) {
-        self.param_bases.set_amp_decay_seconds(seconds);
-        self.applied_params.set_amp_decay_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::AmpDecay, seconds);
         self.amplifier.set_decay_seconds(seconds);
     }
 
@@ -1008,8 +1024,7 @@ impl VoiceBlock {
     }
 
     pub fn set_amp_release(&mut self, seconds: f32) {
-        self.param_bases.set_amp_release_seconds(seconds);
-        self.applied_params.set_amp_release_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::AmpRelease, seconds);
         self.amplifier.set_release_seconds(seconds);
     }
 
@@ -1019,7 +1034,7 @@ impl VoiceBlock {
 
     pub fn set_amp_env_amount(&mut self, amount: f32) {
         self.param_bases.set_amp_env_amount(amount);
-        self.applied_params.set_amp_env_amount(amount.clamp(0.0, 1.0));
+        self.applied_params.set_amp_env_amount(amount);
         self.amplifier.set_env_amount(amount);
     }
 
@@ -1044,14 +1059,12 @@ impl VoiceBlock {
     }
 
     pub fn set_aux_attack(&mut self, seconds: f32) {
-        self.param_bases.set_aux_attack_seconds(seconds);
-        self.applied_params.set_aux_attack_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::AuxAttack, seconds);
         self.aux.set_attack_seconds(seconds);
     }
 
     pub fn set_aux_decay(&mut self, seconds: f32) {
-        self.param_bases.set_aux_decay_seconds(seconds);
-        self.applied_params.set_aux_decay_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::AuxDecay, seconds);
         self.aux.set_decay_seconds(seconds);
     }
 
@@ -1060,13 +1073,18 @@ impl VoiceBlock {
     }
 
     pub fn set_aux_release(&mut self, seconds: f32) {
-        self.param_bases.set_aux_release_seconds(seconds);
-        self.applied_params.set_aux_release_seconds(seconds);
+        self.set_envelope_time_base(EnvelopeTimeTarget::AuxRelease, seconds);
         self.aux.set_release_seconds(seconds);
     }
 
     pub fn set_aux_repeat(&mut self, repeat: bool) {
         self.aux.set_repeat(repeat);
+    }
+
+    fn set_envelope_time_base(&mut self, target: EnvelopeTimeTarget, seconds: f32) {
+        self.param_bases.set_envelope_time_seconds(target, seconds);
+        self.applied_params
+            .set_envelope_time_raw(target, self.param_bases.envelope_time_raw(target));
     }
 
     pub fn set_pitch_bend_range(&mut self, semitones: f32) {
@@ -1153,12 +1171,12 @@ impl VoiceBlock {
     fn apply_audio_modulation_routes(
         &self,
         patch_modulation: &PatchModulation,
-        modulation: &mut LfoModulation,
+        modulation: &mut AudioModulation,
         context: ModSignalContext,
-        matrix_amounts: &[f32; MOD_MATRIX_FREE_SLOT_COUNT],
+        matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
     ) {
         for route in patch_modulation.plan().audio_routes() {
-            if route.effective_amount(matrix_amounts) == 0.0 {
+            if route.is_inactive(matrix_amounts) {
                 continue;
             }
             modulation.apply_destination(
@@ -1170,15 +1188,15 @@ impl VoiceBlock {
     }
 
     pub(crate) fn apply_voice_patch(&mut self, patch: &LayerPatch) {
-        self.param_bases = VoiceParamSnapshot::from_patch(patch);
-        self.applied_params.mirror(&self.param_bases);
+        self.param_bases = ParamBases::from_patch(patch);
+        self.applied_params = self.param_bases.resolved();
         self.oscillators.apply_params(patch);
         self.filter.apply_params(&patch.filter);
         self.amplifier.apply_params(&patch.amplifier);
         self.pan
             .apply_params(patch.amplifier.pan_spread, patch.amplifier.pan_mod_mode);
         self.aux.apply_params(&patch.aux_envelope);
-        self.aux_amount.snap(patch.aux_envelope.amount);
+        self.aux_amount.snap_all(patch.aux_envelope.amount);
         for (index, params) in patch.lfos.iter().enumerate() {
             self.lfos[index].apply_params(params, self.tempo_bpm, self.clock_division);
         }
@@ -1385,7 +1403,7 @@ impl VoiceBlock {
     fn apply_audio_modulation_routes_for_test(
         &self,
         patch_modulation: &PatchModulation,
-        modulation: &mut LfoModulation,
+        modulation: &mut AudioModulation,
         context: ModSignalContext,
     ) {
         let matrix_amounts = &patch_modulation.plan().matrix_amounts;
@@ -1393,13 +1411,14 @@ impl VoiceBlock {
     }
 
     #[cfg(test)]
-    fn configured_aux_attack_seconds(&self) -> f32 {
-        self.aux.attack_seconds()
+    fn configured_aux_attack_seconds(&self, lane: usize) -> f32 {
+        self.aux.attack_seconds(lane)
     }
 
     #[cfg(test)]
     fn param_bases_aux_attack_raw(&self) -> u16 {
-        self.param_bases.aux_attack_raw()
+        self.param_bases
+            .envelope_time_raw(EnvelopeTimeTarget::AuxAttack)
     }
 }
 
@@ -1492,14 +1511,14 @@ const fn is_section_patch_param(id: ParamId) -> bool {
     )
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct LfoControlModulation {
-    rate_mod: [f32; LFO_COUNT],
-    depth_mod: [f32; LFO_COUNT],
+    rate_mod: [WideF32; LFO_COUNT],
+    depth_mod: [WideF32; LFO_COUNT],
 }
 
 impl LfoControlModulation {
-    fn apply(&mut self, destination: ModDestination, value: f32) {
+    fn apply(&mut self, destination: ModDestination, value: WideF32) {
         match destination {
             ModDestination::Lfo1Frequency => self.rate_mod[0] += value,
             ModDestination::Lfo2Frequency => self.rate_mod[1] += value,
@@ -1525,10 +1544,8 @@ impl LfoControlModulation {
 }
 
 #[derive(Default)]
-struct LfoModulation {
+struct AudioModulation {
     oscillators: OscillatorModulation,
-    osc1_shape: f32,
-    osc2_shape: f32,
     filter_cutoff: PreparedCutoffModulation,
     filter_resonance: WideF32,
     filter_audio_mod: WideF32,
@@ -1537,7 +1554,7 @@ struct LfoModulation {
     effects: EffectModulation,
 }
 
-impl LfoModulation {
+impl AudioModulation {
     fn apply_destination(
         &mut self,
         destination: ModDestination,
@@ -1562,12 +1579,11 @@ impl LfoModulation {
             ModDestination::OscMix => self.oscillators.mix += signal,
             ModDestination::NoiseLevel => self.oscillators.noise_level += signal,
             ModDestination::SubOscLevel => self.oscillators.sub_level += signal,
-            ModDestination::Osc1ShapeMod => self.osc1_shape += signal.reduce_mean(),
-            ModDestination::Osc2ShapeMod => self.osc2_shape += signal.reduce_mean(),
+            ModDestination::Osc1ShapeMod => self.oscillators.osc1_shape += signal,
+            ModDestination::Osc2ShapeMod => self.oscillators.osc2_shape += signal,
             ModDestination::OscAllShapeMod => {
-                let shape = signal.reduce_mean();
-                self.osc1_shape += shape;
-                self.osc2_shape += shape;
+                self.oscillators.osc1_shape += signal;
+                self.oscillators.osc2_shape += signal;
             }
             ModDestination::FilterCutoff => {
                 self.filter_cutoff
@@ -1583,6 +1599,17 @@ impl LfoModulation {
             _ => {}
         }
     }
+}
+
+fn modulated_lfo_rate(base_rate_hz: f32, rate_mod: WideF32) -> WideF32 {
+    if rate_mod == WideF32::ZERO {
+        return WideF32::splat(base_rate_hz);
+    }
+    WideF32::splat(base_rate_hz) * (rate_mod * WideF32::splat(LFO_RATE_MOD_OCTAVES)).exp2()
+}
+
+fn modulated_lfo_depth(base_depth: f32, depth_mod: WideF32) -> WideF32 {
+    (WideF32::splat(base_depth) + depth_mod).clamp(WideF32::ZERO, WideF32::splat(1.0))
 }
 
 #[derive(Clone, Copy)]
@@ -1611,17 +1638,8 @@ impl PreparedCutoffModulation {
     fn add(&mut self, contribution: WideF32) {
         self.lanes += contribution;
         self.uniform = self.uniform.and_then(|value| {
-            Self::uniform_lane_value(contribution).map(|contribution| value + contribution)
+            uniform_lane_value(contribution).map(|contribution| value + contribution)
         });
-    }
-
-    #[inline(always)]
-    fn uniform_lane_value(value: WideF32) -> Option<f32> {
-        let lanes = value.to_array();
-        lanes[1..]
-            .iter()
-            .all(|lane| lane.to_bits() == lanes[0].to_bits())
-            .then_some(lanes[0])
     }
 }
 
@@ -1744,7 +1762,7 @@ mod tests {
 
         // Advance once with rate_mod=1.0 (would 4× the rate if applied)
         let mut control = LfoControlModulation::default();
-        control.rate_mod[0] = 1.0;
+        control.rate_mod[0] = WideF32::splat(1.0);
         block.advance_lfos_for_test(control, &modulation);
 
         // Capture the output after rate-modulated advance
@@ -1779,11 +1797,17 @@ mod tests {
                 expression: 0.75,
                 sequence: [0.0; crate::sequencer::model::GATED_TRACK_COUNT],
             },
-            velocities: WideF32::splat([0.2, 0.4, 0.6, 0.8][sample % 4]),
-            filter_env: WideF32::splat(ramp),
-            amp_env: WideF32::splat(1.0 - ramp),
-            aux_env: WideF32::splat(0.5),
-            aux_signal: WideF32::splat(0.3),
+            velocities: WideF32::new(core::array::from_fn(|lane| {
+                [0.2, 0.4, 0.6, 0.8][(sample + lane) % 4]
+            })),
+            filter_env: WideF32::new(core::array::from_fn(|lane| {
+                ((sample + 17 * lane) & 255) as f32 / 255.0
+            })),
+            amp_env: WideF32::new(core::array::from_fn(|lane| {
+                1.0 - ((sample + 31 * lane) & 255) as f32 / 255.0
+            })),
+            aux_env: WideF32::new(core::array::from_fn(|lane| 0.25 + 0.125 * lane as f32)),
+            aux_signal: WideF32::new(core::array::from_fn(|lane| 0.3 - 0.05 * lane as f32)),
         }
     }
 
@@ -1812,10 +1836,10 @@ mod tests {
         block: &mut VoiceBlock,
         patch_modulation: &PatchModulation,
         context: ModSignalContext,
-    ) -> LfoModulation {
+    ) -> AudioModulation {
         let control = block.evaluate_lfo_control_routes_for_test(patch_modulation, context);
         block.advance_lfos_for_test(control, patch_modulation);
-        let mut modulation = LfoModulation::default();
+        let mut modulation = AudioModulation::default();
         block.apply_audio_modulation_routes_for_test(patch_modulation, &mut modulation, context);
         modulation
     }
@@ -1824,52 +1848,30 @@ mod tests {
         block: &mut VoiceBlock,
         patch_modulation: &PatchModulation,
         context: ModSignalContext,
-    ) -> LfoModulation {
+    ) -> AudioModulation {
         let mut control = LfoControlModulation::default();
         let matrix_amounts = &patch_modulation.plan().matrix_amounts;
         for route in patch_modulation.plan().control_routes() {
             let signal = route.signal(block, context, matrix_amounts);
-            control.apply(route.destination(), signal.reduce_mean());
+            control.apply(route.destination(), signal);
         }
-        let rates: [f32; LFO_COUNT] = core::array::from_fn(|i| {
-            lfo::base_rates(&block.lfos)[i] * F32(control.rate_mod[i] * 4.0).exp2().as_f32()
-        });
-        let depths: [f32; LFO_COUNT] = core::array::from_fn(|i| {
-            (lfo::base_depths(&block.lfos)[i] + control.depth_mod[i]).clamp(0.0, 1.0)
-        });
+        let base_rates = lfo::base_rates(&block.lfos);
+        let base_depths = lfo::base_depths(&block.lfos);
         for (index, lfo) in block.lfos.iter_mut().enumerate() {
-            lfo.apply_engine_rate(rates[index]);
-            lfo.apply_engine_depth(depths[index]);
+            let rate = WideF32::splat(base_rates[index])
+                * (control.rate_mod[index] * WideF32::splat(4.0)).exp2();
+            let depth = (WideF32::splat(base_depths[index]) + control.depth_mod[index])
+                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            lfo.apply_engine_rate(rate);
+            lfo.apply_engine_depth(depth);
             lfo.generate();
         }
-        let mut modulation = LfoModulation::default();
+        let mut modulation = AudioModulation::default();
         for route in patch_modulation.plan().audio_routes() {
             let signal = route.signal(block, context, matrix_amounts);
-            apply_destination_modulation_reference(
-                &mut modulation,
-                route.destination(),
-                signal,
-                route.osc_freq_pitch_scale(),
-            );
+            modulation.apply_destination(route.destination(), signal, route.osc_freq_pitch_scale());
         }
         modulation
-    }
-
-    fn apply_destination_modulation_reference(
-        modulation: &mut LfoModulation,
-        destination: ModDestination,
-        signal: WideF32,
-        pitch_scale: OscFreqPitchScale,
-    ) {
-        match destination {
-            ModDestination::Osc1ShapeMod => modulation.oscillators.osc1_shape += signal,
-            ModDestination::Osc2ShapeMod => modulation.oscillators.osc2_shape += signal,
-            ModDestination::OscAllShapeMod => {
-                modulation.oscillators.osc1_shape += signal;
-                modulation.oscillators.osc2_shape += signal;
-            }
-            _ => modulation.apply_destination(destination, signal, pitch_scale),
-        }
     }
 
     fn assert_lanes_equal(actual: WideF32, expected: WideF32) {
@@ -1879,15 +1881,19 @@ mod tests {
         );
     }
 
-    fn assert_modulation_equal(actual: &LfoModulation, expected: &LfoModulation) {
+    fn assert_modulation_equal(actual: &AudioModulation, expected: &AudioModulation) {
         assert_lanes_equal(
             actual.oscillators.osc1_frequency_semitones,
             expected.oscillators.osc1_frequency_semitones,
         );
-        let expected_osc1_shape = expected.oscillators.osc1_shape.reduce_mean();
-        let expected_osc2_shape = expected.oscillators.osc2_shape.reduce_mean();
-        assert!((actual.osc1_shape - expected_osc1_shape).abs() <= 2e-6);
-        assert!((actual.osc2_shape - expected_osc2_shape).abs() <= 2e-6);
+        assert_lanes_equal(
+            actual.oscillators.osc1_shape,
+            expected.oscillators.osc1_shape,
+        );
+        assert_lanes_equal(
+            actual.oscillators.osc2_shape,
+            expected.oscillators.osc2_shape,
+        );
         assert_lanes_equal(actual.filter_cutoff.lanes, expected.filter_cutoff.lanes);
         assert_lanes_equal(actual.amp_gain, expected.amp_gain);
         assert_eq!(actual.effects.mix.to_bits(), expected.effects.mix.to_bits());
@@ -2033,7 +2039,7 @@ mod tests {
 
     #[test]
     fn lfo_dedicated_osc_freq_scale_reaches_one_octave_at_amount_96() {
-        let mut modulation = LfoModulation::default();
+        let mut modulation = AudioModulation::default();
         modulation.apply_destination(
             ModDestination::Osc1Frequency,
             WideF32::splat(96.0 / 127.0),
@@ -2096,7 +2102,8 @@ mod tests {
         block_low.note_on(0, 60, 1.0, false);
         block_high.note_on(0, 61, 1.0, false);
 
-        let low = modulation_step_compiled(&mut block_low, &patch_modulation, modulation_context(0));
+        let low =
+            modulation_step_compiled(&mut block_low, &patch_modulation, modulation_context(0));
         let high =
             modulation_step_compiled(&mut block_high, &patch_modulation, modulation_context(0));
         let delta = high.oscillators.osc1_frequency_semitones.to_array()[0]
@@ -2126,7 +2133,7 @@ mod tests {
             .expect("matrix LFO route");
         assert_eq!(route.osc_freq_pitch_scale(), OscFreqPitchScale::Matrix);
 
-        let mut modulation = LfoModulation::default();
+        let mut modulation = AudioModulation::default();
         modulation.apply_destination(
             ModDestination::Osc1Frequency,
             WideF32::splat(24.0 / 127.0),
@@ -2566,7 +2573,10 @@ mod tests {
             ParamId::AuxEgDestination,
             ModDestination::Osc1Frequency.index() as f32,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::AuxEgAmount, 24.0 / 127.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::AuxEgAmount,
+            24.0 / 127.0,
+        ));
         voices.handle_control(ControlMessage::edit_param(ParamId::AuxEgAttack, 0.0005));
         voices.handle_control(ControlMessage::edit_param(ParamId::AuxEgDecay, 5.0));
         voices.handle_control(ControlMessage::edit_param(ParamId::AuxEgSustain, 1.0));
@@ -2881,7 +2891,7 @@ mod tests {
         with_env.set_param(ParamId::OscMix, 0.0);
         with_env.set_param(ParamId::NoiseLevel, 0.0);
         with_env.set_param(ParamId::SubOscLevel, 0.0);
-        assert!((with_env.filter().env_amount() - 1.0).abs() < 1e-6);
+        assert!((with_env.filter().env_amount().to_array()[0] - 1.0).abs() < 1e-6);
 
         let mut without_env = VoiceBlock::new(44_100.0);
         without_env.set_param(ParamId::FilterCutoff, 112.0);
@@ -2935,11 +2945,11 @@ mod tests {
         voice_block_next(&mut modulated, &modulated_mod);
 
         assert!(
-            modulated.configured_aux_attack_seconds()
-                < baseline.configured_aux_attack_seconds() * 0.1,
+            modulated.configured_aux_attack_seconds(0)
+                < baseline.configured_aux_attack_seconds(0) * 0.1,
             "baseline={}, modulated={}",
-            baseline.configured_aux_attack_seconds(),
-            modulated.configured_aux_attack_seconds()
+            baseline.configured_aux_attack_seconds(0),
+            modulated.configured_aux_attack_seconds(0)
         );
     }
 
@@ -2975,9 +2985,9 @@ mod tests {
 
         let (param, amounts) = block.evaluate_param_routes(&modulation, context);
         assert!(param.matrix_amount_mask & 1 != 0);
-        assert!((amounts[0] - 0.5).abs() < 1.0e-6);
+        assert!((amounts[0].to_array()[0] - 0.5).abs() < 1.0e-6);
 
-        let mut lfo_modulation = LfoModulation::default();
+        let mut lfo_modulation = AudioModulation::default();
         block.apply_audio_modulation_routes(&modulation, &mut lfo_modulation, context, &amounts);
         let cutoff = lfo_modulation.filter_cutoff.lanes.to_array()[0];
         assert!(
@@ -3004,7 +3014,8 @@ mod tests {
         let (block, modulation) = test_block(48_000.0, &patch);
 
         let (param, _) = block.evaluate_param_routes(&modulation, param_test_context());
-        assert!((param.aux_attack - 1.0).abs() < 1.0e-6);
+        let aux_attack = param.envelope_time[EnvelopeTimeTarget::AuxAttack.index()];
+        assert!((aux_attack.to_array()[0] - 1.0).abs() < 1.0e-6);
     }
 
     #[test]
@@ -3026,7 +3037,7 @@ mod tests {
     }
 
     #[test]
-    fn note_number_param_route_uses_lane_mean() {
+    fn note_number_param_route_is_per_lane() {
         let mut patch = LayerPatch::default();
         patch.mod_matrix.free_slots[0] = ModMatrixSlot {
             enabled: true,
@@ -3036,18 +3047,20 @@ mod tests {
         };
         let (mut block, modulation) = test_block(48_000.0, &patch);
         block.note_on(0, 60, 1.0, false);
-        block.note_on(1, 64, 1.0, false);
+        if WideF32::LANES > 1 {
+            block.note_on(1, 64, 1.0, false);
+        }
 
         let (param, _) = block.evaluate_param_routes(&modulation, param_test_context());
-        // Envelope times are block-shared scalars: the per-lane Note Number
-        // source collapses to the mean over all lanes, including idle lanes
-        // still holding their default note 60.
-        let expected = (60.0 + 64.0 + 60.0 + 60.0) / (WideF32::LANES as f32 * 127.0);
-        assert!(
-            (param.aux_attack - expected).abs() < 1.0e-6,
-            "delta {} expected {expected}",
-            param.aux_attack
-        );
+        let delta = param.envelope_time[EnvelopeTimeTarget::AuxAttack.index()].to_array();
+        for (lane, delta) in delta.into_iter().enumerate() {
+            let note = if lane == 1 { 64.0 } else { 60.0 };
+            assert!(
+                (delta - note / 127.0).abs() < 1.0e-6,
+                "lane {lane} delta {delta} expected {}",
+                note / 127.0
+            );
+        }
     }
 
     #[test]
@@ -3102,18 +3115,259 @@ mod tests {
         performance.breath = 1.0;
         let mut ctx = crate::create_render_context!();
         block.next(performance, &modulation, &mut ctx);
-        let modulated = block.configured_aux_attack_seconds();
+        let modulated = block.configured_aux_attack_seconds(0);
 
         performance.breath = 0.0;
         block.next(performance, &modulation, &mut ctx);
 
         assert_eq!(block.envelope_time_writes, 2);
         assert!(modulated < 5.0);
-        let restored = block.configured_aux_attack_seconds();
+        let restored = block.configured_aux_attack_seconds(0);
         let expected = attack_decay_seconds(crate::midi::prophet::attack_decay_raw(5.0));
         assert!(
             (restored - expected).abs() < 1.0e-6,
             "restored={restored} expected={expected}"
+        );
+    }
+
+    fn ascending_velocities() -> WideF32 {
+        WideF32::new(core::array::from_fn(|lane| 0.1 * (lane + 1) as f32))
+    }
+
+    #[test]
+    fn matrix_amounts_opened_by_amount_routes_are_per_lane() {
+        let mut patch = LayerPatch::default();
+        patch.mod_matrix.free_slots[0] = ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Velocity,
+            destination: ModDestination::FilterCutoff,
+            amount: 0.0,
+        };
+        patch.mod_matrix.free_slots[1] = ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Velocity,
+            destination: ModDestination::Mod1Amount,
+            amount: 1.0,
+        };
+        let (block, modulation) = test_block(48_000.0, &patch);
+        let mut context = param_test_context();
+        context.velocities = ascending_velocities();
+
+        let (_, amounts) = block.evaluate_param_routes(&modulation, context);
+        let mut audio = AudioModulation::default();
+        block.apply_audio_modulation_routes(&modulation, &mut audio, context, &amounts);
+
+        let velocities = context.velocities.to_array();
+        let cutoff = audio.filter_cutoff.lanes.to_array();
+        for lane in 0..WideF32::LANES {
+            assert!((amounts[0].to_array()[lane] - velocities[lane]).abs() < 1.0e-6);
+            let expected = velocities[lane] * velocities[lane] * LFO_CUTOFF_DEPTH_SEMITONES;
+            assert!(
+                (cutoff[lane] - expected).abs() < 1.0e-3,
+                "lane {lane} cutoff {} expected {expected}",
+                cutoff[lane]
+            );
+        }
+    }
+
+    #[test]
+    fn env_amount_param_route_resolves_per_lane() {
+        let mut patch = LayerPatch::default();
+        patch.filter.env_amount = 0.0;
+        patch.mod_matrix.free_slots[0] = ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Velocity,
+            destination: ModDestination::LpFilterEnvAmount,
+            amount: 1.0,
+        };
+        let (mut block, modulation) = test_block(48_000.0, &patch);
+        let mut context = param_test_context();
+        context.velocities = ascending_velocities();
+
+        let (param, _) = block.evaluate_param_routes(&modulation, context);
+        block.apply_param_modulation(&param);
+
+        let expected = context.velocities.to_array();
+        let actual = block.filter().env_amount().to_array();
+        for lane in 0..WideF32::LANES {
+            assert!(
+                (actual[lane] - expected[lane]).abs() < 1.0e-6,
+                "lane {lane} env amount {} expected {}",
+                actual[lane],
+                expected[lane]
+            );
+        }
+    }
+
+    #[test]
+    fn envelope_time_param_route_resolves_per_lane() {
+        if WideF32::LANES < 2 {
+            return;
+        }
+        let mut patch = LayerPatch::default();
+        patch.aux_envelope.attack = 5.0;
+        patch.mod_matrix.free_slots[0] = ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Velocity,
+            destination: ModDestination::Env3Attack,
+            amount: -0.5,
+        };
+        let (mut block, modulation) = test_block(48_000.0, &patch);
+        let mut context = param_test_context();
+        context.velocities = ascending_velocities();
+
+        let (param, _) = block.evaluate_param_routes(&modulation, context);
+        block.apply_param_modulation(&param);
+
+        let times: [f32; WideF32::LANES] =
+            core::array::from_fn(|lane| block.configured_aux_attack_seconds(lane));
+        for lane in 1..WideF32::LANES {
+            assert!(
+                times[lane] < times[lane - 1],
+                "higher velocity lanes shorten the attack further, got {times:?}"
+            );
+        }
+        assert_eq!(block.envelope_time_writes, 1);
+    }
+
+    #[test]
+    fn dropping_param_routes_restores_base_amounts() {
+        let mut patch = LayerPatch::default();
+        patch.mod_matrix.free_slots[0] = ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Dc,
+            destination: ModDestination::LpFilterEnvAmount,
+            amount: 0.5,
+        };
+        let base_env_amount = patch.filter.env_amount;
+        let (mut block, modulation) = test_block(48_000.0, &patch);
+        voice_block_next(&mut block, &modulation);
+        assert!(
+            (block.filter().env_amount().to_array()[0] - (base_env_amount + 0.5).min(1.0)).abs()
+                < 1.0e-6
+        );
+
+        let unmodulated = PatchModulation::new(&LayerPatch::default());
+        voice_block_next(&mut block, &unmodulated);
+        assert!(
+            (block.filter().env_amount().to_array()[0] - base_env_amount).abs() < 1.0e-6,
+            "base env amount must return once no param route remains"
+        );
+    }
+
+    #[test]
+    fn lfo_rate_modulation_is_per_lane() {
+        if WideF32::LANES < 2 {
+            return;
+        }
+        let (mut block, mut modulation) = test_block(1_000.0, &LayerPatch::default());
+        block.set_lfo_waveform(0, LfoWaveform::Saw);
+        block.set_lfo_depth(0, 1.0);
+        block.set_lfo_rate_hz(0, 5.0);
+        modulation.test_plan_mut().rate_target_mask = 1;
+        modulation.test_plan_mut().active_lfo_mask = 1;
+
+        let mut control = LfoControlModulation::default();
+        control.rate_mod[0] =
+            WideF32::new(core::array::from_fn(
+                |lane| {
+                    if lane == 1 { 0.25 } else { 0.0 }
+                },
+            ));
+        for _ in 0..20 {
+            block.advance_lfos_for_test(control, &modulation);
+        }
+
+        let output = block.lfos()[0].output().to_array();
+        assert!(
+            output[1] > output[0],
+            "the lane with positive rate modulation runs faster, got {output:?}"
+        );
+    }
+
+    #[test]
+    fn lfo_depth_modulation_is_per_lane() {
+        if WideF32::LANES < 2 {
+            return;
+        }
+        let (mut block, mut modulation) = test_block(1_000.0, &LayerPatch::default());
+        block.set_lfo_waveform(0, LfoWaveform::Square);
+        block.set_lfo_depth(0, 0.0);
+        block.set_lfo_rate_hz(0, 1.0);
+        modulation.test_plan_mut().depth_target_mask = 1;
+        modulation.test_plan_mut().active_lfo_mask = 1;
+
+        let mut control = LfoControlModulation::default();
+        control.depth_mod[0] =
+            WideF32::new(core::array::from_fn(
+                |lane| {
+                    if lane == 1 { 1.0 } else { 0.0 }
+                },
+            ));
+        for _ in 0..50 {
+            block.advance_lfos_for_test(control, &modulation);
+        }
+
+        let output = block.lfos()[0].output().to_array();
+        assert_eq!(output[0], 0.0);
+        assert!(
+            output[1] > 0.5,
+            "lane 1 depth opens to full, got {output:?}"
+        );
+    }
+
+    #[test]
+    fn block_seeds_decorrelate_sample_and_hold_lfos() {
+        let make = |block_index: usize| {
+            let mut block = VoiceBlock::new_seeded(48_000.0, block_index);
+            block.set_lfo_waveform(0, LfoWaveform::SampleAndHold);
+            block.set_lfo_depth(0, 1.0);
+            block.set_lfo_rate_hz(0, MAX_LFO_RATE_HZ);
+            block.refresh_lfo_engines();
+            block
+        };
+        let mut legacy = VoiceBlock::new(48_000.0);
+        legacy.set_lfo_waveform(0, LfoWaveform::SampleAndHold);
+        legacy.set_lfo_depth(0, 1.0);
+        legacy.set_lfo_rate_hz(0, MAX_LFO_RATE_HZ);
+        legacy.refresh_lfo_engines();
+        let mut first = make(0);
+        let mut second = make(1);
+
+        let mut differs = false;
+        for _ in 0..400 {
+            let legacy_output = legacy.lfos[0].generate();
+            let first_output = first.lfos[0].generate();
+            let second_output = second.lfos[0].generate();
+            assert_eq!(
+                legacy_output.to_array().map(f32::to_bits),
+                first_output.to_array().map(f32::to_bits),
+                "block 0 keeps the unsalted sequence"
+            );
+            differs |= first_output != second_output;
+        }
+        assert!(differs, "blocks must not share sample-and-hold sequences");
+    }
+
+    #[test]
+    fn lfo_roles_decorrelate_sample_and_hold_lfos_within_a_block() {
+        let mut block = VoiceBlock::new(48_000.0);
+        for index in 0..2 {
+            block.set_lfo_waveform(index, LfoWaveform::SampleAndHold);
+            block.set_lfo_depth(index, 1.0);
+            block.set_lfo_rate_hz(index, MAX_LFO_RATE_HZ);
+        }
+        block.refresh_lfo_engines();
+
+        let mut differs = false;
+        for _ in 0..400 {
+            let first = block.lfos[0].generate();
+            let second = block.lfos[1].generate();
+            differs |= first != second;
+        }
+        assert!(
+            differs,
+            "LFOs in one block must not share sample-and-hold sequences"
         );
     }
 }

@@ -50,12 +50,12 @@ impl AuxEnv {
         self.velocity_amount.next();
     }
 
-    pub fn next_signal(&mut self, velocities: WideF32, aux_amount: f32) -> (WideF32, WideF32) {
+    pub fn next_signal(&mut self, velocities: WideF32, aux_amount: WideF32) -> (WideF32, WideF32) {
         let aux_env = self.envelope.next();
         let velocity_amount = self.velocity_amount.value();
         let aux_velocity_scale =
             WideF32::splat(1.0 - velocity_amount) + velocities * WideF32::splat(velocity_amount);
-        let aux_signal = aux_env * WideF32::splat(aux_amount) * aux_velocity_scale;
+        let aux_signal = aux_env * aux_amount * aux_velocity_scale;
         (aux_env, aux_signal)
     }
 
@@ -91,13 +91,21 @@ impl AuxEnv {
         self.envelope.set_attack_seconds(seconds);
     }
 
+    pub fn set_attack_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_attack_seconds_lane(lane, seconds);
+    }
+
     #[cfg(test)]
-    pub(crate) fn attack_seconds(&self) -> f32 {
-        self.envelope.attack_seconds()
+    pub(crate) fn attack_seconds(&self, lane: usize) -> f32 {
+        self.envelope.attack_seconds(lane)
     }
 
     pub fn set_decay_seconds(&mut self, seconds: f32) {
         self.envelope.set_decay_seconds(seconds);
+    }
+
+    pub fn set_decay_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_decay_seconds_lane(lane, seconds);
     }
 
     pub fn set_sustain_level(&mut self, sustain: f32) {
@@ -106,6 +114,10 @@ impl AuxEnv {
 
     pub fn set_release_seconds(&mut self, seconds: f32) {
         self.envelope.set_release_seconds(seconds);
+    }
+
+    pub fn set_release_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_release_seconds_lane(lane, seconds);
     }
 
     pub fn set_repeat(&mut self, repeat: bool) {

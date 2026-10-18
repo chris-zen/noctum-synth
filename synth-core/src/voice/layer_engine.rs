@@ -72,7 +72,7 @@ impl<const PACKS: usize> VoicePool<PACKS> {
     fn new_blocks(sample_rate: f32) -> [VoiceBlock; PACKS] {
         let patch = LayerPatch::default();
         core::array::from_fn(|block_index| {
-            let mut block = VoiceBlock::new(sample_rate);
+            let mut block = VoiceBlock::new_seeded(sample_rate, block_index);
             block.apply_voice_patch(&patch);
             block.set_pan_positions(core::array::from_fn(|lane| {
                 voice_pan_position(block_index * WideF32::LANES + lane, PACKS * WideF32::LANES)
@@ -85,7 +85,7 @@ impl<const PACKS: usize> VoicePool<PACKS> {
         let patch = LayerPatch::default();
         let voice_count = PACKS * WideF32::LANES;
         for (block_index, block) in self.blocks.iter_mut().enumerate() {
-            let mut replacement = VoiceBlock::new(self.sample_rate);
+            let mut replacement = VoiceBlock::new_seeded(self.sample_rate, block_index);
             replacement.apply_voice_patch(&patch);
             replacement.set_pan_positions(core::array::from_fn(|lane| {
                 voice_pan_position(block_index * WideF32::LANES + lane, voice_count)
@@ -434,12 +434,8 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             return;
         }
         if self.arp.params().enabled && !self.poly.is_active() {
-            let was_empty = self.pressed_keys.is_empty();
             self.pressed_keys.press(note, velocity);
             self.last_played_note = Some(note);
-            if was_empty {
-                self.reset_key_synced_lfos(pool);
-            }
             self.arp.note_on(note, velocity);
             return;
         }
@@ -450,9 +446,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             && (!self.glide.mode.is_auto() || !is_first_key);
         self.pressed_keys.press(note, velocity);
         self.last_played_note = Some(note);
-        if is_first_key {
-            self.reset_key_synced_lfos(pool);
-        }
         if !self.unison.enabled {
             self.allocated.poly_note_on(
                 pool.region_mut(self.region),
@@ -460,6 +453,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 velocity,
                 glide_start,
                 should_glide,
+                true,
             );
             return;
         }
@@ -471,6 +465,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             selected,
             selected_velocity,
             is_first_key || key_mode_retriggers(self.key_mode),
+            true,
             glide_start,
             should_glide,
         );
@@ -499,7 +494,15 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             return;
         }
         if let Some((selected, velocity)) = self.pressed_keys.selected(self.key_mode) {
-            self.update_unison_group(pool, selected, velocity, false, None, self.glide.enabled);
+            self.update_unison_group(
+                pool,
+                selected,
+                velocity,
+                false,
+                false,
+                None,
+                self.glide.enabled,
+            );
         } else if !self.allocated.sustain_pressed {
             self.release_unison_group(pool);
         }
@@ -539,6 +542,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         root: u8,
         velocity: f32,
         retrigger: bool,
+        key_press: bool,
         glide_start: Option<u8>,
         should_glide: bool,
     ) {
@@ -587,6 +591,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                         lane,
                         note,
                         velocity,
+                        key_press,
                         tuning_cents,
                         should_glide,
                     );
@@ -598,7 +603,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     lane,
                     note,
                     velocity,
-                    false,
+                    key_press,
                     tuning_cents,
                     NoteGlide {
                         start_note: lane_glide_start,
@@ -610,7 +615,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     lane,
                     note,
                     velocity,
-                    false,
+                    key_press,
                     tuning_cents,
                     NoteGlide {
                         start_note: lane_glide_start,
@@ -655,12 +660,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
     }
 
-    fn reset_key_synced_lfos(&mut self, pool: &mut VoicePool<PACKS>) {
-        for block in pool.region_mut(self.region) {
-            block.reset_key_synced_lfos();
-        }
-    }
-
     fn rebuild_sounding_notes(&mut self, pool: &mut VoicePool<PACKS>) {
         for block in pool.region_mut(self.region) {
             block.all_notes_off();
@@ -672,7 +671,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
         if self.unison.enabled {
             if let Some((note, velocity)) = self.pressed_keys.selected(self.key_mode) {
-                self.update_unison_group(pool, note, velocity, true, None, false);
+                self.update_unison_group(pool, note, velocity, true, false, None, false);
             }
         } else {
             let pressed = self.pressed_keys.clone();
@@ -682,6 +681,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     note,
                     velocity,
                     None,
+                    false,
                     false,
                 );
             }
@@ -737,7 +737,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 self.key_mode = KeyMode::from_index(value as usize);
                 if self.unison.enabled {
                     if let Some((note, velocity)) = self.pressed_keys.selected(self.key_mode) {
-                        self.update_unison_group(pool, note, velocity, false, None, false);
+                        self.update_unison_group(pool, note, velocity, false, false, None, false);
                     }
                 }
                 return;
@@ -994,8 +994,14 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.arp.all_notes_off();
         let pressed = self.pressed_keys.clone();
         for (note, velocity) in pressed.iter() {
-            self.allocated
-                .poly_note_on(pool.region_mut(self.region), note, velocity, None, false);
+            self.allocated.poly_note_on(
+                pool.region_mut(self.region),
+                note,
+                velocity,
+                None,
+                false,
+                false,
+            );
         }
     }
 
@@ -1096,6 +1102,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     self.arp.current_velocity(),
                     prev_note.filter(|_| self.glide.enabled),
                     self.glide.enabled,
+                    true,
                 );
             }
             None => {}
@@ -1623,6 +1630,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
         velocity: f32,
         glide_start: Option<u8>,
         should_glide: bool,
+        key_press: bool,
     ) {
         let active_voice_idx = self.find_active_voice(blocks, note);
         let voice_idx = active_voice_idx.unwrap_or_else(|| self.allocate(blocks));
@@ -1639,7 +1647,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
                     lane,
                     note,
                     velocity,
-                    false,
+                    key_press,
                     [0.0; WideF32::LANES],
                     NoteGlide {
                         start_note: glide_start,
@@ -1651,6 +1659,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
                     lane,
                     note,
                     velocity,
+                    key_press,
                     [0.0; WideF32::LANES],
                     should_glide,
                 );
@@ -1660,7 +1669,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
                 lane,
                 note,
                 velocity,
-                false,
+                key_press,
                 [0.0; WideF32::LANES],
                 NoteGlide {
                     start_note: glide_start,
@@ -1690,13 +1699,13 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
         self.sustained.remove(voice_idx);
         let block = &mut blocks[block_idx];
         if block.is_lane_silent(lane) {
-            block.note_on(lane, note, velocity, false);
+            block.note_on(lane, note, velocity, true);
         } else {
             block.schedule_note_on_tuned_with_glide(
                 lane,
                 note,
                 velocity,
-                false,
+                true,
                 [0.0; WideF32::LANES],
                 NoteGlide::default(),
             );
@@ -2796,8 +2805,7 @@ mod tests {
 
         let block = &voices[0];
         let osc1 = block.oscillators().osc1_frequency_hz().to_array()[0];
-        let matrix_semitones =
-            0.5 * crate::midi::prophet::MATRIX_OSC_FREQ_SEMITONES_AT_FULL;
+        let matrix_semitones = 0.5 * crate::midi::prophet::MATRIX_OSC_FREQ_SEMITONES_AT_FULL;
         let expected_osc1 =
             crate::tuning::midi_to_hz(60) * F32((2.0 + matrix_semitones) / 12.0).exp2().as_f32();
         assert!(
@@ -2842,7 +2850,10 @@ mod tests {
     }
 
     #[test]
-    fn lfo_key_sync_resets_only_on_first_held_note() {
+    fn lfo_key_sync_restarts_only_the_voice_that_starts_a_note() {
+        if WideF32::LANES < 2 {
+            return;
+        }
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
         voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Rate, 25.0));
@@ -2853,9 +2864,9 @@ mod tests {
             velocity: 1.0,
         });
         process_frames(&mut voices, 64);
-        let before_second_note = voices[0].lfos()[0].output().to_array()[0];
+        let first_voice_before = voices[0].lfos()[0].output().to_array()[0];
         assert!(
-            before_second_note.abs() > 0.01,
+            first_voice_before.abs() > 0.01,
             "LFO should have advanced before the second note"
         );
 
@@ -2864,27 +2875,21 @@ mod tests {
             velocity: 1.0,
         });
         process_frames(&mut voices, 1);
-        let after_second_note = voices[0].lfos()[0].output().to_array()[0];
+        let outputs = voices[0].lfos()[0].output().to_array();
         assert!(
-            after_second_note.abs() > 0.01,
-            "key sync should not reset when another note is already held"
+            outputs[0].abs() > 0.01,
+            "a later note must not restart the voice that is already playing, got {}",
+            outputs[0]
         );
-
-        voices.handle_control(ControlMessage::AllNotesOff);
-        voices.handle_control(ControlMessage::NoteOn {
-            note: 67,
-            velocity: 1.0,
-        });
-        process_frames(&mut voices, 1);
-        let after_new_first_note = voices[0].lfos()[0].output().to_array()[0];
         assert!(
-            after_new_first_note.abs() < 1.0e-6,
-            "key sync should reset when a new first held note starts, got {after_new_first_note}"
+            outputs[1].abs() < 1.0e-6,
+            "the voice that starts a note must restart its key-synced LFO, got {}",
+            outputs[1]
         );
     }
 
     #[test]
-    fn lfo_key_sync_phase_continues_when_a_later_block_becomes_active() {
+    fn lfo_key_sync_phase_is_independent_for_voices_in_other_blocks() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
         voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Rate, 25.0));
@@ -2895,7 +2900,7 @@ mod tests {
             velocity: 1.0,
         });
         process_frames(&mut voices, 64);
-        for note in 61..=64 {
+        for note in 61..(61 + WideF32::LANES as u8) {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -2903,10 +2908,15 @@ mod tests {
         }
         process_frames(&mut voices, 1);
 
-        assert_eq!(
-            voices[1].lfos()[0].output().to_array()[0].to_bits(),
-            voices[0].lfos()[0].output().to_array()[0].to_bits(),
-            "the fifth note should join the LFO cycle started by the first key"
+        let first_block = voices[0].lfos()[0].output().to_array()[0];
+        let second_block = voices[1].lfos()[0].output().to_array()[0];
+        assert!(
+            first_block.abs() > 0.01,
+            "the first voice keeps its own LFO phase, got {first_block}"
+        );
+        assert!(
+            second_block.abs() < 1.0e-6,
+            "a voice in another block restarts from its own key press, got {second_block}"
         );
     }
 

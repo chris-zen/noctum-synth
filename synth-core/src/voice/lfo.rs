@@ -1,6 +1,6 @@
 use crate::{
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
-    math::WideF32,
+    math::{WideF32, uniform_lane_value},
     patch::{ClockDivision, LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination},
 };
 
@@ -15,9 +15,9 @@ pub struct Lfo {
 }
 
 impl Lfo {
-    pub fn new(sample_rate: f32) -> Self {
+    pub fn new_seeded(sample_rate: f32, seed_salt: u32) -> Self {
         Self {
-            engine: crate::dsp::lfo::Lfo::new(sample_rate),
+            engine: crate::dsp::lfo::Lfo::new_seeded(sample_rate, seed_salt),
             destination: ModDestination::Off,
             clock_sync: false,
             sync_division: LfoSyncDivision::default(),
@@ -91,8 +91,8 @@ impl Lfo {
         self.engine.set_key_sync(key_sync);
     }
 
-    pub fn output_is_uniform(&self) -> bool {
-        self.engine.output_is_uniform()
+    pub fn output_uniform_value(&self) -> Option<f32> {
+        uniform_lane_value(self.last_output)
     }
 
     pub fn effective_rate_hz(&self, tempo_bpm: f32, clock_division: ClockDivision) -> f32 {
@@ -110,12 +110,13 @@ impl Lfo {
             .set_rate_hz(self.effective_rate_hz(tempo_bpm, clock_division));
     }
 
-    pub(crate) fn apply_engine_rate(&mut self, rate_hz: f32) {
-        self.engine.set_rate_hz(rate_hz.min(MAX_LFO_RATE_HZ));
+    pub(crate) fn apply_engine_rate(&mut self, rate_hz: WideF32) {
+        self.engine
+            .set_rate_hz_lanes(rate_hz.min(WideF32::splat(MAX_LFO_RATE_HZ)));
     }
 
-    pub(crate) fn apply_engine_depth(&mut self, depth: f32) {
-        self.engine.set_depth(depth);
+    pub(crate) fn apply_engine_depth(&mut self, depth: WideF32) {
+        self.engine.set_depth_lanes(depth);
     }
 
     pub fn generate(&mut self) -> WideF32 {
@@ -128,9 +129,9 @@ impl Lfo {
         self.last_output = WideF32::ZERO;
     }
 
-    pub fn reset_if_key_synced(&mut self) {
+    pub fn reset_lane_if_key_synced(&mut self, lane: usize) {
         if self.engine.key_sync() {
-            self.engine.reset_all();
+            self.engine.reset_lane(lane);
         }
     }
 }

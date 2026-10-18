@@ -257,7 +257,7 @@ pub(crate) struct ModulationExecutionPlan {
     pub rate_target_mask: u8,
     pub depth_target_mask: u8,
     pub total_route_count: u8,
-    pub matrix_amounts: [f32; MOD_MATRIX_FREE_SLOT_COUNT],
+    pub matrix_amounts: [WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
     pub single_pwm_route: Option<SinglePwmRoute>,
     pub single_filter_cutoff_route: Option<SingleFilterCutoffRoute>,
     pub any_modulation: bool,
@@ -276,7 +276,7 @@ impl Default for ModulationExecutionPlan {
             rate_target_mask: 0,
             depth_target_mask: 0,
             total_route_count: 0,
-            matrix_amounts: [0.0; MOD_MATRIX_FREE_SLOT_COUNT],
+            matrix_amounts: [WideF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT],
             single_pwm_route: None,
             single_filter_cutoff_route: None,
             any_modulation: false,
@@ -295,7 +295,8 @@ impl ModulationExecutionPlan {
         gated_destinations: [GatedDestination; GATED_TRACK_COUNT],
     ) -> Self {
         let mut plan = Self::default();
-        plan.matrix_amounts = core::array::from_fn(|index| matrix_slots[index].amount);
+        plan.matrix_amounts =
+            core::array::from_fn(|index| WideF32::splat(matrix_slots[index].amount));
 
         for (index, depth) in lfo_base_depths.iter().enumerate() {
             if *depth != 0.0 {
@@ -335,10 +336,9 @@ impl ModulationExecutionPlan {
                 note_amount_target(destination);
             }
         }
-        let matrix_slot_compiles =
-            |slot: &ModMatrixSlot, index: usize| -> bool {
-                slot.enabled && (slot.amount != 0.0 || amount_target_mask & (1 << index) != 0)
-            };
+        let matrix_slot_compiles = |slot: &ModMatrixSlot, index: usize| -> bool {
+            slot.enabled && (slot.amount != 0.0 || amount_target_mask & (1 << index) != 0)
+        };
 
         for (index, slot) in matrix_slots.iter().enumerate() {
             if matrix_slot_compiles(slot, index) {
@@ -568,7 +568,6 @@ impl ModulationExecutionPlan {
                 | ModDestination::FxParam2
         )
     }
-
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -609,24 +608,22 @@ impl CompiledModRoute {
         self,
         block: &VoiceBlock,
         context: ModSignalContext,
-        matrix_amounts: &[f32; MOD_MATRIX_FREE_SLOT_COUNT],
+        matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
     ) -> WideF32 {
-        self.raw_signal(block, context) * WideF32::splat(self.effective_amount(matrix_amounts))
+        self.raw_signal(block, context) * self.effective_amount(matrix_amounts)
     }
 
-    pub fn signal_mean(
+    pub fn effective_amount(
         self,
-        block: &VoiceBlock,
-        context: ModSignalContext,
-        matrix_amounts: &[f32; MOD_MATRIX_FREE_SLOT_COUNT],
-    ) -> f32 {
-        self.raw_signal(block, context).reduce_mean() * self.effective_amount(matrix_amounts)
-    }
-
-    pub fn effective_amount(self, matrix_amounts: &[f32; MOD_MATRIX_FREE_SLOT_COUNT]) -> f32 {
+        matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
+    ) -> WideF32 {
         self.matrix_slot
             .map(|slot| matrix_amounts[slot as usize])
-            .unwrap_or(self.amount)
+            .unwrap_or(WideF32::splat(self.amount))
+    }
+
+    pub fn is_inactive(self, matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT]) -> bool {
+        self.effective_amount(matrix_amounts) == WideF32::ZERO
     }
 
     fn raw_signal(self, block: &VoiceBlock, context: ModSignalContext) -> WideF32 {
@@ -693,7 +690,13 @@ mod tests {
         };
         // Matrix pitch depth applies after this signal.
         assert!(
-            (route.signal(&block, context, &[0.0; MOD_MATRIX_FREE_SLOT_COUNT]).to_array()[0]
+            (route
+                .signal(
+                    &block,
+                    context,
+                    &[WideF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT]
+                )
+                .to_array()[0]
                 * crate::midi::prophet::MATRIX_OSC_FREQ_SEMITONES_AT_FULL
                 - 7.0)
                 .abs()

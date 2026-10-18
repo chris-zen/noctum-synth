@@ -368,10 +368,7 @@ impl FilterAlgorithmState {
             FilterType::HuovilainenLadder => Self(HuovilainenLadder::default()),
             #[cfg(feature = "filter-cascaded-svf")]
             FilterType::CascadedTptSvf => Self(CascadedTptSvf::default()),
-            #[cfg(all(
-                feature = "filter-pass-through",
-                feature = "filter-distributed-newton",
-            ))]
+            #[cfg(all(feature = "filter-pass-through", feature = "filter-distributed-newton",))]
             FilterType::PassThrough => Self(DistributedNewtonTpt::default()),
             #[cfg(all(feature = "filter-pass-through", feature = "filter-scalar-feedback"))]
             FilterType::PassThrough => Self(ScalarFeedbackTpt::default()),
@@ -431,7 +428,7 @@ pub struct Filter {
     resonance: f32,
     poles: u8,
     key_track: f32,
-    env_amount: f32,
+    env_amount: WideF32,
     env_velocity_amount: f32,
     audio_mod: f32,
     shaped_resonance: f32,
@@ -455,7 +452,7 @@ impl Filter {
             resonance: 0.0,
             poles: 4,
             key_track: 0.0,
-            env_amount: 0.0,
+            env_amount: WideF32::ZERO,
             env_velocity_amount: 0.0,
             audio_mod: 0.0,
             shaped_resonance: 0.0,
@@ -506,7 +503,11 @@ impl Filter {
     }
 
     pub fn set_env_amount(&mut self, env_amount: f32) {
-        self.env_amount = env_amount.clamp(-1.0, 1.0);
+        self.env_amount = WideF32::splat(env_amount.clamp(-1.0, 1.0));
+    }
+
+    pub fn set_env_amount_lanes(&mut self, env_amount: WideF32) {
+        self.env_amount = env_amount.clamp(WideF32::splat(-1.0), WideF32::splat(1.0));
     }
 
     /// Sets the Prophet filter-envelope velocity contribution.
@@ -600,7 +601,7 @@ impl Filter {
         resonance_mod: WideF32,
         audio_mod: WideF32,
         sample_rate: f32,
-        env_amount: f32,
+        env_amount: WideF32,
         env_velocity_amount: f32,
     ) -> WideF32 {
         self.process_inner(
@@ -632,7 +633,7 @@ impl Filter {
         resonance_mod: WideF32,
         audio_mod: WideF32,
         sample_rate: f32,
-        env_amount: f32,
+        env_amount: WideF32,
         env_velocity_amount: f32,
     ) -> WideF32 {
         #[cfg(feature = "filter-pass-through")]
@@ -649,7 +650,7 @@ impl Filter {
         };
         let key_semitones =
             (note - WideF32::splat(KEY_TRACK_REFERENCE_NOTE)) * WideF32::splat(self.key_track);
-        let effective_env_amount = WideF32::splat(env_amount)
+        let effective_env_amount = env_amount
             + velocity.clamp(WideF32::ZERO, WideF32::splat(1.0))
                 * WideF32::splat(env_velocity_amount);
         let env_semitones = filter_env.clamp(WideF32::ZERO, WideF32::splat(1.0))
@@ -664,13 +665,13 @@ impl Filter {
             key_semitones + env_semitones + audio_semitones + cutoff_mod_semitones;
         let cutoff_mod_uniform_semitones = cutoff_mod_uniform_semitones.filter(|_| {
             self.key_track == 0.0
-                && env_amount == 0.0
+                && env_amount == WideF32::ZERO
                 && env_velocity_amount == 0.0
                 && self.audio_mod == 0.0
                 && all_lanes_near_zero(audio_mod)
         });
         let static_cutoff = self.key_track == 0.0
-            && env_amount == 0.0
+            && env_amount == WideF32::ZERO
             && env_velocity_amount == 0.0
             && self.audio_mod == 0.0
             && all_lanes_near_zero(cutoff_mod_semitones)
@@ -2231,17 +2232,9 @@ mod tests {
         raised.set_audio_mod(1.0);
         raised.set_resonance(0.0);
 
-        let neg_gain =
-            measure_modulated_response(&mut lowered, probe_hz, 60.0, 0.0, -1.0, sr, 0.1);
-        let pos_gain = measure_modulated_response(
-            &mut raised,
-            probe_hz * 4.0,
-            60.0,
-            0.0,
-            1.0,
-            sr,
-            0.1,
-        );
+        let neg_gain = measure_modulated_response(&mut lowered, probe_hz, 60.0, 0.0, -1.0, sr, 0.1);
+        let pos_gain =
+            measure_modulated_response(&mut raised, probe_hz * 4.0, 60.0, 0.0, 1.0, sr, 0.1);
         let ratio = neg_gain / pos_gain.max(1.0e-9);
 
         assert!(
@@ -2672,6 +2665,6 @@ mod tests {
         assert!(core::mem::size_of::<GainLimitedTpt>() <= 128);
         assert!(core::mem::size_of::<HuovilainenLadder>() <= 160);
         assert!(core::mem::size_of::<CascadedTptSvf>() <= 160);
-        assert!(core::mem::size_of::<Filter>() <= 208);
+        assert!(core::mem::size_of::<Filter>() <= 224);
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     ParamId,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
-        parameter_smoother::ParameterSmoother,
+        parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
     math::WideF32,
     patch::FilterParams,
@@ -11,7 +11,7 @@ use crate::{
 pub struct Filter {
     engine: crate::dsp::Filter,
     envelope: crate::dsp::envelope::DadsrEnvelope,
-    env_amount: ParameterSmoother,
+    env_amount: WideParameterSmoother,
     env_velocity_amount: ParameterSmoother,
 }
 
@@ -20,7 +20,7 @@ impl Filter {
         Self {
             engine: crate::dsp::Filter::default(),
             envelope: crate::dsp::envelope::DadsrEnvelope::analog(sample_rate),
-            env_amount: ParameterSmoother::new(
+            env_amount: WideParameterSmoother::new(
                 0.0,
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
@@ -122,15 +122,20 @@ impl Filter {
     }
 
     pub fn set_env_amount(&mut self, env_amount: f32) {
-        self.env_amount.set_target(env_amount.clamp(-1.0, 1.0));
+        self.env_amount.set_target_all(env_amount.clamp(-1.0, 1.0));
+    }
+
+    pub fn set_env_amount_lanes(&mut self, env_amount: WideF32) {
+        self.env_amount
+            .set_target_lanes(env_amount.clamp(WideF32::splat(-1.0), WideF32::splat(1.0)));
     }
 
     fn snap_env_amount(&mut self, env_amount: f32) {
-        self.env_amount.snap(env_amount.clamp(-1.0, 1.0));
+        self.env_amount.snap_all(env_amount.clamp(-1.0, 1.0));
     }
 
     #[cfg(test)]
-    pub(crate) fn env_amount(&self) -> f32 {
+    pub(crate) fn env_amount(&self) -> WideF32 {
         self.env_amount.target()
     }
 
@@ -155,8 +160,16 @@ impl Filter {
         self.envelope.set_attack_seconds(seconds);
     }
 
+    pub fn set_attack_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_attack_seconds_lane(lane, seconds);
+    }
+
     pub fn set_decay_seconds(&mut self, seconds: f32) {
         self.envelope.set_decay_seconds(seconds);
+    }
+
+    pub fn set_decay_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_decay_seconds_lane(lane, seconds);
     }
 
     pub fn set_sustain_level(&mut self, sustain: f32) {
@@ -165,6 +178,10 @@ impl Filter {
 
     pub fn set_release_seconds(&mut self, seconds: f32) {
         self.envelope.set_release_seconds(seconds);
+    }
+
+    pub fn set_release_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        self.envelope.set_release_seconds_lane(lane, seconds);
     }
 
     pub fn set_self_oscillation_color_enabled(&mut self, enabled: bool) {

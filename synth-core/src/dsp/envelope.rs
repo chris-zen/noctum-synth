@@ -24,11 +24,11 @@ pub struct DadsrEnvelope {
     shutdown_start: [f32; WideF32::LANES],
     shutdown_samples_remaining: [u32; WideF32::LANES],
     shutdown_total_samples: [u32; WideF32::LANES],
-    attack_seconds: f32,
-    decay_seconds: f32,
+    attack_seconds: [f32; WideF32::LANES],
+    decay_seconds: [f32; WideF32::LANES],
     sustain_level: f32,
-    release_seconds: f32,
-    curve: EnvelopeCurve,
+    release_seconds: [f32; WideF32::LANES],
+    curves: [EnvelopeCurve; WideF32::LANES],
     loop_enabled: bool,
     sample_rate: f32,
 }
@@ -45,17 +45,17 @@ impl DadsrEnvelope {
             shutdown_start: [0.0; WideF32::LANES],
             shutdown_samples_remaining: [0; WideF32::LANES],
             shutdown_total_samples: [0; WideF32::LANES],
-            attack_seconds: DEFAULT_ATTACK_SECONDS,
-            decay_seconds: DEFAULT_DECAY_SECONDS,
+            attack_seconds: [DEFAULT_ATTACK_SECONDS; WideF32::LANES],
+            decay_seconds: [DEFAULT_DECAY_SECONDS; WideF32::LANES],
             sustain_level: DEFAULT_SUSTAIN_LEVEL,
-            release_seconds: DEFAULT_RELEASE_SECONDS,
-            curve: EnvelopeCurve::linear(
+            release_seconds: [DEFAULT_RELEASE_SECONDS; WideF32::LANES],
+            curves: [EnvelopeCurve::linear(
                 DEFAULT_ATTACK_SECONDS,
                 DEFAULT_DECAY_SECONDS,
                 DEFAULT_SUSTAIN_LEVEL,
                 DEFAULT_RELEASE_SECONDS,
                 sample_rate,
-            ),
+            ); WideF32::LANES],
             loop_enabled: false,
             sample_rate,
         }
@@ -72,17 +72,17 @@ impl DadsrEnvelope {
             shutdown_start: [0.0; WideF32::LANES],
             shutdown_samples_remaining: [0; WideF32::LANES],
             shutdown_total_samples: [0; WideF32::LANES],
-            attack_seconds: DEFAULT_ATTACK_SECONDS,
-            decay_seconds: DEFAULT_DECAY_SECONDS,
+            attack_seconds: [DEFAULT_ATTACK_SECONDS; WideF32::LANES],
+            decay_seconds: [DEFAULT_DECAY_SECONDS; WideF32::LANES],
             sustain_level: DEFAULT_SUSTAIN_LEVEL,
-            release_seconds: DEFAULT_RELEASE_SECONDS,
-            curve: EnvelopeCurve::analog(
+            release_seconds: [DEFAULT_RELEASE_SECONDS; WideF32::LANES],
+            curves: [EnvelopeCurve::analog(
                 DEFAULT_ATTACK_SECONDS,
                 DEFAULT_DECAY_SECONDS,
                 DEFAULT_SUSTAIN_LEVEL,
                 DEFAULT_RELEASE_SECONDS,
                 sample_rate,
-            ),
+            ); WideF32::LANES],
             loop_enabled: false,
             sample_rate,
         }
@@ -93,36 +93,60 @@ impl DadsrEnvelope {
         self.delay_seconds = seconds.clamp(0.0, MAX_TIME_SECONDS);
     }
 
-    /// Sets the attack time, in seconds, and updates the active curve state.
+    /// Sets the attack time of every lane, in seconds.
     pub fn set_attack_seconds(&mut self, seconds: f32) {
-        self.attack_seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.curve.set_attack(self.attack_seconds, self.sample_rate);
+        for lane in 0..WideF32::LANES {
+            self.set_attack_seconds_lane(lane, seconds);
+        }
+    }
+
+    pub fn set_attack_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
+        self.attack_seconds[lane] = seconds;
+        self.curves[lane].set_attack(seconds, self.sample_rate);
     }
 
     #[cfg(test)]
-    pub(crate) fn attack_seconds(&self) -> f32 {
-        self.attack_seconds
+    pub(crate) fn attack_seconds(&self, lane: usize) -> f32 {
+        self.attack_seconds[lane]
     }
 
-    /// Sets the decay time, in seconds, and updates the active curve state.
+    /// Sets the decay time of every lane, in seconds.
     pub fn set_decay_seconds(&mut self, seconds: f32) {
-        self.decay_seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.curve
-            .set_decay(self.decay_seconds, self.sustain_level, self.sample_rate);
+        for lane in 0..WideF32::LANES {
+            self.set_decay_seconds_lane(lane, seconds);
+        }
     }
 
-    /// Sets the sustain level and updates any curve state that depends on the target level.
+    pub fn set_decay_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
+        self.decay_seconds[lane] = seconds;
+        self.curves[lane].set_decay(seconds, self.sustain_level, self.sample_rate);
+    }
+
+    /// Sets the sustain level and updates every lane's curve state that depends on it.
     pub fn set_sustain_level(&mut self, sustain: f32) {
         self.sustain_level = sustain.clamp(0.0, 1.0);
-        self.curve
-            .set_decay(self.decay_seconds, self.sustain_level, self.sample_rate);
+        for lane in 0..WideF32::LANES {
+            self.curves[lane].set_decay(
+                self.decay_seconds[lane],
+                self.sustain_level,
+                self.sample_rate,
+            );
+        }
     }
 
-    /// Sets the release time, in seconds, and updates the active curve state.
+    /// Sets the release time of every lane, in seconds.
     pub fn set_release_seconds(&mut self, seconds: f32) {
-        self.release_seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.curve
-            .set_release(self.release_seconds, self.sample_rate);
+        for lane in 0..WideF32::LANES {
+            self.set_release_seconds_lane(lane, seconds);
+        }
+    }
+
+    pub fn set_release_seconds_lane(&mut self, lane: usize, seconds: f32) {
+        let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
+        self.release_seconds[lane] = seconds;
+        self.curves[lane].set_release(seconds, self.sample_rate);
     }
 
     /// Enables or disables attack-decay looping while a lane remains gated.
@@ -139,9 +163,9 @@ impl DadsrEnvelope {
     /// Advances every lane by one sample and returns the current envelope values.
     pub fn next(&mut self) -> WideF32 {
         let mut values = self.value.to_array();
-        let curve = self.curve;
 
         for (lane, value) in values.iter_mut().enumerate() {
+            let curve = self.curves[lane];
             match self.stage[lane] {
                 EnvStage::Idle => {
                     *value = 0.0;
