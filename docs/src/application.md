@@ -31,10 +31,11 @@ runs and shows live voice and timing status.
 ## Settings
 
 Settings covers MIDI ports, MIDI clock, audio I/O, sample rate, filter
-oversampling, and theme. Audio device and sample-rate changes apply at runtime
-with a brief interruption; the current patch is reloaded afterward. An optional
-input can be opened at the output sample rate and summed into the synth output,
-or used only for Analysis comparison.
+oversampling, the modulation rate (sample rate divided by 1 to 16), and theme.
+Audio device and sample-rate changes apply at runtime with a brief
+interruption; the current patch is reloaded afterward. An optional input can
+be opened at the output sample rate and summed into the synth output, or used
+only for Analysis comparison.
 
 **MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
 selected MIDI output at 24 pulses per quarter note. Slave takes tempo from the

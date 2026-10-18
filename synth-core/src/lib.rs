@@ -60,6 +60,7 @@ compile_error!(
 );
 
 pub(crate) mod arp;
+pub mod control_clock;
 pub mod dsp;
 pub mod effects;
 pub mod engine;
@@ -76,6 +77,7 @@ pub mod sequencer;
 pub mod tuning;
 pub mod voice;
 
+pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
 pub use dsp::WavetableSupportStatus;
 #[cfg(feature = "oscillator-research")]
 pub use dsp::{
@@ -107,7 +109,7 @@ pub use sequencer::model::{
 pub use voice::{BankId, OscillatorEngineType, OscillatorPreview};
 #[cfg(feature = "osc-wavetable")]
 pub use voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
-pub use voice::{PerformanceModulation, VoiceBlock, glide_seconds};
+pub use voice::{PerformanceModulation, VoiceBlock, VoiceDriver, glide_seconds};
 
 use crate::{
     dsp::{FilterOversampling, FilterType},
@@ -423,6 +425,8 @@ pub enum ControlMessage {
     /// Changes nonlinear filter self-oscillation oversampling without rebuilding
     /// the audio stream.
     SetFilterOversampling(FilterOversampling),
+    /// Sets how many samples pass between modulation updates (1 = sample rate).
+    SetControlDivisor(u32),
     /// Selects a filter model and resets its per-voice DSP state.
     SetFilterType(FilterType),
     /// Selects the complete pre-filter oscillator engine outside patch state.

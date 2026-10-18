@@ -395,7 +395,7 @@ mod tests {
         );
 
         source.set_waveform(Waveform::Pulse);
-        source.set_shape_lanes(WideF32::splat(0.0));
+        source.set_shape_lanes(WideF32::splat(REV2_SHAPE_MOD_CENTER));
         let mut context = crate::create_render_context!();
         let neutral_pulse = source.next(&mut context).output.to_array();
         assert!(

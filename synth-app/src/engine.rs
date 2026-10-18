@@ -524,6 +524,10 @@ impl SynthEngineControl {
         self.send(ControlMessage::SetFilterOversampling(oversampling));
     }
 
+    pub fn set_control_divisor(&self, divisor: u32) {
+        self.send(ControlMessage::SetControlDivisor(divisor));
+    }
+
     pub fn set_filter_type(&self, filter_type: FilterType) {
         self.send(ControlMessage::SetFilterType(filter_type));
     }

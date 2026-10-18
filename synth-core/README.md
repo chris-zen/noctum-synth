@@ -23,6 +23,7 @@ layout and defaults live under [`patch`](src/patch.rs).
 | Module | Purpose |
 |--------|---------|
 | [`engine`](src/engine.rs) | Top-level render loop and master volume |
+| [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` |
 | [`voice`](src/voice/) | Layer engine (polyphony, stealing) and per-block signal chain |
 | [`dsp`](src/dsp/) | Generic DSP (oscillators, filter, envelopes, LFOs) |
 | [`patch`](src/patch.rs) | Parameter structs and LFO destinations |

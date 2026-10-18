@@ -57,6 +57,7 @@ impl WavetableSupportStatus {
 pub use analog_oscillator::{AnalogOscillator, Waveform, WavetableOscillator};
 pub use blep::SawMethod;
 pub use filter::{Filter, FilterOversampling, FilterType};
+pub(crate) use filter::{FilterDrive, FilterModulation, FilterSettings};
 pub use lfo::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ};
 pub use noise::WhiteNoise;
 #[cfg(feature = "oscillator-research")]

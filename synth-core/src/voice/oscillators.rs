@@ -1,10 +1,10 @@
-//! Dual-oscillator mixer with sub oscillator, noise, sync, and glide.
+//! Dual-oscillator mixer with sub oscillator, noise, and sync.
 
 use crate::dsp::analog_oscillator::{EngineOscillator, OscillatorStep};
 #[cfg(feature = "osc-wavetable")]
 use crate::dsp::live_wavetable::LiveWavetable;
 use crate::{
-    GlideMode, ParamId, REV2_SHAPE_MOD_CENTER,
+    ParamId, REV2_SHAPE_MOD_CENTER,
     dsp::{
         SawMethod, Waveform, analog_sub_oscillator::AnalogSubOscillator, noise::WhiteNoise,
         rng::seed_salt,
@@ -12,42 +12,13 @@ use crate::{
     math::{F32, WideF32},
     patch::{LayerPatch, OscillatorPatch},
     profiling::{RenderContext, RenderStage},
+    voice::keyboard_pitch::{DEFAULT_NOTE_SEMITONES, KeyboardSemitones},
 };
 
-// Give unassigned, keyboard-tracked lanes a real pitch so their
-// phases advance before the first note when note reset is off.
-const DEFAULT_NOTE_SEMITONES: f32 = 60.0;
 // Rev2 Osc Freq home (panel C2). Key-on zero transpose: pitch = note + (raw - 24).
 const FREQ_HOME_SEMITONES: f32 = 24.0;
 // Key-off reference (MIDI C2). With raw at home, Key off plays ~65 Hz; raw 0 ≈ 16 Hz.
 const KEY_OFF_REF_SEMITONES: f32 = 36.0;
-// The guides specify direction and mode semantics but not measured timing.
-// Keep this curve isolated for future hardware calibration.
-//
-// Calibrated against Arturia Prophet-5 V:
-//   knob 10 % →  0.008 s    30 % → 0.040 s    50 % → 0.155 s
-//   knob 80 % →  0.805 s    100 % → 2.0 s
-//
-// A 4th-power taper (↓) approximates the hardware log feel: the first
-// half of the knob covers ~6 % of the range, leaving the upper half for
-// musical glides.
-//
-// MAX is the glide time (seconds) for FixedTime or one octave in
-// FixedRate at amount = 1.0.
-//
-//   ┌──────────┬──────────┬──────────┬──────────┐
-//   │   knob   │ Arturia  │ power=4  │ power=2  │
-//   ├──────────┼──────────┼──────────┼──────────┤
-//   │   10 %   │ 0.008 s  │ 0.001 s  │ 0.021 s  │
-//   │   30 %   │ 0.040 s  │ 0.017 s  │ 0.182 s  │
-//   │   50 %   │ 0.155 s  │ 0.126 s  │ 0.502 s  │
-//   │   80 %   │ 0.805 s  │ 0.820 s  │ 1.281 s  │
-//   │  100 %   │ 2.0 s    │ 2.0 s    │ 2.0 s    │
-//   └──────────┴──────────┴──────────┴──────────┘
-const MIN_GLIDE_SECONDS: f32 = 0.001;
-const MAX_GLIDE_SECONDS: f32 = 2.0;
-const MIDI_GLIDE_STEP: f32 = 1.0 / 127.0;
-const GLIDE_PITCH_SCALE: f32 = 65_536.0;
 const OSC1_SEED_ROLE: usize = 0;
 const OSC2_SEED_ROLE: usize = 1;
 const NOISE_SEED_ROLE: usize = 0;
@@ -141,37 +112,6 @@ impl VoiceOscillatorSource for LiveWavetable {
     }
 }
 
-#[derive(Clone, Copy)]
-struct GlideState {
-    current: [f32; WideF32::LANES],
-    target: [f32; WideF32::LANES],
-    current_pitch_q16: [i32; WideF32::LANES],
-    target_pitch_q16: [i32; WideF32::LANES],
-    step_q16: [i32; WideF32::LANES],
-    remainder_q16: [i32; WideF32::LANES],
-    error_q16: [i32; WideF32::LANES],
-    total: [u32; WideF32::LANES],
-    remaining: [u32; WideF32::LANES],
-    active_mask: u8,
-}
-
-impl Default for GlideState {
-    fn default() -> Self {
-        Self {
-            current: [DEFAULT_NOTE_SEMITONES; WideF32::LANES],
-            target: [DEFAULT_NOTE_SEMITONES; WideF32::LANES],
-            current_pitch_q16: [60 * 65_536; WideF32::LANES],
-            target_pitch_q16: [60 * 65_536; WideF32::LANES],
-            step_q16: [0; WideF32::LANES],
-            remainder_q16: [0; WideF32::LANES],
-            error_q16: [0; WideF32::LANES],
-            total: [0; WideF32::LANES],
-            remaining: [0; WideF32::LANES],
-            active_mask: 0,
-        }
-    }
-}
-
 /// Oscillator section for one voice block: two analog oscillators, sub, and noise.
 pub struct Oscillators<Source = EngineOscillator> {
     osc1: Source,
@@ -179,7 +119,7 @@ pub struct Oscillators<Source = EngineOscillator> {
     sub_osc: AnalogSubOscillator,
     noise: WhiteNoise,
     params: OscillatorsParams,
-    glide: [GlideState; 2],
+    keyboard_semitones: KeyboardSemitones,
     last_frequency_modulation: [WideF32; 2],
     last_shape_modulation: [WideF32; 2],
     sample_rate: f32,
@@ -246,7 +186,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
             sub_osc: AnalogSubOscillator::default(),
             noise,
             params: OscillatorsParams::default(),
-            glide: [GlideState::default(); 2],
+            keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; WideF32::LANES]; 2],
             last_frequency_modulation: [WideF32::ZERO; 2],
             last_shape_modulation: [WideF32::ZERO; 2],
             sample_rate,
@@ -264,21 +204,17 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         self.osc1.frequency_hz()
     }
 
-    pub(crate) fn current_keyboard_semitones(&self) -> WideF32 {
-        WideF32::new(self.glide[0].current)
-    }
-
-    /// Copies note/glide control state when activating another retained engine.
+    /// Copies note pitch control state when activating another retained engine.
     ///
     /// Dormant engines intentionally do not render, so their phase remains their
-    /// own, but they must resume at the currently audible pitch and glide
-    /// position rather than at stale note state.
+    /// own, but they must resume at the currently audible pitch rather than at
+    /// stale note state.
     #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
     pub(crate) fn synchronize_runtime_from<OtherSource: VoiceOscillatorSource>(
         &mut self,
         other: &Oscillators<OtherSource>,
     ) {
-        self.glide = other.glide;
+        self.keyboard_semitones = other.keyboard_semitones;
         self.last_frequency_modulation = other.last_frequency_modulation;
         self.update_frequencies_modulated(
             self.last_frequency_modulation[0],
@@ -304,8 +240,6 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         self.set_noise(patch.noise_level);
         self.set_sync(patch.hard_sync);
         self.set_slop(patch.osc_slop);
-        self.set_glide_mode(patch.glide_mode);
-        self.set_glide_enabled(patch.glide_enabled);
     }
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
@@ -339,10 +273,6 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
             ParamId::Osc2NoteReset => self.set_osc2_note_reset(value >= 0.5),
             ParamId::Osc1KeyboardOn => self.set_osc1_keyboard_on(value >= 0.5),
             ParamId::Osc2KeyboardOn => self.set_osc2_keyboard_on(value >= 0.5),
-            ParamId::Osc1Glide => self.set_osc1_glide(value),
-            ParamId::Osc2Glide => self.set_osc2_glide(value),
-            ParamId::GlideMode => self.set_glide_mode(GlideMode::from_index(value as usize)),
-            ParamId::GlideEnabled => self.set_glide_enabled(value >= 0.5),
             _ => return false,
         }
         true
@@ -359,7 +289,6 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
                 self.set_osc1_shape_mod(patch.shape_mod);
                 self.set_osc1_note_reset(patch.note_reset);
                 self.set_osc1_keyboard_on(patch.keyboard_on);
-                self.set_osc1_glide(patch.glide);
             }
             _ => {
                 self.set_osc2_waveform(waveform);
@@ -369,7 +298,6 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
                 self.set_osc2_shape_mod(patch.shape_mod);
                 self.set_osc2_note_reset(patch.note_reset);
                 self.set_osc2_keyboard_on(patch.keyboard_on);
-                self.set_osc2_glide(patch.glide);
             }
         }
     }
@@ -440,45 +368,11 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
 
     pub fn set_osc1_keyboard_on(&mut self, keyboard_on: bool) {
         self.params.osc1.keyboard_on = keyboard_on;
-        if !keyboard_on {
-            self.snap_glide(0);
-        }
         self.update_frequencies();
     }
 
     pub fn set_osc2_keyboard_on(&mut self, keyboard_on: bool) {
         self.params.osc2.keyboard_on = keyboard_on;
-        if !keyboard_on {
-            self.snap_glide(1);
-        }
-        self.update_frequencies();
-    }
-
-    pub fn set_osc1_glide(&mut self, amount: f32) {
-        self.params.osc1.glide = amount.clamp(0.0, 1.0);
-        self.retime_glide(0);
-    }
-
-    pub fn set_osc2_glide(&mut self, amount: f32) {
-        self.params.osc2.glide = amount.clamp(0.0, 1.0);
-        self.retime_glide(1);
-    }
-
-    pub fn set_glide_mode(&mut self, mode: GlideMode) {
-        self.params.glide_mode = mode;
-        self.retime_glide(0);
-        self.retime_glide(1);
-    }
-
-    pub fn set_glide_enabled(&mut self, enabled: bool) {
-        self.params.glide_enabled = enabled;
-        if enabled {
-            self.retime_glide(0);
-            self.retime_glide(1);
-        } else {
-            self.snap_glide(0);
-            self.snap_glide(1);
-        }
         self.update_frequencies();
     }
 
@@ -510,205 +404,34 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
 
     pub fn set_note_frequency(&mut self, note_frequency_hz: WideF32) {
         let semitones = note_frequency_hz.to_array().map(frequency_to_semitones);
-        let pitches_q16 = semitones.map(pitch_to_q16);
-        for state in &mut self.glide {
-            state.current = semitones;
-            state.target = semitones;
-            state.current_pitch_q16 = pitches_q16;
-            state.target_pitch_q16 = pitches_q16;
-            state.step_q16 = [0; WideF32::LANES];
-            state.remainder_q16 = [0; WideF32::LANES];
-            state.error_q16 = [0; WideF32::LANES];
-            state.total = [0; WideF32::LANES];
-            state.remaining = [0; WideF32::LANES];
-            state.active_mask = 0;
-        }
-        self.update_frequencies();
-    }
-
-    pub(crate) fn set_note_semitones_preserving_glide(
-        &mut self,
-        target_semitones: [f32; WideF32::LANES],
-    ) {
-        for state in &mut self.glide {
-            for (lane, &target) in target_semitones.iter().enumerate() {
-                let target_q16 = pitch_to_q16(target);
-                if state.remaining[lane] == 0 {
-                    state.current[lane] = target;
-                    state.current_pitch_q16[lane] = target_q16;
-                } else {
-                    let shift_q16 = target_q16 - state.target_pitch_q16[lane];
-                    state.current_pitch_q16[lane] += shift_q16;
-                    state.current[lane] = q16_to_pitch(state.current_pitch_q16[lane]);
-                }
-                state.target[lane] = target;
-                state.target_pitch_q16[lane] = target_q16;
-            }
-        }
-        self.update_frequencies();
+        self.set_keyboard_pitch([semitones; 2]);
     }
 
     pub fn note_on(&mut self, lane: usize, note_frequency_hz: WideF32) {
         let target = note_frequency_hz.to_array().map(frequency_to_semitones);
-        self.note_on_with_glide(lane, target, None, false);
+        for pitch in &mut self.keyboard_semitones {
+            pitch[lane] = target[lane];
+        }
+        self.update_frequencies();
+        self.trigger_lane(lane);
     }
 
-    pub(crate) fn note_on_with_glide(
-        &mut self,
-        lane: usize,
-        target_semitones: [f32; WideF32::LANES],
-        start_semitones: Option<f32>,
-        glide: bool,
-    ) {
-        self.set_glide_target(lane, target_semitones, start_semitones, glide);
+    pub(crate) fn trigger_note(&mut self, lane: usize, keyboard: KeyboardSemitones) {
+        self.set_keyboard_pitch(keyboard);
+        self.trigger_lane(lane);
+    }
+
+    pub(crate) fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
+        self.keyboard_semitones = keyboard;
+        self.update_frequencies();
+    }
+
+    fn trigger_lane(&mut self, lane: usize) {
         self.osc1.trigger_lane(lane, self.params.osc1.note_reset);
         self.osc2.trigger_lane(lane, self.params.osc2.note_reset);
         if self.params.osc1.note_reset {
             self.sub_osc.reset_lane(lane);
         }
-    }
-
-    pub(crate) fn retune_with_glide(
-        &mut self,
-        lane: usize,
-        target_semitones: [f32; WideF32::LANES],
-        glide: bool,
-    ) {
-        self.set_glide_target(lane, target_semitones, None, glide);
-    }
-
-    fn set_glide_target(
-        &mut self,
-        lane: usize,
-        target_semitones: [f32; WideF32::LANES],
-        start_semitones: Option<f32>,
-        should_glide: bool,
-    ) {
-        for oscillator in 0..2 {
-            let keyboard_on = self.oscillator_params(oscillator).keyboard_on;
-            let enabled = self.params.glide_enabled && should_glide && keyboard_on;
-            let state = &mut self.glide[oscillator];
-            state.target[lane] = target_semitones[lane];
-            state.target_pitch_q16[lane] = pitch_to_q16(target_semitones[lane]);
-            if let Some(start) = start_semitones {
-                state.current[lane] = start;
-                state.current_pitch_q16[lane] = pitch_to_q16(start);
-            }
-            if enabled {
-                self.configure_glide_lane(oscillator, lane);
-            } else {
-                state.current[lane] = target_semitones[lane];
-                state.current_pitch_q16[lane] = state.target_pitch_q16[lane];
-                clear_glide_progress(state, lane);
-                state.active_mask &= !(1 << lane);
-            }
-        }
-        self.update_frequencies();
-    }
-
-    fn oscillator_params(&self, oscillator: usize) -> &OscillatorParams {
-        if oscillator == 0 {
-            &self.params.osc1
-        } else {
-            &self.params.osc2
-        }
-    }
-
-    fn configure_glide_lane(&mut self, oscillator: usize, lane: usize) {
-        let amount = self.oscillator_params(oscillator).glide;
-        let fixed_time = self.params.glide_mode.is_fixed_time();
-        let state = &mut self.glide[oscillator];
-        let distance_q16 = state.target_pitch_q16[lane] - state.current_pitch_q16[lane];
-        let distance = (distance_q16 as f32 / GLIDE_PITCH_SCALE).abs();
-        if amount <= 0.0 || distance_q16 == 0 {
-            state.current[lane] = state.target[lane];
-            state.current_pitch_q16[lane] = state.target_pitch_q16[lane];
-            clear_glide_progress(state, lane);
-            state.active_mask &= !(1 << lane);
-            return;
-        }
-        let base_seconds = glide_seconds(amount);
-        let seconds = if fixed_time {
-            base_seconds
-        } else {
-            base_seconds * distance / 12.0
-        };
-        let max_samples = i32::MAX as f32 - 128.0;
-        let samples = F32(seconds * self.sample_rate)
-            .round()
-            .as_f32()
-            .clamp(1.0, max_samples) as u32;
-        let samples_i32 = samples as i32;
-        state.step_q16[lane] = distance_q16 / samples_i32;
-        state.remainder_q16[lane] = distance_q16 % samples_i32;
-        state.error_q16[lane] = 0;
-        state.total[lane] = samples;
-        state.remaining[lane] = samples;
-        state.active_mask |= 1 << lane;
-    }
-
-    fn retime_glide(&mut self, oscillator: usize) {
-        for lane in 0..WideF32::LANES {
-            if !self.params.glide_enabled || !self.oscillator_params(oscillator).keyboard_on {
-                self.snap_glide_lane(oscillator, lane);
-            } else if self.glide[oscillator].remaining[lane] > 0 {
-                self.configure_glide_lane(oscillator, lane);
-            }
-        }
-        self.update_frequencies();
-    }
-
-    fn snap_glide(&mut self, oscillator: usize) {
-        for lane in 0..WideF32::LANES {
-            self.snap_glide_lane(oscillator, lane);
-        }
-    }
-
-    fn snap_glide_lane(&mut self, oscillator: usize, lane: usize) {
-        let state = &mut self.glide[oscillator];
-        state.current[lane] = state.target[lane];
-        state.current_pitch_q16[lane] = state.target_pitch_q16[lane];
-        clear_glide_progress(state, lane);
-        state.active_mask &= !(1 << lane);
-    }
-
-    fn advance_glide(&mut self) -> bool {
-        let mut changed = false;
-        for state in &mut self.glide {
-            if state.active_mask == 0 {
-                continue;
-            }
-            for lane in 0..WideF32::LANES {
-                if state.active_mask & (1 << lane) == 0 {
-                    continue;
-                }
-                state.remaining[lane] -= 1;
-                if state.remaining[lane] == 0 {
-                    state.current[lane] = state.target[lane];
-                    state.current_pitch_q16[lane] = state.target_pitch_q16[lane];
-                    clear_glide_progress(state, lane);
-                    state.active_mask &= !(1 << lane);
-                    changed = true;
-                } else {
-                    let previous_q16 = state.current_pitch_q16[lane];
-                    state.current_pitch_q16[lane] += state.step_q16[lane];
-                    state.error_q16[lane] += state.remainder_q16[lane];
-                    let total = state.total[lane] as i32;
-                    if state.error_q16[lane] >= total {
-                        state.current_pitch_q16[lane] += 1;
-                        state.error_q16[lane] -= total;
-                    } else if state.error_q16[lane] <= -total {
-                        state.current_pitch_q16[lane] -= 1;
-                        state.error_q16[lane] += total;
-                    }
-                    if state.current_pitch_q16[lane] != previous_q16 {
-                        state.current[lane] = q16_to_pitch(state.current_pitch_q16[lane]);
-                        changed = true;
-                    }
-                }
-            }
-        }
-        changed
     }
 
     pub fn update_frequencies(&mut self) {
@@ -720,12 +443,27 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         modulation: OscillatorModulation,
         ctx: &mut RenderContext<'_>,
     ) -> OscillatorsOutput {
+        self.apply_control(None, &modulation, ctx);
+        self.render(&modulation, ctx)
+    }
+
+    /// Applies keyboard pitch changes, pitch modulation, and shape modulation; call once per control tick.
+    pub fn apply_control(
+        &mut self,
+        keyboard: Option<KeyboardSemitones>,
+        modulation: &OscillatorModulation,
+        ctx: &mut RenderContext<'_>,
+    ) {
         crate::profiler_begin!(ctx, RenderStage::OscillatorControl);
         let frequency_modulation = [
             modulation.osc1_frequency_semitones,
             modulation.osc2_frequency_semitones,
         ];
-        if self.advance_glide() || frequency_modulation != self.last_frequency_modulation {
+        let keyboard_changed = keyboard.is_some();
+        if let Some(keyboard) = keyboard {
+            self.keyboard_semitones = keyboard;
+        }
+        if keyboard_changed || frequency_modulation != self.last_frequency_modulation {
             self.update_frequencies_modulated(frequency_modulation[0], frequency_modulation[1]);
         }
 
@@ -744,7 +482,14 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
         self.last_shape_modulation = shape_modulation;
         crate::profiler_end!(ctx, RenderStage::OscillatorControl);
+    }
 
+    /// Renders one audio sample from the last applied control state and the held mix levels.
+    pub fn render(
+        &mut self,
+        modulation: &OscillatorModulation,
+        ctx: &mut RenderContext<'_>,
+    ) -> OscillatorsOutput {
         let osc2_step = self.osc2.next(ctx);
 
         if self.params.sync && self.params.osc2.enabled {
@@ -810,12 +555,12 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         self.last_frequency_modulation =
             [osc1_frequency_mod_semitones, osc2_frequency_mod_semitones];
         let osc1 = oscillator_frequency(
-            WideF32::new(self.glide[0].current),
+            WideF32::new(self.keyboard_semitones[0]),
             &self.params.osc1,
             osc1_frequency_mod_semitones,
         );
         let osc2 = oscillator_frequency(
-            WideF32::new(self.glide[1].current),
+            WideF32::new(self.keyboard_semitones[1]),
             &self.params.osc2,
             osc2_frequency_mod_semitones,
         );
@@ -881,8 +626,6 @@ pub struct OscillatorsParams {
     pub sub_octave: f32,
     pub noise: f32,
     pub osc_slop: f32,
-    pub glide_mode: GlideMode,
-    pub glide_enabled: bool,
 }
 
 impl Default for OscillatorsParams {
@@ -897,13 +640,11 @@ impl Default for OscillatorsParams {
             sub_octave: 0.0,
             noise: 0.0,
             osc_slop: 0.0,
-            glide_mode: GlideMode::default(),
-            glide_enabled: false,
         }
     }
 }
 
-/// Settings for a single analog oscillator (waveform, tuning, glide, etc.).
+/// Settings for a single analog oscillator (waveform, tuning, keyboard tracking, etc.).
 #[derive(Debug, Clone)]
 pub struct OscillatorParams {
     pub enabled: bool,
@@ -913,7 +654,6 @@ pub struct OscillatorParams {
     pub shape_mod: f32,
     pub keyboard_on: bool,
     pub note_reset: bool,
-    pub glide: f32,
 }
 
 impl Default for OscillatorParams {
@@ -926,7 +666,6 @@ impl Default for OscillatorParams {
             shape_mod: REV2_SHAPE_MOD_CENTER,
             keyboard_on: true,
             note_reset: true,
-            glide: 0.0,
         }
     }
 }
@@ -964,36 +703,12 @@ fn frequency_to_semitones(frequency_hz: f32) -> f32 {
             .as_f32()
 }
 
-fn pitch_to_q16(semitones: f32) -> i32 {
-    F32(semitones * GLIDE_PITCH_SCALE).round().as_f32() as i32
-}
-
-fn q16_to_pitch(pitch_q16: i32) -> f32 {
-    pitch_q16 as f32 / GLIDE_PITCH_SCALE
-}
-
-fn clear_glide_progress(state: &mut GlideState, lane: usize) {
-    state.step_q16[lane] = 0;
-    state.remainder_q16[lane] = 0;
-    state.error_q16[lane] = 0;
-    state.total[lane] = 0;
-    state.remaining[lane] = 0;
-}
-
-pub fn glide_seconds(amount: f32) -> f32 {
-    let normalized = ((amount.clamp(MIDI_GLIDE_STEP, 1.0) - MIDI_GLIDE_STEP)
-        / (1.0 - MIDI_GLIDE_STEP))
-        .clamp(0.0, 1.0);
-    let n2 = normalized * normalized;
-    MIN_GLIDE_SECONDS + (MAX_GLIDE_SECONDS - MIN_GLIDE_SECONDS) * n2 * n2
-}
-
 #[cfg(test)]
 mod tests {
     use super::{OscillatorModulation, Oscillators, Waveform, osc_mix_to_gains};
-    use crate::GlideMode;
     use crate::math::WideF32;
     use crate::tuning::midi_to_hz;
+    use crate::{GlideMode, voice::keyboard_pitch::KeyboardPitch};
 
     const SAMPLE_RATE: f32 = 44_100.0;
 
@@ -1009,167 +724,6 @@ mod tests {
         for _ in 0..frames {
             next(oscillators, OscillatorModulation::default());
         }
-    }
-
-    fn configured_glide(mode: GlideMode, osc1: f32, osc2: f32) -> Oscillators {
-        let mut oscillators = Oscillators::new(1_000.0);
-        oscillators.set_osc1_glide(osc1);
-        oscillators.set_osc2_glide(osc2);
-        oscillators.set_glide_mode(mode);
-        oscillators.set_glide_enabled(true);
-        oscillators
-    }
-
-    #[test]
-    fn fixed_time_duration_is_independent_of_interval() {
-        let mut octave = configured_glide(GlideMode::FixedTime, 0.5, 0.5);
-        octave.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-        let octave_samples = octave.glide[0].remaining[0];
-
-        let mut two_octaves = configured_glide(GlideMode::FixedTime, 0.5, 0.5);
-        two_octaves.note_on_with_glide(0, [84.0; WideF32::LANES], Some(60.0), true);
-
-        assert_eq!(two_octaves.glide[0].remaining[0], octave_samples);
-    }
-
-    #[test]
-    fn fixed_rate_duration_scales_with_interval() {
-        let mut octave = configured_glide(GlideMode::FixedRate, 0.5, 0.5);
-        octave.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-        let octave_samples = octave.glide[0].remaining[0];
-
-        let mut two_octaves = configured_glide(GlideMode::FixedRate, 0.5, 0.5);
-        two_octaves.note_on_with_glide(0, [84.0; WideF32::LANES], Some(60.0), true);
-
-        let expected = octave_samples * 2;
-        assert!(two_octaves.glide[0].remaining[0].abs_diff(expected) <= 1);
-    }
-
-    #[test]
-    fn oscillator_glide_amounts_are_independent() {
-        let mut oscillators = configured_glide(GlideMode::FixedTime, 0.25, 0.75);
-        oscillators.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-
-        assert!(oscillators.glide[0].remaining[0] < oscillators.glide[1].remaining[0]);
-    }
-
-    #[test]
-    fn glide_duration_is_sample_rate_independent() {
-        let mut low_rate = configured_glide(GlideMode::FixedTime, 0.5, 0.5);
-        low_rate.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-
-        let mut high_rate = Oscillators::new(2_000.0);
-        high_rate.set_osc1_glide(0.5);
-        high_rate.set_glide_mode(GlideMode::FixedTime);
-        high_rate.set_glide_enabled(true);
-        high_rate.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-
-        assert!(high_rate.glide[0].remaining[0].abs_diff(low_rate.glide[0].remaining[0] * 2) <= 1);
-    }
-
-    #[test]
-    fn keyboard_tracking_off_bypasses_glide_for_that_oscillator() {
-        let mut oscillators = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        oscillators.set_osc1_keyboard_on(false);
-        oscillators.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-
-        assert_eq!(oscillators.glide[0].remaining[0], 0);
-        assert!(oscillators.glide[1].remaining[0] > 0);
-    }
-
-    #[test]
-    fn disabling_glide_snaps_an_active_transition_to_target() {
-        let mut oscillators = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        oscillators.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-        settle(&mut oscillators, 10);
-        assert!(oscillators.glide[0].current[0] < 72.0);
-
-        oscillators.set_glide_enabled(false);
-
-        assert_eq!(oscillators.glide[0].current[0], 72.0);
-        assert_eq!(oscillators.glide[0].remaining[0], 0);
-    }
-
-    #[test]
-    fn interrupted_glide_continues_from_current_pitch() {
-        let mut oscillators = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        oscillators.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-        settle(&mut oscillators, 100);
-        let before = oscillators.glide[0].current[0];
-
-        oscillators.retune_with_glide(0, [48.0; WideF32::LANES], true);
-
-        assert_eq!(oscillators.glide[0].current[0], before);
-        assert!(oscillators.glide[0].step_q16[0] < 0);
-    }
-
-    #[test]
-    fn longest_one_semitone_glides_make_progress_in_both_directions() {
-        for target in [70.0, 68.0] {
-            let mut oscillators = Oscillators::new(96_000.0);
-            oscillators.set_osc1_glide(1.0);
-            oscillators.set_glide_mode(GlideMode::FixedTime);
-            oscillators.set_glide_enabled(true);
-            oscillators.note_on_with_glide(0, [target; WideF32::LANES], Some(69.0), true);
-            let duration = oscillators.glide[0].remaining[0];
-
-            for _ in 0..duration / 2 {
-                oscillators.advance_glide();
-            }
-
-            let halfway = oscillators.glide[0].current[0];
-            let expected = (69.0 + target) * 0.5;
-            assert!(
-                (halfway - expected).abs() < 0.001,
-                "glide toward {target} stalled or drifted: {halfway}"
-            );
-
-            for _ in duration / 2..duration {
-                oscillators.advance_glide();
-            }
-            assert_eq!(oscillators.glide[0].current[0], target);
-            assert_eq!(oscillators.glide[0].remaining[0], 0);
-        }
-    }
-
-    #[test]
-    #[cfg(feature = "wide-4")]
-    fn starting_another_lane_does_not_retarget_an_active_glide() {
-        let mut oscillators = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        oscillators.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-        settle(&mut oscillators, 100);
-        let current = oscillators.glide[0].current[0];
-        let remaining = oscillators.glide[0].remaining[0];
-
-        oscillators.note_on_with_glide(
-            1,
-            core::array::from_fn(|i| [84.0, 67.0, 60.0, 60.0][i % 4]),
-            Some(64.0),
-            true,
-        );
-
-        assert_eq!(oscillators.glide[0].target[0], 72.0);
-        assert_eq!(oscillators.glide[0].current[0], current);
-        assert_eq!(oscillators.glide[0].remaining[0], remaining);
-        oscillators.advance_glide();
-        assert!(oscillators.glide[0].current[0] > current);
-    }
-
-    #[test]
-    fn tuning_updates_shift_active_glides_without_cancelling_them() {
-        let mut oscillators = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        oscillators.note_on_with_glide(0, [72.0; WideF32::LANES], Some(60.0), true);
-        settle(&mut oscillators, 100);
-        let current = oscillators.glide[0].current[0];
-        let remaining = oscillators.glide[0].remaining[0];
-
-        oscillators.set_note_semitones_preserving_glide(core::array::from_fn(|i| {
-            if i == 0 { 72.25 } else { 60.0 }
-        }));
-
-        assert_eq!(oscillators.glide[0].remaining[0], remaining);
-        assert!((oscillators.glide[0].current[0] - (current + 0.25)).abs() < 0.000_02);
-        assert_eq!(oscillators.glide[0].target[0], 72.25);
     }
 
     #[test]
@@ -1586,26 +1140,27 @@ mod tests {
     #[test]
     fn glide_actively_changes_oscillator_frequency_each_sample() {
         let mut oscillators = Oscillators::new(44_100.0);
-        oscillators.set_osc1_glide(1.0);
-        oscillators.set_glide_mode(GlideMode::FixedRate);
-        oscillators.set_glide_enabled(true);
+        let mut pitch = KeyboardPitch::new(44_100.0);
+        pitch.set_amount(0, 1.0);
+        pitch.set_mode(GlideMode::FixedRate);
+        pitch.set_enabled(true);
 
         // 24-semitone glide from note 48 to note 72 (C3→C5).
-        oscillators.note_on_with_glide(0, [72.0; WideF32::LANES], Some(48.0), true);
-
-        let initial_remaining = oscillators.glide[0].remaining[0];
-        assert!(initial_remaining > 0, "glide should be active");
-        assert!(
-            oscillators.glide[0].step_q16[0] > 0,
-            "step must be non-zero"
-        );
+        pitch.note_on(0, [72.0; WideF32::LANES], Some(48.0), true);
+        oscillators.set_keyboard_pitch(pitch.semitones());
 
         let freq_at_trigger = oscillators.osc1_frequency_hz().to_array()[0];
 
-        // After one sample the frequency must change because advance_glide
-        // increments the Q16.16 pitch tracker and update_frequencies_modulated
+        // After one sample the frequency must change because the glide
+        // increments the Q16.16 pitch tracker and apply_control
         // recomputes the oscillator Hz.
-        next(&mut oscillators, OscillatorModulation::default());
+        let step = |oscillators: &mut Oscillators, pitch: &mut KeyboardPitch| {
+            let keyboard = pitch.advance().then(|| pitch.semitones());
+            let mut ctx = crate::create_render_context!();
+            oscillators.apply_control(keyboard, &OscillatorModulation::default(), &mut ctx);
+            oscillators.render(&OscillatorModulation::default(), &mut ctx);
+        };
+        step(&mut oscillators, &mut pitch);
         let freq_after_one = oscillators.osc1_frequency_hz().to_array()[0];
 
         assert_ne!(
@@ -1617,7 +1172,7 @@ mod tests {
         // FixedRate glide) and verify the frequency moves in the correct
         // direction (upward glide: note 48 → note 72).
         for _ in 0..100_000 {
-            next(&mut oscillators, OscillatorModulation::default());
+            step(&mut oscillators, &mut pitch);
         }
         let freq_after_many = oscillators.osc1_frequency_hz().to_array()[0];
 

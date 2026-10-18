@@ -88,6 +88,24 @@ impl DadsrEnvelope {
         }
     }
 
+    /// Changes the rate at which [`DadsrEnvelope::next`] is called, preserving every time in seconds.
+    pub fn set_sample_rate(&mut self, sample_rate: f32) {
+        let sample_rate = sample_rate.max(1.0);
+        let ratio = sample_rate / self.sample_rate;
+        self.sample_rate = sample_rate;
+        for lane in 0..WideF32::LANES {
+            self.delay_samples_remaining[lane] =
+                rescale_samples(self.delay_samples_remaining[lane], ratio);
+            self.shutdown_samples_remaining[lane] =
+                rescale_samples(self.shutdown_samples_remaining[lane], ratio);
+            self.shutdown_total_samples[lane] =
+                rescale_samples(self.shutdown_total_samples[lane], ratio);
+            self.curves[lane].set_attack(self.attack_seconds[lane], sample_rate);
+            self.curves[lane].set_decay(self.decay_seconds[lane], self.sustain_level, sample_rate);
+            self.curves[lane].set_release(self.release_seconds[lane], sample_rate);
+        }
+    }
+
     /// Sets the delay time before the attack segment starts, in seconds.
     pub fn set_delay_seconds(&mut self, seconds: f32) {
         self.delay_seconds = seconds.clamp(0.0, MAX_TIME_SECONDS);
@@ -528,6 +546,13 @@ impl AnalogEnvelopeCurve {
     fn release(self, value: f32) -> f32 {
         self.release_offset + value * self.release_coeff
     }
+}
+
+fn rescale_samples(samples: u32, ratio: f32) -> u32 {
+    if samples == 0 {
+        return 0;
+    }
+    F32(samples as f32 * ratio).round().as_f32().max(1.0) as u32
 }
 
 fn linear_step(seconds: f32, sample_rate: f32) -> f32 {

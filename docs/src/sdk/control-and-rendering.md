@@ -15,6 +15,7 @@ transport. `synth-app` demonstrates that pattern with `rtrb`.
 | `SetModulation { ... }` | Configure a free or dedicated modulation route. |
 | `SetModulationParam { ... }` | Update one source, destination, or amount field of a modulation route. This supports incremental control protocols such as NRPN. |
 | `SetFilterOversampling` | Change nonlinear-filter oversampling without rebuilding the stream. |
+| `SetControlDivisor(n)` | Run modulation once every `n` samples (`1` = sample rate, clamped to `1..=16`). Envelope, LFO, glide, and smoothing times stay in seconds. |
 | `SetLayerMode`, `SetSplitPoint`, `SetEditLayer` | Update stored topology or edit/audition selection. |
 | `NoteOn` / `NoteOff` / `AllNotesOff` | Send MIDI-style note lifecycle events. Velocity zero is treated as note-off. |
 | `PitchBend`, `ModWheel`, `Pressure` | Send normalized performance-source values. |

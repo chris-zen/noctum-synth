@@ -60,6 +60,8 @@ pub struct Settings {
     pub sample_rate: Option<u32>,
     #[serde(default)]
     pub filter_oversampling: FilterOversampling,
+    #[serde(default = "default_control_divisor")]
+    pub control_divisor: u32,
     #[serde(default = "default_oscillator_engine_id")]
     pub oscillator_engine_id: String,
     #[serde(default = "default_wavetable_bank_id")]
@@ -110,6 +112,7 @@ impl Default for Settings {
             audio_input: None,
             sample_rate: None,
             filter_oversampling: FilterOversampling::Auto,
+            control_divisor: default_control_divisor(),
             oscillator_engine_id: default_oscillator_engine_id(),
             wavetable_bank_id: default_wavetable_bank_id(),
             blep_method_id: None,
@@ -119,6 +122,7 @@ impl Default for Settings {
 }
 
 const SAMPLE_RATE_OPTIONS: [u32; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
+const CONTROL_DIVISOR_OPTIONS: [u32; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
 
 const PANEL_HEIGHT: f32 = 180.0;
 const AUDIO_PANEL_HEIGHT: f32 = PANEL_HEIGHT + 36.0;
@@ -201,7 +205,11 @@ pub fn show(
             );
             ui.add_space(PANEL_SPACING);
 
-            oversampling_panel(ui, full_width, settings, control);
+            let half_width = ((full_width - PANEL_SPACING) / 2.0).max(0.0);
+            ui.horizontal_top(|ui| {
+                oversampling_panel(ui, half_width, settings, control);
+                control_rate_panel(ui, half_width, settings, control);
+            });
             ui.add_space(PANEL_SPACING);
 
             general_panel(ui, full_width, settings);
@@ -786,11 +794,46 @@ fn oversampling_panel(
     });
 }
 
+fn control_rate_panel(
+    ui: &mut egui::Ui,
+    width: f32,
+    settings: &mut Settings,
+    control: &SynthEngineControl,
+) {
+    settings_panel(ui, width, "Modulation Rate", |ui, width| {
+        settings_list(
+            ui,
+            "control_divisor_scroll",
+            width,
+            COLUMN_LIST_HEIGHT,
+            |ui| {
+                for divisor in CONTROL_DIVISOR_OPTIONS {
+                    let label = if divisor == 1 {
+                        "Sample rate".to_owned()
+                    } else {
+                        format!("Sample rate / {divisor}")
+                    };
+                    if ui
+                        .selectable_value(&mut settings.control_divisor, divisor, label)
+                        .changed()
+                    {
+                        control.set_control_divisor(settings.control_divisor);
+                    }
+                }
+            },
+        );
+    });
+}
+
 fn general_panel(ui: &mut egui::Ui, width: f32, settings: &mut Settings) {
     settings_panel(ui, width, "General", |ui, _width| {
         ui.checkbox(&mut settings.dark_theme, "Dark theme");
         ui.add_space(8.0);
     });
+}
+
+fn default_control_divisor() -> u32 {
+    1
 }
 
 fn default_oscillator_engine_id() -> String {

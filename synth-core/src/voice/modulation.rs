@@ -6,7 +6,7 @@ use crate::{
         MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute,
     },
     sequencer::model::GATED_TRACK_COUNT,
-    voice::{VoiceBlock, param_mod},
+    voice::{VoiceDriver, param_mod},
 };
 
 const MAX_COMPILED_MOD_ROUTES: usize =
@@ -606,7 +606,7 @@ impl CompiledModRoute {
 
     pub fn signal(
         self,
-        block: &VoiceBlock,
+        block: &VoiceDriver,
         context: ModSignalContext,
         matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
     ) -> WideF32 {
@@ -626,7 +626,7 @@ impl CompiledModRoute {
         self.effective_amount(matrix_amounts) == WideF32::ZERO
     }
 
-    fn raw_signal(self, block: &VoiceBlock, context: ModSignalContext) -> WideF32 {
+    fn raw_signal(self, block: &VoiceDriver, context: ModSignalContext) -> WideF32 {
         match self.source {
             CompiledModSource::Standard(source) => block.mod_source_signal(source, context),
             CompiledModSource::AuxSignal => context.aux_signal,
@@ -677,7 +677,7 @@ mod tests {
             GatedDestination::Modulation(ModDestination::Osc1Frequency);
         let modulation = PatchModulation::new(&patch);
         let route = modulation.plan().audio_routes()[0];
-        let block = VoiceBlock::new(48_000.0);
+        let block = VoiceDriver::new(48_000.0);
         let mut performance = PerformanceModulation::default();
         performance.sequence[0] = 14.0 / 125.0;
         let context = ModSignalContext {

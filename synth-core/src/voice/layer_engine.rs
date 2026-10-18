@@ -45,6 +45,7 @@ pub fn unison_detune_cents(voice_index: usize, voice_count: usize, amount: f32) 
 pub struct VoicePool<const PACKS: usize = VOICE_PACKS> {
     blocks: [VoiceBlock; PACKS],
     sample_rate: f32,
+    control_divisor: u32,
 }
 
 impl<const PACKS: usize> VoicePool<PACKS> {
@@ -66,6 +67,7 @@ impl<const PACKS: usize> VoicePool<PACKS> {
         Self {
             blocks,
             sample_rate,
+            control_divisor: 1,
         }
     }
 
@@ -90,7 +92,23 @@ impl<const PACKS: usize> VoicePool<PACKS> {
             replacement.set_pan_positions(core::array::from_fn(|lane| {
                 voice_pan_position(block_index * WideF32::LANES + lane, voice_count)
             }));
+            if self.control_divisor != 1 {
+                replacement.set_control_rate(self.sample_rate / self.control_divisor as f32);
+            }
             *block = replacement;
+        }
+    }
+
+    /// Runs modulation once every `divisor` samples; envelopes, LFOs, and glide keep their times.
+    pub fn set_control_divisor(&mut self, divisor: u32) {
+        let divisor = divisor.max(1);
+        if divisor == self.control_divisor {
+            return;
+        }
+        self.control_divisor = divisor;
+        let control_rate = self.sample_rate / divisor as f32;
+        for block in &mut self.blocks {
+            block.set_control_rate(control_rate);
         }
     }
 
@@ -1158,7 +1176,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             let (block_left, block_right) = block.next(self.performance, &self.modulation, ctx);
             left += block_left;
             right += block_right;
-            effects.add(block.take_effect_modulation());
+            effects.add(block.effect_modulation());
         }
 
         self.last_effect_modulation = effects.scale(1.0 / self.region.pack_count() as f32);

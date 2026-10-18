@@ -3,6 +3,7 @@
 use crate::{
     dsp::filter::{
         FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
+        coefficient_cache::CoefficientCache,
     },
     math::{F32, WideF32},
 };
@@ -23,7 +24,7 @@ const RATIONAL_TANH_INPUT_LIMIT: f32 = 3.2;
 const NONLINEAR_NEWTON_STEPS: usize = 2;
 const OVERSAMPLE_DECIMATOR_POLES: usize = 2;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct SectionCoefficients {
     a1: WideF32,
     a2: WideF32,
@@ -40,7 +41,7 @@ impl SectionCoefficients {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Coefficients {
     two_pole: SectionCoefficients,
     four_pole: [SectionCoefficients; 2],
@@ -66,6 +67,7 @@ struct SvfState {
 pub(super) struct CascadedTptSvf {
     self_osc_pitch_tuning_cents: f32,
     static_coefficient_cache: StaticCoefficientCache,
+    coefficient_cache: CoefficientCache<Coefficients>,
     section: [SvfState; 2],
     oversample_decimator_z: [WideF32; OVERSAMPLE_DECIMATOR_POLES],
     excitation_seed: [u32; WideF32::LANES],
@@ -76,6 +78,7 @@ impl Default for CascadedTptSvf {
         Self {
             self_osc_pitch_tuning_cents: SELF_OSC_PITCH_TUNING_CENTS,
             static_coefficient_cache: StaticCoefficientCache::default(),
+            coefficient_cache: CoefficientCache::default(),
             section: [SvfState::default(); 2],
             oversample_decimator_z: [WideF32::ZERO; OVERSAMPLE_DECIMATOR_POLES],
             excitation_seed: core::array::from_fn(|i| {
@@ -238,6 +241,10 @@ impl CascadedTptSvf {
             return self.static_coefficients(frame, sample_rate);
         }
 
+        if let Some(value) = self.coefficient_cache.lookup(&frame, sample_rate) {
+            return value;
+        }
+
         let max_cutoff = (sample_rate * 0.45).min(MAX_CUTOFF_HZ);
         let pitch_semitones = if frame.poles == 4 {
             smoothstep(self_oscillation_amount(frame.resonance_control))
@@ -249,7 +256,8 @@ impl CascadedTptSvf {
             ((frame.cutoff_mod_semitones + pitch_semitones) * WideF32::splat(1.0 / 12.0)).exp2();
         let cutoff = (WideF32::splat(frame.cutoff_hz) * scale)
             .clamp(WideF32::splat(MIN_CUTOFF_HZ), WideF32::splat(max_cutoff));
-        coefficients_from_cutoff(cutoff, max_cutoff, sample_rate)
+        let value = coefficients_from_cutoff(cutoff, max_cutoff, sample_rate);
+        self.coefficient_cache.store(&frame, sample_rate, value)
     }
 
     fn static_coefficients(&mut self, frame: FilterFrame, sample_rate: f32) -> Coefficients {
@@ -296,6 +304,7 @@ impl FilterAlgorithm for CascadedTptSvf {
 
     fn invalidate_coefficients(&mut self) {
         self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.coefficient_cache.invalidate();
     }
 
     fn clear_oversampling_state(&mut self) {
@@ -305,6 +314,7 @@ impl FilterAlgorithm for CascadedTptSvf {
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.self_osc_pitch_tuning_cents = cents.clamp(-1200.0, 1200.0);
         self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.coefficient_cache.invalidate();
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {

@@ -193,6 +193,9 @@ impl App {
                 .set_filter_oversampling(self.config.settings.filter_oversampling);
             self.engine
                 .control
+                .set_control_divisor(self.config.settings.control_divisor);
+            self.engine
+                .control
                 .set_filter_type(*self.filter_type.lock());
             self.engine
                 .control

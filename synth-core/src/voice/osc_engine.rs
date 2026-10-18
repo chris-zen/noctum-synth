@@ -8,14 +8,17 @@
 use core::ops::{Deref, DerefMut};
 
 use crate::{
-    GlideMode, ParamId,
+    ParamId,
     dsp::{SawMethod, Waveform, WavetableSupportStatus},
     math::WideF32,
     patch::LayerPatch,
     profiling::RenderContext,
 };
 
-use super::oscillators::{OscillatorModulation, Oscillators, OscillatorsOutput, OscillatorsParams};
+use super::{
+    keyboard_pitch::KeyboardSemitones,
+    oscillators::{OscillatorModulation, Oscillators, OscillatorsOutput, OscillatorsParams},
+};
 
 #[cfg(feature = "osc-wavetable")]
 mod wavetable_banks;
@@ -136,7 +139,7 @@ impl BankId {
 }
 
 /// Complete production BLEP source section: Osc 1/2, sub, noise, mix, sync,
-/// glide, and their private state.
+/// and their private state.
 #[cfg(feature = "osc-blep")]
 pub struct BlepEngine {
     section: Oscillators,
@@ -338,10 +341,6 @@ impl OscillatorEngines {
         selected!(self, osc1_frequency_hz())
     }
 
-    pub(crate) fn current_keyboard_semitones(&self) -> WideF32 {
-        selected!(self, current_keyboard_semitones())
-    }
-
     pub fn apply_params(&mut self, patch: &LayerPatch) {
         broadcast!(self, apply_params(patch));
     }
@@ -364,6 +363,25 @@ impl OscillatorEngines {
         selected!(self, next(modulation, context))
     }
 
+    /// Applies keyboard pitch changes, pitch modulation, and shape modulation; call once per control tick.
+    pub fn apply_control(
+        &mut self,
+        keyboard: Option<KeyboardSemitones>,
+        modulation: &OscillatorModulation,
+        context: &mut RenderContext<'_>,
+    ) {
+        selected!(self, apply_control(keyboard, modulation, context));
+    }
+
+    /// Renders one audio sample from the last applied control state.
+    pub fn render(
+        &mut self,
+        modulation: &OscillatorModulation,
+        context: &mut RenderContext<'_>,
+    ) -> OscillatorsOutput {
+        selected!(self, render(modulation, context))
+    }
+
     pub fn set_note_frequency(&mut self, frequency: WideF32) {
         selected!(self, set_note_frequency(frequency));
     }
@@ -372,27 +390,12 @@ impl OscillatorEngines {
         selected!(self, note_on(lane, frequency));
     }
 
-    pub(crate) fn set_note_semitones_preserving_glide(&mut self, semitones: [f32; WideF32::LANES]) {
-        selected!(self, set_note_semitones_preserving_glide(semitones));
+    pub(crate) fn trigger_note(&mut self, lane: usize, keyboard: KeyboardSemitones) {
+        selected!(self, trigger_note(lane, keyboard));
     }
 
-    pub(crate) fn note_on_with_glide(
-        &mut self,
-        lane: usize,
-        semitones: [f32; WideF32::LANES],
-        start: Option<f32>,
-        glide: bool,
-    ) {
-        selected!(self, note_on_with_glide(lane, semitones, start, glide));
-    }
-
-    pub(crate) fn retune_with_glide(
-        &mut self,
-        lane: usize,
-        semitones: [f32; WideF32::LANES],
-        glide: bool,
-    ) {
-        selected!(self, retune_with_glide(lane, semitones, glide));
+    pub(crate) fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
+        selected!(self, set_keyboard_pitch(keyboard));
     }
 
     pub fn set_osc1_enabled(&mut self, value: bool) {
@@ -449,22 +452,6 @@ impl OscillatorEngines {
 
     pub fn set_osc2_keyboard_on(&mut self, value: bool) {
         broadcast!(self, set_osc2_keyboard_on(value));
-    }
-
-    pub fn set_osc1_glide(&mut self, value: f32) {
-        broadcast!(self, set_osc1_glide(value));
-    }
-
-    pub fn set_osc2_glide(&mut self, value: f32) {
-        broadcast!(self, set_osc2_glide(value));
-    }
-
-    pub fn set_glide_mode(&mut self, value: GlideMode) {
-        broadcast!(self, set_glide_mode(value));
-    }
-
-    pub fn set_glide_enabled(&mut self, value: bool) {
-        broadcast!(self, set_glide_enabled(value));
     }
 
     pub fn set_sync(&mut self, value: bool) {
@@ -559,8 +546,6 @@ mod tests {
     #[cfg(feature = "osc-wavetable")]
     use super::{BankId, OscillatorPreview};
     use super::{OscillatorEngineType, OscillatorEngines};
-    #[cfg(feature = "osc-wavetable")]
-    use crate::GlideMode;
     use crate::{
         dsp::Waveform,
         math::WideF32,
@@ -670,14 +655,11 @@ mod tests {
 
     #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
     #[test]
-    fn engine_switch_synchronizes_active_glide_without_discarding_blep_history() {
+    fn engine_switch_synchronizes_keyboard_pitch_without_discarding_blep_history() {
         fn configured() -> OscillatorEngines {
             let mut owner = OscillatorEngines::new(48_000.0);
             owner.set_osc1_frequency_semitones(24.0);
-            owner.set_osc1_glide(0.5);
-            owner.set_glide_mode(GlideMode::FixedTime);
-            owner.set_glide_enabled(true);
-            owner.note_on_with_glide(0, [72.0; WideF32::LANES], Some(48.0), true);
+            owner.trigger_note(0, [[72.0; WideF32::LANES]; 2]);
             owner
         }
 
@@ -690,9 +672,9 @@ mod tests {
             let _ = switched.next(OscillatorModulation::default(), &mut switched_context);
         }
 
-        let pitch_before = switched.current_keyboard_semitones();
+        let pitch_before = switched.osc1_frequency_hz();
         switched.select(OscillatorEngineType::Wavetable);
-        assert_eq!(switched.current_keyboard_semitones(), pitch_before);
+        assert_eq!(switched.osc1_frequency_hz(), pitch_before);
         switched.select(OscillatorEngineType::Blep);
 
         let mut reference_context = crate::create_render_context!();
@@ -708,7 +690,7 @@ mod tests {
 
     #[cfg(feature = "osc-wavetable")]
     #[test]
-    fn wavetable_engine_applies_detune_and_glide() {
+    fn wavetable_engine_applies_detune_and_keyboard_pitch_updates() {
         let mut owner = OscillatorEngines::new(48_000.0);
         owner.select(OscillatorEngineType::Wavetable);
         owner.set_osc1_frequency_semitones(24.0);
@@ -721,13 +703,14 @@ mod tests {
             "detuned frequency {actual}"
         );
 
-        owner.set_osc1_glide(0.5);
-        owner.set_glide_mode(GlideMode::FixedTime);
-        owner.set_glide_enabled(true);
-        owner.note_on_with_glide(0, [72.0; WideF32::LANES], Some(48.0), true);
+        owner.trigger_note(0, [[48.0; WideF32::LANES]; 2]);
         let before = owner.osc1_frequency_hz().to_array()[0];
         let mut context = crate::create_render_context!();
-        let _ = owner.next(OscillatorModulation::default(), &mut context);
+        owner.apply_control(
+            Some([[72.0; WideF32::LANES]; 2]),
+            &OscillatorModulation::default(),
+            &mut context,
+        );
         assert!(owner.osc1_frequency_hz().to_array()[0] > before);
     }
 

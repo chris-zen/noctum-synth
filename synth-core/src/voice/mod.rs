@@ -1,8 +1,16 @@
-//! Voice layer: layer engine and per-block signal chain.
+//! Voice layer: four-lane blocks, layer allocation, and the voice signal chain.
+//!
+//! [`LayerEngine`] owns the voice pool and note assignment. Each allocated
+//! [`VoiceBlock`] is a [`VoiceDriver`] (oscillators, envelopes, LFOs, modulation)
+//! feeding a [`ShaperStage`] (filter, VCA, pan). Builds that drive the filter and
+//! VCA with real circuits keep the [`VoiceDriver`] and send [`ShaperControls`] to
+//! them instead of using the stage.
 
 mod amplifier;
 mod aux_env;
+mod envelopes;
 mod filter;
+mod keyboard_pitch;
 mod lanes;
 mod layer_engine;
 mod lfo;
@@ -11,14 +19,19 @@ mod osc_engine;
 mod oscillators;
 mod pan;
 mod param_mod;
+mod shaper_control;
+mod shaper_stage;
 
 pub use layer_engine::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion};
+pub use shaper_stage::{ShaperControls, ShaperStage};
+
+use core::ops::{Deref, DerefMut};
 
 use crate::{
     DEFAULT_TEMPO_BPM, GlideMode, ModSource, ParamId, VOICE_COUNT,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform, Waveform,
-        dc_blocker::DcBlocker, parameter_smoother::WideParameterSmoother, rng::seed_salt,
+        parameter_smoother::WideParameterSmoother, rng::seed_salt,
     },
     effects::EffectModulation,
     math::{F32, WideF32, uniform_lane_value},
@@ -29,24 +42,30 @@ use crate::{
     profiling::{RenderContext, RenderStage},
     sequencer::model::GATED_TRACK_COUNT,
 };
-use amplifier::Amplifier;
 use aux_env::AuxEnv;
-use filter::Filter;
+use envelopes::VoiceEnvelopes;
+#[cfg(test)]
+use filter::FilterControl;
+use keyboard_pitch::KeyboardPitch;
 use lanes::Lanes;
 use lfo::Lfo;
 use modulation::{ModSignalContext, OscFreqPitchScale};
+#[cfg(test)]
 use pan::Pan;
 use param_mod::{
     EnvelopeTimeTarget, ParamBases, ParamModulation, PreviousParamSignals, ResolvedParams,
     is_modulatable_param, matrix_amount_slot,
 };
+use shaper_control::{ShaperControl, ShaperSignals};
+use shaper_stage::ShaperDrive;
 
+pub use keyboard_pitch::glide_seconds;
 pub use modulation::PatchModulation;
 pub use osc_engine::{BankId, OscillatorEngineType, OscillatorEngines, OscillatorPreview};
 #[cfg(feature = "osc-wavetable")]
 pub use osc_engine::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
 pub use oscillators::{
-    OscillatorModulation, OscillatorParams, OscillatorsOutput, OscillatorsParams, glide_seconds,
+    OscillatorModulation, OscillatorParams, OscillatorsOutput, OscillatorsParams,
 };
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;
@@ -93,14 +112,25 @@ pub const fn voice_pan_position(voice_index: usize, voice_count: usize) -> f32 {
     }
 }
 
+/// Real-time performance controls sampled once per control tick.
+///
+/// Controllers are normalized for the modulation matrix. Sequence lanes carry
+/// the gated sequencer CV used by `Seq1`–`Seq4` sources.
 #[derive(Clone, Copy)]
 pub struct PerformanceModulation {
+    /// Pitch bend in `-1.0..=1.0`, scaled by the patch bend range in semitones.
     pub pitch_bend: f32,
+    /// Modulation wheel in `0.0..=1.0`.
     pub mod_wheel: f32,
+    /// Channel aftertouch / pressure in `0.0..=1.0`.
     pub pressure: f32,
+    /// Breath controller in `0.0..=1.0`.
     pub breath: f32,
+    /// Foot pedal in `0.0..=1.0`.
     pub foot: f32,
+    /// Expression pedal in `0.0..=1.0`.
     pub expression: f32,
+    /// Gated sequencer track levels for `Seq1`–`Seq4`.
     pub sequence: [f32; GATED_TRACK_COUNT],
 }
 
@@ -118,9 +148,12 @@ impl Default for PerformanceModulation {
     }
 }
 
+/// Optional pitch glide applied when a lane starts or retunes.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct NoteGlide {
+    /// Absolute MIDI note to glide from; `None` uses the lane's current pitch.
     pub start_note: Option<u8>,
+    /// When false, the oscillator jumps to the target without ramping.
     pub enabled: bool,
 }
 
@@ -130,7 +163,7 @@ pub(crate) struct NoteGlide {
 /// likely receive the next note. The block itself does not decide.
 ///
 /// In hardware the oscillator, filter, and DC-coupling stages keep running while
-/// the VCA gate is closed. Digitally we only pay that cost for blocks that are
+/// the VCA gate is closed. In software we only pay that cost for blocks that are
 /// about to speak; everyone else only keeps free-running LFOs in phase.
 #[derive(Clone, Copy)]
 pub(crate) enum IdleAdvance {
@@ -148,19 +181,133 @@ pub(crate) enum IdleAdvance {
     Warm,
 }
 
-/// Four-lane subtractive voice: oscillators → filter → amplifier.
+/// Four-lane voice: a [`VoiceDriver`] feeding a [`ShaperStage`].
 ///
-/// Each lane can represent a separate note. Envelopes, LFOs, and modulation are
-/// evaluated per lane each sample step.
+/// Deref targets the driver so note and parameter APIs are available
+/// directly. Builds that drive the filter and VCA with real circuits use
+/// [`VoiceDriver`] with [`VoiceDriver::shaper_controls`] instead.
 pub struct VoiceBlock {
+    driver: VoiceDriver,
+    stage: ShaperStage,
+}
+
+impl VoiceBlock {
+    /// Creates a block at `sample_rate` with default LFO seeding.
+    pub fn new(sample_rate: f32) -> Self {
+        Self::new_seeded(sample_rate, 0)
+    }
+
+    /// Creates a block whose LFO RNG salt depends on `block_index`.
+    pub(crate) fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
+        Self {
+            driver: VoiceDriver::new_seeded(sample_rate, block_index),
+            stage: ShaperStage::new(sample_rate),
+        }
+    }
+
+    /// Runs one control update when due, then renders a stereo sample.
+    pub fn next(
+        &mut self,
+        performance: PerformanceModulation,
+        modulation: &PatchModulation,
+        ctx: &mut RenderContext<'_>,
+    ) -> (f32, f32) {
+        let osc = self.driver.next_source(performance, modulation, ctx);
+        self.process_stage(&osc, ctx)
+    }
+
+    /// Renders a stereo sample from the held control state without re-evaluating
+    /// modulation.
+    pub fn render(&mut self, ctx: &mut RenderContext<'_>) -> (f32, f32) {
+        let osc = self.driver.render_source(ctx);
+        self.process_stage(&osc, ctx)
+    }
+
+    /// Advances a silent block according to [`IdleAdvance`] foresight.
+    pub(crate) fn advance_idle(
+        &mut self,
+        mode: IdleAdvance,
+        performance: PerformanceModulation,
+        modulation: &PatchModulation,
+        ctx: &mut RenderContext<'_>,
+    ) {
+        match mode {
+            IdleAdvance::Cold => self.driver.advance_idle(mode, performance, modulation, ctx),
+            IdleAdvance::Warm => {
+                let _ = self.next(performance, modulation, ctx);
+            }
+        }
+    }
+
+    /// Sets filter oversampling on the shaper stage.
+    pub fn set_filter_oversampling(&mut self, oversampling: FilterOversampling) {
+        self.stage.set_oversampling(oversampling);
+    }
+
+    /// Selects the filter model used by the shaper stage.
+    pub fn set_filter_type(&mut self, filter_type: FilterType) {
+        self.stage.set_filter_type(filter_type);
+    }
+
+    /// Sets the filter pole count on the shaper stage.
+    pub fn set_filter_poles(&mut self, poles: u8) {
+        self.stage.set_poles(poles);
+    }
+
+    /// Routes a parameter to the shaper stage when applicable, else the driver.
+    pub fn set_param(&mut self, id: ParamId, value: f32) {
+        if !self.stage.set_param(id, value) {
+            self.driver.set_param(id, value);
+        }
+    }
+
+    /// Applies layer patch state to both the driver and the shaper stage.
+    pub(crate) fn apply_voice_patch(&mut self, patch: &LayerPatch) {
+        self.driver.apply_voice_patch(patch);
+        self.stage.set_poles(patch.filter.poles);
+    }
+
+    fn process_stage(
+        &mut self,
+        osc: &OscillatorsOutput,
+        ctx: &mut RenderContext<'_>,
+    ) -> (f32, f32) {
+        crate::profiler_begin!(ctx, RenderStage::Filter);
+        let stereo = self.stage.process(osc, self.driver.shaper_drive());
+        crate::profiler_end!(ctx, RenderStage::Filter);
+        stereo
+    }
+}
+
+impl Deref for VoiceBlock {
+    type Target = VoiceDriver;
+
+    fn deref(&self) -> &VoiceDriver {
+        &self.driver
+    }
+}
+
+impl DerefMut for VoiceBlock {
+    fn deref_mut(&mut self) -> &mut VoiceDriver {
+        &mut self.driver
+    }
+}
+
+/// Four-lane voice driver: oscillators, modulation, and shaper controls.
+///
+/// Each lane can hold a separate note. Envelopes, LFOs, and the modulation matrix
+/// run at the control rate; oscillators render every sample from the held drive.
+/// [`Self::shaper_controls`] exposes the filter/VCA/pan values that real
+/// filter and VCA circuits would consume.
+pub struct VoiceDriver {
     lanes: Lanes,
     oscillators: OscillatorEngines,
-    filter: Filter,
-    amplifier: Amplifier,
-    dc_blocker: DcBlocker,
+    pitch: KeyboardPitch,
+    envelopes: VoiceEnvelopes,
+    shaper: ShaperControl,
+    oscillator_modulation: OscillatorModulation,
     aux: AuxEnv,
     aux_amount: WideParameterSmoother,
-    pan: Pan,
     lfos: [Lfo; LFO_COUNT],
     last_effect_modulation: EffectModulation,
     pitch_bend_range: f32,
@@ -175,27 +322,31 @@ pub struct VoiceBlock {
     envelope_time_writes: u32,
 
     sample_rate: f32,
+    control_rate: f32,
+    control_stale: bool,
 }
 
-impl VoiceBlock {
+impl VoiceDriver {
+    /// Creates a voice at `sample_rate` with default LFO seeding.
     pub fn new(sample_rate: f32) -> Self {
         Self::new_seeded(sample_rate, 0)
     }
 
+    /// Creates a voice whose LFO RNG salt depends on `block_index`.
     pub(crate) fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         Self {
             lanes: Lanes::new(sample_rate),
             oscillators: OscillatorEngines::new_seeded(sample_rate, block_index),
-            filter: Filter::new(sample_rate),
-            amplifier: Amplifier::new(sample_rate),
-            dc_blocker: DcBlocker::new(sample_rate),
+            pitch: KeyboardPitch::new(sample_rate),
+            envelopes: VoiceEnvelopes::new(sample_rate),
+            shaper: ShaperControl::new(sample_rate),
+            oscillator_modulation: OscillatorModulation::default(),
             aux: AuxEnv::new(sample_rate),
             aux_amount: WideParameterSmoother::new(
                 0.0,
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
             ),
-            pan: Pan::new(),
             lfos: core::array::from_fn(|index| {
                 Lfo::new_seeded(
                     sample_rate,
@@ -213,9 +364,41 @@ impl VoiceBlock {
             #[cfg(test)]
             envelope_time_writes: 0,
             sample_rate,
+            control_rate: sample_rate,
+            control_stale: true,
         }
     }
 
+    /// Sets how often [`VoiceBlock::next`] runs modulation, in updates per second.
+    ///
+    /// Envelope, LFO, glide, and smoothing times stay in seconds.
+    pub fn set_control_rate(&mut self, control_rate: f32) {
+        let control_rate = control_rate.clamp(1.0, self.sample_rate);
+        self.control_rate = control_rate;
+        self.lanes.set_control_rate(control_rate);
+        self.envelopes.set_control_rate(control_rate);
+        self.shaper.set_control_rate(control_rate);
+        self.aux.set_control_rate(control_rate);
+        self.aux_amount.set_sample_rate(control_rate);
+        for lfo in &mut self.lfos {
+            lfo.set_control_rate(control_rate);
+        }
+        self.pitch.set_control_rate(control_rate);
+        self.sync_keyboard_pitch();
+        self.control_stale = true;
+    }
+
+    /// Filter, VCA, and pan controls as of the last control update.
+    pub fn shaper_controls(&self) -> ShaperControls {
+        self.shaper.controls()
+    }
+
+    /// Exact control-rate drive terms applied to every audio sample.
+    pub(crate) fn shaper_drive(&self) -> &ShaperDrive {
+        self.shaper.drive()
+    }
+
+    /// Recomputes LFO engine rates after tempo or clock-division changes.
     pub(crate) fn refresh_lfo_engines(&mut self) {
         for lfo in &mut self.lfos {
             let depth = lfo.base_depth();
@@ -224,13 +407,18 @@ impl VoiceBlock {
         }
     }
 
+    fn sync_keyboard_pitch(&mut self) {
+        self.oscillators.set_keyboard_pitch(self.pitch.semitones());
+    }
+
     fn lifecycle_shutdown_samples(&self) -> u32 {
-        (F32(self.sample_rate * VOICE_STEAL_SHUTDOWN_SECONDS)
+        (F32(self.control_rate * VOICE_STEAL_SHUTDOWN_SECONDS)
             .round()
             .as_f32() as u32)
             .max(1)
     }
 
+    /// Triggers a note on `lane` with zero fine tuning.
     pub fn note_on(&mut self, lane: usize, note: u8, velocity: f32, reset_key_synced_lfos: bool) {
         self.note_on_tuned(
             lane,
@@ -241,6 +429,7 @@ impl VoiceBlock {
         );
     }
 
+    /// Triggers a note using per-lane unison fine tuning in cents.
     pub(crate) fn note_on_tuned(
         &mut self,
         lane: usize,
@@ -259,6 +448,7 @@ impl VoiceBlock {
         );
     }
 
+    /// Triggers envelopes and oscillators, optionally gliding into the new pitch.
     pub(crate) fn note_on_tuned_with_glide(
         &mut self,
         lane: usize,
@@ -270,13 +460,12 @@ impl VoiceBlock {
     ) {
         self.lanes.activate_lifecycle_lane(
             lane,
-            self.amplifier.initial_level(),
+            self.shaper.amplifier.initial_level(),
             self.lifecycle_shutdown_samples(),
         );
         self.lanes
             .begin_note_on(lane, note, velocity, tuning_cents[lane]);
-        self.amplifier.trigger_lane(lane);
-        self.filter.trigger_lane(lane);
+        self.envelopes.trigger_lane(lane);
         self.aux.trigger_lane(lane);
 
         if reset_key_synced_lfos {
@@ -286,10 +475,11 @@ impl VoiceBlock {
         let start = glide
             .start_note
             .map(|start| f32::from(start) + tuning_cents[lane] / 100.0);
-        self.oscillators
-            .note_on_with_glide(lane, semitones, start, glide.enabled);
+        self.pitch.note_on(lane, semitones, start, glide.enabled);
+        self.oscillators.trigger_note(lane, self.pitch.semitones());
     }
 
+    /// Retriggers envelopes on a sounding lane and retunes with optional glide.
     pub(crate) fn retrigger_sounding_with_glide(
         &mut self,
         lane: usize,
@@ -301,19 +491,19 @@ impl VoiceBlock {
     ) {
         self.lanes.activate_lifecycle_lane(
             lane,
-            self.amplifier.initial_level(),
+            self.shaper.amplifier.initial_level(),
             self.lifecycle_shutdown_samples(),
         );
         self.lanes
             .begin_note_on(lane, note, velocity, tuning_cents[lane]);
-        self.amplifier.trigger_lane(lane);
-        self.filter.trigger_lane(lane);
+        self.envelopes.trigger_lane(lane);
         self.aux.trigger_lane(lane);
         if reset_key_synced_lfos {
             self.reset_key_synced_lfos(lane);
         }
-        self.oscillators
-            .retune_with_glide(lane, self.lanes.note_semitones(), should_glide);
+        self.pitch
+            .retune(lane, self.lanes.note_semitones(), should_glide);
+        self.sync_keyboard_pitch();
     }
 
     /// Changes a sounding lane's pitch and velocity without retriggering its DSP state.
@@ -333,14 +523,17 @@ impl VoiceBlock {
         }
         self.lanes
             .update_sounding_lane(lane, note, velocity, tuning_cents[lane]);
-        self.oscillators
-            .retune_with_glide(lane, self.lanes.note_semitones(), should_glide);
+        self.pitch
+            .retune(lane, self.lanes.note_semitones(), should_glide);
+        self.sync_keyboard_pitch();
     }
 
+    /// Updates per-lane fine tuning without resetting glide ramps in progress.
     pub(crate) fn set_tuning_cents(&mut self, tuning_cents: [f32; WideF32::LANES]) {
         self.lanes.set_tuning_cents_array(tuning_cents);
-        self.oscillators
-            .set_note_semitones_preserving_glide(self.lanes.note_semitones());
+        self.pitch
+            .retune_preserving_glide(self.lanes.note_semitones());
+        self.sync_keyboard_pitch();
     }
 
     #[cfg(test)]
@@ -361,6 +554,9 @@ impl VoiceBlock {
         );
     }
 
+    /// Queues a note after a short voice-steal shutdown of the current lane.
+    ///
+    /// If a shutdown is already in progress, only the pending note is replaced.
     pub(crate) fn schedule_note_on_tuned_with_glide(
         &mut self,
         lane: usize,
@@ -387,12 +583,14 @@ impl VoiceBlock {
         self.lanes.release_gate(lane);
         self.lanes
             .fade_out_lifecycle_lane(lane, self.lifecycle_shutdown_samples());
-        self.amplifier
+        self.envelopes
+            .amp
             .shutdown_lane(lane, VOICE_STEAL_SHUTDOWN_SECONDS);
-        self.filter.release_lane(lane);
+        self.envelopes.filter.release_lane(lane);
         self.aux.release_lane(lane);
     }
 
+    /// Releases every lane currently sounding or pending `note`.
     pub fn note_off(&mut self, note: u8) {
         for lane in 0..WideF32::LANES {
             if self.active_note(lane) == Some(note) {
@@ -401,28 +599,45 @@ impl VoiceBlock {
         }
     }
 
+    /// Releases one lane: clears pending, closes the gate, and starts envelope releases.
     pub fn note_off_lane(&mut self, lane: usize) {
         self.lanes.clear_pending(lane);
         self.lanes.release_gate(lane);
-        self.amplifier.release_lane(lane);
-        self.filter.release_lane(lane);
+        self.envelopes.release_lane(lane);
         self.aux.release_lane(lane);
     }
 
+    /// Releases every lane without waiting for note matching.
     pub fn all_notes_off(&mut self) {
         self.lanes.clear_all_pending();
         self.lanes.release_all_gates();
-        self.amplifier.release_all();
-        self.filter.release_all();
+        self.envelopes.release_all();
         self.aux.release_all();
     }
 
-    pub fn next(
+    /// Updates control when due, then renders one oscillator sample.
+    pub fn next_source(
         &mut self,
         performance: PerformanceModulation,
         modulation: &PatchModulation,
         ctx: &mut RenderContext<'_>,
-    ) -> (f32, f32) {
+    ) -> OscillatorsOutput {
+        if self.control_stale || ctx.control_tick() {
+            self.update_control(performance, modulation, ctx);
+        }
+        self.render_source(ctx)
+    }
+
+    /// Evaluates envelopes, LFOs, and modulation routing, then resolves the shaper controls.
+    ///
+    /// Runs once per control tick; [`VoiceBlock::render`] holds the result between ticks.
+    pub fn update_control(
+        &mut self,
+        performance: PerformanceModulation,
+        modulation: &PatchModulation,
+        ctx: &mut RenderContext<'_>,
+    ) {
+        self.control_stale = false;
         self.lanes.advance_ages();
         self.start_pending_notes();
         self.lanes.smooth_velocities();
@@ -466,8 +681,7 @@ impl VoiceBlock {
         self.aux_amount.next();
         self.aux.advance_smoothers();
         let (aux_env, aux_signal) = self.aux.next_signal(velocities, self.aux_amount.value());
-        let filter_env = self.filter.next_envelope();
-        let amp = self.amplifier.next_envelope();
+        let (filter_env, amp) = self.envelopes.next();
         let lifecycle_gain = self.lanes.next_lifecycle_gain();
         if plan.param_count > 0 {
             self.last_param_signals = PreviousParamSignals {
@@ -531,42 +745,36 @@ impl VoiceBlock {
         self.last_effect_modulation = audio_modulation.effects;
         crate::profiler_end!(ctx, RenderStage::EnvelopesAndModulation);
 
-        crate::profiler_begin!(ctx, RenderStage::Oscillators);
-        let osc = self.oscillators.next(audio_modulation.oscillators, ctx);
-        let mix = osc.audio;
-        self.filter
-            .set_self_oscillation_color_enabled(!osc.audio_source_active);
-        crate::profiler_end!(ctx, RenderStage::Oscillators);
-
-        crate::profiler_begin!(ctx, RenderStage::Filter);
-        let notes = self.oscillators.current_keyboard_semitones();
-        let filtered = self.filter.process_prepared(
-            mix,
-            notes,
-            filter_env,
-            velocities,
-            osc.osc1,
-            audio_modulation.filter_cutoff.lanes,
-            audio_modulation.filter_cutoff.uniform,
-            audio_modulation.filter_resonance,
-            audio_modulation.filter_audio_mod,
-            self.sample_rate,
-        );
-        crate::profiler_end!(ctx, RenderStage::Filter);
+        let keyboard = self.pitch.advance().then(|| self.pitch.semitones());
+        self.oscillators
+            .apply_control(keyboard, &audio_modulation.oscillators, ctx);
+        self.oscillator_modulation = audio_modulation.oscillators;
 
         crate::profiler_begin!(ctx, RenderStage::AmplifierAndPan);
-        self.amplifier.advance_smoothers();
-        let output = self.dc_blocker.process(filtered)
-            * self
-                .amplifier
-                .gain(amp, velocities, audio_modulation.amp_gain)
-            * lifecycle_gain;
-
-        let stereo = self
-            .pan
-            .pan_lanes(output, audio_modulation.pan, self.lanes.pan_positions());
+        let signals = ShaperSignals {
+            note: self.pitch.osc1_semitones(),
+            filter_env,
+            amp_env: amp,
+            velocities,
+            lifecycle_gain,
+            pan_positions: self.lanes.pan_positions(),
+            cutoff_semitones: audio_modulation.filter_cutoff.lanes,
+            cutoff_uniform_semitones: audio_modulation.filter_cutoff.uniform,
+            resonance: audio_modulation.filter_resonance,
+            audio_mod: audio_modulation.filter_audio_mod,
+            amp_gain: audio_modulation.amp_gain,
+            pan: audio_modulation.pan,
+        };
+        self.shaper.resolve(&signals);
         crate::profiler_end!(ctx, RenderStage::AmplifierAndPan);
-        stereo
+    }
+
+    /// Renders one oscillator sample from the held control state.
+    pub fn render_source(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorsOutput {
+        crate::profiler_begin!(ctx, RenderStage::Oscillators);
+        let osc = self.oscillators.render(&self.oscillator_modulation, ctx);
+        crate::profiler_end!(ctx, RenderStage::Oscillators);
+        osc
     }
 
     fn evaluate_lfo_control_routes(
@@ -636,10 +844,14 @@ impl VoiceBlock {
     fn apply_resolved_params(&mut self, resolved: &ResolvedParams) {
         let applied = self.applied_params;
         if applied.filter_env_amount != resolved.filter_env_amount {
-            self.filter.set_env_amount_lanes(resolved.filter_env_amount);
+            self.shaper
+                .filter
+                .set_env_amount_lanes(resolved.filter_env_amount);
         }
         if applied.amp_env_amount != resolved.amp_env_amount {
-            self.amplifier.set_env_amount_lanes(resolved.amp_env_amount);
+            self.shaper
+                .amplifier
+                .set_env_amount_lanes(resolved.amp_env_amount);
         }
         if applied.osc_slop != resolved.osc_slop {
             self.oscillators.set_slop_lanes(resolved.osc_slop);
@@ -649,22 +861,23 @@ impl VoiceBlock {
             &applied,
             |target, lane, seconds| match target {
                 EnvelopeTimeTarget::FilterAttack => {
-                    self.filter.set_attack_seconds_lane(lane, seconds)
+                    self.envelopes.filter.set_attack_seconds_lane(lane, seconds)
                 }
                 EnvelopeTimeTarget::FilterDecay => {
-                    self.filter.set_decay_seconds_lane(lane, seconds)
+                    self.envelopes.filter.set_decay_seconds_lane(lane, seconds)
                 }
-                EnvelopeTimeTarget::FilterRelease => {
-                    self.filter.set_release_seconds_lane(lane, seconds)
-                }
+                EnvelopeTimeTarget::FilterRelease => self
+                    .envelopes
+                    .filter
+                    .set_release_seconds_lane(lane, seconds),
                 EnvelopeTimeTarget::AmpAttack => {
-                    self.amplifier.set_attack_seconds_lane(lane, seconds)
+                    self.envelopes.amp.set_attack_seconds_lane(lane, seconds)
                 }
                 EnvelopeTimeTarget::AmpDecay => {
-                    self.amplifier.set_decay_seconds_lane(lane, seconds)
+                    self.envelopes.amp.set_decay_seconds_lane(lane, seconds)
                 }
                 EnvelopeTimeTarget::AmpRelease => {
-                    self.amplifier.set_release_seconds_lane(lane, seconds)
+                    self.envelopes.amp.set_release_seconds_lane(lane, seconds)
                 }
                 EnvelopeTimeTarget::AuxAttack => self.aux.set_attack_seconds_lane(lane, seconds),
                 EnvelopeTimeTarget::AuxDecay => self.aux.set_decay_seconds_lane(lane, seconds),
@@ -721,12 +934,14 @@ impl VoiceBlock {
         }
     }
 
+    /// Resets LFOs configured for key sync on the given lane.
     pub(crate) fn reset_key_synced_lfos(&mut self, lane: usize) {
         for lfo in &mut self.lfos {
             lfo.reset_lane_if_key_synced(lane);
         }
     }
 
+    /// Advances a silent voice according to [`IdleAdvance`] foresight.
     pub(crate) fn advance_idle(
         &mut self,
         mode: IdleAdvance,
@@ -736,7 +951,7 @@ impl VoiceBlock {
     ) {
         match mode {
             IdleAdvance::Cold => {
-                if !modulation.plan().any_modulation {
+                if !modulation.plan().any_modulation || !ctx.control_tick() {
                     return;
                 }
                 let context = ModSignalContext {
@@ -756,42 +971,50 @@ impl VoiceBlock {
                 self.advance_lfos(lfo_control, modulation);
             }
             IdleAdvance::Warm => {
-                let _ = self.next(performance, modulation, ctx);
+                let _ = self.next_source(performance, modulation, ctx);
             }
         }
     }
 
     #[cfg(test)]
     fn pan_lanes(&self, lanes: WideF32, pan_mod: WideF32) -> (f32, f32) {
-        self.pan
+        self.shaper
+            .pan
             .pan_lanes(lanes, pan_mod, self.lanes.pan_positions())
     }
 
+    /// True when the lane has no pending note, closed gate, idle amp, and no
+    /// biased-VCA lifecycle gain left.
     pub fn is_lane_silent(&self, lane: usize) -> bool {
         let biased_lane_is_audible =
-            self.amplifier.initial_level() > 0.0 && self.lanes.lifecycle_gain(lane) > 0.0;
+            self.shaper.amplifier.initial_level() > 0.0 && self.lanes.lifecycle_gain(lane) > 0.0;
         self.lanes.pending(lane).is_none()
             && !self.lanes.gate(lane)
-            && self.amplifier.is_idle_lane(lane)
+            && self.envelopes.amp.is_idle_lane(lane)
             && !biased_lane_is_audible
     }
 
+    /// True when the lane gate is closed and no replacement note is queued.
     pub fn is_lane_released(&self, lane: usize) -> bool {
         self.lanes.pending(lane).is_none() && !self.lanes.gate(lane)
     }
 
+    /// Invokes `f` for each lane's active MIDI note.
     pub fn for_each_active_note(&self, f: impl FnMut(u8)) {
         self.lanes.for_each_active_note(f);
     }
 
+    /// Note currently claimed by the lane: pending first, else the gated note.
     pub(crate) fn active_note(&self, lane: usize) -> Option<u8> {
         self.lanes.active_note(lane)
     }
 
+    /// Whether a voice-steal replacement is queued on the lane.
     pub(crate) fn has_pending_note(&self, lane: usize) -> bool {
         self.lanes.has_pending(lane)
     }
 
+    /// Starts queued replacements once amp and lifecycle fade-out have finished.
     fn start_pending_notes(&mut self) {
         if self.lanes.pending_mask() == 0 {
             return;
@@ -800,7 +1023,7 @@ impl VoiceBlock {
             if self.lanes.pending_mask() & (1 << lane) == 0 {
                 continue;
             }
-            if !self.amplifier.is_idle_lane(lane) {
+            if !self.envelopes.amp.is_idle_lane(lane) {
                 continue;
             }
             if self.lanes.lifecycle_fade_remaining(lane) != 0
@@ -812,8 +1035,7 @@ impl VoiceBlock {
                 continue;
             };
 
-            self.amplifier.reset_lane(lane);
-            self.filter.reset_envelope_lane(lane);
+            self.envelopes.reset_lane(lane);
             self.aux.reset_lane(lane);
             self.note_on_tuned_with_glide(
                 lane,
@@ -826,12 +1048,14 @@ impl VoiceBlock {
         }
     }
 
+    /// Number of lanes that are not silent.
     pub fn active_lane_count(&self) -> usize {
         (0..WideF32::LANES)
             .filter(|&lane| !self.is_lane_silent(lane))
             .count()
     }
 
+    /// Lane index with the highest gate age, used for voice stealing.
     pub fn oldest_lane(&self) -> usize {
         (0..WideF32::LANES)
             .max_by_key(|&lane| self.lanes.age(lane))
@@ -887,27 +1111,35 @@ impl VoiceBlock {
     }
 
     pub fn set_osc1_keyboard_on(&mut self, keyboard_on: bool) {
+        self.pitch.set_keyboard_on(0, keyboard_on);
+        self.sync_keyboard_pitch();
         self.oscillators.set_osc1_keyboard_on(keyboard_on);
     }
 
     pub fn set_osc2_keyboard_on(&mut self, keyboard_on: bool) {
+        self.pitch.set_keyboard_on(1, keyboard_on);
+        self.sync_keyboard_pitch();
         self.oscillators.set_osc2_keyboard_on(keyboard_on);
     }
 
     pub fn set_osc1_glide(&mut self, amount: f32) {
-        self.oscillators.set_osc1_glide(amount);
+        self.pitch.set_amount(0, amount);
+        self.sync_keyboard_pitch();
     }
 
     pub fn set_osc2_glide(&mut self, amount: f32) {
-        self.oscillators.set_osc2_glide(amount);
+        self.pitch.set_amount(1, amount);
+        self.sync_keyboard_pitch();
     }
 
     pub fn set_glide_mode(&mut self, mode: GlideMode) {
-        self.oscillators.set_glide_mode(mode);
+        self.pitch.set_mode(mode);
+        self.sync_keyboard_pitch();
     }
 
     pub fn set_glide_enabled(&mut self, enabled: bool) {
-        self.oscillators.set_glide_enabled(enabled);
+        self.pitch.set_enabled(enabled);
+        self.sync_keyboard_pitch();
     }
 
     pub fn set_osc_mix(&mut self, mix: f32) {
@@ -932,14 +1164,6 @@ impl VoiceBlock {
         self.oscillators.set_slop(slop);
     }
 
-    pub fn set_filter_oversampling(&mut self, oversampling: FilterOversampling) {
-        self.filter.set_oversampling(oversampling);
-    }
-
-    pub fn set_filter_type(&mut self, filter_type: FilterType) {
-        self.filter.set_filter_type(filter_type);
-    }
-
     pub fn set_oscillator_engine(&mut self, engine: OscillatorEngineType) {
         self.oscillators.select(engine);
     }
@@ -953,101 +1177,97 @@ impl VoiceBlock {
     }
 
     pub fn set_filter_cutoff(&mut self, cutoff: f32) {
-        self.filter.set_cutoff(cutoff);
+        self.shaper.filter.set_cutoff(cutoff);
     }
 
     pub fn set_filter_resonance(&mut self, resonance: f32) {
-        self.filter.set_resonance(resonance);
-    }
-
-    pub fn set_filter_poles(&mut self, poles: u8) {
-        self.filter.set_poles(poles);
+        self.shaper.filter.set_resonance(resonance);
     }
 
     pub fn set_filter_key_track(&mut self, key_track: f32) {
-        self.filter.set_key_track(key_track);
+        self.shaper.filter.set_key_track(key_track);
     }
 
     pub fn set_filter_env_amount(&mut self, env_amount: f32) {
         self.param_bases.set_filter_env_amount(env_amount);
         self.applied_params.set_filter_env_amount(env_amount);
-        self.filter.set_env_amount(env_amount);
+        self.shaper.filter.set_env_amount(env_amount);
     }
 
     pub fn set_filter_velocity(&mut self, velocity: f32) {
-        self.filter.set_env_velocity_amount(velocity);
+        self.shaper.filter.set_env_velocity_amount(velocity);
     }
 
     pub fn set_filter_audio_mod(&mut self, audio_mod: f32) {
-        self.filter.set_audio_mod(audio_mod);
+        self.shaper.filter.set_audio_mod(audio_mod);
     }
 
     pub fn set_filter_delay(&mut self, seconds: f32) {
-        self.filter.set_delay_seconds(seconds);
+        self.envelopes.filter.set_delay_seconds(seconds);
     }
 
     pub fn set_filter_attack(&mut self, seconds: f32) {
         self.set_envelope_time_base(EnvelopeTimeTarget::FilterAttack, seconds);
-        self.filter.set_attack_seconds(seconds);
+        self.envelopes.filter.set_attack_seconds(seconds);
     }
 
     pub fn set_filter_decay(&mut self, seconds: f32) {
         self.set_envelope_time_base(EnvelopeTimeTarget::FilterDecay, seconds);
-        self.filter.set_decay_seconds(seconds);
+        self.envelopes.filter.set_decay_seconds(seconds);
     }
 
     pub fn set_filter_sustain(&mut self, sustain: f32) {
-        self.filter.set_sustain_level(sustain);
+        self.envelopes.filter.set_sustain_level(sustain);
     }
 
     pub fn set_filter_release(&mut self, seconds: f32) {
         self.set_envelope_time_base(EnvelopeTimeTarget::FilterRelease, seconds);
-        self.filter.set_release_seconds(seconds);
+        self.envelopes.filter.set_release_seconds(seconds);
     }
 
     pub fn set_amp_attack(&mut self, seconds: f32) {
         self.set_envelope_time_base(EnvelopeTimeTarget::AmpAttack, seconds);
-        self.amplifier.set_attack_seconds(seconds);
+        self.envelopes.amp.set_attack_seconds(seconds);
     }
 
     pub fn set_amp_delay(&mut self, seconds: f32) {
-        self.amplifier.set_delay_seconds(seconds);
+        self.envelopes.amp.set_delay_seconds(seconds);
     }
 
     pub fn set_amp_decay(&mut self, seconds: f32) {
         self.set_envelope_time_base(EnvelopeTimeTarget::AmpDecay, seconds);
-        self.amplifier.set_decay_seconds(seconds);
+        self.envelopes.amp.set_decay_seconds(seconds);
     }
 
     pub fn set_amp_sustain(&mut self, sustain: f32) {
-        self.amplifier.set_sustain_level(sustain);
+        self.envelopes.amp.set_sustain_level(sustain);
     }
 
     pub fn set_amp_release(&mut self, seconds: f32) {
         self.set_envelope_time_base(EnvelopeTimeTarget::AmpRelease, seconds);
-        self.amplifier.set_release_seconds(seconds);
+        self.envelopes.amp.set_release_seconds(seconds);
     }
 
     pub fn set_vca_initial_level(&mut self, level: f32) {
-        self.amplifier.set_initial_level(level);
+        self.shaper.amplifier.set_initial_level(level);
     }
 
     pub fn set_amp_env_amount(&mut self, amount: f32) {
         self.param_bases.set_amp_env_amount(amount);
         self.applied_params.set_amp_env_amount(amount);
-        self.amplifier.set_env_amount(amount);
+        self.shaper.amplifier.set_env_amount(amount);
     }
 
     pub fn set_amp_velocity_amount(&mut self, amount: f32) {
-        self.amplifier.set_velocity_amount(amount);
+        self.shaper.amplifier.set_velocity_amount(amount);
     }
 
     pub fn set_pan_spread(&mut self, spread: f32) {
-        self.pan.set_spread(spread);
+        self.shaper.pan.set_spread(spread);
     }
 
     pub fn set_pan_mod_mode(&mut self, mode: PanModMode) {
-        self.pan.set_mod_mode(mode);
+        self.shaper.pan.set_mod_mode(mode);
     }
 
     pub fn set_aux_velocity_amount(&mut self, amount: f32) {
@@ -1091,6 +1311,7 @@ impl VoiceBlock {
         self.pitch_bend_range = semitones.clamp(0.0, 12.0);
     }
 
+    /// Overrides the deterministic per-lane pan coefficients.
     pub(crate) fn set_pan_positions(&mut self, positions: [f32; WideF32::LANES]) {
         self.lanes.set_pan_positions(positions);
     }
@@ -1187,14 +1408,15 @@ impl VoiceBlock {
         }
     }
 
+    /// Loads section parameters and remaining patch params into the voice.
     pub(crate) fn apply_voice_patch(&mut self, patch: &LayerPatch) {
         self.param_bases = ParamBases::from_patch(patch);
         self.applied_params = self.param_bases.resolved();
         self.oscillators.apply_params(patch);
-        self.filter.apply_params(&patch.filter);
-        self.amplifier.apply_params(&patch.amplifier);
-        self.pan
-            .apply_params(patch.amplifier.pan_spread, patch.amplifier.pan_mod_mode);
+        self.pitch.apply_params(patch);
+        self.sync_keyboard_pitch();
+        self.shaper.apply_params(patch);
+        self.envelopes.apply_params(&patch.filter, &patch.amplifier);
         self.aux.apply_params(&patch.aux_envelope);
         self.aux_amount.snap_all(patch.aux_envelope.amount);
         for (index, params) in patch.lfos.iter().enumerate() {
@@ -1208,8 +1430,9 @@ impl VoiceBlock {
         });
     }
 
-    pub(crate) fn take_effect_modulation(&mut self) -> EffectModulation {
-        core::mem::take(&mut self.last_effect_modulation)
+    /// Effect-bus modulation captured on the last control update.
+    pub(crate) fn effect_modulation(&self) -> EffectModulation {
+        self.last_effect_modulation
     }
 
     fn set_modulatable_param(&mut self, id: ParamId, value: f32) -> bool {
@@ -1234,15 +1457,20 @@ impl VoiceBlock {
         true
     }
 
+    /// Applies a single parameter change to the matching voice subsection.
     pub fn set_param(&mut self, id: ParamId, value: f32) {
         if self.set_modulatable_param(id, value) {
             return;
         }
+        if self.pitch.set_param(id, value) {
+            self.sync_keyboard_pitch();
+            self.oscillators.set_param(id, value);
+            return;
+        }
         if self.oscillators.set_param(id, value)
-            || self.filter.set_param(id, value)
-            || self.amplifier.set_param(id, value)
+            || self.envelopes.set_param(id, value)
+            || self.shaper.set_param(id, value)
             || self.aux.set_param(id, value)
-            || self.pan.set_param(id, value)
         {
             return;
         }
@@ -1314,6 +1542,7 @@ impl VoiceBlock {
         }
     }
 
+    /// Resolves one modulation-matrix source to a wide per-lane signal.
     pub(crate) fn mod_source_signal(
         &self,
         source: ModSource,
@@ -1346,17 +1575,17 @@ impl VoiceBlock {
 }
 
 #[cfg(test)]
-impl VoiceBlock {
+impl VoiceDriver {
     pub(crate) fn lanes(&self) -> &Lanes {
         &self.lanes
     }
 
-    pub(crate) fn filter(&self) -> &Filter {
-        &self.filter
+    pub(crate) fn filter(&self) -> &FilterControl {
+        &self.shaper.filter
     }
 
-    pub(crate) fn amplifier(&self) -> &Amplifier {
-        &self.amplifier
+    pub(crate) fn envelopes(&self) -> &VoiceEnvelopes {
+        &self.envelopes
     }
 
     pub(crate) fn aux(&self) -> &AuxEnv {
@@ -1368,7 +1597,7 @@ impl VoiceBlock {
     }
 
     pub(crate) fn pan(&self) -> &Pan {
-        &self.pan
+        &self.shaper.pan
     }
 
     pub(crate) fn lfos(&self) -> &[Lfo; LFO_COUNT] {
@@ -1511,6 +1740,7 @@ const fn is_section_patch_param(id: ParamId) -> bool {
     )
 }
 
+/// Accumulated LFO rate and depth modulation for one control tick.
 #[derive(Clone, Copy, Default)]
 struct LfoControlModulation {
     rate_mod: [WideF32; LFO_COUNT],
@@ -1543,6 +1773,7 @@ impl LfoControlModulation {
     }
 }
 
+/// Audio-rate destinations assembled while evaluating modulation routes.
 #[derive(Default)]
 struct AudioModulation {
     oscillators: OscillatorModulation,
@@ -1612,6 +1843,10 @@ fn modulated_lfo_depth(base_depth: f32, depth_mod: WideF32) -> WideF32 {
     (WideF32::splat(base_depth) + depth_mod).clamp(WideF32::ZERO, WideF32::splat(1.0))
 }
 
+/// Filter-cutoff modulation that tracks whether every lane still shares one value.
+///
+/// Uniform contributions stay on the cheap scalar path; mixed lanes fall back to
+/// the wide vector.
 #[derive(Clone, Copy)]
 struct PreparedCutoffModulation {
     lanes: WideF32,
@@ -1647,7 +1882,7 @@ impl PreparedCutoffModulation {
 mod tests {
     use super::*;
     use crate::{
-        ControlMessage, ParamId,
+        ControlClock, ControlMessage, ParamId,
         dsp::MAX_LFO_RATE_HZ,
         midi::prophet::attack_decay_seconds,
         patch::{DedicatedModSource, ModMatrixSlot, ModRoute},
@@ -2696,7 +2931,7 @@ mod tests {
         drone.handle_control(ControlMessage::NoteOff { note: 60 });
         process_frames(&mut drone, 512);
 
-        assert!(drone[0].amplifier().is_idle_lane(0));
+        assert!(drone[0].envelopes().amp.is_idle_lane(0));
         assert!(!drone[0].is_lane_silent(0));
         let (left, _) = stereo_rms(&mut drone, 4_096);
         assert!(
@@ -3369,5 +3604,203 @@ mod tests {
             differs,
             "LFOs in one block must not share sample-and-hold sequences"
         );
+    }
+
+    fn control_clock_ctx(clock: ControlClock) -> RenderContext<'static> {
+        let mut ctx = RenderContext::unprofiled();
+        ctx.set_control_clock(clock);
+        ctx
+    }
+
+    fn divided_block(patch: &LayerPatch, divisor: u32) -> (VoiceBlock, PatchModulation) {
+        let (mut block, modulation) = test_block(48_000.0, patch);
+        block.set_control_rate(48_000.0 / divisor as f32);
+        (block, modulation)
+    }
+
+    fn render_frames<const SAMPLES: usize>(
+        block: &mut VoiceBlock,
+        modulation: &PatchModulation,
+        divisor: u32,
+    ) -> [ShaperControls; SAMPLES] {
+        let mut clock = ControlClock::new(divisor);
+        core::array::from_fn(|_| {
+            let mut ctx = control_clock_ctx(clock);
+            block.next(PerformanceModulation::default(), modulation, &mut ctx);
+            clock.advance();
+            block.shaper_controls()
+        })
+    }
+
+    fn rising_amp_patch() -> LayerPatch {
+        let mut patch = LayerPatch::default();
+        patch.amplifier.initial_level = 0.0;
+        patch.amplifier.env_amount = 1.0;
+        patch.amplifier.eg_attack = 0.05;
+        patch.amplifier.eg_sustain = 1.0;
+        patch
+    }
+
+    #[test]
+    fn control_frame_changes_only_on_control_ticks() {
+        let patch = rising_amp_patch();
+        let (mut block, modulation) = divided_block(&patch, 4);
+        block.note_on(0, 60, 1.0, false);
+
+        let frames = render_frames::<64>(&mut block, &modulation, 4);
+
+        for index in 1..frames.len() {
+            if index % 4 == 0 {
+                assert_ne!(frames[index], frames[index - 1], "tick at sample {index}");
+            } else {
+                assert_eq!(frames[index], frames[index - 1], "hold at sample {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn driver_runs_without_a_shaper_stage() {
+        let patch = rising_amp_patch();
+        let (_, modulation) = test_block(48_000.0, &patch);
+        let mut driver = VoiceDriver::new(48_000.0);
+        driver.apply_voice_patch(&patch);
+        driver.set_control_rate(12_000.0);
+        driver.note_on(0, 60, 1.0, false);
+        let mut clock = ControlClock::new(4);
+        let mut energy = 0.0_f32;
+        for _ in 0..1_200 {
+            let mut ctx = control_clock_ctx(clock);
+            let osc = driver.next_source(PerformanceModulation::default(), &modulation, &mut ctx);
+            clock.advance();
+            energy += osc.audio.to_array()[0].abs();
+        }
+        assert!(energy > 0.0);
+        assert!(driver.shaper_controls().cutoff_hz[0].is_finite());
+    }
+
+    #[test]
+    fn driver_with_separate_stage_matches_voice_block() {
+        let mut patch = rising_amp_patch();
+        patch.lfos[0].rate_hz = 5.0;
+        patch.lfos[0].depth = 0.5;
+        patch.lfos[0].destination = ModDestination::FilterCutoff;
+
+        for divisor in [1, 4] {
+            let (mut block, modulation) = divided_block(&patch, divisor);
+            block.note_on(0, 60, 1.0, false);
+            block.note_on(1, 67, 0.7, false);
+
+            let mut driver = VoiceDriver::new(48_000.0);
+            driver.apply_voice_patch(&patch);
+            driver.refresh_lfo_engines();
+            driver.set_control_rate(48_000.0 / divisor as f32);
+            driver.note_on(0, 60, 1.0, false);
+            driver.note_on(1, 67, 0.7, false);
+            let mut stage = ShaperStage::new(48_000.0);
+            stage.set_poles(patch.filter.poles);
+
+            let mut clock = ControlClock::new(divisor);
+            for sample in 0..2_400 {
+                let mut ctx = control_clock_ctx(clock);
+                let expected = block.next(PerformanceModulation::default(), &modulation, &mut ctx);
+                let osc =
+                    driver.next_source(PerformanceModulation::default(), &modulation, &mut ctx);
+                let actual = stage.process(&osc, driver.shaper_drive());
+                clock.advance();
+
+                assert_eq!(actual, expected, "divisor {divisor} sample {sample}");
+                assert_eq!(driver.shaper_controls(), block.shaper_controls());
+            }
+        }
+    }
+
+    #[test]
+    fn envelope_timing_is_invariant_across_divisors() {
+        let patch = rising_amp_patch();
+        let gain_after = |divisor: u32| {
+            let (mut block, modulation) = divided_block(&patch, divisor);
+            block.note_on(0, 60, 1.0, false);
+            let frames = render_frames::<2_400>(&mut block, &modulation, divisor);
+            [479, 1_199, 2_399].map(|index| frames[index].gain[0])
+        };
+
+        let reference = gain_after(1);
+        for divisor in [2, 4, 8] {
+            let gains = gain_after(divisor);
+            for (samples, (gain, reference)) in [480, 1_200, 2_400]
+                .into_iter()
+                .zip(gains.into_iter().zip(reference))
+            {
+                assert!(
+                    (gain - reference).abs() < 0.03,
+                    "divisor {divisor} at {samples} samples: {gain} vs {reference}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lfo_rate_is_invariant_across_divisors() {
+        let mut patch = LayerPatch::default();
+        patch.lfos[0].rate_hz = 5.0;
+        patch.lfos[0].depth = 1.0;
+        patch.lfos[0].waveform = LfoWaveform::Triangle;
+        patch.lfos[0].destination = ModDestination::FilterCutoff;
+
+        let crossings = |divisor: u32| {
+            let (mut block, modulation) = divided_block(&patch, divisor);
+            let mut clock = ControlClock::new(divisor);
+            let mut previous = 0.0f32;
+            let mut count = 0;
+            for _ in 0..48_000 {
+                let mut ctx = control_clock_ctx(clock);
+                block.next(PerformanceModulation::default(), &modulation, &mut ctx);
+                let output = block.lfos()[0].output().to_array()[0];
+                if previous.signum() != output.signum() && previous != 0.0 {
+                    count += 1;
+                }
+                previous = output;
+                clock.advance();
+            }
+            count
+        };
+
+        let reference = crossings(1);
+        assert!(reference >= 8, "reference LFO must cycle: {reference}");
+        for divisor in [2, 4, 8] {
+            let count = crossings(divisor);
+            assert!(
+                (count as i32 - reference as i32).abs() <= 1,
+                "divisor {divisor}: {count} vs {reference}"
+            );
+        }
+    }
+
+    #[test]
+    fn filter_drive_is_held_between_ticks_while_audio_keeps_rendering() {
+        let mut patch = rising_amp_patch();
+        patch.filter.env_amount = 0.5;
+        patch.filter.eg_attack = 0.05;
+        let (mut block, modulation) = divided_block(&patch, 8);
+        block.note_on(0, 60, 1.0, false);
+
+        let mut clock = ControlClock::new(8);
+        let mut outputs = [(0.0f32, 0.0f32); 64];
+        let mut frames = [block.shaper_controls(); 64];
+        for index in 0..64 {
+            let mut ctx = control_clock_ctx(clock);
+            outputs[index] = block.next(PerformanceModulation::default(), &modulation, &mut ctx);
+            frames[index] = block.shaper_controls();
+            clock.advance();
+        }
+
+        for tick in (8..64).step_by(8) {
+            assert_ne!(frames[tick].cutoff_hz, frames[tick - 1].cutoff_hz);
+            for held in tick..tick + 7 {
+                assert_eq!(frames[held].cutoff_hz, frames[tick].cutoff_hz);
+            }
+        }
+        let distinct = outputs.windows(2).filter(|pair| pair[0] != pair[1]).count();
+        assert!(distinct > 48, "audio must advance every sample");
     }
 }

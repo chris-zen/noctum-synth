@@ -63,6 +63,55 @@ flowchart TD
     B3 --> Mix
 ```
 
+## Control rate and the voice split
+
+Modulation and audio run at different rates. `SynthEngine::set_control_divisor`
+sets a divisor `n`: a control tick happens on the first sample of every group of
+`n` samples at the internal DSP rate, and `RenderContext::control_tick` reports
+it to every stage. Divisor `1` runs modulation every sample and is bit-identical
+to a design without a control rate.
+
+A voice has three parts:
+
+- **Modulation**: `KeyboardPitch` (note, glide, keyboard tracking), `VoiceEnvelopes`
+  (filter and amp), the aux envelope, and the LFOs. Glide and key tracking live
+  here, so the absolute glided pitch is a modulation signal.
+- **Oscillators**: base oscillator parameters combined with the modulation
+  deltas and the keyboard pitch.
+- **Shaper**: `ShaperControl` holds filter, amp, and pan base parameters and
+  resolves them with the modulation signals into `ShaperControls`. `ShaperStage`
+  is the emulated filter, DC blocker, VCA, and pan.
+
+`VoiceDriver` runs the first two parts plus `ShaperControl`. `VoiceBlock` is a
+`VoiceDriver` feeding a `ShaperStage`. On a tick, `VoiceDriver::update_control`
+advances pitch, envelopes, and LFOs, evaluates modulation routes, applies
+oscillator changes, and resolves the shaper controls. Between ticks every
+control value is held, and `VoiceDriver::render_source` only produces
+oscillator samples.
+
+```mermaid
+flowchart LR
+    Tick["control tick"] --> Update["VoiceDriver::update_control"]
+    Update --> Osc["Oscillators::apply_control"]
+    Update --> Drive["ShaperControl::resolve (held)"]
+    Drive --> Frame["VoiceDriver::shaper_controls: ShaperControls"]
+    Osc --> Render["VoiceDriver::render_source (every sample)"]
+    Drive --> Render
+    Render --> Stage["ShaperStage: filter, DC, VCA, pan"]
+```
+
+`ShaperControls` carries one value per lane for filter cutoff, filter resonance,
+VCA gain, and pan. It is what a DAC task consumes on hardware, where the
+real filter and VCA replace `ShaperStage`. Firmware builds a `VoiceDriver`
+directly, calls `next_source` per sample for the oscillator output, and reads
+`shaper_controls` after each tick. The desktop harness keeps `ShaperStage` as
+the emulated path. `audio_mod`, which feeds oscillator 1 into the cutoff, is
+audio-rate by nature and exists only in the emulation.
+
+The default filter model reuses its coefficients while the resolved controls
+are unchanged, so a larger divisor reduces filter coefficient updates as well as
+modulation work.
+
 ## Portability boundary
 
 The core library does not depend on `std`, CPAL, egui, MIDI enumeration, or

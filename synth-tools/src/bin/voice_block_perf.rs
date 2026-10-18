@@ -2,7 +2,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use synth_core::{
-    LayerPatch, ModDestination, PerformanceModulation, VoiceBlock, voice::PatchModulation,
+    ControlClock, LayerPatch, ModDestination, PerformanceModulation, VoiceBlock,
+    voice::PatchModulation,
 };
 
 const SAMPLE_RATE: f32 = 44_100.0;
@@ -16,14 +17,24 @@ struct BenchVoice {
 }
 
 fn main() {
+    let divisor = std::env::args()
+        .nth(1)
+        .and_then(|argument| argument.parse::<u32>().ok())
+        .unwrap_or(1);
     eprintln!(
-        "VoiceBlock perf: {ITERATIONS} iterations, {SAMPLE_RATE:.0}Hz, {BUFFER_FRAMES}-frame estimate"
+        "VoiceBlock perf: {ITERATIONS} iterations, {SAMPLE_RATE:.0}Hz, control divisor {divisor}, {BUFFER_FRAMES}-frame estimate"
     );
 
-    print_case("neutral_filter", time_case(configured_block));
-    print_case("active_filter", time_case(active_filter_block));
-    print_case("modulation_heavy", time_case(modulation_heavy_block));
-    print_case("self_oscillation", time_case(self_oscillation_block));
+    print_case("neutral_filter", time_case(configured_block, divisor));
+    print_case("active_filter", time_case(active_filter_block, divisor));
+    print_case(
+        "modulation_heavy",
+        time_case(modulation_heavy_block, divisor),
+    );
+    print_case(
+        "self_oscillation",
+        time_case(self_oscillation_block, divisor),
+    );
 }
 
 fn print_case(label: &str, elapsed: Duration) {
@@ -40,16 +51,22 @@ fn ms_per_buffer(ns_per_sample_block: f64, voice_blocks: usize) -> f64 {
     ns_per_sample_block * BUFFER_FRAMES as f64 * voice_blocks as f64 / 1_000_000.0
 }
 
-fn time_case(make_block: fn() -> BenchVoice) -> Duration {
+fn time_case(make_block: fn() -> BenchVoice, divisor: u32) -> Duration {
     let mut bench = make_block();
+    let mut clock = ControlClock::new(divisor);
+    bench
+        .block
+        .set_control_rate(SAMPLE_RATE / clock.divisor() as f32);
     let start = Instant::now();
     let mut ctx = synth_core::create_render_context!();
     for _ in 0..ITERATIONS {
+        ctx.set_control_clock(clock);
         black_box(bench.block.next(
             PerformanceModulation::default(),
             &bench.modulation,
             &mut ctx,
         ));
+        clock.advance();
     }
     start.elapsed()
 }

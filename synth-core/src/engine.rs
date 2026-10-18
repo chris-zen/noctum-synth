@@ -6,6 +6,7 @@ use crate::{
     ClockDivision, ControlMessage, EffectType, GatedSequence, LayerId, LayerMode, LayerTarget,
     ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence, SequenceClear,
     SequencerFeedback, VOICE_PACKS,
+    control_clock::ControlClock,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
         lookahead_limiter::LookaheadLimiter, parameter_smoother::ParameterSmoother,
@@ -148,6 +149,7 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     output_limiter: LookaheadLimiter,
     master_volume: ParameterSmoother,
     rate_adapter: RateAdapter,
+    control_clock: ControlClock,
     has_rendered_audio: bool,
     sequencer_feedback: heapless::Deque<SequencerFeedback, 32>,
     oscillator_engine: OscillatorEngineType,
@@ -224,6 +226,7 @@ where
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
             ),
             rate_adapter: RateAdapter::default(),
+            control_clock: ControlClock::every_sample(),
             has_rendered_audio: false,
             sequencer_feedback: heapless::Deque::new(),
             oscillator_engine: OscillatorEngineType::default_engine(),
@@ -393,6 +396,7 @@ where
             ControlMessage::SetFilterOversampling(oversampling) => {
                 self.set_filter_oversampling(oversampling);
             }
+            ControlMessage::SetControlDivisor(divisor) => self.set_control_divisor(divisor),
             ControlMessage::SetFilterType(filter_type) => self.set_filter_type(filter_type),
             ControlMessage::NoteOn { note, velocity } => self.route_note_on(note, velocity),
             ControlMessage::NoteOff { note } => self.route_note_off(note),
@@ -586,6 +590,21 @@ where
     pub fn set_filter_oversampling(&mut self, oversampling: FilterOversampling) {
         self.filter_oversampling = oversampling;
         self.for_each_active_layer(|layer, pool| layer.set_filter_oversampling(pool, oversampling));
+    }
+
+    /// Sets how many rendered samples pass between modulation updates.
+    ///
+    /// A divisor of 1 runs modulation at the sample rate; a divisor of 2 runs it
+    /// at half the sample rate, and so on. The value is clamped to
+    /// `1..=MAX_CONTROL_DIVISOR` and counts samples at the internal DSP rate.
+    pub fn set_control_divisor(&mut self, divisor: u32) {
+        self.control_clock.set_divisor(divisor);
+        self.voice_pool
+            .set_control_divisor(self.control_clock.divisor());
+    }
+
+    pub fn control_divisor(&self) -> u32 {
+        self.control_clock.divisor()
     }
 
     /// Applies a filter model to all voices, resetting their filter state.
@@ -784,6 +803,7 @@ where
         self.voice_pool.set_wavetable_bank(self.wavetable_bank);
         self.output_limiter.reset();
         self.rate_adapter = RateAdapter::default();
+        self.control_clock.reset();
         self.applied_mode = self.patch.mode;
         self.applied_split_point = self.patch.split_point;
         self.applied_edit_layer = self.edit_layer;
@@ -1079,7 +1099,9 @@ where
 
         for frame in buffer.chunks_exact_mut(channels) {
             if self.rate_adapter.needs_render() {
+                ctx.set_control_clock(self.control_clock);
                 let rendered = self.next(ctx);
+                self.control_clock.advance();
                 self.rate_adapter.submit(rendered);
             }
             let (left, right) = self.rate_adapter.output();

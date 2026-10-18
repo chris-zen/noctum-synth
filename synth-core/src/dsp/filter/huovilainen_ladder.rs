@@ -3,6 +3,7 @@
 use crate::{
     dsp::filter::{
         FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
+        coefficient_cache::CoefficientCache,
     },
     math::{F32, WideF32},
 };
@@ -27,7 +28,7 @@ struct StaticCoefficientCache {
     amplitude_correction: f32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Coefficients {
     tune: WideF32,
     amplitude_correction: WideF32,
@@ -37,6 +38,7 @@ struct Coefficients {
 pub(super) struct HuovilainenLadder {
     self_osc_pitch_tuning_cents: f32,
     static_coefficient_cache: StaticCoefficientCache,
+    coefficient_cache: CoefficientCache<Coefficients>,
     stage: [WideF32; 4],
     saturated_stage: [WideF32; 3],
     half_sample_feedback: WideF32,
@@ -47,6 +49,7 @@ impl Default for HuovilainenLadder {
         Self {
             self_osc_pitch_tuning_cents: SELF_OSC_PITCH_TUNING_CENTS,
             static_coefficient_cache: StaticCoefficientCache::default(),
+            coefficient_cache: CoefficientCache::default(),
             stage: [WideF32::ZERO; 4],
             saturated_stage: [WideF32::ZERO; 3],
             half_sample_feedback: WideF32::ZERO,
@@ -155,6 +158,10 @@ impl HuovilainenLadder {
             };
         }
 
+        if let Some(value) = self.coefficient_cache.lookup(&frame, processing_rate) {
+            return value;
+        }
+
         let max_cutoff = (processing_rate * 0.45).min(MAX_CUTOFF_HZ);
         let pitch_semitones = if frame.poles == 4 {
             smoothstep(self_oscillation_amount(frame.resonance_control))
@@ -164,11 +171,12 @@ impl HuovilainenLadder {
         };
         let scale =
             ((frame.cutoff_mod_semitones + pitch_semitones) * WideF32::splat(1.0 / 12.0)).exp2();
-        coefficients_from_cutoff(
+        let value = coefficients_from_cutoff(
             (WideF32::splat(frame.cutoff_hz) * scale)
                 .clamp(WideF32::splat(MIN_CUTOFF_HZ), WideF32::splat(max_cutoff)),
             processing_rate,
-        )
+        );
+        self.coefficient_cache.store(&frame, processing_rate, value)
     }
 
     fn static_coefficients(&mut self, frame: FilterFrame, processing_rate: f32) -> (f32, f32) {
@@ -221,6 +229,7 @@ impl FilterAlgorithm for HuovilainenLadder {
 
     fn invalidate_coefficients(&mut self) {
         self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.coefficient_cache.invalidate();
     }
 
     fn clear_oversampling_state(&mut self) {}
@@ -228,6 +237,7 @@ impl FilterAlgorithm for HuovilainenLadder {
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.self_osc_pitch_tuning_cents = cents.clamp(-1200.0, 1200.0);
         self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.coefficient_cache.invalidate();
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {

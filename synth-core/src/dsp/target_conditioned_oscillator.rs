@@ -6,7 +6,10 @@ use super::oscillator_research::{
     ResearchError, ResearchParameterDescriptor, ResearchParameterScale, ResearchRenderCase,
 };
 use super::{SawMethod, Waveform};
-use crate::math::{F32, WideF32};
+use crate::{
+    REV2_SHAPE_MOD_CENTER,
+    math::{F32, WideF32},
+};
 
 const TAU: f32 = core::f32::consts::TAU;
 
@@ -389,7 +392,7 @@ mod tests {
                     waveform,
                     sample_rate_hz: 48_000.0,
                     frequency_hz: 440.0,
-                    shape: 0.0,
+                    shape: REV2_SHAPE_MOD_CENTER,
                     warmup_samples: 0,
                     render_samples: 1,
                     seed: 0,

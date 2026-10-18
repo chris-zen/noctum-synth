@@ -3,7 +3,7 @@
 use crate::{
     dsp::filter::{
         FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_PITCH_TUNING_CENTS,
-        SELF_OSC_RESONANCE_START,
+        SELF_OSC_RESONANCE_START, coefficient_cache::CoefficientCache,
     },
     math::{F32, WideF32},
 };
@@ -45,6 +45,7 @@ struct StaticCoefficientCache {
 pub(super) struct DistributedNewtonTpt {
     self_osc_pitch_tuning_cents: f32,
     static_coefficient_cache: StaticCoefficientCache,
+    coefficient_cache: CoefficientCache<WideF32>,
     z: [WideF32; 4],
     oversample_decimator_z: [WideF32; OVERSAMPLE_DECIMATOR_POLES],
     excitation_seed: [u32; WideF32::LANES],
@@ -55,6 +56,7 @@ impl Default for DistributedNewtonTpt {
         Self {
             self_osc_pitch_tuning_cents: SELF_OSC_PITCH_TUNING_CENTS,
             static_coefficient_cache: StaticCoefficientCache::default(),
+            coefficient_cache: CoefficientCache::default(),
             z: [WideF32::ZERO; 4],
             oversample_decimator_z: [WideF32::ZERO; OVERSAMPLE_DECIMATOR_POLES],
             excitation_seed: core::array::from_fn(|i| {
@@ -73,7 +75,7 @@ impl DistributedNewtonTpt {
     /// recompiling the crate.
     pub fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.self_osc_pitch_tuning_cents = cents.clamp(-1200.0, 1200.0);
-        self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.invalidate_coefficients();
     }
 
     /// Returns the self-oscillation pitch trim in cents.
@@ -440,9 +442,19 @@ impl DistributedNewtonTpt {
             return WideF32::splat(self.static_coefficient(frame, sample_rate));
         }
 
+        if let Some(value) = self.coefficient_cache.lookup(&frame, sample_rate) {
+            return value;
+        }
+
         let cutoff = self.modulated_cutoff(frame, sample_rate);
         let max_cutoff = (sample_rate * 0.45).min(MAX_CUTOFF_HZ);
-        coefficients_from_cutoff(cutoff, max_cutoff, sample_rate)
+        let value = coefficients_from_cutoff(cutoff, max_cutoff, sample_rate);
+        self.coefficient_cache.store(&frame, sample_rate, value)
+    }
+
+    fn invalidate_coefficients(&mut self) {
+        self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.coefficient_cache.invalidate();
     }
 
     fn static_coefficient(&mut self, frame: FilterFrame, sample_rate: f32) -> f32 {
@@ -502,7 +514,7 @@ impl FilterAlgorithm for DistributedNewtonTpt {
     }
 
     fn invalidate_coefficients(&mut self) {
-        self.static_coefficient_cache = StaticCoefficientCache::default();
+        DistributedNewtonTpt::invalidate_coefficients(self);
     }
 
     fn clear_oversampling_state(&mut self) {

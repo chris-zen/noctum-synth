@@ -2,7 +2,9 @@
 
 #[cfg(feature = "filter-cascaded-svf")]
 mod cascaded_tpt_svf;
+mod coefficient_cache;
 mod coefficient_math;
+mod control;
 #[cfg(feature = "filter-distributed-newton")]
 mod distributed_newton_tpt;
 #[cfg(feature = "filter-gain-limited")]
@@ -27,6 +29,8 @@ use gain_limited_tpt::GainLimitedTpt;
 use huovilainen_ladder::HuovilainenLadder;
 #[cfg(feature = "filter-scalar-feedback")]
 use scalar_feedback_tpt::ScalarFeedbackTpt;
+
+pub(crate) use control::{FilterDrive, FilterModulation, FilterSettings};
 
 /// Lowest cutoff used when applying filter coefficients after modulation.
 pub(crate) const MIN_CUTOFF_HZ: f32 = 20.0;
@@ -185,6 +189,8 @@ pub(crate) struct FilterFrame {
     pub oversampling: FilterOversampling,
     pub sample_rate: f32,
     pub static_cutoff: bool,
+    /// Identifies a set of controls that stays fixed across samples, when one exists.
+    pub coefficient_revision: Option<u32>,
     pub self_oscillation_color_enabled: bool,
 }
 
@@ -424,14 +430,10 @@ impl FilterAlgorithmState {
 /// Four-lane heapless wrapper around the selected filter algorithm.
 pub struct Filter {
     filter_type: FilterType,
-    cutoff: f32,
-    resonance: f32,
+    settings: FilterSettings,
     poles: u8,
-    key_track: f32,
     env_amount: WideF32,
     env_velocity_amount: f32,
-    audio_mod: f32,
-    shaped_resonance: f32,
     oversampling: FilterOversampling,
     self_oscillation_color_enabled: bool,
     algorithm: FilterAlgorithmState,
@@ -448,14 +450,10 @@ impl Filter {
         let filter_type = available_filter_type(filter_type);
         Self {
             filter_type,
-            cutoff: MAX_CUTOFF_HZ,
-            resonance: 0.0,
+            settings: FilterSettings::new(),
             poles: 4,
-            key_track: 0.0,
             env_amount: WideF32::ZERO,
             env_velocity_amount: 0.0,
-            audio_mod: 0.0,
-            shaped_resonance: 0.0,
             oversampling: FilterOversampling::Auto,
             self_oscillation_color_enabled: true,
             algorithm: FilterAlgorithmState::new(filter_type),
@@ -477,29 +475,32 @@ impl Filter {
     }
 
     pub fn set_cutoff(&mut self, cutoff: f32) {
-        self.cutoff = cutoff.clamp(MIN_BASE_CUTOFF_HZ, MAX_CUTOFF_HZ);
+        self.settings.set_cutoff(cutoff);
         self.algorithm.invalidate_coefficients();
     }
 
     pub const fn cutoff(&self) -> f32 {
-        self.cutoff
+        self.settings.cutoff()
     }
 
     pub fn set_resonance(&mut self, resonance: f32) {
-        self.resonance = resonance.clamp(0.0, 1.0);
-        self.shaped_resonance = shape_resonance_scalar(self.resonance);
+        self.settings.set_resonance(resonance);
     }
 
     pub const fn resonance(&self) -> f32 {
-        self.resonance
+        self.settings.resonance()
     }
 
     pub fn set_poles(&mut self, poles: u8) {
-        self.poles = if poles <= 2 { 2 } else { 4 };
+        let poles = if poles <= 2 { 2 } else { 4 };
+        if self.poles != poles {
+            self.poles = poles;
+            self.algorithm.invalidate_coefficients();
+        }
     }
 
     pub fn set_key_track(&mut self, key_track: f32) {
-        self.key_track = key_track.clamp(0.0, MAX_KEY_TRACK);
+        self.settings.set_key_track(key_track);
     }
 
     pub fn set_env_amount(&mut self, env_amount: f32) {
@@ -523,7 +524,7 @@ impl Filter {
     }
 
     pub fn set_audio_mod(&mut self, audio_mod: f32) {
-        self.audio_mod = audio_mod.clamp(0.0, 1.0);
+        self.settings.set_audio_mod(audio_mod);
     }
 
     pub fn set_oversampling(&mut self, oversampling: FilterOversampling) {
@@ -589,38 +590,6 @@ impl Filter {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn process_prepared_env(
-        &mut self,
-        input: WideF32,
-        note: WideF32,
-        filter_env: WideF32,
-        velocity: WideF32,
-        osc1_audio: WideF32,
-        cutoff_mod_semitones: WideF32,
-        cutoff_mod_uniform_semitones: Option<f32>,
-        resonance_mod: WideF32,
-        audio_mod: WideF32,
-        sample_rate: f32,
-        env_amount: WideF32,
-        env_velocity_amount: f32,
-    ) -> WideF32 {
-        self.process_inner(
-            input,
-            note,
-            filter_env,
-            velocity,
-            osc1_audio,
-            cutoff_mod_semitones,
-            cutoff_mod_uniform_semitones,
-            resonance_mod,
-            audio_mod,
-            sample_rate,
-            env_amount,
-            env_velocity_amount,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn process_inner(
         &mut self,
         input: WideF32,
@@ -636,59 +605,49 @@ impl Filter {
         env_amount: WideF32,
         env_velocity_amount: f32,
     ) -> WideF32 {
+        let drive = self.settings.resolve(&FilterModulation {
+            note,
+            filter_env,
+            velocity,
+            env_amount,
+            env_velocity_amount,
+            cutoff_mod_semitones,
+            cutoff_mod_uniform_semitones,
+            resonance_mod,
+            audio_mod,
+        });
+        self.process_drive(input, osc1_audio, &drive, sample_rate)
+    }
+
+    pub(crate) fn process_drive(
+        &mut self,
+        input: WideF32,
+        osc1_audio: WideF32,
+        drive: &FilterDrive,
+        sample_rate: f32,
+    ) -> WideF32 {
         #[cfg(feature = "filter-pass-through")]
         if self.filter_type == FilterType::PassThrough {
             return input;
         }
 
-        let resonance_control = (WideF32::splat(self.resonance) + resonance_mod)
-            .clamp(WideF32::ZERO, WideF32::splat(1.0));
-        let shaped_resonance = if resonance_mod == WideF32::ZERO {
-            WideF32::splat(self.shaped_resonance)
-        } else {
-            shape_resonance_control(resonance_control)
-        };
-        let key_semitones =
-            (note - WideF32::splat(KEY_TRACK_REFERENCE_NOTE)) * WideF32::splat(self.key_track);
-        let effective_env_amount = env_amount
-            + velocity.clamp(WideF32::ZERO, WideF32::splat(1.0))
-                * WideF32::splat(env_velocity_amount);
-        let env_semitones = filter_env.clamp(WideF32::ZERO, WideF32::splat(1.0))
-            * effective_env_amount
-            * WideF32::splat(ENV_DEPTH_SEMITONES);
-        let audio_mod_amount =
-            (WideF32::splat(self.audio_mod) + audio_mod).clamp(WideF32::ZERO, WideF32::splat(1.0));
-        let audio_semitones = osc1_audio.clamp(WideF32::splat(-1.0), WideF32::splat(1.0))
-            * audio_mod_amount
-            * WideF32::splat(AUDIO_MOD_DEPTH_SEMITONES);
-        let cutoff_mod_semitones =
-            key_semitones + env_semitones + audio_semitones + cutoff_mod_semitones;
-        let cutoff_mod_uniform_semitones = cutoff_mod_uniform_semitones.filter(|_| {
-            self.key_track == 0.0
-                && env_amount == WideF32::ZERO
-                && env_velocity_amount == 0.0
-                && self.audio_mod == 0.0
-                && all_lanes_near_zero(audio_mod)
-        });
-        let static_cutoff = self.key_track == 0.0
-            && env_amount == WideF32::ZERO
-            && env_velocity_amount == 0.0
-            && self.audio_mod == 0.0
-            && all_lanes_near_zero(cutoff_mod_semitones)
-            && all_lanes_near_zero(resonance_mod)
-            && all_lanes_near_zero(audio_mod);
+        if drive.settings.cutoff() != self.settings.cutoff() {
+            self.algorithm.invalidate_coefficients();
+        }
+        self.settings = drive.settings;
 
         self.algorithm.process(FilterFrame {
             input,
-            cutoff_hz: self.cutoff,
-            cutoff_mod_semitones,
-            cutoff_mod_uniform_semitones,
-            resonance_control,
-            shaped_resonance,
+            cutoff_hz: self.settings.cutoff(),
+            cutoff_mod_semitones: drive.cutoff_mod_semitones(osc1_audio),
+            cutoff_mod_uniform_semitones: drive.route_uniform_semitones,
+            resonance_control: drive.resonance_control,
+            shaped_resonance: drive.shaped_resonance,
             poles: self.poles,
             oversampling: self.oversampling,
             sample_rate,
-            static_cutoff,
+            static_cutoff: drive.static_cutoff,
+            coefficient_revision: drive.revision,
             self_oscillation_color_enabled: self.self_oscillation_color_enabled,
         })
     }
@@ -2660,11 +2619,11 @@ mod tests {
     #[test]
     #[cfg(feature = "wide-4")]
     fn runtime_wrapper_stays_no_larger_than_the_legacy_filter() {
-        assert!(core::mem::size_of::<DistributedNewtonTpt>() <= 128);
-        assert!(core::mem::size_of::<ScalarFeedbackTpt>() <= 128);
-        assert!(core::mem::size_of::<GainLimitedTpt>() <= 128);
-        assert!(core::mem::size_of::<HuovilainenLadder>() <= 160);
-        assert!(core::mem::size_of::<CascadedTptSvf>() <= 160);
-        assert!(core::mem::size_of::<Filter>() <= 224);
+        assert!(core::mem::size_of::<DistributedNewtonTpt>() <= 160);
+        assert!(core::mem::size_of::<ScalarFeedbackTpt>() <= 160);
+        assert!(core::mem::size_of::<GainLimitedTpt>() <= 160);
+        assert!(core::mem::size_of::<HuovilainenLadder>() <= 208);
+        assert!(core::mem::size_of::<CascadedTptSvf>() <= 320);
+        assert!(core::mem::size_of::<Filter>() <= 384);
     }
 }

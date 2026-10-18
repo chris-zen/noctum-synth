@@ -22,6 +22,11 @@ impl AuxEnv {
         }
     }
 
+    pub fn set_control_rate(&mut self, control_rate: f32) {
+        self.envelope.set_sample_rate(control_rate);
+        self.velocity_amount.set_sample_rate(control_rate);
+    }
+
     pub fn apply_params(&mut self, params: &AuxEnvelopeParams) {
         self.snap_velocity_amount(params.velocity);
         self.set_delay_seconds(params.delay);

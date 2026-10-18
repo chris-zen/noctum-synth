@@ -3,6 +3,7 @@
 use crate::{
     dsp::filter::{
         FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
+        coefficient_cache::CoefficientCache,
     },
     math::{F32, WideF32},
 };
@@ -35,6 +36,7 @@ struct StaticCoefficientCache {
 pub(super) struct ScalarFeedbackTpt {
     self_osc_pitch_tuning_cents: f32,
     static_coefficient_cache: StaticCoefficientCache,
+    coefficient_cache: CoefficientCache<WideF32>,
     z: [WideF32; CASCADE_STAGES],
     oversample_decimator_z: [WideF32; OVERSAMPLE_DECIMATOR_POLES],
     excitation_seed: [u32; WideF32::LANES],
@@ -45,6 +47,7 @@ impl Default for ScalarFeedbackTpt {
         Self {
             self_osc_pitch_tuning_cents: SELF_OSC_PITCH_TUNING_CENTS,
             static_coefficient_cache: StaticCoefficientCache::default(),
+            coefficient_cache: CoefficientCache::default(),
             z: [WideF32::ZERO; CASCADE_STAGES],
             oversample_decimator_z: [WideF32::ZERO; OVERSAMPLE_DECIMATOR_POLES],
             excitation_seed: core::array::from_fn(|i| {
@@ -225,6 +228,10 @@ impl ScalarFeedbackTpt {
             return WideF32::splat(self.static_coefficient(frame, sample_rate));
         }
 
+        if let Some(value) = self.coefficient_cache.lookup(&frame, sample_rate) {
+            return value;
+        }
+
         let max_cutoff = (sample_rate * 0.45).min(MAX_CUTOFF_HZ);
         let pitch_semitones = if frame.poles == 4 {
             smoothstep(self_oscillation_amount(frame.resonance_control))
@@ -234,12 +241,13 @@ impl ScalarFeedbackTpt {
         };
         let scale =
             ((frame.cutoff_mod_semitones + pitch_semitones) * WideF32::splat(1.0 / 12.0)).exp2();
-        coefficients_from_cutoff(
+        let value = coefficients_from_cutoff(
             (WideF32::splat(frame.cutoff_hz) * scale)
                 .clamp(WideF32::splat(MIN_CUTOFF_HZ), WideF32::splat(max_cutoff)),
             max_cutoff,
             sample_rate,
-        )
+        );
+        self.coefficient_cache.store(&frame, sample_rate, value)
     }
 
     fn static_coefficient(&mut self, frame: FilterFrame, sample_rate: f32) -> f32 {
@@ -277,6 +285,7 @@ impl FilterAlgorithm for ScalarFeedbackTpt {
 
     fn invalidate_coefficients(&mut self) {
         self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.coefficient_cache.invalidate();
     }
 
     fn clear_oversampling_state(&mut self) {
@@ -286,6 +295,7 @@ impl FilterAlgorithm for ScalarFeedbackTpt {
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.self_osc_pitch_tuning_cents = cents.clamp(-1200.0, 1200.0);
         self.static_coefficient_cache = StaticCoefficientCache::default();
+        self.coefficient_cache.invalidate();
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {
@@ -477,6 +487,7 @@ mod tests {
             oversampling: crate::dsp::FilterOversampling::X4,
             sample_rate: 48_000.0,
             static_cutoff: true,
+            coefficient_revision: None,
             self_oscillation_color_enabled: true,
         };
         for _ in 0..8 {

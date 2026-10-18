@@ -1,9 +1,16 @@
+//! Per-lane note, gate, and lifecycle state for one SIMD voice block.
+//!
+//! A [`Lanes`] bank tracks which MIDI notes occupy each wide lane, queues
+//! voice-steal replacements as [`PendingNote`]s, and applies short lifecycle
+//! fades so biased VCA levels do not click when a lane is stolen or restarted.
+
 use crate::{
     dsp::{DEFAULT_PARAMETER_SMOOTHING_SECONDS, parameter_smoother::WideParameterSmoother},
     math::WideF32,
     voice::{NoteGlide, voice_pan_position},
 };
 
+/// Sample-accurate gain ramp used by lifecycle fade-in and fade-out.
 #[derive(Clone, Copy, Default)]
 struct LaneFade {
     start: f32,
@@ -12,14 +19,20 @@ struct LaneFade {
     total: u32,
 }
 
+/// Note waiting to start after the current lane finishes a voice-steal shutdown.
 #[derive(Clone, Copy)]
 pub(crate) struct PendingNote {
+    /// MIDI note number to trigger once the lane is silent.
     pub note: u8,
+    /// Note-on velocity in `0.0..=1.0`.
     pub velocity: f32,
+    /// Whether key-synced LFOs should reset when this note starts.
     pub reset_key_synced_lfos: bool,
+    /// Optional glide into the pending pitch.
     pub glide: NoteGlide,
 }
 
+/// Mutable state for one physical voice lane inside a wide block.
 #[derive(Clone, Copy)]
 struct Lane {
     note: u8,
@@ -49,6 +62,11 @@ impl Default for Lane {
     }
 }
 
+/// SIMD-width bank of note/gate/lifecycle lanes for one voice block.
+///
+/// Velocity is smoothed across control ticks. Lifecycle gain is a separate
+/// multiplier used when a biased VCA would otherwise make a stolen or restarted
+/// lane audible immediately.
 pub(crate) struct Lanes {
     lanes: [Lane; WideF32::LANES],
     velocity: WideParameterSmoother,
@@ -56,6 +74,7 @@ pub(crate) struct Lanes {
 }
 
 impl Lanes {
+    /// Creates a lane bank with default notes and deterministic pan positions.
     pub fn new(sample_rate: f32) -> Self {
         Self {
             lanes: core::array::from_fn(|lane| Lane {
@@ -71,10 +90,17 @@ impl Lanes {
         }
     }
 
+    /// Updates velocity smoothing to the current control-rate sample rate.
+    pub fn set_control_rate(&mut self, control_rate: f32) {
+        self.velocity.set_sample_rate(control_rate);
+    }
+
+    /// Returns the current smoothed velocity for every lane.
     pub fn velocities(&self) -> WideF32 {
         self.velocity.value()
     }
 
+    /// Advances velocity smoothing one control tick toward each lane's target.
     pub fn smooth_velocities(&mut self) {
         for (lane, lane_state) in self.lanes.iter().enumerate() {
             self.velocity.set_target_lane(lane, lane_state.velocity);
@@ -82,71 +108,86 @@ impl Lanes {
         self.velocity.next();
     }
 
+    /// Returns each lane's MIDI note number as a wide float vector.
     pub fn notes_as_f32(&self) -> WideF32 {
         WideF32::new(self.lanes.map(|lane| lane.note as f32))
     }
 
+    /// Returns each lane's stereo pan coefficient in `-1.0..=1.0`.
     pub fn pan_positions(&self) -> WideF32 {
         WideF32::new(self.lanes.map(|lane| lane.pan_position))
     }
 
+    /// Returns MIDI note plus fine tuning in semitones for every lane.
     pub fn note_semitones(&self) -> [f32; WideF32::LANES] {
         core::array::from_fn(|lane| {
             f32::from(self.lanes[lane].note) + self.lanes[lane].tuning_cents / 100.0
         })
     }
 
+    /// Returns the per-lane fine-tuning offsets in cents.
     pub fn tuning_cents_array(&self) -> [f32; WideF32::LANES] {
         self.lanes.map(|lane| lane.tuning_cents)
     }
 
+    /// Replaces every lane's fine-tuning offset in cents.
     pub fn set_tuning_cents_array(&mut self, tuning_cents: [f32; WideF32::LANES]) {
         for (lane, cents) in self.lanes.iter_mut().zip(tuning_cents) {
             lane.tuning_cents = cents;
         }
     }
 
+    /// Sets stereo pan coefficients, clamping each value to `-1.0..=1.0`.
     pub fn set_pan_positions(&mut self, positions: [f32; WideF32::LANES]) {
         for (lane, position) in self.lanes.iter_mut().zip(positions) {
             lane.pan_position = position.clamp(-1.0, 1.0);
         }
     }
 
+    /// Returns whether the lane gate is currently open.
     pub fn gate(&self, lane: usize) -> bool {
         self.lanes[lane].gate
     }
 
+    /// Returns how many control ticks the lane has been gated.
     pub fn age(&self, lane: usize) -> u64 {
         self.lanes[lane].age
     }
 
+    /// Returns the current lifecycle gain for every lane.
     pub(super) fn lifecycle_gains_array(&self) -> [f32; WideF32::LANES] {
         self.lanes.map(|lane| lane.lifecycle_gain)
     }
 
+    /// Returns whether a voice-steal replacement is queued on the lane.
     pub fn has_pending(&self, lane: usize) -> bool {
         self.lanes[lane].pending.is_some()
     }
 
+    /// Returns the queued replacement note, if any.
     pub fn pending(&self, lane: usize) -> Option<PendingNote> {
         self.lanes[lane].pending
     }
 
+    /// Bitmask of lanes that currently hold a [`PendingNote`].
     pub fn pending_mask(&self) -> u8 {
         self.pending_mask
     }
 
+    /// Queues a replacement note and stores its fine tuning for the steal path.
     pub fn set_pending(&mut self, lane: usize, pending: PendingNote, tuning_cents: f32) {
         self.lanes[lane].pending = Some(pending);
         self.lanes[lane].tuning_cents = tuning_cents;
         self.pending_mask |= 1 << lane;
     }
 
+    /// Drops any queued replacement without starting it.
     pub fn clear_pending(&mut self, lane: usize) {
         self.lanes[lane].pending = None;
         self.pending_mask &= !(1 << lane);
     }
 
+    /// Clears every queued replacement note.
     pub fn clear_all_pending(&mut self) {
         for lane in &mut self.lanes {
             lane.pending = None;
@@ -154,10 +195,16 @@ impl Lanes {
         self.pending_mask = 0;
     }
 
+    /// Removes and returns the queued replacement, leaving the mask bit set until
+    /// the caller clears it via [`Self::clear_pending`] or a later note-on.
     pub fn take_pending(&mut self, lane: usize) -> Option<PendingNote> {
         self.lanes[lane].pending.take()
     }
 
+    /// Opens the gate for a new note, clearing any pending replacement.
+    ///
+    /// Velocity snaps immediately when the lane was previously ungated; otherwise
+    /// it smooths toward the new value.
     pub fn begin_note_on(&mut self, lane: usize, note: u8, velocity: f32, tuning_cents: f32) {
         let snap_velocity = !self.lanes[lane].gate;
         self.lanes[lane].pending = None;
@@ -174,6 +221,7 @@ impl Lanes {
         self.lanes[lane].tuning_cents = tuning_cents;
     }
 
+    /// Updates pitch and velocity on a sounding lane without changing gate state.
     pub fn update_sounding_lane(
         &mut self,
         lane: usize,
@@ -187,6 +235,9 @@ impl Lanes {
         self.velocity.set_target_lane(lane, velocity);
     }
 
+    /// Rewrites a queued replacement in place.
+    ///
+    /// Returns `false` when the lane has no pending note.
     pub fn update_pending_lane(
         &mut self,
         lane: usize,
@@ -205,16 +256,19 @@ impl Lanes {
         true
     }
 
+    /// Closes the gate without touching envelopes or lifecycle gain.
     pub fn release_gate(&mut self, lane: usize) {
         self.lanes[lane].gate = false;
     }
 
+    /// Closes every lane gate.
     pub fn release_all_gates(&mut self) {
         for lane in &mut self.lanes {
             lane.gate = false;
         }
     }
 
+    /// Advances age counters for gated lanes by one control tick.
     pub fn advance_ages(&mut self) {
         for lane in &mut self.lanes {
             if lane.gate {
@@ -223,6 +277,7 @@ impl Lanes {
         }
     }
 
+    /// Note currently claimed by the lane: pending first, else the gated note.
     pub fn active_note(&self, lane: usize) -> Option<u8> {
         self.lanes[lane]
             .pending
@@ -230,6 +285,7 @@ impl Lanes {
             .or_else(|| self.lanes[lane].gate.then_some(self.lanes[lane].note))
     }
 
+    /// Invokes `f` for each lane's active MIDI note.
     pub fn for_each_active_note(&self, mut f: impl FnMut(u8)) {
         for lane in &self.lanes {
             if let Some(pending) = lane.pending {
@@ -240,14 +296,17 @@ impl Lanes {
         }
     }
 
+    /// Returns the current lifecycle gain for one lane.
     pub fn lifecycle_gain(&self, lane: usize) -> f32 {
         self.lanes[lane].lifecycle_gain
     }
 
+    /// Samples remaining in the lane's lifecycle fade, or zero when idle.
     pub fn lifecycle_fade_remaining(&self, lane: usize) -> u32 {
         self.lanes[lane].lifecycle_fade.remaining
     }
 
+    /// Brings lifecycle gain to unity, fading in when a biased VCA needs it.
     pub fn activate_lifecycle_lane(
         &mut self,
         lane: usize,
@@ -261,10 +320,12 @@ impl Lanes {
         }
     }
 
+    /// Starts a smooth lifecycle fade-out used before a voice-steal restart.
     pub fn fade_out_lifecycle_lane(&mut self, lane: usize, shutdown_samples: u32) {
         self.start_lifecycle_fade(lane, 0.0, shutdown_samples);
     }
 
+    /// Advances every lifecycle fade by one sample and returns the wide gain vector.
     pub fn next_lifecycle_gain(&mut self) -> WideF32 {
         let mut gains = self.lifecycle_gains_array();
         for (lane, gain) in gains.iter_mut().enumerate() {

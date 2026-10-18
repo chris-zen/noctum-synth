@@ -37,7 +37,10 @@ Optional first argument limits the run to one `FilterType` name.
 
 ```bash
 cargo run --release -p synth-tools --bin voice_block_perf
+cargo run --release -p synth-tools --bin voice_block_perf -- <control-divisor>
 ```
+
+Optional first argument is the control-rate divisor (default `1`: modulation at the sample rate).
 
 ### `filter_measurements`
 

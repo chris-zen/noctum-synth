@@ -27,6 +27,10 @@ impl Lfo {
         }
     }
 
+    pub fn set_control_rate(&mut self, control_rate: f32) {
+        self.engine.set_sample_rate(control_rate);
+    }
+
     pub fn apply_params(
         &mut self,
         params: &LfoParams,

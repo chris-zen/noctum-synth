@@ -10,6 +10,8 @@
 #[cfg(not(feature = "profiling"))]
 use core::marker::PhantomData;
 
+use crate::control_clock::ControlClock;
+
 /// Individually measurable stages of the per-sample synthesis path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -98,6 +100,7 @@ pub trait RenderProfiler {
 ///
 /// Use [`create_render_context!`] for unprofiled paths (engine, tests, tools).
 pub struct RenderContext<'a> {
+    clock: ControlClock,
     #[cfg(feature = "profiling")]
     profiler: Option<&'a mut dyn RenderProfiler>,
     #[cfg(not(feature = "profiling"))]
@@ -109,6 +112,7 @@ impl<'a> RenderContext<'a> {
     #[inline(always)]
     pub fn new(profiler: &'a mut dyn RenderProfiler) -> Self {
         Self {
+            clock: ControlClock::every_sample(),
             profiler: Some(profiler),
         }
     }
@@ -117,14 +121,41 @@ impl<'a> RenderContext<'a> {
     pub const fn unprofiled() -> RenderContext<'static> {
         #[cfg(feature = "profiling")]
         {
-            RenderContext { profiler: None }
+            RenderContext {
+                clock: ControlClock::every_sample(),
+                profiler: None,
+            }
         }
         #[cfg(not(feature = "profiling"))]
         {
             RenderContext {
+                clock: ControlClock::every_sample(),
                 _phantom: PhantomData,
             }
         }
+    }
+
+    #[inline(always)]
+    pub const fn control_tick(&self) -> bool {
+        self.clock.is_tick()
+    }
+
+    #[inline(always)]
+    pub const fn control_divisor(&self) -> u32 {
+        self.clock.divisor()
+    }
+
+    pub const fn control_clock(&self) -> ControlClock {
+        self.clock
+    }
+
+    pub const fn set_control_clock(&mut self, clock: ControlClock) {
+        self.clock = clock;
+    }
+
+    #[inline(always)]
+    pub const fn advance_control_clock(&mut self) {
+        self.clock.advance();
     }
 
     #[inline(always)]
