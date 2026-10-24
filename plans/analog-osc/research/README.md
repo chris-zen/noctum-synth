@@ -14,6 +14,11 @@ The initial targets are deliberately separate:
   Simionato and Fasciani.
 - `prophet5-v1.capture.json` is a capture specification for the
   software reference. It is not evidence about Prophet Rev2 hardware.
+- `profiles/rev2-characterisation-v1.json` registers the separate Rev2
+  hardware and synth-app rehearsal profiles from plan 19. The paired reports
+  remain pending until the live acceptance contract passes.
+- `profiles/rev2-target-metadata-example.json` is the required hardware-session
+  provenance template; replace every placeholder before project creation.
 
 Import and inspect one Monologue waveform:
 

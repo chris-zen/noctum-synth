@@ -3,12 +3,13 @@ use thiserror::Error;
 
 use crate::{
     domain::{DurationSecs, MidiChannel, MidiNote, MidiVelocity, ParameterSetting},
-    midi::MidiTransport,
+    midi::{MidiReceiver, MidiTransport},
     project::sha256_bytes,
     protocols::TargetCapabilities,
 };
 
 pub mod fake_render;
+pub mod nrpn;
 pub mod pro2_v1;
 pub mod prophet5_v1;
 pub mod rev2_v1;
@@ -92,7 +93,7 @@ impl OperatorConfirmer for StdinOperatorConfirmer {
     }
 }
 
-pub fn confirm_target_setup<T: SynthTarget + ?Sized>(
+pub fn confirm_target_setup<T: SynthTarget>(
     target: &T,
     confirmer: &mut dyn OperatorConfirmer,
 ) -> Result<(), OperatorSetupError> {
@@ -141,41 +142,159 @@ pub trait SynthTarget {
         self.panic(midi)
     }
     fn settle_policy(&self) -> SettlePolicy;
+
+    fn identity_probe_label(&self) -> Option<&'static str> {
+        None
+    }
+    fn verify_identity(
+        &mut self,
+        _midi: &mut dyn MidiTransport,
+        _input: Option<&mut dyn MidiReceiver>,
+    ) -> Result<String, TargetError> {
+        Err(TargetError::Message(
+            "identity probe is not supported by this target".to_string(),
+        ))
+    }
 }
 
-pub fn resolve_target(target_id: &str) -> Option<TargetDescriptor> {
-    match target_id {
-        prophet5_v1::TARGET_ID => Some(prophet5_v1::descriptor()),
-        rev2_v1::TARGET_ID => Some(rev2_v1::descriptor()),
-        pro2_v1::TARGET_ID => Some(pro2_v1::descriptor()),
-        fake_render::TARGET_ID => Some(fake_render::descriptor()),
-        _ => None,
+impl<T: SynthTarget + ?Sized> SynthTarget for Box<T> {
+    fn descriptor(&self) -> TargetDescriptor {
+        (**self).descriptor()
+    }
+    fn capabilities(&self) -> TargetCapabilities {
+        (**self).capabilities()
+    }
+    fn audio_requirements(&self) -> AudioRequirements {
+        (**self).audio_requirements()
+    }
+    fn operator_setup_steps(&self) -> Vec<OperatorSetupStep> {
+        (**self).operator_setup_steps()
+    }
+    fn reset(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        (**self).reset(midi)
+    }
+    fn set_parameter(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        setting: &ParameterSetting,
+    ) -> Result<(), TargetError> {
+        (**self).set_parameter(midi, setting)
+    }
+    fn note_on(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        note: MidiNote,
+        velocity: MidiVelocity,
+    ) -> Result<(), TargetError> {
+        (**self).note_on(midi, note, velocity)
+    }
+    fn note_off(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        note: MidiNote,
+    ) -> Result<(), TargetError> {
+        (**self).note_off(midi, note)
+    }
+    fn panic(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        (**self).panic(midi)
+    }
+    fn prepare_session(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        (**self).prepare_session(midi)
+    }
+    fn settle_policy(&self) -> SettlePolicy {
+        (**self).settle_policy()
+    }
+    fn identity_probe_label(&self) -> Option<&'static str> {
+        (**self).identity_probe_label()
+    }
+    fn verify_identity(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        input: Option<&mut dyn MidiReceiver>,
+    ) -> Result<String, TargetError> {
+        (**self).verify_identity(midi, input)
     }
 }
 
 pub fn build_target(target_id: &str, channel: MidiChannel) -> Option<Box<dyn SynthTarget>> {
     match target_id {
         prophet5_v1::TARGET_ID => Some(Box::new(prophet5_v1::Prophet5V1::new(channel))),
-        rev2_v1::TARGET_ID => Some(Box::new(rev2_v1::Rev2V1::new(channel))),
         pro2_v1::TARGET_ID => Some(Box::new(pro2_v1::Pro2V1::new(channel))),
+        rev2_v1::TARGET_ID => Some(Box::new(rev2_v1::Rev2V1::new(channel))),
+        rev2_v1::EMULATION_TARGET_ID => Some(Box::new(rev2_v1::Rev2EmulationV1::new(channel))),
         _ => None,
     }
 }
 
-pub fn resolve_target_capabilities(target_id: &str) -> Option<TargetCapabilities> {
+pub fn native_value_for(target_id: &str, setting: &ParameterSetting) -> Option<u16> {
     if target_id == fake_render::TARGET_ID {
-        return Some(fake_render::capabilities());
+        return match setting {
+            ParameterSetting::OscillatorPulseWidth { normalized, .. } => {
+                Some(u16::from(unit_to_cc(*normalized)))
+            }
+            _ => None,
+        };
     }
-    let channel = MidiChannel::try_new(1).expect("MIDI channel 1 is valid");
-    build_target(target_id, channel).map(|target| target.capabilities())
+    let mut target = build_target(target_id, MidiChannel::try_new(1).ok()?)?;
+    let mut midi = crate::midi::TranscriptTransport::new(crate::midi::FakeMidiTransport::default());
+    target.set_parameter(&mut midi, setting).ok()?;
+    let entries = midi.entries();
+    let last = &entries.last()?.bytes;
+    if last.len() != 3 {
+        return None;
+    }
+    if last[1] == 38 {
+        let msb = entries
+            .iter()
+            .rev()
+            .find(|entry| entry.bytes.get(1) == Some(&6))?;
+        Some((u16::from(msb.bytes[2]) << 7) | u16::from(last[2]))
+    } else {
+        Some(u16::from(last[2]))
+    }
 }
 
-pub fn native_value_for(target_id: &str, setting: &ParameterSetting) -> Option<u16> {
+pub fn resolve_target(target_id: &str) -> Option<TargetDescriptor> {
     match target_id {
-        prophet5_v1::TARGET_ID => prophet5_v1::native_value(setting),
-        rev2_v1::TARGET_ID => rev2_v1::native_value(setting),
-        pro2_v1::TARGET_ID => pro2_v1::native_value(setting),
-        fake_render::TARGET_ID => fake_render::native_value(setting),
+        prophet5_v1::TARGET_ID => Some(prophet5_v1::descriptor()),
+        pro2_v1::TARGET_ID => Some(pro2_v1::descriptor()),
+        rev2_v1::TARGET_ID => Some(rev2_v1::descriptor()),
+        rev2_v1::EMULATION_TARGET_ID => Some(rev2_v1::emulation_descriptor()),
+        fake_render::TARGET_ID => Some(fake_render::descriptor()),
+        _ => None,
+    }
+}
+
+pub fn resolve_target_capabilities(
+    target_id: &str,
+) -> Option<crate::protocols::TargetCapabilities> {
+    match target_id {
+        prophet5_v1::TARGET_ID => Some(prophet5_v1::capabilities()),
+        pro2_v1::TARGET_ID => Some(pro2_v1::capabilities()),
+        rev2_v1::TARGET_ID | rev2_v1::EMULATION_TARGET_ID => Some(rev2_v1::capabilities()),
+        fake_render::TARGET_ID => Some(fake_render::capabilities()),
+        _ => None,
+    }
+}
+
+pub fn resolve_target_audio_requirements(target_id: &str) -> Option<AudioRequirements> {
+    match target_id {
+        prophet5_v1::TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(prophet5_v1::REQUIRED_SAMPLE_RATE_HZ),
+            require_native_float32: true,
+        }),
+        pro2_v1::TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(pro2_v1::REQUIRED_SAMPLE_RATE_HZ),
+            require_native_float32: true,
+        }),
+        rev2_v1::TARGET_ID | rev2_v1::EMULATION_TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(rev2_v1::REQUIRED_SAMPLE_RATE_HZ),
+            require_native_float32: true,
+        }),
+        fake_render::TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(96_000),
+            require_native_float32: true,
+        }),
         _ => None,
     }
 }
@@ -191,8 +310,8 @@ pub fn fingerprint_mapping_table(rows: &[(u8, &str, u8)]) -> String {
 
 pub fn fingerprint_nrpn_mapping_table(rows: &[(u16, &str, u16, u16)]) -> String {
     let mut lines = Vec::with_capacity(rows.len());
-    for (number, semantic, maximum, neutral) in rows {
-        lines.push(format!("{number}\t{semantic}\t{maximum}\t{neutral}"));
+    for (nrpn, semantic, min, neutral) in rows {
+        lines.push(format!("{nrpn}\t{semantic}\t{min}\t{neutral}"));
     }
     lines.sort();
     sha256_bytes(lines.join("\n").as_bytes())
@@ -218,36 +337,6 @@ pub(crate) fn send_cc(
 ) -> Result<(), TargetError> {
     midi.send(&[cc_status(channel), controller, value])?;
     Ok(())
-}
-
-pub(crate) fn send_nrpn(
-    midi: &mut dyn MidiTransport,
-    channel: MidiChannel,
-    number: u16,
-    value: u16,
-) -> Result<(), TargetError> {
-    if number > 0x3fff || value > 0x3fff {
-        return Err(TargetError::Message(format!(
-            "NRPN number/value out of 14-bit range: {number}/{value}"
-        )));
-    }
-    send_cc(midi, channel, 99, ((number >> 7) & 0x7f) as u8)?;
-    send_cc(midi, channel, 98, (number & 0x7f) as u8)?;
-    send_cc(midi, channel, 6, ((value >> 7) & 0x7f) as u8)?;
-    send_cc(midi, channel, 38, (value & 0x7f) as u8)?;
-    Ok(())
-}
-
-pub(crate) fn unit_to_raw(value: crate::domain::UnitInterval, maximum: u16) -> u16 {
-    (value.get() * f32::from(maximum))
-        .round()
-        .clamp(0.0, f32::from(maximum)) as u16
-}
-
-pub(crate) fn bipolar_to_raw(value: crate::domain::BipolarUnit, maximum: u16) -> u16 {
-    ((value.get() + 1.0) * 0.5 * f32::from(maximum))
-        .round()
-        .clamp(0.0, f32::from(maximum)) as u16
 }
 
 pub(crate) fn unit_to_cc(value: crate::domain::UnitInterval) -> u8 {

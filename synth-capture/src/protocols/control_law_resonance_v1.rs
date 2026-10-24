@@ -1,26 +1,24 @@
 use crate::{
     domain::{
-        CaptureCase, CaseKind, CaseTags, MidiNote, NoteStimulus, ParameterSetting, UnitInterval,
+        CaptureCase, CaseKind, CaseTags, MidiNote, NoteStimulus, ParameterSetting, ScientificRole,
+        UnitInterval,
     },
     protocols::{
         CaptureProtocol, ProtocolConfig, ProtocolDescriptor, ProtocolError, TargetCapabilities,
-        base_config, role_by_index, sort_cases_by_seed,
+        base_config,
     },
 };
 
 pub const CONTROL_LAW_RESONANCE_V1_ID: &str = "control-law-resonance-v1";
 pub const CONTROL_LAW_RESONANCE_V1_REVISION: &str = "control-law-resonance-v1";
 
+pub const RESONANCE_RAW_STEPS: [u16; 9] = [0, 16, 32, 48, 64, 80, 96, 112, 127];
+pub const RESONANCE_RAW_MAX: u16 = 127;
+pub const FIXED_CUTOFF_NORMALIZED: f32 = 0.5;
+pub const RESONANCE_TRIGGER_NOTE: u8 = 60;
+
 #[derive(Clone, Debug, Default)]
 pub struct ControlLawResonanceV1;
-
-impl ControlLawResonanceV1 {
-    pub fn default_config(
-        target_revision: impl Into<String>,
-    ) -> Result<ProtocolConfig, ProtocolError> {
-        base_config(target_revision, "control-law-resonance-order-v1", 1.5)
-    }
-}
 
 impl CaptureProtocol for ControlLawResonanceV1 {
     fn descriptor(&self) -> ProtocolDescriptor {
@@ -30,73 +28,88 @@ impl CaptureProtocol for ControlLawResonanceV1 {
         }
     }
 
+    fn default_config(&self, target_revision: &str) -> Result<ProtocolConfig, ProtocolError> {
+        base_config(CONTROL_LAW_RESONANCE_V1_REVISION, target_revision)
+    }
+
     fn validate_target(&self, capabilities: &TargetCapabilities) -> Result<(), ProtocolError> {
-        if !capabilities.filter_control {
-            return Err(ProtocolError::MissingCapability(
-                "filter cutoff and resonance",
-            ));
+        if !capabilities.has_resonant_filter {
+            return Err(ProtocolError::MissingCapability("resonant filter"));
         }
         Ok(())
     }
 
-    fn build_cases(&self, config: &ProtocolConfig) -> Result<Vec<CaptureCase>, ProtocolError> {
-        let mut cases = Vec::with_capacity(51);
-        for cutoff_raw in [32u8, 64, 96] {
-            for (index, resonance_raw) in (0u8..=128).step_by(8).enumerate() {
-                let cutoff = UnitInterval::try_new(f32::from(cutoff_raw) / 128.0)?;
-                let resonance = UnitInterval::try_new(f32::from(resonance_raw) / 128.0)?;
-                cases.push(CaptureCase {
-                    id: format!(
-                        "{CONTROL_LAW_RESONANCE_V1_ID}/cutoff-{cutoff_raw:03}/raw-{resonance_raw:03}"
-                    ),
-                    kind: CaseKind::Stimulated,
-                    settings: vec![
-                        ParameterSetting::NoiseLevel(UnitInterval::try_new(0.4)?),
-                        ParameterSetting::FilterCutoffNormalized(cutoff),
-                        ParameterSetting::FilterResonance(resonance),
-                    ],
-                    stimulus: Some(NoteStimulus {
-                        note: MidiNote::try_new(60)?,
-                        velocity: config.velocity,
-                    }),
-                    settle: config.settle,
-                    attack_discard: config.attack_discard,
-                    capture: config.stimulated_capture,
-                    post_note: config.post_note,
-                    expected_fundamental_hz: None,
-                    permitted_pitch_error_cents: config.permitted_pitch_error_cents,
-                    role: role_by_index(index),
-                    tags: CaseTags {
-                        waveform: None,
-                        note: Some(MidiNote::try_new(60)?),
-                        pulse_width: None,
-                        oscillator: None,
-                        protocol_revision: CONTROL_LAW_RESONANCE_V1_REVISION.to_string(),
-                        target_revision: config.target_revision.clone(),
-                    },
-                    note_off_offset: None,
-                    // Low cutoff with little resonance strongly attenuates the
-                    // noise stimulus; keep the gate above hardware noise while
-                    // allowing those scientifically important onset cases.
-                    rms_floor_dbfs: Some(-85.0),
-                    peak_floor_dbfs: None,
-                });
-            }
+    fn build_cases_for_target(
+        &self,
+        config: &ProtocolConfig,
+        capabilities: &TargetCapabilities,
+    ) -> Result<Vec<CaptureCase>, ProtocolError> {
+        if !capabilities.pitch_control && capabilities.filter_control {
+            return crate::protocols::arturia_v1::resonance_cases(config);
         }
-        sort_cases_by_seed(&config.capture_order_seed, &mut cases);
+        self.build_cases(config)
+    }
+
+    fn build_cases(&self, config: &ProtocolConfig) -> Result<Vec<CaptureCase>, ProtocolError> {
+        let note = MidiNote::try_new(RESONANCE_TRIGGER_NOTE)?;
+        let mut cases = Vec::new();
+        for raw in RESONANCE_RAW_STEPS {
+            let resonance = UnitInterval::try_new(f32::from(raw) / f32::from(RESONANCE_RAW_MAX))?;
+            let settings = vec![
+                ParameterSetting::OscillatorLevel {
+                    oscillator: config.capture_oscillator,
+                    normalized: UnitInterval::try_new(0.0)?,
+                },
+                ParameterSetting::FilterCutoffNormalized(UnitInterval::try_new(
+                    FIXED_CUTOFF_NORMALIZED,
+                )?),
+                ParameterSetting::FilterResonance(resonance),
+            ];
+            cases.push(CaptureCase {
+                id: format!("{CONTROL_LAW_RESONANCE_V1_REVISION}/raw-{raw:03}"),
+                kind: CaseKind::Response,
+                settings,
+                stimulus: Some(NoteStimulus {
+                    note,
+                    velocity: config.velocity,
+                }),
+                settle: config.settle,
+                attack_discard: config.attack_discard,
+                capture: config.stimulated_capture,
+                release_capture: crate::domain::DurationSecs::default(),
+                note_off_offset: None,
+                rms_floor_dbfs: None,
+                peak_floor_dbfs: None,
+                post_note: config.post_note,
+                expected_fundamental_hz: None,
+                permitted_pitch_error_cents: config.permitted_pitch_error_cents,
+                role: ScientificRole::Training,
+                tags: CaseTags {
+                    waveform: None,
+                    note: None,
+                    pulse_width: None,
+                    oscillator: None,
+                    protocol_revision: CONTROL_LAW_RESONANCE_V1_REVISION.to_string(),
+                    target_revision: config.target_revision.clone(),
+                    ..Default::default()
+                },
+            });
+        }
         Ok(cases)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::protocols::{CaptureProtocol, ControlLawResonanceV1};
+    use crate::protocols::{CaptureProtocol, control_law_resonance_v1::ControlLawResonanceV1};
 
     #[test]
-    fn builds_three_cutoff_resonance_grids() {
-        let config = ControlLawResonanceV1::default_config("target-v1").unwrap();
-        let cases = ControlLawResonanceV1.build_cases(&config).unwrap();
-        assert_eq!(cases.len(), 51);
-        assert!(cases.iter().all(|case| case.rms_floor_dbfs == Some(-85.0)));
+    fn builds_resonance_grid_at_fixed_cutoff() {
+        let protocol = ControlLawResonanceV1;
+        let config = protocol.default_config("pro2-v1").unwrap();
+        let cases = protocol.build_cases(&config).unwrap();
+        assert_eq!(cases.len(), 9);
+        assert_eq!(cases[0].id, "control-law-resonance-v1/raw-000");
+        assert!(cases.iter().all(|case| case.stimulus.is_some()));
     }
 }

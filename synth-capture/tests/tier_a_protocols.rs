@@ -1,7 +1,7 @@
 use tempfile::tempdir;
 
 use synth_capture::{
-    ALL_PROTOCOL_IDS, CaptureProject, FakeMidiTransport, MidiTransport, NewProjectRequest,
+    CaptureProject, FakeMidiTransport, MidiTransport, NewProjectRequest, TIER_A_PROTOCOL_IDS,
     TranscriptTransport, build_target,
 };
 
@@ -27,11 +27,56 @@ fn unsupported_arturia_pwm_fails_before_project_creation() {
     assert!(error.to_string().contains("pulse-width"));
 }
 
+#[test]
+fn arturia_retains_the_three_live_rehearsal_matrices() {
+    let directory = tempdir().unwrap();
+    for (protocol, count) in [
+        ("control-law-cutoff-v1", 65),
+        ("control-law-resonance-v1", 51),
+        ("amp-env-shape-v1", 68),
+    ] {
+        let project = CaptureProject::create(request(
+            directory.path().join(protocol),
+            "prophet5-v1",
+            protocol,
+        ))
+        .unwrap();
+        assert_eq!(project.document().cases.len(), count);
+        let mut target = build_target(
+            "prophet5-v1",
+            project.document().protocol_config.midi_channel,
+        )
+        .unwrap();
+        let mut midi = FakeMidiTransport::default();
+        target.reset(&mut midi).unwrap();
+        for case in &project.document().cases {
+            for setting in &case.settings {
+                target.set_parameter(&mut midi, setting).unwrap();
+            }
+        }
+    }
+}
+
 fn exercise_all_protocols(target_id: &str) {
     let dir = tempdir().unwrap();
-    for protocol_id in ALL_PROTOCOL_IDS {
+    for protocol_id in TIER_A_PROTOCOL_IDS {
         let root = dir.path().join(protocol_id);
-        let project = CaptureProject::create(request(root, target_id, protocol_id)).unwrap();
+        let metadata = (target_id == "rev2-v1").then(|| synth_capture::TargetMetadata {
+            model: "Prophet Rev2".into(),
+            voice_count: 8,
+            serial: "test-unit".into(),
+            os_version: "test".into(),
+            calibration_state: "test".into(),
+            midi_path: "test-midi".into(),
+            audio_interface: "test-audio".into(),
+            input_gain: "unity".into(),
+            warm_up_minutes: 30,
+        });
+        let project = CaptureProject::create_with_target_metadata(
+            request(root, target_id, protocol_id),
+            metadata,
+        )
+        .unwrap();
         assert_eq!(project.document().target.id, target_id);
         assert_eq!(project.document().protocol.id, *protocol_id);
         assert!(!project.document().cases.is_empty());
@@ -67,6 +112,7 @@ fn request(root: std::path::PathBuf, target_id: &str, protocol_id: &str) -> NewP
         target_id: target_id.to_string(),
         protocol_id: protocol_id.to_string(),
         midi_port: "exact-test-port".to_string(),
+        midi_input_port: None,
         audio_device: "exact-test-device".to_string(),
         input_channel: 0,
         stimulus_output: (protocol_id == "chain-loopback-v1").then(|| {

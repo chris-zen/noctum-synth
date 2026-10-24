@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, path::Path};
 
 use num_complex::Complex;
 use rustfft::FftPlanner;
@@ -12,9 +12,9 @@ use crate::{
         ParameterSetting, PitchErrorCents, SampleRateHz, UnitInterval,
     },
     events::{CaptureEvent, Reporter},
-    midi::{MidiError, MidiTransport, TranscriptTransport},
+    midi::{MidiError, MidiReceiver, MidiTransport, TranscriptTransport},
     project::{CaptureProject, ProjectError, atomic_write_bytes},
-    protocols::{CHAIN_LOOPBACK_V1_ID, ProtocolDescriptor},
+    protocols::ProtocolDescriptor,
     runner::maybe_sleep,
     targets::{
         AudioRequirements, OperatorConfirmer, OperatorSetupError, SynthTarget, TargetDescriptor,
@@ -102,6 +102,8 @@ pub struct DoctorRecord {
     pub audio_format: AudioFormat,
     pub probe_frames: u64,
     pub target_settle_secs: f64,
+    #[serde(default)]
+    pub identity: Option<String>,
     pub probes: Vec<DoctorProbe>,
     pub distinctness: Vec<DoctorDistinctness>,
     pub coherence: Vec<DoctorCoherence>,
@@ -131,10 +133,12 @@ pub struct DoctorCoherence {
     pub similarity: f64,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_doctor<T, M, A>(
     project: &CaptureProject,
     target: &mut T,
     midi: &mut TranscriptTransport<M>,
+    identity_input: Option<&mut dyn MidiReceiver>,
     audio: &mut A,
     stop: &StopFlag,
     config: &DoctorConfig,
@@ -142,7 +146,7 @@ pub fn run_doctor<T, M, A>(
     reporter: &mut dyn Reporter,
 ) -> Result<DoctorRecord, DoctorError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
@@ -171,12 +175,38 @@ where
         OperatorSetupError::Aborted => DoctorError::Stopped,
         other => DoctorError::OperatorSetup(other),
     })?;
-    // Establish the neutral profile once. Re-sending the complete mapping
-    // before every short probe can overrun virtual or hardware MIDI receivers;
-    // waveform selection below owns every state that changes between probes.
-    target.reset(midi)?;
 
-    let plans = probe_plans(&document.protocol.id);
+    let identity = match target.identity_probe_label() {
+        Some(label) => {
+            reporter.event(&CaptureEvent::DoctorProbeStarted {
+                label: label.to_string(),
+            });
+            match target.verify_identity(midi, identity_input) {
+                Ok(detail) => {
+                    reporter.event(&CaptureEvent::DoctorProbePassed {
+                        label: label.to_string(),
+                        detail: detail.clone(),
+                    });
+                    Some(detail)
+                }
+                Err(err) => {
+                    reporter.event(&CaptureEvent::DoctorProbeFailed {
+                        label: label.to_string(),
+                        reason: err.to_string(),
+                    });
+                    reporter.event(&CaptureEvent::DoctorFinished { ok: false });
+                    return Err(DoctorError::Probe {
+                        probe: label.to_string(),
+                        reason: err.to_string(),
+                    });
+                }
+            }
+        }
+        None => None,
+    };
+
+    target.reset(midi)?;
+    let plans = probe_plans_for_project(project);
     reporter.event(&CaptureEvent::DoctorStarted {
         probe_count: plans.len(),
     });
@@ -190,7 +220,7 @@ where
         sleep_enabled: config.sleep_enabled,
         velocity: protocol_config.velocity,
         pulse_width: protocol_config.pulse_width,
-        oscillator: protocol_config.oscillator,
+        capture_oscillator: protocol_config.capture_oscillator,
     };
 
     let mut probes = Vec::with_capacity(plans.len());
@@ -207,6 +237,7 @@ where
             &timing,
             sample_rate,
             protocol_config.permitted_pitch_error_cents,
+            project.root(),
         ) {
             Ok(probe) => probe,
             Err(err) => {
@@ -262,6 +293,7 @@ where
         audio_format: format,
         probe_frames: timing.probe_frames as u64,
         target_settle_secs: timing.settle_secs,
+        identity,
         probes,
         distinctness,
         coherence,
@@ -381,15 +413,22 @@ pub fn check_audio_format(
     Ok(())
 }
 
-pub fn probe_plans(protocol_id: &str) -> Vec<ProbePlan> {
+pub(crate) fn probe_plans_for_project(project: &CaptureProject) -> Vec<ProbePlan> {
+    let mut plans = probe_plans();
+    if project.document().stimulus_output.is_some()
+        && project.document().protocol.id == crate::protocols::CHAIN_LOOPBACK_V1_ID
+    {
+        plans.truncate(1);
+    }
+    plans
+}
+
+pub fn probe_plans() -> Vec<ProbePlan> {
     let mut plans = vec![ProbePlan {
         label: SILENCE_LABEL,
         waveform: None,
         note: None,
     }];
-    if protocol_id == CHAIN_LOOPBACK_V1_ID {
-        return plans;
-    }
     for (waveform, labels) in [
         (OscillatorWaveform::Saw, ["saw-48", "saw-64", "saw-80"]),
         (
@@ -429,7 +468,7 @@ struct ProbeTiming {
     sleep_enabled: bool,
     velocity: MidiVelocity,
     pulse_width: UnitInterval,
-    oscillator: OscillatorId,
+    capture_oscillator: OscillatorId,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -442,9 +481,10 @@ fn capture_and_evaluate_probe<T, M, A>(
     timing: &ProbeTiming,
     sample_rate: SampleRateHz,
     permitted_pitch_error_cents: PitchErrorCents,
+    project_root: &Path,
 ) -> Result<DoctorProbe, DoctorError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
@@ -470,9 +510,14 @@ where
         rms_floor_dbfs: None,
         peak_floor_dbfs: None,
     })
-    .map_err(|err| DoctorError::Probe {
-        probe: plan.label.to_string(),
-        reason: err.to_string(),
+    .map_err(|err| {
+        let diagnostic = write_failed_probe(project_root, plan.label, sample_rate.get(), &samples)
+            .map(|path| format!("; diagnostic WAV: {}", path.display()))
+            .unwrap_or_default();
+        DoctorError::Probe {
+            probe: plan.label.to_string(),
+            reason: format!("{err}{diagnostic}"),
+        }
     })?;
 
     let pitch_error_cents = match (expected, metrics.estimated_frequency_hz) {
@@ -496,6 +541,31 @@ where
     })
 }
 
+fn write_failed_probe(
+    project_root: &Path,
+    label: &str,
+    sample_rate_hz: u32,
+    samples: &[f32],
+) -> Result<std::path::PathBuf, hound::Error> {
+    let directory = project_root.join("diagnostics");
+    fs::create_dir_all(&directory).map_err(hound::Error::IoError)?;
+    let path = directory.join(format!("doctor-{label}.wav"));
+    let mut writer = hound::WavWriter::create(
+        &path,
+        hound::WavSpec {
+            channels: 1,
+            sample_rate: sample_rate_hz,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        },
+    )?;
+    for sample in samples {
+        writer.write_sample(*sample)?;
+    }
+    writer.finalize()?;
+    Ok(path)
+}
+
 fn capture_probe<T, M, A>(
     target: &mut T,
     midi: &mut TranscriptTransport<M>,
@@ -505,7 +575,7 @@ fn capture_probe<T, M, A>(
     timing: &ProbeTiming,
 ) -> Result<Vec<f32>, DoctorError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
@@ -529,7 +599,7 @@ fn capture_probe_body<T, M, A>(
     timing: &ProbeTiming,
 ) -> Result<Vec<f32>, DoctorError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
@@ -538,7 +608,7 @@ where
         target.set_parameter(
             midi,
             &ParameterSetting::OscillatorWaveform {
-                oscillator: timing.oscillator,
+                oscillator: timing.capture_oscillator,
                 waveform,
             },
         )?;
@@ -546,7 +616,7 @@ where
             target.set_parameter(
                 midi,
                 &ParameterSetting::OscillatorPulseWidth {
-                    oscillator: timing.oscillator,
+                    oscillator: timing.capture_oscillator,
                     normalized: timing.pulse_width,
                 },
             )?;

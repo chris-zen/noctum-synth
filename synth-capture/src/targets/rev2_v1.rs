@@ -1,223 +1,143 @@
+use std::time::Duration;
+
 use crate::{
     domain::{
-        DurationSecs, LfoDestination, LfoId, MidiChannel, MidiNote, MidiVelocity, OscillatorId,
-        OscillatorWaveform, ParameterSetting, UnitInterval,
+        DurationSecs, FilterId, FilterPoles, FilterTopology, LfoDestination, MidiChannel, MidiNote,
+        MidiVelocity, OscillatorId, OscillatorWaveform, ParameterSetting, SlopScope, UnitInterval,
     },
-    midi::MidiTransport,
-    project::sha256_bytes,
+    midi::{MidiReceiver, MidiTransport, receive_sysex_message},
     protocols::TargetCapabilities,
     targets::{
-        AudioRequirements, SettlePolicy, SynthTarget, TargetDescriptor, TargetError,
-        bipolar_to_raw, fingerprint_nrpn_mapping_table, note_off_status, note_on_status, send_cc,
-        send_nrpn, unit_to_raw,
+        AudioRequirements, OperatorSetupStep, SettlePolicy, SynthTarget, TargetDescriptor,
+        TargetError, fingerprint_nrpn_mapping_table, note_off_status, note_on_status,
+        nrpn::{send_nrpn, send_nrpn_reset},
+        send_cc, unit_to_cc,
     },
 };
 
 pub const TARGET_ID: &str = "rev2-v1";
-pub const TARGET_REVISION: &str = "rev2-midi-v1";
-pub const ADAPTER_REVISION: &str = "3";
+pub const EMULATION_TARGET_ID: &str = "rev2-emulation-v1";
+pub const TARGET_REVISION: &str = "rev2-v1";
+pub const EMULATION_TARGET_REVISION: &str = "rev2-emulation-v1";
+pub const ADAPTER_REVISION: &str = "5";
+pub const REQUIRED_SAMPLE_RATE_HZ: u32 = 96_000;
 
-const LAYER_B_NRPN_OFFSET: u16 = 2048;
+const SHAPE_OFF: u16 = 0;
+const SHAPE_SAW: u16 = 1;
+const SHAPE_TRIANGLE: u16 = 3;
+const SHAPE_PULSE: u16 = 4;
+const MOD_WHEEL_CC: u8 = 1;
+const DAMPER_CC: u8 = 64;
+const ALL_NOTES_OFF_CC: u8 = 123;
+const INQUIRY_REQUEST: [u8; 6] = [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7];
+const DSI_MANUFACTURER_ID: u8 = 0x01;
+const REV2_FAMILY_LSB: u8 = 0x2F;
+const REV2_FAMILY_MSB: u8 = 0x01;
+const INQUIRY_TIMEOUT: Duration = Duration::from_secs(2);
 
-// Complete deterministic voice state for a single-oscillator capture. These
-// are Layer A addresses; reset() sends the same values to Layer B using the
-// Rev2's documented +2048 offset. Sequence contents need not be erased because
-// both sequencers and the arpeggiator are explicitly stopped/disabled.
-const LAYER_RESET_VALUES: &[(u16, u16)] = &[
-    // Oscillators and mixer.
-    (0, 24),
-    (1, 50),
-    (2, 1),
-    (3, 0),
-    (4, 1),
-    (5, 24),
-    (6, 50),
-    (7, 0),
-    (8, 0),
-    (9, 1),
-    (10, 0),
-    (11, 0),
-    (12, 0),
-    (13, 0),
-    (14, 0),
-    // Filter and filter envelope.
-    (15, 164),
-    (16, 0),
-    (17, 0),
-    (18, 0),
-    (19, 1),
-    (20, 127),
-    (21, 0),
-    (22, 0),
-    (23, 0),
-    (24, 0),
-    (25, 0),
-    (26, 0),
-    // Amplifier.
-    (28, 0),
-    (29, 110),
-    (30, 127),
-    (31, 0),
-    (32, 0),
-    (33, 0),
-    (34, 0),
-    (35, 127),
-    (36, 0),
-    // LFOs 1-4: rate, waveform, depth, destination, clock sync.
-    (37, 0),
-    (38, 0),
-    (39, 0),
-    (40, 0),
-    (41, 0),
-    (42, 0),
-    (43, 0),
-    (44, 0),
-    (45, 0),
-    (46, 0),
-    (47, 0),
-    (48, 0),
-    (49, 0),
-    (50, 0),
-    (51, 0),
-    (52, 0),
-    (53, 0),
-    (54, 0),
-    (55, 0),
-    (56, 0),
-    // Auxiliary envelope: destination off, bipolar amount centred, no timing.
-    (57, 0),
-    (58, 127),
-    (59, 0),
-    (60, 0),
-    (61, 0),
-    (62, 0),
-    (63, 0),
-    (64, 0),
-    // Eight free modulation slots: source off, amount centred, destination off.
-    (65, 0),
-    (66, 127),
-    (67, 0),
-    (68, 0),
-    (69, 127),
-    (70, 0),
-    (71, 0),
-    (72, 127),
-    (73, 0),
-    (74, 0),
-    (75, 127),
-    (76, 0),
-    (77, 0),
-    (78, 127),
-    (79, 0),
-    (80, 0),
-    (81, 127),
-    (82, 0),
-    (83, 0),
-    (84, 127),
-    (85, 0),
-    (86, 0),
-    (87, 127),
-    (88, 0),
-    // Remaining oscillator/LFO state.
-    (97, 0),
-    (99, 1),
-    (100, 0),
-    (102, 50),
-    (103, 50),
-    (104, 1),
-    (105, 1),
-    (106, 1),
-    (107, 1),
-    (108, 1),
-    (110, 0),
-    (111, 0),
-    // Dedicated modulation slots: amount centred, destination off.
-    (116, 127),
-    (117, 0),
-    (118, 127),
-    (119, 0),
-    (120, 127),
-    (121, 0),
-    (122, 127),
-    (123, 0),
-    (124, 127),
-    (125, 0),
-    // Effects, unison, arpeggiator, and sequencer controls.
-    (153, 0),
-    (154, 0),
-    (155, 0),
-    (156, 0),
-    (157, 0),
-    (158, 0),
-    (167, 0),
-    (168, 0),
-    (169, 0),
-    (170, 0),
-    (172, 0),
-    (173, 0),
-    (174, 0),
-    (175, 0),
-    (177, 0),
-    (178, 0),
-    (179, 120),
-    (180, 0),
-    (181, 0),
-    (182, 0),
-    (183, 0),
-    (184, 0),
-    (185, 0),
-    (186, 0),
-    (187, 0),
-];
-
+// (NRPN, semantic, maximum, capture-neutral value). This table is the adapter
+// contract and therefore participates in the project scientific fingerprint.
 const MAPPING_ROWS: &[(u16, &str, u16, u16)] = &[
     (0, "osc1_frequency", 120, 24),
     (1, "osc1_fine_tune", 100, 50),
-    (2, "osc1_shape", 4, 1),
+    (2, "osc1_shape", 4, SHAPE_SAW),
+    (3, "osc1_glide", 127, 0),
     (4, "osc1_keyboard", 1, 1),
+    (5, "osc2_frequency", 120, 24),
+    (6, "osc2_fine_tune", 100, 50),
+    (7, "osc2_shape", 4, SHAPE_OFF),
+    (8, "osc2_glide", 127, 0),
+    (9, "osc2_keyboard", 1, 1),
     (10, "hard_sync", 1, 0),
-    (12, "oscillator_slop", 127, 0),
-    (13, "oscillator_mix", 127, 0),
+    (11, "glide_mode", 3, 0),
+    (12, "osc_slop", 127, 0),
+    (13, "osc_mix", 127, 0),
     (14, "noise_level", 127, 0),
     (15, "filter_cutoff", 164, 164),
     (16, "filter_resonance", 127, 0),
     (17, "filter_key_track", 127, 0),
-    (20, "filter_envelope_amount", 254, 127),
-    (23, "filter_attack", 127, 0),
-    (24, "filter_decay", 127, 0),
-    (25, "filter_sustain", 127, 0),
-    (26, "filter_release", 127, 0),
-    (29, "program_volume", 127, 110),
-    (30, "amp_envelope_amount", 127, 127),
-    (33, "amp_attack", 127, 0),
-    (34, "amp_decay", 127, 0),
-    (35, "amp_sustain", 127, 127),
-    (36, "amp_release", 127, 0),
+    (18, "filter_audio_mod", 127, 0),
+    (19, "filter_poles", 1, 1),
+    (20, "filter_env_amount", 254, 127),
+    (21, "filter_velocity", 127, 0),
+    (22, "filter_env_delay", 127, 0),
+    (23, "filter_env_attack", 127, 0),
+    (24, "filter_env_decay", 127, 0),
+    (25, "filter_env_sustain", 127, 127),
+    (26, "filter_env_release", 127, 8),
+    (28, "pan_spread", 127, 0),
+    (29, "program_volume", 127, 127),
+    (30, "amp_env_amount", 127, 127),
+    (31, "amp_velocity", 127, 0),
+    (32, "amp_env_delay", 127, 0),
+    (33, "amp_env_attack", 127, 0),
+    (34, "amp_env_decay", 127, 0),
+    (35, "amp_env_sustain", 127, 127),
+    (36, "amp_env_release", 127, 8),
     (37, "lfo1_rate", 150, 0),
-    (38, "lfo1_waveform", 4, 0),
-    (39, "lfo1_depth", 127, 0),
+    (38, "lfo1_shape", 4, 0),
+    (39, "lfo1_amount", 127, 0),
     (40, "lfo1_destination", 52, 0),
     (41, "lfo1_clock_sync", 1, 0),
-    (99, "osc1_note_reset", 1, 1),
+    (42, "lfo2_rate", 150, 0),
+    (43, "lfo2_shape", 4, 0),
+    (44, "lfo2_amount", 127, 0),
+    (45, "lfo2_destination", 52, 0),
+    (46, "lfo2_clock_sync", 1, 0),
+    (47, "lfo3_rate", 150, 0),
+    (48, "lfo3_shape", 4, 0),
+    (49, "lfo3_amount", 127, 0),
+    (50, "lfo3_destination", 52, 0),
+    (51, "lfo3_clock_sync", 1, 0),
+    (52, "lfo4_rate", 150, 0),
+    (53, "lfo4_shape", 4, 0),
+    (54, "lfo4_amount", 127, 0),
+    (55, "lfo4_destination", 52, 0),
+    (56, "lfo4_clock_sync", 1, 0),
+    (97, "aux_env_loop", 1, 0),
+    (99, "osc1_note_reset", 1, 0),
     (102, "osc1_shape_mod", 99, 50),
-    (105, "lfo1_key_sync", 1, 1),
+    (103, "osc2_shape_mod", 99, 50),
+    (104, "osc2_note_reset", 1, 0),
+    (105, "lfo1_key_sync", 1, 0),
+    (106, "lfo2_key_sync", 1, 0),
+    (107, "lfo3_key_sync", 1, 0),
+    (108, "lfo4_key_sync", 1, 0),
     (110, "sub_osc_level", 127, 0),
     (111, "glide_enabled", 1, 0),
     (153, "effect_enabled", 1, 0),
+    (155, "effect_mix", 127, 0),
+    (158, "effect_clock_sync", 1, 0),
     (163, "layer_mode", 2, 0),
+    (167, "unison_detune", 16, 0),
     (168, "unison_enabled", 1, 0),
+    (169, "unison_mode", 16, 0),
+    (170, "key_mode", 5, 2),
     (172, "arp_enabled", 1, 0),
+    (178, "arp_relatch", 1, 0),
     (180, "sequencer_running", 1, 0),
-    (4190, "edit_layer", 1, 0),
+    (181, "sequencer_recording", 1, 0),
 ];
 
-pub struct Rev2V1 {
+struct Rev2Target {
     channel: MidiChannel,
+    osc_shapes: [u16; 2],
 }
 
-impl Rev2V1 {
-    pub fn new(channel: MidiChannel) -> Self {
-        Self { channel }
+impl Rev2Target {
+    fn new(channel: MidiChannel) -> Self {
+        Self {
+            channel,
+            osc_shapes: [SHAPE_SAW, SHAPE_SAW],
+        }
+    }
+
+    fn lookup(semantic: &str) -> Result<(u16, u16), TargetError> {
+        MAPPING_ROWS
+            .iter()
+            .find(|(_, name, _, _)| *name == semantic)
+            .map(|(nrpn, _, _, neutral)| (*nrpn, *neutral))
+            .ok_or_else(|| TargetError::Message(format!("missing Rev2 mapping for {semantic}")))
     }
 
     fn nrpn(
@@ -226,414 +146,836 @@ impl Rev2V1 {
         semantic: &str,
         value: u16,
     ) -> Result<(), TargetError> {
-        let (number, _, maximum, _) = mapping(semantic)?;
-        send_nrpn(midi, self.channel, number, value.min(maximum))
-    }
-}
-
-pub fn descriptor() -> TargetDescriptor {
-    let control_fingerprint = fingerprint_nrpn_mapping_table(MAPPING_ROWS);
-    let mut reset_contract = format!(
-        "controls={control_fingerprint}\nlayers=0,2048\nmaster_cc7=110\nperformance=cc1:0,cc2:0,cc4:0,cc11:127,channel_pressure:0,pitch_bend:8192"
-    );
-    for (number, value) in LAYER_RESET_VALUES {
-        reset_contract.push_str(&format!("\n{number}={value}"));
-    }
-    TargetDescriptor {
-        id: TARGET_ID.to_string(),
-        revision: TARGET_REVISION.to_string(),
-        adapter_revision: ADAPTER_REVISION.to_string(),
-        mapping_fingerprint: sha256_bytes(reset_contract.as_bytes()),
-    }
-}
-
-impl SynthTarget for Rev2V1 {
-    fn descriptor(&self) -> TargetDescriptor {
-        descriptor()
+        let (parameter, _) = Self::lookup(semantic)?;
+        send_nrpn(midi, self.channel, parameter, value)
     }
 
-    fn capabilities(&self) -> TargetCapabilities {
-        TargetCapabilities {
-            oscillators: vec![OscillatorId::One],
-            waveforms: vec![
-                OscillatorWaveform::Saw,
-                OscillatorWaveform::Triangle,
-                OscillatorWaveform::Pulse,
-            ],
-            min_midi_note: MidiNote::try_new(0).expect("valid"),
-            max_midi_note: MidiNote::try_new(127).expect("valid"),
-            supports_silence: true,
-            pitch_control: true,
-            pulse_width_sweep: Some((
-                UnitInterval::try_new(0.0).expect("valid"),
-                UnitInterval::try_new(1.0).expect("valid"),
-            )),
-            filter_control: true,
-            amplifier_envelope_control: true,
-            filter_envelope_control: true,
-            lfo_control: true,
+    fn neutral(&self, midi: &mut dyn MidiTransport, semantic: &str) -> Result<(), TargetError> {
+        let (parameter, value) = Self::lookup(semantic)?;
+        send_nrpn(midi, self.channel, parameter, value)
+    }
+
+    fn reset_state(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        send_cc(midi, self.channel, ALL_NOTES_OFF_CC, 0)?;
+        send_cc(midi, self.channel, DAMPER_CC, 0)?;
+        send_cc(midi, self.channel, MOD_WHEEL_CC, 0)?;
+        midi.send(&[0xE0 | (self.channel.get() - 1), 0, 64])?;
+        for semantic in [
+            "osc1_frequency",
+            "osc1_fine_tune",
+            "osc1_shape",
+            "osc1_glide",
+            "osc1_keyboard",
+            "osc2_frequency",
+            "osc2_fine_tune",
+            "osc2_shape",
+            "osc2_glide",
+            "osc2_keyboard",
+            "hard_sync",
+            "glide_mode",
+            "osc_slop",
+            "osc_mix",
+            "noise_level",
+            "filter_cutoff",
+            "filter_resonance",
+            "filter_key_track",
+            "filter_audio_mod",
+            "filter_poles",
+            "filter_env_amount",
+            "filter_velocity",
+            "filter_env_delay",
+            "filter_env_attack",
+            "filter_env_decay",
+            "filter_env_sustain",
+            "filter_env_release",
+            "pan_spread",
+            "program_volume",
+            "amp_env_amount",
+            "amp_velocity",
+            "amp_env_delay",
+            "amp_env_attack",
+            "amp_env_decay",
+            "amp_env_sustain",
+            "amp_env_release",
+            "aux_env_loop",
+            "osc1_note_reset",
+            "osc1_shape_mod",
+            "osc2_shape_mod",
+            "osc2_note_reset",
+            "sub_osc_level",
+            "glide_enabled",
+            "effect_enabled",
+            "effect_mix",
+            "effect_clock_sync",
+            "layer_mode",
+            "unison_detune",
+            "unison_enabled",
+            "unison_mode",
+            "key_mode",
+            "arp_enabled",
+            "arp_relatch",
+            "sequencer_running",
+            "sequencer_recording",
+        ] {
+            self.neutral(midi, semantic)?;
         }
-    }
-
-    fn audio_requirements(&self) -> AudioRequirements {
-        AudioRequirements {
-            required_sample_rate_hz: Some(96_000),
-            require_native_float32: true,
-        }
-    }
-
-    fn reset(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
-        self.panic(midi)?;
-
-        // Clear live performance sources as well as their patch routings. A
-        // held pitch wheel or controller value otherwise survives program
-        // changes and can invalidate pitch/amplitude measurements.
-        send_cc(midi, self.channel, 1, 0)?; // modulation wheel
-        send_cc(midi, self.channel, 2, 0)?; // breath
-        send_cc(midi, self.channel, 4, 0)?; // foot controller
-        send_cc(midi, self.channel, 7, 110)?; // stable nominal master level
-        send_cc(midi, self.channel, 11, 127)?; // expression unity
-        midi.send(&[0xD0 | (self.channel.get() - 1), 0])?; // channel pressure
-        midi.send(&[0xE0 | (self.channel.get() - 1), 0, 64])?; // pitch bend centre
-
-        // Program-global topology first, then every live voice control on both
-        // layers. Explicit +2048 addressing does not depend on the currently
-        // selected edit layer.
-        send_nrpn(midi, self.channel, 163, 0)?; // Normal (not Stack/Split)
-        send_nrpn(midi, self.channel, 171, 60)?; // deterministic split point
-        for layer_offset in [0, LAYER_B_NRPN_OFFSET] {
-            for &(number, value) in LAYER_RESET_VALUES {
-                send_nrpn(midi, self.channel, number + layer_offset, value)?;
+        for lfo in 1..=4 {
+            for suffix in [
+                "rate",
+                "shape",
+                "amount",
+                "destination",
+                "clock_sync",
+                "key_sync",
+            ] {
+                self.neutral(midi, &format!("lfo{lfo}_{suffix}"))?;
             }
         }
-        send_nrpn(midi, self.channel, 4190, 0)?; // leave Layer A selected
+        for route in 0..8u16 {
+            let base = 65 + route * 3;
+            send_nrpn(midi, self.channel, base, 0)?;
+            send_nrpn(midi, self.channel, base + 1, 127)?;
+            send_nrpn(midi, self.channel, base + 2, 0)?;
+        }
+        for (amount, destination) in [(116, 117), (118, 119), (120, 121), (122, 123)] {
+            send_nrpn(midi, self.channel, amount, 127)?;
+            send_nrpn(midi, self.channel, destination, 0)?;
+        }
+        send_nrpn(midi, self.channel, 124, 0)?;
+        send_nrpn(midi, self.channel, 125, 0)?;
+        self.osc_shapes = [SHAPE_SAW, SHAPE_SAW];
+        send_nrpn_reset(midi, self.channel)?;
         midi.flush()?;
         Ok(())
     }
 
-    fn set_parameter(
+    fn apply_setting(
         &mut self,
         midi: &mut dyn MidiTransport,
         setting: &ParameterSetting,
     ) -> Result<(), TargetError> {
         match setting {
             ParameterSetting::OscillatorWaveform {
-                oscillator: OscillatorId::One,
+                oscillator,
                 waveform,
-            } => self.nrpn(midi, "osc1_shape", waveform_raw(*waveform)),
+            } => {
+                let index = usize::from(*oscillator == OscillatorId::Two);
+                let semantic = if index == 0 {
+                    "osc1_shape"
+                } else {
+                    "osc2_shape"
+                };
+                if *waveform == OscillatorWaveform::Noise {
+                    self.nrpn(midi, "osc1_shape", SHAPE_OFF)?;
+                    self.nrpn(midi, "osc2_shape", SHAPE_OFF)?;
+                    self.nrpn(midi, "noise_level", 127)
+                } else {
+                    self.nrpn(midi, "noise_level", 0)?;
+                    let shape = shape_for(*waveform)?;
+                    self.osc_shapes[index] = shape;
+                    self.nrpn(midi, semantic, shape)?;
+                    self.nrpn(
+                        midi,
+                        if index == 0 {
+                            "osc1_shape_mod"
+                        } else {
+                            "osc2_shape_mod"
+                        },
+                        50,
+                    )
+                }
+            }
             ParameterSetting::OscillatorPulseWidth {
-                oscillator: OscillatorId::One,
+                oscillator,
                 normalized,
-            } => self.nrpn(midi, "osc1_shape_mod", unit_to_raw(*normalized, 100)),
+            } => {
+                let semantic = if *oscillator == OscillatorId::One {
+                    "osc1_shape_mod"
+                } else {
+                    "osc2_shape_mod"
+                };
+                self.nrpn(midi, semantic, unit_to_u16(*normalized, 99))
+            }
             ParameterSetting::OscillatorLevel {
-                oscillator: OscillatorId::One,
-                ..
-            } => Ok(()),
-            ParameterSetting::OscillatorTuneSemitones {
-                oscillator: OscillatorId::One,
-                semitones,
-            } => self.nrpn(
-                midi,
-                "osc1_frequency",
-                (24i16 + *semitones).clamp(0, 120) as u16,
-            ),
-            ParameterSetting::OscillatorFineTune {
-                oscillator: OscillatorId::One,
+                oscillator,
                 normalized,
-            } => self.nrpn(midi, "osc1_fine_tune", bipolar_to_raw(*normalized, 100)),
+            } => {
+                let index = usize::from(*oscillator == OscillatorId::Two);
+                let semantic = if index == 0 {
+                    "osc1_shape"
+                } else {
+                    "osc2_shape"
+                };
+                let shape = if normalized.get() <= 0.0 {
+                    SHAPE_OFF
+                } else {
+                    self.osc_shapes[index]
+                };
+                self.nrpn(midi, semantic, shape)
+            }
+            ParameterSetting::OscillatorMix(normalized) => {
+                self.nrpn(midi, "osc_mix", u16::from(unit_to_cc(*normalized)))
+            }
+            ParameterSetting::OscillatorTuneSemitones {
+                oscillator,
+                semitones,
+            } => {
+                let semantic = if *oscillator == OscillatorId::One {
+                    "osc1_frequency"
+                } else {
+                    "osc2_frequency"
+                };
+                self.nrpn(
+                    midi,
+                    semantic,
+                    (24i32 + i32::from(*semitones)).clamp(0, 120) as u16,
+                )
+            }
+            ParameterSetting::OscillatorFineTune {
+                oscillator,
+                normalized,
+            } => {
+                let semantic = if *oscillator == OscillatorId::One {
+                    "osc1_fine_tune"
+                } else {
+                    "osc2_fine_tune"
+                };
+                self.nrpn(midi, semantic, bipolar_raw(normalized.get(), 100, 50))
+            }
             ParameterSetting::OscillatorKeyboardTracking {
-                oscillator: OscillatorId::One,
+                oscillator,
                 enabled,
-            } => self.nrpn(midi, "osc1_keyboard", u16::from(*enabled)),
-            ParameterSetting::NoiseLevel(value) => {
-                self.nrpn(midi, "noise_level", unit_to_raw(*value, 127))
-            }
-            ParameterSetting::FilterCutoffNormalized(value) => {
-                self.nrpn(midi, "filter_cutoff", unit_to_raw(*value, 164))
-            }
-            ParameterSetting::FilterResonance(value) => {
-                self.nrpn(midi, "filter_resonance", unit_to_raw(*value, 127))
-            }
-            ParameterSetting::FilterEnvelopeAmount(value) => {
-                self.nrpn(midi, "filter_envelope_amount", bipolar_to_raw(*value, 254))
-            }
-            ParameterSetting::AmplifierEnvelope(envelope) => {
-                self.nrpn(midi, "amp_attack", unit_to_raw(envelope.attack, 127))?;
-                self.nrpn(midi, "amp_decay", unit_to_raw(envelope.decay, 127))?;
-                self.nrpn(midi, "amp_sustain", unit_to_raw(envelope.sustain, 127))?;
-                self.nrpn(midi, "amp_release", unit_to_raw(envelope.release, 127))
-            }
-            ParameterSetting::FilterEnvelope(envelope) => {
-                self.nrpn(midi, "filter_attack", unit_to_raw(envelope.attack, 127))?;
-                self.nrpn(midi, "filter_decay", unit_to_raw(envelope.decay, 127))?;
-                self.nrpn(midi, "filter_sustain", unit_to_raw(envelope.sustain, 127))?;
-                self.nrpn(midi, "filter_release", unit_to_raw(envelope.release, 127))
-            }
-            ParameterSetting::UnisonEnabled(enabled) => {
-                self.nrpn(midi, "unison_enabled", u16::from(*enabled))
+            } => {
+                let semantic = if *oscillator == OscillatorId::One {
+                    "osc1_keyboard"
+                } else {
+                    "osc2_keyboard"
+                };
+                self.nrpn(midi, semantic, u16::from(*enabled))
             }
             ParameterSetting::OscillatorSyncEnabled(enabled) => {
                 self.nrpn(midi, "hard_sync", u16::from(*enabled))
             }
-            ParameterSetting::VoiceDispersion(value) => {
-                self.nrpn(midi, "oscillator_slop", unit_to_raw(*value, 127))
+            ParameterSetting::OscillatorSlop { normalized, .. }
+            | ParameterSetting::VoiceDispersion(normalized) => {
+                self.nrpn(midi, "osc_slop", u16::from(unit_to_cc(*normalized)))
             }
-            ParameterSetting::MasterLevel(value) => {
-                send_cc(midi, self.channel, 7, unit_to_raw(*value, 127) as u8)
+            ParameterSetting::NoiseLevel(normalized) => {
+                self.nrpn(midi, "noise_level", u16::from(unit_to_cc(*normalized)))
             }
-            ParameterSetting::LfoRate {
-                lfo: LfoId::One,
-                normalized,
-            } => self.nrpn(midi, "lfo1_rate", unit_to_raw(*normalized, 150)),
-            ParameterSetting::LfoDepth {
-                lfo: LfoId::One,
-                normalized,
-            } => self.nrpn(midi, "lfo1_depth", unit_to_raw(*normalized, 127)),
-            ParameterSetting::LfoDestination {
-                lfo: LfoId::One,
+            ParameterSetting::FilterCutoffNormalized(normalized) => {
+                self.nrpn(midi, "filter_cutoff", unit_to_u16(*normalized, 164))
+            }
+            ParameterSetting::FilterResonance(normalized) => {
+                self.nrpn(midi, "filter_resonance", u16::from(unit_to_cc(*normalized)))
+            }
+            ParameterSetting::FilterPoles(poles) => {
+                self.nrpn(midi, "filter_poles", u16::from(*poles == FilterPoles::Four))
+            }
+            ParameterSetting::FilterSelection(FilterId::One) => Ok(()),
+            ParameterSetting::FilterEnvelopeAmount(amount) => self.nrpn(
+                midi,
+                "filter_env_amount",
+                bipolar_raw(amount.get(), 254, 127),
+            ),
+            ParameterSetting::AmplifierEnvelope(env) => {
+                self.nrpn(midi, "amp_env_attack", unit_to_u16(env.attack, 127))?;
+                self.nrpn(midi, "amp_env_decay", unit_to_u16(env.decay, 127))?;
+                self.nrpn(midi, "amp_env_sustain", unit_to_u16(env.sustain, 127))?;
+                self.nrpn(midi, "amp_env_release", unit_to_u16(env.release, 127))
+            }
+            ParameterSetting::FilterEnvelope(env) => {
+                self.nrpn(midi, "filter_env_attack", unit_to_u16(env.attack, 127))?;
+                self.nrpn(midi, "filter_env_decay", unit_to_u16(env.decay, 127))?;
+                self.nrpn(midi, "filter_env_sustain", unit_to_u16(env.sustain, 127))?;
+                self.nrpn(midi, "filter_env_release", unit_to_u16(env.release, 127))
+            }
+            ParameterSetting::UnisonEnabled(enabled) => {
+                self.nrpn(midi, "unison_enabled", u16::from(*enabled))
+            }
+            ParameterSetting::MasterLevel(normalized) => {
+                send_cc(midi, self.channel, 7, unit_to_cc(*normalized))
+            }
+            ParameterSetting::ProgramLevel(normalized) => {
+                self.nrpn(midi, "program_volume", u16::from(unit_to_cc(*normalized)))
+            }
+            ParameterSetting::LfoDepth { .. } | ParameterSetting::LfoDestination { .. } => {
+                Err(TargetError::UnsupportedParameter(
+                    "legacy LFO setting; use LfoModulation with the current adapter",
+                ))
+            }
+            ParameterSetting::LfoRate { lfo, normalized } => self.nrpn(
+                midi,
+                &format!("lfo{}_rate", lfo.get()),
+                unit_to_u16(*normalized, 150),
+            ),
+            ParameterSetting::LfoModulation {
+                lfo,
                 destination,
+                amount,
             } => {
-                let raw = match destination {
+                let dest = match destination {
+                    LfoDestination::OscillatorFrequency {
+                        oscillator: OscillatorId::One,
+                    } => 1,
+                    LfoDestination::OscillatorFrequency {
+                        oscillator: OscillatorId::Two,
+                    } => 2,
+                    LfoDestination::FilterCutoff => 10,
                     LfoDestination::Off => 0,
                     LfoDestination::Pitch => 3,
-                    LfoDestination::FilterCutoff => 9,
-                    LfoDestination::PulseWidth => 8,
+                    LfoDestination::PulseWidth => 7,
                 };
-                self.nrpn(midi, "lfo1_destination", raw)
+                self.nrpn(midi, &format!("lfo{}_destination", lfo.get()), dest)?;
+                self.nrpn(
+                    midi,
+                    &format!("lfo{}_amount", lfo.get()),
+                    u16::from(unit_to_cc(*amount)),
+                )
             }
-            _ => Err(TargetError::UnsupportedParameter(
-                "parameter unsupported by rev2-v1",
+            ParameterSetting::OscillatorLowFrequencyMode { .. }
+            | ParameterSetting::DriveAmount(_)
+            | ParameterSetting::FilterSelection(FilterId::Two)
+            | ParameterSetting::Filter2CutoffNormalized(_)
+            | ParameterSetting::Filter2Resonance(_)
+            | ParameterSetting::Filter2Mode(_)
+            | ParameterSetting::Filter2BandPass(_) => Err(TargetError::UnsupportedParameter(
+                "parameter is not available on rev2-v1",
             )),
         }
     }
+}
 
-    fn note_on(
-        &mut self,
-        midi: &mut dyn MidiTransport,
-        note: MidiNote,
-        velocity: MidiVelocity,
-    ) -> Result<(), TargetError> {
-        midi.send(&[note_on_status(self.channel), note.get(), velocity.get()])?;
-        Ok(())
+pub struct Rev2V1(Rev2Target);
+pub struct Rev2EmulationV1(Rev2Target);
+
+impl Rev2V1 {
+    pub fn new(channel: MidiChannel) -> Self {
+        Self(Rev2Target::new(channel))
     }
-
-    fn note_off(
-        &mut self,
-        midi: &mut dyn MidiTransport,
-        note: MidiNote,
-    ) -> Result<(), TargetError> {
-        midi.send(&[note_off_status(self.channel), note.get(), 0])?;
-        Ok(())
-    }
-
-    fn panic(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
-        send_cc(midi, self.channel, 123, 0)?;
-        send_cc(midi, self.channel, 64, 0)?;
-        midi.flush()?;
-        Ok(())
-    }
-
-    fn prepare_session(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
-        self.panic(midi)?;
-        for note in 0u8..=127 {
-            midi.send(&[note_off_status(self.channel), note, 0])?;
-        }
-        send_cc(midi, self.channel, 100, 127)?;
-        send_cc(midi, self.channel, 101, 127)?;
-        midi.flush()?;
-        Ok(())
-    }
-
-    fn settle_policy(&self) -> SettlePolicy {
-        SettlePolicy {
-            reset_settle: DurationSecs::try_new(0.250).expect("valid"),
-            parameter_settle: DurationSecs::try_new(0.050).expect("valid"),
-        }
+}
+impl Rev2EmulationV1 {
+    pub fn new(channel: MidiChannel) -> Self {
+        Self(Rev2Target::new(channel))
     }
 }
 
-fn mapping(semantic: &str) -> Result<(u16, &'static str, u16, u16), TargetError> {
+pub fn descriptor() -> TargetDescriptor {
+    target_descriptor(TARGET_ID, TARGET_REVISION)
+}
+pub fn emulation_descriptor() -> TargetDescriptor {
+    target_descriptor(EMULATION_TARGET_ID, EMULATION_TARGET_REVISION)
+}
+fn target_descriptor(id: &str, revision: &str) -> TargetDescriptor {
+    TargetDescriptor {
+        id: id.to_string(),
+        revision: revision.to_string(),
+        adapter_revision: ADAPTER_REVISION.to_string(),
+        mapping_fingerprint: mapping_fingerprint(),
+    }
+}
+pub fn mapping_fingerprint() -> String {
+    fingerprint_nrpn_mapping_table(MAPPING_ROWS)
+}
+pub fn mapping_rows() -> &'static [(u16, &'static str, u16, u16)] {
     MAPPING_ROWS
-        .iter()
-        .copied()
-        .find(|(_, name, _, _)| *name == semantic)
-        .ok_or_else(|| TargetError::Message(format!("missing Rev2 mapping for {semantic}")))
+}
+pub fn capabilities() -> TargetCapabilities {
+    TargetCapabilities {
+        oscillators: vec![OscillatorId::One, OscillatorId::Two],
+        waveforms: vec![
+            OscillatorWaveform::Saw,
+            OscillatorWaveform::Triangle,
+            OscillatorWaveform::Pulse,
+            OscillatorWaveform::Noise,
+        ],
+        min_midi_note: MidiNote::try_new(0).expect("valid"),
+        max_midi_note: MidiNote::try_new(127).expect("valid"),
+        supports_silence: true,
+        pitch_control: true,
+        pulse_width_sweep: Some((
+            crate::domain::UnitInterval::try_new(0.0).expect("valid"),
+            crate::domain::UnitInterval::try_new(1.0).expect("valid"),
+        )),
+        filter_control: true,
+        amplifier_envelope_control: true,
+        filter_envelope_control: true,
+        lfo_control: true,
+        lfo_count: 4,
+        supports_slop: true,
+        supports_drive: false,
+        has_resonant_filter: true,
+        filter_topologies: vec![FilterTopology::LowPass2Pole, FilterTopology::LowPass4Pole],
+        has_filter2: false,
+        slop_scope: Some(SlopScope::Global),
+        supports_level_nonlinearity: true,
+        supports_oscillator_mix: true,
+        supported_voice_counts: vec![8, 16],
+        preferred_capture_oscillator: Some(OscillatorId::One),
+        recommended_settle: DurationSecs::try_new(0.350).expect("valid"),
+    }
 }
 
-fn waveform_raw(waveform: OscillatorWaveform) -> u16 {
+pub fn parse_inquiry_response(bytes: &[u8]) -> Result<String, TargetError> {
+    if bytes.len() < 12
+        || bytes[0] != 0xF0
+        || bytes[1] != 0x7E
+        || bytes[3] != 0x06
+        || bytes[4] != 0x02
+        || bytes.last() != Some(&0xF7)
+    {
+        return Err(TargetError::Message(
+            "response is not a universal device inquiry reply".to_string(),
+        ));
+    }
+    if bytes[5] != DSI_MANUFACTURER_ID {
+        return Err(TargetError::Message(
+            "unit is not DSI/Sequential".to_string(),
+        ));
+    }
+    if bytes[6] != REV2_FAMILY_LSB || bytes[7] != REV2_FAMILY_MSB {
+        return Err(TargetError::Message(
+            "unit is not a Prophet Rev2".to_string(),
+        ));
+    }
+    let version = bytes[10];
+    Ok(format!(
+        "Prophet Rev2 OS {}.{}",
+        version & 0x0F,
+        (version >> 4) & 0x07
+    ))
+}
+
+fn shape_for(waveform: OscillatorWaveform) -> Result<u16, TargetError> {
     match waveform {
-        OscillatorWaveform::Saw => 1,
-        OscillatorWaveform::Triangle => 3,
-        OscillatorWaveform::Pulse => 4,
+        OscillatorWaveform::Saw => Ok(SHAPE_SAW),
+        OscillatorWaveform::Triangle => Ok(SHAPE_TRIANGLE),
+        OscillatorWaveform::Pulse => Ok(SHAPE_PULSE),
+        OscillatorWaveform::Noise => Err(TargetError::UnsupportedParameter(
+            "noise uses the dedicated Rev2 noise source",
+        )),
     }
+}
+fn unit_to_u16(value: UnitInterval, maximum: u16) -> u16 {
+    (f64::from(value.get()) * f64::from(maximum)).round() as u16
+}
+fn bipolar_raw(value: f32, span: u16, center: u16) -> u16 {
+    (f64::from(center) + f64::from(value) * f64::from(span) / 2.0)
+        .round()
+        .clamp(0.0, f64::from(span)) as u16
 }
 
-pub fn native_value(setting: &ParameterSetting) -> Option<u16> {
-    match setting {
-        ParameterSetting::OscillatorPulseWidth { normalized, .. } => {
-            Some(unit_to_raw(*normalized, 100))
-        }
-        ParameterSetting::OscillatorTuneSemitones { semitones, .. } => {
-            Some((24i16 + *semitones).clamp(0, 120) as u16)
-        }
-        ParameterSetting::OscillatorFineTune { normalized, .. } => {
-            Some(bipolar_to_raw(*normalized, 100))
-        }
-        ParameterSetting::NoiseLevel(value) | ParameterSetting::FilterResonance(value) => {
-            Some(unit_to_raw(*value, 127))
-        }
-        ParameterSetting::FilterCutoffNormalized(value) => Some(unit_to_raw(*value, 164)),
-        ParameterSetting::FilterEnvelopeAmount(value) => Some(bipolar_to_raw(*value, 254)),
-        ParameterSetting::LfoRate { normalized, .. } => Some(unit_to_raw(*normalized, 150)),
-        ParameterSetting::LfoDepth { normalized, .. } => Some(unit_to_raw(*normalized, 127)),
-        _ => None,
+fn setup_steps(channel: MidiChannel, emulation: bool) -> Vec<OperatorSetupStep> {
+    if emulation {
+        return vec![OperatorSetupStep { id: "synth_app_routing".to_string(), title: "Route synth-capture MIDI to synth-app and synth-app audio back at 96 kHz".to_string(), instructions: "Use the production/default oscillator and filter configuration; record the app commit and audio/MIDI device names.".to_string() }];
     }
+    vec![
+        OperatorSetupStep { id: "rev2_identity".to_string(), title: "Record keyboard/desktop model, 8/16 voice count, serial, OS, and calibration state".to_string(), instructions: String::new() },
+        OperatorSetupStep { id: "midi_nrpn".to_string(), title: format!("Set MIDI Param Receive = NRPN and MIDI channel = {}", channel.get()), instructions: "Select the same physical MIDI/USB path for SysEx.".to_string() },
+        OperatorSetupStep { id: "capture_state".to_string(), title: "Use 12-TET, centered wheels, mono output, and fixed gain".to_string(), instructions: "Connect the left/mono output. Disable alternate tuning and do not change gain mid-profile.".to_string() },
+        OperatorSetupStep { id: "warm_up".to_string(), title: "Warm up for at least 30 minutes".to_string(), instructions: String::new() },
+    ]
 }
+
+macro_rules! impl_rev2_target {
+    ($type:ty, $descriptor:expr, $emulation:expr) => {
+        impl SynthTarget for $type {
+            fn descriptor(&self) -> TargetDescriptor {
+                $descriptor
+            }
+            fn capabilities(&self) -> TargetCapabilities {
+                capabilities()
+            }
+            fn audio_requirements(&self) -> AudioRequirements {
+                AudioRequirements {
+                    required_sample_rate_hz: Some(REQUIRED_SAMPLE_RATE_HZ),
+                    require_native_float32: true,
+                }
+            }
+            fn operator_setup_steps(&self) -> Vec<OperatorSetupStep> {
+                setup_steps(self.0.channel, $emulation)
+            }
+            fn reset(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+                self.0.reset_state(midi)
+            }
+            fn set_parameter(
+                &mut self,
+                midi: &mut dyn MidiTransport,
+                setting: &ParameterSetting,
+            ) -> Result<(), TargetError> {
+                self.0.apply_setting(midi, setting)
+            }
+            fn note_on(
+                &mut self,
+                midi: &mut dyn MidiTransport,
+                note: MidiNote,
+                velocity: MidiVelocity,
+            ) -> Result<(), TargetError> {
+                midi.send(&[note_on_status(self.0.channel), note.get(), velocity.get()])?;
+                Ok(())
+            }
+            fn note_off(
+                &mut self,
+                midi: &mut dyn MidiTransport,
+                note: MidiNote,
+            ) -> Result<(), TargetError> {
+                midi.send(&[note_off_status(self.0.channel), note.get(), 0])?;
+                Ok(())
+            }
+            fn panic(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+                send_cc(midi, self.0.channel, ALL_NOTES_OFF_CC, 0)?;
+                send_cc(midi, self.0.channel, DAMPER_CC, 0)?;
+                midi.flush()?;
+                Ok(())
+            }
+            fn settle_policy(&self) -> SettlePolicy {
+                SettlePolicy {
+                    reset_settle: DurationSecs::try_new(0.5).expect("valid"),
+                    parameter_settle: DurationSecs::try_new(0.25).expect("valid"),
+                }
+            }
+            fn identity_probe_label(&self) -> Option<&'static str> {
+                if $emulation {
+                    None
+                } else {
+                    Some("device-inquiry")
+                }
+            }
+            fn verify_identity(
+                &mut self,
+                midi: &mut dyn MidiTransport,
+                input: Option<&mut dyn MidiReceiver>,
+            ) -> Result<String, TargetError> {
+                if $emulation {
+                    return Ok("synth-app emulation (identity intentionally skipped)".to_string());
+                }
+                let input = input.ok_or_else(|| {
+                    TargetError::Message(
+                        "rev2-v1 identity probe requires --midi-input-port".to_string(),
+                    )
+                })?;
+                midi.send(&INQUIRY_REQUEST)?;
+                midi.flush()?;
+                let response = receive_sysex_message(input, INQUIRY_TIMEOUT)?.ok_or_else(|| {
+                    TargetError::Message("no device inquiry response".to_string())
+                })?;
+                parse_inquiry_response(&response)
+            }
+        }
+    };
+}
+impl_rev2_target!(Rev2V1, descriptor(), false);
+impl_rev2_target!(Rev2EmulationV1, emulation_descriptor(), true);
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use super::*;
+    use crate::midi::{FakeMidiTransport, TranscriptTransport};
 
-    use crate::{
-        domain::{MidiChannel, OscillatorId, OscillatorWaveform, ParameterSetting},
-        midi::FakeMidiTransport,
-        targets::{SynthTarget, rev2_v1::Rev2V1},
-    };
+    fn channel() -> MidiChannel {
+        MidiChannel::try_new(1).unwrap()
+    }
+    fn contains_nrpn(sent: &[Vec<u8>], parameter: u16, value: u16) -> bool {
+        sent.windows(4).any(|w| {
+            w == [
+                vec![0xB0, 99, (parameter >> 7) as u8],
+                vec![0xB0, 98, (parameter & 0x7f) as u8],
+                vec![0xB0, 6, (value >> 7) as u8],
+                vec![0xB0, 38, (value & 0x7f) as u8],
+            ]
+        })
+    }
 
     #[test]
-    fn sends_complete_nrpn_sequence_for_waveform() {
-        let mut target = Rev2V1::new(MidiChannel::try_new(1).unwrap());
+    fn descriptors_share_mapping_but_not_identity() {
+        assert_eq!(
+            descriptor().mapping_fingerprint,
+            emulation_descriptor().mapping_fingerprint
+        );
+        assert_ne!(descriptor().id, emulation_descriptor().id);
+        assert_eq!(capabilities().supported_voice_counts, vec![8, 16]);
+    }
+
+    #[test]
+    fn reset_is_layer_a_mono_and_ends_with_nrpn_reset() {
+        let mut target = Rev2V1::new(channel());
+        let mut midi = FakeMidiTransport::default();
+        target.reset(&mut midi).unwrap();
+        assert!(contains_nrpn(&midi.sent, 2, SHAPE_SAW));
+        assert!(contains_nrpn(&midi.sent, 0, 24));
+        assert!(contains_nrpn(&midi.sent, 5, 24));
+        assert!(contains_nrpn(&midi.sent, 7, SHAPE_OFF));
+        assert!(contains_nrpn(&midi.sent, 19, 1));
+        assert!(contains_nrpn(&midi.sent, 163, 0));
+        assert!(contains_nrpn(&midi.sent, 168, 0));
+        assert!(midi.sent.contains(&vec![0xB0, MOD_WHEEL_CC, 0]));
+        assert!(midi.sent.contains(&vec![0xE0, 0, 64]));
+        assert_eq!(
+            &midi.sent[midi.sent.len() - 2..],
+            &[vec![0xB0, 101, 127], vec![0xB0, 100, 127]]
+        );
+    }
+
+    #[test]
+    fn hardware_identity_accepts_rev2_and_emulation_skips_probe() {
+        assert_eq!(
+            parse_inquiry_response(&[
+                0xF0, 0x7E, 0x7F, 0x06, 0x02, 0x01, 0x2F, 0x01, 0, 0, 0x12, 0xF7
+            ])
+            .unwrap(),
+            "Prophet Rev2 OS 2.1"
+        );
+        assert!(
+            parse_inquiry_response(&[
+                0xF0, 0x7E, 0x7F, 0x06, 0x02, 0x01, 0x2C, 0x01, 0, 0, 0x12, 0xF7
+            ])
+            .is_err()
+        );
+        assert_eq!(
+            Rev2V1::new(channel()).identity_probe_label(),
+            Some("device-inquiry")
+        );
+        assert_eq!(Rev2EmulationV1::new(channel()).identity_probe_label(), None);
+    }
+
+    #[test]
+    fn settings_emit_rev2_nrpn_values() {
+        let mut target = Rev2V1::new(channel());
+        let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
+        target
+            .set_parameter(&mut midi, &ParameterSetting::FilterPoles(FilterPoles::Two))
+            .unwrap();
+        target
+            .set_parameter(
+                &mut midi,
+                &ParameterSetting::ProgramLevel(UnitInterval::try_new(0.5).unwrap()),
+            )
+            .unwrap();
+        target
+            .set_parameter(
+                &mut midi,
+                &ParameterSetting::OscillatorTuneSemitones {
+                    oscillator: OscillatorId::One,
+                    semitones: 0,
+                },
+            )
+            .unwrap();
+        target
+            .set_parameter(
+                &mut midi,
+                &ParameterSetting::VoiceDispersion(UnitInterval::try_new(1.0).unwrap()),
+            )
+            .unwrap();
+        let (midi, _) = midi.into_inner();
+        assert!(contains_nrpn(&midi.sent, 19, 0));
+        assert!(contains_nrpn(&midi.sent, 29, 64));
+        assert!(contains_nrpn(&midi.sent, 12, 127));
+        assert!(contains_nrpn(&midi.sent, 0, 24));
+    }
+
+    #[test]
+    fn classic_waveforms_select_the_intended_synth_app_waveforms() {
+        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+
+        for (oscillator, parameter, enabled, waveform_param) in [
+            (
+                OscillatorId::One,
+                2,
+                ParamId::Osc1Enabled,
+                ParamId::Osc1Waveform,
+            ),
+            (
+                OscillatorId::Two,
+                7,
+                ParamId::Osc2Enabled,
+                ParamId::Osc2Waveform,
+            ),
+        ] {
+            for (waveform, raw, waveform_index) in [
+                (OscillatorWaveform::Saw, SHAPE_SAW, 0.0),
+                (OscillatorWaveform::Triangle, SHAPE_TRIANGLE, 2.0),
+                (OscillatorWaveform::Pulse, SHAPE_PULSE, 3.0),
+            ] {
+                let mut target = Rev2V1::new(channel());
+                let mut midi = FakeMidiTransport::default();
+                target
+                    .set_parameter(
+                        &mut midi,
+                        &ParameterSetting::OscillatorWaveform {
+                            oscillator,
+                            waveform,
+                        },
+                    )
+                    .unwrap();
+                assert!(contains_nrpn(&midi.sent, parameter, raw));
+
+                let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+                let mut updates = Vec::new();
+                for message in midi.sent {
+                    decoder
+                        .control_change(0, message[1], message[2], |update| updates.push(update));
+                }
+                assert!(updates.iter().any(|update| matches!(
+                    update,
+                    MidiUpdate::Param { param, value, .. }
+                    if *param == enabled && *value == 1.0
+                )));
+                assert!(updates.iter().any(|update| matches!(
+                    update,
+                    MidiUpdate::Param { param, value, .. }
+                    if *param == waveform_param && *value == waveform_index
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn pulse_width_sweeps_both_sides_of_square_in_synth_app_decoder() {
+        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+
+        for (oscillator, number, param) in [
+            (OscillatorId::One, 102, ParamId::Osc1ShapeMod),
+            (OscillatorId::Two, 103, ParamId::Osc2ShapeMod),
+        ] {
+            for duty in [0.1_f32, 0.5, 0.9] {
+                let mut target = Rev2V1::new(channel());
+                let mut midi = FakeMidiTransport::default();
+                target
+                    .set_parameter(
+                        &mut midi,
+                        &ParameterSetting::OscillatorPulseWidth {
+                            oscillator,
+                            normalized: UnitInterval::try_new(duty).unwrap(),
+                        },
+                    )
+                    .unwrap();
+                let raw = (duty * 99.0).round() as u16;
+                assert!(contains_nrpn(&midi.sent, number, raw));
+                let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+                let mut decoded = None;
+                for message in midi.sent {
+                    decoder.control_change(0, message[1], message[2], |update| {
+                        if let MidiUpdate::Param {
+                            param: id, value, ..
+                        } = update
+                        {
+                            if id == param {
+                                decoded = Some(value);
+                            }
+                        }
+                    });
+                }
+                let shape = decoded.expect("shape-mod NRPN must reach the app");
+                let actual_duty = synth_core::dsp::analog_oscillator::pulse_width_from_shape(shape);
+                assert!(
+                    (actual_duty - duty).abs() < 0.02,
+                    "{oscillator:?}: {actual_duty} vs {duty}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lfo_rate_fingerprint_range_matches_emitted_rev2_values() {
+        for lfo in 1..=4 {
+            let semantic = format!("lfo{lfo}_rate");
+            assert!(
+                mapping_rows()
+                    .iter()
+                    .any(|row| row.1 == semantic && row.2 == 150)
+            );
+        }
+        let mut target = Rev2V1::new(channel());
         let mut midi = FakeMidiTransport::default();
         target
             .set_parameter(
                 &mut midi,
-                &ParameterSetting::OscillatorWaveform {
-                    oscillator: OscillatorId::One,
-                    waveform: OscillatorWaveform::Pulse,
+                &ParameterSetting::LfoRate {
+                    lfo: crate::domain::LfoId::try_new(1).unwrap(),
+                    normalized: UnitInterval::try_new(1.0).unwrap(),
                 },
             )
             .unwrap();
-        assert_eq!(
-            midi.sent,
-            vec![
-                vec![0xb0, 99, 0],
-                vec![0xb0, 98, 2],
-                vec![0xb0, 6, 0],
-                vec![0xb0, 38, 4]
-            ]
-        );
+        assert!(contains_nrpn(&midi.sent, 37, 150));
     }
 
     #[test]
-    fn zero_coarse_tune_sends_rev2_c2_home() {
-        let mut target = Rev2V1::new(MidiChannel::try_new(1).unwrap());
-        let mut midi = FakeMidiTransport::default();
-        let setting = ParameterSetting::OscillatorTuneSemitones {
-            oscillator: OscillatorId::One,
-            semitones: 0,
-        };
-
-        target.set_parameter(&mut midi, &setting).unwrap();
-
-        assert_eq!(
-            midi.sent,
-            vec![
-                vec![0xb0, 99, 0],
-                vec![0xb0, 98, 0],
-                vec![0xb0, 6, 0],
-                vec![0xb0, 38, 24]
-            ]
-        );
-        assert_eq!(super::native_value(&setting), Some(24));
-    }
-
-    #[test]
-    fn reset_writes_complete_deterministic_state_to_both_layers() {
-        let mut target = Rev2V1::new(MidiChannel::try_new(1).unwrap());
-        let mut midi = FakeMidiTransport::default();
-
-        target.reset(&mut midi).unwrap();
-
-        let writes = nrpn_writes(&midi.sent);
-        assert_eq!(writes.len(), super::LAYER_RESET_VALUES.len() * 2 + 3);
-        let mut by_number = BTreeMap::new();
-        for (number, value) in writes {
-            assert_eq!(
-                by_number.insert(number, value),
-                None,
-                "duplicate NRPN {number}"
-            );
-        }
-
-        assert_eq!(by_number.get(&163), Some(&0));
-        assert_eq!(by_number.get(&171), Some(&60));
-        assert_eq!(by_number.get(&4190), Some(&0));
-        for &(number, value) in super::LAYER_RESET_VALUES {
-            assert_eq!(
-                by_number.get(&number),
-                Some(&value),
-                "Layer A NRPN {number}"
-            );
-            assert_eq!(
-                by_number.get(&(number + super::LAYER_B_NRPN_OFFSET)),
-                Some(&value),
-                "Layer B NRPN {number}"
-            );
-        }
-        assert_eq!(midi.flushed, 2);
-    }
-
-    #[test]
-    fn reset_clears_every_preset_state_that_can_contaminate_pitch_or_level() {
-        let values: BTreeMap<_, _> = super::LAYER_RESET_VALUES.iter().copied().collect();
-
-        // Oscillator 2 is fully neutral/off, including the fine tune that was
-        // inherited from factory program 001 during the failed live doctor.
-        for (number, value) in [(5, 24), (6, 50), (7, 0), (8, 0), (9, 1), (103, 50)] {
-            assert_eq!(values.get(&number), Some(&value));
-        }
-        // Filter FM, velocity sensitivities, and pan spread are disabled.
-        for number in [18, 21, 28, 31] {
-            assert_eq!(values.get(&number), Some(&0));
-        }
-        // All four LFO depths/destinations are off.
-        for number in [39, 40, 44, 45, 49, 50, 54, 55] {
-            assert_eq!(values.get(&number), Some(&0));
-        }
-        // Every free-mod source/destination and dedicated-mod destination is off.
-        for slot_start in (65..=86).step_by(3) {
-            assert_eq!(values.get(&slot_start), Some(&0));
-            assert_eq!(values.get(&(slot_start + 1)), Some(&127));
-            assert_eq!(values.get(&(slot_start + 2)), Some(&0));
-        }
-        for slot_start in (116..=124).step_by(2) {
-            assert_eq!(values.get(&slot_start), Some(&127));
-            assert_eq!(values.get(&(slot_start + 1)), Some(&0));
-        }
-    }
-
-    fn nrpn_writes(messages: &[Vec<u8>]) -> Vec<(u16, u16)> {
-        messages
-            .windows(4)
-            .filter_map(|window| {
-                let [a, b, c, d] = window else { return None };
-                if a.len() == 3
-                    && b.len() == 3
-                    && c.len() == 3
-                    && d.len() == 3
-                    && a[1] == 99
-                    && b[1] == 98
-                    && c[1] == 6
-                    && d[1] == 38
-                {
-                    Some((
-                        (u16::from(a[2]) << 7) | u16::from(b[2]),
-                        (u16::from(c[2]) << 7) | u16::from(d[2]),
-                    ))
-                } else {
-                    None
+    fn every_fingerprinted_nrpn_is_consumed_by_the_synth_app_decoder() {
+        let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+        for &(parameter, semantic, maximum, neutral) in mapping_rows() {
+            for value in [neutral, maximum] {
+                let mut midi = FakeMidiTransport::default();
+                crate::targets::nrpn::send_nrpn(&mut midi, channel(), parameter, value).unwrap();
+                let mut updates = Vec::new();
+                for message in midi.sent {
+                    let consumed = decoder
+                        .control_change(0, message[1], message[2], |update| updates.push(update));
+                    assert!(
+                        consumed,
+                        "synth-app decoder rejected {semantic} NRPN {parameter}"
+                    );
                 }
-            })
-            .collect()
+                assert!(
+                    !updates.is_empty(),
+                    "synth-app decoder emitted no update for {semantic} NRPN {parameter}"
+                );
+                if semantic == "osc1_frequency" && value == neutral {
+                    assert!(updates.iter().any(|update| matches!(
+                        update,
+                        synth_core::midi::rev2::MidiUpdate::Param {
+                            param: synth_core::ParamId::Osc1Frequency,
+                            value,
+                            ..
+                        } if *value == 24.0
+                    )));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn every_rev2_protocol_case_is_accepted_by_hardware_and_emulation_profiles() {
+        let capabilities = capabilities();
+        let mut supported = 0usize;
+        for protocol_id in crate::protocols::registered_protocol_ids() {
+            let protocol = crate::protocols::resolve_protocol(protocol_id).unwrap();
+            if protocol.validate_target(&capabilities).is_err() {
+                assert_eq!(
+                    protocol_id,
+                    crate::protocols::drive_level_v1::DRIVE_LEVEL_V1_ID
+                );
+                continue;
+            }
+            supported += 1;
+            let mut config = protocol.default_config(TARGET_REVISION).unwrap();
+            config.capture_oscillator = OscillatorId::One;
+            for case in protocol
+                .build_cases_for_target(&config, &capabilities)
+                .unwrap()
+            {
+                for hardware in [true, false] {
+                    let mut target: Box<dyn SynthTarget> = if hardware {
+                        Box::new(Rev2V1::new(channel()))
+                    } else {
+                        Box::new(Rev2EmulationV1::new(channel()))
+                    };
+                    let mut midi = FakeMidiTransport::default();
+                    for setting in &case.settings {
+                        target
+                            .set_parameter(&mut midi, setting)
+                            .unwrap_or_else(|error| {
+                                panic!(
+                                    "{protocol_id} case {} rejected {setting:?}: {error}",
+                                    case.id
+                                )
+                            });
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            supported,
+            crate::protocols::registered_protocol_ids().len() - 1
+        );
     }
 }

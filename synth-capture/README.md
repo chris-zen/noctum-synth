@@ -1,15 +1,11 @@
 # synth-capture
 
 Host-only tool that controls an external synth over MIDI, records audio input,
-validates each take, and extracts oscillator, filter, envelope, LFO, and
-control-law measurements. It does not host plugins and does not depend on
-Python at runtime.
+validates each take, and extracts pitch-conditioned cycles for oscillator
+research. It does not host plugins and does not depend on Python at runtime.
 
 **Characterise a synth (end-to-end):**
 [`docs/characterise-a-synth.md`](docs/characterise-a-synth.md)
-
-**Scarce DSI Pro 2 session:**
-[`docs/pro2-v1-session.md`](docs/pro2-v1-session.md)
 
 Build and test with a locked lockfile:
 
@@ -36,7 +32,7 @@ required for the loopback input.
 ```bash
 cargo run --release -p synth-capture --locked -- devices
 cargo run --release -p synth-capture --locked -- new \
-  --project plans/analog-osc/research/captures/prophet5-v1 \
+  --project target/analog-osc/captures/prophet5-v1 \
   --target prophet5-v1 \
   --protocol oscillator-static-v1 \
   --midi-port "IAC Driver Bus 2" \
@@ -45,23 +41,64 @@ cargo run --release -p synth-capture --locked -- new \
   --sample-rate 96000 \
   --plugin-version "3.0.0"
 
-cargo run --release -p synth-capture --locked -- doctor --project plans/analog-osc/research/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- run --project plans/analog-osc/research/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- status --project plans/analog-osc/research/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- verify --project plans/analog-osc/research/captures/prophet5-v1
-cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --failed
-cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --all
-cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --complete
-cargo run --release -p synth-capture --locked -- retry --project plans/analog-osc/research/captures/prophet5-v1 --session session-…
-cargo run --release -p synth-capture --locked -- extract --project plans/analog-osc/research/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- doctor --project target/analog-osc/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- run --project target/analog-osc/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- status --project target/analog-osc/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- verify --project target/analog-osc/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --failed
+cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --all
+cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --complete
+cargo run --release -p synth-capture --locked -- retry --project target/analog-osc/captures/prophet5-v1 --session session-…
+cargo run --release -p synth-capture --locked -- extract --project target/analog-osc/captures/prophet5-v1
+cargo run --release -p synth-capture --locked -- compare \
+  --hardware target/analog-osc/captures/rev2-hardware \
+  --emulator target/analog-osc/captures/rev2-app \
+  --output plans/analog-osc/research/reports
+```
+
+Hardware targets with a device-identity probe (e.g. `pro2-v1`) also need the
+MIDI return path at project creation:
+
+```bash
+cargo run --release -p synth-capture --locked -- new \
+  --project target/analog-osc/captures/pro2-v1 \
+  --target pro2-v1 \
+  --protocol oscillator-static-v1 \
+  --midi-port "Pro 2 MIDI Out" \
+  --midi-input-port "Pro 2 MIDI In" \
+  --audio-device "Scarlett 2i2" \
+  --input-channel 0 \
+  --sample-rate 96000 \
+  --plugin-version "hardware"
 ```
 
 `--dry-run` works on `doctor` and `run` (no ports opened, no audio written).
-`run --dry-run` does not require a prior live doctor record.
+`run --dry-run` needs no doctor record, so the complete case/parameter plan can
+be validated before hardware is connected. A real `run` still requires a
+passing compatible doctor record.
 
 Global `--color auto|always|never` controls terminal styling. `--json` keeps
 stdout machine-readable and disables animated bars. `NO_COLOR` overrides
 `auto`. Non-TTY sessions emit bounded plain progress lines.
+
+### Bounded runs and full-duplex loopback
+
+Use `run --max-cases N` to capture at most N pending cases, including on resume.
+For converter/cable measurements, create `chain-loopback-v1` with both
+`--stimulus-output-device "EXACT OUTPUT NAME"` and `--stimulus-output-channel 0`.
+That route selects silence, a generated impulse, and a 10-second exponential
+sweep; without an output route, the research matrix measures silence and MIDI
+note-on latency instead. The output route is fingerprinted, and take metadata
+records the exact played buffer hash. Extraction verifies this reference and
+reports latency-compensated transfer magnitude and phase by complex
+sweep deconvolution. The routed doctor's probe is silence only.
+
+New projects use `synth-capture-project-v3`, fingerprinting the full case matrix,
+control configuration, capture routes, and build/unit provenance. Existing research v1 and Tier A v2
+projects retain their original scientific and case fingerprints for verification
+and extraction. Capturing against a changed adapter/mapping still requires a new
+project. The revision-7 Arturia cutoff, resonance, and amplifier-envelope matrices
+and Tier A extraction remain available alongside the expanded Pro-2/Rev2 catalog.
 
 ### Interruption and resume
 
@@ -85,40 +122,6 @@ equivalent). It writes under `<project>/derived/`:
 - `{saw,triangle,pulse50}-summary-v1.json` — per-note scalars and fingerprints
 
 Parity fixtures live under `tests/fixtures/extraction/`.
-
-The Tier A full-voice protocols write
-`<protocol-id>-summary-v1.json`. Each artifact includes target/adapter/protocol
-revisions, mapping and scientific fingerprints, WAV checksums, native raw
-control values, measurements, and diagnostic fits with residuals.
-
-## Full-voice protocols and targets
-
-Implemented protocol IDs:
-
-- `chain-loopback-v1`
-- `oscillator-static-v1`
-- `oscillator-pwm-static-v1`
-- `control-law-pitch-v1`
-- `control-law-cutoff-v1`
-- `control-law-resonance-v1`
-- `amp-env-shape-v1`
-- `filter-env-shape-v1`
-- `lfo-rate-law-v1`
-
-`rev2-v1` and `pro2-v1` advertise all Tier A synth-control capabilities.
-`prophet5-v1` supports the subset backed by its explicit MIDI Learn mapping;
-unsupported target/protocol pairs fail during `new`. `fake-render-v1` is for
-simulated tests only.
-
-`chain-loopback-v1` generates and synchronously plays a versioned impulse and
-10-second exponential sine sweep. Create these projects with both
-`--stimulus-output-device "EXACT OUTPUT NAME"` and
-`--stimulus-output-channel 0`; this immutable route is included in the project
-fingerprint. Capture metadata records the exact float-buffer hash. Extraction
-verifies that hash, measures sync-marker latency, and reports
-latency-compensated transfer-function magnitude (dB) and phase (radians) from
-complex sweep deconvolution. The implementation is covered without hardware;
-the real 96 kHz converter/cable path still needs a live rehearsal.
 
 ## Prophet-5 V (v1)
 
@@ -157,18 +160,95 @@ Doctor probes must show three spectrally distinct osc-2 waves.
 5. `extract` → three NPZs × 75 notes; spot-check cycles/spectra.
 6. Record pass/fail + plugin/OS versions (see acceptance notes below).
 
+## Sequential Pro-2 (v1)
+
+**Identity:** this target is a Sequential (Dave Smith) Pro-2 hardware unit.
+It is a different instrument from the Prophet Rev2 and from Prophet-5 V
+software; never merge its captures with those profiles.
+
+Transport is NRPN (preferred by the unit): 14-bit parameter number via
+CC 99/98 and 14-bit value via CC 6/38, with a null-RPN deselect at the end
+of `reset()`. `reset()` automates the full documented capture state (osc 1
+nominal, osc 2–4 and sub silent, slop/glide/sync off, Character section
+zero, feedback/distortion zero, delays zero, arp/seq off, last-note key
+mode, Filter 1 only with frequency maximum, instant VCA envelope, centered
+Filter-1 env amount, fixed voice volume). Capture runs on **osc 1**
+(`preferred_capture_oscillator`), pulse width is NRPN shape-mod.
+
+`doctor` sends a universal device-inquiry SysEx and verifies family
+`0x2C` (Pro-2) and records the OS version; the probe fails loudly when the
+unit does not identify, the MIDI input port is missing, or SysEx is
+disabled. Required operator steps (prompted once per session): MIDI Param
+Receive = NRPN/All, SysEx Enable = On, master tune centered, tuning table
+12-TET, wheels centered, fixed master volume/gain/cabling, 20-minute
+warm-up.
+
+Live smoke before production capture: `devices` → `new` (with
+`--midi-input-port`) → `doctor` identity probe and ten probes green →
+capture a few cases → Ctrl-C → resume → `verify` clean.
+
+## Prophet Rev2 and synth-app rehearsal (v1)
+
+`rev2-v1` is the hardware profile. It requires a MIDI return path and verifies
+the official Rev2 device-inquiry family `0x2F`. `rev2-emulation-v1` emits the
+same fingerprinted NRPN mapping but skips device identity so the real
+`synth-app` can be driven through virtual MIDI/audio routing.
+
+Hardware project creation also requires `--target-metadata <json>`. Start from
+`plans/analog-osc/research/profiles/rev2-target-metadata-example.json`; the
+tool requires voice count 8 or 16, at least 30 minutes of warm-up, and nonempty
+model/serial/OS/calibration/MIDI/audio/gain fields. This metadata participates
+in the scientific fingerprint.
+
+Create emulation projects with the app/source commit in `--plugin-version`;
+the project records production/default engine and filter selection, automatic
+oversampling, 96 kHz, and route names as emulator provenance. Complete
+`doctor`, `run`, `verify`, and `extract` for every Rev2-compatible protocol
+before its hardware session. This validates transport and analysis usefulness,
+not hardware fidelity.
+
+Rev2-specific protocols are `level-nonlinearity-v1` (oscillator mix × program
+level) and `voice-variation-v1` (three notes × 32 repetitions). Rev2
+`filter-frf-v1` contains Filter 1 2-/4-pole cases and no Filter 2 cases.
+`drive-level-v1` remains Pro-2-only.
+
+`compare` accepts hardware first and emulator second. It requires identical
+mapping fingerprints, protocol revisions, and case matrices, and writes
+`rev2-app-hardware-gap-v1.{json,md}` with `hardware - synth-app` deltas and a
+descriptive-only disposition.
+
+## Dependency policy
+
+- Commit `Cargo.lock`; use `--locked` for build/test/docs commands.
+- Crates.io + workspace paths only (`deny.toml` sources).
+- `cargo deny check advisories bans licenses sources`
+- `cargo vet check` (Mozilla + Google imports; exemptions are visible debt in
+  `supply-chain/config.toml`, with notes on synth-capture direct pins)
+- `cargo audit` (ignores aligned with `deny.toml` via `.cargo/audit.toml`)
+- Review `Cargo.lock` and `cargo tree -p synth-capture -e features` on dependency
+  changes; reject surprise networking, TLS, async runtimes, compression, or
+  native libs beyond CPAL/MIDI platform backends.
+
+```bash
+cargo deny check advisories bans licenses sources
+cargo vet check
+cargo audit
+cargo tree -p synth-capture -e features --locked
+```
+
 ## Adding a target
 
 1. Implement `SynthTarget` under `src/targets/` (descriptor, capabilities,
    reset, parameters, notes, panic / `prepare_session`, optional
-   `operator_setup_steps`).
-2. Register descriptor/build/capability/native-value dispatch in
-   `targets::{resolve_target, build_target, resolve_target_capabilities,
-   native_value_for}`.
+   `operator_setup_steps`; optional `identity_probe_label` /
+   `verify_identity` for hardware units with a device-inquiry reply).
+2. Register in `targets::resolve_target`, `resolve_target_capabilities`,
+   `resolve_target_audio_requirements`, and the CLI `build_live_target`
+   dispatch.
 3. Add mapping doc + optional Learn artifact; bump adapter revision on map
    changes.
 4. Do not edit runner, audio ring, project persistence, or validation to teach
-   a new synth MIDI dialect.
+   a new synth MIDI dialect. NRPN targets reuse `targets::nrpn` helpers.
 
 ## Adding a protocol
 
@@ -177,9 +257,20 @@ Doctor probes must show three spectrally distinct osc-2 waves.
    needs derived products beyond raw WAVs.
 3. Wire CLI `new` / extract dispatch. Reuse the same project/transport/recorder.
 
-## Hardware provenance
+The Plan 18 protocol suite uses one shared versioned JSON extractor with
+protocol-specific metrics for control laws, PWM, filter magnitude, envelopes,
+LFO rate, drive harmonics, and long-form drift. Every report includes target,
+adapter, mapping, protocol, scientific-fingerprint, and WAV-checksum provenance.
+VCA envelope cases can request a `release_capture` segment, which the runner
+records after MIDI note-off into the same take.
 
-Every hardware adapter and capture set (including Pro 2 and Rev2) must document:
+The current recorder is mono. Independent internal-noise takes support filter
+magnitude estimates, not coherent phase; the FRF report leaves phase null and
+records that limitation rather than manufacturing a phase curve.
+
+## Hardware provenance (Peak / Rev2)
+
+Novation Peak and Prophet Rev2 adapters must document:
 
 - Exact hardware revision / firmware / OS host used for the capture set
 - MIDI path (DIN vs USB class-compliant) and audio interface identity
@@ -208,6 +299,5 @@ their DOI/authors when discussing that dataset or methods derived from it.
 ## Tracked vs ignored artifacts
 
 Tracked: crate source, schemas, target JSON, mapping docs, compact fixtures,
-acceptance notes, measured-bank JSON manifests under
-`plans/analog-osc/research/banks/`. Ignored: source WAVs, mutable project
-state under capture trees, derived NPZ binaries, and `*.f32le` bank binaries.
+acceptance stubs. Ignored under `target/`: source WAVs, project state, derived
+NPZ/banks (`target/analog-osc/…`).

@@ -8,8 +8,8 @@ use synth_capture::{
         fake::{FakeAudioInput, RenderEngine},
     },
     doctor::{
-        DoctorConfig, DoctorError, DoctorRecord, probe_plans, read_doctor_record,
-        require_doctor_success, run_doctor, write_doctor_record,
+        DoctorConfig, DoctorError, DoctorRecord, read_doctor_record, require_doctor_success,
+        run_doctor, write_doctor_record,
     },
     domain::{
         CaptureCase, CaseKind, CaseTags, DurationSecs, MidiChannel, MidiNote, MidiVelocity,
@@ -46,6 +46,7 @@ fn doctor_passes_and_gates_run_with_fake_devices() {
         &project,
         &mut target,
         &mut midi,
+        None,
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -143,6 +144,7 @@ fn doctor_fails_on_silent_probe() {
         &project,
         &mut target,
         &mut midi,
+        None,
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -173,6 +175,7 @@ fn doctor_fails_on_clipping_probe() {
         &project,
         &mut target,
         &mut midi,
+        None,
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -199,6 +202,7 @@ fn doctor_fails_on_noisy_silence_probe() {
         &project,
         &mut target,
         &mut midi,
+        None,
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -229,6 +233,7 @@ fn doctor_fails_when_probes_are_identical() {
         &project,
         &mut target,
         &mut midi,
+        None,
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -260,6 +265,7 @@ fn doctor_fails_on_wrong_sample_rate() {
         &project,
         &mut target,
         &mut midi,
+        None,
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -292,6 +298,7 @@ fn doctor_fails_on_integer_input_format() {
         &project,
         &mut target,
         &mut midi,
+        None,
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -409,33 +416,98 @@ impl SynthTarget for StuckWaveformTarget {
     }
 }
 
+struct IdentityProbeTarget {
+    inner: FakeRenderTarget,
+    fail_identity: bool,
+}
+
+impl SynthTarget for IdentityProbeTarget {
+    fn descriptor(&self) -> TargetDescriptor {
+        self.inner.descriptor()
+    }
+
+    fn capabilities(&self) -> synth_capture::protocols::TargetCapabilities {
+        self.inner.capabilities()
+    }
+
+    fn audio_requirements(&self) -> AudioRequirements {
+        self.inner.audio_requirements()
+    }
+
+    fn reset(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        self.inner.reset(midi)
+    }
+
+    fn set_parameter(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        setting: &ParameterSetting,
+    ) -> Result<(), TargetError> {
+        self.inner.set_parameter(midi, setting)
+    }
+
+    fn note_on(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        note: MidiNote,
+        velocity: MidiVelocity,
+    ) -> Result<(), TargetError> {
+        self.inner.note_on(midi, note, velocity)
+    }
+
+    fn note_off(
+        &mut self,
+        midi: &mut dyn MidiTransport,
+        note: MidiNote,
+    ) -> Result<(), TargetError> {
+        self.inner.note_off(midi, note)
+    }
+
+    fn panic(&mut self, midi: &mut dyn MidiTransport) -> Result<(), TargetError> {
+        self.inner.panic(midi)
+    }
+
+    fn settle_policy(&self) -> SettlePolicy {
+        self.inner.settle_policy()
+    }
+
+    fn identity_probe_label(&self) -> Option<&'static str> {
+        Some("device-inquiry")
+    }
+
+    fn verify_identity(
+        &mut self,
+        _midi: &mut dyn MidiTransport,
+        input: Option<&mut dyn synth_capture::MidiReceiver>,
+    ) -> Result<String, TargetError> {
+        if self.fail_identity {
+            return Err(TargetError::Message("unit family mismatch".to_string()));
+        }
+        match input {
+            Some(_) => Ok("Pro-2 OS 1.4".to_string()),
+            None => Err(TargetError::Message("missing input port".to_string())),
+        }
+    }
+}
+
 #[test]
-fn chain_loopback_doctor_uses_only_the_silence_routing_probe() {
-    assert_eq!(probe_plans("chain-loopback-v1").len(), 1);
+fn doctor_records_identity_probe_result() {
     let dir = tempdir().unwrap();
-    let project = CaptureProject::create(NewProjectRequest {
-        root: dir.path().join("chain-doctor"),
-        target_id: fake_render::TARGET_ID.to_string(),
-        protocol_id: "chain-loopback-v1".to_string(),
-        midi_port: "fake".to_string(),
-        audio_device: "fake".to_string(),
-        input_channel: 0,
-        stimulus_output: Some(synth_capture::audio::stimulus::AudioOutputRoute {
-            device: "fake".to_string(),
-            channel: 0,
-        }),
-        sample_rate_hz: SAMPLE_RATE,
-        plugin_version: "test".to_string(),
-    })
-    .unwrap();
+    let project = project_with_cases(dir.path().join("identity"), short_cases());
     let engine = engine();
-    let mut target = FakeRenderTarget::new(channel(), Arc::clone(&engine));
+    let mut target = IdentityProbeTarget {
+        inner: FakeRenderTarget::new(channel(), Arc::clone(&engine)),
+        fail_identity: false,
+    };
     let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
-    let mut audio = FakeAudioInput::new(engine);
+    let mut input = FakeMidiTransport::default();
+    let mut audio = FakeAudioInput::new(Arc::clone(&engine));
+
     let record = run_doctor(
         &project,
         &mut target,
         &mut midi,
+        Some(&mut input),
         &mut audio,
         &StopFlag::new(),
         &config(),
@@ -443,10 +515,62 @@ fn chain_loopback_doctor_uses_only_the_silence_routing_probe() {
         &mut NullReporter,
     )
     .unwrap();
-    assert_eq!(record.probes.len(), 1);
-    assert_eq!(record.probes[0].label, "silence");
-    assert!(record.distinctness.is_empty());
-    assert!(record.coherence.is_empty());
+    assert_eq!(record.identity.as_deref(), Some("Pro-2 OS 1.4"));
+}
+
+#[test]
+fn doctor_fails_loudly_when_identity_probe_fails() {
+    let dir = tempdir().unwrap();
+    let project = project_with_cases(dir.path().join("identity-fail"), short_cases());
+    let engine = engine();
+    let mut target = IdentityProbeTarget {
+        inner: FakeRenderTarget::new(channel(), Arc::clone(&engine)),
+        fail_identity: true,
+    };
+    let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
+    let mut input = FakeMidiTransport::default();
+    let mut audio = FakeAudioInput::new(Arc::clone(&engine));
+
+    let err = run_doctor(
+        &project,
+        &mut target,
+        &mut midi,
+        Some(&mut input),
+        &mut audio,
+        &StopFlag::new(),
+        &config(),
+        &mut SkipOperatorConfirmer,
+        &mut NullReporter,
+    )
+    .unwrap_err();
+    assert!(matches!(err, DoctorError::Probe { probe, .. } if probe == "device-inquiry"));
+}
+
+#[test]
+fn doctor_fails_when_identity_probe_needs_missing_input() {
+    let dir = tempdir().unwrap();
+    let project = project_with_cases(dir.path().join("identity-missing"), short_cases());
+    let engine = engine();
+    let mut target = IdentityProbeTarget {
+        inner: FakeRenderTarget::new(channel(), Arc::clone(&engine)),
+        fail_identity: false,
+    };
+    let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
+    let mut audio = FakeAudioInput::new(Arc::clone(&engine));
+
+    let err = run_doctor(
+        &project,
+        &mut target,
+        &mut midi,
+        None,
+        &mut audio,
+        &StopFlag::new(),
+        &config(),
+        &mut SkipOperatorConfirmer,
+        &mut NullReporter,
+    )
+    .unwrap_err();
+    assert!(matches!(err, DoctorError::Probe { probe, .. } if probe == "device-inquiry"));
 }
 
 fn config() -> DoctorConfig {
@@ -471,6 +595,7 @@ fn project_with_cases(root: std::path::PathBuf, cases: Vec<CaptureCase>) -> Capt
             target_id: fake_render::TARGET_ID.to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             stimulus_output: None,
@@ -501,6 +626,7 @@ fn passing_record(project: &CaptureProject) -> DoctorRecord {
         },
         probe_frames: 24_000,
         target_settle_secs: 0.0,
+        identity: None,
         probes: vec![],
         distinctness: vec![],
         coherence: vec![],
@@ -520,6 +646,10 @@ fn short_cases() -> Vec<CaptureCase> {
             settle: zero,
             attack_discard: zero,
             capture: DurationSecs::try_new(0.02).unwrap(),
+            release_capture: DurationSecs::default(),
+            note_off_offset: None,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
             post_note: zero,
             expected_fundamental_hz: None,
             permitted_pitch_error_cents: pitch,
@@ -531,10 +661,8 @@ fn short_cases() -> Vec<CaptureCase> {
                 oscillator: None,
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
+                ..Default::default()
             },
-            note_off_offset: None,
-            rms_floor_dbfs: None,
-            peak_floor_dbfs: None,
         },
         CaptureCase {
             id: "test/saw-a4".to_string(),
@@ -550,6 +678,10 @@ fn short_cases() -> Vec<CaptureCase> {
             settle: zero,
             attack_discard: zero,
             capture: DurationSecs::try_new(0.05).unwrap(),
+            release_capture: DurationSecs::default(),
+            note_off_offset: None,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
             post_note: zero,
             expected_fundamental_hz: Some(note.frequency_hz()),
             permitted_pitch_error_cents: pitch,
@@ -561,10 +693,8 @@ fn short_cases() -> Vec<CaptureCase> {
                 oscillator: Some(OscillatorId::Two),
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
+                ..Default::default()
             },
-            note_off_offset: None,
-            rms_floor_dbfs: None,
-            peak_floor_dbfs: None,
         },
     ]
 }

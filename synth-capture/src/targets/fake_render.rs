@@ -49,6 +49,41 @@ pub fn descriptor() -> TargetDescriptor {
     }
 }
 
+pub fn capabilities() -> TargetCapabilities {
+    TargetCapabilities {
+        oscillators: vec![OscillatorId::Two],
+        waveforms: vec![
+            OscillatorWaveform::Saw,
+            OscillatorWaveform::Triangle,
+            OscillatorWaveform::Pulse,
+        ],
+        min_midi_note: MidiNote::try_new(0).expect("valid"),
+        max_midi_note: MidiNote::try_new(127).expect("valid"),
+        supports_silence: true,
+        pitch_control: false,
+        pulse_width_sweep: Some((
+            crate::domain::UnitInterval::try_new(0.0).expect("valid"),
+            crate::domain::UnitInterval::try_new(1.0).expect("valid"),
+        )),
+        filter_control: false,
+        amplifier_envelope_control: false,
+        filter_envelope_control: false,
+        lfo_control: false,
+        lfo_count: 0,
+        supports_slop: false,
+        supports_drive: false,
+        has_resonant_filter: false,
+        filter_topologies: Vec::new(),
+        has_filter2: false,
+        slop_scope: None,
+        supports_level_nonlinearity: false,
+        supports_oscillator_mix: false,
+        supported_voice_counts: Vec::new(),
+        preferred_capture_oscillator: Some(OscillatorId::Two),
+        recommended_settle: DurationSecs::try_new(0.0).expect("0.0 is valid"),
+    }
+}
+
 pub fn mapping_fingerprint() -> String {
     fingerprint_mapping_table(MAPPING_ROWS)
 }
@@ -91,11 +126,14 @@ impl SynthTarget for FakeRenderTarget {
                 send_cc(midi, self.channel, 107, 0)?;
                 send_cc(midi, self.channel, 108, 0)?;
                 let cc = match waveform {
-                    OscillatorWaveform::Saw => 106,
-                    OscillatorWaveform::Triangle => 107,
-                    OscillatorWaveform::Pulse => 108,
+                    OscillatorWaveform::Saw => Some(106),
+                    OscillatorWaveform::Triangle => Some(107),
+                    OscillatorWaveform::Pulse => Some(108),
+                    OscillatorWaveform::Noise => None,
                 };
-                send_cc(midi, self.channel, cc, 127)?;
+                if let Some(cc) = cc {
+                    send_cc(midi, self.channel, cc, 127)?;
+                }
                 self.engine_mut().set_waveform(*waveform);
                 Ok(())
             }
@@ -116,6 +154,28 @@ impl SynthTarget for FakeRenderTarget {
                     crate::targets::unit_to_cc(*normalized),
                 )?;
                 self.engine_mut().set_pulse_width(normalized.get());
+                Ok(())
+            }
+            ParameterSetting::OscillatorLevel {
+                oscillator: OscillatorId::Two,
+                normalized,
+            } => {
+                send_cc(
+                    midi,
+                    self.channel,
+                    109,
+                    crate::targets::unit_to_cc(*normalized),
+                )?;
+                self.engine_mut().set_level(normalized.get());
+                Ok(())
+            }
+            ParameterSetting::OscillatorFineTune {
+                oscillator: OscillatorId::Two,
+                normalized,
+            } => {
+                let cents = normalized.get() * 50.0;
+                send_cc(midi, self.channel, 108, ((cents + 50.0).round()) as u8)?;
+                self.engine_mut().set_fine_tune_cents(cents);
                 Ok(())
             }
             _ => Err(TargetError::UnsupportedParameter(
@@ -157,37 +217,5 @@ impl SynthTarget for FakeRenderTarget {
             reset_settle: DurationSecs::try_new(0.0).expect("valid"),
             parameter_settle: DurationSecs::try_new(0.0).expect("valid"),
         }
-    }
-}
-
-pub fn capabilities() -> TargetCapabilities {
-    TargetCapabilities {
-        oscillators: vec![OscillatorId::Two],
-        waveforms: vec![
-            OscillatorWaveform::Saw,
-            OscillatorWaveform::Triangle,
-            OscillatorWaveform::Pulse,
-        ],
-        min_midi_note: MidiNote::try_new(0).expect("valid"),
-        max_midi_note: MidiNote::try_new(127).expect("valid"),
-        supports_silence: true,
-        pitch_control: false,
-        pulse_width_sweep: Some((
-            crate::domain::UnitInterval::try_new(0.0).expect("valid"),
-            crate::domain::UnitInterval::try_new(1.0).expect("valid"),
-        )),
-        filter_control: false,
-        amplifier_envelope_control: false,
-        filter_envelope_control: false,
-        lfo_control: false,
-    }
-}
-
-pub fn native_value(setting: &ParameterSetting) -> Option<u16> {
-    match setting {
-        ParameterSetting::OscillatorPulseWidth { normalized, .. } => {
-            Some(crate::targets::unit_to_raw(*normalized, 127))
-        }
-        _ => None,
     }
 }

@@ -32,6 +32,7 @@ fn simulated_capture_completes_and_skips_on_resume() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             stimulus_output: None,
@@ -117,6 +118,52 @@ fn simulated_capture_completes_and_skips_on_resume() {
 }
 
 #[test]
+fn release_capture_is_appended_after_note_off() {
+    let dir = tempdir().unwrap();
+    let root = dir.path().join("release");
+    let mut case = short_cases().remove(1);
+    case.release_capture = DurationSecs::try_new(0.02).unwrap();
+    let case_id = case.id.clone();
+    let mut project = CaptureProject::create_with_cases(
+        NewProjectRequest {
+            root,
+            target_id: "prophet5-v1".to_string(),
+            protocol_id: "oscillator-static-v1".to_string(),
+            midi_port: "fake".to_string(),
+            midi_input_port: None,
+            audio_device: "fake".to_string(),
+            input_channel: 0,
+            stimulus_output: None,
+            sample_rate_hz: 96_000,
+            plugin_version: "test".to_string(),
+        },
+        vec![case],
+    )
+    .unwrap();
+    let engine = Arc::new(Mutex::new(RenderEngine::new(96_000.0)));
+    let mut target = FakeRenderTarget::new(MidiChannel::try_new(1).unwrap(), Arc::clone(&engine));
+    let mut midi = TranscriptTransport::new(FakeMidiTransport::default());
+    let mut audio = FakeAudioInput::new(engine);
+
+    run_capture(
+        &mut project,
+        &mut target,
+        &mut midi,
+        &mut audio,
+        &StopFlag::new(),
+        RunConfig {
+            session_id: "release-s1".to_string(),
+            max_cases: None,
+            sleep_enabled: false,
+        },
+    )
+    .unwrap();
+
+    assert_eq!(project.state().cases[&case_id].exact_frames, Some(6_720));
+    assert!(project.verify().unwrap().ok);
+}
+
+#[test]
 fn overflow_fails_case_without_overwriting_completed() {
     let dir = tempdir().unwrap();
     let root = dir.path().join("ovf");
@@ -127,6 +174,7 @@ fn overflow_fails_case_without_overwriting_completed() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             stimulus_output: None,
@@ -192,6 +240,7 @@ fn resume_rejects_complete_case_with_missing_metadata() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             stimulus_output: None,
@@ -251,6 +300,7 @@ fn stop_flag_marks_case_interrupted() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             stimulus_output: None,
@@ -299,6 +349,7 @@ fn reporter_receives_phase_and_frame_events() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             stimulus_output: None,
@@ -450,6 +501,7 @@ fn note_off_offset_is_elapsed_time_from_capture_start() {
             target_id: "prophet5-v1".to_string(),
             protocol_id: "oscillator-static-v1".to_string(),
             midi_port: "fake".to_string(),
+            midi_input_port: None,
             audio_device: "fake".to_string(),
             input_channel: 0,
             stimulus_output: None,
@@ -556,6 +608,7 @@ fn short_cases() -> Vec<CaptureCase> {
             settle,
             attack_discard: discard,
             capture: DurationSecs::try_new(0.02).unwrap(),
+            release_capture: DurationSecs::default(),
             post_note: post,
             expected_fundamental_hz: None,
             permitted_pitch_error_cents: pitch,
@@ -567,6 +620,7 @@ fn short_cases() -> Vec<CaptureCase> {
                 oscillator: None,
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
+                ..Default::default()
             },
             note_off_offset: None,
             rms_floor_dbfs: None,
@@ -586,6 +640,7 @@ fn short_cases() -> Vec<CaptureCase> {
             settle,
             attack_discard: discard,
             capture,
+            release_capture: DurationSecs::default(),
             post_note: post,
             expected_fundamental_hz: Some(note.frequency_hz()),
             permitted_pitch_error_cents: pitch,
@@ -597,6 +652,7 @@ fn short_cases() -> Vec<CaptureCase> {
                 oscillator: Some(OscillatorId::Two),
                 protocol_revision: "test".to_string(),
                 target_revision: "test".to_string(),
+                ..Default::default()
             },
             note_off_offset: None,
             rms_floor_dbfs: None,

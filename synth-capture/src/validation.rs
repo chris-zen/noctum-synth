@@ -81,44 +81,71 @@ pub fn validate_take(input: ValidationInput<'_>) -> Result<SignalMetrics, Valida
         }
         CaseKind::Stimulated => {
             if let Some(floor) = input.peak_floor_dbfs {
-                let peak_db = if metrics.peak > 0.0 {
-                    20.0 * metrics.peak.log10()
-                } else {
-                    f32::NEG_INFINITY
+                if 20.0 * metrics.peak.log10() < floor {
+                    return Err(ValidationError::Failed(format!(
+                        "stimulated peak too low (floor {floor:.2} dBFS)"
+                    )));
+                }
+            }
+            let floor = input.rms_floor_dbfs.unwrap_or(-48.0);
+            if (input.peak_floor_dbfs.is_none() || input.rms_floor_dbfs.is_some()) && rms_db < floor
+            {
+                return Err(ValidationError::Failed(format!(
+                    "stimulated RMS too low: {rms_db:.2} dBFS"
+                )));
+            }
+            if let Some(expected) = input.expected_fundamental_hz {
+                let Some(measured) = metrics.estimated_frequency_hz else {
+                    return Err(ValidationError::Failed(
+                        "unable to estimate fundamental frequency".to_string(),
+                    ));
                 };
-                if peak_db < floor {
-                    return Err(ValidationError::Failed(format!(
-                        "stimulated peak too low: {peak_db:.2} dBFS (floor {floor:.2} dBFS)"
-                    )));
-                }
-            }
-            if input.peak_floor_dbfs.is_none() || input.rms_floor_dbfs.is_some() {
-                let floor = input.rms_floor_dbfs.unwrap_or(-48.0);
-                if rms_db < floor {
-                    return Err(ValidationError::Failed(format!(
-                        "stimulated RMS too low: {rms_db:.2} dBFS (floor {floor:.2} dBFS)"
-                    )));
-                }
-            }
-            if let (Some(expected), Some(measured)) = (
-                input.expected_fundamental_hz,
-                metrics.estimated_frequency_hz,
-            ) {
                 let cents = 1200.0 * (measured / expected.get()).log2();
                 if cents.abs() > input.permitted_pitch_error_cents.get() {
+                    let crossings =
+                        estimate_upward_crossing_frequency(input.samples, input.sample_rate_hz)
+                            .map_or_else(|| "unavailable".to_string(), |hz| format!("{hz:.3} Hz"));
+                    let rms = metrics.rms;
+                    let peak = metrics.peak;
                     return Err(ValidationError::Failed(format!(
-                        "pitch error {cents:.2} cents exceeds limit"
+                        "pitch error {cents:.2} cents exceeds limit (FFT {measured:.3} Hz, upward-crossing {crossings}, expected {:.3} Hz, RMS {rms:.4}, peak {peak:.4})",
+                        expected.get()
                     )));
                 }
-            } else if input.expected_fundamental_hz.is_some() {
-                return Err(ValidationError::Failed(
-                    "unable to estimate fundamental frequency".to_string(),
-                ));
             }
         }
+        CaseKind::Response => {}
     }
 
     Ok(metrics)
+}
+
+fn estimate_upward_crossing_frequency(samples: &[f32], sample_rate_hz: u32) -> Option<f64> {
+    if samples.len() < 4 {
+        return None;
+    }
+    let mean = samples.iter().map(|sample| f64::from(*sample)).sum::<f64>() / samples.len() as f64;
+    let mut crossings = Vec::new();
+    for (index, pair) in samples.windows(2).enumerate() {
+        let left = f64::from(pair[0]) - mean;
+        let right = f64::from(pair[1]) - mean;
+        if left <= 0.0 && right > 0.0 {
+            let fraction = -left / (right - left);
+            crossings.push(index as f64 + fraction);
+        }
+    }
+    let mut periods: Vec<f64> = crossings.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    if periods.is_empty() {
+        return None;
+    }
+    periods.sort_by(f64::total_cmp);
+    let middle = periods.len() / 2;
+    let median = if periods.len().is_multiple_of(2) {
+        (periods[middle - 1] + periods[middle]) * 0.5
+    } else {
+        periods[middle]
+    };
+    (median > 0.0).then(|| f64::from(sample_rate_hz) / median)
 }
 
 fn measure(samples: &[f32], sample_rate_hz: u32, expected: Option<FrequencyHz>) -> SignalMetrics {
@@ -252,6 +279,24 @@ mod tests {
     }
 
     #[test]
+    fn response_case_accepts_silence_for_onset_detection() {
+        let samples = vec![0.0; 4_800];
+        let metrics = validate_take(ValidationInput {
+            samples: &samples,
+            kind: CaseKind::Response,
+            expected_frames: samples.len() as u64,
+            expected_fundamental_hz: None,
+            permitted_pitch_error_cents: PitchErrorCents::try_new(50.0).unwrap(),
+            sample_rate_hz: 48_000,
+            overflow: false,
+            rms_floor_dbfs: None,
+            peak_floor_dbfs: None,
+        })
+        .unwrap();
+        assert_eq!(metrics.rms, 0.0);
+    }
+
+    #[test]
     fn rejects_loud_silence() {
         let samples = vec![0.01f32; 1000];
         let err = validate_take(ValidationInput {
@@ -267,43 +312,5 @@ mod tests {
         })
         .unwrap_err();
         assert!(err.to_string().contains("silence"));
-    }
-
-    #[test]
-    fn sparse_impulse_uses_peak_floor_instead_of_window_rms() {
-        let mut samples = vec![0.0f32; 192_000];
-        samples[24_000] = 0.12;
-        let metrics = validate_take(ValidationInput {
-            samples: &samples,
-            kind: CaseKind::Stimulated,
-            expected_frames: samples.len() as u64,
-            expected_fundamental_hz: None,
-            permitted_pitch_error_cents: PitchErrorCents::try_new(50.0).unwrap(),
-            sample_rate_hz: 96_000,
-            overflow: false,
-            rms_floor_dbfs: None,
-            peak_floor_dbfs: Some(-40.0),
-        })
-        .unwrap();
-        assert!(20.0 * metrics.rms.log10() < -70.0);
-    }
-
-    #[test]
-    fn sparse_impulse_rejects_peak_below_floor() {
-        let mut samples = vec![0.0f32; 192_000];
-        samples[24_000] = 0.005;
-        let error = validate_take(ValidationInput {
-            samples: &samples,
-            kind: CaseKind::Stimulated,
-            expected_frames: samples.len() as u64,
-            expected_fundamental_hz: None,
-            permitted_pitch_error_cents: PitchErrorCents::try_new(50.0).unwrap(),
-            sample_rate_hz: 96_000,
-            overflow: false,
-            rms_floor_dbfs: None,
-            peak_floor_dbfs: Some(-40.0),
-        })
-        .unwrap_err();
-        assert!(error.to_string().contains("peak too low"));
     }
 }

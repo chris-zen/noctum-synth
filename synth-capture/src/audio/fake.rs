@@ -15,6 +15,8 @@ pub struct RenderEngine {
     waveform: Option<OscillatorWaveform>,
     pulse_width: f32,
     level: f32,
+    fine_tune_cents: f32,
+    noise_state: u32,
 }
 
 impl RenderEngine {
@@ -27,6 +29,8 @@ impl RenderEngine {
             waveform: None,
             pulse_width: 0.5,
             level: 0.2,
+            fine_tune_cents: 0.0,
+            noise_state: 0x5EED_BAAD,
         }
     }
 
@@ -36,6 +40,7 @@ impl RenderEngine {
         self.pulse_width = 0.5;
         self.phase = 0.0;
         self.level = 0.2;
+        self.fine_tune_cents = 0.0;
     }
 
     pub fn set_waveform(&mut self, waveform: OscillatorWaveform) {
@@ -50,13 +55,30 @@ impl RenderEngine {
         self.pulse_width = width.clamp(0.01, 0.99);
     }
 
+    pub fn set_level(&mut self, level: f32) {
+        self.level = level.clamp(0.0, 1.0);
+    }
+
+    pub fn set_fine_tune_cents(&mut self, cents: f32) {
+        self.fine_tune_cents = cents;
+    }
+
     pub fn note_on(&mut self, frequency_hz: f32) {
-        self.frequency_hz = frequency_hz;
+        let detune = f32::powf(2.0, self.fine_tune_cents / 1200.0);
+        self.frequency_hz = frequency_hz * detune;
         self.gate = true;
     }
 
     pub fn note_off(&mut self) {
         self.gate = false;
+    }
+
+    fn next_noise(&mut self) -> f32 {
+        self.noise_state = self
+            .noise_state
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        (self.noise_state >> 8) as f32 / 8_388_608.0 - 1.0
     }
 
     pub fn render(&mut self, out: &mut [f32]) {
@@ -82,11 +104,14 @@ impl RenderEngine {
                             -self.level
                         }
                     }
+                    Some(OscillatorWaveform::Noise) => self.next_noise() * self.level,
                     None => 0.0,
                 };
-                self.phase += f64::from(self.frequency_hz) / f64::from(self.sample_rate);
-                if self.phase >= 1.0 {
-                    self.phase -= 1.0;
+                if self.waveform != Some(OscillatorWaveform::Noise) {
+                    self.phase += f64::from(self.frequency_hz) / f64::from(self.sample_rate);
+                    if self.phase >= 1.0 {
+                        self.phase -= 1.0;
+                    }
                 }
             }
         }

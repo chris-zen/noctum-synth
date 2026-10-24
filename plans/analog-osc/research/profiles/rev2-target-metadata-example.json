@@ -1,0 +1,11 @@
+{
+  "model": "keyboard",
+  "voice_count": 16,
+  "serial": "REPLACE_WITH_UNIT_SERIAL",
+  "os_version": "REPLACE_WITH_REPORTED_OS",
+  "calibration_state": "calibrated immediately before capture",
+  "midi_path": "USB",
+  "audio_interface": "REPLACE_WITH_INTERFACE_AND_INPUT",
+  "input_gain": "REPLACE_WITH_FIXED_GAIN_SETTING",
+  "warm_up_minutes": 30
+}

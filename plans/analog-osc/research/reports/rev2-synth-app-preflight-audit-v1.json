@@ -1,0 +1,418 @@
+{
+  "schema_id": "rev2-synth-app-preflight-audit-v1",
+  "source_label": "rev2-emulation-v1; software emulation, not hardware",
+  "overall_scientific_gate": "not_passed",
+  "project_root": "target/analog-osc/captures/rev2-emulation-v1-adapter4-diagnostics-20260924",
+  "provenance": {
+    "source_commit": "5612df6286d290fd242b34dd4959e7b29a1caf17+dirty;running-app-pid=65511;started=2026-09-24T00:27:47",
+    "oscillator_engine": "blep",
+    "filter_model": "gain_limited_tpt",
+    "oversampling": "auto",
+    "sample_rate_hz": 96000,
+    "midi_route": "IAC Driver Bus 2",
+    "audio_route": "BlackHole 2ch"
+  },
+  "adapter_revision": "4",
+  "mapping_fingerprint": "10347a9391788a81259966a5a141f043fa900cccdd47e222a65ca1e90f132165",
+  "coverage": {
+    "expected_cases": 535,
+    "complete_cases": 535,
+    "cases_by_protocol": {
+      "chain-loopback-v1": 4,
+      "oscillator-static-v1": 226,
+      "control-law-pitch-v1": 78,
+      "oscillator-pwm-static-v1": 30,
+      "control-law-cutoff-v1": 22,
+      "control-law-resonance-v1": 9,
+      "filter-frf-v1": 25,
+      "amp-env-shape-v1": 16,
+      "filter-env-shape-v1": 5,
+      "lfo-rate-law-v1": 9,
+      "level-nonlinearity-v1": 12,
+      "drift-longform-v1": 3,
+      "voice-variation-v1": 96
+    },
+    "all_doctors_passed": true,
+    "all_cases_complete": true,
+    "oscillator_two_static_cases": 0,
+    "all_derived_case_matrices_match": true,
+    "nonfinite_values": {}
+  },
+  "measurements": {
+    "matched_midi_60_harmonics_relative_db": {
+      "saw": [
+        0.0,
+        -7.03,
+        -9.53,
+        -11.78,
+        -14.22,
+        -16.67,
+        -17.12,
+        -18.15,
+        -19.8,
+        -21.43
+      ],
+      "triangle": [
+        0.0,
+        -110.56,
+        -19.08,
+        -115.42,
+        -28.2,
+        -120.26,
+        -34.02,
+        -121.63,
+        -38.88,
+        -124.92
+      ],
+      "pulse50": [
+        0.0,
+        -104.71,
+        -9.53,
+        -103.45,
+        -14.22,
+        -104.81,
+        -17.12,
+        -103.8,
+        -19.8,
+        -105.13
+      ]
+    },
+    "matched_harmonics_relative_db_at_midi_48_60_72": {
+      "48": {
+        "saw": [
+          0.0,
+          -5.59,
+          -8.85,
+          -12.68,
+          -13.32
+        ],
+        "triangle": [
+          0.0,
+          -102.97,
+          -18.39,
+          -109.82,
+          -27.3
+        ],
+        "pulse50": [
+          0.0,
+          -96.76,
+          -8.85,
+          -97.84,
+          -13.32
+        ]
+      },
+      "60": {
+        "saw": [
+          0.0,
+          -7.03,
+          -9.53,
+          -11.78,
+          -14.22
+        ],
+        "triangle": [
+          0.0,
+          -110.56,
+          -19.08,
+          -115.42,
+          -28.2
+        ],
+        "pulse50": [
+          0.0,
+          -104.71,
+          -9.53,
+          -103.45,
+          -14.22
+        ]
+      },
+      "72": {
+        "saw": [
+          0.0,
+          -4.73,
+          -9.68,
+          -11.09,
+          -14.49
+        ],
+        "triangle": [
+          0.0,
+          -112.23,
+          -19.23,
+          -118.9,
+          -28.46
+        ],
+        "pulse50": [
+          0.0,
+          -106.64,
+          -9.68,
+          -106.99,
+          -14.49
+        ]
+      }
+    },
+    "static_max_absolute_pitch_error_cents": 0.11222229589614864,
+    "pitch_fit": {
+      "fine_tune_fit": {
+        "center_offset_cents": 0.026282559120467397,
+        "cents_per_normalized_unit": 49.99509502100889,
+        "points": 5,
+        "residual_rms_cents": 0.020100554321067676
+      },
+      "midi_note_fit": {
+        "intercept_semitones": 0.000745682026760619,
+        "points": 73,
+        "residual_rms_cents": 0.0845264628731699,
+        "semitones_per_midi_note": 0.9999917153683587
+      }
+    },
+    "pwm_median_duty": {
+      "0.1": 0.1001,
+      "0.25": 0.25,
+      "0.5": 0.5,
+      "0.75": 0.7397,
+      "0.9": 0.8896
+    },
+    "cutoff_monotonic_nondecreasing": true,
+    "cutoff_frequency_hz": [
+      [
+        0.0,
+        23.4375
+      ],
+      [
+        0.048780486,
+        23.4375
+      ],
+      [
+        0.09756097,
+        23.4375
+      ],
+      [
+        0.14634146,
+        23.4375
+      ],
+      [
+        0.19512194,
+        23.4375
+      ],
+      [
+        0.24390244,
+        23.4375
+      ],
+      [
+        0.29268292,
+        23.4375
+      ],
+      [
+        0.34146342,
+        23.4375
+      ],
+      [
+        0.3902439,
+        46.875
+      ],
+      [
+        0.4390244,
+        70.3125
+      ],
+      [
+        0.4878049,
+        105.46875
+      ],
+      [
+        0.5365854,
+        164.0625
+      ],
+      [
+        0.58536583,
+        257.8125
+      ],
+      [
+        0.63414633,
+        410.15625
+      ],
+      [
+        0.68292683,
+        656.25
+      ],
+      [
+        0.73170733,
+        1042.96875
+      ],
+      [
+        0.7804878,
+        1664.0625
+      ],
+      [
+        0.8292683,
+        2636.71875
+      ],
+      [
+        0.8780488,
+        4183.59375
+      ],
+      [
+        0.9268293,
+        6644.53125
+      ],
+      [
+        0.9756098,
+        10546.875
+      ],
+      [
+        1.0,
+        13277.34375
+      ]
+    ],
+    "cutoff_fit": {
+      "log2_frequency_fit": {
+        "intercept_log2_hz": 2.6429007041463235,
+        "octaves_per_normalized_unit": 10.134994224457934,
+        "points": 22,
+        "residual_rms_cents": 1044.1394463036872
+      }
+    },
+    "resonance_reported_onset_normalized": 0.0,
+    "resonance_first_audible_onset_normalized": 0.88188976,
+    "frf_pole_case_counts": {
+      "two": 12,
+      "four": 12
+    },
+    "frf_phase_all_null": true,
+    "amplifier_attack_10_to_90_seconds": [
+      [
+        0,
+        0.002
+      ],
+      [
+        25,
+        0.10400000000000001
+      ],
+      [
+        50,
+        0.47800000000000004
+      ],
+      [
+        75,
+        1.342
+      ],
+      [
+        100,
+        4.7700000000000005
+      ]
+    ],
+    "amplifier_release_90_to_10_seconds": [
+      [
+        25,
+        0.08
+      ],
+      [
+        50,
+        0.394
+      ],
+      [
+        75,
+        1.208
+      ],
+      [
+        100,
+        null
+      ]
+    ],
+    "filter_envelope_decay_halfway_seconds": [
+      [
+        25,
+        0.14933333333333335
+      ],
+      [
+        50,
+        0.49066666666666664
+      ],
+      [
+        75,
+        1.344
+      ],
+      [
+        100,
+        null
+      ]
+    ],
+    "lfo_current_extracted_rate_hz": [
+      [
+        0,
+        null
+      ],
+      [
+        32,
+        null
+      ],
+      [
+        64,
+        0.27985074626865675
+      ],
+      [
+        96,
+        0.9312913907284767
+      ],
+      [
+        128,
+        3.3163265306122454
+      ],
+      [
+        160,
+        11.830054274084105
+      ],
+      [
+        192,
+        42.086693548386904
+      ],
+      [
+        224,
+        38.05443548387084
+      ],
+      [
+        255,
+        23.311491935483915
+      ]
+    ],
+    "lfo_high_rate_upper_sidebands": {
+      "224": {
+        "observed_upper_sideband_hz": 412.12,
+        "offset_from_carrier_hz": 150.0,
+        "relative_db": -23.1,
+        "search_center_hz": 411.66
+      },
+      "255": {
+        "observed_upper_sideband_hz": 761.62,
+        "offset_from_carrier_hz": 499.88,
+        "relative_db": -43.9,
+        "search_center_hz": 761.63
+      }
+    },
+    "program_level_monotonic_within_each_mix": true,
+    "drift_std_cents_by_slop": {
+      "000": 0.1138338551056192,
+      "050": 0.8703900278100541,
+      "100": 3.8849995463533835
+    },
+    "voice_current_aggregate": {
+      "aggregate_std_cents": 1972.6970515484284,
+      "case_count": 96,
+      "frequency_observations": 96,
+      "inferred_voice_period": null,
+      "period_16_residual_std_cents": 1972.6970513090064,
+      "period_8_residual_std_cents": 1972.697051472928,
+      "voice_identity_assigned": false
+    },
+    "voice_within_pitch_std_cents": {
+      "36": 0.1125,
+      "60": 0.0001,
+      "84": 0.0
+    }
+  },
+  "blockers": [
+    "LFO trajectory extractor undersamples rates above 46.875 Hz; raw 224/255 reported rates alias despite visible high-rate sidebands, and raw 0/32 are unresolvable in 8 s.",
+    "Resonance onset is falsely reported at zero because near-silent numerical residue is classified as self-oscillation.",
+    "Voice-variation aggregate mixes three pitches before converting to cents, making its 1972.7-cent standard deviation and period residuals meaningless.",
+    "Cutoff law has an 8-case 23.4375 Hz measurement floor and a 1044-cent global-fit residual; the current low-end and fitted law are not useful without a better spectral estimator.",
+    "The static protocol has zero Oscillator 2 cases, so the planned three-pitch Oscillator 2 spot check remains unperformed.",
+    "The running synth-app executable hash was not recorded; source commit is dirty and cannot by itself exactly reproduce the binary."
+  ]
+}

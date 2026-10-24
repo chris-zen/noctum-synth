@@ -1,3 +1,5 @@
+use sha2::{Digest, Sha256};
+
 use crate::{
     domain::{
         CaptureCase, CaseKind, CaseTags, DurationSecs, MidiChannel, MidiNote, MidiVelocity,
@@ -6,7 +8,6 @@ use crate::{
     },
     protocols::{
         CaptureProtocol, ProtocolConfig, ProtocolDescriptor, ProtocolError, TargetCapabilities,
-        order_key,
     },
 };
 
@@ -29,13 +30,18 @@ const WAVEFORMS: [OscillatorWaveform; 3] = [
 #[derive(Clone, Debug, Default)]
 pub struct OscillatorStaticV1;
 
-impl OscillatorStaticV1 {
-    pub fn default_config(
-        target_revision: impl Into<String>,
-    ) -> Result<ProtocolConfig, ProtocolError> {
+impl CaptureProtocol for OscillatorStaticV1 {
+    fn descriptor(&self) -> ProtocolDescriptor {
+        ProtocolDescriptor {
+            id: OSCILLATOR_STATIC_V1_ID.to_string(),
+            revision: OSCILLATOR_STATIC_V1_REVISION.to_string(),
+        }
+    }
+
+    fn default_config(&self, target_revision: &str) -> Result<ProtocolConfig, ProtocolError> {
         Ok(ProtocolConfig {
             capture_order_seed: DEFAULT_CAPTURE_ORDER_SEED.to_string(),
-            target_revision: target_revision.into(),
+            target_revision: target_revision.to_string(),
             sample_rate: SampleRateHz::try_new(96_000)?,
             midi_channel: MidiChannel::try_new(1)?,
             velocity: MidiVelocity::try_new(100)?,
@@ -46,22 +52,13 @@ impl OscillatorStaticV1 {
             silence_duration: DurationSecs::try_new(10.0)?,
             permitted_pitch_error_cents: PitchErrorCents::try_new(50.0)?,
             pulse_width: UnitInterval::try_new(0.5)?,
-            oscillator: OscillatorId::Two,
+            capture_oscillator: OscillatorId::Two,
         })
-    }
-}
-
-impl CaptureProtocol for OscillatorStaticV1 {
-    fn descriptor(&self) -> ProtocolDescriptor {
-        ProtocolDescriptor {
-            id: OSCILLATOR_STATIC_V1_ID.to_string(),
-            revision: OSCILLATOR_STATIC_V1_REVISION.to_string(),
-        }
     }
 
     fn validate_target(&self, capabilities: &TargetCapabilities) -> Result<(), ProtocolError> {
         if capabilities.oscillators.is_empty() {
-            return Err(ProtocolError::MissingCapability("capture oscillator"));
+            return Err(ProtocolError::MissingCapability("at least one oscillator"));
         }
         for waveform in WAVEFORMS {
             if !capabilities.waveforms.contains(&waveform) {
@@ -75,6 +72,20 @@ impl CaptureProtocol for OscillatorStaticV1 {
         }
         if !capabilities.supports_silence {
             return Err(ProtocolError::MissingCapability("silence capture"));
+        }
+        Ok(())
+    }
+
+    fn validate_config(
+        &self,
+        config: &ProtocolConfig,
+        capabilities: &TargetCapabilities,
+    ) -> Result<(), ProtocolError> {
+        if !capabilities
+            .oscillators
+            .contains(&config.capture_oscillator)
+        {
+            return Err(ProtocolError::MissingCapability("capture oscillator"));
         }
         Ok(())
     }
@@ -130,6 +141,10 @@ fn silence_case(config: &ProtocolConfig) -> Result<CaptureCase, ProtocolError> {
         settle: config.settle,
         attack_discard: DurationSecs::try_new(0.0)?,
         capture: config.silence_duration,
+        release_capture: DurationSecs::default(),
+        note_off_offset: None,
+        rms_floor_dbfs: None,
+        peak_floor_dbfs: None,
         post_note: DurationSecs::try_new(0.0)?,
         expected_fundamental_hz: None,
         permitted_pitch_error_cents: config.permitted_pitch_error_cents,
@@ -141,10 +156,8 @@ fn silence_case(config: &ProtocolConfig) -> Result<CaptureCase, ProtocolError> {
             oscillator: None,
             protocol_revision: OSCILLATOR_STATIC_V1_REVISION.to_string(),
             target_revision: config.target_revision.clone(),
+            ..Default::default()
         },
-        note_off_offset: None,
-        rms_floor_dbfs: None,
-        peak_floor_dbfs: None,
     })
 }
 
@@ -157,15 +170,21 @@ fn stimulated_case(
     let pulse_width = match waveform {
         OscillatorWaveform::Pulse => Some(config.pulse_width),
         OscillatorWaveform::Saw | OscillatorWaveform::Triangle => None,
+        OscillatorWaveform::Noise => {
+            return Err(ProtocolError::MissingCapability(
+                "oscillator-static-v1 does not capture noise",
+            ));
+        }
     };
 
+    let oscillator = config.capture_oscillator;
     let mut settings = vec![ParameterSetting::OscillatorWaveform {
-        oscillator: config.oscillator,
+        oscillator,
         waveform,
     }];
     if let Some(width) = pulse_width {
         settings.push(ParameterSetting::OscillatorPulseWidth {
-            oscillator: config.oscillator,
+            oscillator,
             normalized: width,
         });
     }
@@ -174,11 +193,12 @@ fn stimulated_case(
         OscillatorWaveform::Saw => "saw",
         OscillatorWaveform::Triangle => "triangle",
         OscillatorWaveform::Pulse => "pulse50",
+        OscillatorWaveform::Noise => "noise",
     };
 
     Ok(CaptureCase {
         id: format!(
-            "{OSCILLATOR_STATIC_V1_REVISION}/osc2/{wave_slug}/midi-{:03}",
+            "{OSCILLATOR_STATIC_V1_REVISION}/{oscillator}/{wave_slug}/midi-{:03}",
             note.get()
         ),
         kind: CaseKind::Stimulated,
@@ -190,6 +210,10 @@ fn stimulated_case(
         settle: config.settle,
         attack_discard: config.attack_discard,
         capture: config.stimulated_capture,
+        release_capture: DurationSecs::default(),
+        note_off_offset: None,
+        rms_floor_dbfs: None,
+        peak_floor_dbfs: None,
         post_note: config.post_note,
         expected_fundamental_hz: Some(note.frequency_hz()),
         permitted_pitch_error_cents: config.permitted_pitch_error_cents,
@@ -198,14 +222,21 @@ fn stimulated_case(
             waveform: Some(waveform),
             note: Some(note),
             pulse_width,
-            oscillator: Some(config.oscillator),
+            oscillator: Some(oscillator),
             protocol_revision: OSCILLATOR_STATIC_V1_REVISION.to_string(),
             target_revision: config.target_revision.clone(),
+            ..Default::default()
         },
-        note_off_offset: None,
-        rms_floor_dbfs: None,
-        peak_floor_dbfs: None,
     })
+}
+
+fn order_key(seed: &str, case_id: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update((seed.len() as u64).to_le_bytes());
+    hasher.update(seed.as_bytes());
+    hasher.update((case_id.len() as u64).to_le_bytes());
+    hasher.update(case_id.as_bytes());
+    hasher.finalize().into()
 }
 
 #[cfg(test)]
@@ -213,7 +244,7 @@ mod tests {
     use crate::{
         domain::{MidiNote, OscillatorId, OscillatorWaveform, ScientificRole},
         protocols::{
-            CaptureProtocol, TargetCapabilities, order_key,
+            CaptureProtocol, TargetCapabilities,
             oscillator_static_v1::{
                 FIRST_NOTE, GUARD_TRAINING_NOTE, GUARD_VALIDATION_NOTE, LAST_GUARD_NOTE,
                 LAST_PLAYABLE_NOTE, OscillatorStaticV1,
@@ -224,7 +255,7 @@ mod tests {
     #[test]
     fn builds_exact_226_case_matrix() {
         let protocol = OscillatorStaticV1;
-        let config = OscillatorStaticV1::default_config("prophet5-v1").unwrap();
+        let config = protocol.default_config("prophet5-v1").unwrap();
         let cases = protocol.build_cases(&config).unwrap();
 
         assert_eq!(cases.len(), 226);
@@ -261,7 +292,7 @@ mod tests {
     #[test]
     fn role_split_and_guards() {
         let protocol = OscillatorStaticV1;
-        let config = OscillatorStaticV1::default_config("prophet5-v1").unwrap();
+        let config = protocol.default_config("prophet5-v1").unwrap();
         let cases = protocol.build_cases(&config).unwrap();
 
         let stimulated: Vec<_> = cases
@@ -320,7 +351,7 @@ mod tests {
     #[test]
     fn case_ids_and_order_are_stable() {
         let protocol = OscillatorStaticV1;
-        let config = OscillatorStaticV1::default_config("prophet5-v1").unwrap();
+        let config = protocol.default_config("prophet5-v1").unwrap();
         let first = protocol.build_cases(&config).unwrap();
         let second = protocol.build_cases(&config).unwrap();
 
@@ -341,8 +372,8 @@ mod tests {
             reordered.iter().map(|case| &case.id).collect::<Vec<_>>()
         );
 
-        let ambiguous_a = order_key("ab", "c");
-        let ambiguous_b = order_key("a", "bc");
+        let ambiguous_a = super::order_key("ab", "c");
+        let ambiguous_b = super::order_key("a", "bc");
         assert_ne!(ambiguous_a, ambiguous_b);
 
         let ids: std::collections::BTreeSet<_> =
@@ -353,7 +384,7 @@ mod tests {
     #[test]
     fn stimulated_frames_and_pulse_settings() {
         let protocol = OscillatorStaticV1;
-        let config = OscillatorStaticV1::default_config("prophet5-v1").unwrap();
+        let config = protocol.default_config("prophet5-v1").unwrap();
         let cases = protocol.build_cases(&config).unwrap();
 
         let saw = cases
@@ -392,12 +423,27 @@ mod tests {
             min_midi_note: MidiNote::try_new(FIRST_NOTE).unwrap(),
             max_midi_note: MidiNote::try_new(LAST_GUARD_NOTE).unwrap(),
             supports_silence: true,
-            pitch_control: true,
-            pulse_width_sweep: None,
+            pitch_control: false,
+            pulse_width_sweep: Some((
+                crate::domain::UnitInterval::try_new(0.0).expect("valid"),
+                crate::domain::UnitInterval::try_new(1.0).expect("valid"),
+            )),
             filter_control: false,
             amplifier_envelope_control: false,
             filter_envelope_control: false,
             lfo_control: false,
+            lfo_count: 0,
+            supports_slop: false,
+            supports_drive: false,
+            has_resonant_filter: true,
+            filter_topologies: vec![crate::domain::FilterTopology::LowPass4Pole],
+            has_filter2: false,
+            slop_scope: None,
+            supports_level_nonlinearity: false,
+            supports_oscillator_mix: false,
+            supported_voice_counts: Vec::new(),
+            preferred_capture_oscillator: Some(OscillatorId::Two),
+            recommended_settle: crate::domain::DurationSecs::try_new(0.250).unwrap(),
         };
         assert!(protocol.validate_target(&ok).is_ok());
 

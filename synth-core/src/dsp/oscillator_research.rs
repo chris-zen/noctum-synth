@@ -10,6 +10,8 @@ use super::analog_oscillator::{AnalogOscillator, EngineOscillator};
 use super::gray_box_oscillator::{GrayBoxOscillator, PARAMETERS as GRAY_BOX_PARAMETERS};
 use super::gray_box_profile::{KORG_MONOLOGUE_GRAY_BOX_V1, PROFILE_JSON_SHA256 as GRAY_BOX_SHA256};
 use super::live_wavetable::LiveWavetable;
+use super::lp_blit_oscillator::{LpBlitOscillator, MAX_LP_BLIT_LATENCY_SAMPLES};
+use super::nonlinear_phase_oscillator::{NLP_TABLE_BYTES, NonlinearPhaseOscillator};
 use super::target_conditioned_oscillator::{
     PARAMETERS as TARGET_CONDITIONED_PARAMETERS, TargetConditionedOscillator,
 };
@@ -34,10 +36,12 @@ pub enum ResearchModelId {
     TargetConditioned,
     TargetConditionedV2,
     GrayBoxSawCore,
+    NonlinearPhaseBlep,
+    LpBlit,
 }
 
 impl ResearchModelId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 11] = [
         Self::Baseline,
         Self::TableBlep,
         Self::PolyBlep,
@@ -47,6 +51,8 @@ impl ResearchModelId {
         Self::TargetConditioned,
         Self::TargetConditionedV2,
         Self::GrayBoxSawCore,
+        Self::NonlinearPhaseBlep,
+        Self::LpBlit,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -60,6 +66,8 @@ impl ResearchModelId {
             Self::TargetConditioned => "target-conditioned-phase-filter-v1",
             Self::TargetConditionedV2 => "target-conditioned-phase-filter-v2",
             Self::GrayBoxSawCore => "korg-monologue-gray-box-saw-core-v1",
+            Self::NonlinearPhaseBlep => "nonlinear-phase-blep-v1",
+            Self::LpBlit => "lp-blit-v1",
         }
     }
 
@@ -228,6 +236,38 @@ pub struct ResearchDiagnosticFrame {
     pub last_event_offset: Option<f32>,
 }
 
+pub(crate) const NLP_BLEP_PARAMETERS: [ResearchParameterDescriptor; 1] =
+    [ResearchParameterDescriptor {
+        id: "prototype",
+        name: "Analog Prototype",
+        unit: "select",
+        minimum: 0.0,
+        maximum: 1.0,
+        default: 1.0,
+        scale: ResearchParameterScale::Linear,
+    }];
+
+pub(crate) const LP_BLIT_PARAMETERS: [ResearchParameterDescriptor; 2] = [
+    ResearchParameterDescriptor {
+        id: "harmonics",
+        name: "Cutoff Harmonics",
+        unit: "harm",
+        minimum: 1.0,
+        maximum: 64.0,
+        default: 16.0,
+        scale: ResearchParameterScale::Linear,
+    },
+    ResearchParameterDescriptor {
+        id: "alpha",
+        name: "Stop-band Roll-off",
+        unit: "alpha",
+        minimum: 0.01,
+        maximum: 10.0,
+        default: 0.8,
+        scale: ResearchParameterScale::Linear,
+    },
+];
+
 enum RegisteredSource {
     Baseline(EngineOscillator),
     TableBlep(AnalogOscillator),
@@ -236,6 +276,8 @@ enum RegisteredSource {
     PitchWavetable(LiveWavetable),
     TargetConditioned(TargetConditionedOscillator),
     GrayBox(GrayBoxOscillator),
+    NonlinearPhase(NonlinearPhaseOscillator),
+    LpBlit(LpBlitOscillator),
 }
 
 /// Built-in adapter used by the first comparison harness. New stateful models
@@ -251,6 +293,8 @@ pub struct RegisteredResearchModel {
     target_phase_amount: f32,
     target_filter_amount: f32,
     gray_box_parameters: [f32; GRAY_BOX_PARAMETERS.len()],
+    nlp_parameters: [f32; NLP_BLEP_PARAMETERS.len()],
+    lp_blit_parameters: [f32; LP_BLIT_PARAMETERS.len()],
 }
 
 macro_rules! with_source_mut {
@@ -269,6 +313,12 @@ macro_rules! with_source_mut {
             }
             RegisteredSource::GrayBox(_) => {
                 unreachable!("gray-box source uses its scalar adapter")
+            }
+            RegisteredSource::NonlinearPhase(_) => {
+                unreachable!("nonlinear-phase source uses its scalar adapter")
+            }
+            RegisteredSource::LpBlit(_) => {
+                unreachable!("lp-blit source uses its scalar adapter")
             }
         }
     };
@@ -332,6 +382,12 @@ impl RegisteredResearchModel {
             ResearchModelId::GrayBoxSawCore => Ok(RegisteredSource::GrayBox(
                 GrayBoxOscillator::new(&KORG_MONOLOGUE_GRAY_BOX_V1, sample_rate_hz),
             )),
+            ResearchModelId::NonlinearPhaseBlep => Ok(RegisteredSource::NonlinearPhase(
+                NonlinearPhaseOscillator::new(sample_rate_hz),
+            )),
+            ResearchModelId::LpBlit => Ok(RegisteredSource::LpBlit(LpBlitOscillator::new(
+                sample_rate_hz,
+            ))),
         }
     }
 
@@ -345,6 +401,28 @@ impl RegisteredResearchModel {
         .expect("validated research model assets must remain available");
         self.apply_target_parameters();
         self.apply_gray_box_parameters();
+        self.apply_nlp_parameters();
+        self.apply_lp_blit_parameters();
+    }
+
+    fn apply_nlp_parameters(&mut self) {
+        if let RegisteredSource::NonlinearPhase(oscillator) = &mut self.source {
+            for (descriptor, value) in NLP_BLEP_PARAMETERS.iter().zip(self.nlp_parameters) {
+                oscillator
+                    .set_parameter(descriptor.id, value)
+                    .expect("stored nonlinear-phase parameter is validated");
+            }
+        }
+    }
+
+    fn apply_lp_blit_parameters(&mut self) {
+        if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
+            for (descriptor, value) in LP_BLIT_PARAMETERS.iter().zip(self.lp_blit_parameters) {
+                oscillator
+                    .set_parameter(descriptor.id, value)
+                    .expect("stored lp-blit parameter is validated");
+            }
+        }
     }
 
     fn apply_target_parameters(&mut self) {
@@ -373,6 +451,12 @@ impl RegisteredResearchModel {
             return oscillator.configure(case);
         }
         if let RegisteredSource::TargetConditioned(oscillator) = &mut self.source {
+            return oscillator.configure(case);
+        }
+        if let RegisteredSource::NonlinearPhase(oscillator) = &mut self.source {
+            return oscillator.configure(case);
+        }
+        if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
             return oscillator.configure(case);
         }
         if let RegisteredSource::PitchWavetable(oscillator) = &mut self.source {
@@ -430,6 +514,14 @@ impl OscillatorResearchModel for RegisteredResearchModel {
             oscillator.reset(reset_phase);
             return;
         }
+        if let RegisteredSource::NonlinearPhase(oscillator) = &mut self.source {
+            oscillator.reset(reset_phase);
+            return;
+        }
+        if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
+            oscillator.reset(reset_phase);
+            return;
+        }
         if let RegisteredSource::PitchWavetable(oscillator) = &mut self.source {
             for lane in 0..WideF32::LANES {
                 oscillator.trigger_lane(lane, reset_phase);
@@ -460,6 +552,10 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     RegisteredSource::TargetConditioned(oscillator) => {
                         oscillator.set_frequency(frequency_hz)
                     }
+                    RegisteredSource::NonlinearPhase(oscillator) => {
+                        oscillator.set_frequency(frequency_hz)
+                    }
+                    RegisteredSource::LpBlit(oscillator) => oscillator.set_frequency(frequency_hz),
                     RegisteredSource::PitchWavetable(oscillator) => {
                         oscillator.set_frequency(WideF32::splat(frequency_hz));
                         if !oscillator.uses_measured_tables() {
@@ -481,9 +577,12 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                 match &mut self.source {
                     RegisteredSource::GrayBox(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::TargetConditioned(oscillator) => oscillator.set_shape(shape),
+                    RegisteredSource::NonlinearPhase(oscillator) => oscillator.set_shape(shape),
+                    RegisteredSource::LpBlit(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::PitchWavetable(oscillator) => {
                         oscillator.set_shape_lanes(WideF32::splat(shape))
                     }
+
                     source => with_source_mut!(source, oscillator => oscillator.set_shape(shape)),
                 }
                 if let Some(case) = self.configured_case.as_mut() {
@@ -505,6 +604,9 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                             WideF32::splat(subsample_offset),
                         );
                     }
+                    RegisteredSource::NonlinearPhase(_) | RegisteredSource::LpBlit(_) => {
+                        return Err(ResearchError::UnsupportedEvent);
+                    }
                     source => with_source_mut!(source, oscillator => {
                         oscillator.hard_sync_reset(
                             WideF32::splat(1.0).simd_gt(WideF32::ZERO),
@@ -522,6 +624,12 @@ impl OscillatorResearchModel for RegisteredResearchModel {
             return oscillator.next_sample();
         }
         if let RegisteredSource::TargetConditioned(oscillator) = &mut self.source {
+            return oscillator.next_sample();
+        }
+        if let RegisteredSource::NonlinearPhase(oscillator) = &mut self.source {
+            return oscillator.next_sample();
+        }
+        if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
             return oscillator.next_sample();
         }
         if let RegisteredSource::PitchWavetable(oscillator) = &mut self.source {
@@ -556,6 +664,8 @@ impl OscillatorResearchModel for RegisteredResearchModel {
         match self.source {
             RegisteredSource::TargetConditioned(_) => &TARGET_CONDITIONED_PARAMETERS,
             RegisteredSource::GrayBox(_) => &GRAY_BOX_PARAMETERS,
+            RegisteredSource::NonlinearPhase(_) => &NLP_BLEP_PARAMETERS,
+            RegisteredSource::LpBlit(_) => &LP_BLIT_PARAMETERS,
             _ => &[],
         }
     }
@@ -580,6 +690,24 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                 self.gray_box_parameters[index] = value;
                 Ok(())
             }
+            RegisteredSource::NonlinearPhase(oscillator) => {
+                oscillator.set_parameter(id, value)?;
+                let index = NLP_BLEP_PARAMETERS
+                    .iter()
+                    .position(|descriptor| descriptor.id == id)
+                    .ok_or(ResearchError::UnknownParameter)?;
+                self.nlp_parameters[index] = value;
+                Ok(())
+            }
+            RegisteredSource::LpBlit(oscillator) => {
+                oscillator.set_parameter(id, value)?;
+                let index = LP_BLIT_PARAMETERS
+                    .iter()
+                    .position(|descriptor| descriptor.id == id)
+                    .ok_or(ResearchError::UnknownParameter)?;
+                self.lp_blit_parameters[index] = value;
+                Ok(())
+            }
             _ => Err(ResearchError::UnknownParameter),
         }
     }
@@ -588,6 +716,8 @@ impl OscillatorResearchModel for RegisteredResearchModel {
         match &self.source {
             RegisteredSource::TargetConditioned(oscillator) => oscillator.parameter_value(id),
             RegisteredSource::GrayBox(oscillator) => oscillator.parameter_value(id),
+            RegisteredSource::NonlinearPhase(oscillator) => oscillator.parameter_value(id),
+            RegisteredSource::LpBlit(oscillator) => oscillator.parameter_value(id),
             _ => None,
         }
     }
@@ -801,6 +931,58 @@ impl ResearchRegistry {
                 bounded_render_cost: true,
                 no_std_compatible: true,
             },
+            ResearchModelId::NonlinearPhaseBlep => ResearchModelDescriptor {
+                id: id.as_str(),
+                name: "Nonlinear-Phase BLEP",
+                revision: 1,
+                family: ResearchModelFamily::Stateful,
+                capabilities: ResearchModelCapabilities {
+                    saw: true,
+                    saw_triangle: false,
+                    triangle: false,
+                    pulse: true,
+                    shape: true,
+                    audio_rate_pwm: true,
+                    hard_sync: false,
+                    note_reset: true,
+                    slop: false,
+                    simd_lanes: false,
+                    real_time_safe: false,
+                },
+                requires_external_asset: false,
+                mutable_state_bytes: size_of::<NonlinearPhaseOscillator>(),
+                immutable_asset_bytes: NLP_TABLE_BYTES,
+                latency_samples: 0,
+                bounded_render_cost: true,
+                no_std_compatible: true,
+            },
+            ResearchModelId::LpBlit => ResearchModelDescriptor {
+                id: id.as_str(),
+                name: "LP-BLIT (Hammerich)",
+                revision: 1,
+                family: ResearchModelFamily::Stateful,
+                capabilities: ResearchModelCapabilities {
+                    saw: true,
+                    saw_triangle: false,
+                    triangle: true,
+                    pulse: true,
+                    shape: true,
+                    audio_rate_pwm: false,
+                    hard_sync: false,
+                    note_reset: true,
+                    slop: false,
+                    simd_lanes: false,
+                    real_time_safe: false,
+                },
+                requires_external_asset: false,
+                mutable_state_bytes: size_of::<LpBlitOscillator>(),
+                immutable_asset_bytes: 0,
+                // Parameter-dependent causal delay; report the enforced upper
+                // bound so artifact consumers never under-allocate alignment.
+                latency_samples: MAX_LP_BLIT_LATENCY_SAMPLES,
+                bounded_render_cost: true,
+                no_std_compatible: true,
+            },
         }
     }
 
@@ -862,6 +1044,8 @@ impl ResearchRegistry {
             target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,
             target_filter_amount: TARGET_CONDITIONED_PARAMETERS[1].default,
             gray_box_parameters: GRAY_BOX_PARAMETERS.map(|descriptor| descriptor.default),
+            nlp_parameters: NLP_BLEP_PARAMETERS.map(|descriptor| descriptor.default),
+            lp_blit_parameters: LP_BLIT_PARAMETERS.map(|descriptor| descriptor.default),
         })
     }
 
@@ -887,6 +1071,8 @@ impl ResearchRegistry {
             target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,
             target_filter_amount: TARGET_CONDITIONED_PARAMETERS[1].default,
             gray_box_parameters: GRAY_BOX_PARAMETERS.map(|descriptor| descriptor.default),
+            nlp_parameters: NLP_BLEP_PARAMETERS.map(|descriptor| descriptor.default),
+            lp_blit_parameters: LP_BLIT_PARAMETERS.map(|descriptor| descriptor.default),
         })
     }
 }

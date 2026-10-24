@@ -58,16 +58,26 @@ Prints CSV to stdout (alias / fundamental / image metrics across rates).
 
 ### `analog_osc_research`
 
-Use `--list` for stable research model IDs. The Plan 12 gray-box model also
-accepts `--trace-csv <path>` to record capacitor, comparator, raw/corrected
-output, bounded event count, and fractional event offset.
+Use `--list` for stable research model IDs. Plan 13 adds
+`nonlinear-phase-blep-v1` (`prototype=0|1`) and the rejected but reproducible
+`lp-blit-v1` (`harmonics=1..64`, `alpha=0.01..10`). Both are isolated scalar
+research models; neither changes the live synth selector. The Plan 12 gray-box
+model also accepts `--trace-csv <path>` to record capacitor, comparator,
+raw/corrected output, bounded event count, and fractional event offset.
 
 ```bash
 cargo run --release -p synth-tools --bin analog_osc_research -- --list
 cargo run --release -p synth-tools --bin analog_osc_research -- \
   --model korg-monologue-gray-box-saw-core-v1 --waveform saw \
   --frequency 997 --samples 256 --trace-csv /tmp/gray-box.csv
+
+cargo run --release -p synth-tools --bin analog_osc_research -- \
+  --model nonlinear-phase-blep-v1 --waveform pulse --shape 0.7 \
+  --frequency 220 --param prototype=1
 ```
+
+Plan 13 metrics, limits, and disposition are documented in
+[`../plans/analog-osc/research/reports/nonlinear-phase-lp-blit-v1.md`](../plans/analog-osc/research/reports/nonlinear-phase-lp-blit-v1.md).
 
 ### `generate_wavetable_bank`
 

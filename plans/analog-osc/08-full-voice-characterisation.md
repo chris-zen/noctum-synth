@@ -1,7 +1,8 @@
 # Full-Voice Characterisation Programme
 
-**Order:** 08 · **Depends on:** plans 06–07 · **State:** `[~]` Tier A software
-and live rehearsals complete; scarce-hardware session remains open.
+**Order:** 08 · **Depends on:** plans 06–07 · **State:** `[~]` Tier A live
+rehearsals and shared Pro-2/Rev2 catalog implemented; hardware qualification and captures pending.
+
 
 ## DSP background
 
@@ -42,7 +43,9 @@ for that project. Do not fork per-synth protocol crates.
 | Profile | Role |
 | --- | --- |
 | `prophet5-v1` | Software rehearsal target (virtual MIDI/audio). |
-| Sequential Prophet Rev2 | First hardware example (NRPN/SysEx adapter). |
+| Sequential Pro-2 | Limited-availability hardware profile (plan 18); NRPN-first adapter. |
+| `rev2-v1` | Sequential Prophet Rev2 hardware profile (plan 19; NRPN/SysEx). |
+| `rev2-emulation-v1` | Required synth-app rehearsal and paired software baseline for plan 19. |
 | Peak, Prophet-5 HW, … | Same protocol catalog once adapters exist. |
 
 ## Implementation status (2026-08-15)
@@ -182,13 +185,17 @@ if every Tier A protocol is completed in one sitting.
 | `filter-frf-v1` | Magnitude/phase vs cutoff, resonance, poles | Noise or impulse; denser than control-law alone | 30–60 min |
 | `filter-keyboard-tracking-v1` | Cutoff vs note at fixed raw cutoff | Sparse note grid | 10–20 min |
 | `oscillator-dynamic-v1` | Pitch glide, PWM LFO, hard-sync ratios | From plan 03 dynamic matrix | 30–60 min |
-| `drift-longform-v1` | Slow drift, jitter, amplitude variation | Multi-minute held notes (plan 15) | 20–60+ min |
+| `drift-longform-v1` | Slow drift, jitter, amplitude variation | Multi-minute held notes; slop amount as a case dimension (plans 15, 18) | 20–60+ min |
+| `drive-level-v1` | Harmonic ratios / time shape vs output level × drive amount | Level grid × drive grid at fixed pitch; plan 14 entry evidence (plan 18) | 20–40 min |
+| `level-nonlinearity-v1` | Harmonic ratios vs oscillator mix × program level | Rev2 gain-path plane without inventing a Drive stage (plan 19) | 15–30 min |
+| `voice-variation-v1` | Repeated-note pitch/amplitude variation and guarded allocation periodicity | Three pitches × 32 repetitions; aggregate-only fallback (plan 19) | 15–25 min |
 | `modulation-depth-v1` | Poly-mod / LFO depth → cents or cutoff Hz | Depth grids at fixed rate | 15–30 min |
 | `unison-slop-spot-v1` | Unison / slop musical spot checks | Small case set; not a full law | 10–20 min |
 
 ### Tier C — later / research
 
-- Soft clipping / drive / mixer saturation.
+- Mixer saturation and downstream color (oscillator-level drive is covered
+  by `drive-level-v1`).
 - Audio-rate FM/PM or oscillator sync depth laws if present.
 - Aftertouch / velocity response curves.
 - Multi-voice correlation (requires multiple voices or units).
@@ -279,6 +286,8 @@ no physical-unit measurements are claimed.
 | `07-automated-synth-reference-capture.md` | Host implementation phases; characterisation follows its accepted static run. |
 | `06-reference-capture-and-identification.md` (WIP tree) | Oscillator capture matrix inspiration; fitting/identification stay there. |
 | `15-drift-variation-and-calibration.md` (WIP tree) | Consumes `drift-longform-v1` recordings; fitting not redefined here. |
+| `18-pro2-characterisation.md` | First hardware application of this catalog; owns the `pro2-v1` adapter, staged sessions, and `drive-level-v1` evidence. |
+| `19-rev2-characterisation.md` | Rev2 application; owns `rev2-v1`, `rev2-emulation-v1`, the synth-app preflight gate, and paired hardware/app reports. |
 | Oscillator candidate plans 09–17 | Consume derived oscillator/filter features; not capture definitions. |
 
 ## Completion criteria

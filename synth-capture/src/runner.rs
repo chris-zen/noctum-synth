@@ -82,7 +82,7 @@ pub fn run_capture<T, M, A>(
     config: RunConfig,
 ) -> Result<RunSummary, RunnerError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
@@ -111,18 +111,10 @@ pub fn run_capture_with_reporter<T, M, A>(
     reporter: &mut dyn Reporter,
 ) -> Result<RunSummary, RunnerError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
-    if project.document().protocol.id == crate::protocols::CHAIN_LOOPBACK_V1_ID
-        && project.document().stimulus_output.is_none()
-    {
-        return Err(RunnerError::Message(
-            "chain-loopback-v1 project has no stimulus output route; create a new project with --stimulus-output-device and --stimulus-output-channel"
-                .to_string(),
-        ));
-    }
     project.prepare_resume()?;
     target.prepare_session(midi)?;
     confirm_target_setup(target, confirmer).map_err(|err| match err {
@@ -295,7 +287,7 @@ fn capture_one_case<T, M, A>(
     reporter: &mut dyn Reporter,
 ) -> Result<(), RunnerError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
@@ -332,7 +324,7 @@ fn capture_one_case_body<T, M, A>(
     reporter: &mut dyn Reporter,
 ) -> Result<(), RunnerError>
 where
-    T: SynthTarget + ?Sized,
+    T: SynthTarget,
     M: MidiTransport,
     A: AudioInput,
 {
@@ -349,6 +341,7 @@ where
     let settle_frames = case.settle.frames(sample_rate) as usize;
     let discard_frames = case.attack_discard.frames(sample_rate) as usize;
     let capture_frames = case.capture.frames(sample_rate) as usize;
+    let release_frames = case.release_capture.frames(sample_rate) as usize;
     let post_frames = case.post_note.frames(sample_rate) as usize;
 
     reporter.event(&CaptureEvent::CasePhaseChanged {
@@ -357,11 +350,9 @@ where
     });
     if settle_frames > 0 {
         drain(audio, settle_frames, stop)?;
-    } else {
-        maybe_sleep(
-            config.sleep_enabled,
-            target.settle_policy().reset_settle.get(),
-        );
+    } else if config.sleep_enabled {
+        let reset_settle_frames = target.settle_policy().reset_settle.frames(sample_rate) as usize;
+        drain(audio, reset_settle_frames, stop)?;
     }
 
     if let Some(stimulus) = &case.stimulus {
@@ -377,38 +368,28 @@ where
         case_id: case.id.clone(),
         phase: CasePhase::Record,
     });
-    let note_off_frame = match case.note_off_offset {
-        Some(offset) => {
-            let frames = offset.frames(sample_rate) as usize;
-            if frames == 0 || frames >= capture_frames {
-                return Err(RunnerError::Message(format!(
-                    "case `{}` note_off_offset must be inside the capture window",
-                    case.id
-                )));
-            }
-            Some(frames)
-        }
-        None => None,
-    };
-    let generated_stimulus = chain_stimulus(&case.id, sample_rate.get(), capture_frames);
-    let stimulus_provenance = generated_stimulus
+    let note_off_frame = case
+        .note_off_offset
+        .map(|offset| offset.frames(sample_rate) as usize);
+    if note_off_frame.is_some_and(|frames| frames == 0 || frames >= capture_frames) {
+        return Err(RunnerError::Message(
+            "note_off_offset must be inside the capture window".to_string(),
+        ));
+    }
+    let generated = chain_stimulus(&case.id, sample_rate.get(), capture_frames);
+    let stimulus_provenance = generated
         .as_ref()
-        .map(|generated| generated.provenance.clone());
-    let mut samples = Vec::with_capacity(capture_frames);
-    let gated_frames = note_off_frame.unwrap_or(capture_frames);
-    if let Some(generated) = generated_stimulus {
+        .map(|stimulus| stimulus.provenance.clone());
+    let mut samples = if let Some(generated) = generated {
         if note_off_frame.is_some() {
-            return Err(RunnerError::Message(format!(
-                "case `{}` cannot combine an audio stimulus with note-off gating",
-                case.id
-            )));
+            return Err(RunnerError::Message(
+                "audio stimulus cannot be combined with note-off gating".to_string(),
+            ));
         }
         let route = project.document().stimulus_output.as_ref().ok_or_else(|| {
-            RunnerError::Message(format!(
-                "case `{}` requires a project stimulus output route",
-                case.id
-            ))
+            RunnerError::Message("chain stimulus requires an output route".to_string())
         })?;
+        let mut samples = Vec::with_capacity(capture_frames);
         audio.play_and_record(route, &generated.samples, &mut samples)?;
         if samples.len() != capture_frames {
             return Err(RunnerError::Audio(AudioError::Underrun {
@@ -416,25 +397,24 @@ where
                 got: samples.len(),
             }));
         }
-        reporter.event(&CaptureEvent::CaseProgress {
-            case_id: case.id.clone(),
-            frames: samples.len() as u64,
-        });
+        samples
     } else {
-        samples.extend(record_exact_frames(
+        record_exact_frames(
             audio,
-            gated_frames,
+            note_off_frame.unwrap_or(capture_frames),
+            0,
             &case.id,
             reporter,
-        )?);
-    }
-    if let Some(note_off_frame) = note_off_frame {
+        )?
+    };
+    if let Some(frames) = note_off_frame {
         if let Some(stimulus) = &case.stimulus {
             target.note_off(midi, stimulus.note)?;
         }
         samples.extend(record_exact_frames(
             audio,
-            capture_frames - note_off_frame,
+            capture_frames - frames,
+            frames,
             &case.id,
             reporter,
         )?);
@@ -452,6 +432,11 @@ where
     {
         target.note_off(midi, stimulus.note)?;
     }
+    if release_frames > 0 {
+        let release =
+            record_exact_frames(audio, release_frames, capture_frames, &case.id, reporter)?;
+        samples.extend(release);
+    }
     target.panic(midi)?;
     drain(audio, post_frames, stop)?;
 
@@ -467,7 +452,7 @@ where
     let metrics = validate_take(ValidationInput {
         samples: &loaded,
         kind: case.kind,
-        expected_frames: capture_frames as u64,
+        expected_frames: (capture_frames + release_frames) as u64,
         expected_fundamental_hz: case.expected_fundamental_hz,
         permitted_pitch_error_cents: case.permitted_pitch_error_cents,
         sample_rate_hz: sample_rate.get(),
@@ -484,7 +469,7 @@ where
     let metadata = CaseMetadata {
         case_id: case.id.clone(),
         kind: case.kind,
-        exact_frames: capture_frames as u64,
+        exact_frames: (capture_frames + release_frames) as u64,
         sample_rate_hz: sample_rate.get(),
         metrics: metrics.clone(),
         transcript_fingerprint: transcript_fingerprint.clone(),
@@ -513,7 +498,7 @@ where
     project.commit_case_complete(
         &case.id,
         &config.session_id,
-        capture_frames as u64,
+        (capture_frames + release_frames) as u64,
         wav_sha256,
         Some(transcript_fingerprint),
         metrics,
@@ -524,6 +509,7 @@ where
 fn record_exact_frames<A: AudioInput>(
     audio: &mut A,
     capture_frames: usize,
+    progress_offset_frames: usize,
     case_id: &str,
     reporter: &mut dyn Reporter,
 ) -> Result<Vec<f32>, RunnerError> {
@@ -541,7 +527,7 @@ fn record_exact_frames<A: AudioInput>(
         samples.append(&mut chunk);
         reporter.event(&CaptureEvent::CaseProgress {
             case_id: case_id.to_string(),
-            frames: samples.len() as u64,
+            frames: (progress_offset_frames + samples.len()) as u64,
         });
     }
     Ok(samples)
@@ -580,7 +566,6 @@ struct CaseMetadata {
     sample_rate_hz: u32,
     metrics: crate::validation::SignalMetrics,
     transcript_fingerprint: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
     stimulus: Option<StimulusProvenance>,
 }
 

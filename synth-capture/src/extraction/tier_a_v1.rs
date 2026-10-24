@@ -10,8 +10,7 @@ use crate::{
     domain::{CaptureCase, EnvelopeSetting, ParameterSetting},
     extraction::{
         CaptureExtractor, ExtractionError, ExtractionSummary, ExtractorDescriptor,
-        oscillator_static_v1::{ensure_project_complete, extract_pitch},
-        wav_reader,
+        ensure_project_complete, oscillator_static_v1::extract_pitch, wav_reader,
     },
     project::{CaptureProject, sha256_file},
     protocols::{

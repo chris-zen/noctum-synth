@@ -1,27 +1,24 @@
 use crate::{
     domain::{
         BipolarUnit, CaptureCase, CaseKind, CaseTags, MidiNote, NoteStimulus, OscillatorWaveform,
-        ParameterSetting,
+        ParameterSetting, ScientificRole,
     },
     protocols::{
         CaptureProtocol, ProtocolConfig, ProtocolDescriptor, ProtocolError, TargetCapabilities,
-        base_config, role_by_index, sort_cases_by_seed,
+        base_config,
     },
 };
 
 pub const CONTROL_LAW_PITCH_V1_ID: &str = "control-law-pitch-v1";
 pub const CONTROL_LAW_PITCH_V1_REVISION: &str = "control-law-pitch-v1";
 
+pub const PITCH_FIRST_NOTE: u8 = 24;
+pub const PITCH_LAST_NOTE: u8 = 96;
+pub const FINE_TUNE_NOTE: u8 = 60;
+pub const FINE_TUNE_STEPS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+
 #[derive(Clone, Debug, Default)]
 pub struct ControlLawPitchV1;
-
-impl ControlLawPitchV1 {
-    pub fn default_config(
-        target_revision: impl Into<String>,
-    ) -> Result<ProtocolConfig, ProtocolError> {
-        base_config(target_revision, "control-law-pitch-order-v1", 1.0)
-    }
-}
 
 impl CaptureProtocol for ControlLawPitchV1 {
     fn descriptor(&self) -> ProtocolDescriptor {
@@ -31,80 +28,69 @@ impl CaptureProtocol for ControlLawPitchV1 {
         }
     }
 
+    fn default_config(&self, target_revision: &str) -> Result<ProtocolConfig, ProtocolError> {
+        base_config(CONTROL_LAW_PITCH_V1_REVISION, target_revision)
+    }
+
     fn validate_target(&self, capabilities: &TargetCapabilities) -> Result<(), ProtocolError> {
         if !capabilities.pitch_control {
-            return Err(ProtocolError::MissingCapability(
-                "coarse and fine oscillator pitch",
-            ));
+            return Err(ProtocolError::MissingCapability("pitch control"));
         }
-        if capabilities.min_midi_note.get() > 24 || capabilities.max_midi_note.get() < 96 {
+        if capabilities.oscillators.is_empty() {
+            return Err(ProtocolError::MissingCapability("at least one oscillator"));
+        }
+        if !capabilities.waveforms.contains(&OscillatorWaveform::Saw) {
+            return Err(ProtocolError::MissingCapability("saw waveform"));
+        }
+        if capabilities.min_midi_note.get() > PITCH_FIRST_NOTE
+            || capabilities.max_midi_note.get() < PITCH_LAST_NOTE
+        {
             return Err(ProtocolError::MissingCapability("midi note range 24..=96"));
         }
         Ok(())
     }
 
     fn build_cases(&self, config: &ProtocolConfig) -> Result<Vec<CaptureCase>, ProtocolError> {
-        let mut cases = Vec::with_capacity(143);
-        for (index, raw_note) in (24u8..=96).enumerate() {
-            let note = MidiNote::try_new(raw_note)?;
-            cases.push(pitch_case(
+        let mut cases = Vec::new();
+        for note_number in PITCH_FIRST_NOTE..=PITCH_LAST_NOTE {
+            let note = MidiNote::try_new(note_number)?;
+            cases.push(note_case(
                 config,
-                format!("note/raw-{raw_note:03}"),
                 note,
                 Vec::new(),
-                Some(note.frequency_hz()),
-                index,
-            )?);
+                &format!("midi-{note_number:03}"),
+            ));
         }
-        for (index, semitones) in (-24i16..=24).enumerate() {
-            cases.push(pitch_case(
-                config,
-                format!("coarse/semitones-{semitones:+03}"),
-                MidiNote::try_new(60)?,
-                vec![ParameterSetting::OscillatorTuneSemitones {
-                    oscillator: config.oscillator,
-                    semitones,
-                }],
-                None,
-                index,
-            )?);
+        let wide_tolerance = crate::domain::PitchErrorCents::try_new(200.0)?;
+        for step in FINE_TUNE_STEPS {
+            let normalized = BipolarUnit::try_new(step)?;
+            let setting = ParameterSetting::OscillatorFineTune {
+                oscillator: config.capture_oscillator,
+                normalized,
+            };
+            let label = format!("fine-{:03}", (step * 100.0 + 100.0).round() as i32);
+            let note = MidiNote::try_new(FINE_TUNE_NOTE)?;
+            let mut case = note_case(config, note, vec![setting], &label);
+            case.permitted_pitch_error_cents = wide_tolerance;
+            cases.push(case);
         }
-        for (index, raw) in (0u8..=100).step_by(5).enumerate() {
-            let normalized = f32::from(raw) / 50.0 - 1.0;
-            cases.push(pitch_case(
-                config,
-                format!("fine/raw-{raw:03}"),
-                MidiNote::try_new(60)?,
-                vec![ParameterSetting::OscillatorFineTune {
-                    oscillator: config.oscillator,
-                    normalized: BipolarUnit::try_new(normalized)?,
-                }],
-                None,
-                index,
-            )?);
-        }
-        sort_cases_by_seed(&config.capture_order_seed, &mut cases);
         Ok(cases)
     }
 }
 
-fn pitch_case(
+fn note_case(
     config: &ProtocolConfig,
-    slug: String,
     note: MidiNote,
-    mut settings: Vec<ParameterSetting>,
-    expected: Option<crate::domain::FrequencyHz>,
-    role_index: usize,
-) -> Result<CaptureCase, ProtocolError> {
-    settings.insert(
-        0,
-        ParameterSetting::OscillatorWaveform {
-            oscillator: config.oscillator,
-            waveform: OscillatorWaveform::Saw,
-        },
-    );
-    Ok(CaptureCase {
-        id: format!("{CONTROL_LAW_PITCH_V1_ID}/{slug}"),
+    extra_settings: Vec<ParameterSetting>,
+    label: &str,
+) -> CaptureCase {
+    let mut settings = vec![ParameterSetting::OscillatorWaveform {
+        oscillator: config.capture_oscillator,
+        waveform: OscillatorWaveform::Saw,
+    }];
+    settings.extend(extra_settings);
+    CaptureCase {
+        id: format!("{CONTROL_LAW_PITCH_V1_REVISION}/{label}"),
         kind: CaseKind::Stimulated,
         settings,
         stimulus: Some(NoteStimulus {
@@ -114,39 +100,57 @@ fn pitch_case(
         settle: config.settle,
         attack_discard: config.attack_discard,
         capture: config.stimulated_capture,
+        release_capture: crate::domain::DurationSecs::default(),
+        note_off_offset: None,
+        rms_floor_dbfs: None,
+        peak_floor_dbfs: None,
         post_note: config.post_note,
-        expected_fundamental_hz: expected,
+        expected_fundamental_hz: Some(note.frequency_hz()),
         permitted_pitch_error_cents: config.permitted_pitch_error_cents,
-        role: role_by_index(role_index),
+        role: ScientificRole::Training,
         tags: CaseTags {
             waveform: Some(OscillatorWaveform::Saw),
             note: Some(note),
             pulse_width: None,
-            oscillator: Some(config.oscillator),
+            oscillator: Some(config.capture_oscillator),
             protocol_revision: CONTROL_LAW_PITCH_V1_REVISION.to_string(),
             target_revision: config.target_revision.clone(),
+            ..Default::default()
         },
-        note_off_offset: None,
-        rms_floor_dbfs: None,
-        peak_floor_dbfs: None,
-    })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::protocols::{CaptureProtocol, ControlLawPitchV1};
+    use crate::protocols::{CaptureProtocol, control_law_pitch_v1::ControlLawPitchV1};
 
     #[test]
-    fn builds_note_coarse_and_fine_grids() {
-        let config = ControlLawPitchV1::default_config("target-v1").unwrap();
-        let cases = ControlLawPitchV1.build_cases(&config).unwrap();
-        assert_eq!(cases.len(), 143);
-        assert!(cases.iter().any(|case| case.id.contains("note/raw-069")));
+    fn builds_note_grid_and_fine_tune_sweep() {
+        let protocol = ControlLawPitchV1;
+        let config = protocol.default_config("pro2-v1").unwrap();
+        let cases = protocol.build_cases(&config).unwrap();
+        assert_eq!(cases.len(), 73 + 5);
         assert!(
             cases
                 .iter()
-                .any(|case| case.id.contains("coarse/semitones-+00"))
+                .any(|case| case.id == "control-law-pitch-v1/midi-024")
         );
-        assert!(cases.iter().any(|case| case.id.contains("fine/raw-050")));
+        assert!(
+            cases
+                .iter()
+                .any(|case| case.id == "control-law-pitch-v1/midi-096")
+        );
+        assert!(
+            cases
+                .iter()
+                .any(|case| case.id == "control-law-pitch-v1/fine-100")
+        );
+        assert!(
+            cases
+                .iter()
+                .any(|case| case.id == "control-law-pitch-v1/fine-200")
+        );
+        let ids: std::collections::BTreeSet<_> = cases.iter().map(|case| case.id.clone()).collect();
+        assert_eq!(ids.len(), cases.len());
     }
 }
