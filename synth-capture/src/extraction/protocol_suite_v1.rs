@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use rustfft::{FftPlanner, num_complex::Complex};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -19,13 +20,14 @@ use crate::{
         drift_longform_v1::DRIFT_LONGFORM_V1_ID, drive_level_v1::DRIVE_LEVEL_V1_ID,
         filter_env_shape_v1::FILTER_ENV_SHAPE_V1_ID, filter_frf_v1::FILTER_FRF_V1_ID,
         level_nonlinearity_v1::LEVEL_NONLINEARITY_V1_ID, lfo_rate_law_v1::LFO_RATE_LAW_V1_ID,
-        oscillator_pwm_static_v1::OSCILLATOR_PWM_STATIC_V1_ID,
+        lfo_rate_law_v2::LFO_RATE_LAW_V2_ID, oscillator_pwm_static_v1::OSCILLATOR_PWM_STATIC_V1_ID,
+        oscillator_two_spotcheck_v1::OSCILLATOR_TWO_SPOTCHECK_V1_ID,
         voice_variation_v1::VOICE_VARIATION_V1_ID,
     },
 };
 
-pub const EXTRACTOR_REVISION: u32 = 1;
-pub const SUPPORTED_PROTOCOL_IDS: [&str; 13] = [
+pub const EXTRACTOR_REVISION: u32 = 3;
+pub const SUPPORTED_PROTOCOL_IDS: [&str; 15] = [
     CHAIN_LOOPBACK_V1_ID,
     CONTROL_LAW_PITCH_V1_ID,
     CONTROL_LAW_CUTOFF_V1_ID,
@@ -35,6 +37,8 @@ pub const SUPPORTED_PROTOCOL_IDS: [&str; 13] = [
     AMP_ENV_SHAPE_V1_ID,
     FILTER_ENV_SHAPE_V1_ID,
     LFO_RATE_LAW_V1_ID,
+    LFO_RATE_LAW_V2_ID,
+    OSCILLATOR_TWO_SPOTCHECK_V1_ID,
     DRIVE_LEVEL_V1_ID,
     DRIFT_LONGFORM_V1_ID,
     LEVEL_NONLINEARITY_V1_ID,
@@ -42,6 +46,8 @@ pub const SUPPORTED_PROTOCOL_IDS: [&str; 13] = [
 ];
 
 const SPECTRUM_FRAMES: usize = 8_192;
+const RESONANCE_SPECTRUM_FRAMES: usize = 131_072;
+const SELF_OSCILLATION_MIN_RMS: f64 = 1e-4; // -80 dBFS
 const TRAJECTORY_WINDOW_FRAMES: usize = 4_096;
 const TRAJECTORY_HOP_FRAMES: usize = 1_024;
 
@@ -244,6 +250,8 @@ fn summarize_case(
         AMP_ENV_SHAPE_V1_ID => envelope_metrics(loaded.case, samples, sample_rate_hz),
         FILTER_ENV_SHAPE_V1_ID => filter_envelope_metrics(samples, sample_rate_hz),
         LFO_RATE_LAW_V1_ID => modulation_metrics(loaded.case, samples, sample_rate_hz),
+        LFO_RATE_LAW_V2_ID => modulation_metrics_v2(loaded.case, samples, sample_rate_hz),
+        OSCILLATOR_TWO_SPOTCHECK_V1_ID => harmonic_metrics(loaded.case, samples, sample_rate_hz),
         DRIVE_LEVEL_V1_ID | LEVEL_NONLINEARITY_V1_ID => {
             harmonic_metrics(loaded.case, samples, sample_rate_hz)
         }
@@ -279,52 +287,84 @@ fn aggregate_metrics(protocol_id: &str, cases: &[CaseSummary]) -> Value {
 }
 
 fn voice_variation_summary(cases: &[CaseSummary]) -> Value {
-    let frequencies = cases
+    let mut by_pitch = std::collections::BTreeMap::<u8, Vec<f64>>::new();
+    for case in cases {
+        if let (Some(note), Some(frequency)) =
+            (case.midi_note, case.analysis["mean_frequency_hz"].as_f64())
+        {
+            if frequency > 0.0 {
+                by_pitch.entry(note).or_default().push(frequency);
+            }
+        }
+    }
+    let cents_by_pitch = by_pitch
         .iter()
-        .filter_map(|case| case.analysis["mean_frequency_hz"].as_f64())
-        .collect::<Vec<_>>();
-    let mean = analysis::mean_f64(&frequencies);
-    let cents = frequencies
-        .iter()
-        .filter(|frequency| **frequency > 0.0 && mean > 0.0)
-        .map(|frequency| 1200.0 * (frequency / mean).log2())
+        .map(|(note, frequencies)| {
+            let mean = analysis::mean_f64(frequencies);
+            let cents = frequencies
+                .iter()
+                .map(|frequency| 1200.0 * (frequency / mean).log2())
+                .collect::<Vec<_>>();
+            (*note, cents)
+        })
+        .collect::<std::collections::BTreeMap<_, _>>();
+    let cents = cents_by_pitch
+        .values()
+        .flat_map(|values| values.iter().copied())
         .collect::<Vec<_>>();
     let residual_for_period = |period: usize| {
-        if cents.len() < period * 2 {
-            return None;
+        let mut residuals = Vec::new();
+        for values in cents_by_pitch.values() {
+            if values.len() < period * 2 {
+                return None;
+            }
+            let means = (0..period)
+                .map(|slot| {
+                    analysis::mean_f64(
+                        &values
+                            .iter()
+                            .skip(slot)
+                            .step_by(period)
+                            .copied()
+                            .collect::<Vec<_>>(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            residuals.extend(
+                values
+                    .iter()
+                    .enumerate()
+                    .map(|(index, value)| value - means[index % period]),
+            );
         }
-        let means = (0..period)
-            .map(|slot| {
-                analysis::mean_f64(
-                    &cents
-                        .iter()
-                        .skip(slot)
-                        .step_by(period)
-                        .copied()
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect::<Vec<_>>();
-        let residuals = cents
-            .iter()
-            .enumerate()
-            .map(|(index, value)| value - means[index % period])
-            .collect::<Vec<_>>();
         Some(analysis::std_f64(&residuals))
     };
     let residual_8 = residual_for_period(8);
     let residual_16 = residual_for_period(16);
     let inferred = match (residual_8, residual_16) {
-        (Some(eight), Some(sixteen)) if eight < sixteen * 0.8 => Some(8),
-        (Some(eight), Some(sixteen)) if sixteen < eight * 0.8 => Some(16),
+        (Some(eight), Some(sixteen))
+            if analysis::std_f64(&cents) >= 0.5 && eight < sixteen * 0.8 =>
+        {
+            Some(8)
+        }
+        (Some(eight), Some(sixteen))
+            if analysis::std_f64(&cents) >= 0.5 && sixteen < eight * 0.8 =>
+        {
+            Some(16)
+        }
         _ => None,
     };
     json!({
         "case_count": cases.len(),
-        "frequency_observations": frequencies.len(),
+        "frequency_observations": cents.len(),
         "aggregate_std_cents": finite((!cents.is_empty()).then(|| analysis::std_f64(&cents))),
         "period_8_residual_std_cents": finite(residual_8),
         "period_16_residual_std_cents": finite(residual_16),
+        "per_pitch": cents_by_pitch.iter().map(|(note, values)| json!({
+            "midi_note": note,
+            "case_count": values.len(),
+            "std_cents": finite((!values.is_empty()).then(|| analysis::std_f64(values))),
+        })).collect::<Vec<_>>(),
         "inferred_voice_period": inferred,
         "voice_identity_assigned": inferred.is_some(),
     })
@@ -400,12 +440,32 @@ fn cutoff_fit(cases: &[CaseSummary]) -> Value {
     let xs = points.iter().map(|point| point.0).collect::<Vec<_>>();
     let ys = points.iter().map(|point| point.1).collect::<Vec<_>>();
     let fit = analysis::linear_fit(&xs, &ys);
+    let floor_hz = points
+        .iter()
+        .map(|point| 2.0_f64.powf(point.1))
+        .reduce(f64::min);
+    let active = points
+        .iter()
+        .copied()
+        .filter(|point| floor_hz.is_some_and(|floor| 2.0_f64.powf(point.1) > floor * 1.1))
+        .collect::<Vec<_>>();
+    let active_xs = active.iter().map(|point| point.0).collect::<Vec<_>>();
+    let active_ys = active.iter().map(|point| point.1).collect::<Vec<_>>();
+    let active_fit = analysis::linear_fit(&active_xs, &active_ys);
     json!({
+        "measured_floor_hz": finite(floor_hz),
+        "floor_case_count": points.len() - active.len(),
         "log2_frequency_fit": fit.map(|(slope, intercept, residual_octaves)| json!({
             "octaves_per_normalized_unit": slope,
             "intercept_log2_hz": intercept,
             "residual_rms_cents": residual_octaves * 1200.0,
             "points": points.len(),
+        })),
+        "active_range_log2_fit": active_fit.map(|(slope, intercept, residual_octaves)| json!({
+            "octaves_per_normalized_unit": slope,
+            "intercept_log2_hz": intercept,
+            "residual_rms_cents": residual_octaves * 1200.0,
+            "points": active.len(),
         })),
     })
 }
@@ -449,12 +509,15 @@ fn pitch_metrics(case: &CaptureCase, samples: &[f32], sample_rate_hz: u32) -> Va
 }
 
 fn resonance_metrics(samples: &[f32], sample_rate_hz: u32) -> Value {
-    let landmarks = spectral_landmarks(samples, sample_rate_hz);
+    let landmarks =
+        spectral_landmarks_with_frames(samples, sample_rate_hz, RESONANCE_SPECTRUM_FRAMES);
+    let audible = analysis::rms_f64(samples) >= SELF_OSCILLATION_MIN_RMS;
     json!({
-        "method": "self_oscillation_spectrum",
-        "frequency_hz": landmarks.dominant_frequency_hz,
-        "q": landmarks.q,
-        "self_oscillating": landmarks.dominant_frequency_hz.is_some(),
+        "method": "self_oscillation_spectrum_rms_gate_v2",
+        "min_rms_dbfs": -80.0,
+        "frequency_hz": audible.then_some(landmarks.dominant_frequency_hz).flatten(),
+        "q": audible.then_some(landmarks.q).flatten(),
+        "self_oscillating": audible && landmarks.dominant_frequency_hz.is_some(),
     })
 }
 
@@ -566,6 +629,135 @@ fn modulation_metrics(case: &CaptureCase, samples: &[f32], sample_rate_hz: u32) 
     })
 }
 
+fn modulation_metrics_v2(case: &CaptureCase, samples: &[f32], sample_rate_hz: u32) -> Value {
+    let high_rate = case.settings.iter().any(|setting| {
+        matches!(setting, ParameterSetting::LfoRate { normalized, .. } if normalized.get() > 0.8)
+    });
+    if high_rate {
+        let sideband = case
+            .expected_fundamental_hz
+            .map(FrequencyHz::get)
+            .and_then(|carrier| symmetric_fm_sideband_rate(samples, sample_rate_hz, carrier));
+        return json!({
+            "method": "symmetric_fm_sidebands",
+            "rate_hz": sideband.map(|(rate, _)| rate),
+            "sideband_relative_db": sideband.map(|(_, level)| level),
+            "frequency_min_hz": null,
+            "frequency_max_hz": null,
+        });
+    }
+    let rate = zero_crossing_frequency_rate(samples, sample_rate_hz);
+    json!({
+        "method": "zero_crossing_frequency_spectrum",
+        "rate_hz": rate,
+        "sideband_relative_db": null,
+        "frequency_min_hz": null,
+        "frequency_max_hz": null,
+    })
+}
+
+/// Estimate slow-to-mid audio-rate FM from the frequency of complete carrier
+/// cycles. This avoids the coarse FFT pitch bins and spurious mean crossings
+/// that make long, sub-hertz LFO captures appear to oscillate at a few hertz.
+fn zero_crossing_frequency_rate(samples: &[f32], sample_rate_hz: u32) -> Option<f64> {
+    const SERIES_RATE_HZ: f64 = 100.0;
+    if sample_rate_hz == 0 {
+        return None;
+    }
+    let crossings = samples
+        .windows(2)
+        .enumerate()
+        .filter_map(|(index, pair)| {
+            let (left, right) = (f64::from(pair[0]), f64::from(pair[1]));
+            (left <= 0.0 && right > 0.0 && right > left)
+                .then(|| (index as f64 - left / (right - left)) / f64::from(sample_rate_hz))
+        })
+        .collect::<Vec<_>>();
+    if crossings.len() < 100 {
+        return None;
+    }
+    let midpoints = crossings
+        .windows(2)
+        .map(|pair| ((pair[0] + pair[1]) * 0.5, 1.0 / (pair[1] - pair[0])))
+        .filter(|(_, frequency)| frequency.is_finite())
+        .collect::<Vec<_>>();
+    if midpoints.len() < 50 {
+        return None;
+    }
+    let first_time = midpoints.first()?.0;
+    let last_time = midpoints.last()?.0;
+    let count = ((last_time - first_time) * SERIES_RATE_HZ).floor() as usize;
+    if count < 100 {
+        return None;
+    }
+    let mut series = Vec::with_capacity(count);
+    let mut cursor = 0;
+    for index in 0..count {
+        let time = first_time + index as f64 / SERIES_RATE_HZ;
+        while cursor + 1 < midpoints.len() - 1 && midpoints[cursor + 1].0 < time {
+            cursor += 1;
+        }
+        let (left_time, left_frequency) = midpoints[cursor];
+        let (right_time, right_frequency) = midpoints[cursor + 1];
+        let fraction = ((time - left_time) / (right_time - left_time)).clamp(0.0, 1.0);
+        series.push(left_frequency + fraction * (right_frequency - left_frequency));
+    }
+    let mean = analysis::mean_f64(&series);
+    let mut spectrum = series
+        .into_iter()
+        .map(|value| Complex::new(value - mean, 0.0))
+        .collect::<Vec<_>>();
+    FftPlanner::<f64>::new()
+        .plan_fft_forward(count)
+        .process(&mut spectrum);
+    let first_bin = ((0.01 * count as f64 / SERIES_RATE_HZ).ceil() as usize).max(1);
+    let last_bin = ((48.0 * count as f64 / SERIES_RATE_HZ).floor() as usize).min(count / 2);
+    let (bin, peak) = (first_bin..=last_bin)
+        .map(|bin| (bin, spectrum[bin].norm()))
+        .max_by(|left, right| left.1.total_cmp(&right.1))?;
+    // A non-modulated note has cycle-timing noise, but no meaningful FM peak.
+    (2.0 * peak / count as f64 > 0.5).then_some(bin as f64 * SERIES_RATE_HZ / count as f64)
+}
+
+fn symmetric_fm_sideband_rate(
+    samples: &[f32],
+    sample_rate_hz: u32,
+    carrier_hz: f64,
+) -> Option<(f64, f64)> {
+    let spectrum = analysis::welch_power_spectrum(
+        samples,
+        f64::from(sample_rate_hz),
+        RESONANCE_SPECTRUM_FRAMES,
+        0.5,
+    )?;
+    let power_near = |frequency_hz: f64| {
+        let center = (frequency_hz / spectrum.bin_hz).round() as usize;
+        let start = center.saturating_sub(2);
+        let end = (center + 3).min(spectrum.power.len());
+        spectrum.power[start..end].iter().copied().reduce(f64::max)
+    };
+    let carrier_power = power_near(carrier_hz)?;
+    if carrier_power <= 0.0 {
+        return None;
+    }
+    let first_bin = (50.0 / spectrum.bin_hz).ceil() as usize;
+    let last_bin = (600.0 / spectrum.bin_hz).floor() as usize;
+    let best = (first_bin..=last_bin)
+        .filter_map(|bin| {
+            let rate = bin as f64 * spectrum.bin_hz;
+            let lower = carrier_hz - rate;
+            let upper = carrier_hz + rate;
+            if lower <= 0.0 || upper >= f64::from(sample_rate_hz) / 2.0 {
+                return None;
+            }
+            let pair_power = power_near(lower)?.min(power_near(upper)?);
+            Some((rate, pair_power))
+        })
+        .max_by(|left, right| left.1.total_cmp(&right.1))?;
+    let relative_db = 10.0 * (best.1 / carrier_power).log10();
+    (relative_db > -80.0).then_some((best.0, relative_db))
+}
+
 fn harmonic_metrics(case: &CaptureCase, samples: &[f32], sample_rate_hz: u32) -> Value {
     let expected = case.expected_fundamental_hz.map(FrequencyHz::get);
     let extracted = extract_pitch(samples, f64::from(sample_rate_hz), 2048, 16, 512, expected).ok();
@@ -628,8 +820,19 @@ struct SpectralLandmarks {
 }
 
 fn spectral_landmarks(samples: &[f32], sample_rate_hz: u32) -> SpectralLandmarks {
+    spectral_landmarks_with_frames(samples, sample_rate_hz, SPECTRUM_FRAMES)
+}
+
+fn spectral_landmarks_with_frames(
+    samples: &[f32],
+    sample_rate_hz: u32,
+    frames: usize,
+) -> SpectralLandmarks {
+    let frames = frames
+        .min(samples.len().next_power_of_two() / 2)
+        .max(SPECTRUM_FRAMES);
     let Some(spectrum) =
-        analysis::welch_power_spectrum(samples, f64::from(sample_rate_hz), SPECTRUM_FRAMES, 0.5)
+        analysis::welch_power_spectrum(samples, f64::from(sample_rate_hz), frames, 0.5)
     else {
         return SpectralLandmarks {
             dominant_frequency_hz: None,
@@ -758,6 +961,8 @@ fn method_for(protocol_id: &str) -> &'static str {
         AMP_ENV_SHAPE_V1_ID => "2 ms block-RMS envelope landmarks",
         FILTER_ENV_SHAPE_V1_ID => "windowed self-oscillation frequency trajectory",
         LFO_RATE_LAW_V1_ID => "windowed pitch trajectory and rising mean crossings",
+        LFO_RATE_LAW_V2_ID => "long low-rate pitch trajectory and symmetric high-rate FM sidebands",
+        OSCILLATOR_TWO_SPOTCHECK_V1_ID => "isolated oscillator-two pitch and harmonic ratios",
         DRIVE_LEVEL_V1_ID | LEVEL_NONLINEARITY_V1_ID => {
             "robust median cycle and complex harmonic ratios"
         }
@@ -791,7 +996,9 @@ fn limitations_for(protocol_id: &str) -> Vec<&'static str> {
 mod tests {
     use crate::{
         extraction::protocol_suite_v1::{
-            SUPPORTED_PROTOCOL_IDS, envelope_metrics, estimate_series_rate, spectral_landmarks,
+            CaseSummary, SUPPORTED_PROTOCOL_IDS, cutoff_fit, envelope_metrics,
+            estimate_series_rate, resonance_metrics, spectral_landmarks,
+            symmetric_fm_sideband_rate, voice_variation_summary, zero_crossing_frequency_rate,
         },
         protocols::CaptureProtocol,
     };
@@ -802,7 +1009,7 @@ mod tests {
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(unique.len(), 13);
+        assert_eq!(unique.len(), 15);
     }
 
     #[test]
@@ -819,6 +1026,120 @@ mod tests {
             .map(|index| (2.0 * std::f64::consts::PI * 5.0 * index as f64 / 100.0).sin())
             .collect::<Vec<_>>();
         assert!((estimate_series_rate(&values, 0.01).unwrap() - 5.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn sideband_estimator_recovers_fast_fm_without_trajectory_aliasing() {
+        for rate in [150.0, 500.0] {
+            let samples = (0..96_000 * 3)
+                .map(|index| {
+                    let time = index as f64 / 96_000.0;
+                    (0.3 * (2.0 * std::f64::consts::PI * 2093.0 * time
+                        + 0.1 * (2.0 * std::f64::consts::PI * rate * time).sin())
+                    .sin()) as f32
+                })
+                .collect::<Vec<_>>();
+            let estimated = symmetric_fm_sideband_rate(&samples, 96_000, 2093.0).unwrap();
+            assert!((estimated.0 - rate).abs() < 1.0, "{estimated:?}");
+        }
+    }
+
+    #[test]
+    fn cycle_timing_recovers_slow_and_mid_lfo_rates() {
+        for (rate, seconds) in [(0.2, 30.0), (3.25, 8.0), (42.0, 3.0)] {
+            let sample_rate = 96_000.0;
+            let mut phase = 0.0_f64;
+            let samples = (0..(sample_rate * seconds) as usize)
+                .map(|index| {
+                    let time = index as f64 / sample_rate;
+                    let frequency =
+                        2_093.0 + 200.0 * (2.0 * std::f64::consts::PI * rate * time).sin();
+                    phase += frequency / sample_rate;
+                    phase = phase.fract();
+                    (2.0 * phase - 1.0) as f32
+                })
+                .collect::<Vec<_>>();
+            let measured = zero_crossing_frequency_rate(&samples, 96_000).unwrap();
+            assert!((measured - rate).abs() < 0.15, "{rate}: {measured}");
+        }
+    }
+
+    #[test]
+    fn silent_resonance_residue_does_not_count_as_self_oscillation() {
+        let residue = sine(120.0, 96_000.0, 192_000, 1e-10);
+        let audible = sine(120.0, 96_000.0, 192_000, 0.01);
+        assert_eq!(
+            resonance_metrics(&residue, 96_000)["self_oscillating"],
+            false
+        );
+        assert_eq!(
+            resonance_metrics(&audible, 96_000)["self_oscillating"],
+            true
+        );
+    }
+
+    #[test]
+    fn voice_variation_centers_each_pitch_before_aggregation() {
+        let cases = [
+            (36, 65.40),
+            (36, 65.41),
+            (36, 65.39),
+            (36, 65.40),
+            (60, 261.62),
+            (60, 261.63),
+            (60, 261.61),
+            (60, 261.62),
+        ]
+        .into_iter()
+        .map(|(note, frequency)| CaseSummary {
+            case_id: format!("note-{note}"),
+            wav_sha256: String::new(),
+            midi_note: Some(note),
+            settings: Vec::new(),
+            rms_dbfs: None,
+            peak: 0.0,
+            dc: 0.0,
+            analysis: serde_json::json!({"mean_frequency_hz": frequency}),
+        })
+        .collect::<Vec<_>>();
+        let summary = voice_variation_summary(&cases);
+        assert!(summary["aggregate_std_cents"].as_f64().unwrap() < 1.0);
+        assert_eq!(summary["per_pitch"].as_array().unwrap().len(), 2);
+        assert_eq!(summary["voice_identity_assigned"], false);
+    }
+
+    #[test]
+    fn cutoff_fit_separates_real_floor_from_active_log_law() {
+        let cases = (0..8)
+            .map(|index| {
+                let normalized = index as f32 / 7.0;
+                let frequency = if index < 3 {
+                    20.0
+                } else {
+                    20.0 * 2.0_f64.powf(10.0 * (f64::from(normalized) - 2.0 / 7.0))
+                };
+                CaseSummary {
+                    case_id: format!("cutoff-{index}"),
+                    wav_sha256: String::new(),
+                    midi_note: None,
+                    settings: vec![crate::domain::ParameterSetting::FilterCutoffNormalized(
+                        crate::domain::UnitInterval::try_new(normalized).unwrap(),
+                    )],
+                    rms_dbfs: None,
+                    peak: 0.0,
+                    dc: 0.0,
+                    analysis: serde_json::json!({"frequency_hz": frequency}),
+                }
+            })
+            .collect::<Vec<_>>();
+        let fit = cutoff_fit(&cases);
+        assert_eq!(fit["floor_case_count"], 3);
+        assert!(
+            fit["active_range_log2_fit"]["residual_rms_cents"]
+                .as_f64()
+                .unwrap()
+                < 0.01
+        );
     }
 
     #[test]

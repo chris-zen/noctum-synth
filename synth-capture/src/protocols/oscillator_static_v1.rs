@@ -425,6 +425,7 @@ mod tests {
             has_filter2: false,
             slop_scope: None,
             supports_level_nonlinearity: false,
+            supports_oscillator_mix: false,
             supported_voice_counts: Vec::new(),
             preferred_capture_oscillator: Some(OscillatorId::Two),
             recommended_settle: crate::domain::DurationSecs::try_new(0.250).unwrap(),

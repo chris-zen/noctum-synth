@@ -396,13 +396,13 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     }
 
     pub fn set_osc1_shape_mod(&mut self, shape_mod: f32) {
-        self.params.osc1.shape_mod = shape_mod.clamp(0.0, 1.0);
+        self.params.osc1.shape_mod = shape_mod.clamp(-1.0, 1.0);
         apply_shape_mod(&mut self.osc1, &self.params.osc1);
         self.last_shape_modulation[0] = 0.0;
     }
 
     pub fn set_osc2_shape_mod(&mut self, shape_mod: f32) {
-        self.params.osc2.shape_mod = shape_mod.clamp(0.0, 1.0);
+        self.params.osc2.shape_mod = shape_mod.clamp(-1.0, 1.0);
         apply_shape_mod(&mut self.osc2, &self.params.osc2);
         self.last_shape_modulation[1] = 0.0;
     }
@@ -705,11 +705,11 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
 
         if shape_modulation[0] != self.last_shape_modulation[0] {
             self.osc1
-                .set_shape((self.params.osc1.shape_mod + shape_modulation[0]).clamp(0.0, 1.0));
+                .set_shape((self.params.osc1.shape_mod + shape_modulation[0]).clamp(-1.0, 1.0));
         }
         if shape_modulation[1] != self.last_shape_modulation[1] {
             self.osc2
-                .set_shape((self.params.osc2.shape_mod + shape_modulation[1]).clamp(0.0, 1.0));
+                .set_shape((self.params.osc2.shape_mod + shape_modulation[1]).clamp(-1.0, 1.0));
         }
         self.last_shape_modulation = shape_modulation;
         crate::profiler_end!(ctx, RenderStage::OscillatorControl);
@@ -901,7 +901,7 @@ impl Default for OscillatorParams {
 }
 
 fn apply_shape_mod(osc: &mut impl VoiceOscillatorSource, params: &OscillatorParams) {
-    let shape_mod = params.shape_mod.clamp(0.0, 1.0);
+    let shape_mod = params.shape_mod.clamp(-1.0, 1.0);
     osc.set_shape(shape_mod);
 }
 

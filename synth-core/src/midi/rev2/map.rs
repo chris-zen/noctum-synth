@@ -317,8 +317,8 @@ pub(super) fn map_cc(controller: u8, raw: u8, emit: &mut impl FnMut(MappedUpdate
         CC_OSC2_GLIDE => emit_param(emit, ParamId::Osc2Glide, unit(raw, 127)),
         CC_OSC_MIX => emit_param(emit, ParamId::OscMix, unit(raw, 127)),
         CC_NOISE_LEVEL => emit_param(emit, ParamId::NoiseLevel, unit(raw, 127)),
-        CC_OSC1_SHAPE_MOD => emit_param(emit, ParamId::Osc1ShapeMod, unit(raw, 127)),
-        CC_OSC2_SHAPE_MOD => emit_param(emit, ParamId::Osc2ShapeMod, unit(raw, 127)),
+        CC_OSC1_SHAPE_MOD => emit_param(emit, ParamId::Osc1ShapeMod, bipolar(raw, 127)),
+        CC_OSC2_SHAPE_MOD => emit_param(emit, ParamId::Osc2ShapeMod, bipolar(raw, 127)),
         CC_GLIDE_ENABLED => emit_param(emit, ParamId::GlideEnabled, f32::from(raw >= 64)),
         CC_FILTER_RESONANCE | CC_FILTER_RESONANCE_ALT => {
             emit_param(emit, ParamId::FilterResonance, unit(raw, 127))
@@ -504,8 +504,8 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate
         NRPN_AUX_EG_LOOP => emit_param(emit, ParamId::AuxEgLoop, f32::from(raw != 0)),
         NRPN_OSC1_NOTE_RESET => emit_param(emit, ParamId::Osc1NoteReset, f32::from(raw != 0)),
         NRPN_PITCH_BEND_RANGE => emit_param(emit, ParamId::PitchBendRange, f32::from(raw.min(12))),
-        NRPN_OSC1_SHAPE_MOD => emit_param(emit, ParamId::Osc1ShapeMod, unit(raw, 99)),
-        NRPN_OSC2_SHAPE_MOD => emit_param(emit, ParamId::Osc2ShapeMod, unit(raw, 99)),
+        NRPN_OSC1_SHAPE_MOD => emit_param(emit, ParamId::Osc1ShapeMod, bipolar(raw, 99)),
+        NRPN_OSC2_SHAPE_MOD => emit_param(emit, ParamId::Osc2ShapeMod, bipolar(raw, 99)),
         NRPN_OSC2_NOTE_RESET => emit_param(emit, ParamId::Osc2NoteReset, f32::from(raw != 0)),
         NRPN_LFO1_KEY_SYNC => emit_param(emit, ParamId::Lfo1KeySync, f32::from(raw != 0)),
         NRPN_LFO2_KEY_SYNC => emit_param(emit, ParamId::Lfo2KeySync, f32::from(raw != 0)),

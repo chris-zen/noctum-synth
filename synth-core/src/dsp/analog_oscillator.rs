@@ -342,9 +342,9 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         }
     }
 
-    /// Sets the waveform shape/morph amount, clamped to `[0, 1]`.
+    /// Sets the waveform shape/morph amount, clamped to `[-1, 1]`.
     pub fn set_shape(&mut self, shape: f32) {
-        self.shape = shape.clamp(0.0, 1.0);
+        self.shape = shape.clamp(-1.0, 1.0);
         self.pulse_blep
             .set_width(WideF32::splat(pulse_width_from_shape(self.shape)));
     }
@@ -936,9 +936,9 @@ fn bipolar_random(rng: &mut DspRng) -> f32 {
     rng.f32() * 2.0 - 1.0
 }
 
-/// Maps a shape value in `[0, 1]` to a pulse duty cycle in `[0.5, 0.99]`.
+/// Maps bipolar shape to pulse duty; zero retains the default square pulse.
 pub fn pulse_width_from_shape(shape_mod: f32) -> f32 {
-    0.5 + shape_mod.clamp(0.0, 1.0) * 0.49
+    0.5 + shape_mod.clamp(-1.0, 1.0) * 0.49
 }
 
 #[cfg(test)]
@@ -1796,8 +1796,14 @@ mod tests {
             (positive as f32 / period as f32, peak)
         }
 
+        let (narrow_ratio, narrow_peak) = measure(-0.51);
         let (square_ratio, square_peak) = measure(0.0);
         let (wide_ratio, wide_peak) = measure(0.51);
+
+        assert!(
+            (narrow_ratio - pulse_width_from_shape(-0.51)).abs() < 0.05,
+            "negative shape should narrow duty, got {narrow_ratio:.3}"
+        );
 
         assert!(
             (square_ratio - pulse_width_from_shape(0.0)).abs() < 0.05,
@@ -1808,12 +1814,12 @@ mod tests {
             "shape 0.51 should track its mapped pulse width, got {wide_ratio:.3}"
         );
         assert!(
-            wide_ratio > square_ratio + 0.1,
-            "higher shape should widen the positive duty, square={square_ratio:.3} wide={wide_ratio:.3}"
+            narrow_ratio + 0.1 < square_ratio && square_ratio + 0.1 < wide_ratio,
+            "bipolar shape should span both sides of square: narrow={narrow_ratio:.3} square={square_ratio:.3} wide={wide_ratio:.3}"
         );
         assert!(
-            square_peak < 1.25 && wide_peak < 1.25,
-            "PWM should stay bounded, peaks square={square_peak:.3} wide={wide_peak:.3}"
+            narrow_peak < 1.25 && square_peak < 1.25 && wide_peak < 1.25,
+            "PWM should stay bounded, peaks narrow={narrow_peak:.3} square={square_peak:.3} wide={wide_peak:.3}"
         );
     }
 

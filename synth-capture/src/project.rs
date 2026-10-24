@@ -113,6 +113,8 @@ pub struct ProjectDocument {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmulatorProvenance {
     pub source_commit: String,
+    #[serde(default)]
+    pub app_binary_sha256: Option<String>,
     pub oscillator_engine: String,
     pub filter_model: String,
     pub oversampling: String,
@@ -123,6 +125,7 @@ pub struct EmulatorProvenance {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct EmulatorEngineSettings {
+    pub app_binary_sha256: Option<String>,
     pub oscillator_engine: String,
     pub filter_model: String,
     pub oversampling: String,
@@ -680,12 +683,14 @@ impl CaptureProject {
         let emulator_provenance =
             (target.id == crate::targets::rev2_v1::EMULATION_TARGET_ID).then(|| {
                 let settings = emulator_settings.unwrap_or(EmulatorEngineSettings {
+                    app_binary_sha256: None,
                     oscillator_engine: "production-default".to_string(),
                     filter_model: "production-default".to_string(),
                     oversampling: "auto".to_string(),
                 });
                 EmulatorProvenance {
                     source_commit: request.plugin_version.clone(),
+                    app_binary_sha256: settings.app_binary_sha256,
                     oscillator_engine: settings.oscillator_engine,
                     filter_model: settings.filter_model,
                     oversampling: settings.oversampling,

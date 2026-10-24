@@ -84,6 +84,8 @@ pub enum Command {
         emulator_filter_model: String,
         #[arg(long, default_value = "auto")]
         emulator_oversampling: String,
+        #[arg(long)]
+        emulator_app_binary_sha256: Option<String>,
     },
     Doctor {
         #[arg(long)]
@@ -160,6 +162,7 @@ pub fn run(cli: Cli) -> ExitCode {
             emulator_oscillator_engine,
             emulator_filter_model,
             emulator_oversampling,
+            emulator_app_binary_sha256,
         } => new_command(
             NewProjectRequest {
                 root: project,
@@ -174,6 +177,7 @@ pub fn run(cli: Cli) -> ExitCode {
             },
             target_metadata.as_deref(),
             EmulatorEngineSettings {
+                app_binary_sha256: emulator_app_binary_sha256,
                 oscillator_engine: emulator_oscillator_engine,
                 filter_model: emulator_filter_model,
                 oversampling: emulator_oversampling,
@@ -1140,7 +1144,8 @@ mod tests {
             let root = directory.path().join(protocol_id);
             let target_id = match protocol_id {
                 crate::protocols::level_nonlinearity_v1::LEVEL_NONLINEARITY_V1_ID
-                | crate::protocols::voice_variation_v1::VOICE_VARIATION_V1_ID => {
+                | crate::protocols::voice_variation_v1::VOICE_VARIATION_V1_ID
+                | crate::protocols::oscillator_two_spotcheck_v1::OSCILLATOR_TWO_SPOTCHECK_V1_ID => {
                     "rev2-emulation-v1"
                 }
                 _ => "pro2-v1",

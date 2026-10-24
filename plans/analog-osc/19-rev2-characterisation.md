@@ -1,7 +1,7 @@
 # Prophet Rev2 Target Characterisation
 
 **Order:** 19 · **Depends on:** plans 06–08 and 18 · **State:** `[~]` software
-preparation implemented; synth-app rehearsal and hardware sessions pending.
+capture complete; scientific preflight and hardware sessions pending.
 
 ## Progress
 
@@ -20,9 +20,32 @@ preparation implemented; synth-app rehearsal and hardware sessions pending.
 - `synth-capture compare` writes source-labeled JSON and Markdown deltas and
   rejects mismatched targets, mapping fingerprints, protocol revisions, or
   case matrices.
-- Pending: a real 96 kHz virtual-MIDI/audio synth-app run, live Rev2 identity
-  smoke, staged hardware capture, and result reports. No synthetic result is
-  accepted as hardware evidence.
+- A 96 kHz synth-app run completed all 535 cases under adapter revision 3 and
+  passed project verification, but it did not pass the scientific preflight:
+  triangle cases selected the Rev2 saw+triangle shape (raw 2) instead of
+  triangle (raw 3). The revision-3 projects remain local diagnostic evidence
+  and cannot be published as a passing preflight. Adapter revision 4 corrects
+  the shape and the fingerprinted LFO-rate range. Rehearse the corrected
+  matrix and inspect waveform identity before publishing a passing preflight.
+- Adapter revision 4 passed a live 10-probe doctor and a bounded static-waveform
+  diagnostic on 24 September 2026. Ten cases were committed and verified; at
+  MIDI 43 and 56, the corrected triangle's second harmonic was approximately
+  −101 dB and −117 dB relative to its fundamental, versus approximately
+  −10 dB in both revision-3 captures. The diagnostic project is deliberately
+  partial and does not satisfy the complete preflight gate.
+- The full revision-4 synth-app run completed and verified **535/535** cases
+  across 13 protocols; all doctors and extraction matrices pass. The
+  [software-emulation audit](research/reports/rev2-synth-app-preflight-audit-v1.md)
+  includes six plots and confirms the corrected saw/triangle/pulse identities,
+  pitch, PWM, FRF pole coverage, envelope direction, program level, and Slop
+  trend. Its scientific gate is **not passed**: LFO-rate aliasing, a false
+  resonance onset, mixed-pitch voice statistics, low-cutoff spectral resolution,
+  a missing oscillator-2 spot check, and incomplete executable provenance
+  require correction. Do not promote the
+  audit to `rev2-synth-app-preflight-v1` or enter hardware capture yet.
+- Pending: repair/re-run the scientific preflight, live Rev2 identity smoke,
+  staged hardware capture, and app-versus-hardware reports. No synthetic result
+  is accepted as hardware evidence.
 
 ## Decision context
 
@@ -105,6 +128,7 @@ legacy serialized variants.
 | --- | --- |
 | `chain-loopback-v1` | Chain noise, spectrum health, and onset latency |
 | `oscillator-static-v1` | Osc 1 saw/triangle/pulse chromatic reference |
+| `oscillator-two-spotcheck-v1` | Isolated Osc 2 saw/triangle/pulse at MIDI 48/60/72 |
 | `control-law-pitch-v1` | MIDI note and fine tune to Hz/cents |
 | `oscillator-pwm-static-v1` | Pulse shape-mod law across pitch |
 | `control-law-cutoff-v1` | Cutoff raw value to measured Hz |
@@ -112,7 +136,7 @@ legacy serialized variants.
 | `filter-frf-v1` | 2-/4-pole magnitude response; phase explicitly unavailable |
 | `amp-env-shape-v1` | Amplifier envelope timing and shape |
 | `filter-env-shape-v1` | Filter envelope timing and cutoff motion |
-| `lfo-rate-law-v1` | LFO raw value to measured rate |
+| `lfo-rate-law-v2` | Long slow-rate takes and high-carrier FM sidebands for the full LFO law |
 | `level-nonlinearity-v1` | Oscillator-mix position × program-level harmonic plane |
 | `drift-longform-v1` | Long-form pitch/amplitude behavior at Slop 0/50/100% |
 | `voice-variation-v1` | Three pitches × 32 repeated notes with Slop/unison disabled |
@@ -139,6 +163,8 @@ Failure to infer identities does not block the core profile.
 5. Publish `research/reports/rev2-synth-app-preflight-v1.md/json` only after:
    - all cases and checksums are complete;
    - numeric output is finite;
+   - saw, triangle, and pulse case labels match the decoded oscillator shape
+     and show distinct, expected harmonic structure at matched pitches;
    - pitch and fine tune are coherent;
    - PWM, cutoff, envelope time, LFO rate, and program level follow their
      expected directions;

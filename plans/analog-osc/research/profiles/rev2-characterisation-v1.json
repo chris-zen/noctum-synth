@@ -1,7 +1,7 @@
 {
   "schema_id": "analog-osc-capture-profile-v1",
   "profile_id": "rev2-characterisation-v1",
-  "state": "software_ready_live_rehearsal_pending",
+  "state": "software_preflight_remediation_in_progress",
   "hardware_target": "rev2-v1",
   "emulator_target": "rev2-emulation-v1",
   "sample_rate_hz": 96000,
@@ -11,6 +11,7 @@
   "protocols": [
     "chain-loopback-v1",
     "oscillator-static-v1",
+    "oscillator-two-spotcheck-v1",
     "control-law-pitch-v1",
     "oscillator-pwm-static-v1",
     "control-law-cutoff-v1",
@@ -18,7 +19,7 @@
     "filter-frf-v1",
     "amp-env-shape-v1",
     "filter-env-shape-v1",
-    "lfo-rate-law-v1",
+    "lfo-rate-law-v2",
     "level-nonlinearity-v1",
     "drift-longform-v1",
     "voice-variation-v1"

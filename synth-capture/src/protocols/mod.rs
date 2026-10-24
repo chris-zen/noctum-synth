@@ -21,8 +21,10 @@ pub mod filter_env_shape_v1;
 pub mod filter_frf_v1;
 pub mod level_nonlinearity_v1;
 pub mod lfo_rate_law_v1;
+pub mod lfo_rate_law_v2;
 pub mod oscillator_pwm_static_v1;
 pub mod oscillator_static_v1;
+pub mod oscillator_two_spotcheck_v1;
 pub mod voice_variation_v1;
 
 pub use oscillator_static_v1::{
@@ -77,6 +79,7 @@ pub struct TargetCapabilities {
     pub has_filter2: bool,
     pub slop_scope: Option<SlopScope>,
     pub supports_level_nonlinearity: bool,
+    pub supports_oscillator_mix: bool,
     pub supported_voice_counts: Vec<u8>,
     pub preferred_capture_oscillator: Option<OscillatorId>,
     pub recommended_settle: DurationSecs,
@@ -119,6 +122,8 @@ pub fn registered_protocol_ids() -> Vec<&'static str> {
         amp_env_shape_v1::AMP_ENV_SHAPE_V1_ID,
         filter_env_shape_v1::FILTER_ENV_SHAPE_V1_ID,
         lfo_rate_law_v1::LFO_RATE_LAW_V1_ID,
+        lfo_rate_law_v2::LFO_RATE_LAW_V2_ID,
+        oscillator_two_spotcheck_v1::OSCILLATOR_TWO_SPOTCHECK_V1_ID,
         drive_level_v1::DRIVE_LEVEL_V1_ID,
         drift_longform_v1::DRIFT_LONGFORM_V1_ID,
         level_nonlinearity_v1::LEVEL_NONLINEARITY_V1_ID,
@@ -150,6 +155,10 @@ pub fn resolve_protocol(protocol_id: &str) -> Option<Box<dyn CaptureProtocol>> {
             Some(Box::new(filter_env_shape_v1::FilterEnvShapeV1))
         }
         lfo_rate_law_v1::LFO_RATE_LAW_V1_ID => Some(Box::new(lfo_rate_law_v1::LfoRateLawV1)),
+        lfo_rate_law_v2::LFO_RATE_LAW_V2_ID => Some(Box::new(lfo_rate_law_v2::LfoRateLawV2)),
+        oscillator_two_spotcheck_v1::OSCILLATOR_TWO_SPOTCHECK_V1_ID => Some(Box::new(
+            oscillator_two_spotcheck_v1::OscillatorTwoSpotcheckV1,
+        )),
         drive_level_v1::DRIVE_LEVEL_V1_ID => Some(Box::new(drive_level_v1::DriveLevelV1)),
         drift_longform_v1::DRIFT_LONGFORM_V1_ID => {
             Some(Box::new(drift_longform_v1::DriftLongformV1))
@@ -218,7 +227,7 @@ mod tests {
     #[test]
     fn registry_resolves_every_registered_id() {
         let ids = registered_protocol_ids();
-        assert_eq!(ids.len(), 14);
+        assert_eq!(ids.len(), 16);
         assert!(ids.contains(&OSCILLATOR_STATIC_V1_ID));
         for id in ids {
             let protocol = resolve_protocol(id).unwrap_or_else(|| panic!("unresolved {id}"));

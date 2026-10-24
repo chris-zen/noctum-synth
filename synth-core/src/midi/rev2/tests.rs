@@ -1191,13 +1191,16 @@ fn shape_mod_nrpn_round_trips() {
     let number = u16::from(messages[0][2]) * 128 + u16::from(messages[1][2]);
     let value = u16::from(messages[2][2]) * 128 + u16::from(messages[3][2]);
     assert_eq!(number, 102);
-    assert_eq!(value, 50);
+    assert_eq!(value, 74);
 
     let mut decoded = None;
     map_nrpn(number, value, &mut |update| decoded = Some(update));
     assert_eq!(
         decoded,
-        Some(MappedUpdate::Param(ParamId::Osc1ShapeMod, 50.0 / 99.0,))
+        Some(MappedUpdate::Param(
+            ParamId::Osc1ShapeMod,
+            74.0 / 99.0 * 2.0 - 1.0,
+        ))
     );
 }
 
@@ -1207,8 +1210,23 @@ fn shape_mod_cc_round_trips() {
     map_cc(30, 64, &mut |update| decoded = Some(update));
     assert_eq!(
         decoded,
-        Some(MappedUpdate::Param(ParamId::Osc1ShapeMod, 64.0 / 127.0,))
+        Some(MappedUpdate::Param(
+            ParamId::Osc1ShapeMod,
+            64.0 / 127.0 * 2.0 - 1.0,
+        ))
     );
+}
+
+#[test]
+fn rev2_shape_midpoint_is_square_and_endpoints_span_pwm() {
+    for (raw, expected) in [(0, -1.0), (50, 1.0 / 99.0), (99, 1.0)] {
+        let mut decoded = None;
+        map_nrpn(102, raw, &mut |update| decoded = Some(update));
+        let Some(MappedUpdate::Param(ParamId::Osc1ShapeMod, value)) = decoded else {
+            panic!("shape modulation must decode");
+        };
+        assert!((value - expected).abs() < 0.0001, "raw {raw}: {value}");
+    }
 }
 
 #[test]

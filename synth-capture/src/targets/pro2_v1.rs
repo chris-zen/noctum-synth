@@ -245,6 +245,7 @@ pub fn capabilities() -> TargetCapabilities {
         has_filter2: true,
         slop_scope: Some(SlopScope::PerOscillator),
         supports_level_nonlinearity: false,
+        supports_oscillator_mix: false,
         supported_voice_counts: Vec::new(),
         preferred_capture_oscillator: Some(OscillatorId::One),
         recommended_settle: DurationSecs::try_new(0.750).expect("0.750 is valid"),

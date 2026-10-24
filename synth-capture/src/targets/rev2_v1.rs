@@ -19,12 +19,12 @@ pub const TARGET_ID: &str = "rev2-v1";
 pub const EMULATION_TARGET_ID: &str = "rev2-emulation-v1";
 pub const TARGET_REVISION: &str = "rev2-v1";
 pub const EMULATION_TARGET_REVISION: &str = "rev2-emulation-v1";
-pub const ADAPTER_REVISION: &str = "3";
+pub const ADAPTER_REVISION: &str = "5";
 pub const REQUIRED_SAMPLE_RATE_HZ: u32 = 96_000;
 
 const SHAPE_OFF: u16 = 0;
 const SHAPE_SAW: u16 = 1;
-const SHAPE_TRIANGLE: u16 = 2;
+const SHAPE_TRIANGLE: u16 = 3;
 const SHAPE_PULSE: u16 = 4;
 const MOD_WHEEL_CC: u8 = 1;
 const DAMPER_CC: u8 = 64;
@@ -74,22 +74,22 @@ const MAPPING_ROWS: &[(u16, &str, u16, u16)] = &[
     (34, "amp_env_decay", 127, 0),
     (35, "amp_env_sustain", 127, 127),
     (36, "amp_env_release", 127, 8),
-    (37, "lfo1_rate", 255, 0),
+    (37, "lfo1_rate", 150, 0),
     (38, "lfo1_shape", 4, 0),
     (39, "lfo1_amount", 127, 0),
     (40, "lfo1_destination", 52, 0),
     (41, "lfo1_clock_sync", 1, 0),
-    (42, "lfo2_rate", 255, 0),
+    (42, "lfo2_rate", 150, 0),
     (43, "lfo2_shape", 4, 0),
     (44, "lfo2_amount", 127, 0),
     (45, "lfo2_destination", 52, 0),
     (46, "lfo2_clock_sync", 1, 0),
-    (47, "lfo3_rate", 255, 0),
+    (47, "lfo3_rate", 150, 0),
     (48, "lfo3_shape", 4, 0),
     (49, "lfo3_amount", 127, 0),
     (50, "lfo3_destination", 52, 0),
     (51, "lfo3_clock_sync", 1, 0),
-    (52, "lfo4_rate", 255, 0),
+    (52, "lfo4_rate", 150, 0),
     (53, "lfo4_shape", 4, 0),
     (54, "lfo4_amount", 127, 0),
     (55, "lfo4_destination", 52, 0),
@@ -273,7 +273,16 @@ impl Rev2Target {
                     self.nrpn(midi, "noise_level", 0)?;
                     let shape = shape_for(*waveform)?;
                     self.osc_shapes[index] = shape;
-                    self.nrpn(midi, semantic, shape)
+                    self.nrpn(midi, semantic, shape)?;
+                    self.nrpn(
+                        midi,
+                        if index == 0 {
+                            "osc1_shape_mod"
+                        } else {
+                            "osc2_shape_mod"
+                        },
+                        50,
+                    )
                 }
             }
             ParameterSetting::OscillatorPulseWidth {
@@ -483,6 +492,7 @@ pub fn capabilities() -> TargetCapabilities {
         has_filter2: false,
         slop_scope: Some(SlopScope::Global),
         supports_level_nonlinearity: true,
+        supports_oscillator_mix: true,
         supported_voice_counts: vec![8, 16],
         preferred_capture_oscillator: Some(OscillatorId::One),
         recommended_settle: DurationSecs::try_new(0.350).expect("valid"),
@@ -744,6 +754,132 @@ mod tests {
         assert!(contains_nrpn(&midi.sent, 29, 64));
         assert!(contains_nrpn(&midi.sent, 12, 127));
         assert!(contains_nrpn(&midi.sent, 0, 24));
+    }
+
+    #[test]
+    fn classic_waveforms_select_the_intended_synth_app_waveforms() {
+        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+
+        for (oscillator, parameter, enabled, waveform_param) in [
+            (
+                OscillatorId::One,
+                2,
+                ParamId::Osc1Enabled,
+                ParamId::Osc1Waveform,
+            ),
+            (
+                OscillatorId::Two,
+                7,
+                ParamId::Osc2Enabled,
+                ParamId::Osc2Waveform,
+            ),
+        ] {
+            for (waveform, raw, waveform_index) in [
+                (OscillatorWaveform::Saw, SHAPE_SAW, 0.0),
+                (OscillatorWaveform::Triangle, SHAPE_TRIANGLE, 2.0),
+                (OscillatorWaveform::Pulse, SHAPE_PULSE, 3.0),
+            ] {
+                let mut target = Rev2V1::new(channel());
+                let mut midi = FakeMidiTransport::default();
+                target
+                    .set_parameter(
+                        &mut midi,
+                        &ParameterSetting::OscillatorWaveform {
+                            oscillator,
+                            waveform,
+                        },
+                    )
+                    .unwrap();
+                assert!(contains_nrpn(&midi.sent, parameter, raw));
+
+                let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+                let mut updates = Vec::new();
+                for message in midi.sent {
+                    decoder
+                        .control_change(0, message[1], message[2], |update| updates.push(update));
+                }
+                assert!(updates.iter().any(|update| matches!(
+                    update,
+                    MidiUpdate::Param { param, value, .. }
+                    if *param == enabled && *value == 1.0
+                )));
+                assert!(updates.iter().any(|update| matches!(
+                    update,
+                    MidiUpdate::Param { param, value, .. }
+                    if *param == waveform_param && *value == waveform_index
+                )));
+            }
+        }
+    }
+
+    #[test]
+    fn pulse_width_sweeps_both_sides_of_square_in_synth_app_decoder() {
+        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+
+        for (oscillator, number, param) in [
+            (OscillatorId::One, 102, ParamId::Osc1ShapeMod),
+            (OscillatorId::Two, 103, ParamId::Osc2ShapeMod),
+        ] {
+            for duty in [0.1_f32, 0.5, 0.9] {
+                let mut target = Rev2V1::new(channel());
+                let mut midi = FakeMidiTransport::default();
+                target
+                    .set_parameter(
+                        &mut midi,
+                        &ParameterSetting::OscillatorPulseWidth {
+                            oscillator,
+                            normalized: UnitInterval::try_new(duty).unwrap(),
+                        },
+                    )
+                    .unwrap();
+                let raw = (duty * 99.0).round() as u16;
+                assert!(contains_nrpn(&midi.sent, number, raw));
+                let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+                let mut decoded = None;
+                for message in midi.sent {
+                    decoder.control_change(0, message[1], message[2], |update| {
+                        if let MidiUpdate::Param {
+                            param: id, value, ..
+                        } = update
+                        {
+                            if id == param {
+                                decoded = Some(value);
+                            }
+                        }
+                    });
+                }
+                let shape = decoded.expect("shape-mod NRPN must reach the app");
+                let actual_duty = synth_core::dsp::analog_oscillator::pulse_width_from_shape(shape);
+                assert!(
+                    (actual_duty - duty).abs() < 0.02,
+                    "{oscillator:?}: {actual_duty} vs {duty}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lfo_rate_fingerprint_range_matches_emitted_rev2_values() {
+        for lfo in 1..=4 {
+            let semantic = format!("lfo{lfo}_rate");
+            assert!(
+                mapping_rows()
+                    .iter()
+                    .any(|row| row.1 == semantic && row.2 == 150)
+            );
+        }
+        let mut target = Rev2V1::new(channel());
+        let mut midi = FakeMidiTransport::default();
+        target
+            .set_parameter(
+                &mut midi,
+                &ParameterSetting::LfoRate {
+                    lfo: crate::domain::LfoId::try_new(1).unwrap(),
+                    normalized: UnitInterval::try_new(1.0).unwrap(),
+                },
+            )
+            .unwrap();
+        assert!(contains_nrpn(&midi.sent, 37, 150));
     }
 
     #[test]
