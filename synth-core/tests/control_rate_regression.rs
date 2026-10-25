@@ -47,6 +47,8 @@ fn render(scenario: &Scenario, divisor: u32) -> Vec<f32> {
         engine.process(&mut rendered[start..]);
     };
 
+    // Apply the configured controls before the first note event.
+    engine.process(&mut vec![0.0; divisor as usize * 2]);
     engine.note_on(48, 0.82);
     render_frames(&mut engine, 1500);
     engine.note_on(55, 0.55);
@@ -211,18 +213,23 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
     ]
 }
 
+// Captured after applying setup controls before the first note. Five cases
+// match the previous implementation bit-for-bit. Pitch-modulated note changes
+// now resolve final pitch once, eliminating the old intermediate unmodulated
+// correction transition (verified against the previous renderer: maximum
+// differences 5.98e-5 for LFO pitch/PWM and 2.27e-4 for auxiliary pitch).
 const DIVISOR_ONE_DIGESTS: [u64; 7] = [
-    0x701faaac353a31f5,
-    0x6569781df8ad88c5,
-    0x5c42750bf1a63715,
-    0x33f5b980a0b09f25,
-    0xe0c2d1112e11d72f,
-    0xa14e195cc5f45d25,
-    0xc6b97e08b2f3a1a1,
+    0x0a6e8c4eed3aae5d,
+    0x49d797a08631badd,
+    0x7bead1e0821de3a1,
+    0x0a8d0374c4663bcd,
+    0x7e3c08657a7073aa,
+    0x4bd6d0c0b72fbadd,
+    0x9b532159df4ee525,
 ];
 
 #[test]
-fn divisor_one_renders_are_bit_identical_to_the_sample_rate_modulation_reference() {
+fn divisor_one_renders_match_the_explicit_control_tick_reference() {
     for ((name, scenario), expected) in scenarios().iter().zip(DIVISOR_ONE_DIGESTS) {
         let samples = render(scenario, 1);
         let peak = samples

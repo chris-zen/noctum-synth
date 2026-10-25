@@ -1,13 +1,14 @@
 //! Compact measured-target oscillator used only by the research registry.
 
-use super::analog_oscillator::{polyblamp2_triangle, pulse_width_from_shape};
-use super::blep::blep_saw;
-use super::oscillator_research::{
+use crate::registry::{
     ResearchError, ResearchParameterDescriptor, ResearchParameterScale, ResearchRenderCase,
 };
-use super::{SawMethod, Waveform};
-use crate::{
-    REV2_SHAPE_MOD_CENTER,
+use synth_core::{
+    dsp::{
+        BandlimitingMethod, Waveform,
+        oscillator::analog_oscillator::{polyblamp2_triangle, pulse_width_from_shape},
+        oscillator::blep::blep_saw,
+    },
     math::{F32, WideF32},
 };
 
@@ -166,9 +167,12 @@ impl TargetConditionedOscillator {
         let source = if self.profile.revision >= 2 {
             match self.waveform {
                 Waveform::Saw => {
-                    let bandlimited =
-                        blep_saw(WideF32::splat(shifted), base_increment, SawMethod::Blep)
-                            .to_array()[0];
+                    let bandlimited = blep_saw(
+                        WideF32::splat(shifted),
+                        base_increment,
+                        BandlimitingMethod::Blep,
+                    )
+                    .to_array()[0];
                     bandlimited + 2.0 * (warped - shifted)
                 }
                 Waveform::Triangle => {
@@ -177,12 +181,16 @@ impl TargetConditionedOscillator {
                 Waveform::Pulse => {
                     let width = pulse_width_from_shape(self.shape);
                     let edge = 1.0 - width;
-                    let rising = blep_saw(WideF32::splat(shifted), base_increment, SawMethod::Blep)
-                        .to_array()[0];
+                    let rising = blep_saw(
+                        WideF32::splat(shifted),
+                        base_increment,
+                        BandlimitingMethod::Blep,
+                    )
+                    .to_array()[0];
                     let falling = blep_saw(
                         WideF32::splat(wrap01(shifted - self.discontinuity_phase)),
                         base_increment,
-                        SawMethod::Blep,
+                        BandlimitingMethod::Blep,
                     )
                     .to_array()[0];
                     rising - falling + (1.0 - 2.0 * edge)
@@ -196,9 +204,12 @@ impl TargetConditionedOscillator {
                     // A warped saw is a linear saw at the relocated edge plus a
                     // smooth periodic curvature residual. Band-limit only the
                     // discontinuity, then restore that low-harmonic residual.
-                    let bandlimited_linear =
-                        blep_saw(WideF32::splat(event_phase), base_increment, SawMethod::Blep)
-                            .to_array()[0];
+                    let bandlimited_linear = blep_saw(
+                        WideF32::splat(event_phase),
+                        base_increment,
+                        BandlimitingMethod::Blep,
+                    )
+                    .to_array()[0];
                     let naive_linear = 2.0 * event_phase - 1.0;
                     let naive_warped = 2.0 * wrap01(warped + 0.5) - 1.0;
                     bandlimited_linear + naive_warped - naive_linear
@@ -213,11 +224,15 @@ impl TargetConditionedOscillator {
                     let falling = blep_saw(
                         WideF32::splat(wrap01(shifted - self.discontinuity_phase)),
                         base_increment,
-                        SawMethod::Blep,
+                        BandlimitingMethod::Blep,
                     )
                     .to_array()[0];
-                    let rising = blep_saw(WideF32::splat(shifted), base_increment, SawMethod::Blep)
-                        .to_array()[0];
+                    let rising = blep_saw(
+                        WideF32::splat(shifted),
+                        base_increment,
+                        BandlimitingMethod::Blep,
+                    )
+                    .to_array()[0];
                     // Two band-limited ramps cancel into the comparator plateau
                     // while preserving the relocated rising and falling edges.
                     falling - rising + (2.0 * edge - 1.0)
@@ -370,8 +385,9 @@ fn unwrapped_phase_map(phase: f32, phase_a: f32, phase_b: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::target_conditioned_profile::KORG_MONOLOGUE_PHASE_FILTER_V1;
-    use crate::dsp::target_conditioned_profile_v2::KORG_MONOLOGUE_PHASE_FILTER_V2;
+    use crate::target_conditioned_profile::KORG_MONOLOGUE_PHASE_FILTER_V1;
+    use crate::target_conditioned_profile_v2::KORG_MONOLOGUE_PHASE_FILTER_V2;
+    use synth_core::REV2_SHAPE_MOD_CENTER;
 
     #[test]
     fn interpolation_preserves_a_knot() {
@@ -406,7 +422,7 @@ mod tests {
                 Waveform::Saw => blep_saw(
                     WideF32::splat(0.0),
                     WideF32::splat(440.0 / 48_000.0),
-                    SawMethod::Blep,
+                    BandlimitingMethod::Blep,
                 )
                 .to_array()[0],
                 Waveform::Triangle => {
@@ -416,8 +432,9 @@ mod tests {
                 Waveform::Pulse => {
                     let phase = WideF32::splat(0.0);
                     let increment = WideF32::splat(440.0 / 48_000.0);
-                    blep_saw(phase, increment, SawMethod::Blep).to_array()[0]
-                        - blep_saw(WideF32::splat(0.5), increment, SawMethod::Blep).to_array()[0]
+                    blep_saw(phase, increment, BandlimitingMethod::Blep).to_array()[0]
+                        - blep_saw(WideF32::splat(0.5), increment, BandlimitingMethod::Blep)
+                            .to_array()[0]
                 }
                 Waveform::SawTri => unreachable!(),
             };

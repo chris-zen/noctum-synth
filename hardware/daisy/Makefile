@@ -1,4 +1,5 @@
 TARGET = thumbv7em-none-eabihf
+BENCH_CONTROL_DIVISOR ?= 1
 HOST_TARGET := $(shell rustc -vV | sed -n 's/^host: //p')
 
 REPO_ROOT := $(abspath ../..)
@@ -26,7 +27,7 @@ MODELS = micro-4 micro-1
 PASS_MODELS = pass-1 pass-2 pass-4
 
 define model_rules
-.PHONY: build-$(1) check-$(1) run-$(1) bench-dsp-$(1) bench-factory-banks-$(1)
+.PHONY: build-$(1) check-$(1) run-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-factory-banks-$(1)
 
 build-$(1):
 	cargo build --release -p noctum-micro \
@@ -46,6 +47,14 @@ run-$(1):
 		--features "$(FEATURES_$(1))"
 
 bench-dsp-$(1):
+	NOCTUM_BENCH_CONTROL_DIVISOR="$(BENCH_CONTROL_DIVISOR)" \
+	cargo run --release -p noctum-micro \
+		--no-default-features \
+		--features "$(FEATURES_$(1))" \
+		--bin bench-dsp
+
+bench-dsp-profile-$(1):
+	NOCTUM_BENCH_CONTROL_DIVISOR="$(BENCH_CONTROL_DIVISOR)" \
 	cargo run --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1)),audio-profiling" \

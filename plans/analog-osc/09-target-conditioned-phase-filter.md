@@ -275,8 +275,8 @@ oscillator topology; triangle may return only in a later cross-candidate test.
   low/high filtering:
   <https://downloads.arturia.net/products/prophet-v/manual/Prophet_V_Manual_3_0_0_EN.pdf>
 - Target preparation: plans/analog-osc/06-reference-capture-and-identification.md
-- Baseline oscillator and BLEP: synth-core/src/dsp/analog_oscillator.rs and
-  synth-core/src/dsp/blep.rs
+- Baseline oscillator and BLEP: synth-core/src/dsp/oscillator/analog_oscillator.rs and
+  synth-core/src/dsp/oscillator/blep.rs
 - Nonlinear extension: plans/analog-osc/14-antialiased-nonlinearity.md
 - Live audition contract:
   plans/analog-osc/04-desktop-audition-and-pass-through-filter.md

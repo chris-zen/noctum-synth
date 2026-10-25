@@ -2,7 +2,7 @@ use eframe::egui;
 
 use synth_core::{
     BankId, GlideMode, KeyMode, LayerPatch, OscillatorEngineType, ParamId, UnisonMode,
-    dsp::SawMethod, glide_seconds,
+    dsp::BandlimitingMethod, glide_seconds,
 };
 
 use crate::{
@@ -472,7 +472,7 @@ pub(crate) fn oscillators_module(
 pub(crate) fn oscillator_engine_combo(
     ui: &mut egui::Ui,
     selected: &mut OscillatorEngineType,
-    blep_method: &mut SawMethod,
+    blep_method: &mut BandlimitingMethod,
     wavetable_bank: &mut BankId,
     engine: &SynthEngineControl,
 ) {

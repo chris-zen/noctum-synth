@@ -3006,7 +3006,14 @@ mod tests {
         let mut ctx = synth_core::create_render_context!();
         let mut buf = Vec::with_capacity(n);
         for _ in 0..n {
-            buf.push(osc.next(&mut ctx).output.to_array()[0]);
+            buf.push(
+                {
+                    osc.update_control(&mut ctx);
+                    osc.render_audio(&mut ctx)
+                }
+                .output
+                .to_array()[0],
+            );
         }
         buf
     }

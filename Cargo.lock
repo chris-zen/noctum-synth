@@ -3718,6 +3718,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-research"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "synth-core",
+]
+
+[[package]]
 name = "synth-tools"
 version = "0.1.0"
 dependencies = [
@@ -3732,6 +3740,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "synth-core",
+ "synth-research",
  "tempfile",
  "thiserror 2.0.18",
 ]

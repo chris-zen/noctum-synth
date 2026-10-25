@@ -79,14 +79,6 @@ pub mod voice;
 
 pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
 pub use dsp::WavetableSupportStatus;
-#[cfg(feature = "oscillator-research")]
-pub use dsp::{
-    OscillatorResearchModel, RegisteredResearchModel, ResearchComparisonMetrics,
-    ResearchDiagnosticFrame, ResearchError, ResearchEvent, ResearchModelCapabilities,
-    ResearchModelDescriptor, ResearchModelFamily, ResearchModelId, ResearchParameterDescriptor,
-    ResearchParameterScale, ResearchRegistry, ResearchRenderCase, ResearchRenderSummary,
-    ResearchSignalMetrics, render_research_case,
-};
 pub use effects::{EffectModulation, Effects};
 pub use engine::{LayerPlaybackStatus, SynthEngine, SynthEngineWithMemory};
 pub use patch::{
@@ -432,7 +424,7 @@ pub enum ControlMessage {
     /// Selects the complete pre-filter oscillator engine outside patch state.
     SetOscillatorEngine(OscillatorEngineType),
     /// Selects the BLEP kernel without making it part of patch state.
-    SetBlepMethod(dsp::SawMethod),
+    SetBlepMethod(dsp::BandlimitingMethod),
     /// Selects a compiled wavetable bank without making it part of patch state.
     SetWavetableBank(BankId),
     NoteOn {

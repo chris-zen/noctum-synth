@@ -175,8 +175,8 @@ reproduced more cheaply and accurately by the compact post-filter.
   <https://quod.lib.umich.edu/i/icmc/bbp2372.1996.101?rgn=main%3Bview%3Dfulltext>
 - Pekonen thesis:
   <https://research.aalto.fi/en/publications/filter-based-oscillator-algorithms-for-virtual-analog-synthesis/>
-- Current BLEP/BLAMP implementation: synth-core/src/dsp/blep.rs and
-  synth-core/src/dsp/analog_oscillator.rs
+- Current BLEP/BLAMP implementation: synth-core/src/dsp/oscillator/blep.rs and
+  synth-core/src/dsp/oscillator/analog_oscillator.rs
 - Existing triangle performance decision:
   plans/TRIANGLE_WAVEFORM_OPTIMIZATION_PLAN.md
 - Live audition contract:

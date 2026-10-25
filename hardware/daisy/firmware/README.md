@@ -7,6 +7,9 @@ Hardware firmware for Daisy Seed 1.1. Package name: `noctum-micro`.
 - Build, flash, feature flags, diagnostics, and profiling: see the
   [Daisy Seed](../../../docs/src/hardware/daisy.md) hardware guide
 
+Timing boundaries, profiler counters, benchmark modes, and comparison commands:
+[Performance measurement guide](PERFORMANCE.md). Read this before performance work.
+
 Model feature sets: [Makefile](../Makefile). Filter defaults: [`src/model.rs`](src/model.rs).
 
 | Piece | Location |

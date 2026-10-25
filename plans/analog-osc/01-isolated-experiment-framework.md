@@ -49,9 +49,9 @@ runner and artifact schema.
 
 ## Current integration points
 
-- synth-core/src/dsp/analog_oscillator.rs provides AnalogOscillator, the private
+- synth-core/src/dsp/oscillator/analog_oscillator.rs provides AnalogOscillator, the private
   OscillatorKernel trait, typed engine aliases, phase/sync metadata, and slop.
-- synth-core/src/dsp/wavetable.rs demonstrates an explicitly constructed
+- synth-core/src/dsp/oscillator/wavetable.rs demonstrates an explicitly constructed
   alternative typed kernel with immutable external data.
 - synth-tools/src/bin/sample_rate_quality.rs provides an offline spectral
   starting point.
@@ -196,9 +196,9 @@ reference.
 
 ## References
 
-- Current oscillator: synth-core/src/dsp/analog_oscillator.rs
-- Current BLEP implementation: synth-core/src/dsp/blep.rs
-- Existing wavetable adapter pattern: synth-core/src/dsp/wavetable.rs
+- Current oscillator: synth-core/src/dsp/oscillator/analog_oscillator.rs
+- Current BLEP implementation: synth-core/src/dsp/oscillator/blep.rs
+- Existing wavetable adapter pattern: synth-core/src/dsp/oscillator/wavetable.rs
 - Existing quality harness: synth-tools/src/bin/sample_rate_quality.rs
 - Complete live-engine architecture:
   plans/analog-osc/02-replaceable-model-architecture.md

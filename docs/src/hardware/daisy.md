@@ -106,7 +106,7 @@ DEFMT_LOG=debug cargo run --release -p noctum-micro \
 ```
 
 The firmware logs parameter changes (`PARAM:`), queue overflows, and overrun
-events. `PERF` warnings appear when the audio task reaches 90% of the
+events. `PERF` warnings appear when the audio task reaches 85% of the
 320,000-cycle deadline in any 1,500-block window.
 
 Production builds omit diagnostics.
@@ -124,12 +124,19 @@ cargo run --release -p noctum-micro --features audio-profiling
 
 ### Standalone DSP benchmark
 
-Runs a fixed set of test cases without SAI, DMA, USB, or executor overhead:
+Runs a fixed set of test cases without SAI, DMA, USB, or executor overhead.
+The default build compiles stage profiling out; use it for performance comparisons:
 
 ```sh
-cargo run --release -p noctum-micro \
-  --features audio-profiling --bin bench-dsp
+NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-dsp
 ```
+
+Add `--features audio-profiling` for a separate diagnostic build that also reports
+stage timings. Even its `raw_*` measurements come from a profiling-enabled binary.
+The startup banner identifies the build, timing configuration, and control divisor.
+
+See the [performance measurement guide](../../../hardware/daisy/firmware/PERFORMANCE.md)
+for exact timing boundaries, counter storage, stage hooks, and comparison rules.
 
 ### Factory-preset benchmark
 

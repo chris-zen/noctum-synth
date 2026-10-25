@@ -2,7 +2,7 @@
 
 use std::{env, f64::consts::PI, fs, path::PathBuf};
 
-use synth_core::dsp::wavetable::{
+use synth_research::ideal_wavetable::{
     WAVETABLE_HARMONIC_LIMITS, WAVETABLE_LENGTHS, WAVETABLE_WAVE_SAMPLES,
 };
 

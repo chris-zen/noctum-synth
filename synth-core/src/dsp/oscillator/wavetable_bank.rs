@@ -3,7 +3,7 @@
 use crate::{
     dsp::{
         Waveform, WavetableSupportStatus,
-        analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH, shape_mod_offset},
+        oscillator::analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH},
     },
     math::F32,
 };
@@ -63,6 +63,10 @@ pub struct WavetableBank {
 }
 
 impl WavetableBank {
+    pub(crate) fn same_storage(self, other: Self) -> bool {
+        core::ptr::eq(self.samples, other.samples) && core::ptr::eq(self.profile, other.profile)
+    }
+
     pub(crate) const fn from_compiled(
         samples: &'static [f32],
         profile: &'static WavetableProfile,
@@ -253,9 +257,14 @@ impl WavetableTableOscillator {
         output
     }
 
+    #[cfg(test)]
     pub(crate) fn next_shaped_sample(&mut self, shape_mod: f32) -> f32 {
-        let offset = shape_mod_offset(shape_mod);
+        let offset = crate::dsp::oscillator::analog_oscillator::shape_mod_offset(shape_mod);
         let amount = offset.abs();
+        self.next_prepared_shape(offset, amount)
+    }
+
+    pub(crate) fn next_prepared_shape(&mut self, offset: f32, amount: f32) -> f32 {
         let raw = self.sample_at_phase_offset(0.0);
         if amount == 0.0 {
             self.advance_phase();

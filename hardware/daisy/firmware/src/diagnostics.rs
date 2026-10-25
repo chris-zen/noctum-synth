@@ -367,7 +367,7 @@ mod enabled {
                     maximum_cycles,
                     budget_cycles,
                 } => defmt::warn!(
-                    "PERF: blocks={} over_budget={} avg={} p95={} p99={} max={} max_permille={} headroom={} budget={}",
+                    "PERF: blocks={} over_budget={} avg={} p95={} p99={} max={} max_permille={} headroom={} budget={} scope=audio_task_work",
                     blocks,
                     over_budget_blocks,
                     average_cycles,

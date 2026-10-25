@@ -30,6 +30,65 @@ layout and defaults live under [`patch`](src/patch.rs).
 | [`noise`](src/dsp/noise.rs) | White (and internal pink) noise |
 | [`tuning`](src/tuning.rs) | MIDI note → Hz conversion |
 
+## Oscillator implementations
+
+Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator/),
+including analog and sub oscillators, BLEP helpers, and wavetable playback.
+Common types remain re-exported from `dsp`.
+
+The live oscillator section (`voice/oscillators.rs`) shares pitch, glide, sync,
+sub, noise, and mixing between two sources:
+
+- `osc-blep` (default): the concrete `dsp::AnalogOscillator`, with selectable
+  table BLEP and PolyBLEP methods.
+- `osc-wavetable`: measured, pitch-conditioned banks through `wavetable`
+  and `wavetable_bank`. This source retains a procedural fallback.
+
+Oscillator experiments, fitted experimental profiles, the ideal wavetable
+reference, comparison metrics, and the model registry live in
+[`synth-research`](../synth-research). Research depends on core; core must never
+depend on research, including through optional features or dev-dependencies.
+Core exposes only production DSP and its normal public source APIs.
+
+### Oscillator control and audio contract
+
+The production waveform sources and oscillator section keep requested settings,
+applied settings, and audio state together. Their contract is:
+
+1. Parameter setters modify module-local `RequestedParams` and mark the affected
+   preparation groups dirty.
+2. `update_control(...)` resolves requested values and modulation into
+   `AppliedParams`, updating only dirty groups.
+3. `render_audio(...)` advances audio state using applied parameters.
+
+Parameter edits take effect on the next explicit control update. Effective pitch
+and wavetable support diagnostics report applied state. Phase resets and hard
+sync remain immediate events operating on that state.
+
+```rust
+use synth_core::{dsp::AnalogOscillator, math::WideF32};
+
+let mut oscillator = AnalogOscillator::new(48_000.0);
+let mut context = synth_core::create_render_context!();
+oscillator.set_frequency(WideF32::splat(440.0));
+oscillator.update_control(&mut context);
+let sample = oscillator.render_audio(&mut context).output;
+```
+
+The voice scheduler owns control ticks. Oscillator drift, phase progression,
+sync corrections, and measured-table refresh keep their existing sample-based
+cadences. The sub oscillator reuses half oscillator 1's effective phase
+increment and retains its own phase and prepared square-wave correction.
+
+Controls are resolved once per tick, including simultaneous note pitch and
+modulation. The previous intermediate unmodulated pitch update is eliminated;
+this produces small differences in pitch-correction transitions around notes
+under active pitch modulation. The control-rate regression fixtures record the
+new explicit schedule; five scenarios were verified bit-identical to the previous
+renderer and two had measured maximum differences below `2.27e-4`. Ten of the
+12 glide renders also matched bit-for-bit; the keyboard-off setup coalescing
+had maximum differences below `6.79e-6`.
+
 ## Example
 
 ```rust

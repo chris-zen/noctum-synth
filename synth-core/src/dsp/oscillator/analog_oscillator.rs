@@ -1,8 +1,8 @@
 use crate::{
     DEFAULT_SAMPLE_RATE, REV2_SHAPE_MOD_CENTER,
     dsp::{
-        blep::{
-            PulseBlepState, SawMethod, blep_pulse, blep_pulse_prepared, blep_saw,
+        oscillator::blep::{
+            BandlimitingMethod, PulseBlepState, blep_pulse, blep_pulse_prepared, blep_saw,
             table_points_per_side_lane,
         },
         rng::DspRng,
@@ -63,145 +63,6 @@ impl Waveform {
     }
 }
 
-trait OscillatorKernel {
-    fn saw_method(&self) -> SawMethod;
-
-    #[inline(always)]
-    fn supports_correction_transition(&self) -> bool {
-        true
-    }
-
-    #[inline(always)]
-    fn prepare_sample(&mut self, _phase_inc: WideF32) {}
-
-    #[inline(always)]
-    fn finish_sample(&mut self) {}
-
-    #[inline(always)]
-    fn saw(&self, phase: WideF32, phase_inc: WideF32) -> WideF32 {
-        blep_saw(phase, phase_inc, self.saw_method())
-    }
-
-    #[inline(always)]
-    fn pulse(&self, phase: WideF32, phase_inc: WideF32, state: &PulseBlepState) -> WideF32 {
-        blep_pulse_prepared(phase, phase_inc, state, self.saw_method())
-    }
-
-    #[inline(always)]
-    fn triangle(&self, phase: WideF32, phase_inc: WideF32, integrator: &mut WideF32) -> WideF32 {
-        if self.saw_method() == SawMethod::PolyBlep {
-            let square = blep_pulse(phase, phase_inc, WideF32::splat(0.5), SawMethod::PolyBlep);
-            *integrator = (*integrator - square * phase_inc * WideF32::splat(4.0))
-                .clamp(WideF32::splat(-1.2), WideF32::splat(1.2));
-            *integrator
-        } else {
-            polyblamp2_triangle(phase, phase_inc)
-        }
-    }
-
-    #[inline(always)]
-    fn triangle_at(&self, phase: WideF32, phase_inc: WideF32) -> WideF32 {
-        polyblamp2_triangle(phase, phase_inc)
-    }
-
-    #[inline(always)]
-    fn needs_triangle_wrap_alignment(&self) -> bool {
-        self.saw_method() == SawMethod::PolyBlep
-    }
-}
-
-impl OscillatorKernel for crate::dsp::wavetable::WavetableOscillatorKernel {
-    fn saw_method(&self) -> SawMethod {
-        // The public SawMethod enum intentionally remains BLEP/PolyBLEP-only.
-        SawMethod::Blep
-    }
-
-    fn supports_correction_transition(&self) -> bool {
-        false
-    }
-
-    fn prepare_sample(&mut self, phase_inc: WideF32) {
-        crate::dsp::wavetable::WavetableOscillatorKernel::prepare(self, phase_inc);
-    }
-
-    fn finish_sample(&mut self) {
-        crate::dsp::wavetable::WavetableOscillatorKernel::finish(self);
-    }
-
-    fn saw(&self, phase: WideF32, _phase_inc: WideF32) -> WideF32 {
-        crate::dsp::wavetable::WavetableOscillatorKernel::saw(self, phase)
-    }
-
-    fn pulse(&self, phase: WideF32, _phase_inc: WideF32, state: &PulseBlepState) -> WideF32 {
-        let width = state.width();
-        let shifted = wrap01(phase + width);
-        crate::dsp::wavetable::WavetableOscillatorKernel::saw(self, phase)
-            - crate::dsp::wavetable::WavetableOscillatorKernel::saw(self, shifted)
-            + width * WideF32::splat(2.0)
-            - WideF32::splat(1.0)
-    }
-
-    fn triangle(&self, phase: WideF32, _phase_inc: WideF32, _integrator: &mut WideF32) -> WideF32 {
-        crate::dsp::wavetable::WavetableOscillatorKernel::triangle(self, phase)
-    }
-
-    fn triangle_at(&self, phase: WideF32, _phase_inc: WideF32) -> WideF32 {
-        crate::dsp::wavetable::WavetableOscillatorKernel::triangle(self, phase)
-    }
-
-    fn needs_triangle_wrap_alignment(&self) -> bool {
-        false
-    }
-}
-
-/// Runtime-selectable BLEP kernel used by the low-level oscillator API and the
-/// retained live BLEP engine.
-#[doc(hidden)]
-pub struct RuntimeOscillatorKernel {
-    method: SawMethod,
-}
-
-impl Default for RuntimeOscillatorKernel {
-    fn default() -> Self {
-        Self {
-            method: SawMethod::Blep,
-        }
-    }
-}
-
-impl OscillatorKernel for RuntimeOscillatorKernel {
-    #[inline(always)]
-    fn saw_method(&self) -> SawMethod {
-        self.method
-    }
-}
-
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct BlepOscillatorKernel;
-
-#[cfg(test)]
-impl OscillatorKernel for BlepOscillatorKernel {
-    #[inline(always)]
-    fn saw_method(&self) -> SawMethod {
-        SawMethod::Blep
-    }
-}
-
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct PolyBlepOscillatorKernel;
-
-#[cfg(test)]
-impl OscillatorKernel for PolyBlepOscillatorKernel {
-    #[inline(always)]
-    fn saw_method(&self) -> SawMethod {
-        SawMethod::PolyBlep
-    }
-}
-
-pub(crate) type EngineOscillator = AnalogOscillator<RuntimeOscillatorKernel>;
-
 /// Per-lane comparison mask for conditional SIMD updates (`blend` true branch).
 type LaneMask = WideF32;
 
@@ -212,20 +73,23 @@ pub struct OscillatorStep {
     /// Band-limited waveform output per SIMD lane.
     pub output: WideF32,
     /// Lanes that wrapped past the end of their cycle this step.
-    pub(crate) wrapped: LaneMask,
+    pub wrapped: LaneMask,
     /// Sub-sample position of the wrap within the step, in `[0, 1)`.
-    pub(crate) subsample_offset: WideF32,
+    pub subsample_offset: WideF32,
 }
 
-/// A 4-lane (SIMD) virtual-analog oscillator.
+/// A SIMD virtual-analog oscillator using BLEP/PolyBLEP waveform generation.
 ///
 /// Each lane is an independent voice sharing the same waveform/shape settings.
 /// Pitch drift ("slop") is intrinsic and applied internally on top of the
 /// intended frequency.
-pub struct AnalogOscillator<K = RuntimeOscillatorKernel> {
-    waveform: Waveform,
-    kernel: K,
-    shape: WideF32,
+///
+/// Parameter setters stage requests. `update_control` prepares them; `render_audio`
+/// reads only applied controls. Phase/reset/sync methods are immediate events.
+pub struct AnalogOscillator {
+    requested: RequestedParams,
+    applied: AppliedParams,
+    dirty: DirtyFlags,
     sample_rate: f32,
     phase: WideF32,
     phase_inc: WideF32,
@@ -233,22 +97,19 @@ pub struct AnalogOscillator<K = RuntimeOscillatorKernel> {
     correction_transition_remaining: [u8; WideF32::LANES],
     correction_transition_mask: u8,
     pulse_blep: PulseBlepState,
-    intended_frequency_hz: WideF32,
     effective_frequency_hz: WideF32,
-    enabled_mask: WideF32,
     last_output: WideF32,
     triangle_integrator: WideF32,
     slop: OscSlopState,
 }
 
-impl Default for AnalogOscillator<RuntimeOscillatorKernel> {
+impl Default for AnalogOscillator {
     fn default() -> Self {
+        let requested = RequestedParams::default();
         Self {
-            waveform: Waveform::Saw,
-            kernel: RuntimeOscillatorKernel {
-                method: SawMethod::Blep,
-            },
-            shape: WideF32::splat(REV2_SHAPE_MOD_CENTER),
+            applied: AppliedParams::new(requested),
+            requested,
+            dirty: DirtyFlags::default(),
             sample_rate: DEFAULT_SAMPLE_RATE,
             phase: WideF32::ZERO,
             phase_inc: WideF32::ZERO,
@@ -256,9 +117,7 @@ impl Default for AnalogOscillator<RuntimeOscillatorKernel> {
             correction_transition_remaining: [0; WideF32::LANES],
             correction_transition_mask: 0,
             pulse_blep: PulseBlepState::new(WideF32::splat(0.5)),
-            intended_frequency_hz: WideF32::ZERO,
             effective_frequency_hz: WideF32::ZERO,
-            enabled_mask: WideF32::splat(1.0),
             last_output: WideF32::ZERO,
             triangle_integrator: WideF32::splat(-1.0),
             slop: OscSlopState::new(),
@@ -266,7 +125,7 @@ impl Default for AnalogOscillator<RuntimeOscillatorKernel> {
     }
 }
 
-impl AnalogOscillator<RuntimeOscillatorKernel> {
+impl AnalogOscillator {
     /// Creates an oscillator running at `sample_rate` with default settings.
     pub fn new(sample_rate: f32) -> Self {
         Self {
@@ -275,75 +134,30 @@ impl AnalogOscillator<RuntimeOscillatorKernel> {
         }
     }
 
-    /// Selects the band-limiting method used for saw/pulse edges.
-    pub fn set_saw_method(&mut self, saw_method: SawMethod) {
-        self.kernel.method = saw_method;
-        self.clear_correction_transition();
-        if saw_method == SawMethod::Blep && self.waveform == Waveform::Pulse {
-            self.pulse_blep.set_phase_inc(self.phase_inc);
-        }
-        if saw_method == SawMethod::PolyBlep
-            && matches!(self.waveform, Waveform::Triangle | Waveform::SawTri)
-        {
-            self.triangle_integrator = naive_triangle(self.phase);
+    /// Selects saw/pulse edge correction and the triangle bandlimiting path.
+    pub fn set_bandlimiting_method(&mut self, method: BandlimitingMethod) {
+        if self.requested.method != method {
+            self.requested.method = method;
+            self.dirty.waveform = true;
         }
     }
-}
 
-impl EngineOscillator {
-    pub(crate) fn new_engine_seeded(sample_rate: f32, seed_salt: u32) -> Self {
+    /// Creates an oscillator with seeded drift and the configured bandlimiting default.
+    pub fn new_engine_seeded(sample_rate: f32, seed_salt: u32) -> Self {
         let mut oscillator = AnalogOscillator::new(sample_rate);
         oscillator.slop = OscSlopState::new_seeded(seed_salt);
         #[cfg(feature = "oscillator-polyblep")]
-        oscillator.set_saw_method(SawMethod::PolyBlep);
+        oscillator.set_bandlimiting_method(BandlimitingMethod::PolyBlep);
+        let mut ctx = crate::create_render_context!();
+        oscillator.update_control(&mut ctx);
         oscillator
     }
-}
 
-pub type WavetableOscillator = AnalogOscillator<crate::dsp::wavetable::WavetableOscillatorKernel>;
-
-impl WavetableOscillator {
-    /// Creates a wavetable oscillator backed by the supplied immutable bank.
-    pub fn new_wavetable(sample_rate: f32, bank: crate::dsp::wavetable::MipWavetableBank) -> Self {
-        AnalogOscillator::new_with_kernel(
-            sample_rate,
-            crate::dsp::wavetable::WavetableOscillatorKernel::new(bank),
-        )
-    }
-}
-
-#[allow(private_bounds)]
-impl<K: OscillatorKernel> AnalogOscillator<K> {
-    fn new_with_kernel(sample_rate: f32, kernel: K) -> Self {
-        Self {
-            waveform: Waveform::Saw,
-            kernel,
-            shape: WideF32::splat(REV2_SHAPE_MOD_CENTER),
-            sample_rate,
-            phase: WideF32::ZERO,
-            phase_inc: WideF32::ZERO,
-            correction_from_phase_inc: WideF32::ZERO,
-            correction_transition_remaining: [0; WideF32::LANES],
-            correction_transition_mask: 0,
-            pulse_blep: PulseBlepState::new(WideF32::splat(0.5)),
-            intended_frequency_hz: WideF32::ZERO,
-            effective_frequency_hz: WideF32::ZERO,
-            enabled_mask: WideF32::splat(1.0),
-            last_output: WideF32::ZERO,
-            triangle_integrator: WideF32::splat(-1.0),
-            slop: OscSlopState::new(),
-        }
-    }
-
-    /// Sets the active waveform.
+    /// Stages the requested waveform for the next control update.
     pub fn set_waveform(&mut self, waveform: Waveform) {
-        self.waveform = waveform;
-        self.clear_correction_transition();
-        if waveform == Waveform::Pulse && self.kernel.saw_method() == SawMethod::Blep {
-            self.pulse_blep.set_phase_inc(self.phase_inc);
-        }
-        if matches!(waveform, Waveform::Triangle | Waveform::SawTri) {
-            self.triangle_integrator = naive_triangle(self.phase);
+        if self.requested.waveform != waveform {
+            self.requested.waveform = waveform;
+            self.dirty.waveform = true;
         }
     }
 
@@ -353,18 +167,25 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     }
 
     pub fn set_shape_lanes(&mut self, shape: WideF32) {
-        self.shape = shape.clamp(WideF32::ZERO, WideF32::splat(1.0));
-        self.pulse_blep.set_width(self.shape);
+        let shape = shape.clamp(WideF32::ZERO, WideF32::splat(1.0));
+        if self.requested.shape != shape {
+            self.requested.shape = shape;
+            self.dirty.shape = true;
+        }
     }
 
     /// Enables or mutes all lanes uniformly.
     pub fn set_enabled(&mut self, enabled: bool) {
-        self.enabled_mask = WideF32::splat(if enabled { 1.0 } else { 0.0 });
+        self.set_enabled_mask(WideF32::splat(if enabled { 1.0 } else { 0.0 }));
     }
 
     /// Sets a per-lane enable gain mask, clamped to `[0, 1]`.
-    pub fn set_enabled_mask(&mut self, enabled_mask: WideF32) {
-        self.enabled_mask = enabled_mask.clamp(WideF32::ZERO, WideF32::splat(1.0));
+    pub fn set_enabled_mask(&mut self, mask: WideF32) {
+        let mask = mask.clamp(WideF32::ZERO, WideF32::splat(1.0));
+        if self.requested.enabled_mask != mask {
+            self.requested.enabled_mask = mask;
+            self.dirty.gain = true;
+        }
     }
 
     /// Sets the phase of all lanes, wrapped into `[0, 1)`.
@@ -386,7 +207,7 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     /// The slave phase is set to where it would be at the end of the current
     /// sample after resetting at `subsample_offset` and advancing for the
     /// remaining part of the sample.
-    pub(crate) fn hard_sync_reset(&mut self, reset: LaneMask, subsample_offset: WideF32) {
+    pub fn hard_sync_reset(&mut self, reset: LaneMask, subsample_offset: WideF32) {
         let one = WideF32::splat(1.0);
         let remaining = (one - subsample_offset).clamp(WideF32::ZERO, one);
         let synced_phase = self.phase_inc * remaining;
@@ -397,11 +218,13 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     }
 
     /// Sets the intended (pre-slop) frequency per lane and refreshes the
-    /// effective drifted frequency.
-    pub fn set_frequency(&mut self, freq: WideF32) {
-        let freq = sanitize_frequency(freq, self.sample_rate);
-        self.intended_frequency_hz = freq;
-        self.refresh_effective_frequency();
+    /// applied on the next explicit control update.
+    pub fn set_frequency(&mut self, frequency: WideF32) {
+        let frequency = sanitize_frequency(frequency, self.sample_rate);
+        if self.requested.frequency_hz != frequency {
+            self.requested.frequency_hz = frequency;
+            self.dirty.pitch = true;
+        }
     }
 
     /// Returns the current effective (slop-drifted) frequency per lane.
@@ -410,16 +233,19 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     }
 
     /// Sets the normalized pitch-drift ("slop") amount per lane in `[0, 1]`.
-    pub(crate) fn set_slop_lanes(&mut self, amount: WideF32) {
-        self.slop.set_amount_lanes(amount);
-        self.refresh_effective_frequency();
+    pub fn set_slop_lanes(&mut self, amount: WideF32) {
+        let amount = amount.clamp(WideF32::ZERO, WideF32::splat(1.0));
+        if self.requested.slop != amount {
+            self.requested.slop = amount;
+            self.dirty.slop = true;
+        }
     }
 
     /// Triggers oscillator-local note-on behavior for one SIMD lane.
     ///
     /// This reseeds that lane's slop state and optionally resets its phase.
     /// It does not set note pitch, velocity, gate state, or voice-level note state.
-    pub(crate) fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
+    pub fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
         self.slop.trigger_lane(lane);
         if reset_phase {
             self.start_phase_lane(lane);
@@ -427,8 +253,62 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         self.refresh_effective_frequency();
     }
 
-    /// Advances one sample, returning the output plus phase-wrap metadata.
-    pub fn next(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorStep {
+    /// Applies requested controls without advancing phase, drift, or RNG.
+    pub fn update_control(&mut self, ctx: &mut RenderContext<'_>) {
+        if !self.dirty.any() {
+            return;
+        }
+        crate::profiler_begin!(ctx, RenderStage::OscillatorControl);
+        let waveform_changed = self.dirty.waveform
+            && (self.applied.waveform != self.requested.waveform
+                || self.applied.method != self.requested.method);
+        if waveform_changed {
+            self.applied.waveform = self.requested.waveform;
+            self.applied.method = self.requested.method;
+            self.clear_correction_transition();
+            if matches!(self.applied.waveform, Waveform::Triangle | Waveform::SawTri) {
+                self.triangle_integrator = naive_triangle(self.phase);
+            }
+        }
+        if self.dirty.shape {
+            self.applied.shape = self.requested.shape;
+            self.applied.shape_offset = shape_mod_offset_lanes(self.requested.shape);
+            self.applied.morph_amount = self.applied.shape_offset.abs();
+            self.applied.pulse_width = self.requested.shape.clamp(
+                WideF32::splat(MIN_PULSE_WIDTH),
+                WideF32::splat(MAX_PULSE_WIDTH),
+            );
+            self.pulse_blep.set_width(self.applied.pulse_width);
+        }
+        if self.dirty.gain {
+            self.applied.enabled_mask = self.requested.enabled_mask;
+        }
+        let slop_changed = self.dirty.slop && self.applied.slop != self.requested.slop;
+        if slop_changed {
+            self.applied.slop = self.requested.slop;
+            self.slop.set_amount_lanes(self.applied.slop);
+        }
+        if self.dirty.pitch || slop_changed {
+            self.applied.intended_frequency_hz = self.requested.frequency_hz;
+            self.refresh_effective_frequency();
+        }
+        if waveform_changed
+            && self.applied.waveform == Waveform::Pulse
+            && self.applied.method == BandlimitingMethod::Blep
+        {
+            self.pulse_blep.set_phase_inc(self.phase_inc);
+        }
+        self.dirty = DirtyFlags::default();
+        crate::profiler_end!(ctx, RenderStage::OscillatorControl);
+    }
+
+    /// Current effective normalized phase increment, including drift.
+    pub fn phase_increment(&self) -> WideF32 {
+        self.phase_inc
+    }
+
+    /// Renders one sample from applied controls, including phase-wrap metadata.
+    pub fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorStep {
         if self.slop.is_enabled() {
             self.slop.advance(self.sample_rate);
             self.refresh_effective_frequency();
@@ -441,7 +321,6 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         self.phase = wrap01(next_phase);
 
         crate::profiler_begin!(ctx, RenderStage::OscillatorWaveform);
-        self.kernel.prepare_sample(self.phase_inc);
         let raw = self.sample_waveform(phi);
         let current_output = self.apply_shape_morph(phi, raw);
         let output = if let Some((previous_phase_inc, blend)) = self.correction_transition_step() {
@@ -453,10 +332,9 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         };
         self.last_output = output;
         self.align_triangle_integrator_after_wrap(wrapped);
-        self.kernel.finish_sample();
         crate::profiler_end!(ctx, RenderStage::OscillatorWaveform);
         OscillatorStep {
-            output: output * self.enabled_mask,
+            output: output * self.applied.enabled_mask,
             wrapped,
             subsample_offset,
         }
@@ -464,31 +342,45 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
 
     /// Evaluates the band-limited base waveform at phase `phi`.
     fn sample_waveform(&mut self, phi: WideF32) -> WideF32 {
-        match self.waveform {
-            Waveform::Saw => self.kernel.saw(phi, self.phase_inc),
+        match self.applied.waveform {
+            Waveform::Saw => blep_saw(phi, self.phase_inc, self.applied.method),
             Waveform::SawTri => {
-                let saw = self.kernel.saw(phi, self.phase_inc);
+                let saw = blep_saw(phi, self.phase_inc, self.applied.method);
                 let tri = self.triangle(phi);
-                saw + (tri - saw) * self.shape
+                saw + (tri - saw) * self.applied.shape
             }
             Waveform::Triangle => self.triangle(phi),
-            Waveform::Pulse => self.kernel.pulse(phi, self.phase_inc, &self.pulse_blep),
+            Waveform::Pulse => {
+                blep_pulse_prepared(phi, self.phase_inc, &self.pulse_blep, self.applied.method)
+            }
         }
     }
 
     fn triangle(&mut self, phi: WideF32) -> WideF32 {
-        self.kernel
-            .triangle(phi, self.phase_inc, &mut self.triangle_integrator)
+        if self.applied.method == BandlimitingMethod::PolyBlep {
+            let square = blep_pulse(
+                phi,
+                self.phase_inc,
+                WideF32::splat(0.5),
+                BandlimitingMethod::PolyBlep,
+            );
+            self.triangle_integrator = (self.triangle_integrator
+                - square * self.phase_inc * WideF32::splat(4.0))
+            .clamp(WideF32::splat(-1.2), WideF32::splat(1.2));
+            self.triangle_integrator
+        } else {
+            polyblamp2_triangle(phi, self.phase_inc)
+        }
     }
 
     /// Morphs saw/triangle timbre by crossfading `raw` with a phase-shifted
     /// copy of the same waveform; other waveforms pass through unchanged.
     fn apply_shape_morph(&self, phi: WideF32, raw: WideF32) -> WideF32 {
-        if !matches!(self.waveform, Waveform::Saw | Waveform::Triangle) {
+        if !matches!(self.applied.waveform, Waveform::Saw | Waveform::Triangle) {
             return raw;
         }
-        let offset = shape_mod_offset_lanes(self.shape);
-        let amount = offset.abs();
+        let offset = self.applied.shape_offset;
+        let amount = self.applied.morph_amount;
         if amount == WideF32::ZERO {
             return raw;
         }
@@ -498,35 +390,31 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     }
 
     fn sample_waveform_at(&self, phi: WideF32) -> WideF32 {
-        match self.waveform {
-            Waveform::Saw => self.kernel.saw(phi, self.phase_inc),
-            Waveform::Triangle => self.kernel.triangle_at(phi, self.phase_inc),
+        match self.applied.waveform {
+            Waveform::Saw => blep_saw(phi, self.phase_inc, self.applied.method),
+            Waveform::Triangle => polyblamp2_triangle(phi, self.phase_inc),
             _ => self.last_output,
         }
     }
 
     fn previous_correction_output(&self, phi: WideF32, phase_inc: WideF32) -> Option<WideF32> {
-        if !self.kernel.supports_correction_transition() {
-            return None;
-        }
-
-        match self.waveform {
+        match self.applied.waveform {
             Waveform::Saw => {
-                let raw = self.kernel.saw(phi, phase_inc);
-                let offset = shape_mod_offset_lanes(self.shape);
-                let amount = offset.abs();
+                let raw = blep_saw(phi, phase_inc, self.applied.method);
+                let offset = self.applied.shape_offset;
+                let amount = self.applied.morph_amount;
                 if amount == WideF32::ZERO {
                     return Some(raw);
                 }
                 let shifted_phi = wrap01(phi + offset * WideF32::splat(0.5));
-                let shifted = self.kernel.saw(shifted_phi, phase_inc);
+                let shifted = blep_saw(shifted_phi, phase_inc, self.applied.method);
                 Some(raw + (shifted - raw) * amount)
             }
             Waveform::Pulse => Some(blep_pulse(
                 phi,
                 phase_inc,
                 self.pulse_blep.width(),
-                self.kernel.saw_method(),
+                self.applied.method,
             )),
             Waveform::SawTri | Waveform::Triangle => None,
         }
@@ -561,9 +449,7 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     }
 
     fn begin_correction_transition(&mut self, previous: WideF32, current: WideF32) {
-        if !self.kernel.supports_correction_transition()
-            || !matches!(self.waveform, Waveform::Saw | Waveform::Pulse)
-        {
+        if !matches!(self.applied.waveform, Waveform::Saw | Waveform::Pulse) {
             if self.correction_transition_mask != 0 {
                 self.clear_correction_transition();
             }
@@ -574,11 +460,8 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
         let current = current.to_array();
         let mut correction_from = self.correction_from_phase_inc.to_array();
         for lane in 0..WideF32::LANES {
-            if correction_step_needs_transition(
-                previous[lane],
-                current[lane],
-                self.kernel.saw_method(),
-            ) {
+            if correction_step_needs_transition(previous[lane], current[lane], self.applied.method)
+            {
                 correction_from[lane] = previous[lane];
                 self.correction_transition_remaining[lane] = CORRECTION_TRANSITION_SAMPLES;
                 self.correction_transition_mask |= 1 << lane;
@@ -596,8 +479,8 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     }
 
     fn align_triangle_integrator_after_wrap(&mut self, wrapped: LaneMask) {
-        if !matches!(self.waveform, Waveform::Triangle | Waveform::SawTri)
-            || !self.kernel.needs_triangle_wrap_alignment()
+        if !matches!(self.applied.waveform, Waveform::Triangle | Waveform::SawTri)
+            || self.applied.method != BandlimitingMethod::PolyBlep
         {
             return;
         }
@@ -610,18 +493,24 @@ impl<K: OscillatorKernel> AnalogOscillator<K> {
     /// intended frequency plus current slop offset.
     fn refresh_effective_frequency(&mut self) {
         let previous_phase_inc = self.phase_inc;
-        let freq = self.intended_frequency_hz * self.slop.frequency_ratio();
+        let freq = self.applied.intended_frequency_hz * self.slop.frequency_ratio();
         let freq = clamp_frequency(freq, self.sample_rate);
         self.effective_frequency_hz = freq;
         self.phase_inc = freq * WideF32::splat(1.0 / self.sample_rate);
         self.begin_correction_transition(previous_phase_inc, self.phase_inc);
-        if self.waveform == Waveform::Pulse && self.kernel.saw_method() == SawMethod::Blep {
+        if self.applied.waveform == Waveform::Pulse
+            && self.applied.method == BandlimitingMethod::Blep
+        {
             self.pulse_blep.set_phase_inc(self.phase_inc);
         }
     }
 }
 
-fn correction_step_needs_transition(previous: f32, current: f32, method: SawMethod) -> bool {
+fn correction_step_needs_transition(
+    previous: f32,
+    current: f32,
+    method: BandlimitingMethod,
+) -> bool {
     if previous <= MIN_PHASE_INC || current <= MIN_PHASE_INC {
         return false;
     }
@@ -629,7 +518,7 @@ fn correction_step_needs_transition(previous: f32, current: f32, method: SawMeth
     let large_step =
         (current - previous).abs() >= previous.max(current) * CORRECTION_STEP_RELATIVE_THRESHOLD;
     large_step
-        || (method == SawMethod::Blep
+        || (method == BandlimitingMethod::Blep
             && table_points_per_side_lane(previous) != table_points_per_side_lane(current))
 }
 
@@ -749,7 +638,7 @@ impl OscSlopState {
 }
 
 /// Clamps each lane's frequency to a finite, non-negative value below Nyquist.
-fn sanitize_frequency(freq: WideF32, sample_rate: f32) -> WideF32 {
+pub fn sanitize_frequency(freq: WideF32, sample_rate: f32) -> WideF32 {
     let max_freq = max_frequency(sample_rate);
     let clamped = freq.clamp(WideF32::ZERO, WideF32::splat(max_freq));
     freq.is_finite().blend(clamped, WideF32::ZERO)
@@ -771,7 +660,7 @@ fn max_frequency(sample_rate: f32) -> f32 {
 }
 
 /// Returns a per-lane mask for lanes whose phase crosses the `1.0` boundary.
-fn phase_wrapped_mask(phi: WideF32, phase_inc: WideF32, next_phase: WideF32) -> LaneMask {
+pub fn phase_wrapped_mask(phi: WideF32, phase_inc: WideF32, next_phase: WideF32) -> WideF32 {
     let zero = WideF32::ZERO;
     let one = WideF32::splat(1.0);
     phase_inc.simd_gt(zero) & next_phase.simd_ge(one) & phi.simd_lt(one)
@@ -779,7 +668,7 @@ fn phase_wrapped_mask(phi: WideF32, phase_inc: WideF32, next_phase: WideF32) -> 
 
 /// Computes the sub-sample position of each lane's wrap within the step, in
 /// `[0, 1)`, for hard-sync alignment.
-fn wrap_subsample_offset(phi: WideF32, phase_inc: WideF32, wrapped: LaneMask) -> WideF32 {
+pub fn wrap_subsample_offset(phi: WideF32, phase_inc: WideF32, wrapped: LaneMask) -> WideF32 {
     let zero = WideF32::ZERO;
     let one = WideF32::splat(1.0);
     let offset = ((one - phi) / phase_inc).clamp(zero, one);
@@ -788,7 +677,7 @@ fn wrap_subsample_offset(phi: WideF32, phase_inc: WideF32, wrapped: LaneMask) ->
 
 /// Evaluates a band-limited triangle per SIMD lane, correcting the two
 /// slope discontinuities with second-order polyBLAMP residuals.
-pub(crate) fn polyblamp2_triangle(phi: WideF32, dt: WideF32) -> WideF32 {
+pub fn polyblamp2_triangle(phi: WideF32, dt: WideF32) -> WideF32 {
     #[cfg(feature = "fast-math")]
     {
         return polyblamp2_triangle_scalar_lanes(phi, dt);
@@ -900,36 +789,6 @@ fn polyblamp2_corner_simd(
         .blend(right, phase_from_corner.simd_gt(one - dt).blend(left, zero))
 }
 
-#[cfg(test)]
-fn polyblamp2_triangle_reference(phi: WideF32, dt: WideF32) -> WideF32 {
-    let zero = WideF32::ZERO;
-    let slope_jump = WideF32::splat(8.0);
-    let naive = naive_triangle(phi);
-    let active = dt.simd_gt(zero) & dt.simd_lt(WideF32::splat(MAX_POLYBLAMP2_PHASE_INC));
-
-    active.blend(
-        naive + slope_jump * polyblamp2_corner_reference(phi, dt)
-            - slope_jump * polyblamp2_corner_reference(wrap01(phi - WideF32::splat(0.5)), dt),
-        naive,
-    )
-}
-
-#[cfg(test)]
-fn polyblamp2_corner_reference(phase_from_corner: WideF32, dt: WideF32) -> WideF32 {
-    let zero = WideF32::ZERO;
-    let one = WideF32::splat(1.0);
-    let third = WideF32::splat(1.0 / 3.0);
-    let safe_dt = dt.max(WideF32::splat(MIN_POLYBLAMP2_PHASE_INC));
-    let right_t = one - phase_from_corner / safe_dt;
-    let right = right_t * right_t * right_t * safe_dt * third;
-    let left_t = one - (one - phase_from_corner) / safe_dt;
-    let left = left_t * left_t * left_t * safe_dt * third;
-
-    phase_from_corner
-        .simd_lt(dt)
-        .blend(right, phase_from_corner.simd_gt(one - dt).blend(left, zero))
-}
-
 /// Converts a pitch offset in cents to a multiplicative frequency ratio.
 fn cents_to_ratio(cents: f32) -> f32 {
     F32(cents / 1200.0).exp2().as_f32()
@@ -955,14 +814,161 @@ pub(crate) fn shape_mod_offset_lanes(shape_mod: WideF32) -> WideF32 {
     (shape_mod - WideF32::splat(REV2_SHAPE_MOD_CENTER)) / WideF32::splat(REV2_SHAPE_MOD_CENTER)
 }
 
+#[derive(Clone, Copy)]
+struct RequestedParams {
+    waveform: Waveform,
+    method: BandlimitingMethod,
+    frequency_hz: WideF32,
+    shape: WideF32,
+    slop: WideF32,
+    enabled_mask: WideF32,
+}
+
+impl Default for RequestedParams {
+    fn default() -> Self {
+        Self {
+            waveform: Waveform::Saw,
+            method: BandlimitingMethod::Blep,
+            frequency_hz: WideF32::ZERO,
+            shape: WideF32::splat(REV2_SHAPE_MOD_CENTER),
+            slop: WideF32::ZERO,
+            enabled_mask: WideF32::splat(1.0),
+        }
+    }
+}
+
+struct AppliedParams {
+    waveform: Waveform,
+    method: BandlimitingMethod,
+    intended_frequency_hz: WideF32,
+    shape: WideF32,
+    shape_offset: WideF32,
+    morph_amount: WideF32,
+    pulse_width: WideF32,
+    slop: WideF32,
+    enabled_mask: WideF32,
+}
+
+impl AppliedParams {
+    fn new(params: RequestedParams) -> Self {
+        let shape_offset = shape_mod_offset_lanes(params.shape);
+        Self {
+            waveform: params.waveform,
+            method: params.method,
+            intended_frequency_hz: params.frequency_hz,
+            shape: params.shape,
+            shape_offset,
+            morph_amount: shape_offset.abs(),
+            pulse_width: params.shape.clamp(
+                WideF32::splat(MIN_PULSE_WIDTH),
+                WideF32::splat(MAX_PULSE_WIDTH),
+            ),
+            slop: params.slop,
+            enabled_mask: params.enabled_mask,
+        }
+    }
+}
+
+#[derive(Default)]
+struct DirtyFlags {
+    waveform: bool,
+    pitch: bool,
+    shape: bool,
+    slop: bool,
+    gain: bool,
+}
+
+impl DirtyFlags {
+    fn any(&self) -> bool {
+        self.waveform || self.pitch || self.shape || self.slop || self.gain
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::math::testing::{lane0, mask_lane, mask_lane_active, splat};
 
-    fn next_output<K: OscillatorKernel>(osc: &mut AnalogOscillator<K>) -> WideF32 {
+    fn next_output(osc: &mut AnalogOscillator) -> WideF32 {
         let mut ctx = crate::create_render_context!();
-        osc.next(&mut ctx).output
+        {
+            osc.update_control(&mut ctx);
+            osc.render_audio(&mut ctx).output
+        }
+    }
+
+    #[test]
+    fn requested_controls_wait_for_an_explicit_update() {
+        let mut oscillator = AnalogOscillator::new(48_000.0);
+        let mut reference = AnalogOscillator::new(48_000.0);
+        let mut ctx = crate::create_render_context!();
+        for source in [&mut oscillator, &mut reference] {
+            source.set_frequency(splat(440.0));
+            source.update_control(&mut ctx);
+        }
+        oscillator.set_frequency(splat(880.0));
+        oscillator.set_waveform(Waveform::Pulse);
+        oscillator.set_enabled(false);
+        for _ in 0..64 {
+            assert_eq!(
+                oscillator.render_audio(&mut ctx).output,
+                reference.render_audio(&mut ctx).output
+            );
+        }
+        assert_eq!(oscillator.frequency_hz(), splat(440.0));
+        let phase = oscillator.phase;
+        oscillator.update_control(&mut ctx);
+        assert_eq!(oscillator.phase, phase);
+        assert_eq!(oscillator.frequency_hz(), splat(880.0));
+        assert_eq!(oscillator.render_audio(&mut ctx).output, WideF32::ZERO);
+        assert_ne!(oscillator.phase, phase);
+    }
+
+    #[test]
+    fn shape_preparation_does_not_reset_triangle_or_pitch_history() {
+        let mut source = AnalogOscillator::new(48_000.0);
+        let mut ctx = crate::create_render_context!();
+        source.set_bandlimiting_method(BandlimitingMethod::PolyBlep);
+        source.set_waveform(Waveform::Triangle);
+        source.set_frequency(splat(440.0));
+        source.update_control(&mut ctx);
+        for _ in 0..17 {
+            source.render_audio(&mut ctx);
+        }
+        let phase = source.phase;
+        let integrator = source.triangle_integrator;
+        let increment = source.phase_increment();
+        source.set_shape(0.7);
+        source.update_control(&mut ctx);
+        assert_eq!(source.phase, phase);
+        assert_eq!(source.triangle_integrator, integrator);
+        assert_eq!(source.phase_increment(), increment);
+        source.set_waveform(Waveform::Pulse);
+        source.set_waveform(Waveform::Triangle);
+        source.update_control(&mut ctx);
+        assert_eq!(source.triangle_integrator, integrator);
+    }
+
+    #[test]
+    fn unchanged_control_ticks_neither_advance_nor_reseed_drift() {
+        let mut frequent = AnalogOscillator::new_engine_seeded(48_000.0, 71);
+        let mut held = AnalogOscillator::new_engine_seeded(48_000.0, 71);
+        let mut ctx = crate::create_render_context!();
+        for source in [&mut frequent, &mut held] {
+            source.set_frequency(splat(220.0));
+            source.set_slop_lanes(splat(1.0));
+            source.update_control(&mut ctx);
+            source.trigger_lane(0, true);
+        }
+        for _ in 0..2_048 {
+            frequent.set_frequency(splat(220.0));
+            frequent.set_slop_lanes(splat(1.0));
+            frequent.update_control(&mut ctx);
+            assert_eq!(
+                frequent.render_audio(&mut ctx).output,
+                held.render_audio(&mut ctx).output
+            );
+        }
     }
 
     #[test]
@@ -999,50 +1005,14 @@ mod tests {
         );
     }
 
-    #[test]
-    fn typed_kernels_match_runtime_method_selection() {
-        for method in [SawMethod::Blep, SawMethod::PolyBlep] {
-            for waveform in [
-                Waveform::Saw,
-                Waveform::SawTri,
-                Waveform::Triangle,
-                Waveform::Pulse,
-            ] {
-                for frequency in [110.0, 220.0, 440.0, 880.0] {
-                    let mut runtime = AnalogOscillator::new(48_000.0);
-                    runtime.set_saw_method(method);
-                    runtime.set_waveform(waveform);
-                    runtime.set_shape(0.37);
-                    runtime.set_frequency(splat(frequency));
-
-                    let mut typed = match method {
-                        SawMethod::Blep => TypedKernel::Blep(AnalogOscillator::new_with_kernel(
-                            48_000.0,
-                            BlepOscillatorKernel,
-                        )),
-                        SawMethod::PolyBlep => TypedKernel::PolyBlep(
-                            AnalogOscillator::new_with_kernel(48_000.0, PolyBlepOscillatorKernel),
-                        ),
-                    };
-                    typed.set_waveform(waveform);
-                    typed.set_shape(0.37);
-                    typed.set_frequency(splat(frequency));
-
-                    for sample in 0..4096 {
-                        assert_eq!(
-                            lane0(next_output(&mut runtime)).to_bits(),
-                            lane0(typed.next()).to_bits(),
-                            "typed {method:?} {waveform:?} at {frequency}Hz diverged at sample {sample}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    fn sample_at(method: SawMethod, waveform: Waveform, frequency: f32, phase: f32) -> f32 {
+    fn sample_at(
+        method: BandlimitingMethod,
+        waveform: Waveform,
+        frequency: f32,
+        phase: f32,
+    ) -> f32 {
         let mut oscillator = AnalogOscillator::new(48_000.0);
-        oscillator.set_saw_method(method);
+        oscillator.set_bandlimiting_method(method);
         oscillator.set_waveform(waveform);
         oscillator.set_shape(0.383_838_4);
         oscillator.set_frequency(WideF32::splat(frequency));
@@ -1055,7 +1025,7 @@ mod tests {
         const OLD_FREQUENCY: f32 = 7_649.9;
         const NEW_FREQUENCY: f32 = 5_697.1;
 
-        for method in [SawMethod::Blep, SawMethod::PolyBlep] {
+        for method in [BandlimitingMethod::Blep, BandlimitingMethod::PolyBlep] {
             for waveform in [Waveform::Saw, Waveform::Pulse] {
                 let (phase, unsmoothed_jump) = (0..4_096)
                     .map(|index| index as f32 / 4_096.0)
@@ -1073,11 +1043,13 @@ mod tests {
 
                 let expected_old = sample_at(method, waveform, OLD_FREQUENCY, phase);
                 let mut transitioned = AnalogOscillator::new(48_000.0);
-                transitioned.set_saw_method(method);
+                transitioned.set_bandlimiting_method(method);
                 transitioned.set_waveform(waveform);
                 transitioned.set_shape(0.383_838_4);
                 transitioned.set_frequency(WideF32::splat(OLD_FREQUENCY));
                 transitioned.set_phase(WideF32::splat(phase));
+                let mut ctx = crate::create_render_context!();
+                transitioned.update_control(&mut ctx);
                 transitioned.set_frequency(WideF32::splat(NEW_FREQUENCY));
 
                 let first = next_output(&mut transitioned).to_array()[0];
@@ -1111,8 +1083,11 @@ mod tests {
     fn table_blep_support_boundary_always_transitions() {
         let mut oscillator = AnalogOscillator::new(48_000.0);
         oscillator.set_waveform(Waveform::Pulse);
+        let mut ctx = crate::create_render_context!();
         oscillator.set_frequency(WideF32::splat(0.124_9 * 48_000.0));
+        oscillator.update_control(&mut ctx);
         oscillator.set_frequency(WideF32::splat(0.125_1 * 48_000.0));
+        oscillator.update_control(&mut ctx);
 
         assert_eq!(
             oscillator.correction_transition_remaining,
@@ -1124,48 +1099,16 @@ mod tests {
     fn small_frequency_update_within_one_blep_tier_stays_on_fast_path() {
         let mut oscillator = AnalogOscillator::new(48_000.0);
         oscillator.set_waveform(Waveform::Pulse);
+        let mut ctx = crate::create_render_context!();
         oscillator.set_frequency(WideF32::splat(0.10 * 48_000.0));
+        oscillator.update_control(&mut ctx);
         oscillator.set_frequency(WideF32::splat(0.100_5 * 48_000.0));
+        oscillator.update_control(&mut ctx);
 
         assert_eq!(
             oscillator.correction_transition_remaining,
             [0; WideF32::LANES]
         );
-    }
-
-    enum TypedKernel {
-        Blep(AnalogOscillator<BlepOscillatorKernel>),
-        PolyBlep(AnalogOscillator<PolyBlepOscillatorKernel>),
-    }
-
-    impl TypedKernel {
-        fn set_waveform(&mut self, waveform: Waveform) {
-            match self {
-                Self::Blep(oscillator) => oscillator.set_waveform(waveform),
-                Self::PolyBlep(oscillator) => oscillator.set_waveform(waveform),
-            }
-        }
-
-        fn set_shape(&mut self, shape: f32) {
-            match self {
-                Self::Blep(oscillator) => oscillator.set_shape(shape),
-                Self::PolyBlep(oscillator) => oscillator.set_shape(shape),
-            }
-        }
-
-        fn set_frequency(&mut self, frequency: WideF32) {
-            match self {
-                Self::Blep(oscillator) => oscillator.set_frequency(frequency),
-                Self::PolyBlep(oscillator) => oscillator.set_frequency(frequency),
-            }
-        }
-
-        fn next(&mut self) -> WideF32 {
-            match self {
-                Self::Blep(oscillator) => next_output(oscillator),
-                Self::PolyBlep(oscillator) => next_output(oscillator),
-            }
-        }
     }
 
     #[cfg(feature = "profiling")]
@@ -1207,7 +1150,12 @@ mod tests {
             let mut ctx = RenderContext::new(&mut profiler);
             assert_eq!(
                 next_output(&mut normal).to_array(),
-                profiled.next(&mut ctx).output.to_array()
+                {
+                    profiled.update_control(&mut ctx);
+                    profiled.render_audio(&mut ctx)
+                }
+                .output
+                .to_array()
             );
         }
         assert_eq!(profiler.waveform_begins, 1_024);
@@ -1233,7 +1181,12 @@ mod tests {
             let mut ctx = RenderContext::new(&mut profiler);
             assert_eq!(
                 next_output(&mut normal).to_array(),
-                profiled.next(&mut ctx).output.to_array()
+                {
+                    profiled.update_control(&mut ctx);
+                    profiled.render_audio(&mut ctx)
+                }
+                .output
+                .to_array()
             );
         }
         assert_eq!(profiler.waveform_begins, 1_024);
@@ -1254,7 +1207,10 @@ mod tests {
             osc.set_phase(splat(phase));
 
             let mut ctx = crate::create_render_context!();
-            let step = osc.next(&mut ctx);
+            let step = {
+                osc.update_control(&mut ctx);
+                osc.render_audio(&mut ctx)
+            };
 
             assert_eq!(mask_lane_active(step.wrapped, 0), expect_wrap);
             if expect_offset > 0.0 {
@@ -1441,16 +1397,16 @@ mod tests {
     }
 
     #[test]
-    fn saw_method_selects_triangle_bandlimiting_path() {
+    fn bandlimiting_method_selects_triangle_bandlimiting_path() {
         let mut polyblep = AnalogOscillator::new(44100.0);
         polyblep.set_waveform(Waveform::Triangle);
-        polyblep.set_saw_method(SawMethod::PolyBlep);
+        polyblep.set_bandlimiting_method(BandlimitingMethod::PolyBlep);
         polyblep.set_frequency(WideF32::splat(4410.0));
         polyblep.set_phase(WideF32::ZERO);
 
         let mut polyblamp = AnalogOscillator::new(44100.0);
         polyblamp.set_waveform(Waveform::Triangle);
-        polyblamp.set_saw_method(SawMethod::Blep);
+        polyblamp.set_bandlimiting_method(BandlimitingMethod::Blep);
         polyblamp.set_frequency(WideF32::splat(4410.0));
         polyblamp.set_phase(WideF32::ZERO);
 
@@ -1459,7 +1415,7 @@ mod tests {
 
         assert!(
             (polyblep_sample - polyblamp_sample).abs() > 0.001,
-            "SawMethod should select distinct triangle paths, got {polyblep_sample} and {polyblamp_sample}"
+            "BandlimitingMethod should select distinct triangle paths, got {polyblep_sample} and {polyblamp_sample}"
         );
     }
 
@@ -1468,7 +1424,7 @@ mod tests {
         for frequency in [110.0, 440.0, 1760.0, 7040.0] {
             let mut osc = AnalogOscillator::new(44100.0);
             osc.set_waveform(Waveform::Triangle);
-            osc.set_saw_method(SawMethod::PolyBlep);
+            osc.set_bandlimiting_method(BandlimitingMethod::PolyBlep);
             osc.set_frequency(splat(frequency));
 
             let mut max_abs = 0.0f32;
@@ -1725,7 +1681,7 @@ mod tests {
     fn table_blep_left_edge_uses_falling_correction() {
         let mut osc = AnalogOscillator::new(44100.0);
         osc.set_waveform(Waveform::Saw);
-        osc.set_saw_method(SawMethod::Blep);
+        osc.set_bandlimiting_method(BandlimitingMethod::Blep);
         osc.set_frequency(WideF32::splat(440.0));
 
         osc.set_phase(WideF32::splat(0.999));
@@ -1885,6 +1841,8 @@ mod tests {
 
         let mut osc = AnalogOscillator::new(44100.0);
         osc.set_shape_lanes(lanes);
+        let mut ctx = crate::create_render_context!();
+        osc.update_control(&mut ctx);
         let widths = osc.pulse_blep.width().to_array();
 
         for lane in 0..WideF32::LANES {
@@ -1956,5 +1914,33 @@ mod tests {
         }
 
         assert!(first.frequency_ratio() != second.frequency_ratio());
+    }
+
+    fn polyblamp2_triangle_reference(phi: WideF32, dt: WideF32) -> WideF32 {
+        let zero = WideF32::ZERO;
+        let slope_jump = WideF32::splat(8.0);
+        let naive = naive_triangle(phi);
+        let active = dt.simd_gt(zero) & dt.simd_lt(WideF32::splat(MAX_POLYBLAMP2_PHASE_INC));
+
+        active.blend(
+            naive + slope_jump * polyblamp2_corner_reference(phi, dt)
+                - slope_jump * polyblamp2_corner_reference(wrap01(phi - WideF32::splat(0.5)), dt),
+            naive,
+        )
+    }
+
+    fn polyblamp2_corner_reference(phase_from_corner: WideF32, dt: WideF32) -> WideF32 {
+        let zero = WideF32::ZERO;
+        let one = WideF32::splat(1.0);
+        let third = WideF32::splat(1.0 / 3.0);
+        let safe_dt = dt.max(WideF32::splat(MIN_POLYBLAMP2_PHASE_INC));
+        let right_t = one - phase_from_corner / safe_dt;
+        let right = right_t * right_t * right_t * safe_dt * third;
+        let left_t = one - (one - phase_from_corner) / safe_dt;
+        let left = left_t * left_t * left_t * safe_dt * third;
+
+        phase_from_corner
+            .simd_lt(dt)
+            .blend(right, phase_from_corner.simd_gt(one - dt).blend(left, zero))
     }
 }

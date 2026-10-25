@@ -3,22 +3,23 @@
 use std::{fs, io::Write, path::Path};
 
 use synth_core::{
-    dsp::{
-        AnalogOscillator, MipWavetableBank, SawMethod, WAVETABLE_BANK_SAMPLES, Waveform,
-        WavetableOscillator, generate_wavetable_bank,
-    },
+    dsp::{AnalogOscillator, BandlimitingMethod, Waveform},
     math::WideF32,
+};
+use synth_research::{
+    IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
+    generate_ideal_wavetable_bank,
 };
 
 const SAMPLE_RATE: u32 = 48_000;
 const SAMPLES: usize = SAMPLE_RATE as usize * 3;
 
-fn reference_wavetable_bank() -> MipWavetableBank {
-    static BANK: std::sync::OnceLock<MipWavetableBank> = std::sync::OnceLock::new();
+fn reference_wavetable_bank() -> IdealWavetableBank {
+    static BANK: std::sync::OnceLock<IdealWavetableBank> = std::sync::OnceLock::new();
     *BANK.get_or_init(|| {
         let mut samples = vec![0.0; WAVETABLE_BANK_SAMPLES];
-        generate_wavetable_bank(&mut samples).expect("generate listening bank");
-        MipWavetableBank::new(Box::leak(samples.into_boxed_slice()))
+        generate_ideal_wavetable_bank(&mut samples).expect("generate listening bank");
+        IdealWavetableBank::new(Box::leak(samples.into_boxed_slice()))
             .expect("validate generated wavetable bank")
     })
 }
@@ -33,18 +34,26 @@ fn main() {
         ("triangle-997", Waveform::Triangle, 0.0),
     ] {
         let mut blep = AnalogOscillator::new(SAMPLE_RATE as f32);
-        blep.set_saw_method(SawMethod::Blep);
+        blep.set_bandlimiting_method(BandlimitingMethod::Blep);
         blep.set_waveform(waveform);
         blep.set_shape(shape);
         blep.set_frequency(WideF32::splat(997.0));
         let mut ctx = synth_core::create_render_context!();
         write_wav(
             &output.join(format!("blep-{name}.wav")),
-            (0..SAMPLES).map(|_| blep.next(&mut ctx).output.to_array()[0] * 0.35),
+            (0..SAMPLES).map(|_| {
+                {
+                    blep.update_control(&mut ctx);
+                    blep.render_audio(&mut ctx)
+                }
+                .output
+                .to_array()[0]
+                    * 0.35
+            }),
         );
 
         let mut wavetable =
-            WavetableOscillator::new_wavetable(SAMPLE_RATE as f32, reference_wavetable_bank());
+            IdealWavetableOscillator::new_wavetable(SAMPLE_RATE as f32, reference_wavetable_bank());
         wavetable.set_waveform(waveform);
         wavetable.set_shape(shape);
         wavetable.set_frequency(WideF32::splat(997.0));
@@ -56,7 +65,7 @@ fn main() {
     }
 
     let mut sweep =
-        WavetableOscillator::new_wavetable(SAMPLE_RATE as f32, reference_wavetable_bank());
+        IdealWavetableOscillator::new_wavetable(SAMPLE_RATE as f32, reference_wavetable_bank());
     sweep.set_waveform(Waveform::Saw);
     let mut ctx = synth_core::create_render_context!();
     write_wav(

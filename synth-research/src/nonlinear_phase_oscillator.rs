@@ -11,9 +11,8 @@
 //! The correction is strictly causal (no pre-ringing); the edge lag relative to a
 //! zero-phase reference is the method's character and is reported as phase error.
 
-use super::Waveform;
-use super::analog_oscillator::pulse_width_from_shape;
-use super::oscillator_research::{ResearchError, ResearchRenderCase};
+use crate::registry::{ResearchError, ResearchRenderCase};
+use synth_core::dsp::{Waveform, oscillator::analog_oscillator::pulse_width_from_shape};
 
 include!("nonlinear_phase_table.rs");
 

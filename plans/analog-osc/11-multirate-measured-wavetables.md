@@ -211,6 +211,6 @@ the sketch omits pitch-knot interpolation and bounds/error handling.
 
 - Plan 10 measured-model evidence:
   [`10-measured-wavetable-residual.md`](10-measured-wavetable-residual.md)
-- Existing runtime: `synth-core/src/dsp/wavetable.rs`
+- Existing runtime: `synth-core/src/dsp/oscillator/wavetable.rs`
 - Vesa Välimäki and Antti Huovilainen, *Antialiasing Oscillators in Subtractive
   Synthesis*: <https://doi.org/10.1109/MSP.2007.366145>

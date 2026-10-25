@@ -1,5 +1,6 @@
 use synth_core::{
-    BankId, EffectParams, EffectType, LayerPatch, OscillatorEngineType, ParamId, dsp::SawMethod,
+    BankId, EffectParams, EffectType, LayerPatch, OscillatorEngineType, ParamId,
+    dsp::BandlimitingMethod,
 };
 
 use crate::{engine::SynthEngineControl, ui::params::layout::apply_param};
@@ -27,7 +28,7 @@ impl Default for EffectRuntimeParams {
 #[derive(Clone)]
 pub struct ParamsState {
     pub oscillator_engine: OscillatorEngineType,
-    pub blep_method: SawMethod,
+    pub blep_method: BandlimitingMethod,
     pub wavetable_bank: BankId,
     pub selected_lfo: usize,
     pub selected_mod_route: usize,
@@ -41,7 +42,7 @@ impl Default for ParamsState {
     fn default() -> Self {
         Self {
             oscillator_engine: OscillatorEngineType::default_engine(),
-            blep_method: SawMethod::Blep,
+            blep_method: BandlimitingMethod::Blep,
             wavetable_bank: BankId::Monologue,
             selected_lfo: 0,
             selected_mod_route: 0,

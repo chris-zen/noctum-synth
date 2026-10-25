@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use serde::Serialize;
-use synth_core::dsp::{FilterType, Waveform, WavetableBank};
 use synth_core::{
-    BankId, GlideMode, MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorEngineType,
-    OscillatorResearchModel, ParamId, ResearchEvent, ResearchModelId, ResearchRegistry,
-    ResearchRenderCase, SynthEngineWithMemory,
+    BankId, GlideMode, MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorEngineType, ParamId,
+    SynthEngineWithMemory,
+    dsp::{FilterType, Waveform, WavetableBank},
+};
+use synth_research::{
+    OscillatorResearchModel, ResearchEvent, ResearchModelId, ResearchRegistry, ResearchRenderCase,
 };
 
 const SOURCE_SECONDS: f32 = 2.0;

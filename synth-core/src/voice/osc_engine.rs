@@ -1,15 +1,14 @@
 //! Retained owner for complete pre-filter oscillator engines.
 //!
-//! Phase 1 wraps the bit-proven production oscillator section as `BlepEngine`.
-//! Later engine implementations live beside it and remain allocated while
-//! dormant; voice code continues to address this owner only.
+//! Engine parameters and selection are requested first, then applied on control
+//! ticks. Dormant sources retain their audio state without being rendered.
 
 #[cfg(feature = "osc-blep")]
 use core::ops::{Deref, DerefMut};
 
 use crate::{
     ParamId,
-    dsp::{SawMethod, Waveform, WavetableSupportStatus},
+    dsp::{BandlimitingMethod, Waveform, WavetableSupportStatus},
     math::WideF32,
     patch::LayerPatch,
     profiling::RenderContext,
@@ -17,7 +16,7 @@ use crate::{
 
 use super::{
     keyboard_pitch::KeyboardSemitones,
-    oscillators::{OscillatorModulation, Oscillators, OscillatorsOutput, OscillatorsParams},
+    oscillators::{OscillatorModulation, Oscillators, OscillatorsOutput},
 };
 
 #[cfg(feature = "osc-wavetable")]
@@ -74,10 +73,10 @@ impl OscillatorEngineType {
         Self::Wavetable
     }
 
-    pub const fn blep_methods(self) -> &'static [SawMethod] {
+    pub const fn blep_methods(self) -> &'static [BandlimitingMethod] {
         match self {
             #[cfg(feature = "osc-blep")]
-            Self::Blep => SawMethod::ALL,
+            Self::Blep => BandlimitingMethod::ALL,
             #[cfg(feature = "osc-wavetable")]
             Self::Wavetable => &[],
         }
@@ -92,7 +91,11 @@ impl OscillatorEngineType {
         }
     }
 
-    pub const fn selection_name(self, _blep_method: SawMethod, _bank: BankId) -> &'static str {
+    pub const fn selection_name(
+        self,
+        _blep_method: BandlimitingMethod,
+        _bank: BankId,
+    ) -> &'static str {
         match self {
             #[cfg(feature = "osc-blep")]
             Self::Blep => _blep_method.name(),
@@ -143,7 +146,7 @@ impl BankId {
 #[cfg(feature = "osc-blep")]
 pub struct BlepEngine {
     section: Oscillators,
-    method: SawMethod,
+    method: BandlimitingMethod,
 }
 
 #[cfg(feature = "osc-blep")]
@@ -151,28 +154,28 @@ impl BlepEngine {
     fn new(sample_rate: f32, block_index: usize) -> Self {
         let method = default_blep_method();
         let mut section = Oscillators::new_seeded(sample_rate, block_index);
-        section.set_saw_method(method);
+        section.set_bandlimiting_method(method);
         Self { section, method }
     }
 
-    pub const fn method(&self) -> SawMethod {
+    pub const fn method(&self) -> BandlimitingMethod {
         self.method
     }
 
-    pub fn set_method(&mut self, method: SawMethod) {
+    pub fn set_method(&mut self, method: BandlimitingMethod) {
         if self.method == method {
             return;
         }
-        self.section.set_saw_method(method);
+        self.section.set_bandlimiting_method(method);
         self.method = method;
     }
 }
 
-const fn default_blep_method() -> SawMethod {
+const fn default_blep_method() -> BandlimitingMethod {
     #[cfg(feature = "oscillator-polyblep")]
-    return SawMethod::PolyBlep;
+    return BandlimitingMethod::PolyBlep;
     #[cfg(not(feature = "oscillator-polyblep"))]
-    SawMethod::Blep
+    BandlimitingMethod::Blep
 }
 
 #[cfg(feature = "osc-blep")]
@@ -193,7 +196,7 @@ impl DerefMut for BlepEngine {
 
 #[cfg(feature = "osc-wavetable")]
 pub struct WavetableEngine {
-    section: Oscillators<crate::dsp::live_wavetable::LiveWavetable>,
+    section: Oscillators<crate::dsp::oscillator::wavetable::Wavetable>,
     bank: BankId,
 }
 
@@ -231,6 +234,7 @@ impl WavetableEngine {
 /// One retained owner per voice block. Engine selection does not reconstruct
 /// the concrete engine or discard its phase/history.
 pub struct OscillatorEngines {
+    requested: OscillatorEngineType,
     selected: OscillatorEngineType,
     #[cfg(feature = "osc-blep")]
     blep: BlepEngine,
@@ -265,6 +269,7 @@ impl OscillatorEngines {
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         Self {
+            requested: OscillatorEngineType::default_engine(),
             selected: OscillatorEngineType::default_engine(),
             #[cfg(feature = "osc-blep")]
             blep: BlepEngine::new(sample_rate, block_index),
@@ -273,11 +278,17 @@ impl OscillatorEngines {
         }
     }
 
+    /// Requested engine selection; becomes audible at the next control update.
     pub const fn selected(&self) -> OscillatorEngineType {
-        self.selected
+        self.requested
     }
 
     pub fn select(&mut self, next: OscillatorEngineType) {
+        self.requested = next;
+    }
+
+    fn apply_selection(&mut self) {
+        let next = self.requested;
         if self.selected == next {
             return;
         }
@@ -296,14 +307,14 @@ impl OscillatorEngines {
         self.selected = next;
     }
 
-    pub const fn blep_method(&self) -> SawMethod {
+    pub const fn blep_method(&self) -> BandlimitingMethod {
         #[cfg(feature = "osc-blep")]
         return self.blep.method();
         #[cfg(not(feature = "osc-blep"))]
         default_blep_method()
     }
 
-    pub fn set_blep_method(&mut self, method: SawMethod) {
+    pub fn set_blep_method(&mut self, method: BandlimitingMethod) {
         #[cfg(feature = "osc-blep")]
         self.blep.set_method(method);
         #[cfg(not(feature = "osc-blep"))]
@@ -333,7 +344,8 @@ impl OscillatorEngines {
         }
     }
 
-    pub fn params(&self) -> &OscillatorsParams {
+    #[cfg(test)]
+    pub(crate) fn params(&self) -> &crate::voice::oscillators::RequestedParams {
         selected!(self, params())
     }
 
@@ -355,31 +367,20 @@ impl OscillatorEngines {
         handled
     }
 
-    pub fn next(
-        &mut self,
-        modulation: OscillatorModulation,
-        context: &mut RenderContext<'_>,
-    ) -> OscillatorsOutput {
-        selected!(self, next(modulation, context))
-    }
-
     /// Applies keyboard pitch changes, pitch modulation, and shape modulation; call once per control tick.
-    pub fn apply_control(
+    pub fn update_control(
         &mut self,
         keyboard: Option<KeyboardSemitones>,
         modulation: &OscillatorModulation,
         context: &mut RenderContext<'_>,
     ) {
-        selected!(self, apply_control(keyboard, modulation, context));
+        self.apply_selection();
+        selected!(self, update_control(keyboard, modulation, context));
     }
 
     /// Renders one audio sample from the last applied control state.
-    pub fn render(
-        &mut self,
-        modulation: &OscillatorModulation,
-        context: &mut RenderContext<'_>,
-    ) -> OscillatorsOutput {
-        selected!(self, render(modulation, context))
+    pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorsOutput {
+        selected!(self, render_audio(context))
     }
 
     pub fn set_note_frequency(&mut self, frequency: WideF32) {
@@ -473,10 +474,6 @@ impl OscillatorEngines {
     pub fn set_slop(&mut self, value: f32) {
         broadcast!(self, set_slop(value));
     }
-
-    pub(crate) fn set_slop_lanes(&mut self, value: WideF32) {
-        broadcast!(self, set_slop_lanes(value));
-    }
 }
 
 /// Isolated single-oscillator renderer used by desktop analysis views.
@@ -490,7 +487,7 @@ impl OscillatorPreview {
     pub fn new(
         sample_rate: f32,
         engine: OscillatorEngineType,
-        blep_method: SawMethod,
+        blep_method: BandlimitingMethod,
         bank: BankId,
     ) -> Self {
         let mut engines = OscillatorEngines::new(sample_rate);
@@ -531,9 +528,8 @@ impl OscillatorPreview {
 
     pub fn next_sample(&mut self, context: &mut RenderContext<'_>) -> f32 {
         self.engines
-            .next(OscillatorModulation::default(), context)
-            .audio
-            .to_array()[0]
+            .update_control(None, &OscillatorModulation::default(), context);
+        self.engines.render_audio(context).audio.to_array()[0]
     }
 
     pub fn wavetable_support_status(&self) -> WavetableSupportStatus {
@@ -551,6 +547,30 @@ mod tests {
         math::WideF32,
         voice::oscillators::{OscillatorModulation, Oscillators},
     };
+
+    #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
+    #[test]
+    fn engine_selection_is_applied_only_on_a_control_tick() {
+        let mut owner = OscillatorEngines::new(48_000.0);
+        let mut reference = OscillatorEngines::new(48_000.0);
+        let mut context = crate::create_render_context!();
+        for engine in [&mut owner, &mut reference] {
+            engine.set_note_frequency(WideF32::splat(220.0));
+            engine.update_control(None, &OscillatorModulation::default(), &mut context);
+        }
+        owner.select(OscillatorEngineType::Wavetable);
+        assert_eq!(owner.selected(), OscillatorEngineType::Wavetable);
+        for _ in 0..32 {
+            assert_eq!(
+                owner.render_audio(&mut context).audio,
+                reference.render_audio(&mut context).audio
+            );
+        }
+        assert_eq!(owner.selected, OscillatorEngineType::Blep);
+        owner.update_control(None, &OscillatorModulation::default(), &mut context);
+        assert_eq!(owner.selected, OscillatorEngineType::Wavetable);
+        assert_eq!(owner.osc1_frequency_hz(), reference.osc1_frequency_hz());
+    }
 
     #[test]
     #[cfg(feature = "osc-blep")]
@@ -575,8 +595,18 @@ mod tests {
         for _ in 0..512 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
-            let reference = reference.next(OscillatorModulation::default(), &mut reference_context);
-            let owned = owner.next(OscillatorModulation::default(), &mut owner_context);
+            let reference = {
+                reference.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut reference_context,
+                );
+                reference.render_audio(&mut reference_context)
+            };
+            let owned = {
+                owner.update_control(None, &OscillatorModulation::default(), &mut owner_context);
+                owner.render_audio(&mut owner_context)
+            };
             assert_eq!(
                 reference.audio.to_array().map(f32::to_bits),
                 owned.audio.to_array().map(f32::to_bits)
@@ -598,18 +628,41 @@ mod tests {
         for _ in 0..127 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
-            let _ = reference.next(OscillatorModulation::default(), &mut reference_context);
-            let _ = owner.next(OscillatorModulation::default(), &mut owner_context);
+            let _ = {
+                reference.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut reference_context,
+                );
+                reference.render_audio(&mut reference_context)
+            };
+            let _ = {
+                owner.update_control(None, &OscillatorModulation::default(), &mut owner_context);
+                owner.render_audio(&mut owner_context)
+            };
         }
 
-        reference.set_saw_method(crate::dsp::SawMethod::PolyBlep);
-        owner.set_blep_method(crate::dsp::SawMethod::PolyBlep);
-        assert_eq!(owner.blep_method(), crate::dsp::SawMethod::PolyBlep);
+        reference.set_bandlimiting_method(crate::dsp::BandlimitingMethod::PolyBlep);
+        owner.set_blep_method(crate::dsp::BandlimitingMethod::PolyBlep);
+        assert_eq!(
+            owner.blep_method(),
+            crate::dsp::BandlimitingMethod::PolyBlep
+        );
         for _ in 0..32 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
-            let expected = reference.next(OscillatorModulation::default(), &mut reference_context);
-            let actual = owner.next(OscillatorModulation::default(), &mut owner_context);
+            let expected = {
+                reference.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut reference_context,
+                );
+                reference.render_audio(&mut reference_context)
+            };
+            let actual = {
+                owner.update_control(None, &OscillatorModulation::default(), &mut owner_context);
+                owner.render_audio(&mut owner_context)
+            };
             assert_eq!(
                 expected.audio.to_array().map(f32::to_bits),
                 actual.audio.to_array().map(f32::to_bits),
@@ -634,8 +687,22 @@ mod tests {
         for _ in 0..127 {
             let mut reference_context = crate::create_render_context!();
             let mut changed_context = crate::create_render_context!();
-            let _ = reference.next(OscillatorModulation::default(), &mut reference_context);
-            let _ = changed.next(OscillatorModulation::default(), &mut changed_context);
+            let _ = {
+                reference.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut reference_context,
+                );
+                reference.render_audio(&mut reference_context)
+            };
+            let _ = {
+                changed.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut changed_context,
+                );
+                changed.render_audio(&mut changed_context)
+            };
         }
         changed.set_wavetable_bank(BankId::Prophet5);
         changed.set_wavetable_bank(BankId::Monologue);
@@ -643,8 +710,22 @@ mod tests {
         for _ in 0..32 {
             let mut reference_context = crate::create_render_context!();
             let mut changed_context = crate::create_render_context!();
-            let expected = reference.next(OscillatorModulation::default(), &mut reference_context);
-            let actual = changed.next(OscillatorModulation::default(), &mut changed_context);
+            let expected = {
+                reference.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut reference_context,
+                );
+                reference.render_audio(&mut reference_context)
+            };
+            let actual = {
+                changed.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut changed_context,
+                );
+                changed.render_audio(&mut changed_context)
+            };
             assert_eq!(
                 expected.audio.to_array().map(f32::to_bits),
                 actual.audio.to_array().map(f32::to_bits),
@@ -668,8 +749,22 @@ mod tests {
         for _ in 0..128 {
             let mut reference_context = crate::create_render_context!();
             let mut switched_context = crate::create_render_context!();
-            let _ = reference.next(OscillatorModulation::default(), &mut reference_context);
-            let _ = switched.next(OscillatorModulation::default(), &mut switched_context);
+            let _ = {
+                reference.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut reference_context,
+                );
+                reference.render_audio(&mut reference_context)
+            };
+            let _ = {
+                switched.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut switched_context,
+                );
+                switched.render_audio(&mut switched_context)
+            };
         }
 
         let pitch_before = switched.osc1_frequency_hz();
@@ -679,8 +774,22 @@ mod tests {
 
         let mut reference_context = crate::create_render_context!();
         let mut switched_context = crate::create_render_context!();
-        let expected = reference.next(OscillatorModulation::default(), &mut reference_context);
-        let actual = switched.next(OscillatorModulation::default(), &mut switched_context);
+        let expected = {
+            reference.update_control(
+                None,
+                &OscillatorModulation::default(),
+                &mut reference_context,
+            );
+            reference.render_audio(&mut reference_context)
+        };
+        let actual = {
+            switched.update_control(
+                None,
+                &OscillatorModulation::default(),
+                &mut switched_context,
+            );
+            switched.render_audio(&mut switched_context)
+        };
         assert_eq!(
             expected.audio.to_array().map(f32::to_bits),
             actual.audio.to_array().map(f32::to_bits),
@@ -696,6 +805,8 @@ mod tests {
         owner.set_osc1_frequency_semitones(24.0);
         owner.set_osc1_fine_tune_cents(37.0);
         owner.set_note_frequency(WideF32::splat(crate::tuning::midi_to_hz(60)));
+        let mut context = crate::create_render_context!();
+        owner.update_control(None, &OscillatorModulation::default(), &mut context);
         let expected = crate::tuning::midi_to_hz(60) * libm::exp2f(0.37 / 12.0);
         let actual = owner.osc1_frequency_hz().to_array()[0];
         assert!(
@@ -704,9 +815,10 @@ mod tests {
         );
 
         owner.trigger_note(0, [[48.0; WideF32::LANES]; 2]);
+        owner.update_control(None, &OscillatorModulation::default(), &mut context);
         let before = owner.osc1_frequency_hz().to_array()[0];
         let mut context = crate::create_render_context!();
-        owner.apply_control(
+        owner.update_control(
             Some([[72.0; WideF32::LANES]; 2]),
             &OscillatorModulation::default(),
             &mut context,
@@ -721,7 +833,7 @@ mod tests {
             let mut preview = OscillatorPreview::new(
                 sample_rate,
                 OscillatorEngineType::Wavetable,
-                crate::dsp::SawMethod::Blep,
+                crate::dsp::BandlimitingMethod::Blep,
                 BankId::Monologue,
             );
             preview.set_waveform(Waveform::Pulse);
@@ -748,10 +860,12 @@ mod tests {
             for _ in 0..256 {
                 let mut preview_context = crate::create_render_context!();
                 let mut live_context = crate::create_render_context!();
-                let expected = live
-                    .next(OscillatorModulation::default(), &mut live_context)
-                    .audio
-                    .to_array()[0];
+                let expected = {
+                    live.update_control(None, &OscillatorModulation::default(), &mut live_context);
+                    live.render_audio(&mut live_context)
+                }
+                .audio
+                .to_array()[0];
                 let actual = preview.next_sample(&mut preview_context);
                 assert_eq!(expected.to_bits(), actual.to_bits(), "rate={sample_rate}");
             }
@@ -771,14 +885,18 @@ mod tests {
                 let mut preview = OscillatorPreview::new(
                     sample_rate,
                     OscillatorEngineType::Wavetable,
-                    crate::dsp::SawMethod::Blep,
+                    crate::dsp::BandlimitingMethod::Blep,
                     BankId::Monologue,
                 );
                 preview.set_waveform(waveform);
                 for frequency in frequencies {
                     preview.set_frequency(frequency);
                     assert_eq!(
-                        preview.wavetable_support_status(),
+                        {
+                            let mut context = crate::create_render_context!();
+                            preview.next_sample(&mut context);
+                            preview.wavetable_support_status()
+                        },
                         crate::dsp::WavetableSupportStatus::Measured,
                         "rate={sample_rate} waveform={waveform:?} frequency={frequency}"
                     );
@@ -800,14 +918,18 @@ mod tests {
                 let mut preview = OscillatorPreview::new(
                     sample_rate,
                     OscillatorEngineType::Wavetable,
-                    crate::dsp::SawMethod::Blep,
+                    crate::dsp::BandlimitingMethod::Blep,
                     BankId::Prophet5,
                 );
                 preview.set_waveform(waveform);
                 for frequency in frequencies {
                     preview.set_frequency(frequency);
                     assert_eq!(
-                        preview.wavetable_support_status(),
+                        {
+                            let mut context = crate::create_render_context!();
+                            preview.next_sample(&mut context);
+                            preview.wavetable_support_status()
+                        },
                         crate::dsp::WavetableSupportStatus::Measured,
                         "rate={sample_rate} waveform={waveform:?} frequency={frequency}"
                     );
@@ -832,7 +954,7 @@ mod tests {
             let mut preview = OscillatorPreview::new(
                 48_000.0,
                 OscillatorEngineType::Wavetable,
-                crate::dsp::SawMethod::Blep,
+                crate::dsp::BandlimitingMethod::Blep,
                 bank_id,
             );
             preview.set_waveform(Waveform::Saw);
@@ -869,18 +991,26 @@ mod tests {
         let mut preview = OscillatorPreview::new(
             48_000.0,
             OscillatorEngineType::Wavetable,
-            crate::dsp::SawMethod::Blep,
+            crate::dsp::BandlimitingMethod::Blep,
             BankId::Monologue,
         );
         preview.set_waveform(Waveform::Pulse);
         preview.set_frequency(1_263.157_8 * libm::exp2f(0.5 / 12.0));
         assert_eq!(
-            preview.wavetable_support_status(),
+            {
+                let mut context = crate::create_render_context!();
+                preview.next_sample(&mut context);
+                preview.wavetable_support_status()
+            },
             crate::dsp::WavetableSupportStatus::TransitionToFallback
         );
         preview.set_frequency(1_263.157_8 * libm::exp2f(1.01 / 12.0));
         assert_eq!(
-            preview.wavetable_support_status(),
+            {
+                let mut context = crate::create_render_context!();
+                preview.next_sample(&mut context);
+                preview.wavetable_support_status()
+            },
             crate::dsp::WavetableSupportStatus::AboveCapturedRange
         );
     }
@@ -905,8 +1035,22 @@ mod tests {
         for _ in 0..512 {
             let mut monologue_context = crate::create_render_context!();
             let mut prophet5_context = crate::create_render_context!();
-            let first = monologue.next(OscillatorModulation::default(), &mut monologue_context);
-            let second = prophet5.next(OscillatorModulation::default(), &mut prophet5_context);
+            let first = {
+                monologue.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut monologue_context,
+                );
+                monologue.render_audio(&mut monologue_context)
+            };
+            let second = {
+                prophet5.update_control(
+                    None,
+                    &OscillatorModulation::default(),
+                    &mut prophet5_context,
+                );
+                prophet5.render_audio(&mut prophet5_context)
+            };
             maximum_difference = maximum_difference
                 .max((first.audio.to_array()[0] - second.audio.to_array()[0]).abs());
         }

@@ -1,8 +1,9 @@
 # Oscillator research foundation
 
-The minimum shared foundation for candidate experiments lives behind the
-`synth-core` feature `oscillator-research`. It does not alter normal production
-feature defaults, patches, MIDI/SysEx, or firmware model selection.
+The shared foundation for candidate experiments lives in the dedicated
+[`synth-research`](../../../synth-research) crate. It depends on `synth-core`
+through production DSP APIs; core never depends on research. Experimental
+models do not alter patches, MIDI/SysEx, or firmware model selection.
 
 List registered analysis models:
 

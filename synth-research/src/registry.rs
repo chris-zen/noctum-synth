@@ -1,28 +1,32 @@
-//! Feature-gated oscillator research registry, scalar adapter, and case runner.
+//! Oscillator research registry, scalar adapter, and offline case runner.
 //!
 //! This module is deliberately independent of patches and voice allocation. It
-//! gives offline tools and Oscillator Lab one stable semantic interface while
-//! the production oscillator remains statically selected.
+//! gives offline tools and Oscillator Lab one stable semantic interface without
+//! coupling experimental models to live engine selection.
 
 use core::mem::size_of;
 
-use super::analog_oscillator::{AnalogOscillator, EngineOscillator};
-use super::gray_box_oscillator::{GrayBoxOscillator, PARAMETERS as GRAY_BOX_PARAMETERS};
-use super::gray_box_profile::{KORG_MONOLOGUE_GRAY_BOX_V1, PROFILE_JSON_SHA256 as GRAY_BOX_SHA256};
-use super::live_wavetable::LiveWavetable;
-use super::lp_blit_oscillator::{LpBlitOscillator, MAX_LP_BLIT_LATENCY_SAMPLES};
-use super::nonlinear_phase_oscillator::{NLP_TABLE_BYTES, NonlinearPhaseOscillator};
-use super::target_conditioned_oscillator::{
-    PARAMETERS as TARGET_CONDITIONED_PARAMETERS, TargetConditionedOscillator,
+use synth_core::{
+    dsp::{
+        BandlimitingMethod, Waveform, WavetableBank,
+        oscillator::analog_oscillator::AnalogOscillator, oscillator::wavetable::Wavetable,
+    },
+    math::WideF32,
+    voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE},
 };
-use super::target_conditioned_profile::{KORG_MONOLOGUE_PHASE_FILTER_V1, PROFILE_JSON_SHA256};
-use super::target_conditioned_profile_v2::{
-    KORG_MONOLOGUE_PHASE_FILTER_V2, PROFILE_JSON_SHA256_V2,
+
+use crate::{
+    IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
+    gray_box_oscillator::{GrayBoxOscillator, PARAMETERS as GRAY_BOX_PARAMETERS},
+    gray_box_profile::{KORG_MONOLOGUE_GRAY_BOX_V1, PROFILE_JSON_SHA256 as GRAY_BOX_SHA256},
+    lp_blit_oscillator::{LpBlitOscillator, MAX_LP_BLIT_LATENCY_SAMPLES},
+    nonlinear_phase_oscillator::{NLP_TABLE_BYTES, NonlinearPhaseOscillator},
+    target_conditioned_oscillator::{
+        PARAMETERS as TARGET_CONDITIONED_PARAMETERS, TargetConditionedOscillator,
+    },
+    target_conditioned_profile::{KORG_MONOLOGUE_PHASE_FILTER_V1, PROFILE_JSON_SHA256},
+    target_conditioned_profile_v2::{KORG_MONOLOGUE_PHASE_FILTER_V2, PROFILE_JSON_SHA256_V2},
 };
-use super::wavetable_bank::WavetableBank;
-use super::{MipWavetableBank, SawMethod, WAVETABLE_BANK_SAMPLES, Waveform, WavetableOscillator};
-use crate::math::WideF32;
-use crate::voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
 
 /// Stable built-in model identifiers used by research artifacts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -183,9 +187,9 @@ pub enum ResearchEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResearchError {
     UnknownModel,
-    MissingMipWavetableBank,
+    MissingIdealWavetableBank,
     MissingWavetableBank,
-    UnexpectedMipWavetableBank,
+    UnexpectedIdealWavetableBank,
     UnexpectedWavetableBank,
     InvalidSampleRate,
     InvalidFrequency,
@@ -269,11 +273,11 @@ pub(crate) const LP_BLIT_PARAMETERS: [ResearchParameterDescriptor; 2] = [
 ];
 
 enum RegisteredSource {
-    Baseline(EngineOscillator),
+    Baseline(AnalogOscillator),
     TableBlep(AnalogOscillator),
     PolyBlep(AnalogOscillator),
-    Wavetable(WavetableOscillator),
-    PitchWavetable(LiveWavetable),
+    Wavetable(IdealWavetableOscillator),
+    PitchWavetable(Wavetable),
     TargetConditioned(TargetConditionedOscillator),
     GrayBox(GrayBoxOscillator),
     NonlinearPhase(NonlinearPhaseOscillator),
@@ -287,7 +291,7 @@ pub struct RegisteredResearchModel {
     id: ResearchModelId,
     source: RegisteredSource,
     sample_rate_hz: f32,
-    mip_wavetable_bank: Option<MipWavetableBank>,
+    ideal_wavetable_bank: Option<IdealWavetableBank>,
     wavetable_bank: Option<WavetableBank>,
     configured_case: Option<ResearchRenderCase>,
     target_phase_amount: f32,
@@ -328,11 +332,11 @@ impl RegisteredResearchModel {
     fn create_source(
         id: ResearchModelId,
         sample_rate_hz: f32,
-        mip_wavetable_bank: Option<MipWavetableBank>,
+        ideal_wavetable_bank: Option<IdealWavetableBank>,
         wavetable_bank: Option<WavetableBank>,
     ) -> Result<RegisteredSource, ResearchError> {
-        if id != ResearchModelId::Wavetable && mip_wavetable_bank.is_some() {
-            return Err(ResearchError::UnexpectedMipWavetableBank);
+        if id != ResearchModelId::Wavetable && ideal_wavetable_bank.is_some() {
+            return Err(ResearchError::UnexpectedIdealWavetableBank);
         }
         if !matches!(
             id,
@@ -343,27 +347,27 @@ impl RegisteredResearchModel {
         }
         match id {
             ResearchModelId::Baseline => Ok(RegisteredSource::Baseline(
-                EngineOscillator::new_engine_seeded(sample_rate_hz, 0),
+                AnalogOscillator::new_engine_seeded(sample_rate_hz, 0),
             )),
             ResearchModelId::TableBlep | ResearchModelId::PolyBlep => {
                 let mut oscillator = AnalogOscillator::new(sample_rate_hz);
                 if id == ResearchModelId::PolyBlep {
-                    oscillator.set_saw_method(SawMethod::PolyBlep);
+                    oscillator.set_bandlimiting_method(BandlimitingMethod::PolyBlep);
                     Ok(RegisteredSource::PolyBlep(oscillator))
                 } else {
-                    oscillator.set_saw_method(SawMethod::Blep);
+                    oscillator.set_bandlimiting_method(BandlimitingMethod::Blep);
                     Ok(RegisteredSource::TableBlep(oscillator))
                 }
             }
             ResearchModelId::Wavetable => {
-                let bank = mip_wavetable_bank.ok_or(ResearchError::MissingMipWavetableBank)?;
+                let bank = ideal_wavetable_bank.ok_or(ResearchError::MissingIdealWavetableBank)?;
                 Ok(RegisteredSource::Wavetable(
-                    WavetableOscillator::new_wavetable(sample_rate_hz, bank),
+                    IdealWavetableOscillator::new_wavetable(sample_rate_hz, bank),
                 ))
             }
             ResearchModelId::WavetableMonologue | ResearchModelId::WavetableProphet5 => {
                 let bank = wavetable_bank.ok_or(ResearchError::MissingWavetableBank)?;
-                Ok(RegisteredSource::PitchWavetable(LiveWavetable::new_seeded(
+                Ok(RegisteredSource::PitchWavetable(Wavetable::new_seeded(
                     bank,
                     sample_rate_hz,
                     0,
@@ -395,7 +399,7 @@ impl RegisteredResearchModel {
         self.source = Self::create_source(
             self.id,
             self.sample_rate_hz,
-            self.mip_wavetable_bank,
+            self.ideal_wavetable_bank,
             self.wavetable_bank,
         )
         .expect("validated research model assets must remain available");
@@ -471,6 +475,8 @@ impl RegisteredResearchModel {
                     oscillator.trigger_lane(lane, true);
                 }
             }
+            let mut context = synth_core::create_render_context!();
+            oscillator.update_control(&mut context);
             return if oscillator.uses_measured_tables() {
                 Ok(())
             } else {
@@ -482,7 +488,6 @@ impl RegisteredResearchModel {
             oscillator.set_shape(case.shape);
             oscillator.set_frequency(WideF32::splat(case.frequency_hz));
             oscillator.set_enabled(true);
-            oscillator.set_slop_lanes(WideF32::splat(0.0));
             if case.reset_phase {
                 for lane in 0..WideF32::LANES {
                     oscillator.start_phase_lane(lane);
@@ -558,6 +563,8 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     RegisteredSource::LpBlit(oscillator) => oscillator.set_frequency(frequency_hz),
                     RegisteredSource::PitchWavetable(oscillator) => {
                         oscillator.set_frequency(WideF32::splat(frequency_hz));
+                        let mut context = synth_core::create_render_context!();
+                        oscillator.update_control(&mut context);
                         if !oscillator.uses_measured_tables() {
                             return Err(ResearchError::UnsupportedEvent);
                         }
@@ -633,13 +640,27 @@ impl OscillatorResearchModel for RegisteredResearchModel {
             return oscillator.next_sample();
         }
         if let RegisteredSource::PitchWavetable(oscillator) = &mut self.source {
-            let mut context = crate::create_render_context!();
-            return oscillator.next(&mut context).output.to_array()[0];
+            let mut context = synth_core::create_render_context!();
+            return {
+                oscillator.update_control(&mut context);
+                oscillator.render_audio(&mut context)
+            }
+            .output
+            .to_array()[0];
         }
-        let mut context = crate::create_render_context!();
-        with_source_mut!(&mut self.source, oscillator => {
-            oscillator.next(&mut context).output.to_array()[0]
-        })
+        let mut context = synth_core::create_render_context!();
+        match &mut self.source {
+            RegisteredSource::Baseline(oscillator)
+            | RegisteredSource::TableBlep(oscillator)
+            | RegisteredSource::PolyBlep(oscillator) => {
+                oscillator.update_control(&mut context);
+                oscillator.render_audio(&mut context).output.to_array()[0]
+            }
+            RegisteredSource::Wavetable(oscillator) => {
+                oscillator.next(&mut context).output.to_array()[0]
+            }
+            _ => unreachable!("scalar and measured sources use their own adapters"),
+        }
     }
 
     fn diagnostic_frame(&self) -> Option<ResearchDiagnosticFrame> {
@@ -759,7 +780,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: false,
-                mutable_state_bytes: size_of::<EngineOscillator>(),
+                mutable_state_bytes: size_of::<AnalogOscillator>(),
                 immutable_asset_bytes: 0,
                 latency_samples: 0,
                 bounded_render_cost: true,
@@ -808,7 +829,7 @@ impl ResearchRegistry {
                 family: ResearchModelFamily::PhaseKernel,
                 capabilities: analysis_only_capabilities,
                 requires_external_asset: true,
-                mutable_state_bytes: size_of::<WavetableOscillator>(),
+                mutable_state_bytes: size_of::<IdealWavetableOscillator>(),
                 immutable_asset_bytes: WAVETABLE_BANK_SAMPLES * size_of::<f32>(),
                 latency_samples: 0,
                 bounded_render_cost: true,
@@ -825,7 +846,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: true,
-                mutable_state_bytes: size_of::<LiveWavetable>(),
+                mutable_state_bytes: size_of::<Wavetable>(),
                 immutable_asset_bytes: MONOLOGUE_WAVETABLE_BANK_PROFILE.sample_count
                     * size_of::<f32>(),
                 latency_samples: 0,
@@ -843,7 +864,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: true,
-                mutable_state_bytes: size_of::<LiveWavetable>(),
+                mutable_state_bytes: size_of::<Wavetable>(),
                 immutable_asset_bytes: PROPHET5_WAVETABLE_BANK_PROFILE.sample_count
                     * size_of::<f32>(),
                 latency_samples: 0,
@@ -873,7 +894,7 @@ impl ResearchRegistry {
                 immutable_asset_bytes: (KORG_MONOLOGUE_PHASE_FILTER_V1.saw.len()
                     + KORG_MONOLOGUE_PHASE_FILTER_V1.triangle.len()
                     + KORG_MONOLOGUE_PHASE_FILTER_V1.pulse.len())
-                    * size_of::<super::target_conditioned_oscillator::PhaseFilterKnot>(),
+                    * size_of::<crate::target_conditioned_oscillator::PhaseFilterKnot>(),
                 latency_samples: 0,
                 bounded_render_cost: true,
                 no_std_compatible: true,
@@ -901,7 +922,7 @@ impl ResearchRegistry {
                 immutable_asset_bytes: (KORG_MONOLOGUE_PHASE_FILTER_V2.saw.len()
                     + KORG_MONOLOGUE_PHASE_FILTER_V2.triangle.len()
                     + KORG_MONOLOGUE_PHASE_FILTER_V2.pulse.len())
-                    * size_of::<super::target_conditioned_oscillator::PhaseFilterKnot>(),
+                    * size_of::<crate::target_conditioned_oscillator::PhaseFilterKnot>(),
                 latency_samples: 0,
                 bounded_render_cost: true,
                 no_std_compatible: true,
@@ -926,7 +947,7 @@ impl ResearchRegistry {
                 },
                 requires_external_asset: false,
                 mutable_state_bytes: size_of::<GrayBoxOscillator>(),
-                immutable_asset_bytes: size_of::<super::gray_box_oscillator::GrayBoxProfile>(),
+                immutable_asset_bytes: size_of::<crate::gray_box_oscillator::GrayBoxProfile>(),
                 latency_samples: 0,
                 bounded_render_cost: true,
                 no_std_compatible: true,
@@ -1024,7 +1045,7 @@ impl ResearchRegistry {
     pub fn create(
         id: ResearchModelId,
         sample_rate_hz: f32,
-        mip_wavetable_bank: Option<MipWavetableBank>,
+        ideal_wavetable_bank: Option<IdealWavetableBank>,
     ) -> Result<RegisteredResearchModel, ResearchError> {
         if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
             return Err(ResearchError::InvalidSampleRate);
@@ -1034,11 +1055,11 @@ impl ResearchRegistry {
             source: RegisteredResearchModel::create_source(
                 id,
                 sample_rate_hz,
-                mip_wavetable_bank,
+                ideal_wavetable_bank,
                 None,
             )?,
             sample_rate_hz,
-            mip_wavetable_bank,
+            ideal_wavetable_bank,
             wavetable_bank: None,
             configured_case: None,
             target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,
@@ -1065,7 +1086,7 @@ impl ResearchRegistry {
             id,
             source: RegisteredResearchModel::create_source(id, sample_rate_hz, None, Some(bank))?,
             sample_rate_hz,
-            mip_wavetable_bank: None,
+            ideal_wavetable_bank: None,
             wavetable_bank: Some(bank),
             configured_case: None,
             target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,

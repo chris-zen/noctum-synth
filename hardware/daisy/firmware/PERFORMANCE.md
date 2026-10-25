@@ -1,0 +1,161 @@
+# DSP performance measurement
+
+Read this before measuring DSP performance or interpreting a regression. Production
+block timing and detailed stage profiling answer different questions and require
+separate builds. Passing an unprofiled `RenderContext` in a profiling-enabled build
+does **not** reproduce production code generation.
+
+## What runs, when, and where the counters live
+
+| Measurement | Enabled by | Timed scope | Counter owner / reporting |
+| --- | --- | --- | --- |
+| Live audio-task work | Always | After successful DMA transfer: patch/control handling, engine rendering, feedback, output copy, USB enqueue | Two DWT reads per block; elapsed value feeds `AdaptiveControlBudget` regardless of diagnostics |
+| Live `PERF` statistics | Firmware `diagnostics` | Same audio-task work interval | Audio-task-local `PerfMonitor`: count, total, max, overruns, histogram; resets every 1,500 blocks; queues a warning only if window maximum reaches 85% of budget |
+| Live stage profile | Firmware `audio-profiling` (also enables `diagnostics` and core `profiling`) | Explicit stage boundaries inside audio-task work | Audio-task-local `AudioProfiler`; snapshots queued every 1,500 blocks and accumulators reset |
+| Standalone `bench-dsp` raw timing | Default benchmark build | One `process_interleaved` call per block; stress cases also include control work | Case-local `RawTiming`: count, total, max, overruns, histogram; reported after the measured loop |
+| Standalone stage profile | `bench-dsp` with `audio-profiling` | A second pass using `process_interleaved_profiled` | Case-local `AudioProfiler`; snapshot after 512 blocks; separate from raw statistics |
+| Desktop `voice_block_perf` | Host tool, core profiling must be off | Repeated `VoiceBlock` renders | Local `Instant` interval; 4,096 warmup samples, then 200,000 timed samples per case |
+
+The live timer excludes DMA waiting, the initial startup render, and previous-window
+profile report enqueueing. `PerfMonitor::observe` and its event enqueue occur after
+the end read. Actual diagnostic log formatting/transmission runs in the diagnostics
+task. With `diagnostics` off, `PerfMonitor` is a zero-sized no-op; the outer DWT timer
+still runs because adaptive control scheduling needs it. Logs mark this interval
+`scope=audio_task_work`. It includes more than engine rendering.
+
+`AudioProfiler` stores fixed arrays indexed by `RenderStage`: start cycles, current
+block stage cycles, accumulated stage cycles, and worst-block stage cycles, plus
+whole-block totals/max/count/overruns. These are ordinary fields of a borrowed,
+task-local object, not global counters and not fields of each oscillator.
+`begin_block` clears current-block counters; `end_block` accumulates them. The live
+profile interval starts just inside the work timer and ends just before it.
+
+## What “stage hooks” means
+
+These are manually placed pairs of `profiler_begin!(ctx, RenderStage::...)` and
+`profiler_end!(ctx, RenderStage::...)` in rendering code. They are not sampling,
+callbacks for changing sound, or a separate scheduler. The call chain is:
+
+```text
+rendering code → begin/end macro → RenderContext.begin/end
+              → borrowed RenderProfiler → AudioProfiler DWT reads + array updates
+```
+
+`RenderContext` always carries the control clock. With core `profiling` enabled it
+also carries an optional profiler reference. A context with no profiler skips
+recording, but may retain checks and change generated code. Without the feature,
+the profiling fields and macro calls are compiled out. The public
+`synth_core::profiling::PROFILING_ENABLED` constant reports the actual core build.
+
+Stages can nest: oscillator control/waveform/mix are included in oscillator time,
+and other parent/child stages overlap too. **Do not sum all stage numbers.** Parent
+times include instrumentation around their children. Stage timings help locate
+costs; they are not authoritative production totals. Subtracting a fixed hook cost
+cannot reliably undo altered inlining, register pressure, or instruction layout.
+
+## Benchmark commands and output
+
+From the repository root, use the model targets so feature choices are explicit:
+
+```sh
+make -C hardware/daisy bench-dsp-micro-4 BENCH_CONTROL_DIVISOR=1
+make -C hardware/daisy bench-dsp-micro-4 BENCH_CONTROL_DIVISOR=2
+make -C hardware/daisy bench-dsp-micro-4 BENCH_CONTROL_DIVISOR=4
+
+# Separate diagnostic build, including the stage pass:
+make -C hardware/daisy bench-dsp-profile-micro-4 BENCH_CONTROL_DIVISOR=2
+```
+
+`micro-1` targets are also available. These commands run the ELF on the connected
+board using the configured runner. For direct Cargo use, from `hardware/daisy/`:
+
+```sh
+NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-dsp
+NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-dsp --features audio-profiling
+```
+
+The divisor is a compile-time environment input tracked by Cargo; the default is
+1. Invalid values fail at startup. It applies to all scenarios, including stress
+cases. It is not a live firmware setting. Model defaults differ: Micro 4 uses
+half-rate DSP; Micro 1 uses full-rate DSP. Control rate is **internal DSP rate /
+divisor**, not necessarily output rate / divisor.
+
+The startup banner records build mode, actual compiled profiling state, output/DSP/
+control rates, voice capacity, frames, warmup/measured block counts, cycle budget,
+and cache configuration. Each raw result also records mode, divisor, voices, and
+scope. Normal cases use `scope=engine`; stress cases use
+`scope=controls_and_engine`. Voice count is a snapshot, not a guarantee that every
+voice remains active throughout a release tail.
+
+Normal cases warm up 128 blocks and measure 512 blocks with two outer DWT reads
+per block; statistics and logging occur outside that interval. The optional stage
+pass follows the raw pass on the same evolving engine, rather than resetting its
+phase/envelopes. Stress cases measure their control operations and rendering
+together and retain their own workload setup. No standalone case measures live
+DMA/SAI/USB/executor work.
+
+- `build=production profiling_hooks=false`: use raw results for performance comparisons.
+- `build=profiling-enabled profiling_hooks=true`: diagnostic executable; even its
+  `raw_*` results contain any effects of compiled profiling support. Its additional
+  `profiled` results contain active hooks as well.
+
+`bench-dsp` asserts that the firmware profiling feature matches the actual core
+feature, catching accidental feature unification. `voice_block_perf` refuses to
+run with core profiling enabled. The older factory-bank benchmark still requires
+`audio-profiling`; its raw pass is therefore from a profiling-enabled build.
+
+Raw p95/p99 values are upper boundaries of histogram buckets (128 bins spanning
+125% of the deadline), not exact observed samples. They can exceed `raw_max` due
+to rounding, and saturation limits estimates above that range. Use exact average,
+max, and overrun count alongside those estimates. At 480 MHz, 48 kHz output, and
+32 frames, the block budget is 320,000 cycles; do not infer a different budget
+from the half-rate internal DSP setting.
+
+Desktop timing is a different scope and platform:
+
+```sh
+cargo run --release -p synth-tools --bin voice_block_perf -- 2 blep
+cargo run --release -p synth-tools --bin voice_block_perf -- 2 wavetable
+```
+
+It reports its build/scope and warmup configuration. It does not measure the full
+engine, the audio callback, or Daisy control draining.
+
+## Comparing changes without misleading results
+
+1. Use release builds with profiling compiled out for both revisions. Match model,
+   math/filter/oscillator/downsampling features, rates, block size, divisor, voice
+   count, caches, patch, notes, and warmup. Save the startup banner with the results.
+2. Use separate target directories for separate source checkouts and retain the
+   exact ELFs/binaries or hashes. During the October comparison a shared target
+   directory reused an unexpected executable; discard such runs rather than
+   guessing which revision ran.
+3. Alternate baseline/current order and repeat. Compare medians and spread, not a
+   single run. Desktop differences of a few percent may be noise. Record overruns
+   as well as averages and maxima.
+4. Run a separate profiling build only to locate the work responsible. Do not
+   compare a production baseline to a profiling-enabled candidate or combine
+   overlapping stage totals. Confirm an optimization again in production mode.
+5. To investigate control-update cost, time batches with stable parameters, a
+   single dirty parameter group, and modulation changing each control tick. Keep
+   timers outside the batch; per-sample timing can dominate the work of interest.
+
+Archive reports, raw observations, configuration, revision identifiers, and any
+nonstandard harness under a dated `bench/` directory. The existing
+[`bench/2026-10-25-18-00`](../../../bench/2026-10-25-18-00/) contains the oscillator
+control/render comparison; its profiling and production runs are distinguished.
+
+## Source map for future sessions
+
+- [`audio.rs`](src/audio.rs): live work timer, adaptive scheduling, profiler lifetime.
+- [`diagnostics.rs`](src/diagnostics.rs): `PerfMonitor`, threshold, histogram, log queue.
+- [`profiling.rs`](src/profiling.rs): DWT-backed `AudioProfiler`, snapshots and arrays.
+- [`synth-core/src/profiling.rs`](../../../synth-core/src/profiling.rs): stage enum,
+  `RenderProfiler`, `RenderContext`, compile-time macro behavior.
+- [`bench-dsp.rs`](src/bin/bench-dsp.rs): scenarios, raw timers, optional stage pass.
+- [`Makefile`](../Makefile) and [`Cargo.toml`](Cargo.toml): model/feature selection.
+- [`voice_block_perf.rs`](../../../synth-tools/src/bin/voice_block_perf.rs): host scope.
+
+When changing timing boundaries, feature gates, reporting intervals, or benchmark
+commands, update this guide and keep the discovery links in root `AGENTS.md`, the
+firmware README, and the Daisy hardware guide intact.

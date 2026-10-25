@@ -10,7 +10,8 @@ description = "Host-side perf, measurement, and wavetable tooling for synth-core
 sequencer-benchmark = ["synth-core/sequencer-benchmark"]
 
 [dependencies]
-synth-core = { path = "../synth-core", version = "0.1.0", features = ["oscillator-research"] }
+synth-core = { path = "../synth-core", version = "0.1.0", features = ["osc-all"] }
+synth-research = { path = "../synth-research" }
 clap = { version = "4.6.4", default-features = false, features = [
     "std",
     "derive",

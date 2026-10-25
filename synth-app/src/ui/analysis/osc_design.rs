@@ -5,7 +5,7 @@ use std::f32::consts::TAU;
 
 use synth_core::{
     BankId, OscillatorEngineType, OscillatorPreview, WavetableSupportStatus,
-    dsp::{SawMethod, Waveform},
+    dsp::{BandlimitingMethod, Waveform},
 };
 
 use crate::ui::analysis::spectrum::{self, SpectrumConfig};
@@ -14,7 +14,7 @@ const WF_BOTTOM_H: f32 = 14.0;
 
 pub struct OscillatorViewState {
     pub waveform: usize,
-    pub saw_method: SawMethod,
+    pub bandlimiting_method: BandlimitingMethod,
     pub oscillator_engine: OscillatorEngineType,
     pub wavetable_bank: BankId,
     pub shape: f32,
@@ -36,7 +36,7 @@ pub struct OscillatorViewState {
     pub last_params_hash: u64,
     pub needs_render: bool,
     pub rendered_waveform: usize,
-    pub rendered_method: SawMethod,
+    pub rendered_method: BandlimitingMethod,
     pub rendered_engine: OscillatorEngineType,
     pub rendered_bank: BankId,
     pub wavetable_support_status: WavetableSupportStatus,
@@ -57,7 +57,7 @@ impl Default for OscillatorViewState {
     fn default() -> Self {
         Self {
             waveform: 0,
-            saw_method: SawMethod::Blep,
+            bandlimiting_method: BandlimitingMethod::Blep,
             oscillator_engine: OscillatorEngineType::default_engine(),
             wavetable_bank: BankId::Monologue,
             shape: 0.5,
@@ -76,7 +76,7 @@ impl Default for OscillatorViewState {
             last_params_hash: 0,
             needs_render: true,
             rendered_waveform: 0,
-            rendered_method: SawMethod::PolyBlep,
+            rendered_method: BandlimitingMethod::PolyBlep,
             rendered_engine: OscillatorEngineType::default_engine(),
             rendered_bank: BankId::Monologue,
             wavetable_support_status: WavetableSupportStatus::Measured,
@@ -92,31 +92,31 @@ impl Default for OscillatorViewState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SawMethodConfig {
+pub enum BandlimitingMethodConfig {
     PolyBlep,
     Blep,
 }
 
-impl Default for SawMethodConfig {
+impl Default for BandlimitingMethodConfig {
     fn default() -> Self {
         Self::Blep
     }
 }
 
-impl From<SawMethod> for SawMethodConfig {
-    fn from(method: SawMethod) -> Self {
+impl From<BandlimitingMethod> for BandlimitingMethodConfig {
+    fn from(method: BandlimitingMethod) -> Self {
         match method {
-            SawMethod::PolyBlep => Self::PolyBlep,
-            SawMethod::Blep => Self::Blep,
+            BandlimitingMethod::PolyBlep => Self::PolyBlep,
+            BandlimitingMethod::Blep => Self::Blep,
         }
     }
 }
 
-impl From<SawMethodConfig> for SawMethod {
-    fn from(method: SawMethodConfig) -> Self {
+impl From<BandlimitingMethodConfig> for BandlimitingMethod {
+    fn from(method: BandlimitingMethodConfig) -> Self {
         match method {
-            SawMethodConfig::PolyBlep => Self::PolyBlep,
-            SawMethodConfig::Blep => Self::Blep,
+            BandlimitingMethodConfig::PolyBlep => Self::PolyBlep,
+            BandlimitingMethodConfig::Blep => Self::Blep,
         }
     }
 }
@@ -124,7 +124,8 @@ impl From<SawMethodConfig> for SawMethod {
 #[derive(Serialize, Deserialize)]
 pub struct OscDesignViewConfig {
     pub waveform: usize,
-    pub saw_method: SawMethodConfig,
+    #[serde(rename = "saw_method")]
+    pub bandlimiting_method: BandlimitingMethodConfig,
     #[serde(default)]
     pub oscillator_engine_id: Option<String>,
     #[serde(default)]
@@ -159,9 +160,9 @@ impl OscDesignViewConfig {
     pub fn from_state(state: &OscillatorViewState) -> Self {
         Self {
             waveform: state.waveform,
-            saw_method: state.saw_method.into(),
+            bandlimiting_method: state.bandlimiting_method.into(),
             oscillator_engine_id: Some(state.oscillator_engine.id().to_owned()),
-            blep_method_id: Some(state.saw_method.id().to_owned()),
+            blep_method_id: Some(state.bandlimiting_method.id().to_owned()),
             wavetable_bank_id: Some(state.wavetable_bank.id().to_owned()),
             legacy_oscillator_model: None,
             shape: state.shape,
@@ -189,8 +190,8 @@ impl OscDesignViewConfig {
             _ => "blep",
         };
         let legacy_method = match legacy {
-            Some("poly_blep") => SawMethod::PolyBlep,
-            _ => self.saw_method.into(),
+            Some("poly_blep") => BandlimitingMethod::PolyBlep,
+            _ => self.bandlimiting_method.into(),
         };
         let legacy_bank_id = match legacy {
             Some("wavetable_prophet5") => "prophet5",
@@ -202,10 +203,10 @@ impl OscDesignViewConfig {
             .and_then(OscillatorEngineType::from_id)
             .or_else(|| OscillatorEngineType::from_id(legacy_engine_id))
             .unwrap_or_else(OscillatorEngineType::default_engine);
-        state.saw_method = self
+        state.bandlimiting_method = self
             .blep_method_id
             .as_deref()
-            .and_then(SawMethod::from_id)
+            .and_then(BandlimitingMethod::from_id)
             .unwrap_or(legacy_method);
         state.wavetable_bank = self
             .wavetable_bank_id
@@ -298,7 +299,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     let current_hash = param_hash(state);
     let params_changed = current_hash != state.last_params_hash;
     let waveform_changed = state.waveform != state.rendered_waveform
-        || state.saw_method != state.rendered_method
+        || state.bandlimiting_method != state.rendered_method
         || state.oscillator_engine != state.rendered_engine
         || state.wavetable_bank != state.rendered_bank;
 
@@ -445,19 +446,20 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
 fn oscillator_model_combo(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     let previous = (
         state.oscillator_engine,
-        state.saw_method,
+        state.bandlimiting_method,
         state.wavetable_bank,
     );
     egui::ComboBox::from_id_salt("osc_design_oscillator_model")
         .selected_text(
             state
                 .oscillator_engine
-                .selection_name(state.saw_method, state.wavetable_bank),
+                .selection_name(state.bandlimiting_method, state.wavetable_bank),
         )
         .show_ui(ui, |ui| {
             for &(_, engine) in OscillatorEngineType::ALL {
                 for &method in engine.blep_methods() {
-                    let selected = state.oscillator_engine == engine && state.saw_method == method;
+                    let selected =
+                        state.oscillator_engine == engine && state.bandlimiting_method == method;
                     if ui
                         .selectable_label(
                             selected,
@@ -466,14 +468,17 @@ fn oscillator_model_combo(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
                         .clicked()
                     {
                         state.oscillator_engine = engine;
-                        state.saw_method = method;
+                        state.bandlimiting_method = method;
                     }
                 }
                 for &(_, bank) in engine.wavetable_banks() {
                     let selected =
                         state.oscillator_engine == engine && state.wavetable_bank == bank;
                     if ui
-                        .selectable_label(selected, engine.selection_name(state.saw_method, bank))
+                        .selectable_label(
+                            selected,
+                            engine.selection_name(state.bandlimiting_method, bank),
+                        )
                         .clicked()
                     {
                         state.oscillator_engine = engine;
@@ -485,7 +490,7 @@ fn oscillator_model_combo(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     if previous
         != (
             state.oscillator_engine,
-            state.saw_method,
+            state.bandlimiting_method,
             state.wavetable_bank,
         )
     {
@@ -497,7 +502,7 @@ fn param_hash(state: &OscillatorViewState) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     state.waveform.hash(&mut hasher);
-    state.saw_method.hash(&mut hasher);
+    state.bandlimiting_method.hash(&mut hasher);
     state.oscillator_engine.id().hash(&mut hasher);
     state.wavetable_bank.id().hash(&mut hasher);
     state.shape.to_bits().hash(&mut hasher);
@@ -511,7 +516,7 @@ fn param_hash(state: &OscillatorViewState) -> u64 {
 
 fn render_oscillator(state: &mut OscillatorViewState) {
     state.rendered_waveform = state.waveform;
-    state.rendered_method = state.saw_method;
+    state.rendered_method = state.bandlimiting_method;
     state.rendered_engine = state.oscillator_engine;
     state.rendered_bank = state.wavetable_bank;
     let freq = midi_to_hz(state.note);
@@ -525,7 +530,7 @@ fn render_oscillator(state: &mut OscillatorViewState) {
         let mut oscillator = OscillatorPreview::new(
             sr,
             state.oscillator_engine,
-            state.saw_method,
+            state.bandlimiting_method,
             state.wavetable_bank,
         );
         oscillator.set_waveform(int_to_waveform(state.waveform));
@@ -937,7 +942,7 @@ fn int_to_waveform(value: usize) -> Waveform {
 
 fn save_wav(state: &OscillatorViewState) {
     let model_id = match state.oscillator_engine.id() {
-        "blep" => state.saw_method.id(),
+        "blep" => state.bandlimiting_method.id(),
         _ => state.wavetable_bank.id(),
     };
     let path = format!(
@@ -1009,7 +1014,7 @@ mod tests {
             state.oscillator_engine,
             OscillatorEngineType::default_engine()
         );
-        assert_eq!(state.saw_method, SawMethod::Blep);
+        assert_eq!(state.bandlimiting_method, BandlimitingMethod::Blep);
         assert_eq!(state.wavetable_bank, BankId::Monologue);
     }
 
@@ -1019,11 +1024,11 @@ mod tests {
         let mut state = OscillatorViewState::default();
         state.sample_rate = 96_000.0;
         state.oscillator_engine = OscillatorEngineType::from_id("blep").unwrap();
-        state.saw_method = SawMethod::Blep;
+        state.bandlimiting_method = BandlimitingMethod::Blep;
         render_oscillator(&mut state);
         let baseline = state.samples.clone();
 
-        state.saw_method = SawMethod::PolyBlep;
+        state.bandlimiting_method = BandlimitingMethod::PolyBlep;
         render_oscillator(&mut state);
         let poly = state.samples.clone();
 

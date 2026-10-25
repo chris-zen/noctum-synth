@@ -1,3 +1,5 @@
+//! Block-timing benchmark by default; `audio-profiling` adds a diagnostic pass.
+//! See hardware/daisy/firmware/PERFORMANCE.md for scopes, feature rules, and comparison methodology.
 #![no_std]
 #![no_main]
 
@@ -6,16 +8,19 @@ use cortex_m::peripheral::DWT;
 use embassy_daisy::{Board, audio::BLOCK_LENGTH, sdram::Sdram};
 use {defmt_rtt as _, panic_probe as _};
 
+#[cfg(feature = "audio-profiling")]
+use noctum_micro::profiling::{AudioProfiler, Snapshot};
 use noctum_micro::{
     audio::{AdaptiveControlBudget, BLOCK_CYCLE_BUDGET, ControlQueue},
     model::{FILTER_OVERSAMPLING, FILTER_TYPE},
-    profiling::{AudioProfiler, Snapshot},
 };
+#[cfg(feature = "audio-profiling")]
+use synth_core::profiling::RenderStage;
 use synth_core::{
     ControlMessage, DedicatedModSource, EffectType, GlideMode, LayerPatch, LayerTarget,
     ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch, SynthEngineWithMemory,
     dsp::{FilterOversampling, Waveform},
-    profiling::RenderStage,
+    profiling::PROFILING_ENABLED,
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
@@ -27,6 +32,26 @@ type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
+    assert_eq!(
+        PROFILING_ENABLED,
+        cfg!(feature = "audio-profiling"),
+        "bench-dsp: core profiling must match audio-profiling; use a separate feature build"
+    );
+    let divisor = control_divisor();
+    defmt::info!(
+        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache=true dcache=false",
+        benchmark_mode(),
+        PROFILING_ENABLED,
+        divisor,
+        SAMPLE_RATE_HZ as u32,
+        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }),
+        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }) / divisor,
+        synth_core::math::WideF32::LANES,
+        BLOCK_LENGTH,
+        WARMUP_BLOCKS,
+        MEASURED_BLOCKS,
+        BLOCK_CYCLE_BUDGET
+    );
     defmt::info!("initializing Daisy DSP benchmark");
 
     let mut core = cortex_m::Peripherals::take().expect("Cortex-M peripherals already initialized");
@@ -304,6 +329,7 @@ fn run_scenario(sdram: &mut Sdram, name: &str, configure: impl FnOnce(&mut Hardw
 }
 
 fn configure_benchmark_defaults(engine: &mut HardwareSynth) {
+    engine.set_control_divisor(control_divisor());
     // Match production firmware unless a filter-comparison scenario
     // explicitly selects another model or oversampling mode.
     engine.set_filter_type(FILTER_TYPE);
@@ -444,19 +470,25 @@ fn u1_001_patch() -> LayerPatch {
 }
 
 fn benchmark_case(engine: &mut HardwareSynth, name: &str) {
-    let (raw, snapshot) = measure_case(engine);
-    report_case(name, raw, snapshot);
+    let voices = engine.active_voice_count();
+    let raw = measure_case(engine);
+    report_raw_case(name, raw, "engine", voices);
+    #[cfg(feature = "audio-profiling")]
+    report_profiled_case(name, measure_profiled(engine));
 }
 
-fn measure_case(engine: &mut HardwareSynth) -> (RawTiming, Snapshot) {
+fn measure_case(engine: &mut HardwareSynth) -> RawTiming {
     let mut output = [0.0f32; BLOCK_LENGTH * 2];
     for _ in 0..WARMUP_BLOCKS {
         engine.process_interleaved(&mut output, 2);
         black_box(output[0]);
     }
+    measure_uninstrumented(engine, &mut output)
+}
 
-    let raw = measure_uninstrumented(engine, &mut output);
-
+#[cfg(feature = "audio-profiling")]
+fn measure_profiled(engine: &mut HardwareSynth) -> Snapshot {
+    let mut output = [0.0f32; BLOCK_LENGTH * 2];
     let mut profiler = AudioProfiler::new(BLOCK_CYCLE_BUDGET);
     for _ in 0..MEASURED_BLOCKS {
         profiler.begin_block();
@@ -464,7 +496,28 @@ fn measure_case(engine: &mut HardwareSynth) -> (RawTiming, Snapshot) {
         profiler.end_block();
         black_box(output[0]);
     }
-    (raw, profiler.take_snapshot())
+    profiler.take_snapshot()
+}
+
+/// Compile-time environment input tracked by Cargo; no firmware parameter edits.
+fn control_divisor() -> u32 {
+    let divisor = option_env!("NOCTUM_BENCH_CONTROL_DIVISOR")
+        .unwrap_or("1")
+        .parse::<u32>()
+        .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer");
+    assert!(
+        (1..=synth_core::MAX_CONTROL_DIVISOR).contains(&divisor),
+        "NOCTUM_BENCH_CONTROL_DIVISOR is outside 1..=MAX_CONTROL_DIVISOR"
+    );
+    divisor
+}
+
+const fn benchmark_mode() -> &'static str {
+    if PROFILING_ENABLED {
+        "profiling-enabled"
+    } else {
+        "production"
+    }
 }
 
 fn measure_uninstrumented(
@@ -704,7 +757,12 @@ fn run_effect_transition_scenario(sdram: &mut Sdram) {
         timing.observe(DWT::cycle_count().wrapping_sub(started));
         black_box(output[0]);
     }
-    report_raw_case("effect-transition-control-stress", timing);
+    report_raw_case(
+        "effect-transition-control-stress",
+        timing,
+        "controls_and_engine",
+        engine.active_voice_count(),
+    );
 }
 
 fn run_control_burst_scenario(
@@ -765,7 +823,12 @@ fn run_control_burst_scenario(
         timing.observe(DWT::cycle_count().wrapping_sub(started));
         black_box((output[0], drained));
     }
-    report_raw_case(name, timing);
+    report_raw_case(
+        name,
+        timing,
+        "controls_and_engine",
+        engine.active_voice_count(),
+    );
     defmt::info!(
         "control-cost {} count={} avg={} max={} per_message_avg={}",
         name,
@@ -898,22 +961,13 @@ fn budget_permille(cycles: u32) -> u32 {
     (u64::from(cycles) * 1_000 / u64::from(BLOCK_CYCLE_BUDGET)) as u32
 }
 
-fn report_case(name: &str, raw: RawTiming, snapshot: Snapshot) {
+#[cfg(feature = "audio-profiling")]
+fn report_profiled_case(name: &str, snapshot: Snapshot) {
     let average = snapshot.stage_average;
     let worst = snapshot.stage_worst_block;
     defmt::info!(
-        "benchmark {} raw_avg={} raw_p95={} raw_p99={} raw_max={} raw_max_permille={} headroom={} raw_overruns={}",
+        "profiled case={} scope=engine build=profiling-enabled avg={} max={} avg_budget_permille={} max_budget_permille={} overruns={}",
         name,
-        raw.average(),
-        raw.quantile(95),
-        raw.quantile(99),
-        raw.maximum,
-        budget_permille(raw.maximum),
-        BLOCK_CYCLE_BUDGET.saturating_sub(raw.maximum),
-        raw.overruns
-    );
-    defmt::info!(
-        "profiled avg={} max={} avg_budget_permille={} max_budget_permille={} overruns={}",
         snapshot.block_average,
         snapshot.block_max,
         budget_permille(snapshot.block_average),
@@ -980,9 +1034,9 @@ fn report_case(name: &str, raw: RawTiming, snapshot: Snapshot) {
     );
 }
 
-fn report_raw_case(name: &str, raw: RawTiming) {
+fn report_raw_case(name: &str, raw: RawTiming, scope: &str, voices: usize) {
     defmt::info!(
-        "benchmark {} raw_avg={} raw_p95={} raw_p99={} raw_max={} raw_max_permille={} headroom={} raw_overruns={}",
+        "benchmark {} raw_avg={} raw_p95={} raw_p99={} raw_max={} raw_max_permille={} headroom={} raw_overruns={} scope={} build={} profiling_hooks={} control_divisor={} voices={}",
         name,
         raw.average(),
         raw.quantile(95),
@@ -990,6 +1044,11 @@ fn report_raw_case(name: &str, raw: RawTiming) {
         raw.maximum,
         budget_permille(raw.maximum),
         BLOCK_CYCLE_BUDGET.saturating_sub(raw.maximum),
-        raw.overruns
+        raw.overruns,
+        scope,
+        benchmark_mode(),
+        PROFILING_ENABLED,
+        control_divisor(),
+        voices
     );
 }

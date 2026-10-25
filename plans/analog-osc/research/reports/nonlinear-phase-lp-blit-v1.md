@@ -144,10 +144,8 @@ python3 plans/analog-osc/research/scripts/test_compare_plan13.py
 python3 plans/analog-osc/research/scripts/compare_plan13.py \
   --output plans/analog-osc/research/reports/nonlinear-phase-lp-blit-v1.json
 
-RUST_MIN_STACK=16777216 cargo test -p synth-core \
-  --features oscillator-research --test analog_osc_research
-cargo check -p synth-core --no-default-features \
-  --features oscillator-research,wide-1,filter-gain-limited,filter-pass-through
+RUST_MIN_STACK=16777216 cargo test -p synth-research --test analog_osc_research
+cargo check -p synth-research --no-default-features --features wide-1
 cargo run --release -p synth-tools --bin analog_osc_research -- --list
 cargo run --release -p synth-tools --bin analog_osc_research -- \
   --model nonlinear-phase-blep-v1 --waveform saw --frequency 880 \

@@ -64,9 +64,7 @@ pub use modulation::PatchModulation;
 pub use osc_engine::{BankId, OscillatorEngineType, OscillatorEngines, OscillatorPreview};
 #[cfg(feature = "osc-wavetable")]
 pub use osc_engine::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
-pub use oscillators::{
-    OscillatorModulation, OscillatorParams, OscillatorsOutput, OscillatorsParams,
-};
+pub use oscillators::{OscillatorModulation, OscillatorParams, OscillatorsOutput};
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;
 const LFO_RATE_MOD_OCTAVES: f32 = 4.0;
@@ -305,7 +303,6 @@ pub struct VoiceDriver {
     pitch: KeyboardPitch,
     envelopes: VoiceEnvelopes,
     shaper: ShaperControl,
-    oscillator_modulation: OscillatorModulation,
     aux: AuxEnv,
     aux_amount: WideParameterSmoother,
     lfos: [Lfo; LFO_COUNT],
@@ -340,7 +337,6 @@ impl VoiceDriver {
             pitch: KeyboardPitch::new(sample_rate),
             envelopes: VoiceEnvelopes::new(sample_rate),
             shaper: ShaperControl::new(sample_rate),
-            oscillator_modulation: OscillatorModulation::default(),
             aux: AuxEnv::new(sample_rate),
             aux_amount: WideParameterSmoother::new(
                 0.0,
@@ -703,6 +699,7 @@ impl VoiceDriver {
         };
         let pitch_bend = WideF32::splat(performance.pitch_bend * self.pitch_bend_range);
         let mut audio_modulation = AudioModulation::default();
+        audio_modulation.oscillators.slop = param_mod.osc_slop;
         audio_modulation.oscillators.osc1_frequency_semitones = pitch_bend;
         audio_modulation.oscillators.osc2_frequency_semitones = pitch_bend;
         if plan.any_modulation {
@@ -747,8 +744,7 @@ impl VoiceDriver {
 
         let keyboard = self.pitch.advance().then(|| self.pitch.semitones());
         self.oscillators
-            .apply_control(keyboard, &audio_modulation.oscillators, ctx);
-        self.oscillator_modulation = audio_modulation.oscillators;
+            .update_control(keyboard, &audio_modulation.oscillators, ctx);
 
         crate::profiler_begin!(ctx, RenderStage::AmplifierAndPan);
         let signals = ShaperSignals {
@@ -772,7 +768,7 @@ impl VoiceDriver {
     /// Renders one oscillator sample from the held control state.
     pub fn render_source(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorsOutput {
         crate::profiler_begin!(ctx, RenderStage::Oscillators);
-        let osc = self.oscillators.render(&self.oscillator_modulation, ctx);
+        let osc = self.oscillators.render_audio(ctx);
         crate::profiler_end!(ctx, RenderStage::Oscillators);
         osc
     }
@@ -852,9 +848,6 @@ impl VoiceDriver {
             self.shaper
                 .amplifier
                 .set_env_amount_lanes(resolved.amp_env_amount);
-        }
-        if applied.osc_slop != resolved.osc_slop {
-            self.oscillators.set_slop_lanes(resolved.osc_slop);
         }
 
         let time_writes = resolved.for_each_changed_envelope_time(
@@ -1159,8 +1152,6 @@ impl VoiceDriver {
     }
 
     pub fn set_osc_slop(&mut self, slop: f32) {
-        self.param_bases.set_osc_slop(slop);
-        self.applied_params.set_osc_slop(slop);
         self.oscillators.set_slop(slop);
     }
 
@@ -1168,7 +1159,7 @@ impl VoiceDriver {
         self.oscillators.select(engine);
     }
 
-    pub fn set_blep_method(&mut self, method: crate::dsp::SawMethod) {
+    pub fn set_blep_method(&mut self, method: crate::dsp::BandlimitingMethod) {
         self.oscillators.set_blep_method(method);
     }
 
@@ -2652,6 +2643,7 @@ mod tests {
             velocity: 1.0,
         });
 
+        voices.update_oscillator_controls();
         let block = voices
             .iter()
             .find(|block| block.lanes().gates_array().iter().any(|gate| *gate))
@@ -2682,6 +2674,7 @@ mod tests {
             velocity: 1.0,
         });
 
+        voices.update_oscillator_controls();
         let block = voices
             .iter()
             .find(|block| block.lanes().gates_array().iter().any(|gate| *gate))
@@ -2723,12 +2716,14 @@ mod tests {
     #[test]
     fn osc_slop_zero_is_stable_and_full_slop_offsets_lanes() {
         let mut stable = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
+        stable.update_oscillator_controls();
         for note in [60, 64, 67, 72] {
             stable.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
             });
         }
+        stable.update_oscillator_controls();
         let stable_block = &stable[0];
         for lane in 0..WideF32::LANES {
             let expected = crate::tuning::midi_to_hz(stable_block.lanes().notes_array()[lane]);
@@ -2741,12 +2736,14 @@ mod tests {
 
         let mut sloppy = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         sloppy.handle_control(ControlMessage::edit_param(ParamId::OscSlop, 1.0));
+        sloppy.update_oscillator_controls();
         for note in [60, 64, 67, 72] {
             sloppy.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
             });
         }
+        sloppy.update_oscillator_controls();
         let sloppy_block = &sloppy[0];
         let offsets: [f32; WideF32::LANES] = core::array::from_fn(|lane| {
             let expected = crate::tuning::midi_to_hz(sloppy_block.lanes().notes_array()[lane]);
@@ -2771,6 +2768,7 @@ mod tests {
         }
 
         voices.handle_control(ControlMessage::edit_param(ParamId::OscSlop, 0.0));
+        voices.update_oscillator_controls();
         let block = &voices[0];
         for lane in 0..WideF32::LANES {
             let expected = crate::tuning::midi_to_hz(block.lanes().notes_array()[lane]);

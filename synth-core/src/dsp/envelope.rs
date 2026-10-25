@@ -14,101 +14,74 @@ const ANALOG_ATTACK_TCO: f32 = 0.223_130_17;
 /// It makes the curve discharge past the target, then snap at the threshold.
 const ANALOG_DECAY_TCO: f32 = 0.007_083_409;
 
-/// Four-lane delayed ADSR envelope with optional attack-decay looping.
+/// Delayed ADSR envelopes for a batch of voices, with optional attack-decay looping.
 pub struct DadsrEnvelope {
-    stage: [EnvStage; WideF32::LANES],
-    gate: [bool; WideF32::LANES],
-    value: WideF32,
-    delay_seconds: f32,
-    delay_samples_remaining: [u32; WideF32::LANES],
-    shutdown_start: [f32; WideF32::LANES],
-    shutdown_samples_remaining: [u32; WideF32::LANES],
-    shutdown_total_samples: [u32; WideF32::LANES],
-    attack_seconds: [f32; WideF32::LANES],
-    decay_seconds: [f32; WideF32::LANES],
-    sustain_level: f32,
-    release_seconds: [f32; WideF32::LANES],
-    curves: [EnvelopeCurve; WideF32::LANES],
-    loop_enabled: bool,
-    sample_rate: f32,
+    states: [State; WideF32::LANES],
+    params: Parameters,
 }
 
 impl DadsrEnvelope {
     /// Creates an envelope whose attack, decay, and release segments advance linearly.
     pub fn linear(sample_rate: f32) -> Self {
-        Self {
-            stage: [EnvStage::Idle; WideF32::LANES],
-            gate: [false; WideF32::LANES],
-            value: WideF32::ZERO,
-            delay_seconds: 0.0,
-            delay_samples_remaining: [0; WideF32::LANES],
-            shutdown_start: [0.0; WideF32::LANES],
-            shutdown_samples_remaining: [0; WideF32::LANES],
-            shutdown_total_samples: [0; WideF32::LANES],
-            attack_seconds: [DEFAULT_ATTACK_SECONDS; WideF32::LANES],
-            decay_seconds: [DEFAULT_DECAY_SECONDS; WideF32::LANES],
-            sustain_level: DEFAULT_SUSTAIN_LEVEL,
-            release_seconds: [DEFAULT_RELEASE_SECONDS; WideF32::LANES],
-            curves: [EnvelopeCurve::linear(
-                DEFAULT_ATTACK_SECONDS,
-                DEFAULT_DECAY_SECONDS,
-                DEFAULT_SUSTAIN_LEVEL,
-                DEFAULT_RELEASE_SECONDS,
-                sample_rate,
-            ); WideF32::LANES],
-            loop_enabled: false,
-            sample_rate,
-        }
+        Self::new(sample_rate, EnvelopeCurve::linear)
     }
 
     /// Creates an envelope whose attack, decay, and release segments use analog-style curves.
     pub fn analog(sample_rate: f32) -> Self {
+        Self::new(sample_rate, EnvelopeCurve::analog)
+    }
+
+    fn new(sample_rate: f32, curve: fn(f32, f32, f32, f32, f32) -> EnvelopeCurve) -> Self {
         Self {
-            stage: [EnvStage::Idle; WideF32::LANES],
-            gate: [false; WideF32::LANES],
-            value: WideF32::ZERO,
-            delay_seconds: 0.0,
-            delay_samples_remaining: [0; WideF32::LANES],
-            shutdown_start: [0.0; WideF32::LANES],
-            shutdown_samples_remaining: [0; WideF32::LANES],
-            shutdown_total_samples: [0; WideF32::LANES],
-            attack_seconds: [DEFAULT_ATTACK_SECONDS; WideF32::LANES],
-            decay_seconds: [DEFAULT_DECAY_SECONDS; WideF32::LANES],
-            sustain_level: DEFAULT_SUSTAIN_LEVEL,
-            release_seconds: [DEFAULT_RELEASE_SECONDS; WideF32::LANES],
-            curves: [EnvelopeCurve::analog(
-                DEFAULT_ATTACK_SECONDS,
-                DEFAULT_DECAY_SECONDS,
-                DEFAULT_SUSTAIN_LEVEL,
-                DEFAULT_RELEASE_SECONDS,
+            states: [State {
+                stage: EnvStage::Idle,
+                gate: false,
+                value: 0.0,
+                delay_samples_remaining: 0,
+                shutdown_start: 0.0,
+                shutdown_samples_remaining: 0,
+                shutdown_total_samples: 0,
+                attack_seconds: DEFAULT_ATTACK_SECONDS,
+                decay_seconds: DEFAULT_DECAY_SECONDS,
+                release_seconds: DEFAULT_RELEASE_SECONDS,
+                curve: curve(
+                    DEFAULT_ATTACK_SECONDS,
+                    DEFAULT_DECAY_SECONDS,
+                    DEFAULT_SUSTAIN_LEVEL,
+                    DEFAULT_RELEASE_SECONDS,
+                    sample_rate,
+                ),
+            }; WideF32::LANES],
+            params: Parameters {
+                delay_seconds: 0.0,
+                sustain_level: DEFAULT_SUSTAIN_LEVEL,
+                loop_enabled: false,
                 sample_rate,
-            ); WideF32::LANES],
-            loop_enabled: false,
-            sample_rate,
+            },
         }
     }
 
     /// Changes the rate at which [`DadsrEnvelope::next`] is called, preserving every time in seconds.
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
         let sample_rate = sample_rate.max(1.0);
-        let ratio = sample_rate / self.sample_rate;
-        self.sample_rate = sample_rate;
-        for lane in 0..WideF32::LANES {
-            self.delay_samples_remaining[lane] =
-                rescale_samples(self.delay_samples_remaining[lane], ratio);
-            self.shutdown_samples_remaining[lane] =
-                rescale_samples(self.shutdown_samples_remaining[lane], ratio);
-            self.shutdown_total_samples[lane] =
-                rescale_samples(self.shutdown_total_samples[lane], ratio);
-            self.curves[lane].set_attack(self.attack_seconds[lane], sample_rate);
-            self.curves[lane].set_decay(self.decay_seconds[lane], self.sustain_level, sample_rate);
-            self.curves[lane].set_release(self.release_seconds[lane], sample_rate);
+        let ratio = sample_rate / self.params.sample_rate;
+        self.params.sample_rate = sample_rate;
+        for state in &mut self.states {
+            state.delay_samples_remaining = rescale_samples(state.delay_samples_remaining, ratio);
+            state.shutdown_samples_remaining =
+                rescale_samples(state.shutdown_samples_remaining, ratio);
+            state.shutdown_total_samples = rescale_samples(state.shutdown_total_samples, ratio);
+            state.curve.set_attack(state.attack_seconds, sample_rate);
+            state
+                .curve
+                .set_decay(state.decay_seconds, self.params.sustain_level, sample_rate);
+            state.curve.set_release(state.release_seconds, sample_rate);
         }
     }
 
     /// Sets the delay time before the attack segment starts, in seconds.
     pub fn set_delay_seconds(&mut self, seconds: f32) {
-        self.delay_seconds = seconds.clamp(0.0, MAX_TIME_SECONDS);
+        self.params.delay_seconds = seconds.clamp(0.0, MAX_TIME_SECONDS);
     }
 
     /// Sets the attack time of every lane, in seconds.
@@ -120,13 +93,15 @@ impl DadsrEnvelope {
 
     pub fn set_attack_seconds_lane(&mut self, lane: usize, seconds: f32) {
         let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.attack_seconds[lane] = seconds;
-        self.curves[lane].set_attack(seconds, self.sample_rate);
+        self.states[lane].attack_seconds = seconds;
+        self.states[lane]
+            .curve
+            .set_attack(seconds, self.params.sample_rate);
     }
 
     #[cfg(test)]
     pub(crate) fn attack_seconds(&self, lane: usize) -> f32 {
-        self.attack_seconds[lane]
+        self.states[lane].attack_seconds
     }
 
     /// Sets the decay time of every lane, in seconds.
@@ -138,18 +113,22 @@ impl DadsrEnvelope {
 
     pub fn set_decay_seconds_lane(&mut self, lane: usize, seconds: f32) {
         let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.decay_seconds[lane] = seconds;
-        self.curves[lane].set_decay(seconds, self.sustain_level, self.sample_rate);
+        self.states[lane].decay_seconds = seconds;
+        self.states[lane].curve.set_decay(
+            seconds,
+            self.params.sustain_level,
+            self.params.sample_rate,
+        );
     }
 
     /// Sets the sustain level and updates every lane's curve state that depends on it.
     pub fn set_sustain_level(&mut self, sustain: f32) {
-        self.sustain_level = sustain.clamp(0.0, 1.0);
+        self.params.sustain_level = sustain.clamp(0.0, 1.0);
         for lane in 0..WideF32::LANES {
-            self.curves[lane].set_decay(
-                self.decay_seconds[lane],
-                self.sustain_level,
-                self.sample_rate,
+            self.states[lane].curve.set_decay(
+                self.states[lane].decay_seconds,
+                self.params.sustain_level,
+                self.params.sample_rate,
             );
         }
     }
@@ -163,165 +142,204 @@ impl DadsrEnvelope {
 
     pub fn set_release_seconds_lane(&mut self, lane: usize, seconds: f32) {
         let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.release_seconds[lane] = seconds;
-        self.curves[lane].set_release(seconds, self.sample_rate);
+        self.states[lane].release_seconds = seconds;
+        self.states[lane]
+            .curve
+            .set_release(seconds, self.params.sample_rate);
     }
 
     /// Enables or disables attack-decay looping while a lane remains gated.
     pub fn set_loop_enabled(&mut self, enabled: bool) {
-        self.loop_enabled = enabled;
+        self.params.loop_enabled = enabled;
     }
 
     /// Starts or retriggers the envelope for a single SIMD lane.
     pub fn trigger_lane(&mut self, lane: usize) {
-        self.gate[lane] = true;
-        self.start_delay_or_attack(lane);
+        let state = &mut self.states[lane];
+        state.gate = true;
+        state.start_delay_or_attack(&self.params);
     }
 
     /// Advances every lane by one sample and returns the current envelope values.
     pub fn next(&mut self) -> WideF32 {
-        let mut values = self.value.to_array();
-
-        for (lane, value) in values.iter_mut().enumerate() {
-            let curve = self.curves[lane];
-            match self.stage[lane] {
-                EnvStage::Idle => {
-                    *value = 0.0;
-                }
-                EnvStage::Delay => {
-                    *value = 0.0;
-                    if self.delay_samples_remaining[lane] > 0 {
-                        self.delay_samples_remaining[lane] -= 1;
-                    }
-                    if self.delay_samples_remaining[lane] == 0 {
-                        self.stage[lane] = EnvStage::Attack;
-                    }
-                }
-                EnvStage::Attack => {
-                    *value = curve.attack(*value);
-                    if *value >= 1.0 {
-                        *value = 1.0;
-                        self.stage[lane] = EnvStage::Decay;
-                    }
-                }
-                EnvStage::Decay => {
-                    *value = curve.decay(*value);
-                    if *value <= self.sustain_level {
-                        *value = self.sustain_level;
-                        if self.loop_enabled && self.gate[lane] {
-                            *value = 0.0;
-                            self.start_delay_or_attack(lane);
-                        } else {
-                            self.stage[lane] = EnvStage::Sustain;
-                        }
-                    }
-                }
-                EnvStage::Sustain => {
-                    *value = self.sustain_level;
-                }
-                EnvStage::Release => {
-                    *value = curve.release(*value);
-                    if *value <= IDLE_THRESHOLD {
-                        *value = 0.0;
-                        self.stage[lane] = EnvStage::Idle;
-                    }
-                }
-                EnvStage::Shutdown => {
-                    let remaining = self.shutdown_samples_remaining[lane].saturating_sub(1);
-                    self.shutdown_samples_remaining[lane] = remaining;
-                    if remaining == 0 {
-                        *value = 0.0;
-                        self.shutdown_start[lane] = 0.0;
-                        self.shutdown_total_samples[lane] = 0;
-                        self.stage[lane] = EnvStage::Idle;
-                    } else {
-                        let total = self.shutdown_total_samples[lane] as f32;
-                        let progress = 1.0 - remaining as f32 / total;
-                        // Smoothstep from one to zero. Its zero slope at both ends
-                        // avoids turning the de-click ramp into a slope discontinuity.
-                        let gain = 1.0 - progress * progress * (3.0 - 2.0 * progress);
-                        *value = self.shutdown_start[lane] * gain;
-                    }
-                }
-            }
-        }
-
-        self.value = WideF32::new(values);
-        self.value
+        WideF32::new(core::array::from_fn(|lane| {
+            self.states[lane].next(&self.params)
+        }))
     }
 
     /// Releases a single SIMD lane, moving it into the release segment when audible.
     pub fn release_lane(&mut self, lane: usize) {
-        self.gate[lane] = false;
-        if self.stage[lane] == EnvStage::Shutdown {
-            return;
-        }
-        if self.stage[lane] != EnvStage::Idle {
-            self.delay_samples_remaining[lane] = 0;
-            let current = self.value.to_array()[lane].max(0.0);
-            if current <= IDLE_THRESHOLD {
-                self.value = self.value.replace_lane(lane, 0.0);
-                self.stage[lane] = EnvStage::Idle;
-            } else {
-                self.stage[lane] = EnvStage::Release;
-            }
-        }
+        self.states[lane].release();
     }
 
     /// Releases every lane.
     pub fn release_all(&mut self) {
-        for lane in 0..WideF32::LANES {
-            self.release_lane(lane);
+        for state in &mut self.states {
+            state.release();
         }
     }
 
     /// Returns true when a lane has reached the idle stage and is effectively silent.
     pub fn is_idle_lane(&self, lane: usize) -> bool {
-        self.stage[lane] == EnvStage::Idle && self.value.to_array()[lane] <= IDLE_THRESHOLD
+        let state = &self.states[lane];
+        state.stage == EnvStage::Idle && state.value <= IDLE_THRESHOLD
     }
 
     /// Smoothly silences a lane over a fixed interval for click-free voice reuse.
     pub(crate) fn shutdown_lane(&mut self, lane: usize, seconds: f32) {
-        self.gate[lane] = false;
-        self.delay_samples_remaining[lane] = 0;
-        let current = self.value.to_array()[lane].max(0.0);
-        if current <= IDLE_THRESHOLD {
-            self.reset_lane(lane);
-            return;
-        }
-
-        let samples = F32(seconds.max(MIN_TIME_SECONDS) * self.sample_rate)
-            .round()
-            .as_f32()
-            .max(1.0) as u32;
-        self.shutdown_start[lane] = current;
-        self.shutdown_samples_remaining[lane] = samples;
-        self.shutdown_total_samples[lane] = samples;
-        self.stage[lane] = EnvStage::Shutdown;
+        self.states[lane].shutdown(seconds, &self.params);
     }
 
     /// Returns a lane to its inactive zero state without disturbing adjacent lanes.
     pub(crate) fn reset_lane(&mut self, lane: usize) {
-        self.gate[lane] = false;
-        self.delay_samples_remaining[lane] = 0;
-        self.shutdown_start[lane] = 0.0;
-        self.shutdown_samples_remaining[lane] = 0;
-        self.shutdown_total_samples[lane] = 0;
-        self.value = self.value.replace_lane(lane, 0.0);
-        self.stage[lane] = EnvStage::Idle;
+        self.states[lane].reset();
+    }
+}
+
+struct Parameters {
+    delay_seconds: f32,
+    sustain_level: f32,
+    loop_enabled: bool,
+    sample_rate: f32,
+}
+
+#[derive(Clone, Copy)]
+struct State {
+    stage: EnvStage,
+    gate: bool,
+    value: f32,
+    delay_samples_remaining: u32,
+    shutdown_start: f32,
+    shutdown_samples_remaining: u32,
+    shutdown_total_samples: u32,
+    attack_seconds: f32,
+    decay_seconds: f32,
+    release_seconds: f32,
+    curve: EnvelopeCurve,
+}
+
+impl State {
+    fn next(&mut self, params: &Parameters) -> f32 {
+        let curve = self.curve;
+        match self.stage {
+            EnvStage::Idle => {
+                self.value = 0.0;
+            }
+            EnvStage::Delay => {
+                self.value = 0.0;
+                if self.delay_samples_remaining > 0 {
+                    self.delay_samples_remaining -= 1;
+                }
+                if self.delay_samples_remaining == 0 {
+                    self.stage = EnvStage::Attack;
+                }
+            }
+            EnvStage::Attack => {
+                self.value = curve.attack(self.value);
+                if self.value >= 1.0 {
+                    self.value = 1.0;
+                    self.stage = EnvStage::Decay;
+                }
+            }
+            EnvStage::Decay => {
+                self.value = curve.decay(self.value);
+                if self.value <= params.sustain_level {
+                    self.value = params.sustain_level;
+                    if params.loop_enabled && self.gate {
+                        self.value = 0.0;
+                        self.start_delay_or_attack(params);
+                    } else {
+                        self.stage = EnvStage::Sustain;
+                    }
+                }
+            }
+            EnvStage::Sustain => {
+                self.value = params.sustain_level;
+            }
+            EnvStage::Release => {
+                self.value = curve.release(self.value);
+                if self.value <= IDLE_THRESHOLD {
+                    self.value = 0.0;
+                    self.stage = EnvStage::Idle;
+                }
+            }
+            EnvStage::Shutdown => {
+                let remaining = self.shutdown_samples_remaining.saturating_sub(1);
+                self.shutdown_samples_remaining = remaining;
+                if remaining == 0 {
+                    self.value = 0.0;
+                    self.shutdown_start = 0.0;
+                    self.shutdown_total_samples = 0;
+                    self.stage = EnvStage::Idle;
+                } else {
+                    let total = self.shutdown_total_samples as f32;
+                    let progress = 1.0 - remaining as f32 / total;
+                    // Smoothstep from one to zero. Its zero slope at both ends
+                    // avoids turning the de-click ramp into a slope discontinuity.
+                    let gain = 1.0 - progress * progress * (3.0 - 2.0 * progress);
+                    self.value = self.shutdown_start * gain;
+                }
+            }
+        }
+        self.value
     }
 
-    /// Moves a lane into delay or directly into attack based on the current delay time.
-    fn start_delay_or_attack(&mut self, lane: usize) {
-        if self.delay_seconds <= 0.0 {
-            self.delay_samples_remaining[lane] = 0;
-            self.stage[lane] = EnvStage::Attack;
+    fn release(&mut self) {
+        self.gate = false;
+        if self.stage == EnvStage::Shutdown {
+            return;
+        }
+        if self.stage != EnvStage::Idle {
+            self.delay_samples_remaining = 0;
+            let current = self.value.max(0.0);
+            if current <= IDLE_THRESHOLD {
+                self.value = 0.0;
+                self.stage = EnvStage::Idle;
+            } else {
+                self.stage = EnvStage::Release;
+            }
+        }
+    }
+
+    fn shutdown(&mut self, seconds: f32, params: &Parameters) {
+        self.gate = false;
+        self.delay_samples_remaining = 0;
+        let current = self.value.max(0.0);
+        if current <= IDLE_THRESHOLD {
+            self.reset();
+            return;
+        }
+
+        let samples = F32(seconds.max(MIN_TIME_SECONDS) * params.sample_rate)
+            .round()
+            .as_f32()
+            .max(1.0) as u32;
+        self.shutdown_start = current;
+        self.shutdown_samples_remaining = samples;
+        self.shutdown_total_samples = samples;
+        self.stage = EnvStage::Shutdown;
+    }
+
+    fn reset(&mut self) {
+        self.gate = false;
+        self.delay_samples_remaining = 0;
+        self.shutdown_start = 0.0;
+        self.shutdown_samples_remaining = 0;
+        self.shutdown_total_samples = 0;
+        self.value = 0.0;
+        self.stage = EnvStage::Idle;
+    }
+
+    fn start_delay_or_attack(&mut self, params: &Parameters) {
+        if params.delay_seconds <= 0.0 {
+            self.delay_samples_remaining = 0;
+            self.stage = EnvStage::Attack;
         } else {
-            self.delay_samples_remaining[lane] = F32(self.delay_seconds * self.sample_rate)
+            self.delay_samples_remaining = F32(params.delay_seconds * params.sample_rate)
                 .round()
                 .as_f32()
                 .max(1.0) as u32;
-            self.stage[lane] = EnvStage::Delay;
+            self.stage = EnvStage::Delay;
         }
     }
 }

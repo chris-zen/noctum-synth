@@ -1,16 +1,15 @@
-#![cfg(feature = "oscillator-research")]
-
 use std::sync::OnceLock;
 
-use synth_core::dsp::{
-    FilterType, MipWavetableBank, WAVETABLE_BANK_SAMPLES, Waveform, WavetableBank,
-};
 use synth_core::{
-    BankId, MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorEngineType, OscillatorResearchModel,
-    ParamId, REV2_SHAPE_MOD_CENTER, ResearchComparisonMetrics, ResearchError, ResearchEvent,
-    ResearchModelCapabilities, ResearchModelDescriptor, ResearchModelFamily, ResearchModelId,
-    ResearchParameterDescriptor, ResearchParameterScale, ResearchRegistry, ResearchRenderCase,
-    ResearchSignalMetrics, SynthEngineWithMemory, render_research_case,
+    BankId, MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorEngineType, ParamId, REV2_SHAPE_MOD_CENTER,
+    SynthEngineWithMemory,
+    dsp::{FilterType, Waveform, WavetableBank},
+};
+use synth_research::{
+    IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchError,
+    ResearchEvent, ResearchModelCapabilities, ResearchModelDescriptor, ResearchModelFamily,
+    ResearchModelId, ResearchParameterDescriptor, ResearchParameterScale, ResearchRegistry,
+    ResearchRenderCase, ResearchSignalMetrics, WAVETABLE_BANK_SAMPLES, render_research_case,
 };
 
 fn static_case(waveform: Waveform) -> ResearchRenderCase {
@@ -26,10 +25,10 @@ fn static_case(waveform: Waveform) -> ResearchRenderCase {
     }
 }
 
-fn zero_wavetable_bank() -> MipWavetableBank {
-    static BANK: OnceLock<MipWavetableBank> = OnceLock::new();
+fn zero_wavetable_bank() -> IdealWavetableBank {
+    static BANK: OnceLock<IdealWavetableBank> = OnceLock::new();
     *BANK.get_or_init(|| {
-        MipWavetableBank::new(Box::leak(
+        IdealWavetableBank::new(Box::leak(
             vec![0.0; WAVETABLE_BANK_SAMPLES].into_boxed_slice(),
         ))
         .unwrap()
@@ -114,7 +113,7 @@ fn oscillator_selection_changes_preserve_held_voices() {
     assert_eq!(engine.active_voice_count(), 1);
     engine.set_oscillator_engine(OscillatorEngineType::Blep);
     assert_eq!(engine.active_voice_count(), 1);
-    engine.set_blep_method(synth_core::dsp::SawMethod::PolyBlep);
+    engine.set_blep_method(synth_core::dsp::BandlimitingMethod::PolyBlep);
     assert_eq!(engine.active_voice_count(), 1);
 
     let mut after_switch = vec![0.0; 2_048];
@@ -168,6 +167,7 @@ fn wavetable_live_engine_slop_changes_the_audible_output() {
         engine.set_param(ParamId::Osc1Enabled, 1.0);
         engine.set_param(ParamId::Osc2Enabled, 0.0);
         engine.set_param(ParamId::OscSlop, slop);
+        engine.process(&mut [0.0; 2]);
         engine.note_on(57, 1.0);
         let mut output = vec![0.0; 16_384];
         engine.process(&mut output);
@@ -1099,7 +1099,7 @@ fn invalid_cases_and_assets_fail_before_rendering() {
     assert_eq!(invalid.validate(), Err(ResearchError::InvalidFrequency));
     assert!(matches!(
         ResearchRegistry::create(ResearchModelId::Wavetable, 48_000.0, None),
-        Err(ResearchError::MissingMipWavetableBank)
+        Err(ResearchError::MissingIdealWavetableBank)
     ));
     assert!(matches!(
         ResearchRegistry::create(ResearchModelId::WavetableMonologue, 48_000.0, None),
@@ -1111,6 +1111,6 @@ fn invalid_cases_and_assets_fail_before_rendering() {
             48_000.0,
             Some(zero_wavetable_bank())
         ),
-        Err(ResearchError::UnexpectedMipWavetableBank)
+        Err(ResearchError::UnexpectedIdealWavetableBank)
     ));
 }

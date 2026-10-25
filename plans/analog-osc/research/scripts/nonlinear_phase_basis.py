@@ -829,7 +829,7 @@ def main() -> None:
     if options.mode == "emit-rust":
         emit_rust(
             options.output
-            or REPO_ROOT / "synth-core/src/dsp/nonlinear_phase_table.rs"
+            or REPO_ROOT / "synth-research/src/nonlinear_phase_table.rs"
         )
         return
 

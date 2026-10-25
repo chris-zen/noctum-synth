@@ -2,8 +2,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use synth_core::{
-    ControlClock, LayerPatch, ModDestination, PerformanceModulation, VoiceBlock,
-    voice::PatchModulation,
+    ControlClock, LayerPatch, ModDestination, OscillatorEngineType, PerformanceModulation,
+    VoiceBlock, voice::PatchModulation,
 };
 
 const SAMPLE_RATE: f32 = 44_100.0;
@@ -17,12 +17,19 @@ struct BenchVoice {
 }
 
 fn main() {
+    assert!(
+        !synth_core::profiling::PROFILING_ENABLED,
+        "voice_block_perf requires core profiling compiled out for production timing"
+    );
     let divisor = std::env::args()
         .nth(1)
         .and_then(|argument| argument.parse::<u32>().ok())
         .unwrap_or(1);
+    let divisor = synth_core::ControlClock::new(divisor).divisor();
     eprintln!(
-        "VoiceBlock perf: {ITERATIONS} iterations, {SAMPLE_RATE:.0}Hz, control divisor {divisor}, {BUFFER_FRAMES}-frame estimate"
+        "VoiceBlock perf: build=production profiling_hooks=false scope=voice_block engine={} voices={} warmup=4096 {ITERATIONS} iterations, {SAMPLE_RATE:.0}Hz, control divisor {divisor}, {BUFFER_FRAMES}-frame estimate",
+        std::env::args().nth(2).unwrap_or_else(|| "blep".to_owned()),
+        synth_core::math::WideF32::LANES
     );
 
     print_case("neutral_filter", time_case(configured_block, divisor));
@@ -57,6 +64,20 @@ fn time_case(make_block: fn() -> BenchVoice, divisor: u32) -> Duration {
     bench
         .block
         .set_control_rate(SAMPLE_RATE / clock.divisor() as f32);
+    let engine = std::env::args().nth(2).unwrap_or_else(|| "blep".to_owned());
+    bench
+        .block
+        .set_oscillator_engine(OscillatorEngineType::from_id(&engine).expect("blep or wavetable"));
+    let mut warmup = synth_core::create_render_context!();
+    for _ in 0..4096 {
+        warmup.set_control_clock(clock);
+        black_box(bench.block.next(
+            PerformanceModulation::default(),
+            &bench.modulation,
+            &mut warmup,
+        ));
+        clock.advance();
+    }
     let start = Instant::now();
     let mut ctx = synth_core::create_render_context!();
     for _ in 0..ITERATIONS {

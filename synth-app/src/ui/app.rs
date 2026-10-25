@@ -8,7 +8,7 @@ use parking_lot::Mutex;
 
 use synth_core::{
     BankId, LayerId, LayerTarget, OscillatorEngineType, Patch, SequencerFeedback,
-    dsp::{FilterType, SawMethod},
+    dsp::{BandlimitingMethod, FilterType},
 };
 
 use crate::{
@@ -500,7 +500,9 @@ fn metrics_text(metrics: &AudioMetrics) -> String {
     )
 }
 
-fn restore_oscillator_selection(config: &Config) -> (OscillatorEngineType, SawMethod, BankId) {
+fn restore_oscillator_selection(
+    config: &Config,
+) -> (OscillatorEngineType, BandlimitingMethod, BankId) {
     let engine = OscillatorEngineType::from_id(&config.settings.oscillator_engine_id)
         .unwrap_or_else(|| {
             let fallback = OscillatorEngineType::default_engine();
@@ -524,15 +526,15 @@ fn restore_oscillator_selection(config: &Config) -> (OscillatorEngineType, SawMe
         .settings
         .blep_method_id
         .as_deref()
-        .and_then(SawMethod::from_id)
+        .and_then(BandlimitingMethod::from_id)
         .unwrap_or_else(|| {
             if let Some(id) = config.settings.blep_method_id.as_deref() {
                 eprintln!(
                     "Unknown BLEP method {id:?}; using {}",
-                    SawMethod::ALL[0].id()
+                    BandlimitingMethod::ALL[0].id()
                 );
             }
-            SawMethod::ALL[0]
+            BandlimitingMethod::ALL[0]
         });
     (engine, blep_method, bank)
 }

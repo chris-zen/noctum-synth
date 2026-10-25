@@ -10,14 +10,14 @@ use std::time::Instant;
 
 use rustfft::{FftPlanner, num_complex::Complex32};
 use serde::Serialize;
-use synth_core::dsp::{
-    MipWavetableBank, WAVETABLE_BANK_SAMPLES, Waveform, WavetableBank, WavetableProfile,
-    generate_wavetable_bank,
-};
 use synth_core::{
-    MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorResearchModel, PROPHET5_WAVETABLE_BANK_PROFILE,
-    ResearchComparisonMetrics, ResearchModelFamily, ResearchModelId, ResearchRegistry,
-    ResearchRenderCase, ResearchRenderSummary, render_research_case,
+    MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE,
+    dsp::{Waveform, WavetableBank, WavetableProfile},
+};
+use synth_research::{
+    IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchModelFamily,
+    ResearchModelId, ResearchRegistry, ResearchRenderCase, ResearchRenderSummary,
+    WAVETABLE_BANK_SAMPLES, generate_ideal_wavetable_bank, render_research_case,
 };
 
 const ARTIFACT_SCHEMA_VERSION: u32 = 1;
@@ -547,12 +547,12 @@ fn case_id(case: ResearchRenderCase) -> String {
     .replace('.', "p")
 }
 
-fn reference_wavetable_bank() -> MipWavetableBank {
-    static BANK: OnceLock<MipWavetableBank> = OnceLock::new();
+fn reference_wavetable_bank() -> IdealWavetableBank {
+    static BANK: OnceLock<IdealWavetableBank> = OnceLock::new();
     *BANK.get_or_init(|| {
         let mut samples = vec![0.0; WAVETABLE_BANK_SAMPLES];
-        generate_wavetable_bank(&mut samples).expect("generate research wavetable bank");
-        MipWavetableBank::new(Box::leak(samples.into_boxed_slice()))
+        generate_ideal_wavetable_bank(&mut samples).expect("generate research wavetable bank");
+        IdealWavetableBank::new(Box::leak(samples.into_boxed_slice()))
             .expect("validate research wavetable bank")
     })
 }

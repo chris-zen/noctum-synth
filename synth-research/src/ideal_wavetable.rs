@@ -1,11 +1,19 @@
-//! Wavetable oscillator data and lookup kernel.
+//! Ideal mathematical wavetable reference for research and quality comparisons.
 //!
-//! This module owns no global bank and performs no platform selection. A host,
-//! benchmark, or future wavetable engine prepares immutable samples and passes
-//! a [`MipWavetableBank`] to the oscillator explicitly. Consequently, retaining
-//! this code does not add table data to the analog/BLEP production firmware.
+//! Live measured playback remains in `synth-core` and uses a different bank format.
 
-use crate::math::{TAU, WideF32};
+use synth_core::{
+    REV2_SHAPE_MOD_CENTER,
+    dsp::{
+        Waveform,
+        oscillator::analog_oscillator::{
+            OscillatorStep, phase_wrapped_mask, pulse_width_from_shape, sanitize_frequency,
+            shape_mod_offset, wrap_subsample_offset,
+        },
+    },
+    math::{TAU, WideF32},
+    profiling::{RenderContext, RenderStage},
+};
 
 pub const WAVETABLE_MIP_LEVELS: usize = 12;
 pub const WAVETABLE_HARMONIC_LIMITS: [u16; WAVETABLE_MIP_LEVELS] =
@@ -19,16 +27,124 @@ pub const WAVETABLE_WAVE_SAMPLES: usize = 17_152;
 pub const WAVETABLE_BANK_SAMPLES: usize = WAVETABLE_WAVE_SAMPLES * 2;
 const CROSSFADE_SAMPLES: u8 = 8;
 
+/// Ideal waveform reference for offline comparisons, independent of live engines.
+///
+/// This oscillator deliberately has no pitch drift. Its phase, shape, PWM, and
+/// mip crossfades retain the behavior of the original wavetable prototype.
+pub struct IdealWavetableOscillator {
+    kernel: IdealWavetableKernel,
+    waveform: Waveform,
+    shape: f32,
+    sample_rate: f32,
+    phase: WideF32,
+    phase_inc: WideF32,
+    enabled_mask: WideF32,
+}
+
+impl IdealWavetableOscillator {
+    pub fn new_wavetable(sample_rate: f32, bank: IdealWavetableBank) -> Self {
+        Self {
+            kernel: IdealWavetableKernel::new(bank),
+            waveform: Waveform::Saw,
+            shape: REV2_SHAPE_MOD_CENTER,
+            sample_rate,
+            phase: WideF32::ZERO,
+            phase_inc: WideF32::ZERO,
+            enabled_mask: WideF32::splat(1.0),
+        }
+    }
+
+    pub fn set_waveform(&mut self, waveform: Waveform) {
+        self.waveform = waveform;
+    }
+
+    pub fn set_shape(&mut self, shape: f32) {
+        self.shape = shape.clamp(0.0, 1.0);
+    }
+
+    pub fn set_frequency(&mut self, frequency: WideF32) {
+        let frequency = sanitize_frequency(frequency, self.sample_rate);
+        self.phase_inc = frequency * WideF32::splat(1.0 / self.sample_rate);
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled_mask = WideF32::splat(if enabled { 1.0 } else { 0.0 });
+    }
+
+    pub fn start_phase_lane(&mut self, lane: usize) {
+        self.phase = self.phase.replace_lane(lane, 0.0);
+    }
+
+    pub(crate) fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32) {
+        let remaining =
+            (WideF32::splat(1.0) - subsample_offset).clamp(WideF32::ZERO, WideF32::splat(1.0));
+        self.phase = reset.blend(self.phase_inc * remaining, self.phase);
+    }
+
+    pub fn next(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorStep {
+        let phi = self.phase;
+        let next_phase = phi + self.phase_inc;
+        let wrapped = phase_wrapped_mask(phi, self.phase_inc, next_phase);
+        let subsample_offset = wrap_subsample_offset(phi, self.phase_inc, wrapped);
+        self.phase = wrap01(next_phase);
+
+        synth_core::profiler_begin!(ctx, RenderStage::OscillatorWaveform);
+        self.kernel.prepare(self.phase_inc);
+        let raw = match self.waveform {
+            Waveform::Saw => self.kernel.saw(phi),
+            Waveform::Triangle => self.kernel.triangle(phi),
+            Waveform::SawTri => {
+                let saw = self.kernel.saw(phi);
+                let tri = self.kernel.triangle(phi);
+                saw + (tri - saw) * WideF32::splat(self.shape)
+            }
+            Waveform::Pulse => {
+                let width = WideF32::splat(pulse_width_from_shape(self.shape));
+                self.kernel.saw(phi) - self.kernel.saw(wrap01(phi + width))
+                    + width * WideF32::splat(2.0)
+                    - WideF32::splat(1.0)
+            }
+        };
+        let output = if matches!(self.waveform, Waveform::Saw | Waveform::Triangle) {
+            let offset = shape_mod_offset(self.shape);
+            let amount = offset.abs();
+            if amount == 0.0 {
+                raw
+            } else {
+                let shifted_phi = wrap01(phi + WideF32::splat(offset * 0.5));
+                let shifted = match self.waveform {
+                    Waveform::Saw => self.kernel.saw(shifted_phi),
+                    _ => self.kernel.triangle(shifted_phi),
+                };
+                raw + (shifted - raw) * WideF32::splat(amount)
+            }
+        } else {
+            raw
+        };
+        self.kernel.finish();
+        synth_core::profiler_end!(ctx, RenderStage::OscillatorWaveform);
+        OscillatorStep {
+            output: output * self.enabled_mask,
+            wrapped,
+            subsample_offset,
+        }
+    }
+}
+
+fn wrap01(phase: WideF32) -> WideF32 {
+    phase.wrap01()
+}
+
 /// Failure while validating or generating an immutable wavetable bank.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MipMipWavetableBankError {
+pub enum IdealWavetableBankError {
     WrongSampleCount { expected: usize, actual: usize },
     NonFinite,
 }
 
 /// Stable diagnostics for a prepared bank.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct MipMipWavetableBankReport {
+pub struct IdealWavetableBankReport {
     pub samples: u32,
     pub bytes: u32,
     pub checksum: u32,
@@ -40,32 +156,32 @@ pub struct MipMipWavetableBankReport {
 /// or another nonblocking memory region. The samples must remain alive for the
 /// duration of every oscillator using the bank.
 #[derive(Clone, Copy)]
-pub struct MipWavetableBank {
+pub struct IdealWavetableBank {
     samples: &'static [f32],
 }
 
-impl MipWavetableBank {
-    pub fn new(samples: &'static [f32]) -> Result<Self, MipMipWavetableBankError> {
+impl IdealWavetableBank {
+    pub fn new(samples: &'static [f32]) -> Result<Self, IdealWavetableBankError> {
         if samples.len() != WAVETABLE_BANK_SAMPLES {
-            return Err(MipMipWavetableBankError::WrongSampleCount {
+            return Err(IdealWavetableBankError::WrongSampleCount {
                 expected: WAVETABLE_BANK_SAMPLES,
                 actual: samples.len(),
             });
         }
         if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err(MipMipWavetableBankError::NonFinite);
+            return Err(IdealWavetableBankError::NonFinite);
         }
         Ok(Self { samples })
     }
 
-    pub fn report(self) -> MipMipWavetableBankReport {
+    pub fn report(self) -> IdealWavetableBankReport {
         let bytes = unsafe {
             core::slice::from_raw_parts(
                 self.samples.as_ptr().cast::<u8>(),
                 core::mem::size_of_val(self.samples),
             )
         };
-        MipMipWavetableBankReport {
+        IdealWavetableBankReport {
             samples: self.samples.len() as u32,
             bytes: bytes.len() as u32,
             checksum: fnv1a(bytes),
@@ -95,11 +211,11 @@ impl MipWavetableBank {
 /// Generates the retained prototype's saw/triangle mip bank into caller-owned
 /// storage. This is suitable for offline tools and explicit boot-time research;
 /// production audio must never invoke it.
-pub fn generate_wavetable_bank(
+pub fn generate_ideal_wavetable_bank(
     samples: &mut [f32],
-) -> Result<MipMipWavetableBankReport, MipMipWavetableBankError> {
+) -> Result<IdealWavetableBankReport, IdealWavetableBankError> {
     if samples.len() != WAVETABLE_BANK_SAMPLES {
-        return Err(MipMipWavetableBankError::WrongSampleCount {
+        return Err(IdealWavetableBankError::WrongSampleCount {
             expected: WAVETABLE_BANK_SAMPLES,
             actual: samples.len(),
         });
@@ -134,24 +250,24 @@ pub fn generate_wavetable_bank(
         }
     }
     if samples.iter().any(|sample| !sample.is_finite()) {
-        return Err(MipMipWavetableBankError::NonFinite);
+        return Err(IdealWavetableBankError::NonFinite);
     }
     Ok(report_samples(samples))
 }
 
 fn sin_cos(angle: f32) -> (f32, f32) {
-    let (s, c) = crate::math::F32(angle).sin_cos();
+    let (s, c) = synth_core::math::F32(angle).sin_cos();
     (s.as_f32(), c.as_f32())
 }
 
-fn report_samples(samples: &[f32]) -> MipMipWavetableBankReport {
+fn report_samples(samples: &[f32]) -> IdealWavetableBankReport {
     let bytes = unsafe {
         core::slice::from_raw_parts(
             samples.as_ptr().cast::<u8>(),
             core::mem::size_of_val(samples),
         )
     };
-    MipMipWavetableBankReport {
+    IdealWavetableBankReport {
         samples: samples.len() as u32,
         bytes: bytes.len() as u32,
         checksum: fnv1a(bytes),
@@ -170,18 +286,17 @@ enum WaveTable {
     Triangle,
 }
 
-/// Internal lookup state used by [`crate::dsp::WavetableOscillator`].
-#[doc(hidden)]
-pub struct WavetableOscillatorKernel {
-    bank: MipWavetableBank,
+/// Lookup state for the ideal reference, including mip crossfades.
+struct IdealWavetableKernel {
+    bank: IdealWavetableBank,
     current: [u8; WideF32::LANES],
     previous: [u8; WideF32::LANES],
     fade_remaining: [u8; WideF32::LANES],
     prepared_increment_bits: [u32; WideF32::LANES],
 }
 
-impl WavetableOscillatorKernel {
-    pub(crate) fn new(bank: MipWavetableBank) -> Self {
+impl IdealWavetableKernel {
+    fn new(bank: IdealWavetableBank) -> Self {
         Self {
             bank,
             current: [0; WideF32::LANES],
@@ -191,7 +306,7 @@ impl WavetableOscillatorKernel {
         }
     }
 
-    pub(crate) fn prepare(&mut self, phase_inc: WideF32) {
+    fn prepare(&mut self, phase_inc: WideF32) {
         for (lane, increment) in phase_inc.to_array().into_iter().enumerate() {
             let increment_bits = increment.to_bits();
             if increment_bits == self.prepared_increment_bits[lane] {
@@ -214,17 +329,17 @@ impl WavetableOscillatorKernel {
         }
     }
 
-    pub(crate) fn finish(&mut self) {
+    fn finish(&mut self) {
         for remaining in &mut self.fade_remaining {
             *remaining = remaining.saturating_sub(1);
         }
     }
 
-    pub(crate) fn saw(&self, phase: WideF32) -> WideF32 {
+    fn saw(&self, phase: WideF32) -> WideF32 {
         self.sample(WaveTable::Saw, phase)
     }
 
-    pub(crate) fn triangle(&self, phase: WideF32) -> WideF32 {
+    fn triangle(&self, phase: WideF32) -> WideF32 {
         self.sample(WaveTable::Triangle, phase)
     }
 
@@ -265,8 +380,8 @@ mod tests {
     use super::*;
     extern crate std;
 
-    fn reference_bank() -> MipWavetableBank {
-        static BANK: std::sync::OnceLock<MipWavetableBank> = std::sync::OnceLock::new();
+    fn reference_bank() -> IdealWavetableBank {
+        static BANK: std::sync::OnceLock<IdealWavetableBank> = std::sync::OnceLock::new();
         *BANK.get_or_init(|| {
             let mut samples = std::vec![0.0; WAVETABLE_BANK_SAMPLES];
             let (saw_bank, triangle_bank) = samples.split_at_mut(WAVETABLE_WAVE_SAMPLES);
@@ -283,7 +398,7 @@ mod tests {
                     };
                 }
             }
-            MipWavetableBank::new(std::boxed::Box::leak(samples.into_boxed_slice())).unwrap()
+            IdealWavetableBank::new(std::boxed::Box::leak(samples.into_boxed_slice())).unwrap()
         })
     }
 
@@ -308,8 +423,8 @@ mod tests {
         assert_eq!(bank.report().samples, WAVETABLE_BANK_SAMPLES as u32);
         assert_eq!(bank.report(), bank.report());
         assert!(matches!(
-            MipWavetableBank::new(&[]),
-            Err(MipMipWavetableBankError::WrongSampleCount { .. })
+            IdealWavetableBank::new(&[]),
+            Err(IdealWavetableBankError::WrongSampleCount { .. })
         ));
     }
 
@@ -354,7 +469,7 @@ mod tests {
     #[test]
     #[cfg(feature = "wide-4")]
     fn mip_state_is_per_lane_and_crossfade_restarts_safely() {
-        let mut kernel = WavetableOscillatorKernel::new(reference_bank());
+        let mut kernel = IdealWavetableKernel::new(reference_bank());
         kernel.prepare(WideF32::new(core::array::from_fn(|i| {
             [0.000_1, 0.001, 0.01, 0.1][i % 4]
         })));
@@ -391,7 +506,7 @@ mod tests {
     #[ignore = "full harmonic generation is intentionally an offline/boot benchmark"]
     fn runtime_generation_matches_host_reference() {
         let mut generated = std::vec![0.0; WAVETABLE_BANK_SAMPLES];
-        let report = generate_wavetable_bank(&mut generated).unwrap();
+        let report = generate_ideal_wavetable_bank(&mut generated).unwrap();
         assert_eq!(report.samples, WAVETABLE_BANK_SAMPLES as u32);
         assert!(generated.iter().all(|sample| sample.is_finite()));
         assert!(generated.iter().any(|sample| sample.abs() > 0.5));

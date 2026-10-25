@@ -1,12 +1,14 @@
 //! Dual-oscillator mixer with sub oscillator, noise, and sync.
 
-use crate::dsp::analog_oscillator::{EngineOscillator, OscillatorStep};
 #[cfg(feature = "osc-wavetable")]
-use crate::dsp::live_wavetable::LiveWavetable;
+use crate::dsp::oscillator::wavetable::Wavetable;
 use crate::{
     ParamId, REV2_SHAPE_MOD_CENTER,
     dsp::{
-        SawMethod, Waveform, analog_sub_oscillator::AnalogSubOscillator, noise::WhiteNoise,
+        BandlimitingMethod, Waveform,
+        noise::WhiteNoise,
+        oscillator::analog_oscillator::{AnalogOscillator, OscillatorStep},
+        oscillator::analog_sub_oscillator::AnalogSubOscillator,
         rng::seed_salt,
     },
     math::{F32, WideF32},
@@ -29,13 +31,15 @@ trait VoiceOscillatorSource {
     fn set_enabled(&mut self, enabled: bool);
     fn set_frequency(&mut self, frequency: WideF32);
     fn frequency_hz(&self) -> WideF32;
+    fn phase_increment(&self) -> WideF32;
+    fn update_control(&mut self, context: &mut RenderContext<'_>);
     fn set_slop_lanes(&mut self, amount: WideF32);
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool);
     fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32);
-    fn next(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep;
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep;
 }
 
-impl VoiceOscillatorSource for EngineOscillator {
+impl VoiceOscillatorSource for AnalogOscillator {
     fn set_waveform(&mut self, waveform: Waveform) {
         self.set_waveform(waveform);
     }
@@ -55,6 +59,12 @@ impl VoiceOscillatorSource for EngineOscillator {
     fn frequency_hz(&self) -> WideF32 {
         self.frequency_hz()
     }
+    fn phase_increment(&self) -> WideF32 {
+        self.phase_increment()
+    }
+    fn update_control(&mut self, context: &mut RenderContext<'_>) {
+        self.update_control(context);
+    }
 
     fn set_slop_lanes(&mut self, amount: WideF32) {
         self.set_slop_lanes(amount);
@@ -68,13 +78,13 @@ impl VoiceOscillatorSource for EngineOscillator {
         self.hard_sync_reset(reset, subsample_offset);
     }
 
-    fn next(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep {
-        self.next(context)
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep {
+        self.render_audio(context)
     }
 }
 
 #[cfg(feature = "osc-wavetable")]
-impl VoiceOscillatorSource for LiveWavetable {
+impl VoiceOscillatorSource for Wavetable {
     fn set_waveform(&mut self, waveform: Waveform) {
         self.set_waveform(waveform);
     }
@@ -94,6 +104,12 @@ impl VoiceOscillatorSource for LiveWavetable {
     fn frequency_hz(&self) -> WideF32 {
         self.frequency_hz()
     }
+    fn phase_increment(&self) -> WideF32 {
+        self.phase_increment()
+    }
+    fn update_control(&mut self, context: &mut RenderContext<'_>) {
+        self.update_control(context);
+    }
 
     fn set_slop_lanes(&mut self, amount: WideF32) {
         self.set_slop_lanes(amount);
@@ -107,25 +123,25 @@ impl VoiceOscillatorSource for LiveWavetable {
         self.hard_sync_reset(reset, subsample_offset);
     }
 
-    fn next(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep {
-        self.next(context)
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep {
+        self.render_audio(context)
     }
 }
 
 /// Oscillator section for one voice block: two analog oscillators, sub, and noise.
-pub struct Oscillators<Source = EngineOscillator> {
+pub struct Oscillators<Source = AnalogOscillator> {
     osc1: Source,
     osc2: Source,
     sub_osc: AnalogSubOscillator,
     noise: WhiteNoise,
-    params: OscillatorsParams,
+    requested: RequestedParams,
+    applied: AppliedParams,
+    dirty: DirtyFlags,
+    last_modulation: OscillatorModulation,
     keyboard_semitones: KeyboardSemitones,
-    last_frequency_modulation: [WideF32; 2],
-    last_shape_modulation: [WideF32; 2],
-    sample_rate: f32,
 }
 
-impl Oscillators<EngineOscillator> {
+impl Oscillators<AnalogOscillator> {
     #[cfg(test)]
     pub fn new(sample_rate: f32) -> Self {
         Self::new_seeded(sample_rate, 0)
@@ -133,12 +149,11 @@ impl Oscillators<EngineOscillator> {
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         Self::with_sources(
-            sample_rate,
-            EngineOscillator::new_engine_seeded(
+            AnalogOscillator::new_engine_seeded(
                 sample_rate,
                 seed_salt(block_index, OSC1_SEED_ROLE),
             ),
-            EngineOscillator::new_engine_seeded(
+            AnalogOscillator::new_engine_seeded(
                 sample_rate,
                 seed_salt(block_index, OSC2_SEED_ROLE),
             ),
@@ -146,23 +161,22 @@ impl Oscillators<EngineOscillator> {
         )
     }
 
-    pub fn set_saw_method(&mut self, method: SawMethod) {
-        self.osc1.set_saw_method(method);
-        self.osc2.set_saw_method(method);
+    pub fn set_bandlimiting_method(&mut self, method: BandlimitingMethod) {
+        self.osc1.set_bandlimiting_method(method);
+        self.osc2.set_bandlimiting_method(method);
     }
 }
 
 #[cfg(feature = "osc-wavetable")]
-impl Oscillators<LiveWavetable> {
+impl Oscillators<Wavetable> {
     pub fn new_wavetable_seeded(
         sample_rate: f32,
         bank: crate::dsp::WavetableBank,
         block_index: usize,
     ) -> Self {
         Self::with_sources(
-            sample_rate,
-            LiveWavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC1_SEED_ROLE)),
-            LiveWavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC2_SEED_ROLE)),
+            Wavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC1_SEED_ROLE)),
+            Wavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC2_SEED_ROLE)),
             WhiteNoise::new_seeded(seed_salt(block_index, NOISE_SEED_ROLE)),
         )
     }
@@ -179,25 +193,26 @@ impl Oscillators<LiveWavetable> {
 
 #[allow(private_bounds)]
 impl<Source: VoiceOscillatorSource> Oscillators<Source> {
-    fn with_sources(sample_rate: f32, osc1: Source, osc2: Source, noise: WhiteNoise) -> Self {
+    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise) -> Self {
         let mut oscillators = Self {
             osc1,
             osc2,
             sub_osc: AnalogSubOscillator::default(),
             noise,
-            params: OscillatorsParams::default(),
+            requested: RequestedParams::default(),
+            applied: AppliedParams::default(),
+            dirty: DirtyFlags::all(),
+            last_modulation: OscillatorModulation::default(),
             keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; WideF32::LANES]; 2],
-            last_frequency_modulation: [WideF32::ZERO; 2],
-            last_shape_modulation: [WideF32::ZERO; 2],
-            sample_rate,
         };
-        oscillators.apply_params_without_frequency();
-        oscillators.update_frequencies();
+        let mut context = crate::create_render_context!();
+        oscillators.update_control(None, &OscillatorModulation::default(), &mut context);
         oscillators
     }
 
-    pub fn params(&self) -> &OscillatorsParams {
-        &self.params
+    #[cfg(test)]
+    pub(crate) fn params(&self) -> &RequestedParams {
+        &self.requested
     }
 
     pub fn osc1_frequency_hz(&self) -> WideF32 {
@@ -215,15 +230,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         other: &Oscillators<OtherSource>,
     ) {
         self.keyboard_semitones = other.keyboard_semitones;
-        self.last_frequency_modulation = other.last_frequency_modulation;
-        self.update_frequencies_modulated(
-            self.last_frequency_modulation[0],
-            self.last_frequency_modulation[1],
-        );
-
-        // The dormant source did not receive the latest per-sample shape
-        // modulation. Force the first rendered sample to apply it.
-        self.last_shape_modulation = [WideF32::splat(f32::NAN); 2];
+        self.dirty = DirtyFlags::all();
     }
 
     pub fn apply_params(&mut self, patch: &LayerPatch) {
@@ -303,103 +310,155 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     }
 
     pub fn set_osc1_enabled(&mut self, enabled: bool) {
-        self.params.osc1.enabled = enabled;
-        self.osc1.set_enabled(enabled);
+        let value = enabled;
+        if self.requested.osc1.enabled != value {
+            self.requested.osc1.enabled = value;
+            self.dirty.source = true;
+        }
     }
 
     pub fn set_osc2_enabled(&mut self, enabled: bool) {
-        self.params.osc2.enabled = enabled;
-        self.osc2.set_enabled(enabled);
+        let value = enabled;
+        if self.requested.osc2.enabled != value {
+            self.requested.osc2.enabled = value;
+            self.dirty.source = true;
+        }
     }
 
     pub fn set_osc1_waveform(&mut self, waveform: Waveform) {
-        self.params.osc1.waveform = waveform;
-        self.osc1.set_waveform(waveform);
-        apply_shape_mod(&mut self.osc1, &self.params.osc1);
-        self.last_shape_modulation[0] = WideF32::ZERO;
+        let value = waveform;
+        if self.requested.osc1.waveform != value {
+            self.requested.osc1.waveform = value;
+            self.dirty.source = true;
+        }
     }
 
     pub fn set_osc2_waveform(&mut self, waveform: Waveform) {
-        self.params.osc2.waveform = waveform;
-        self.osc2.set_waveform(waveform);
-        apply_shape_mod(&mut self.osc2, &self.params.osc2);
-        self.last_shape_modulation[1] = WideF32::ZERO;
+        let value = waveform;
+        if self.requested.osc2.waveform != value {
+            self.requested.osc2.waveform = value;
+            self.dirty.source = true;
+        }
     }
 
     pub fn set_osc1_frequency_semitones(&mut self, semitones: f32) {
-        self.params.osc1.frequency_semitones = semitones.clamp(0.0, 120.0);
-        self.update_frequencies();
+        let value = semitones.clamp(0.0, 120.0);
+        if self.requested.osc1.frequency_semitones != value {
+            self.requested.osc1.frequency_semitones = value;
+            self.dirty.pitch = true;
+        }
     }
 
     pub fn set_osc2_frequency_semitones(&mut self, semitones: f32) {
-        self.params.osc2.frequency_semitones = semitones.clamp(0.0, 120.0);
-        self.update_frequencies();
+        let value = semitones.clamp(0.0, 120.0);
+        if self.requested.osc2.frequency_semitones != value {
+            self.requested.osc2.frequency_semitones = value;
+            self.dirty.pitch = true;
+        }
     }
 
     pub fn set_osc1_fine_tune_cents(&mut self, cents: f32) {
-        self.params.osc1.fine_tune_cents = cents.clamp(-50.0, 50.0);
-        self.update_frequencies();
+        let value = cents.clamp(-50.0, 50.0);
+        if self.requested.osc1.fine_tune_cents != value {
+            self.requested.osc1.fine_tune_cents = value;
+            self.dirty.pitch = true;
+        }
     }
 
     pub fn set_osc2_fine_tune_cents(&mut self, cents: f32) {
-        self.params.osc2.fine_tune_cents = cents.clamp(-50.0, 50.0);
-        self.update_frequencies();
+        let value = cents.clamp(-50.0, 50.0);
+        if self.requested.osc2.fine_tune_cents != value {
+            self.requested.osc2.fine_tune_cents = value;
+            self.dirty.pitch = true;
+        }
     }
 
     pub fn set_osc1_shape_mod(&mut self, shape_mod: f32) {
-        self.params.osc1.shape_mod = shape_mod.clamp(0.0, 1.0);
-        apply_shape_mod(&mut self.osc1, &self.params.osc1);
-        self.last_shape_modulation[0] = WideF32::ZERO;
+        let value = shape_mod.clamp(0.0, 1.0);
+        if self.requested.osc1.shape_mod != value {
+            self.requested.osc1.shape_mod = value;
+            self.dirty.shape = true;
+        }
     }
 
     pub fn set_osc2_shape_mod(&mut self, shape_mod: f32) {
-        self.params.osc2.shape_mod = shape_mod.clamp(0.0, 1.0);
-        apply_shape_mod(&mut self.osc2, &self.params.osc2);
-        self.last_shape_modulation[1] = WideF32::ZERO;
+        let value = shape_mod.clamp(0.0, 1.0);
+        if self.requested.osc2.shape_mod != value {
+            self.requested.osc2.shape_mod = value;
+            self.dirty.shape = true;
+        }
     }
 
     pub fn set_osc1_note_reset(&mut self, note_reset: bool) {
-        self.params.osc1.note_reset = note_reset;
+        let value = note_reset;
+        if self.requested.osc1.note_reset != value {
+            self.requested.osc1.note_reset = value;
+            self.dirty.source = true;
+        }
     }
 
     pub fn set_osc2_note_reset(&mut self, note_reset: bool) {
-        self.params.osc2.note_reset = note_reset;
+        let value = note_reset;
+        if self.requested.osc2.note_reset != value {
+            self.requested.osc2.note_reset = value;
+            self.dirty.source = true;
+        }
     }
 
     pub fn set_osc1_keyboard_on(&mut self, keyboard_on: bool) {
-        self.params.osc1.keyboard_on = keyboard_on;
-        self.update_frequencies();
+        let value = keyboard_on;
+        if self.requested.osc1.keyboard_on != value {
+            self.requested.osc1.keyboard_on = value;
+            self.dirty.pitch = true;
+        }
     }
 
     pub fn set_osc2_keyboard_on(&mut self, keyboard_on: bool) {
-        self.params.osc2.keyboard_on = keyboard_on;
-        self.update_frequencies();
+        let value = keyboard_on;
+        if self.requested.osc2.keyboard_on != value {
+            self.requested.osc2.keyboard_on = value;
+            self.dirty.pitch = true;
+        }
     }
 
     pub fn set_sync(&mut self, sync: bool) {
-        self.params.sync = sync;
+        let value = sync;
+        if self.requested.sync != value {
+            self.requested.sync = value;
+            self.dirty.mix = true;
+        }
     }
 
     pub fn set_mix(&mut self, mix: f32) {
-        self.params.osc_mix = mix.clamp(0.0, 1.0);
+        let value = mix.clamp(0.0, 1.0);
+        if self.requested.osc_mix != value {
+            self.requested.osc_mix = value;
+            self.dirty.mix = true;
+        }
     }
 
     pub fn set_sub_octave(&mut self, level: f32) {
-        self.params.sub_octave = level.clamp(0.0, 1.0);
+        let value = level.clamp(0.0, 1.0);
+        if self.requested.sub_octave != value {
+            self.requested.sub_octave = value;
+            self.dirty.mix = true;
+        }
     }
 
     pub fn set_noise(&mut self, level: f32) {
-        self.params.noise = level.clamp(0.0, 1.0);
+        let value = level.clamp(0.0, 1.0);
+        if self.requested.noise != value {
+            self.requested.noise = value;
+            self.dirty.mix = true;
+        }
     }
 
     pub fn set_slop(&mut self, slop: f32) {
-        self.params.osc_slop = slop.clamp(0.0, 1.0);
-        self.set_slop_lanes(WideF32::splat(self.params.osc_slop));
-    }
-
-    pub(crate) fn set_slop_lanes(&mut self, slop: WideF32) {
-        self.osc1.set_slop_lanes(slop);
-        self.osc2.set_slop_lanes(slop);
+        let value = slop.clamp(0.0, 1.0);
+        if self.requested.osc_slop != value {
+            self.requested.osc_slop = value;
+            self.dirty.slop = true;
+        }
     }
 
     pub fn set_note_frequency(&mut self, note_frequency_hz: WideF32) {
@@ -412,7 +471,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         for pitch in &mut self.keyboard_semitones {
             pitch[lane] = target[lane];
         }
-        self.update_frequencies();
+        self.dirty.pitch = true;
         self.trigger_lane(lane);
     }
 
@@ -423,128 +482,136 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
 
     pub(crate) fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
         self.keyboard_semitones = keyboard;
-        self.update_frequencies();
+        self.dirty.pitch = true;
     }
 
     fn trigger_lane(&mut self, lane: usize) {
-        self.osc1.trigger_lane(lane, self.params.osc1.note_reset);
-        self.osc2.trigger_lane(lane, self.params.osc2.note_reset);
-        if self.params.osc1.note_reset {
+        self.osc1.trigger_lane(lane, self.applied.note_reset[0]);
+        self.osc2.trigger_lane(lane, self.applied.note_reset[1]);
+        if self.applied.note_reset[0] {
             self.sub_osc.reset_lane(lane);
         }
     }
 
-    pub fn update_frequencies(&mut self) {
-        self.update_frequencies_modulated(WideF32::ZERO, WideF32::ZERO);
-    }
-
-    pub fn next(
-        &mut self,
-        modulation: OscillatorModulation,
-        ctx: &mut RenderContext<'_>,
-    ) -> OscillatorsOutput {
-        self.apply_control(None, &modulation, ctx);
-        self.render(&modulation, ctx)
-    }
-
-    /// Applies keyboard pitch changes, pitch modulation, and shape modulation; call once per control tick.
-    pub fn apply_control(
+    /// Resolves requested settings and external modulation on a control tick.
+    pub fn update_control(
         &mut self,
         keyboard: Option<KeyboardSemitones>,
         modulation: &OscillatorModulation,
         ctx: &mut RenderContext<'_>,
     ) {
         crate::profiler_begin!(ctx, RenderStage::OscillatorControl);
-        let frequency_modulation = [
-            modulation.osc1_frequency_semitones,
-            modulation.osc2_frequency_semitones,
-        ];
-        let keyboard_changed = keyboard.is_some();
         if let Some(keyboard) = keyboard {
-            self.keyboard_semitones = keyboard;
+            if self.keyboard_semitones != keyboard {
+                self.keyboard_semitones = keyboard;
+                self.dirty.pitch = true;
+            }
         }
-        if keyboard_changed || frequency_modulation != self.last_frequency_modulation {
-            self.update_frequencies_modulated(frequency_modulation[0], frequency_modulation[1]);
+        let old = &self.last_modulation;
+        self.dirty.pitch |= modulation.osc1_frequency_semitones != old.osc1_frequency_semitones
+            || modulation.osc2_frequency_semitones != old.osc2_frequency_semitones;
+        self.dirty.shape |=
+            modulation.osc1_shape != old.osc1_shape || modulation.osc2_shape != old.osc2_shape;
+        self.dirty.slop |= modulation.slop != old.slop;
+        self.dirty.mix |= modulation.mix != old.mix
+            || modulation.osc1_level != old.osc1_level
+            || modulation.osc2_level != old.osc2_level
+            || modulation.sub_level != old.sub_level
+            || modulation.noise_level != old.noise_level;
+        if self.dirty.source {
+            self.osc1.set_enabled(self.requested.osc1.enabled);
+            self.osc2.set_enabled(self.requested.osc2.enabled);
+            self.osc1.set_waveform(self.requested.osc1.waveform);
+            self.osc2.set_waveform(self.requested.osc2.waveform);
+            self.applied.note_reset = [
+                self.requested.osc1.note_reset,
+                self.requested.osc2.note_reset,
+            ];
+            self.dirty.mix = true;
         }
-
-        let shape_modulation = [modulation.osc1_shape, modulation.osc2_shape];
-        if shape_modulation[0] != self.last_shape_modulation[0] {
+        if self.dirty.pitch {
+            self.update_frequencies_modulated(
+                modulation.osc1_frequency_semitones,
+                modulation.osc2_frequency_semitones,
+            );
+        }
+        if self.dirty.shape {
             self.osc1.set_shape_lanes(modulated_shape(
-                self.params.osc1.shape_mod,
-                shape_modulation[0],
+                self.requested.osc1.shape_mod,
+                modulation.osc1_shape,
             ));
-        }
-        if shape_modulation[1] != self.last_shape_modulation[1] {
             self.osc2.set_shape_lanes(modulated_shape(
-                self.params.osc2.shape_mod,
-                shape_modulation[1],
+                self.requested.osc2.shape_mod,
+                modulation.osc2_shape,
             ));
         }
-        self.last_shape_modulation = shape_modulation;
+        if self.dirty.slop {
+            let slop = (WideF32::splat(self.requested.osc_slop) + modulation.slop)
+                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            self.osc1.set_slop_lanes(slop);
+            self.osc2.set_slop_lanes(slop);
+        }
+        if self.dirty.mix {
+            let sub_level = (WideF32::splat(self.requested.sub_octave) + modulation.sub_level)
+                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            let noise_level = (WideF32::splat(self.requested.noise) + modulation.noise_level)
+                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            let mix = (WideF32::splat(self.requested.osc_mix) + modulation.mix)
+                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            let osc1_gain = (WideF32::splat(1.0) - mix + modulation.osc1_level)
+                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            let osc2_gain = (mix + modulation.osc2_level).clamp(WideF32::ZERO, WideF32::splat(1.0));
+            self.applied = AppliedParams {
+                osc1_gain,
+                osc2_gain,
+                sub_level,
+                noise_level,
+                sync_enabled: self.requested.sync && self.requested.osc2.enabled,
+                audio_source_active: (self.requested.osc1.enabled && osc1_gain != WideF32::ZERO)
+                    || (self.requested.osc2.enabled && osc2_gain != WideF32::ZERO)
+                    || sub_level != WideF32::ZERO
+                    || noise_level != WideF32::ZERO,
+                note_reset: self.applied.note_reset,
+            };
+        }
+        self.last_modulation = *modulation;
+        self.dirty = DirtyFlags::default();
         crate::profiler_end!(ctx, RenderStage::OscillatorControl);
+        self.osc1.update_control(ctx);
+        self.osc2.update_control(ctx);
     }
 
-    /// Renders one audio sample from the last applied control state and the held mix levels.
-    pub fn render(
-        &mut self,
-        modulation: &OscillatorModulation,
-        ctx: &mut RenderContext<'_>,
-    ) -> OscillatorsOutput {
-        let osc2_step = self.osc2.next(ctx);
-
-        if self.params.sync && self.params.osc2.enabled {
+    /// Renders using only applied controls and audio-rate source state.
+    pub fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorsOutput {
+        let osc2_step = self.osc2.render_audio(ctx);
+        if self.applied.sync_enabled {
             self.osc1
                 .hard_sync_reset(osc2_step.wrapped, osc2_step.subsample_offset);
         }
-        let osc1 = self.osc1.next(ctx).output;
-
+        let osc1 = self.osc1.render_audio(ctx).output;
         crate::profiler_begin!(ctx, RenderStage::OscillatorMix);
         let osc2 = osc2_step.output;
-        let sub_level = (WideF32::splat(self.params.sub_octave) + modulation.sub_level)
-            .clamp(WideF32::ZERO, WideF32::splat(1.0));
-        let noise_level = (WideF32::splat(self.params.noise) + modulation.noise_level)
-            .clamp(WideF32::ZERO, WideF32::splat(1.0));
-        let sub = if sub_level == WideF32::ZERO {
+        let sub = if self.applied.sub_level == WideF32::ZERO {
             WideF32::ZERO
         } else {
-            self.sub_osc
-                .set_frequency(self.osc1.frequency_hz(), self.sample_rate);
-            self.sub_osc.next() * sub_level
+            self.sub_osc.render_audio(self.osc1.phase_increment()) * self.applied.sub_level
         };
-        let noise = if noise_level == WideF32::ZERO {
+        let noise = if self.applied.noise_level == WideF32::ZERO {
             WideF32::ZERO
         } else {
-            self.noise.next() * noise_level
+            self.noise.next() * self.applied.noise_level
         };
-        let mix = (WideF32::splat(self.params.osc_mix) + modulation.mix)
-            .clamp(WideF32::ZERO, WideF32::splat(1.0));
-        let osc1_gain = (WideF32::splat(1.0) - mix + modulation.osc1_level)
-            .clamp(WideF32::ZERO, WideF32::splat(1.0));
-        let osc2_gain = (mix + modulation.osc2_level).clamp(WideF32::ZERO, WideF32::splat(1.0));
-        let audio = osc1 * osc1_gain + osc2 * osc2_gain + sub + noise;
+        let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
 
-        let output = OscillatorsOutput {
+        crate::profiler_end!(ctx, RenderStage::OscillatorMix);
+        OscillatorsOutput {
             osc1,
             osc2,
             sub,
             noise,
             audio,
-            audio_source_active: (self.params.osc1.enabled && osc1_gain != WideF32::ZERO)
-                || (self.params.osc2.enabled && osc2_gain != WideF32::ZERO)
-                || sub_level != WideF32::ZERO
-                || noise_level != WideF32::ZERO,
-        };
-        crate::profiler_end!(ctx, RenderStage::OscillatorMix);
-        output
-    }
-
-    fn apply_params_without_frequency(&mut self) {
-        self.osc1.set_enabled(self.params.osc1.enabled);
-        self.osc2.set_enabled(self.params.osc2.enabled);
-        self.osc1.set_waveform(self.params.osc1.waveform);
-        self.osc2.set_waveform(self.params.osc2.waveform);
-        apply_shape_mod(&mut self.osc1, &self.params.osc1);
-        apply_shape_mod(&mut self.osc2, &self.params.osc2);
+            audio_source_active: self.applied.audio_source_active,
+        }
     }
 
     fn update_frequencies_modulated(
@@ -552,16 +619,14 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         osc1_frequency_mod_semitones: WideF32,
         osc2_frequency_mod_semitones: WideF32,
     ) {
-        self.last_frequency_modulation =
-            [osc1_frequency_mod_semitones, osc2_frequency_mod_semitones];
         let osc1 = oscillator_frequency(
             WideF32::new(self.keyboard_semitones[0]),
-            &self.params.osc1,
+            &self.requested.osc1,
             osc1_frequency_mod_semitones,
         );
         let osc2 = oscillator_frequency(
             WideF32::new(self.keyboard_semitones[1]),
-            &self.params.osc2,
+            &self.requested.osc2,
             osc2_frequency_mod_semitones,
         );
         self.osc1.set_frequency(osc1);
@@ -576,8 +641,10 @@ fn osc_mix_to_gains(mix: f32) -> (f32, f32) {
 }
 
 /// Per-lane modulation offsets applied before the oscillator section renders.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct OscillatorModulation {
+    /// Additive normalized slop modulation, resolved against the requested base amount.
+    pub slop: WideF32,
     pub osc1_frequency_semitones: WideF32,
     pub osc2_frequency_semitones: WideF32,
     pub osc1_shape: WideF32,
@@ -592,6 +659,7 @@ pub struct OscillatorModulation {
 impl Default for OscillatorModulation {
     fn default() -> Self {
         Self {
+            slop: WideF32::ZERO,
             osc1_frequency_semitones: WideF32::ZERO,
             osc2_frequency_semitones: WideF32::ZERO,
             osc1_shape: WideF32::ZERO,
@@ -618,7 +686,7 @@ pub struct OscillatorsOutput {
 
 /// LayerPatch-level settings for the full oscillator section.
 #[derive(Debug, Clone)]
-pub struct OscillatorsParams {
+pub(crate) struct RequestedParams {
     pub osc1: OscillatorParams,
     pub osc2: OscillatorParams,
     pub sync: bool,
@@ -628,7 +696,7 @@ pub struct OscillatorsParams {
     pub osc_slop: f32,
 }
 
-impl Default for OscillatorsParams {
+impl Default for RequestedParams {
     fn default() -> Self {
         let mut osc2 = OscillatorParams::default();
         osc2.enabled = false;
@@ -670,11 +738,6 @@ impl Default for OscillatorParams {
     }
 }
 
-fn apply_shape_mod(osc: &mut impl VoiceOscillatorSource, params: &OscillatorParams) {
-    let shape_mod = params.shape_mod.clamp(0.0, 1.0);
-    osc.set_shape_lanes(WideF32::splat(shape_mod));
-}
-
 fn modulated_shape(shape_mod: f32, modulation: WideF32) -> WideF32 {
     (WideF32::splat(shape_mod) + modulation).clamp(WideF32::ZERO, WideF32::splat(1.0))
 }
@@ -703,6 +766,37 @@ fn frequency_to_semitones(frequency_hz: f32) -> f32 {
             .as_f32()
 }
 
+#[derive(Clone, Copy, Default)]
+struct AppliedParams {
+    osc1_gain: WideF32,
+    osc2_gain: WideF32,
+    sub_level: WideF32,
+    noise_level: WideF32,
+    sync_enabled: bool,
+    audio_source_active: bool,
+    note_reset: [bool; 2],
+}
+
+#[derive(Default)]
+struct DirtyFlags {
+    pitch: bool,
+    shape: bool,
+    source: bool,
+    mix: bool,
+    slop: bool,
+}
+impl DirtyFlags {
+    fn all() -> Self {
+        Self {
+            pitch: true,
+            shape: true,
+            source: true,
+            mix: true,
+            slop: true,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{OscillatorModulation, Oscillators, Waveform, osc_mix_to_gains};
@@ -717,12 +811,59 @@ mod tests {
         modulation: OscillatorModulation,
     ) -> super::OscillatorsOutput {
         let mut ctx = crate::create_render_context!();
-        oscillators.next(modulation, &mut ctx)
+        {
+            oscillators.update_control(None, &modulation, &mut ctx);
+            oscillators.render_audio(&mut ctx)
+        }
     }
 
     fn settle(oscillators: &mut Oscillators, frames: usize) {
         for _ in 0..frames {
             next(oscillators, OscillatorModulation::default());
+        }
+    }
+
+    #[test]
+    fn between_tick_parameter_edits_wait_for_the_next_control_update() {
+        let mut section = Oscillators::new(48_000.0);
+        section.set_osc1_enabled(false);
+        let mut ctx = crate::create_render_context!();
+        for sample in 0..12 {
+            if sample == 6 {
+                section.set_noise(1.0);
+            }
+            if sample % 4 == 0 {
+                section.update_control(None, &OscillatorModulation::default(), &mut ctx);
+            }
+            let output = section.render_audio(&mut ctx);
+            if sample < 8 {
+                assert_eq!(output.noise, WideF32::ZERO);
+                assert!(!output.audio_source_active);
+            } else {
+                assert_ne!(output.noise, WideF32::ZERO);
+                assert!(output.audio_source_active);
+            }
+        }
+    }
+
+    #[test]
+    fn base_shape_edit_preserves_held_external_modulation() {
+        let mut section = Oscillators::new(48_000.0);
+        let mut modulation = OscillatorModulation::default();
+        modulation.osc1_shape = WideF32::splat(0.2);
+        let mut ctx = crate::create_render_context!();
+        section.set_osc1_shape_mod(0.3);
+        section.update_control(None, &modulation, &mut ctx);
+        section.set_osc1_shape_mod(0.6);
+        section.update_control(None, &modulation, &mut ctx);
+        let mut expected = Oscillators::new(48_000.0);
+        expected.set_osc1_shape_mod(0.8);
+        expected.update_control(None, &OscillatorModulation::default(), &mut ctx);
+        for _ in 0..256 {
+            assert_eq!(
+                section.render_audio(&mut ctx).audio,
+                expected.render_audio(&mut ctx).audio
+            );
         }
     }
 
@@ -900,7 +1041,10 @@ mod tests {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_note_frequency(WideF32::splat(midi_to_hz(72)));
         oscillators.set_osc1_keyboard_on(false);
-        oscillators.update_frequencies();
+        {
+            let mut ctx = crate::create_render_context!();
+            oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
+        }
 
         let freq = oscillators.osc1_frequency_hz().to_array()[0];
         let expected = midi_to_hz(36);
@@ -915,7 +1059,10 @@ mod tests {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_osc1_frequency_semitones(24.0);
         oscillators.set_note_frequency(WideF32::splat(midi_to_hz(60)));
-        oscillators.update_frequencies();
+        {
+            let mut ctx = crate::create_render_context!();
+            oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
+        }
 
         let freq = oscillators.osc1_frequency_hz().to_array()[0];
         let expected = midi_to_hz(60);
@@ -930,7 +1077,10 @@ mod tests {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_osc1_frequency_semitones(0.0);
         oscillators.set_osc1_keyboard_on(false);
-        oscillators.update_frequencies();
+        {
+            let mut ctx = crate::create_render_context!();
+            oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
+        }
 
         let freq = oscillators.osc1_frequency_hz().to_array()[0];
         let expected = midi_to_hz(12);
@@ -1152,13 +1302,13 @@ mod tests {
         let freq_at_trigger = oscillators.osc1_frequency_hz().to_array()[0];
 
         // After one sample the frequency must change because the glide
-        // increments the Q16.16 pitch tracker and apply_control
+        // increments the Q16.16 pitch tracker and update_control
         // recomputes the oscillator Hz.
         let step = |oscillators: &mut Oscillators, pitch: &mut KeyboardPitch| {
             let keyboard = pitch.advance().then(|| pitch.semitones());
             let mut ctx = crate::create_render_context!();
-            oscillators.apply_control(keyboard, &OscillatorModulation::default(), &mut ctx);
-            oscillators.render(&OscillatorModulation::default(), &mut ctx);
+            oscillators.update_control(keyboard, &OscillatorModulation::default(), &mut ctx);
+            oscillators.render_audio(&mut ctx);
         };
         step(&mut oscillators, &mut pitch);
         let freq_after_one = oscillators.osc1_frequency_hz().to_array()[0];
@@ -1222,10 +1372,12 @@ mod tests {
     }
 
     #[test]
-    fn slop_lanes_leave_the_base_slop_parameter_untouched() {
+    fn slop_modulation_leaves_the_requested_base_untouched() {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_slop(0.25);
-        oscillators.set_slop_lanes(WideF32::splat(0.75));
+        let mut modulation = OscillatorModulation::default();
+        modulation.slop = WideF32::splat(0.5);
+        next(&mut oscillators, modulation);
         assert_eq!(oscillators.params().osc_slop, 0.25);
     }
 

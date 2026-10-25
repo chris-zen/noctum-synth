@@ -224,7 +224,7 @@ safe case identifier in the filename.
 - Shared spectrum renderer:
   synth-app/src/ui/analysis/spectrum.rs
 - Current oscillator API:
-  synth-core/src/dsp/analog_oscillator.rs
+  synth-core/src/dsp/oscillator/analog_oscillator.rs
 - Research registry:
   plans/analog-osc/01-isolated-experiment-framework.md and
   plans/analog-osc/02-replaceable-model-architecture.md

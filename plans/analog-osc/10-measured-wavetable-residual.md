@@ -231,7 +231,7 @@ and cache cost. Do not use tables to imitate stochastic variation.
 
 ## References
 
-- Existing implementation: synth-core/src/dsp/wavetable.rs
+- Existing implementation: synth-core/src/dsp/oscillator/wavetable.rs
 - Existing quality/listening tools:
   synth-tools/src/bin/sample_rate_quality.rs and
   synth-tools/src/bin/wavetable_listening_samples.rs

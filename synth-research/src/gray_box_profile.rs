@@ -1,6 +1,6 @@
 //! Fitted physical parameters for the Plan 12 Monologue saw-core experiment.
 
-use super::gray_box_oscillator::{GrayBoxOutput, GrayBoxProfile};
+use crate::gray_box_oscillator::{GrayBoxOutput, GrayBoxProfile};
 
 pub(crate) const PROFILE_JSON_SHA256: &str =
     "e2cc80d25ee949803fe5f06d26a4945820c05acc83399dcd5ec60c531b852b26";

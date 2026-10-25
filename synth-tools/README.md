@@ -37,10 +37,14 @@ Optional first argument limits the run to one `FilterType` name.
 
 ```bash
 cargo run --release -p synth-tools --bin voice_block_perf
-cargo run --release -p synth-tools --bin voice_block_perf -- <control-divisor>
+cargo run --release -p synth-tools --bin voice_block_perf -- <control-divisor> [blep|wavetable]
 ```
 
 Optional first argument is the control-rate divisor (default `1`: modulation at the sample rate).
+The second argument selects `blep` (default) or `wavetable`. Each case warms up
+for 4,096 samples before timing 200,000 samples. It requires core profiling to be
+compiled out. For timing scopes, feature rules, and comparison methodology, read
+the [performance measurement guide](../hardware/daisy/firmware/PERFORMANCE.md).
 
 ### `filter_measurements`
 
@@ -80,6 +84,11 @@ Plan 13 metrics, limits, and disposition are documented in
 [`../plans/analog-osc/research/reports/nonlinear-phase-lp-blit-v1.md`](../plans/analog-osc/research/reports/nonlinear-phase-lp-blit-v1.md).
 
 ### `generate_wavetable_bank`
+
+Uses the ideal reference implementation in `synth-research::ideal_wavetable`.
+`synth-tools` depends directly on `synth-research` for experimental models and
+comparison infrastructure.
+This is separate from the live measured wavetable engine.
 
 ```bash
 cargo run --release -p synth-tools --bin generate_wavetable_bank

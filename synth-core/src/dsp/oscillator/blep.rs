@@ -1,7 +1,7 @@
 #[cfg(test)]
 use crate::wrap01;
 use crate::{
-    dsp::analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH},
+    dsp::oscillator::analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH},
     math::WideF32,
 };
 
@@ -11,8 +11,9 @@ include!("blep_table.rs");
 const TABLE_SIZE: usize = 4096;
 const TABLE_CENTER: usize = TABLE_SIZE / 2;
 
+/// Bandlimiting selection for procedural saw, pulse, and triangle waveforms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SawMethod {
+pub enum BandlimitingMethod {
     /// 4-point, 4th-order B-spline polyBLEP. Best-quality polynomial method
     /// (no lookup table); aliasing-free across the piano range.
     PolyBlep,
@@ -20,7 +21,7 @@ pub enum SawMethod {
     Blep,
 }
 
-impl SawMethod {
+impl BandlimitingMethod {
     pub const ALL: &'static [Self] = &[Self::Blep, Self::PolyBlep];
 
     pub fn from_id(id: &str) -> Option<Self> {
@@ -74,9 +75,14 @@ impl PulseBlepState {
     }
 }
 
-pub(crate) fn blep_pulse(phi: WideF32, dt: WideF32, width: WideF32, method: SawMethod) -> WideF32 {
+pub(crate) fn blep_pulse(
+    phi: WideF32,
+    dt: WideF32,
+    width: WideF32,
+    method: BandlimitingMethod,
+) -> WideF32 {
     let mut state = PulseBlepState::new(width);
-    if method == SawMethod::Blep {
+    if method == BandlimitingMethod::Blep {
         state.set_phase_inc(dt);
     }
     blep_pulse_prepared(phi, dt, &state, method)
@@ -86,11 +92,11 @@ pub(crate) fn blep_pulse_prepared(
     phi: WideF32,
     dt: WideF32,
     state: &PulseBlepState,
-    method: SawMethod,
+    method: BandlimitingMethod,
 ) -> WideF32 {
     match method {
-        SawMethod::PolyBlep => polyblep_pulse(phi, dt, state),
-        SawMethod::Blep => table_blep_pulse(phi, state),
+        BandlimitingMethod::PolyBlep => polyblep_pulse(phi, dt, state),
+        BandlimitingMethod::Blep => table_blep_pulse(phi, state),
     }
 }
 
@@ -193,12 +199,13 @@ fn pulse_phases_lane(phase: f32, width: f32, edge: f32) -> (f32, f32) {
     }
 }
 
-pub(crate) fn blep_saw(phi: WideF32, dt: WideF32, method: SawMethod) -> WideF32 {
+/// Evaluates a bandlimited saw at normalized phase `phi` and increment `dt`.
+pub fn blep_saw(phi: WideF32, dt: WideF32, method: BandlimitingMethod) -> WideF32 {
     let one = WideF32::splat(1.0);
     let two = WideF32::splat(2.0);
     let mut out = phi * two - one;
 
-    if method == SawMethod::PolyBlep {
+    if method == BandlimitingMethod::PolyBlep {
         return out + polyblep_falling_correction(phi, dt);
     }
 
@@ -274,8 +281,9 @@ fn table_blep_windows(dt: WideF32) -> WideF32 {
     WideF32::new(windows)
 }
 
+/// Number of correction samples per side at the given phase increment.
 #[inline]
-pub(crate) fn table_points_per_side_lane(phase_inc: f32) -> u32 {
+pub fn table_points_per_side_lane(phase_inc: f32) -> u32 {
     if phase_inc <= 0.125 {
         4
     } else if phase_inc <= 0.25 {
@@ -289,7 +297,7 @@ pub(crate) fn table_points_per_side_lane(phase_inc: f32) -> u32 {
 /// amplitude step. `samples_since_edge` may include a fractional sample so
 /// hard-sync events retain their sub-sample timing.
 #[cfg(feature = "osc-wavetable")]
-pub(crate) fn table_blep_post_step_correction_lane(
+pub fn table_blep_post_step_correction_lane(
     samples_since_edge: f32,
     step: f32,
     points: u32,
@@ -358,7 +366,12 @@ fn blep_table_lookup(t: f32, left_side: bool) -> f32 {
 }
 
 #[cfg(test)]
-fn blep_pulse_reference(phi: WideF32, dt: WideF32, width: WideF32, method: SawMethod) -> WideF32 {
+fn blep_pulse_reference(
+    phi: WideF32,
+    dt: WideF32,
+    width: WideF32,
+    method: BandlimitingMethod,
+) -> WideF32 {
     let one = WideF32::splat(1.0);
     let half = WideF32::splat(0.5);
     let width = width.clamp(
@@ -378,10 +391,10 @@ mod tests {
 
     #[test]
     fn stable_method_ids_round_trip() {
-        for &method in SawMethod::ALL {
-            assert_eq!(SawMethod::from_id(method.id()), Some(method));
+        for &method in BandlimitingMethod::ALL {
+            assert_eq!(BandlimitingMethod::from_id(method.id()), Some(method));
         }
-        assert_eq!(SawMethod::from_id("unknown"), None);
+        assert_eq!(BandlimitingMethod::from_id("unknown"), None);
     }
 
     #[test]
@@ -403,7 +416,7 @@ mod tests {
         ];
         const MAX_ERROR: f32 = 2.0e-6;
 
-        for method in [SawMethod::PolyBlep, SawMethod::Blep] {
+        for method in [BandlimitingMethod::PolyBlep, BandlimitingMethod::Blep] {
             for width in WIDTHS {
                 for phase_inc in PHASE_INCREMENTS {
                     let dt = WideF32::splat(phase_inc);

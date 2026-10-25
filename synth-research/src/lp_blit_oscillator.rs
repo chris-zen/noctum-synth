@@ -13,9 +13,8 @@
 //! impulse-grid beat frequency, which the leaky integrator's large near-DC gain
 //! amplifies); a single global pulse-area constant is used instead.
 
-use super::Waveform;
-use super::analog_oscillator::pulse_width_from_shape;
-use super::oscillator_research::{ResearchError, ResearchRenderCase};
+use crate::registry::{ResearchError, ResearchRenderCase};
+use synth_core::dsp::{Waveform, oscillator::analog_oscillator::pulse_width_from_shape};
 
 // Support is shortened from the actual edge rate when necessary so static
 // cases leave endpoint headroom in this fixed pool.

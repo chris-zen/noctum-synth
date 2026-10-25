@@ -220,7 +220,7 @@ lower-cost fitted model matches equally well.
   <https://link.springer.com/article/10.1155/2011/785103>
 - Sequential Rev2 architecture and oscillator behavior:
   <https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf>
-- Existing sync/event metadata: synth-core/src/dsp/analog_oscillator.rs
+- Existing sync/event metadata: synth-core/src/dsp/oscillator/analog_oscillator.rs
 - Reference preparation: plans/analog-osc/06-reference-capture-and-identification.md
 - Live audition contract:
   plans/analog-osc/04-desktop-audition-and-pass-through-filter.md

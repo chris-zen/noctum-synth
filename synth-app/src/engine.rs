@@ -10,7 +10,7 @@ use synth_core::{
     BankId, ChordMemory, ControlMessage, LayerId, LayerMode, LayerPlaybackStatus, LayerTarget,
     ModDestination, ModRoute, ModSource, ModulationParam, OscillatorEngineType, ParamId, Patch,
     SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand,
-    dsp::{FilterOversampling, FilterType, SawMethod},
+    dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     midi::{
         clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
         program::ProgramData,
@@ -536,7 +536,7 @@ impl SynthEngineControl {
         self.send(ControlMessage::SetOscillatorEngine(engine));
     }
 
-    pub fn set_blep_method(&self, method: SawMethod) {
+    pub fn set_blep_method(&self, method: BandlimitingMethod) {
         self.send(ControlMessage::SetBlepMethod(method));
     }
 

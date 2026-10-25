@@ -8,11 +8,12 @@ use rustfft::{FftPlanner, num_complex::Complex32};
 
 use synth_core::{
     EffectModulation, EffectParams, EffectType, Effects,
-    dsp::{
-        AnalogOscillator, Filter, FilterOversampling, FilterType, MipWavetableBank, SawMethod,
-        WAVETABLE_BANK_SAMPLES, Waveform, WavetableOscillator, generate_wavetable_bank,
-    },
+    dsp::{AnalogOscillator, BandlimitingMethod, Filter, FilterOversampling, FilterType, Waveform},
     math::WideF32,
+};
+use synth_research::{
+    IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
+    generate_ideal_wavetable_bank,
 };
 
 const RATES: [usize; 4] = [24_000, 32_000, 44_100, 48_000];
@@ -27,12 +28,12 @@ struct SpectrumMetrics {
     image_db: Option<f64>,
 }
 
-fn reference_wavetable_bank() -> MipWavetableBank {
-    static BANK: std::sync::OnceLock<MipWavetableBank> = std::sync::OnceLock::new();
+fn reference_wavetable_bank() -> IdealWavetableBank {
+    static BANK: std::sync::OnceLock<IdealWavetableBank> = std::sync::OnceLock::new();
     *BANK.get_or_init(|| {
         let mut samples = vec![0.0; WAVETABLE_BANK_SAMPLES];
-        generate_wavetable_bank(&mut samples).expect("generate wavetable quality bank");
-        MipWavetableBank::new(Box::leak(samples.into_boxed_slice()))
+        generate_ideal_wavetable_bank(&mut samples).expect("generate wavetable quality bank");
+        IdealWavetableBank::new(Box::leak(samples.into_boxed_slice()))
             .expect("validate generated wavetable bank")
     })
 }
@@ -40,7 +41,10 @@ fn reference_wavetable_bank() -> MipWavetableBank {
 fn main() {
     println!("case,rate_hz,alias_dbc,alias_dbfs,fundamental_db_vs_48k,image_12_24k_dbc");
 
-    for (method_name, method) in [("blep", SawMethod::Blep), ("polyblep", SawMethod::PolyBlep)] {
+    for (method_name, method) in [
+        ("blep", BandlimitingMethod::Blep),
+        ("polyblep", BandlimitingMethod::PolyBlep),
+    ] {
         for (name, waveform, frequency) in [
             ("saw_997", Waveform::Saw, 997.0),
             ("triangle_997", Waveform::Triangle, 997.0),
@@ -124,7 +128,7 @@ fn main() {
 
 fn wavetable_oscillator(rate: usize, waveform: Waveform, frequency_hz: f32) -> Vec<f32> {
     let mut oscillator =
-        WavetableOscillator::new_wavetable(rate as f32, reference_wavetable_bank());
+        IdealWavetableOscillator::new_wavetable(rate as f32, reference_wavetable_bank());
     oscillator.set_waveform(waveform);
     oscillator.set_shape(0.37);
     oscillator.set_frequency(WideF32::splat(frequency_hz));
@@ -157,19 +161,31 @@ fn print_metrics(name: &str, rate: usize, metrics: SpectrumMetrics, reference_db
     );
 }
 
-fn oscillator(rate: usize, waveform: Waveform, frequency_hz: f32, method: SawMethod) -> Vec<f32> {
+fn oscillator(
+    rate: usize,
+    waveform: Waveform,
+    frequency_hz: f32,
+    method: BandlimitingMethod,
+) -> Vec<f32> {
     let mut oscillator = AnalogOscillator::new(rate as f32);
-    oscillator.set_saw_method(method);
+    oscillator.set_bandlimiting_method(method);
     oscillator.set_waveform(waveform);
     oscillator.set_shape(0.37);
     oscillator.set_frequency(WideF32::splat(frequency_hz));
     let mut ctx = synth_core::create_render_context!();
-    collect(rate, || oscillator.next(&mut ctx).output.to_array()[0])
+    collect(rate, || {
+        {
+            oscillator.update_control(&mut ctx);
+            oscillator.render_audio(&mut ctx)
+        }
+        .output
+        .to_array()[0]
+    })
 }
 
 fn filter_case(rate: usize, frequency_hz: f32) -> Vec<f32> {
     let mut oscillator = AnalogOscillator::new(rate as f32);
-    oscillator.set_saw_method(SawMethod::Blep);
+    oscillator.set_bandlimiting_method(BandlimitingMethod::Blep);
     oscillator.set_waveform(Waveform::Saw);
     oscillator.set_frequency(WideF32::splat(frequency_hz));
 
@@ -179,7 +195,12 @@ fn filter_case(rate: usize, frequency_hz: f32) -> Vec<f32> {
     filter.set_oversampling(FilterOversampling::Off);
     let mut ctx = synth_core::create_render_context!();
     collect(rate, || {
-        let input = oscillator.next(&mut ctx).output * WideF32::splat(0.55);
+        let input = {
+            oscillator.update_control(&mut ctx);
+            oscillator.render_audio(&mut ctx)
+        }
+        .output
+            * WideF32::splat(0.55);
         filter
             .process(
                 input,

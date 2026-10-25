@@ -213,15 +213,15 @@ the documented p99/finite gate while retaining overrun counts as diagnostics.
 ## Ground truth in the current repository
 
 - The current table-BLEP/PolyBLEP and PolyBLAMP oscillator remains the
-  compatibility baseline in synth-core/src/dsp/analog_oscillator.rs and
-  synth-core/src/dsp/blep.rs.
+  compatibility baseline in synth-core/src/dsp/oscillator/analog_oscillator.rs and
+  synth-core/src/dsp/oscillator/blep.rs.
 - A private typed OscillatorKernel seam and a runtime BLEP/PolyBLEP analysis
   selector already exist.
 - The current engine chooses one typed kernel at build time. The planned live
   seam is instead a complete feature-gated oscillator engine per voice: a
   single-engine build dispatches directly, while a desktop all-engine build
   selects among retained complete engines inside one closed owner.
-- The retained wavetable prototype is in synth-core/src/dsp/wavetable.rs.
+- The retained wavetable prototype is in synth-core/src/dsp/oscillator/wavetable.rs.
 - The Osc Design view uses the same closed preview dispatcher as the live
   engine while keeping its selection independent from the played synth.
 - The playable voice path already centralizes Osc 1/Osc 2 in

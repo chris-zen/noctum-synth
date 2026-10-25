@@ -92,7 +92,6 @@ pub(crate) fn is_modulatable_param(id: ParamId) -> bool {
 pub(crate) struct ParamBases {
     filter_env_amount: f32,
     amp_env_amount: f32,
-    osc_slop: f32,
     envelope_time_raw: [u16; EnvelopeTimeTarget::COUNT],
 }
 
@@ -101,7 +100,6 @@ impl ParamBases {
         Self {
             filter_env_amount: patch.filter.env_amount,
             amp_env_amount: patch.amplifier.env_amount,
-            osc_slop: patch.osc_slop,
             envelope_time_raw: EnvelopeTimeTarget::ALL.map(|target| {
                 target.seconds_to_raw(match target {
                     EnvelopeTimeTarget::FilterAttack => patch.filter.eg_attack,
@@ -122,7 +120,6 @@ impl ParamBases {
         ResolvedParams {
             filter_env_amount: WideF32::splat(self.filter_env_amount.clamp(-1.0, 1.0)),
             amp_env_amount: WideF32::splat(self.amp_env_amount.clamp(0.0, 1.0)),
-            osc_slop: WideF32::splat(self.osc_slop.clamp(0.0, 1.0)),
             envelope_time_raw: self.envelope_time_raw.map(|raw| [raw; WideF32::LANES]),
         }
     }
@@ -133,10 +130,6 @@ impl ParamBases {
 
     pub fn set_amp_env_amount(&mut self, amount: f32) {
         self.amp_env_amount = amount;
-    }
-
-    pub fn set_osc_slop(&mut self, slop: f32) {
-        self.osc_slop = slop;
     }
 
     pub fn set_envelope_time_seconds(&mut self, target: EnvelopeTimeTarget, seconds: f32) {
@@ -158,7 +151,6 @@ impl Default for ParamBases {
 pub(crate) struct ResolvedParams {
     pub filter_env_amount: WideF32,
     pub amp_env_amount: WideF32,
-    pub osc_slop: WideF32,
     pub envelope_time_raw: [[u16; WideF32::LANES]; EnvelopeTimeTarget::COUNT],
 }
 
@@ -169,10 +161,6 @@ impl ResolvedParams {
 
     pub fn set_amp_env_amount(&mut self, amount: f32) {
         self.amp_env_amount = WideF32::splat(amount.clamp(0.0, 1.0));
-    }
-
-    pub fn set_osc_slop(&mut self, slop: f32) {
-        self.osc_slop = WideF32::splat(slop.clamp(0.0, 1.0));
     }
 
     pub fn set_envelope_time_raw(&mut self, target: EnvelopeTimeTarget, raw: u16) {
@@ -268,8 +256,6 @@ impl ParamModulation {
             amp_env_amount: (WideF32::splat(bases.amp_env_amount)
                 + self.amp_env_amount
                 + self.env_all_amount)
-                .clamp(WideF32::ZERO, WideF32::splat(1.0)),
-            osc_slop: (WideF32::splat(bases.osc_slop) + self.osc_slop)
                 .clamp(WideF32::ZERO, WideF32::splat(1.0)),
             envelope_time_raw: EnvelopeTimeTarget::ALL.map(|target| {
                 modulated_time_raw(

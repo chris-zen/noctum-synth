@@ -118,7 +118,7 @@ impl<const PACKS: usize> VoicePool<PACKS> {
         }
     }
 
-    pub fn set_blep_method(&mut self, method: crate::dsp::SawMethod) {
+    pub fn set_blep_method(&mut self, method: crate::dsp::BandlimitingMethod) {
         for block in &mut self.blocks {
             block.set_blep_method(method);
         }
@@ -1364,6 +1364,18 @@ mod test_support {
             self.layer.active_notes(&self.pool)
         }
 
+        /// Applies only oscillator controls, without advancing voice clocks or audio.
+        pub(crate) fn update_oscillator_controls(&mut self) {
+            let mut context = crate::create_render_context!();
+            for block in self.pool.region_mut(self.layer.region) {
+                block.driver.oscillators.update_control(
+                    None,
+                    &crate::voice::OscillatorModulation::default(),
+                    &mut context,
+                );
+            }
+        }
+
         pub(crate) fn active_voice_count(&self) -> usize {
             self.layer.active_voice_count(&self.pool)
         }
@@ -2200,7 +2212,11 @@ mod tests {
         voices.handle_control(ControlMessage::edit_param(ParamId::GlideEnabled, 1.0));
     }
 
-    fn gated_note_frequency<const PACKS: usize>(voices: &TestLayerEngine<PACKS>, note: u8) -> f32 {
+    fn gated_note_frequency<const PACKS: usize>(
+        voices: &mut TestLayerEngine<PACKS>,
+        note: u8,
+    ) -> f32 {
+        voices.update_oscillator_controls();
         let (block, lane) = find_gated_note(voices, note).expect("note should be gated");
         voices[block].oscillators().osc1_frequency_hz().to_array()[lane]
     }
@@ -2256,7 +2272,9 @@ mod tests {
             note: 72,
             velocity: 1.0,
         });
-        assert!((gated_note_frequency(&staccato, 72) - crate::tuning::midi_to_hz(72)).abs() < 0.1);
+        assert!(
+            (gated_note_frequency(&mut staccato, 72) - crate::tuning::midi_to_hz(72)).abs() < 0.1
+        );
 
         let mut legato = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         configure_glide(&mut legato, GlideMode::FixedTimeAuto);
@@ -2268,7 +2286,9 @@ mod tests {
             note: 72,
             velocity: 1.0,
         });
-        assert!((gated_note_frequency(&legato, 72) - crate::tuning::midi_to_hz(60)).abs() < 0.1);
+        assert!(
+            (gated_note_frequency(&mut legato, 72) - crate::tuning::midi_to_hz(60)).abs() < 0.1
+        );
     }
 
     #[test]
@@ -2285,7 +2305,9 @@ mod tests {
             velocity: 1.0,
         });
 
-        assert!((gated_note_frequency(&voices, 72) - crate::tuning::midi_to_hz(60)).abs() < 0.1);
+        assert!(
+            (gated_note_frequency(&mut voices, 72) - crate::tuning::midi_to_hz(60)).abs() < 0.1
+        );
     }
 
     #[test]
@@ -2299,7 +2321,7 @@ mod tests {
             });
         }
         process_frames(&mut voices, 1_000);
-        let before = gated_note_frequency(&voices, 72);
+        let before = gated_note_frequency(&mut voices, 72);
         assert!(before > crate::tuning::midi_to_hz(60));
         assert!(before < crate::tuning::midi_to_hz(72));
 
@@ -2308,10 +2330,10 @@ mod tests {
             velocity: 1.0,
         });
 
-        let after = gated_note_frequency(&voices, 72);
+        let after = gated_note_frequency(&mut voices, 72);
         assert!((after - before).abs() < 0.001);
         process_frames(&mut voices, 1);
-        assert!(gated_note_frequency(&voices, 72) > after);
+        assert!(gated_note_frequency(&mut voices, 72) > after);
     }
 
     #[test]
@@ -2346,6 +2368,7 @@ mod tests {
         assert!((tuning[2] - 16.0 / 3.0).abs() < 0.001);
         assert_eq!(tuning[3], 16.0);
         assert!((tuning.iter().sum::<f32>()).abs() < 0.001);
+        voices.update_oscillator_controls();
         let frequencies = voices[0].oscillators().osc1_frequency_hz().to_array();
         let center = crate::tuning::midi_to_hz(60);
         assert!(frequencies[0] < center);
@@ -2427,10 +2450,10 @@ mod tests {
 
         assert!(!voices[0].has_pending_note(0));
         assert!(voices.active_notes().iter().all(|note| note == 72));
-        let start = gated_note_frequency(&voices, 72);
+        let start = gated_note_frequency(&mut voices, 72);
         assert!((start - crate::tuning::midi_to_hz(60)).abs() < 0.1);
         process_frames(&mut voices, 1_000);
-        let progressed = gated_note_frequency(&voices, 72);
+        let progressed = gated_note_frequency(&mut voices, 72);
         assert!(progressed > start);
         assert!(progressed < crate::tuning::midi_to_hz(72));
     }
@@ -2605,6 +2628,7 @@ mod tests {
         for lane in 0..4 {
             assert!(!voices[0].has_pending_note(lane));
         }
+        voices.update_oscillator_controls();
         let frequencies = voices[0].oscillators().osc1_frequency_hz().to_array();
         let center = crate::tuning::midi_to_hz(60);
         assert!(frequencies[0] < center);
@@ -2645,6 +2669,7 @@ mod tests {
         let age = voices[0].lanes().age(0);
         let before = voices[0].oscillators().osc1_frequency_hz().to_array();
         voices.handle_control(ControlMessage::edit_param(ParamId::UnisonDetune, 12.0));
+        voices.update_oscillator_controls();
         let after = voices[0].oscillators().osc1_frequency_hz().to_array();
         assert_eq!(voices[0].lanes().age(0), age);
         assert!(after[0] < before[0]);
@@ -2767,6 +2792,7 @@ mod tests {
         }
 
         assert_eq!(voices.iter().len(), VOICE_PACKS);
+        voices.update_oscillator_controls();
         let block = &voices[0];
         assert_eq!(block.lanes().gates_array(), [true, true, true, true]);
         assert_eq!(block.lanes().notes_array(), [60, 64, 67, 72]);
@@ -3346,7 +3372,7 @@ mod tests {
         let (_block_idx, _lane) =
             find_gated_note(&voices, 72).expect("note 72 should be gated after C5 press");
 
-        let freq_after_trigger = gated_note_frequency(&voices, 72);
+        let freq_after_trigger = gated_note_frequency(&mut voices, 72);
         let freq_c3 = crate::tuning::midi_to_hz(48u8);
         let freq_c5 = crate::tuning::midi_to_hz(72u8);
 
@@ -3358,7 +3384,7 @@ mod tests {
         // Advance ~57 % through the 4.0 s, 24-semitone FixedRate glide.
         process_frames(&mut voices, 100_000);
 
-        let freq_after_many = gated_note_frequency(&voices, 72);
+        let freq_after_many = gated_note_frequency(&mut voices, 72);
 
         assert!(
             freq_after_many > freq_after_trigger,

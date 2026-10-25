@@ -175,7 +175,7 @@ wait for multi-unit recordings.
 
 ## References
 
-- Current slop state: synth-core/src/dsp/analog_oscillator.rs
+- Current slop state: synth-core/src/dsp/oscillator/analog_oscillator.rs
 - Existing Rev2 behavior plan: plans/REV2_OSCILLATOR_PARITY_PLAN.md
 - Sequential Prophet Rev2 User's Guide:
   <https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf>

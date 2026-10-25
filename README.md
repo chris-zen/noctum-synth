@@ -25,6 +25,7 @@ voice counts and form factors, one shared engine.
 
 ## Project structure
 
+- `synth-research` — oscillator experiments, ideal reference, and comparison metrics; depends on core
 - `synth-core` — portable `#![no_std]` DSP & Synth library (voice engine, effects, MIDI codec)
 - `synth-app` — desktop development harness
 - `synth-tools` — host-side perf, measurement, and wavetable tooling

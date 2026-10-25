@@ -866,7 +866,8 @@ mod tests {
                     });
                 }
                 let shape = decoded.expect("shape-mod NRPN must reach the app");
-                let actual_duty = synth_core::dsp::analog_oscillator::pulse_width_from_shape(shape);
+                let actual_duty =
+                    synth_core::dsp::oscillator::analog_oscillator::pulse_width_from_shape(shape);
                 assert!(
                     (actual_duty - duty).abs() < 0.02,
                     "{oscillator:?}: {actual_duty} vs {duty}"

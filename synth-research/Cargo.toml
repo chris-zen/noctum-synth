@@ -1,0 +1,20 @@
+[package]
+name = "synth-research"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Offline oscillator experiments, reference models, and comparison metrics"
+
+[features]
+default = ["wide-4"]
+wide-1 = ["synth-core/wide-1"]
+wide-4 = ["synth-core/wide-4"]
+wide-8 = ["synth-core/wide-8"]
+fast-math = ["synth-core/fast-math"]
+oscillator-polyblep = ["synth-core/oscillator-polyblep"]
+profiling = ["synth-core/profiling"]
+
+[dependencies]
+synth-core = { path = "../synth-core", default-features = false, features = ["osc-all", "filter-all", "serde"] }
+libm = "0.2"

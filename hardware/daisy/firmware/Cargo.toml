@@ -2,6 +2,7 @@
 name = "noctum-micro"
 version = "0.1.0"
 publish = false
+default-run = "noctum-micro"
 edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
@@ -59,7 +60,6 @@ bench = false
 [[bin]]
 name = "bench-dsp"
 path = "src/bin/bench-dsp.rs"
-required-features = ["audio-profiling"]
 test = false
 bench = false
 

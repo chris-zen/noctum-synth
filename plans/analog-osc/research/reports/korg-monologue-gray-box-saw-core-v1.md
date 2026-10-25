@@ -115,8 +115,8 @@ status the evidence does not support.
 
 ```bash
 python3 plans/analog-osc/research/scripts/fit_gray_box_oscillator.py
-cargo test -p synth-core --features oscillator-research gray_box --lib
-RUST_MIN_STACK=16777216 cargo test -p synth-core --features oscillator-research --test analog_osc_research
+cargo test -p synth-research gray_box --lib
+RUST_MIN_STACK=16777216 cargo test -p synth-research --test analog_osc_research
 cargo run --release -p synth-tools --bin analog_osc_research -- --list
 cargo run --release -p synth-tools --bin analog_osc_research -- \
   --model korg-monologue-gray-box-saw-core-v1 --waveform saw \

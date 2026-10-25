@@ -153,7 +153,7 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     has_rendered_audio: bool,
     sequencer_feedback: heapless::Deque<SequencerFeedback, 32>,
     oscillator_engine: OscillatorEngineType,
-    blep_method: crate::dsp::SawMethod,
+    blep_method: crate::dsp::BandlimitingMethod,
     wavetable_bank: BankId,
 }
 
@@ -1007,7 +1007,7 @@ where
         self.voice_pool.set_oscillator_engine(engine);
     }
 
-    pub fn set_blep_method(&mut self, method: crate::dsp::SawMethod) {
+    pub fn set_blep_method(&mut self, method: crate::dsp::BandlimitingMethod) {
         if self.blep_method == method {
             return;
         }
@@ -1220,11 +1220,11 @@ where
     }
 }
 
-const fn default_blep_method() -> crate::dsp::SawMethod {
+const fn default_blep_method() -> crate::dsp::BandlimitingMethod {
     #[cfg(feature = "oscillator-polyblep")]
-    return crate::dsp::SawMethod::PolyBlep;
+    return crate::dsp::BandlimitingMethod::PolyBlep;
     #[cfg(not(feature = "oscillator-polyblep"))]
-    crate::dsp::SawMethod::Blep
+    crate::dsp::BandlimitingMethod::Blep
 }
 
 #[cfg(test)]

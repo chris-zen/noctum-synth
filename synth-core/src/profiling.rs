@@ -6,11 +6,19 @@
 //! Sample-path call sites use [`profiler_begin!`] / [`profiler_end!`] so the
 //! profiler calls compile out when the `profiling` feature is disabled while
 //! stage expressions remain type-checked.
+//!
+//! Measurement scopes and build modes are documented in
+//! `hardware/daisy/firmware/PERFORMANCE.md`.
 
 #[cfg(not(feature = "profiling"))]
 use core::marker::PhantomData;
 
 use crate::control_clock::ControlClock;
+
+/// Whether this build contains profiling hooks, even with an unprofiled context.
+/// Use this when labeling benchmark results; `RenderContext::unprofiled()` alone
+/// does not establish that profiling was compiled out.
+pub const PROFILING_ENABLED: bool = cfg!(feature = "profiling");
 
 /// Individually measurable stages of the per-sample synthesis path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,9 +102,11 @@ pub trait RenderProfiler {
 
 /// Per-sample render channel for optional profiling.
 ///
-/// When the `profiling` feature is disabled this is a ZST and [`begin`] /
-/// [`end`] compile to nothing. Prefer [`profiler_begin!`] / [`profiler_end!`]
-/// at call sites so stage expressions are also cfg-stripped.
+/// The control clock is present in every build. Disabling the `profiling`
+/// feature removes the profiler reference and all begin/end measurement work.
+/// With the feature enabled, an unprofiled context records nothing but may
+/// retain profiler checks and affect code generation. Prefer [`profiler_begin!`]
+/// / [`profiler_end!`] at call sites so measurement work is cfg-stripped.
 ///
 /// Use [`create_render_context!`] for unprofiled paths (engine, tests, tools).
 pub struct RenderContext<'a> {

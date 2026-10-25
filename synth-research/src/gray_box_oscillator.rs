@@ -1,12 +1,17 @@
 //! Bounded scalar saw-core relaxation oscillator for Plan 12 research.
 
-use super::Waveform;
-use super::analog_oscillator::{polyblamp2_triangle, pulse_width_from_shape};
-use super::blep::{table_blep_post_step_correction_lane, table_points_per_side_lane};
-use super::oscillator_research::{
+use synth_core::{
+    dsp::{
+        Waveform,
+        oscillator::analog_oscillator::{polyblamp2_triangle, pulse_width_from_shape},
+        oscillator::blep::{table_blep_post_step_correction_lane, table_points_per_side_lane},
+    },
+    math::WideF32,
+};
+
+use crate::registry::{
     ResearchError, ResearchParameterDescriptor, ResearchParameterScale, ResearchRenderCase,
 };
-use crate::math::WideF32;
 
 const BLEP_SAMPLES: usize = 4;
 const MAX_STATE_EVENTS_PER_SAMPLE: u8 = 2;
@@ -488,7 +493,7 @@ impl GrayBoxOscillator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dsp::gray_box_profile::KORG_MONOLOGUE_GRAY_BOX_V1;
+    use crate::gray_box_profile::KORG_MONOLOGUE_GRAY_BOX_V1;
 
     fn oscillator(frequency_hz: f32) -> GrayBoxOscillator {
         let mut oscillator = GrayBoxOscillator::new(&KORG_MONOLOGUE_GRAY_BOX_V1, 48_000.0);

@@ -48,7 +48,7 @@ wiring remains pending.
 ## Current state and limitation
 
 The private OscillatorKernel trait in
-synth-core/src/dsp/analog_oscillator.rs already allows a typed kernel to provide
+synth-core/src/dsp/oscillator/analog_oscillator.rs already allows a typed kernel to provide
 saw, pulse, triangle, per-sample preparation, and transition behavior.
 EngineOscillator is selected statically by a Cargo feature, while
 RuntimeOscillatorKernel chooses table BLEP or PolyBLEP for analysis.
@@ -288,8 +288,8 @@ That broader patch-owned work is outside this research audition architecture.
 
 ## References
 
-- Current typed kernel seam: synth-core/src/dsp/analog_oscillator.rs
-- Existing immutable bank pattern: synth-core/src/dsp/wavetable.rs
+- Current typed kernel seam: synth-core/src/dsp/oscillator/analog_oscillator.rs
+- Existing immutable bank pattern: synth-core/src/dsp/oscillator/wavetable.rs
 - Minimal playable research layer and raw filter:
   plans/analog-osc/04-desktop-audition-and-pass-through-filter.md
 - Existing platform constraints: docs/src/hardware/daisy.md
