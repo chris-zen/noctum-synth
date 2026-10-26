@@ -8,6 +8,7 @@
 mod array_reg;
 mod register;
 mod vectorised;
+mod wide_f32;
 
 pub use array_reg::ArrayReg;
 pub use register::{FloatRegister, IntRegister, Register};
