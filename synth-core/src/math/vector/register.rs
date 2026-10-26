@@ -49,6 +49,8 @@ pub trait FloatRegister: Register<Scalar = f32> + Div<Output = Self> + Neg<Outpu
 pub trait IntRegister: Register<Scalar = i16> {
     fn saturating_add(self, other: Self) -> Self;
     fn saturating_sub(self, other: Self) -> Self;
-    /// Q15 fixed-point product rounded to nearest, saturating at `i16::MAX`.
+    /// Q15 fixed-point product, `(a * b) / 2^15` rounded to nearest with halves
+    /// rounding up (towards positive infinity). Only `i16::MIN * i16::MIN`
+    /// leaves the range, and saturates to `i16::MAX`.
     fn mul_q15(self, other: Self) -> Self;
 }

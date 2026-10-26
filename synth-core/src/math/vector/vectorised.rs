@@ -344,6 +344,20 @@ mod tests {
     }
 
     #[test]
+    fn int_ops_are_bit_identical_across_widths() {
+        let reference = int_battery::<1, 16>();
+        assert_eq!(int_battery::<2, 8>(), reference);
+        assert_eq!(int_battery::<4, 4>(), reference);
+        assert_eq!(int_battery::<8, 2>(), reference);
+        assert_eq!(int_battery::<16, 1>(), reference);
+    }
+
+    #[test]
+    fn int_compare_select_min_max_follow_the_logical_order() {
+        at_every_width!(check_int_ordering);
+    }
+
+    #[test]
     fn map_registers_visits_each_register_once() {
         let v = Vectorised::<ArrayReg<f32, 4>, 4>::from_fn(|i| i as f32);
         let mut visits = 0;
@@ -495,6 +509,60 @@ mod tests {
         let v = Vectorised::<ArrayReg<i16, W>, N>::from_fn(|i| 30_000 + i as i16);
         let expected = (0..LEN as i16).fold(0i16, |sum, i| sum.wrapping_add(30_000 + i));
         assert_eq!(v.reduce_add(), expected);
+    }
+
+    fn int_inputs() -> ([i16; LEN], [i16; LEN]) {
+        let a = core::array::from_fn(|i| {
+            [i16::MIN, -20_000, -1, 0, 1, 20_000, i16::MAX, 16_384][i % 8]
+        });
+        let b = core::array::from_fn(|i| {
+            [1, i16::MAX, i16::MIN, -16_384, 3, -7, i16::MIN, 16_384][(i + 3) % 8]
+        });
+        (a, b)
+    }
+
+    fn int_battery<const W: usize, const N: usize>() -> [i16; LEN * 9] {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<i16, W>, N>;
+        let (a, b) = int_inputs();
+        let (a, b) = (V::<W, N>::load(&a), V::<W, N>::load(&b));
+        let results = [
+            a + b,
+            a - b,
+            a * b,
+            a.saturating_add(b),
+            a.saturating_sub(b),
+            a.mul_q15(b),
+            a.abs(),
+            a.min(b),
+            V::select(a.lt(b), a, b),
+        ];
+        let mut out = [0; LEN * 9];
+        for (row, result) in results.iter().enumerate() {
+            result.store(&mut out[row * LEN..(row + 1) * LEN]);
+        }
+        out
+    }
+
+    fn check_int_ordering<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<i16, W>, N>;
+        let (a, b) = int_inputs();
+        let (va, vb) = (V::<W, N>::load(&a), V::<W, N>::load(&b));
+        let lt = va.lt(vb);
+        let picked = V::select(lt, va, vb);
+        for i in 0..LEN {
+            assert_eq!(va.min(vb).lane(i), a[i].min(b[i]), "W={W} min {i}");
+            assert_eq!(va.max(vb).lane(i), a[i].max(b[i]), "W={W} max {i}");
+            assert_eq!(
+                picked.lane(i),
+                if a[i] < b[i] { a[i] } else { b[i] },
+                "W={W} select {i}"
+            );
+            assert_eq!(
+                va.clamp(V::splat(-100), V::splat(100)).lane(i),
+                a[i].clamp(-100, 100),
+                "W={W} clamp {i}"
+            );
+        }
     }
 
     fn check_int_ops<const W: usize, const N: usize>() {

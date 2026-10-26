@@ -189,3 +189,147 @@ impl<const W: usize> IntRegister for ArrayReg<i16, W> {
         }))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::math::vector::{ArrayReg, IntRegister, Register};
+
+    type Reg = ArrayReg<i16, 2>;
+
+    const EDGES: [i16; 16] = [
+        i16::MIN,
+        i16::MIN + 1,
+        -16_385,
+        -16_384,
+        -16_383,
+        -2,
+        -1,
+        0,
+        1,
+        2,
+        16_383,
+        16_384,
+        16_385,
+        i16::MAX - 1,
+        i16::MAX,
+        255,
+    ];
+
+    #[test]
+    fn wrapping_operators_match_i32_arithmetic_truncated_to_i16() {
+        for (a, b) in value_pairs() {
+            let (ra, rb) = (Reg::splat(a), Reg::splat(b));
+            assert_eq!(
+                (ra + rb).into_array()[0],
+                (i32::from(a) + i32::from(b)) as i16
+            );
+            assert_eq!(
+                (ra - rb).into_array()[0],
+                (i32::from(a) - i32::from(b)) as i16
+            );
+            assert_eq!(
+                (ra * rb).into_array()[0],
+                (i32::from(a) * i32::from(b)) as i16
+            );
+        }
+    }
+
+    #[test]
+    fn saturating_add_and_sub_clamp_to_the_i16_range() {
+        for (a, b) in value_pairs() {
+            let (ra, rb) = (Reg::splat(a), Reg::splat(b));
+            assert_eq!(
+                ra.saturating_add(rb).into_array()[0],
+                clamp_i16(i32::from(a) + i32::from(b))
+            );
+            assert_eq!(
+                ra.saturating_sub(rb).into_array()[0],
+                clamp_i16(i32::from(a) - i32::from(b))
+            );
+        }
+    }
+
+    #[test]
+    fn q15_multiply_rounds_halves_up_and_saturates() {
+        for (a, b) in value_pairs() {
+            let got = Reg::splat(a).mul_q15(Reg::splat(b)).into_array()[0];
+            assert_eq!(got, q15_reference(a, b), "{a} * {b}");
+        }
+    }
+
+    #[test]
+    fn q15_multiply_known_values() {
+        let q = |a: i16, b: i16| Reg::splat(a).mul_q15(Reg::splat(b)).into_array()[0];
+        assert_eq!(q(16_384, 16_384), 8_192); // 0.5 * 0.5 = 0.25
+        assert_eq!(q(i16::MIN, i16::MIN), i16::MAX); // -1 * -1 saturates just below 1
+        assert_eq!(q(i16::MIN, i16::MAX), -32_767);
+        assert_eq!(q(1, 16_384), 1); // +0.5 of an LSB rounds up
+        assert_eq!(q(-1, 16_384), 0); // -0.5 of an LSB rounds up, towards zero
+        assert_eq!(q(1, 16_383), 0);
+        assert_eq!(q(-1, 16_383), 0);
+        assert_eq!(q(12_345, 0), 0);
+        assert_eq!(q(i16::MAX, i16::MAX), 32_766);
+    }
+
+    #[test]
+    fn q15_multiply_is_commutative() {
+        for (a, b) in value_pairs() {
+            let ab = Reg::splat(a).mul_q15(Reg::splat(b));
+            let ba = Reg::splat(b).mul_q15(Reg::splat(a));
+            assert_eq!(ab, ba, "{a} * {b}");
+        }
+    }
+
+    #[test]
+    fn lanes_are_independent() {
+        let a = Reg::from_fn(|i| [i16::MAX, i16::MIN][i]);
+        let b = Reg::from_fn(|i| [1, -1][i]);
+        assert_eq!((a + b).into_array(), [i16::MIN, i16::MAX]);
+        assert_eq!(a.saturating_add(b).into_array(), [i16::MAX, i16::MIN]);
+        assert_eq!(
+            a.saturating_sub(b).into_array(),
+            [i16::MAX - 1, i16::MIN + 1]
+        );
+        assert_eq!(a.abs().into_array(), [i16::MAX, i16::MIN]);
+        assert_eq!(a.min(b).into_array(), [1, i16::MIN]);
+        assert_eq!(a.max(b).into_array(), [i16::MAX, -1]);
+        assert_eq!(a.reduce_add(), -1);
+    }
+
+    #[test]
+    fn abs_wraps_at_the_most_negative_value() {
+        assert_eq!(Reg::splat(i16::MIN).abs().into_array(), [i16::MIN; 2]);
+        assert_eq!(Reg::splat(i16::MIN + 1).abs().into_array(), [i16::MAX; 2]);
+        assert_eq!(Reg::splat(-5).abs().into_array(), [5; 2]);
+    }
+
+    #[test]
+    fn compare_and_select_pick_per_lane() {
+        let a = Reg::from_fn(|i| [3, 9][i]);
+        let b = Reg::from_fn(|i| [5, 5][i]);
+        let picked = Reg::select(a.lt(b), a, b);
+        assert_eq!(picked.into_array(), [3, 5]);
+        assert_eq!(a.lt(a), [false, false]);
+        assert_eq!(Reg::splat(i16::MIN).lt(Reg::splat(i16::MAX)), [true, true]);
+    }
+
+    fn value_pairs() -> impl Iterator<Item = (i16, i16)> {
+        let grid = (i16::MIN..=i16::MAX).step_by(997);
+        let values: [i16; EDGES.len()] = EDGES;
+        let all = values.into_iter().chain(grid);
+        all.clone()
+            .flat_map(move |a| all.clone().map(move |b| (a, b)))
+    }
+
+    fn clamp_i16(value: i32) -> i16 {
+        value.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16
+    }
+
+    /// Exact in `f64`: the product has at most 31 bits and the scale is a power of two.
+    fn q15_reference(a: i16, b: i16) -> i16 {
+        let exact = f64::from(a) * f64::from(b) / 32_768.0;
+        (exact + 0.5)
+            .floor()
+            .clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+    }
+}
