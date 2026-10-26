@@ -11,6 +11,29 @@ use crate::math::vector::register::{FloatRegister, IntRegister, Register};
 ///
 /// `N` is the register count, not the element count; target aliases derive it
 /// from the wanted length (see the vectorisation plan in `plans/vectorisation/`).
+///
+/// A vector with no registers does not compile, whether its length is read or
+/// it is built:
+///
+/// ```compile_fail,E0080
+/// use synth_core::math::vector::{ArrayReg, Vectorised};
+///
+/// const _: usize = Vectorised::<ArrayReg<f32, 4>, 0>::LEN;
+/// ```
+///
+/// ```compile_fail,E0080
+/// use synth_core::math::vector::{ArrayReg, Vectorised};
+///
+/// let _ = Vectorised::<ArrayReg<f32, 4>, 0>::splat(0.0);
+/// ```
+///
+/// Operations without a counterpart for the scalar type are not available on it:
+///
+/// ```compile_fail,E0599
+/// use synth_core::math::vector::{ArrayReg, Vectorised};
+///
+/// let _ = Vectorised::<ArrayReg<i16, 2>, 8>::splat(1).floor();
+/// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vectorised<R: Register, const N: usize>([R; N]);
 
@@ -18,19 +41,26 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
     /// Number of registers.
     pub const REGISTERS: usize = N;
     /// Number of logical scalar elements.
-    pub const LEN: usize = N * R::LANES;
+    ///
+    /// Evaluating it (directly, or through any constructor) rejects a type with
+    /// no registers or a register with no lanes at compile time.
+    pub const LEN: usize = {
+        assert!(N > 0, "a vectorised type needs at least one register");
+        assert!(R::LANES > 0, "a register needs at least one lane");
+        N * R::LANES
+    };
     pub const ZERO: Self = Self([R::ZERO; N]);
 
     #[inline]
     pub fn splat(value: R::Scalar) -> Self {
-        const { assert!(N > 0, "a vectorised type needs at least one register") };
+        let _ = Self::LEN;
         Self([R::splat(value); N])
     }
 
     /// Builds the vector from a function of the logical element index.
     #[inline]
     pub fn from_fn(mut f: impl FnMut(usize) -> R::Scalar) -> Self {
-        const { assert!(N > 0, "a vectorised type needs at least one register") };
+        let _ = Self::LEN;
         Self(core::array::from_fn(|register| {
             R::from_fn(|lane| f(register * R::LANES + lane))
         }))
@@ -115,7 +145,7 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
     /// register width at the rounding level; integer results do not.
     #[inline]
     pub fn reduce_add(self) -> R::Scalar {
-        const { assert!(N > 0, "a vectorised type needs at least one register") };
+        let _ = Self::LEN;
         self.0
             .iter()
             .skip(1)

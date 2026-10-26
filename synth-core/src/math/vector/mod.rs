@@ -5,11 +5,13 @@
 //! chooses, not by the width of the SIMD register underneath. See
 //! `plans/vectorisation/README.md` for the design and the integration roadmap.
 
+mod aliases;
 mod array_reg;
 mod register;
 mod vectorised;
 mod wide_f32;
 
+pub use aliases::{F32Reg, F32x16, I16Reg, I16x16, regs_for};
 pub use array_reg::ArrayReg;
 pub use register::{FloatRegister, IntRegister, Register};
 pub use vectorised::{VMask, Vectorised};
