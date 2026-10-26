@@ -3687,17 +3687,18 @@ mod tests {
         patch.lfos[0].depth = 0.5;
         patch.lfos[0].destination = ModDestination::FilterCutoff;
 
+        let second_lane = 1.min(WideF32::LANES - 1);
         for divisor in [1, 4] {
             let (mut block, modulation) = divided_block(&patch, divisor);
             block.note_on(0, 60, 1.0, false);
-            block.note_on(1, 67, 0.7, false);
+            block.note_on(second_lane, 67, 0.7, false);
 
             let mut driver = VoiceDriver::new(48_000.0);
             driver.apply_voice_patch(&patch);
             driver.refresh_lfo_engines();
             driver.set_control_rate(48_000.0 / divisor as f32);
             driver.note_on(0, 60, 1.0, false);
-            driver.note_on(1, 67, 0.7, false);
+            driver.note_on(second_lane, 67, 0.7, false);
             let mut stage = ShaperStage::new(48_000.0);
             stage.set_poles(patch.filter.poles);
 
