@@ -36,6 +36,7 @@ pub fn param_knob_f32(
     param_knob_f32_offset(ui, label, value, range, reset_value, 0.0, param, engine);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn param_knob_f32_offset(
     ui: &mut egui::Ui,
     label: &str,
@@ -117,6 +118,7 @@ fn param_knob_f32_offset_inner(
     edited || response.changed()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn param_knob_f32_custom(
     ui: &mut egui::Ui,
     label: impl Fn() -> String,
@@ -205,6 +207,7 @@ pub fn param_knob_shape_mod(
     });
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn linked_param_knob_f32_custom(
     ui: &mut egui::Ui,
     label: impl Fn() -> String,
@@ -284,6 +287,7 @@ pub fn param_knob_bipolar(
     param_knob_f32(ui, label, value, -1.0..=1.0, reset_value, param, engine);
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn param_knob_log_hz(
     ui: &mut egui::Ui,
     label: &str,
@@ -813,8 +817,6 @@ fn format_knob_value(min: f32, max: f32) -> impl Fn(f32) -> String + 'static {
             format!("{value:+.2}")
         } else if max >= 16.0 {
             format!("{value:.0}")
-        } else if max > 2.0 {
-            format!("{value:.2}")
         } else {
             format!("{value:.2}")
         }
@@ -979,6 +981,7 @@ fn shape_mod_knob_drag_id(param: ParamId) -> egui::Id {
     egui::Id::new(format!("knob_shape_mod_drag_{param:?}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn knob_value_edit(
     ui: &mut egui::Ui,
     edit_id: egui::Id,

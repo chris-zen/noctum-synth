@@ -112,10 +112,8 @@ impl NonlinearPhaseOscillator {
         };
         self.n_real = rp.len().min(MAX_REAL);
         self.n_complex = cp.len().min(MAX_COMPLEX);
-        for i in 0..self.n_real {
-            self.rz[i] = rp[i];
-            self.rc[i] = rr[i];
-        }
+        self.rz[..self.n_real].copy_from_slice(&rp[..self.n_real]);
+        self.rc[..self.n_real].copy_from_slice(&rr[..self.n_real]);
         for i in 0..self.n_complex {
             let zre = cp[i][0];
             let zim = cp[i][1];

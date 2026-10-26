@@ -390,6 +390,7 @@ impl ControllerEncoder {
         );
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn modulation(
         &mut self,
         channel: u8,

@@ -1074,9 +1074,11 @@ mod tests {
 
     #[test]
     fn gated_and_polyphonic_positions_are_independent_per_layer() {
-        let mut state = SequencerViewState::default();
-        state.cursor = [42, 63];
-        state.gated_position = [7, 15];
+        let state = SequencerViewState {
+            cursor: [42, 63],
+            gated_position: [7, 15],
+            ..Default::default()
+        };
         assert_eq!(state.position(LayerId::A, SequencerType::Polyphonic), 42);
         assert_eq!(state.position(LayerId::B, SequencerType::Polyphonic), 63);
         assert_eq!(state.position(LayerId::A, SequencerType::Gated), 7);

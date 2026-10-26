@@ -219,6 +219,7 @@ fn resolve_bulk_banks(
     Ok(None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn retrieve_single(
     midi_out: &mut MidiOutputHandle,
     midi_in: &MidiInputHandle,
@@ -284,11 +285,11 @@ fn retrieve_banks_to_file(
     output: &str,
 ) -> Result<(), String> {
     let output_path = Path::new(output);
-    if let Some(parent) = output_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
-        }
+    if let Some(parent) = output_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
     }
 
     let temp_path = temp_output_path(output_path);
@@ -372,11 +373,11 @@ fn compare_files(left_path: &str, right_path: &str) -> Result<ExitCode, String> 
 
 fn write_output_file(path: &str, bytes: &[u8]) -> Result<(), String> {
     let path = Path::new(path);
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)
-                .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("failed to create {}: {error}", parent.display()))?;
     }
     fs::write(path, bytes)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))?;

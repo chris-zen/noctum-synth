@@ -99,7 +99,7 @@ pub(crate) fn oscillators_module(
                                 "Rate".into()
                             }
                         },
-                        |val| format_glide_display(val),
+                        format_glide_display,
                         &mut layer.osc1.glide,
                         0.0..=1.0,
                         0.0,
@@ -367,7 +367,7 @@ pub(crate) fn oscillators_module(
                                 "Rate".into()
                             }
                         },
-                        |val| format_glide_display(val),
+                        format_glide_display,
                         &mut layer.osc2.glide,
                         0.0..=1.0,
                         0.0,

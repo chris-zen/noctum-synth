@@ -472,6 +472,7 @@ fn profile_is_valid(profile: &WavetableProfile) -> bool {
     }
     let mut expected_offset = 0usize;
     let mut previous_limit = u16::MAX;
+    #[allow(clippy::needless_range_loop)]
     for mip in 0..WAVETABLE_MIP_COUNT {
         let limit = profile.mip_harmonic_limits[mip];
         let length = usize::from(profile.mip_table_lengths[mip]);

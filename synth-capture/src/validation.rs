@@ -80,12 +80,12 @@ pub fn validate_take(input: ValidationInput<'_>) -> Result<SignalMetrics, Valida
             }
         }
         CaseKind::Stimulated => {
-            if let Some(floor) = input.peak_floor_dbfs {
-                if 20.0 * metrics.peak.log10() < floor {
-                    return Err(ValidationError::Failed(format!(
-                        "stimulated peak too low (floor {floor:.2} dBFS)"
-                    )));
-                }
+            if let Some(floor) = input.peak_floor_dbfs
+                && 20.0 * metrics.peak.log10() < floor
+            {
+                return Err(ValidationError::Failed(format!(
+                    "stimulated peak too low (floor {floor:.2} dBFS)"
+                )));
             }
             let floor = input.rms_floor_dbfs.unwrap_or(-48.0);
             if (input.peak_floor_dbfs.is_none() || input.rms_floor_dbfs.is_some()) && rms_db < floor

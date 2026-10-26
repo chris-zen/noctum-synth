@@ -279,7 +279,7 @@ impl OscillatorEngines {
     }
 
     /// Requested engine selection; becomes audible at the next control update.
-    pub const fn selected(&self) -> OscillatorEngineType {
+    pub const fn requested(&self) -> OscillatorEngineType {
         self.requested
     }
 
@@ -559,7 +559,7 @@ mod tests {
             engine.update_control(None, &OscillatorModulation::default(), &mut context);
         }
         owner.select(OscillatorEngineType::Wavetable);
-        assert_eq!(owner.selected(), OscillatorEngineType::Wavetable);
+        assert_eq!(owner.requested(), OscillatorEngineType::Wavetable);
         for _ in 0..32 {
             assert_eq!(
                 owner.render_audio(&mut context).audio,

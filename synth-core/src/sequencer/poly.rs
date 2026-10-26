@@ -212,10 +212,8 @@ impl PolySequencer {
     }
 
     pub(crate) fn replace_step(&mut self, step: u8, value: PolyStep) {
-        if self.playback.replace_step(usize::from(step), value) {
-            if self.is_active() {
-                self.refresh_active_release();
-            }
+        if self.playback.replace_step(usize::from(step), value) && self.is_active() {
+            self.refresh_active_release();
         }
     }
 
@@ -328,6 +326,7 @@ impl PolySequencer {
         self.last_step = Some(step_index as u8);
         let next_index = self.next_effective_step(step_index);
         let next_ties = self.playback.tie_masks[next_index];
+        #[allow(clippy::needless_range_loop)]
         for lane in 0..6 {
             let packed = step[lane];
             let velocity = packed_velocity(packed);
@@ -404,8 +403,10 @@ mod tests {
 
     #[test]
     fn split_edits_preserve_inactive_lane_fields_in_packed_playback() {
-        let mut sequence = LayerSequence::default();
-        sequence.sequencer_type = SequencerType::Polyphonic;
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Polyphonic,
+            ..Default::default()
+        };
         sequence.poly.steps[0].lanes[0] = PolyLaneStep {
             note: PolyNote::Note(37),
             velocity: PolyVelocity::Rest,
@@ -713,11 +714,13 @@ mod tests {
 
     #[test]
     fn leading_tie_and_empty_sequence_never_create_notes() {
-        for sequence in [patch(&[lane_step(tie())]), {
-            let mut empty = LayerSequence::default();
-            empty.sequencer_type = SequencerType::Polyphonic;
-            empty
-        }] {
+        for sequence in [
+            patch(&[lane_step(tie())]),
+            LayerSequence {
+                sequencer_type: SequencerType::Polyphonic,
+                ..Default::default()
+            },
+        ] {
             let mut engine = started(&sequence);
             let PolyEvent::Step(event) = engine.advance().unwrap() else {
                 panic!()
@@ -735,7 +738,7 @@ mod tests {
         for _ in 0..10 {
             let _ = engine.advance();
         }
-        assert_eq!(engine.apply_sequence(&second)[0], true);
+        assert!(engine.apply_sequence(&second)[0]);
         assert!(engine.is_active());
         for _ in 0..39 {
             assert_eq!(engine.advance(), None);
@@ -805,8 +808,10 @@ mod tests {
     }
 
     fn patch(steps: &[PolyStep]) -> LayerSequence {
-        let mut patch = LayerSequence::default();
-        patch.sequencer_type = SequencerType::Polyphonic;
+        let mut patch = LayerSequence {
+            sequencer_type: SequencerType::Polyphonic,
+            ..Default::default()
+        };
         for (index, step) in steps.iter().copied().enumerate() {
             patch.poly.steps[index] = step;
         }

@@ -52,11 +52,11 @@ impl AuxEnv {
     }
 
     pub fn advance_smoothers(&mut self) {
-        self.velocity_amount.next();
+        self.velocity_amount.render_audio();
     }
 
     pub fn next_signal(&mut self, velocities: WideF32, aux_amount: WideF32) -> (WideF32, WideF32) {
-        let aux_env = self.envelope.next();
+        let aux_env = self.envelope.render_audio();
         let velocity_amount = self.velocity_amount.value();
         let aux_velocity_scale =
             WideF32::splat(1.0 - velocity_amount) + velocities * WideF32::splat(velocity_amount);
@@ -131,7 +131,7 @@ impl AuxEnv {
 
     #[cfg(test)]
     pub(crate) fn envelope_next(&mut self) -> WideF32 {
-        self.envelope.next()
+        self.envelope.render_audio()
     }
 
     #[cfg(test)]

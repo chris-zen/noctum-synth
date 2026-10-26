@@ -1,5 +1,7 @@
 //! Generated normalized TPT prewarp coefficients for the embedded backend.
 
+#![allow(clippy::excessive_precision)]
+
 pub(super) const MAX_NORMALIZED_CUTOFF: f32 = 0.45;
 
 #[rustfmt::skip]

@@ -300,7 +300,7 @@ mod tests {
 
     #[test]
     fn conversions_roundtrip() {
-        let a: f32 = 2.718;
+        let a: f32 = core::f32::consts::E;
         let x: F32 = a.into();
         let b: f32 = x.into();
         assert_eq!(a, b);
@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn abs_floor_round() {
         assert_eq!(F32(-3.5).abs().0, 3.5);
-        assert_eq!(F32(3.14).floor().0, 3.0);
+        assert_eq!(F32(core::f32::consts::PI).floor().0, 3.0);
         assert_eq!(F32(3.7).round().0, 4.0);
         assert_eq!(F32(-3.7).round().0, -4.0);
     }

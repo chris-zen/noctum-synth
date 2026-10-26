@@ -127,8 +127,8 @@ impl FilterControl {
         resonance_mod: WideF32,
         audio_mod: WideF32,
     ) -> FilterDrive {
-        let env_amount = self.env_amount.next();
-        let env_velocity_amount = self.env_velocity_amount.next();
+        let env_amount = self.env_amount.render_audio();
+        let env_velocity_amount = self.env_velocity_amount.render_audio();
         let mut drive = self.settings.resolve(&FilterModulation {
             note,
             filter_env,

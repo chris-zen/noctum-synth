@@ -35,8 +35,8 @@ pub(super) fn bank(id: BankId) -> WavetableBank {
 struct AlignedBytes<const BYTES: usize>([u8; BYTES]);
 
 fn samples<const BYTES: usize>(bytes: &'static AlignedBytes<BYTES>) -> &'static [f32] {
-    assert!(cfg!(target_endian = "little"));
-    assert!(BYTES % core::mem::size_of::<f32>() == 0);
+    const _: () = assert!(cfg!(target_endian = "little"));
+    assert!(BYTES.is_multiple_of(core::mem::size_of::<f32>()));
     // AlignedBytes guarantees f32 alignment; every f32 bit pattern is valid.
     unsafe {
         core::slice::from_raw_parts(

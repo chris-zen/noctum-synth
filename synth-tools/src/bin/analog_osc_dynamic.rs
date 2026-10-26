@@ -439,7 +439,7 @@ fn hash_samples(samples: &[f32]) -> u64 {
 }
 
 fn write_float_wav(path: &Path, sample_rate_hz: u32, samples: &[f32]) -> std::io::Result<()> {
-    let data_bytes = (samples.len() * size_of::<f32>()) as u32;
+    let data_bytes = std::mem::size_of_val(samples) as u32;
     let mut writer = BufWriter::new(File::create(path)?);
     writer.write_all(b"RIFF")?;
     writer.write_all(&(36 + data_bytes).to_le_bytes())?;
@@ -467,7 +467,9 @@ fn wavetable_bank() -> Result<WavetableBank, Box<dyn std::error::Error>> {
         return Err(format!("{} contains a partial f32", path.display()).into());
     }
     let samples = bytes
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         .collect::<Vec<_>>()
         .into_boxed_slice();

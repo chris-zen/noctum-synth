@@ -554,6 +554,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         (targets, len)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn update_unison_group(
         &mut self,
         pool: &mut VoicePool<PACKS>,
@@ -753,10 +754,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
             ParamId::KeyMode => {
                 self.key_mode = KeyMode::from_index(value as usize);
-                if self.unison.enabled {
-                    if let Some((note, velocity)) = self.pressed_keys.selected(self.key_mode) {
-                        self.update_unison_group(pool, note, velocity, false, false, None, false);
-                    }
+                if self.unison.enabled
+                    && let Some((note, velocity)) = self.pressed_keys.selected(self.key_mode)
+                {
+                    self.update_unison_group(pool, note, velocity, false, false, None, false);
                 }
                 return;
             }
@@ -1247,7 +1248,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     pub(crate) fn effects_and_volume(&mut self) -> (&mut EffectsState, f32) {
-        let program_volume = self.program_volume.next();
+        let program_volume = self.program_volume.render_audio();
         (&mut self.effects, program_volume)
     }
 
@@ -2861,15 +2862,12 @@ mod tests {
     #[test]
     fn physical_voices_use_the_rev2_pan_pattern() {
         let voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        for voice_index in 0..REV2_VOICE_PAN_POSITIONS.len() {
+        for (voice_index, &pan) in REV2_VOICE_PAN_POSITIONS.iter().enumerate() {
             let VoiceLocation {
                 block_index: block,
                 lane,
             } = AllocatedVoices::<{ crate::VOICE_PACKS }>::voice_location(voice_index);
-            assert_eq!(
-                voices[block].lanes().pan_positions_array()[lane],
-                REV2_VOICE_PAN_POSITIONS[voice_index]
-            );
+            assert_eq!(voices[block].lanes().pan_positions_array()[lane], pan);
         }
     }
 
@@ -3585,11 +3583,11 @@ mod tests {
         let mut saw_e = false;
         for _ in 0..4 {
             process_frames(&mut voices, step + 10);
-            if let Some(n) = voices.active_notes().iter().next() {
-                if n == 64 {
-                    saw_e = true;
-                    break;
-                }
+            if let Some(n) = voices.active_notes().iter().next()
+                && n == 64
+            {
+                saw_e = true;
+                break;
             }
         }
         assert!(
@@ -3741,7 +3739,7 @@ mod tests {
         // Advance through a cycle — should still have notes
         process_frames(&mut voices, step + 10);
         assert!(
-            voices.active_notes().len() > 0,
+            !voices.active_notes().is_empty(),
             "hold should keep arp running after release"
         );
     }
@@ -3774,7 +3772,7 @@ mod tests {
         voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 0.0));
         // Notes are still physically held and revoice polyphonically
         assert!(
-            voices.active_notes().len() > 0,
+            !voices.active_notes().is_empty(),
             "poly notes should play after arp disabled"
         );
 
@@ -3782,7 +3780,7 @@ mod tests {
         voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
         process_frames(&mut voices, 1);
         assert!(
-            voices.active_notes().len() > 0,
+            !voices.active_notes().is_empty(),
             "arp should restart with currently held keys"
         );
     }

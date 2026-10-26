@@ -858,10 +858,9 @@ mod tests {
                         if let MidiUpdate::Param {
                             param: id, value, ..
                         } = update
+                            && id == param
                         {
-                            if id == param {
-                                decoded = Some(value);
-                            }
+                            decoded = Some(value);
                         }
                     });
                 }

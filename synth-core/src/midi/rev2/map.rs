@@ -654,7 +654,7 @@ fn map_free_mod_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate))
 
 fn map_dedicated_mod_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate)) {
     let index = usize::from((number - NRPN_DEDICATED_MOD_START) / 2);
-    let parameter = if (number - NRPN_DEDICATED_MOD_START) % 2 == 0 {
+    let parameter = if (number - NRPN_DEDICATED_MOD_START).is_multiple_of(2) {
         ModulationParam::Amount(bipolar(raw, 254))
     } else {
         ModulationParam::Destination(ModDestination::from_index(usize::from(raw.min(52))))

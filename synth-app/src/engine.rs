@@ -262,6 +262,8 @@ impl SynthEngineView {
     }
 }
 
+// `Patch` is sent by value so the audio thread never frees a `Box`.
+#[allow(clippy::large_enum_variant)]
 pub enum AudioCommand {
     Control(ControlMessage),
     Program(Patch),
@@ -970,8 +972,10 @@ mod tests {
     #[test]
     fn program_load_queues_one_complete_program_command() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut patch = LayerPatch::default();
-        patch.unison_chord = ChordMemory::from_notes([60, 64, 67]);
+        let patch = LayerPatch {
+            unison_chord: ChordMemory::from_notes([60, 64, 67]),
+            ..Default::default()
+        };
         let program = Patch {
             layer_a: patch.clone(),
             ..Patch::default()

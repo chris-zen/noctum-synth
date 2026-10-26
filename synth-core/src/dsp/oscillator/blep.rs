@@ -210,7 +210,7 @@ pub fn blep_saw(phi: WideF32, dt: WideF32, method: BandlimitingMethod) -> WideF3
     }
 
     let points = table_points_per_side(dt);
-    out = out + table_blep_falling_correction(phi, dt, points);
+    out += table_blep_falling_correction(phi, dt, points);
 
     out
 }

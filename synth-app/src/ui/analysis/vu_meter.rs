@@ -21,22 +21,12 @@ const INPUT_RIGHT_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 205, 80);
 const OUTPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 205, 255);
 const OUTPUT_RIGHT_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 125, 255);
 
+#[derive(Default)]
 pub struct VuMeterState {
     pub input_l: ChannelMeter,
     pub input_r: ChannelMeter,
     pub output_l: ChannelMeter,
     pub output_r: ChannelMeter,
-}
-
-impl Default for VuMeterState {
-    fn default() -> Self {
-        Self {
-            input_l: ChannelMeter::default(),
-            input_r: ChannelMeter::default(),
-            output_l: ChannelMeter::default(),
-            output_r: ChannelMeter::default(),
-        }
-    }
 }
 
 impl VuMeterState {

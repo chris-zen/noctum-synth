@@ -107,7 +107,12 @@ fn main() {
     let mut corpus_peak = 0.0_f32;
     let mut corpus_callback_max_ns = 0_u128;
 
-    for (index, message) in bytes.chunks_exact(PROGRAM_DATA_SYSEX_LEN).enumerate() {
+    for (index, message) in bytes
+        .as_chunks::<PROGRAM_DATA_SYSEX_LEN>()
+        .0
+        .iter()
+        .enumerate()
+    {
         let decoded = decode::program_data(message)
             .unwrap_or_else(|error| panic!("program {index} failed decode: {error:?}"));
         assert_eq!(

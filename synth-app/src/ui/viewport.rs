@@ -138,10 +138,10 @@ impl GeometryTracker {
 
     fn capture(&mut self, ctx: &egui::Context) {
         self.restore.drive(ctx);
-        if let Some(geometry) = ctx.input(|input| WindowGeometry::from_viewport(input.viewport())) {
-            if self.restore.allows_capture(&geometry) {
-                self.snapshot = Some(geometry);
-            }
+        if let Some(geometry) = ctx.input(|input| WindowGeometry::from_viewport(input.viewport()))
+            && self.restore.allows_capture(&geometry)
+        {
+            self.snapshot = Some(geometry);
         }
     }
 

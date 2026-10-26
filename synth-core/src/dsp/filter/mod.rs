@@ -59,10 +59,12 @@ pub const SELF_OSC_PITCH_TUNING_CENTS: f32 = 133.0;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[derive(Default)]
 pub enum FilterType {
     /// Exact unity-gain path for raw oscillator audition.
     PassThrough,
     /// Existing Rev2-inspired distributed-Newton TPT model.
+    #[default]
     DistributedNewtonTpt,
     /// Rev2-inspired scalar-feedback TPT candidate (introduced in Phase 1).
     ScalarFeedbackTpt,
@@ -72,46 +74,6 @@ pub enum FilterType {
     HuovilainenLadder,
     /// Cascaded trapezoidal SVF reference (introduced in Phase 4).
     CascadedTptSvf,
-}
-
-impl Default for FilterType {
-    fn default() -> Self {
-        #[cfg(any(
-            feature = "filter-all",
-            all(not(feature = "filter-all"), feature = "filter-distributed-newton"),
-        ))]
-        {
-            Self::DistributedNewtonTpt
-        }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-scalar-feedback"))]
-        {
-            Self::ScalarFeedbackTpt
-        }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-gain-limited"))]
-        {
-            Self::GainLimitedTpt
-        }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-huovilainen"))]
-        {
-            Self::HuovilainenLadder
-        }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
-        {
-            Self::CascadedTptSvf
-        }
-        #[cfg(all(
-            not(feature = "filter-all"),
-            feature = "filter-pass-through",
-            not(feature = "filter-distributed-newton"),
-            not(feature = "filter-scalar-feedback"),
-            not(feature = "filter-gain-limited"),
-            not(feature = "filter-huovilainen"),
-            not(feature = "filter-cascaded-svf"),
-        ))]
-        {
-            Self::PassThrough
-        }
-    }
 }
 
 impl FilterType {
@@ -1326,6 +1288,7 @@ mod tests {
             .collect()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_sine_sweep(
         filter: &mut LadderFilter,
         cutoff: f32,

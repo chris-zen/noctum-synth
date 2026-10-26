@@ -371,6 +371,7 @@ fn build_output_stream(
         .map_err(|err| AudioError::Stream(err.to_string()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_input_stream<T, F>(
     device: &cpal::Device,
     config: &StreamConfig,

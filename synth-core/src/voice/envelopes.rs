@@ -55,7 +55,7 @@ impl VoiceEnvelopes {
     }
 
     pub(crate) fn next(&mut self) -> (WideF32, WideF32) {
-        (self.filter.next(), self.amp.next())
+        (self.filter.render_audio(), self.amp.render_audio())
     }
 
     pub(crate) fn trigger_lane(&mut self, lane: usize) {

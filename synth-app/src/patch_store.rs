@@ -325,8 +325,10 @@ mod tests {
             config_dir: root.clone(),
             patches_dir: root.clone(),
         };
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Stack;
+        let patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         let name = factory_patch_name(1, 1, "Init").unwrap();
         manager.write_patch(&name, &patch).unwrap();
         assert_eq!(

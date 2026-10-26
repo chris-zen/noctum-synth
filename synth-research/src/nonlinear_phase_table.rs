@@ -2,24 +2,24 @@
 // --mode emit-rust. Do not edit by hand.
 // BLEP-basis parallel first/second-order sections (impulse invariance).
 
-pub(crate) const NLP_ELLIPTIC5_REAL_POLES: &[f32] = &[4.8985941882e-01];
-pub(crate) const NLP_ELLIPTIC5_REAL_RESIDUES: &[f32] = &[-1.0966921630e+00];
+pub(crate) const NLP_ELLIPTIC5_REAL_POLES: &[f32] = &[4.898_594_3e-1];
+pub(crate) const NLP_ELLIPTIC5_REAL_RESIDUES: &[f32] = &[-1.096_692_2];
 pub(crate) const NLP_ELLIPTIC5_COMPLEX_POLES: &[[f32; 2]] = &[
-    [4.6845817020e-02, 5.7523689275e-01],
-    [-5.7100823342e-01, 5.9345284006e-01],
+    [4.684_581_6e-2, 5.752_369e-1],
+    [-5.710_082e-1, 5.934_528e-1],
 ];
 pub(crate) const NLP_ELLIPTIC5_COMPLEX_RESIDUES: &[[f32; 2]] = &[
-    [6.1288322937e-16, 3.6901923778e-01],
-    [4.8346081487e-02, -7.2323050185e-02],
+    [6.128_832_4e-16, 3.690_192_4e-1],
+    [4.834_608e-2, -7.232_305e-2],
 ];
 
-pub(crate) const NLP_BUTTER5_REAL_POLES: &[f32] = &[9.4780224842e-02];
-pub(crate) const NLP_BUTTER5_REAL_RESIDUES: &[f32] = &[-1.8944271910e+00];
+pub(crate) const NLP_BUTTER5_REAL_POLES: &[f32] = &[9.478_022e-2];
+pub(crate) const NLP_BUTTER5_REAL_RESIDUES: &[f32] = &[-1.894_427_2];
 pub(crate) const NLP_BUTTER5_COMPLEX_POLES: &[[f32; 2]] = &[
-    [2.7468176195e-02, 1.4608396617e-01],
-    [-2.9985606191e-01, 3.7842418472e-01],
+    [2.746_817_7e-2, 1.460_839_7e-1],
+    [-2.998_560_7e-1, 3.784_242e-1],
 ];
 pub(crate) const NLP_BUTTER5_COMPLEX_RESIDUES: &[[f32; 2]] = &[
-    [1.6460768322e-15, 1.3763819205e+00],
-    [4.4721359550e-01, 8.5976682524e-16],
+    [1.646_076_8e-15, 1.376_381_9],
+    [4.472_136e-1, 8.597_668e-16],
 ];

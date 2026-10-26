@@ -272,6 +272,8 @@ pub(crate) const LP_BLIT_PARAMETERS: [ResearchParameterDescriptor; 2] = [
     },
 ];
 
+// One source is alive at a time; boxing would only add indirection.
+#[allow(clippy::large_enum_variant)]
 enum RegisteredSource {
     Baseline(AnalogOscillator),
     TableBlep(AnalogOscillator),

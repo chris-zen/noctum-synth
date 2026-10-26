@@ -73,14 +73,11 @@ impl GainLimitedTpt {
     }
 
     fn reset_lane(&mut self, lane: usize) {
-        for state in self.z.iter_mut().chain(
-            [
-                &mut self.oversample_decimator_z,
-                &mut self.previous_output,
-                &mut self.smoothed_feedback,
-            ]
-            .into_iter(),
-        ) {
+        for state in self.z.iter_mut().chain([
+            &mut self.oversample_decimator_z,
+            &mut self.previous_output,
+            &mut self.smoothed_feedback,
+        ]) {
             let mut values = state.to_array();
             values[lane] = 0.0;
             *state = WideF32::new(values);
@@ -355,13 +352,7 @@ fn self_oscillation_amount(resonance_control: WideF32) -> WideF32 {
 #[inline(always)]
 fn self_oscillation_amount_scalar(resonance_control: f32) -> f32 {
     let amount = (resonance_control - SELF_OSC_RESONANCE_START) / (1.0 - SELF_OSC_RESONANCE_START);
-    if amount <= 0.0 {
-        0.0
-    } else if amount >= 1.0 {
-        1.0
-    } else {
-        amount
-    }
+    amount.clamp(0.0, 1.0)
 }
 
 fn self_oscillation_feedback(linear: WideF32, transition: WideF32) -> WideF32 {
@@ -601,6 +592,7 @@ mod tests {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sine_gain(
         filter_type: FilterType,
         sample_rate: f32,
@@ -691,7 +683,7 @@ mod tests {
         }
         match (first, last) {
             (Some(first), Some(last)) if crossings > 1 && last > first => {
-                (crossings - 1) as f32 * SAMPLE_RATE / (last - first) as f32
+                (crossings - 1) as f32 * SAMPLE_RATE / (last - first)
             }
             _ => 0.0,
         }
@@ -788,7 +780,12 @@ mod tests {
         engine.process_interleaved(&mut settle, 2);
         let mut interleaved = std::vec![0.0; FFT_SIZE * 2];
         engine.process_interleaved(&mut interleaved, 2);
-        let samples: Vec<f32> = interleaved.chunks_exact(2).map(|frame| frame[0]).collect();
+        let samples: Vec<f32> = interleaved
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|frame| frame[0])
+            .collect();
 
         let expected_bin = (cutoff_hz * FFT_SIZE as f32 / SAMPLE_RATE).round() as usize;
         let (fundamental_bin, fundamental_db) = analyzer_peak_near(&samples, expected_bin, 4);
@@ -832,7 +829,12 @@ mod tests {
         engine.process_interleaved(&mut settle, 2);
         let mut interleaved = std::vec![0.0; FFT_SIZE * 2];
         engine.process_interleaved(&mut interleaved, 2);
-        let samples: Vec<f32> = interleaved.chunks_exact(2).map(|frame| frame[0]).collect();
+        let samples: Vec<f32> = interleaved
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|frame| frame[0])
+            .collect();
         let min_bin = (20.0 * FFT_SIZE as f32 / SAMPLE_RATE).ceil() as usize;
         let max_bin = (20_000.0 * FFT_SIZE as f32 / SAMPLE_RATE).floor() as usize;
         match center_bin {
@@ -866,7 +868,7 @@ mod tests {
         engine.process_interleaved(&mut settle, 2);
         let mut output = std::vec![0.0; 4096 * 2];
         engine.process_interleaved(&mut output, 2);
-        let left = output.chunks_exact(2).map(|frame| frame[0]);
+        let left = output.as_chunks::<2>().0.iter().map(|frame| frame[0]);
         let mut peak = 0.0f32;
         let mut energy = 0.0f32;
         let mut clipped = 0usize;

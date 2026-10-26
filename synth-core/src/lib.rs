@@ -476,7 +476,7 @@ impl ControlMessage {
 pub const VOICE_COUNT: usize = 16;
 /// Number of [`VoiceBlock`] instances (`VOICE_COUNT / WideF32::LANES`).
 pub const VOICE_PACKS: usize = VOICE_COUNT / WideF32::LANES;
-const _: () = assert!(VOICE_COUNT % WideF32::LANES == 0);
+const _: () = assert!(VOICE_COUNT.is_multiple_of(WideF32::LANES));
 
 /// Default sample rate used when constructing DSP objects (44.1 kHz).
 pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;

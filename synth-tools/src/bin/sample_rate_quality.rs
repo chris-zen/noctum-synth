@@ -314,15 +314,11 @@ fn analyze(
     let nyquist_bin = length / 2;
     let bin_hz = sample_rate as f64 / length as f64;
     let mut harmonic_mask = vec![false; nyquist_bin + 1];
-    for bin in 0..=5.min(nyquist_bin) {
-        harmonic_mask[bin] = true;
-    }
+    harmonic_mask[..=5.min(nyquist_bin)].fill(true);
     let mut harmonic = fundamental_hz as f64;
     while harmonic < sample_rate as f64 * 0.5 {
         let center = (harmonic / bin_hz).round() as usize;
-        for bin in center.saturating_sub(5)..=(center + 5).min(nyquist_bin) {
-            harmonic_mask[bin] = true;
-        }
+        harmonic_mask[center.saturating_sub(5)..=(center + 5).min(nyquist_bin)].fill(true);
         harmonic += fundamental_hz as f64;
     }
 

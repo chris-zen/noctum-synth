@@ -337,8 +337,10 @@ fn unison_nrpn_uses_rev2_ranges_and_key_mode_order() {
 
 #[test]
 fn program_data_round_trips_documented_unison_fields() {
-    let mut patch = LayerPatch::default();
-    patch.unison_enabled = true;
+    let mut patch = LayerPatch {
+        unison_enabled: true,
+        ..Default::default()
+    };
     patch.unison_mode = crate::UnisonMode::Chord;
     patch.unison_detune = 12.0;
     patch.key_mode = crate::KeyMode::LastRetrigger;
@@ -370,8 +372,10 @@ fn program_data_encoder_round_trips_address_and_patch() {
 
 #[test]
 fn program_edit_buffer_round_trips_mode_and_split_point() {
-    let mut source = Patch::default();
-    source.mode = LayerMode::Stack;
+    let mut source = Patch {
+        mode: LayerMode::Stack,
+        ..Default::default()
+    };
     source.set_split_point(72);
     let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
 

@@ -20,10 +20,10 @@ pub(crate) fn module_panel(
 ) {
     let mut add_contents = Some(add_contents);
     module_panel_with_header(ui, title, 0.0, |part, ui| {
-        if matches!(part, ModulePanelPart::Contents) {
-            if let Some(add) = add_contents.take() {
-                add(ui);
-            }
+        if matches!(part, ModulePanelPart::Contents)
+            && let Some(add) = add_contents.take()
+        {
+            add(ui);
         }
     });
 }

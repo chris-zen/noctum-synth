@@ -437,9 +437,14 @@ pub fn estimate_frequency(
     }
     let mut peak_bin = first_bin;
     let mut peak_mag = magnitudes[first_bin];
-    for bin in first_bin..=last_bin {
-        if magnitudes[bin] > peak_mag {
-            peak_mag = magnitudes[bin];
+    for (bin, &mag) in magnitudes
+        .iter()
+        .enumerate()
+        .skip(first_bin)
+        .take(last_bin - first_bin + 1)
+    {
+        if mag > peak_mag {
+            peak_mag = mag;
             peak_bin = bin;
         }
     }
@@ -456,13 +461,16 @@ pub fn estimate_frequency(
     Ok((peak_bin as f64 + offset) * bin_hz)
 }
 
+/// Per-cycle waveforms, per-cycle frequencies, and the count of cycles rejected.
+type RobustCycleSet = (Vec<Vec<f32>>, Vec<f64>, usize);
+
 fn robust_cycle_set(
     samples: &[f32],
     sample_rate_hz: f64,
     phase_bins: usize,
     max_cycles: usize,
     expected_frequency: Option<f64>,
-) -> Result<(Vec<Vec<f32>>, Vec<f64>, usize), ExtractionError> {
+) -> Result<RobustCycleSet, ExtractionError> {
     let trim = ((sample_rate_hz * 0.25) as usize).min(samples.len() / 10);
     let end = if trim == 0 {
         samples.len()
@@ -722,6 +730,7 @@ fn ensure_project_complete(project: &CaptureProject) -> Result<(), ExtractionErr
     crate::extraction::ensure_project_complete(project)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn write_waveform_npz(
     path: &Path,
     median_cycles: &Array2<f32>,
@@ -866,8 +875,8 @@ fn peak_abs_f64(samples: &[f32]) -> f64 {
 }
 
 fn median_f32(samples: &[f32]) -> f64 {
-    let mut values: Vec<f64> = samples.iter().map(|sample| f64::from(*sample)).collect();
-    median_f64(&mut values)
+    let values: Vec<f64> = samples.iter().map(|sample| f64::from(*sample)).collect();
+    median_f64(&values)
 }
 
 fn median_f64(values: &[f64]) -> f64 {

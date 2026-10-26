@@ -298,7 +298,7 @@ pub fn show(
         ui.label("FFT:");
         for &size in &[1024, 2048, 4096, 8192] {
             if ui
-                .selectable_label(state.fft_size == size, &size.to_string())
+                .selectable_label(state.fft_size == size, size.to_string())
                 .clicked()
             {
                 state.fft_size = size;
@@ -309,7 +309,7 @@ pub fn show(
         ui.label("dB top:");
         for &db in &[48.0, 24.0, 12.0, 6.0, 0.0] {
             if ui
-                .selectable_label(state.db_top == db, &format!("+{:.0}", db))
+                .selectable_label(state.db_top == db, format!("+{:.0}", db))
                 .clicked()
             {
                 state.db_top = db;
@@ -611,7 +611,7 @@ fn compute_sine_probe_response(params: AnalysisParams, hash: u64) -> AnalysisRes
         .map(|count| count.get())
         .unwrap_or(1)
         .min(measured_bins.max(1));
-    let chunk_bins = (measured_bins + worker_count - 1) / worker_count;
+    let chunk_bins = measured_bins.div_ceil(worker_count);
 
     thread::scope(|scope| {
         let mut handles = Vec::new();
@@ -732,9 +732,9 @@ fn render_analysis_response(params: AnalysisParams, impulse_gain: f32) -> Vec<f3
     filter.reset();
 
     let mut impulse = vec![0.0f32; fft_size];
-    for sample_index in 0..fft_size {
+    for (sample_index, slot) in impulse.iter_mut().enumerate() {
         let input = if sample_index == 0 { impulse_gain } else { 0.0 };
-        impulse[sample_index] = process_analysis_sample(&mut filter, input, sr);
+        *slot = process_analysis_sample(&mut filter, input, sr);
     }
     impulse
 }
@@ -799,6 +799,7 @@ fn smooth_response(raw: &[f32], sample_rate: f32, fft_size: usize, db_floor: f32
     let octave_ratio = 2.0f32.powf(0.5 / SMOOTHING_FRACTIONAL_OCTAVE);
     let mut smoothed = raw.to_vec();
 
+    #[allow(clippy::needless_range_loop)]
     for bin in 1..raw.len() {
         let freq = bin as f32 * bin_hz;
         let lower_bin = ((freq / octave_ratio) / bin_hz).floor().max(1.0) as usize;

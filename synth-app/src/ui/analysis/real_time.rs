@@ -18,30 +18,20 @@ const STATUS_H: f32 = 24.0;
 // Shared enums
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SpectrumChannel {
+    #[default]
     Left,
     Right,
     Sum,
 }
 
-impl Default for SpectrumChannel {
-    fn default() -> Self {
-        Self::Left
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SignalSource {
     Input,
+    #[default]
     Output,
     InputAndOutput,
-}
-
-impl Default for SignalSource {
-    fn default() -> Self {
-        Self::Output
-    }
 }
 
 pub(crate) enum HoverStatus {

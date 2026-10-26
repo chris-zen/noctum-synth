@@ -105,6 +105,7 @@ impl MidiInputFlags {
         self.clock.store(clock, Ordering::Relaxed);
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn handle_message(
         &self,
         timestamp_micros: u64,
@@ -135,10 +136,10 @@ impl MidiInputFlags {
             if self.forward.load(Ordering::Relaxed) && mode != MidiClockMode::Master {
                 output.send_raw(message);
             }
-            if mode.receives_clock() {
-                if let Some(event) = event {
-                    control.midi_realtime(event);
-                }
+            if mode.receives_clock()
+                && let Some(event) = event
+            {
+                control.midi_realtime(event);
             }
             return;
         }
@@ -383,7 +384,7 @@ impl MidiOutputHandle {
             state.clear();
             return false;
         };
-        let Ok(connection) = midi_out.connect(&port, "noctum-midi-output") else {
+        let Ok(connection) = midi_out.connect(port, "noctum-midi-output") else {
             state.clear();
             return false;
         };
@@ -865,7 +866,7 @@ impl MidiInputManager {
         let clock_mode = self.clock_mode.clone();
         midi_in
             .connect(
-                &port,
+                port,
                 &format!("midi-in-{port_name}"),
                 move |timestamp, message, _| {
                     flags.handle_message(
@@ -1138,7 +1139,7 @@ fn send_changed_nrpn_messages(
     mut send: impl FnMut(&[u8; 3]) -> bool,
 ) -> bool {
     debug_assert_eq!(messages.len() % 4, 0);
-    for sequence in messages.chunks_exact(4) {
+    for sequence in messages.as_chunks::<4>().0 {
         debug_assert_eq!(sequence[0][1], 99);
         debug_assert_eq!(sequence[1][1], 98);
         debug_assert_eq!(sequence[2][1], 6);
@@ -1595,8 +1596,10 @@ mod tests {
     #[test]
     fn inbound_edit_buffer_updates_engine_and_ui_path() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut program = Patch::default();
-        program.mode = synth_core::LayerMode::Stack;
+        let mut program = Patch {
+            mode: synth_core::LayerMode::Stack,
+            ..Default::default()
+        };
         program.layer_a.filter.resonance = 1.0;
         program.layer_b.filter.resonance = 0.5;
         program.layer_a.sequence.sequencer_type = synth_core::SequencerType::Polyphonic;

@@ -17,7 +17,7 @@ struct BenchVoice {
 }
 
 fn main() {
-    assert!(
+    const _: () = assert!(
         !synth_core::profiling::PROFILING_ENABLED,
         "voice_block_perf requires core profiling compiled out for production timing"
     );

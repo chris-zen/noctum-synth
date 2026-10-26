@@ -151,6 +151,7 @@ impl AudioBaseline {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
     settings: &mut Settings,
@@ -553,43 +554,6 @@ fn truncated_selectable(
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn migration_normalizes_modes_not_exposed_by_each_clock_selector() {
-        let mut settings = Settings {
-            midi_clock_mode: MidiClockMode::SlaveNoStartStop,
-            midi_output_clock_mode: MidiClockMode::Master,
-            ..Settings::default()
-        };
-
-        settings.migrate_legacy_midi_port();
-
-        assert_eq!(settings.midi_clock_mode, MidiClockMode::Slave);
-        assert_eq!(settings.midi_output_clock_mode, MidiClockMode::Off);
-    }
-
-    #[test]
-    fn legacy_settings_default_missing_oscillator_ids() {
-        let mut value = serde_json::to_value(Settings::default()).unwrap();
-        let object = value.as_object_mut().unwrap();
-        object.remove("oscillator_engine_id");
-        object.remove("wavetable_bank_id");
-        object.remove("blep_method_id");
-
-        let settings: Settings = serde_json::from_value(value).unwrap();
-
-        assert_eq!(
-            settings.oscillator_engine_id,
-            OscillatorEngineType::default_engine().id()
-        );
-        assert_eq!(settings.wavetable_bank_id, BankId::ALL[0].0);
-        assert_eq!(settings.blep_method_id, None);
-    }
-}
-
 fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32, f32) {
     const SEPARATOR_WIDTH: f32 = 8.0;
     let gaps = spacing * 4.0;
@@ -602,6 +566,7 @@ fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32, f32) {
     (device, device, rate)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn audio_settings_panel(
     ui: &mut egui::Ui,
     width: f32,
@@ -842,4 +807,41 @@ fn default_oscillator_engine_id() -> String {
 
 fn default_wavetable_bank_id() -> String {
     BankId::ALL[0].0.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn migration_normalizes_modes_not_exposed_by_each_clock_selector() {
+        let mut settings = Settings {
+            midi_clock_mode: MidiClockMode::SlaveNoStartStop,
+            midi_output_clock_mode: MidiClockMode::Master,
+            ..Settings::default()
+        };
+
+        settings.migrate_legacy_midi_port();
+
+        assert_eq!(settings.midi_clock_mode, MidiClockMode::Slave);
+        assert_eq!(settings.midi_output_clock_mode, MidiClockMode::Off);
+    }
+
+    #[test]
+    fn legacy_settings_default_missing_oscillator_ids() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("oscillator_engine_id");
+        object.remove("wavetable_bank_id");
+        object.remove("blep_method_id");
+
+        let settings: Settings = serde_json::from_value(value).unwrap();
+
+        assert_eq!(
+            settings.oscillator_engine_id,
+            OscillatorEngineType::default_engine().id()
+        );
+        assert_eq!(settings.wavetable_bank_id, BankId::ALL[0].0);
+        assert_eq!(settings.blep_method_id, None);
+    }
 }

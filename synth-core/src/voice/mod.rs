@@ -674,7 +674,7 @@ impl VoiceDriver {
             + param_mod.env_all_amount)
             .clamp(WideF32::ZERO, WideF32::splat(1.0));
         self.aux_amount.set_target_lanes(aux_amount);
-        self.aux_amount.next();
+        self.aux_amount.render_audio();
         self.aux.advance_smoothers();
         let (aux_env, aux_signal) = self.aux.next_signal(velocities, self.aux_amount.value());
         let (filter_env, amp) = self.envelopes.next();
@@ -1958,9 +1958,11 @@ mod tests {
 
     #[test]
     fn direct_patch_application_sets_the_master_clock() {
-        let mut patch = LayerPatch::default();
-        patch.bpm = 90.0;
-        patch.clock_divide = ClockDivision::EighthTriplet;
+        let mut patch = LayerPatch {
+            bpm: 90.0,
+            clock_divide: ClockDivision::EighthTriplet,
+            ..Default::default()
+        };
         patch.lfos[0].clock_sync = true;
         patch.lfos[0].sync_division = LfoSyncDivision::StepTwoThirds;
 
@@ -3344,8 +3346,10 @@ mod tests {
         let (mut block, modulation) = test_block(48_000.0, &patch);
         block.note_on(0, 60, 1.0, false);
 
-        let mut performance = PerformanceModulation::default();
-        performance.breath = 1.0;
+        let mut performance = PerformanceModulation {
+            breath: 1.0,
+            ..Default::default()
+        };
         let mut ctx = crate::create_render_context!();
         block.next(performance, &modulation, &mut ctx);
         let modulated = block.configured_aux_attack_seconds(0);
@@ -3749,7 +3753,7 @@ mod tests {
             let (mut block, modulation) = divided_block(&patch, divisor);
             let mut clock = ControlClock::new(divisor);
             let mut previous = 0.0f32;
-            let mut count = 0;
+            let mut count: i32 = 0;
             for _ in 0..48_000 {
                 let mut ctx = control_clock_ctx(clock);
                 block.next(PerformanceModulation::default(), &modulation, &mut ctx);
@@ -3768,7 +3772,7 @@ mod tests {
         for divisor in [2, 4, 8] {
             let count = crossings(divisor);
             assert!(
-                (count as i32 - reference as i32).abs() <= 1,
+                (count - reference).abs() <= 1,
                 "divisor {divisor}: {count} vs {reference}"
             );
         }

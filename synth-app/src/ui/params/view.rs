@@ -31,6 +31,7 @@ use crate::{
 const WIDE_LAYOUT_MIN_WIDTH: f32 = 860.0;
 const MISC_PANEL_WIDTH: f32 = 100.0;
 
+#[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
     state: &mut ParamsState,

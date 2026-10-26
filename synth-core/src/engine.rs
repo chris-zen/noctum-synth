@@ -161,7 +161,7 @@ impl<const PACKS: usize, const FX_SAMPLES: usize>
     SynthEngineWithMemory<[f32; FX_SAMPLES], PACKS, 1>
 {
     const _VALID_INLINE_MEMORY: () = assert!(
-        FX_SAMPLES > 0 && FX_SAMPLES % 2 == 0,
+        FX_SAMPLES > 0 && FX_SAMPLES.is_multiple_of(2),
         "inline effects memory must contain equal stereo halves"
     );
 
@@ -191,10 +191,10 @@ where
         if memory_len % LAYERS != 0 {
             return Err(EngineInitError::UnevenLayerMemory);
         }
-        if (memory_len / LAYERS) % 2 != 0 {
+        if !(memory_len / LAYERS).is_multiple_of(2) {
             return Err(EngineInitError::InvalidStereoMemory);
         }
-        if LAYERS == 2 && (PACKS < 2 || PACKS % 2 != 0) {
+        if LAYERS == 2 && (PACKS < 2 || !PACKS.is_multiple_of(2)) {
             return Err(EngineInitError::UnevenVoiceRegions);
         }
         effects_memory.as_mut().fill(0.0);
@@ -1180,7 +1180,7 @@ where
         crate::profiler_begin!(ctx, RenderStage::MasterOutput);
         let (left, right) = self.output_limiter.next(mixed_left, mixed_right);
         self.transition.advance();
-        let gain = self.master_volume.next() * self.transition.gain;
+        let gain = self.master_volume.render_audio() * self.transition.gain;
         let output = (
             (left * gain).clamp(-1.0, 1.0),
             (right * gain).clamp(-1.0, 1.0),
@@ -1248,7 +1248,7 @@ mod tests {
         let mut sum = 0.0;
         let mut count = 0;
 
-        for frame in buffer.chunks_exact(2) {
+        for frame in buffer.as_chunks::<2>().0 {
             sum += frame[0] * frame[0];
             count += 1;
         }
@@ -1442,8 +1442,10 @@ mod tests {
 
     #[test]
     fn stack_and_split_use_fixed_disjoint_half_pool_regions() {
-        let mut stack_patch = Patch::default();
-        stack_patch.mode = LayerMode::Stack;
+        let stack_patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         let mut stack =
             SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
                 48_000.0, [0.0; 64],
@@ -1457,9 +1459,11 @@ mod tests {
         assert_eq!(stack.layer_active_voice_count(LayerId::B), 8);
         assert_eq!(stack.active_voice_count(), 16);
 
-        let mut split_patch = Patch::default();
-        split_patch.mode = LayerMode::Split;
-        split_patch.split_point = 60;
+        let split_patch = Patch {
+            mode: LayerMode::Split,
+            split_point: 60,
+            ..Default::default()
+        };
         let mut split =
             SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
                 48_000.0, [0.0; 64],
@@ -1540,9 +1544,11 @@ mod tests {
 
     #[test]
     fn note_off_uses_the_route_recorded_by_note_on() {
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Split;
-        patch.split_point = 60;
+        let patch = Patch {
+            mode: LayerMode::Split,
+            split_point: 60,
+            ..Default::default()
+        };
         let mut engine =
             SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
                 48_000.0, [0.0; 64],
@@ -1649,8 +1655,10 @@ mod tests {
         engine.note_on(60, 1.0);
         engine.process(&mut [0.0; 2]);
 
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Stack;
+        let patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         engine.apply_patch(&patch);
         assert_eq!(engine.playback_status().rendered_mask, 0b01);
 
@@ -1698,8 +1706,10 @@ mod tests {
 
     #[test]
     fn targeted_layer_parameters_remain_independent() {
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Stack;
+        let mut patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         patch.layer_a.program_volume = 0.2;
         patch.layer_b.program_volume = 0.8;
         let mut engine =
@@ -1754,8 +1764,10 @@ mod tests {
         assert!(current < 0.9);
         assert!(current > 0.0);
 
-        let mut patch = LayerPatch::default();
-        patch.program_volume = 0.0;
+        let patch = LayerPatch {
+            program_volume: 0.0,
+            ..Default::default()
+        };
         engine.apply_patch(&Patch {
             layer_a: patch,
             ..Patch::default()
@@ -1804,8 +1816,10 @@ mod tests {
 
     #[test]
     fn layer_unison_and_sustain_state_stays_inside_each_region() {
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Stack;
+        let mut patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         patch.layer_a.unison_enabled = true;
         patch.layer_a.unison_mode = crate::UnisonMode::V4;
         patch.layer_b.unison_enabled = false;
@@ -1828,8 +1842,10 @@ mod tests {
 
     #[test]
     fn external_clock_is_common_but_layer_divisions_remain_independent() {
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Stack;
+        let mut patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         patch.layer_a.bpm = 80.0;
         patch.layer_b.bpm = 120.0;
         patch.layer_a.clock_divide = ClockDivision::Quarter;
@@ -1882,8 +1898,10 @@ mod tests {
         assert!((engine.tempo_bpm() - 100.0).abs() < 0.01);
         engine.set_tempo_bpm(72.0);
         assert!((engine.tempo_bpm() - 100.0).abs() < 0.01);
-        let mut patch = LayerPatch::default();
-        patch.bpm = 60.0;
+        let patch = LayerPatch {
+            bpm: 60.0,
+            ..Default::default()
+        };
         engine.apply_patch(&Patch {
             layer_a: patch,
             ..Patch::default()
@@ -1967,8 +1985,10 @@ mod tests {
 
     #[test]
     fn poly_transport_is_layer_addressed_and_survives_program_content_swap() {
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Stack;
+        let mut patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         patch.layer_a.sequence.sequencer_type = SequencerType::Polyphonic;
         patch.layer_b.sequence.sequencer_type = SequencerType::Polyphonic;
         let mut engine =
@@ -1998,8 +2018,10 @@ mod tests {
 
     #[test]
     fn recording_commits_through_target_layer_patch_and_feedback() {
-        let mut patch = Patch::default();
-        patch.mode = LayerMode::Stack;
+        let mut patch = Patch {
+            mode: LayerMode::Stack,
+            ..Default::default()
+        };
         patch.layer_a.sequence.sequencer_type = SequencerType::Polyphonic;
         patch.layer_b.sequence.sequencer_type = SequencerType::Polyphonic;
         let mut engine =
@@ -2215,9 +2237,11 @@ mod tests {
         );
         assert_eq!(engine.clock_division(), ClockDivision::EighthTriplet);
 
-        let mut patch = LayerPatch::default();
-        patch.bpm = 87.0;
-        patch.clock_divide = ClockDivision::ThirtySecondTriplet;
+        let patch = LayerPatch {
+            bpm: 87.0,
+            clock_divide: ClockDivision::ThirtySecondTriplet,
+            ..Default::default()
+        };
         engine.apply_patch(&Patch {
             layer_a: patch,
             ..Patch::default()
@@ -2746,7 +2770,7 @@ mod tests {
             );
         }
 
-        for (idx, frame) in multichannel_buffer.chunks_exact(8).enumerate() {
+        for (idx, frame) in multichannel_buffer.as_chunks::<8>().0.iter().enumerate() {
             assert!(
                 frame
                     .iter()
@@ -3339,8 +3363,10 @@ mod tests {
     #[test]
     fn apply_patch_updates_engine_owned_parameters() {
         let mut engine = SynthEngine::<1, 64>::new(48_000.0);
-        let mut patch = LayerPatch::default();
-        patch.program_volume = 0.25;
+        let mut patch = LayerPatch {
+            program_volume: 0.25,
+            ..Default::default()
+        };
         patch.effects.enabled = true;
         patch.effects.mix = 0.75;
         engine.apply_patch(&Patch {

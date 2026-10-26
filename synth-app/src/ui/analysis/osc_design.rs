@@ -91,16 +91,11 @@ impl Default for OscillatorViewState {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum BandlimitingMethodConfig {
     PolyBlep,
+    #[default]
     Blep,
-}
-
-impl Default for BandlimitingMethodConfig {
-    fn default() -> Self {
-        Self::Blep
-    }
 }
 
 impl From<BandlimitingMethod> for BandlimitingMethodConfig {
@@ -309,7 +304,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     } else if state.live_mode && params_changed {
         // Throttle live re-renders while parameters are being changed.
         state.live_frame = state.live_frame.wrapping_add(1);
-        state.live_frame % 6 == 0
+        state.live_frame.is_multiple_of(6)
     } else {
         false
     };
@@ -402,7 +397,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
             ui.label("FFT:");
             for &size in &[1024, 2048, 4096, 8192] {
                 if ui
-                    .selectable_label(state.fft_size == size, &size.to_string())
+                    .selectable_label(state.fft_size == size, size.to_string())
                     .clicked()
                 {
                     state.fft_size = size;
@@ -413,7 +408,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
             ui.label("dB top:");
             for &db in &[12.0, 6.0, 0.0] {
                 if ui
-                    .selectable_label(state.db_top == db, &format!("+{:.0}", db))
+                    .selectable_label(state.db_top == db, format!("+{:.0}", db))
                     .clicked()
                 {
                     state.db_top = db;
@@ -586,7 +581,7 @@ fn run_fft(data: &[f32], state: &mut OscillatorViewState, fft_size: usize) {
                 2 => {
                     let a0 = 0.21557895;
                     let a1 = 0.41663158;
-                    let a2 = 0.277263158;
+                    let a2 = 0.277_263_16;
                     let a3 = 0.083578947;
                     let a4 = 0.006947368;
                     a0 - a1 * (TAU * index as f32 / (fft_size - 1) as f32).cos()
@@ -627,9 +622,9 @@ fn run_fft(data: &[f32], state: &mut OscillatorViewState, fft_size: usize) {
     let search_start = fund_bin.saturating_sub(2);
     let search_end = (fund_bin + 3).min(fft_size / 2);
     let mut fund_db = -200.0f32;
-    for bin in search_start..search_end {
-        if db_values[bin] > fund_db {
-            fund_db = db_values[bin];
+    for &value in &db_values[search_start..search_end] {
+        if value > fund_db {
+            fund_db = value;
         }
     }
     if fund_db > -80.0 {
@@ -697,21 +692,21 @@ fn draw_waveform(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     }
 
     // Drag-to-zoom
-    if response.drag_started_by(PointerButton::Primary) {
-        if let Some(pos) = response.hover_pos() {
-            if plot_rect.contains(pos) {
-                let nx = ((pos.x - plot_rect.left()) / plot_rect.width()).clamp(0.0, 1.0);
-                state.wave_drag_start = Some(nx);
-                state.wave_drag_end = None;
-                state.wave_dragging = true;
-            }
-        }
+    if response.drag_started_by(PointerButton::Primary)
+        && let Some(pos) = response.hover_pos()
+        && plot_rect.contains(pos)
+    {
+        let nx = ((pos.x - plot_rect.left()) / plot_rect.width()).clamp(0.0, 1.0);
+        state.wave_drag_start = Some(nx);
+        state.wave_drag_end = None;
+        state.wave_dragging = true;
     }
-    if state.wave_dragging && response.dragged_by(PointerButton::Primary) {
-        if let Some(pos) = response.hover_pos() {
-            let nx = ((pos.x - plot_rect.left()) / plot_rect.width()).clamp(0.0, 1.0);
-            state.wave_drag_end = Some(nx);
-        }
+    if state.wave_dragging
+        && response.dragged_by(PointerButton::Primary)
+        && let Some(pos) = response.hover_pos()
+    {
+        let nx = ((pos.x - plot_rect.left()) / plot_rect.width()).clamp(0.0, 1.0);
+        state.wave_drag_end = Some(nx);
     }
     let still_dragging = response.dragged_by(PointerButton::Primary);
     if state.wave_dragging && !still_dragging {
@@ -1021,8 +1016,10 @@ mod tests {
     #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
     #[test]
     fn render_oscillator_changes_samples_when_model_changes() {
-        let mut state = OscillatorViewState::default();
-        state.sample_rate = 96_000.0;
+        let mut state = OscillatorViewState {
+            sample_rate: 96_000.0,
+            ..Default::default()
+        };
         state.oscillator_engine = OscillatorEngineType::from_id("blep").unwrap();
         state.bandlimiting_method = BandlimitingMethod::Blep;
         render_oscillator(&mut state);
@@ -1056,8 +1053,10 @@ mod tests {
     #[cfg(feature = "osc-wavetable")]
     #[test]
     fn render_records_the_wavetable_range_warning_status() {
-        let mut state = OscillatorViewState::default();
-        state.sample_rate = 48_000.0;
+        let mut state = OscillatorViewState {
+            sample_rate: 48_000.0,
+            ..Default::default()
+        };
         state.oscillator_engine = OscillatorEngineType::Wavetable;
         state.wavetable_bank = BankId::Monologue;
         state.waveform = 3;

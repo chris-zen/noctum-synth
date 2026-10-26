@@ -438,7 +438,7 @@ pub(super) fn map_dedicated_mod_nrpn(number: u16, raw: u16, emit: &mut impl FnMu
     let Some(source) = DedicatedModSource::ALL.get(index) else {
         return;
     };
-    let parameter = if (number - NRPN_DEDICATED_MOD_START) % 2 == 0 {
+    let parameter = if (number - NRPN_DEDICATED_MOD_START).is_multiple_of(2) {
         ModulationParam::Amount(bipolar(raw, 254))
     } else {
         ModulationParam::Destination(p08_mod_destination(raw))

@@ -168,7 +168,7 @@ impl Lfo {
         }
     }
 
-    pub fn next(&mut self) -> WideF32 {
+    pub fn render_audio(&mut self) -> WideF32 {
         let raw = self.raw_output() * self.depth;
         let output = self.output.next_toward(raw);
         self.advance();
@@ -315,8 +315,8 @@ mod tests {
 
             for _ in 0..4096 {
                 assert_eq!(
-                    fast.next().to_array().map(f32::to_bits),
-                    reference.next().to_array().map(f32::to_bits),
+                    fast.render_audio().to_array().map(f32::to_bits),
+                    reference.render_audio().to_array().map(f32::to_bits),
                     "uniform fast path changed {waveform:?} output"
                 );
             }
@@ -331,10 +331,10 @@ mod tests {
         lfo.set_waveform(LfoWaveform::Triangle);
 
         let values = [
-            first_lane(lfo.next()),
-            first_lane(lfo.next()),
-            first_lane(lfo.next()),
-            first_lane(lfo.next()),
+            first_lane(lfo.render_audio()),
+            first_lane(lfo.render_audio()),
+            first_lane(lfo.render_audio()),
+            first_lane(lfo.render_audio()),
         ];
 
         assert_eq!(values, [0.0, 1.0, 0.0, -1.0]);
@@ -353,7 +353,7 @@ mod tests {
             lfo.set_waveform(waveform);
 
             for _ in 0..32 {
-                let value = first_lane(lfo.next());
+                let value = first_lane(lfo.render_audio());
                 assert!(
                     (0.0..=1.0).contains(&value),
                     "{waveform:?} produced {value}"
@@ -369,11 +369,11 @@ mod tests {
         lfo.set_depth(1.0);
         lfo.set_waveform(LfoWaveform::SampleAndHold);
 
-        let held = first_lane(lfo.next());
+        let held = first_lane(lfo.render_audio());
         for _ in 0..3 {
-            assert_eq!(first_lane(lfo.next()), held);
+            assert_eq!(first_lane(lfo.render_audio()), held);
         }
-        assert_ne!(first_lane(lfo.next()), held);
+        assert_ne!(first_lane(lfo.render_audio()), held);
     }
 
     #[test]
@@ -383,7 +383,7 @@ mod tests {
         lfo.set_depth(1.0);
 
         for _ in 0..44_100 {
-            let value = first_lane(lfo.next());
+            let value = first_lane(lfo.render_audio());
             assert!(value.is_finite());
             assert!((-1.0..=1.0).contains(&value));
         }
@@ -405,12 +405,12 @@ mod tests {
                 lfo.set_depth(1.0);
                 lfo.set_waveform(waveform);
 
-                let mut prev = first_lane(lfo.next());
+                let mut prev = first_lane(lfo.render_audio());
                 let mut max_diff: f32 = 0.0;
                 let cycles = (sample_rate / rate * 3.0) as usize;
 
                 for _ in 1..cycles {
-                    let value = first_lane(lfo.next());
+                    let value = first_lane(lfo.render_audio());
                     let diff = (value - prev).abs();
                     max_diff = max_diff.max(diff);
                     prev = value;
@@ -442,7 +442,7 @@ mod tests {
         lfo.set_depth(1.0);
         lfo.set_rate_hz_lanes(WideF32::new(core::array::from_fn(|lane| 1.0 + lane as f32)));
         for _ in 0..100 {
-            lfo.next();
+            lfo.render_audio();
         }
 
         for (lane, phase) in lfo.phase.to_array().into_iter().enumerate() {
@@ -467,7 +467,7 @@ mod tests {
         })));
         let mut output = WideF32::ZERO;
         for _ in 0..50 {
-            output = lfo.next();
+            output = lfo.render_audio();
         }
 
         let output = output.to_array();
@@ -485,7 +485,7 @@ mod tests {
         lfo.set_rate_hz_lanes(WideF32::new(core::array::from_fn(|lane| 1.0 + lane as f32)));
         lfo.set_sample_rate(2_000.0);
         for _ in 0..200 {
-            lfo.next();
+            lfo.render_audio();
         }
 
         for (lane, phase) in lfo.phase.to_array().into_iter().enumerate() {

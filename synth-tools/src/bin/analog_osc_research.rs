@@ -248,19 +248,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+type RenderOutput = (
+    ResearchRenderSummary,
+    Vec<f32>,
+    u128,
+    Vec<ModelParameterArtifact>,
+);
+
 fn render(
     id: ResearchModelId,
     case: ResearchRenderCase,
     parameters: &[(String, f32)],
-) -> Result<
-    (
-        ResearchRenderSummary,
-        Vec<f32>,
-        u128,
-        Vec<ModelParameterArtifact>,
-    ),
-    Box<dyn std::error::Error>,
-> {
+) -> Result<RenderOutput, Box<dyn std::error::Error>> {
     let mut model = if matches!(
         id,
         ResearchModelId::WavetableMonologue | ResearchModelId::WavetableProphet5
@@ -301,6 +300,7 @@ fn render(
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn artifact<'a>(
     summary: &'a ResearchRenderSummary,
     case_id: &'a str,
@@ -492,10 +492,10 @@ fn write_diagnostic_trace(
     for _ in 0..case.warmup_samples {
         let _ = model.next_sample();
     }
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() {
-            fs::create_dir_all(parent)?;
-        }
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
     }
     let mut output = BufWriter::new(File::create(path)?);
     writeln!(
@@ -625,16 +625,12 @@ fn spectrum_metrics(samples: &[f32], sample_rate_hz: f32, expected_hz: f32) -> S
         })
         .expect("non-empty fundamental search");
     let mut legal = vec![false; bins];
-    for bin in 0..=3.min(bins - 1) {
-        legal[bin] = true;
-    }
+    legal[..=3.min(bins - 1)].fill(true);
     let guard = 4usize;
     let mut harmonic = 1usize;
     while harmonic * fundamental_bin < bins {
         let center = harmonic * fundamental_bin;
-        for bin in center.saturating_sub(guard)..=(center + guard).min(bins - 1) {
-            legal[bin] = true;
-        }
+        legal[center.saturating_sub(guard)..=(center + guard).min(bins - 1)].fill(true);
         harmonic += 1;
     }
     let mut legal_power = 0.0_f64;

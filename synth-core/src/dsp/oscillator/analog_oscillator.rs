@@ -1545,7 +1545,7 @@ mod tests {
             let out = next_output(&mut osc);
             let arr = out.to_array();
             for &v in &arr {
-                assert!(v >= -1.02 && v <= 1.02, "output out of range: {v}");
+                assert!((-1.02..=1.02).contains(&v), "output out of range: {v}");
             }
         }
     }

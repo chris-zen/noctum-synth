@@ -68,14 +68,14 @@ impl ParameterSmoother {
         self.target
     }
 
-    pub fn next(&mut self) -> f32 {
+    pub fn render_audio(&mut self) -> f32 {
         self.advance_toward(self.target);
         self.current
     }
 
     pub fn next_toward(&mut self, target: f32) -> f32 {
         self.target = target;
-        self.next()
+        self.render_audio()
     }
 
     fn advance_toward(&mut self, target: f32) {
@@ -161,14 +161,14 @@ impl WideParameterSmoother {
         self.target
     }
 
-    pub fn next(&mut self) -> WideF32 {
+    pub fn render_audio(&mut self) -> WideF32 {
         self.advance_toward(self.target);
         self.current
     }
 
     pub fn next_toward(&mut self, target: WideF32) -> WideF32 {
         self.target = target;
-        self.next()
+        self.render_audio()
     }
 
     fn advance_toward(&mut self, target: WideF32) {
@@ -186,7 +186,7 @@ mod tests {
     fn snap_is_immediate() {
         let mut smoother = ParameterSmoother::new(0.0, 44_100.0, 0.005);
         smoother.snap(0.75);
-        assert_eq!(smoother.next(), 0.75);
+        assert_eq!(smoother.render_audio(), 0.75);
     }
 
     #[test]
@@ -194,7 +194,7 @@ mod tests {
         let mut smoother = ParameterSmoother::new(0.0, 44_100.0, 0.005);
         smoother.set_target(1.0);
         for _ in 0..10_000 {
-            smoother.next();
+            smoother.render_audio();
         }
         assert_eq!(smoother.value(), 1.0);
     }
@@ -204,7 +204,7 @@ mod tests {
         let mut smoother = ParameterSmoother::new(1.0, 44_100.0, 0.005);
         smoother.set_target(0.0);
         for _ in 0..10_000 {
-            smoother.next();
+            smoother.render_audio();
         }
         assert_eq!(smoother.value(), 0.0);
     }
@@ -223,7 +223,7 @@ mod tests {
         let mut smoother = WideParameterSmoother::new(0.0, 44_100.0, 0.005);
         smoother.snap_lane(0, 1.0);
         smoother.set_target_lane(1, 0.5);
-        let output = smoother.next();
+        let output = smoother.render_audio();
         assert!((output.to_array()[0] - 1.0).abs() < 1e-6);
         assert!(output.to_array()[1] > 0.0);
         assert!(output.to_array()[1] < 0.5);

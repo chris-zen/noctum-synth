@@ -49,10 +49,10 @@ pub fn compare_rev2_syx(
     right: &[u8],
     max_mismatches: usize,
 ) -> Result<SyxCompareReport, SyxCompareError> {
-    if left.len() % PROGRAM_DATA_SYSEX_LEN != 0 {
+    if !left.len().is_multiple_of(PROGRAM_DATA_SYSEX_LEN) {
         return Err(SyxCompareError::InvalidLeftLength { len: left.len() });
     }
-    if right.len() % PROGRAM_DATA_SYSEX_LEN != 0 {
+    if !right.len().is_multiple_of(PROGRAM_DATA_SYSEX_LEN) {
         return Err(SyxCompareError::InvalidRightLength { len: right.len() });
     }
 
@@ -231,8 +231,8 @@ mod tests {
         let mut left = Vec::new();
         left.extend_from_slice(&encode_slot(0, 0));
         let mut right = left.clone();
-        for offset in 10..20 {
-            right[offset] ^= 0x01;
+        for byte in &mut right[10..20] {
+            *byte ^= 0x01;
         }
         let report = compare_rev2_syx(&left, &right, 3).unwrap();
         assert_eq!(report.total_mismatched_bytes, 10);

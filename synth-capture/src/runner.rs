@@ -100,6 +100,7 @@ where
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn run_capture_with_reporter<T, M, A>(
     project: &mut CaptureProject,
     target: &mut T,
@@ -275,6 +276,7 @@ where
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_one_case<T, M, A>(
     project: &mut CaptureProject,
     target: &mut T,
@@ -312,6 +314,7 @@ where
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 fn capture_one_case_body<T, M, A>(
     project: &mut CaptureProject,
     target: &mut T,

@@ -140,11 +140,9 @@ impl ArpEngine {
                 }
             }
             ArpSustainMode::ArpHoldMom => {
-                if !pressed {
-                    if !self.params.hold {
-                        self.held_notes.clear();
-                        self.rebuild_sequence();
-                    }
+                if !pressed && !self.params.hold {
+                    self.held_notes.clear();
+                    self.rebuild_sequence();
                 }
             }
             ArpSustainMode::Sustain => {

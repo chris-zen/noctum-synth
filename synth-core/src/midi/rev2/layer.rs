@@ -162,7 +162,7 @@ impl<L: Layer> LayerDecoder<L> {
                     len += 1;
                 },
             );
-            for sequence in messages[..len].chunks_exact(4) {
+            for sequence in messages[..len].as_chunks::<4>().0 {
                 store_nrpn(raw, sequence, L::DATA_OFFSET);
             }
         });

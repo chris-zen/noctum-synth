@@ -1837,8 +1837,10 @@ mod tests {
 
     #[test]
     fn typed_clock_fields_round_trip_through_serde() {
-        let mut patch = LayerPatch::default();
-        patch.clock_divide = ClockDivision::SixteenthTriplet;
+        let mut patch = LayerPatch {
+            clock_divide: ClockDivision::SixteenthTriplet,
+            ..Default::default()
+        };
         patch.lfos[2].clock_sync = true;
         patch.lfos[2].sync_division = LfoSyncDivision::StepTwoThirds;
         let encoded = serde_json::to_value(&patch).unwrap();
@@ -1877,8 +1879,10 @@ mod tests {
 
     #[test]
     fn chord_memory_preserves_voicing_and_round_trips() {
-        let mut patch = LayerPatch::default();
-        patch.unison_mode = UnisonMode::Chord;
+        let mut patch = LayerPatch {
+            unison_mode: UnisonMode::Chord,
+            ..Default::default()
+        };
         patch.unison_chord = ChordMemory::from_notes([64, 67, 72]);
         assert_eq!(patch.unison_chord.intervals(), &[0, 3, 8]);
         let encoded = serde_json::to_value(&patch).unwrap();

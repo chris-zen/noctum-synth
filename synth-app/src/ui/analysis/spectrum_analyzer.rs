@@ -146,6 +146,7 @@ pub(crate) fn copy_channel(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fill_fft_from_captured(
     fft_state: &mut FftState,
     captured_in_l: &[f32],
@@ -221,6 +222,7 @@ pub(crate) fn fill_fft_from_live(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn process_fft_trace(
     samples: &[f32],
     latest_db: &mut [f32],
@@ -237,7 +239,7 @@ pub(crate) fn process_fft_trace(
             0 => 0.5 * (1.0 - phase.cos()),
             1 => 0.42 - 0.5 * phase.cos() + 0.08 * (2.0 * phase).cos(),
             2 => {
-                0.21557895 - 0.41663158 * phase.cos() + 0.277263158 * (2.0 * phase).cos()
+                0.21557895 - 0.41663158 * phase.cos() + 0.277_263_16 * (2.0 * phase).cos()
                     - 0.083578947 * (3.0 * phase).cos()
                     + 0.006947368 * (4.0 * phase).cos()
             }
@@ -338,7 +340,7 @@ pub(crate) fn draw_spectrum(
                 );
             }
         }
-    } else if state.frame_count % 4 == 0 {
+    } else if state.frame_count.is_multiple_of(4) {
         if state.complex_buf.len() != fft_size || state.fft.is_none() {
             state.complex_buf = vec![Complex32::new(0.0, 0.0); fft_size];
             let mut planner = FftPlanner::new();
@@ -439,7 +441,7 @@ pub(crate) fn draw_spectrum(
         ui.label("FFT:");
         for &size in &[1024, 2048, 4096] {
             if ui
-                .selectable_label(state.fft_size == size, &size.to_string())
+                .selectable_label(state.fft_size == size, size.to_string())
                 .clicked()
             {
                 state.fft_size = size;
@@ -451,7 +453,7 @@ pub(crate) fn draw_spectrum(
         ui.label("dB top:");
         for &db in &[48.0, 24.0, 12.0, 6.0, 0.0] {
             if ui
-                .selectable_label(state.db_top == db, &format!("+{:.0}", db))
+                .selectable_label(state.db_top == db, format!("+{:.0}", db))
                 .clicked()
             {
                 state.db_top = db;

@@ -105,7 +105,7 @@ impl Lanes {
         for (lane, lane_state) in self.lanes.iter().enumerate() {
             self.velocity.set_target_lane(lane, lane_state.velocity);
         }
-        self.velocity.next();
+        self.velocity.render_audio();
     }
 
     /// Returns each lane's MIDI note number as a wide float vector.

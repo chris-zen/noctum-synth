@@ -147,6 +147,7 @@ fn lookup_coefficient(
 
 #[inline(always)]
 #[cfg(any(test, feature = "fast-math"))]
+#[allow(clippy::excessive_precision)]
 fn low_cutoff_coefficient(normalized_cutoff: f32) -> f32 {
     let angle = core::f32::consts::PI * normalized_cutoff;
     angle

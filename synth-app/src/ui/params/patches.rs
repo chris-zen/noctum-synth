@@ -254,8 +254,7 @@ pub(crate) fn patch_control_bar(
                         ui.add_space(4.0);
                         let bank_id = egui::Id::new(PATCH_LOAD_BANK_FILTER_ID);
                         let mut selected_bank = ui.data_mut(|data| {
-                            data.get_temp_mut_or_default::<Option<usize>>(bank_id)
-                                .clone()
+                            *data.get_temp_mut_or_default::<Option<usize>>(bank_id)
                         });
                         ui.horizontal(|ui| {
                             let labels = ["All", "F1", "F2", "F3", "F4", "F5", "F6", "User"];
@@ -300,19 +299,15 @@ pub(crate) fn patch_control_bar(
                             egui::ScrollArea::vertical()
                                 .max_height(PATCH_LOAD_POPUP_HEIGHT)
                                 .show(ui, |ui| {
-                                    if selected_bank.is_none() {
-                                        if filter.is_empty() || filter.contains("reset") {
-                                            if ui
-                                                .selectable_label(false, PATCH_RESET_LABEL)
-                                                .clicked()
-                                            {
-                                                *patch = Patch::default();
-                                                *edit_layer = LayerId::A;
-                                                engine.load_program_respecting_mute(patch, muted);
-                                                patch_mgr.set_loaded_patch("", patch);
-                                                ui.close();
-                                            }
-                                        }
+                                    if selected_bank.is_none()
+                                        && (filter.is_empty() || filter.contains("reset"))
+                                        && ui.selectable_label(false, PATCH_RESET_LABEL).clicked()
+                                    {
+                                        *patch = Patch::default();
+                                        *edit_layer = LayerId::A;
+                                        engine.load_program_respecting_mute(patch, muted);
+                                        patch_mgr.set_loaded_patch("", patch);
+                                        ui.close();
                                     }
                                     for name in &patch_mgr.patch_names {
                                         if !filter.is_empty()

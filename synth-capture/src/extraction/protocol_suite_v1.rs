@@ -299,10 +299,9 @@ fn voice_variation_summary(cases: &[CaseSummary]) -> Value {
     for case in cases {
         if let (Some(note), Some(frequency)) =
             (case.midi_note, case.analysis["mean_frequency_hz"].as_f64())
+            && frequency > 0.0
         {
-            if frequency > 0.0 {
-                by_pitch.entry(note).or_default().push(frequency);
-            }
+            by_pitch.entry(note).or_default().push(frequency);
         }
     }
     let cents_by_pitch = by_pitch

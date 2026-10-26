@@ -45,7 +45,7 @@ impl WhiteNoise {
 
     /// Advances all lanes and returns 4 lanes of uniform white noise in
     /// `[-1, 1)`.
-    pub fn next(&mut self) -> WideF32 {
+    pub fn render_audio(&mut self) -> WideF32 {
         white_noise(&mut self.x1, &mut self.x2)
     }
 }
@@ -83,8 +83,14 @@ mod tests {
         let mut salt_zero = WhiteNoise::new_seeded(0);
         let mut salt_one = WhiteNoise::new_seeded(1);
 
-        let default_bits = default.next().to_array().map(f32::to_bits);
-        assert_eq!(default_bits, salt_zero.next().to_array().map(f32::to_bits));
-        assert_ne!(default_bits, salt_one.next().to_array().map(f32::to_bits));
+        let default_bits = default.render_audio().to_array().map(f32::to_bits);
+        assert_eq!(
+            default_bits,
+            salt_zero.render_audio().to_array().map(f32::to_bits)
+        );
+        assert_ne!(
+            default_bits,
+            salt_one.render_audio().to_array().map(f32::to_bits)
+        );
     }
 }

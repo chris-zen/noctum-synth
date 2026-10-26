@@ -69,25 +69,13 @@ pub struct AudioConfig {
     pub filter_type: FilterType,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct AppliedAudioConfig {
     pub sample_rate: u32,
     pub sample_rate_setting: Option<u32>,
     pub applying: bool,
     pub error: Option<String>,
     pub generation: u64,
-}
-
-impl Default for AppliedAudioConfig {
-    fn default() -> Self {
-        Self {
-            sample_rate: 0,
-            sample_rate_setting: None,
-            applying: false,
-            error: None,
-            generation: 0,
-        }
-    }
 }
 
 #[derive(Clone)]
@@ -167,7 +155,7 @@ fn run_audio_thread(
             last_good_config = effective_config(&initial, &info);
         }
         Err(err) => {
-            log_audio(&format!("Failed to start audio: {err}"));
+            log_audio(format!("Failed to start audio: {err}"));
             *applied.write() = AppliedAudioConfig {
                 applying: false,
                 error: Some(err),
@@ -180,7 +168,7 @@ fn run_audio_thread(
     loop {
         match request_rx.recv_timeout(RECONNECT_INTERVAL) {
             Ok(config) => {
-                log_audio(&format!(
+                log_audio(format!(
                     "Restarting audio ({})...",
                     describe_config(&config)
                 ));
@@ -205,7 +193,7 @@ fn run_audio_thread(
                                 last_good_config = effective_config(&config, &info);
                             }
                             Err(err) => {
-                                log_audio(&format!("Failed to apply audio config: {err}"));
+                                log_audio(format!("Failed to apply audio config: {err}"));
                                 engine_audio = rebind_audio_channels(&bridge);
                                 session_generation.fetch_add(1, Ordering::SeqCst);
                                 let rec = options(SessionMode::Recovery, true);
@@ -235,7 +223,7 @@ fn run_audio_thread(
                         }
                     }
                     Err(err) => {
-                        log_audio(&format!("Audio config probe failed: {err}"));
+                        log_audio(format!("Audio config probe failed: {err}"));
                         session_generation.fetch_add(1, Ordering::SeqCst);
                         let rec = options(SessionMode::Recovery, true);
                         match start_session(&host, engine_audio, &last_good_config, &rec) {
@@ -274,7 +262,7 @@ fn run_audio_thread(
                 loop {
                     match request_rx.recv_timeout(RECONNECT_INTERVAL) {
                         Ok(config) => {
-                            log_audio(&format!(
+                            log_audio(format!(
                                 "Reconfiguring while disconnected ({})...",
                                 describe_config(&config)
                             ));
@@ -304,7 +292,7 @@ fn run_audio_thread(
                                             break;
                                         }
                                         Err(err) => {
-                                            log_audio(&format!(
+                                            log_audio(format!(
                                                 "Reconfig failed while reconnecting: {err}"
                                             ));
                                             engine_audio = rebind_audio_channels(&bridge);
@@ -345,7 +333,7 @@ fn run_audio_thread(
                                     }
                                 }
                                 Err(err) => {
-                                    log_audio(&format!("Audio config probe failed: {err}"));
+                                    log_audio(format!("Audio config probe failed: {err}"));
                                     session_generation.fetch_add(1, Ordering::SeqCst);
                                     let rec = options(SessionMode::Recovery, true);
                                     match start_session(
@@ -532,7 +520,7 @@ fn build_session(
     let output = &probed.output;
     let output_name = device_name(&output.device);
 
-    log_audio(&format!(
+    log_audio(format!(
         "Configuring output \"{output_name}\" at {} Hz",
         probed.sample_rate
     ));
@@ -545,7 +533,7 @@ fn build_session(
     wait_for_device_settle();
 
     let (input_stream, input_consumer) = if let Some(filter) = config.input_device.as_deref() {
-        log_audio(&format!(
+        log_audio(format!(
             "Opening input \"{filter}\" at {} Hz",
             probed.sample_rate
         ));
@@ -573,7 +561,7 @@ fn build_session(
     )?;
     let output_stream = build_output_stream(
         &output.device,
-        output.config.clone(),
+        output.config,
         renderer,
         options.disconnected.clone(),
         options.session_generation.clone(),
@@ -598,15 +586,13 @@ fn build_session(
 
     match options.mode {
         SessionMode::Initial => {
-            log_audio(&format!("Audio session ready at {} Hz", probed.sample_rate))
+            log_audio(format!("Audio session ready at {} Hz", probed.sample_rate))
         }
-        SessionMode::Restart => log_audio(&format!(
+        SessionMode::Restart => log_audio(format!(
             "Audio restart complete at {} Hz",
             probed.sample_rate
         )),
-        SessionMode::Recovery => {
-            log_audio(&format!("Audio recovered at {} Hz", probed.sample_rate))
-        }
+        SessionMode::Recovery => log_audio(format!("Audio recovered at {} Hz", probed.sample_rate)),
     }
 
     Ok(AudioSession(input_stream, output_stream))
@@ -650,13 +636,13 @@ fn open_output(
 
     let device = match (filter, fallback_allowed) {
         (Some(filter), true) => find_device(&devices, filter).or_else(|| {
-            log_audio(&format!(
+            log_audio(format!(
                 "No audio output matching \"{filter}\"; falling back to system default"
             ));
             host.default_output_device()
         }),
         (Some(filter), false) => find_device(&devices, filter).or_else(|| {
-            log_audio(&format!(
+            log_audio(format!(
                 "Audio output \"{filter}\" not available — waiting for device"
             ));
             None
@@ -686,7 +672,7 @@ fn log_available_outputs(host: &cpal::Host) {
         .unwrap_or_default();
     log_audio("Available audio outputs:");
     for (index, device) in devices.iter().enumerate() {
-        log_audio(&format!("  [{index}] {}", device_name(device)));
+        log_audio(format!("  [{index}] {}", device_name(device)));
     }
 }
 
@@ -724,12 +710,12 @@ fn choose_output_config(
             if !verify_build || stream_builds(device, &config) {
                 return Some(config);
             }
-            log_audio(&format!(
+            log_audio(format!(
                 "Device advertises {rate} Hz but refused to switch to it \
                  (likely clock-locked); using device default"
             ));
         } else {
-            log_audio(&format!(
+            log_audio(format!(
                 "Requested sample rate {rate} Hz unsupported; using device default"
             ));
         }
@@ -766,7 +752,7 @@ fn choose_output_config(
 fn stream_builds(device: &cpal::Device, config: &SupportedStreamConfig) -> bool {
     device
         .build_output_stream(
-            config.clone().into(),
+            (*config).into(),
             |_data: &mut [f32], _info: &cpal::OutputCallbackInfo| {},
             |_err| {},
             Some(STREAM_BUILD_TIMEOUT),
@@ -788,7 +774,7 @@ fn build_output_stream(
             config.into(),
             move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| renderer.render(data),
             move |err| {
-                log_audio(&format!("output stream error: {err}"));
+                log_audio(format!("output stream error: {err}"));
                 if session_generation.load(Ordering::SeqCst) == my_gen {
                     disconnected.store(true, Ordering::SeqCst);
                 }
@@ -824,14 +810,14 @@ fn open_input(
         .unwrap_or_default();
 
     let Some(device) = find_device(&devices, filter) else {
-        log_audio(&format!(
+        log_audio(format!(
             "No audio input matching \"{filter}\"; input disabled"
         ));
         return None;
     };
 
     let Some(config) = choose_input_config(&device, sample_rate) else {
-        log_audio(&format!(
+        log_audio(format!(
             "Input \"{}\" cannot run at {sample_rate} Hz (must match output rate); input disabled",
             device_name(&device)
         ));
@@ -849,7 +835,7 @@ fn open_input(
     };
     let stream = build_input_stream(&device, config, capture, disconnected, session_generation)?;
 
-    log_audio(&format!(
+    log_audio(format!(
         "Input \"{}\" configured at {sample_rate} Hz, {}ch",
         device_name(&device),
         in_channels
@@ -883,7 +869,7 @@ fn build_input_stream(
             config.into(),
             move |data: &[f32], _info: &cpal::InputCallbackInfo| capture.capture(data),
             move |err| {
-                log_audio(&format!("input stream error: {err}"));
+                log_audio(format!("input stream error: {err}"));
                 if session_generation.load(Ordering::SeqCst) == my_gen {
                     disconnected.store(true, Ordering::SeqCst);
                 }
@@ -998,7 +984,7 @@ impl Renderer {
         .map_err(|error| format!("Invalid synth effects-memory layout: {error:?}"))?;
         engine.set_filter_oversampling(filter_oversampling);
         engine.set_filter_type(filter_type);
-        log_audio(&format!(
+        log_audio(format!(
             "Filter oversampling: {:?} ({}x)",
             filter_oversampling,
             filter_oversampling.factor(sample_rate)
@@ -1570,7 +1556,7 @@ mod tests {
 
         let frames = engine::MAX_AUDIO_BUF + 200;
         let mut output = vec![0.0_f32; frames * 2];
-        for (i, frame) in output.chunks_exact_mut(2).enumerate() {
+        for (i, frame) in output.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             let sample = (i as f32) * 0.001;
             frame[0] = sample;
             frame[1] = -sample;

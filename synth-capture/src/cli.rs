@@ -54,6 +54,7 @@ pub struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     Devices {
         #[arg(long, default_value_t = false)]

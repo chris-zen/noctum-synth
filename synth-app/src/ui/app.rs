@@ -83,15 +83,14 @@ impl App {
 
         let mut midi_inputs =
             MidiInputManager::new(engine.control.clone(), engine.control.midi_output());
-        if let Some(port) = midi_port {
-            if !config
+        if let Some(port) = midi_port
+            && !config
                 .settings
                 .midi_inputs
                 .iter()
                 .any(|entry| entry.port == port)
-            {
-                config.settings.midi_inputs.push(MidiInputEntry::new(port));
-            }
+        {
+            config.settings.midi_inputs.push(MidiInputEntry::new(port));
         }
         config.settings.migrate_legacy_midi_port();
         midi_inputs.sync(

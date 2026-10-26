@@ -294,9 +294,12 @@ impl ModulationExecutionPlan {
         dedicated_slots: [DedicatedModSlot; DedicatedModSource::COUNT],
         gated_destinations: [GatedDestination; GATED_TRACK_COUNT],
     ) -> Self {
-        let mut plan = Self::default();
-        plan.matrix_amounts =
-            core::array::from_fn(|index| WideF32::splat(matrix_slots[index].amount));
+        let mut plan = Self {
+            matrix_amounts: core::array::from_fn(|index| {
+                WideF32::splat(matrix_slots[index].amount)
+            }),
+            ..Default::default()
+        };
 
         for (index, depth) in lfo_base_depths.iter().enumerate() {
             if *depth != 0.0 {
@@ -400,16 +403,16 @@ impl ModulationExecutionPlan {
             }
         }
         for (track, destination) in gated_destinations.iter().copied().enumerate() {
-            if let Some(destination) = destination.modulation() {
-                if destination != ModDestination::Off {
-                    plan.add_route(CompiledModRoute {
-                        source: CompiledModSource::GatedDirect(track as u8),
-                        destination,
-                        amount: 1.0,
-                        osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
-                        matrix_slot: None,
-                    });
-                }
+            if let Some(destination) = destination.modulation()
+                && destination != ModDestination::Off
+            {
+                plan.add_route(CompiledModRoute {
+                    source: CompiledModSource::GatedDirect(track as u8),
+                    destination,
+                    amount: 1.0,
+                    osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
+                    matrix_slot: None,
+                });
             }
         }
         plan.single_pwm_route = plan.detect_single_pwm_route();

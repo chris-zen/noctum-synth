@@ -161,7 +161,7 @@ impl DadsrEnvelope {
     }
 
     /// Advances every lane by one sample and returns the current envelope values.
-    pub fn next(&mut self) -> WideF32 {
+    pub fn render_audio(&mut self) -> WideF32 {
         WideF32::new(core::array::from_fn(|lane| {
             self.states[lane].next(&self.params)
         }))
@@ -594,12 +594,12 @@ mod tests {
         env.set_sustain_level(0.25);
         env.trigger_lane(0);
 
-        assert_eq!(env.next().to_array()[0], 1.0);
+        assert_eq!(env.render_audio().to_array()[0], 1.0);
         for _ in 0..749 {
-            assert!(env.next().to_array()[0] > 0.25);
+            assert!(env.render_audio().to_array()[0] > 0.25);
         }
 
-        let sustain = env.next().to_array()[0];
+        let sustain = env.render_audio().to_array()[0];
         assert!((sustain - 0.25).abs() < 1.0e-5);
     }
 
@@ -612,14 +612,14 @@ mod tests {
         env.set_release_seconds(1.0);
         env.trigger_lane(0);
 
-        env.next();
-        assert!((env.next().to_array()[0] - 0.25).abs() < 1.0e-6);
+        env.render_audio();
+        assert!((env.render_audio().to_array()[0] - 0.25).abs() < 1.0e-6);
         env.release_lane(0);
 
         for _ in 0..249 {
-            assert!(env.next().to_array()[0] > 0.0);
+            assert!(env.render_audio().to_array()[0] > 0.0);
         }
-        assert_eq!(env.next().to_array()[0], 0.0);
+        assert_eq!(env.render_audio().to_array()[0], 0.0);
         assert!(env.is_idle_lane(0));
     }
 
@@ -634,12 +634,12 @@ mod tests {
         analog.trigger_lane(0);
 
         for _ in 0..100 {
-            linear.next();
-            analog.next();
+            linear.render_audio();
+            analog.render_audio();
         }
 
-        let linear_attack = linear.next().to_array()[0];
-        let analog_attack = analog.next().to_array()[0];
+        let linear_attack = linear.render_audio().to_array()[0];
+        let analog_attack = analog.render_audio().to_array()[0];
         assert!(
             analog_attack > linear_attack,
             "analog attack should rise faster early, linear {linear_attack}, analog {analog_attack}"
@@ -650,22 +650,22 @@ mod tests {
         linear.set_decay_seconds(1.0);
         linear.set_sustain_level(0.0);
         linear.trigger_lane(0);
-        linear.next();
+        linear.render_audio();
 
         let mut analog = DadsrEnvelope::analog(1000.0);
         analog.set_attack_seconds(0.001);
         analog.set_decay_seconds(1.0);
         analog.set_sustain_level(0.0);
         analog.trigger_lane(0);
-        analog.next();
+        analog.render_audio();
 
         for _ in 0..100 {
-            linear.next();
-            analog.next();
+            linear.render_audio();
+            analog.render_audio();
         }
 
-        let linear_decay = linear.next().to_array()[0];
-        let analog_decay = analog.next().to_array()[0];
+        let linear_decay = linear.render_audio().to_array()[0];
+        let analog_decay = analog.render_audio().to_array()[0];
         assert!(
             analog_decay < linear_decay,
             "analog decay should fall faster early, linear {linear_decay}, analog {analog_decay}"
@@ -680,11 +680,11 @@ mod tests {
 
         let mut before_retrigger = 0.0;
         for _ in 0..250 {
-            before_retrigger = env.next().to_array()[0];
+            before_retrigger = env.render_audio().to_array()[0];
         }
 
         env.trigger_lane(0);
-        let after_retrigger = env.next().to_array()[0];
+        let after_retrigger = env.render_audio().to_array()[0];
 
         assert!(before_retrigger > 0.2);
         assert!(
@@ -698,11 +698,11 @@ mod tests {
         let mut env = DadsrEnvelope::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.trigger_lane(0);
-        assert_eq!(env.next().to_array()[0], 1.0);
+        assert_eq!(env.render_audio().to_array()[0], 1.0);
 
         env.shutdown_lane(0, 0.002);
-        assert!((env.next().to_array()[0] - 0.5).abs() < 1.0e-6);
-        assert_eq!(env.next().to_array()[0], 0.0);
+        assert!((env.render_audio().to_array()[0] - 0.5).abs() < 1.0e-6);
+        assert_eq!(env.render_audio().to_array()[0], 0.0);
         assert!(env.is_idle_lane(0));
     }
 
@@ -711,19 +711,19 @@ mod tests {
         let mut env = DadsrEnvelope::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.trigger_lane(0);
-        assert_eq!(env.next().to_array()[0], 1.0);
+        assert_eq!(env.render_audio().to_array()[0], 1.0);
 
         env.shutdown_lane(0, 0.1);
-        let first = env.next().to_array()[0];
+        let first = env.render_audio().to_array()[0];
         let mut midpoint = first;
         for _ in 1..50 {
-            midpoint = env.next().to_array()[0];
+            midpoint = env.render_audio().to_array()[0];
         }
         let mut penultimate = midpoint;
         for _ in 50..99 {
-            penultimate = env.next().to_array()[0];
+            penultimate = env.render_audio().to_array()[0];
         }
-        let final_value = env.next().to_array()[0];
+        let final_value = env.render_audio().to_array()[0];
 
         assert!(
             1.0 - first < 0.001,
@@ -745,10 +745,10 @@ mod tests {
         env.set_attack_seconds(0.004);
         env.trigger_lane(0);
         env.trigger_lane(1);
-        env.next();
+        env.render_audio();
 
         env.reset_lane(0);
-        let values = env.next().to_array();
+        let values = env.render_audio().to_array();
         assert_eq!(values[0], 0.0);
         assert_eq!(values[1], 0.5);
         assert!(env.is_idle_lane(0));
@@ -763,10 +763,10 @@ mod tests {
         env.trigger_lane(0);
 
         for _ in 0..9 {
-            assert_eq!(env.next().to_array()[0], 0.0);
+            assert_eq!(env.render_audio().to_array()[0], 0.0);
         }
-        assert_eq!(env.next().to_array()[0], 0.0);
-        assert!(env.next().to_array()[0] > 0.0);
+        assert_eq!(env.render_audio().to_array()[0], 0.0);
+        assert!(env.render_audio().to_array()[0] > 0.0);
     }
 
     #[test]
@@ -778,12 +778,12 @@ mod tests {
         env.set_release_seconds(0.001);
         env.trigger_lane(0);
 
-        env.next();
-        let sustain = env.next().to_array()[0];
+        env.render_audio();
+        let sustain = env.render_audio().to_array()[0];
         assert!((sustain - 0.4).abs() < 1.0e-6);
 
         env.release_lane(0);
-        assert_eq!(env.next().to_array()[0], 0.0);
+        assert_eq!(env.render_audio().to_array()[0], 0.0);
         assert!(env.is_idle_lane(0));
     }
 
@@ -797,16 +797,16 @@ mod tests {
         env.set_loop_enabled(true);
         env.trigger_lane(0);
 
-        let first = env.next().to_array()[0];
-        let loop_reset = env.next().to_array()[0];
-        let second = env.next().to_array()[0];
+        let first = env.render_audio().to_array()[0];
+        let loop_reset = env.render_audio().to_array()[0];
+        let second = env.render_audio().to_array()[0];
 
         assert!(first > 0.9);
         assert_eq!(loop_reset, 0.0);
         assert!(second > 0.9);
 
         env.release_lane(0);
-        assert_eq!(env.next().to_array()[0], 0.0);
+        assert_eq!(env.render_audio().to_array()[0], 0.0);
         assert!(env.is_idle_lane(0));
     }
 }

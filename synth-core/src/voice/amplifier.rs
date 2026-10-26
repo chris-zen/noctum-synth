@@ -58,9 +58,9 @@ impl Amplifier {
     }
 
     pub fn advance_smoothers(&mut self) {
-        self.initial_level.next();
-        self.env_amount.next();
-        self.velocity_amount.next();
+        self.initial_level.render_audio();
+        self.env_amount.render_audio();
+        self.velocity_amount.render_audio();
     }
 
     pub fn initial_level(&self) -> f32 {

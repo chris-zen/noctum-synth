@@ -357,8 +357,10 @@ mod tests {
 
     #[test]
     fn compiled_gated_data_keeps_wire_values_and_only_playback_slew_flags() {
-        let mut sequence = LayerSequence::default();
-        sequence.sequencer_type = SequencerType::Gated;
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            ..Default::default()
+        };
         sequence.gated.tracks[0].destination =
             GatedDestination::Modulation(ModDestination::FilterCutoff);
         sequence.gated.tracks[0].steps[0] = GatedStep::Value(125);
@@ -389,9 +391,11 @@ mod tests {
     #[test]
     fn track_one_rest_suppresses_shared_gate() {
         let mut engine = GatedSequencer::new(1_000.0);
-        let mut sequence = LayerSequence::default();
-        sequence.sequencer_type = SequencerType::Gated;
-        sequence.gated_mode = GatedSequencerMode::KeyStep;
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            gated_mode: GatedSequencerMode::KeyStep,
+            ..Default::default()
+        };
         sequence.gated.tracks[0].steps[0] = GatedStep::Rest;
         engine.apply_sequence(&sequence);
         assert_eq!(
@@ -417,9 +421,11 @@ mod tests {
     #[test]
     fn slew_moves_monotonically_and_stays_finite() {
         let mut engine = GatedSequencer::new(48_000.0);
-        let mut sequence = LayerSequence::default();
-        sequence.sequencer_type = SequencerType::Gated;
-        sequence.gated_mode = GatedSequencerMode::KeyStep;
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            gated_mode: GatedSequencerMode::KeyStep,
+            ..Default::default()
+        };
         sequence.gated.tracks[0].steps[0] = GatedStep::Value(125);
         sequence.gated.tracks[1].destination = GatedDestination::Slew;
         sequence.gated.tracks[1].steps[0] = GatedStep::Value(64);
@@ -440,9 +446,11 @@ mod tests {
         let sample_rate = 48_000.0;
         let slew_raw = 64;
         let mut engine = GatedSequencer::new(sample_rate);
-        let mut sequence = LayerSequence::default();
-        sequence.sequencer_type = SequencerType::Gated;
-        sequence.gated_mode = GatedSequencerMode::KeyStep;
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            gated_mode: GatedSequencerMode::KeyStep,
+            ..Default::default()
+        };
         sequence.gated.tracks[0].steps[0] = GatedStep::Value(125);
         sequence.gated.tracks[1].destination = GatedDestination::Slew;
         sequence.gated.tracks[1].steps[0] = GatedStep::Value(slew_raw);
@@ -462,9 +470,11 @@ mod tests {
     #[test]
     fn inactive_sequencer_does_not_advance_cached_slew() {
         let mut engine = GatedSequencer::new(48_000.0);
-        let mut sequence = LayerSequence::default();
-        sequence.sequencer_type = SequencerType::Gated;
-        sequence.gated_mode = GatedSequencerMode::KeyStep;
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            gated_mode: GatedSequencerMode::KeyStep,
+            ..Default::default()
+        };
         sequence.gated.tracks[0].steps[0] = GatedStep::Value(125);
         sequence.gated.tracks[1].destination = GatedDestination::Slew;
         sequence.gated.tracks[1].steps[0] = GatedStep::Value(64);
@@ -593,8 +603,10 @@ mod tests {
     }
 
     fn sequence() -> LayerSequence {
-        let mut sequence = LayerSequence::default();
-        sequence.sequencer_type = SequencerType::Gated;
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            ..Default::default()
+        };
         sequence.gated.tracks[0].steps[0] = GatedStep::Value(25);
         sequence.gated.tracks[0].steps[1] = GatedStep::Value(50);
         sequence.gated.tracks[0].steps[2] = GatedStep::Reset;

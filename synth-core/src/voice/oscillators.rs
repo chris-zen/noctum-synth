@@ -501,11 +501,11 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         ctx: &mut RenderContext<'_>,
     ) {
         crate::profiler_begin!(ctx, RenderStage::OscillatorControl);
-        if let Some(keyboard) = keyboard {
-            if self.keyboard_semitones != keyboard {
-                self.keyboard_semitones = keyboard;
-                self.dirty.pitch = true;
-            }
+        if let Some(keyboard) = keyboard
+            && self.keyboard_semitones != keyboard
+        {
+            self.keyboard_semitones = keyboard;
+            self.dirty.pitch = true;
         }
         let old = &self.last_modulation;
         self.dirty.pitch |= modulation.osc1_frequency_semitones != old.osc1_frequency_semitones
@@ -599,7 +599,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         let noise = if self.applied.noise_level == WideF32::ZERO {
             WideF32::ZERO
         } else {
-            self.noise.next() * self.applied.noise_level
+            self.noise.render_audio() * self.applied.noise_level
         };
         let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
 
@@ -698,8 +698,10 @@ pub(crate) struct RequestedParams {
 
 impl Default for RequestedParams {
     fn default() -> Self {
-        let mut osc2 = OscillatorParams::default();
-        osc2.enabled = false;
+        let osc2 = OscillatorParams {
+            enabled: false,
+            ..Default::default()
+        };
         Self {
             osc1: OscillatorParams::default(),
             osc2,
@@ -849,8 +851,10 @@ mod tests {
     #[test]
     fn base_shape_edit_preserves_held_external_modulation() {
         let mut section = Oscillators::new(48_000.0);
-        let mut modulation = OscillatorModulation::default();
-        modulation.osc1_shape = WideF32::splat(0.2);
+        let modulation = OscillatorModulation {
+            osc1_shape: WideF32::splat(0.2),
+            ..Default::default()
+        };
         let mut ctx = crate::create_render_context!();
         section.set_osc1_shape_mod(0.3);
         section.update_control(None, &modulation, &mut ctx);
@@ -1160,9 +1164,11 @@ mod tests {
             "noise level should contribute to noise output"
         );
 
-        let mut boosted = OscillatorModulation::default();
-        boosted.sub_level = WideF32::splat(0.75);
-        boosted.noise_level = WideF32::splat(0.75);
+        let boosted = OscillatorModulation {
+            sub_level: WideF32::splat(0.75),
+            noise_level: WideF32::splat(0.75),
+            ..Default::default()
+        };
         let modulated = next(&mut oscillators, boosted);
 
         assert!(
@@ -1179,8 +1185,10 @@ mod tests {
         oscillators.set_osc2_enabled(true);
         settle(&mut oscillators, 16);
 
-        let mut mix_modulation = OscillatorModulation::default();
-        mix_modulation.mix = WideF32::splat(1.0);
+        let mix_modulation = OscillatorModulation {
+            mix: WideF32::splat(1.0),
+            ..Default::default()
+        };
         let osc2_only = next(&mut oscillators, mix_modulation);
         assert!(
             (osc2_only.audio.to_array()[0] - osc2_only.osc2.to_array()[0]).abs() < 1e-4,
@@ -1243,8 +1251,10 @@ mod tests {
             oscillators.set_osc1_shape_mod(shape_mod);
             oscillators.set_note_frequency(frequency);
 
-            let mut modulation = OscillatorModulation::default();
-            modulation.osc1_shape = WideF32::splat(shape_modulation);
+            let modulation = OscillatorModulation {
+                osc1_shape: WideF32::splat(shape_modulation),
+                ..Default::default()
+            };
 
             let mut positive = 0usize;
             for _ in 0..period {
@@ -1349,13 +1359,14 @@ mod tests {
         oscillators.set_osc1_shape_mod(0.0);
         oscillators.set_note_frequency(WideF32::splat(110.0));
 
-        let mut modulation = OscillatorModulation::default();
-        modulation.osc1_shape =
-            WideF32::new(core::array::from_fn(
+        let modulation = OscillatorModulation {
+            osc1_shape: WideF32::new(core::array::from_fn(
                 |lane| {
                     if lane == 0 { 0.0 } else { 0.9 }
                 },
-            ));
+            )),
+            ..Default::default()
+        };
 
         let mut positive = [0usize; WideF32::LANES];
         for _ in 0..period {
@@ -1375,8 +1386,10 @@ mod tests {
     fn slop_modulation_leaves_the_requested_base_untouched() {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_slop(0.25);
-        let mut modulation = OscillatorModulation::default();
-        modulation.slop = WideF32::splat(0.5);
+        let modulation = OscillatorModulation {
+            slop: WideF32::splat(0.5),
+            ..Default::default()
+        };
         next(&mut oscillators, modulation);
         assert_eq!(oscillators.params().osc_slop, 0.25);
     }

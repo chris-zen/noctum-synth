@@ -124,7 +124,7 @@ impl Lfo {
     }
 
     pub fn generate(&mut self) -> WideF32 {
-        self.last_output = self.engine.next();
+        self.last_output = self.engine.render_audio();
         self.last_output
     }
 
