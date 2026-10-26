@@ -26,6 +26,7 @@ layout and defaults live under [`patch`](src/patch.rs).
 | [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` |
 | [`voice`](src/voice/) | Layer engine (polyphony, stealing) and per-block signal chain |
 | [`dsp`](src/dsp/) | Generic DSP (oscillators, filter, envelopes, LFOs) |
+| [`math::vector`](src/math/vector/) | Logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); not yet used by the voice code |
 | [`patch`](src/patch.rs) | Parameter structs and LFO destinations |
 | [`noise`](src/dsp/noise.rs) | White (and internal pink) noise |
 | [`tuning`](src/tuning.rs) | MIDI note → Hz conversion |
@@ -128,6 +129,12 @@ RUST_MIN_STACK=16777216 cargo test -p synth-core --features official-sysex-fixtu
 The `synth-core` Makefile sets `RUST_MIN_STACK` and runs a curated feature
 matrix (widths × math backends, plus Daisy-like smoke configs) via
 `make -C synth-core test-matrix`.
+
+The [`math::vector`](src/math/vector/) tests run in every matrix entry
+(`cargo test -p synth-core --lib math::vector`). Its `compile_fail` doctests, which
+check that invalid logical sizes are rejected at compile time, run only under
+`cargo test -p synth-core --doc` or `cargo test --workspace`; the matrix uses
+`--lib --tests`.
 
 ## Documentation
 
