@@ -7,6 +7,8 @@ mod simd;
 
 pub use scalar::F32;
 
+pub mod vector;
+
 #[cfg(feature = "fast-math")]
 pub use micro::WideF32;
 #[cfg(not(feature = "fast-math"))]

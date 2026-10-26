@@ -1,0 +1,14 @@
+//! Logical vectors of a fixed number of scalars, independent of SIMD width.
+//!
+//! [`Vectorised`] holds `N` registers of a [`Register`] type, so the number of
+//! logical elements (`N * R::LANES`) is decided by the type alias a target
+//! chooses, not by the width of the SIMD register underneath. See
+//! `plans/vectorisation/README.md` for the design and the integration roadmap.
+
+mod array_reg;
+mod register;
+mod vectorised;
+
+pub use array_reg::ArrayReg;
+pub use register::{FloatRegister, IntRegister, Register};
+pub use vectorised::{VMask, Vectorised};
