@@ -1,5 +1,17 @@
 use crate::math::WideF32;
 
+/// Runs a generic check with one, two and three registers, so that elements
+/// cross register boundaries whatever the width of the build.
+macro_rules! at_every_size {
+    ($check:ident) => {
+        $check::<1>();
+        $check::<2>();
+        $check::<3>();
+    };
+}
+
+pub(crate) use at_every_size;
+
 #[inline]
 pub fn splat(value: f32) -> WideF32 {
     WideF32::splat(value)

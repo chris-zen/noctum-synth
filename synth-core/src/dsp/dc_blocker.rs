@@ -37,21 +37,12 @@ impl<const N: usize> DcBlocker<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::testing::at_every_size;
 
     extern crate std;
     use std::vec::Vec;
 
     const SAMPLE_RATE: f32 = 44_100.0;
-
-    /// Runs a check with one, two and three registers, so that elements
-    /// cross register boundaries whatever the width of the build.
-    macro_rules! at_every_size {
-        ($check:ident) => {
-            $check::<1>();
-            $check::<2>();
-            $check::<3>();
-        };
-    }
 
     #[test]
     fn removes_dc_offset_within_about_a_quarter_second() {

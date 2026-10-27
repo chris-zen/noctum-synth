@@ -1,4 +1,4 @@
-use crate::math::{F32, WideF32};
+use crate::math::{F32, WideF32, vector::Vectorised};
 
 pub const DEFAULT_PARAMETER_SMOOTHING_SECONDS: f32 = 0.005;
 
@@ -88,21 +88,22 @@ impl ParameterSmoother {
     }
 }
 
+/// One smoother per element of a vector of `N` registers.
 #[derive(Clone, Copy, Debug)]
-pub struct WideParameterSmoother {
-    current: WideF32,
-    target: WideF32,
-    coefficient: WideF32,
+pub struct WideParameterSmoother<const N: usize> {
+    current: Vectorised<WideF32, N>,
+    target: Vectorised<WideF32, N>,
+    coefficient: f32,
     time_seconds: f32,
     use_euler_coeff: bool,
 }
 
-impl WideParameterSmoother {
+impl<const N: usize> WideParameterSmoother<N> {
     pub fn new(initial: f32, sample_rate: f32, time_seconds: f32) -> Self {
         let mut smoother = Self {
-            current: WideF32::splat(initial),
-            target: WideF32::splat(initial),
-            coefficient: WideF32::ZERO,
+            current: Vectorised::splat(initial),
+            target: Vectorised::splat(initial),
+            coefficient: 0.0,
             time_seconds,
             use_euler_coeff: false,
         };
@@ -111,30 +112,28 @@ impl WideParameterSmoother {
     }
 
     pub fn with_euler_coefficient(initial: f32, sample_rate: f32, time_seconds: f32) -> Self {
-        let coeff = smoothing_coefficient_euler_approx(sample_rate, time_seconds);
         Self {
-            current: WideF32::splat(initial),
-            target: WideF32::splat(initial),
-            coefficient: WideF32::splat(coeff),
+            current: Vectorised::splat(initial),
+            target: Vectorised::splat(initial),
+            coefficient: smoothing_coefficient_euler_approx(sample_rate, time_seconds),
             time_seconds,
             use_euler_coeff: true,
         }
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
-        let coeff = if self.use_euler_coeff {
+        self.coefficient = if self.use_euler_coeff {
             smoothing_coefficient_euler_approx(sample_rate, self.time_seconds)
         } else {
             smoothing_coefficient(sample_rate, self.time_seconds)
         };
-        self.coefficient = WideF32::splat(coeff);
     }
 
     pub fn set_target_all(&mut self, target: f32) {
-        self.target = WideF32::splat(target);
+        self.target = Vectorised::splat(target);
     }
 
-    pub fn set_target_lanes(&mut self, target: WideF32) {
+    pub fn set_target_lanes(&mut self, target: Vectorised<WideF32, N>) {
         self.target = target;
     }
 
@@ -148,39 +147,40 @@ impl WideParameterSmoother {
     }
 
     pub fn snap_all(&mut self, value: f32) {
-        let value = WideF32::splat(value);
+        let value = Vectorised::splat(value);
         self.current = value;
         self.target = value;
     }
 
-    pub fn value(&self) -> WideF32 {
+    pub fn value(&self) -> Vectorised<WideF32, N> {
         self.current
     }
 
-    pub fn target(&self) -> WideF32 {
+    pub fn target(&self) -> Vectorised<WideF32, N> {
         self.target
     }
 
-    pub fn render_audio(&mut self) -> WideF32 {
+    pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         self.advance_toward(self.target);
         self.current
     }
 
-    pub fn next_toward(&mut self, target: WideF32) -> WideF32 {
+    pub fn next_toward(&mut self, target: Vectorised<WideF32, N>) -> Vectorised<WideF32, N> {
         self.target = target;
         self.render_audio()
     }
 
-    fn advance_toward(&mut self, target: WideF32) {
+    fn advance_toward(&mut self, target: Vectorised<WideF32, N>) {
         let delta = target - self.current;
-        let settled = delta.abs().simd_lt(WideF32::splat(SETTLE_EPSILON));
-        self.current = settled.blend(target, self.current + delta * self.coefficient);
+        let settled = delta.abs().lt(Vectorised::splat(SETTLE_EPSILON));
+        self.current = Vectorised::select(settled, target, self.current + delta * self.coefficient);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::testing::at_every_size;
 
     #[test]
     fn snap_is_immediate() {
@@ -217,36 +217,124 @@ mod tests {
 
     #[test]
     fn wide_lane_independence() {
-        if WideF32::LANES < 2 {
-            return;
-        }
-        let mut smoother = WideParameterSmoother::new(0.0, 44_100.0, 0.005);
-        smoother.snap_lane(0, 1.0);
-        smoother.set_target_lane(1, 0.5);
-        let output = smoother.render_audio();
-        assert!((output.to_array()[0] - 1.0).abs() < 1e-6);
-        assert!(output.to_array()[1] > 0.0);
-        assert!(output.to_array()[1] < 0.5);
+        at_every_size!(check_lane_independence);
     }
 
     #[test]
-    #[cfg(not(feature = "wide-1"))]
     fn wide_snap_lane_leaves_other_lanes() {
-        let mut smoother = WideParameterSmoother::new(0.25, 44_100.0, 0.005);
-        smoother.snap_lane(2, 0.9);
-        assert_eq!(smoother.value().to_array()[2], 0.9);
-        assert_eq!(smoother.target().to_array()[2], 0.9);
-        assert_eq!(smoother.value().to_array()[0], 0.25);
+        at_every_size!(check_snap_lane);
     }
 
     #[test]
     fn wide_target_setters_cover_all_lanes_or_each_lane() {
-        let mut smoother = WideParameterSmoother::new(0.0, 44_100.0, 0.005);
-        smoother.set_target_all(0.5);
-        assert_eq!(smoother.target(), WideF32::splat(0.5));
+        at_every_size!(check_target_setters);
+    }
 
-        let targets: [f32; WideF32::LANES] = core::array::from_fn(|lane| lane as f32 * 0.25);
-        smoother.set_target_lanes(WideF32::new(targets));
-        assert_eq!(smoother.target().to_array(), targets);
+    #[test]
+    fn every_element_matches_a_scalar_smoother() {
+        at_every_size!(check_matches_scalar);
+    }
+
+    #[test]
+    fn euler_coefficient_elements_match_a_scalar_smoother() {
+        at_every_size!(check_euler_matches_scalar);
+    }
+
+    fn check_lane_independence<const N: usize>() {
+        let last = Vectorised::<WideF32, N>::LEN - 1;
+        if last == 0 {
+            return;
+        }
+        let mut smoother = WideParameterSmoother::<N>::new(0.0, 44_100.0, 0.005);
+        smoother.snap_lane(0, 1.0);
+        smoother.set_target_lane(last, 0.5);
+        let output = smoother.render_audio();
+        assert!((output.lane(0) - 1.0).abs() < 1e-6, "N={N}");
+        assert!(output.lane(last) > 0.0, "N={N}");
+        assert!(output.lane(last) < 0.5, "N={N}");
+        for lane in 1..last {
+            assert_eq!(output.lane(lane), 0.0, "N={N} lane {lane}");
+        }
+    }
+
+    fn check_snap_lane<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        for snapped in 0..len {
+            let mut smoother = WideParameterSmoother::<N>::new(0.25, 44_100.0, 0.005);
+            smoother.snap_lane(snapped, 0.9);
+            for lane in 0..len {
+                let expected = if lane == snapped { 0.9 } else { 0.25 };
+                assert_eq!(smoother.value().lane(lane), expected, "N={N} {snapped}");
+                assert_eq!(smoother.target().lane(lane), expected, "N={N} {snapped}");
+            }
+        }
+    }
+
+    fn check_target_setters<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        let mut smoother = WideParameterSmoother::<N>::new(0.0, 44_100.0, 0.005);
+        smoother.set_target_all(0.5);
+        assert_eq!(smoother.target(), Vectorised::splat(0.5), "N={N}");
+
+        let targets = Vectorised::<WideF32, N>::from_fn(|lane| lane as f32 * 0.25);
+        smoother.set_target_lanes(targets);
+        assert_eq!(smoother.target(), targets, "N={N}");
+        for lane in 0..len {
+            assert_eq!(smoother.target().lane(lane), lane as f32 * 0.25, "N={N}");
+        }
+    }
+
+    /// Each element moves exactly like a scalar smoother with its own start and
+    /// target, including the exact settle at the end.
+    fn check_matches_scalar<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        let initial = |lane: usize| lane as f32 * 0.02 - 0.2;
+        let target = |lane: usize| 0.9 - lane as f32 * 0.05;
+
+        let mut wide = WideParameterSmoother::<N>::new(0.0, 44_100.0, 0.005);
+        let mut scalars: [ParameterSmoother; 24] =
+            core::array::from_fn(|_| ParameterSmoother::new(0.0, 44_100.0, 0.005));
+        for (lane, scalar) in scalars.iter_mut().take(len).enumerate() {
+            wide.snap_lane(lane, initial(lane));
+            scalar.snap(initial(lane));
+            wide.set_target_lane(lane, target(lane));
+            scalar.set_target(target(lane));
+        }
+
+        for step in 0..6_000 {
+            let output = wide.render_audio();
+            for (lane, scalar) in scalars.iter_mut().take(len).enumerate() {
+                assert_eq!(
+                    output.lane(lane).to_bits(),
+                    scalar.render_audio().to_bits(),
+                    "N={N} lane {lane} step {step}"
+                );
+            }
+        }
+        for lane in 0..len {
+            assert_eq!(wide.value().lane(lane), target(lane), "N={N} lane {lane}");
+        }
+    }
+
+    fn check_euler_matches_scalar<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        let mut wide = WideParameterSmoother::<N>::with_euler_coefficient(0.0, 1_000.0, 0.005);
+        let mut scalar = ParameterSmoother::with_coefficient(
+            0.0,
+            smoothing_coefficient_euler_approx(1_000.0, 0.005),
+        );
+        scalar.set_target(1.0);
+        wide.set_target_all(1.0);
+        for step in 0..200 {
+            let output = wide.render_audio();
+            let expected = scalar.render_audio();
+            for lane in 0..len {
+                assert_eq!(
+                    output.lane(lane).to_bits(),
+                    expected.to_bits(),
+                    "N={N} lane {lane} step {step}"
+                );
+            }
+        }
     }
 }

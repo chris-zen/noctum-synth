@@ -4,14 +4,15 @@ use crate::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterDrive, FilterModulation, FilterSettings,
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
-    math::WideF32,
+    math::{WideF32, vector::Vectorised},
     patch::FilterParams,
 };
 
 /// Control side of the voice filter: base settings and modulation depth smoothing.
 pub struct FilterControl {
     settings: FilterSettings,
-    env_amount: WideParameterSmoother,
+    // One register until the filter control is migrated to `BlockF32`.
+    env_amount: WideParameterSmoother<1>,
     env_velocity_amount: ParameterSmoother,
     drive: FilterDrive,
     revision: u32,
@@ -91,7 +92,9 @@ impl FilterControl {
 
     pub fn set_env_amount_lanes(&mut self, env_amount: WideF32) {
         self.env_amount
-            .set_target_lanes(env_amount.clamp(WideF32::splat(-1.0), WideF32::splat(1.0)));
+            .set_target_lanes(Vectorised::from_registers([
+                env_amount.clamp(WideF32::splat(-1.0), WideF32::splat(1.0))
+            ]));
     }
 
     fn snap_env_amount(&mut self, env_amount: f32) {
@@ -100,7 +103,7 @@ impl FilterControl {
 
     #[cfg(test)]
     pub(crate) fn env_amount(&self) -> WideF32 {
-        self.env_amount.target()
+        self.env_amount.target().registers()[0]
     }
 
     pub fn set_env_velocity_amount(&mut self, velocity: f32) {
@@ -127,7 +130,7 @@ impl FilterControl {
         resonance_mod: WideF32,
         audio_mod: WideF32,
     ) -> FilterDrive {
-        let env_amount = self.env_amount.render_audio();
+        let env_amount = self.env_amount.render_audio().registers()[0];
         let env_velocity_amount = self.env_velocity_amount.render_audio();
         let mut drive = self.settings.resolve(&FilterModulation {
             note,

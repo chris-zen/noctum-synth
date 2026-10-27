@@ -36,7 +36,7 @@ use crate::{
         parameter_smoother::WideParameterSmoother, rng::seed_salt,
     },
     effects::EffectModulation,
-    math::{F32, WideF32, uniform_lane_value},
+    math::{F32, WideF32, uniform_lane_value, vector::Vectorised},
     patch::{
         ClockDivision, LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT,
         ModDestination, PanModMode,
@@ -306,7 +306,8 @@ pub struct VoiceDriver {
     envelopes: VoiceEnvelopes,
     shaper: ShaperControl,
     aux: AuxEnv,
-    aux_amount: WideParameterSmoother,
+    // One register until the driver is migrated to `BlockF32`.
+    aux_amount: WideParameterSmoother<1>,
     lfos: [Lfo; LFO_COUNT],
     last_effect_modulation: EffectModulation,
     pitch_bend_range: f32,
@@ -675,10 +676,13 @@ impl VoiceDriver {
             + param_mod.aux_env_amount
             + param_mod.env_all_amount)
             .clamp(WideF32::ZERO, WideF32::splat(1.0));
-        self.aux_amount.set_target_lanes(aux_amount);
+        self.aux_amount
+            .set_target_lanes(Vectorised::from_registers([aux_amount]));
         self.aux_amount.render_audio();
         self.aux.advance_smoothers();
-        let (aux_env, aux_signal) = self.aux.next_signal(velocities, self.aux_amount.value());
+        let (aux_env, aux_signal) = self
+            .aux
+            .next_signal(velocities, self.aux_amount.value().registers()[0]);
         let (filter_env, amp) = self.envelopes.next();
         let lifecycle_gain = self.lanes.next_lifecycle_gain();
         if plan.param_count > 0 {

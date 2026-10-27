@@ -2,7 +2,7 @@
 
 use crate::{
     dsp::{parameter_smoother::WideParameterSmoother, rng::DspRng},
-    math::{WideF32, uniform_lane_value},
+    math::{WideF32, uniform_lane_value, vector::Vectorised},
 };
 
 /// Minimum LFO rate in Hz.
@@ -68,7 +68,8 @@ pub struct Lfo {
     sample_and_hold: WideF32,
     rng: [DspRng; WideF32::LANES],
     sample_rate: f32,
-    output: WideParameterSmoother,
+    // One register until the LFO is migrated to `BlockF32`.
+    output: WideParameterSmoother<1>,
 }
 
 impl Default for Lfo {
@@ -170,7 +171,10 @@ impl Lfo {
 
     pub fn render_audio(&mut self) -> WideF32 {
         let raw = self.raw_output() * self.depth;
-        let output = self.output.next_toward(raw);
+        let output = self
+            .output
+            .next_toward(Vectorised::from_registers([raw]))
+            .registers()[0];
         self.advance();
         output
     }

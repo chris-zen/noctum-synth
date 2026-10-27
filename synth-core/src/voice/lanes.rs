@@ -69,7 +69,8 @@ impl Default for Lane {
 /// lane audible immediately.
 pub(crate) struct Lanes {
     lanes: [Lane; WideF32::LANES],
-    velocity: WideParameterSmoother,
+    // One register until `Lanes` is migrated to `BlockF32`.
+    velocity: WideParameterSmoother<1>,
     pending_mask: u8,
 }
 
@@ -97,7 +98,7 @@ impl Lanes {
 
     /// Returns the current smoothed velocity for every lane.
     pub fn velocities(&self) -> WideF32 {
-        self.velocity.value()
+        self.velocity.value().registers()[0]
     }
 
     /// Advances velocity smoothing one control tick toward each lane's target.
