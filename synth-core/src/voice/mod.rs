@@ -8,6 +8,7 @@
 
 mod amplifier;
 mod aux_env;
+mod block_layout;
 mod envelopes;
 mod filter;
 mod keyboard_pitch;
@@ -22,6 +23,7 @@ mod param_mod;
 mod shaper_control;
 mod shaper_stage;
 
+pub use block_layout::{BLOCK_REGISTERS, BlockF32, PerVoice, VOICES_PER_BLOCK};
 pub use layer_engine::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion};
 pub use shaper_stage::{ShaperControls, ShaperStage};
 

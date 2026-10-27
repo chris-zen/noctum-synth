@@ -54,6 +54,9 @@
 )))]
 compile_error!("Exactly one of the `wide-8`, `wide-4`, or `wide-1` features must be enabled.");
 
+#[cfg(all(feature = "voice-block-1", feature = "voice-block-4"))]
+compile_error!("At most one of the `voice-block-1` and `voice-block-4` features may be enabled.");
+
 #[cfg(not(any(feature = "osc-blep", feature = "osc-wavetable")))]
 compile_error!(
     "At least one oscillator engine is required; enable `osc-blep`, `osc-wavetable`, or `osc-all`."
@@ -98,10 +101,13 @@ pub use sequencer::model::{
     PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity, SequenceClear, SequenceUpdate,
     SequencerFeedback, SequencerRecordCommand, SequencerType,
 };
+pub use voice::{
+    BLOCK_REGISTERS, BlockF32, PerVoice, PerformanceModulation, VOICES_PER_BLOCK, VoiceBlock,
+    VoiceDriver, glide_seconds,
+};
 pub use voice::{BankId, OscillatorEngineType, OscillatorPreview};
 #[cfg(feature = "osc-wavetable")]
 pub use voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
-pub use voice::{PerformanceModulation, VoiceBlock, VoiceDriver, glide_seconds};
 
 use crate::{
     dsp::{FilterOversampling, FilterType},

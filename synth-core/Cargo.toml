@@ -20,6 +20,9 @@ osc-all = ["osc-blep", "osc-wavetable"]
 wide-8 = []
 wide-4 = []
 wide-1 = []
+# Voices per block, independent of the SIMD width: 8 by default.
+voice-block-4 = []
+voice-block-1 = []
 official-sysex-fixtures = []
 
 # Per-filter model features
