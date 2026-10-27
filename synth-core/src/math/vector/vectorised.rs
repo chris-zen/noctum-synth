@@ -128,6 +128,13 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
         self
     }
 
+    /// Builds the vector from its registers; element `i` is lane `i % LANES` of
+    /// register `i / LANES`.
+    #[inline]
+    pub const fn from_registers(registers: [R; N]) -> Self {
+        Self(registers)
+    }
+
     #[inline]
     pub fn registers(&self) -> &[R; N] {
         &self.0
@@ -609,6 +616,7 @@ mod tests {
         let mut out = [0.0; LEN];
         v.store(&mut out);
         assert_eq!(out, core::array::from_fn::<f32, LEN, _>(|i| i as f32));
+        assert_eq!(Vectorised::from_registers(*v.registers()), v);
     }
 
     fn check_load_store<const W: usize, const N: usize>() {

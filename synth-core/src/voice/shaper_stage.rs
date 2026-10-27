@@ -1,7 +1,7 @@
 use crate::{
     ParamId,
     dsp::{Filter, FilterDrive, FilterOversampling, FilterType, dc_blocker::DcBlocker},
-    math::WideF32,
+    math::{WideF32, vector::Vectorised},
     voice::{OscillatorsOutput, pan::PanDrive},
 };
 
@@ -50,7 +50,8 @@ impl ShaperDrive {
 /// Hardware replaces this stage with a filter and VCA circuit driven by [`ShaperControls`].
 pub struct ShaperStage {
     filter: Filter,
-    dc_blocker: DcBlocker,
+    // One register until the stage is migrated to `BlockF32`.
+    dc_blocker: DcBlocker<1>,
     sample_rate: f32,
 }
 
@@ -76,7 +77,10 @@ impl ShaperStage {
             &drive.filter,
             self.sample_rate,
         );
-        let output = self.dc_blocker.process(filtered) * drive.gain * drive.lifecycle_gain;
+        let blocked = self
+            .dc_blocker
+            .process(Vectorised::from_registers([filtered]));
+        let output = blocked.registers()[0] * drive.gain * drive.lifecycle_gain;
         drive.pan.mix(output)
     }
 
