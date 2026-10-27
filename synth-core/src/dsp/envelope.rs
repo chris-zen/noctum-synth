@@ -1,4 +1,4 @@
-use crate::math::{F32, WideF32};
+use crate::math::{F32, WideF32, vector::Vectorised};
 
 pub const MIN_TIME_SECONDS: f32 = 0.0005;
 pub const MAX_TIME_SECONDS: f32 = 40.0;
@@ -15,12 +15,18 @@ const ANALOG_ATTACK_TCO: f32 = 0.223_130_17;
 const ANALOG_DECAY_TCO: f32 = 0.007_083_409;
 
 /// Delayed ADSR envelopes for a batch of voices, with optional attack-decay looping.
-pub struct DadsrEnvelope {
-    states: [State; WideF32::LANES],
+///
+/// One envelope per element of a vector of `N` registers. Element `i` is lane
+/// `i % LANES` of register `i / LANES`, as in [`Vectorised`]; the `*_lane`
+/// methods take that element index.
+pub struct DadsrEnvelope<const N: usize> {
+    states: [[State; WideF32::LANES]; N],
     params: Parameters,
 }
 
-impl DadsrEnvelope {
+impl<const N: usize> DadsrEnvelope<N> {
+    const ELEMENTS: usize = Vectorised::<WideF32, N>::LEN;
+
     /// Creates an envelope whose attack, decay, and release segments advance linearly.
     pub fn linear(sample_rate: f32) -> Self {
         Self::new(sample_rate, EnvelopeCurve::linear)
@@ -33,7 +39,7 @@ impl DadsrEnvelope {
 
     fn new(sample_rate: f32, curve: fn(f32, f32, f32, f32, f32) -> EnvelopeCurve) -> Self {
         Self {
-            states: [State {
+            states: [[State {
                 stage: EnvStage::Idle,
                 gate: false,
                 value: 0.0,
@@ -51,7 +57,7 @@ impl DadsrEnvelope {
                     DEFAULT_RELEASE_SECONDS,
                     sample_rate,
                 ),
-            }; WideF32::LANES],
+            }; WideF32::LANES]; N],
             params: Parameters {
                 delay_seconds: 0.0,
                 sustain_level: DEFAULT_SUSTAIN_LEVEL,
@@ -66,7 +72,7 @@ impl DadsrEnvelope {
         let sample_rate = sample_rate.max(1.0);
         let ratio = sample_rate / self.params.sample_rate;
         self.params.sample_rate = sample_rate;
-        for state in &mut self.states {
+        for state in self.states.iter_mut().flatten() {
             state.delay_samples_remaining = rescale_samples(state.delay_samples_remaining, ratio);
             state.shutdown_samples_remaining =
                 rescale_samples(state.shutdown_samples_remaining, ratio);
@@ -86,66 +92,63 @@ impl DadsrEnvelope {
 
     /// Sets the attack time of every lane, in seconds.
     pub fn set_attack_seconds(&mut self, seconds: f32) {
-        for lane in 0..WideF32::LANES {
+        for lane in 0..Self::ELEMENTS {
             self.set_attack_seconds_lane(lane, seconds);
         }
     }
 
     pub fn set_attack_seconds_lane(&mut self, lane: usize, seconds: f32) {
         let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.states[lane].attack_seconds = seconds;
-        self.states[lane]
-            .curve
-            .set_attack(seconds, self.params.sample_rate);
+        let sample_rate = self.params.sample_rate;
+        let state = self.state_mut(lane);
+        state.attack_seconds = seconds;
+        state.curve.set_attack(seconds, sample_rate);
     }
 
     #[cfg(test)]
     pub(crate) fn attack_seconds(&self, lane: usize) -> f32 {
-        self.states[lane].attack_seconds
+        self.state(lane).attack_seconds
     }
 
     /// Sets the decay time of every lane, in seconds.
     pub fn set_decay_seconds(&mut self, seconds: f32) {
-        for lane in 0..WideF32::LANES {
+        for lane in 0..Self::ELEMENTS {
             self.set_decay_seconds_lane(lane, seconds);
         }
     }
 
     pub fn set_decay_seconds_lane(&mut self, lane: usize, seconds: f32) {
         let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.states[lane].decay_seconds = seconds;
-        self.states[lane].curve.set_decay(
-            seconds,
-            self.params.sustain_level,
-            self.params.sample_rate,
-        );
+        let (sustain_level, sample_rate) = (self.params.sustain_level, self.params.sample_rate);
+        let state = self.state_mut(lane);
+        state.decay_seconds = seconds;
+        state.curve.set_decay(seconds, sustain_level, sample_rate);
     }
 
     /// Sets the sustain level and updates every lane's curve state that depends on it.
     pub fn set_sustain_level(&mut self, sustain: f32) {
         self.params.sustain_level = sustain.clamp(0.0, 1.0);
-        for lane in 0..WideF32::LANES {
-            self.states[lane].curve.set_decay(
-                self.states[lane].decay_seconds,
-                self.params.sustain_level,
-                self.params.sample_rate,
-            );
+        let (sustain_level, sample_rate) = (self.params.sustain_level, self.params.sample_rate);
+        for state in self.states.iter_mut().flatten() {
+            state
+                .curve
+                .set_decay(state.decay_seconds, sustain_level, sample_rate);
         }
     }
 
     /// Sets the release time of every lane, in seconds.
     pub fn set_release_seconds(&mut self, seconds: f32) {
-        for lane in 0..WideF32::LANES {
+        for lane in 0..Self::ELEMENTS {
             self.set_release_seconds_lane(lane, seconds);
         }
     }
 
     pub fn set_release_seconds_lane(&mut self, lane: usize, seconds: f32) {
         let seconds = seconds.clamp(MIN_TIME_SECONDS, MAX_TIME_SECONDS);
-        self.states[lane].release_seconds = seconds;
-        self.states[lane]
-            .curve
-            .set_release(seconds, self.params.sample_rate);
+        let sample_rate = self.params.sample_rate;
+        let state = self.state_mut(lane);
+        state.release_seconds = seconds;
+        state.curve.set_release(seconds, sample_rate);
     }
 
     /// Enables or disables attack-decay looping while a lane remains gated.
@@ -155,44 +158,68 @@ impl DadsrEnvelope {
 
     /// Starts or retriggers the envelope for a single SIMD lane.
     pub fn trigger_lane(&mut self, lane: usize) {
-        let state = &mut self.states[lane];
+        let params = &self.params;
+        let (register, lane) = Self::locate(lane);
+        let state = &mut self.states[register][lane];
         state.gate = true;
-        state.start_delay_or_attack(&self.params);
+        state.start_delay_or_attack(params);
     }
 
     /// Advances every lane by one sample and returns the current envelope values.
-    pub fn render_audio(&mut self) -> WideF32 {
-        WideF32::new(core::array::from_fn(|lane| {
-            self.states[lane].next(&self.params)
+    pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
+        let params = &self.params;
+        Vectorised::from_registers(core::array::from_fn(|register| {
+            let states = &mut self.states[register];
+            WideF32::new(core::array::from_fn(|lane| states[lane].next(params)))
         }))
     }
 
     /// Releases a single SIMD lane, moving it into the release segment when audible.
     pub fn release_lane(&mut self, lane: usize) {
-        self.states[lane].release();
+        self.state_mut(lane).release();
     }
 
     /// Releases every lane.
     pub fn release_all(&mut self) {
-        for state in &mut self.states {
+        for state in self.states.iter_mut().flatten() {
             state.release();
         }
     }
 
     /// Returns true when a lane has reached the idle stage and is effectively silent.
     pub fn is_idle_lane(&self, lane: usize) -> bool {
-        let state = &self.states[lane];
+        let state = self.state(lane);
         state.stage == EnvStage::Idle && state.value <= IDLE_THRESHOLD
     }
 
     /// Smoothly silences a lane over a fixed interval for click-free voice reuse.
     pub(crate) fn shutdown_lane(&mut self, lane: usize, seconds: f32) {
-        self.states[lane].shutdown(seconds, &self.params);
+        let params = &self.params;
+        let (register, lane) = Self::locate(lane);
+        self.states[register][lane].shutdown(seconds, params);
     }
 
     /// Returns a lane to its inactive zero state without disturbing adjacent lanes.
     pub(crate) fn reset_lane(&mut self, lane: usize) {
-        self.states[lane].reset();
+        self.state_mut(lane).reset();
+    }
+
+    /// Register and lane of an element.
+    ///
+    /// Not `%`: clippy rejects a modulo by a constant that is 1 at `wide-1`.
+    fn locate(element: usize) -> (usize, usize) {
+        let register = element / WideF32::LANES;
+        (register, element - register * WideF32::LANES)
+    }
+
+    fn state(&self, element: usize) -> &State {
+        let (register, lane) = Self::locate(element);
+        &self.states[register][lane]
+    }
+
+    fn state_mut(&mut self, element: usize) -> &mut State {
+        let (register, lane) = Self::locate(element);
+        &mut self.states[register][lane]
     }
 }
 
@@ -584,28 +611,32 @@ fn analog_coeff(tco: f32, seconds: f32, sample_rate: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::DadsrEnvelope;
+    use super::*;
+    use crate::math::testing::at_every_size;
+
+    extern crate std;
+    use std::vec::Vec;
 
     #[test]
     fn adsr_linear_decay_uses_max_to_zero_time_constant() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.set_decay_seconds(1.0);
         env.set_sustain_level(0.25);
         env.trigger_lane(0);
 
-        assert_eq!(env.render_audio().to_array()[0], 1.0);
+        assert_eq!(env.render_audio().lane(0), 1.0);
         for _ in 0..749 {
-            assert!(env.render_audio().to_array()[0] > 0.25);
+            assert!(env.render_audio().lane(0) > 0.25);
         }
 
-        let sustain = env.render_audio().to_array()[0];
+        let sustain = env.render_audio().lane(0);
         assert!((sustain - 0.25).abs() < 1.0e-5);
     }
 
     #[test]
     fn adsr_linear_release_uses_max_to_zero_time_constant() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.set_decay_seconds(0.001);
         env.set_sustain_level(0.25);
@@ -613,23 +644,23 @@ mod tests {
         env.trigger_lane(0);
 
         env.render_audio();
-        assert!((env.render_audio().to_array()[0] - 0.25).abs() < 1.0e-6);
+        assert!((env.render_audio().lane(0) - 0.25).abs() < 1.0e-6);
         env.release_lane(0);
 
         for _ in 0..249 {
-            assert!(env.render_audio().to_array()[0] > 0.0);
+            assert!(env.render_audio().lane(0) > 0.0);
         }
-        assert_eq!(env.render_audio().to_array()[0], 0.0);
+        assert_eq!(env.render_audio().lane(0), 0.0);
         assert!(env.is_idle_lane(0));
     }
 
     #[test]
     fn analog_curve_rises_and_decays_faster_than_linear_early() {
-        let mut linear = DadsrEnvelope::linear(1000.0);
+        let mut linear = DadsrEnvelope::<1>::linear(1000.0);
         linear.set_attack_seconds(1.0);
         linear.trigger_lane(0);
 
-        let mut analog = DadsrEnvelope::analog(1000.0);
+        let mut analog = DadsrEnvelope::<1>::analog(1000.0);
         analog.set_attack_seconds(1.0);
         analog.trigger_lane(0);
 
@@ -638,21 +669,21 @@ mod tests {
             analog.render_audio();
         }
 
-        let linear_attack = linear.render_audio().to_array()[0];
-        let analog_attack = analog.render_audio().to_array()[0];
+        let linear_attack = linear.render_audio().lane(0);
+        let analog_attack = analog.render_audio().lane(0);
         assert!(
             analog_attack > linear_attack,
             "analog attack should rise faster early, linear {linear_attack}, analog {analog_attack}"
         );
 
-        let mut linear = DadsrEnvelope::linear(1000.0);
+        let mut linear = DadsrEnvelope::<1>::linear(1000.0);
         linear.set_attack_seconds(0.001);
         linear.set_decay_seconds(1.0);
         linear.set_sustain_level(0.0);
         linear.trigger_lane(0);
         linear.render_audio();
 
-        let mut analog = DadsrEnvelope::analog(1000.0);
+        let mut analog = DadsrEnvelope::<1>::analog(1000.0);
         analog.set_attack_seconds(0.001);
         analog.set_decay_seconds(1.0);
         analog.set_sustain_level(0.0);
@@ -664,8 +695,8 @@ mod tests {
             analog.render_audio();
         }
 
-        let linear_decay = linear.render_audio().to_array()[0];
-        let analog_decay = analog.render_audio().to_array()[0];
+        let linear_decay = linear.render_audio().lane(0);
+        let analog_decay = analog.render_audio().lane(0);
         assert!(
             analog_decay < linear_decay,
             "analog decay should fall faster early, linear {linear_decay}, analog {analog_decay}"
@@ -674,17 +705,17 @@ mod tests {
 
     #[test]
     fn adsr_retrigger_continues_from_current_level() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(1.0);
         env.trigger_lane(0);
 
         let mut before_retrigger = 0.0;
         for _ in 0..250 {
-            before_retrigger = env.render_audio().to_array()[0];
+            before_retrigger = env.render_audio().lane(0);
         }
 
         env.trigger_lane(0);
-        let after_retrigger = env.render_audio().to_array()[0];
+        let after_retrigger = env.render_audio().lane(0);
 
         assert!(before_retrigger > 0.2);
         assert!(
@@ -695,35 +726,35 @@ mod tests {
 
     #[test]
     fn shutdown_reaches_zero_in_the_requested_time() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.trigger_lane(0);
-        assert_eq!(env.render_audio().to_array()[0], 1.0);
+        assert_eq!(env.render_audio().lane(0), 1.0);
 
         env.shutdown_lane(0, 0.002);
-        assert!((env.render_audio().to_array()[0] - 0.5).abs() < 1.0e-6);
-        assert_eq!(env.render_audio().to_array()[0], 0.0);
+        assert!((env.render_audio().lane(0) - 0.5).abs() < 1.0e-6);
+        assert_eq!(env.render_audio().lane(0), 0.0);
         assert!(env.is_idle_lane(0));
     }
 
     #[test]
     fn shutdown_has_gentle_slopes_at_both_ends() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.trigger_lane(0);
-        assert_eq!(env.render_audio().to_array()[0], 1.0);
+        assert_eq!(env.render_audio().lane(0), 1.0);
 
         env.shutdown_lane(0, 0.1);
-        let first = env.render_audio().to_array()[0];
+        let first = env.render_audio().lane(0);
         let mut midpoint = first;
         for _ in 1..50 {
-            midpoint = env.render_audio().to_array()[0];
+            midpoint = env.render_audio().lane(0);
         }
         let mut penultimate = midpoint;
         for _ in 50..99 {
-            penultimate = env.render_audio().to_array()[0];
+            penultimate = env.render_audio().lane(0);
         }
-        let final_value = env.render_audio().to_array()[0];
+        let final_value = env.render_audio().lane(0);
 
         assert!(
             1.0 - first < 0.001,
@@ -741,37 +772,37 @@ mod tests {
     #[cfg(not(feature = "wide-1"))]
     #[test]
     fn reset_lane_does_not_change_adjacent_lanes() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(0.004);
         env.trigger_lane(0);
         env.trigger_lane(1);
         env.render_audio();
 
         env.reset_lane(0);
-        let values = env.render_audio().to_array();
-        assert_eq!(values[0], 0.0);
-        assert_eq!(values[1], 0.5);
+        let values = env.render_audio();
+        assert_eq!(values.lane(0), 0.0);
+        assert_eq!(values.lane(1), 0.5);
         assert!(env.is_idle_lane(0));
         assert!(!env.is_idle_lane(1));
     }
 
     #[test]
     fn dadsr_delay_holds_output_before_attack() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_delay_seconds(0.01);
         env.set_attack_seconds(0.001);
         env.trigger_lane(0);
 
         for _ in 0..9 {
-            assert_eq!(env.render_audio().to_array()[0], 0.0);
+            assert_eq!(env.render_audio().lane(0), 0.0);
         }
-        assert_eq!(env.render_audio().to_array()[0], 0.0);
-        assert!(env.render_audio().to_array()[0] > 0.0);
+        assert_eq!(env.render_audio().lane(0), 0.0);
+        assert!(env.render_audio().lane(0) > 0.0);
     }
 
     #[test]
     fn dadsr_reaches_sustain_and_releases_to_idle() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.set_decay_seconds(0.001);
         env.set_sustain_level(0.4);
@@ -779,17 +810,17 @@ mod tests {
         env.trigger_lane(0);
 
         env.render_audio();
-        let sustain = env.render_audio().to_array()[0];
+        let sustain = env.render_audio().lane(0);
         assert!((sustain - 0.4).abs() < 1.0e-6);
 
         env.release_lane(0);
-        assert_eq!(env.render_audio().to_array()[0], 0.0);
+        assert_eq!(env.render_audio().lane(0), 0.0);
         assert!(env.is_idle_lane(0));
     }
 
     #[test]
     fn dadsr_repeat_cycles_until_note_off() {
-        let mut env = DadsrEnvelope::linear(1000.0);
+        let mut env = DadsrEnvelope::<1>::linear(1000.0);
         env.set_attack_seconds(0.001);
         env.set_decay_seconds(0.001);
         env.set_sustain_level(0.5);
@@ -797,16 +828,182 @@ mod tests {
         env.set_loop_enabled(true);
         env.trigger_lane(0);
 
-        let first = env.render_audio().to_array()[0];
-        let loop_reset = env.render_audio().to_array()[0];
-        let second = env.render_audio().to_array()[0];
+        let first = env.render_audio().lane(0);
+        let loop_reset = env.render_audio().lane(0);
+        let second = env.render_audio().lane(0);
 
         assert!(first > 0.9);
         assert_eq!(loop_reset, 0.0);
         assert!(second > 0.9);
 
         env.release_lane(0);
-        assert_eq!(env.render_audio().to_array()[0], 0.0);
+        assert_eq!(env.render_audio().lane(0), 0.0);
         assert!(env.is_idle_lane(0));
+    }
+
+    const SAMPLE_RATE: f32 = 1000.0;
+    const STEPS: usize = 360;
+    const RATE_CHANGE_AT: usize = 120;
+    const ENDING_AT: usize = 200;
+
+    #[derive(Clone, Copy)]
+    enum Ending {
+        Nothing,
+        Shutdown,
+        Reset,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Schedule {
+        attack: f32,
+        decay: f32,
+        release: f32,
+        trigger_at: usize,
+        release_at: usize,
+        ending: Ending,
+    }
+
+    /// A different life for every element, so a mix-up between elements shows.
+    fn schedule(element: usize) -> Schedule {
+        Schedule {
+            attack: 0.002 + 0.001 * (element % 5) as f32,
+            decay: 0.003 + 0.002 * (element % 3) as f32,
+            release: 0.004 + 0.001 * (element % 4) as f32,
+            trigger_at: 4 * element,
+            release_at: 70 + 5 * element,
+            ending: match element % 3 {
+                0 => Ending::Nothing,
+                1 => Ending::Shutdown,
+                _ => Ending::Reset,
+            },
+        }
+    }
+
+    fn configure_shared<const N: usize>(env: &mut DadsrEnvelope<N>, looping: bool) {
+        env.set_delay_seconds(0.002);
+        env.set_sustain_level(0.4);
+        env.set_loop_enabled(looping);
+    }
+
+    fn configure_element<const N: usize>(env: &mut DadsrEnvelope<N>, lane: usize, s: Schedule) {
+        env.set_attack_seconds_lane(lane, s.attack);
+        env.set_decay_seconds_lane(lane, s.decay);
+        env.set_release_seconds_lane(lane, s.release);
+    }
+
+    fn apply_events<const N: usize>(
+        env: &mut DadsrEnvelope<N>,
+        lane: usize,
+        s: Schedule,
+        step: usize,
+    ) {
+        if step == s.trigger_at {
+            env.trigger_lane(lane);
+        }
+        if step == s.release_at {
+            env.release_lane(lane);
+        }
+        if step == ENDING_AT {
+            match s.ending {
+                Ending::Nothing => {}
+                Ending::Shutdown => env.shutdown_lane(lane, 0.01),
+                Ending::Reset => env.reset_lane(lane),
+            }
+        }
+    }
+
+    #[test]
+    fn elements_are_independent_of_each_other() {
+        at_every_size!(check_elements_are_independent);
+    }
+
+    #[test]
+    fn a_new_envelope_is_idle_everywhere_and_release_all_ends_every_element() {
+        at_every_size!(check_release_all);
+    }
+
+    /// Each element of an `N`-register envelope follows exactly the single
+    /// envelope given the same settings and events.
+    fn check_elements_are_independent<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        for looping in [false, true] {
+            let mut together = DadsrEnvelope::<N>::analog(SAMPLE_RATE);
+            configure_shared(&mut together, looping);
+            for element in 0..len {
+                configure_element(&mut together, element, schedule(element));
+            }
+            let mut trace = Vec::new();
+            for step in 0..STEPS {
+                if step == RATE_CHANGE_AT {
+                    together.set_sample_rate(2.0 * SAMPLE_RATE);
+                }
+                for element in 0..len {
+                    apply_events(&mut together, element, schedule(element), step);
+                }
+                let output = together.render_audio();
+                trace.push(
+                    (0..len)
+                        .map(|element| {
+                            (
+                                output.lane(element).to_bits(),
+                                together.is_idle_lane(element),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                );
+            }
+
+            for element in 0..len {
+                let s = schedule(element);
+                let mut alone = DadsrEnvelope::<1>::analog(SAMPLE_RATE);
+                configure_shared(&mut alone, looping);
+                configure_element(&mut alone, 0, s);
+                let mut peak = 0.0f32;
+                for step in 0..STEPS {
+                    if step == RATE_CHANGE_AT {
+                        alone.set_sample_rate(2.0 * SAMPLE_RATE);
+                    }
+                    apply_events(&mut alone, 0, s, step);
+                    let value = alone.render_audio().lane(0);
+                    peak = peak.max(value);
+                    assert_eq!(
+                        trace[step][element],
+                        (value.to_bits(), alone.is_idle_lane(0)),
+                        "N={N} looping {looping} element {element} step {step}"
+                    );
+                }
+                assert!(
+                    peak > 0.9,
+                    "N={N} element {element} never rose, peak {peak}"
+                );
+            }
+        }
+    }
+
+    fn check_release_all<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        let mut env = DadsrEnvelope::<N>::linear(SAMPLE_RATE);
+        env.set_attack_seconds(0.002);
+        env.set_decay_seconds(0.002);
+        env.set_release_seconds(0.004);
+        assert!((0..len).all(|element| env.is_idle_lane(element)));
+
+        for element in 0..len {
+            env.trigger_lane(element);
+        }
+        for _ in 0..20 {
+            env.render_audio();
+        }
+        assert!((0..len).all(|element| !env.is_idle_lane(element)));
+
+        env.release_all();
+        for _ in 0..8 {
+            env.render_audio();
+        }
+        let output = env.render_audio();
+        for element in 0..len {
+            assert_eq!(output.lane(element), 0.0, "N={N} element {element}");
+            assert!(env.is_idle_lane(element), "N={N} element {element}");
+        }
     }
 }

@@ -6,7 +6,8 @@ use crate::{
 };
 
 pub struct AuxEnv {
-    envelope: crate::dsp::envelope::DadsrEnvelope,
+    // One register until the voice is migrated to `BlockF32`.
+    envelope: crate::dsp::envelope::DadsrEnvelope<1>,
     velocity_amount: ParameterSmoother,
 }
 
@@ -56,7 +57,7 @@ impl AuxEnv {
     }
 
     pub fn next_signal(&mut self, velocities: WideF32, aux_amount: WideF32) -> (WideF32, WideF32) {
-        let aux_env = self.envelope.render_audio();
+        let aux_env = self.envelope.render_audio().registers()[0];
         let velocity_amount = self.velocity_amount.value();
         let aux_velocity_scale =
             WideF32::splat(1.0 - velocity_amount) + velocities * WideF32::splat(velocity_amount);
@@ -131,7 +132,7 @@ impl AuxEnv {
 
     #[cfg(test)]
     pub(crate) fn envelope_next(&mut self) -> WideF32 {
-        self.envelope.render_audio()
+        self.envelope.render_audio().registers()[0]
     }
 
     #[cfg(test)]
