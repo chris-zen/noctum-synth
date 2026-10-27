@@ -88,10 +88,35 @@ impl<const W: usize> Register for ArrayReg<f32, W> {
     }
 
     #[inline]
+    fn gt(self, other: Self) -> [bool; W] {
+        core::array::from_fn(|i| self.0[i] > other.0[i])
+    }
+
+    #[inline]
+    fn ge(self, other: Self) -> [bool; W] {
+        core::array::from_fn(|i| self.0[i] >= other.0[i])
+    }
+
+    #[inline]
     fn select(mask: [bool; W], if_true: Self, if_false: Self) -> Self {
         Self(core::array::from_fn(|i| {
             if mask[i] { if_true.0[i] } else { if_false.0[i] }
         }))
+    }
+
+    #[inline]
+    fn mask_and(a: [bool; W], b: [bool; W]) -> [bool; W] {
+        core::array::from_fn(|i| a[i] && b[i])
+    }
+
+    #[inline]
+    fn mask_any(mask: [bool; W]) -> bool {
+        mask.iter().any(|&lane| lane)
+    }
+
+    #[inline]
+    fn mask_all(mask: [bool; W]) -> bool {
+        mask.iter().all(|&lane| lane)
     }
 
     #[inline]
@@ -104,6 +129,35 @@ impl<const W: usize> FloatRegister for ArrayReg<f32, W> {
     #[inline]
     fn floor(self) -> Self {
         Self(self.0.map(|v| F32(v).floor().0))
+    }
+
+    #[inline]
+    fn is_finite(self) -> [bool; W] {
+        self.0.map(f32::is_finite)
+    }
+
+    #[inline]
+    fn exp2(self) -> Self {
+        Self(self.0.map(|v| F32(v).exp2().0))
+    }
+
+    #[inline]
+    fn sin_cos(self) -> (Self, Self) {
+        let pairs = self.0.map(|v| F32(v).sin_cos());
+        (
+            Self(pairs.map(|(sin, _)| sin.0)),
+            Self(pairs.map(|(_, cos)| cos.0)),
+        )
+    }
+
+    #[inline]
+    fn tan(self) -> Self {
+        Self(self.0.map(|v| F32(v).tan().0))
+    }
+
+    #[inline]
+    fn tanh(self) -> Self {
+        Self(self.0.map(|v| F32(v).tanh().0))
     }
 }
 
@@ -152,10 +206,35 @@ impl<const W: usize> Register for ArrayReg<i16, W> {
     }
 
     #[inline]
+    fn gt(self, other: Self) -> [bool; W] {
+        core::array::from_fn(|i| self.0[i] > other.0[i])
+    }
+
+    #[inline]
+    fn ge(self, other: Self) -> [bool; W] {
+        core::array::from_fn(|i| self.0[i] >= other.0[i])
+    }
+
+    #[inline]
     fn select(mask: [bool; W], if_true: Self, if_false: Self) -> Self {
         Self(core::array::from_fn(|i| {
             if mask[i] { if_true.0[i] } else { if_false.0[i] }
         }))
+    }
+
+    #[inline]
+    fn mask_and(a: [bool; W], b: [bool; W]) -> [bool; W] {
+        core::array::from_fn(|i| a[i] && b[i])
+    }
+
+    #[inline]
+    fn mask_any(mask: [bool; W]) -> bool {
+        mask.iter().any(|&lane| lane)
+    }
+
+    #[inline]
+    fn mask_all(mask: [bool; W]) -> bool {
+        mask.iter().all(|&lane| lane)
     }
 
     #[inline]

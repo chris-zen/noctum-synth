@@ -34,8 +34,16 @@ pub trait Register:
     fn max(self, other: Self) -> Self;
     fn abs(self) -> Self;
     fn lt(self, other: Self) -> Self::Mask;
+    fn gt(self, other: Self) -> Self::Mask;
+    fn ge(self, other: Self) -> Self::Mask;
     /// Per lane: `if_true` where `mask` is set, otherwise `if_false`.
     fn select(mask: Self::Mask, if_true: Self, if_false: Self) -> Self;
+    /// Per lane: set where both masks are set.
+    fn mask_and(a: Self::Mask, b: Self::Mask) -> Self::Mask;
+    /// Whether any lane of the mask is set.
+    fn mask_any(mask: Self::Mask) -> bool;
+    /// Whether every lane of the mask is set.
+    fn mask_all(mask: Self::Mask) -> bool;
     /// Sum of all lanes (wrapping for integers).
     fn reduce_add(self) -> Self::Scalar;
 }
@@ -43,6 +51,12 @@ pub trait Register:
 /// Floating-point-only register operations.
 pub trait FloatRegister: Register<Scalar = f32> + Div<Output = Self> + Neg<Output = Self> {
     fn floor(self) -> Self;
+    /// Lanes that are neither infinite nor NaN.
+    fn is_finite(self) -> Self::Mask;
+    fn exp2(self) -> Self;
+    fn sin_cos(self) -> (Self, Self);
+    fn tan(self) -> Self;
+    fn tanh(self) -> Self;
 }
 
 /// `i16` register operations without a floating-point counterpart.

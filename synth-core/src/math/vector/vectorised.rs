@@ -1,4 +1,4 @@
-use core::ops::{Add, Div, Mul, Neg, Sub};
+use core::ops::{Add, AddAssign, BitAnd, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 use crate::math::vector::register::{FloatRegister, IntRegister, Register};
 
@@ -82,6 +82,38 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
         }
     }
 
+    /// Builds the vector from a plain array of exactly `LEN` scalars; any other
+    /// length is a compile error.
+    ///
+    /// ```compile_fail,E0080
+    /// use synth_core::math::vector::{ArrayReg, Vectorised};
+    ///
+    /// type V = Vectorised<ArrayReg<f32, 4>, 2>;
+    /// let _ = V::from_array([0.0; 7]);
+    /// ```
+    #[inline]
+    pub fn from_array<const L: usize>(values: [R::Scalar; L]) -> Self {
+        const {
+            assert!(
+                L == Self::LEN,
+                "the array length must equal the vector length"
+            )
+        };
+        Self::from_fn(|i| values[i])
+    }
+
+    /// The `LEN` scalars as a plain array; any other length is a compile error.
+    #[inline]
+    pub fn into_array<const L: usize>(self) -> [R::Scalar; L] {
+        const {
+            assert!(
+                L == Self::LEN,
+                "the array length must equal the vector length"
+            )
+        };
+        core::array::from_fn(|i| self.lane(i))
+    }
+
     #[inline]
     pub fn lane(&self, index: usize) -> R::Scalar {
         self.0[index / R::LANES].into_array().as_ref()[index % R::LANES]
@@ -132,6 +164,16 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
         VMask(core::array::from_fn(|i| self.0[i].lt(other.0[i])))
     }
 
+    #[inline]
+    pub fn gt(self, other: Self) -> VMask<R, N> {
+        VMask(core::array::from_fn(|i| self.0[i].gt(other.0[i])))
+    }
+
+    #[inline]
+    pub fn ge(self, other: Self) -> VMask<R, N> {
+        VMask(core::array::from_fn(|i| self.0[i].ge(other.0[i])))
+    }
+
     /// Per element: `if_true` where `mask` is set, otherwise `if_false`.
     #[inline]
     pub fn select(mask: VMask<R, N>, if_true: Self, if_false: Self) -> Self {
@@ -158,6 +200,57 @@ impl<R: FloatRegister, const N: usize> Vectorised<R, N> {
     #[inline]
     pub fn floor(self) -> Self {
         self.map_registers(R::floor)
+    }
+
+    /// Fractional part in `[0, 1)`: `self - floor(self)`.
+    #[inline]
+    pub fn wrap01(self) -> Self {
+        self - self.floor()
+    }
+
+    /// Elements that are neither infinite nor NaN.
+    #[inline]
+    pub fn is_finite(self) -> VMask<R, N> {
+        VMask(core::array::from_fn(|i| self.0[i].is_finite()))
+    }
+
+    #[inline]
+    pub fn exp2(self) -> Self {
+        self.map_registers(R::exp2)
+    }
+
+    #[inline]
+    pub fn sin_cos(self) -> (Self, Self) {
+        let pairs: [(R, R); N] = core::array::from_fn(|i| self.0[i].sin_cos());
+        (
+            Self(core::array::from_fn(|i| pairs[i].0)),
+            Self(core::array::from_fn(|i| pairs[i].1)),
+        )
+    }
+
+    #[inline]
+    pub fn tan(self) -> Self {
+        self.map_registers(R::tan)
+    }
+
+    #[inline]
+    pub fn tanh(self) -> Self {
+        self.map_registers(R::tanh)
+    }
+
+    /// Mean of all elements: `reduce_add() / LEN`.
+    #[inline]
+    pub fn reduce_mean(self) -> f32 {
+        self.reduce_add() / Self::LEN as f32
+    }
+
+    /// The value shared by every element, compared bit for bit, or `None` when
+    /// the elements differ.
+    pub fn uniform_value(self) -> Option<f32> {
+        let first = self.lane(0);
+        (1..Self::LEN)
+            .all(|i| self.lane(i).to_bits() == first.to_bits())
+            .then_some(first)
     }
 }
 
@@ -208,6 +301,26 @@ impl_vectorised_binop!(Add, add);
 impl_vectorised_binop!(Sub, sub);
 impl_vectorised_binop!(Mul, mul);
 
+macro_rules! impl_vectorised_assign {
+    ($bound:path, $rhs:ty, $trait:ident, $method:ident, $op:tt) => {
+        impl<R: $bound, const N: usize> $trait<$rhs> for Vectorised<R, N> {
+            #[inline]
+            fn $method(&mut self, rhs: $rhs) {
+                *self = *self $op rhs;
+            }
+        }
+    };
+}
+
+impl_vectorised_assign!(Register, Vectorised<R, N>, AddAssign, add_assign, +);
+impl_vectorised_assign!(Register, Vectorised<R, N>, SubAssign, sub_assign, -);
+impl_vectorised_assign!(Register, Vectorised<R, N>, MulAssign, mul_assign, *);
+impl_vectorised_assign!(FloatRegister, Vectorised<R, N>, DivAssign, div_assign, /);
+impl_vectorised_assign!(FloatRegister, f32, AddAssign, add_assign, +);
+impl_vectorised_assign!(FloatRegister, f32, SubAssign, sub_assign, -);
+impl_vectorised_assign!(FloatRegister, f32, MulAssign, mul_assign, *);
+impl_vectorised_assign!(FloatRegister, f32, DivAssign, div_assign, /);
+
 macro_rules! impl_vectorised_scalar_op {
     ($bound:path, $scalar:ty, $trait:ident, $method:ident) => {
         impl<R: $bound, const N: usize> $trait<$scalar> for Vectorised<R, N> {
@@ -228,6 +341,24 @@ impl_vectorised_scalar_op!(FloatRegister, f32, Div, div);
 impl_vectorised_scalar_op!(IntRegister, i16, Add, add);
 impl_vectorised_scalar_op!(IntRegister, i16, Sub, sub);
 impl_vectorised_scalar_op!(IntRegister, i16, Mul, mul);
+
+macro_rules! impl_scalar_left_op {
+    ($trait:ident, $method:ident) => {
+        impl<R: FloatRegister, const N: usize> $trait<Vectorised<R, N>> for f32 {
+            type Output = Vectorised<R, N>;
+
+            #[inline]
+            fn $method(self, rhs: Vectorised<R, N>) -> Vectorised<R, N> {
+                $trait::$method(Vectorised::<R, N>::splat(self), rhs)
+            }
+        }
+    };
+}
+
+impl_scalar_left_op!(Add, add);
+impl_scalar_left_op!(Sub, sub);
+impl_scalar_left_op!(Mul, mul);
+impl_scalar_left_op!(Div, div);
 
 impl<R: FloatRegister, const N: usize> Div for Vectorised<R, N> {
     type Output = Self;
@@ -252,9 +383,35 @@ impl<R: FloatRegister, const N: usize> Neg for Vectorised<R, N> {
 #[derive(Clone, Copy)]
 pub struct VMask<R: Register, const N: usize>([R::Mask; N]);
 
+impl<R: Register, const N: usize> VMask<R, N> {
+    /// Whether any element is set.
+    #[inline]
+    pub fn any(self) -> bool {
+        self.0.into_iter().any(R::mask_any)
+    }
+
+    /// Whether every element is set.
+    #[inline]
+    pub fn all(self) -> bool {
+        self.0.into_iter().all(R::mask_all)
+    }
+}
+
+impl<R: Register, const N: usize> BitAnd for VMask<R, N> {
+    type Output = Self;
+
+    #[inline]
+    fn bitand(self, rhs: Self) -> Self {
+        Self(core::array::from_fn(|i| R::mask_and(self.0[i], rhs.0[i])))
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::math::vector::{ArrayReg, Vectorised};
+    use crate::math::{
+        F32,
+        vector::{ArrayReg, Vectorised},
+    };
 
     const LEN: usize = 16;
 
@@ -376,6 +533,65 @@ mod tests {
         assert_eq!(zero, Vectorised::default());
         assert_eq!(zero.reduce_add(), 0.0);
         assert_eq!(Vectorised::<ArrayReg<i16, 2>, 8>::ZERO.reduce_add(), 0);
+    }
+
+    #[test]
+    fn greater_than_and_greater_equal_follow_the_logical_order() {
+        at_every_width!(check_greater_comparisons);
+    }
+
+    #[test]
+    fn mask_any_all_and_and_work_across_register_boundaries() {
+        at_every_width!(check_mask_reductions);
+    }
+
+    #[test]
+    fn is_finite_flags_every_non_finite_element() {
+        at_every_width!(check_is_finite);
+    }
+
+    #[test]
+    fn transcendental_functions_equal_the_scalar_reference() {
+        at_every_width!(check_transcendentals);
+    }
+
+    #[test]
+    fn transcendental_functions_are_bit_identical_across_widths() {
+        let reference = transcendental_battery::<1, 16>();
+        assert_eq!(transcendental_battery::<2, 8>(), reference);
+        assert_eq!(transcendental_battery::<4, 4>(), reference);
+        assert_eq!(transcendental_battery::<8, 2>(), reference);
+        assert_eq!(transcendental_battery::<16, 1>(), reference);
+    }
+
+    #[test]
+    fn wrap01_lands_in_the_unit_interval() {
+        at_every_width!(check_wrap01);
+    }
+
+    #[test]
+    fn reduce_mean_divides_by_the_logical_length() {
+        at_every_width!(check_reduce_mean);
+    }
+
+    #[test]
+    fn array_conversion_follows_the_logical_order() {
+        at_every_width!(check_array_conversion);
+    }
+
+    #[test]
+    fn compound_assignment_matches_the_binary_operators() {
+        at_every_width!(check_compound_assignment);
+    }
+
+    #[test]
+    fn scalar_left_hand_sides_match_a_splat() {
+        at_every_width!(check_scalar_left);
+    }
+
+    #[test]
+    fn uniform_value_compares_bits_across_register_boundaries() {
+        at_every_width!(check_uniform_value);
     }
 
     fn check_lengths_and_sizes<const W: usize, const N: usize>() {
@@ -582,5 +798,178 @@ mod tests {
         assert_eq!(V::<W, N>::splat(1).mul_q15(V::splat(16_384)).lane(0), 1);
         assert_eq!(V::<W, N>::splat(1).mul_q15(V::splat(16_383)).lane(0), 0);
         assert_eq!(V::<W, N>::splat(-1).mul_q15(V::splat(16_384)).lane(0), 0);
+    }
+
+    fn check_greater_comparisons<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let v = V::<W, N>::from_fn(|i| i as f32);
+        let limit = V::<W, N>::splat(5.0);
+        let (gt, ge) = (v.gt(limit), v.ge(limit));
+        let (above, at_or_above) = (
+            V::select(gt, V::splat(1.0), V::splat(0.0)),
+            V::select(ge, V::splat(1.0), V::splat(0.0)),
+        );
+        for i in 0..LEN {
+            assert_eq!(above.lane(i), f32::from(i > 5), "W={W} gt {i}");
+            assert_eq!(at_or_above.lane(i), f32::from(i >= 5), "W={W} ge {i}");
+        }
+    }
+
+    fn check_mask_reductions<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let v = V::<W, N>::from_fn(|i| i as f32);
+        let none = v.lt(V::splat(0.0));
+        let all = v.lt(V::splat(100.0));
+        assert!(!none.any() && !none.all());
+        assert!(all.any() && all.all());
+
+        // Exactly one element set, in each register in turn.
+        for index in 0..LEN {
+            let only = v.ge(V::splat(index as f32)) & v.lt(V::splat(index as f32 + 1.0));
+            assert!(only.any() && !only.all(), "W={W} only {index}");
+            let count = V::select(only, V::splat(1.0), V::splat(0.0)).reduce_add();
+            assert_eq!(count, 1.0, "W={W} only {index}");
+        }
+        // All but the first element set.
+        let not_zero = v.gt(V::splat(0.0));
+        assert!(not_zero.any() && !not_zero.all(), "W={W}");
+        let count = V::select(not_zero, V::splat(1.0), V::splat(0.0)).reduce_add();
+        assert_eq!(count, (LEN - 1) as f32, "W={W}");
+    }
+
+    fn check_is_finite<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let clean = V::<W, N>::from_fn(|i| i as f32 - 3.0);
+        assert!(clean.is_finite().all());
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for index in 0..LEN {
+                let v = clean.replace_lane(index, bad);
+                let mask = v.is_finite();
+                assert!(!mask.all(), "W={W} {bad} at {index}");
+                assert_eq!(mask.any(), LEN > 1, "W={W} {bad} at {index}");
+                let kept = V::select(mask, V::splat(1.0), V::splat(0.0));
+                for i in 0..LEN {
+                    assert_eq!(kept.lane(i), f32::from(i != index), "W={W} lane {i}");
+                }
+            }
+        }
+    }
+
+    fn transcendental_inputs() -> [f32; LEN] {
+        core::array::from_fn(|i| i as f32 * 0.37 - 2.5)
+    }
+
+    fn transcendental_battery<const W: usize, const N: usize>() -> [u32; LEN * 5] {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let v = V::<W, N>::load(&transcendental_inputs());
+        let (sin, cos) = v.sin_cos();
+        let results = [v.exp2(), sin, cos, v.tan(), v.tanh()];
+        let mut bits = [0; LEN * 5];
+        for (row, result) in results.iter().enumerate() {
+            for i in 0..LEN {
+                bits[row * LEN + i] = result.lane(i).to_bits();
+            }
+        }
+        bits
+    }
+
+    fn check_transcendentals<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let inputs = transcendental_inputs();
+        let v = V::<W, N>::load(&inputs);
+        let (sin, cos) = v.sin_cos();
+        for (i, &x) in inputs.iter().enumerate() {
+            assert_eq!(v.exp2().lane(i), F32(x).exp2().0, "W={W} exp2 {i}");
+            assert_eq!(sin.lane(i), F32(x).sin_cos().0.0, "W={W} sin {i}");
+            assert_eq!(cos.lane(i), F32(x).sin_cos().1.0, "W={W} cos {i}");
+            assert_eq!(v.tan().lane(i), F32(x).tan().0, "W={W} tan {i}");
+            assert_eq!(v.tanh().lane(i), F32(x).tanh().0, "W={W} tanh {i}");
+        }
+    }
+
+    fn check_wrap01<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let inputs: [f32; LEN] = core::array::from_fn(|i| i as f32 * 0.55 - 4.0);
+        let wrapped = V::<W, N>::load(&inputs).wrap01();
+        for (i, &x) in inputs.iter().enumerate() {
+            let value = wrapped.lane(i);
+            assert!((0.0..1.0).contains(&value), "W={W} {x} wrapped to {value}");
+            assert!((value - (x - x.floor())).abs() < 1e-6, "W={W} {x}");
+        }
+    }
+
+    fn check_reduce_mean<const W: usize, const N: usize>() {
+        let v = Vectorised::<ArrayReg<f32, W>, N>::from_fn(|i| i as f32 + 1.0);
+        assert_eq!(v.reduce_mean(), 8.5);
+    }
+
+    fn check_array_conversion<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let array: [f32; LEN] = core::array::from_fn(|i| i as f32 * 2.0 - 1.0);
+        let v = V::<W, N>::from_array(array);
+        assert_eq!(v, V::load(&array));
+        assert_eq!(v.into_array::<LEN>(), array);
+        let ints = Vectorised::<ArrayReg<i16, W>, N>::from_array([7i16; LEN]);
+        assert_eq!(ints.into_array::<LEN>(), [7i16; LEN]);
+    }
+
+    fn check_compound_assignment<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let (a, b) = float_inputs();
+        let (va, vb) = (V::<W, N>::load(&a), V::<W, N>::load(&b).abs() + 1.0);
+
+        let mut x = va;
+        x += vb;
+        assert_eq!(x, va + vb);
+        let mut x = va;
+        x -= vb;
+        assert_eq!(x, va - vb);
+        let mut x = va;
+        x *= vb;
+        assert_eq!(x, va * vb);
+        let mut x = va;
+        x /= vb;
+        assert_eq!(x, va / vb);
+
+        let mut x = va;
+        x += 1.5;
+        assert_eq!(x, va + 1.5);
+        let mut x = va;
+        x -= 1.5;
+        assert_eq!(x, va - 1.5);
+        let mut x = va;
+        x *= 1.5;
+        assert_eq!(x, va * 1.5);
+        let mut x = va;
+        x /= 1.5;
+        assert_eq!(x, va / 1.5);
+    }
+
+    fn check_scalar_left<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        let (a, _) = float_inputs();
+        let v = V::<W, N>::load(&a).abs() + 1.0;
+        assert_eq!(2.5 + v, V::splat(2.5) + v);
+        assert_eq!(2.5 - v, V::splat(2.5) - v);
+        assert_eq!(2.5 * v, V::splat(2.5) * v);
+        assert_eq!(2.5 / v, V::splat(2.5) / v);
+    }
+
+    fn check_uniform_value<const W: usize, const N: usize>() {
+        type V<const W: usize, const N: usize> = Vectorised<ArrayReg<f32, W>, N>;
+        assert_eq!(V::<W, N>::splat(0.25).uniform_value(), Some(0.25));
+        for index in 0..LEN {
+            let differs = V::<W, N>::splat(0.25).replace_lane(index, 0.5);
+            assert_eq!(differs.uniform_value(), None, "W={W} lane {index}");
+        }
+        // Equal values with different bit patterns are not uniform.
+        let signed_zero = V::<W, N>::splat(0.0).replace_lane(LEN - 1, -0.0);
+        assert_eq!(signed_zero.uniform_value(), None, "W={W}");
+        // NaN with the same bits in every element is uniform.
+        assert!(
+            V::<W, N>::splat(f32::NAN)
+                .uniform_value()
+                .is_some_and(f32::is_nan)
+        );
     }
 }

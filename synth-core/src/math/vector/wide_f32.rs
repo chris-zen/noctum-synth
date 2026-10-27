@@ -53,8 +53,33 @@ impl Register for WideF32 {
     }
 
     #[inline]
+    fn gt(self, other: Self) -> WideF32 {
+        self.simd_gt(other)
+    }
+
+    #[inline]
+    fn ge(self, other: Self) -> WideF32 {
+        self.simd_ge(other)
+    }
+
+    #[inline]
     fn select(mask: WideF32, if_true: Self, if_false: Self) -> Self {
         mask.blend(if_true, if_false)
+    }
+
+    #[inline]
+    fn mask_and(a: WideF32, b: WideF32) -> WideF32 {
+        a & b
+    }
+
+    #[inline]
+    fn mask_any(mask: WideF32) -> bool {
+        mask.any()
+    }
+
+    #[inline]
+    fn mask_all(mask: WideF32) -> bool {
+        mask.all()
     }
 
     #[inline]
@@ -67,6 +92,31 @@ impl FloatRegister for WideF32 {
     #[inline]
     fn floor(self) -> Self {
         WideF32::floor(self)
+    }
+
+    #[inline]
+    fn is_finite(self) -> WideF32 {
+        WideF32::is_finite(self)
+    }
+
+    #[inline]
+    fn exp2(self) -> Self {
+        WideF32::exp2(self)
+    }
+
+    #[inline]
+    fn sin_cos(self) -> (Self, Self) {
+        WideF32::sin_cos(self)
+    }
+
+    #[inline]
+    fn tan(self) -> Self {
+        WideF32::tan(self)
+    }
+
+    #[inline]
+    fn tanh(self) -> Self {
+        WideF32::tanh(self)
     }
 }
 
@@ -85,7 +135,7 @@ mod tests {
 
     #[test]
     fn the_target_register_gives_the_requested_logical_length() {
-        assert_eq!(LEN % WideF32::LANES, 0);
+        assert!(LEN.is_multiple_of(WideF32::LANES));
         assert_eq!(Wide::LEN, LEN);
         assert_eq!(Wide::REGISTERS, REGISTERS);
         assert_eq!(<WideF32 as Register>::LANES, WideF32::LANES);
@@ -197,11 +247,120 @@ mod tests {
     }
 
     #[test]
+    fn new_register_methods_match_the_inherent_ones() {
+        let a = <WideF32 as Register>::from_fn(|i| i as f32 * 0.5 - 1.0);
+        let b = <WideF32 as Register>::from_fn(|i| (i % 3) as f32 * 0.5 - 0.5);
+        assert_same_bits(Register::gt(a, b), a.simd_gt(b));
+        assert_same_bits(Register::ge(a, b), a.simd_ge(b));
+        let (lt, gt) = (a.simd_lt(b), a.simd_gt(b));
+        assert_same_bits(<WideF32 as Register>::mask_and(lt, gt), lt & gt);
+        assert_eq!(<WideF32 as Register>::mask_any(gt), gt.any());
+        assert_eq!(<WideF32 as Register>::mask_all(gt), gt.all());
+        let with_nan = a.replace_lane(0, f32::NAN);
+        assert_same_bits(FloatRegister::is_finite(with_nan), with_nan.is_finite());
+        assert_same_bits(FloatRegister::exp2(a), a.exp2());
+        assert_same_bits(FloatRegister::tan(a), a.tan());
+        assert_same_bits(FloatRegister::tanh(a), a.tanh());
+        let (sin, cos) = FloatRegister::sin_cos(a);
+        assert_same_bits(sin, a.sin_cos().0);
+        assert_same_bits(cos, a.sin_cos().1);
+    }
+
+    #[test]
+    fn comparisons_and_mask_reductions_work_across_register_boundaries() {
+        let v = Wide::from_fn(|i| i as f32);
+        let limit = Wide::splat(5.0);
+        let above = Wide::select(v.gt(limit), Wide::splat(1.0), Wide::ZERO);
+        let at_or_above = Wide::select(v.ge(limit), Wide::splat(1.0), Wide::ZERO);
+        for i in 0..LEN {
+            assert_eq!(above.lane(i), f32::from(i > 5), "gt {i}");
+            assert_eq!(at_or_above.lane(i), f32::from(i >= 5), "ge {i}");
+        }
+        assert!(v.gt(limit).any() && !v.gt(limit).all());
+        assert!(!v.lt(Wide::ZERO).any());
+        assert!(v.lt(Wide::splat(100.0)).all());
+        let band = v.ge(Wide::splat(7.0)) & v.lt(Wide::splat(9.0));
+        let count = Wide::select(band, Wide::splat(1.0), Wide::ZERO).reduce_add();
+        assert_eq!(count, 2.0);
+    }
+
+    #[test]
+    fn is_finite_flags_non_finite_elements_in_every_register() {
+        let clean = Wide::from_fn(|i| i as f32);
+        assert!(clean.is_finite().all());
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for index in 0..LEN {
+                let mask = clean.replace_lane(index, bad).is_finite();
+                assert!(!mask.all(), "{bad} at {index}");
+                let kept = Wide::select(mask, Wide::splat(1.0), Wide::ZERO);
+                for i in 0..LEN {
+                    assert_eq!(kept.lane(i), f32::from(i != index), "{bad} at {index}, {i}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn math_functions_agree_with_the_array_reference() {
+        let inputs: [f32; LEN] = core::array::from_fn(|i| i as f32 * 0.15 - 1.2);
+        let (wide, reference) = (Wide::load(&inputs), Reference::load(&inputs));
+        let (wide_sin, wide_cos) = wide.sin_cos();
+        let (ref_sin, ref_cos) = reference.sin_cos();
+        let pairs = [
+            (wide.exp2(), reference.exp2()),
+            (wide_sin, ref_sin),
+            (wide_cos, ref_cos),
+            (wide.tan(), reference.tan()),
+            (wide.tanh(), reference.tanh()),
+            (wide.wrap01(), reference.wrap01()),
+        ];
+        for (row, (got, expected)) in pairs.iter().enumerate() {
+            for (i, input) in inputs.iter().enumerate() {
+                let (got, expected) = (got.lane(i), expected.lane(i));
+                let tolerance = 5e-3 * expected.abs().max(1.0);
+                assert!(
+                    (got - expected).abs() <= tolerance,
+                    "function {row}, input {input}: {got} vs {expected}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn reduce_mean_matches_the_register_mean_for_a_single_register() {
+        let v = Wide::from_fn(|i| i as f32 + 1.0);
+        assert_eq!(v.reduce_mean(), 8.5);
+        let one = Vectorised::<WideF32, 1>::from_fn(|i| i as f32 + 1.0);
+        assert_eq!(one.reduce_mean(), one.registers()[0].reduce_mean(),);
+    }
+
+    #[test]
+    fn array_conversion_and_assignment_work_on_wide_registers() {
+        let array: [f32; LEN] = core::array::from_fn(|i| i as f32 - 3.0);
+        let v = Wide::from_array(array);
+        assert_eq!(v.into_array::<LEN>(), array);
+        let mut x = v;
+        x += 1.0;
+        x *= v;
+        assert_eq!(x, (v + 1.0) * v);
+        assert_eq!(2.0 - v, Wide::splat(2.0) - v);
+        assert_eq!(Wide::splat(0.5).uniform_value(), Some(0.5));
+        assert_eq!(v.uniform_value(), None);
+    }
+
+    #[test]
     fn map_registers_applies_register_methods() {
         let v = Wide::from_fn(|i| i as f32 - 7.5);
         let mapped = v.map_registers(WideF32::abs);
         for i in 0..LEN {
             assert_eq!(mapped.lane(i), (i as f32 - 7.5).abs());
+        }
+    }
+
+    fn assert_same_bits(a: WideF32, b: WideF32) {
+        let (a, b) = (a.to_array(), b.to_array());
+        for lane in 0..WideF32::LANES {
+            assert_eq!(a[lane].to_bits(), b[lane].to_bits(), "lane {lane}");
         }
     }
 
