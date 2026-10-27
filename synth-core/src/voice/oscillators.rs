@@ -23,7 +23,7 @@ const FREQ_HOME_SEMITONES: f32 = 24.0;
 const KEY_OFF_REF_SEMITONES: f32 = 36.0;
 const OSC1_SEED_ROLE: usize = 0;
 const OSC2_SEED_ROLE: usize = 1;
-const NOISE_SEED_ROLE: usize = 0;
+const NOISE_SEED_ROLE: usize = 2;
 
 trait VoiceOscillatorSource {
     fn set_waveform(&mut self, waveform: Waveform);
@@ -133,7 +133,8 @@ pub struct Oscillators<Source = AnalogOscillator> {
     osc1: Source,
     osc2: Source,
     sub_osc: AnalogSubOscillator,
-    noise: WhiteNoise,
+    // One register until the oscillators are migrated to `BlockF32`.
+    noise: WhiteNoise<1>,
     requested: RequestedParams,
     applied: AppliedParams,
     dirty: DirtyFlags,
@@ -157,7 +158,7 @@ impl Oscillators<AnalogOscillator> {
                 sample_rate,
                 seed_salt(block_index, OSC2_SEED_ROLE),
             ),
-            WhiteNoise::new_seeded(seed_salt(block_index, NOISE_SEED_ROLE)),
+            WhiteNoise::new_seeded(block_index * WideF32::LANES, NOISE_SEED_ROLE),
         )
     }
 
@@ -177,7 +178,7 @@ impl Oscillators<Wavetable> {
         Self::with_sources(
             Wavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC1_SEED_ROLE)),
             Wavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC2_SEED_ROLE)),
-            WhiteNoise::new_seeded(seed_salt(block_index, NOISE_SEED_ROLE)),
+            WhiteNoise::new_seeded(block_index * WideF32::LANES, NOISE_SEED_ROLE),
         )
     }
 
@@ -193,7 +194,7 @@ impl Oscillators<Wavetable> {
 
 #[allow(private_bounds)]
 impl<Source: VoiceOscillatorSource> Oscillators<Source> {
-    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise) -> Self {
+    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise<1>) -> Self {
         let mut oscillators = Self {
             osc1,
             osc2,
@@ -599,7 +600,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         let noise = if self.applied.noise_level == WideF32::ZERO {
             WideF32::ZERO
         } else {
-            self.noise.render_audio() * self.applied.noise_level
+            self.noise.render_audio().registers()[0] * self.applied.noise_level
         };
         let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
 

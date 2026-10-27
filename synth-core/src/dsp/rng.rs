@@ -53,7 +53,6 @@ pub(crate) fn seed_scramble(salt: u32) -> u64 {
 /// Initial state of the two-word white-noise generator of one voice.
 ///
 /// Both words are non-zero, which the generator needs to leave zero.
-#[allow(dead_code)] // Used by the voice migration from M2.3 on.
 pub(crate) fn voice_noise_words(voice: usize, role: usize) -> (i32, i32) {
     let seed = voice_seed(voice, role);
     (non_zero(seed as i32), non_zero((mix64(seed) >> 32) as i32))
@@ -64,7 +63,6 @@ pub(crate) fn voice_noise_words(voice: usize, role: usize) -> (i32, i32) {
 /// Depends only on the voice's index in the whole pool and on the role, never on
 /// how voices are grouped into blocks and registers, so a voice sounds the same
 /// in every build.
-#[allow(dead_code)] // Used by the voice migration from M2.3 on.
 pub(crate) fn voice_seed(voice: usize, role: usize) -> u64 {
     debug_assert!(role < VOICE_SEED_ROLES);
     mix64((voice * VOICE_SEED_ROLES + role) as u64 + SEED_INCREMENT)

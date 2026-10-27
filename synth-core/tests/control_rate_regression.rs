@@ -218,14 +218,17 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
 // now resolve final pitch once, eliminating the old intermediate unmodulated
 // correction transition (verified against the previous renderer: maximum
 // differences 5.98e-5 for LFO pitch/PWM and 2.27e-4 for auxiliary pitch).
+// Re-baselined when white-noise seeds became a function of the global voice index
+// (voice migration, M2.3): with `NoiseLevel` at 0 all seven digests equal the
+// previous ones, so only the noise stream changed.
 const DIVISOR_ONE_DIGESTS: [u64; 7] = [
-    0x0a6e8c4eed3aae5d,
-    0x49d797a08631badd,
-    0x7bead1e0821de3a1,
-    0x0a8d0374c4663bcd,
-    0x7e3c08657a7073aa,
-    0x4bd6d0c0b72fbadd,
-    0x9b532159df4ee525,
+    0xf4c2cd6729956365,
+    0x0769e308e3ffa949,
+    0xc3a25d56c7df59c1,
+    0xae94f22e51dd7aa5,
+    0x6e78d95d9a856ee8,
+    0x20ce627f240a21a9,
+    0x3a5f8f105f367dd9,
 ];
 
 #[test]
