@@ -74,13 +74,10 @@ fn pink_filter(bn: &mut [WideF32; 3], white: WideF32) -> WideF32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::math::testing::at_every_size;
+    use crate::math::testing::{STREAM_SAMPLES, assert_white_uniform_streams, at_every_size};
 
     extern crate std;
     use std::vec::Vec;
-
-    const SAMPLES: usize = 50_000;
-    const MAX_LAG: usize = 8;
 
     #[test]
     fn default_is_the_first_voice_with_role_zero() {
@@ -129,51 +126,23 @@ mod tests {
         }
     }
 
-    /// Mean, variance, range, autocorrelation up to `MAX_LAG` samples and
-    /// correlation with the next element, for every element.
     fn check_statistics<const N: usize>() {
         let len = Vectorised::<WideF32, N>::LEN;
         let mut noise = WhiteNoise::<N>::new_seeded(3, 2);
-        let mut streams: Vec<Vec<f64>> = (0..len).map(|_| Vec::with_capacity(SAMPLES)).collect();
-        for _ in 0..SAMPLES {
+        let mut streams: Vec<Vec<f64>> = (0..len)
+            .map(|_| Vec::with_capacity(STREAM_SAMPLES))
+            .collect();
+        for _ in 0..STREAM_SAMPLES {
             let output = noise.render_audio();
             for (element, stream) in streams.iter_mut().enumerate() {
-                let value = output.lane(element);
-                assert!((-1.0..=1.0).contains(&value), "N={N} value {value}");
-                stream.push(f64::from(value));
+                stream.push(f64::from(output.lane(element)));
             }
         }
-
-        for (element, stream) in streams.iter().enumerate() {
-            let mean = mean(stream);
-            assert!(mean.abs() < 0.015, "N={N} element {element} mean {mean}");
-            let variance = correlation(stream, stream, 0);
-            assert!(
-                (variance - 1.0 / 3.0).abs() < 0.02,
-                "N={N} element {element} variance {variance}"
-            );
-            for lag in 1..=MAX_LAG {
-                let r = correlation(stream, stream, lag) / variance;
-                assert!(r.abs() < 0.025, "N={N} element {element} lag {lag} r {r}");
-            }
-            if let Some(next) = streams.get(element + 1) {
-                let r = correlation(stream, next, 0) / variance;
-                assert!(r.abs() < 0.025, "N={N} elements {element}/+1 r {r}");
-            }
-        }
+        let streams: Vec<&[f64]> = streams.iter().map(Vec::as_slice).collect();
+        assert_white_uniform_streams(&std::format!("N={N}"), &streams);
     }
 
     fn bits(values: Vectorised<WideF32, 1>) -> [u32; WideF32::LANES] {
         values.into_array::<{ WideF32::LANES }>().map(f32::to_bits)
-    }
-
-    fn mean(values: &[f64]) -> f64 {
-        values.iter().sum::<f64>() / values.len() as f64
-    }
-
-    /// Mean product of `a[t]` and `b[t + lag]`.
-    fn correlation(a: &[f64], b: &[f64], lag: usize) -> f64 {
-        let count = a.len() - lag;
-        a.iter().zip(&b[lag..]).map(|(x, y)| x * y).sum::<f64>() / count as f64
     }
 }

@@ -1,11 +1,12 @@
 use crate::{
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
-    math::{WideF32, uniform_lane_value},
+    math::{WideF32, uniform_lane_value, vector::Vectorised},
     patch::{ClockDivision, LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination},
 };
 
 pub struct Lfo {
-    engine: crate::dsp::lfo::Lfo,
+    // One register until the voice is migrated to `BlockF32`.
+    engine: crate::dsp::lfo::Lfo<1>,
     destination: ModDestination,
     clock_sync: bool,
     sync_division: LfoSyncDivision,
@@ -15,9 +16,9 @@ pub struct Lfo {
 }
 
 impl Lfo {
-    pub fn new_seeded(sample_rate: f32, seed_salt: u32) -> Self {
+    pub fn new_seeded(sample_rate: f32, first_voice: usize, role: usize) -> Self {
         Self {
-            engine: crate::dsp::lfo::Lfo::new_seeded(sample_rate, seed_salt),
+            engine: crate::dsp::lfo::Lfo::new_seeded(sample_rate, first_voice, role),
             destination: ModDestination::Off,
             clock_sync: false,
             sync_division: LfoSyncDivision::default(),
@@ -115,16 +116,18 @@ impl Lfo {
     }
 
     pub(crate) fn apply_engine_rate(&mut self, rate_hz: WideF32) {
-        self.engine
-            .set_rate_hz_lanes(rate_hz.min(WideF32::splat(MAX_LFO_RATE_HZ)));
+        self.engine.set_rate_hz_lanes(Vectorised::from_registers([
+            rate_hz.min(WideF32::splat(MAX_LFO_RATE_HZ))
+        ]));
     }
 
     pub(crate) fn apply_engine_depth(&mut self, depth: WideF32) {
-        self.engine.set_depth_lanes(depth);
+        self.engine
+            .set_depth_lanes(Vectorised::from_registers([depth]));
     }
 
     pub fn generate(&mut self) -> WideF32 {
-        self.last_output = self.engine.render_audio();
+        self.last_output = self.engine.render_audio().registers()[0];
         self.last_output
     }
 

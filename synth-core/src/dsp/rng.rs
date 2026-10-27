@@ -18,7 +18,6 @@ impl DspRng {
     }
 
     /// Generator for one random stream of one voice, see [`voice_seed`].
-    #[allow(dead_code)] // Used by the voice migration from M2.3 on.
     pub(crate) fn for_voice(voice: usize, role: usize) -> Self {
         let seed = voice_seed(voice, role);
         Self::new(seed, mix64(seed))

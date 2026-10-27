@@ -33,7 +33,7 @@ use crate::{
     DEFAULT_TEMPO_BPM, GlideMode, ModSource, ParamId, VOICE_COUNT,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform, Waveform,
-        parameter_smoother::WideParameterSmoother, rng::seed_salt,
+        parameter_smoother::WideParameterSmoother,
     },
     effects::EffectModulation,
     math::{F32, WideF32, uniform_lane_value, vector::Vectorised},
@@ -70,7 +70,8 @@ pub use oscillators::{OscillatorModulation, OscillatorParams, OscillatorsOutput}
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;
 const LFO_RATE_MOD_OCTAVES: f32 = 4.0;
-const LFO_SEED_ROLE_BASE: usize = 0;
+/// Random roles 0 and 1 are the oscillators, 2 the noise; the LFOs follow.
+const LFO_SEED_ROLE_BASE: usize = 8;
 /// Short smooth release used before replacing an audible voice (SynthLab precedent).
 const VOICE_STEAL_SHUTDOWN_SECONDS: f32 = 0.005;
 
@@ -349,7 +350,8 @@ impl VoiceDriver {
             lfos: core::array::from_fn(|index| {
                 Lfo::new_seeded(
                     sample_rate,
-                    seed_salt(block_index, LFO_SEED_ROLE_BASE + index),
+                    block_index * WideF32::LANES,
+                    LFO_SEED_ROLE_BASE + index,
                 )
             }),
             last_effect_modulation: EffectModulation::default(),

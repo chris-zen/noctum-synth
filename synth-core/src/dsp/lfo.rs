@@ -2,7 +2,7 @@
 
 use crate::{
     dsp::{parameter_smoother::WideParameterSmoother, rng::DspRng},
-    math::{WideF32, uniform_lane_value, vector::Vectorised},
+    math::{WideF32, vector::Vectorised},
 };
 
 /// Minimum LFO rate in Hz.
@@ -12,16 +12,6 @@ pub const MAX_LFO_RATE_HZ: f32 = 500.0;
 /// Lowest internal rate required by 30 BPM, half-note clock, 32-step sync.
 pub(crate) const MIN_SYNCED_LFO_RATE_HZ: f32 = 1.0 / 128.0;
 const LFO_SMOOTHING_SECONDS: f32 = 0.005;
-const RNG_SEEDS: [(u64, u64); 8] = [
-    (0x4c46_4f01, 0x5148_0001),
-    (0x4c46_4f02, 0x5148_0002),
-    (0x4c46_4f03, 0x5148_0003),
-    (0x4c46_4f04, 0x5148_0004),
-    (0x4c46_4f05, 0x5148_0005),
-    (0x4c46_4f06, 0x5148_0006),
-    (0x4c46_4f07, 0x5148_0007),
-    (0x4c46_4f08, 0x5148_0008),
-];
 
 /// LFO waveform shape.
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -56,45 +46,54 @@ impl LfoWaveform {
     }
 }
 
-/// Four-lane LFO with per-lane rate, depth, phase, and key sync.
-pub struct Lfo {
-    phase: WideF32,
+/// LFOs with per-element rate, depth, phase, and key sync, one per element of a
+/// vector of `N` registers.
+///
+/// The sample-and-hold stream of an element is seeded by the element's global
+/// voice index, so a voice gets the same random values whichever block, register
+/// or lane it sits in.
+pub struct Lfo<const N: usize> {
+    phase: Vectorised<WideF32, N>,
     phase_uniform: bool,
-    phase_inc: WideF32,
+    phase_inc: Vectorised<WideF32, N>,
     phase_inc_uniform: bool,
     waveform: LfoWaveform,
     key_sync: bool,
-    depth: WideF32,
-    sample_and_hold: WideF32,
-    rng: [DspRng; WideF32::LANES],
+    depth: Vectorised<WideF32, N>,
+    sample_and_hold: Vectorised<WideF32, N>,
+    rng: [[DspRng; WideF32::LANES]; N],
     sample_rate: f32,
-    // One register until the LFO is migrated to `BlockF32`.
-    output: WideParameterSmoother<1>,
+    output: WideParameterSmoother<N>,
 }
 
-impl Default for Lfo {
+impl<const N: usize> Default for Lfo<N> {
     fn default() -> Self {
         Self::new(crate::DEFAULT_SAMPLE_RATE)
     }
 }
 
-impl Lfo {
+impl<const N: usize> Lfo<N> {
+    /// An LFO for the first voices, with random role 0.
     pub fn new(sample_rate: f32) -> Self {
-        Self::new_seeded(sample_rate, 0)
+        Self::new_seeded(sample_rate, 0, 0)
     }
 
-    pub(crate) fn new_seeded(sample_rate: f32, seed_salt: u32) -> Self {
+    /// Seeds element `i` for voice `first_voice + i`; `role` tells the voice's
+    /// random streams apart.
+    pub(crate) fn new_seeded(sample_rate: f32, first_voice: usize, role: usize) -> Self {
         let mut lfo = Self {
-            phase: WideF32::ZERO,
+            phase: Vectorised::ZERO,
             phase_uniform: true,
-            phase_inc: WideF32::ZERO,
+            phase_inc: Vectorised::ZERO,
             phase_inc_uniform: true,
             waveform: LfoWaveform::Triangle,
             key_sync: true,
-            depth: WideF32::ZERO,
-            sample_and_hold: WideF32::ZERO,
-            rng: core::array::from_fn(|lane| {
-                DspRng::new_salted(RNG_SEEDS[lane].0, RNG_SEEDS[lane].1, seed_salt)
+            depth: Vectorised::ZERO,
+            sample_and_hold: Vectorised::ZERO,
+            rng: core::array::from_fn(|register| {
+                core::array::from_fn(|lane| {
+                    DspRng::for_voice(first_voice + register * WideF32::LANES + lane, role)
+                })
             }),
             sample_rate,
             output: WideParameterSmoother::with_euler_coefficient(
@@ -110,30 +109,30 @@ impl Lfo {
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
         let sample_rate = sample_rate.max(1.0);
-        self.phase_inc *= WideF32::splat(self.sample_rate / sample_rate);
+        self.phase_inc *= Vectorised::splat(self.sample_rate / sample_rate);
         self.sample_rate = sample_rate;
         self.output.set_sample_rate(sample_rate);
     }
 
     pub fn set_rate_hz(&mut self, rate_hz: f32) {
-        self.set_rate_hz_lanes(WideF32::splat(rate_hz));
+        self.set_rate_hz_lanes(Vectorised::splat(rate_hz));
     }
 
-    pub fn set_rate_hz_lanes(&mut self, rate_hz: WideF32) {
+    pub fn set_rate_hz_lanes(&mut self, rate_hz: Vectorised<WideF32, N>) {
         let rate_hz = rate_hz.clamp(
-            WideF32::splat(MIN_SYNCED_LFO_RATE_HZ),
-            WideF32::splat(MAX_LFO_RATE_HZ),
+            Vectorised::splat(MIN_SYNCED_LFO_RATE_HZ),
+            Vectorised::splat(MAX_LFO_RATE_HZ),
         );
-        self.phase_inc = rate_hz * WideF32::splat(1.0 / self.sample_rate.max(1.0));
-        self.phase_inc_uniform = uniform_lane_value(self.phase_inc).is_some();
+        self.phase_inc = rate_hz * Vectorised::splat(1.0 / self.sample_rate.max(1.0));
+        self.phase_inc_uniform = self.phase_inc.uniform_value().is_some();
     }
 
     pub fn set_depth(&mut self, depth: f32) {
-        self.set_depth_lanes(WideF32::splat(depth));
+        self.set_depth_lanes(Vectorised::splat(depth));
     }
 
-    pub fn set_depth_lanes(&mut self, depth: WideF32) {
-        self.depth = depth.clamp(WideF32::ZERO, WideF32::splat(1.0));
+    pub fn set_depth_lanes(&mut self, depth: Vectorised<WideF32, N>) {
+        self.depth = depth.clamp(Vectorised::ZERO, Vectorised::splat(1.0));
     }
 
     pub fn set_waveform(&mut self, waveform: LfoWaveform) {
@@ -149,7 +148,7 @@ impl Lfo {
     }
 
     pub fn reset_all(&mut self) {
-        self.phase = WideF32::ZERO;
+        self.phase = Vectorised::ZERO;
         self.phase_uniform = true;
         self.output.snap_all(0.0);
         if self.waveform == LfoWaveform::SampleAndHold {
@@ -160,21 +159,19 @@ impl Lfo {
     pub fn reset_lane(&mut self, lane: usize) {
         self.phase = self.phase.replace_lane(lane, 0.0);
         self.output.snap_lane(lane, 0.0);
-        self.phase_uniform = uniform_lane_value(self.phase).is_some();
+        self.phase_uniform = self.phase.uniform_value().is_some();
 
         if self.waveform == LfoWaveform::SampleAndHold {
-            self.sample_and_hold = self
-                .sample_and_hold
-                .replace_lane(lane, bipolar_random(&mut self.rng[lane]));
+            let register = lane / WideF32::LANES;
+            let in_register = lane - register * WideF32::LANES;
+            let value = bipolar_random(&mut self.rng[register][in_register]);
+            self.sample_and_hold = self.sample_and_hold.replace_lane(lane, value);
         }
     }
 
-    pub fn render_audio(&mut self) -> WideF32 {
+    pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         let raw = self.raw_output() * self.depth;
-        let output = self
-            .output
-            .next_toward(Vectorised::from_registers([raw]))
-            .registers()[0];
+        let output = self.output.next_toward(raw);
         self.advance();
         output
     }
@@ -185,21 +182,21 @@ impl Lfo {
         self.advance();
     }
 
-    pub fn raw_output(&self) -> WideF32 {
+    pub fn raw_output(&self) -> Vectorised<WideF32, N> {
         if self.phase_uniform && self.waveform != LfoWaveform::SampleAndHold {
-            return WideF32::splat(self.uniform_raw_output());
+            return Vectorised::splat(self.uniform_raw_output());
         }
         match self.waveform {
             LfoWaveform::Triangle => triangle(self.phase),
             LfoWaveform::Saw => self.phase,
-            LfoWaveform::ReverseSaw => WideF32::splat(1.0) - self.phase,
+            LfoWaveform::ReverseSaw => Vectorised::splat(1.0) - self.phase,
             LfoWaveform::Square => square(self.phase),
             LfoWaveform::SampleAndHold => self.sample_and_hold,
         }
     }
 
     fn uniform_raw_output(&self) -> f32 {
-        let phase = self.phase.to_array()[0];
+        let phase = self.phase.lane(0);
         match self.waveform {
             LfoWaveform::Triangle => {
                 let scaled = phase * 4.0;
@@ -230,8 +227,8 @@ impl Lfo {
 
     fn advance(&mut self) {
         if self.advances_uniformly() {
-            let next = self.phase.to_array()[0] + self.phase_inc.to_array()[0];
-            self.phase = WideF32::splat(if next < 1.0 { next } else { next - 1.0 });
+            let next = self.phase.lane(0) + self.phase_inc.lane(0);
+            self.phase = Vectorised::splat(if next < 1.0 { next } else { next - 1.0 });
             if self.waveform == LfoWaveform::SampleAndHold && next >= 1.0 {
                 self.refresh_sample_and_hold();
             }
@@ -245,46 +242,55 @@ impl Lfo {
         let next = self.phase + self.phase_inc;
         // LFO phase and its clamped increment are non-negative and their sum
         // is below two, so wrapping needs only one exact subtraction. Avoid
-        // the considerably more expensive four-lane floor operation on Daisy.
-        self.phase = next
-            .simd_lt(WideF32::splat(1.0))
-            .blend(next, next - WideF32::splat(1.0));
+        // the considerably more expensive floor operation on Daisy.
+        let one = Vectorised::splat(1.0);
+        self.phase = Vectorised::select(next.lt(one), next, next - one);
 
         if self.waveform == LfoWaveform::SampleAndHold {
-            let next_lanes = next.to_array();
-            let mut sample_and_hold = self.sample_and_hold.to_array();
-            for lane in 0..WideF32::LANES {
-                if next_lanes[lane] >= 1.0 {
-                    sample_and_hold[lane] = bipolar_random(&mut self.rng[lane]);
+            let rng = &mut self.rng;
+            let held = &self.sample_and_hold;
+            self.sample_and_hold = Vectorised::from_registers(core::array::from_fn(|register| {
+                let next = next.registers()[register].to_array();
+                let mut held = held.registers()[register].to_array();
+                for lane in 0..WideF32::LANES {
+                    if next[lane] >= 1.0 {
+                        held[lane] = bipolar_random(&mut rng[register][lane]);
+                    }
                 }
-            }
-            self.sample_and_hold = WideF32::new(sample_and_hold);
+                WideF32::new(held)
+            }));
         }
     }
 
     fn refresh_sample_and_hold(&mut self) {
-        self.sample_and_hold = WideF32::new(core::array::from_fn(|lane| {
-            bipolar_random(&mut self.rng[lane])
+        let rng = &mut self.rng;
+        self.sample_and_hold = Vectorised::from_registers(core::array::from_fn(|register| {
+            WideF32::new(core::array::from_fn(|lane| {
+                bipolar_random(&mut rng[register][lane])
+            }))
         }));
     }
 }
 
-fn triangle(phase: WideF32) -> WideF32 {
-    let four = WideF32::splat(4.0);
+fn triangle<const N: usize>(phase: Vectorised<WideF32, N>) -> Vectorised<WideF32, N> {
+    let four = Vectorised::splat(4.0);
     let scaled = phase * four;
     let rising = scaled;
-    let falling = WideF32::splat(2.0) - scaled;
+    let falling = Vectorised::splat(2.0) - scaled;
     let wrapping = scaled - four;
-    phase.simd_lt(WideF32::splat(0.25)).blend(
+    Vectorised::select(
+        phase.lt(Vectorised::splat(0.25)),
         rising,
-        phase.simd_lt(WideF32::splat(0.75)).blend(falling, wrapping),
+        Vectorised::select(phase.lt(Vectorised::splat(0.75)), falling, wrapping),
     )
 }
 
-fn square(phase: WideF32) -> WideF32 {
-    phase
-        .simd_lt(WideF32::splat(0.5))
-        .blend(WideF32::splat(1.0), WideF32::ZERO)
+fn square<const N: usize>(phase: Vectorised<WideF32, N>) -> Vectorised<WideF32, N> {
+    Vectorised::select(
+        phase.lt(Vectorised::splat(0.5)),
+        Vectorised::splat(1.0),
+        Vectorised::ZERO,
+    )
 }
 
 fn bipolar_random(rng: &mut DspRng) -> f32 {
@@ -294,22 +300,34 @@ fn bipolar_random(rng: &mut DspRng) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::testing::{STREAM_SAMPLES, assert_white_uniform_streams, at_every_size};
 
-    fn first_lane(value: WideF32) -> f32 {
-        value.to_array()[0]
+    extern crate std;
+    use std::vec::Vec;
+
+    fn first_lane(value: Vectorised<WideF32, 1>) -> f32 {
+        value.lane(0)
     }
 
+    fn bits<const N: usize>(values: Vectorised<WideF32, N>) -> Vec<u32> {
+        (0..Vectorised::<WideF32, N>::LEN)
+            .map(|element| values.lane(element).to_bits())
+            .collect()
+    }
+
+    const WAVEFORMS: [LfoWaveform; 5] = [
+        LfoWaveform::Triangle,
+        LfoWaveform::Saw,
+        LfoWaveform::ReverseSaw,
+        LfoWaveform::Square,
+        LfoWaveform::SampleAndHold,
+    ];
+
     #[test]
-    fn uniform_phase_fast_path_matches_four_lane_path_bit_exactly() {
-        for waveform in [
-            LfoWaveform::Triangle,
-            LfoWaveform::Saw,
-            LfoWaveform::ReverseSaw,
-            LfoWaveform::Square,
-            LfoWaveform::SampleAndHold,
-        ] {
-            let mut fast = Lfo::new(48_000.0);
-            let mut reference = Lfo::new(48_000.0);
+    fn uniform_phase_fast_path_matches_the_general_path_bit_exactly() {
+        for waveform in WAVEFORMS {
+            let mut fast = Lfo::<1>::new(48_000.0);
+            let mut reference = Lfo::<1>::new(48_000.0);
             for lfo in [&mut fast, &mut reference] {
                 lfo.set_rate_hz(499.0);
                 lfo.set_depth(0.73);
@@ -319,8 +337,8 @@ mod tests {
 
             for _ in 0..4096 {
                 assert_eq!(
-                    fast.render_audio().to_array().map(f32::to_bits),
-                    reference.render_audio().to_array().map(f32::to_bits),
+                    bits(fast.render_audio()),
+                    bits(reference.render_audio()),
                     "uniform fast path changed {waveform:?} output"
                 );
             }
@@ -329,7 +347,7 @@ mod tests {
 
     #[test]
     fn triangle_is_bipolar() {
-        let mut lfo = Lfo::new(4.0);
+        let mut lfo = Lfo::<1>::new(4.0);
         lfo.set_rate_hz(1.0);
         lfo.set_depth(1.0);
         lfo.set_waveform(LfoWaveform::Triangle);
@@ -351,7 +369,7 @@ mod tests {
             LfoWaveform::ReverseSaw,
             LfoWaveform::Square,
         ] {
-            let mut lfo = Lfo::new(16.0);
+            let mut lfo = Lfo::<1>::new(16.0);
             lfo.set_rate_hz(1.0);
             lfo.set_depth(1.0);
             lfo.set_waveform(waveform);
@@ -368,7 +386,7 @@ mod tests {
 
     #[test]
     fn sample_and_hold_updates_once_per_cycle() {
-        let mut lfo = Lfo::new(4.0);
+        let mut lfo = Lfo::<1>::new(4.0);
         lfo.set_rate_hz(1.0);
         lfo.set_depth(1.0);
         lfo.set_waveform(LfoWaveform::SampleAndHold);
@@ -382,7 +400,7 @@ mod tests {
 
     #[test]
     fn max_audio_rate_remains_finite() {
-        let mut lfo = Lfo::new(44_100.0);
+        let mut lfo = Lfo::<1>::new(44_100.0);
         lfo.set_rate_hz(500.0);
         lfo.set_depth(1.0);
 
@@ -404,7 +422,7 @@ mod tests {
             LfoWaveform::Square,
         ] {
             for &rate in &rates {
-                let mut lfo = Lfo::new(sample_rate);
+                let mut lfo = Lfo::<1>::new(sample_rate);
                 lfo.set_rate_hz(rate);
                 lfo.set_depth(1.0);
                 lfo.set_waveform(waveform);
@@ -437,80 +455,193 @@ mod tests {
     }
 
     #[test]
-    fn lanes_advance_at_their_own_rate() {
-        if WideF32::LANES < 2 {
-            return;
-        }
-        let mut lfo = Lfo::new(1_000.0);
+    fn elements_advance_at_their_own_rate() {
+        at_every_size!(check_own_rate);
+    }
+
+    #[test]
+    fn elements_scale_by_their_own_depth() {
+        at_every_size!(check_own_depth);
+    }
+
+    #[test]
+    fn sample_rate_change_preserves_each_elements_rate_in_hz() {
+        at_every_size!(check_sample_rate_change);
+    }
+
+    #[test]
+    fn a_voice_sounds_the_same_whatever_its_grouping() {
+        at_every_size!(check_grouping_independence);
+    }
+
+    #[test]
+    fn sample_and_hold_streams_are_uniform_and_decorrelated() {
+        at_every_size!(check_sample_and_hold_statistics);
+    }
+
+    #[test]
+    fn roles_and_voices_give_different_sample_and_hold_streams() {
+        let held =
+            |first_voice, role| Lfo::<1>::new_seeded(1_000.0, first_voice, role).sample_and_hold;
+        assert_eq!(
+            bits(held(0, 0)),
+            bits(Lfo::<1>::new(1_000.0).sample_and_hold)
+        );
+        assert_ne!(bits(held(0, 0)), bits(held(0, 1)));
+        assert_ne!(bits(held(0, 0)), bits(held(1, 0)));
+    }
+
+    fn rate_of(element: usize) -> f32 {
+        0.25 * (1.0 + element as f32)
+    }
+
+    fn check_own_rate<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        let mut lfo = Lfo::<N>::new(1_000.0);
         lfo.set_waveform(LfoWaveform::Saw);
         lfo.set_depth(1.0);
-        lfo.set_rate_hz_lanes(WideF32::new(core::array::from_fn(|lane| 1.0 + lane as f32)));
+        lfo.set_rate_hz_lanes(Vectorised::from_fn(rate_of));
         for _ in 0..100 {
             lfo.render_audio();
         }
 
-        for (lane, phase) in lfo.phase.to_array().into_iter().enumerate() {
-            let expected = 100.0 * (1.0 + lane as f32) / 1_000.0;
+        for element in 0..len {
+            let phase = lfo.phase.lane(element);
+            let expected = 100.0 * rate_of(element) / 1_000.0;
             assert!(
                 (phase - expected).abs() < 1.0e-4,
-                "lane {lane} phase {phase}, expected {expected}"
+                "N={N} element {element} phase {phase}, expected {expected}"
             );
         }
     }
 
-    #[test]
-    fn lanes_scale_by_their_own_depth() {
-        if WideF32::LANES < 2 {
-            return;
-        }
-        let mut lfo = Lfo::new(1_000.0);
+    fn check_own_depth<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        let mut lfo = Lfo::<N>::new(1_000.0);
         lfo.set_waveform(LfoWaveform::Square);
         lfo.set_rate_hz(1.0);
-        lfo.set_depth_lanes(WideF32::new(core::array::from_fn(|lane| {
-            if lane == 0 { 0.0 } else { 1.0 }
-        })));
-        let mut output = WideF32::ZERO;
+        lfo.set_depth_lanes(Vectorised::from_fn(
+            |element| {
+                if element == 0 { 0.0 } else { 1.0 }
+            },
+        ));
+        let mut output = Vectorised::<WideF32, N>::ZERO;
         for _ in 0..50 {
             output = lfo.render_audio();
         }
 
-        let output = output.to_array();
-        assert_eq!(output[0], 0.0);
-        assert!(output[1] > 0.5, "lane 1 output {}", output[1]);
+        assert_eq!(output.lane(0), 0.0);
+        for element in 1..len {
+            assert!(
+                output.lane(element) > 0.5,
+                "N={N} element {element} output {}",
+                output.lane(element)
+            );
+        }
     }
 
-    #[test]
-    fn sample_rate_change_preserves_each_lanes_rate_in_hz() {
-        if WideF32::LANES < 2 {
-            return;
-        }
-        let mut lfo = Lfo::new(1_000.0);
+    fn check_sample_rate_change<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        let mut lfo = Lfo::<N>::new(1_000.0);
         lfo.set_waveform(LfoWaveform::Saw);
-        lfo.set_rate_hz_lanes(WideF32::new(core::array::from_fn(|lane| 1.0 + lane as f32)));
+        lfo.set_rate_hz_lanes(Vectorised::from_fn(rate_of));
         lfo.set_sample_rate(2_000.0);
         for _ in 0..200 {
             lfo.render_audio();
         }
 
-        for (lane, phase) in lfo.phase.to_array().into_iter().enumerate() {
-            let expected = 200.0 * (1.0 + lane as f32) / 2_000.0;
+        for element in 0..len {
+            let phase = lfo.phase.lane(element);
+            let expected = 200.0 * rate_of(element) / 2_000.0;
             assert!(
                 (phase - expected).abs() < 1.0e-4,
-                "lane {lane} phase {phase}, expected {expected}"
+                "N={N} element {element} phase {phase}, expected {expected}"
             );
         }
     }
 
-    #[test]
-    fn seed_salt_decorrelates_sample_and_hold_streams() {
-        let unsalted = Lfo::new(1_000.0);
-        let salt_zero = Lfo::new_seeded(1_000.0, 0);
-        let salt_one = Lfo::new_seeded(1_000.0, 1);
+    /// Each element of an `N`-register LFO follows exactly the single-voice LFO
+    /// of the same voice, whatever the waveform, key-sync reset or silent
+    /// advance.
+    fn check_grouping_independence<const N: usize>() {
+        const FIRST_VOICE: usize = 3;
+        const ROLE: usize = 9;
+        const SAMPLE_RATE: f32 = 1_000.0;
+        const STEPS: usize = 3_000;
+        let len = Vectorised::<WideF32, N>::LEN;
+        let rate = |element: usize| 20.0 + 7.0 * element as f32;
+        let depth = |element: usize| 0.3 + 0.02 * element as f32;
+        let resets_at = |element: usize, step: usize| step == 400 + 37 * element;
+        let silent = |step: usize| (1_000..1_100).contains(&step);
 
-        assert_eq!(
-            unsalted.sample_and_hold.to_array().map(f32::to_bits),
-            salt_zero.sample_and_hold.to_array().map(f32::to_bits)
-        );
-        assert!(unsalted.sample_and_hold != salt_one.sample_and_hold);
+        for waveform in WAVEFORMS {
+            let mut together = Lfo::<N>::new_seeded(SAMPLE_RATE, FIRST_VOICE, ROLE);
+            together.set_waveform(waveform);
+            together.set_rate_hz_lanes(Vectorised::from_fn(rate));
+            together.set_depth_lanes(Vectorised::from_fn(depth));
+            let mut trace = Vec::new();
+            for step in 0..STEPS {
+                for element in (0..len).filter(|&element| resets_at(element, step)) {
+                    together.reset_lane(element);
+                }
+                if silent(step) {
+                    together.advance_silent();
+                    continue;
+                }
+                trace.push((bits(together.raw_output()), bits(together.render_audio())));
+            }
+
+            for element in 0..len {
+                let mut alone = Lfo::<1>::new_seeded(SAMPLE_RATE, FIRST_VOICE + element, ROLE);
+                alone.set_waveform(waveform);
+                alone.set_rate_hz(rate(element));
+                alone.set_depth(depth(element));
+                let mut recorded = 0;
+                for step in 0..STEPS {
+                    if resets_at(element, step) {
+                        alone.reset_lane(0);
+                    }
+                    if silent(step) {
+                        alone.advance_silent();
+                        continue;
+                    }
+                    let (raw, out) = (alone.raw_output().lane(0), alone.render_audio().lane(0));
+                    assert_eq!(
+                        (trace[recorded].0[element], trace[recorded].1[element]),
+                        (raw.to_bits(), out.to_bits()),
+                        "N={N} {waveform:?} element {element} step {step}"
+                    );
+                    recorded += 1;
+                }
+            }
+        }
+    }
+
+    /// Held values of every element: uniform on `[-1, 1]`, white, and not
+    /// correlated with the neighbouring element.
+    fn check_sample_and_hold_statistics<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        // Half a cycle per sample: a new value every second sample, held in between.
+        let mut lfo = Lfo::<N>::new_seeded(1_000.0, 3, 8);
+        lfo.set_waveform(LfoWaveform::SampleAndHold);
+        lfo.set_rate_hz(500.0);
+        let mut streams: Vec<Vec<f64>> = (0..len)
+            .map(|_| Vec::with_capacity(STREAM_SAMPLES))
+            .collect();
+        for step in 0..2 * STREAM_SAMPLES {
+            let held = lfo.raw_output();
+            if step % 2 == 0 {
+                for (element, stream) in streams.iter_mut().enumerate() {
+                    stream.push(f64::from(held.lane(element)));
+                }
+            } else {
+                for (element, stream) in streams.iter().enumerate() {
+                    assert_eq!(held.lane(element) as f64, stream[stream.len() - 1]);
+                }
+            }
+            lfo.advance_silent();
+        }
+        let streams: Vec<&[f64]> = streams.iter().map(Vec::as_slice).collect();
+        assert_white_uniform_streams(&std::format!("N={N}"), &streams);
     }
 }
