@@ -9,7 +9,7 @@ images run the synth service only.
 | Pi Zero W | `zero-dev`, `zero-prod` | — | USB gadget | `perf-zero` | ARMv6; buildable but too slow for real-time polyphony |
 | Pi Zero 2 W | `zero2-dev`, `zero2-prod` | [Mini](../../docs/src/models/mini.md) | USB gadget | `perf-zero2` | Primary Mini platform |
 | Pi 3 (3B / 3B+ / 3A+) | `rpi3-dev`, `rpi3-prod` | — | Ethernet / Wi‑Fi | `perf-zero2` | No USB OTG gadget |
-| Pi 4 | `rpi4-dev`, `rpi4-prod` | [Pro Digital](../../docs/src/models/pro-digital.md) | USB gadget (USB‑C) | `perf-rpi4` | `wide-4`, `filter-all`, `serde` |
+| Pi 4 | `rpi4-dev`, `rpi4-prod` | [Pro Digital](../../docs/src/models/pro-digital.md) | USB gadget (USB‑C) | `perf-rpi4` | `wide-4`, `filter-all`, `serde`, `osc-blep` |
 
 Image outputs land under `images/<target>/sdcard.img` (e.g. `images/zero2-dev/sdcard.img`).
 

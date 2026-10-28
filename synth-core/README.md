@@ -11,8 +11,11 @@ The underlying algorithms are based on *Designing Software Synthesizer Plugins
 in C++* by Will C. Pirkle (BLEP/polyBLEP oscillators, ladder filter, envelope
 curves, noise generation, and related techniques). They have been adapted to
 match the Prophet Rev2 voice architecture and reimplemented in Rust with
-four-wide SIMD (`wide::f32x4`) so each [`VoiceBlock`](src/voice/) renders
-four notes per sample step.
+SIMD (`wide`), so each [`VoiceBlock`](src/voice/) renders `VOICES_PER_BLOCK`
+notes (eight by default; four or one with the `voice-block-4` and
+`voice-block-1` features) per sample step. The block size does not depend on the
+SIMD width: a block holds as many registers as it needs
+(`Vectorised<WideF32, BLOCK_REGISTERS>`).
 
 The public entry point for hosts is [`SynthEngine`](src/engine.rs). Parameter
 and performance changes arrive as [`ControlMessage`](src/lib.rs) values; patch
@@ -26,7 +29,7 @@ layout and defaults live under [`patch`](src/patch.rs).
 | [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` |
 | [`voice`](src/voice/) | Layer engine (polyphony, stealing) and per-block signal chain |
 | [`dsp`](src/dsp/) | Generic DSP (oscillators, filter, envelopes, LFOs) |
-| [`math::vector`](src/math/vector/) | Logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); not yet used by the voice code |
+| [`math::vector`](src/math/vector/) | Logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width |
 | [`patch`](src/patch.rs) | Parameter structs and LFO destinations |
 | [`noise`](src/dsp/noise.rs) | White (and internal pink) noise |
 | [`tuning`](src/tuning.rs) | MIDI note → Hz conversion |
