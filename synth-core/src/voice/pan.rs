@@ -2,12 +2,12 @@ use crate::{
     ParamId,
     math::{WideF32, vector::Vectorised},
     patch::PanModMode,
-    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
+    voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 
 const CENTERED_PAN_SCALE: f32 = core::f32::consts::FRAC_1_SQRT_2;
 const CENTERED_PAN_SIN: VoicesVecF32 =
-    Vectorised::from_registers([WideF32::splat(CENTERED_PAN_SCALE); STAGE_REGISTERS]);
+    Vectorised::from_registers([WideF32::splat(CENTERED_PAN_SCALE); BLOCK_REGISTERS]);
 const CENTERED_PAN_COS: VoicesVecF32 = CENTERED_PAN_SIN;
 
 pub struct Pan {

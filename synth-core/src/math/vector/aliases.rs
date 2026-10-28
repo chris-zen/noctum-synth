@@ -67,7 +67,7 @@ pub const fn regs_for(logical: usize, lanes: usize) -> usize {
 #[cfg(test)]
 mod tests {
     use crate::{
-        VOICE_COUNT, VOICE_PACKS,
+        BLOCK_REGISTERS, VOICE_COUNT, VOICE_PACKS,
         math::{
             WideF32,
             vector::{
@@ -114,9 +114,9 @@ mod tests {
     }
 
     #[test]
-    fn f32_alias_register_count_is_the_current_voice_pack_count() {
+    fn f32_alias_register_count_is_the_voice_pool_register_count() {
         assert_eq!(VOICE_COUNT, 16);
-        assert_eq!(F32x16::REGISTERS, VOICE_PACKS);
+        assert_eq!(F32x16::REGISTERS, VOICE_PACKS * BLOCK_REGISTERS);
     }
 
     #[test]

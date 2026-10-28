@@ -2,11 +2,11 @@ use crate::{
     ParamId,
     dsp::{DEFAULT_PARAMETER_SMOOTHING_SECONDS, parameter_smoother::ParameterSmoother},
     patch::AuxEnvelopeParams,
-    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
+    voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 
 pub struct AuxEnv {
-    envelope: crate::dsp::envelope::DadsrEnvelope<STAGE_REGISTERS>,
+    envelope: crate::dsp::envelope::DadsrEnvelope<BLOCK_REGISTERS>,
     velocity_amount: ParameterSmoother,
 }
 

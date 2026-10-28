@@ -5,12 +5,12 @@ use crate::{
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
     patch::AmplifierParams,
-    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
+    voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 
 pub struct Amplifier {
     initial_level: ParameterSmoother,
-    env_amount: WideParameterSmoother<STAGE_REGISTERS>,
+    env_amount: WideParameterSmoother<BLOCK_REGISTERS>,
     velocity_amount: ParameterSmoother,
 }
 

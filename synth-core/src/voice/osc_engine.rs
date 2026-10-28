@@ -198,7 +198,7 @@ impl DerefMut for BlepEngine {
 pub struct WavetableEngine {
     section: Oscillators<
         crate::dsp::oscillator::wavetable::Wavetable<
-            { crate::voice::block_layout::STAGE_REGISTERS },
+            { crate::voice::block_layout::BLOCK_REGISTERS },
         >,
     >,
     bank: BankId,
@@ -549,7 +549,7 @@ mod tests {
     use super::{OscillatorEngineType, OscillatorEngines};
     use crate::{
         dsp::Waveform,
-        voice::block_layout::{STAGE_VOICES, VoicesVecF32},
+        voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32},
         voice::oscillators::{OscillatorModulation, Oscillators},
     };
 
@@ -615,16 +615,22 @@ mod tests {
             assert_eq!(
                 reference
                     .audio
-                    .into_array::<STAGE_VOICES>()
+                    .into_array::<VOICES_PER_BLOCK>()
                     .map(f32::to_bits),
-                owned.audio.into_array::<STAGE_VOICES>().map(f32::to_bits)
+                owned
+                    .audio
+                    .into_array::<VOICES_PER_BLOCK>()
+                    .map(f32::to_bits)
             );
             assert_eq!(
                 reference
                     .osc1
-                    .into_array::<STAGE_VOICES>()
+                    .into_array::<VOICES_PER_BLOCK>()
                     .map(f32::to_bits),
-                owned.osc1.into_array::<STAGE_VOICES>().map(f32::to_bits)
+                owned
+                    .osc1
+                    .into_array::<VOICES_PER_BLOCK>()
+                    .map(f32::to_bits)
             );
         }
     }
@@ -677,9 +683,12 @@ mod tests {
             assert_eq!(
                 expected
                     .audio
-                    .into_array::<STAGE_VOICES>()
+                    .into_array::<VOICES_PER_BLOCK>()
                     .map(f32::to_bits),
-                actual.audio.into_array::<STAGE_VOICES>().map(f32::to_bits),
+                actual
+                    .audio
+                    .into_array::<VOICES_PER_BLOCK>()
+                    .map(f32::to_bits),
                 "BLEP method change discarded oscillator history"
             );
         }
@@ -743,9 +752,12 @@ mod tests {
             assert_eq!(
                 expected
                     .audio
-                    .into_array::<STAGE_VOICES>()
+                    .into_array::<VOICES_PER_BLOCK>()
                     .map(f32::to_bits),
-                actual.audio.into_array::<STAGE_VOICES>().map(f32::to_bits),
+                actual
+                    .audio
+                    .into_array::<VOICES_PER_BLOCK>()
+                    .map(f32::to_bits),
                 "bank round trip discarded wavetable phase history"
             );
         }
@@ -757,7 +769,7 @@ mod tests {
         fn configured() -> OscillatorEngines {
             let mut owner = OscillatorEngines::new(48_000.0);
             owner.set_osc1_frequency_semitones(24.0);
-            owner.trigger_note(0, [[72.0; STAGE_VOICES]; 2]);
+            owner.trigger_note(0, [[72.0; VOICES_PER_BLOCK]; 2]);
             owner
         }
 
@@ -810,9 +822,12 @@ mod tests {
         assert_eq!(
             expected
                 .audio
-                .into_array::<STAGE_VOICES>()
+                .into_array::<VOICES_PER_BLOCK>()
                 .map(f32::to_bits),
-            actual.audio.into_array::<STAGE_VOICES>().map(f32::to_bits),
+            actual
+                .audio
+                .into_array::<VOICES_PER_BLOCK>()
+                .map(f32::to_bits),
             "select-away/select-back discarded retained BLEP history"
         );
     }
@@ -834,12 +849,12 @@ mod tests {
             "detuned frequency {actual}"
         );
 
-        owner.trigger_note(0, [[48.0; STAGE_VOICES]; 2]);
+        owner.trigger_note(0, [[48.0; VOICES_PER_BLOCK]; 2]);
         owner.update_control(None, &OscillatorModulation::default(), &mut context);
         let before = owner.osc1_frequency_hz().lane(0);
         let mut context = crate::create_render_context!();
         owner.update_control(
-            Some([[72.0; STAGE_VOICES]; 2]),
+            Some([[72.0; VOICES_PER_BLOCK]; 2]),
             &OscillatorModulation::default(),
             &mut context,
         );

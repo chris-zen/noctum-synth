@@ -14,7 +14,7 @@ use crate::{
     patch::{LayerPatch, OscillatorPatch},
     profiling::{RenderContext, RenderStage},
     voice::{
-        block_layout::{STAGE_REGISTERS, STAGE_VOICES, VoicesArrayOf, VoicesVecF32},
+        block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
         keyboard_pitch::{DEFAULT_NOTE_SEMITONES, KeyboardSemitones},
     },
 };
@@ -37,8 +37,8 @@ trait VoiceOscillatorSource {
     fn update_control(&mut self, context: &mut RenderContext<'_>);
     fn set_slop_lanes(&mut self, amount: VoicesVecF32);
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool);
-    fn hard_sync_reset(&mut self, reset: LaneMask<STAGE_REGISTERS>, subsample_offset: VoicesVecF32);
-    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep<STAGE_REGISTERS>;
+    fn hard_sync_reset(&mut self, reset: LaneMask<BLOCK_REGISTERS>, subsample_offset: VoicesVecF32);
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep<BLOCK_REGISTERS>;
 }
 
 macro_rules! impl_voice_oscillator_source {
@@ -82,7 +82,7 @@ macro_rules! impl_voice_oscillator_source {
 
             fn hard_sync_reset(
                 &mut self,
-                reset: LaneMask<STAGE_REGISTERS>,
+                reset: LaneMask<BLOCK_REGISTERS>,
                 subsample_offset: VoicesVecF32,
             ) {
                 self.hard_sync_reset(reset, subsample_offset);
@@ -91,23 +91,23 @@ macro_rules! impl_voice_oscillator_source {
             fn render_audio(
                 &mut self,
                 context: &mut RenderContext<'_>,
-            ) -> OscillatorStep<STAGE_REGISTERS> {
+            ) -> OscillatorStep<BLOCK_REGISTERS> {
                 self.render_audio(context)
             }
         }
     };
 }
 
-impl_voice_oscillator_source!(AnalogOscillator<STAGE_REGISTERS>);
+impl_voice_oscillator_source!(AnalogOscillator<BLOCK_REGISTERS>);
 #[cfg(feature = "osc-wavetable")]
-impl_voice_oscillator_source!(Wavetable<STAGE_REGISTERS>);
+impl_voice_oscillator_source!(Wavetable<BLOCK_REGISTERS>);
 
 /// Oscillator section for one voice block: two analog oscillators, sub, and noise.
-pub struct Oscillators<Source = AnalogOscillator<STAGE_REGISTERS>> {
+pub struct Oscillators<Source = AnalogOscillator<BLOCK_REGISTERS>> {
     osc1: Source,
     osc2: Source,
-    sub_osc: AnalogSubOscillator<STAGE_REGISTERS>,
-    noise: WhiteNoise<STAGE_REGISTERS>,
+    sub_osc: AnalogSubOscillator<BLOCK_REGISTERS>,
+    noise: WhiteNoise<BLOCK_REGISTERS>,
     requested: RequestedParams,
     applied: AppliedParams,
     dirty: DirtyFlags,
@@ -115,14 +115,14 @@ pub struct Oscillators<Source = AnalogOscillator<STAGE_REGISTERS>> {
     keyboard_semitones: KeyboardSemitones,
 }
 
-impl Oscillators<AnalogOscillator<STAGE_REGISTERS>> {
+impl Oscillators<AnalogOscillator<BLOCK_REGISTERS>> {
     #[cfg(test)]
     pub fn new(sample_rate: f32) -> Self {
         Self::new_seeded(sample_rate, 0)
     }
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
-        let first_voice = block_index * STAGE_VOICES;
+        let first_voice = block_index * VOICES_PER_BLOCK;
         Self::with_sources(
             AnalogOscillator::new_engine_seeded(sample_rate, first_voice, OSC1_SEED_ROLE),
             AnalogOscillator::new_engine_seeded(sample_rate, first_voice, OSC2_SEED_ROLE),
@@ -137,13 +137,13 @@ impl Oscillators<AnalogOscillator<STAGE_REGISTERS>> {
 }
 
 #[cfg(feature = "osc-wavetable")]
-impl Oscillators<Wavetable<STAGE_REGISTERS>> {
+impl Oscillators<Wavetable<BLOCK_REGISTERS>> {
     pub fn new_wavetable_seeded(
         sample_rate: f32,
         bank: crate::dsp::WavetableBank,
         block_index: usize,
     ) -> Self {
-        let first_voice = block_index * STAGE_VOICES;
+        let first_voice = block_index * VOICES_PER_BLOCK;
         Self::with_sources(
             Wavetable::new_seeded(bank, sample_rate, first_voice, OSC1_SEED_ROLE),
             Wavetable::new_seeded(bank, sample_rate, first_voice, OSC2_SEED_ROLE),
@@ -163,7 +163,7 @@ impl Oscillators<Wavetable<STAGE_REGISTERS>> {
 
 #[allow(private_bounds)]
 impl<Source: VoiceOscillatorSource> Oscillators<Source> {
-    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise<STAGE_REGISTERS>) -> Self {
+    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise<BLOCK_REGISTERS>) -> Self {
         let mut oscillators = Self {
             osc1,
             osc2,
@@ -173,7 +173,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
             applied: AppliedParams::default(),
             dirty: DirtyFlags::all(),
             last_modulation: OscillatorModulation::default(),
-            keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; STAGE_VOICES]; 2],
+            keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; VOICES_PER_BLOCK]; 2],
         };
         let mut context = crate::create_render_context!();
         oscillators.update_control(None, &OscillatorModulation::default(), &mut context);
@@ -778,7 +778,7 @@ impl DirtyFlags {
 mod tests {
     use super::{OscillatorModulation, Oscillators, Waveform, osc_mix_to_gains};
     use crate::tuning::midi_to_hz;
-    use crate::voice::block_layout::{STAGE_VOICES, VoicesVecF32};
+    use crate::voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32};
     use crate::{GlideMode, voice::keyboard_pitch::KeyboardPitch};
 
     const SAMPLE_RATE: f32 = 44_100.0;
@@ -1281,7 +1281,7 @@ mod tests {
         pitch.set_enabled(true);
 
         // 24-semitone glide from note 48 to note 72 (C3→C5).
-        pitch.note_on(0, [72.0; STAGE_VOICES], Some(48.0), true);
+        pitch.note_on(0, [72.0; VOICES_PER_BLOCK], Some(48.0), true);
         oscillators.set_keyboard_pitch(pitch.semitones());
 
         let freq_at_trigger = oscillators.osc1_frequency_hz().lane(0);
@@ -1325,7 +1325,7 @@ mod tests {
 
     #[test]
     fn shape_modulation_is_applied_per_lane() {
-        if STAGE_VOICES < 2 {
+        if VOICES_PER_BLOCK < 2 {
             return;
         }
         let period = (SAMPLE_RATE / 110.0).round() as usize;
@@ -1339,12 +1339,12 @@ mod tests {
             ..Default::default()
         };
 
-        let mut positive = [0usize; STAGE_VOICES];
+        let mut positive = [0usize; VOICES_PER_BLOCK];
         for _ in 0..period {
             let output = next(&mut oscillators, modulation);
             for (lane, sample) in output
                 .osc1
-                .into_array::<STAGE_VOICES>()
+                .into_array::<VOICES_PER_BLOCK>()
                 .into_iter()
                 .enumerate()
             {
@@ -1352,7 +1352,7 @@ mod tests {
             }
         }
 
-        let second_lane = usize::from(STAGE_VOICES > 1);
+        let second_lane = usize::from(VOICES_PER_BLOCK > 1);
         assert!(
             positive[second_lane] > positive[0] + period / 10,
             "lane 1 should follow its own shape modulation, got {positive:?} over {period}"

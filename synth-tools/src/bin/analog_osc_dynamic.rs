@@ -9,7 +9,7 @@ use std::time::Instant;
 use serde::Serialize;
 use synth_core::{
     BankId, GlideMode, MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorEngineType, ParamId,
-    SynthEngineWithMemory,
+    SynthEngineWithMemory, VOICE_PACKS,
     dsp::{FilterType, Waveform, WavetableBank},
 };
 use synth_research::{
@@ -320,7 +320,7 @@ fn characterize_engine(
     let sample_rate_hz = 48_000.0;
     let effects = vec![0.0; 96_000].into_boxed_slice();
     let mut engine =
-        SynthEngineWithMemory::<_, 4>::new_with_effects_memory(sample_rate_hz, effects)
+        SynthEngineWithMemory::<_, VOICE_PACKS>::new_with_effects_memory(sample_rate_hz, effects)
             .expect("valid effects memory layout");
     engine.set_wavetable_bank(BankId::Monologue);
     engine.set_oscillator_engine(engine_type);
@@ -386,7 +386,7 @@ fn characterize_engine(
     }
 }
 
-fn configure_engine(engine: &mut SynthEngineWithMemory<Box<[f32]>, 4>, profile: &str) {
+fn configure_engine(engine: &mut SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS>, profile: &str) {
     engine.set_filter_type(FilterType::PassThrough);
     engine.set_param(ParamId::AmpEgAttack, 0.0);
     engine.set_param(ParamId::AmpEgDecay, 0.0);

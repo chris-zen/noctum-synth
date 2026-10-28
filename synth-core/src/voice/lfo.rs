@@ -1,11 +1,11 @@
 use crate::{
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     patch::{ClockDivision, LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination},
-    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
+    voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 
 pub struct Lfo {
-    engine: crate::dsp::lfo::Lfo<STAGE_REGISTERS>,
+    engine: crate::dsp::lfo::Lfo<BLOCK_REGISTERS>,
     destination: ModDestination,
     clock_sync: bool,
     sync_division: LfoSyncDivision,

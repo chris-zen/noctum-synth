@@ -19,7 +19,7 @@ flowchart TD
     Engine["SynthEngine"]
     Layer["LayerEngine"]
     Pool["VoicePool"]
-    Blocks["4 VoiceBlocks x 4 SIMD lanes"]
+    Blocks["2 VoiceBlocks x 8 voices"]
     Sum["Stereo voice sum"]
     FX["Effects"]
     Output["Interleaved host buffer"]
@@ -37,30 +37,28 @@ flowchart TD
 
 ## Voice layout
 
-The engine has 16 voices. They are implemented as four `VoiceBlock` instances,
-each operating on four `wide::f32x4` lanes. A lane carries its own note,
-velocity, gate, envelopes, LFO outputs, and filter state. Patch parameters are
-shared across the lanes in a block.
+The engine has 16 voices. They are implemented as two `VoiceBlock` instances of
+`VOICES_PER_BLOCK` = 8 voices each (four on the Micro 4 build and one on the
+Micro 1, selected with the `voice-block-4` and `voice-block-1` features). A
+block holds its voices in `BLOCK_REGISTERS` SIMD registers, so its size does not
+depend on the register width: eight voices are two `f32x4` registers with
+`wide-4`, one `f32x8` with `wide-8` and eight scalar registers with `wide-1`. A
+voice carries its own note, velocity, gate, envelopes, LFO outputs, and filter
+state. Patch parameters are shared across the voices in a block.
 
 ```mermaid
 flowchart TD
     Layer["LayerEngine: allocation and patch state"]
     Pool["VoicePool: 16 physical voices"]
-    B0["VoiceBlock 0: lanes 0-3"]
-    B1["VoiceBlock 1: lanes 4-7"]
-    B2["VoiceBlock 2: lanes 8-11"]
-    B3["VoiceBlock 3: lanes 12-15"]
+    B0["VoiceBlock 0: voices 0-7"]
+    B1["VoiceBlock 1: voices 8-15"]
     Mix["Stereo mix"]
 
     Layer --> Pool
     Pool --> B0
     Pool --> B1
-    Pool --> B2
-    Pool --> B3
     B0 --> Mix
     B1 --> Mix
-    B2 --> Mix
-    B3 --> Mix
 ```
 
 ## Control rate and the voice split
@@ -100,7 +98,7 @@ flowchart LR
     Render --> Stage["ShaperStage: filter, DC, VCA, pan"]
 ```
 
-`ShaperControls` carries one value per lane for filter cutoff, filter resonance,
+`ShaperControls` carries one value per voice of a block for filter cutoff, filter resonance,
 VCA gain, and pan. It is what a DAC task consumes on hardware, where the
 real filter and VCA replace `ShaperStage`. Firmware builds a `VoiceDriver`
 directly, calls `next_source` per sample for the oscillator output, and reads

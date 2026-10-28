@@ -8,12 +8,14 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["fast-math", "wide-4", "downsampling", "filter-gain-limited", "osc-blep"]
+default = ["fast-math", "wide-4", "voice-block-4", "downsampling", "filter-gain-limited", "osc-blep"]
 audio-profiling = ["diagnostics", "synth-core/profiling"]
 diagnostics = []
 fast-math = ["synth-core/fast-math"]
 wide-4 = ["synth-core/wide-4"]
 wide-1 = ["synth-core/wide-1"]
+voice-block-4 = ["synth-core/voice-block-4"]
+voice-block-1 = ["synth-core/voice-block-1"]
 downsampling = ["synth-core/downsampling"]
 filter-distributed-newton = ["synth-core/filter-distributed-newton"]
 filter-scalar-feedback = ["synth-core/filter-scalar-feedback"]

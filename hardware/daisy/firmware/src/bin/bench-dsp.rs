@@ -46,7 +46,7 @@ fn main() -> ! {
         SAMPLE_RATE_HZ as u32,
         (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }),
         (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }) / divisor,
-        synth_core::math::WideF32::LANES,
+        synth_core::VOICES_PER_BLOCK,
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
         MEASURED_BLOCKS,

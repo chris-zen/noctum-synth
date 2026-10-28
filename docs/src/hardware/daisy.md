@@ -39,19 +39,21 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 
 | Model | Features |
 | --- | --- |
-| Micro 4 | `fast-math,wide-4,downsampling,filter-gain-limited,osc-blep` |
-| Micro 1 | `fast-math,wide-1,filter-huovilainen,osc-blep` |
+| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-gain-limited,osc-blep` |
+| Micro 1 | `fast-math,wide-1,voice-block-1,filter-huovilainen,osc-blep` |
 
 | Feature | Effect |
 | --- | --- |
 | `fast-math` | Uses scalar `micromath` operations for the Cortex-M7 (default) |
-| `wide-4` | Processes four voices per SIMD-style block (default) |
-| `wide-1` | Processes one voice per scalar block; use instead of `wide-4` |
+| `wide-4` | Uses four-lane SIMD registers (default) |
+| `wide-1` | Uses scalar registers; use instead of `wide-4` |
+| `voice-block-4` | A voice block holds four voices (Micro 4; default); needs `wide-4` or `wide-1` |
+| `voice-block-1` | A voice block holds one voice (Micro 1); needs `wide-1` |
 | `downsampling` | Runs DSP at 24 kHz and reconstructs 48 kHz output (default for four voices) |
 | `filter-gain-limited` | Compiles Gain-Limited TPT (Micro 4; default) |
 | `filter-huovilainen` | Compiles Huovilainen Ladder (Micro 1) |
 | `filter-pass-through` | Compiles Pass Through (Raw) for oscillator-floor / voice-budget benches |
-| `voice-packs-2` | Factory bench only: two `VoiceBlock` packs (2 voices with `wide-1`) |
+| `voice-packs-2` | Factory bench only: two `VoiceBlock` packs (2 voices with `wide-1` and `voice-block-1`) |
 | `oscillator-polyblep` | Uses PolyBLEP anti-aliasing instead of the default BLEP |
 | `diagnostics` | Enables RTT logging, MIDI debug output, and overrun warnings |
 | `audio-profiling` | Enables DWT cycle-count profiling per DSP stage |

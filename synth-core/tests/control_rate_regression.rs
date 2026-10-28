@@ -7,9 +7,10 @@
 
 use synth_core::{
     ControlMessage, LayerTarget, ModDestination, ModRoute, ModSource, ParamId, SynthEngine,
+    VOICE_PACKS,
 };
 
-type Engine = SynthEngine<4, 4096>;
+type Engine = SynthEngine<VOICE_PACKS, 4096>;
 
 struct Scenario {
     params: &'static [(ParamId, f32)],
@@ -220,7 +221,8 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
 // differences 5.98e-5 for LFO pitch/PWM and 2.27e-4 for auxiliary pitch).
 // Re-baselined when white-noise seeds became a function of the global voice index
 // (voice migration, M2.3): with `NoiseLevel` at 0 all seven digests equal the
-// previous ones, so only the noise stream changed.
+// previous ones, so only the noise stream changed. Unchanged by the move to eight
+// voices per block (M2.7): these scenarios sound one voice, so no sum changes.
 const DIVISOR_ONE_DIGESTS: [u64; 7] = [
     0xf4c2cd6729956365,
     0x0769e308e3ffa949,

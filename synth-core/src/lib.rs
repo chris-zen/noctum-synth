@@ -3,8 +3,9 @@
 //! `synth-core` is a `#![no_std]` library that implements a complete subtractive
 //! synthesizer voice: dual band-limited oscillators, sub oscillator, noise, a
 //! nonlinear ladder filter, three envelopes, and four LFOs. Sixteen voices are
-//! rendered using SIMD ([`crate::math::WideF32::LANES`]) so each [`VoiceBlock`]
-//! processes several notes in parallel.
+//! rendered in blocks of [`VOICES_PER_BLOCK`] voices (eight, or four or one on the
+//! Micro builds) held in SIMD registers, so each [`VoiceBlock`] processes several
+//! notes in parallel whatever the register width.
 //!
 //! DSP algorithms are based on *Designing Software Synthesizer Plugins in C++*
 //! by Will C. Pirkle, adapted to the Prophet Rev2 architecture and ported to
@@ -102,8 +103,8 @@ pub use sequencer::model::{
     SequencerFeedback, SequencerRecordCommand, SequencerType,
 };
 pub use voice::{
-    BLOCK_REGISTERS, BlockF32, PerVoice, PerformanceModulation, VOICES_PER_BLOCK, VoiceBlock,
-    VoiceDriver, glide_seconds,
+    BLOCK_REGISTERS, PerformanceModulation, VOICES_PER_BLOCK, VoiceBlock, VoiceDriver,
+    VoicesArrayOf, VoicesVecF32, glide_seconds,
 };
 pub use voice::{BankId, OscillatorEngineType, OscillatorPreview};
 #[cfg(feature = "osc-wavetable")]
@@ -111,7 +112,6 @@ pub use voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFIL
 
 use crate::{
     dsp::{FilterOversampling, FilterType},
-    math::WideF32,
     midi::clock::{MidiClockMode, MidiRealtimeEvent},
 };
 
@@ -480,9 +480,9 @@ impl ControlMessage {
 
 /// Total polyphonic voice count.
 pub const VOICE_COUNT: usize = 16;
-/// Number of [`VoiceBlock`] instances (`VOICE_COUNT / WideF32::LANES`).
-pub const VOICE_PACKS: usize = VOICE_COUNT / WideF32::LANES;
-const _: () = assert!(VOICE_COUNT.is_multiple_of(WideF32::LANES));
+/// Number of [`VoiceBlock`] instances (`VOICE_COUNT / VOICES_PER_BLOCK`).
+pub const VOICE_PACKS: usize = VOICE_COUNT / VOICES_PER_BLOCK;
+const _: () = assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
 
 /// Default sample rate used when constructing DSP objects (44.1 kHz).
 pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;

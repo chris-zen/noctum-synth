@@ -2,13 +2,13 @@ use crate::{
     ParamId,
     dsp::envelope::DadsrEnvelope,
     patch::{AmplifierParams, FilterParams},
-    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
+    voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 
 /// Filter and amplifier envelope generators; modulation sources shared by the shaper controls.
 pub(crate) struct VoiceEnvelopes {
-    pub(crate) filter: DadsrEnvelope<STAGE_REGISTERS>,
-    pub(crate) amp: DadsrEnvelope<STAGE_REGISTERS>,
+    pub(crate) filter: DadsrEnvelope<BLOCK_REGISTERS>,
+    pub(crate) amp: DadsrEnvelope<BLOCK_REGISTERS>,
 }
 
 impl VoiceEnvelopes {

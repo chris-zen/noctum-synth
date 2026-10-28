@@ -5,9 +5,9 @@
     not(feature = "oscillator-polyblep")
 ))]
 
-use synth_core::{ControlMessage, ParamId, SynthEngine};
+use synth_core::{ControlMessage, ParamId, SynthEngine, VOICE_PACKS};
 
-type Engine = SynthEngine<4, 4096>;
+type Engine = SynthEngine<VOICE_PACKS, 4096>;
 
 struct Scenario {
     name: &'static str,

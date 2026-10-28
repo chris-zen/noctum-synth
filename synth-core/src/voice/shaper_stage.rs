@@ -1,29 +1,28 @@
 use crate::{
     ParamId,
     dsp::{FilterBank, FilterBankDrive, FilterOversampling, FilterType, dc_blocker::DcBlocker},
-    math::WideF32,
     voice::{
         OscillatorsOutput,
-        block_layout::{STAGE_REGISTERS, VoicesVecF32},
+        block_layout::{BLOCK_REGISTERS, VoicesArrayOf, VoicesVecF32},
         pan::PanDrive,
     },
 };
 
-/// Control-rate values for the filter and VCA of one four-voice block.
+/// Control-rate values for the filter and VCA of one voice block.
 ///
-/// This is what a DAC task consumes: one value per lane for each shaper control.
+/// This is what a DAC task consumes: one value per voice for each shaper control.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ShaperControls {
-    pub cutoff_hz: [f32; WideF32::LANES],
-    pub resonance: [f32; WideF32::LANES],
-    pub gain: [f32; WideF32::LANES],
-    pub pan: [f32; WideF32::LANES],
+    pub cutoff_hz: VoicesArrayOf<f32>,
+    pub resonance: VoicesArrayOf<f32>,
+    pub gain: VoicesArrayOf<f32>,
+    pub pan: VoicesArrayOf<f32>,
 }
 
 /// Exact control-rate terms the shaper stage applies to every audio sample.
 #[derive(Clone, Copy)]
 pub(crate) struct ShaperDrive {
-    pub filter: FilterBankDrive<STAGE_REGISTERS>,
+    pub filter: FilterBankDrive<BLOCK_REGISTERS>,
     pub gain: VoicesVecF32,
     pub lifecycle_gain: VoicesVecF32,
     pub pan: PanDrive,
@@ -53,8 +52,8 @@ impl ShaperDrive {
 ///
 /// Hardware replaces this stage with a filter and VCA circuit driven by [`ShaperControls`].
 pub struct ShaperStage {
-    filter: FilterBank<STAGE_REGISTERS>,
-    dc_blocker: DcBlocker<STAGE_REGISTERS>,
+    filter: FilterBank<BLOCK_REGISTERS>,
+    dc_blocker: DcBlocker<BLOCK_REGISTERS>,
     sample_rate: f32,
 }
 

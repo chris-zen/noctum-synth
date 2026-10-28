@@ -8,7 +8,7 @@ use crate::{
     dsp::{DEFAULT_PARAMETER_SMOOTHING_SECONDS, parameter_smoother::WideParameterSmoother},
     voice::{
         NoteGlide,
-        block_layout::{STAGE_REGISTERS, STAGE_VOICES, VoicesArrayOf, VoicesVecF32},
+        block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
         voice_pan_position,
     },
 };
@@ -72,7 +72,7 @@ impl Default for Lane {
 /// lane audible immediately.
 pub(crate) struct Lanes {
     lanes: VoicesArrayOf<Lane>,
-    velocity: WideParameterSmoother<STAGE_REGISTERS>,
+    velocity: WideParameterSmoother<BLOCK_REGISTERS>,
     pending_mask: u8,
 }
 
@@ -81,7 +81,7 @@ impl Lanes {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             lanes: core::array::from_fn(|lane| Lane {
-                pan_position: voice_pan_position(lane, STAGE_VOICES),
+                pan_position: voice_pan_position(lane, VOICES_PER_BLOCK),
                 ..Lane::default()
             }),
             velocity: WideParameterSmoother::new(

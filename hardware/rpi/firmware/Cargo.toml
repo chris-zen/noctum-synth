@@ -26,6 +26,7 @@ path = "src/bin/bench-factory-banks.rs"
 default = ["perf-zero2"]
 perf-zero = [
 	"synth-core/wide-1",
+	"synth-core/voice-block-1",
 	"synth-core/filter-gain-limited",
 	"synth-core/profiling",
 	"synth-core/fast-math",

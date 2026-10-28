@@ -5,15 +5,15 @@ use crate::{
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
     patch::FilterParams,
-    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
+    voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 
 /// Control side of the voice filter: base settings and modulation depth smoothing.
 pub struct FilterControl {
     settings: FilterSettings,
-    env_amount: WideParameterSmoother<STAGE_REGISTERS>,
+    env_amount: WideParameterSmoother<BLOCK_REGISTERS>,
     env_velocity_amount: ParameterSmoother,
-    drive: FilterBankDrive<STAGE_REGISTERS>,
+    drive: FilterBankDrive<BLOCK_REGISTERS>,
     revision: u32,
 }
 
@@ -127,7 +127,7 @@ impl FilterControl {
         cutoff_mod_uniform_semitones: Option<f32>,
         resonance_mod: VoicesVecF32,
         audio_mod: VoicesVecF32,
-    ) -> FilterBankDrive<STAGE_REGISTERS> {
+    ) -> FilterBankDrive<BLOCK_REGISTERS> {
         let env_amount = self.env_amount.render_audio();
         let env_velocity_amount = self.env_velocity_amount.render_audio();
         let mut drive = self.settings.resolve_bank(&FilterBankModulation {

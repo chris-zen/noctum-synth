@@ -8,7 +8,7 @@
 
 mod amplifier;
 mod aux_env;
-mod block_layout;
+pub(crate) mod block_layout;
 mod envelopes;
 mod filter;
 mod keyboard_pitch;
@@ -23,7 +23,7 @@ mod param_mod;
 mod shaper_control;
 mod shaper_stage;
 
-pub use block_layout::{BLOCK_REGISTERS, BlockF32, PerVoice, VOICES_PER_BLOCK};
+pub use block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32};
 pub use layer_engine::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion};
 pub use shaper_stage::{ShaperControls, ShaperStage};
 
@@ -45,7 +45,6 @@ use crate::{
     sequencer::model::GATED_TRACK_COUNT,
 };
 use aux_env::AuxEnv;
-use block_layout::{STAGE_REGISTERS, STAGE_VOICES, VoicesArrayOf, VoicesVecF32};
 use envelopes::VoiceEnvelopes;
 #[cfg(test)]
 use filter::FilterControl;
@@ -308,8 +307,7 @@ pub struct VoiceDriver {
     envelopes: VoiceEnvelopes,
     shaper: ShaperControl,
     aux: AuxEnv,
-    // One register until the driver is migrated to `BlockF32`.
-    aux_amount: WideParameterSmoother<STAGE_REGISTERS>,
+    aux_amount: WideParameterSmoother<BLOCK_REGISTERS>,
     lfos: [Lfo; LFO_COUNT],
     last_effect_modulation: EffectModulation,
     pitch_bend_range: f32,
@@ -351,7 +349,7 @@ impl VoiceDriver {
             lfos: core::array::from_fn(|index| {
                 Lfo::new_seeded(
                     sample_rate,
-                    block_index * STAGE_VOICES,
+                    block_index * VOICES_PER_BLOCK,
                     LFO_SEED_ROLE_BASE + index,
                 )
             }),
@@ -427,7 +425,7 @@ impl VoiceDriver {
             note,
             velocity,
             reset_key_synced_lfos,
-            [0.0; STAGE_VOICES],
+            [0.0; VOICES_PER_BLOCK],
         );
     }
 
@@ -551,7 +549,7 @@ impl VoiceDriver {
             note,
             velocity,
             reset_key_synced_lfos,
-            [0.0; STAGE_VOICES],
+            [0.0; VOICES_PER_BLOCK],
             NoteGlide::default(),
         );
     }
@@ -594,7 +592,7 @@ impl VoiceDriver {
 
     /// Releases every lane currently sounding or pending `note`.
     pub fn note_off(&mut self, note: u8) {
-        for lane in 0..STAGE_VOICES {
+        for lane in 0..VOICES_PER_BLOCK {
             if self.active_note(lane) == Some(note) {
                 self.note_off_lane(lane);
             }
@@ -1019,7 +1017,7 @@ impl VoiceDriver {
         if self.lanes.pending_mask() == 0 {
             return;
         }
-        for lane in 0..STAGE_VOICES {
+        for lane in 0..VOICES_PER_BLOCK {
             if self.lanes.pending_mask() & (1 << lane) == 0 {
                 continue;
             }
@@ -1050,14 +1048,14 @@ impl VoiceDriver {
 
     /// Number of lanes that are not silent.
     pub fn active_lane_count(&self) -> usize {
-        (0..STAGE_VOICES)
+        (0..VOICES_PER_BLOCK)
             .filter(|&lane| !self.is_lane_silent(lane))
             .count()
     }
 
     /// Lane index with the highest gate age, used for voice stealing.
     pub fn oldest_lane(&self) -> usize {
-        (0..STAGE_VOICES)
+        (0..VOICES_PER_BLOCK)
             .max_by_key(|&lane| self.lanes.age(lane))
             .unwrap_or(0)
     }
@@ -2060,7 +2058,7 @@ mod tests {
             assert!(
                 block
                     .mod_source_signal(source, context)
-                    .into_array::<STAGE_VOICES>()
+                    .into_array::<VOICES_PER_BLOCK>()
                     .iter()
                     .all(|value| (*value - expected).abs() < f32::EPSILON)
             );
@@ -2111,8 +2109,8 @@ mod tests {
 
     fn assert_lanes_equal(actual: VoicesVecF32, expected: VoicesVecF32) {
         assert_eq!(
-            actual.into_array::<STAGE_VOICES>().map(f32::to_bits),
-            expected.into_array::<STAGE_VOICES>().map(f32::to_bits)
+            actual.into_array::<VOICES_PER_BLOCK>().map(f32::to_bits),
+            expected.into_array::<VOICES_PER_BLOCK>().map(f32::to_bits)
         );
     }
 
@@ -2427,7 +2425,7 @@ mod tests {
     #[test]
     #[cfg(feature = "wide-4")]
     fn a_single_voice_keeps_its_physical_pan_position() {
-        let lanes = VoicesVecF32::from_fn(|i| [1.0, 0.0, 0.0, 0.0][i % 4]);
+        let lanes = VoicesVecF32::from_fn(|i| if i == 0 { 1.0 } else { 0.0 });
         let mut block = VoiceBlock::new(44_100.0);
         block.set_pan_spread(1.0);
 
@@ -2738,7 +2736,7 @@ mod tests {
         }
         stable.update_oscillator_controls();
         let stable_block = &stable[0];
-        for lane in 0..STAGE_VOICES {
+        for lane in 0..VOICES_PER_BLOCK {
             let expected = crate::tuning::midi_to_hz(stable_block.lanes().notes_array()[lane]);
             let freq = stable_block.oscillators().osc1_frequency_hz().lane(lane);
             assert!(
@@ -2783,7 +2781,7 @@ mod tests {
         voices.handle_control(ControlMessage::edit_param(ParamId::OscSlop, 0.0));
         voices.update_oscillator_controls();
         let block = &voices[0];
-        for lane in 0..STAGE_VOICES {
+        for lane in 0..VOICES_PER_BLOCK {
             let expected = crate::tuning::midi_to_hz(block.lanes().notes_array()[lane]);
             let freq = block.oscillators().osc1_frequency_hz().lane(lane);
             assert!(
@@ -3293,13 +3291,13 @@ mod tests {
         };
         let (mut block, modulation) = test_block(48_000.0, &patch);
         block.note_on(0, 60, 1.0, false);
-        if STAGE_VOICES > 1 {
+        if VOICES_PER_BLOCK > 1 {
             block.note_on(1, 64, 1.0, false);
         }
 
         let (param, _) = block.evaluate_param_routes(&modulation, param_test_context());
-        let delta =
-            param.envelope_time[EnvelopeTimeTarget::AuxAttack.index()].into_array::<STAGE_VOICES>();
+        let delta = param.envelope_time[EnvelopeTimeTarget::AuxAttack.index()]
+            .into_array::<VOICES_PER_BLOCK>();
         for (lane, delta) in delta.into_iter().enumerate() {
             let note = if lane == 1 { 64.0 } else { 60.0 };
             assert!(
@@ -3406,9 +3404,9 @@ mod tests {
         let mut audio = AudioModulation::default();
         block.apply_audio_modulation_routes(&modulation, &mut audio, context, &amounts);
 
-        let velocities = context.velocities.into_array::<STAGE_VOICES>();
-        let cutoff = audio.filter_cutoff.lanes.into_array::<STAGE_VOICES>();
-        for lane in 0..STAGE_VOICES {
+        let velocities = context.velocities.into_array::<VOICES_PER_BLOCK>();
+        let cutoff = audio.filter_cutoff.lanes.into_array::<VOICES_PER_BLOCK>();
+        for lane in 0..VOICES_PER_BLOCK {
             assert!((amounts[0].lane(lane) - velocities[lane]).abs() < 1.0e-6);
             let expected = velocities[lane] * velocities[lane] * LFO_CUTOFF_DEPTH_SEMITONES;
             assert!(
@@ -3436,9 +3434,9 @@ mod tests {
         let (param, _) = block.evaluate_param_routes(&modulation, context);
         block.apply_param_modulation(&param);
 
-        let expected = context.velocities.into_array::<STAGE_VOICES>();
-        let actual = block.filter().env_amount().into_array::<STAGE_VOICES>();
-        for lane in 0..STAGE_VOICES {
+        let expected = context.velocities.into_array::<VOICES_PER_BLOCK>();
+        let actual = block.filter().env_amount().into_array::<VOICES_PER_BLOCK>();
+        for lane in 0..VOICES_PER_BLOCK {
             assert!(
                 (actual[lane] - expected[lane]).abs() < 1.0e-6,
                 "lane {lane} env amount {} expected {}",
@@ -3450,7 +3448,7 @@ mod tests {
 
     #[test]
     fn envelope_time_param_route_resolves_per_lane() {
-        if STAGE_VOICES < 2 {
+        if VOICES_PER_BLOCK < 2 {
             return;
         }
         let mut patch = LayerPatch::default();
@@ -3505,7 +3503,7 @@ mod tests {
 
     #[test]
     fn lfo_rate_modulation_is_per_lane() {
-        if STAGE_VOICES < 2 {
+        if VOICES_PER_BLOCK < 2 {
             return;
         }
         let (mut block, mut modulation) = test_block(1_000.0, &LayerPatch::default());
@@ -3516,14 +3514,14 @@ mod tests {
         modulation.test_plan_mut().active_lfo_mask = 1;
 
         let mut control = LfoControlModulation::default();
-        let second_lane = usize::from(STAGE_VOICES > 1);
+        let second_lane = usize::from(VOICES_PER_BLOCK > 1);
         control.rate_mod[0] =
             VoicesVecF32::from_fn(|lane| if lane == second_lane { 0.25 } else { 0.0 });
         for _ in 0..20 {
             block.advance_lfos_for_test(control, &modulation);
         }
 
-        let output = block.lfos()[0].output().into_array::<STAGE_VOICES>();
+        let output = block.lfos()[0].output().into_array::<VOICES_PER_BLOCK>();
         assert!(
             output[second_lane] > output[0],
             "the lane with positive rate modulation runs faster, got {output:?}"
@@ -3532,7 +3530,7 @@ mod tests {
 
     #[test]
     fn lfo_depth_modulation_is_per_lane() {
-        if STAGE_VOICES < 2 {
+        if VOICES_PER_BLOCK < 2 {
             return;
         }
         let (mut block, mut modulation) = test_block(1_000.0, &LayerPatch::default());
@@ -3543,14 +3541,14 @@ mod tests {
         modulation.test_plan_mut().active_lfo_mask = 1;
 
         let mut control = LfoControlModulation::default();
-        let second_lane = usize::from(STAGE_VOICES > 1);
+        let second_lane = usize::from(VOICES_PER_BLOCK > 1);
         control.depth_mod[0] =
             VoicesVecF32::from_fn(|lane| if lane == second_lane { 1.0 } else { 0.0 });
         for _ in 0..50 {
             block.advance_lfos_for_test(control, &modulation);
         }
 
-        let output = block.lfos()[0].output().into_array::<STAGE_VOICES>();
+        let output = block.lfos()[0].output().into_array::<VOICES_PER_BLOCK>();
         assert_eq!(output[0], 0.0);
         assert!(
             output[second_lane] > 0.5,
@@ -3582,8 +3580,12 @@ mod tests {
             let first_output = first.lfos[0].generate();
             let second_output = second.lfos[0].generate();
             assert_eq!(
-                legacy_output.into_array::<STAGE_VOICES>().map(f32::to_bits),
-                first_output.into_array::<STAGE_VOICES>().map(f32::to_bits),
+                legacy_output
+                    .into_array::<VOICES_PER_BLOCK>()
+                    .map(f32::to_bits),
+                first_output
+                    .into_array::<VOICES_PER_BLOCK>()
+                    .map(f32::to_bits),
                 "block 0 keeps the unsalted sequence"
             );
             differs |= first_output != second_output;
@@ -3692,7 +3694,7 @@ mod tests {
         patch.lfos[0].depth = 0.5;
         patch.lfos[0].destination = ModDestination::FilterCutoff;
 
-        let second_lane = usize::from(STAGE_VOICES > 1);
+        let second_lane = usize::from(VOICES_PER_BLOCK > 1);
         for divisor in [1, 4] {
             let (mut block, modulation) = divided_block(&patch, divisor);
             block.note_on(0, 60, 1.0, false);

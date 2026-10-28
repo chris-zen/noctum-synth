@@ -29,7 +29,7 @@ fn main() {
     eprintln!(
         "VoiceBlock perf: build=production profiling_hooks=false scope=voice_block engine={} voices={} warmup=4096 {ITERATIONS} iterations, {SAMPLE_RATE:.0}Hz, control divisor {divisor}, {BUFFER_FRAMES}-frame estimate",
         std::env::args().nth(2).unwrap_or_else(|| "blep".to_owned()),
-        synth_core::math::WideF32::LANES
+        synth_core::VOICES_PER_BLOCK
     );
 
     print_case("neutral_filter", time_case(configured_block, divisor));

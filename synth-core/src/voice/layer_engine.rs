@@ -5,7 +5,7 @@ use crate::dsp::filter::MAX_CUTOFF_HZ;
 use crate::{
     ChordMemory, ClockDivision, ControlMessage, GatedSequencerMode, GlideMode, KeyMode, LayerPatch,
     ModDestination, ParamId, PolyStep, SequenceUpdate, SequencerRecordCommand, SequencerType,
-    UnisonMode, VOICE_PACKS,
+    UnisonMode, VOICE_PACKS, VOICES_PER_BLOCK,
     arp::{ArpEngine, ArpEvent},
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
@@ -13,7 +13,7 @@ use crate::{
     },
     effects::{EffectModulation, EffectsState},
     fixed_index_list::FixedIndexList,
-    math::{F32, WideF32},
+    math::F32,
     midi::prophet::cutoff_raw_to_hz,
     pressed_keys::PressedKeys,
     profiling::RenderContext,
@@ -24,8 +24,8 @@ use crate::{
         recorder::{RecorderEvent, StepRecorder},
     },
     voice::{
-        IdleAdvance, NoteGlide, PatchModulation, PerformanceModulation, VoiceBlock,
-        voice_pan_position,
+        IdleAdvance, NoteGlide, PatchModulation, PerformanceModulation, VoiceBlock, block_layout,
+        block_layout::voice_index, voice_pan_position,
     },
 };
 
@@ -77,7 +77,7 @@ impl<const PACKS: usize> VoicePool<PACKS> {
             let mut block = VoiceBlock::new_seeded(sample_rate, block_index);
             block.apply_voice_patch(&patch);
             block.set_pan_positions(core::array::from_fn(|lane| {
-                voice_pan_position(block_index * WideF32::LANES + lane, PACKS * WideF32::LANES)
+                voice_pan_position(voice_index(block_index, lane), PACKS * VOICES_PER_BLOCK)
             }));
             block
         })
@@ -85,12 +85,12 @@ impl<const PACKS: usize> VoicePool<PACKS> {
 
     pub(crate) fn reset(&mut self) {
         let patch = LayerPatch::default();
-        let voice_count = PACKS * WideF32::LANES;
+        let voice_count = PACKS * VOICES_PER_BLOCK;
         for (block_index, block) in self.blocks.iter_mut().enumerate() {
             let mut replacement = VoiceBlock::new_seeded(self.sample_rate, block_index);
             replacement.apply_voice_patch(&patch);
             replacement.set_pan_positions(core::array::from_fn(|lane| {
-                voice_pan_position(block_index * WideF32::LANES + lane, voice_count)
+                voice_pan_position(voice_index(block_index, lane), voice_count)
             }));
             if self.control_divisor != 1 {
                 replacement.set_control_rate(self.sample_rate / self.control_divisor as f32);
@@ -134,7 +134,7 @@ impl<const PACKS: usize> VoicePool<PACKS> {
         let voice_count = region.voice_capacity();
         for (block_index, block) in self.region_mut(region).iter_mut().enumerate() {
             block.set_pan_positions(core::array::from_fn(|lane| {
-                voice_pan_position(block_index * WideF32::LANES + lane, voice_count)
+                voice_pan_position(voice_index(block_index, lane), voice_count)
             }));
         }
     }
@@ -179,7 +179,7 @@ impl VoiceRegion {
     }
 
     pub const fn voice_capacity(self) -> usize {
-        self.pack_count * WideF32::LANES
+        self.pack_count * VOICES_PER_BLOCK
     }
 
     fn end_pack(self) -> usize {
@@ -592,7 +592,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 && blocks[block_idx].active_note(lane).is_some();
             let lane_glide_start = if was_active { None } else { glide_start };
             let tuning_cents = core::array::from_fn(|block_lane| {
-                let index = block_idx * WideF32::LANES + block_lane;
+                let index = voice_index(block_idx, block_lane);
                 if index < target_len {
                     unison_detune_cents(index, target_len, self.unison.detune)
                 } else {
@@ -652,7 +652,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             .count();
         for (block_idx, block) in pool.region_mut(self.region).iter_mut().enumerate() {
             let tuning_cents = core::array::from_fn(|lane| {
-                let voice_idx = block_idx * WideF32::LANES + lane;
+                let voice_idx = voice_index(block_idx, lane);
                 if voice_idx < count {
                     unison_detune_cents(voice_idx, count, self.unison.detune)
                 } else {
@@ -1157,7 +1157,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 .voice_count()
                 .unwrap_or_else(|| self.unison.chord.intervals().len().max(1))
                 .min(self.voice_count());
-            voices.div_ceil(WideF32::LANES)
+            voices.div_ceil(VOICES_PER_BLOCK)
         } else {
             0
         };
@@ -1426,7 +1426,7 @@ mod test_support {
 /// Snapshot of MIDI notes currently sounding across all voices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ActiveNotes<const PACKS: usize = VOICE_PACKS> {
-    notes: [[u8; WideF32::LANES]; PACKS],
+    notes: [[u8; VOICES_PER_BLOCK]; PACKS],
     len: usize,
 }
 
@@ -1439,7 +1439,7 @@ impl<const PACKS: usize> Default for ActiveNotes<PACKS> {
 impl<const PACKS: usize> ActiveNotes<PACKS> {
     pub const fn new() -> Self {
         Self {
-            notes: [[0; WideF32::LANES]; PACKS],
+            notes: [[0; VOICES_PER_BLOCK]; PACKS],
             len: 0,
         }
     }
@@ -1449,13 +1449,14 @@ impl<const PACKS: usize> ActiveNotes<PACKS> {
             return false;
         }
 
-        self.notes[self.len / WideF32::LANES][self.len % WideF32::LANES] = note;
+        let (block, lane) = block_layout::voice_location(self.len);
+        self.notes[block][lane] = note;
         self.len += 1;
         true
     }
 
     pub const fn capacity(&self) -> usize {
-        PACKS * WideF32::LANES
+        PACKS * VOICES_PER_BLOCK
     }
 
     pub fn len(&self) -> usize {
@@ -1491,7 +1492,8 @@ impl<const PACKS: usize> Iterator for ActiveNotesIter<'_, PACKS> {
             return None;
         }
 
-        let note = self.notes.notes[self.index / WideF32::LANES][self.index % WideF32::LANES];
+        let (block, lane) = block_layout::voice_location(self.index);
+        let note = self.notes.notes[block][lane];
         self.index += 1;
         Some(note)
     }
@@ -1561,7 +1563,7 @@ enum VoiceOwner {
 }
 
 struct AllocatedVoices<const PACKS: usize> {
-    held: FixedIndexList<PACKS, { WideF32::LANES }>,
+    held: FixedIndexList<PACKS, { VOICES_PER_BLOCK }>,
     sustained: SustainedVoices,
     sustain_pressed: bool,
     next_voice: usize,
@@ -1569,8 +1571,8 @@ struct AllocatedVoices<const PACKS: usize> {
 }
 
 impl<const PACKS: usize> AllocatedVoices<PACKS> {
-    const _VOICE_CAPACITY: () = assert!(PACKS * WideF32::LANES <= 32);
-    const VOICE_COUNT: usize = PACKS * WideF32::LANES;
+    const _VOICE_CAPACITY: () = assert!(PACKS * VOICES_PER_BLOCK <= 32);
+    const VOICE_COUNT: usize = PACKS * VOICES_PER_BLOCK;
 
     const fn new() -> Self {
         Self {
@@ -1589,10 +1591,8 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
     }
 
     fn voice_location(voice_idx: usize) -> VoiceLocation {
-        VoiceLocation {
-            block_index: voice_idx / WideF32::LANES,
-            lane: voice_idx % WideF32::LANES,
-        }
+        let (block_index, lane) = block_layout::voice_location(voice_idx);
+        VoiceLocation { block_index, lane }
     }
 
     fn mark_held(&mut self, voice_idx: usize) {
@@ -1620,7 +1620,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
     }
 
     fn allocate(&self, blocks: &[VoiceBlock]) -> usize {
-        let voice_count = blocks.len() * WideF32::LANES;
+        let voice_count = blocks.len() * VOICES_PER_BLOCK;
         debug_assert!(voice_count > 0 && voice_count <= Self::VOICE_COUNT);
         for offset in 0..voice_count {
             let idx = (self.next_voice + offset) % voice_count;
@@ -1679,7 +1679,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
                     note,
                     velocity,
                     key_press,
-                    [0.0; WideF32::LANES],
+                    [0.0; VOICES_PER_BLOCK],
                     NoteGlide {
                         start_note: glide_start,
                         enabled: should_glide,
@@ -1691,7 +1691,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
                     note,
                     velocity,
                     key_press,
-                    [0.0; WideF32::LANES],
+                    [0.0; VOICES_PER_BLOCK],
                     should_glide,
                 );
             }
@@ -1701,7 +1701,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
                 note,
                 velocity,
                 key_press,
-                [0.0; WideF32::LANES],
+                [0.0; VOICES_PER_BLOCK],
                 NoteGlide {
                     start_note: glide_start,
                     enabled: should_glide,
@@ -1710,7 +1710,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
         }
         self.mark_held(voice_idx);
         self.owners[voice_idx] = VoiceOwner::Live;
-        self.next_voice = (voice_idx + 1) % (blocks.len() * WideF32::LANES);
+        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
     }
 
     fn sequence_note_on(
@@ -1737,17 +1737,17 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
                 note,
                 velocity,
                 true,
-                [0.0; WideF32::LANES],
+                [0.0; VOICES_PER_BLOCK],
                 NoteGlide::default(),
             );
         }
         self.mark_held(voice_idx);
         self.owners[voice_idx] = VoiceOwner::Sequence(lane_owner);
-        self.next_voice = (voice_idx + 1) % (blocks.len() * WideF32::LANES);
+        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
     }
 
     fn sequence_note_off(&mut self, blocks: &mut [VoiceBlock], lane_owner: u8) {
-        for voice_idx in 0..blocks.len() * WideF32::LANES {
+        for voice_idx in 0..blocks.len() * VOICES_PER_BLOCK {
             if self.owners[voice_idx] != VoiceOwner::Sequence(lane_owner) {
                 continue;
             }
@@ -1854,7 +1854,7 @@ mod tests {
         note: u8,
     ) -> Option<(usize, usize)> {
         for (block_idx, block) in voices.iter().enumerate() {
-            for lane in 0..WideF32::LANES {
+            for lane in 0..VOICES_PER_BLOCK {
                 if block.lanes().gate(lane) && block.lanes().note(lane) == note {
                     return Some((block_idx, lane));
                 }
@@ -2099,7 +2099,7 @@ mod tests {
                 running: true,
             });
             render_once(&mut voices);
-            assert_eq!(voices.active_notes().len(), 6.min(WideF32::LANES));
+            assert_eq!(voices.active_notes().len(), 6.min(VOICES_PER_BLOCK));
             voices.handle_control(ControlMessage::SetSequencerRunning {
                 target: LayerTarget::Edit,
                 running: false,
@@ -2373,7 +2373,7 @@ mod tests {
         let frequencies = voices[0]
             .oscillators()
             .osc1_frequency_hz()
-            .into_array::<{ WideF32::LANES }>();
+            .into_array::<{ VOICES_PER_BLOCK }>();
         let center = crate::tuning::midi_to_hz(60);
         assert!(frequencies[0] < center);
         assert!(frequencies[3] > center);
@@ -2636,7 +2636,7 @@ mod tests {
         let frequencies = voices[0]
             .oscillators()
             .osc1_frequency_hz()
-            .into_array::<{ WideF32::LANES }>();
+            .into_array::<{ VOICES_PER_BLOCK }>();
         let center = crate::tuning::midi_to_hz(60);
         assert!(frequencies[0] < center);
         assert!(frequencies[3] > center);
@@ -2677,13 +2677,13 @@ mod tests {
         let before = voices[0]
             .oscillators()
             .osc1_frequency_hz()
-            .into_array::<{ WideF32::LANES }>();
+            .into_array::<{ VOICES_PER_BLOCK }>();
         voices.handle_control(ControlMessage::edit_param(ParamId::UnisonDetune, 12.0));
         voices.update_oscillator_controls();
         let after = voices[0]
             .oscillators()
             .osc1_frequency_hz()
-            .into_array::<{ WideF32::LANES }>();
+            .into_array::<{ VOICES_PER_BLOCK }>();
         assert_eq!(voices[0].lanes().age(0), age);
         assert!(after[0] < before[0]);
         assert!(after[1] > before[1]);
@@ -2794,7 +2794,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "wide-4")]
+    #[cfg(not(feature = "voice-block-1"))]
     fn four_notes_are_rendered_as_distinct_simd_lanes() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         for note in [60, 64, 67, 72] {
@@ -2807,10 +2807,15 @@ mod tests {
         assert_eq!(voices.iter().len(), VOICE_PACKS);
         voices.update_oscillator_controls();
         let block = &voices[0];
-        assert_eq!(block.lanes().gates_array(), [true, true, true, true]);
-        assert_eq!(block.lanes().notes_array(), [60, 64, 67, 72]);
+        let gates = block.lanes().gates_array();
+        assert_eq!(gates[..4], [true, true, true, true]);
+        assert!(
+            gates[4..].iter().all(|gate| !gate),
+            "unused voices stay closed"
+        );
+        assert_eq!(block.lanes().notes_array()[..4], [60, 64, 67, 72]);
 
-        for lane in 0..WideF32::LANES {
+        for lane in 0..4 {
             let expected = crate::tuning::midi_to_hz(block.lanes().notes_array()[lane]);
             let osc1_freq = block.oscillators().osc1_frequency_hz().lane(lane);
             assert!(
@@ -2884,7 +2889,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "wide-4")]
+    #[cfg(feature = "voice-block-4")]
     fn pan_pattern_scales_with_configured_voice_count() {
         let four_voices = TestLayerEngine::<1>::new(44_100.0);
         assert_eq!(
@@ -2904,8 +2909,28 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(any(feature = "voice-block-4", feature = "voice-block-1")))]
+    fn pan_pattern_scales_with_configured_voice_count() {
+        let eight_voices = TestLayerEngine::<1>::new(44_100.0);
+        assert_eq!(
+            eight_voices[0].lanes().pan_positions_array(),
+            [1.0, -1.0, 0.75, -0.75, 0.5, -0.5, 0.25, -0.25]
+        );
+
+        let sixteen_voices = TestLayerEngine::<2>::new(44_100.0);
+        assert_eq!(
+            sixteen_voices[0].lanes().pan_positions_array(),
+            [1.0, -1.0, 0.875, -0.875, 0.75, -0.75, 0.625, -0.625]
+        );
+        assert_eq!(
+            sixteen_voices[1].lanes().pan_positions_array(),
+            [0.5, -0.5, 0.375, -0.375, 0.25, -0.25, 0.125, -0.125]
+        );
+    }
+
+    #[test]
     fn lfo_key_sync_restarts_only_the_voice_that_starts_a_note() {
-        if WideF32::LANES < 2 {
+        if VOICES_PER_BLOCK < 2 {
             return;
         }
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
@@ -2931,16 +2956,17 @@ mod tests {
         process_frames(&mut voices, 1);
         let outputs = voices[0].lfos()[0]
             .output()
-            .into_array::<{ WideF32::LANES }>();
+            .into_array::<{ VOICES_PER_BLOCK }>();
         assert!(
             outputs[0].abs() > 0.01,
             "a later note must not restart the voice that is already playing, got {}",
             outputs[0]
         );
+        let second_voice = usize::from(VOICES_PER_BLOCK > 1);
         assert!(
-            outputs[1].abs() < 1.0e-6,
+            outputs[second_voice].abs() < 1.0e-6,
             "the voice that starts a note must restart its key-synced LFO, got {}",
-            outputs[1]
+            outputs[second_voice]
         );
     }
 
@@ -2956,7 +2982,7 @@ mod tests {
             velocity: 1.0,
         });
         process_frames(&mut voices, 64);
-        for note in 61..(61 + WideF32::LANES as u8) {
+        for note in 61..(61 + VOICES_PER_BLOCK as u8) {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3039,16 +3065,16 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "wide-4")]
     fn stolen_voice_starts_after_five_millisecond_shutdown() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let steal_note = 60 + VOICES_PER_BLOCK as u8;
         voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
         });
         process_frames(&mut voices, 128);
-        for note in 61..=63 {
+        for note in 61..steal_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3056,7 +3082,7 @@ mod tests {
         }
 
         voices.handle_control(ControlMessage::NoteOn {
-            note: 64,
+            note: steal_note,
             velocity: 1.0,
         });
         assert!(voices[0].has_pending_note(0));
@@ -3069,15 +3095,16 @@ mod tests {
 
         process_frames(&mut voices, 1);
         assert!(!voices[0].has_pending_note(0));
-        assert_eq!(voices[0].lanes().note(0), 64);
+        assert_eq!(voices[0].lanes().note(0), steal_note);
         assert!(voices[0].lanes().gate(0));
     }
 
     #[test]
     fn note_off_cancels_a_pending_stolen_note() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let steal_note = 60 + VOICES_PER_BLOCK as u8;
         voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-        for note in 60..=63 {
+        for note in 60..steal_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3086,23 +3113,23 @@ mod tests {
         process_frames(&mut voices, 128);
 
         voices.handle_control(ControlMessage::NoteOn {
-            note: 64,
+            note: steal_note,
             velocity: 1.0,
         });
-        voices.handle_control(ControlMessage::NoteOff { note: 64 });
+        voices.handle_control(ControlMessage::NoteOff { note: steal_note });
         process_frames(&mut voices, 128);
 
-        assert!(!voices.active_notes().contains(&64));
+        assert!(!voices.active_notes().contains(&steal_note));
         assert!(!voices[0].has_pending_note(0));
-        assert_ne!(voices[0].lanes().note(0), 64);
+        assert_ne!(voices[0].lanes().note(0), steal_note);
     }
 
     #[test]
-    #[cfg(feature = "wide-4")]
     fn sustain_holds_and_then_cancels_a_pending_stolen_note() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
+        let steal_note = 60 + VOICES_PER_BLOCK as u8;
         voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-        for note in 60..=63 {
+        for note in 60..steal_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3112,23 +3139,23 @@ mod tests {
 
         voices.handle_control(ControlMessage::SustainPedal { pressed: true });
         voices.handle_control(ControlMessage::NoteOn {
-            note: 64,
+            note: steal_note,
             velocity: 1.0,
         });
-        voices.handle_control(ControlMessage::NoteOff { note: 64 });
-        assert!(voices.active_notes().contains(&64));
+        voices.handle_control(ControlMessage::NoteOff { note: steal_note });
+        assert!(voices.active_notes().contains(&steal_note));
         assert!(voices[0].has_pending_note(0));
 
         voices.handle_control(ControlMessage::SustainPedal { pressed: false });
-        assert!(!voices.active_notes().contains(&64));
+        assert!(!voices.active_notes().contains(&steal_note));
         assert!(!voices[0].has_pending_note(0));
     }
 
     #[test]
-    #[cfg(feature = "wide-4")]
-    fn one_voice_pack_limits_polyphony_to_four_voices() {
+    fn one_voice_pack_limits_polyphony_to_the_block_size() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
-        for note in [60, 61, 62, 63, 64] {
+        let steal_note = 60 + VOICES_PER_BLOCK as u8;
+        for note in 60..=steal_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3137,26 +3164,26 @@ mod tests {
 
         let held = voices.active_notes();
         assert_eq!(voices.iter().len(), 1);
-        assert_eq!(voices.active_voice_count(), WideF32::LANES);
-        assert_eq!(held.len(), WideF32::LANES);
+        assert_eq!(voices.active_voice_count(), VOICES_PER_BLOCK);
+        assert_eq!(held.len(), VOICES_PER_BLOCK);
         assert!(!held.contains(&60), "oldest note should be stolen");
-        assert!(held.contains(&64), "new note should be allocated");
+        assert!(held.contains(&steal_note), "new note should be allocated");
     }
 
     #[test]
-    #[cfg(feature = "wide-4")]
     fn allocates_across_voice_blocks() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        for note in [60, 64, 67, 72, 76] {
+        let last_note = 60 + VOICES_PER_BLOCK as u8;
+        for note in 60..=last_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
             });
         }
 
-        assert_eq!(voices[0].lanes().gates_array(), [true, true, true, true]);
+        assert!(voices[0].lanes().gates_array().iter().all(|gate| *gate));
         assert!(voices[1].lanes().gates_array().iter().any(|gate| *gate));
-        assert_eq!(find_gated_note(&voices, 76), Some((1, 0)));
+        assert_eq!(find_gated_note(&voices, last_note), Some((1, 0)));
     }
 
     #[test]
@@ -3278,10 +3305,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "wide-4")]
     fn sustained_voice_is_stolen_before_held_voice() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
-        for note in 60..=63 {
+        let steal_note = 60 + VOICES_PER_BLOCK as u8;
+        for note in 60..steal_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3290,14 +3317,14 @@ mod tests {
         voices.handle_control(ControlMessage::SustainPedal { pressed: true });
         voices.handle_control(ControlMessage::NoteOff { note: 60 });
         voices.handle_control(ControlMessage::NoteOn {
-            note: 64,
+            note: steal_note,
             velocity: 1.0,
         });
 
         let active = voices.active_notes();
-        assert_eq!(active.len(), WideF32::LANES);
+        assert_eq!(active.len(), VOICES_PER_BLOCK);
         assert!(!active.contains(&60));
-        for note in 61..=64 {
+        for note in 61..=steal_note {
             assert!(active.contains(&note));
         }
     }
@@ -3885,7 +3912,8 @@ mod tests {
             "glide should start from current pitch; before={before}, start={start}"
         );
         for voice in 0..8 {
-            assert!(!voices[voice / WideF32::LANES].has_pending_note(voice % WideF32::LANES));
+            let (block, lane) = block_layout::voice_location(voice);
+            assert!(!voices[block].has_pending_note(lane));
         }
 
         for _ in 0..32 {

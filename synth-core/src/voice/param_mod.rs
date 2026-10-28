@@ -2,7 +2,7 @@ use crate::{
     ParamId,
     midi::prophet::{attack_decay_raw, attack_decay_seconds, release_raw, release_seconds},
     patch::{LayerPatch, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination},
-    voice::block_layout::{STAGE_VOICES, VoicesArrayOf, VoicesVecF32},
+    voice::block_layout::{VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
 };
 
 pub(crate) const PARAM_ENVELOPE_TIME_RAW_DEPTH: f32 = 127.0;
@@ -120,7 +120,7 @@ impl ParamBases {
         ResolvedParams {
             filter_env_amount: VoicesVecF32::splat(self.filter_env_amount.clamp(-1.0, 1.0)),
             amp_env_amount: VoicesVecF32::splat(self.amp_env_amount.clamp(0.0, 1.0)),
-            envelope_time_raw: self.envelope_time_raw.map(|raw| [raw; STAGE_VOICES]),
+            envelope_time_raw: self.envelope_time_raw.map(|raw| [raw; VOICES_PER_BLOCK]),
         }
     }
 
@@ -164,7 +164,7 @@ impl ResolvedParams {
     }
 
     pub fn set_envelope_time_raw(&mut self, target: EnvelopeTimeTarget, raw: u16) {
-        self.envelope_time_raw[target.index()] = [raw; STAGE_VOICES];
+        self.envelope_time_raw[target.index()] = [raw; VOICES_PER_BLOCK];
     }
 
     pub fn for_each_changed_envelope_time(
@@ -177,7 +177,7 @@ impl ResolvedParams {
             let raws = self.envelope_time_raw[target.index()];
             let previous_raws = previous.envelope_time_raw[target.index()];
             let mut target_changed = false;
-            for lane in 0..STAGE_VOICES {
+            for lane in 0..VOICES_PER_BLOCK {
                 if raws[lane] != previous_raws[lane] {
                     write(target, lane, target.raw_to_seconds(raws[lane]));
                     target_changed = true;
@@ -344,7 +344,7 @@ impl EnvelopeTimeTarget {
 
 fn modulated_time_raw(base_raw: u16, delta: VoicesVecF32) -> VoicesArrayOf<u16> {
     if delta == VoicesVecF32::ZERO {
-        return [base_raw; STAGE_VOICES];
+        return [base_raw; VOICES_PER_BLOCK];
     }
     let raw: VoicesArrayOf<f32> = (VoicesVecF32::splat(f32::from(base_raw))
         + delta * VoicesVecF32::splat(PARAM_ENVELOPE_TIME_RAW_DEPTH))

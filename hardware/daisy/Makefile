@@ -8,15 +8,15 @@ FACTORY_ZLIB := target/factory-bank.zlib
 
 # ── Models ──────────────────────────────────────────
 # Micro 4 — 4 voices, half-rate DSP, Gain-Limited TPT
-FEATURES_micro-4 = fast-math,wide-4,downsampling,filter-gain-limited,osc-blep
+FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-gain-limited,osc-blep
 
 # Micro 1 — 1 voice, full-rate DSP, Huovilainen ladder
-FEATURES_micro-1 = fast-math,wide-1,filter-huovilainen,osc-blep
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-huovilainen,osc-blep
 
 # Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
-FEATURES_pass-1 = fast-math,wide-1,downsampling,filter-pass-through,osc-blep
-FEATURES_pass-2 = fast-math,wide-1,downsampling,filter-pass-through,voice-packs-2,osc-blep
-FEATURES_pass-4 = fast-math,wide-4,downsampling,filter-pass-through,osc-blep
+FEATURES_pass-1 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,osc-blep
+FEATURES_pass-2 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,voice-packs-2,osc-blep
+FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-through,osc-blep
 
 # ── Targets ─────────────────────────────────────────
 # Do not list pattern-stem targets (build-micro-4, …) in .PHONY: Make 4.4+
