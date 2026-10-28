@@ -6,8 +6,11 @@
 
 use crate::{
     dsp::{DEFAULT_PARAMETER_SMOOTHING_SECONDS, parameter_smoother::WideParameterSmoother},
-    math::WideF32,
-    voice::{NoteGlide, voice_pan_position},
+    voice::{
+        NoteGlide,
+        block_layout::{STAGE_REGISTERS, STAGE_VOICES, VoicesArrayOf, VoicesVecF32},
+        voice_pan_position,
+    },
 };
 
 /// Sample-accurate gain ramp used by lifecycle fade-in and fade-out.
@@ -68,9 +71,8 @@ impl Default for Lane {
 /// multiplier used when a biased VCA would otherwise make a stolen or restarted
 /// lane audible immediately.
 pub(crate) struct Lanes {
-    lanes: [Lane; WideF32::LANES],
-    // One register until `Lanes` is migrated to `BlockF32`.
-    velocity: WideParameterSmoother<1>,
+    lanes: VoicesArrayOf<Lane>,
+    velocity: WideParameterSmoother<STAGE_REGISTERS>,
     pending_mask: u8,
 }
 
@@ -79,7 +81,7 @@ impl Lanes {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             lanes: core::array::from_fn(|lane| Lane {
-                pan_position: voice_pan_position(lane, WideF32::LANES),
+                pan_position: voice_pan_position(lane, STAGE_VOICES),
                 ..Lane::default()
             }),
             velocity: WideParameterSmoother::new(
@@ -97,8 +99,8 @@ impl Lanes {
     }
 
     /// Returns the current smoothed velocity for every lane.
-    pub fn velocities(&self) -> WideF32 {
-        self.velocity.value().registers()[0]
+    pub fn velocities(&self) -> VoicesVecF32 {
+        self.velocity.value()
     }
 
     /// Advances velocity smoothing one control tick toward each lane's target.
@@ -110,36 +112,36 @@ impl Lanes {
     }
 
     /// Returns each lane's MIDI note number as a wide float vector.
-    pub fn notes_as_f32(&self) -> WideF32 {
-        WideF32::new(self.lanes.map(|lane| lane.note as f32))
+    pub fn notes_as_f32(&self) -> VoicesVecF32 {
+        VoicesVecF32::from_array(self.lanes.map(|lane| lane.note as f32))
     }
 
     /// Returns each lane's stereo pan coefficient in `-1.0..=1.0`.
-    pub fn pan_positions(&self) -> WideF32 {
-        WideF32::new(self.lanes.map(|lane| lane.pan_position))
+    pub fn pan_positions(&self) -> VoicesVecF32 {
+        VoicesVecF32::from_array(self.lanes.map(|lane| lane.pan_position))
     }
 
     /// Returns MIDI note plus fine tuning in semitones for every lane.
-    pub fn note_semitones(&self) -> [f32; WideF32::LANES] {
+    pub fn note_semitones(&self) -> VoicesArrayOf<f32> {
         core::array::from_fn(|lane| {
             f32::from(self.lanes[lane].note) + self.lanes[lane].tuning_cents / 100.0
         })
     }
 
     /// Returns the per-lane fine-tuning offsets in cents.
-    pub fn tuning_cents_array(&self) -> [f32; WideF32::LANES] {
+    pub fn tuning_cents_array(&self) -> VoicesArrayOf<f32> {
         self.lanes.map(|lane| lane.tuning_cents)
     }
 
     /// Replaces every lane's fine-tuning offset in cents.
-    pub fn set_tuning_cents_array(&mut self, tuning_cents: [f32; WideF32::LANES]) {
+    pub fn set_tuning_cents_array(&mut self, tuning_cents: VoicesArrayOf<f32>) {
         for (lane, cents) in self.lanes.iter_mut().zip(tuning_cents) {
             lane.tuning_cents = cents;
         }
     }
 
     /// Sets stereo pan coefficients, clamping each value to `-1.0..=1.0`.
-    pub fn set_pan_positions(&mut self, positions: [f32; WideF32::LANES]) {
+    pub fn set_pan_positions(&mut self, positions: VoicesArrayOf<f32>) {
         for (lane, position) in self.lanes.iter_mut().zip(positions) {
             lane.pan_position = position.clamp(-1.0, 1.0);
         }
@@ -156,7 +158,7 @@ impl Lanes {
     }
 
     /// Returns the current lifecycle gain for every lane.
-    pub(super) fn lifecycle_gains_array(&self) -> [f32; WideF32::LANES] {
+    pub(super) fn lifecycle_gains_array(&self) -> VoicesArrayOf<f32> {
         self.lanes.map(|lane| lane.lifecycle_gain)
     }
 
@@ -327,7 +329,7 @@ impl Lanes {
     }
 
     /// Advances every lifecycle fade by one sample and returns the wide gain vector.
-    pub fn next_lifecycle_gain(&mut self) -> WideF32 {
+    pub fn next_lifecycle_gain(&mut self) -> VoicesVecF32 {
         let mut gains = self.lifecycle_gains_array();
         for (lane, gain) in gains.iter_mut().enumerate() {
             let fade = &mut self.lanes[lane].lifecycle_fade;
@@ -348,7 +350,7 @@ impl Lanes {
             *gain = start + (fade.target - start) * smooth;
             self.lanes[lane].lifecycle_gain = *gain;
         }
-        WideF32::new(gains)
+        VoicesVecF32::from_array(gains)
     }
 
     fn start_lifecycle_fade(&mut self, lane: usize, target: f32, shutdown_samples: u32) {
@@ -377,15 +379,15 @@ impl Lanes {
 
 #[cfg(test)]
 impl Lanes {
-    pub(crate) fn pan_positions_array(&self) -> [f32; WideF32::LANES] {
+    pub(crate) fn pan_positions_array(&self) -> VoicesArrayOf<f32> {
         self.lanes.map(|lane| lane.pan_position)
     }
 
-    pub(crate) fn gates_array(&self) -> [bool; WideF32::LANES] {
+    pub(crate) fn gates_array(&self) -> VoicesArrayOf<bool> {
         self.lanes.map(|lane| lane.gate)
     }
 
-    pub(crate) fn notes_array(&self) -> [u8; WideF32::LANES] {
+    pub(crate) fn notes_array(&self) -> VoicesArrayOf<u8> {
         self.lanes.map(|lane| lane.note)
     }
 

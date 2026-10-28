@@ -4,14 +4,13 @@ use crate::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS,
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
-    math::{WideF32, vector::Vectorised},
     patch::AmplifierParams,
+    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
 };
 
 pub struct Amplifier {
     initial_level: ParameterSmoother,
-    // One register until the amplifier is migrated to `BlockF32`.
-    env_amount: WideParameterSmoother<1>,
+    env_amount: WideParameterSmoother<STAGE_REGISTERS>,
     velocity_amount: ParameterSmoother,
 }
 
@@ -80,11 +79,9 @@ impl Amplifier {
         self.env_amount.set_target_all(amount.clamp(0.0, 1.0));
     }
 
-    pub fn set_env_amount_lanes(&mut self, amount: WideF32) {
+    pub fn set_env_amount_lanes(&mut self, amount: VoicesVecF32) {
         self.env_amount
-            .set_target_lanes(Vectorised::from_registers([
-                amount.clamp(WideF32::ZERO, WideF32::splat(1.0))
-            ]));
+            .set_target_lanes(amount.clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0)));
     }
 
     fn snap_env_amount(&mut self, amount: f32) {
@@ -105,16 +102,21 @@ impl Amplifier {
     /// second gain applied after the envelope. Modulation routed to `VCA` joins
     /// the same control sum. See the Amplifier Envelope section of the
     /// [Prophet Rev2 User's Guide](https://www.sequential.com/wp-content/uploads/2021/02/Prophet-Rev2-Users-Guide-1.2.4.pdf#page=35).
-    pub fn gain(&self, amp_env: WideF32, velocities: WideF32, amp_modulation: WideF32) -> WideF32 {
+    pub fn gain(
+        &self,
+        amp_env: VoicesVecF32,
+        velocities: VoicesVecF32,
+        amp_modulation: VoicesVecF32,
+    ) -> VoicesVecF32 {
         let velocity_amount = self.velocity_amount.value();
-        let effective_env_amount = (self.env_amount.value().registers()[0]
-            + velocities.clamp(WideF32::ZERO, WideF32::splat(1.0))
-                * WideF32::splat(velocity_amount))
-        .clamp(WideF32::ZERO, WideF32::splat(1.0));
+        let effective_env_amount = (self.env_amount.value()
+            + velocities.clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0))
+                * VoicesVecF32::splat(velocity_amount))
+        .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
         let initial_level = self.initial_level.value();
-        (WideF32::splat(initial_level)
-            + amp_env.clamp(WideF32::ZERO, WideF32::splat(1.0)) * effective_env_amount
+        (VoicesVecF32::splat(initial_level)
+            + amp_env.clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0)) * effective_env_amount
             + amp_modulation)
-            .clamp(WideF32::ZERO, WideF32::splat(1.0))
+            .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0))
     }
 }

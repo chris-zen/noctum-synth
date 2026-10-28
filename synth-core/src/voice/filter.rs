@@ -4,15 +4,14 @@ use crate::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterDrive, FilterModulation, FilterSettings,
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
-    math::{WideF32, vector::Vectorised},
     patch::FilterParams,
+    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32, to_wide},
 };
 
 /// Control side of the voice filter: base settings and modulation depth smoothing.
 pub struct FilterControl {
     settings: FilterSettings,
-    // One register until the filter control is migrated to `BlockF32`.
-    env_amount: WideParameterSmoother<1>,
+    env_amount: WideParameterSmoother<STAGE_REGISTERS>,
     env_velocity_amount: ParameterSmoother,
     drive: FilterDrive,
     revision: u32,
@@ -90,11 +89,10 @@ impl FilterControl {
         self.env_amount.set_target_all(env_amount.clamp(-1.0, 1.0));
     }
 
-    pub fn set_env_amount_lanes(&mut self, env_amount: WideF32) {
-        self.env_amount
-            .set_target_lanes(Vectorised::from_registers([
-                env_amount.clamp(WideF32::splat(-1.0), WideF32::splat(1.0))
-            ]));
+    pub fn set_env_amount_lanes(&mut self, env_amount: VoicesVecF32) {
+        self.env_amount.set_target_lanes(
+            env_amount.clamp(VoicesVecF32::splat(-1.0), VoicesVecF32::splat(1.0)),
+        );
     }
 
     fn snap_env_amount(&mut self, env_amount: f32) {
@@ -102,8 +100,8 @@ impl FilterControl {
     }
 
     #[cfg(test)]
-    pub(crate) fn env_amount(&self) -> WideF32 {
-        self.env_amount.target().registers()[0]
+    pub(crate) fn env_amount(&self) -> VoicesVecF32 {
+        self.env_amount.target()
     }
 
     pub fn set_env_velocity_amount(&mut self, velocity: f32) {
@@ -122,26 +120,26 @@ impl FilterControl {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn resolve(
         &mut self,
-        note: WideF32,
-        filter_env: WideF32,
-        velocity: WideF32,
-        cutoff_mod_semitones: WideF32,
+        note: VoicesVecF32,
+        filter_env: VoicesVecF32,
+        velocity: VoicesVecF32,
+        cutoff_mod_semitones: VoicesVecF32,
         cutoff_mod_uniform_semitones: Option<f32>,
-        resonance_mod: WideF32,
-        audio_mod: WideF32,
+        resonance_mod: VoicesVecF32,
+        audio_mod: VoicesVecF32,
     ) -> FilterDrive {
-        let env_amount = self.env_amount.render_audio().registers()[0];
+        let env_amount = self.env_amount.render_audio();
         let env_velocity_amount = self.env_velocity_amount.render_audio();
         let mut drive = self.settings.resolve(&FilterModulation {
-            note,
-            filter_env,
-            velocity,
-            env_amount,
+            note: to_wide(note),
+            filter_env: to_wide(filter_env),
+            velocity: to_wide(velocity),
+            env_amount: to_wide(env_amount),
             env_velocity_amount,
-            cutoff_mod_semitones,
+            cutoff_mod_semitones: to_wide(cutoff_mod_semitones),
             cutoff_mod_uniform_semitones,
-            resonance_mod,
-            audio_mod,
+            resonance_mod: to_wide(resonance_mod),
+            audio_mod: to_wide(audio_mod),
         });
         if drive != self.drive {
             self.revision = self.revision.wrapping_add(1);

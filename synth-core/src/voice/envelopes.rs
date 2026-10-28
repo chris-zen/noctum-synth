@@ -1,15 +1,14 @@
 use crate::{
     ParamId,
     dsp::envelope::DadsrEnvelope,
-    math::WideF32,
     patch::{AmplifierParams, FilterParams},
+    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
 };
 
 /// Filter and amplifier envelope generators; modulation sources shared by the shaper controls.
 pub(crate) struct VoiceEnvelopes {
-    // One register until the voice is migrated to `BlockF32`.
-    pub(crate) filter: DadsrEnvelope<1>,
-    pub(crate) amp: DadsrEnvelope<1>,
+    pub(crate) filter: DadsrEnvelope<STAGE_REGISTERS>,
+    pub(crate) amp: DadsrEnvelope<STAGE_REGISTERS>,
 }
 
 impl VoiceEnvelopes {
@@ -55,11 +54,8 @@ impl VoiceEnvelopes {
         true
     }
 
-    pub(crate) fn next(&mut self) -> (WideF32, WideF32) {
-        (
-            self.filter.render_audio().registers()[0],
-            self.amp.render_audio().registers()[0],
-        )
+    pub(crate) fn next(&mut self) -> (VoicesVecF32, VoicesVecF32) {
+        (self.filter.render_audio(), self.amp.render_audio())
     }
 
     pub(crate) fn trigger_lane(&mut self, lane: usize) {

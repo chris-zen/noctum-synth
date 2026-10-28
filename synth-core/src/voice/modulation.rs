@@ -1,12 +1,11 @@
 use crate::{
     GatedDestination, ModSource, ModulationParam, SequencerType,
-    math::WideF32,
     patch::{
         AuxEnvelopeParams, DedicatedModSlot, DedicatedModSource, LFO_COUNT, LayerPatch, LfoParams,
         MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute,
     },
     sequencer::model::GATED_TRACK_COUNT,
-    voice::{VoiceDriver, param_mod},
+    voice::{VoiceDriver, block_layout::VoicesVecF32, param_mod},
 };
 
 const MAX_COMPILED_MOD_ROUTES: usize =
@@ -238,11 +237,11 @@ fn lfo_destinations(params: &[LfoParams; LFO_COUNT]) -> [ModDestination; LFO_COU
 #[derive(Clone, Copy)]
 pub(crate) struct ModSignalContext {
     pub performance: super::PerformanceModulation,
-    pub velocities: WideF32,
-    pub filter_env: WideF32,
-    pub amp_env: WideF32,
-    pub aux_env: WideF32,
-    pub aux_signal: WideF32,
+    pub velocities: VoicesVecF32,
+    pub filter_env: VoicesVecF32,
+    pub amp_env: VoicesVecF32,
+    pub aux_env: VoicesVecF32,
+    pub aux_signal: VoicesVecF32,
 }
 
 #[derive(Clone, Copy)]
@@ -257,7 +256,7 @@ pub(crate) struct ModulationExecutionPlan {
     pub rate_target_mask: u8,
     pub depth_target_mask: u8,
     pub total_route_count: u8,
-    pub matrix_amounts: [WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
+    pub matrix_amounts: [VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
     pub single_pwm_route: Option<SinglePwmRoute>,
     pub single_filter_cutoff_route: Option<SingleFilterCutoffRoute>,
     pub any_modulation: bool,
@@ -276,7 +275,7 @@ impl Default for ModulationExecutionPlan {
             rate_target_mask: 0,
             depth_target_mask: 0,
             total_route_count: 0,
-            matrix_amounts: [WideF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT],
+            matrix_amounts: [VoicesVecF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT],
             single_pwm_route: None,
             single_filter_cutoff_route: None,
             any_modulation: false,
@@ -296,7 +295,7 @@ impl ModulationExecutionPlan {
     ) -> Self {
         let mut plan = Self {
             matrix_amounts: core::array::from_fn(|index| {
-                WideF32::splat(matrix_slots[index].amount)
+                VoicesVecF32::splat(matrix_slots[index].amount)
             }),
             ..Default::default()
         };
@@ -611,25 +610,25 @@ impl CompiledModRoute {
         self,
         block: &VoiceDriver,
         context: ModSignalContext,
-        matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
-    ) -> WideF32 {
+        matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
+    ) -> VoicesVecF32 {
         self.raw_signal(block, context) * self.effective_amount(matrix_amounts)
     }
 
     pub fn effective_amount(
         self,
-        matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
-    ) -> WideF32 {
+        matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
+    ) -> VoicesVecF32 {
         self.matrix_slot
             .map(|slot| matrix_amounts[slot as usize])
-            .unwrap_or(WideF32::splat(self.amount))
+            .unwrap_or(VoicesVecF32::splat(self.amount))
     }
 
-    pub fn is_inactive(self, matrix_amounts: &[WideF32; MOD_MATRIX_FREE_SLOT_COUNT]) -> bool {
-        self.effective_amount(matrix_amounts) == WideF32::ZERO
+    pub fn is_inactive(self, matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT]) -> bool {
+        self.effective_amount(matrix_amounts) == VoicesVecF32::ZERO
     }
 
-    fn raw_signal(self, block: &VoiceDriver, context: ModSignalContext) -> WideF32 {
+    fn raw_signal(self, block: &VoiceDriver, context: ModSignalContext) -> VoicesVecF32 {
         match self.source {
             CompiledModSource::Standard(source) => block.mod_source_signal(source, context),
             CompiledModSource::AuxSignal => context.aux_signal,
@@ -646,7 +645,7 @@ impl CompiledModRoute {
                 } else {
                     normalized
                 };
-                WideF32::splat(value)
+                VoicesVecF32::splat(value)
             }
         }
     }
@@ -685,11 +684,11 @@ mod tests {
         performance.sequence[0] = 14.0 / 125.0;
         let context = ModSignalContext {
             performance,
-            velocities: WideF32::ZERO,
-            filter_env: WideF32::ZERO,
-            amp_env: WideF32::ZERO,
-            aux_env: WideF32::ZERO,
-            aux_signal: WideF32::ZERO,
+            velocities: VoicesVecF32::ZERO,
+            filter_env: VoicesVecF32::ZERO,
+            amp_env: VoicesVecF32::ZERO,
+            aux_env: VoicesVecF32::ZERO,
+            aux_signal: VoicesVecF32::ZERO,
         };
         // Matrix pitch depth applies after this signal.
         assert!(
@@ -697,9 +696,9 @@ mod tests {
                 .signal(
                     &block,
                     context,
-                    &[WideF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT]
+                    &[VoicesVecF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT]
                 )
-                .to_array()[0]
+                .lane(0)
                 * crate::midi::prophet::MATRIX_OSC_FREQ_SEMITONES_AT_FULL
                 - 7.0)
                 .abs()

@@ -1,8 +1,12 @@
 use crate::{
     ParamId,
     dsp::{Filter, FilterDrive, FilterOversampling, FilterType, dc_blocker::DcBlocker},
-    math::{WideF32, vector::Vectorised},
-    voice::{OscillatorsOutput, pan::PanDrive},
+    math::WideF32,
+    voice::{
+        OscillatorsOutput,
+        block_layout::{STAGE_REGISTERS, VoicesVecF32, from_wide},
+        pan::PanDrive,
+    },
 };
 
 /// Control-rate values for the filter and VCA of one four-voice block.
@@ -20,8 +24,8 @@ pub struct ShaperControls {
 #[derive(Clone, Copy)]
 pub(crate) struct ShaperDrive {
     pub filter: FilterDrive,
-    pub gain: WideF32,
-    pub lifecycle_gain: WideF32,
+    pub gain: VoicesVecF32,
+    pub lifecycle_gain: VoicesVecF32,
     pub pan: PanDrive,
 }
 
@@ -29,8 +33,8 @@ impl ShaperDrive {
     pub(crate) const fn new() -> Self {
         Self {
             filter: FilterDrive::new(),
-            gain: WideF32::ZERO,
-            lifecycle_gain: WideF32::ZERO,
+            gain: VoicesVecF32::ZERO,
+            lifecycle_gain: VoicesVecF32::ZERO,
             pan: PanDrive::CENTERED,
         }
     }
@@ -39,8 +43,8 @@ impl ShaperDrive {
         ShaperControls {
             cutoff_hz: self.filter.cutoff_hz().to_array(),
             resonance: self.filter.resonance_control.to_array(),
-            gain: (self.gain * self.lifecycle_gain).to_array(),
-            pan: self.pan.position().to_array(),
+            gain: (self.gain * self.lifecycle_gain).into_array(),
+            pan: self.pan.position().into_array(),
         }
     }
 }
@@ -50,8 +54,7 @@ impl ShaperDrive {
 /// Hardware replaces this stage with a filter and VCA circuit driven by [`ShaperControls`].
 pub struct ShaperStage {
     filter: Filter,
-    // One register until the stage is migrated to `BlockF32`.
-    dc_blocker: DcBlocker<1>,
+    dc_blocker: DcBlocker<STAGE_REGISTERS>,
     sample_rate: f32,
 }
 
@@ -77,10 +80,8 @@ impl ShaperStage {
             &drive.filter,
             self.sample_rate,
         );
-        let blocked = self
-            .dc_blocker
-            .process(Vectorised::from_registers([filtered]));
-        let output = blocked.registers()[0] * drive.gain * drive.lifecycle_gain;
+        let blocked = self.dc_blocker.process(from_wide(filtered));
+        let output = blocked * drive.gain * drive.lifecycle_gain;
         drive.pan.mix(output)
     }
 

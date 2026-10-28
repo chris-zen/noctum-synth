@@ -1,10 +1,9 @@
 use crate::{
     ParamId,
-    math::WideF32,
     patch::LayerPatch,
     voice::{
-        ShaperControls, amplifier::Amplifier, filter::FilterControl, pan::Pan,
-        shaper_stage::ShaperDrive,
+        ShaperControls, amplifier::Amplifier, block_layout::VoicesVecF32, filter::FilterControl,
+        pan::Pan, shaper_stage::ShaperDrive,
     },
 };
 
@@ -75,16 +74,16 @@ impl ShaperControl {
 }
 
 pub(crate) struct ShaperSignals {
-    pub(crate) note: WideF32,
-    pub(crate) filter_env: WideF32,
-    pub(crate) amp_env: WideF32,
-    pub(crate) velocities: WideF32,
-    pub(crate) lifecycle_gain: WideF32,
-    pub(crate) pan_positions: WideF32,
-    pub(crate) cutoff_semitones: WideF32,
+    pub(crate) note: VoicesVecF32,
+    pub(crate) filter_env: VoicesVecF32,
+    pub(crate) amp_env: VoicesVecF32,
+    pub(crate) velocities: VoicesVecF32,
+    pub(crate) lifecycle_gain: VoicesVecF32,
+    pub(crate) pan_positions: VoicesVecF32,
+    pub(crate) cutoff_semitones: VoicesVecF32,
     pub(crate) cutoff_uniform_semitones: Option<f32>,
-    pub(crate) resonance: WideF32,
-    pub(crate) audio_mod: WideF32,
-    pub(crate) amp_gain: WideF32,
-    pub(crate) pan: WideF32,
+    pub(crate) resonance: VoicesVecF32,
+    pub(crate) audio_mod: VoicesVecF32,
+    pub(crate) amp_gain: VoicesVecF32,
+    pub(crate) pan: VoicesVecF32,
 }

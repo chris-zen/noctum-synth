@@ -31,6 +31,38 @@ pub type BlockF32 = Vectorised<WideF32, BLOCK_REGISTERS>;
 /// One value per voice of a block, for state that is not worth a register.
 pub type PerVoice<T> = [T; VOICES_PER_BLOCK];
 
+/// Registers of the block the voice stages work on, until milestone 2.7.
+///
+/// Interim: the driver, oscillators and filters still process one `WideF32` of
+/// voices per block, so the stages written against [`VoicesVecF32`] cannot yet use
+/// the block size. M2.7 replaces `STAGE_REGISTERS`, `STAGE_VOICES`, `VoicesVecF32`
+/// and `VoicesArrayOf` by `BLOCK_REGISTERS`, `VOICES_PER_BLOCK`, [`BlockF32`] and
+/// [`PerVoice`], which is a rename, and deletes the `registers()[0]` conversions
+/// at the oscillator and filter boundary.
+pub(crate) const STAGE_REGISTERS: usize = 1;
+
+/// Voices of the block the voice stages work on, see [`STAGE_REGISTERS`].
+pub(crate) const STAGE_VOICES: usize = WideF32::LANES;
+
+/// One `f32` per voice of the stage block, see [`STAGE_REGISTERS`].
+pub(crate) type VoicesVecF32 = Vectorised<WideF32, STAGE_REGISTERS>;
+
+/// One value per voice of the stage block, see [`STAGE_REGISTERS`].
+pub(crate) type VoicesArrayOf<T> = [T; STAGE_VOICES];
+
+/// The one register of a stage block, for the oscillators and filters that still
+/// take a `WideF32` (M2.5, M2.6).
+#[inline]
+pub(crate) fn to_wide(values: VoicesVecF32) -> WideF32 {
+    values.registers()[0]
+}
+
+/// A stage block from the one register an unmigrated oscillator or filter returns.
+#[inline]
+pub(crate) fn from_wide(values: WideF32) -> VoicesVecF32 {
+    Vectorised::from_registers([values])
+}
+
 // A voice mask is a `u8` with one bit per voice.
 const _: () = {
     assert!(VOICES_PER_BLOCK <= 8);

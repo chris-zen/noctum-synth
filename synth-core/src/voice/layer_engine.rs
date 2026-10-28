@@ -2906,7 +2906,7 @@ mod tests {
             velocity: 1.0,
         });
         process_frames(&mut voices, 64);
-        let first_voice_before = voices[0].lfos()[0].output().to_array()[0];
+        let first_voice_before = voices[0].lfos()[0].output().lane(0);
         assert!(
             first_voice_before.abs() > 0.01,
             "LFO should have advanced before the second note"
@@ -2917,7 +2917,9 @@ mod tests {
             velocity: 1.0,
         });
         process_frames(&mut voices, 1);
-        let outputs = voices[0].lfos()[0].output().to_array();
+        let outputs = voices[0].lfos()[0]
+            .output()
+            .into_array::<{ WideF32::LANES }>();
         assert!(
             outputs[0].abs() > 0.01,
             "a later note must not restart the voice that is already playing, got {}",
@@ -2950,8 +2952,8 @@ mod tests {
         }
         process_frames(&mut voices, 1);
 
-        let first_block = voices[0].lfos()[0].output().to_array()[0];
-        let second_block = voices[1].lfos()[0].output().to_array()[0];
+        let first_block = voices[0].lfos()[0].output().lane(0);
+        let second_block = voices[1].lfos()[0].output().lane(0);
         assert!(
             first_block.abs() > 0.01,
             "the first voice keeps its own LFO phase, got {first_block}"
@@ -2978,7 +2980,7 @@ mod tests {
         process_frames(&mut voices, 1);
 
         assert!(
-            voices[0].lfos()[0].output().to_array()[0].abs() > 0.01,
+            voices[0].lfos()[0].output().lane(0).abs() > 0.01,
             "rebuilding voices without a key press must preserve LFO phase"
         );
     }

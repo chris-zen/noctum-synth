@@ -1,8 +1,8 @@
 use crate::{
     ParamId,
-    math::WideF32,
     midi::prophet::{attack_decay_raw, attack_decay_seconds, release_raw, release_seconds},
     patch::{LayerPatch, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination},
+    voice::block_layout::{STAGE_VOICES, VoicesArrayOf, VoicesVecF32},
 };
 
 pub(crate) const PARAM_ENVELOPE_TIME_RAW_DEPTH: f32 = 127.0;
@@ -118,9 +118,9 @@ impl ParamBases {
 
     pub fn resolved(&self) -> ResolvedParams {
         ResolvedParams {
-            filter_env_amount: WideF32::splat(self.filter_env_amount.clamp(-1.0, 1.0)),
-            amp_env_amount: WideF32::splat(self.amp_env_amount.clamp(0.0, 1.0)),
-            envelope_time_raw: self.envelope_time_raw.map(|raw| [raw; WideF32::LANES]),
+            filter_env_amount: VoicesVecF32::splat(self.filter_env_amount.clamp(-1.0, 1.0)),
+            amp_env_amount: VoicesVecF32::splat(self.amp_env_amount.clamp(0.0, 1.0)),
+            envelope_time_raw: self.envelope_time_raw.map(|raw| [raw; STAGE_VOICES]),
         }
     }
 
@@ -149,22 +149,22 @@ impl Default for ParamBases {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ResolvedParams {
-    pub filter_env_amount: WideF32,
-    pub amp_env_amount: WideF32,
-    pub envelope_time_raw: [[u16; WideF32::LANES]; EnvelopeTimeTarget::COUNT],
+    pub filter_env_amount: VoicesVecF32,
+    pub amp_env_amount: VoicesVecF32,
+    pub envelope_time_raw: [VoicesArrayOf<u16>; EnvelopeTimeTarget::COUNT],
 }
 
 impl ResolvedParams {
     pub fn set_filter_env_amount(&mut self, amount: f32) {
-        self.filter_env_amount = WideF32::splat(amount.clamp(-1.0, 1.0));
+        self.filter_env_amount = VoicesVecF32::splat(amount.clamp(-1.0, 1.0));
     }
 
     pub fn set_amp_env_amount(&mut self, amount: f32) {
-        self.amp_env_amount = WideF32::splat(amount.clamp(0.0, 1.0));
+        self.amp_env_amount = VoicesVecF32::splat(amount.clamp(0.0, 1.0));
     }
 
     pub fn set_envelope_time_raw(&mut self, target: EnvelopeTimeTarget, raw: u16) {
-        self.envelope_time_raw[target.index()] = [raw; WideF32::LANES];
+        self.envelope_time_raw[target.index()] = [raw; STAGE_VOICES];
     }
 
     pub fn for_each_changed_envelope_time(
@@ -177,7 +177,7 @@ impl ResolvedParams {
             let raws = self.envelope_time_raw[target.index()];
             let previous_raws = previous.envelope_time_raw[target.index()];
             let mut target_changed = false;
-            for lane in 0..WideF32::LANES {
+            for lane in 0..STAGE_VOICES {
                 if raws[lane] != previous_raws[lane] {
                     write(target, lane, target.raw_to_seconds(raws[lane]));
                     target_changed = true;
@@ -191,23 +191,23 @@ impl ResolvedParams {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PreviousParamSignals {
-    pub filter_env: WideF32,
-    pub amp_env: WideF32,
-    pub aux_env: WideF32,
-    pub aux_signal: WideF32,
+    pub filter_env: VoicesVecF32,
+    pub amp_env: VoicesVecF32,
+    pub aux_env: VoicesVecF32,
+    pub aux_signal: VoicesVecF32,
 }
 
 #[derive(Clone, Copy)]
 pub(crate) struct ParamModulation {
-    pub filter_env_amount: WideF32,
-    pub amp_env_amount: WideF32,
-    pub aux_env_amount: WideF32,
-    pub env_all_amount: WideF32,
-    pub envelope_time: [WideF32; EnvelopeTimeTarget::COUNT],
-    pub env_all_time: [WideF32; EnvelopeTimeKind::COUNT],
-    pub matrix_amounts: [WideF32; MOD_MATRIX_FREE_SLOT_COUNT],
+    pub filter_env_amount: VoicesVecF32,
+    pub amp_env_amount: VoicesVecF32,
+    pub aux_env_amount: VoicesVecF32,
+    pub env_all_amount: VoicesVecF32,
+    pub envelope_time: [VoicesVecF32; EnvelopeTimeTarget::COUNT],
+    pub env_all_time: [VoicesVecF32; EnvelopeTimeKind::COUNT],
+    pub matrix_amounts: [VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
     pub matrix_amount_mask: u8,
-    pub osc_slop: WideF32,
+    pub osc_slop: VoicesVecF32,
 }
 
 impl Default for ParamModulation {
@@ -218,18 +218,18 @@ impl Default for ParamModulation {
 
 impl ParamModulation {
     pub const NONE: Self = Self {
-        filter_env_amount: WideF32::ZERO,
-        amp_env_amount: WideF32::ZERO,
-        aux_env_amount: WideF32::ZERO,
-        env_all_amount: WideF32::ZERO,
-        envelope_time: [WideF32::ZERO; EnvelopeTimeTarget::COUNT],
-        env_all_time: [WideF32::ZERO; EnvelopeTimeKind::COUNT],
-        matrix_amounts: [WideF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT],
+        filter_env_amount: VoicesVecF32::ZERO,
+        amp_env_amount: VoicesVecF32::ZERO,
+        aux_env_amount: VoicesVecF32::ZERO,
+        env_all_amount: VoicesVecF32::ZERO,
+        envelope_time: [VoicesVecF32::ZERO; EnvelopeTimeTarget::COUNT],
+        env_all_time: [VoicesVecF32::ZERO; EnvelopeTimeKind::COUNT],
+        matrix_amounts: [VoicesVecF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT],
         matrix_amount_mask: 0,
-        osc_slop: WideF32::ZERO,
+        osc_slop: VoicesVecF32::ZERO,
     };
 
-    pub fn accumulate(&mut self, destination: ModDestination, signal: WideF32) {
+    pub fn accumulate(&mut self, destination: ModDestination, signal: VoicesVecF32) {
         match param_destination(destination) {
             Some(ParamDestination::FilterEnvAmount) => self.filter_env_amount += signal,
             Some(ParamDestination::AmpEnvAmount) => self.amp_env_amount += signal,
@@ -249,14 +249,14 @@ impl ParamModulation {
 
     pub fn resolve(&self, bases: &ParamBases) -> ResolvedParams {
         ResolvedParams {
-            filter_env_amount: (WideF32::splat(bases.filter_env_amount)
+            filter_env_amount: (VoicesVecF32::splat(bases.filter_env_amount)
                 + self.filter_env_amount
                 + self.env_all_amount)
-                .clamp(WideF32::splat(-1.0), WideF32::splat(1.0)),
-            amp_env_amount: (WideF32::splat(bases.amp_env_amount)
+                .clamp(VoicesVecF32::splat(-1.0), VoicesVecF32::splat(1.0)),
+            amp_env_amount: (VoicesVecF32::splat(bases.amp_env_amount)
                 + self.amp_env_amount
                 + self.env_all_amount)
-                .clamp(WideF32::ZERO, WideF32::splat(1.0)),
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0)),
             envelope_time_raw: EnvelopeTimeTarget::ALL.map(|target| {
                 modulated_time_raw(
                     bases.envelope_time_raw(target),
@@ -266,7 +266,7 @@ impl ParamModulation {
         }
     }
 
-    fn accumulate_matrix_amount(&mut self, slot: usize, signal: WideF32) {
+    fn accumulate_matrix_amount(&mut self, slot: usize, signal: VoicesVecF32) {
         self.matrix_amounts[slot] += signal;
         self.matrix_amount_mask |= 1 << slot;
     }
@@ -342,12 +342,13 @@ impl EnvelopeTimeTarget {
     }
 }
 
-fn modulated_time_raw(base_raw: u16, delta: WideF32) -> [u16; WideF32::LANES] {
-    if delta == WideF32::ZERO {
-        return [base_raw; WideF32::LANES];
+fn modulated_time_raw(base_raw: u16, delta: VoicesVecF32) -> VoicesArrayOf<u16> {
+    if delta == VoicesVecF32::ZERO {
+        return [base_raw; STAGE_VOICES];
     }
-    (WideF32::splat(f32::from(base_raw)) + delta * WideF32::splat(PARAM_ENVELOPE_TIME_RAW_DEPTH))
-        .clamp(WideF32::ZERO, WideF32::splat(127.0))
-        .to_array()
-        .map(|raw| raw as u16)
+    let raw: VoicesArrayOf<f32> = (VoicesVecF32::splat(f32::from(base_raw))
+        + delta * VoicesVecF32::splat(PARAM_ENVELOPE_TIME_RAW_DEPTH))
+    .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(127.0))
+    .into_array();
+    raw.map(|raw| raw as u16)
 }

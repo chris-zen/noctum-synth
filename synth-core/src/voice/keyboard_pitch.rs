@@ -1,7 +1,8 @@
 use crate::{
     GlideMode, ParamId,
-    math::{F32, WideF32},
+    math::F32,
     patch::LayerPatch,
+    voice::block_layout::{STAGE_VOICES, VoicesArrayOf, VoicesVecF32},
 };
 
 // Give unassigned, keyboard-tracked lanes a real pitch so their
@@ -35,7 +36,7 @@ const MAX_GLIDE_SECONDS: f32 = 2.0;
 const MIDI_GLIDE_STEP: f32 = 1.0 / 127.0;
 const GLIDE_PITCH_SCALE: f32 = 65_536.0;
 
-pub(crate) type KeyboardSemitones = [[f32; WideF32::LANES]; 2];
+pub(crate) type KeyboardSemitones = [VoicesArrayOf<f32>; 2];
 
 pub(crate) struct KeyboardPitch {
     glide: [GlideState; 2],
@@ -62,8 +63,8 @@ impl KeyboardPitch {
         [self.glide[0].current, self.glide[1].current]
     }
 
-    pub(crate) fn osc1_semitones(&self) -> WideF32 {
-        WideF32::new(self.glide[0].current)
+    pub(crate) fn osc1_semitones(&self) -> VoicesVecF32 {
+        VoicesVecF32::from_array(self.glide[0].current)
     }
 
     pub(crate) fn set_control_rate(&mut self, control_rate: f32) {
@@ -126,7 +127,7 @@ impl KeyboardPitch {
     pub(crate) fn note_on(
         &mut self,
         lane: usize,
-        target_semitones: [f32; WideF32::LANES],
+        target_semitones: VoicesArrayOf<f32>,
         start_semitones: Option<f32>,
         glide: bool,
     ) {
@@ -136,13 +137,13 @@ impl KeyboardPitch {
     pub(crate) fn retune(
         &mut self,
         lane: usize,
-        target_semitones: [f32; WideF32::LANES],
+        target_semitones: VoicesArrayOf<f32>,
         glide: bool,
     ) {
         self.set_target(lane, target_semitones, None, glide);
     }
 
-    pub(crate) fn retune_preserving_glide(&mut self, target_semitones: [f32; WideF32::LANES]) {
+    pub(crate) fn retune_preserving_glide(&mut self, target_semitones: VoicesArrayOf<f32>) {
         for state in &mut self.glide {
             for (lane, &target) in target_semitones.iter().enumerate() {
                 let target_q16 = pitch_to_q16(target);
@@ -166,7 +167,7 @@ impl KeyboardPitch {
             if state.active_mask == 0 {
                 continue;
             }
-            for lane in 0..WideF32::LANES {
+            for lane in 0..STAGE_VOICES {
                 if state.active_mask & (1 << lane) == 0 {
                     continue;
                 }
@@ -202,7 +203,7 @@ impl KeyboardPitch {
     fn set_target(
         &mut self,
         lane: usize,
-        target_semitones: [f32; WideF32::LANES],
+        target_semitones: VoicesArrayOf<f32>,
         start_semitones: Option<f32>,
         should_glide: bool,
     ) {
@@ -260,7 +261,7 @@ impl KeyboardPitch {
     }
 
     fn retime(&mut self, oscillator: usize) {
-        for lane in 0..WideF32::LANES {
+        for lane in 0..STAGE_VOICES {
             if !self.enabled || !self.keyboard_on[oscillator] {
                 self.snap_lane(oscillator, lane);
             } else if self.glide[oscillator].remaining[lane] > 0 {
@@ -270,7 +271,7 @@ impl KeyboardPitch {
     }
 
     fn snap(&mut self, oscillator: usize) {
-        for lane in 0..WideF32::LANES {
+        for lane in 0..STAGE_VOICES {
             self.snap_lane(oscillator, lane);
         }
     }
@@ -286,30 +287,30 @@ impl KeyboardPitch {
 
 #[derive(Clone, Copy)]
 struct GlideState {
-    current: [f32; WideF32::LANES],
-    target: [f32; WideF32::LANES],
-    current_pitch_q16: [i32; WideF32::LANES],
-    target_pitch_q16: [i32; WideF32::LANES],
-    step_q16: [i32; WideF32::LANES],
-    remainder_q16: [i32; WideF32::LANES],
-    error_q16: [i32; WideF32::LANES],
-    total: [u32; WideF32::LANES],
-    remaining: [u32; WideF32::LANES],
+    current: VoicesArrayOf<f32>,
+    target: VoicesArrayOf<f32>,
+    current_pitch_q16: VoicesArrayOf<i32>,
+    target_pitch_q16: VoicesArrayOf<i32>,
+    step_q16: VoicesArrayOf<i32>,
+    remainder_q16: VoicesArrayOf<i32>,
+    error_q16: VoicesArrayOf<i32>,
+    total: VoicesArrayOf<u32>,
+    remaining: VoicesArrayOf<u32>,
     active_mask: u8,
 }
 
 impl Default for GlideState {
     fn default() -> Self {
         Self {
-            current: [DEFAULT_NOTE_SEMITONES; WideF32::LANES],
-            target: [DEFAULT_NOTE_SEMITONES; WideF32::LANES],
-            current_pitch_q16: [60 * 65_536; WideF32::LANES],
-            target_pitch_q16: [60 * 65_536; WideF32::LANES],
-            step_q16: [0; WideF32::LANES],
-            remainder_q16: [0; WideF32::LANES],
-            error_q16: [0; WideF32::LANES],
-            total: [0; WideF32::LANES],
-            remaining: [0; WideF32::LANES],
+            current: [DEFAULT_NOTE_SEMITONES; STAGE_VOICES],
+            target: [DEFAULT_NOTE_SEMITONES; STAGE_VOICES],
+            current_pitch_q16: [60 * 65_536; STAGE_VOICES],
+            target_pitch_q16: [60 * 65_536; STAGE_VOICES],
+            step_q16: [0; STAGE_VOICES],
+            remainder_q16: [0; STAGE_VOICES],
+            error_q16: [0; STAGE_VOICES],
+            total: [0; STAGE_VOICES],
+            remaining: [0; STAGE_VOICES],
             active_mask: 0,
         }
     }
@@ -342,7 +343,7 @@ fn clear_glide_progress(state: &mut GlideState, lane: usize) {
 #[cfg(test)]
 mod tests {
     use super::KeyboardPitch;
-    use crate::{GlideMode, math::WideF32};
+    use crate::{GlideMode, voice::block_layout::STAGE_VOICES};
 
     fn configured_glide(mode: GlideMode, osc1: f32, osc2: f32) -> KeyboardPitch {
         let mut pitch = KeyboardPitch::new(1_000.0);
@@ -362,11 +363,11 @@ mod tests {
     #[test]
     fn fixed_time_duration_is_independent_of_interval() {
         let mut octave = configured_glide(GlideMode::FixedTime, 0.5, 0.5);
-        octave.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        octave.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
         let octave_samples = octave.glide[0].remaining[0];
 
         let mut two_octaves = configured_glide(GlideMode::FixedTime, 0.5, 0.5);
-        two_octaves.note_on(0, [84.0; WideF32::LANES], Some(60.0), true);
+        two_octaves.note_on(0, [84.0; STAGE_VOICES], Some(60.0), true);
 
         assert_eq!(two_octaves.glide[0].remaining[0], octave_samples);
     }
@@ -374,11 +375,11 @@ mod tests {
     #[test]
     fn fixed_rate_duration_scales_with_interval() {
         let mut octave = configured_glide(GlideMode::FixedRate, 0.5, 0.5);
-        octave.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        octave.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
         let octave_samples = octave.glide[0].remaining[0];
 
         let mut two_octaves = configured_glide(GlideMode::FixedRate, 0.5, 0.5);
-        two_octaves.note_on(0, [84.0; WideF32::LANES], Some(60.0), true);
+        two_octaves.note_on(0, [84.0; STAGE_VOICES], Some(60.0), true);
 
         let expected = octave_samples * 2;
         assert!(two_octaves.glide[0].remaining[0].abs_diff(expected) <= 1);
@@ -387,7 +388,7 @@ mod tests {
     #[test]
     fn oscillator_glide_amounts_are_independent() {
         let mut pitch = configured_glide(GlideMode::FixedTime, 0.25, 0.75);
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
 
         assert!(pitch.glide[0].remaining[0] < pitch.glide[1].remaining[0]);
     }
@@ -395,13 +396,13 @@ mod tests {
     #[test]
     fn glide_duration_is_sample_rate_independent() {
         let mut low_rate = configured_glide(GlideMode::FixedTime, 0.5, 0.5);
-        low_rate.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        low_rate.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
 
         let mut high_rate = KeyboardPitch::new(2_000.0);
         high_rate.set_amount(0, 0.5);
         high_rate.set_mode(GlideMode::FixedTime);
         high_rate.set_enabled(true);
-        high_rate.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        high_rate.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
 
         assert!(high_rate.glide[0].remaining[0].abs_diff(low_rate.glide[0].remaining[0] * 2) <= 1);
     }
@@ -409,7 +410,7 @@ mod tests {
     #[test]
     fn glide_duration_follows_the_control_rate() {
         let mut pitch = configured_glide(GlideMode::FixedTime, 0.5, 0.5);
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
         let full_rate_samples = pitch.glide[0].remaining[0];
 
         pitch.set_control_rate(500.0);
@@ -421,7 +422,7 @@ mod tests {
     fn keyboard_tracking_off_bypasses_glide_for_that_oscillator() {
         let mut pitch = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
         pitch.set_keyboard_on(0, false);
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
 
         assert_eq!(pitch.glide[0].remaining[0], 0);
         assert!(pitch.glide[1].remaining[0] > 0);
@@ -430,7 +431,7 @@ mod tests {
     #[test]
     fn disabling_glide_snaps_an_active_transition_to_target() {
         let mut pitch = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
         settle(&mut pitch, 10);
         assert!(pitch.glide[0].current[0] < 72.0);
 
@@ -443,11 +444,11 @@ mod tests {
     #[test]
     fn interrupted_glide_continues_from_current_pitch() {
         let mut pitch = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
         settle(&mut pitch, 100);
         let before = pitch.glide[0].current[0];
 
-        pitch.retune(0, [48.0; WideF32::LANES], true);
+        pitch.retune(0, [48.0; STAGE_VOICES], true);
 
         assert_eq!(pitch.glide[0].current[0], before);
         assert!(pitch.glide[0].step_q16[0] < 0);
@@ -460,7 +461,7 @@ mod tests {
             pitch.set_amount(0, 1.0);
             pitch.set_mode(GlideMode::FixedTime);
             pitch.set_enabled(true);
-            pitch.note_on(0, [target; WideF32::LANES], Some(69.0), true);
+            pitch.note_on(0, [target; STAGE_VOICES], Some(69.0), true);
             let duration = pitch.glide[0].remaining[0];
 
             for _ in 0..duration / 2 {
@@ -486,7 +487,7 @@ mod tests {
     #[cfg(feature = "wide-4")]
     fn starting_another_lane_does_not_retarget_an_active_glide() {
         let mut pitch = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
         settle(&mut pitch, 100);
         let current = pitch.glide[0].current[0];
         let remaining = pitch.glide[0].remaining[0];
@@ -508,7 +509,7 @@ mod tests {
     #[test]
     fn tuning_updates_shift_active_glides_without_cancelling_them() {
         let mut pitch = configured_glide(GlideMode::FixedTime, 1.0, 1.0);
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(60.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(60.0), true);
         settle(&mut pitch, 100);
         let current = pitch.glide[0].current[0];
         let remaining = pitch.glide[0].remaining[0];

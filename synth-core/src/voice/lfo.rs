@@ -1,18 +1,17 @@
 use crate::{
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
-    math::{WideF32, uniform_lane_value, vector::Vectorised},
     patch::{ClockDivision, LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination},
+    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
 };
 
 pub struct Lfo {
-    // One register until the voice is migrated to `BlockF32`.
-    engine: crate::dsp::lfo::Lfo<1>,
+    engine: crate::dsp::lfo::Lfo<STAGE_REGISTERS>,
     destination: ModDestination,
     clock_sync: bool,
     sync_division: LfoSyncDivision,
     base_rate_hz: f32,
     base_depth: f32,
-    last_output: WideF32,
+    last_output: VoicesVecF32,
 }
 
 impl Lfo {
@@ -24,7 +23,7 @@ impl Lfo {
             sync_division: LfoSyncDivision::default(),
             base_rate_hz: MIN_LFO_RATE_HZ,
             base_depth: 0.0,
-            last_output: WideF32::ZERO,
+            last_output: VoicesVecF32::ZERO,
         }
     }
 
@@ -49,7 +48,7 @@ impl Lfo {
         self.refresh_engine_rate(tempo_bpm, clock_division);
     }
 
-    pub fn output(&self) -> WideF32 {
+    pub fn output(&self) -> VoicesVecF32 {
         self.last_output
     }
 
@@ -97,7 +96,7 @@ impl Lfo {
     }
 
     pub fn output_uniform_value(&self) -> Option<f32> {
-        uniform_lane_value(self.last_output)
+        self.last_output.uniform_value()
     }
 
     pub fn effective_rate_hz(&self, tempo_bpm: f32, clock_division: ClockDivision) -> f32 {
@@ -115,25 +114,23 @@ impl Lfo {
             .set_rate_hz(self.effective_rate_hz(tempo_bpm, clock_division));
     }
 
-    pub(crate) fn apply_engine_rate(&mut self, rate_hz: WideF32) {
-        self.engine.set_rate_hz_lanes(Vectorised::from_registers([
-            rate_hz.min(WideF32::splat(MAX_LFO_RATE_HZ))
-        ]));
-    }
-
-    pub(crate) fn apply_engine_depth(&mut self, depth: WideF32) {
+    pub(crate) fn apply_engine_rate(&mut self, rate_hz: VoicesVecF32) {
         self.engine
-            .set_depth_lanes(Vectorised::from_registers([depth]));
+            .set_rate_hz_lanes(rate_hz.min(VoicesVecF32::splat(MAX_LFO_RATE_HZ)));
     }
 
-    pub fn generate(&mut self) -> WideF32 {
-        self.last_output = self.engine.render_audio().registers()[0];
+    pub(crate) fn apply_engine_depth(&mut self, depth: VoicesVecF32) {
+        self.engine.set_depth_lanes(depth);
+    }
+
+    pub fn generate(&mut self) -> VoicesVecF32 {
+        self.last_output = self.engine.render_audio();
         self.last_output
     }
 
     pub fn advance_idle(&mut self) {
         self.engine.advance_silent();
-        self.last_output = WideF32::ZERO;
+        self.last_output = VoicesVecF32::ZERO;
     }
 
     pub fn reset_lane_if_key_synced(&mut self, lane: usize) {

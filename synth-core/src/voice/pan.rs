@@ -1,8 +1,14 @@
-use crate::{ParamId, math::WideF32, patch::PanModMode};
+use crate::{
+    ParamId,
+    math::{WideF32, vector::Vectorised},
+    patch::PanModMode,
+    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
+};
 
 const CENTERED_PAN_SCALE: f32 = core::f32::consts::FRAC_1_SQRT_2;
-const CENTERED_PAN_SIN: WideF32 = WideF32::splat(CENTERED_PAN_SCALE);
-const CENTERED_PAN_COS: WideF32 = CENTERED_PAN_SIN;
+const CENTERED_PAN_SIN: VoicesVecF32 =
+    Vectorised::from_registers([WideF32::splat(CENTERED_PAN_SCALE); STAGE_REGISTERS]);
+const CENTERED_PAN_COS: VoicesVecF32 = CENTERED_PAN_SIN;
 
 pub struct Pan {
     spread: f32,
@@ -52,28 +58,31 @@ impl Pan {
     #[cfg(test)]
     pub fn pan_lanes(
         &self,
-        lanes: WideF32,
-        pan_mod: WideF32,
-        voice_position: WideF32,
+        lanes: VoicesVecF32,
+        pan_mod: VoicesVecF32,
+        voice_position: VoicesVecF32,
     ) -> (f32, f32) {
         self.resolve(pan_mod, voice_position).mix(lanes)
     }
 
-    pub(crate) fn resolve(&self, pan_mod: WideF32, voice_position: WideF32) -> PanDrive {
-        if self.spread == 0.0 && (self.mode == PanModMode::Alternate || pan_mod == WideF32::ZERO) {
+    pub(crate) fn resolve(&self, pan_mod: VoicesVecF32, voice_position: VoicesVecF32) -> PanDrive {
+        if self.spread == 0.0
+            && (self.mode == PanModMode::Alternate || pan_mod == VoicesVecF32::ZERO)
+        {
             return PanDrive::CENTERED;
         }
 
         let position = match self.mode {
             PanModMode::Alternate => {
-                let spread = (WideF32::splat(self.spread) + pan_mod)
-                    .clamp(WideF32::ZERO, WideF32::splat(1.0));
+                let spread = (VoicesVecF32::splat(self.spread) + pan_mod)
+                    .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
                 voice_position * spread
             }
-            PanModMode::Fixed => (voice_position * WideF32::splat(self.spread) + pan_mod)
-                .clamp(WideF32::splat(-1.0), WideF32::splat(1.0)),
+            PanModMode::Fixed => (voice_position * VoicesVecF32::splat(self.spread) + pan_mod)
+                .clamp(VoicesVecF32::splat(-1.0), VoicesVecF32::splat(1.0)),
         };
-        let angle = (position + WideF32::splat(1.0)) * WideF32::splat(core::f32::consts::FRAC_PI_4);
+        let angle = (position + VoicesVecF32::splat(1.0))
+            * VoicesVecF32::splat(core::f32::consts::FRAC_PI_4);
         let (sin, cos) = angle.sin_cos();
 
         PanDrive { position, sin, cos }
@@ -83,23 +92,23 @@ impl Pan {
 /// Per-lane stereo position resolved at control rate, applied per sample by [`PanDrive::mix`].
 #[derive(Clone, Copy)]
 pub(crate) struct PanDrive {
-    position: WideF32,
-    sin: WideF32,
-    cos: WideF32,
+    position: VoicesVecF32,
+    sin: VoicesVecF32,
+    cos: VoicesVecF32,
 }
 
 impl PanDrive {
     pub(crate) const CENTERED: Self = Self {
-        position: WideF32::ZERO,
+        position: VoicesVecF32::ZERO,
         sin: CENTERED_PAN_SIN,
         cos: CENTERED_PAN_COS,
     };
 
-    pub(crate) fn position(&self) -> WideF32 {
+    pub(crate) fn position(&self) -> VoicesVecF32 {
         self.position
     }
 
-    pub(crate) fn mix(&self, lanes: WideF32) -> (f32, f32) {
+    pub(crate) fn mix(&self, lanes: VoicesVecF32) -> (f32, f32) {
         (
             (lanes * self.cos).reduce_add(),
             (lanes * self.sin).reduce_add(),
