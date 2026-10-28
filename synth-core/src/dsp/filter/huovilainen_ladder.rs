@@ -2,11 +2,16 @@
 
 use crate::{
     dsp::filter::{
-        FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
-        coefficient_cache::CoefficientCache,
+        BankModel, FilterBankFrame, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ,
+        SELF_OSC_RESONANCE_START, coefficient_cache::CoefficientCache,
     },
-    math::{F32, WideF32},
+    math::{
+        F32, WideF32,
+        vector::{Vectorised, unrolled},
+    },
 };
+
+type V<const N: usize> = Vectorised<WideF32, N>;
 
 const TWO_POLE_MAX_RESONANCE: f32 = 1.5;
 const FOUR_POLE_MAX_LINEAR_RESONANCE: f32 = 3.75;
@@ -28,40 +33,48 @@ struct StaticCoefficientCache {
     amplitude_correction: f32,
 }
 
+/// Coefficients of one register, as cached.
 #[derive(Clone, Copy, Default)]
 struct Coefficients {
     tune: WideF32,
     amplitude_correction: WideF32,
 }
 
-/// Four Euler-integrated nonlinear ladder stages with a half-sample feedback delay.
-pub(super) struct HuovilainenLadder {
-    self_osc_pitch_tuning_cents: f32,
-    static_coefficient_cache: StaticCoefficientCache,
-    coefficient_cache: CoefficientCache<Coefficients>,
-    stage: [WideF32; 4],
-    saturated_stage: [WideF32; 3],
-    half_sample_feedback: WideF32,
+/// Coefficients of every register.
+#[derive(Clone, Copy)]
+struct BankCoefficients<const N: usize> {
+    tune: V<N>,
+    amplitude_correction: V<N>,
 }
 
-impl Default for HuovilainenLadder {
+/// Four Euler-integrated nonlinear ladder stages with a half-sample feedback delay.
+pub(super) struct HuovilainenLadder<const N: usize> {
+    self_osc_pitch_tuning_cents: f32,
+    static_coefficient_cache: [StaticCoefficientCache; N],
+    coefficient_cache: [CoefficientCache<Coefficients>; N],
+    stage: [V<N>; 4],
+    saturated_stage: [V<N>; 3],
+    half_sample_feedback: V<N>,
+}
+
+impl<const N: usize> Default for HuovilainenLadder<N> {
     fn default() -> Self {
         Self {
             self_osc_pitch_tuning_cents: SELF_OSC_PITCH_TUNING_CENTS,
-            static_coefficient_cache: StaticCoefficientCache::default(),
-            coefficient_cache: CoefficientCache::default(),
-            stage: [WideF32::ZERO; 4],
-            saturated_stage: [WideF32::ZERO; 3],
-            half_sample_feedback: WideF32::ZERO,
+            static_coefficient_cache: [StaticCoefficientCache::default(); N],
+            coefficient_cache: [CoefficientCache::default(); N],
+            stage: [V::ZERO; 4],
+            saturated_stage: [V::ZERO; 3],
+            half_sample_feedback: V::ZERO,
         }
     }
 }
 
-impl HuovilainenLadder {
+impl<const N: usize> HuovilainenLadder<N> {
     fn reset(&mut self) {
-        self.stage = [WideF32::ZERO; 4];
-        self.saturated_stage = [WideF32::ZERO; 3];
-        self.half_sample_feedback = WideF32::ZERO;
+        self.stage = [V::ZERO; 4];
+        self.saturated_stage = [V::ZERO; 3];
+        self.half_sample_feedback = V::ZERO;
     }
 
     fn reset_lane(&mut self, lane: usize) {
@@ -71,36 +84,38 @@ impl HuovilainenLadder {
             .chain(self.saturated_stage.iter_mut())
             .chain(core::iter::once(&mut self.half_sample_feedback))
         {
-            let mut values = state.to_array();
-            values[lane] = 0.0;
-            *state = WideF32::new(values);
+            *state = state.replace_lane(lane, 0.0);
         }
     }
 
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
+    fn process(&mut self, frame: &FilterBankFrame<N>) -> V<N> {
         // The paper recommends at least 2x, but the experiment's quality
         // setting is global: Off remains 1x and never changes with resonance.
         let factor = frame.oversampling.factor(frame.sample_rate);
         let processing_rate = frame.sample_rate * factor as f32;
         let coefficients = self.coefficients(frame, processing_rate);
-        let mut output = WideF32::ZERO;
+        let mut output = V::ZERO;
         for _ in 0..factor {
-            output = self.process_subsample(frame, coefficients);
+            output = self.process_subsample(frame, &coefficients);
         }
         output
     }
 
-    fn process_subsample(&mut self, frame: FilterFrame, coefficients: Coefficients) -> WideF32 {
+    fn process_subsample(
+        &mut self,
+        frame: &FilterBankFrame<N>,
+        coefficients: &BankCoefficients<N>,
+    ) -> V<N> {
         let amount = if frame.poles == 4 {
             self_oscillation_amount(frame.resonance_control)
         } else {
-            WideF32::ZERO
+            V::ZERO
         };
         let feedback = if frame.poles == 2 {
-            frame.shaped_resonance * WideF32::splat(TWO_POLE_MAX_RESONANCE)
+            frame.shaped_resonance * V::splat(TWO_POLE_MAX_RESONANCE)
         } else {
             self_oscillation_feedback(
-                frame.shaped_resonance * WideF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE),
+                frame.shaped_resonance * V::splat(FOUR_POLE_MAX_LINEAR_RESONANCE),
                 amount,
             )
         } * coefficients.amplitude_correction;
@@ -108,15 +123,15 @@ impl HuovilainenLadder {
             // The Euler ladder develops a strong sub-Nyquist limit cycle when
             // the published amplitude correction is combined with the
             // experiment's extended resonance range at high 1x cutoffs.
-            feedback.min(WideF32::splat(FOUR_POLE_MAX_EFFECTIVE_RESONANCE))
+            feedback.min(V::splat(FOUR_POLE_MAX_EFFECTIVE_RESONANCE))
         } else {
             feedback
         };
         let compensated_input = if frame.poles == 4 {
             frame.input
-                * (WideF32::splat(1.0)
+                * (V::splat(1.0)
                     + frame.shaped_resonance
-                        * WideF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE * RESONANCE_BASS_COMP))
+                        * V::splat(FOUR_POLE_MAX_LINEAR_RESONANCE * RESONANCE_BASS_COMP))
         } else {
             frame.input
         };
@@ -144,54 +159,97 @@ impl HuovilainenLadder {
         self.stage = [y0, y1, y2, y3];
         self.saturated_stage = [saturated_y0, saturated_y1, saturated_y2];
         let output = if frame.poles == 2 { y1 } else { y3 };
-        self.half_sample_feedback = (output + previous_tap) * WideF32::splat(0.5);
+        self.half_sample_feedback = (output + previous_tap) * V::splat(0.5);
         self.half_sample_feedback
             * self_oscillation_output_makeup(amount, coefficients.amplitude_correction)
     }
 
-    fn coefficients(&mut self, frame: FilterFrame, processing_rate: f32) -> Coefficients {
+    /// The coefficients of every register, each from its own controls and cache.
+    #[inline(always)]
+    fn coefficients(
+        &mut self,
+        frame: &FilterBankFrame<N>,
+        processing_rate: f32,
+    ) -> BankCoefficients<N> {
+        let registers: [Coefficients; N] = unrolled(|register| {
+            self.register_coefficients(register, frame.register(register), processing_rate)
+        });
+        BankCoefficients {
+            tune: V::from_registers(unrolled(|register| registers[register].tune)),
+            amplitude_correction: V::from_registers(unrolled(|register| {
+                registers[register].amplitude_correction
+            })),
+        }
+    }
+
+    #[inline(always)]
+    fn register_coefficients(
+        &mut self,
+        register: usize,
+        frame: FilterFrame,
+        processing_rate: f32,
+    ) -> Coefficients {
         if frame.static_cutoff {
-            let coefficients = self.static_coefficients(frame, processing_rate);
+            let coefficients = self.static_coefficients(register, &frame, processing_rate);
             return Coefficients {
                 tune: WideF32::splat(coefficients.0),
                 amplitude_correction: WideF32::splat(coefficients.1),
             };
         }
 
-        if let Some(value) = self.coefficient_cache.lookup(&frame, processing_rate) {
+        if let Some(value) = self.coefficient_cache[register].lookup(&frame, processing_rate) {
             return value;
         }
 
         let max_cutoff = (processing_rate * 0.45).min(MAX_CUTOFF_HZ);
         let pitch_semitones = if frame.poles == 4 {
-            smoothstep(self_oscillation_amount(frame.resonance_control))
-                * WideF32::splat(self.self_osc_pitch_tuning_cents / 100.0)
+            smoothstep(self_oscillation_amount(V::<1>::from_registers([
+                frame.resonance_control
+            ]))) * V::splat(self.self_osc_pitch_tuning_cents / 100.0)
         } else {
-            WideF32::ZERO
+            V::<1>::ZERO
         };
-        let scale =
-            ((frame.cutoff_mod_semitones + pitch_semitones) * WideF32::splat(1.0 / 12.0)).exp2();
-        let value = coefficients_from_cutoff(
-            (WideF32::splat(frame.cutoff_hz) * scale)
-                .clamp(WideF32::splat(MIN_CUTOFF_HZ), WideF32::splat(max_cutoff)),
+        let scale = ((V::<1>::from_registers([frame.cutoff_mod_semitones]) + pitch_semitones)
+            * V::splat(1.0 / 12.0))
+        .exp2();
+        let (tune, amplitude_correction) = coefficients_from_cutoff(
+            (V::<1>::splat(frame.cutoff_hz) * scale)
+                .clamp(V::splat(MIN_CUTOFF_HZ), V::splat(max_cutoff)),
             processing_rate,
         );
-        self.coefficient_cache.store(&frame, processing_rate, value)
+        let value = Coefficients {
+            tune: tune.registers()[0],
+            amplitude_correction: amplitude_correction.registers()[0],
+        };
+        self.coefficient_cache[register].store(&frame, processing_rate, value)
     }
 
-    fn static_coefficients(&mut self, frame: FilterFrame, processing_rate: f32) -> (f32, f32) {
+    fn invalidate_coefficients(&mut self) {
+        self.static_coefficient_cache = [StaticCoefficientCache::default(); N];
+        for cache in &mut self.coefficient_cache {
+            cache.invalidate();
+        }
+    }
+
+    fn static_coefficients(
+        &mut self,
+        register: usize,
+        frame: &FilterFrame,
+        processing_rate: f32,
+    ) -> (f32, f32) {
         let pitch_cents = if frame.poles == 4 {
-            smoothstep(self_oscillation_amount(frame.resonance_control)).to_array()[0]
+            smoothstep(self_oscillation_amount(V::<1>::from_registers([
+                frame.resonance_control
+            ])))
+            .lane(0)
                 * self.self_osc_pitch_tuning_cents
         } else {
             0.0
         };
         let key = [processing_rate.to_bits(), pitch_cents.to_bits()];
-        if self.static_coefficient_cache.key == key {
-            return (
-                self.static_coefficient_cache.tune,
-                self.static_coefficient_cache.amplitude_correction,
-            );
+        let cache = &self.static_coefficient_cache[register];
+        if cache.key == key {
+            return (cache.tune, cache.amplitude_correction);
         }
 
         let max_cutoff = (processing_rate * 0.45).min(MAX_CUTOFF_HZ);
@@ -209,7 +267,7 @@ impl HuovilainenLadder {
                     * core::f32::consts::LOG2_E))
                 .as_f32();
         let amplitude_correction = amplitude_correction_scalar(normalized);
-        self.static_coefficient_cache = StaticCoefficientCache {
+        self.static_coefficient_cache[register] = StaticCoefficientCache {
             key,
             tune,
             amplitude_correction,
@@ -218,7 +276,7 @@ impl HuovilainenLadder {
     }
 }
 
-impl FilterAlgorithm for HuovilainenLadder {
+impl<const N: usize> BankModel<N> for HuovilainenLadder<N> {
     fn reset(&mut self) {
         HuovilainenLadder::reset(self);
     }
@@ -228,45 +286,43 @@ impl FilterAlgorithm for HuovilainenLadder {
     }
 
     fn invalidate_coefficients(&mut self) {
-        self.static_coefficient_cache = StaticCoefficientCache::default();
-        self.coefficient_cache.invalidate();
+        HuovilainenLadder::invalidate_coefficients(self);
     }
 
     fn clear_oversampling_state(&mut self) {}
 
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.self_osc_pitch_tuning_cents = cents.clamp(-1200.0, 1200.0);
-        self.static_coefficient_cache = StaticCoefficientCache::default();
-        self.coefficient_cache.invalidate();
+        self.invalidate_coefficients();
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {
         self.self_osc_pitch_tuning_cents
     }
 
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
+    // With every model compiled in, the kernels stay separate functions behind the
+    // dispatch; with a single model the kernel is inlined into its caller.
+    #[cfg_attr(feature = "filter-all", inline(never))]
+    #[cfg_attr(not(feature = "filter-all"), inline(always))]
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> V<N> {
         HuovilainenLadder::process(self, frame)
     }
 }
 
-fn coefficients_from_cutoff(cutoff: WideF32, processing_rate: f32) -> Coefficients {
-    let normalized = cutoff * WideF32::splat(1.0 / processing_rate);
+fn coefficients_from_cutoff<const N: usize>(cutoff: V<N>, processing_rate: f32) -> (V<N>, V<N>) {
+    let normalized = cutoff * V::splat(1.0 / processing_rate);
     let normalized2 = normalized * normalized;
-    let frequency_correction = WideF32::splat(1.873) * normalized2 * normalized
-        + WideF32::splat(0.4955) * normalized2
-        - WideF32::splat(0.6490) * normalized
-        + WideF32::splat(0.9988);
-    let exponent = -WideF32::splat(core::f32::consts::TAU * core::f32::consts::LOG2_E)
+    let frequency_correction = V::splat(1.873) * normalized2 * normalized
+        + V::splat(0.4955) * normalized2
+        - V::splat(0.6490) * normalized
+        + V::splat(0.9988);
+    let exponent = -V::splat(core::f32::consts::TAU * core::f32::consts::LOG2_E)
         * normalized
         * frequency_correction;
-    let tune = WideF32::splat(1.0) - exponent.exp2();
-    let amplitude_correction = -WideF32::splat(3.9364) * normalized2
-        + WideF32::splat(1.8409) * normalized
-        + WideF32::splat(0.9968);
-    Coefficients {
-        tune,
-        amplitude_correction,
-    }
+    let tune = V::splat(1.0) - exponent.exp2();
+    let amplitude_correction =
+        -V::splat(3.9364) * normalized2 + V::splat(1.8409) * normalized + V::splat(0.9968);
+    (tune, amplitude_correction)
 }
 
 fn frequency_correction_scalar(normalized: f32) -> f32 {
@@ -278,55 +334,56 @@ fn amplitude_correction_scalar(normalized: f32) -> f32 {
     -3.9364 * normalized * normalized + 1.8409 * normalized + 0.9968
 }
 
-fn self_oscillation_amount(resonance_control: WideF32) -> WideF32 {
-    ((resonance_control - WideF32::splat(SELF_OSC_RESONANCE_START))
-        / WideF32::splat(1.0 - SELF_OSC_RESONANCE_START))
-    .clamp(WideF32::ZERO, WideF32::splat(1.0))
+fn self_oscillation_amount<const N: usize>(resonance_control: V<N>) -> V<N> {
+    ((resonance_control - V::splat(SELF_OSC_RESONANCE_START))
+        / V::splat(1.0 - SELF_OSC_RESONANCE_START))
+    .clamp(V::ZERO, V::splat(1.0))
 }
 
-fn self_oscillation_feedback(linear: WideF32, amount: WideF32) -> WideF32 {
+fn self_oscillation_feedback<const N: usize>(linear: V<N>, amount: V<N>) -> V<N> {
     let transition = smoothstep(amount);
-    let target = WideF32::splat(FOUR_POLE_SELF_OSC_START_RESONANCE)
+    let target = V::splat(FOUR_POLE_SELF_OSC_START_RESONANCE)
         + transition
-            * WideF32::splat(FOUR_POLE_SELF_OSC_MAX_RESONANCE - FOUR_POLE_SELF_OSC_START_RESONANCE);
+            * V::splat(FOUR_POLE_SELF_OSC_MAX_RESONANCE - FOUR_POLE_SELF_OSC_START_RESONANCE);
     linear + (target - linear) * transition
 }
 
-fn self_oscillation_output_makeup(amount: WideF32, amplitude_correction: WideF32) -> WideF32 {
-    let maximum_makeup = WideF32::splat(1.0)
-        + ((amplitude_correction - WideF32::splat(0.9968))
-            * WideF32::splat(SELF_OSC_MAKEUP_CORRECTION_SCALE))
-        .clamp(
-            WideF32::ZERO,
-            WideF32::splat(SELF_OSC_MAX_OUTPUT_MAKEUP - 1.0),
-        );
-    WideF32::splat(1.0) + smoothstep(amount) * (maximum_makeup - WideF32::splat(1.0))
+fn self_oscillation_output_makeup<const N: usize>(
+    amount: V<N>,
+    amplitude_correction: V<N>,
+) -> V<N> {
+    let maximum_makeup = V::splat(1.0)
+        + ((amplitude_correction - V::splat(0.9968)) * V::splat(SELF_OSC_MAKEUP_CORRECTION_SCALE))
+            .clamp(V::ZERO, V::splat(SELF_OSC_MAX_OUTPUT_MAKEUP - 1.0));
+    V::splat(1.0) + smoothstep(amount) * (maximum_makeup - V::splat(1.0))
 }
 
-fn self_oscillation_excitation(amount: WideF32) -> WideF32 {
+fn self_oscillation_excitation<const N: usize>(amount: V<N>) -> V<N> {
     amount
         * amount
-        * WideF32::splat(SELF_OSC_EXCITATION)
-        * WideF32::new(core::array::from_fn(|i| [1.0, -0.75, 0.5, -0.25][i % 4]))
+        * V::splat(SELF_OSC_EXCITATION)
+        * V::from_registers(
+            [WideF32::new(core::array::from_fn(|lane| {
+                [1.0, -0.75, 0.5, -0.25][lane % 4]
+            })); N],
+        )
 }
 
-fn normalized_rational_tanh(value: WideF32) -> WideF32 {
-    let x = (value * WideF32::splat(THERMAL_DRIVE)).clamp(
-        WideF32::splat(-RATIONAL_TANH_INPUT_LIMIT),
-        WideF32::splat(RATIONAL_TANH_INPUT_LIMIT),
+fn normalized_rational_tanh<const N: usize>(value: V<N>) -> V<N> {
+    let x = (value * V::splat(THERMAL_DRIVE)).clamp(
+        V::splat(-RATIONAL_TANH_INPUT_LIMIT),
+        V::splat(RATIONAL_TANH_INPUT_LIMIT),
     );
     let x2 = x * x;
-    let numerator = WideF32::splat(135_135.0)
-        + x2 * (WideF32::splat(17_325.0) + x2 * (WideF32::splat(378.0) + x2));
-    let denominator = WideF32::splat(135_135.0)
-        + x2 * (WideF32::splat(62_370.0)
-            + x2 * (WideF32::splat(3_150.0) + x2 * WideF32::splat(28.0)));
-    x * (numerator / denominator) / WideF32::splat(THERMAL_DRIVE)
+    let numerator = V::splat(135_135.0) + x2 * (V::splat(17_325.0) + x2 * (V::splat(378.0) + x2));
+    let denominator = V::splat(135_135.0)
+        + x2 * (V::splat(62_370.0) + x2 * (V::splat(3_150.0) + x2 * V::splat(28.0)));
+    x * (numerator / denominator) / V::splat(THERMAL_DRIVE)
 }
 
-fn smoothstep(value: WideF32) -> WideF32 {
-    let value = value.clamp(WideF32::ZERO, WideF32::splat(1.0));
-    value * value * (WideF32::splat(3.0) - WideF32::splat(2.0) * value)
+fn smoothstep<const N: usize>(value: V<N>) -> V<N> {
+    let value = value.clamp(V::ZERO, V::splat(1.0));
+    value * value * (V::splat(3.0) - V::splat(2.0) * value)
 }
 
 #[cfg(test)]
@@ -345,18 +402,21 @@ mod tests {
 
     #[test]
     fn coefficient_mapping_uses_cutoff_over_processing_rate() {
-        let coefficients = coefficients_from_cutoff(WideF32::splat(12_000.0), 48_000.0);
+        let (tune, amplitude_correction) =
+            coefficients_from_cutoff(V::<1>::splat(12_000.0), 48_000.0);
         let expected_tune = 1.0 - libm::expf(-core::f32::consts::TAU * 0.25 * 0.896_784_4);
-        assert!((coefficients.tune.to_array()[0] - expected_tune).abs() < 1.0e-6);
-        assert!((coefficients.amplitude_correction.to_array()[0] - 1.211).abs() < 1.0e-6);
+        assert!((tune.lane(0) - expected_tune).abs() < 1.0e-6);
+        assert!((amplitude_correction.lane(0) - 1.211).abs() < 1.0e-6);
     }
 
     #[cfg(not(feature = "wide-1"))]
     #[test]
     #[cfg(feature = "wide-4")]
     fn rational_tanh_is_odd_bounded_and_monotonic() {
-        let input = WideF32::new(core::array::from_fn(|i| [-3.2, -0.5, 0.5, 3.2][i % 4]));
-        let output = normalized_rational_tanh(input).to_array();
+        let input = V::<1>::from_registers([WideF32::new(core::array::from_fn(|i| {
+            [-3.2, -0.5, 0.5, 3.2][i % 4]
+        }))]);
+        let output = normalized_rational_tanh(input).registers()[0].to_array();
         assert!(output.windows(2).all(|pair| pair[1] > pair[0]));
         assert!((output[0] + output[3]).abs() < 1.0e-6);
         assert!((output[1] + output[2]).abs() < 1.0e-6);
@@ -374,7 +434,7 @@ mod tests {
             let fraction = index as f32 / 4096.0;
             let input = (-RATIONAL_TANH_INPUT_LIMIT + 2.0 * RATIONAL_TANH_INPUT_LIMIT * fraction)
                 / THERMAL_DRIVE;
-            let actual = normalized_rational_tanh(WideF32::splat(input)).to_array()[0];
+            let actual = normalized_rational_tanh(V::<1>::splat(input)).lane(0);
             let expected = libm::tanhf(input * THERMAL_DRIVE) / THERMAL_DRIVE;
             maximum_error = maximum_error.max((actual - expected).abs());
         }

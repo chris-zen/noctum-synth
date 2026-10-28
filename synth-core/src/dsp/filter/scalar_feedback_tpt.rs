@@ -2,11 +2,16 @@
 
 use crate::{
     dsp::filter::{
-        FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
-        coefficient_cache::CoefficientCache,
+        BankModel, FilterBankFrame, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ,
+        SELF_OSC_RESONANCE_START, coefficient_cache::CoefficientCache,
     },
-    math::{F32, WideF32},
+    math::{
+        F32, WideF32,
+        vector::{F32Rows, VMask, Vectorised, unrolled},
+    },
 };
+
+type VecF32<const N: usize> = Vectorised<WideF32, N>;
 
 const TWO_POLE_MAX_RESONANCE: f32 = 1.9;
 const FOUR_POLE_MAX_LINEAR_RESONANCE: f32 = 3.75;
@@ -33,33 +38,35 @@ struct StaticCoefficientCache {
 }
 
 /// Rev2-inspired candidate whose only nonlinear unknown is the cascade input.
-pub(super) struct ScalarFeedbackTpt {
+pub(super) struct ScalarFeedbackTpt<const N: usize> {
     self_osc_pitch_tuning_cents: f32,
-    static_coefficient_cache: StaticCoefficientCache,
-    coefficient_cache: CoefficientCache<WideF32>,
-    z: [WideF32; CASCADE_STAGES],
-    oversample_decimator_z: [WideF32; OVERSAMPLE_DECIMATOR_POLES],
-    excitation_seed: [u32; WideF32::LANES],
+    static_coefficient_cache: [StaticCoefficientCache; N],
+    coefficient_cache: [CoefficientCache<WideF32>; N],
+    z: [VecF32<N>; CASCADE_STAGES],
+    oversample_decimator_z: [VecF32<N>; OVERSAMPLE_DECIMATOR_POLES],
+    excitation_seed: F32Rows<u32, N>,
 }
 
-impl Default for ScalarFeedbackTpt {
+impl<const N: usize> Default for ScalarFeedbackTpt<N> {
     fn default() -> Self {
         Self {
             self_osc_pitch_tuning_cents: SELF_OSC_PITCH_TUNING_CENTS,
-            static_coefficient_cache: StaticCoefficientCache::default(),
-            coefficient_cache: CoefficientCache::default(),
-            z: [WideF32::ZERO; CASCADE_STAGES],
-            oversample_decimator_z: [WideF32::ZERO; OVERSAMPLE_DECIMATOR_POLES],
-            excitation_seed: core::array::from_fn(|i| {
-                [0x1234_5678u32, 0x8765_4321, 0x9e37_79b9, 0x7f4a_7c15][i % 4]
+            static_coefficient_cache: [StaticCoefficientCache::default(); N],
+            coefficient_cache: [CoefficientCache::default(); N],
+            z: [VecF32::ZERO; CASCADE_STAGES],
+            oversample_decimator_z: [VecF32::ZERO; OVERSAMPLE_DECIMATOR_POLES],
+            // The seeds follow the lane in its register, as they always did.
+            excitation_seed: F32Rows::from_fn(|element| {
+                let lane = element - element / WideF32::LANES * WideF32::LANES;
+                [0x1234_5678u32, 0x8765_4321, 0x9e37_79b9, 0x7f4a_7c15][lane % 4]
             }),
         }
     }
 }
 
-impl ScalarFeedbackTpt {
+impl<const N: usize> ScalarFeedbackTpt<N> {
     fn reset(&mut self) {
-        self.z = [WideF32::ZERO; CASCADE_STAGES];
+        self.z = [VecF32::ZERO; CASCADE_STAGES];
         self.clear_oversampling_state();
     }
 
@@ -69,17 +76,15 @@ impl ScalarFeedbackTpt {
             .iter_mut()
             .chain(self.oversample_decimator_z.iter_mut())
         {
-            let mut values = stage.to_array();
-            values[lane] = 0.0;
-            *stage = WideF32::new(values);
+            *stage = stage.replace_lane(lane, 0.0);
         }
     }
 
     fn clear_oversampling_state(&mut self) {
-        self.oversample_decimator_z = [WideF32::ZERO; OVERSAMPLE_DECIMATOR_POLES];
+        self.oversample_decimator_z = [VecF32::ZERO; OVERSAMPLE_DECIMATOR_POLES];
     }
 
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
+    fn process(&mut self, frame: &FilterBankFrame<N>) -> VecF32<N> {
         // The oversampling factor is fixed by the global setting and host
         // sample rate. It must not change when resonance crosses the
         // nonlinear threshold.
@@ -92,7 +97,7 @@ impl ScalarFeedbackTpt {
 
         let oversampled_rate = frame.sample_rate * factor as f32;
         let g = self.coefficients(frame, oversampled_rate);
-        let mut output = WideF32::ZERO;
+        let mut output = VecF32::ZERO;
         for _ in 0..factor {
             output = self.process_subsample(frame, g);
             output = self.decimate(output, frame.sample_rate, oversampled_rate);
@@ -100,16 +105,16 @@ impl ScalarFeedbackTpt {
         output
     }
 
-    fn process_subsample(&mut self, frame: FilterFrame, g: WideF32) -> WideF32 {
+    fn process_subsample(&mut self, frame: &FilterBankFrame<N>, g: VecF32<N>) -> VecF32<N> {
         let amount = if frame.poles == 4 {
             self_oscillation_amount(frame.resonance_control)
         } else {
-            WideF32::ZERO
+            VecF32::ZERO
         };
         let linear_feedback = if frame.poles == 2 {
-            frame.shaped_resonance * WideF32::splat(TWO_POLE_MAX_RESONANCE)
+            frame.shaped_resonance * VecF32::splat(TWO_POLE_MAX_RESONANCE)
         } else {
-            frame.shaped_resonance * WideF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE)
+            frame.shaped_resonance * VecF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE)
         };
         let feedback = if frame.poles == 4 {
             self_oscillation_feedback(linear_feedback, amount)
@@ -120,29 +125,34 @@ impl ScalarFeedbackTpt {
         let drive = if frame.poles == 4 {
             self_oscillation_drive(solver_amount)
         } else {
-            WideF32::ZERO
+            VecF32::ZERO
         };
         let compensated_input = if frame.poles == 4 {
             frame.input
-                * (WideF32::splat(1.0)
+                * (VecF32::splat(1.0)
                     + frame.shaped_resonance
-                        * WideF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE * RESONANCE_BASS_COMP))
+                        * VecF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE * RESONANCE_BASS_COMP))
         } else {
             frame.input
         };
         let input = compensated_input + self.self_oscillation_excitation(solver_amount);
 
         let (a, b) = self.output_affine_form(g, frame.poles);
-        let mut u = (input - feedback * b) / (WideF32::splat(1.0) + feedback * a);
+        let mut u = (input - feedback * b) / (VecF32::splat(1.0) + feedback * a);
 
-        if frame.poles == 4 && solver_amount.simd_gt(WideF32::ZERO).any() {
+        let solving = solver_amount.gt(VecF32::ZERO);
+        if frame.poles == 4 && solving.any() {
+            // Only the elements that self-oscillate take the Newton steps, so an
+            // element is solved as if it were alone.
+            let linear = u;
             for _ in 0..NONLINEAR_NEWTON_STEPS {
                 let y4 = a * u + b;
                 let (saturated, derivative) = rational_tanh_with_derivative(y4, drive);
                 let function = u - input + feedback * saturated;
-                let slope = WideF32::splat(1.0) + feedback * a * derivative;
+                let slope = VecF32::splat(1.0) + feedback * a * derivative;
                 u = clamp_nonlinear_state(u - function / slope);
             }
+            u = VecF32::select(solving, u, linear);
         }
 
         let y0 = g * u + stage_offset(self.z[0], g);
@@ -162,7 +172,7 @@ impl ScalarFeedbackTpt {
     }
 
     /// Returns `A` and `B` for the selected cascade tap, `y = A*u + B`.
-    fn output_affine_form(&self, g: WideF32, poles: u8) -> (WideF32, WideF32) {
+    fn output_affine_form(&self, g: VecF32<N>, poles: u8) -> (VecF32<N>, VecF32<N>) {
         let s0 = stage_offset(self.z[0], g);
         let s1 = stage_offset(self.z[1], g);
         let g2 = g * g;
@@ -177,45 +187,43 @@ impl ScalarFeedbackTpt {
         (g4, g3 * s0 + g2 * s1 + g * s2 + s3)
     }
 
-    fn self_oscillation_excitation(&mut self, amount: WideF32) -> WideF32 {
-        let gains = (amount * amount * WideF32::splat(SELF_OSC_EXCITATION)).to_array();
-        let mut output = [0.0; WideF32::LANES];
-        for (lane, sample) in output.iter_mut().enumerate() {
-            if gains[lane] == 0.0 {
-                continue;
+    fn self_oscillation_excitation(&mut self, amount: VecF32<N>) -> VecF32<N> {
+        let gains = amount * amount * VecF32::splat(SELF_OSC_EXCITATION);
+        VecF32::from_fn(|element| {
+            if gains.lane(element) == 0.0 {
+                return 0.0;
             }
-            let seed = self.excitation_seed[lane]
+            let seed = self.excitation_seed[element]
                 .wrapping_mul(1_664_525)
                 .wrapping_add(1_013_904_223);
-            self.excitation_seed[lane] = seed;
+            self.excitation_seed[element] = seed;
             let normalized = ((seed >> 8) as f32) * (1.0 / 16_777_216.0);
-            *sample = (normalized * 2.0 - 1.0) * gains[lane];
-        }
-        WideF32::new(output)
+            (normalized * 2.0 - 1.0) * gains.lane(element)
+        })
     }
 
-    fn decimate(&mut self, output: WideF32, sample_rate: f32, oversampled_rate: f32) -> WideF32 {
+    fn decimate(
+        &mut self,
+        output: VecF32<N>,
+        sample_rate: f32,
+        oversampled_rate: f32,
+    ) -> VecF32<N> {
         // Prime a cleared decimator from the current cascade output so a new
         // run or explicit global oversampling change does not begin with an
         // artificial drop to zero.
-        let output_values = output.to_array();
-        let first_state = self.oversample_decimator_z[0].to_array();
-        let second_state = self.oversample_decimator_z[1].to_array();
-        for lane in 0..WideF32::LANES {
-            if first_state[lane] == 0.0 && second_state[lane] == 0.0 {
-                for state in &mut self.oversample_decimator_z {
-                    let mut values = state.to_array();
-                    values[lane] = output_values[lane];
-                    *state = WideF32::new(values);
-                }
-            }
+        let primed = VMask::<WideF32, N>::from_fn(|element| {
+            self.oversample_decimator_z[0].lane(element) == 0.0
+                && self.oversample_decimator_z[1].lane(element) == 0.0
+        });
+        for state in &mut self.oversample_decimator_z {
+            *state = VecF32::select(primed, output, *state);
         }
 
         let cutoff = sample_rate * 0.45;
         let raw = F32(core::f32::consts::PI * cutoff / oversampled_rate)
             .tan()
             .as_f32();
-        let g = WideF32::splat(raw / (1.0 + raw));
+        let g = VecF32::splat(raw / (1.0 + raw));
         let mut filtered = output;
         for z in &mut self.oversample_decimator_z {
             filtered = tpt_one_pole(filtered, z, g);
@@ -223,43 +231,74 @@ impl ScalarFeedbackTpt {
         filtered
     }
 
-    fn coefficients(&mut self, frame: FilterFrame, sample_rate: f32) -> WideF32 {
+    /// The coefficient of every register, each from its own controls and cache.
+    #[inline(always)]
+    fn coefficients(&mut self, frame: &FilterBankFrame<N>, sample_rate: f32) -> VecF32<N> {
+        VecF32::from_registers(unrolled(|register| {
+            self.register_coefficients(register, frame.register(register), sample_rate)
+        }))
+    }
+
+    #[inline(always)]
+    fn register_coefficients(
+        &mut self,
+        register: usize,
+        frame: FilterFrame,
+        sample_rate: f32,
+    ) -> WideF32 {
         if frame.static_cutoff {
-            return WideF32::splat(self.static_coefficient(frame, sample_rate));
+            return WideF32::splat(self.static_coefficient(register, &frame, sample_rate));
         }
 
-        if let Some(value) = self.coefficient_cache.lookup(&frame, sample_rate) {
+        if let Some(value) = self.coefficient_cache[register].lookup(&frame, sample_rate) {
             return value;
         }
 
         let max_cutoff = (sample_rate * 0.45).min(MAX_CUTOFF_HZ);
         let pitch_semitones = if frame.poles == 4 {
-            smoothstep(self_oscillation_amount(frame.resonance_control))
-                * WideF32::splat(self.self_osc_pitch_tuning_cents / 100.0)
+            smoothstep(self_oscillation_amount(VecF32::<1>::from_registers([
+                frame.resonance_control,
+            ]))) * VecF32::splat(self.self_osc_pitch_tuning_cents / 100.0)
         } else {
-            WideF32::ZERO
+            VecF32::<1>::ZERO
         };
-        let scale =
-            ((frame.cutoff_mod_semitones + pitch_semitones) * WideF32::splat(1.0 / 12.0)).exp2();
+        let scale = ((VecF32::<1>::from_registers([frame.cutoff_mod_semitones]) + pitch_semitones)
+            * VecF32::splat(1.0 / 12.0))
+        .exp2();
         let value = coefficients_from_cutoff(
-            (WideF32::splat(frame.cutoff_hz) * scale)
-                .clamp(WideF32::splat(MIN_CUTOFF_HZ), WideF32::splat(max_cutoff)),
+            (VecF32::<1>::splat(frame.cutoff_hz) * scale)
+                .clamp(VecF32::splat(MIN_CUTOFF_HZ), VecF32::splat(max_cutoff)),
             max_cutoff,
             sample_rate,
         );
-        self.coefficient_cache.store(&frame, sample_rate, value)
+        self.coefficient_cache[register].store(&frame, sample_rate, value)
     }
 
-    fn static_coefficient(&mut self, frame: FilterFrame, sample_rate: f32) -> f32 {
+    fn invalidate_coefficients(&mut self) {
+        self.static_coefficient_cache = [StaticCoefficientCache::default(); N];
+        for cache in &mut self.coefficient_cache {
+            cache.invalidate();
+        }
+    }
+
+    fn static_coefficient(
+        &mut self,
+        register: usize,
+        frame: &FilterFrame,
+        sample_rate: f32,
+    ) -> f32 {
         let pitch_cents = if frame.poles == 4 {
-            smoothstep(self_oscillation_amount(frame.resonance_control)).to_array()[0]
+            smoothstep(self_oscillation_amount(VecF32::<1>::from_registers([
+                frame.resonance_control,
+            ])))
+            .lane(0)
                 * self.self_osc_pitch_tuning_cents
         } else {
             0.0
         };
         let key = [sample_rate.to_bits(), pitch_cents.to_bits()];
-        if self.static_coefficient_cache.key == key {
-            return self.static_coefficient_cache.value;
+        if self.static_coefficient_cache[register].key == key {
+            return self.static_coefficient_cache[register].value;
         }
 
         let max_cutoff = (sample_rate * 0.45).min(MAX_CUTOFF_HZ);
@@ -269,12 +308,12 @@ impl ScalarFeedbackTpt {
             .tan()
             .as_f32();
         let value = raw / (1.0 + raw);
-        self.static_coefficient_cache = StaticCoefficientCache { key, value };
+        self.static_coefficient_cache[register] = StaticCoefficientCache { key, value };
         value
     }
 }
 
-impl FilterAlgorithm for ScalarFeedbackTpt {
+impl<const N: usize> BankModel<N> for ScalarFeedbackTpt<N> {
     fn reset(&mut self) {
         ScalarFeedbackTpt::reset(self);
     }
@@ -284,8 +323,7 @@ impl FilterAlgorithm for ScalarFeedbackTpt {
     }
 
     fn invalidate_coefficients(&mut self) {
-        self.static_coefficient_cache = StaticCoefficientCache::default();
-        self.coefficient_cache.invalidate();
+        ScalarFeedbackTpt::invalidate_coefficients(self);
     }
 
     fn clear_oversampling_state(&mut self) {
@@ -294,105 +332,106 @@ impl FilterAlgorithm for ScalarFeedbackTpt {
 
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.self_osc_pitch_tuning_cents = cents.clamp(-1200.0, 1200.0);
-        self.static_coefficient_cache = StaticCoefficientCache::default();
-        self.coefficient_cache.invalidate();
+        self.invalidate_coefficients();
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {
         self.self_osc_pitch_tuning_cents
     }
 
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
+    // With every model compiled in, the kernels stay separate functions behind the
+    // dispatch; with a single model the kernel is inlined into its caller.
+    #[cfg_attr(feature = "filter-all", inline(never))]
+    #[cfg_attr(not(feature = "filter-all"), inline(always))]
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> VecF32<N> {
         ScalarFeedbackTpt::process(self, frame)
     }
 }
 
-fn self_oscillation_amount(resonance_control: WideF32) -> WideF32 {
-    ((resonance_control - WideF32::splat(SELF_OSC_RESONANCE_START))
-        / WideF32::splat(1.0 - SELF_OSC_RESONANCE_START))
-    .clamp(WideF32::ZERO, WideF32::splat(1.0))
+fn self_oscillation_amount<const N: usize>(resonance_control: VecF32<N>) -> VecF32<N> {
+    ((resonance_control - VecF32::splat(SELF_OSC_RESONANCE_START))
+        / VecF32::splat(1.0 - SELF_OSC_RESONANCE_START))
+    .clamp(VecF32::ZERO, VecF32::splat(1.0))
 }
 
-fn self_oscillation_feedback(linear: WideF32, amount: WideF32) -> WideF32 {
-    let target = WideF32::splat(FOUR_POLE_SELF_OSC_START_RESONANCE)
+fn self_oscillation_feedback<const N: usize>(linear: VecF32<N>, amount: VecF32<N>) -> VecF32<N> {
+    let target = VecF32::splat(FOUR_POLE_SELF_OSC_START_RESONANCE)
         + smoothstep(amount)
-            * WideF32::splat(FOUR_POLE_SELF_OSC_MAX_RESONANCE - FOUR_POLE_SELF_OSC_START_RESONANCE);
+            * VecF32::splat(FOUR_POLE_SELF_OSC_MAX_RESONANCE - FOUR_POLE_SELF_OSC_START_RESONANCE);
     let transition = smoothstep(
-        (amount * WideF32::splat(FEEDBACK_TRANSITION_SCALE))
-            .clamp(WideF32::ZERO, WideF32::splat(1.0)),
+        (amount * VecF32::splat(FEEDBACK_TRANSITION_SCALE)).clamp(VecF32::ZERO, VecF32::splat(1.0)),
     );
     linear + (target - linear) * transition
 }
 
-fn self_oscillation_drive(amount: WideF32) -> WideF32 {
-    smoothstep(amount) * WideF32::splat(SELF_OSC_LIMITER_DRIVE)
+fn self_oscillation_drive<const N: usize>(amount: VecF32<N>) -> VecF32<N> {
+    smoothstep(amount) * VecF32::splat(SELF_OSC_LIMITER_DRIVE)
 }
 
-fn self_oscillation_output_makeup(amount: WideF32) -> WideF32 {
-    WideF32::splat(1.0) + smoothstep(amount) * WideF32::splat(SELF_OSC_OUTPUT_MAKEUP - 1.0)
+fn self_oscillation_output_makeup<const N: usize>(amount: VecF32<N>) -> VecF32<N> {
+    VecF32::splat(1.0) + smoothstep(amount) * VecF32::splat(SELF_OSC_OUTPUT_MAKEUP - 1.0)
 }
 
-fn smoothstep(value: WideF32) -> WideF32 {
-    let value = value.clamp(WideF32::ZERO, WideF32::splat(1.0));
-    value * value * (WideF32::splat(3.0) - WideF32::splat(2.0) * value)
+fn smoothstep<const N: usize>(value: VecF32<N>) -> VecF32<N> {
+    let value = value.clamp(VecF32::ZERO, VecF32::splat(1.0));
+    value * value * (VecF32::splat(3.0) - VecF32::splat(2.0) * value)
 }
 
 /// Padé tanh and its normalized derivative for `tanh(drive*y) / drive`.
 ///
 /// Cancelling `drive` algebraically keeps the value exactly linear at zero
 /// drive and avoids a branch or division near the shared threshold.
-fn rational_tanh_with_derivative(value: WideF32, drive: WideF32) -> (WideF32, WideF32) {
-    let safe_drive = drive.clamp(
-        WideF32::splat(1.0e-6),
-        WideF32::splat(SELF_OSC_LIMITER_DRIVE),
-    );
-    let value_limit = WideF32::splat(RATIONAL_TANH_INPUT_LIMIT) / safe_drive;
+fn rational_tanh_with_derivative<const N: usize>(
+    value: VecF32<N>,
+    drive: VecF32<N>,
+) -> (VecF32<N>, VecF32<N>) {
+    let safe_drive = drive.clamp(VecF32::splat(1.0e-6), VecF32::splat(SELF_OSC_LIMITER_DRIVE));
+    let value_limit = VecF32::splat(RATIONAL_TANH_INPUT_LIMIT) / safe_drive;
     let unclipped_value = clamp_nonlinear_state(value);
-    let inside_rational_range = unclipped_value.abs().simd_lt(value_limit);
+    let inside_rational_range = unclipped_value.abs().lt(value_limit);
     let value = unclipped_value.clamp(-value_limit, value_limit);
     let x = value * drive;
     let x2 = x * x;
-    let numerator_scale = WideF32::splat(135_135.0)
-        + x2 * (WideF32::splat(17_325.0) + x2 * (WideF32::splat(378.0) + x2));
-    let denominator = WideF32::splat(135_135.0)
-        + x2 * (WideF32::splat(62_370.0)
-            + x2 * (WideF32::splat(3_150.0) + x2 * WideF32::splat(28.0)));
+    let numerator_scale = VecF32::splat(135_135.0)
+        + x2 * (VecF32::splat(17_325.0) + x2 * (VecF32::splat(378.0) + x2));
+    let denominator = VecF32::splat(135_135.0)
+        + x2 * (VecF32::splat(62_370.0) + x2 * (VecF32::splat(3_150.0) + x2 * VecF32::splat(28.0)));
     let scale = numerator_scale / denominator;
     let tanh = x * scale;
-    let derivative = inside_rational_range.blend(WideF32::splat(1.0) - tanh * tanh, WideF32::ZERO);
+    let derivative = VecF32::select(
+        inside_rational_range,
+        VecF32::splat(1.0) - tanh * tanh,
+        VecF32::ZERO,
+    );
     (value * scale, derivative)
 }
 
-fn clamp_nonlinear_state(value: WideF32) -> WideF32 {
+fn clamp_nonlinear_state<const N: usize>(value: VecF32<N>) -> VecF32<N> {
     value.clamp(
-        WideF32::splat(-NONLINEAR_STATE_LIMIT),
-        WideF32::splat(NONLINEAR_STATE_LIMIT),
+        VecF32::splat(-NONLINEAR_STATE_LIMIT),
+        VecF32::splat(NONLINEAR_STATE_LIMIT),
     )
 }
 
-fn stage_offset(z: WideF32, g: WideF32) -> WideF32 {
-    z * (WideF32::splat(1.0) - g)
+fn stage_offset<const N: usize>(z: VecF32<N>, g: VecF32<N>) -> VecF32<N> {
+    z * (VecF32::splat(1.0) - g)
 }
 
-fn commit_tpt_output(z: &mut WideF32, y: WideF32) {
+fn commit_tpt_output<const N: usize>(z: &mut VecF32<N>, y: VecF32<N>) {
     *z = y + (y - *z);
 }
 
-fn tpt_one_pole(input: WideF32, z: &mut WideF32, g: WideF32) -> WideF32 {
+fn tpt_one_pole<const N: usize>(input: VecF32<N>, z: &mut VecF32<N>, g: VecF32<N>) -> VecF32<N> {
     let v = (input - *z) * g;
     let output = v + *z;
     *z = output + v;
     output
 }
 
-fn coefficients_from_cutoff(cutoff: WideF32, max_cutoff: f32, sample_rate: f32) -> WideF32 {
-    let mut values = cutoff.to_array();
-    for value in &mut values {
-        let hz = value.clamp(MIN_CUTOFF_HZ, max_cutoff);
-        *value = core::f32::consts::PI * hz / sample_rate;
-    }
-    let raw = WideF32::new(values).tan();
-    raw / (WideF32::splat(1.0) + raw)
+fn coefficients_from_cutoff(cutoff: VecF32<1>, max_cutoff: f32, sample_rate: f32) -> WideF32 {
+    let hz = cutoff.clamp(VecF32::splat(MIN_CUTOFF_HZ), VecF32::splat(max_cutoff));
+    let raw = ((VecF32::splat(core::f32::consts::PI) * hz) / VecF32::splat(sample_rate)).tan();
+    (raw / (VecF32::splat(1.0) + raw)).registers()[0]
 }
 
 #[cfg(test)]
@@ -402,10 +441,12 @@ mod tests {
 
     #[test]
     fn rational_tanh_is_linear_at_zero_drive() {
-        let input = WideF32::new(core::array::from_fn(|i| [-8.0, -0.25, 0.25, 8.0][i % 4]));
-        let (output, derivative) = rational_tanh_with_derivative(input, WideF32::ZERO);
+        let input = VecF32::<1>::from_registers([WideF32::new(core::array::from_fn(|i| {
+            [-8.0, -0.25, 0.25, 8.0][i % 4]
+        }))]);
+        let (output, derivative) = rational_tanh_with_derivative(input, VecF32::ZERO);
         assert_eq!(output, input);
-        assert_eq!(derivative, WideF32::splat(1.0));
+        assert_eq!(derivative, VecF32::splat(1.0));
     }
 
     #[test]
@@ -420,10 +461,12 @@ mod tests {
                 -NONLINEAR_STATE_LIMIT + 2.0 * NONLINEAR_STATE_LIMIT * fraction
             });
             for drive in [0.0, 0.05, 0.2, SELF_OSC_LIMITER_DRIVE] {
-                let (actual, derivative) =
-                    rational_tanh_with_derivative(WideF32::new(values), WideF32::splat(drive));
-                let actual = actual.to_array();
-                let derivative = derivative.to_array();
+                let (actual, derivative) = rational_tanh_with_derivative(
+                    VecF32::<1>::from_registers([WideF32::new(values)]),
+                    VecF32::splat(drive),
+                );
+                let actual = actual.registers()[0].to_array();
+                let derivative = derivative.registers()[0].to_array();
                 for lane in 0..WideF32::LANES {
                     let rational_input = (values[lane] * drive)
                         .clamp(-RATIONAL_TANH_INPUT_LIMIT, RATIONAL_TANH_INPUT_LIMIT);
@@ -464,8 +507,11 @@ mod tests {
     #[test]
     #[cfg(feature = "wide-4")]
     fn drive_ramp_is_gradual_across_074_to_075() {
-        let controls = WideF32::new(core::array::from_fn(|i| [0.73, 0.74, 0.75, 0.76][i % 4]));
-        let drive = self_oscillation_drive(self_oscillation_amount(controls)).to_array();
+        let controls = VecF32::<1>::from_registers([WideF32::new(core::array::from_fn(|i| {
+            [0.73, 0.74, 0.75, 0.76][i % 4]
+        }))]);
+        let drive =
+            self_oscillation_drive(self_oscillation_amount(controls)).registers()[0].to_array();
         assert!(drive.windows(2).all(|pair| pair[1] > pair[0]));
         assert!(
             drive[2] - drive[1] < 0.1,
@@ -475,7 +521,7 @@ mod tests {
 
     #[test]
     fn global_oversampling_runs_below_nonlinear_threshold() {
-        let mut filter = ScalarFeedbackTpt::default();
+        let mut filter = ScalarFeedbackTpt::<1>::default();
         let frame = FilterFrame {
             input: WideF32::splat(0.1),
             cutoff_hz: 440.0,
@@ -490,14 +536,15 @@ mod tests {
             coefficient_revision: None,
             self_oscillation_color_enabled: true,
         };
+        let frame = FilterBankFrame::<1>::from_register(frame);
         for _ in 0..8 {
-            let _ = filter.process(frame);
+            let _ = filter.process(&frame);
         }
         assert!(
             filter
                 .oversample_decimator_z
                 .iter()
-                .any(|state| state.abs().simd_gt(WideF32::ZERO).any())
+                .any(|state| state.abs().gt(VecF32::ZERO).any())
         );
     }
 

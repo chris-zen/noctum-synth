@@ -3,7 +3,7 @@
 use crate::math::vector::unrolled;
 use crate::{
     dsp::filter::{
-        BankModel, FilterAlgorithm, FilterBankFrame, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ,
+        BankModel, FilterBankFrame, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ,
         SELF_OSC_RESONANCE_START, coefficient_cache::CoefficientCache,
     },
     math::{F32, WideF32, uniform_lane_value, vector::Vectorised},
@@ -369,26 +369,6 @@ mod decimator_math {
 }
 
 impl<const N: usize> BankModel<N> for GainLimitedTpt<N> {
-    #[cfg(test)]
-    fn reset_lane(&mut self, lane: usize) {
-        GainLimitedTpt::reset_lane(self, lane);
-    }
-
-    fn invalidate_coefficients(&mut self) {
-        GainLimitedTpt::invalidate_coefficients(self);
-    }
-
-    fn clear_oversampling_state(&mut self) {
-        GainLimitedTpt::clear_oversampling_state(self);
-    }
-
-    #[inline(always)]
-    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> V<N> {
-        GainLimitedTpt::process(self, frame)
-    }
-}
-
-impl FilterAlgorithm for GainLimitedTpt<1> {
     fn reset(&mut self) {
         GainLimitedTpt::reset(self);
     }
@@ -414,8 +394,12 @@ impl FilterAlgorithm for GainLimitedTpt<1> {
         self.self_osc_pitch_tuning_cents
     }
 
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
-        GainLimitedTpt::process(self, &FilterBankFrame::<1>::from_register(frame)).registers()[0]
+    // With every model compiled in, the kernels stay separate functions behind the
+    // dispatch; with a single model the kernel is inlined into its caller.
+    #[cfg_attr(feature = "filter-all", inline(never))]
+    #[cfg_attr(not(feature = "filter-all"), inline(always))]
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> V<N> {
+        GainLimitedTpt::process(self, frame)
     }
 }
 
@@ -621,7 +605,9 @@ mod tests {
         };
         let mut peak = 0.0f32;
         for index in 0..100_096 {
-            let output = FilterAlgorithm::process(&mut filter, frame).to_array()[0];
+            let output = filter
+                .process(&FilterBankFrame::<1>::from_register(frame))
+                .lane(0);
             if index >= 96_000 {
                 peak = peak.max(output.abs());
             }

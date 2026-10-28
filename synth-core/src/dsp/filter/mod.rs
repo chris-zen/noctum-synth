@@ -266,7 +266,6 @@ impl<const N: usize> FilterBankFrame<N> {
     }
 
     /// The frame of a single register as a vector of one.
-    #[cfg(any(feature = "filter-all", feature = "filter-gain-limited"))]
     #[inline(always)]
     pub(crate) fn from_register(frame: FilterFrame) -> FilterBankFrame<1> {
         FilterBankFrame {
@@ -288,142 +287,14 @@ impl<const N: usize> FilterBankFrame<N> {
 
 /// A filter model that runs a vector of `N` registers.
 pub(crate) trait BankModel<const N: usize> {
-    #[cfg(test)]
-    fn reset_lane(&mut self, lane: usize);
-    fn invalidate_coefficients(&mut self);
-    fn clear_oversampling_state(&mut self);
-    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N>;
-}
-
-/// A register-wide model run once per register, for the models that are not
-/// written over the whole vector.
-#[cfg_attr(
-    all(not(feature = "filter-all"), feature = "filter-gain-limited"),
-    allow(dead_code)
-)]
-pub(crate) struct PerRegister<M, const N: usize>([M; N]);
-
-impl<M: Default, const N: usize> Default for PerRegister<M, N> {
-    fn default() -> Self {
-        Self(core::array::from_fn(|_| M::default()))
-    }
-}
-
-impl<M: FilterAlgorithm, const N: usize> BankModel<N> for PerRegister<M, N> {
-    #[cfg(test)]
-    fn reset_lane(&mut self, lane: usize) {
-        let register = lane / WideF32::LANES;
-        self.0[register].reset_lane(lane - register * WideF32::LANES);
-    }
-
-    fn invalidate_coefficients(&mut self) {
-        for model in &mut self.0 {
-            model.invalidate_coefficients();
-        }
-    }
-
-    fn clear_oversampling_state(&mut self) {
-        for model in &mut self.0 {
-            model.clear_oversampling_state();
-        }
-    }
-
-    #[inline(always)]
-    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N> {
-        Vectorised::from_registers(unrolled(|register| {
-            self.0[register].process(frame.register(register))
-        }))
-    }
-}
-
-pub(crate) trait FilterAlgorithm {
     fn reset(&mut self);
+    /// Clears the state of one element (`lane` counts across the registers).
     fn reset_lane(&mut self, lane: usize);
     fn invalidate_coefficients(&mut self);
     fn clear_oversampling_state(&mut self);
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32);
     fn self_osc_pitch_tuning_cents(&self) -> f32;
-    fn process(&mut self, frame: FilterFrame) -> WideF32;
-}
-
-#[cfg(feature = "filter-all")]
-enum FilterAlgorithmState {
-    DistributedNewtonTpt(DistributedNewtonTpt),
-    ScalarFeedbackTpt(ScalarFeedbackTpt),
-    GainLimitedTpt(GainLimitedTpt<1>),
-    HuovilainenLadder(HuovilainenLadder),
-    CascadedTptSvf(CascadedTptSvf),
-}
-
-#[cfg(feature = "filter-all")]
-macro_rules! with_filter_algorithm_mut {
-    ($state:expr, $algorithm:ident => $body:expr) => {
-        match $state {
-            FilterAlgorithmState::DistributedNewtonTpt($algorithm) => $body,
-            FilterAlgorithmState::ScalarFeedbackTpt($algorithm) => $body,
-            FilterAlgorithmState::GainLimitedTpt($algorithm) => $body,
-            FilterAlgorithmState::HuovilainenLadder($algorithm) => $body,
-            FilterAlgorithmState::CascadedTptSvf($algorithm) => $body,
-        }
-    };
-}
-
-#[cfg(feature = "filter-all")]
-macro_rules! with_filter_algorithm {
-    ($state:expr, $algorithm:ident => $body:expr) => {
-        match $state {
-            FilterAlgorithmState::DistributedNewtonTpt($algorithm) => $body,
-            FilterAlgorithmState::ScalarFeedbackTpt($algorithm) => $body,
-            FilterAlgorithmState::GainLimitedTpt($algorithm) => $body,
-            FilterAlgorithmState::HuovilainenLadder($algorithm) => $body,
-            FilterAlgorithmState::CascadedTptSvf($algorithm) => $body,
-        }
-    };
-}
-
-#[cfg(feature = "filter-all")]
-impl FilterAlgorithmState {
-    fn new(filter_type: FilterType) -> Self {
-        match filter_type {
-            FilterType::PassThrough => Self::DistributedNewtonTpt(DistributedNewtonTpt::default()),
-            FilterType::ScalarFeedbackTpt => Self::ScalarFeedbackTpt(ScalarFeedbackTpt::default()),
-            FilterType::GainLimitedTpt => Self::GainLimitedTpt(GainLimitedTpt::default()),
-            FilterType::HuovilainenLadder => Self::HuovilainenLadder(HuovilainenLadder::default()),
-            FilterType::CascadedTptSvf => Self::CascadedTptSvf(CascadedTptSvf::default()),
-            FilterType::DistributedNewtonTpt => {
-                Self::DistributedNewtonTpt(DistributedNewtonTpt::default())
-            }
-        }
-    }
-
-    fn reset(&mut self) {
-        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::reset(algorithm))
-    }
-
-    fn reset_lane(&mut self, lane: usize) {
-        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::reset_lane(algorithm, lane))
-    }
-
-    fn invalidate_coefficients(&mut self) {
-        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::invalidate_coefficients(algorithm))
-    }
-
-    fn clear_oversampling_state(&mut self) {
-        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::clear_oversampling_state(algorithm))
-    }
-
-    fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
-        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::set_self_osc_pitch_tuning_cents(algorithm, cents))
-    }
-
-    fn self_osc_pitch_tuning_cents(&self) -> f32 {
-        with_filter_algorithm!(self, algorithm => FilterAlgorithm::self_osc_pitch_tuning_cents(algorithm))
-    }
-
-    #[inline(always)]
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
-        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::process(algorithm, frame))
-    }
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N>;
 }
 
 #[cfg(not(any(
@@ -450,6 +321,7 @@ compile_error!(
     not(feature = "filter-huovilainen"),
     not(feature = "filter-cascaded-svf"),
 ))]
+#[derive(Default)]
 struct PassThroughAlgorithm;
 
 #[cfg(all(
@@ -461,7 +333,7 @@ struct PassThroughAlgorithm;
     not(feature = "filter-huovilainen"),
     not(feature = "filter-cascaded-svf"),
 ))]
-impl FilterAlgorithm for PassThroughAlgorithm {
+impl<const N: usize> BankModel<N> for PassThroughAlgorithm {
     fn reset(&mut self) {}
 
     fn reset_lane(&mut self, _lane: usize) {}
@@ -476,106 +348,18 @@ impl FilterAlgorithm for PassThroughAlgorithm {
         0.0
     }
 
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N> {
         frame.input
-    }
-}
-
-#[cfg(all(not(feature = "filter-all"), feature = "filter-distributed-newton"))]
-struct FilterAlgorithmState(DistributedNewtonTpt);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-scalar-feedback"))]
-struct FilterAlgorithmState(ScalarFeedbackTpt);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-gain-limited"))]
-struct FilterAlgorithmState(GainLimitedTpt<1>);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-huovilainen"))]
-struct FilterAlgorithmState(HuovilainenLadder);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
-struct FilterAlgorithmState(CascadedTptSvf);
-#[cfg(all(
-    not(feature = "filter-all"),
-    feature = "filter-pass-through",
-    not(feature = "filter-distributed-newton"),
-    not(feature = "filter-scalar-feedback"),
-    not(feature = "filter-gain-limited"),
-    not(feature = "filter-huovilainen"),
-    not(feature = "filter-cascaded-svf"),
-))]
-struct FilterAlgorithmState(PassThroughAlgorithm);
-
-#[cfg(not(feature = "filter-all"))]
-impl FilterAlgorithmState {
-    fn new(filter_type: FilterType) -> Self {
-        match filter_type {
-            #[cfg(feature = "filter-distributed-newton")]
-            FilterType::DistributedNewtonTpt => Self(DistributedNewtonTpt::default()),
-            #[cfg(feature = "filter-scalar-feedback")]
-            FilterType::ScalarFeedbackTpt => Self(ScalarFeedbackTpt::default()),
-            #[cfg(feature = "filter-gain-limited")]
-            FilterType::GainLimitedTpt => Self(GainLimitedTpt::default()),
-            #[cfg(feature = "filter-huovilainen")]
-            FilterType::HuovilainenLadder => Self(HuovilainenLadder::default()),
-            #[cfg(feature = "filter-cascaded-svf")]
-            FilterType::CascadedTptSvf => Self(CascadedTptSvf::default()),
-            #[cfg(all(feature = "filter-pass-through", feature = "filter-distributed-newton",))]
-            FilterType::PassThrough => Self(DistributedNewtonTpt::default()),
-            #[cfg(all(feature = "filter-pass-through", feature = "filter-scalar-feedback"))]
-            FilterType::PassThrough => Self(ScalarFeedbackTpt::default()),
-            #[cfg(all(feature = "filter-pass-through", feature = "filter-gain-limited"))]
-            FilterType::PassThrough => Self(GainLimitedTpt::default()),
-            #[cfg(all(feature = "filter-pass-through", feature = "filter-huovilainen"))]
-            FilterType::PassThrough => Self(HuovilainenLadder::default()),
-            #[cfg(all(feature = "filter-pass-through", feature = "filter-cascaded-svf"))]
-            FilterType::PassThrough => Self(CascadedTptSvf::default()),
-            #[cfg(all(
-                feature = "filter-pass-through",
-                not(feature = "filter-distributed-newton"),
-                not(feature = "filter-scalar-feedback"),
-                not(feature = "filter-gain-limited"),
-                not(feature = "filter-huovilainen"),
-                not(feature = "filter-cascaded-svf"),
-            ))]
-            FilterType::PassThrough => Self(PassThroughAlgorithm),
-            _ => panic!("filter model not enabled in this build"),
-        }
-    }
-
-    fn reset(&mut self) {
-        FilterAlgorithm::reset(&mut self.0);
-    }
-
-    fn reset_lane(&mut self, lane: usize) {
-        FilterAlgorithm::reset_lane(&mut self.0, lane);
-    }
-
-    fn invalidate_coefficients(&mut self) {
-        FilterAlgorithm::invalidate_coefficients(&mut self.0);
-    }
-
-    fn clear_oversampling_state(&mut self) {
-        FilterAlgorithm::clear_oversampling_state(&mut self.0);
-    }
-
-    fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
-        FilterAlgorithm::set_self_osc_pitch_tuning_cents(&mut self.0, cents);
-    }
-
-    fn self_osc_pitch_tuning_cents(&self) -> f32 {
-        FilterAlgorithm::self_osc_pitch_tuning_cents(&self.0)
-    }
-
-    #[inline(always)]
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
-        FilterAlgorithm::process(&mut self.0, frame)
     }
 }
 
 #[cfg(feature = "filter-all")]
 enum BankAlgorithmState<const N: usize> {
-    DistributedNewtonTpt(PerRegister<DistributedNewtonTpt, N>),
-    ScalarFeedbackTpt(PerRegister<ScalarFeedbackTpt, N>),
+    DistributedNewtonTpt(DistributedNewtonTpt<N>),
+    ScalarFeedbackTpt(ScalarFeedbackTpt<N>),
     GainLimitedTpt(GainLimitedTpt<N>),
-    HuovilainenLadder(PerRegister<HuovilainenLadder, N>),
-    CascadedTptSvf(PerRegister<CascadedTptSvf, N>),
+    HuovilainenLadder(HuovilainenLadder<N>),
+    CascadedTptSvf(CascadedTptSvf<N>),
 }
 
 #[cfg(feature = "filter-all")]
@@ -595,18 +379,31 @@ macro_rules! with_bank_model {
 impl<const N: usize> BankAlgorithmState<N> {
     fn new(filter_type: FilterType) -> Self {
         match filter_type {
-            FilterType::PassThrough => Self::DistributedNewtonTpt(PerRegister::default()),
-            FilterType::ScalarFeedbackTpt => Self::ScalarFeedbackTpt(PerRegister::default()),
+            FilterType::PassThrough => Self::DistributedNewtonTpt(DistributedNewtonTpt::default()),
+            FilterType::ScalarFeedbackTpt => Self::ScalarFeedbackTpt(ScalarFeedbackTpt::default()),
             FilterType::GainLimitedTpt => Self::GainLimitedTpt(GainLimitedTpt::default()),
-            FilterType::HuovilainenLadder => Self::HuovilainenLadder(PerRegister::default()),
-            FilterType::CascadedTptSvf => Self::CascadedTptSvf(PerRegister::default()),
-            FilterType::DistributedNewtonTpt => Self::DistributedNewtonTpt(PerRegister::default()),
+            FilterType::HuovilainenLadder => Self::HuovilainenLadder(HuovilainenLadder::default()),
+            FilterType::CascadedTptSvf => Self::CascadedTptSvf(CascadedTptSvf::default()),
+            FilterType::DistributedNewtonTpt => {
+                Self::DistributedNewtonTpt(DistributedNewtonTpt::default())
+            }
         }
     }
 
-    #[cfg(test)]
+    fn reset(&mut self) {
+        with_bank_model!(self, model => BankModel::<N>::reset(model))
+    }
+
     fn reset_lane(&mut self, lane: usize) {
         with_bank_model!(self, model => BankModel::<N>::reset_lane(model, lane))
+    }
+
+    fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
+        with_bank_model!(self, model => BankModel::<N>::set_self_osc_pitch_tuning_cents(model, cents))
+    }
+
+    fn self_osc_pitch_tuning_cents(&self) -> f32 {
+        with_bank_model!(self, model => BankModel::<N>::self_osc_pitch_tuning_cents(model))
     }
 
     fn invalidate_coefficients(&mut self) {
@@ -624,15 +421,15 @@ impl<const N: usize> BankAlgorithmState<N> {
 }
 
 #[cfg(all(not(feature = "filter-all"), feature = "filter-distributed-newton"))]
-struct BankAlgorithmState<const N: usize>(PerRegister<DistributedNewtonTpt, N>);
+struct BankAlgorithmState<const N: usize>(DistributedNewtonTpt<N>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-scalar-feedback"))]
-struct BankAlgorithmState<const N: usize>(PerRegister<ScalarFeedbackTpt, N>);
+struct BankAlgorithmState<const N: usize>(ScalarFeedbackTpt<N>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-gain-limited"))]
 struct BankAlgorithmState<const N: usize>(GainLimitedTpt<N>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-huovilainen"))]
-struct BankAlgorithmState<const N: usize>(PerRegister<HuovilainenLadder, N>);
+struct BankAlgorithmState<const N: usize>(HuovilainenLadder<N>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
-struct BankAlgorithmState<const N: usize>(PerRegister<CascadedTptSvf, N>);
+struct BankAlgorithmState<const N: usize>(CascadedTptSvf<N>);
 #[cfg(all(
     not(feature = "filter-all"),
     feature = "filter-pass-through",
@@ -642,7 +439,7 @@ struct BankAlgorithmState<const N: usize>(PerRegister<CascadedTptSvf, N>);
     not(feature = "filter-huovilainen"),
     not(feature = "filter-cascaded-svf"),
 ))]
-struct BankAlgorithmState<const N: usize>(PerRegister<PassThroughAlgorithm, N>);
+struct BankAlgorithmState<const N: usize>(PassThroughAlgorithm);
 
 #[cfg(not(feature = "filter-all"))]
 impl<const N: usize> BankAlgorithmState<N> {
@@ -664,9 +461,20 @@ impl<const N: usize> BankAlgorithmState<N> {
         }
     }
 
-    #[cfg(test)]
+    fn reset(&mut self) {
+        BankModel::<N>::reset(&mut self.0);
+    }
+
     fn reset_lane(&mut self, lane: usize) {
         BankModel::<N>::reset_lane(&mut self.0, lane);
+    }
+
+    fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
+        BankModel::<N>::set_self_osc_pitch_tuning_cents(&mut self.0, cents);
+    }
+
+    fn self_osc_pitch_tuning_cents(&self) -> f32 {
+        BankModel::<N>::self_osc_pitch_tuning_cents(&self.0)
     }
 
     fn invalidate_coefficients(&mut self) {
@@ -692,7 +500,7 @@ pub struct Filter {
     env_velocity_amount: f32,
     oversampling: FilterOversampling,
     self_oscillation_color_enabled: bool,
-    algorithm: FilterAlgorithmState,
+    algorithm: BankAlgorithmState<1>,
 }
 
 impl Default for Filter {
@@ -712,7 +520,7 @@ impl Filter {
             env_velocity_amount: 0.0,
             oversampling: FilterOversampling::Auto,
             self_oscillation_color_enabled: true,
-            algorithm: FilterAlgorithmState::new(filter_type),
+            algorithm: BankAlgorithmState::new(filter_type),
         }
     }
 
@@ -727,7 +535,7 @@ impl Filter {
             return;
         }
         self.filter_type = filter_type;
-        self.algorithm = FilterAlgorithmState::new(filter_type);
+        self.algorithm = BankAlgorithmState::new(filter_type);
     }
 
     pub fn set_cutoff(&mut self, cutoff: f32) {
@@ -886,7 +694,7 @@ impl Filter {
         }
         self.settings = drive.settings;
 
-        self.algorithm.process(FilterFrame {
+        let frame = FilterFrame {
             input,
             cutoff_hz: self.settings.cutoff(),
             cutoff_mod_semitones: drive.cutoff_mod_semitones(osc1_audio),
@@ -899,7 +707,10 @@ impl Filter {
             static_cutoff: drive.static_cutoff,
             coefficient_revision: drive.revision,
             self_oscillation_color_enabled: self.self_oscillation_color_enabled,
-        })
+        };
+        self.algorithm
+            .process_bank(&FilterBankFrame::<1>::from_register(frame))
+            .registers()[0]
     }
 }
 
@@ -2970,11 +2781,11 @@ mod tests {
     #[test]
     #[cfg(feature = "wide-4")]
     fn runtime_wrapper_stays_no_larger_than_the_legacy_filter() {
-        assert!(core::mem::size_of::<DistributedNewtonTpt>() <= 160);
-        assert!(core::mem::size_of::<ScalarFeedbackTpt>() <= 160);
+        assert!(core::mem::size_of::<DistributedNewtonTpt<1>>() <= 160);
+        assert!(core::mem::size_of::<ScalarFeedbackTpt<1>>() <= 160);
         assert!(core::mem::size_of::<GainLimitedTpt<1>>() <= 160);
-        assert!(core::mem::size_of::<HuovilainenLadder>() <= 208);
-        assert!(core::mem::size_of::<CascadedTptSvf>() <= 320);
+        assert!(core::mem::size_of::<HuovilainenLadder<1>>() <= 208);
+        assert!(core::mem::size_of::<CascadedTptSvf<1>>() <= 320);
         assert!(core::mem::size_of::<Filter>() <= 384);
     }
 }
@@ -3093,7 +2904,7 @@ mod bank_tests {
                     assert_eq!(
                         output.lane(element).to_bits(),
                         single.lane(lane).to_bits(),
-                        "step {step} element {element}"
+                        "{filter_type:?} resonance {resonance} poles {poles} N {N}: step {step} element {element}"
                     );
                 }
             }
