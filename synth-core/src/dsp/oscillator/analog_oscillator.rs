@@ -9,7 +9,7 @@ use crate::{
     },
     math::{
         F32, WideF32,
-        vector::{VMask, Vectorised},
+        vector::{F32Rows, VMask, Vectorised},
     },
     profiling::{RenderContext, RenderStage},
 };
@@ -63,26 +63,14 @@ type VecF32<const N: usize> = Vectorised<WideF32, N>;
 /// Per-element comparison mask for conditional updates (`select` true branch).
 pub type LaneMask<const N: usize> = VMask<WideF32, N>;
 
-/// Per-element scalar state, one row of lanes per register.
-type Rows<T, const N: usize> = [[T; LANES]; N];
-
-fn to_rows<const N: usize>(values: VecF32<N>) -> Rows<f32, N> {
-    core::array::from_fn(|register| values.registers()[register].to_array())
+fn to_rows<const N: usize>(values: VecF32<N>) -> F32Rows<f32, N> {
+    F32Rows::from_rows(core::array::from_fn(|register| {
+        values.registers()[register].to_array()
+    }))
 }
 
-fn from_rows<const N: usize>(rows: Rows<f32, N>) -> VecF32<N> {
-    Vectorised::from_registers(rows.map(WideF32::new))
-}
-
-/// Position of an element in the flat per-element order.
-const fn element(register: usize, lane: usize) -> usize {
-    register * LANES + lane
-}
-
-/// Register and lane of an element (not `%`: that is a lint error where `LANES` is 1).
-const fn locate(element: usize) -> (usize, usize) {
-    let register = element / LANES;
-    (register, element - register * LANES)
+fn from_rows<const N: usize>(rows: F32Rows<f32, N>) -> VecF32<N> {
+    Vectorised::from_registers(rows.into_rows().map(WideF32::new))
 }
 
 /// Output of a single oscillator sample step, including phase-wrap metadata
@@ -113,7 +101,7 @@ pub struct AnalogOscillator<const N: usize> {
     phase: VecF32<N>,
     phase_inc: VecF32<N>,
     correction_from_phase_inc: VecF32<N>,
-    correction_transition_remaining: Rows<u8, N>,
+    correction_transition_remaining: F32Rows<u8, N>,
     /// One bit per element, set while its `correction_transition_remaining` is non-zero.
     correction_transition_mask: u32,
     pulse_blep: PulseBlepState<N>,
@@ -140,7 +128,7 @@ impl<const N: usize> Default for AnalogOscillator<N> {
             phase: VecF32::ZERO,
             phase_inc: VecF32::ZERO,
             correction_from_phase_inc: VecF32::ZERO,
-            correction_transition_remaining: [[0; LANES]; N],
+            correction_transition_remaining: F32Rows::splat(0),
             correction_transition_mask: 0,
             pulse_blep: PulseBlepState::new(VecF32::splat(0.5)),
             effective_frequency_hz: VecF32::ZERO,
@@ -463,24 +451,21 @@ impl<const N: usize> AnalogOscillator<N> {
         }
 
         let previous_phase_inc = self.correction_from_phase_inc;
-        let mut blend = [[1.0; LANES]; N];
+        let mut blend = F32Rows::splat(1.0);
         let mut correction_from = to_rows(self.correction_from_phase_inc);
         let current_phase_inc = to_rows(self.phase_inc);
         let denominator = f32::from(CORRECTION_TRANSITION_SAMPLES - 1);
 
-        for register in 0..N {
-            for lane in 0..LANES {
-                let remaining = self.correction_transition_remaining[register][lane];
-                if remaining == 0 {
-                    continue;
-                }
-                blend[register][lane] =
-                    f32::from(CORRECTION_TRANSITION_SAMPLES - remaining) / denominator;
-                self.correction_transition_remaining[register][lane] -= 1;
-                if self.correction_transition_remaining[register][lane] == 0 {
-                    correction_from[register][lane] = current_phase_inc[register][lane];
-                    self.correction_transition_mask &= !(1 << element(register, lane));
-                }
+        for element in 0..VecF32::<N>::LEN {
+            let remaining = self.correction_transition_remaining[element];
+            if remaining == 0 {
+                continue;
+            }
+            blend[element] = f32::from(CORRECTION_TRANSITION_SAMPLES - remaining) / denominator;
+            self.correction_transition_remaining[element] -= 1;
+            if self.correction_transition_remaining[element] == 0 {
+                correction_from[element] = current_phase_inc[element];
+                self.correction_transition_mask &= !(1 << element);
             }
         }
         self.correction_from_phase_inc = from_rows(correction_from);
@@ -499,20 +484,17 @@ impl<const N: usize> AnalogOscillator<N> {
         let previous = to_rows(previous);
         let current = to_rows(current);
         let mut correction_from = to_rows(self.correction_from_phase_inc);
-        for register in 0..N {
-            for lane in 0..LANES {
-                if correction_step_needs_transition(
-                    previous[register][lane],
-                    current[register][lane],
-                    self.applied.method,
-                ) {
-                    correction_from[register][lane] = previous[register][lane];
-                    self.correction_transition_remaining[register][lane] =
-                        CORRECTION_TRANSITION_SAMPLES;
-                    self.correction_transition_mask |= 1 << element(register, lane);
-                } else if self.correction_transition_remaining[register][lane] == 0 {
-                    correction_from[register][lane] = current[register][lane];
-                }
+        for element in 0..VecF32::<N>::LEN {
+            if correction_step_needs_transition(
+                previous[element],
+                current[element],
+                self.applied.method,
+            ) {
+                correction_from[element] = previous[element];
+                self.correction_transition_remaining[element] = CORRECTION_TRANSITION_SAMPLES;
+                self.correction_transition_mask |= 1 << element;
+            } else if self.correction_transition_remaining[element] == 0 {
+                correction_from[element] = current[element];
             }
         }
         self.correction_from_phase_inc = from_rows(correction_from);
@@ -520,7 +502,7 @@ impl<const N: usize> AnalogOscillator<N> {
 
     fn clear_correction_transition(&mut self) {
         self.correction_from_phase_inc = self.phase_inc;
-        self.correction_transition_remaining = [[0; LANES]; N];
+        self.correction_transition_remaining = F32Rows::splat(0);
         self.correction_transition_mask = 0;
     }
 
@@ -581,8 +563,8 @@ struct OscSlopState<const N: usize> {
     drift_ratio: VecF32<N>,
     drift_target_ratio: VecF32<N>,
     drift_ratio_step: VecF32<N>,
-    samples_until_target: Rows<u32, N>,
-    rng: [[DspRng; LANES]; N],
+    samples_until_target: F32Rows<u32, N>,
+    rng: F32Rows<DspRng, N>,
 }
 
 impl<const N: usize> OscSlopState<N> {
@@ -598,12 +580,8 @@ impl<const N: usize> OscSlopState<N> {
             drift_ratio: VecF32::splat(1.0),
             drift_target_ratio: VecF32::splat(1.0),
             drift_ratio_step: VecF32::splat(1.0),
-            samples_until_target: [[0; LANES]; N],
-            rng: core::array::from_fn(|register| {
-                core::array::from_fn(|lane| {
-                    DspRng::for_voice(first_voice + element(register, lane), role)
-                })
-            }),
+            samples_until_target: F32Rows::splat(0),
+            rng: F32Rows::from_fn(|element| DspRng::for_voice(first_voice + element, role)),
         }
     }
 
@@ -628,14 +606,12 @@ impl<const N: usize> OscSlopState<N> {
         self.drift_ratio = self.drift_ratio.replace_lane(index, one);
         self.drift_target_ratio = self.drift_target_ratio.replace_lane(index, one);
         self.drift_ratio_step = self.drift_ratio_step.replace_lane(index, one);
-        let (register, lane) = locate(index);
-        self.samples_until_target[register][lane] = 0;
+        self.samples_until_target[index] = 0;
     }
 
     /// Reseeds one element's fixed per-note detune with a fresh random offset.
     fn trigger_lane(&mut self, index: usize) {
-        let (register, lane) = locate(index);
-        let random = bipolar_random(&mut self.rng[register][lane]);
+        let random = bipolar_random(&mut self.rng[index]);
         let ratio = cents_to_ratio(random * self.depth_cents(index) * 0.5);
         self.static_ratio = self.static_ratio.replace_lane(index, ratio);
     }
@@ -645,34 +621,31 @@ impl<const N: usize> OscSlopState<N> {
         let mut drift_ratio = to_rows(self.drift_ratio);
         let mut drift_target_ratio = to_rows(self.drift_target_ratio);
         let mut drift_ratio_step = to_rows(self.drift_ratio_step);
-        for register in 0..N {
-            for lane in 0..LANES {
-                let depth_cents = self.depth_cents(element(register, lane));
-                if depth_cents <= 0.0 {
-                    continue;
-                }
-                let remaining = &mut self.samples_until_target[register][lane];
-                let rng = &mut self.rng[register][lane];
-                if *remaining == 0 {
-                    let sample_rate = sample_rate.max(1.0);
-                    let min_samples = ((0.5 * sample_rate) as u32).max(1);
-                    let max_samples = ((4.0 * sample_rate) as u32).max(min_samples);
-                    let samples = rng.u32_inclusive(min_samples, max_samples);
-                    drift_target_ratio[register][lane] =
-                        cents_to_ratio(bipolar_random(rng) * depth_cents * 0.5);
-                    drift_ratio_step[register][lane] =
-                        F32(drift_target_ratio[register][lane] / drift_ratio[register][lane])
-                            .powf(F32(1.0 / samples as f32))
-                            .as_f32();
-                    *remaining = samples;
-                }
+        for element in 0..VecF32::<N>::LEN {
+            let depth_cents = self.depth_cents(element);
+            if depth_cents <= 0.0 {
+                continue;
+            }
+            let remaining = &mut self.samples_until_target[element];
+            let rng = &mut self.rng[element];
+            if *remaining == 0 {
+                let sample_rate = sample_rate.max(1.0);
+                let min_samples = ((0.5 * sample_rate) as u32).max(1);
+                let max_samples = ((4.0 * sample_rate) as u32).max(min_samples);
+                let samples = rng.u32_inclusive(min_samples, max_samples);
+                drift_target_ratio[element] =
+                    cents_to_ratio(bipolar_random(rng) * depth_cents * 0.5);
+                drift_ratio_step[element] = F32(drift_target_ratio[element] / drift_ratio[element])
+                    .powf(F32(1.0 / samples as f32))
+                    .as_f32();
+                *remaining = samples;
+            }
 
-                if *remaining > 0 {
-                    drift_ratio[register][lane] *= drift_ratio_step[register][lane];
-                    *remaining = remaining.saturating_sub(1);
-                    if *remaining == 0 {
-                        drift_ratio[register][lane] = drift_target_ratio[register][lane];
-                    }
+            if *remaining > 0 {
+                drift_ratio[element] *= drift_ratio_step[element];
+                *remaining = remaining.saturating_sub(1);
+                if *remaining == 0 {
+                    drift_ratio[element] = drift_target_ratio[element];
                 }
             }
         }
@@ -1160,7 +1133,7 @@ mod tests {
                 );
                 assert_eq!(
                     transitioned.correction_transition_remaining,
-                    [[CORRECTION_TRANSITION_SAMPLES - 1; WideF32::LANES]; 1]
+                    F32Rows::splat(CORRECTION_TRANSITION_SAMPLES - 1)
                 );
 
                 for _ in 1..CORRECTION_TRANSITION_SAMPLES {
@@ -1168,7 +1141,7 @@ mod tests {
                 }
                 assert_eq!(
                     transitioned.correction_transition_remaining,
-                    [[0; WideF32::LANES]; 1]
+                    F32Rows::splat(0)
                 );
             }
         }
@@ -1186,7 +1159,7 @@ mod tests {
 
         assert_eq!(
             oscillator.correction_transition_remaining,
-            [[CORRECTION_TRANSITION_SAMPLES; WideF32::LANES]; 1]
+            F32Rows::splat(CORRECTION_TRANSITION_SAMPLES)
         );
     }
 
@@ -1202,7 +1175,7 @@ mod tests {
 
         assert_eq!(
             oscillator.correction_transition_remaining,
-            [[0; WideF32::LANES]; 1]
+            F32Rows::splat(0)
         );
     }
 

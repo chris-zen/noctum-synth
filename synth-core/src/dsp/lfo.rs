@@ -2,7 +2,10 @@
 
 use crate::{
     dsp::{parameter_smoother::WideParameterSmoother, rng::DspRng},
-    math::{WideF32, vector::Vectorised},
+    math::{
+        WideF32,
+        vector::{F32Rows, Vectorised},
+    },
 };
 
 /// Minimum LFO rate in Hz.
@@ -61,7 +64,7 @@ pub struct Lfo<const N: usize> {
     key_sync: bool,
     depth: Vectorised<WideF32, N>,
     sample_and_hold: Vectorised<WideF32, N>,
-    rng: [[DspRng; WideF32::LANES]; N],
+    rng: F32Rows<DspRng, N>,
     sample_rate: f32,
     output: WideParameterSmoother<N>,
 }
@@ -90,11 +93,7 @@ impl<const N: usize> Lfo<N> {
             key_sync: true,
             depth: Vectorised::ZERO,
             sample_and_hold: Vectorised::ZERO,
-            rng: core::array::from_fn(|register| {
-                core::array::from_fn(|lane| {
-                    DspRng::for_voice(first_voice + register * WideF32::LANES + lane, role)
-                })
-            }),
+            rng: F32Rows::from_fn(|element| DspRng::for_voice(first_voice + element, role)),
             sample_rate,
             output: WideParameterSmoother::with_euler_coefficient(
                 0.0,
@@ -162,9 +161,7 @@ impl<const N: usize> Lfo<N> {
         self.phase_uniform = self.phase.uniform_value().is_some();
 
         if self.waveform == LfoWaveform::SampleAndHold {
-            let register = lane / WideF32::LANES;
-            let in_register = lane - register * WideF32::LANES;
-            let value = bipolar_random(&mut self.rng[register][in_register]);
+            let value = bipolar_random(&mut self.rng[lane]);
             self.sample_and_hold = self.sample_and_hold.replace_lane(lane, value);
         }
     }
@@ -254,7 +251,7 @@ impl<const N: usize> Lfo<N> {
                 let mut held = held.registers()[register].to_array();
                 for lane in 0..WideF32::LANES {
                     if next[lane] >= 1.0 {
-                        held[lane] = bipolar_random(&mut rng[register][lane]);
+                        held[lane] = bipolar_random(&mut rng.row_mut(register)[lane]);
                     }
                 }
                 WideF32::new(held)
@@ -266,7 +263,7 @@ impl<const N: usize> Lfo<N> {
         let rng = &mut self.rng;
         self.sample_and_hold = Vectorised::from_registers(core::array::from_fn(|register| {
             WideF32::new(core::array::from_fn(|lane| {
-                bipolar_random(&mut rng[register][lane])
+                bipolar_random(&mut rng.row_mut(register)[lane])
             }))
         }));
     }

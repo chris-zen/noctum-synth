@@ -1,11 +1,14 @@
 use crate::math::{
     WideF32,
-    vector::{ArrayReg, Register, Vectorised},
+    vector::{ArrayReg, Register, RowsOf, Vectorised},
 };
 
 /// `f32` register of this build: `WideF32`, so its width and backend follow the
 /// `wide-1`, `wide-4`, `wide-8` and `fast-math` features.
 pub type F32Reg = WideF32;
+
+/// Per-element scalar state next to a `Vectorised<F32Reg, N>`.
+pub type F32Rows<T, const N: usize> = RowsOf<T, { <F32Reg as Register>::LANES }, N>;
 
 /// `i16` register of this build. Portable for now; a target with `i16` SIMD
 /// support changes only this alias.

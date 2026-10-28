@@ -13,7 +13,7 @@ use crate::{
     },
     math::{
         WideF32,
-        vector::{RowsOf, Vectorised},
+        vector::{F32Rows, Vectorised},
     },
     profiling::{RenderContext, RenderStage},
 };
@@ -21,8 +21,7 @@ use crate::{
 /// `N` registers of per-element values.
 type VecF32<const N: usize> = Vectorised<WideF32, N>;
 
-/// Per-element state next to a `VecF32<N>`.
-type Rows<T, const N: usize> = RowsOf<T, { WideF32::LANES }, N>;
+type Rows<T, const N: usize> = F32Rows<T, N>;
 
 const SYNC_BLEP_SAMPLES: usize = 4;
 /// Pitch-grid interpolation is control-rate work. Phase increments still track

@@ -1,4 +1,7 @@
-use crate::math::{F32, WideF32, vector::Vectorised};
+use crate::math::{
+    F32, WideF32,
+    vector::{F32Rows, Vectorised},
+};
 
 pub const MIN_TIME_SECONDS: f32 = 0.0005;
 pub const MAX_TIME_SECONDS: f32 = 40.0;
@@ -20,7 +23,7 @@ const ANALOG_DECAY_TCO: f32 = 0.007_083_409;
 /// `i % LANES` of register `i / LANES`, as in [`Vectorised`]; the `*_lane`
 /// methods take that element index.
 pub struct DadsrEnvelope<const N: usize> {
-    states: [[State; WideF32::LANES]; N],
+    states: F32Rows<State, N>,
     params: Parameters,
 }
 
@@ -39,7 +42,7 @@ impl<const N: usize> DadsrEnvelope<N> {
 
     fn new(sample_rate: f32, curve: fn(f32, f32, f32, f32, f32) -> EnvelopeCurve) -> Self {
         Self {
-            states: [[State {
+            states: F32Rows::splat(State {
                 stage: EnvStage::Idle,
                 gate: false,
                 value: 0.0,
@@ -57,7 +60,7 @@ impl<const N: usize> DadsrEnvelope<N> {
                     DEFAULT_RELEASE_SECONDS,
                     sample_rate,
                 ),
-            }; WideF32::LANES]; N],
+            }),
             params: Parameters {
                 delay_seconds: 0.0,
                 sustain_level: DEFAULT_SUSTAIN_LEVEL,
@@ -72,7 +75,7 @@ impl<const N: usize> DadsrEnvelope<N> {
         let sample_rate = sample_rate.max(1.0);
         let ratio = sample_rate / self.params.sample_rate;
         self.params.sample_rate = sample_rate;
-        for state in self.states.iter_mut().flatten() {
+        for state in self.states.iter_mut() {
             state.delay_samples_remaining = rescale_samples(state.delay_samples_remaining, ratio);
             state.shutdown_samples_remaining =
                 rescale_samples(state.shutdown_samples_remaining, ratio);
@@ -129,7 +132,7 @@ impl<const N: usize> DadsrEnvelope<N> {
     pub fn set_sustain_level(&mut self, sustain: f32) {
         self.params.sustain_level = sustain.clamp(0.0, 1.0);
         let (sustain_level, sample_rate) = (self.params.sustain_level, self.params.sample_rate);
-        for state in self.states.iter_mut().flatten() {
+        for state in self.states.iter_mut() {
             state
                 .curve
                 .set_decay(state.decay_seconds, sustain_level, sample_rate);
@@ -159,8 +162,7 @@ impl<const N: usize> DadsrEnvelope<N> {
     /// Starts or retriggers the envelope for a single SIMD lane.
     pub fn trigger_lane(&mut self, lane: usize) {
         let params = &self.params;
-        let (register, lane) = Self::locate(lane);
-        let state = &mut self.states[register][lane];
+        let state = &mut self.states[lane];
         state.gate = true;
         state.start_delay_or_attack(params);
     }
@@ -169,7 +171,7 @@ impl<const N: usize> DadsrEnvelope<N> {
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         let params = &self.params;
         Vectorised::from_registers(core::array::from_fn(|register| {
-            let states = &mut self.states[register];
+            let states = self.states.row_mut(register);
             WideF32::new(core::array::from_fn(|lane| states[lane].next(params)))
         }))
     }
@@ -181,7 +183,7 @@ impl<const N: usize> DadsrEnvelope<N> {
 
     /// Releases every lane.
     pub fn release_all(&mut self) {
-        for state in self.states.iter_mut().flatten() {
+        for state in self.states.iter_mut() {
             state.release();
         }
     }
@@ -195,8 +197,7 @@ impl<const N: usize> DadsrEnvelope<N> {
     /// Smoothly silences a lane over a fixed interval for click-free voice reuse.
     pub(crate) fn shutdown_lane(&mut self, lane: usize, seconds: f32) {
         let params = &self.params;
-        let (register, lane) = Self::locate(lane);
-        self.states[register][lane].shutdown(seconds, params);
+        self.states[lane].shutdown(seconds, params);
     }
 
     /// Returns a lane to its inactive zero state without disturbing adjacent lanes.
@@ -204,22 +205,12 @@ impl<const N: usize> DadsrEnvelope<N> {
         self.state_mut(lane).reset();
     }
 
-    /// Register and lane of an element.
-    ///
-    /// Not `%`: clippy rejects a modulo by a constant that is 1 at `wide-1`.
-    fn locate(element: usize) -> (usize, usize) {
-        let register = element / WideF32::LANES;
-        (register, element - register * WideF32::LANES)
-    }
-
     fn state(&self, element: usize) -> &State {
-        let (register, lane) = Self::locate(element);
-        &self.states[register][lane]
+        &self.states[element]
     }
 
     fn state_mut(&mut self, element: usize) -> &mut State {
-        let (register, lane) = Self::locate(element);
-        &mut self.states[register][lane]
+        &mut self.states[element]
     }
 }
 

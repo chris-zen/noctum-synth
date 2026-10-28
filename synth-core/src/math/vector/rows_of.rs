@@ -25,6 +25,40 @@ impl<T, const L: usize, const N: usize> RowsOf<T, L, N> {
         }))
     }
 
+    /// Wraps rows that already exist.
+    pub const fn from_rows(rows: [[T; L]; N]) -> Self {
+        Self(rows)
+    }
+
+    /// The rows, `N` arrays of `L` values.
+    pub fn into_rows(self) -> [[T; L]; N] {
+        self.0
+    }
+
+    /// One row: the values of the lanes of register `register`.
+    #[inline]
+    pub fn row(&self, register: usize) -> &[T; L] {
+        &self.0[register]
+    }
+
+    /// One row, mutably.
+    #[inline]
+    pub fn row_mut(&mut self, register: usize) -> &mut [T; L] {
+        &mut self.0[register]
+    }
+
+    /// All elements as one slice of length `N * L`, without copying.
+    #[inline]
+    pub fn as_flattened(&self) -> &[T] {
+        self.0.as_flattened()
+    }
+
+    /// All elements as one mutable slice of length `N * L`.
+    #[inline]
+    pub fn as_flattened_mut(&mut self) -> &mut [T] {
+        self.0.as_flattened_mut()
+    }
+
     /// The elements in order.
     pub fn iter(&self) -> impl Iterator<Item = &T> {
         self.0.iter().flatten()
@@ -37,6 +71,48 @@ impl<T, const L: usize, const N: usize> RowsOf<T, L, N> {
 }
 
 impl<T: Copy, const L: usize, const N: usize> RowsOf<T, L, N> {
+    /// The elements as a flat array of exactly `N * L` values.
+    ///
+    /// `[T; N * L]` cannot be named in generic code on stable Rust, so the caller
+    /// names the length (usually through a type that is known at that point, such
+    /// as a per-voice array) and any other length is a compile error:
+    ///
+    /// ```compile_fail,E0080
+    /// use synth_core::math::vector::RowsOf;
+    ///
+    /// let rows = RowsOf::<u8, 4, 2>::splat(0);
+    /// let _: [u8; 7] = rows.into_flat();
+    /// ```
+    #[inline]
+    pub fn into_flat<const LEN: usize>(self) -> [T; LEN] {
+        const {
+            assert!(
+                LEN == N * L,
+                "the array length must equal the number of elements"
+            )
+        };
+        core::array::from_fn(|element| self[element])
+    }
+
+    /// Builds the rows from a flat array of exactly `N * L` values; any other
+    /// length is a compile error.
+    ///
+    /// ```compile_fail,E0080
+    /// use synth_core::math::vector::RowsOf;
+    ///
+    /// let _ = RowsOf::<u8, 4, 2>::from_flat([0; 9]);
+    /// ```
+    #[inline]
+    pub fn from_flat<const LEN: usize>(values: [T; LEN]) -> Self {
+        const {
+            assert!(
+                LEN == N * L,
+                "the array length must equal the number of elements"
+            )
+        };
+        Self::from_fn(|element| values[element])
+    }
+
     /// Every element set to `value`.
     pub fn splat(value: T) -> Self {
         let _ = Self::LEN;
@@ -115,6 +191,36 @@ mod tests {
         }
         assert_eq!(rows[0], if last == 0 { 8 } else { 1 });
         assert_eq!(rows[last], 8);
+    }
+
+    #[test]
+    fn flat_views_follow_the_element_order() {
+        at_every_shape!(check_flat_views);
+    }
+
+    fn check_flat_views<const N: usize, const L: usize>() {
+        let mut rows = RowsOf::<u32, L, N>::from_fn(|element| element as u32 * 5 + 1);
+        let flat = rows.as_flattened();
+        assert_eq!(flat.len(), N * L);
+        for (element, value) in flat.iter().enumerate() {
+            assert_eq!(*value, rows[element]);
+        }
+
+        rows.as_flattened_mut()[N * L - 1] = 99;
+        assert_eq!(rows[N * L - 1], 99);
+    }
+
+    #[test]
+    fn into_flat_and_from_flat_round_trip_at_concrete_sizes() {
+        let rows = RowsOf::<u32, 4, 2>::from_fn(|element| element as u32 + 10);
+        let flat: [u32; 8] = rows.into_flat();
+        assert_eq!(flat, [10, 11, 12, 13, 14, 15, 16, 17]);
+        assert_eq!(RowsOf::<u32, 4, 2>::from_flat(flat), rows);
+
+        let single = RowsOf::<u8, 1, 3>::from_flat([7, 8, 9]);
+        assert_eq!(single.into_rows(), [[7], [8], [9]]);
+        let wide = RowsOf::<u8, 8, 1>::from_flat([1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(wide.row(0), &[1, 2, 3, 4, 5, 6, 7, 8]);
     }
 
     #[test]
