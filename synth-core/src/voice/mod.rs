@@ -36,7 +36,7 @@ use crate::{
         parameter_smoother::WideParameterSmoother,
     },
     effects::EffectModulation,
-    math::{F32, WideF32},
+    math::F32,
     patch::{
         ClockDivision, LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT,
         ModDestination, PanModMode,
@@ -45,9 +45,7 @@ use crate::{
     sequencer::model::GATED_TRACK_COUNT,
 };
 use aux_env::AuxEnv;
-#[cfg(test)]
-use block_layout::from_wide;
-use block_layout::{STAGE_REGISTERS, STAGE_VOICES, VoicesArrayOf, VoicesVecF32, to_wide};
+use block_layout::{STAGE_REGISTERS, STAGE_VOICES, VoicesArrayOf, VoicesVecF32};
 use envelopes::VoiceEnvelopes;
 #[cfg(test)]
 use filter::FilterControl;
@@ -705,9 +703,9 @@ impl VoiceDriver {
             aux_env,
             aux_signal,
         };
-        let pitch_bend = WideF32::splat(performance.pitch_bend * self.pitch_bend_range);
+        let pitch_bend = VoicesVecF32::splat(performance.pitch_bend * self.pitch_bend_range);
         let mut audio_modulation = AudioModulation::default();
-        audio_modulation.oscillators.slop = to_wide(param_mod.osc_slop);
+        audio_modulation.oscillators.slop = param_mod.osc_slop;
         audio_modulation.oscillators.osc1_frequency_semitones = pitch_bend;
         audio_modulation.oscillators.osc2_frequency_semitones = pitch_bend;
         if plan.any_modulation {
@@ -725,10 +723,9 @@ impl VoiceDriver {
 
             crate::profiler_begin!(ctx, RenderStage::AudioModulationRouting);
             if let Some(route) = plan.single_pwm_route {
-                audio_modulation.oscillators.osc1_shape = to_wide(
-                    self.lfos[route.lfo_index as usize].output()
-                        * VoicesVecF32::splat(route.amount),
-                );
+                audio_modulation.oscillators.osc1_shape = self.lfos[route.lfo_index as usize]
+                    .output()
+                    * VoicesVecF32::splat(route.amount);
             } else if let Some(route) = plan.single_filter_cutoff_route {
                 let index = route.lfo_index as usize;
                 let scale = route.amount * LFO_CUTOFF_DEPTH_SEMITONES;
@@ -1797,25 +1794,25 @@ impl AudioModulation {
             ModDestination::Off => {}
             ModDestination::Osc1Frequency => {
                 self.oscillators.osc1_frequency_semitones +=
-                    to_wide(signal * VoicesVecF32::splat(pitch_scale.semitones_at_full()));
+                    signal * VoicesVecF32::splat(pitch_scale.semitones_at_full());
             }
             ModDestination::Osc2Frequency => {
                 self.oscillators.osc2_frequency_semitones +=
-                    to_wide(signal * VoicesVecF32::splat(pitch_scale.semitones_at_full()));
+                    signal * VoicesVecF32::splat(pitch_scale.semitones_at_full());
             }
             ModDestination::OscAllFrequency => {
-                let pitch = to_wide(signal * VoicesVecF32::splat(pitch_scale.semitones_at_full()));
+                let pitch = signal * VoicesVecF32::splat(pitch_scale.semitones_at_full());
                 self.oscillators.osc1_frequency_semitones += pitch;
                 self.oscillators.osc2_frequency_semitones += pitch;
             }
-            ModDestination::OscMix => self.oscillators.mix += to_wide(signal),
-            ModDestination::NoiseLevel => self.oscillators.noise_level += to_wide(signal),
-            ModDestination::SubOscLevel => self.oscillators.sub_level += to_wide(signal),
-            ModDestination::Osc1ShapeMod => self.oscillators.osc1_shape += to_wide(signal),
-            ModDestination::Osc2ShapeMod => self.oscillators.osc2_shape += to_wide(signal),
+            ModDestination::OscMix => self.oscillators.mix += signal,
+            ModDestination::NoiseLevel => self.oscillators.noise_level += signal,
+            ModDestination::SubOscLevel => self.oscillators.sub_level += signal,
+            ModDestination::Osc1ShapeMod => self.oscillators.osc1_shape += signal,
+            ModDestination::Osc2ShapeMod => self.oscillators.osc2_shape += signal,
             ModDestination::OscAllShapeMod => {
-                self.oscillators.osc1_shape += to_wide(signal);
-                self.oscillators.osc2_shape += to_wide(signal);
+                self.oscillators.osc1_shape += signal;
+                self.oscillators.osc2_shape += signal;
             }
             ModDestination::FilterCutoff => {
                 self.filter_cutoff
@@ -2121,16 +2118,16 @@ mod tests {
 
     fn assert_modulation_equal(actual: &AudioModulation, expected: &AudioModulation) {
         assert_lanes_equal(
-            from_wide(actual.oscillators.osc1_frequency_semitones),
-            from_wide(expected.oscillators.osc1_frequency_semitones),
+            actual.oscillators.osc1_frequency_semitones,
+            expected.oscillators.osc1_frequency_semitones,
         );
         assert_lanes_equal(
-            from_wide(actual.oscillators.osc1_shape),
-            from_wide(expected.oscillators.osc1_shape),
+            actual.oscillators.osc1_shape,
+            expected.oscillators.osc1_shape,
         );
         assert_lanes_equal(
-            from_wide(actual.oscillators.osc2_shape),
-            from_wide(expected.oscillators.osc2_shape),
+            actual.oscillators.osc2_shape,
+            expected.oscillators.osc2_shape,
         );
         assert_lanes_equal(actual.filter_cutoff.lanes, expected.filter_cutoff.lanes);
         assert_lanes_equal(actual.amp_gain, expected.amp_gain);
@@ -2283,7 +2280,7 @@ mod tests {
             VoicesVecF32::splat(96.0 / 127.0),
             OscFreqPitchScale::Lfo,
         );
-        let semitones = modulation.oscillators.osc1_frequency_semitones.to_array()[0];
+        let semitones = modulation.oscillators.osc1_frequency_semitones.lane(0);
         assert!(
             (semitones - 12.0).abs() < 1.0e-3,
             "LFO depth 96/127 at unit output should reach one octave, got {semitones}"
@@ -2319,7 +2316,7 @@ mod tests {
 
         let context = modulation_context(0);
         let modulation = modulation_step_compiled(&mut block, &patch_modulation, context);
-        let semitones = modulation.oscillators.osc1_frequency_semitones.to_array()[0];
+        let semitones = modulation.oscillators.osc1_frequency_semitones.lane(0);
         assert!(
             (semitones - 12.0).abs() < 1.0e-3,
             "matrix amount 24 should reach one octave, got {semitones}"
@@ -2344,8 +2341,8 @@ mod tests {
             modulation_step_compiled(&mut block_low, &patch_modulation, modulation_context(0));
         let high =
             modulation_step_compiled(&mut block_high, &patch_modulation, modulation_context(0));
-        let delta = high.oscillators.osc1_frequency_semitones.to_array()[0]
-            - low.oscillators.osc1_frequency_semitones.to_array()[0];
+        let delta = high.oscillators.osc1_frequency_semitones.lane(0)
+            - low.oscillators.osc1_frequency_semitones.lane(0);
         assert!(
             (delta - 0.5).abs() < 1.0e-3,
             "full matrix note-number amount should step 0.5 ST per key, got {delta}"
@@ -2377,7 +2374,7 @@ mod tests {
             VoicesVecF32::splat(24.0 / 127.0),
             OscFreqPitchScale::Matrix,
         );
-        let semitones = modulation.oscillators.osc1_frequency_semitones.to_array()[0];
+        let semitones = modulation.oscillators.osc1_frequency_semitones.lane(0);
         assert!(
             (semitones - 12.0).abs() < 1.0e-3,
             "matrix amount 24/127 at unit output should reach one octave, got {semitones}"
@@ -2671,7 +2668,7 @@ mod tests {
             .position(|gate| *gate)
             .unwrap();
         let expected = crate::tuning::midi_to_hz(112);
-        let osc1_freq = block.oscillators().osc1_frequency_hz().to_array()[lane];
+        let osc1_freq = block.oscillators().osc1_frequency_hz().lane(lane);
         assert_eq!(block.lanes().note(lane), 64);
         assert!(
             (osc1_freq - expected).abs() < 0.1,
@@ -2710,7 +2707,7 @@ mod tests {
             "osc1 fine tune should clamp to +50 cents"
         );
         let expected = crate::tuning::midi_to_hz(120) * 2.0f32.powf(50.0 / 1200.0);
-        let osc1_freq = block.oscillators().osc1_frequency_hz().to_array()[lane];
+        let osc1_freq = block.oscillators().osc1_frequency_hz().lane(lane);
 
         assert!(
             (osc1_freq - expected).abs() < 0.5,
@@ -2743,7 +2740,7 @@ mod tests {
         let stable_block = &stable[0];
         for lane in 0..STAGE_VOICES {
             let expected = crate::tuning::midi_to_hz(stable_block.lanes().notes_array()[lane]);
-            let freq = stable_block.oscillators().osc1_frequency_hz().to_array()[lane];
+            let freq = stable_block.oscillators().osc1_frequency_hz().lane(lane);
             assert!(
                 (freq - expected).abs() < 0.1,
                 "slop 0 should not detune lane {lane}, got {freq}, expected {expected}"
@@ -2763,7 +2760,7 @@ mod tests {
         let sloppy_block = &sloppy[0];
         let offsets: VoicesArrayOf<f32> = core::array::from_fn(|lane| {
             let expected = crate::tuning::midi_to_hz(sloppy_block.lanes().notes_array()[lane]);
-            sloppy_block.oscillators().osc1_frequency_hz().to_array()[lane] - expected
+            sloppy_block.oscillators().osc1_frequency_hz().lane(lane) - expected
         });
 
         assert!(
@@ -2788,7 +2785,7 @@ mod tests {
         let block = &voices[0];
         for lane in 0..STAGE_VOICES {
             let expected = crate::tuning::midi_to_hz(block.lanes().notes_array()[lane]);
-            let freq = block.oscillators().osc1_frequency_hz().to_array()[lane];
+            let freq = block.oscillators().osc1_frequency_hz().lane(lane);
             assert!(
                 (freq - expected).abs() < 0.1,
                 "clearing slop should restore lane {lane}, got {freq}, expected {expected}"
@@ -2837,7 +2834,7 @@ mod tests {
         process_frames(&mut voices, 1_000);
 
         let block = &voices[0];
-        let freq = block.oscillators().osc1_frequency_hz().to_array()[0];
+        let freq = block.oscillators().osc1_frequency_hz().lane(0);
         let expected = crate::tuning::midi_to_hz(72);
         assert!(
             (freq - expected).abs() < 5.0,
@@ -3682,7 +3679,7 @@ mod tests {
             let mut ctx = control_clock_ctx(clock);
             let osc = driver.next_source(PerformanceModulation::default(), &modulation, &mut ctx);
             clock.advance();
-            energy += osc.audio.to_array()[0].abs();
+            energy += osc.audio.lane(0).abs();
         }
         assert!(energy > 0.0);
         assert!(driver.shaper_controls().cutoff_hz[0].is_finite());

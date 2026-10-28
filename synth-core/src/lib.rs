@@ -489,12 +489,6 @@ pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;
 /// Default transport tempo used by clock-synchronized effects.
 pub const DEFAULT_TEMPO_BPM: f32 = 120.0;
 
-/// Wrap a phase value into the `[0, 1)` range.
-#[inline]
-pub(crate) fn wrap01(phase: WideF32) -> WideF32 {
-    phase.wrap01()
-}
-
 #[cfg(test)]
 mod tests {
     use super::ParamId;

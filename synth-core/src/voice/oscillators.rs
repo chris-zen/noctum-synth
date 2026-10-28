@@ -7,16 +7,16 @@ use crate::{
     dsp::{
         BandlimitingMethod, Waveform,
         noise::WhiteNoise,
-        oscillator::analog_oscillator::{AnalogOscillator, OscillatorStep},
+        oscillator::analog_oscillator::{AnalogOscillator, LaneMask, OscillatorStep},
         oscillator::analog_sub_oscillator::AnalogSubOscillator,
     },
-    math::{
-        F32, WideF32,
-        vector::{VMask, Vectorised},
-    },
+    math::F32,
     patch::{LayerPatch, OscillatorPatch},
     profiling::{RenderContext, RenderStage},
-    voice::keyboard_pitch::{DEFAULT_NOTE_SEMITONES, KeyboardSemitones},
+    voice::{
+        block_layout::{STAGE_REGISTERS, STAGE_VOICES, VoicesArrayOf, VoicesVecF32},
+        keyboard_pitch::{DEFAULT_NOTE_SEMITONES, KeyboardSemitones},
+    },
 };
 
 // Rev2 Osc Freq home (panel C2). Key-on zero transpose: pitch = note + (raw - 24).
@@ -27,138 +27,87 @@ const OSC1_SEED_ROLE: usize = 0;
 const OSC2_SEED_ROLE: usize = 1;
 const NOISE_SEED_ROLE: usize = 2;
 
-/// One sample of a source, as `Oscillators` still reads it.
-struct SourceStep {
-    output: WideF32,
-    wrapped: WideF32,
-    subsample_offset: WideF32,
-}
-
-impl From<OscillatorStep<1>> for SourceStep {
-    fn from(step: OscillatorStep<1>) -> Self {
-        Self {
-            output: step.output.registers()[0],
-            wrapped: step.wrapped.masks()[0],
-            subsample_offset: step.subsample_offset.registers()[0],
-        }
-    }
-}
-
 trait VoiceOscillatorSource {
     fn set_waveform(&mut self, waveform: Waveform);
-    fn set_shape_lanes(&mut self, shape: WideF32);
+    fn set_shape_lanes(&mut self, shape: VoicesVecF32);
     fn set_enabled(&mut self, enabled: bool);
-    fn set_frequency(&mut self, frequency: WideF32);
-    fn frequency_hz(&self) -> WideF32;
-    fn phase_increment(&self) -> WideF32;
+    fn set_frequency(&mut self, frequency: VoicesVecF32);
+    fn frequency_hz(&self) -> VoicesVecF32;
+    fn phase_increment(&self) -> VoicesVecF32;
     fn update_control(&mut self, context: &mut RenderContext<'_>);
-    fn set_slop_lanes(&mut self, amount: WideF32);
+    fn set_slop_lanes(&mut self, amount: VoicesVecF32);
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool);
-    fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32);
-    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceStep;
+    fn hard_sync_reset(&mut self, reset: LaneMask<STAGE_REGISTERS>, subsample_offset: VoicesVecF32);
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep<STAGE_REGISTERS>;
 }
 
-// One register until the oscillators are migrated to `Vectorised`.
-impl VoiceOscillatorSource for AnalogOscillator<1> {
-    fn set_waveform(&mut self, waveform: Waveform) {
-        self.set_waveform(waveform);
-    }
+macro_rules! impl_voice_oscillator_source {
+    ($source:ty) => {
+        impl VoiceOscillatorSource for $source {
+            fn set_waveform(&mut self, waveform: Waveform) {
+                self.set_waveform(waveform);
+            }
 
-    fn set_shape_lanes(&mut self, shape: WideF32) {
-        self.set_shape_lanes(Vectorised::from_registers([shape]));
-    }
+            fn set_shape_lanes(&mut self, shape: VoicesVecF32) {
+                self.set_shape_lanes(shape);
+            }
 
-    fn set_enabled(&mut self, enabled: bool) {
-        self.set_enabled(enabled);
-    }
+            fn set_enabled(&mut self, enabled: bool) {
+                self.set_enabled(enabled);
+            }
 
-    fn set_frequency(&mut self, frequency: WideF32) {
-        self.set_frequency(Vectorised::from_registers([frequency]));
-    }
+            fn set_frequency(&mut self, frequency: VoicesVecF32) {
+                self.set_frequency(frequency);
+            }
 
-    fn frequency_hz(&self) -> WideF32 {
-        self.frequency_hz().registers()[0]
-    }
-    fn phase_increment(&self) -> WideF32 {
-        self.phase_increment().registers()[0]
-    }
-    fn update_control(&mut self, context: &mut RenderContext<'_>) {
-        self.update_control(context);
-    }
+            fn frequency_hz(&self) -> VoicesVecF32 {
+                self.frequency_hz()
+            }
 
-    fn set_slop_lanes(&mut self, amount: WideF32) {
-        self.set_slop_lanes(Vectorised::from_registers([amount]));
-    }
+            fn phase_increment(&self) -> VoicesVecF32 {
+                self.phase_increment()
+            }
 
-    fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
-        self.trigger_lane(lane, reset_phase);
-    }
+            fn update_control(&mut self, context: &mut RenderContext<'_>) {
+                self.update_control(context);
+            }
 
-    fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32) {
-        self.hard_sync_reset(
-            VMask::from_masks([reset]),
-            Vectorised::from_registers([subsample_offset]),
-        );
-    }
+            fn set_slop_lanes(&mut self, amount: VoicesVecF32) {
+                self.set_slop_lanes(amount);
+            }
 
-    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceStep {
-        self.render_audio(context).into()
-    }
+            fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
+                self.trigger_lane(lane, reset_phase);
+            }
+
+            fn hard_sync_reset(
+                &mut self,
+                reset: LaneMask<STAGE_REGISTERS>,
+                subsample_offset: VoicesVecF32,
+            ) {
+                self.hard_sync_reset(reset, subsample_offset);
+            }
+
+            fn render_audio(
+                &mut self,
+                context: &mut RenderContext<'_>,
+            ) -> OscillatorStep<STAGE_REGISTERS> {
+                self.render_audio(context)
+            }
+        }
+    };
 }
 
+impl_voice_oscillator_source!(AnalogOscillator<STAGE_REGISTERS>);
 #[cfg(feature = "osc-wavetable")]
-impl VoiceOscillatorSource for Wavetable {
-    fn set_waveform(&mut self, waveform: Waveform) {
-        self.set_waveform(waveform);
-    }
-
-    fn set_shape_lanes(&mut self, shape: WideF32) {
-        self.set_shape_lanes(shape);
-    }
-
-    fn set_enabled(&mut self, enabled: bool) {
-        self.set_enabled(enabled);
-    }
-
-    fn set_frequency(&mut self, frequency: WideF32) {
-        self.set_frequency(frequency);
-    }
-
-    fn frequency_hz(&self) -> WideF32 {
-        self.frequency_hz()
-    }
-    fn phase_increment(&self) -> WideF32 {
-        self.phase_increment()
-    }
-    fn update_control(&mut self, context: &mut RenderContext<'_>) {
-        self.update_control(context);
-    }
-
-    fn set_slop_lanes(&mut self, amount: WideF32) {
-        self.set_slop_lanes(amount);
-    }
-
-    fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
-        self.trigger_lane(lane, reset_phase);
-    }
-
-    fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32) {
-        self.hard_sync_reset(reset, subsample_offset);
-    }
-
-    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceStep {
-        self.render_audio(context).into()
-    }
-}
+impl_voice_oscillator_source!(Wavetable<STAGE_REGISTERS>);
 
 /// Oscillator section for one voice block: two analog oscillators, sub, and noise.
-pub struct Oscillators<Source = AnalogOscillator<1>> {
+pub struct Oscillators<Source = AnalogOscillator<STAGE_REGISTERS>> {
     osc1: Source,
     osc2: Source,
-    // One register until the oscillators are migrated to `Vectorised`.
-    sub_osc: AnalogSubOscillator<1>,
-    // One register until the oscillators are migrated to `BlockF32`.
-    noise: WhiteNoise<1>,
+    sub_osc: AnalogSubOscillator<STAGE_REGISTERS>,
+    noise: WhiteNoise<STAGE_REGISTERS>,
     requested: RequestedParams,
     applied: AppliedParams,
     dirty: DirtyFlags,
@@ -166,14 +115,14 @@ pub struct Oscillators<Source = AnalogOscillator<1>> {
     keyboard_semitones: KeyboardSemitones,
 }
 
-impl Oscillators<AnalogOscillator<1>> {
+impl Oscillators<AnalogOscillator<STAGE_REGISTERS>> {
     #[cfg(test)]
     pub fn new(sample_rate: f32) -> Self {
         Self::new_seeded(sample_rate, 0)
     }
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
-        let first_voice = block_index * WideF32::LANES;
+        let first_voice = block_index * STAGE_VOICES;
         Self::with_sources(
             AnalogOscillator::new_engine_seeded(sample_rate, first_voice, OSC1_SEED_ROLE),
             AnalogOscillator::new_engine_seeded(sample_rate, first_voice, OSC2_SEED_ROLE),
@@ -188,13 +137,13 @@ impl Oscillators<AnalogOscillator<1>> {
 }
 
 #[cfg(feature = "osc-wavetable")]
-impl Oscillators<Wavetable> {
+impl Oscillators<Wavetable<STAGE_REGISTERS>> {
     pub fn new_wavetable_seeded(
         sample_rate: f32,
         bank: crate::dsp::WavetableBank,
         block_index: usize,
     ) -> Self {
-        let first_voice = block_index * WideF32::LANES;
+        let first_voice = block_index * STAGE_VOICES;
         Self::with_sources(
             Wavetable::new_seeded(bank, sample_rate, first_voice, OSC1_SEED_ROLE),
             Wavetable::new_seeded(bank, sample_rate, first_voice, OSC2_SEED_ROLE),
@@ -214,7 +163,7 @@ impl Oscillators<Wavetable> {
 
 #[allow(private_bounds)]
 impl<Source: VoiceOscillatorSource> Oscillators<Source> {
-    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise<1>) -> Self {
+    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise<STAGE_REGISTERS>) -> Self {
         let mut oscillators = Self {
             osc1,
             osc2,
@@ -224,7 +173,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
             applied: AppliedParams::default(),
             dirty: DirtyFlags::all(),
             last_modulation: OscillatorModulation::default(),
-            keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; WideF32::LANES]; 2],
+            keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; STAGE_VOICES]; 2],
         };
         let mut context = crate::create_render_context!();
         oscillators.update_control(None, &OscillatorModulation::default(), &mut context);
@@ -236,7 +185,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         &self.requested
     }
 
-    pub fn osc1_frequency_hz(&self) -> WideF32 {
+    pub fn osc1_frequency_hz(&self) -> VoicesVecF32 {
         self.osc1.frequency_hz()
     }
 
@@ -482,13 +431,14 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_note_frequency(&mut self, note_frequency_hz: WideF32) {
-        let semitones = note_frequency_hz.to_array().map(frequency_to_semitones);
+    pub fn set_note_frequency(&mut self, note_frequency_hz: VoicesVecF32) {
+        let semitones: VoicesArrayOf<f32> =
+            note_frequency_hz.into_array().map(frequency_to_semitones);
         self.set_keyboard_pitch([semitones; 2]);
     }
 
-    pub fn note_on(&mut self, lane: usize, note_frequency_hz: WideF32) {
-        let target = note_frequency_hz.to_array().map(frequency_to_semitones);
+    pub fn note_on(&mut self, lane: usize, note_frequency_hz: VoicesVecF32) {
+        let target: VoicesArrayOf<f32> = note_frequency_hz.into_array().map(frequency_to_semitones);
         for pitch in &mut self.keyboard_semitones {
             pitch[lane] = target[lane];
         }
@@ -567,31 +517,33 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
             ));
         }
         if self.dirty.slop {
-            let slop = (WideF32::splat(self.requested.osc_slop) + modulation.slop)
-                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            let slop = (VoicesVecF32::splat(self.requested.osc_slop) + modulation.slop)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
             self.osc1.set_slop_lanes(slop);
             self.osc2.set_slop_lanes(slop);
         }
         if self.dirty.mix {
-            let sub_level = (WideF32::splat(self.requested.sub_octave) + modulation.sub_level)
-                .clamp(WideF32::ZERO, WideF32::splat(1.0));
-            let noise_level = (WideF32::splat(self.requested.noise) + modulation.noise_level)
-                .clamp(WideF32::ZERO, WideF32::splat(1.0));
-            let mix = (WideF32::splat(self.requested.osc_mix) + modulation.mix)
-                .clamp(WideF32::ZERO, WideF32::splat(1.0));
-            let osc1_gain = (WideF32::splat(1.0) - mix + modulation.osc1_level)
-                .clamp(WideF32::ZERO, WideF32::splat(1.0));
-            let osc2_gain = (mix + modulation.osc2_level).clamp(WideF32::ZERO, WideF32::splat(1.0));
+            let sub_level = (VoicesVecF32::splat(self.requested.sub_octave) + modulation.sub_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let noise_level = (VoicesVecF32::splat(self.requested.noise) + modulation.noise_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let mix = (VoicesVecF32::splat(self.requested.osc_mix) + modulation.mix)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let osc1_gain = (VoicesVecF32::splat(1.0) - mix + modulation.osc1_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let osc2_gain =
+                (mix + modulation.osc2_level).clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
             self.applied = AppliedParams {
                 osc1_gain,
                 osc2_gain,
                 sub_level,
                 noise_level,
                 sync_enabled: self.requested.sync && self.requested.osc2.enabled,
-                audio_source_active: (self.requested.osc1.enabled && osc1_gain != WideF32::ZERO)
-                    || (self.requested.osc2.enabled && osc2_gain != WideF32::ZERO)
-                    || sub_level != WideF32::ZERO
-                    || noise_level != WideF32::ZERO,
+                audio_source_active: (self.requested.osc1.enabled
+                    && osc1_gain != VoicesVecF32::ZERO)
+                    || (self.requested.osc2.enabled && osc2_gain != VoicesVecF32::ZERO)
+                    || sub_level != VoicesVecF32::ZERO
+                    || noise_level != VoicesVecF32::ZERO,
                 note_reset: self.applied.note_reset,
             };
         }
@@ -612,18 +564,15 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         let osc1 = self.osc1.render_audio(ctx).output;
         crate::profiler_begin!(ctx, RenderStage::OscillatorMix);
         let osc2 = osc2_step.output;
-        let sub = if self.applied.sub_level == WideF32::ZERO {
-            WideF32::ZERO
+        let sub = if self.applied.sub_level == VoicesVecF32::ZERO {
+            VoicesVecF32::ZERO
         } else {
-            self.sub_osc
-                .render_audio(Vectorised::from_registers([self.osc1.phase_increment()]))
-                .registers()[0]
-                * self.applied.sub_level
+            self.sub_osc.render_audio(self.osc1.phase_increment()) * self.applied.sub_level
         };
-        let noise = if self.applied.noise_level == WideF32::ZERO {
-            WideF32::ZERO
+        let noise = if self.applied.noise_level == VoicesVecF32::ZERO {
+            VoicesVecF32::ZERO
         } else {
-            self.noise.render_audio().registers()[0] * self.applied.noise_level
+            self.noise.render_audio() * self.applied.noise_level
         };
         let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
 
@@ -640,16 +589,16 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
 
     fn update_frequencies_modulated(
         &mut self,
-        osc1_frequency_mod_semitones: WideF32,
-        osc2_frequency_mod_semitones: WideF32,
+        osc1_frequency_mod_semitones: VoicesVecF32,
+        osc2_frequency_mod_semitones: VoicesVecF32,
     ) {
         let osc1 = oscillator_frequency(
-            WideF32::new(self.keyboard_semitones[0]),
+            VoicesVecF32::from_array(self.keyboard_semitones[0]),
             &self.requested.osc1,
             osc1_frequency_mod_semitones,
         );
         let osc2 = oscillator_frequency(
-            WideF32::new(self.keyboard_semitones[1]),
+            VoicesVecF32::from_array(self.keyboard_semitones[1]),
             &self.requested.osc2,
             osc2_frequency_mod_semitones,
         );
@@ -668,42 +617,42 @@ fn osc_mix_to_gains(mix: f32) -> (f32, f32) {
 #[derive(Clone, Copy, PartialEq)]
 pub struct OscillatorModulation {
     /// Additive normalized slop modulation, resolved against the requested base amount.
-    pub slop: WideF32,
-    pub osc1_frequency_semitones: WideF32,
-    pub osc2_frequency_semitones: WideF32,
-    pub osc1_shape: WideF32,
-    pub osc2_shape: WideF32,
-    pub sub_level: WideF32,
-    pub noise_level: WideF32,
-    pub mix: WideF32,
-    pub osc1_level: WideF32,
-    pub osc2_level: WideF32,
+    pub slop: VoicesVecF32,
+    pub osc1_frequency_semitones: VoicesVecF32,
+    pub osc2_frequency_semitones: VoicesVecF32,
+    pub osc1_shape: VoicesVecF32,
+    pub osc2_shape: VoicesVecF32,
+    pub sub_level: VoicesVecF32,
+    pub noise_level: VoicesVecF32,
+    pub mix: VoicesVecF32,
+    pub osc1_level: VoicesVecF32,
+    pub osc2_level: VoicesVecF32,
 }
 
 impl Default for OscillatorModulation {
     fn default() -> Self {
         Self {
-            slop: WideF32::ZERO,
-            osc1_frequency_semitones: WideF32::ZERO,
-            osc2_frequency_semitones: WideF32::ZERO,
-            osc1_shape: WideF32::ZERO,
-            osc2_shape: WideF32::ZERO,
-            sub_level: WideF32::ZERO,
-            noise_level: WideF32::ZERO,
-            mix: WideF32::ZERO,
-            osc1_level: WideF32::ZERO,
-            osc2_level: WideF32::ZERO,
+            slop: VoicesVecF32::ZERO,
+            osc1_frequency_semitones: VoicesVecF32::ZERO,
+            osc2_frequency_semitones: VoicesVecF32::ZERO,
+            osc1_shape: VoicesVecF32::ZERO,
+            osc2_shape: VoicesVecF32::ZERO,
+            sub_level: VoicesVecF32::ZERO,
+            noise_level: VoicesVecF32::ZERO,
+            mix: VoicesVecF32::ZERO,
+            osc1_level: VoicesVecF32::ZERO,
+            osc2_level: VoicesVecF32::ZERO,
         }
     }
 }
 
 /// Raw per-oscillator outputs and the mixed audio bus for one sample step.
 pub struct OscillatorsOutput {
-    pub osc1: WideF32,
-    pub osc2: WideF32,
-    pub sub: WideF32,
-    pub noise: WideF32,
-    pub audio: WideF32,
+    pub osc1: VoicesVecF32,
+    pub osc2: VoicesVecF32,
+    pub sub: VoicesVecF32,
+    pub noise: VoicesVecF32,
+    pub audio: VoicesVecF32,
     /// True when a configured source is audibly feeding the filter input.
     pub audio_source_active: bool,
 }
@@ -764,25 +713,27 @@ impl Default for OscillatorParams {
     }
 }
 
-fn modulated_shape(shape_mod: f32, modulation: WideF32) -> WideF32 {
-    (WideF32::splat(shape_mod) + modulation).clamp(WideF32::ZERO, WideF32::splat(1.0))
+fn modulated_shape(shape_mod: f32, modulation: VoicesVecF32) -> VoicesVecF32 {
+    (VoicesVecF32::splat(shape_mod) + modulation)
+        .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0))
 }
 
 fn oscillator_frequency(
-    note_semitones: WideF32,
+    note_semitones: VoicesVecF32,
     params: &OscillatorParams,
-    mod_semitones: WideF32,
-) -> WideF32 {
+    mod_semitones: VoicesVecF32,
+) -> VoicesVecF32 {
     let keyboard_semitones = if params.keyboard_on {
         note_semitones
     } else {
-        WideF32::splat(KEY_OFF_REF_SEMITONES)
+        VoicesVecF32::splat(KEY_OFF_REF_SEMITONES)
     };
     let semitone_offset = params.frequency_semitones - FREQ_HOME_SEMITONES;
     let scalar_semitones = semitone_offset + params.fine_tune_cents / 100.0;
-    let total_semitones = keyboard_semitones + WideF32::splat(scalar_semitones) + mod_semitones;
-    WideF32::splat(440.0)
-        * ((total_semitones - WideF32::splat(69.0)) * WideF32::splat(1.0 / 12.0)).exp2()
+    let total_semitones =
+        keyboard_semitones + VoicesVecF32::splat(scalar_semitones) + mod_semitones;
+    VoicesVecF32::splat(440.0)
+        * ((total_semitones - VoicesVecF32::splat(69.0)) * VoicesVecF32::splat(1.0 / 12.0)).exp2()
 }
 
 fn frequency_to_semitones(frequency_hz: f32) -> f32 {
@@ -794,10 +745,10 @@ fn frequency_to_semitones(frequency_hz: f32) -> f32 {
 
 #[derive(Clone, Copy, Default)]
 struct AppliedParams {
-    osc1_gain: WideF32,
-    osc2_gain: WideF32,
-    sub_level: WideF32,
-    noise_level: WideF32,
+    osc1_gain: VoicesVecF32,
+    osc2_gain: VoicesVecF32,
+    sub_level: VoicesVecF32,
+    noise_level: VoicesVecF32,
     sync_enabled: bool,
     audio_source_active: bool,
     note_reset: [bool; 2],
@@ -826,8 +777,8 @@ impl DirtyFlags {
 #[cfg(test)]
 mod tests {
     use super::{OscillatorModulation, Oscillators, Waveform, osc_mix_to_gains};
-    use crate::math::WideF32;
     use crate::tuning::midi_to_hz;
+    use crate::voice::block_layout::{STAGE_VOICES, VoicesVecF32};
     use crate::{GlideMode, voice::keyboard_pitch::KeyboardPitch};
 
     const SAMPLE_RATE: f32 = 44_100.0;
@@ -863,10 +814,10 @@ mod tests {
             }
             let output = section.render_audio(&mut ctx);
             if sample < 8 {
-                assert_eq!(output.noise, WideF32::ZERO);
+                assert_eq!(output.noise, VoicesVecF32::ZERO);
                 assert!(!output.audio_source_active);
             } else {
-                assert_ne!(output.noise, WideF32::ZERO);
+                assert_ne!(output.noise, VoicesVecF32::ZERO);
                 assert!(output.audio_source_active);
             }
         }
@@ -876,7 +827,7 @@ mod tests {
     fn base_shape_edit_preserves_held_external_modulation() {
         let mut section = Oscillators::new(48_000.0);
         let modulation = OscillatorModulation {
-            osc1_shape: WideF32::splat(0.2),
+            osc1_shape: VoicesVecF32::splat(0.2),
             ..Default::default()
         };
         let mut ctx = crate::create_render_context!();
@@ -897,7 +848,7 @@ mod tests {
 
     #[test]
     fn note_reset_off_advances_phase_before_first_note() {
-        let frequency = WideF32::splat(midi_to_hz(60));
+        let frequency = VoicesVecF32::splat(midi_to_hz(60));
         let mut immediate = Oscillators::new(SAMPLE_RATE);
         let mut delayed = Oscillators::new(SAMPLE_RATE);
         immediate.set_osc1_note_reset(false);
@@ -909,10 +860,10 @@ mod tests {
 
         let immediate_sample = next(&mut immediate, OscillatorModulation::default())
             .osc1
-            .to_array()[0];
+            .lane(0);
         let delayed_sample = next(&mut delayed, OscillatorModulation::default())
             .osc1
-            .to_array()[0];
+            .lane(0);
         assert!(
             (immediate_sample - delayed_sample).abs() > 0.1,
             "a delayed first note should inherit an advanced free-running phase"
@@ -921,7 +872,7 @@ mod tests {
 
     #[test]
     fn disabled_osc2_keeps_advancing_when_note_reset_is_off() {
-        let frequency = WideF32::splat(220.0);
+        let frequency = VoicesVecF32::splat(220.0);
         let mut audible = Oscillators::new(SAMPLE_RATE);
         let mut muted = Oscillators::new(SAMPLE_RATE);
         for oscillators in [&mut audible, &mut muted] {
@@ -937,10 +888,10 @@ mod tests {
 
         let audible_sample = next(&mut audible, OscillatorModulation::default())
             .osc2
-            .to_array()[0];
+            .lane(0);
         let muted_sample = next(&mut muted, OscillatorModulation::default())
             .osc2
-            .to_array()[0];
+            .lane(0);
         assert!(
             (audible_sample - muted_sample).abs() < 1e-6,
             "muting oscillator 2 must not freeze its free-running phase"
@@ -971,7 +922,7 @@ mod tests {
     #[test]
     fn pulse_shape_mod_controls_pwm_from_square() {
         fn positive_ratio(shape_mod: f32) -> f32 {
-            let frequency = WideF32::splat(110.0);
+            let frequency = VoicesVecF32::splat(110.0);
             let period = (SAMPLE_RATE / 110.0).round() as usize;
             let mut oscillators = Oscillators::new(SAMPLE_RATE);
             oscillators.set_osc1_waveform(Waveform::Pulse);
@@ -981,7 +932,7 @@ mod tests {
             let mut positive = 0usize;
             for _ in 0..period {
                 let output = next(&mut oscillators, OscillatorModulation::default());
-                if output.osc1.to_array()[0] > 0.0 {
+                if output.osc1.lane(0) > 0.0 {
                     positive += 1;
                 }
             }
@@ -1023,7 +974,7 @@ mod tests {
 
     #[test]
     fn mix_crossfade_routes_audio_between_oscillators() {
-        let frequency = WideF32::splat(440.0);
+        let frequency = VoicesVecF32::splat(440.0);
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_note_frequency(frequency);
         oscillators.set_sub_octave(0.0);
@@ -1032,14 +983,14 @@ mod tests {
 
         oscillators.set_mix(0.0);
         let osc1_only = next(&mut oscillators, OscillatorModulation::default());
-        let osc1_audio = osc1_only.audio.to_array()[0];
-        let osc1_expected = osc1_only.osc1.to_array()[0];
+        let osc1_audio = osc1_only.audio.lane(0);
+        let osc1_expected = osc1_only.osc1.lane(0);
         assert!(
             (osc1_audio - osc1_expected).abs() < 1e-4,
             "mix 0 should pass only osc1, got {osc1_audio} vs {osc1_expected}"
         );
         assert!(
-            osc1_only.osc2.to_array()[0].abs() < 1e-4,
+            osc1_only.osc2.lane(0).abs() < 1e-4,
             "default osc2 should be disabled and silent"
         );
 
@@ -1048,8 +999,8 @@ mod tests {
 
         oscillators.set_mix(1.0);
         let osc2_only = next(&mut oscillators, OscillatorModulation::default());
-        let osc2_audio = osc2_only.audio.to_array()[0];
-        let osc2_expected = osc2_only.osc2.to_array()[0];
+        let osc2_audio = osc2_only.audio.lane(0);
+        let osc2_expected = osc2_only.osc2.lane(0);
         assert!(
             (osc2_audio - osc2_expected).abs() < 1e-4,
             "mix 1 should pass only osc2, got {osc2_audio} vs {osc2_expected}"
@@ -1057,9 +1008,9 @@ mod tests {
 
         oscillators.set_mix(0.35);
         let blended = next(&mut oscillators, OscillatorModulation::default());
-        let expected = blended.osc1.to_array()[0] * 0.65 + blended.osc2.to_array()[0] * 0.35;
+        let expected = blended.osc1.lane(0) * 0.65 + blended.osc2.lane(0) * 0.35;
         assert!(
-            (blended.audio.to_array()[0] - expected).abs() < 1e-4,
+            (blended.audio.lane(0) - expected).abs() < 1e-4,
             "mix 0.35 should crossfade oscillators"
         );
     }
@@ -1067,14 +1018,14 @@ mod tests {
     #[test]
     fn keyboard_off_uses_key_off_ref_at_freq_home() {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
-        oscillators.set_note_frequency(WideF32::splat(midi_to_hz(72)));
+        oscillators.set_note_frequency(VoicesVecF32::splat(midi_to_hz(72)));
         oscillators.set_osc1_keyboard_on(false);
         {
             let mut ctx = crate::create_render_context!();
             oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
         }
 
-        let freq = oscillators.osc1_frequency_hz().to_array()[0];
+        let freq = oscillators.osc1_frequency_hz().lane(0);
         let expected = midi_to_hz(36);
         assert!(
             (freq - expected).abs() < 0.1,
@@ -1086,13 +1037,13 @@ mod tests {
     fn freq_home_with_key_on_tracks_played_note_at_concert_pitch() {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_osc1_frequency_semitones(24.0);
-        oscillators.set_note_frequency(WideF32::splat(midi_to_hz(60)));
+        oscillators.set_note_frequency(VoicesVecF32::splat(midi_to_hz(60)));
         {
             let mut ctx = crate::create_render_context!();
             oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
         }
 
-        let freq = oscillators.osc1_frequency_hz().to_array()[0];
+        let freq = oscillators.osc1_frequency_hz().lane(0);
         let expected = midi_to_hz(60);
         assert!(
             (freq - expected).abs() < 0.1,
@@ -1110,7 +1061,7 @@ mod tests {
             oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
         }
 
-        let freq = oscillators.osc1_frequency_hz().to_array()[0];
+        let freq = oscillators.osc1_frequency_hz().lane(0);
         let expected = midi_to_hz(12);
         assert!(
             (freq - expected).abs() < 0.5,
@@ -1120,7 +1071,7 @@ mod tests {
 
     #[test]
     fn hard_sync_increases_osc1_wrap_rate_with_faster_osc2() {
-        let frequency = WideF32::splat(midi_to_hz(60));
+        let frequency = VoicesVecF32::splat(midi_to_hz(60));
         let samples = 1_200;
 
         let mut without_sync = Oscillators::new(SAMPLE_RATE);
@@ -1147,7 +1098,7 @@ mod tests {
 
     #[test]
     fn hard_sync_does_not_reset_osc1_when_osc2_disabled() {
-        let frequency = WideF32::splat(midi_to_hz(60));
+        let frequency = VoicesVecF32::splat(midi_to_hz(60));
         let samples = 400;
 
         let mut reference = Oscillators::new(SAMPLE_RATE);
@@ -1170,7 +1121,7 @@ mod tests {
 
     #[test]
     fn modulation_levels_affect_sub_noise_and_mix() {
-        let frequency = WideF32::splat(220.0);
+        let frequency = VoicesVecF32::splat(220.0);
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_note_frequency(frequency);
         oscillators.set_sub_octave(0.25);
@@ -1180,27 +1131,27 @@ mod tests {
 
         let base = next(&mut oscillators, OscillatorModulation::default());
         assert!(
-            base.sub.to_array()[0].abs() > 0.0,
+            base.sub.lane(0).abs() > 0.0,
             "sub octave level should contribute to sub output"
         );
         assert!(
-            base.noise.to_array()[0].abs() > 0.0,
+            base.noise.lane(0).abs() > 0.0,
             "noise level should contribute to noise output"
         );
 
         let boosted = OscillatorModulation {
-            sub_level: WideF32::splat(0.75),
-            noise_level: WideF32::splat(0.75),
+            sub_level: VoicesVecF32::splat(0.75),
+            noise_level: VoicesVecF32::splat(0.75),
             ..Default::default()
         };
         let modulated = next(&mut oscillators, boosted);
 
         assert!(
-            modulated.sub.to_array()[0].abs() > base.sub.to_array()[0].abs(),
+            modulated.sub.lane(0).abs() > base.sub.lane(0).abs(),
             "sub_level modulation should increase sub contribution"
         );
         assert!(
-            modulated.noise.to_array()[0].abs() > base.noise.to_array()[0].abs(),
+            modulated.noise.lane(0).abs() > base.noise.lane(0).abs(),
             "noise_level modulation should increase noise contribution"
         );
 
@@ -1210,19 +1161,19 @@ mod tests {
         settle(&mut oscillators, 16);
 
         let mix_modulation = OscillatorModulation {
-            mix: WideF32::splat(1.0),
+            mix: VoicesVecF32::splat(1.0),
             ..Default::default()
         };
         let osc2_only = next(&mut oscillators, mix_modulation);
         assert!(
-            (osc2_only.audio.to_array()[0] - osc2_only.osc2.to_array()[0]).abs() < 1e-4,
+            (osc2_only.audio.lane(0) - osc2_only.osc2.lane(0)).abs() < 1e-4,
             "mix modulation should push output to osc2 only when sub and noise are off"
         );
     }
 
     #[test]
     fn note_on_resets_sub_only_when_osc1_note_reset() {
-        let frequency = WideF32::splat(220.0);
+        let frequency = VoicesVecF32::splat(220.0);
 
         let mut reference = Oscillators::new(SAMPLE_RATE);
         reference.set_sub_octave(1.0);
@@ -1230,7 +1181,7 @@ mod tests {
         reference.note_on(0, frequency);
         let phase_start = next(&mut reference, OscillatorModulation::default())
             .sub
-            .to_array()[0];
+            .lane(0);
 
         let mut with_reset = Oscillators::new(SAMPLE_RATE);
         with_reset.set_sub_octave(1.0);
@@ -1241,7 +1192,7 @@ mod tests {
         with_reset.note_on(0, frequency);
         let after_reset = next(&mut with_reset, OscillatorModulation::default())
             .sub
-            .to_array()[0];
+            .lane(0);
 
         let mut without_reset = Oscillators::new(SAMPLE_RATE);
         without_reset.set_sub_octave(1.0);
@@ -1252,7 +1203,7 @@ mod tests {
         without_reset.note_on(0, frequency);
         let after_continue = next(&mut without_reset, OscillatorModulation::default())
             .sub
-            .to_array()[0];
+            .lane(0);
 
         assert!(
             (after_reset - phase_start).abs() < 0.05,
@@ -1266,7 +1217,7 @@ mod tests {
 
     #[test]
     fn runtime_shape_modulation_matches_shape_param() {
-        let frequency = WideF32::splat(110.0);
+        let frequency = VoicesVecF32::splat(110.0);
         let period = (SAMPLE_RATE / 110.0).round() as usize;
 
         let positive_ratio = |shape_mod: f32, shape_modulation: f32| {
@@ -1276,14 +1227,14 @@ mod tests {
             oscillators.set_note_frequency(frequency);
 
             let modulation = OscillatorModulation {
-                osc1_shape: WideF32::splat(shape_modulation),
+                osc1_shape: VoicesVecF32::splat(shape_modulation),
                 ..Default::default()
             };
 
             let mut positive = 0usize;
             for _ in 0..period {
                 let output = next(&mut oscillators, modulation);
-                if output.osc1.to_array()[0] > 0.0 {
+                if output.osc1.lane(0) > 0.0 {
                     positive += 1;
                 }
             }
@@ -1307,7 +1258,7 @@ mod tests {
         for _ in 0..samples {
             let sample = next(oscillators, OscillatorModulation::default())
                 .osc1
-                .to_array()[0];
+                .lane(0);
             // Detect the falling zero crossing rather than assuming that a
             // band-limited edge completes within one sample.
             if prev > 0.0 && sample <= 0.0 && sample < prev - 0.1 {
@@ -1330,10 +1281,10 @@ mod tests {
         pitch.set_enabled(true);
 
         // 24-semitone glide from note 48 to note 72 (C3→C5).
-        pitch.note_on(0, [72.0; WideF32::LANES], Some(48.0), true);
+        pitch.note_on(0, [72.0; STAGE_VOICES], Some(48.0), true);
         oscillators.set_keyboard_pitch(pitch.semitones());
 
-        let freq_at_trigger = oscillators.osc1_frequency_hz().to_array()[0];
+        let freq_at_trigger = oscillators.osc1_frequency_hz().lane(0);
 
         // After one sample the frequency must change because the glide
         // increments the Q16.16 pitch tracker and update_control
@@ -1345,7 +1296,7 @@ mod tests {
             oscillators.render_audio(&mut ctx);
         };
         step(&mut oscillators, &mut pitch);
-        let freq_after_one = oscillators.osc1_frequency_hz().to_array()[0];
+        let freq_after_one = oscillators.osc1_frequency_hz().lane(0);
 
         assert_ne!(
             freq_after_one, freq_at_trigger,
@@ -1358,7 +1309,7 @@ mod tests {
         for _ in 0..100_000 {
             step(&mut oscillators, &mut pitch);
         }
-        let freq_after_many = oscillators.osc1_frequency_hz().to_array()[0];
+        let freq_after_many = oscillators.osc1_frequency_hz().lane(0);
 
         assert!(
             freq_after_many > freq_after_one,
@@ -1374,33 +1325,34 @@ mod tests {
 
     #[test]
     fn shape_modulation_is_applied_per_lane() {
-        if WideF32::LANES < 2 {
+        if STAGE_VOICES < 2 {
             return;
         }
         let period = (SAMPLE_RATE / 110.0).round() as usize;
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_osc1_waveform(Waveform::Pulse);
         oscillators.set_osc1_shape_mod(0.0);
-        oscillators.set_note_frequency(WideF32::splat(110.0));
+        oscillators.set_note_frequency(VoicesVecF32::splat(110.0));
 
         let modulation = OscillatorModulation {
-            osc1_shape: WideF32::new(core::array::from_fn(
-                |lane| {
-                    if lane == 0 { 0.0 } else { 0.9 }
-                },
-            )),
+            osc1_shape: VoicesVecF32::from_fn(|lane| if lane == 0 { 0.0 } else { 0.9 }),
             ..Default::default()
         };
 
-        let mut positive = [0usize; WideF32::LANES];
+        let mut positive = [0usize; STAGE_VOICES];
         for _ in 0..period {
             let output = next(&mut oscillators, modulation);
-            for (lane, sample) in output.osc1.to_array().into_iter().enumerate() {
+            for (lane, sample) in output
+                .osc1
+                .into_array::<STAGE_VOICES>()
+                .into_iter()
+                .enumerate()
+            {
                 positive[lane] += usize::from(sample > 0.0);
             }
         }
 
-        let second_lane = usize::from(WideF32::LANES > 1);
+        let second_lane = usize::from(STAGE_VOICES > 1);
         assert!(
             positive[second_lane] > positive[0] + period / 10,
             "lane 1 should follow its own shape modulation, got {positive:?} over {period}"
@@ -1412,7 +1364,7 @@ mod tests {
         let mut oscillators = Oscillators::new(SAMPLE_RATE);
         oscillators.set_slop(0.25);
         let modulation = OscillatorModulation {
-            slop: WideF32::splat(0.5),
+            slop: VoicesVecF32::splat(0.5),
             ..Default::default()
         };
         next(&mut oscillators, modulation);

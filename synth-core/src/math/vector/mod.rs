@@ -8,10 +8,12 @@
 mod aliases;
 mod array_reg;
 mod register;
+mod rows_of;
 mod vectorised;
 mod wide_f32;
 
 pub use aliases::{F32Reg, F32x16, I16Reg, I16x16, regs_for};
 pub use array_reg::ArrayReg;
 pub use register::{FloatRegister, IntRegister, Register};
+pub use rows_of::RowsOf;
 pub use vectorised::{VMask, Vectorised};

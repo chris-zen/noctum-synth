@@ -9,12 +9,12 @@ use core::ops::{Deref, DerefMut};
 use crate::{
     ParamId,
     dsp::{BandlimitingMethod, Waveform, WavetableSupportStatus},
-    math::WideF32,
     patch::LayerPatch,
     profiling::RenderContext,
 };
 
 use super::{
+    block_layout::VoicesVecF32,
     keyboard_pitch::KeyboardSemitones,
     oscillators::{OscillatorModulation, Oscillators, OscillatorsOutput},
 };
@@ -196,7 +196,11 @@ impl DerefMut for BlepEngine {
 
 #[cfg(feature = "osc-wavetable")]
 pub struct WavetableEngine {
-    section: Oscillators<crate::dsp::oscillator::wavetable::Wavetable>,
+    section: Oscillators<
+        crate::dsp::oscillator::wavetable::Wavetable<
+            { crate::voice::block_layout::STAGE_REGISTERS },
+        >,
+    >,
     bank: BankId,
 }
 
@@ -349,7 +353,7 @@ impl OscillatorEngines {
         selected!(self, params())
     }
 
-    pub fn osc1_frequency_hz(&self) -> WideF32 {
+    pub fn osc1_frequency_hz(&self) -> VoicesVecF32 {
         selected!(self, osc1_frequency_hz())
     }
 
@@ -383,11 +387,11 @@ impl OscillatorEngines {
         selected!(self, render_audio(context))
     }
 
-    pub fn set_note_frequency(&mut self, frequency: WideF32) {
+    pub fn set_note_frequency(&mut self, frequency: VoicesVecF32) {
         selected!(self, set_note_frequency(frequency));
     }
 
-    pub fn note_on(&mut self, lane: usize, frequency: WideF32) {
+    pub fn note_on(&mut self, lane: usize, frequency: VoicesVecF32) {
         selected!(self, note_on(lane, frequency));
     }
 
@@ -519,17 +523,18 @@ impl OscillatorPreview {
     pub fn set_frequency(&mut self, frequency_hz: f32) {
         self.frequency_hz = frequency_hz.max(0.0);
         self.engines
-            .set_note_frequency(WideF32::splat(self.frequency_hz));
+            .set_note_frequency(VoicesVecF32::splat(self.frequency_hz));
     }
 
     pub fn reset(&mut self) {
-        self.engines.note_on(0, WideF32::splat(self.frequency_hz));
+        self.engines
+            .note_on(0, VoicesVecF32::splat(self.frequency_hz));
     }
 
     pub fn next_sample(&mut self, context: &mut RenderContext<'_>) -> f32 {
         self.engines
             .update_control(None, &OscillatorModulation::default(), context);
-        self.engines.render_audio(context).audio.to_array()[0]
+        self.engines.render_audio(context).audio.lane(0)
     }
 
     pub fn wavetable_support_status(&self) -> WavetableSupportStatus {
@@ -544,7 +549,7 @@ mod tests {
     use super::{OscillatorEngineType, OscillatorEngines};
     use crate::{
         dsp::Waveform,
-        math::WideF32,
+        voice::block_layout::{STAGE_VOICES, VoicesVecF32},
         voice::oscillators::{OscillatorModulation, Oscillators},
     };
 
@@ -555,7 +560,7 @@ mod tests {
         let mut reference = OscillatorEngines::new(48_000.0);
         let mut context = crate::create_render_context!();
         for engine in [&mut owner, &mut reference] {
-            engine.set_note_frequency(WideF32::splat(220.0));
+            engine.set_note_frequency(VoicesVecF32::splat(220.0));
             engine.update_control(None, &OscillatorModulation::default(), &mut context);
         }
         owner.select(OscillatorEngineType::Wavetable);
@@ -583,14 +588,14 @@ mod tests {
         reference.set_osc2_shape_mod(0.67);
         reference.set_mix(0.41);
         reference.set_sub_octave(0.2);
-        reference.set_note_frequency(WideF32::splat(220.0));
+        reference.set_note_frequency(VoicesVecF32::splat(220.0));
         owner.set_osc1_waveform(Waveform::Saw);
         owner.set_osc2_waveform(Waveform::Pulse);
         owner.set_osc1_shape_mod(0.23);
         owner.set_osc2_shape_mod(0.67);
         owner.set_mix(0.41);
         owner.set_sub_octave(0.2);
-        owner.set_note_frequency(WideF32::splat(220.0));
+        owner.set_note_frequency(VoicesVecF32::splat(220.0));
 
         for _ in 0..512 {
             let mut reference_context = crate::create_render_context!();
@@ -608,12 +613,18 @@ mod tests {
                 owner.render_audio(&mut owner_context)
             };
             assert_eq!(
-                reference.audio.to_array().map(f32::to_bits),
-                owned.audio.to_array().map(f32::to_bits)
+                reference
+                    .audio
+                    .into_array::<STAGE_VOICES>()
+                    .map(f32::to_bits),
+                owned.audio.into_array::<STAGE_VOICES>().map(f32::to_bits)
             );
             assert_eq!(
-                reference.osc1.to_array().map(f32::to_bits),
-                owned.osc1.to_array().map(f32::to_bits)
+                reference
+                    .osc1
+                    .into_array::<STAGE_VOICES>()
+                    .map(f32::to_bits),
+                owned.osc1.into_array::<STAGE_VOICES>().map(f32::to_bits)
             );
         }
     }
@@ -623,8 +634,8 @@ mod tests {
     fn changing_blep_method_retains_the_engine_and_phase() {
         let mut reference = Oscillators::new(48_000.0);
         let mut owner = OscillatorEngines::new(48_000.0);
-        reference.set_note_frequency(WideF32::splat(220.0));
-        owner.set_note_frequency(WideF32::splat(220.0));
+        reference.set_note_frequency(VoicesVecF32::splat(220.0));
+        owner.set_note_frequency(VoicesVecF32::splat(220.0));
         for _ in 0..127 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
@@ -664,8 +675,11 @@ mod tests {
                 owner.render_audio(&mut owner_context)
             };
             assert_eq!(
-                expected.audio.to_array().map(f32::to_bits),
-                actual.audio.to_array().map(f32::to_bits),
+                expected
+                    .audio
+                    .into_array::<STAGE_VOICES>()
+                    .map(f32::to_bits),
+                actual.audio.into_array::<STAGE_VOICES>().map(f32::to_bits),
                 "BLEP method change discarded oscillator history"
             );
         }
@@ -678,7 +692,7 @@ mod tests {
             let mut owner = OscillatorEngines::new(96_000.0);
             owner.select(OscillatorEngineType::Wavetable);
             owner.set_osc1_waveform(Waveform::Pulse);
-            owner.set_note_frequency(WideF32::splat(220.0));
+            owner.set_note_frequency(VoicesVecF32::splat(220.0));
             owner
         }
 
@@ -727,8 +741,11 @@ mod tests {
                 changed.render_audio(&mut changed_context)
             };
             assert_eq!(
-                expected.audio.to_array().map(f32::to_bits),
-                actual.audio.to_array().map(f32::to_bits),
+                expected
+                    .audio
+                    .into_array::<STAGE_VOICES>()
+                    .map(f32::to_bits),
+                actual.audio.into_array::<STAGE_VOICES>().map(f32::to_bits),
                 "bank round trip discarded wavetable phase history"
             );
         }
@@ -740,7 +757,7 @@ mod tests {
         fn configured() -> OscillatorEngines {
             let mut owner = OscillatorEngines::new(48_000.0);
             owner.set_osc1_frequency_semitones(24.0);
-            owner.trigger_note(0, [[72.0; WideF32::LANES]; 2]);
+            owner.trigger_note(0, [[72.0; STAGE_VOICES]; 2]);
             owner
         }
 
@@ -791,8 +808,11 @@ mod tests {
             switched.render_audio(&mut switched_context)
         };
         assert_eq!(
-            expected.audio.to_array().map(f32::to_bits),
-            actual.audio.to_array().map(f32::to_bits),
+            expected
+                .audio
+                .into_array::<STAGE_VOICES>()
+                .map(f32::to_bits),
+            actual.audio.into_array::<STAGE_VOICES>().map(f32::to_bits),
             "select-away/select-back discarded retained BLEP history"
         );
     }
@@ -804,26 +824,26 @@ mod tests {
         owner.select(OscillatorEngineType::Wavetable);
         owner.set_osc1_frequency_semitones(24.0);
         owner.set_osc1_fine_tune_cents(37.0);
-        owner.set_note_frequency(WideF32::splat(crate::tuning::midi_to_hz(60)));
+        owner.set_note_frequency(VoicesVecF32::splat(crate::tuning::midi_to_hz(60)));
         let mut context = crate::create_render_context!();
         owner.update_control(None, &OscillatorModulation::default(), &mut context);
         let expected = crate::tuning::midi_to_hz(60) * libm::exp2f(0.37 / 12.0);
-        let actual = owner.osc1_frequency_hz().to_array()[0];
+        let actual = owner.osc1_frequency_hz().lane(0);
         assert!(
             (actual - expected).abs() < 0.02,
             "detuned frequency {actual}"
         );
 
-        owner.trigger_note(0, [[48.0; WideF32::LANES]; 2]);
+        owner.trigger_note(0, [[48.0; STAGE_VOICES]; 2]);
         owner.update_control(None, &OscillatorModulation::default(), &mut context);
-        let before = owner.osc1_frequency_hz().to_array()[0];
+        let before = owner.osc1_frequency_hz().lane(0);
         let mut context = crate::create_render_context!();
         owner.update_control(
-            Some([[72.0; WideF32::LANES]; 2]),
+            Some([[72.0; STAGE_VOICES]; 2]),
             &OscillatorModulation::default(),
             &mut context,
         );
-        assert!(owner.osc1_frequency_hz().to_array()[0] > before);
+        assert!(owner.osc1_frequency_hz().lane(0) > before);
     }
 
     #[cfg(feature = "osc-wavetable")]
@@ -854,8 +874,8 @@ mod tests {
             live.set_osc1_keyboard_on(true);
             live.set_osc1_waveform(Waveform::Pulse);
             live.set_osc1_shape_mod(0.63);
-            live.set_note_frequency(WideF32::splat(220.0));
-            live.note_on(0, WideF32::splat(220.0));
+            live.set_note_frequency(VoicesVecF32::splat(220.0));
+            live.note_on(0, VoicesVecF32::splat(220.0));
 
             for _ in 0..256 {
                 let mut preview_context = crate::create_render_context!();
@@ -865,7 +885,7 @@ mod tests {
                     live.render_audio(&mut live_context)
                 }
                 .audio
-                .to_array()[0];
+                .lane(0);
                 let actual = preview.next_sample(&mut preview_context);
                 assert_eq!(expected.to_bits(), actual.to_bits(), "rate={sample_rate}");
             }
@@ -1025,7 +1045,7 @@ mod tests {
             owner.set_osc1_waveform(Waveform::Saw);
             owner.set_osc2_enabled(false);
             owner.set_mix(0.0);
-            owner.set_note_frequency(WideF32::splat(220.0));
+            owner.set_note_frequency(VoicesVecF32::splat(220.0));
             owner
         }
 
@@ -1051,8 +1071,8 @@ mod tests {
                 );
                 prophet5.render_audio(&mut prophet5_context)
             };
-            maximum_difference = maximum_difference
-                .max((first.audio.to_array()[0] - second.audio.to_array()[0]).abs());
+            maximum_difference =
+                maximum_difference.max((first.audio.lane(0) - second.audio.lane(0)).abs());
         }
 
         assert!(maximum_difference > 1.0e-4);

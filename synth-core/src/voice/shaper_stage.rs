@@ -4,7 +4,7 @@ use crate::{
     math::WideF32,
     voice::{
         OscillatorsOutput,
-        block_layout::{STAGE_REGISTERS, VoicesVecF32, from_wide},
+        block_layout::{STAGE_REGISTERS, VoicesVecF32, from_wide, to_wide},
         pan::PanDrive,
     },
 };
@@ -75,8 +75,8 @@ impl ShaperStage {
         self.filter
             .set_self_oscillation_color_enabled(!oscillators.audio_source_active);
         let filtered = self.filter.process_drive(
-            oscillators.audio,
-            oscillators.osc1,
+            to_wide(oscillators.audio),
+            to_wide(oscillators.osc1),
             &drive.filter,
             self.sample_rate,
         );
