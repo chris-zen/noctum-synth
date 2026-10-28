@@ -9,9 +9,11 @@ use crate::{
         noise::WhiteNoise,
         oscillator::analog_oscillator::{AnalogOscillator, OscillatorStep},
         oscillator::analog_sub_oscillator::AnalogSubOscillator,
-        rng::seed_salt,
     },
-    math::{F32, WideF32},
+    math::{
+        F32, WideF32,
+        vector::{VMask, Vectorised},
+    },
     patch::{LayerPatch, OscillatorPatch},
     profiling::{RenderContext, RenderStage},
     voice::keyboard_pitch::{DEFAULT_NOTE_SEMITONES, KeyboardSemitones},
@@ -25,6 +27,23 @@ const OSC1_SEED_ROLE: usize = 0;
 const OSC2_SEED_ROLE: usize = 1;
 const NOISE_SEED_ROLE: usize = 2;
 
+/// One sample of a source, as `Oscillators` still reads it.
+struct SourceStep {
+    output: WideF32,
+    wrapped: WideF32,
+    subsample_offset: WideF32,
+}
+
+impl From<OscillatorStep<1>> for SourceStep {
+    fn from(step: OscillatorStep<1>) -> Self {
+        Self {
+            output: step.output.registers()[0],
+            wrapped: step.wrapped.masks()[0],
+            subsample_offset: step.subsample_offset.registers()[0],
+        }
+    }
+}
+
 trait VoiceOscillatorSource {
     fn set_waveform(&mut self, waveform: Waveform);
     fn set_shape_lanes(&mut self, shape: WideF32);
@@ -36,16 +55,17 @@ trait VoiceOscillatorSource {
     fn set_slop_lanes(&mut self, amount: WideF32);
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool);
     fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32);
-    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep;
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceStep;
 }
 
-impl VoiceOscillatorSource for AnalogOscillator {
+// One register until the oscillators are migrated to `Vectorised`.
+impl VoiceOscillatorSource for AnalogOscillator<1> {
     fn set_waveform(&mut self, waveform: Waveform) {
         self.set_waveform(waveform);
     }
 
     fn set_shape_lanes(&mut self, shape: WideF32) {
-        self.set_shape_lanes(shape);
+        self.set_shape_lanes(Vectorised::from_registers([shape]));
     }
 
     fn set_enabled(&mut self, enabled: bool) {
@@ -53,21 +73,21 @@ impl VoiceOscillatorSource for AnalogOscillator {
     }
 
     fn set_frequency(&mut self, frequency: WideF32) {
-        self.set_frequency(frequency);
+        self.set_frequency(Vectorised::from_registers([frequency]));
     }
 
     fn frequency_hz(&self) -> WideF32 {
-        self.frequency_hz()
+        self.frequency_hz().registers()[0]
     }
     fn phase_increment(&self) -> WideF32 {
-        self.phase_increment()
+        self.phase_increment().registers()[0]
     }
     fn update_control(&mut self, context: &mut RenderContext<'_>) {
         self.update_control(context);
     }
 
     fn set_slop_lanes(&mut self, amount: WideF32) {
-        self.set_slop_lanes(amount);
+        self.set_slop_lanes(Vectorised::from_registers([amount]));
     }
 
     fn trigger_lane(&mut self, lane: usize, reset_phase: bool) {
@@ -75,11 +95,14 @@ impl VoiceOscillatorSource for AnalogOscillator {
     }
 
     fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32) {
-        self.hard_sync_reset(reset, subsample_offset);
+        self.hard_sync_reset(
+            VMask::from_masks([reset]),
+            Vectorised::from_registers([subsample_offset]),
+        );
     }
 
-    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep {
-        self.render_audio(context)
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceStep {
+        self.render_audio(context).into()
     }
 }
 
@@ -123,16 +146,17 @@ impl VoiceOscillatorSource for Wavetable {
         self.hard_sync_reset(reset, subsample_offset);
     }
 
-    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep {
-        self.render_audio(context)
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceStep {
+        self.render_audio(context).into()
     }
 }
 
 /// Oscillator section for one voice block: two analog oscillators, sub, and noise.
-pub struct Oscillators<Source = AnalogOscillator> {
+pub struct Oscillators<Source = AnalogOscillator<1>> {
     osc1: Source,
     osc2: Source,
-    sub_osc: AnalogSubOscillator,
+    // One register until the oscillators are migrated to `Vectorised`.
+    sub_osc: AnalogSubOscillator<1>,
     // One register until the oscillators are migrated to `BlockF32`.
     noise: WhiteNoise<1>,
     requested: RequestedParams,
@@ -142,23 +166,18 @@ pub struct Oscillators<Source = AnalogOscillator> {
     keyboard_semitones: KeyboardSemitones,
 }
 
-impl Oscillators<AnalogOscillator> {
+impl Oscillators<AnalogOscillator<1>> {
     #[cfg(test)]
     pub fn new(sample_rate: f32) -> Self {
         Self::new_seeded(sample_rate, 0)
     }
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
+        let first_voice = block_index * WideF32::LANES;
         Self::with_sources(
-            AnalogOscillator::new_engine_seeded(
-                sample_rate,
-                seed_salt(block_index, OSC1_SEED_ROLE),
-            ),
-            AnalogOscillator::new_engine_seeded(
-                sample_rate,
-                seed_salt(block_index, OSC2_SEED_ROLE),
-            ),
-            WhiteNoise::new_seeded(block_index * WideF32::LANES, NOISE_SEED_ROLE),
+            AnalogOscillator::new_engine_seeded(sample_rate, first_voice, OSC1_SEED_ROLE),
+            AnalogOscillator::new_engine_seeded(sample_rate, first_voice, OSC2_SEED_ROLE),
+            WhiteNoise::new_seeded(first_voice, NOISE_SEED_ROLE),
         )
     }
 
@@ -175,10 +194,11 @@ impl Oscillators<Wavetable> {
         bank: crate::dsp::WavetableBank,
         block_index: usize,
     ) -> Self {
+        let first_voice = block_index * WideF32::LANES;
         Self::with_sources(
-            Wavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC1_SEED_ROLE)),
-            Wavetable::new_seeded(bank, sample_rate, seed_salt(block_index, OSC2_SEED_ROLE)),
-            WhiteNoise::new_seeded(block_index * WideF32::LANES, NOISE_SEED_ROLE),
+            Wavetable::new_seeded(bank, sample_rate, first_voice, OSC1_SEED_ROLE),
+            Wavetable::new_seeded(bank, sample_rate, first_voice, OSC2_SEED_ROLE),
+            WhiteNoise::new_seeded(first_voice, NOISE_SEED_ROLE),
         )
     }
 
@@ -595,7 +615,10 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         let sub = if self.applied.sub_level == WideF32::ZERO {
             WideF32::ZERO
         } else {
-            self.sub_osc.render_audio(self.osc1.phase_increment()) * self.applied.sub_level
+            self.sub_osc
+                .render_audio(Vectorised::from_registers([self.osc1.phase_increment()]))
+                .registers()[0]
+                * self.applied.sub_level
         };
         let noise = if self.applied.noise_level == WideF32::ZERO {
             WideF32::ZERO
@@ -1377,8 +1400,9 @@ mod tests {
             }
         }
 
+        let second_lane = usize::from(WideF32::LANES > 1);
         assert!(
-            positive[1] > positive[0] + period / 10,
+            positive[second_lane] > positive[0] + period / 10,
             "lane 1 should follow its own shape modulation, got {positive:?} over {period}"
         );
     }

@@ -11,7 +11,10 @@ use crate::{
         oscillator::blep::{table_blep_post_step_correction_lane, table_points_per_side_lane},
         oscillator::wavetable_bank::{WavetableBank, WavetableTableOscillator},
     },
-    math::WideF32,
+    math::{
+        WideF32,
+        vector::{VMask, Vectorised},
+    },
     profiling::{RenderContext, RenderStage},
 };
 
@@ -27,7 +30,8 @@ pub struct Wavetable {
     applied: AppliedParams,
     dirty: DirtyFlags,
     sample_rate: f32,
-    baseline: AnalogOscillator,
+    // One register until the wavetable is migrated to `Vectorised`.
+    baseline: AnalogOscillator<1>,
     measured: [WavetableTableOscillator; WideF32::LANES],
     measured_secondary: [WavetableTableOscillator; WideF32::LANES],
     measured_waveform_lanes: [bool; WideF32::LANES],
@@ -42,14 +46,19 @@ pub struct Wavetable {
 }
 
 impl Wavetable {
-    pub fn new_seeded(bank: WavetableBank, sample_rate: f32, seed_salt: u32) -> Self {
+    pub fn new_seeded(
+        bank: WavetableBank,
+        sample_rate: f32,
+        first_voice: usize,
+        role: usize,
+    ) -> Self {
         let requested = RequestedParams::new(bank);
         let mut source = Self {
             applied: AppliedParams::new(requested),
             requested,
             dirty: DirtyFlags::default(),
             sample_rate,
-            baseline: AnalogOscillator::new_engine_seeded(sample_rate, seed_salt),
+            baseline: AnalogOscillator::new_engine_seeded(sample_rate, first_voice, role),
             measured: core::array::from_fn(|_| WavetableTableOscillator::new(bank, sample_rate)),
             measured_secondary: core::array::from_fn(|_| {
                 WavetableTableOscillator::new(bank, sample_rate)
@@ -65,7 +74,7 @@ impl Wavetable {
             pitch_grid_dirty: false,
         };
         source.apply_waveform(requested.waveform);
-        source.update_measured_frequencies(source.baseline.frequency_hz(), true);
+        source.update_measured_frequencies(source.baseline_frequency_hz(), true);
         source
     }
 
@@ -82,7 +91,7 @@ impl Wavetable {
         if !self.dirty.any() {
             return;
         }
-        let previous = self.baseline.frequency_hz().to_array();
+        let previous = self.baseline_frequency_hz().to_array();
         let bank_changed = self.dirty.bank && !self.applied.bank.same_storage(self.requested.bank);
         let waveform_changed =
             self.dirty.waveform && self.applied.waveform != self.requested.waveform;
@@ -93,16 +102,19 @@ impl Wavetable {
             self.baseline.set_waveform(self.requested.waveform);
         }
         if self.dirty.shape {
-            self.baseline.set_shape_lanes(self.requested.shape);
+            self.baseline
+                .set_shape_lanes(Vectorised::from_registers([self.requested.shape]));
         }
         if self.dirty.gain {
             self.baseline.set_enabled(self.requested.enabled);
         }
         if slop_changed {
-            self.baseline.set_slop_lanes(self.requested.slop);
+            self.baseline
+                .set_slop_lanes(Vectorised::from_registers([self.requested.slop]));
         }
         if pitch_changed {
-            self.baseline.set_frequency(self.requested.frequency_hz);
+            self.baseline
+                .set_frequency(Vectorised::from_registers([self.requested.frequency_hz]));
         }
         self.baseline.update_control(context);
         crate::profiler_begin!(context, RenderStage::OscillatorControl);
@@ -125,7 +137,7 @@ impl Wavetable {
             self.apply_waveform(self.requested.waveform);
         }
         if pitch_changed || slop_changed || bank_changed || waveform_changed {
-            let next = self.baseline.frequency_hz().to_array();
+            let next = self.baseline_frequency_hz().to_array();
             let force_pitch_grid = previous
                 .iter()
                 .zip(next.iter())
@@ -135,7 +147,7 @@ impl Wavetable {
                 || bank_changed
                 || waveform_changed
                 || self.pitch_grid_refresh_countdown == 0;
-            self.update_measured_frequencies(self.baseline.frequency_hz(), refresh);
+            self.update_measured_frequencies(self.baseline_frequency_hz(), refresh);
             self.pitch_grid_dirty = !refresh;
             if refresh {
                 self.pitch_grid_refresh_countdown = PITCH_GRID_REFRESH_SAMPLES - 1;
@@ -150,7 +162,7 @@ impl Wavetable {
 
     /// Effective normalized phase increment, including the current drift.
     pub fn phase_increment(&self) -> WideF32 {
-        self.baseline.phase_increment()
+        self.baseline.phase_increment().registers()[0]
     }
 
     fn apply_waveform(&mut self, waveform: Waveform) {
@@ -169,7 +181,9 @@ impl Wavetable {
     }
 
     pub fn set_frequency(&mut self, frequency: WideF32) {
-        let frequency = sanitize_frequency(frequency, self.sample_rate);
+        let frequency =
+            sanitize_frequency(Vectorised::from_registers([frequency]), self.sample_rate)
+                .registers()[0];
         if self.requested.frequency_hz != frequency {
             self.requested.frequency_hz = frequency;
             self.dirty.pitch = true;
@@ -231,7 +245,11 @@ impl Wavetable {
     }
 
     pub fn frequency_hz(&self) -> WideF32 {
-        self.baseline.frequency_hz()
+        self.baseline_frequency_hz()
+    }
+
+    fn baseline_frequency_hz(&self) -> WideF32 {
+        self.baseline.frequency_hz().registers()[0]
     }
 
     pub fn support_status(&self) -> WavetableSupportStatus {
@@ -246,7 +264,10 @@ impl Wavetable {
     }
 
     pub fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32) {
-        self.baseline.hard_sync_reset(reset, subsample_offset);
+        self.baseline.hard_sync_reset(
+            VMask::from_masks([reset]),
+            Vectorised::from_registers([subsample_offset]),
+        );
         let reset = reset.to_array();
         let offsets = subsample_offset.to_array();
         for lane in 0..WideF32::LANES {
@@ -334,21 +355,21 @@ impl Wavetable {
         self.measured_lanes.iter().all(|enabled| *enabled)
     }
 
-    pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep {
+    pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep<1> {
         let mut step = self.baseline.render_audio(context);
         if self.slop_enabled {
-            self.update_measured_frequencies(self.baseline.frequency_hz(), false);
+            self.update_measured_frequencies(self.baseline_frequency_hz(), false);
             self.pitch_grid_dirty = true;
         }
         if self.pitch_grid_refresh_countdown > 0 {
             self.pitch_grid_refresh_countdown -= 1;
         }
         if self.pitch_grid_dirty && self.pitch_grid_refresh_countdown == 0 {
-            self.update_measured_frequencies(self.baseline.frequency_hz(), true);
+            self.update_measured_frequencies(self.baseline_frequency_hz(), true);
             self.pitch_grid_dirty = false;
             self.pitch_grid_refresh_countdown = PITCH_GRID_REFRESH_SAMPLES - 1;
         }
-        let mut output = step.output.to_array();
+        let mut output = step.output.registers()[0].to_array();
         let shapes = self.applied.shape.to_array();
         for lane in 0..WideF32::LANES {
             let sync_correction = self.take_sync_correction(lane);
@@ -390,7 +411,7 @@ impl Wavetable {
             }
         }
         self.sync_correction_index = (self.sync_correction_index + 1) % SYNC_BLEP_SAMPLES;
-        step.output = WideF32::new(output);
+        step.output = Vectorised::from_registers([WideF32::new(output)]);
         step
     }
 }
@@ -528,8 +549,8 @@ mod tests {
     #[test]
     fn pending_shape_and_cancelled_bank_edit_do_not_touch_pitch_or_phase() {
         let bank = ramp_measured_bank();
-        let mut source = Wavetable::new_seeded(bank, 48_000.0, 0);
-        let mut reference = Wavetable::new_seeded(bank, 48_000.0, 0);
+        let mut source = Wavetable::new_seeded(bank, 48_000.0, 0, 0);
+        let mut reference = Wavetable::new_seeded(bank, 48_000.0, 0, 0);
         let mut context = crate::create_render_context!();
         for oscillator in [&mut source, &mut reference] {
             oscillator.set_frequency(WideF32::splat(220.0));
@@ -564,11 +585,11 @@ mod tests {
 
     #[test]
     fn measured_live_source_renders_supported_lanes_and_falls_back_safely() {
-        let mut source = Wavetable::new_seeded(constant_measured_bank(), 48_000.0, 0);
+        let mut source = Wavetable::new_seeded(constant_measured_bank(), 48_000.0, 0, 0);
         source.set_waveform(Waveform::Triangle);
         source.set_frequency(WideF32::splat(220.0));
         let mut context = crate::create_render_context!();
-        let measured = render(&mut source, &mut context).output.to_array();
+        let measured = render(&mut source, &mut context).output.registers()[0].to_array();
         assert!(
             measured
                 .iter()
@@ -580,7 +601,7 @@ mod tests {
         source.set_waveform(Waveform::Pulse);
         source.set_shape_lanes(WideF32::splat(REV2_SHAPE_MOD_CENTER));
         let mut context = crate::create_render_context!();
-        let neutral_pulse = render(&mut source, &mut context).output.to_array();
+        let neutral_pulse = render(&mut source, &mut context).output.registers()[0].to_array();
         assert!(
             neutral_pulse
                 .iter()
@@ -588,7 +609,7 @@ mod tests {
         );
         source.set_shape_lanes(WideF32::splat(1.0));
         let mut context = crate::create_render_context!();
-        let narrow_pulse = render(&mut source, &mut context).output.to_array();
+        let narrow_pulse = render(&mut source, &mut context).output.registers()[0].to_array();
         assert!(
             narrow_pulse
                 .iter()
@@ -597,7 +618,7 @@ mod tests {
 
         source.set_waveform(Waveform::SawTri);
         let mut context = crate::create_render_context!();
-        let measured_saw_tri = render(&mut source, &mut context).output.to_array();
+        let measured_saw_tri = render(&mut source, &mut context).output.registers()[0].to_array();
         assert!(
             measured_saw_tri
                 .iter()
@@ -606,7 +627,7 @@ mod tests {
 
         source.set_frequency(WideF32::splat(4_000.0));
         let mut context = crate::create_render_context!();
-        let fallback = render(&mut source, &mut context).output.to_array();
+        let fallback = render(&mut source, &mut context).output.registers()[0].to_array();
         assert!(fallback.iter().all(|sample| sample.is_finite()));
         assert!(fallback.iter().any(|sample| *sample != 0.25));
     }
@@ -614,8 +635,8 @@ mod tests {
     #[test]
     fn measured_live_source_applies_slop_to_the_audible_phase() {
         let bank = ramp_measured_bank();
-        let mut stable = Wavetable::new_seeded(bank, 48_000.0, 0);
-        let mut sloppy = Wavetable::new_seeded(bank, 48_000.0, 0);
+        let mut stable = Wavetable::new_seeded(bank, 48_000.0, 0, 0);
+        let mut sloppy = Wavetable::new_seeded(bank, 48_000.0, 0, 0);
         for source in [&mut stable, &mut sloppy] {
             source.set_waveform(Waveform::Saw);
             source.set_frequency(WideF32::splat(220.0));
@@ -642,8 +663,10 @@ mod tests {
         for _ in 0..2_048 {
             let mut stable_context = crate::create_render_context!();
             let mut sloppy_context = crate::create_render_context!();
-            let stable_output = render(&mut stable, &mut stable_context).output.to_array();
-            let sloppy_output = render(&mut sloppy, &mut sloppy_context).output.to_array();
+            let stable_output =
+                render(&mut stable, &mut stable_context).output.registers()[0].to_array();
+            let sloppy_output =
+                render(&mut sloppy, &mut sloppy_context).output.registers()[0].to_array();
             for lane in 0..WideF32::LANES {
                 maximum_output_difference = maximum_output_difference
                     .max((stable_output[lane] - sloppy_output[lane]).abs());
@@ -657,7 +680,7 @@ mod tests {
 
     #[test]
     fn set_frequency_after_slop_init_does_not_defer_pitch_grid() {
-        let mut source = Wavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0);
+        let mut source = Wavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
         source.set_slop_lanes(WideF32::splat(0.0));
         source.set_waveform(Waveform::Saw);
         let before = source.measured[0].pitch_grid_refreshes_for_test();
@@ -674,7 +697,7 @@ mod tests {
         source.trigger_lane(0, true);
         let mut samples = [0.0; 20];
         for sample in &mut samples {
-            *sample = render(&mut source, &mut context).output.to_array()[0];
+            *sample = render(&mut source, &mut context).output.registers()[0].to_array()[0];
         }
         let max_jump = samples
             .windows(2)
@@ -688,7 +711,7 @@ mod tests {
 
     #[test]
     fn slop_updates_phase_increment_per_sample_but_pitch_grid_at_control_rate() {
-        let mut source = Wavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0);
+        let mut source = Wavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
         source.set_waveform(Waveform::Saw);
         source.set_frequency(WideF32::splat(220.0));
         source.set_slop_lanes(WideF32::splat(1.0));
@@ -701,7 +724,7 @@ mod tests {
             let _ = render(&mut source, &mut context);
             assert_eq!(
                 source.measured[0].frequency_hz_for_test().to_bits(),
-                source.baseline.frequency_hz().to_array()[0].to_bits(),
+                source.baseline_frequency_hz().to_array()[0].to_bits(),
                 "measured phase increment did not track the current slop frequency"
             );
         }
@@ -716,7 +739,7 @@ mod tests {
 
     #[test]
     fn glide_updates_mips_per_sample_but_pitch_grid_at_control_rate() {
-        let mut source = Wavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0);
+        let mut source = Wavetable::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
         source.set_waveform(Waveform::Saw);
         source.set_frequency(WideF32::splat(110.0));
         let mut context = crate::create_render_context!();
@@ -727,7 +750,7 @@ mod tests {
             let frequency = 110.0 * libm::exp2f(sample as f32 / 255.0);
             source.set_frequency(WideF32::splat(frequency));
             let mut context = crate::create_render_context!();
-            let output = render(&mut source, &mut context).output.to_array();
+            let output = render(&mut source, &mut context).output.registers()[0].to_array();
             assert!(output.iter().all(|value| value.is_finite()));
         }
 
@@ -738,7 +761,7 @@ mod tests {
             "pitch-grid search unexpectedly ran {refreshes} times for 256 glide samples"
         );
     }
-    fn render(source: &mut Wavetable, context: &mut RenderContext<'_>) -> OscillatorStep {
+    fn render(source: &mut Wavetable, context: &mut RenderContext<'_>) -> OscillatorStep<1> {
         source.update_control(context);
         source.render_audio(context)
     }

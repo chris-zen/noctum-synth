@@ -12,11 +12,6 @@ impl DspRng {
         }
     }
 
-    pub(crate) fn new_salted(state: u64, stream: u64, salt: u32) -> Self {
-        let scramble = seed_scramble(salt);
-        Self::new(state ^ scramble, stream ^ scramble.rotate_left(32))
-    }
-
     /// Generator for one random stream of one voice, see [`voice_seed`].
     pub(crate) fn for_voice(voice: usize, role: usize) -> Self {
         let seed = voice_seed(voice, role);
@@ -36,17 +31,6 @@ impl DspRng {
         let range = max - min + 1;
         min + (self.rng.next_u32() % range)
     }
-}
-
-pub(crate) const SEED_ROLES_PER_BLOCK: u32 = 8;
-
-pub(crate) fn seed_salt(block_index: usize, role: usize) -> u32 {
-    debug_assert!(role < SEED_ROLES_PER_BLOCK as usize);
-    block_index as u32 * SEED_ROLES_PER_BLOCK + role as u32
-}
-
-pub(crate) fn seed_scramble(salt: u32) -> u64 {
-    u64::from(salt).wrapping_mul(0x9e37_79b9_7f4a_7c15)
 }
 
 /// Initial state of the two-word white-noise generator of one voice.

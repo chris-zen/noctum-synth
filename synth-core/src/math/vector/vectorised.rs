@@ -390,7 +390,28 @@ impl<R: FloatRegister, const N: usize> Neg for Vectorised<R, N> {
 #[derive(Clone, Copy)]
 pub struct VMask<R: Register, const N: usize>([R::Mask; N]);
 
+impl<R: Register, const N: usize> core::fmt::Debug for VMask<R, N>
+where
+    R::Mask: core::fmt::Debug,
+{
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("VMask").field(&self.0).finish()
+    }
+}
+
 impl<R: Register, const N: usize> VMask<R, N> {
+    /// Builds a mask from one register mask per register.
+    #[inline]
+    pub const fn from_masks(masks: [R::Mask; N]) -> Self {
+        Self(masks)
+    }
+
+    /// The register masks, in register order.
+    #[inline]
+    pub fn masks(&self) -> &[R::Mask; N] {
+        &self.0
+    }
+
     /// Whether any element is set.
     #[inline]
     pub fn any(self) -> bool {
@@ -401,6 +422,21 @@ impl<R: Register, const N: usize> VMask<R, N> {
     #[inline]
     pub fn all(self) -> bool {
         self.0.into_iter().all(R::mask_all)
+    }
+}
+
+impl<R: FloatRegister, const N: usize> VMask<R, N> {
+    /// A mask with element `i` set where `f(i)` is true.
+    #[inline]
+    pub fn from_fn(mut f: impl FnMut(usize) -> bool) -> Self {
+        let flags = Vectorised::<R, N>::from_fn(|i| if f(i) { 1.0 } else { 0.0 });
+        flags.gt(Vectorised::ZERO)
+    }
+
+    /// Whether element `index` is set.
+    #[inline]
+    pub fn lane(self, index: usize) -> bool {
+        Vectorised::select(self, Vectorised::splat(1.0), Vectorised::ZERO).lane(index) != 0.0
     }
 }
 
@@ -430,6 +466,29 @@ mod tests {
             $check::<8, 2>();
             $check::<16, 1>();
         };
+    }
+
+    #[test]
+    fn masks_can_be_built_and_read_per_element() {
+        at_every_width!(check_mask_per_element);
+    }
+
+    fn check_mask_per_element<const N: usize, const L: usize>() {
+        type V<const N: usize, const L: usize> = Vectorised<ArrayReg<f32, L>, N>;
+        let mask = super::VMask::<ArrayReg<f32, L>, N>::from_fn(|i| i % 3 == 1);
+        for i in 0..V::<N, L>::LEN {
+            assert_eq!(mask.lane(i), i % 3 == 1);
+        }
+        let values = V::<N, L>::from_fn(|i| i as f32);
+        let picked = V::<N, L>::select(mask, values, V::<N, L>::splat(-1.0));
+        for i in 0..V::<N, L>::LEN {
+            assert_eq!(picked.lane(i), if i % 3 == 1 { i as f32 } else { -1.0 });
+        }
+        let rebuilt = super::VMask::<ArrayReg<f32, L>, N>::from_masks(*mask.masks());
+        assert_eq!(
+            rebuilt.lane(1.min(V::<N, L>::LEN - 1)),
+            mask.lane(1.min(V::<N, L>::LEN - 1))
+        );
     }
 
     #[test]

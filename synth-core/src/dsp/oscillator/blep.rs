@@ -1,8 +1,6 @@
-#[cfg(test)]
-use crate::wrap01;
 use crate::{
     dsp::oscillator::analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH},
-    math::WideF32,
+    math::{WideF32, vector::Vectorised},
 };
 
 // Pre-computed 4096-point Blackman-Harris BLEP table.
@@ -43,15 +41,51 @@ impl BandlimitingMethod {
     }
 }
 
+/// Pulse-edge state of every element of a vector of `N` registers.
 #[derive(Clone, Copy)]
-pub(crate) struct PulseBlepState {
+pub(crate) struct PulseBlepState<const N: usize> {
+    registers: [PulseBlepRegister; N],
+}
+
+impl<const N: usize> PulseBlepState<N> {
+    pub(crate) fn new(width: Vectorised<WideF32, N>) -> Self {
+        Self {
+            registers: core::array::from_fn(|register| {
+                PulseBlepRegister::new(width.registers()[register])
+            }),
+        }
+    }
+
+    pub(crate) fn set_width(&mut self, width: Vectorised<WideF32, N>) {
+        for (state, width) in self.registers.iter_mut().zip(width.registers()) {
+            state.set_width(*width);
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn width(&self) -> Vectorised<WideF32, N> {
+        Vectorised::from_registers(core::array::from_fn(|register| {
+            self.registers[register].width()
+        }))
+    }
+
+    pub(crate) fn set_phase_inc(&mut self, phase_inc: Vectorised<WideF32, N>) {
+        for (state, phase_inc) in self.registers.iter_mut().zip(phase_inc.registers()) {
+            state.set_phase_inc(*phase_inc);
+        }
+    }
+}
+
+/// Pulse-edge state of one register; the per-register kernels below work on it.
+#[derive(Clone, Copy)]
+struct PulseBlepRegister {
     width: WideF32,
     edge: WideF32,
     table_window: WideF32,
 }
 
-impl PulseBlepState {
-    pub(crate) fn new(width: WideF32) -> Self {
+impl PulseBlepRegister {
+    fn new(width: WideF32) -> Self {
         let width = clamp_pulse_width(width);
         Self {
             width,
@@ -60,27 +94,27 @@ impl PulseBlepState {
         }
     }
 
-    pub(crate) fn set_width(&mut self, width: WideF32) {
+    fn set_width(&mut self, width: WideF32) {
         self.width = clamp_pulse_width(width);
         self.edge = WideF32::splat(1.0) - self.width;
     }
 
     #[inline(always)]
-    pub(crate) fn width(&self) -> WideF32 {
+    fn width(&self) -> WideF32 {
         self.width
     }
 
-    pub(crate) fn set_phase_inc(&mut self, phase_inc: WideF32) {
+    fn set_phase_inc(&mut self, phase_inc: WideF32) {
         self.table_window = table_blep_windows(phase_inc);
     }
 }
 
-pub(crate) fn blep_pulse(
-    phi: WideF32,
-    dt: WideF32,
-    width: WideF32,
+pub(crate) fn blep_pulse<const N: usize>(
+    phi: Vectorised<WideF32, N>,
+    dt: Vectorised<WideF32, N>,
+    width: Vectorised<WideF32, N>,
     method: BandlimitingMethod,
-) -> WideF32 {
+) -> Vectorised<WideF32, N> {
     let mut state = PulseBlepState::new(width);
     if method == BandlimitingMethod::Blep {
         state.set_phase_inc(dt);
@@ -88,10 +122,26 @@ pub(crate) fn blep_pulse(
     blep_pulse_prepared(phi, dt, &state, method)
 }
 
-pub(crate) fn blep_pulse_prepared(
+pub(crate) fn blep_pulse_prepared<const N: usize>(
+    phi: Vectorised<WideF32, N>,
+    dt: Vectorised<WideF32, N>,
+    state: &PulseBlepState<N>,
+    method: BandlimitingMethod,
+) -> Vectorised<WideF32, N> {
+    Vectorised::from_registers(core::array::from_fn(|register| {
+        blep_pulse_prepared_register(
+            phi.registers()[register],
+            dt.registers()[register],
+            &state.registers[register],
+            method,
+        )
+    }))
+}
+
+fn blep_pulse_prepared_register(
     phi: WideF32,
     dt: WideF32,
-    state: &PulseBlepState,
+    state: &PulseBlepRegister,
     method: BandlimitingMethod,
 ) -> WideF32 {
     match method {
@@ -114,7 +164,7 @@ fn clamp_pulse_width(width: WideF32) -> WideF32 {
 /// avoids calculating two ramps that cancel. Callers keep `phi` in `[0, 1)`,
 /// so the width-shifted phase needs at most one subtraction to wrap.
 #[cfg(feature = "fast-math")]
-fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepState) -> WideF32 {
+fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let phase = phi.to_array();
     let phase_inc = dt.to_array();
     let pulse_width = state.width.to_array();
@@ -132,7 +182,7 @@ fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepState) -> WideF32 
 }
 
 #[cfg(not(feature = "fast-math"))]
-fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepState) -> WideF32 {
+fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let before_edge = phi.simd_lt(state.edge);
     let shifted_phase = before_edge.blend(phi + state.width, phi - state.edge);
     let phase = phi.to_array();
@@ -151,7 +201,7 @@ fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepState) -> WideF32 
 }
 
 #[cfg(feature = "fast-math")]
-fn table_blep_pulse(phi: WideF32, state: &PulseBlepState) -> WideF32 {
+fn table_blep_pulse(phi: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let phase = phi.to_array();
     let pulse_width = state.width.to_array();
     let pulse_edge = state.edge.to_array();
@@ -170,7 +220,7 @@ fn table_blep_pulse(phi: WideF32, state: &PulseBlepState) -> WideF32 {
 }
 
 #[cfg(not(feature = "fast-math"))]
-fn table_blep_pulse(phi: WideF32, state: &PulseBlepState) -> WideF32 {
+fn table_blep_pulse(phi: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let before_edge = phi.simd_lt(state.edge);
     let shifted_phase = before_edge.blend(phi + state.width, phi - state.edge);
     let phase = phi.to_array();
@@ -200,7 +250,17 @@ fn pulse_phases_lane(phase: f32, width: f32, edge: f32) -> (f32, f32) {
 }
 
 /// Evaluates a bandlimited saw at normalized phase `phi` and increment `dt`.
-pub fn blep_saw(phi: WideF32, dt: WideF32, method: BandlimitingMethod) -> WideF32 {
+pub fn blep_saw<const N: usize>(
+    phi: Vectorised<WideF32, N>,
+    dt: Vectorised<WideF32, N>,
+    method: BandlimitingMethod,
+) -> Vectorised<WideF32, N> {
+    Vectorised::from_registers(core::array::from_fn(|register| {
+        blep_saw_register(phi.registers()[register], dt.registers()[register], method)
+    }))
+}
+
+fn blep_saw_register(phi: WideF32, dt: WideF32, method: BandlimitingMethod) -> WideF32 {
     let one = WideF32::splat(1.0);
     let two = WideF32::splat(2.0);
     let mut out = phi * two - one;
@@ -366,28 +426,29 @@ fn blep_table_lookup(t: f32, left_side: bool) -> f32 {
 }
 
 #[cfg(test)]
-fn blep_pulse_reference(
-    phi: WideF32,
-    dt: WideF32,
-    width: WideF32,
+fn blep_pulse_reference<const N: usize>(
+    phi: Vectorised<WideF32, N>,
+    dt: Vectorised<WideF32, N>,
+    width: Vectorised<WideF32, N>,
     method: BandlimitingMethod,
-) -> WideF32 {
-    let one = WideF32::splat(1.0);
-    let half = WideF32::splat(0.5);
+) -> Vectorised<WideF32, N> {
+    let one = Vectorised::splat(1.0);
+    let half = Vectorised::splat(0.5);
     let width = width.clamp(
-        WideF32::splat(MIN_PULSE_WIDTH),
-        WideF32::splat(MAX_PULSE_WIDTH),
+        Vectorised::splat(MIN_PULSE_WIDTH),
+        Vectorised::splat(MAX_PULSE_WIDTH),
     );
     let saw1 = blep_saw(phi, dt, method);
-    let phi2 = wrap01(phi + width);
+    let phi2 = (phi + width).wrap01();
     let saw2 = blep_saw(phi2, dt, method);
     let out = half * saw1 - half * saw2;
-    out * WideF32::splat(2.0) + width * WideF32::splat(2.0) - one
+    out * Vectorised::splat(2.0) + width * Vectorised::splat(2.0) - one
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::math::testing::at_every_size;
 
     #[test]
     fn stable_method_ids_round_trip() {
@@ -399,6 +460,10 @@ mod tests {
 
     #[test]
     fn direct_pulse_matches_two_saw_reference() {
+        at_every_size!(check_direct_pulse_matches_two_saw_reference);
+    }
+
+    fn check_direct_pulse_matches_two_saw_reference<const N: usize>() {
         const WIDTHS: [f32; 4] = [0.01, 0.5, 0.745, 0.99];
         const PHASE_INCREMENTS: [f32; 12] = [
             0.0,
@@ -419,32 +484,54 @@ mod tests {
         for method in [BandlimitingMethod::PolyBlep, BandlimitingMethod::Blep] {
             for width in WIDTHS {
                 for phase_inc in PHASE_INCREMENTS {
-                    let dt = WideF32::splat(phase_inc);
-                    let width = WideF32::splat(width);
+                    let dt = Vectorised::<WideF32, N>::splat(phase_inc);
+                    let width = Vectorised::<WideF32, N>::splat(width);
                     for index in (0..4096).step_by(4) {
-                        let phases = WideF32::new(core::array::from_fn(|i| {
-                            [
-                                index as f32 / 4096.0,
-                                (index + 1) as f32 / 4096.0,
-                                (index + 2) as f32 / 4096.0,
-                                (index + 3) as f32 / 4096.0,
-                            ][i % 4]
-                        }));
-                        let expected = blep_pulse_reference(phases, dt, width, method).to_array();
-                        let actual = blep_pulse(phases, dt, width, method).to_array();
+                        let phases =
+                            Vectorised::<WideF32, N>::from_fn(|i| (index + i % 4) as f32 / 4096.0);
+                        let expected = blep_pulse_reference(phases, dt, width, method);
+                        let actual = blep_pulse(phases, dt, width, method);
 
-                        for lane in 0..WideF32::LANES {
-                            let error = (actual[lane] - expected[lane]).abs();
+                        for element in 0..Vectorised::<WideF32, N>::LEN {
+                            let error = (actual.lane(element) - expected.lane(element)).abs();
                             assert!(
                                 error <= MAX_ERROR,
                                 "method={method:?} width={} dt={phase_inc} phase={} expected={} actual={} error={error}",
-                                width.to_array()[lane],
-                                phases.to_array()[lane],
-                                expected[lane],
-                                actual[lane],
+                                width.lane(element),
+                                phases.lane(element),
+                                expected.lane(element),
+                                actual.lane(element),
                             );
                         }
                     }
+                }
+            }
+        }
+    }
+
+    /// Each element depends only on its own phase, increment and width, whatever
+    /// the register it sits in.
+    #[test]
+    fn elements_do_not_depend_on_their_neighbours() {
+        at_every_size!(check_elements_do_not_depend_on_their_neighbours);
+    }
+
+    fn check_elements_do_not_depend_on_their_neighbours<const N: usize>() {
+        type V<const N: usize> = Vectorised<WideF32, N>;
+        for method in [BandlimitingMethod::PolyBlep, BandlimitingMethod::Blep] {
+            for round in 0..64 {
+                let phase = V::<N>::from_fn(|i| ((round * 37 + i * 101) % 997) as f32 / 997.0);
+                let increment = V::<N>::from_fn(|i| 0.0005 * (1 + (round + i * 7) % 600) as f32);
+                let width = V::<N>::from_fn(|i| 0.05 + 0.9 * ((round + i * 5) % 17) as f32 / 17.0);
+                let together = blep_pulse(phase, increment, width, method);
+                let saw_together = blep_saw(phase, increment, method);
+                for element in 0..V::<N>::LEN {
+                    let alone = |value: V<N>| V::<1>::from_fn(|_| value.lane(element));
+                    let single =
+                        blep_pulse(alone(phase), alone(increment), alone(width), method).lane(0);
+                    assert_eq!(together.lane(element).to_bits(), single.to_bits());
+                    let saw_single = blep_saw(alone(phase), alone(increment), method).lane(0);
+                    assert_eq!(saw_together.lane(element).to_bits(), saw_single.to_bits());
                 }
             }
         }
