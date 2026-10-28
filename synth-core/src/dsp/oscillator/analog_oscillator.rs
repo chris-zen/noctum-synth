@@ -1,3 +1,4 @@
+use crate::math::vector::unrolled;
 use crate::{
     DEFAULT_SAMPLE_RATE, REV2_SHAPE_MOD_CENTER,
     dsp::{
@@ -64,9 +65,7 @@ type VecF32<const N: usize> = Vectorised<WideF32, N>;
 pub type LaneMask<const N: usize> = VMask<WideF32, N>;
 
 fn to_rows<const N: usize>(values: VecF32<N>) -> F32Rows<f32, N> {
-    F32Rows::from_rows(core::array::from_fn(|register| {
-        values.registers()[register].to_array()
-    }))
+    F32Rows::from_rows(unrolled(|register| values.registers()[register].to_array()))
 }
 
 fn from_rows<const N: usize>(rows: F32Rows<f32, N>) -> VecF32<N> {
@@ -716,11 +715,12 @@ pub fn wrap_subsample_offset<const N: usize>(
 /// Evaluates a band-limited triangle per element, correcting the two
 /// slope discontinuities with second-order polyBLAMP residuals.
 pub fn polyblamp2_triangle<const N: usize>(phi: VecF32<N>, dt: VecF32<N>) -> VecF32<N> {
-    Vectorised::from_registers(core::array::from_fn(|register| {
+    Vectorised::from_registers(unrolled(|register| {
         polyblamp2_triangle_register(phi.registers()[register], dt.registers()[register])
     }))
 }
 
+#[inline(always)]
 fn polyblamp2_triangle_register(phi: WideF32, dt: WideF32) -> WideF32 {
     #[cfg(feature = "fast-math")]
     {
@@ -808,6 +808,7 @@ fn naive_triangle<const N: usize>(phi: VecF32<N>) -> VecF32<N> {
     phi.map_registers(naive_triangle_register)
 }
 
+#[inline(always)]
 fn naive_triangle_register(phi: WideF32) -> WideF32 {
     WideF32::splat(1.0) - (phi - WideF32::splat(0.5)).abs() * WideF32::splat(4.0)
 }

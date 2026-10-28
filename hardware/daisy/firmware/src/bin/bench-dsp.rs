@@ -38,8 +38,11 @@ fn main() -> ! {
         "bench-dsp: core profiling must match audio-profiling; use a separate feature build"
     );
     let divisor = control_divisor();
+    // Compile-time input like the divisor: NOCTUM_BENCH_ICACHE=off measures the code without
+    // instruction-cache effects (the layout-independent cost).
+    let icache_off = matches!(option_env!("NOCTUM_BENCH_ICACHE"), Some("off"));
     defmt::info!(
-        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache=true dcache=false",
+        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache={} dcache=false",
         benchmark_mode(),
         PROFILING_ENABLED,
         divisor,
@@ -50,7 +53,8 @@ fn main() -> ! {
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
         MEASURED_BLOCKS,
-        BLOCK_CYCLE_BUDGET
+        BLOCK_CYCLE_BUDGET,
+        !icache_off
     );
     defmt::info!("initializing Daisy DSP benchmark");
 
@@ -58,7 +62,9 @@ fn main() -> ! {
     core.DCB.enable_trace();
     core.DWT.enable_cycle_counter();
     core.SCB.disable_dcache(&mut core.CPUID);
-    core.SCB.enable_icache();
+    if !icache_off {
+        core.SCB.enable_icache();
+    }
 
     let parts = Board::take().expect("Daisy board already initialized");
     let mut sdram = parts

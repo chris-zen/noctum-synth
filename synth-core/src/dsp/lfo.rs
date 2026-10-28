@@ -1,5 +1,6 @@
 //! Low-frequency oscillators for periodic modulation.
 
+use crate::math::vector::unrolled;
 use crate::{
     dsp::{parameter_smoother::WideParameterSmoother, rng::DspRng},
     math::{
@@ -246,7 +247,7 @@ impl<const N: usize> Lfo<N> {
         if self.waveform == LfoWaveform::SampleAndHold {
             let rng = &mut self.rng;
             let held = &self.sample_and_hold;
-            self.sample_and_hold = Vectorised::from_registers(core::array::from_fn(|register| {
+            self.sample_and_hold = Vectorised::from_registers(unrolled(|register| {
                 let next = next.registers()[register].to_array();
                 let mut held = held.registers()[register].to_array();
                 for lane in 0..WideF32::LANES {
@@ -261,7 +262,7 @@ impl<const N: usize> Lfo<N> {
 
     fn refresh_sample_and_hold(&mut self) {
         let rng = &mut self.rng;
-        self.sample_and_hold = Vectorised::from_registers(core::array::from_fn(|register| {
+        self.sample_and_hold = Vectorised::from_registers(unrolled(|register| {
             WideF32::new(core::array::from_fn(|lane| {
                 bipolar_random(&mut rng.row_mut(register)[lane])
             }))

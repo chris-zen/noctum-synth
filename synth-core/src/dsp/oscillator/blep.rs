@@ -1,3 +1,4 @@
+use crate::math::vector::unrolled;
 use crate::{
     dsp::oscillator::analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH},
     math::{WideF32, vector::Vectorised},
@@ -50,9 +51,7 @@ pub(crate) struct PulseBlepState<const N: usize> {
 impl<const N: usize> PulseBlepState<N> {
     pub(crate) fn new(width: Vectorised<WideF32, N>) -> Self {
         Self {
-            registers: core::array::from_fn(|register| {
-                PulseBlepRegister::new(width.registers()[register])
-            }),
+            registers: unrolled(|register| PulseBlepRegister::new(width.registers()[register])),
         }
     }
 
@@ -64,9 +63,7 @@ impl<const N: usize> PulseBlepState<N> {
 
     #[inline(always)]
     pub(crate) fn width(&self) -> Vectorised<WideF32, N> {
-        Vectorised::from_registers(core::array::from_fn(|register| {
-            self.registers[register].width()
-        }))
+        Vectorised::from_registers(unrolled(|register| self.registers[register].width()))
     }
 
     pub(crate) fn set_phase_inc(&mut self, phase_inc: Vectorised<WideF32, N>) {
@@ -128,7 +125,7 @@ pub(crate) fn blep_pulse_prepared<const N: usize>(
     state: &PulseBlepState<N>,
     method: BandlimitingMethod,
 ) -> Vectorised<WideF32, N> {
-    Vectorised::from_registers(core::array::from_fn(|register| {
+    Vectorised::from_registers(unrolled(|register| {
         blep_pulse_prepared_register(
             phi.registers()[register],
             dt.registers()[register],
@@ -138,6 +135,7 @@ pub(crate) fn blep_pulse_prepared<const N: usize>(
     }))
 }
 
+#[inline(always)]
 fn blep_pulse_prepared_register(
     phi: WideF32,
     dt: WideF32,
@@ -255,11 +253,12 @@ pub fn blep_saw<const N: usize>(
     dt: Vectorised<WideF32, N>,
     method: BandlimitingMethod,
 ) -> Vectorised<WideF32, N> {
-    Vectorised::from_registers(core::array::from_fn(|register| {
+    Vectorised::from_registers(unrolled(|register| {
         blep_saw_register(phi.registers()[register], dt.registers()[register], method)
     }))
 }
 
+#[inline(always)]
 fn blep_saw_register(phi: WideF32, dt: WideF32, method: BandlimitingMethod) -> WideF32 {
     let one = WideF32::splat(1.0);
     let two = WideF32::splat(2.0);

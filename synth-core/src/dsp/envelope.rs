@@ -1,3 +1,4 @@
+use crate::math::vector::unrolled;
 use crate::math::{
     F32, WideF32,
     vector::{F32Rows, Vectorised},
@@ -170,7 +171,7 @@ impl<const N: usize> DadsrEnvelope<N> {
     /// Advances every lane by one sample and returns the current envelope values.
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         let params = &self.params;
-        Vectorised::from_registers(core::array::from_fn(|register| {
+        Vectorised::from_registers(unrolled(|register| {
             let states = self.states.row_mut(register);
             WideF32::new(core::array::from_fn(|lane| states[lane].next(params)))
         }))

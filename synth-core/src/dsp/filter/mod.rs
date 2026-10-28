@@ -17,6 +17,7 @@ mod resonance_math;
 #[cfg(feature = "filter-scalar-feedback")]
 mod scalar_feedback_tpt;
 
+use crate::math::vector::unrolled;
 use crate::math::{WideF32, vector::Vectorised};
 
 #[cfg(feature = "filter-cascaded-svf")]
@@ -199,6 +200,142 @@ pub(crate) struct FilterFrame {
     pub self_oscillation_color_enabled: bool,
 }
 
+/// [`FilterFrame`] for a vector of `N` registers.
+///
+/// The per-element terms are vectors; the few decisions that depend on the lanes of
+/// one register stay per register.
+#[derive(Clone, Copy)]
+pub(crate) struct FilterBankFrame<const N: usize> {
+    pub input: Vectorised<WideF32, N>,
+    pub cutoff_hz: f32,
+    pub cutoff_mod_semitones: Vectorised<WideF32, N>,
+    pub cutoff_mod_uniform_semitones: [Option<f32>; N],
+    pub resonance_control: Vectorised<WideF32, N>,
+    pub shaped_resonance: Vectorised<WideF32, N>,
+    pub poles: u8,
+    pub oversampling: FilterOversampling,
+    pub sample_rate: f32,
+    pub static_cutoff: [bool; N],
+    pub coefficient_revision: [Option<u32>; N],
+    pub self_oscillation_color_enabled: bool,
+}
+
+impl<const N: usize> FilterBankFrame<N> {
+    /// The frame of one register.
+    #[inline(always)]
+    pub(crate) fn register(&self, register: usize) -> FilterFrame {
+        FilterFrame {
+            input: self.input.registers()[register],
+            cutoff_hz: self.cutoff_hz,
+            cutoff_mod_semitones: self.cutoff_mod_semitones.registers()[register],
+            cutoff_mod_uniform_semitones: self.cutoff_mod_uniform_semitones[register],
+            resonance_control: self.resonance_control.registers()[register],
+            shaped_resonance: self.shaped_resonance.registers()[register],
+            poles: self.poles,
+            oversampling: self.oversampling,
+            sample_rate: self.sample_rate,
+            static_cutoff: self.static_cutoff[register],
+            coefficient_revision: self.coefficient_revision[register],
+            self_oscillation_color_enabled: self.self_oscillation_color_enabled,
+        }
+    }
+
+    /// Whether `register` has the controls that decide the coefficient of `other`,
+    /// bit for bit (the input and the revision do not).
+    #[cfg(any(feature = "filter-all", feature = "filter-gain-limited"))]
+    #[inline(always)]
+    pub(crate) fn has_controls_of_register(&self, register: usize, other: usize) -> bool {
+        let same_option =
+            |a: Option<f32>, b: Option<f32>| a.map(f32::to_bits) == b.map(f32::to_bits);
+        let same_register = |a: WideF32, b: WideF32| {
+            a.to_array().map(f32::to_bits) == b.to_array().map(f32::to_bits)
+        };
+        self.static_cutoff[register] == self.static_cutoff[other]
+            && same_option(
+                self.cutoff_mod_uniform_semitones[register],
+                self.cutoff_mod_uniform_semitones[other],
+            )
+            && same_register(
+                self.cutoff_mod_semitones.registers()[register],
+                self.cutoff_mod_semitones.registers()[other],
+            )
+            && same_register(
+                self.resonance_control.registers()[register],
+                self.resonance_control.registers()[other],
+            )
+    }
+
+    /// The frame of a single register as a vector of one.
+    #[cfg(any(feature = "filter-all", feature = "filter-gain-limited"))]
+    #[inline(always)]
+    pub(crate) fn from_register(frame: FilterFrame) -> FilterBankFrame<1> {
+        FilterBankFrame {
+            input: Vectorised::from_registers([frame.input]),
+            cutoff_hz: frame.cutoff_hz,
+            cutoff_mod_semitones: Vectorised::from_registers([frame.cutoff_mod_semitones]),
+            cutoff_mod_uniform_semitones: [frame.cutoff_mod_uniform_semitones],
+            resonance_control: Vectorised::from_registers([frame.resonance_control]),
+            shaped_resonance: Vectorised::from_registers([frame.shaped_resonance]),
+            poles: frame.poles,
+            oversampling: frame.oversampling,
+            sample_rate: frame.sample_rate,
+            static_cutoff: [frame.static_cutoff],
+            coefficient_revision: [frame.coefficient_revision],
+            self_oscillation_color_enabled: frame.self_oscillation_color_enabled,
+        }
+    }
+}
+
+/// A filter model that runs a vector of `N` registers.
+pub(crate) trait BankModel<const N: usize> {
+    #[cfg(test)]
+    fn reset_lane(&mut self, lane: usize);
+    fn invalidate_coefficients(&mut self);
+    fn clear_oversampling_state(&mut self);
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N>;
+}
+
+/// A register-wide model run once per register, for the models that are not
+/// written over the whole vector.
+#[cfg_attr(
+    all(not(feature = "filter-all"), feature = "filter-gain-limited"),
+    allow(dead_code)
+)]
+pub(crate) struct PerRegister<M, const N: usize>([M; N]);
+
+impl<M: Default, const N: usize> Default for PerRegister<M, N> {
+    fn default() -> Self {
+        Self(core::array::from_fn(|_| M::default()))
+    }
+}
+
+impl<M: FilterAlgorithm, const N: usize> BankModel<N> for PerRegister<M, N> {
+    #[cfg(test)]
+    fn reset_lane(&mut self, lane: usize) {
+        let register = lane / WideF32::LANES;
+        self.0[register].reset_lane(lane - register * WideF32::LANES);
+    }
+
+    fn invalidate_coefficients(&mut self) {
+        for model in &mut self.0 {
+            model.invalidate_coefficients();
+        }
+    }
+
+    fn clear_oversampling_state(&mut self) {
+        for model in &mut self.0 {
+            model.clear_oversampling_state();
+        }
+    }
+
+    #[inline(always)]
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N> {
+        Vectorised::from_registers(unrolled(|register| {
+            self.0[register].process(frame.register(register))
+        }))
+    }
+}
+
 pub(crate) trait FilterAlgorithm {
     fn reset(&mut self);
     fn reset_lane(&mut self, lane: usize);
@@ -213,7 +350,7 @@ pub(crate) trait FilterAlgorithm {
 enum FilterAlgorithmState {
     DistributedNewtonTpt(DistributedNewtonTpt),
     ScalarFeedbackTpt(ScalarFeedbackTpt),
-    GainLimitedTpt(GainLimitedTpt),
+    GainLimitedTpt(GainLimitedTpt<1>),
     HuovilainenLadder(HuovilainenLadder),
     CascadedTptSvf(CascadedTptSvf),
 }
@@ -260,32 +397,32 @@ impl FilterAlgorithmState {
     }
 
     fn reset(&mut self) {
-        with_filter_algorithm_mut!(self, algorithm => algorithm.reset())
+        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::reset(algorithm))
     }
 
     fn reset_lane(&mut self, lane: usize) {
-        with_filter_algorithm_mut!(self, algorithm => algorithm.reset_lane(lane))
+        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::reset_lane(algorithm, lane))
     }
 
     fn invalidate_coefficients(&mut self) {
-        with_filter_algorithm_mut!(self, algorithm => algorithm.invalidate_coefficients())
+        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::invalidate_coefficients(algorithm))
     }
 
     fn clear_oversampling_state(&mut self) {
-        with_filter_algorithm_mut!(self, algorithm => algorithm.clear_oversampling_state())
+        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::clear_oversampling_state(algorithm))
     }
 
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
-        with_filter_algorithm_mut!(self, algorithm => algorithm.set_self_osc_pitch_tuning_cents(cents))
+        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::set_self_osc_pitch_tuning_cents(algorithm, cents))
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {
-        with_filter_algorithm!(self, algorithm => algorithm.self_osc_pitch_tuning_cents())
+        with_filter_algorithm!(self, algorithm => FilterAlgorithm::self_osc_pitch_tuning_cents(algorithm))
     }
 
     #[inline(always)]
     fn process(&mut self, frame: FilterFrame) -> WideF32 {
-        with_filter_algorithm_mut!(self, algorithm => algorithm.process(frame))
+        with_filter_algorithm_mut!(self, algorithm => FilterAlgorithm::process(algorithm, frame))
     }
 }
 
@@ -349,7 +486,7 @@ struct FilterAlgorithmState(DistributedNewtonTpt);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-scalar-feedback"))]
 struct FilterAlgorithmState(ScalarFeedbackTpt);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-gain-limited"))]
-struct FilterAlgorithmState(GainLimitedTpt);
+struct FilterAlgorithmState(GainLimitedTpt<1>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-huovilainen"))]
 struct FilterAlgorithmState(HuovilainenLadder);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
@@ -403,32 +540,146 @@ impl FilterAlgorithmState {
     }
 
     fn reset(&mut self) {
-        self.0.reset();
+        FilterAlgorithm::reset(&mut self.0);
     }
 
     fn reset_lane(&mut self, lane: usize) {
-        self.0.reset_lane(lane);
+        FilterAlgorithm::reset_lane(&mut self.0, lane);
     }
 
     fn invalidate_coefficients(&mut self) {
-        self.0.invalidate_coefficients();
+        FilterAlgorithm::invalidate_coefficients(&mut self.0);
     }
 
     fn clear_oversampling_state(&mut self) {
-        self.0.clear_oversampling_state();
+        FilterAlgorithm::clear_oversampling_state(&mut self.0);
     }
 
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
-        self.0.set_self_osc_pitch_tuning_cents(cents);
+        FilterAlgorithm::set_self_osc_pitch_tuning_cents(&mut self.0, cents);
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {
-        self.0.self_osc_pitch_tuning_cents()
+        FilterAlgorithm::self_osc_pitch_tuning_cents(&self.0)
     }
 
     #[inline(always)]
     fn process(&mut self, frame: FilterFrame) -> WideF32 {
-        self.0.process(frame)
+        FilterAlgorithm::process(&mut self.0, frame)
+    }
+}
+
+#[cfg(feature = "filter-all")]
+enum BankAlgorithmState<const N: usize> {
+    DistributedNewtonTpt(PerRegister<DistributedNewtonTpt, N>),
+    ScalarFeedbackTpt(PerRegister<ScalarFeedbackTpt, N>),
+    GainLimitedTpt(GainLimitedTpt<N>),
+    HuovilainenLadder(PerRegister<HuovilainenLadder, N>),
+    CascadedTptSvf(PerRegister<CascadedTptSvf, N>),
+}
+
+#[cfg(feature = "filter-all")]
+macro_rules! with_bank_model {
+    ($state:expr, $model:ident => $body:expr) => {
+        match $state {
+            BankAlgorithmState::DistributedNewtonTpt($model) => $body,
+            BankAlgorithmState::ScalarFeedbackTpt($model) => $body,
+            BankAlgorithmState::GainLimitedTpt($model) => $body,
+            BankAlgorithmState::HuovilainenLadder($model) => $body,
+            BankAlgorithmState::CascadedTptSvf($model) => $body,
+        }
+    };
+}
+
+#[cfg(feature = "filter-all")]
+impl<const N: usize> BankAlgorithmState<N> {
+    fn new(filter_type: FilterType) -> Self {
+        match filter_type {
+            FilterType::PassThrough => Self::DistributedNewtonTpt(PerRegister::default()),
+            FilterType::ScalarFeedbackTpt => Self::ScalarFeedbackTpt(PerRegister::default()),
+            FilterType::GainLimitedTpt => Self::GainLimitedTpt(GainLimitedTpt::default()),
+            FilterType::HuovilainenLadder => Self::HuovilainenLadder(PerRegister::default()),
+            FilterType::CascadedTptSvf => Self::CascadedTptSvf(PerRegister::default()),
+            FilterType::DistributedNewtonTpt => Self::DistributedNewtonTpt(PerRegister::default()),
+        }
+    }
+
+    #[cfg(test)]
+    fn reset_lane(&mut self, lane: usize) {
+        with_bank_model!(self, model => BankModel::<N>::reset_lane(model, lane))
+    }
+
+    fn invalidate_coefficients(&mut self) {
+        with_bank_model!(self, model => BankModel::<N>::invalidate_coefficients(model))
+    }
+
+    fn clear_oversampling_state(&mut self) {
+        with_bank_model!(self, model => BankModel::<N>::clear_oversampling_state(model))
+    }
+
+    #[inline(always)]
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N> {
+        with_bank_model!(self, model => BankModel::<N>::process_bank(model, frame))
+    }
+}
+
+#[cfg(all(not(feature = "filter-all"), feature = "filter-distributed-newton"))]
+struct BankAlgorithmState<const N: usize>(PerRegister<DistributedNewtonTpt, N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-scalar-feedback"))]
+struct BankAlgorithmState<const N: usize>(PerRegister<ScalarFeedbackTpt, N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-gain-limited"))]
+struct BankAlgorithmState<const N: usize>(GainLimitedTpt<N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-huovilainen"))]
+struct BankAlgorithmState<const N: usize>(PerRegister<HuovilainenLadder, N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
+struct BankAlgorithmState<const N: usize>(PerRegister<CascadedTptSvf, N>);
+#[cfg(all(
+    not(feature = "filter-all"),
+    feature = "filter-pass-through",
+    not(feature = "filter-distributed-newton"),
+    not(feature = "filter-scalar-feedback"),
+    not(feature = "filter-gain-limited"),
+    not(feature = "filter-huovilainen"),
+    not(feature = "filter-cascaded-svf"),
+))]
+struct BankAlgorithmState<const N: usize>(PerRegister<PassThroughAlgorithm, N>);
+
+#[cfg(not(feature = "filter-all"))]
+impl<const N: usize> BankAlgorithmState<N> {
+    fn new(filter_type: FilterType) -> Self {
+        match filter_type {
+            #[cfg(feature = "filter-distributed-newton")]
+            FilterType::DistributedNewtonTpt => Self(Default::default()),
+            #[cfg(feature = "filter-scalar-feedback")]
+            FilterType::ScalarFeedbackTpt => Self(Default::default()),
+            #[cfg(feature = "filter-gain-limited")]
+            FilterType::GainLimitedTpt => Self(Default::default()),
+            #[cfg(feature = "filter-huovilainen")]
+            FilterType::HuovilainenLadder => Self(Default::default()),
+            #[cfg(feature = "filter-cascaded-svf")]
+            FilterType::CascadedTptSvf => Self(Default::default()),
+            #[cfg(feature = "filter-pass-through")]
+            FilterType::PassThrough => Self(Default::default()),
+            _ => panic!("filter model not enabled in this build"),
+        }
+    }
+
+    #[cfg(test)]
+    fn reset_lane(&mut self, lane: usize) {
+        BankModel::<N>::reset_lane(&mut self.0, lane);
+    }
+
+    fn invalidate_coefficients(&mut self) {
+        BankModel::<N>::invalidate_coefficients(&mut self.0);
+    }
+
+    fn clear_oversampling_state(&mut self) {
+        BankModel::<N>::clear_oversampling_state(&mut self.0);
+    }
+
+    #[inline(always)]
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> Vectorised<WideF32, N> {
+        BankModel::<N>::process_bank(&mut self.0, frame)
     }
 }
 
@@ -543,12 +794,6 @@ impl Filter {
         self.oversampling
     }
 
-    /// Restricts post-filter harmonic color to autonomous self-oscillation.
-    /// Fundamental resonance gain is independent of this policy flag.
-    pub(crate) fn set_self_oscillation_color_enabled(&mut self, enabled: bool) {
-        self.self_oscillation_color_enabled = enabled;
-    }
-
     pub fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.algorithm.set_self_osc_pitch_tuning_cents(cents);
     }
@@ -658,52 +903,67 @@ impl Filter {
     }
 }
 
-/// One [`Filter`] per register of a vector of `N` registers.
+/// The filter of a vector of `N` registers.
 ///
-/// Each register keeps its own model state, so an element sounds the same
-/// whichever register it sits in. Settings changes are broadcast.
+/// What the registers share (model, settings, poles, oversampling) is stored and
+/// updated once; each register keeps only its own model state, so an element sounds
+/// the same whichever register it sits in. Settings changes are broadcast.
 pub(crate) struct FilterBank<const N: usize> {
-    registers: [Filter; N],
+    filter_type: FilterType,
+    settings: FilterSettings,
+    poles: u8,
+    oversampling: FilterOversampling,
+    self_oscillation_color_enabled: bool,
+    algorithm: BankAlgorithmState<N>,
 }
 
 impl<const N: usize> Default for FilterBank<N> {
     fn default() -> Self {
+        let filter_type = available_filter_type(FilterType::default());
         Self {
-            registers: core::array::from_fn(|_| Filter::default()),
+            filter_type,
+            settings: FilterSettings::new(),
+            poles: 4,
+            oversampling: FilterOversampling::Auto,
+            self_oscillation_color_enabled: true,
+            algorithm: BankAlgorithmState::new(filter_type),
         }
     }
 }
 
 impl<const N: usize> FilterBank<N> {
     pub(crate) fn set_filter_type(&mut self, filter_type: FilterType) {
-        for filter in &mut self.registers {
-            filter.set_filter_type(filter_type);
+        let filter_type = available_filter_type(filter_type);
+        if self.filter_type == filter_type {
+            return;
         }
+        self.filter_type = filter_type;
+        self.algorithm = BankAlgorithmState::new(filter_type);
     }
 
     pub(crate) fn set_poles(&mut self, poles: u8) {
-        for filter in &mut self.registers {
-            filter.set_poles(poles);
+        let poles = if poles <= 2 { 2 } else { 4 };
+        if self.poles != poles {
+            self.poles = poles;
+            self.algorithm.invalidate_coefficients();
         }
     }
 
     pub(crate) fn set_oversampling(&mut self, oversampling: FilterOversampling) {
-        for filter in &mut self.registers {
-            filter.set_oversampling(oversampling);
+        if self.oversampling != oversampling {
+            self.oversampling = oversampling;
+            self.algorithm.clear_oversampling_state();
         }
     }
 
     pub(crate) fn set_self_oscillation_color_enabled(&mut self, enabled: bool) {
-        for filter in &mut self.registers {
-            filter.set_self_oscillation_color_enabled(enabled);
-        }
+        self.self_oscillation_color_enabled = enabled;
     }
 
     /// Clears the state of one element (`lane` counts across the registers).
     #[cfg(test)]
     pub(crate) fn reset_lane(&mut self, lane: usize) {
-        let register = lane / WideF32::LANES;
-        self.registers[register].reset_lane(lane - register * WideF32::LANES);
+        self.algorithm.reset_lane(lane);
     }
 
     pub(crate) fn process_drive(
@@ -713,14 +973,33 @@ impl<const N: usize> FilterBank<N> {
         drive: &FilterBankDrive<N>,
         sample_rate: f32,
     ) -> Vectorised<WideF32, N> {
-        Vectorised::from_registers(core::array::from_fn(|register| {
-            self.registers[register].process_drive(
-                input.registers()[register],
-                osc1_audio.registers()[register],
-                &drive.registers()[register],
-                sample_rate,
-            )
-        }))
+        #[cfg(feature = "filter-pass-through")]
+        if self.filter_type == FilterType::PassThrough {
+            return input;
+        }
+
+        if drive.settings.cutoff() != self.settings.cutoff() {
+            self.algorithm.invalidate_coefficients();
+        }
+        self.settings = drive.settings;
+
+        let frame = FilterBankFrame {
+            input,
+            cutoff_hz: self.settings.cutoff(),
+            cutoff_mod_semitones: Vectorised::from_registers(unrolled(|register| {
+                drive.cutoff_mod_semitones(register, osc1_audio.registers()[register])
+            })),
+            cutoff_mod_uniform_semitones: drive.route_uniform_semitones,
+            resonance_control: drive.resonance_control,
+            shaped_resonance: drive.shaped_resonance,
+            poles: self.poles,
+            oversampling: self.oversampling,
+            sample_rate,
+            static_cutoff: drive.static_cutoff,
+            coefficient_revision: drive.revision,
+            self_oscillation_color_enabled: self.self_oscillation_color_enabled,
+        };
+        self.algorithm.process_bank(&frame)
     }
 }
 
@@ -2693,7 +2972,7 @@ mod tests {
     fn runtime_wrapper_stays_no_larger_than_the_legacy_filter() {
         assert!(core::mem::size_of::<DistributedNewtonTpt>() <= 160);
         assert!(core::mem::size_of::<ScalarFeedbackTpt>() <= 160);
-        assert!(core::mem::size_of::<GainLimitedTpt>() <= 160);
+        assert!(core::mem::size_of::<GainLimitedTpt<1>>() <= 160);
         assert!(core::mem::size_of::<HuovilainenLadder>() <= 208);
         assert!(core::mem::size_of::<CascadedTptSvf>() <= 320);
         assert!(core::mem::size_of::<Filter>() <= 384);
@@ -2764,16 +3043,34 @@ mod bank_tests {
     }
 
     fn check_grouping_independence<const N: usize>() {
+        let models: &[FilterType] = if cfg!(feature = "filter-all") {
+            &FilterType::ALL
+        } else {
+            &[FilterType::default()]
+        };
+        for &filter_type in models {
+            if !filter_type.is_implemented() {
+                continue;
+            }
+            for (resonance, poles) in [(0.55, 4), (0.97, 4), (0.4, 2)] {
+                check_grouping_of_model::<N>(filter_type, resonance, poles);
+            }
+        }
+    }
+
+    fn check_grouping_of_model<const N: usize>(filter_type: FilterType, resonance: f32, poles: u8) {
         let mut settings = FilterSettings::new();
         settings.set_cutoff(1_200.0);
-        settings.set_resonance(0.55);
+        settings.set_resonance(resonance);
         settings.set_key_track(1.0);
         settings.set_audio_mod(0.1);
         let mut together = FilterBank::<N>::default();
         let mut alone: [FilterBank<1>; N] = core::array::from_fn(|_| FilterBank::default());
-        together.set_poles(4);
+        together.set_filter_type(filter_type);
+        together.set_poles(poles);
         for bank in &mut alone {
-            bank.set_poles(4);
+            bank.set_filter_type(filter_type);
+            bank.set_poles(poles);
         }
         for step in 0..400 {
             if step == 200 {
@@ -2824,7 +3121,8 @@ mod bank_tests {
         // A register without audio-rate terms gets the revision, the others none.
         let mut revised = drive;
         revised.set_revision(7);
-        for (register, drive) in revised.registers().iter().enumerate() {
+        for register in 0..N {
+            let drive = revised.register(register);
             let audio = drive.has_audio_rate_terms();
             assert_eq!(drive.revision, (!audio).then_some(7), "register {register}");
         }

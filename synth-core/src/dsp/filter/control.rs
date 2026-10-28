@@ -1,3 +1,4 @@
+use crate::math::vector::unrolled;
 use crate::math::{WideF32, vector::Vectorised};
 
 use super::{
@@ -135,24 +136,12 @@ pub(crate) struct FilterDrive {
 }
 
 impl FilterDrive {
-    pub(crate) const fn new() -> Self {
-        Self {
-            settings: FilterSettings::new(),
-            key_env_semitones: WideF32::ZERO,
-            route_semitones: WideF32::ZERO,
-            route_uniform_semitones: Some(0.0),
-            resonance_control: WideF32::ZERO,
-            shaped_resonance: WideF32::ZERO,
-            audio_mod_amount: WideF32::ZERO,
-            static_cutoff: true,
-            revision: None,
-        }
-    }
-
+    #[cfg(test)]
     pub(crate) fn has_audio_rate_terms(&self) -> bool {
         self.audio_mod_amount != WideF32::ZERO
     }
 
+    #[cfg(test)]
     pub(crate) fn cutoff_hz(&self) -> WideF32 {
         let semitones = self.key_env_semitones + self.route_semitones;
         (WideF32::splat(self.settings.cutoff()) * (semitones * WideF32::splat(1.0 / 12.0)).exp2())
@@ -186,6 +175,7 @@ pub(crate) struct FilterBankModulation<const N: usize> {
 
 impl<const N: usize> FilterBankModulation<N> {
     /// The modulation of one register.
+    #[cfg(test)]
     pub(crate) fn register(&self, register: usize) -> FilterModulation {
         FilterModulation {
             note: self.note.registers()[register],
@@ -203,46 +193,157 @@ impl<const N: usize> FilterBankModulation<N> {
 
 impl FilterSettings {
     /// Resolves the controls of every register of a vector.
+    ///
+    /// The same arithmetic as [`Self::resolve`], written once over the whole vector
+    /// (the registers' operations sit next to each other in the generated code); only
+    /// the decisions that depend on the lanes of one register stay per register.
     pub(crate) fn resolve_bank<const N: usize>(
         &self,
         modulation: &FilterBankModulation<N>,
     ) -> FilterBankDrive<N> {
-        FilterBankDrive(core::array::from_fn(|register| {
-            self.resolve(&modulation.register(register))
-        }))
+        type V<const N: usize> = Vectorised<WideF32, N>;
+        let zero = V::<N>::ZERO;
+        let one = V::<N>::splat(1.0);
+        let resonance_control =
+            (V::<N>::splat(self.resonance) + modulation.resonance_mod).clamp(zero, one);
+        let shaped_resonance = V::<N>::from_registers(unrolled(|register| {
+            if modulation.resonance_mod.registers()[register] == WideF32::ZERO {
+                WideF32::splat(self.shaped_resonance)
+            } else {
+                shape_resonance_control(resonance_control.registers()[register])
+            }
+        }));
+        let key_semitones = (modulation.note - V::<N>::splat(KEY_TRACK_REFERENCE_NOTE))
+            * V::<N>::splat(self.key_track);
+        let effective_env_amount = modulation.env_amount
+            + modulation.velocity.clamp(zero, one) * V::<N>::splat(modulation.env_velocity_amount);
+        let env_semitones = modulation.filter_env.clamp(zero, one)
+            * effective_env_amount
+            * V::<N>::splat(ENV_DEPTH_SEMITONES);
+        let audio_mod_amount =
+            (V::<N>::splat(self.audio_mod) + modulation.audio_mod).clamp(zero, one);
+        let key_env_semitones = key_semitones + env_semitones;
+        let envelope_free = |register: usize| {
+            self.key_track == 0.0
+                && modulation.env_amount.registers()[register] == WideF32::ZERO
+                && modulation.env_velocity_amount == 0.0
+                && self.audio_mod == 0.0
+        };
+        let static_cutoff = unrolled(|register| {
+            envelope_free(register)
+                && all_lanes_near_zero(
+                    key_env_semitones.registers()[register]
+                        + modulation.cutoff_mod_semitones.registers()[register],
+                )
+                && all_lanes_near_zero(modulation.resonance_mod.registers()[register])
+                && all_lanes_near_zero(modulation.audio_mod.registers()[register])
+        });
+        let route_uniform_semitones = unrolled(|register| {
+            modulation.cutoff_mod_uniform_semitones.filter(|_| {
+                envelope_free(register)
+                    && all_lanes_near_zero(modulation.audio_mod.registers()[register])
+            })
+        });
+
+        FilterBankDrive {
+            settings: *self,
+            key_env_semitones,
+            route_semitones: modulation.cutoff_mod_semitones,
+            resonance_control,
+            shaped_resonance,
+            audio_mod_amount,
+            route_uniform_semitones,
+            static_cutoff,
+            revision: [None; N],
+        }
     }
 }
 
-/// [`FilterDrive`] for a vector of `N` registers: one drive per register, so a
+/// [`FilterDrive`] for a vector of `N` registers.
+///
+/// The per-element terms are vectors, so resolving, comparing and copying the
+/// drive costs one pass over the vector; what the registers share (the settings)
+/// is stored once. The few decisions that depend on the lanes of one register
+/// (`route_uniform_semitones`, `static_cutoff`, `revision`) stay per register, so a
 /// register without audio-rate terms keeps its coefficient revision.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct FilterBankDrive<const N: usize>(pub(crate) [FilterDrive; N]);
+pub(crate) struct FilterBankDrive<const N: usize> {
+    pub settings: FilterSettings,
+    pub key_env_semitones: Vectorised<WideF32, N>,
+    pub route_semitones: Vectorised<WideF32, N>,
+    pub resonance_control: Vectorised<WideF32, N>,
+    pub shaped_resonance: Vectorised<WideF32, N>,
+    pub audio_mod_amount: Vectorised<WideF32, N>,
+    pub route_uniform_semitones: [Option<f32>; N],
+    pub static_cutoff: [bool; N],
+    pub revision: [Option<u32>; N],
+}
 
 impl<const N: usize> FilterBankDrive<N> {
     pub(crate) const fn new() -> Self {
-        Self([FilterDrive::new(); N])
+        Self {
+            settings: FilterSettings::new(),
+            key_env_semitones: Vectorised::ZERO,
+            route_semitones: Vectorised::ZERO,
+            resonance_control: Vectorised::ZERO,
+            shaped_resonance: Vectorised::ZERO,
+            audio_mod_amount: Vectorised::ZERO,
+            route_uniform_semitones: [Some(0.0); N],
+            static_cutoff: [true; N],
+            revision: [None; N],
+        }
     }
 
-    pub(crate) fn registers(&self) -> &[FilterDrive; N] {
-        &self.0
+    /// The drive of one register.
+    #[cfg(test)]
+    pub(crate) fn register(&self, register: usize) -> FilterDrive {
+        FilterDrive {
+            settings: self.settings,
+            key_env_semitones: self.key_env_semitones.registers()[register],
+            route_semitones: self.route_semitones.registers()[register],
+            route_uniform_semitones: self.route_uniform_semitones[register],
+            resonance_control: self.resonance_control.registers()[register],
+            shaped_resonance: self.shaped_resonance.registers()[register],
+            audio_mod_amount: self.audio_mod_amount.registers()[register],
+            static_cutoff: self.static_cutoff[register],
+            revision: self.revision[register],
+        }
     }
 
     /// Marks every register that has no audio-rate term with `revision`.
     pub(crate) fn set_revision(&mut self, revision: u32) {
-        for drive in &mut self.0 {
-            drive.revision = (!drive.has_audio_rate_terms()).then_some(revision);
+        for register in 0..N {
+            let audio_rate = self.audio_mod_amount.registers()[register] != WideF32::ZERO;
+            self.revision[register] = (!audio_rate).then_some(revision);
         }
     }
 
+    /// Cutoff offset in semitones of one register for the current oscillator sample.
+    #[inline]
+    pub(crate) fn cutoff_mod_semitones(&self, register: usize, osc1_audio: WideF32) -> WideF32 {
+        let key_env = self.key_env_semitones.registers()[register];
+        let route = self.route_semitones.registers()[register];
+        let audio_mod_amount = self.audio_mod_amount.registers()[register];
+        if audio_mod_amount == WideF32::ZERO {
+            return key_env + route;
+        }
+        let audio_semitones = osc1_audio.clamp(WideF32::splat(-1.0), WideF32::splat(1.0))
+            * audio_mod_amount
+            * WideF32::splat(AUDIO_MOD_DEPTH_SEMITONES);
+        key_env + audio_semitones + route
+    }
+
     pub(crate) fn cutoff_hz(&self) -> Vectorised<WideF32, N> {
-        Vectorised::from_registers(core::array::from_fn(|register| {
-            self.0[register].cutoff_hz()
-        }))
+        let semitones = self.key_env_semitones + self.route_semitones;
+        (Vectorised::splat(self.settings.cutoff())
+            * (semitones * Vectorised::splat(1.0 / 12.0)).exp2())
+        .clamp(
+            Vectorised::splat(MIN_CUTOFF_HZ),
+            Vectorised::splat(MAX_CUTOFF_HZ),
+        )
     }
 
     pub(crate) fn resonance_control(&self) -> Vectorised<WideF32, N> {
-        Vectorised::from_registers(core::array::from_fn(|register| {
-            self.0[register].resonance_control
-        }))
+        self.resonance_control
     }
 }

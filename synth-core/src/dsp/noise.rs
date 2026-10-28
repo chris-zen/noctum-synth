@@ -1,3 +1,4 @@
+use crate::math::vector::unrolled;
 use crate::{
     dsp::rng::voice_noise_words,
     math::{WideF32, WideI32, vector::Vectorised},
@@ -35,14 +36,14 @@ impl<const N: usize> WhiteNoise<N> {
             }))
         };
         Self {
-            x1: core::array::from_fn(|register| words(register, |pair| pair.0)),
-            x2: core::array::from_fn(|register| words(register, |pair| pair.1)),
+            x1: unrolled(|register| words(register, |pair| pair.0)),
+            x2: unrolled(|register| words(register, |pair| pair.1)),
         }
     }
 
     /// Advances every element and returns uniform white noise in `[-1, 1)`.
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
-        Vectorised::from_registers(core::array::from_fn(|register| {
+        Vectorised::from_registers(unrolled(|register| {
             white_noise(&mut self.x1[register], &mut self.x2[register])
         }))
     }

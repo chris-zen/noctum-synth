@@ -74,6 +74,11 @@ NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-d
 NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-dsp --features audio-profiling
 ```
 
+`NOCTUM_BENCH_ICACHE=off` (compile-time as well, default on) leaves the instruction
+cache disabled and prints `icache=false` in the banner. Use it for the
+layout-independent cost of the code: with the cache on, which cache sets the hot code
+maps to moves averages by about +-3 to 5 % between equivalent images.
+
 The divisor is a compile-time environment input tracked by Cargo; the default is
 1. Invalid values fail at startup. It applies to all scenarios, including stress
 cases. It is not a live firmware setting. Model defaults differ: Micro 4 uses

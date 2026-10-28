@@ -1,12 +1,15 @@
 //! Four-stage TPT cascade with an analytic, gain-limited feedback loop.
 
+use crate::math::vector::unrolled;
 use crate::{
     dsp::filter::{
-        FilterAlgorithm, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
-        coefficient_cache::CoefficientCache,
+        BankModel, FilterAlgorithm, FilterBankFrame, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ,
+        SELF_OSC_RESONANCE_START, coefficient_cache::CoefficientCache,
     },
-    math::{F32, WideF32, uniform_lane_value},
+    math::{F32, WideF32, uniform_lane_value, vector::Vectorised},
 };
+
+type V<const N: usize> = Vectorised<WideF32, N>;
 
 const TWO_POLE_MAX_RESONANCE: f32 = 1.9;
 const FOUR_POLE_MAX_LINEAR_RESONANCE: f32 = 3.75;
@@ -39,36 +42,40 @@ struct StaticCoefficientCache {
     value: f32,
 }
 
-/// CPU-floor candidate using the previous output to limit loop gain.
-pub(super) struct GainLimitedTpt {
+/// CPU-floor candidate using the previous output to limit loop gain, written over
+/// a vector of `N` registers: the branches that depend on the data (poles,
+/// oversampling, nonlinear feedback) are taken for the whole vector, so the
+/// registers' arithmetic sits in the same basic blocks and the compiler can
+/// interleave it. Each element still gets exactly the result it would get alone.
+pub(super) struct GainLimitedTpt<const N: usize> {
     self_osc_pitch_tuning_cents: f32,
-    static_coefficient_cache: StaticCoefficientCache,
-    coefficient_cache: CoefficientCache<WideF32>,
-    z: [WideF32; 4],
-    oversample_decimator_z: WideF32,
-    previous_output: WideF32,
-    smoothed_feedback: WideF32,
+    static_coefficient_cache: [StaticCoefficientCache; N],
+    coefficient_cache: [CoefficientCache<WideF32>; N],
+    z: [V<N>; 4],
+    oversample_decimator_z: V<N>,
+    previous_output: V<N>,
+    smoothed_feedback: V<N>,
 }
 
-impl Default for GainLimitedTpt {
+impl<const N: usize> Default for GainLimitedTpt<N> {
     fn default() -> Self {
         Self {
             self_osc_pitch_tuning_cents: SELF_OSC_PITCH_TUNING_CENTS,
-            static_coefficient_cache: StaticCoefficientCache::default(),
-            coefficient_cache: CoefficientCache::default(),
-            z: [WideF32::ZERO; 4],
-            oversample_decimator_z: WideF32::ZERO,
-            previous_output: WideF32::ZERO,
-            smoothed_feedback: WideF32::ZERO,
+            static_coefficient_cache: [StaticCoefficientCache::default(); N],
+            coefficient_cache: [CoefficientCache::default(); N],
+            z: [V::ZERO; 4],
+            oversample_decimator_z: V::ZERO,
+            previous_output: V::ZERO,
+            smoothed_feedback: V::ZERO,
         }
     }
 }
 
-impl GainLimitedTpt {
+impl<const N: usize> GainLimitedTpt<N> {
     fn reset(&mut self) {
-        self.z = [WideF32::ZERO; 4];
-        self.previous_output = WideF32::ZERO;
-        self.smoothed_feedback = WideF32::ZERO;
+        self.z = [V::ZERO; 4];
+        self.previous_output = V::ZERO;
+        self.smoothed_feedback = V::ZERO;
         self.clear_oversampling_state();
     }
 
@@ -78,17 +85,23 @@ impl GainLimitedTpt {
             &mut self.previous_output,
             &mut self.smoothed_feedback,
         ]) {
-            let mut values = state.to_array();
-            values[lane] = 0.0;
-            *state = WideF32::new(values);
+            *state = state.replace_lane(lane, 0.0);
         }
     }
 
     fn clear_oversampling_state(&mut self) {
-        self.oversample_decimator_z = WideF32::ZERO;
+        self.oversample_decimator_z = V::ZERO;
     }
 
-    fn process(&mut self, frame: FilterFrame) -> WideF32 {
+    fn invalidate_coefficients(&mut self) {
+        self.static_coefficient_cache = [StaticCoefficientCache::default(); N];
+        for cache in &mut self.coefficient_cache {
+            cache.invalidate();
+        }
+    }
+
+    #[inline(always)]
+    fn process(&mut self, frame: &FilterBankFrame<N>) -> V<N> {
         // Oversampling is a global run setting, independent of resonance.
         let factor = frame.oversampling.factor(frame.sample_rate);
         if factor == 1 {
@@ -98,7 +111,7 @@ impl GainLimitedTpt {
 
         let oversampled_rate = frame.sample_rate * factor as f32;
         let g = self.coefficients(frame, oversampled_rate);
-        let mut output = WideF32::ZERO;
+        let mut output = V::ZERO;
         for _ in 0..factor {
             output = self.process_subsample(frame, g);
             output = self.decimate(output, factor);
@@ -106,35 +119,37 @@ impl GainLimitedTpt {
         output
     }
 
-    fn process_subsample(&mut self, frame: FilterFrame, g: WideF32) -> WideF32 {
+    #[inline(always)]
+    fn process_subsample(&mut self, frame: &FilterBankFrame<N>, g: V<N>) -> V<N> {
+        let zero = V::<N>::ZERO;
+        let one = V::<N>::splat(1.0);
         let amount = if frame.poles == 4 {
             self_oscillation_amount(frame.resonance_control)
         } else {
-            WideF32::ZERO
+            zero
         };
         let transition = smoothstep(amount);
         let linear_feedback = if frame.poles == 2 {
-            frame.shaped_resonance * WideF32::splat(TWO_POLE_MAX_RESONANCE)
+            frame.shaped_resonance * V::splat(TWO_POLE_MAX_RESONANCE)
         } else {
-            frame.shaped_resonance * WideF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE)
+            frame.shaped_resonance * V::splat(FOUR_POLE_MAX_LINEAR_RESONANCE)
         };
         let requested_feedback = if frame.poles == 4 {
             self_oscillation_feedback(linear_feedback, transition)
         } else {
             linear_feedback
         };
-        let nonlinear = amount.simd_gt(WideF32::ZERO);
-        let effective_feedback = if nonlinear.any() {
-            let limiter_drive = transition * WideF32::splat(LIMITER_DRIVE);
+        let nonlinear = amount.gt(zero);
+        let nonlinear_any = nonlinear.any();
+        let effective_feedback = if nonlinear_any {
+            let limiter_drive = transition * V::splat(LIMITER_DRIVE);
             let output_power = self.previous_output * self.previous_output;
-            let limited_feedback =
-                requested_feedback / (WideF32::splat(1.0) + limiter_drive * output_power);
+            let limited_feedback = requested_feedback / (one + limiter_drive * output_power);
             // This keeps the smoothing time at a stable fraction of the cutoff
             // period across pitch, sample rate, and global oversampling factors.
-            let smoothing = (g * WideF32::splat(LIMITER_SMOOTHING_SCALE))
-                .clamp(WideF32::ZERO, WideF32::splat(1.0));
+            let smoothing = (g * V::splat(LIMITER_SMOOTHING_SCALE)).clamp(zero, one);
             self.smoothed_feedback += (limited_feedback - self.smoothed_feedback) * smoothing;
-            self.smoothed_feedback = nonlinear.blend(self.smoothed_feedback, linear_feedback);
+            self.smoothed_feedback = V::select(nonlinear, self.smoothed_feedback, linear_feedback);
             self.smoothed_feedback
         } else {
             self.smoothed_feedback = linear_feedback;
@@ -142,21 +157,21 @@ impl GainLimitedTpt {
         };
 
         let audio_input = if frame.poles == 4 {
-            frame.input * WideF32::splat(AUDIO_INPUT_GAIN)
+            frame.input * V::splat(AUDIO_INPUT_GAIN)
         } else {
             frame.input
         };
         let compensated_input = if frame.poles == 4 {
             audio_input
-                * (WideF32::splat(1.0)
+                * (one
                     + frame.shaped_resonance
-                        * WideF32::splat(FOUR_POLE_MAX_LINEAR_RESONANCE * RESONANCE_BASS_COMP))
+                        * V::splat(FOUR_POLE_MAX_LINEAR_RESONANCE * RESONANCE_BASS_COMP))
         } else {
             audio_input
         };
         let input = compensated_input + self_oscillation_excitation(amount);
         let (a, b) = self.output_affine_form(g, frame.poles);
-        let u = (input - effective_feedback * b) / (WideF32::splat(1.0) + effective_feedback * a);
+        let u = (input - effective_feedback * b) / (one + effective_feedback * a);
 
         let y0 = g * u + stage_offset(self.z[0], g);
         let y1 = g * y0 + stage_offset(self.z[1], g);
@@ -173,7 +188,7 @@ impl GainLimitedTpt {
         } else {
             let makeup = self_oscillation_output_makeup(transition);
             let output = y3 * makeup;
-            if frame.self_oscillation_color_enabled && nonlinear.any() {
+            if frame.self_oscillation_color_enabled && nonlinear_any {
                 // Adjacent low-pass stages cancel away from cutoff, providing a
                 // state-free band-pass proxy for the resonant component. Color
                 // only this band so oscillator content does not turn the whole
@@ -181,14 +196,15 @@ impl GainLimitedTpt {
                 let resonance_band = (y2 - y3) * makeup;
                 let colored =
                     output + self_oscillation_color(resonance_band, amount) - resonance_band;
-                nonlinear.blend(colored, output)
+                V::select(nonlinear, colored, output)
             } else {
                 output
             }
         }
     }
 
-    fn output_affine_form(&self, g: WideF32, poles: u8) -> (WideF32, WideF32) {
+    #[inline(always)]
+    fn output_affine_form(&self, g: V<N>, poles: u8) -> (V<N>, V<N>) {
         let s0 = stage_offset(self.z[0], g);
         let s1 = stage_offset(self.z[1], g);
         let g2 = g * g;
@@ -203,26 +219,55 @@ impl GainLimitedTpt {
         (g4, g3 * s0 + g2 * s1 + g * s2 + s3)
     }
 
-    fn decimate(&mut self, output: WideF32, factor: usize) -> WideF32 {
-        let mut state = self.oversample_decimator_z.to_array();
-        let output_values = output.to_array();
-        for lane in 0..state.len() {
-            if state[lane] == 0.0 {
-                state[lane] = output_values[lane];
+    fn decimate(&mut self, output: V<N>, factor: usize) -> V<N> {
+        self.oversample_decimator_z = V::from_registers(unrolled(|register| {
+            let mut state = self.oversample_decimator_z.registers()[register].to_array();
+            let output_values = output.registers()[register].to_array();
+            for lane in 0..state.len() {
+                if state[lane] == 0.0 {
+                    state[lane] = output_values[lane];
+                }
             }
-        }
-        self.oversample_decimator_z = WideF32::new(state);
-        let g = WideF32::splat(decimator_coefficient(factor));
+            WideF32::new(state)
+        }));
+        let g = V::splat(decimator_coefficient(factor));
         tpt_one_pole(output, &mut self.oversample_decimator_z, g)
     }
 
-    fn coefficients(&mut self, frame: FilterFrame, sample_rate: f32) -> WideF32 {
+    /// The coefficient of every register, each from its own controls and cache.
+    ///
+    /// The coefficient depends only on the controls of the register, so a register
+    /// that has to compute it and has the controls of one computed just before (the
+    /// same route on every voice, say) takes that result instead of computing again.
+    #[inline(always)]
+    fn coefficients(&mut self, frame: &FilterBankFrame<N>, sample_rate: f32) -> V<N> {
+        let mut computed: Option<(usize, WideF32)> = None;
+        V::from_registers(unrolled(|register| {
+            self.register_coefficients(register, frame, sample_rate, &mut computed)
+        }))
+    }
+
+    #[inline(always)]
+    fn register_coefficients(
+        &mut self,
+        register: usize,
+        bank_frame: &FilterBankFrame<N>,
+        sample_rate: f32,
+        computed: &mut Option<(usize, WideF32)>,
+    ) -> WideF32 {
+        let frame = bank_frame.register(register);
         if frame.static_cutoff {
-            return WideF32::splat(self.static_coefficient(frame, sample_rate));
+            return WideF32::splat(self.static_coefficient(register, &frame, sample_rate));
         }
 
-        if let Some(value) = self.coefficient_cache.lookup(&frame, sample_rate) {
+        if let Some(value) = self.coefficient_cache[register].lookup(&frame, sample_rate) {
             return value;
+        }
+
+        if let Some((source, value)) = *computed
+            && bank_frame.has_controls_of_register(register, source)
+        {
+            return self.coefficient_cache[register].store(&frame, sample_rate, value);
         }
 
         let max_cutoff = (sample_rate * 0.45).min(MAX_CUTOFF_HZ);
@@ -239,7 +284,10 @@ impl GainLimitedTpt {
         let pitch_semitones = if let Some(pitch) = uniform_pitch_semitones {
             WideF32::splat(pitch)
         } else if frame.poles == 4 {
-            smoothstep(self_oscillation_amount(frame.resonance_control))
+            smoothstep(self_oscillation_amount(V::<1>::from_registers([
+                frame.resonance_control
+            ])))
+            .registers()[0]
                 * WideF32::splat(self.self_osc_pitch_tuning_cents / 100.0)
         } else {
             WideF32::ZERO
@@ -257,19 +305,29 @@ impl GainLimitedTpt {
             max_cutoff,
             sample_rate,
         );
-        self.coefficient_cache.store(&frame, sample_rate, value)
+        *computed = Some((register, value));
+        self.coefficient_cache[register].store(&frame, sample_rate, value)
     }
 
-    fn static_coefficient(&mut self, frame: FilterFrame, sample_rate: f32) -> f32 {
+    fn static_coefficient(
+        &mut self,
+        register: usize,
+        frame: &FilterFrame,
+        sample_rate: f32,
+    ) -> f32 {
         let pitch_cents = if frame.poles == 4 {
-            smoothstep(self_oscillation_amount(frame.resonance_control)).to_array()[0]
+            smoothstep(self_oscillation_amount(V::<1>::from_registers([
+                frame.resonance_control
+            ])))
+            .registers()[0]
+                .to_array()[0]
                 * self.self_osc_pitch_tuning_cents
         } else {
             0.0
         };
         let key = [sample_rate.to_bits(), pitch_cents.to_bits()];
-        if self.static_coefficient_cache.key == key {
-            return self.static_coefficient_cache.value;
+        if self.static_coefficient_cache[register].key == key {
+            return self.static_coefficient_cache[register].value;
         }
 
         let max_cutoff = (sample_rate * 0.45).min(MAX_CUTOFF_HZ);
@@ -279,7 +337,7 @@ impl GainLimitedTpt {
             .tan()
             .as_f32();
         let value = raw / (1.0 + raw);
-        self.static_coefficient_cache = StaticCoefficientCache { key, value };
+        self.static_coefficient_cache[register] = StaticCoefficientCache { key, value };
         value
     }
 }
@@ -310,7 +368,27 @@ mod decimator_math {
     }
 }
 
-impl FilterAlgorithm for GainLimitedTpt {
+impl<const N: usize> BankModel<N> for GainLimitedTpt<N> {
+    #[cfg(test)]
+    fn reset_lane(&mut self, lane: usize) {
+        GainLimitedTpt::reset_lane(self, lane);
+    }
+
+    fn invalidate_coefficients(&mut self) {
+        GainLimitedTpt::invalidate_coefficients(self);
+    }
+
+    fn clear_oversampling_state(&mut self) {
+        GainLimitedTpt::clear_oversampling_state(self);
+    }
+
+    #[inline(always)]
+    fn process_bank(&mut self, frame: &FilterBankFrame<N>) -> V<N> {
+        GainLimitedTpt::process(self, frame)
+    }
+}
+
+impl FilterAlgorithm for GainLimitedTpt<1> {
     fn reset(&mut self) {
         GainLimitedTpt::reset(self);
     }
@@ -320,8 +398,7 @@ impl FilterAlgorithm for GainLimitedTpt {
     }
 
     fn invalidate_coefficients(&mut self) {
-        self.static_coefficient_cache = StaticCoefficientCache::default();
-        self.coefficient_cache.invalidate();
+        GainLimitedTpt::invalidate_coefficients(self);
     }
 
     fn clear_oversampling_state(&mut self) {
@@ -330,8 +407,7 @@ impl FilterAlgorithm for GainLimitedTpt {
 
     fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.self_osc_pitch_tuning_cents = cents.clamp(-1200.0, 1200.0);
-        self.static_coefficient_cache = StaticCoefficientCache::default();
-        self.coefficient_cache.invalidate();
+        self.invalidate_coefficients();
     }
 
     fn self_osc_pitch_tuning_cents(&self) -> f32 {
@@ -339,14 +415,14 @@ impl FilterAlgorithm for GainLimitedTpt {
     }
 
     fn process(&mut self, frame: FilterFrame) -> WideF32 {
-        GainLimitedTpt::process(self, frame)
+        GainLimitedTpt::process(self, &FilterBankFrame::<1>::from_register(frame)).registers()[0]
     }
 }
 
-fn self_oscillation_amount(resonance_control: WideF32) -> WideF32 {
-    ((resonance_control - WideF32::splat(SELF_OSC_RESONANCE_START))
-        / WideF32::splat(1.0 - SELF_OSC_RESONANCE_START))
-    .clamp(WideF32::ZERO, WideF32::splat(1.0))
+fn self_oscillation_amount<const N: usize>(resonance_control: V<N>) -> V<N> {
+    ((resonance_control - V::splat(SELF_OSC_RESONANCE_START))
+        / V::splat(1.0 - SELF_OSC_RESONANCE_START))
+    .clamp(V::ZERO, V::splat(1.0))
 }
 
 #[inline(always)]
@@ -355,44 +431,46 @@ fn self_oscillation_amount_scalar(resonance_control: f32) -> f32 {
     amount.clamp(0.0, 1.0)
 }
 
-fn self_oscillation_feedback(linear: WideF32, transition: WideF32) -> WideF32 {
-    let target = WideF32::splat(FOUR_POLE_SELF_OSC_START_RESONANCE)
+fn self_oscillation_feedback<const N: usize>(linear: V<N>, transition: V<N>) -> V<N> {
+    let target = V::splat(FOUR_POLE_SELF_OSC_START_RESONANCE)
         + transition
-            * WideF32::splat(FOUR_POLE_SELF_OSC_MAX_RESONANCE - FOUR_POLE_SELF_OSC_START_RESONANCE);
+            * V::splat(FOUR_POLE_SELF_OSC_MAX_RESONANCE - FOUR_POLE_SELF_OSC_START_RESONANCE);
     linear + (target - linear) * transition
 }
 
-fn self_oscillation_output_makeup(transition: WideF32) -> WideF32 {
-    WideF32::splat(1.0) + transition * WideF32::splat(SELF_OSC_OUTPUT_MAKEUP - 1.0)
+fn self_oscillation_output_makeup<const N: usize>(transition: V<N>) -> V<N> {
+    V::splat(1.0) + transition * V::splat(SELF_OSC_OUTPUT_MAKEUP - 1.0)
 }
 
 /// Shapes the autonomous self-oscillation with a finite Chebyshev polynomial.
 /// The second and third partials use relative coefficients 0.0076 and -0.00116;
 /// tiny fourth/fifth-partial terms (0.000036/-0.000015) suppress residual upper
 /// color without adding another polynomial order or an unlimited harmonic tail.
-fn self_oscillation_color(output: WideF32, amount: WideF32) -> WideF32 {
-    let ramp = ((amount - WideF32::splat(0.8)) * WideF32::splat(5.0))
-        .clamp(WideF32::ZERO, WideF32::splat(1.0));
-    let normalized = (output * WideF32::splat(SELF_OSC_COLOR_REFERENCE_LEVEL_INV))
-        .clamp(WideF32::splat(-1.0), WideF32::splat(1.0));
-    let polynomial =
-        WideF32::splat(SELF_OSC_COLOR_B4) + normalized * WideF32::splat(SELF_OSC_COLOR_B5);
-    let polynomial = WideF32::splat(SELF_OSC_COLOR_B3) + normalized * polynomial;
-    let polynomial = WideF32::splat(SELF_OSC_COLOR_B2) + normalized * polynomial;
-    let polynomial = WideF32::splat(SELF_OSC_COLOR_B1) + normalized * polynomial;
-    let polynomial = WideF32::splat(SELF_OSC_COLOR_B0) + normalized * polynomial;
-    let colored = polynomial * WideF32::splat(SELF_OSC_COLOR_REFERENCE_LEVEL);
+fn self_oscillation_color<const N: usize>(output: V<N>, amount: V<N>) -> V<N> {
+    let ramp = ((amount - V::splat(0.8)) * V::splat(5.0)).clamp(V::ZERO, V::splat(1.0));
+    let normalized = (output * V::splat(SELF_OSC_COLOR_REFERENCE_LEVEL_INV))
+        .clamp(V::splat(-1.0), V::splat(1.0));
+    let polynomial = V::splat(SELF_OSC_COLOR_B4) + normalized * V::splat(SELF_OSC_COLOR_B5);
+    let polynomial = V::splat(SELF_OSC_COLOR_B3) + normalized * polynomial;
+    let polynomial = V::splat(SELF_OSC_COLOR_B2) + normalized * polynomial;
+    let polynomial = V::splat(SELF_OSC_COLOR_B1) + normalized * polynomial;
+    let polynomial = V::splat(SELF_OSC_COLOR_B0) + normalized * polynomial;
+    let colored = polynomial * V::splat(SELF_OSC_COLOR_REFERENCE_LEVEL);
     output + (colored - output) * ramp
 }
 
-fn self_oscillation_excitation(amount: WideF32) -> WideF32 {
-    let gain = amount * amount * WideF32::splat(SELF_OSC_EXCITATION);
-    gain * WideF32::new(core::array::from_fn(|i| [1.0, -0.75, 0.5, -0.25][i % 4]))
+fn self_oscillation_excitation<const N: usize>(amount: V<N>) -> V<N> {
+    let gain = amount * amount * V::splat(SELF_OSC_EXCITATION);
+    // The pattern follows the lane in its register, as it always did.
+    let pattern = WideF32::new(core::array::from_fn(|lane| {
+        [1.0, -0.75, 0.5, -0.25][lane % 4]
+    }));
+    gain * V::from_registers([pattern; N])
 }
 
-fn smoothstep(value: WideF32) -> WideF32 {
-    let value = value.clamp(WideF32::ZERO, WideF32::splat(1.0));
-    value * value * (WideF32::splat(3.0) - WideF32::splat(2.0) * value)
+fn smoothstep<const N: usize>(value: V<N>) -> V<N> {
+    let value = value.clamp(V::ZERO, V::splat(1.0));
+    value * value * (V::splat(3.0) - V::splat(2.0) * value)
 }
 
 #[inline(always)]
@@ -400,15 +478,15 @@ fn smoothstep_scalar(value: f32) -> f32 {
     value * value * (3.0 - 2.0 * value)
 }
 
-fn stage_offset(z: WideF32, g: WideF32) -> WideF32 {
-    z * (WideF32::splat(1.0) - g)
+fn stage_offset<const N: usize>(z: V<N>, g: V<N>) -> V<N> {
+    z * (V::splat(1.0) - g)
 }
 
-fn commit_tpt_output(z: &mut WideF32, y: WideF32) {
+fn commit_tpt_output<const N: usize>(z: &mut V<N>, y: V<N>) {
     *z = y + (y - *z);
 }
 
-fn tpt_one_pole(input: WideF32, z: &mut WideF32, g: WideF32) -> WideF32 {
+fn tpt_one_pole<const N: usize>(input: V<N>, z: &mut V<N>, g: V<N>) -> V<N> {
     let v = (input - *z) * g;
     let output = v + *z;
     *z = output + v;
@@ -423,7 +501,7 @@ mod tests {
     #[test]
     #[cfg(feature = "wide-4")]
     fn state_stays_within_runtime_size_budget() {
-        assert!(core::mem::size_of::<GainLimitedTpt>() <= 160);
+        assert!(core::mem::size_of::<GainLimitedTpt<1>>() <= 160);
     }
 
     #[test]
@@ -431,11 +509,11 @@ mod tests {
         for resonance in [0.0f32, 0.65, 0.9] {
             let shaped_resonance = F32(resonance).powf(F32(1.75)).as_f32();
             let resonance_control = WideF32::splat(resonance);
-            let amount = self_oscillation_amount(resonance_control);
+            let amount = self_oscillation_amount(V::<1>::from_registers([resonance_control]));
             let pitch_semitones =
-                smoothstep(amount) * WideF32::splat(SELF_OSC_PITCH_TUNING_CENTS / 100.0);
-            let mut vector_filter = GainLimitedTpt::default();
-            let mut embedded_filter = GainLimitedTpt::default();
+                (smoothstep(amount) * V::splat(SELF_OSC_PITCH_TUNING_CENTS / 100.0)).registers()[0];
+            let mut vector_filter = GainLimitedTpt::<1>::default();
+            let mut embedded_filter = GainLimitedTpt::<1>::default();
             let mut squared_error = 0.0f32;
             let mut maximum_error = 0.0f32;
 
@@ -488,8 +566,13 @@ mod tests {
                     18_000.0,
                     frame.sample_rate,
                 );
-                let vector = vector_filter.process_subsample(frame, vector_g);
-                let embedded = embedded_filter.process_subsample(frame, embedded_g);
+                let bank_frame = FilterBankFrame::<1>::from_register(frame);
+                let vector = vector_filter
+                    .process_subsample(&bank_frame, V::from_registers([vector_g]))
+                    .registers()[0];
+                let embedded = embedded_filter
+                    .process_subsample(&bank_frame, V::from_registers([embedded_g]))
+                    .registers()[0];
                 for (actual, expected) in embedded.to_array().into_iter().zip(vector.to_array()) {
                     let error = (actual - expected).abs();
                     maximum_error = maximum_error.max(error);
@@ -521,7 +604,7 @@ mod tests {
 
     #[test]
     fn harmonic_color_does_not_inflate_the_self_oscillation_crest() {
-        let mut filter = GainLimitedTpt::default();
+        let mut filter = GainLimitedTpt::<1>::default();
         let frame = FilterFrame {
             input: WideF32::ZERO,
             cutoff_hz: 739.99,
@@ -538,7 +621,7 @@ mod tests {
         };
         let mut peak = 0.0f32;
         for index in 0..100_096 {
-            let output = filter.process(frame).to_array()[0];
+            let output = FilterAlgorithm::process(&mut filter, frame).to_array()[0];
             if index >= 96_000 {
                 peak = peak.max(output.abs());
             }

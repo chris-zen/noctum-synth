@@ -1,6 +1,9 @@
 use core::ops::{Add, AddAssign, BitAnd, Div, DivAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
-use crate::math::vector::register::{FloatRegister, IntRegister, Register};
+use crate::math::vector::{
+    register::{FloatRegister, IntRegister, Register},
+    unrolled::unrolled,
+};
 
 /// A logical vector of `LEN = N * R::LANES` scalars held in `N` registers.
 ///
@@ -61,7 +64,7 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
     #[inline]
     pub fn from_fn(mut f: impl FnMut(usize) -> R::Scalar) -> Self {
         let _ = Self::LEN;
-        Self(core::array::from_fn(|register| {
+        Self(unrolled(|register| {
             R::from_fn(|lane| f(register * R::LANES + lane))
         }))
     }
@@ -111,7 +114,7 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
                 "the array length must equal the vector length"
             )
         };
-        core::array::from_fn(|i| self.lane(i))
+        unrolled(|i| self.lane(i))
     }
 
     #[inline]
@@ -148,12 +151,12 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
 
     #[inline]
     pub fn min(self, other: Self) -> Self {
-        Self(core::array::from_fn(|i| self.0[i].min(other.0[i])))
+        Self(unrolled(|i| self.0[i].min(other.0[i])))
     }
 
     #[inline]
     pub fn max(self, other: Self) -> Self {
-        Self(core::array::from_fn(|i| self.0[i].max(other.0[i])))
+        Self(unrolled(|i| self.0[i].max(other.0[i])))
     }
 
     #[inline]
@@ -168,23 +171,23 @@ impl<R: Register, const N: usize> Vectorised<R, N> {
 
     #[inline]
     pub fn lt(self, other: Self) -> VMask<R, N> {
-        VMask(core::array::from_fn(|i| self.0[i].lt(other.0[i])))
+        VMask(unrolled(|i| self.0[i].lt(other.0[i])))
     }
 
     #[inline]
     pub fn gt(self, other: Self) -> VMask<R, N> {
-        VMask(core::array::from_fn(|i| self.0[i].gt(other.0[i])))
+        VMask(unrolled(|i| self.0[i].gt(other.0[i])))
     }
 
     #[inline]
     pub fn ge(self, other: Self) -> VMask<R, N> {
-        VMask(core::array::from_fn(|i| self.0[i].ge(other.0[i])))
+        VMask(unrolled(|i| self.0[i].ge(other.0[i])))
     }
 
     /// Per element: `if_true` where `mask` is set, otherwise `if_false`.
     #[inline]
     pub fn select(mask: VMask<R, N>, if_true: Self, if_false: Self) -> Self {
-        Self(core::array::from_fn(|i| {
+        Self(unrolled(|i| {
             R::select(mask.0[i], if_true.0[i], if_false.0[i])
         }))
     }
@@ -218,7 +221,7 @@ impl<R: FloatRegister, const N: usize> Vectorised<R, N> {
     /// Elements that are neither infinite nor NaN.
     #[inline]
     pub fn is_finite(self) -> VMask<R, N> {
-        VMask(core::array::from_fn(|i| self.0[i].is_finite()))
+        VMask(unrolled(|i| self.0[i].is_finite()))
     }
 
     #[inline]
@@ -228,10 +231,10 @@ impl<R: FloatRegister, const N: usize> Vectorised<R, N> {
 
     #[inline]
     pub fn sin_cos(self) -> (Self, Self) {
-        let pairs: [(R, R); N] = core::array::from_fn(|i| self.0[i].sin_cos());
+        let pairs: [(R, R); N] = unrolled(|i| self.0[i].sin_cos());
         (
-            Self(core::array::from_fn(|i| pairs[i].0)),
-            Self(core::array::from_fn(|i| pairs[i].1)),
+            Self(unrolled(|i| pairs[i].0)),
+            Self(unrolled(|i| pairs[i].1)),
         )
     }
 
@@ -264,21 +267,17 @@ impl<R: FloatRegister, const N: usize> Vectorised<R, N> {
 impl<R: IntRegister, const N: usize> Vectorised<R, N> {
     #[inline]
     pub fn saturating_add(self, other: Self) -> Self {
-        Self(core::array::from_fn(|i| {
-            self.0[i].saturating_add(other.0[i])
-        }))
+        Self(unrolled(|i| self.0[i].saturating_add(other.0[i])))
     }
 
     #[inline]
     pub fn saturating_sub(self, other: Self) -> Self {
-        Self(core::array::from_fn(|i| {
-            self.0[i].saturating_sub(other.0[i])
-        }))
+        Self(unrolled(|i| self.0[i].saturating_sub(other.0[i])))
     }
 
     #[inline]
     pub fn mul_q15(self, other: Self) -> Self {
-        Self(core::array::from_fn(|i| self.0[i].mul_q15(other.0[i])))
+        Self(unrolled(|i| self.0[i].mul_q15(other.0[i])))
     }
 }
 
@@ -296,9 +295,7 @@ macro_rules! impl_vectorised_binop {
 
             #[inline]
             fn $method(self, rhs: Self) -> Self {
-                Self(core::array::from_fn(|i| {
-                    $trait::$method(self.0[i], rhs.0[i])
-                }))
+                Self(unrolled(|i| $trait::$method(self.0[i], rhs.0[i])))
             }
         }
     };
@@ -372,7 +369,7 @@ impl<R: FloatRegister, const N: usize> Div for Vectorised<R, N> {
 
     #[inline]
     fn div(self, rhs: Self) -> Self {
-        Self(core::array::from_fn(|i| self.0[i] / rhs.0[i]))
+        Self(unrolled(|i| self.0[i] / rhs.0[i]))
     }
 }
 
@@ -445,7 +442,7 @@ impl<R: Register, const N: usize> BitAnd for VMask<R, N> {
 
     #[inline]
     fn bitand(self, rhs: Self) -> Self {
-        Self(core::array::from_fn(|i| R::mask_and(self.0[i], rhs.0[i])))
+        Self(unrolled(|i| R::mask_and(self.0[i], rhs.0[i])))
     }
 }
 
