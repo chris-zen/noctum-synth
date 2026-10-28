@@ -12,6 +12,9 @@ use synth_core::{
     math::{F32, WideF32},
 };
 
+/// One register of voices: the research oscillators render a single voice.
+type RegF32 = synth_core::math::vector::Vectorised<WideF32, 1>;
+
 const TAU: f32 = core::f32::consts::TAU;
 
 #[derive(Debug, Clone, Copy)]
@@ -162,37 +165,35 @@ impl TargetConditionedOscillator {
             (1.0 + phase_a * F32(angle).cos().as_f32() + phase_b * F32(angle * 2.0).cos().as_f32())
                 .max(0.08);
         let warped_increment = (self.phase_increment * derivative).min(0.499);
-        let increment = WideF32::splat(warped_increment);
-        let base_increment = WideF32::splat(self.phase_increment);
+        let increment = RegF32::splat(warped_increment);
+        let base_increment = RegF32::splat(self.phase_increment);
         let source = if self.profile.revision >= 2 {
             match self.waveform {
                 Waveform::Saw => {
                     let bandlimited = blep_saw(
-                        WideF32::splat(shifted),
+                        RegF32::splat(shifted),
                         base_increment,
                         BandlimitingMethod::Blep,
                     )
-                    .to_array()[0];
+                    .lane(0);
                     bandlimited + 2.0 * (warped - shifted)
                 }
-                Waveform::Triangle => {
-                    polyblamp2_triangle(WideF32::splat(warped), increment).to_array()[0]
-                }
+                Waveform::Triangle => polyblamp2_triangle(RegF32::splat(warped), increment).lane(0),
                 Waveform::Pulse => {
                     let width = pulse_width_from_shape(self.shape);
                     let edge = 1.0 - width;
                     let rising = blep_saw(
-                        WideF32::splat(shifted),
+                        RegF32::splat(shifted),
                         base_increment,
                         BandlimitingMethod::Blep,
                     )
-                    .to_array()[0];
+                    .lane(0);
                     let falling = blep_saw(
-                        WideF32::splat(wrap01(shifted - self.discontinuity_phase)),
+                        RegF32::splat(wrap01(shifted - self.discontinuity_phase)),
                         base_increment,
                         BandlimitingMethod::Blep,
                     )
-                    .to_array()[0];
+                    .lane(0);
                     rising - falling + (1.0 - 2.0 * edge)
                 }
                 Waveform::SawTri => 0.0,
@@ -205,34 +206,33 @@ impl TargetConditionedOscillator {
                     // smooth periodic curvature residual. Band-limit only the
                     // discontinuity, then restore that low-harmonic residual.
                     let bandlimited_linear = blep_saw(
-                        WideF32::splat(event_phase),
+                        RegF32::splat(event_phase),
                         base_increment,
                         BandlimitingMethod::Blep,
                     )
-                    .to_array()[0];
+                    .lane(0);
                     let naive_linear = 2.0 * event_phase - 1.0;
                     let naive_warped = 2.0 * wrap01(warped + 0.5) - 1.0;
                     bandlimited_linear + naive_warped - naive_linear
                 }
                 Waveform::Triangle => {
-                    polyblamp2_triangle(WideF32::splat(wrap01(warped + 0.25)), increment).to_array()
-                        [0]
+                    polyblamp2_triangle(RegF32::splat(wrap01(warped + 0.25)), increment).lane(0)
                 }
                 Waveform::Pulse => {
                     let width = pulse_width_from_shape(self.shape);
                     let edge = 1.0 - width;
                     let falling = blep_saw(
-                        WideF32::splat(wrap01(shifted - self.discontinuity_phase)),
+                        RegF32::splat(wrap01(shifted - self.discontinuity_phase)),
                         base_increment,
                         BandlimitingMethod::Blep,
                     )
-                    .to_array()[0];
+                    .lane(0);
                     let rising = blep_saw(
-                        WideF32::splat(shifted),
+                        RegF32::splat(shifted),
                         base_increment,
                         BandlimitingMethod::Blep,
                     )
-                    .to_array()[0];
+                    .lane(0);
                     // Two band-limited ramps cancel into the comparator plateau
                     // while preserving the relocated rising and falling edges.
                     falling - rising + (2.0 * edge - 1.0)
@@ -420,21 +420,19 @@ mod tests {
 
             let expected = match waveform {
                 Waveform::Saw => blep_saw(
-                    WideF32::splat(0.0),
-                    WideF32::splat(440.0 / 48_000.0),
+                    RegF32::splat(0.0),
+                    RegF32::splat(440.0 / 48_000.0),
                     BandlimitingMethod::Blep,
                 )
-                .to_array()[0],
+                .lane(0),
                 Waveform::Triangle => {
-                    polyblamp2_triangle(WideF32::splat(0.0), WideF32::splat(440.0 / 48_000.0))
-                        .to_array()[0]
+                    polyblamp2_triangle(RegF32::splat(0.0), RegF32::splat(440.0 / 48_000.0)).lane(0)
                 }
                 Waveform::Pulse => {
-                    let phase = WideF32::splat(0.0);
-                    let increment = WideF32::splat(440.0 / 48_000.0);
-                    blep_saw(phase, increment, BandlimitingMethod::Blep).to_array()[0]
-                        - blep_saw(WideF32::splat(0.5), increment, BandlimitingMethod::Blep)
-                            .to_array()[0]
+                    let phase = RegF32::splat(0.0);
+                    let increment = RegF32::splat(440.0 / 48_000.0);
+                    blep_saw(phase, increment, BandlimitingMethod::Blep).lane(0)
+                        - blep_saw(RegF32::splat(0.5), increment, BandlimitingMethod::Blep).lane(0)
                 }
                 Waveform::SawTri => unreachable!(),
             };

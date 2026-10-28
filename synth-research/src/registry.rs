@@ -9,11 +9,15 @@ use core::mem::size_of;
 use synth_core::{
     dsp::{
         BandlimitingMethod, Waveform, WavetableBank,
-        oscillator::analog_oscillator::AnalogOscillator, oscillator::wavetable::Wavetable,
+        oscillator::analog_oscillator::{AnalogOscillator, LaneMask},
+        oscillator::wavetable::Wavetable,
     },
-    math::WideF32,
+    math::{WideF32, vector::Vectorised},
     voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE},
 };
+
+/// One register of voices: the research sources render a single voice.
+type RegF32 = Vectorised<WideF32, 1>;
 
 use crate::{
     IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
@@ -275,11 +279,11 @@ pub(crate) const LP_BLIT_PARAMETERS: [ResearchParameterDescriptor; 2] = [
 // One source is alive at a time; boxing would only add indirection.
 #[allow(clippy::large_enum_variant)]
 enum RegisteredSource {
-    Baseline(AnalogOscillator),
-    TableBlep(AnalogOscillator),
-    PolyBlep(AnalogOscillator),
+    Baseline(AnalogOscillator<1>),
+    TableBlep(AnalogOscillator<1>),
+    PolyBlep(AnalogOscillator<1>),
     Wavetable(IdealWavetableOscillator),
-    PitchWavetable(Wavetable),
+    PitchWavetable(Wavetable<1>),
     TargetConditioned(TargetConditionedOscillator),
     GrayBox(GrayBoxOscillator),
     NonlinearPhase(NonlinearPhaseOscillator),
@@ -349,7 +353,7 @@ impl RegisteredResearchModel {
         }
         match id {
             ResearchModelId::Baseline => Ok(RegisteredSource::Baseline(
-                AnalogOscillator::new_engine_seeded(sample_rate_hz, 0),
+                AnalogOscillator::new_engine_seeded(sample_rate_hz, 0, 0),
             )),
             ResearchModelId::TableBlep | ResearchModelId::PolyBlep => {
                 let mut oscillator = AnalogOscillator::new(sample_rate_hz);
@@ -372,6 +376,7 @@ impl RegisteredResearchModel {
                 Ok(RegisteredSource::PitchWavetable(Wavetable::new_seeded(
                     bank,
                     sample_rate_hz,
+                    0,
                     0,
                 )))
             }
@@ -470,8 +475,8 @@ impl RegisteredResearchModel {
                 return Err(ResearchError::UnsupportedEvent);
             }
             oscillator.set_waveform(case.waveform);
-            oscillator.set_shape_lanes(WideF32::splat(case.shape));
-            oscillator.set_frequency(WideF32::splat(case.frequency_hz));
+            oscillator.set_shape_lanes(RegF32::splat(case.shape));
+            oscillator.set_frequency(RegF32::splat(case.frequency_hz));
             if case.reset_phase {
                 for lane in 0..WideF32::LANES {
                     oscillator.trigger_lane(lane, true);
@@ -488,7 +493,7 @@ impl RegisteredResearchModel {
         with_source_mut!(&mut self.source, oscillator => {
             oscillator.set_waveform(case.waveform);
             oscillator.set_shape(case.shape);
-            oscillator.set_frequency(WideF32::splat(case.frequency_hz));
+            oscillator.set_frequency(RegF32::splat(case.frequency_hz));
             oscillator.set_enabled(true);
             if case.reset_phase {
                 for lane in 0..WideF32::LANES {
@@ -564,7 +569,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     }
                     RegisteredSource::LpBlit(oscillator) => oscillator.set_frequency(frequency_hz),
                     RegisteredSource::PitchWavetable(oscillator) => {
-                        oscillator.set_frequency(WideF32::splat(frequency_hz));
+                        oscillator.set_frequency(RegF32::splat(frequency_hz));
                         let mut context = synth_core::create_render_context!();
                         oscillator.update_control(&mut context);
                         if !oscillator.uses_measured_tables() {
@@ -572,7 +577,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                         }
                     }
                     source => with_source_mut!(source, oscillator => {
-                        oscillator.set_frequency(WideF32::splat(frequency_hz));
+                        oscillator.set_frequency(RegF32::splat(frequency_hz));
                     }),
                 }
                 if let Some(case) = self.configured_case.as_mut() {
@@ -589,7 +594,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     RegisteredSource::NonlinearPhase(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::LpBlit(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::PitchWavetable(oscillator) => {
-                        oscillator.set_shape_lanes(WideF32::splat(shape))
+                        oscillator.set_shape_lanes(RegF32::splat(shape))
                     }
 
                     source => with_source_mut!(source, oscillator => oscillator.set_shape(shape)),
@@ -609,8 +614,8 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     }
                     RegisteredSource::PitchWavetable(oscillator) => {
                         oscillator.hard_sync_reset(
-                            WideF32::splat(1.0).simd_gt(WideF32::ZERO),
-                            WideF32::splat(subsample_offset),
+                            LaneMask::from_fn(|_| true),
+                            RegF32::splat(subsample_offset),
                         );
                     }
                     RegisteredSource::NonlinearPhase(_) | RegisteredSource::LpBlit(_) => {
@@ -618,8 +623,8 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     }
                     source => with_source_mut!(source, oscillator => {
                         oscillator.hard_sync_reset(
-                            WideF32::splat(1.0).simd_gt(WideF32::ZERO),
-                            WideF32::splat(subsample_offset),
+                            LaneMask::from_fn(|_| true),
+                            RegF32::splat(subsample_offset),
                         );
                     }),
                 }
@@ -648,7 +653,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                 oscillator.render_audio(&mut context)
             }
             .output
-            .to_array()[0];
+            .lane(0);
         }
         let mut context = synth_core::create_render_context!();
         match &mut self.source {
@@ -656,11 +661,9 @@ impl OscillatorResearchModel for RegisteredResearchModel {
             | RegisteredSource::TableBlep(oscillator)
             | RegisteredSource::PolyBlep(oscillator) => {
                 oscillator.update_control(&mut context);
-                oscillator.render_audio(&mut context).output.to_array()[0]
+                oscillator.render_audio(&mut context).output.lane(0)
             }
-            RegisteredSource::Wavetable(oscillator) => {
-                oscillator.next(&mut context).output.to_array()[0]
-            }
+            RegisteredSource::Wavetable(oscillator) => oscillator.next(&mut context).output.lane(0),
             _ => unreachable!("scalar and measured sources use their own adapters"),
         }
     }
@@ -782,7 +785,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: false,
-                mutable_state_bytes: size_of::<AnalogOscillator>(),
+                mutable_state_bytes: size_of::<AnalogOscillator<1>>(),
                 immutable_asset_bytes: 0,
                 latency_samples: 0,
                 bounded_render_cost: true,
@@ -800,7 +803,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: false,
-                mutable_state_bytes: size_of::<AnalogOscillator>(),
+                mutable_state_bytes: size_of::<AnalogOscillator<1>>(),
                 immutable_asset_bytes: 0,
                 latency_samples: 0,
                 bounded_render_cost: true,
@@ -818,7 +821,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: false,
-                mutable_state_bytes: size_of::<AnalogOscillator>(),
+                mutable_state_bytes: size_of::<AnalogOscillator<1>>(),
                 immutable_asset_bytes: 0,
                 latency_samples: 0,
                 bounded_render_cost: true,
@@ -848,7 +851,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: true,
-                mutable_state_bytes: size_of::<Wavetable>(),
+                mutable_state_bytes: size_of::<Wavetable<1>>(),
                 immutable_asset_bytes: MONOLOGUE_WAVETABLE_BANK_PROFILE.sample_count
                     * size_of::<f32>(),
                 latency_samples: 0,
@@ -866,7 +869,7 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: true,
-                mutable_state_bytes: size_of::<Wavetable>(),
+                mutable_state_bytes: size_of::<Wavetable<1>>(),
                 immutable_asset_bytes: PROPHET5_WAVETABLE_BANK_PROFILE.sample_count
                     * size_of::<f32>(),
                 latency_samples: 0,

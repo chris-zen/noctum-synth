@@ -4,8 +4,11 @@ use std::{fs, io::Write, path::Path};
 
 use synth_core::{
     dsp::{AnalogOscillator, BandlimitingMethod, Waveform},
-    math::WideF32,
+    math::{WideF32, vector::Vectorised},
 };
+
+/// One register of voices: these tools render a single voice.
+type RegF32 = Vectorised<WideF32, 1>;
 use synth_research::{
     IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
     generate_ideal_wavetable_bank,
@@ -33,11 +36,11 @@ fn main() {
         ("pulse-997-width-37", Waveform::Pulse, 0.37),
         ("triangle-997", Waveform::Triangle, 0.0),
     ] {
-        let mut blep = AnalogOscillator::new(SAMPLE_RATE as f32);
+        let mut blep = AnalogOscillator::<1>::new(SAMPLE_RATE as f32);
         blep.set_bandlimiting_method(BandlimitingMethod::Blep);
         blep.set_waveform(waveform);
         blep.set_shape(shape);
-        blep.set_frequency(WideF32::splat(997.0));
+        blep.set_frequency(RegF32::splat(997.0));
         let mut ctx = synth_core::create_render_context!();
         write_wav(
             &output.join(format!("blep-{name}.wav")),
@@ -47,7 +50,7 @@ fn main() {
                     blep.render_audio(&mut ctx)
                 }
                 .output
-                .to_array()[0]
+                .lane(0)
                     * 0.35
             }),
         );
@@ -56,11 +59,11 @@ fn main() {
             IdealWavetableOscillator::new_wavetable(SAMPLE_RATE as f32, reference_wavetable_bank());
         wavetable.set_waveform(waveform);
         wavetable.set_shape(shape);
-        wavetable.set_frequency(WideF32::splat(997.0));
+        wavetable.set_frequency(RegF32::splat(997.0));
         let mut ctx = synth_core::create_render_context!();
         write_wav(
             &output.join(format!("wavetable-{name}.wav")),
-            (0..SAMPLES).map(|_| wavetable.next(&mut ctx).output.to_array()[0] * 0.35),
+            (0..SAMPLES).map(|_| wavetable.next(&mut ctx).output.lane(0) * 0.35),
         );
     }
 
@@ -73,8 +76,8 @@ fn main() {
         (0..SAMPLES).map(|index| {
             let position = index as f32 / (SAMPLES - 1) as f32;
             let frequency = 110.0 * 2.0_f32.powf(position * 6.0);
-            sweep.set_frequency(WideF32::splat(frequency));
-            sweep.next(&mut ctx).output.to_array()[0] * 0.35
+            sweep.set_frequency(RegF32::splat(frequency));
+            sweep.next(&mut ctx).output.lane(0) * 0.35
         }),
     );
 }

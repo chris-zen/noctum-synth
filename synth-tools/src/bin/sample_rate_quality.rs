@@ -9,12 +9,15 @@ use rustfft::{FftPlanner, num_complex::Complex32};
 use synth_core::{
     EffectModulation, EffectParams, EffectType, Effects,
     dsp::{AnalogOscillator, BandlimitingMethod, Filter, FilterOversampling, FilterType, Waveform},
-    math::WideF32,
+    math::{WideF32, vector::Vectorised},
 };
 use synth_research::{
     IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
     generate_ideal_wavetable_bank,
 };
+
+/// One register of voices: these tools render a single voice.
+type RegF32 = Vectorised<WideF32, 1>;
 
 const RATES: [usize; 4] = [24_000, 32_000, 44_100, 48_000];
 const ANALYSIS_SECONDS: usize = 2;
@@ -131,9 +134,9 @@ fn wavetable_oscillator(rate: usize, waveform: Waveform, frequency_hz: f32) -> V
         IdealWavetableOscillator::new_wavetable(rate as f32, reference_wavetable_bank());
     oscillator.set_waveform(waveform);
     oscillator.set_shape(0.37);
-    oscillator.set_frequency(WideF32::splat(frequency_hz));
+    oscillator.set_frequency(RegF32::splat(frequency_hz));
     let mut ctx = synth_core::create_render_context!();
-    collect(rate, || oscillator.next(&mut ctx).output.to_array()[0])
+    collect(rate, || oscillator.next(&mut ctx).output.lane(0))
 }
 
 fn report_native_group(name: &str, fundamental_hz: f32, signals: &[Vec<f32>]) {
@@ -167,11 +170,11 @@ fn oscillator(
     frequency_hz: f32,
     method: BandlimitingMethod,
 ) -> Vec<f32> {
-    let mut oscillator = AnalogOscillator::new(rate as f32);
+    let mut oscillator = AnalogOscillator::<1>::new(rate as f32);
     oscillator.set_bandlimiting_method(method);
     oscillator.set_waveform(waveform);
     oscillator.set_shape(0.37);
-    oscillator.set_frequency(WideF32::splat(frequency_hz));
+    oscillator.set_frequency(RegF32::splat(frequency_hz));
     let mut ctx = synth_core::create_render_context!();
     collect(rate, || {
         {
@@ -179,15 +182,15 @@ fn oscillator(
             oscillator.render_audio(&mut ctx)
         }
         .output
-        .to_array()[0]
+        .lane(0)
     })
 }
 
 fn filter_case(rate: usize, frequency_hz: f32) -> Vec<f32> {
-    let mut oscillator = AnalogOscillator::new(rate as f32);
+    let mut oscillator = AnalogOscillator::<1>::new(rate as f32);
     oscillator.set_bandlimiting_method(BandlimitingMethod::Blep);
     oscillator.set_waveform(Waveform::Saw);
-    oscillator.set_frequency(WideF32::splat(frequency_hz));
+    oscillator.set_frequency(RegF32::splat(frequency_hz));
 
     let mut filter = Filter::new(FilterType::GainLimitedTpt);
     filter.set_cutoff(3_500.0);
@@ -200,6 +203,7 @@ fn filter_case(rate: usize, frequency_hz: f32) -> Vec<f32> {
             oscillator.render_audio(&mut ctx)
         }
         .output
+        .registers()[0]
             * WideF32::splat(0.55);
         filter
             .process(

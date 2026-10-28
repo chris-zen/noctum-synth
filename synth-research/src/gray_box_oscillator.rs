@@ -9,6 +9,9 @@ use synth_core::{
     math::WideF32,
 };
 
+/// One register of voices: the research oscillators render a single voice.
+type RegF32 = synth_core::math::vector::Vectorised<WideF32, 1>;
+
 use crate::registry::{
     ResearchError, ResearchParameterDescriptor, ResearchParameterScale, ResearchRenderCase,
 };
@@ -430,10 +433,10 @@ impl GrayBoxOscillator {
         .abs()
         .min(0.249);
         let triangle = polyblamp2_triangle(
-            WideF32::splat(self.capacitor_v),
-            WideF32::splat(triangle_increment),
+            RegF32::splat(self.capacitor_v),
+            RegF32::splat(triangle_increment),
         )
-        .to_array()[0];
+        .lane(0);
         let naive_triangle = 1.0 - 4.0 * (self.capacitor_v - 0.5).abs();
         let triangle_antialias = if self.curvature().abs() <= 0.5 {
             self.antialias_amount

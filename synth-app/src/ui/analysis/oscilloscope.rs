@@ -2099,7 +2099,7 @@ mod tests {
 
     use synth_core::{
         dsp::{AnalogOscillator, Waveform},
-        math::WideF32,
+        math::{WideF32, vector::Vectorised},
     };
 
     use crate::{
@@ -2996,9 +2996,9 @@ mod tests {
 
     fn render_oscillator(waveform: Waveform, freq_hz: f32, n: usize) -> Vec<f32> {
         let sample_rate = 48_000.0;
-        let mut osc = AnalogOscillator::new(sample_rate);
+        let mut osc = AnalogOscillator::<1>::new(sample_rate);
         osc.set_waveform(waveform);
-        osc.set_frequency(WideF32::splat(freq_hz));
+        osc.set_frequency(Vectorised::<WideF32, 1>::splat(freq_hz));
         let mut ctx = synth_core::create_render_context!();
         let mut buf = Vec::with_capacity(n);
         for _ in 0..n {
@@ -3008,7 +3008,7 @@ mod tests {
                     osc.render_audio(&mut ctx)
                 }
                 .output
-                .to_array()[0],
+                .lane(0),
             );
         }
         buf

@@ -7,11 +7,11 @@ use synth_core::{
     dsp::{
         Waveform,
         oscillator::analog_oscillator::{
-            OscillatorStep, phase_wrapped_mask, pulse_width_from_shape, sanitize_frequency,
-            shape_mod_offset, wrap_subsample_offset,
+            LaneMask, OscillatorStep, phase_wrapped_mask, pulse_width_from_shape,
+            sanitize_frequency, shape_mod_offset, wrap_subsample_offset,
         },
     },
-    math::{TAU, WideF32},
+    math::{TAU, WideF32, vector::Vectorised},
     profiling::{RenderContext, RenderStage},
 };
 
@@ -62,8 +62,8 @@ impl IdealWavetableOscillator {
         self.shape = shape.clamp(0.0, 1.0);
     }
 
-    pub fn set_frequency(&mut self, frequency: WideF32) {
-        let frequency = sanitize_frequency(frequency, self.sample_rate);
+    pub fn set_frequency(&mut self, frequency: RegF32) {
+        let frequency = sanitize_frequency(frequency, self.sample_rate).registers()[0];
         self.phase_inc = frequency * WideF32::splat(1.0 / self.sample_rate);
     }
 
@@ -75,17 +75,24 @@ impl IdealWavetableOscillator {
         self.phase = self.phase.replace_lane(lane, 0.0);
     }
 
-    pub(crate) fn hard_sync_reset(&mut self, reset: WideF32, subsample_offset: WideF32) {
+    pub(crate) fn hard_sync_reset(&mut self, reset: LaneMask<1>, subsample_offset: RegF32) {
+        let subsample_offset = subsample_offset.registers()[0];
         let remaining =
             (WideF32::splat(1.0) - subsample_offset).clamp(WideF32::ZERO, WideF32::splat(1.0));
-        self.phase = reset.blend(self.phase_inc * remaining, self.phase);
+        self.phase = reset.masks()[0].blend(self.phase_inc * remaining, self.phase);
     }
 
-    pub fn next(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorStep {
+    pub fn next(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorStep<1> {
         let phi = self.phase;
         let next_phase = phi + self.phase_inc;
-        let wrapped = phase_wrapped_mask(phi, self.phase_inc, next_phase);
-        let subsample_offset = wrap_subsample_offset(phi, self.phase_inc, wrapped);
+        let wrapped = phase_wrapped_mask(
+            to_reg_f32(phi),
+            to_reg_f32(self.phase_inc),
+            to_reg_f32(next_phase),
+        );
+        let subsample_offset =
+            wrap_subsample_offset(to_reg_f32(phi), to_reg_f32(self.phase_inc), wrapped).registers()
+                [0];
         self.phase = wrap01(next_phase);
 
         synth_core::profiler_begin!(ctx, RenderStage::OscillatorWaveform);
@@ -124,15 +131,22 @@ impl IdealWavetableOscillator {
         self.kernel.finish();
         synth_core::profiler_end!(ctx, RenderStage::OscillatorWaveform);
         OscillatorStep {
-            output: output * self.enabled_mask,
+            output: to_reg_f32(output * self.enabled_mask),
             wrapped,
-            subsample_offset,
+            subsample_offset: to_reg_f32(subsample_offset),
         }
     }
 }
 
 fn wrap01(phase: WideF32) -> WideF32 {
     phase.wrap01()
+}
+
+/// One register of voices, the shape the core oscillator helpers take.
+type RegF32 = Vectorised<WideF32, 1>;
+
+fn to_reg_f32(register: WideF32) -> RegF32 {
+    Vectorised::from_registers([register])
 }
 
 /// Failure while validating or generating an immutable wavetable bank.
