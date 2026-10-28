@@ -17,7 +17,7 @@ mod resonance_math;
 #[cfg(feature = "filter-scalar-feedback")]
 mod scalar_feedback_tpt;
 
-use crate::math::WideF32;
+use crate::math::{WideF32, vector::Vectorised};
 
 #[cfg(feature = "filter-cascaded-svf")]
 use cascaded_tpt_svf::CascadedTptSvf;
@@ -30,7 +30,9 @@ use huovilainen_ladder::HuovilainenLadder;
 #[cfg(feature = "filter-scalar-feedback")]
 use scalar_feedback_tpt::ScalarFeedbackTpt;
 
-pub(crate) use control::{FilterDrive, FilterModulation, FilterSettings};
+pub(crate) use control::{
+    FilterBankDrive, FilterBankModulation, FilterDrive, FilterModulation, FilterSettings,
+};
 
 /// Lowest cutoff used when applying filter coefficients after modulation.
 pub(crate) const MIN_CUTOFF_HZ: f32 = 20.0;
@@ -653,6 +655,72 @@ impl Filter {
             coefficient_revision: drive.revision,
             self_oscillation_color_enabled: self.self_oscillation_color_enabled,
         })
+    }
+}
+
+/// One [`Filter`] per register of a vector of `N` registers.
+///
+/// Each register keeps its own model state, so an element sounds the same
+/// whichever register it sits in. Settings changes are broadcast.
+pub(crate) struct FilterBank<const N: usize> {
+    registers: [Filter; N],
+}
+
+impl<const N: usize> Default for FilterBank<N> {
+    fn default() -> Self {
+        Self {
+            registers: core::array::from_fn(|_| Filter::default()),
+        }
+    }
+}
+
+impl<const N: usize> FilterBank<N> {
+    pub(crate) fn set_filter_type(&mut self, filter_type: FilterType) {
+        for filter in &mut self.registers {
+            filter.set_filter_type(filter_type);
+        }
+    }
+
+    pub(crate) fn set_poles(&mut self, poles: u8) {
+        for filter in &mut self.registers {
+            filter.set_poles(poles);
+        }
+    }
+
+    pub(crate) fn set_oversampling(&mut self, oversampling: FilterOversampling) {
+        for filter in &mut self.registers {
+            filter.set_oversampling(oversampling);
+        }
+    }
+
+    pub(crate) fn set_self_oscillation_color_enabled(&mut self, enabled: bool) {
+        for filter in &mut self.registers {
+            filter.set_self_oscillation_color_enabled(enabled);
+        }
+    }
+
+    /// Clears the state of one element (`lane` counts across the registers).
+    #[cfg(test)]
+    pub(crate) fn reset_lane(&mut self, lane: usize) {
+        let register = lane / WideF32::LANES;
+        self.registers[register].reset_lane(lane - register * WideF32::LANES);
+    }
+
+    pub(crate) fn process_drive(
+        &mut self,
+        input: Vectorised<WideF32, N>,
+        osc1_audio: Vectorised<WideF32, N>,
+        drive: &FilterBankDrive<N>,
+        sample_rate: f32,
+    ) -> Vectorised<WideF32, N> {
+        Vectorised::from_registers(core::array::from_fn(|register| {
+            self.registers[register].process_drive(
+                input.registers()[register],
+                osc1_audio.registers()[register],
+                &drive.registers()[register],
+                sample_rate,
+            )
+        }))
     }
 }
 
@@ -2629,5 +2697,136 @@ mod tests {
         assert!(core::mem::size_of::<HuovilainenLadder>() <= 208);
         assert!(core::mem::size_of::<CascadedTptSvf>() <= 320);
         assert!(core::mem::size_of::<Filter>() <= 384);
+    }
+}
+
+#[cfg(test)]
+mod bank_tests {
+    use super::*;
+    use crate::math::testing::at_every_size;
+
+    type Vec<const N: usize> = Vectorised<WideF32, N>;
+
+    fn modulation<const N: usize>(first_element: usize, step: usize) -> FilterBankModulation<N> {
+        let element_value = |element: usize, scale: f32| {
+            let phase = (step * 7 + (first_element + element) * 13) % 101;
+            scale * phase as f32 / 101.0
+        };
+        FilterBankModulation {
+            note: Vec::from_fn(|element| 36.0 + element_value(element, 36.0)),
+            filter_env: Vec::from_fn(|element| element_value(element, 1.0)),
+            velocity: Vec::from_fn(|element| 0.3 + element_value(element, 0.6)),
+            env_amount: Vec::splat(0.4),
+            env_velocity_amount: 0.25,
+            cutoff_mod_semitones: Vec::from_fn(|element| element_value(element, 24.0) - 12.0),
+            cutoff_mod_uniform_semitones: None,
+            resonance_mod: Vec::from_fn(|element| element_value(element, 0.3)),
+            audio_mod: Vec::from_fn(|element| {
+                if (first_element + element).is_multiple_of(3) {
+                    0.0
+                } else {
+                    0.2
+                }
+            }),
+        }
+    }
+
+    fn input<const N: usize>(first_element: usize, step: usize) -> Vec<N> {
+        Vec::from_fn(|element| {
+            let phase = ((step * 5 + (first_element + element) * 11) % 64) as f32 / 64.0;
+            2.0 * phase - 1.0
+        })
+    }
+
+    /// Slices of the same signals, for the registers of a bank on its own.
+    fn registers_of<const N: usize>(
+        modulation: &FilterBankModulation<N>,
+        register: usize,
+    ) -> FilterBankModulation<1> {
+        FilterBankModulation {
+            note: Vec::from_registers([modulation.note.registers()[register]]),
+            filter_env: Vec::from_registers([modulation.filter_env.registers()[register]]),
+            velocity: Vec::from_registers([modulation.velocity.registers()[register]]),
+            env_amount: Vec::from_registers([modulation.env_amount.registers()[register]]),
+            env_velocity_amount: modulation.env_velocity_amount,
+            cutoff_mod_semitones: Vec::from_registers([modulation
+                .cutoff_mod_semitones
+                .registers()[register]]),
+            cutoff_mod_uniform_semitones: modulation.cutoff_mod_uniform_semitones,
+            resonance_mod: Vec::from_registers([modulation.resonance_mod.registers()[register]]),
+            audio_mod: Vec::from_registers([modulation.audio_mod.registers()[register]]),
+        }
+    }
+
+    #[test]
+    fn an_element_filters_the_same_in_any_grouping() {
+        at_every_size!(check_grouping_independence);
+    }
+
+    fn check_grouping_independence<const N: usize>() {
+        let mut settings = FilterSettings::new();
+        settings.set_cutoff(1_200.0);
+        settings.set_resonance(0.55);
+        settings.set_key_track(1.0);
+        settings.set_audio_mod(0.1);
+        let mut together = FilterBank::<N>::default();
+        let mut alone: [FilterBank<1>; N] = core::array::from_fn(|_| FilterBank::default());
+        together.set_poles(4);
+        for bank in &mut alone {
+            bank.set_poles(4);
+        }
+        for step in 0..400 {
+            if step == 200 {
+                together.reset_lane(Vec::<N>::LEN - 1);
+                let last = Vec::<N>::LEN - 1;
+                alone[last / WideF32::LANES]
+                    .reset_lane(last - (last / WideF32::LANES) * WideF32::LANES);
+            }
+            let modulation = modulation::<N>(0, step);
+            let drive = settings.resolve_bank(&modulation);
+            let signal = input::<N>(0, step);
+            let output = together.process_drive(signal, signal, &drive, 48_000.0);
+            for (register, bank) in alone.iter_mut().enumerate() {
+                let register_drive = settings.resolve_bank(&registers_of(&modulation, register));
+                let register_signal = Vec::<1>::from_registers([signal.registers()[register]]);
+                let single =
+                    bank.process_drive(register_signal, register_signal, &register_drive, 48_000.0);
+                for lane in 0..WideF32::LANES {
+                    let element = register * WideF32::LANES + lane;
+                    assert_eq!(
+                        output.lane(element).to_bits(),
+                        single.lane(lane).to_bits(),
+                        "step {step} element {element}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bank_drive_reports_each_registers_controls() {
+        at_every_size!(check_drive_controls);
+    }
+
+    fn check_drive_controls<const N: usize>() {
+        let mut settings = FilterSettings::new();
+        settings.set_cutoff(900.0);
+        settings.set_resonance(0.4);
+        let modulation = modulation::<N>(2, 17);
+        let drive = settings.resolve_bank(&modulation);
+        let cutoff = drive.cutoff_hz();
+        let resonance = drive.resonance_control();
+        for register in 0..N {
+            let expected = settings.resolve(&modulation.register(register));
+            assert_eq!(cutoff.registers()[register], expected.cutoff_hz());
+            assert_eq!(resonance.registers()[register], expected.resonance_control);
+        }
+        // A register without audio-rate terms gets the revision, the others none.
+        let mut revised = drive;
+        revised.set_revision(7);
+        for (register, drive) in revised.registers().iter().enumerate() {
+            let audio = drive.has_audio_rate_terms();
+            assert_eq!(drive.revision, (!audio).then_some(7), "register {register}");
+        }
     }
 }

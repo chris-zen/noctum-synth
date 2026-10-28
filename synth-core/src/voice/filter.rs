@@ -1,11 +1,11 @@
 use crate::{
     ParamId,
     dsp::{
-        DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterDrive, FilterModulation, FilterSettings,
+        DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterBankDrive, FilterBankModulation, FilterSettings,
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
     patch::FilterParams,
-    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32, to_wide},
+    voice::block_layout::{STAGE_REGISTERS, VoicesVecF32},
 };
 
 /// Control side of the voice filter: base settings and modulation depth smoothing.
@@ -13,7 +13,7 @@ pub struct FilterControl {
     settings: FilterSettings,
     env_amount: WideParameterSmoother<STAGE_REGISTERS>,
     env_velocity_amount: ParameterSmoother,
-    drive: FilterDrive,
+    drive: FilterBankDrive<STAGE_REGISTERS>,
     revision: u32,
 }
 
@@ -31,7 +31,7 @@ impl FilterControl {
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
             ),
-            drive: FilterDrive::new(),
+            drive: FilterBankDrive::new(),
             revision: 0,
         }
     }
@@ -127,25 +127,25 @@ impl FilterControl {
         cutoff_mod_uniform_semitones: Option<f32>,
         resonance_mod: VoicesVecF32,
         audio_mod: VoicesVecF32,
-    ) -> FilterDrive {
+    ) -> FilterBankDrive<STAGE_REGISTERS> {
         let env_amount = self.env_amount.render_audio();
         let env_velocity_amount = self.env_velocity_amount.render_audio();
-        let mut drive = self.settings.resolve(&FilterModulation {
-            note: to_wide(note),
-            filter_env: to_wide(filter_env),
-            velocity: to_wide(velocity),
-            env_amount: to_wide(env_amount),
+        let mut drive = self.settings.resolve_bank(&FilterBankModulation {
+            note,
+            filter_env,
+            velocity,
+            env_amount,
             env_velocity_amount,
-            cutoff_mod_semitones: to_wide(cutoff_mod_semitones),
+            cutoff_mod_semitones,
             cutoff_mod_uniform_semitones,
-            resonance_mod: to_wide(resonance_mod),
-            audio_mod: to_wide(audio_mod),
+            resonance_mod,
+            audio_mod,
         });
         if drive != self.drive {
             self.revision = self.revision.wrapping_add(1);
         }
         self.drive = drive;
-        drive.revision = (!drive.has_audio_rate_terms()).then_some(self.revision);
+        drive.set_revision(self.revision);
         drive
     }
 }

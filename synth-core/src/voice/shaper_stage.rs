@@ -1,10 +1,10 @@
 use crate::{
     ParamId,
-    dsp::{Filter, FilterDrive, FilterOversampling, FilterType, dc_blocker::DcBlocker},
+    dsp::{FilterBank, FilterBankDrive, FilterOversampling, FilterType, dc_blocker::DcBlocker},
     math::WideF32,
     voice::{
         OscillatorsOutput,
-        block_layout::{STAGE_REGISTERS, VoicesVecF32, from_wide, to_wide},
+        block_layout::{STAGE_REGISTERS, VoicesVecF32},
         pan::PanDrive,
     },
 };
@@ -23,7 +23,7 @@ pub struct ShaperControls {
 /// Exact control-rate terms the shaper stage applies to every audio sample.
 #[derive(Clone, Copy)]
 pub(crate) struct ShaperDrive {
-    pub filter: FilterDrive,
+    pub filter: FilterBankDrive<STAGE_REGISTERS>,
     pub gain: VoicesVecF32,
     pub lifecycle_gain: VoicesVecF32,
     pub pan: PanDrive,
@@ -32,7 +32,7 @@ pub(crate) struct ShaperDrive {
 impl ShaperDrive {
     pub(crate) const fn new() -> Self {
         Self {
-            filter: FilterDrive::new(),
+            filter: FilterBankDrive::new(),
             gain: VoicesVecF32::ZERO,
             lifecycle_gain: VoicesVecF32::ZERO,
             pan: PanDrive::CENTERED,
@@ -41,8 +41,8 @@ impl ShaperDrive {
 
     pub(crate) fn controls(&self) -> ShaperControls {
         ShaperControls {
-            cutoff_hz: self.filter.cutoff_hz().to_array(),
-            resonance: self.filter.resonance_control.to_array(),
+            cutoff_hz: self.filter.cutoff_hz().into_array(),
+            resonance: self.filter.resonance_control().into_array(),
             gain: (self.gain * self.lifecycle_gain).into_array(),
             pan: self.pan.position().into_array(),
         }
@@ -53,7 +53,7 @@ impl ShaperDrive {
 ///
 /// Hardware replaces this stage with a filter and VCA circuit driven by [`ShaperControls`].
 pub struct ShaperStage {
-    filter: Filter,
+    filter: FilterBank<STAGE_REGISTERS>,
     dc_blocker: DcBlocker<STAGE_REGISTERS>,
     sample_rate: f32,
 }
@@ -61,7 +61,7 @@ pub struct ShaperStage {
 impl ShaperStage {
     pub fn new(sample_rate: f32) -> Self {
         Self {
-            filter: Filter::default(),
+            filter: FilterBank::default(),
             dc_blocker: DcBlocker::new(sample_rate),
             sample_rate,
         }
@@ -75,12 +75,12 @@ impl ShaperStage {
         self.filter
             .set_self_oscillation_color_enabled(!oscillators.audio_source_active);
         let filtered = self.filter.process_drive(
-            to_wide(oscillators.audio),
-            to_wide(oscillators.osc1),
+            oscillators.audio,
+            oscillators.osc1,
             &drive.filter,
             self.sample_rate,
         );
-        let blocked = self.dc_blocker.process(from_wide(filtered));
+        let blocked = self.dc_blocker.process(filtered);
         let output = blocked * drive.gain * drive.lifecycle_gain;
         drive.pan.mix(output)
     }

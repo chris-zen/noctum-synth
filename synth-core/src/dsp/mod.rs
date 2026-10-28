@@ -16,7 +16,7 @@ pub(crate) mod rng;
 pub(crate) mod upsampler;
 
 pub use filter::{Filter, FilterOversampling, FilterType};
-pub(crate) use filter::{FilterDrive, FilterModulation, FilterSettings};
+pub(crate) use filter::{FilterBank, FilterBankDrive, FilterBankModulation, FilterSettings};
 pub use lfo::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ};
 pub use noise::WhiteNoise;
 pub use oscillator::{AnalogOscillator, BandlimitingMethod, Waveform, WavetableSupportStatus};

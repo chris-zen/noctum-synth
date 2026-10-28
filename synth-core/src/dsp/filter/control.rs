@@ -1,4 +1,4 @@
-use crate::math::WideF32;
+use crate::math::{WideF32, vector::Vectorised};
 
 use super::{
     AUDIO_MOD_DEPTH_SEMITONES, ENV_DEPTH_SEMITONES, KEY_TRACK_REFERENCE_NOTE, MAX_CUTOFF_HZ,
@@ -167,5 +167,82 @@ impl FilterDrive {
             * self.audio_mod_amount
             * WideF32::splat(AUDIO_MOD_DEPTH_SEMITONES);
         self.key_env_semitones + audio_semitones + self.route_semitones
+    }
+}
+
+/// [`FilterModulation`] for a vector of `N` registers.
+#[derive(Clone, Copy)]
+pub(crate) struct FilterBankModulation<const N: usize> {
+    pub note: Vectorised<WideF32, N>,
+    pub filter_env: Vectorised<WideF32, N>,
+    pub velocity: Vectorised<WideF32, N>,
+    pub env_amount: Vectorised<WideF32, N>,
+    pub env_velocity_amount: f32,
+    pub cutoff_mod_semitones: Vectorised<WideF32, N>,
+    pub cutoff_mod_uniform_semitones: Option<f32>,
+    pub resonance_mod: Vectorised<WideF32, N>,
+    pub audio_mod: Vectorised<WideF32, N>,
+}
+
+impl<const N: usize> FilterBankModulation<N> {
+    /// The modulation of one register.
+    pub(crate) fn register(&self, register: usize) -> FilterModulation {
+        FilterModulation {
+            note: self.note.registers()[register],
+            filter_env: self.filter_env.registers()[register],
+            velocity: self.velocity.registers()[register],
+            env_amount: self.env_amount.registers()[register],
+            env_velocity_amount: self.env_velocity_amount,
+            cutoff_mod_semitones: self.cutoff_mod_semitones.registers()[register],
+            cutoff_mod_uniform_semitones: self.cutoff_mod_uniform_semitones,
+            resonance_mod: self.resonance_mod.registers()[register],
+            audio_mod: self.audio_mod.registers()[register],
+        }
+    }
+}
+
+impl FilterSettings {
+    /// Resolves the controls of every register of a vector.
+    pub(crate) fn resolve_bank<const N: usize>(
+        &self,
+        modulation: &FilterBankModulation<N>,
+    ) -> FilterBankDrive<N> {
+        FilterBankDrive(core::array::from_fn(|register| {
+            self.resolve(&modulation.register(register))
+        }))
+    }
+}
+
+/// [`FilterDrive`] for a vector of `N` registers: one drive per register, so a
+/// register without audio-rate terms keeps its coefficient revision.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct FilterBankDrive<const N: usize>(pub(crate) [FilterDrive; N]);
+
+impl<const N: usize> FilterBankDrive<N> {
+    pub(crate) const fn new() -> Self {
+        Self([FilterDrive::new(); N])
+    }
+
+    pub(crate) fn registers(&self) -> &[FilterDrive; N] {
+        &self.0
+    }
+
+    /// Marks every register that has no audio-rate term with `revision`.
+    pub(crate) fn set_revision(&mut self, revision: u32) {
+        for drive in &mut self.0 {
+            drive.revision = (!drive.has_audio_rate_terms()).then_some(revision);
+        }
+    }
+
+    pub(crate) fn cutoff_hz(&self) -> Vectorised<WideF32, N> {
+        Vectorised::from_registers(core::array::from_fn(|register| {
+            self.0[register].cutoff_hz()
+        }))
+    }
+
+    pub(crate) fn resonance_control(&self) -> Vectorised<WideF32, N> {
+        Vectorised::from_registers(core::array::from_fn(|register| {
+            self.0[register].resonance_control
+        }))
     }
 }
