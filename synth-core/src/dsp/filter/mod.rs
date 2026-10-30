@@ -48,8 +48,9 @@ const ENV_DEPTH_SEMITONES: f32 = 127.0;
 /// Full audio-rate filter modulation depth in semitones (one octave).
 const AUDIO_MOD_DEPTH_SEMITONES: f32 = 12.0;
 /// MIDI note that produces zero semitones of filter keyboard tracking.
-/// Prophet Key Amount 64 is 1:1; with cutoff raw 0, C4 tracks to C2 (−2 octaves).
-const KEY_TRACK_REFERENCE_NOTE: f32 = -12.0;
+/// Prophet Key Amount 64 is 1:1; with cutoff raw 0, C4 (MIDI 60) tracks to C2 (−2 octaves).
+/// Pairs with `FILTER_CUTOFF_A4_RAW`: together they fix the absolute cutoff scale.
+const KEY_TRACK_REFERENCE_NOTE: f32 = 0.0;
 /// Prophet Key Amount max (raw 127) relative to unity at raw 64.
 const MAX_KEY_TRACK: f32 = 127.0 / 64.0;
 
@@ -1171,11 +1172,11 @@ mod tests {
                 0xbf59cc04, 0xbe74018c, 0xbe4b44ab, 0xbe99fe3a,
             ],
             [
-                0xbf3ec35e, 0x3dda5c79, 0x3da5b4d8, 0x3e6e4471, 0xbf3ceae5, 0xbe3f1692, 0xbf0f8d76,
-                0xbed3544d, 0xbf34b62b, 0xbedaec07, 0x3e9fbb71, 0x3eb67069, 0xbf26c3cf, 0xbf1076f0,
-                0xbdef15a8, 0x3dac465d, 0xbf13f640, 0xbf0fdc45, 0xbed4d2f2, 0xbecc6c9b, 0xbefab7f6,
-                0xbed68809, 0x3ec55dda, 0x3eb4b7b2, 0xbec82c67, 0xbe2f2219, 0xbe0b03a3, 0xbe4ef363,
-                0xbe9285e8, 0x3e016d14, 0x3dde6e0a, 0xbe0787ad,
+                0xbf279ddc, 0x3eaeda60, 0xbcf8b9d0, 0x3e6e4471, 0xbf1c7cb6, 0x3e2cc4ab, 0x3eb6154a,
+                0xbed3544d, 0xbf0fb7eb, 0xbc3af720, 0xbe726c3b, 0x3eb67069, 0xbf01a0d0, 0xbe3dd6ed,
+                0xbf02636b, 0x3dac465d, 0xbee50e35, 0xbeae30bd, 0x3e40544d, 0xbecc6c9b, 0xbec56d9e,
+                0xbeed44ad, 0x3e822445, 0x3eb4b7b2, 0xbea4ed74, 0xbf0b3137, 0xbe99d924, 0xbe4ef363,
+                0xbe840f13, 0xbf1293be, 0x3e2a244a, 0xbe0787ad,
             ],
         ];
         assert_eq!(actual, expected);
@@ -1687,6 +1688,11 @@ mod tests {
         (crossings - 1) as f32 * sample_rate / (last - first) as f32
     }
 
+    /// Base cutoff of the key-tracked C4 self-oscillation reference. The note term at
+    /// C4 is 2^5 with the MIDI-0 key-track reference, so this is 444 / 64 * 4 * 2 Hz:
+    /// the same effective cutoff the reference had with the old -12 reference.
+    const BASE_CUTOFF_FOR_C4_KEY_TRACKED_REFERENCE_HZ: f32 = 444.0 / 64.0 * 4.0 * 2.0;
+
     fn estimate_self_oscillation_pitch_hz(
         cutoff: f32,
         note: f32,
@@ -2150,7 +2156,7 @@ mod tests {
         let sr = 44100.0;
         let c4 = midi_to_hz(60);
         let target_hz = c4 * 7.0;
-        let base_cutoff_hz = 444.0 / 64.0 * 4.0;
+        let base_cutoff_hz = BASE_CUTOFF_FOR_C4_KEY_TRACKED_REFERENCE_HZ;
         let pitch_hz = estimate_self_oscillation_pitch_hz(
             base_cutoff_hz,
             60.0,
@@ -2172,7 +2178,7 @@ mod tests {
         let sr = 44100.0;
         let c4 = midi_to_hz(60);
         let target_hz = c4 * 7.0;
-        let base_cutoff_hz = 444.0 / 64.0 * 4.0;
+        let base_cutoff_hz = BASE_CUTOFF_FOR_C4_KEY_TRACKED_REFERENCE_HZ;
         let mut best_cents = 0.0;
         let mut best_pitch_hz = 0.0;
         let mut best_beat_hz = f32::INFINITY;
@@ -2203,7 +2209,7 @@ mod tests {
     fn test_prophet_reference_key_tracking_pushes_c4_self_oscillation_high() {
         let sr = 44100.0;
         let mut filter = LadderFilter::default();
-        let base_cutoff_hz = 444.0 / 64.0 * 4.0;
+        let base_cutoff_hz = BASE_CUTOFF_FOR_C4_KEY_TRACKED_REFERENCE_HZ;
         let samples =
             render_self_oscillation_with_note(&mut filter, base_cutoff_hz, 60.0, 1.0, sr, 70_000);
         let pitch_hz = estimate_frequency_from_positive_crossings(&samples[50_000..], sr);

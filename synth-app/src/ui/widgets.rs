@@ -4,8 +4,8 @@ use egui_knob::{Knob, KnobStyle};
 use synth_core::{
     ParamId, REV2_SHAPE_MOD_CENTER,
     midi::prophet::{
-        FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX, SHAPE_MOD_RAW_MAX, SHAPE_MOD_SCALE,
-        cutoff_hz_to_raw, cutoff_raw_to_hz, key_track_from_raw, key_track_to_raw,
+        FILTER_CUTOFF_A4_RAW, FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX, SHAPE_MOD_RAW_MAX,
+        SHAPE_MOD_SCALE, cutoff_hz_to_raw, cutoff_raw_to_hz, key_track_from_raw, key_track_to_raw,
     },
 };
 
@@ -834,14 +834,15 @@ pub(crate) fn format_seconds_display(seconds: f32) -> String {
 fn value_to_note_name(value: f32) -> String {
     let v = value.clamp(0.0, 120.0) as i32;
     let note = NOTE_NAMES[(v % 12) as usize];
-    let octave = v / 12 - 2;
+    let octave = v / 12;
     format!("{note}{octave}")
 }
 
+/// Prophet naming (C0 = MIDI 0) of the pitch a cutoff raw value sits at.
 fn filter_cutoff_raw_to_note_name(raw: f32) -> String {
-    let midi = raw.round() as i32 - 36;
+    let midi = raw.round() as i32 - FILTER_CUTOFF_A4_RAW as i32 + 69;
     let note = NOTE_NAMES[midi.rem_euclid(12) as usize];
-    let octave = midi.div_euclid(12) - 1;
+    let octave = midi.div_euclid(12);
     format!("{note}{octave}")
 }
 
@@ -878,7 +879,7 @@ fn parse_note_name(text: &str) -> Option<f32> {
         .collect();
 
     let octave: i32 = octave_str.parse().ok()?;
-    let value = (octave + 2) * 12 + note_with_accidental as i32;
+    let value = octave * 12 + note_with_accidental as i32;
 
     if (0..=120).contains(&value) {
         Some(value as f32)

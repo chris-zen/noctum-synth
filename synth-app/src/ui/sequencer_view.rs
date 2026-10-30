@@ -824,11 +824,8 @@ fn poly_note_label(raw: u16) -> String {
     let names = [
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
-    format!(
-        "{}{}",
-        names[usize::from(raw % 12)],
-        i16::from(raw as u8) / 12 - 1
-    )
+    // Prophet naming: MIDI 0 is C0 and 127 is G10, so middle C (60) is C5.
+    format!("{}{}", names[usize::from(raw % 12)], raw / 12)
 }
 
 fn poly_event_raw(step: PolyLaneStep) -> u16 {
@@ -921,7 +918,7 @@ fn parse_poly_note(text: &str) -> Option<f64> {
         _ => 0,
     };
     let octave = text.get(octave_start..)?.parse::<i16>().ok()?;
-    let midi_note = (octave + 1) * 12 + semitone + accidental;
+    let midi_note = octave * 12 + semitone + accidental;
     (0..=127)
         .contains(&midi_note)
         .then_some(f64::from(midi_note))
@@ -953,8 +950,9 @@ mod tests {
         assert_eq!(gated_value_label(125), "125");
         assert_eq!(gated_value_label(126), "<");
         assert_eq!(gated_value_label(127), "-");
-        assert_eq!(poly_note_label(0), "C-1");
-        assert_eq!(poly_note_label(127), "G9");
+        assert_eq!(poly_note_label(0), "C0");
+        assert_eq!(poly_note_label(60), "C5");
+        assert_eq!(poly_note_label(127), "G10");
         assert_eq!(poly_note_label(128), "=");
         assert_eq!(poly_event_label(128), "=");
         assert_eq!(poly_event_label(129), "-");
@@ -985,19 +983,20 @@ mod tests {
         assert_eq!(parse_gated_value("-"), Some(127.0));
         assert_eq!(parse_gated_value("128"), None);
 
-        assert_eq!(parse_poly_note("C-1"), Some(0.0));
-        assert_eq!(parse_poly_note("C4"), Some(60.0));
-        assert_eq!(parse_poly_note("c#4"), Some(61.0));
-        assert_eq!(parse_poly_note("Db4"), Some(61.0));
-        assert_eq!(parse_poly_note("G9"), Some(127.0));
+        assert_eq!(parse_poly_note("C0"), Some(0.0));
+        assert_eq!(parse_poly_note("C5"), Some(60.0));
+        assert_eq!(parse_poly_note("c#5"), Some(61.0));
+        assert_eq!(parse_poly_note("Db5"), Some(61.0));
+        assert_eq!(parse_poly_note("G10"), Some(127.0));
         assert_eq!(parse_poly_note("127"), Some(127.0));
         assert_eq!(parse_poly_note("128"), None);
         assert_eq!(parse_poly_note("="), Some(128.0));
         assert_eq!(parse_poly_note("tie"), Some(128.0));
         assert_eq!(parse_poly_note("-"), None);
-        assert_eq!(parse_poly_note("C10"), None);
+        assert_eq!(parse_poly_note("G#10"), None);
+        assert_eq!(parse_poly_note("C-1"), None);
 
-        assert_eq!(parse_poly_event("C4"), Some(60.0));
+        assert_eq!(parse_poly_event("C5"), Some(60.0));
         assert_eq!(parse_poly_event("="), Some(128.0));
         assert_eq!(parse_poly_event("-"), Some(129.0));
         assert_eq!(parse_poly_event("rest"), Some(129.0));

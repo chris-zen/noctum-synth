@@ -2,10 +2,10 @@
 //!
 //! Program/NRPN cutoff is converted to Hz at the MIDI frontier; [`LayerPatch`] stores
 //! Hz only. Official docs: 0–164 in semitone steps over more than 13 octaves
-//! (Prophet '08 / Prophet 12). That span is ~1 Hz–13.3 kHz with A4 at raw 105
-//! (community self-oscillation calibration). DSI oscillator freq likewise starts
-//! below 20 Hz (8 Hz). The DSP processing floor of 20 Hz applies to the
-//! modulated cutoff, not to this program decode.
+//! (Prophet '08 / Prophet 12). That span is ~2 Hz–26.6 kHz with A4 at raw 93
+//! (derived calibration, see [`FILTER_CUTOFF_A4_RAW`]). DSI oscillator freq
+//! likewise starts below 20 Hz (8 Hz). The DSP processing floor of 20 Hz applies
+//! to the modulated cutoff, not to this program decode.
 
 use crate::math::F32;
 
@@ -36,9 +36,15 @@ pub fn shape_mod_to_raw(value: f32) -> u16 {
 /// Prophet cutoff raw maximum from the
 /// [Rev2 User's Guide, Appendix E](https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf).
 pub const FILTER_CUTOFF_RAW_MAX: u16 = 164;
-/// A4 anchor verified against the official
-/// [Rev2 factory programs](https://sequential.com/support/download/prophet-rev2-sounds/).
-pub const FILTER_CUTOFF_A4_RAW: f32 = 105.0;
+/// Cutoff raw value that maps to A4 = 440 Hz (A5 = 880 Hz is raw 105).
+///
+/// Derived, not measured. The only hardware-established law is relative: with
+/// Key Amount 64, cutoff raw 24 tracks the played note and raw 0 sits two
+/// octaves below it. Pairing that law with a key-tracking reference of MIDI
+/// note 0 (the same origin as the Note Number mod source) puts 440 Hz at raw
+/// 93. The earlier community anchor (raw 105 = 440 Hz) implied a reference of
+/// MIDI note -12 and rendered factory programs an octave darker.
+pub const FILTER_CUTOFF_A4_RAW: f32 = 93.0;
 /// Unity and maximum keyboard tracking values from the
 /// [Rev2 User's Guide, Appendix E](https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf).
 pub const FILTER_KEY_TRACK_UNITY_RAW: u16 = 64;
@@ -243,10 +249,11 @@ mod tests {
 
     #[test]
     fn cutoff_raw_maps_known_semitone_anchors() {
-        assert!((cutoff_raw_to_hz(0) - 1.021_975).abs() < 0.01);
-        assert!((cutoff_raw_to_hz(96) - 261.625_55).abs() < 0.05);
-        assert!((cutoff_raw_to_hz(105) - 440.0).abs() < 0.01);
-        assert!((cutoff_raw_to_hz(164) - 13_289.75).abs() < 1.0);
+        assert!((cutoff_raw_to_hz(0) - 2.043_95).abs() < 0.01);
+        assert!((cutoff_raw_to_hz(84) - 261.625_55).abs() < 0.05);
+        assert!((cutoff_raw_to_hz(93) - 440.0).abs() < 0.01);
+        assert!((cutoff_raw_to_hz(105) - 880.0).abs() < 0.02);
+        assert!((cutoff_raw_to_hz(164) - 26_579.5).abs() < 2.0);
     }
 
     #[test]
