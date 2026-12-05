@@ -1,8 +1,8 @@
 //! Official Sequential Rev2 factory-bank regressions.
 
 use synth_core::{
-    ControlMessage, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, PolyVelocity,
-    SynthEngineWithMemory, VOICE_PACKS,
+    ControlMessage, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, Patch,
+    PolyVelocity, SynthEngineWithMemory, VOICE_PACKS,
     midi::{
         prophet::unpack_program_data,
         rev2::{
@@ -111,66 +111,44 @@ fn documented_factory_layer_programs_render_without_parameter_workarounds() {
 }
 
 #[test]
-fn f1_001_poly_sequence_plays_when_an_unused_lane_resets() {
+fn f1_001_poly_sequence_plays_every_note_of_its_first_step() {
     let patch = decode::program_data(factory_message(0)).unwrap().patch;
     assert_eq!(patch.layer_a.name.as_str(), "LosVangelis2041");
-    let first_step = patch.layer_a.sequence.poly.steps[0];
-    assert_eq!(first_step.lanes[0].velocity, PolyVelocity::Reset);
-    assert!(matches!(
-        first_step.lanes[1].velocity,
-        PolyVelocity::Velocity(_)
-    ));
-    let first_full_reset = patch
-        .layer_a
-        .sequence
-        .poly
-        .steps
-        .iter()
-        .position(|step| step.is_reset());
-    assert_eq!(first_full_reset, Some(23));
+    let steps = &patch.layer_a.sequence.poly.steps;
+    assert_eq!(
+        [0, 1, 2].map(|lane| steps[0].lanes[lane].velocity),
+        [105, 91, 98].map(PolyVelocity::Velocity)
+    );
+    assert_eq!(steps.iter().position(|step| step.is_reset()), Some(24));
 
-    let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
-    let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
-        48_000.0,
-        effects_memory,
-    )
-    .unwrap();
-    engine.apply_patch(&patch);
-    engine.handle_control(ControlMessage::SetSequencerRunning {
-        target: LayerTarget::Explicit(LayerId::A),
-        running: true,
-    });
-
-    let mut output = [0.0; 2];
-    engine.process(&mut output);
-    assert_eq!(engine.layer_active_voice_count(LayerId::A), 1);
+    let mut engine = engine_playing(&patch, &[LayerId::A]);
+    engine.process(&mut [0.0; 2]);
+    assert_eq!(engine.layer_active_voice_count(LayerId::A), 3);
 }
 
 #[test]
-fn f1_002_stack_sequence_plays_from_layer_b() {
+fn f1_002_stack_sequences_play_on_both_layers() {
     let patch = decode::program_data(factory_message(1)).unwrap().patch;
     assert_eq!(patch.mode, LayerMode::Stack);
     assert_eq!(patch.layer_a.name.as_str(), "All That Glitter");
     assert_eq!(patch.layer_b.name.as_str(), "All That Glitter B");
 
-    let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
-    let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
-        48_000.0,
-        effects_memory,
-    )
-    .unwrap();
-    engine.apply_patch(&patch);
-    for layer in [LayerId::A, LayerId::B] {
-        engine.handle_control(ControlMessage::SetSequencerRunning {
-            target: LayerTarget::Explicit(layer),
-            running: true,
-        });
-    }
-
-    let mut output = [0.0; 2];
-    engine.process(&mut output);
-    assert_eq!(engine.layer_active_voice_count(LayerId::A), 0);
+    let mut engine = engine_playing(&patch, &[LayerId::A, LayerId::B]);
+    engine.process(&mut [0.0; 2]);
+    assert_eq!(engine.layer_active_voice_count(LayerId::A), 2);
     assert_eq!(engine.layer_active_voice_count(LayerId::B), 1);
+}
+
+#[test]
+fn factory_bank_tempo_bytes_stay_in_their_documented_ranges() {
+    let mut raw = [0_u8; PROGRAM_DATA_LEN];
+    for message in FACTORY_SYSEX.as_chunks::<PROGRAM_DATA_SYSEX_LEN>().0 {
+        unpack_program_data(&message[6..6 + PROGRAM_PACKED_LEN], &mut raw);
+        for layer_offset in [0, 1024] {
+            assert!((30..=250).contains(&raw[layer_offset + 130]), "BPM");
+            assert!(raw[layer_offset + 131] <= 12, "clock divide");
+        }
+    }
 }
 
 #[test]
@@ -290,6 +268,26 @@ fn factory_program_decodes_mod_destination_indices() {
     unpack_program_data(&message[6..6 + PROGRAM_PACKED_LEN], &mut raw);
     assert_eq!(raw[67] & 0x7f, 7);
     assert_eq!(raw[93] & 0x7f, 3);
+}
+
+fn engine_playing(
+    patch: &Patch,
+    layers: &[LayerId],
+) -> SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2> {
+    let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
+    let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
+        48_000.0,
+        effects_memory,
+    )
+    .unwrap();
+    engine.apply_patch(patch);
+    for layer in layers {
+        engine.handle_control(ControlMessage::SetSequencerRunning {
+            target: LayerTarget::Explicit(*layer),
+            running: true,
+        });
+    }
+    engine
 }
 
 fn factory_message(program: usize) -> &'static [u8] {

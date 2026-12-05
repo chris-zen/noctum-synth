@@ -19,7 +19,6 @@ const P08_LFO_FREE_RATE_MAX: u16 = 150;
 #[derive(Clone, Copy)]
 pub(super) struct ProgramField {
     value_offset: usize,
-    msb_offset: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -31,7 +30,7 @@ pub(super) enum MidiUpdate {
     },
 }
 
-/// Program-field and borrowed-MSB offsets from the
+/// Program-field offsets from the
 /// [Prophet '08 User's Guide, Program Parameter Data](https://www.sequential.com/downloads/prophet_keyboard/doc/Prophet_08_Manual_v1.3.pdf).
 pub(super) fn program_field(number: u16, layer_offset: usize) -> Option<ProgramField> {
     if number > 119 && number != 100 {
@@ -41,40 +40,14 @@ pub(super) fn program_field(number: u16, layer_offset: usize) -> Option<ProgramF
         100 => 93,
         _ => number as usize,
     };
-    let msb_offset = match number {
-        15 => Some(19),
-        20 => Some(14),
-        37 => Some(39),
-        42 => Some(48),
-        47 => Some(43),
-        52 => Some(52),
-        58 => Some(60),
-        69 => Some(63),
-        72 => Some(74),
-        75 => Some(71),
-        81 => Some(19),
-        83 => Some(52),
-        85 => Some(89),
-        87 => Some(87),
-        89 => Some(85),
-        _ => None,
-    };
     Some(ProgramField {
         value_offset: value_offset + layer_offset,
-        msb_offset: msb_offset.map(|offset| offset + layer_offset),
     })
 }
 
 pub(super) fn program_nrpn_value(raw: &[u8], number: u16, layer_offset: usize) -> Option<u16> {
     let field = program_field(number, layer_offset)?;
-    let value = *raw.get(field.value_offset)?;
-    if let Some(msb_offset) = field.msb_offset {
-        Some(u16::from(value & 0x7f) | u16::from(*raw.get(msb_offset)? & 0x80))
-    } else if nrpn_max(number).is_some_and(|maximum| maximum > 127) {
-        Some(u16::from(value))
-    } else {
-        Some(u16::from(value & 0x7f))
-    }
+    raw.get(field.value_offset).map(|value| u16::from(*value))
 }
 
 pub(super) fn unit(raw: u16, max: u16) -> f32 {
@@ -447,21 +420,4 @@ pub(super) fn map_dedicated_mod_nrpn(number: u16, raw: u16, emit: &mut impl FnMu
         route: ModRoute::Dedicated(*source),
         parameter,
     });
-}
-
-pub(super) fn nrpn_max(number: u16) -> Option<u16> {
-    Some(match number {
-        NRPN_OSC1_FREQUENCY | NRPN_OSC2_FREQUENCY => 120,
-        NRPN_OSC1_FINE_TUNE | NRPN_OSC2_FINE_TUNE => 100,
-        NRPN_OSC1_SHAPE | NRPN_OSC2_SHAPE => 103,
-        NRPN_OSC1_KEYBOARD | 9 | 10 | 19 | 41 | 46 | 51 | 56 => 1,
-        NRPN_OSC_SLOP => 5,
-        NRPN_FILTER_CUTOFF => 164,
-        NRPN_FILTER_ENV_AMOUNT | 58 | 66 | 69 | 72 | 75 | 81 | 83 | 85 | 87 | 89 => 254,
-        37 | 42 | 47 | 52 => 166,
-        38 | 43 | 48 | 53 => 4,
-        40 | 45 | 50 | 55 | NRPN_AUX_EG_DESTINATION => 43,
-        NRPN_PITCH_BEND_RANGE => 12,
-        _ => 127,
-    })
 }

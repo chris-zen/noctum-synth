@@ -42,7 +42,6 @@ pub(super) struct LfoPairingState {
 
 pub(super) struct ProgramField {
     value_offset: usize,
-    msb_offset: Option<usize>,
 }
 
 pub(super) fn program_field(number: u16, layer_offset: usize) -> Option<ProgramField> {
@@ -108,59 +107,22 @@ pub(super) fn program_field(number: u16, layer_offset: usize) -> Option<ProgramF
         NRPN_POLY_NOTE_START..=NRPN_POLY_END => 256 + usize::from(number - NRPN_POLY_NOTE_START),
         _ => return None,
     };
-    let msb_offset = match number {
-        20 => Some(30),
-        58 => Some(28),
-        66 => Some(89),
-        69 => Some(88),
-        72 => Some(87),
-        75 => Some(86),
-        78 => Some(85),
-        81 => Some(84),
-        84 => Some(97),
-        87 => Some(96),
-        116 => Some(101),
-        118 => Some(99),
-        120 => Some(111),
-        122 => Some(109),
-        124 => Some(107),
-        _ => None,
-    };
     Some(ProgramField {
         value_offset: value_offset + layer_offset,
-        msb_offset: msb_offset.map(|offset| offset + layer_offset),
     })
 }
 
 pub(super) fn program_nrpn_value(raw: &[u8], number: u16, layer_offset: usize) -> Option<u16> {
     let field = program_field(number, layer_offset)?;
-    let value = *raw.get(field.value_offset)?;
-    if let Some(msb_offset) = field.msb_offset {
-        Some(u16::from(value & 0x7f) | u16::from(*raw.get(msb_offset)? & 0x80))
-    } else if nrpn_max(number).is_some_and(|maximum| maximum > 127) {
-        Some(u16::from(value))
-    } else {
-        Some(u16::from(value & 0x7f))
-    }
+    raw.get(field.value_offset).map(|value| u16::from(*value))
 }
 
 pub(super) fn store_program_nrpn(raw: &mut [u8], number: u16, value: u16, layer_offset: usize) {
     let Some(field) = program_field(number, layer_offset) else {
         return;
     };
-    if field.value_offset >= raw.len() {
-        return;
-    }
-    if let Some(msb_offset) = field.msb_offset {
-        if msb_offset >= raw.len() {
-            return;
-        }
-        raw[field.value_offset] = (raw[field.value_offset] & 0x80) | value as u8 & 0x7f;
-        raw[msb_offset] = (raw[msb_offset] & 0x7f) | value as u8 & 0x80;
-    } else if nrpn_max(number).is_some_and(|maximum| maximum > 127) {
-        raw[field.value_offset] = value as u8;
-    } else {
-        raw[field.value_offset] = (raw[field.value_offset] & 0x80) | value as u8 & 0x7f;
+    if let Some(target) = raw.get_mut(field.value_offset) {
+        *target = value.min(u16::from(u8::MAX)) as u8;
     }
 }
 
@@ -171,7 +133,7 @@ pub(super) fn store_nrpn(raw: &mut [u8], messages: &[[u8; 3]], layer_offset: usi
     let number =
         usize::from(messages[0][2]) * usize::from(NRPN_RADIX) + usize::from(messages[1][2]);
     let value = u16::from(messages[2][2]) * NRPN_RADIX + u16::from(messages[3][2]);
-    store_program_nrpn(raw, number as u16, value.min(255), layer_offset);
+    store_program_nrpn(raw, number as u16, value, layer_offset);
 }
 
 pub(super) fn emit_nrpn(channel: u8, number: u16, value: u16, emit: &mut impl FnMut([u8; 3])) {

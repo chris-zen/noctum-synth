@@ -185,6 +185,10 @@ as versioned pretty JSON without changing the active engine or UI. Filenames use
 `F1-001-LosVangelis2041.json` or `F5-001-Wagnerian.json`. Receiving the same
 bank and program again overwrites that file.
 
+Patches imported from Rev2 or Prophet '08 SysEx by builds that read the packed
+high bits in reverse order hold wrong values, including sequences, tempo, and
+LFO rates. Send the source banks again to overwrite them.
+
 Native files use schema version 1 and contain `mode`, `split_point`, and
 `layers.a` / `layers.b`. Older raw single-`LayerPatch` JSON files are not
 accepted; re-import their source programs instead.

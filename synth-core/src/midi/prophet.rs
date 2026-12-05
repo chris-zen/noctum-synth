@@ -157,6 +157,10 @@ pub(crate) const fn packed_program_len(raw_len: usize) -> usize {
 }
 
 /// Packs an unpacked Sequential program image into 7-bit SysEx data bytes.
+///
+/// Each packet starts with a byte holding the stripped high bits, bit 0 for the
+/// first of the up to seven bytes that follow (Rev2 and Prophet '08 User's
+/// Guides, "Packed Data Format").
 pub(crate) fn pack_program_data(raw: &[u8], packed: &mut [u8]) {
     let expected = packed_program_len(raw.len());
     debug_assert_eq!(packed.len(), expected);
@@ -164,7 +168,7 @@ pub(crate) fn pack_program_data(raw: &[u8], packed: &mut [u8]) {
     for chunk in raw.chunks(7) {
         let mut high_bits = 0_u8;
         for (index, byte) in chunk.iter().copied().enumerate() {
-            high_bits |= (byte >> 7) << (6 - index);
+            high_bits |= (byte >> 7) << index;
         }
         packed[output] = high_bits;
         output += 1;
@@ -187,7 +191,7 @@ pub fn unpack_program_data(packed: &[u8], raw: &mut [u8]) {
         input += 1;
         let count = (raw.len() - output).min(7);
         for index in 0..count {
-            raw[output] = packed[input] | (((high_bits >> (6 - index)) & 1) << 7);
+            raw[output] = packed[input] | (((high_bits >> index) & 1) << 7);
             input += 1;
             output += 1;
         }

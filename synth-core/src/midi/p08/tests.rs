@@ -7,7 +7,7 @@ use crate::{
             decode,
             layer::{Layer, LayerA, LayerB, LayerDecoder},
             map::{
-                MidiUpdate, emit_osc_shape, map_lfo_nrpn, map_nrpn, nrpn_max, p08_lfo_rate_hz,
+                MidiUpdate, emit_osc_shape, map_lfo_nrpn, map_nrpn, p08_lfo_rate_hz,
                 p08_lfo_waveform, p08_mod_destination, program_nrpn_value,
             },
             program::{PROGRAM_DATA_LEN, PROGRAM_DATA_SYSEX_LEN},
@@ -51,10 +51,9 @@ fn all_p08_envelope_stages_use_prophet_timing_conversion() {
 }
 
 #[test]
-fn program_values_above_127_use_the_documented_msb_sideband() {
+fn program_values_above_127_are_read_from_their_own_byte() {
     let mut raw = [0_u8; PROGRAM_DATA_LEN];
-    raw[20] = 1;
-    raw[14] = 0x80;
+    raw[20] = 129;
     assert_eq!(program_nrpn_value(&raw, 20, LayerA::DATA_OFFSET), Some(129));
 }
 
@@ -178,7 +177,6 @@ fn oscillator_keyboard_parameters_map_for_both_oscillators() {
         let mut update = None;
         map_nrpn(number, raw, &mut |value| update = Some(value));
         assert_eq!(update, Some(expected));
-        assert_eq!(nrpn_max(number), Some(1));
     }
 }
 

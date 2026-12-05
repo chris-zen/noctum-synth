@@ -495,16 +495,18 @@ fn program_data_pack_round_trips_high_bits_and_partial_packet() {
 
 #[test]
 fn program_data_pack_uses_rev2_msb_bit_order() {
+    // "Packed Data Format": the header byte holds G7 F7 E7 D7 C7 B7 A7, so the
+    // first data byte's high bit is bit 0.
     let mut raw = [0_u8; PROGRAM_DATA_LEN];
     raw[0] = 0x80;
     let mut packed = [0_u8; PROGRAM_PACKED_LEN];
     pack_program_data(&raw, &mut packed);
-    assert_eq!(packed[0], 0b0100_0000);
+    assert_eq!(packed[0], 0b0000_0001);
 
     raw.fill(0);
     raw[6] = 0x80;
     pack_program_data(&raw, &mut packed);
-    assert_eq!(packed[0], 0b0000_0001);
+    assert_eq!(packed[0], 0b0100_0000);
 }
 
 #[test]
@@ -527,7 +529,7 @@ fn factory_program_prefix_uses_program_offsets_not_nrpn_offsets() {
 }
 
 #[test]
-fn program_fields_round_trip_split_msb_values() {
+fn program_fields_round_trip_values_above_seven_bits() {
     for number in [
         20, 58, 66, 69, 72, 75, 78, 81, 84, 87, 116, 118, 120, 122, 124,
     ] {
@@ -535,6 +537,7 @@ fn program_fields_round_trip_split_msb_values() {
             let mut raw = [0x55_u8; PROGRAM_DATA_LEN];
             store_program_nrpn(&mut raw, number, value, 0);
             assert_eq!(program_nrpn_value(&raw, number, 0), Some(value));
+            assert_eq!(raw.iter().filter(|byte| **byte != 0x55).count(), 1);
         }
     }
 }
