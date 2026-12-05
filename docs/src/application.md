@@ -156,9 +156,10 @@ channel. Data Increment, Data Decrement, and the null RPN reset are supported.
 Program Edit Buffer SysEx dumps are decoded into the shared `Patch` type. The
 app imports both layers independently, including names, key mode, unison,
 arpeggiator, Glide, effects, modulation, both sequencers, mode, split point, and
-per-oscillator rates. Global device settings remain unsupported. Rev2 chord voicings
-cannot be imported because their program-image bytes are not documented;
-native patches preserve chord memory.
+per-oscillator rates. Global device settings remain unsupported. Stored and
+edit-buffer dumps also carry Pan Mod Mode and, in chord unison mode, up to four
+chord memory notes. The chord byte positions are not in the official
+documentation; they are inferred from the factory programs.
 
 ### Importing factory presets
 

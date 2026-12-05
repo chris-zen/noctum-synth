@@ -1,7 +1,7 @@
 //! Official Sequential Rev2 factory-bank regressions.
 
 use synth_core::{
-    ControlMessage, LayerId, LayerMode, LayerTarget, ModDestination, PolyVelocity,
+    ControlMessage, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, PolyVelocity,
     SynthEngineWithMemory, VOICE_PACKS,
     midi::{
         prophet::unpack_program_data,
@@ -229,6 +229,52 @@ fn factory_decode_encode_decode_preserves_both_layers_and_mode() {
             );
         }
     }
+}
+
+#[test]
+fn factory_chord_programs_decode_the_chords_their_names_describe() {
+    let cases: [(usize, LayerId, &[u8]); 3] = [
+        (100, LayerId::B, &[0, 3, 7]),     // Dub Chord (minor)
+        (323, LayerId::A, &[0, 4, 7, 11]), // Chord Stab Maj7
+        (458, LayerId::B, &[0, 4, 7]),     // Clean Club Major
+    ];
+    for (program, layer, intervals) in cases {
+        let decoded = decode::program_data(factory_message(program)).unwrap();
+        assert_eq!(
+            decoded.patch.layer(layer).unison_chord.intervals(),
+            intervals,
+            "program {program} {layer:?}"
+        );
+    }
+}
+
+#[test]
+fn factory_chords_and_pan_modes_survive_a_round_trip() {
+    let (mut chords, mut fixed_pans) = (0, 0);
+    for message in FACTORY_SYSEX.as_chunks::<PROGRAM_DATA_SYSEX_LEN>().0 {
+        let imported = decode::program_data(message).unwrap();
+        let mut rebuilt = [0_u8; PROGRAM_DATA_SYSEX_LEN];
+        encode::program_data(
+            imported.bank,
+            imported.program,
+            &imported.patch,
+            &mut rebuilt,
+        )
+        .unwrap();
+        let decoded = decode::program_data(&rebuilt).unwrap();
+        for layer in [LayerId::A, LayerId::B] {
+            let expected = imported.patch.layer(layer);
+            let actual = decoded.patch.layer(layer);
+            assert_eq!(actual.unison_chord, expected.unison_chord);
+            assert_eq!(
+                actual.amplifier.pan_mod_mode,
+                expected.amplifier.pan_mod_mode
+            );
+            chords += usize::from(!expected.unison_chord.is_empty());
+            fixed_pans += usize::from(expected.amplifier.pan_mod_mode == PanModMode::Fixed);
+        }
+    }
+    assert_eq!((chords, fixed_pans), (53, 132));
 }
 
 #[test]

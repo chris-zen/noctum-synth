@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 
 use crate::{
-    LayerId, LayerPatch, ParamId, SequencerType,
+    ChordMemory, LayerId, LayerPatch, PanModMode, ParamId, SequencerType, UnisonMode,
     midi::rev2::{
         encoder::ControllerEncoder,
         ids::{
@@ -26,6 +26,11 @@ const LAYER_NAME_OFFSET: usize = 235;
 const LAYER_NAME_LEN: usize = 20;
 const SEQUENCER_TYPE_IMAGE_OFFSET: usize = 139;
 const VCA_INITIAL_LEVEL_OFFSET: usize = 27;
+/// Chord memory is stored as ascending notes, the first being the chord root.
+/// Factory programs name the chords, e.g. "Chord Stab Maj7" stores 0, 4, 7, 11.
+const CHORD_NOTES_RANGE: core::ops::Range<usize> = 126..130;
+const CHORD_UNUSED_NOTE: u8 = 127;
+const PAN_MOD_MODE_IMAGE_OFFSET: usize = 209;
 const MAX_LAYER_NRPN: u16 = 1043;
 
 /// Layer-specific Rev2 program-image and NRPN addressing.
@@ -113,6 +118,18 @@ impl<L: Layer> LayerDecoder<L> {
                 127,
             ),
         );
+        patch.amplifier.pan_mod_mode = PanModMode::from_param(f32::from(
+            raw[L::DATA_OFFSET + PAN_MOD_MODE_IMAGE_OFFSET].min(1),
+        ));
+        // Outside Chord mode these bytes hold filler rather than a chord.
+        if patch.unison_mode == UnisonMode::Chord {
+            patch.unison_chord = ChordMemory::from_notes(
+                raw[L::DATA_OFFSET..][CHORD_NOTES_RANGE]
+                    .iter()
+                    .copied()
+                    .filter(|note| *note < CHORD_UNUSED_NOTE),
+            );
+        }
         patch
     }
 
@@ -213,6 +230,16 @@ impl<L: Layer> LayerDecoder<L> {
         }
         raw[L::DATA_OFFSET + VCA_INITIAL_LEVEL_OFFSET] =
             quantize(patch.amplifier.initial_level, 0.0, 1.0, 127) as u8;
+        raw[L::DATA_OFFSET + PAN_MOD_MODE_IMAGE_OFFSET] =
+            patch.amplifier.pan_mod_mode.as_param() as u8;
+        if patch.unison_mode == UnisonMode::Chord {
+            // The image holds fewer notes than ChordMemory; higher notes are dropped.
+            let notes = &mut raw[L::DATA_OFFSET..][CHORD_NOTES_RANGE];
+            notes.fill(CHORD_UNUSED_NOTE);
+            for (note, interval) in notes.iter_mut().zip(patch.unison_chord.intervals()) {
+                *note = *interval;
+            }
+        }
         raw[L::NAME_RANGE].fill(b' ');
         raw[L::NAME_RANGE.start..L::NAME_RANGE.start + patch.name.len()]
             .copy_from_slice(patch.name.as_bytes());

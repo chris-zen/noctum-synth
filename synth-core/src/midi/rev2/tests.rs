@@ -3,9 +3,9 @@
 use heapless::Vec;
 
 use crate::{
-    GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode, LayerPatch, LayerTarget,
-    LfoSyncDivision, ModDestination, ModSource, ParamId, Patch, PolyLaneStep, PolyNote,
-    PolyVelocity, SequenceUpdate, SequencerType,
+    ChordMemory, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode, LayerPatch,
+    LayerTarget, LfoSyncDivision, ModDestination, ModSource, PanModMode, ParamId, Patch,
+    PolyLaneStep, PolyNote, PolyVelocity, SequenceUpdate, SequencerType,
     midi::{
         clock::MidiClockMode,
         prophet::{
@@ -351,6 +351,45 @@ fn program_data_round_trips_documented_unison_fields() {
     assert_eq!(decoded.unison_detune, 12.0);
     assert_eq!(decoded.key_mode, crate::KeyMode::LastRetrigger);
     assert!(decoded.unison_chord.is_empty());
+}
+
+#[test]
+fn program_data_round_trips_chord_memory() {
+    let mut patch = LayerPatch {
+        unison_enabled: true,
+        ..Default::default()
+    };
+    patch.unison_mode = crate::UnisonMode::Chord;
+    patch.unison_chord = ChordMemory::from_intervals(&[0, 4, 7, 11]);
+    let message = program_data_message(0, 0, &patch);
+    let decoded = decode::program_data(&message).unwrap().patch.layer_a;
+    assert_eq!(decoded.unison_chord, patch.unison_chord);
+}
+
+#[test]
+fn program_data_keeps_the_lowest_four_chord_notes() {
+    let patch = LayerPatch {
+        unison_mode: crate::UnisonMode::Chord,
+        unison_chord: ChordMemory::from_intervals(&[0, 3, 7, 10, 14]),
+        ..Default::default()
+    };
+    let message = program_data_message(0, 0, &patch);
+    let decoded = decode::program_data(&message).unwrap().patch.layer_a;
+    assert_eq!(decoded.unison_chord.intervals(), &[0, 3, 7, 10]);
+}
+
+#[test]
+fn program_data_round_trips_pan_mod_mode_per_layer() {
+    let mut program = Patch::default();
+    program.layer_b.amplifier.pan_mod_mode = PanModMode::Fixed;
+    let mut message = [0_u8; PROGRAM_DATA_SYSEX_LEN];
+    encode::program_data(0, 0, &program, &mut message).unwrap();
+    let decoded = decode::program_data(&message).unwrap().patch;
+    assert_eq!(
+        decoded.layer_a.amplifier.pan_mod_mode,
+        PanModMode::Alternate
+    );
+    assert_eq!(decoded.layer_b.amplifier.pan_mod_mode, PanModMode::Fixed);
 }
 
 #[test]

@@ -572,7 +572,8 @@ LFO waveform order, mod destination count, and so on) are called out inline.
 | 122 | Key Mode | 0 = low, 1 = high, 2 = last, 3 = low retrigger, 4 = high retrigger, 5 = last retrigger |
 | 123 | Unison On/Off | 0 = off, 1 = on |
 | 124 | Unison Mode | 0 = 1 voice through 15 = 16 voices, 16 = chord memory |
-| 125–129 | (unused) | — |
+| 125 | (unused) | — |
+| 126–129 | Chord Memory Notes | Ascending, root first; 127 = unused slot. Read only when Unison Mode is chord memory |
 | 130 | BPM | 30–250 |
 | 131 | Clock Divide | 0 = half note, 1 = quarter, 2 = eighth, 3 = eighth half swing, 4 = eighth full swing, 5 = eighth triplets, 6 = sixteenth, 7 = sixteenth half swing, 8 = sixteenth full swing, 9 = sixteenth triplets, 10 = thirty-second, 11 = thirty-second triplets, 12 = sixty-fourth triplets |
 | 132 | Arpeggiator Mode | 0 = up, 1 = down, 2 = up/down, 3 = assign, 4 = random |
@@ -645,7 +646,6 @@ name. Live Layer B NRPNs use the documented Layer A number plus 2048.
 The following Prophet Rev2 systems are not implemented by this synth:
 
 - Sequencer
-- Rev2 SysEx import/export of the undocumented chord-memory voicing bytes
 - Global settings (tuning, MIDI channel, pedal config, etc.)
 - Program memory management (save, rename, bank copy)
 - Alternate tunings
