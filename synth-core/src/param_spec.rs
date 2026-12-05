@@ -24,9 +24,9 @@ use crate::{
 pub const PARAM_COUNT: usize = 110;
 
 /// Lowest filter cutoff in Hz (Rev2 raw 0, rounded down).
-const CUTOFF_MIN_HZ: f32 = 2.0;
+const CUTOFF_MIN_HZ: f32 = 1.0;
 /// Highest filter cutoff in Hz (Rev2 raw 164, rounded up).
-const CUTOFF_MAX_HZ: f32 = 26_600.0;
+const CUTOFF_MAX_HZ: f32 = 13_300.0;
 /// Upper bound of the Rev2 Shape Mod control (raw 99).
 const SHAPE_MOD_MAX: f32 = 0.99;
 /// Delay stage maximum shared by all three envelopes.

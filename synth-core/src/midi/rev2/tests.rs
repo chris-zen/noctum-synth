@@ -117,7 +117,7 @@ fn filter_cutoff_nrpn_uses_semitone_ticks() {
     let cases = [
         (0_u16, cutoff_raw_to_hz(0)),
         (96, cutoff_raw_to_hz(96)),
-        (93, 440.0),
+        (105, 440.0),
         (164, cutoff_raw_to_hz(164)),
     ];
     for (raw, expected_hz) in cases {

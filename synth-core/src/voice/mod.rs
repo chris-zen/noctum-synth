@@ -3789,8 +3789,6 @@ mod tests {
     #[test]
     fn filter_drive_is_held_between_ticks_while_audio_keeps_rendering() {
         let mut patch = rising_amp_patch();
-        // The default cutoff is fully open, which the 18 kHz clamp would pin.
-        patch.filter.cutoff = 400.0;
         patch.filter.env_amount = 0.5;
         patch.filter.eg_attack = 0.05;
         let (mut block, modulation) = divided_block(&patch, 8);

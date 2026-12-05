@@ -42,22 +42,22 @@ pitch range of that route.
 | Spec | Value |
 | --- | --- |
 | Cutoff step | 1 semitone per raw tick |
-| 440 Hz reference | raw **93** = 440 Hz (raw 105 = 880 Hz) |
+| 440 Hz reference | raw **105** = 440 Hz |
 | Cutoff max | raw **164** |
 | Key Amount unity | raw **64** = 1:1 keyboard tracking |
 | Key Amount 64 + Cutoff 0 at middle C | filter near C1 (−2 octaves) |
 | Key Amount 64 + Cutoff 24 | self-osc / cutoff tracks the played note |
 | Audio Mod full | ±1 octave cutoff sweep from Osc 1 |
 
-The manuals give no frequency for cutoff values, so the 440 Hz row is **derived,
-not measured**. Only the relative law is established: with Key Amount 64, raw 24
-tracks the played note and raw 0 sits two octaves below it. Pairing that law
-with a key-tracking reference of MIDI note 0 (the origin of the Note Number mod
-source) places 440 Hz at raw 93. An earlier community figure of raw 105 = 440 Hz
-implied a reference of MIDI note −12 and made factory programs an octave
-darker. A measurement on hardware (4-pole, Resonance 127, oscillators off, Key
-Amount 0, Cutoff 105 should self-oscillate near 880 Hz) would confirm or
-overturn it.
+The manuals give no frequency for cutoff values. The 440 Hz row comes from
+a community table for the self-oscillating filter, not from our own hardware:
+the [PresetPatch Rev2 appendix](https://www.presetpatch.com/articles/prophet-rev2-technical-details---appendix),
+also [posted on the Sequential forum](https://forum.sequential.com/index.php?topic=3203.0).
+It lists the whole cutoff scale without saying how it was measured.
+Keyboard tracking counts from MIDI note −12, which is what makes Cutoff 24 with
+Key Amount 64 follow the played note. To check the scale on a Rev2: 4-pole,
+Resonance 127, oscillators off, Key Amount 0, Cutoff 105 should self-oscillate
+near 440 Hz.
 
 ## Note names
 
