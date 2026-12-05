@@ -597,27 +597,40 @@ LFO waveform order, mod destination count, and so on) are called out inline.
 | 233–234 | (unused) | — |
 | 235–254 | Layer A Name | 20 ASCII characters |
 | 255 | (unused) | — |
-| 256–319 | Poly Seq Track 1 Notes (16 steps) | MIDI note per step |
-| 320–383 | Poly Seq Track 1 Velocities (16 steps) | 0–127 per step |
-| 384–447 | Poly Seq Track 2 | notes and velocities |
-| 448–511 | Poly Seq Track 3 | notes and velocities |
-| 512–575 | Poly Seq Track 4 | notes and velocities |
-| 576–639 | Poly Seq Track 5 | notes and velocities |
-| 640–703 | Poly Seq Track 6 | notes and velocities |
-| 704–767 | Gated Seq details | 4 tracks × 16 steps |
-| 768–1023 | Poly Seq Track details | 6 tracks × 4 voices |
+| 256–319 | Poly Seq Track 1 Notes | 64 steps; see below |
+| 320–383 | Poly Seq Track 1 Velocities | 64 steps; see below |
+| 384–511 | Poly Seq Track 2 | 64 notes, then 64 velocities |
+| 512–639 | Poly Seq Track 3 | same layout |
+| 640–767 | Poly Seq Track 4 | same layout |
+| 768–895 | Poly Seq Track 5 | same layout |
+| 896–1023 | Poly Seq Track 6 | same layout |
+
+###### Polyphonic sequence bytes
+
+| Byte | Value | Meaning |
+|---|---|---|
+| Velocity | 0 | Unused track on this step |
+| Velocity | 128 | No note starts: rest or tie |
+| Velocity | 129–255 | Note played at velocity (value − 128) |
+| Note | 0–127 | MIDI note number |
+| Note | bit 7 set | Tie; factory programs write 188 (`0x80 \| 60`) |
+
+The sequence ends at the first step whose six velocities are all 0. Factory
+programs store rests and ties on track 1, and a tie there holds the whole step,
+including tracks left unused. Sequential does not document the tie encoding or
+the track 1 behaviour; both are inferred from the factory bank.
 
 ##### Layer B
 
-Layer B occupies bytes 1024–2043 and follows the same layout as Layer A. The
+Layer B occupies bytes 1024–2045 and follows the same layout as Layer A. The
 synth decodes and encodes Layer B independently, including its 20-character
-name. Live Layer B NRPNs use the documented Layer A number plus 2048.
+name. The dump stops two bytes short of the last two track 6 velocities. Live
+Layer B NRPNs use the documented Layer A number plus 2048.
 
 ## Prophet Rev2 Unsupported Features
 
 The following Prophet Rev2 systems are not implemented by this synth:
 
-- Sequencer
 - Global settings (tuning, MIDI channel, pedal config, etc.)
 - Program memory management (save, rename, bank copy)
 - Alternate tunings

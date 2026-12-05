@@ -179,21 +179,21 @@ impl StepRecorder {
 }
 
 fn rest_step() -> PolyStep {
-    PolyStep {
-        lanes: [PolyLaneStep {
-            note: PolyNote::Note(60),
-            velocity: PolyVelocity::Rest,
-        }; 6],
-    }
+    track_one_step(PolyNote::Note(60))
 }
 
 fn tie_step() -> PolyStep {
-    PolyStep {
-        lanes: [PolyLaneStep {
-            note: PolyNote::Tie,
-            velocity: PolyVelocity::Velocity(127),
-        }; 6],
-    }
+    track_one_step(PolyNote::Tie)
+}
+
+/// A step whose only event is on track 1, as the Rev2 stores rests and ties.
+fn track_one_step(note: PolyNote) -> PolyStep {
+    let mut step = PolyStep::default();
+    step.lanes[0] = PolyLaneStep {
+        note,
+        velocity: PolyVelocity::Rest,
+    };
+    step
 }
 
 #[cfg(test)]
@@ -288,6 +288,8 @@ mod tests {
             })
             .collect();
         assert_eq!(changed[0].1.lanes[0].note, PolyNote::Tie);
+        assert_eq!(changed[0].1.lanes[0].velocity, PolyVelocity::Rest);
+        assert_eq!(changed[0].1.lanes[1].velocity, PolyVelocity::Reset);
         assert_eq!(changed[1].1.lanes[0].velocity, PolyVelocity::Reset);
         assert_eq!(changed[2].0, 2);
         assert_eq!(changed[2].1.lanes[0].velocity, PolyVelocity::Rest);

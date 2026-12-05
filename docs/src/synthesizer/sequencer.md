@@ -16,9 +16,10 @@ sequence cannot release a live note at the same pitch.
 - Ordinary notes gate for half a step.
 - A tie holds the preceding lane note through the entire tie step; the following
   note, rest, reset, or tie determines what happens next. A leading tie is silent.
+  A tie on lane 1 also holds every unused lane, which is how a chord is tied.
 - A rest silences its lane.
-- A step with Reset/End in all six lanes loops playback to step 1. A Reset in
-  only some lanes leaves the other notes on that step playable.
+- A step with all six lanes unused (Reset/End) loops playback to step 1. An
+  unused lane on any other step leaves the remaining notes playable.
 - In Normal mode, UI Play and Stop address the edited layer. In Stack and Split
   modes they address both audible layers so dual-layer factory sequences play as
   a complete preset. MIDI transport remains layer-addressed. Stop releases only
@@ -34,7 +35,8 @@ sequence cannot release a live note at the same pitch.
 Press **Record**, then play a chord. A chord is committed when the last physical
 key is released. Sustain does not delay this commit. Up to six unique notes are
 stored with their original velocities; further held notes are ignored and the
-editor shows an overflow warning. Repeated Note On for an already-held pitch
+editor shows an overflow warning. Lanes a chord does not use stay empty, and
+Rest and Tie are written to lane 1 only. Repeated Note On for an already-held pitch
 does not create a duplicate lane.
 
 Stopping recording or replacing the program cancels a partially held chord.
@@ -93,8 +95,9 @@ Position state is independent for each layer and sequencer type.
 
 The editor presents a semantic Event cell over the lossless Rev2 note/velocity
 pair. Event accepts a pitched note, Tie (`=`), Rest (`-`), or Reset (`<`), while
-Velocity is editable only for pitched notes. Choosing a note or Tie from a
-Rest/Reset cell supplies velocity 127 automatically; an existing numeric
+Velocity is editable only for pitched notes. An unused lane shows `·`, or `<`
+when the whole step is unused and ends the sequence. Choosing a note or Tie from
+a Rest/Reset cell supplies velocity 127 automatically; an existing numeric
 velocity is preserved. Inactive raw note values under Rest/Reset remain intact,
 so loading and saving an untouched program is lossless. All visible labels and
 markers use ASCII characters supported by the egui font. Event accepts MIDI

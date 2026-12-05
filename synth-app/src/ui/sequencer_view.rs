@@ -511,7 +511,9 @@ fn poly_editor(
             }
         }
     });
-    ui.label("Event: note, = (Tie), - (Rest), or < (Reset). Velocity is editable for notes.");
+    ui.label(
+        "Event: note, = (Tie), - (Rest), \u{b7} (empty), or < (end of sequence). A tie on track 1 holds the whole chord.",
+    );
 
     let viewport_width = ui.available_width();
     let mut scroll =
@@ -679,7 +681,9 @@ fn poly_event_cell(
 ) {
     #[cfg(test)]
     POLY_CELL_RENDER_COUNT.with(|count| count.set(count.get() + 1));
-    let lane_step = patch.layer(layer).sequence.poly.steps[step].lanes[lane];
+    let poly_step = patch.layer(layer).sequence.poly.steps[step];
+    let lane_step = poly_step.lanes[lane];
+    let ends_sequence = poly_step.is_reset();
     let mut raw = i32::from(poly_event_raw(lane_step));
     let response = ui
         .push_id(("poly_event", layer_index(layer), lane, step), |ui| {
@@ -688,7 +692,7 @@ fn poly_event_cell(
                 egui::DragValue::new(&mut raw)
                     .range(0..=130)
                     .speed(0.2)
-                    .custom_formatter(|value, _| poly_event_label(value as u16))
+                    .custom_formatter(move |value, _| poly_event_label(value as u16, ends_sequence))
                     .custom_parser(parse_poly_event),
             )
         })
@@ -829,18 +833,23 @@ fn poly_note_label(raw: u16) -> String {
 }
 
 fn poly_event_raw(step: PolyLaneStep) -> u16 {
-    match step.velocity {
-        PolyVelocity::Reset => 130,
-        PolyVelocity::Rest => 129,
-        PolyVelocity::Velocity(_) => step.note.rev2_raw(),
+    match (step.note, step.velocity) {
+        (_, PolyVelocity::Reset) => 130,
+        // Factory programs store a tie with the same velocity byte as a rest.
+        (PolyNote::Tie, _) => 128,
+        (_, PolyVelocity::Rest) => 129,
+        (PolyNote::Note(_), PolyVelocity::Velocity(_)) => step.note.rev2_raw(),
     }
 }
 
-fn poly_event_label(raw: u16) -> String {
+/// An unused track only marks the end of the sequence when every track of the
+/// step is unused.
+fn poly_event_label(raw: u16, ends_sequence: bool) -> String {
     match raw {
         128 => "=".to_owned(),
         129 => "-".to_owned(),
-        130 => "<".to_owned(),
+        130 if ends_sequence => "<".to_owned(),
+        130 => "·".to_owned(),
         value => poly_note_label(value.min(127)),
     }
 }
@@ -954,9 +963,10 @@ mod tests {
         assert_eq!(poly_note_label(60), "C5");
         assert_eq!(poly_note_label(127), "G10");
         assert_eq!(poly_note_label(128), "=");
-        assert_eq!(poly_event_label(128), "=");
-        assert_eq!(poly_event_label(129), "-");
-        assert_eq!(poly_event_label(130), "<");
+        assert_eq!(poly_event_label(128, true), "=");
+        assert_eq!(poly_event_label(129, true), "-");
+        assert_eq!(poly_event_label(130, true), "<");
+        assert_eq!(poly_event_label(130, false), "·");
         assert_eq!(poly_velocity_label(0), "<");
         assert_eq!(poly_velocity_label(128), "-");
         assert_eq!(poly_velocity_label(255), "127");
@@ -964,9 +974,9 @@ mod tests {
             gated_value_label(126),
             gated_value_label(127),
             poly_note_label(61),
-            poly_event_label(128),
-            poly_event_label(129),
-            poly_event_label(130),
+            poly_event_label(128, true),
+            poly_event_label(129, true),
+            poly_event_label(130, true),
             poly_velocity_label(0),
             poly_velocity_label(128),
             poly_velocity_label(255),

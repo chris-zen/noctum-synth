@@ -13,6 +13,7 @@ use crate::{
 
 const PACKED_NOTE_MASK: u16 = 0x00ff;
 const PACKED_VELOCITY_SHIFT: u32 = 8;
+const TIE_NOTE_BIT: u8 = 0x80;
 
 /// Audio-thread representation of the lossless patch data. Each lane is the
 /// Rev2 note byte and velocity byte packed into one word; the masks compile
@@ -82,12 +83,21 @@ impl PolyPlaybackData {
     fn refresh_masks(&mut self, step: usize) {
         let mut reset = true;
         let mut ties = 0_u8;
+        let mut empty = 0_u8;
         for (lane, packed) in self.lanes[step].iter().copied().enumerate() {
-            let velocity = packed_velocity(packed);
-            reset &= velocity == 0;
-            if velocity >= 129 && packed_note(packed) == 128 {
+            if packed_velocity(packed) == 0 {
+                empty |= 1 << lane;
+                continue;
+            }
+            reset = false;
+            if packed_note(packed) & TIE_NOTE_BIT != 0 {
                 ties |= 1 << lane;
             }
+        }
+        // The Rev2 stores a chord's tie on track 1 only, leaving the tracks it
+        // holds empty.
+        if ties & 1 != 0 {
+            ties |= empty;
         }
         if reset {
             self.reset_mask |= 1 << step;
@@ -324,12 +334,19 @@ impl PolySequencer {
 
         let step = self.playback.lanes[step_index];
         self.last_step = Some(step_index as u8);
+        let ties = self.playback.tie_masks[step_index];
         let next_index = self.next_effective_step(step_index);
         let next_ties = self.playback.tie_masks[next_index];
         #[allow(clippy::needless_range_loop)]
         for lane in 0..6 {
             let packed = step[lane];
             let velocity = packed_velocity(packed);
+            if ties & (1 << lane) != 0 {
+                // A tie occupies the entire step: the following step decides
+                // whether the held note is released, replaced, or tied again.
+                self.release_at_half[lane] = false;
+                continue;
+            }
             if velocity <= 128 {
                 event.note_off[lane] = self.active[lane];
                 self.active[lane] = false;
@@ -337,12 +354,6 @@ impl PolySequencer {
                 continue;
             }
             let note = packed_note(packed);
-            if note == 128 {
-                // A tie occupies the entire step: the following step decides
-                // whether the held note is released, replaced, or tied again.
-                self.release_at_half[lane] = false;
-                continue;
-            }
             event.note_off[lane] = self.active[lane];
             let transposed =
                 (i16::from(note) + i16::from(self.transpose_note) - 60).clamp(0, 127) as u8;
@@ -472,6 +483,31 @@ mod tests {
         assert!(!tie.note_off[0]);
         assert!(tie.note_on[0].is_none());
         assert!(engine.active[0]);
+    }
+
+    #[test]
+    fn track_one_tie_holds_every_note_of_the_chord() {
+        let mut chord = PolyStep::default();
+        chord.lanes[0] = note(60, 100);
+        chord.lanes[1] = note(64, 100);
+        // The Rev2 layout: only track 1 carries the tie, the others are empty.
+        let mut held = PolyStep::default();
+        held.lanes[0] = PolyLaneStep {
+            note: PolyNote::Tie,
+            velocity: PolyVelocity::Rest,
+        };
+        let mut engine = started(&patch(&[chord, held]));
+        assert!(matches!(engine.advance(), Some(PolyEvent::Step(_))));
+
+        for _ in 1..50 {
+            assert_eq!(engine.advance(), None);
+        }
+
+        let Some(PolyEvent::Step(tied)) = engine.advance() else {
+            panic!()
+        };
+        assert_eq!(tied.note_off, [false; 6]);
+        assert!(engine.active[0] && engine.active[1]);
     }
 
     #[test]

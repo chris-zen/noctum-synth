@@ -227,7 +227,7 @@ fn factory_chord_programs_decode_the_chords_their_names_describe() {
 }
 
 #[test]
-fn factory_chords_and_pan_modes_survive_a_round_trip() {
+fn factory_chords_pan_modes_and_sequences_survive_a_round_trip() {
     let (mut chords, mut fixed_pans) = (0, 0);
     for message in FACTORY_SYSEX.as_chunks::<PROGRAM_DATA_SYSEX_LEN>().0 {
         let imported = decode::program_data(message).unwrap();
@@ -244,6 +244,7 @@ fn factory_chords_and_pan_modes_survive_a_round_trip() {
             let expected = imported.patch.layer(layer);
             let actual = decoded.patch.layer(layer);
             assert_eq!(actual.unison_chord, expected.unison_chord);
+            assert_eq!(actual.sequence.poly, expected.sequence.poly);
             assert_eq!(
                 actual.amplifier.pan_mod_mode,
                 expected.amplifier.pan_mod_mode

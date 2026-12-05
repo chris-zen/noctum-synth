@@ -3,7 +3,7 @@
 use core::marker::PhantomData;
 
 use crate::{
-    ChordMemory, LayerId, LayerPatch, PanModMode, ParamId, SequencerType, UnisonMode,
+    ChordMemory, LayerId, LayerPatch, PanModMode, ParamId, PolyNote, SequencerType, UnisonMode,
     midi::rev2::{
         encoder::ControllerEncoder,
         ids::{
@@ -31,6 +31,9 @@ const VCA_INITIAL_LEVEL_OFFSET: usize = 27;
 const CHORD_NOTES_RANGE: core::ops::Range<usize> = 126..130;
 const CHORD_UNUSED_NOTE: u8 = 127;
 const PAN_MOD_MODE_IMAGE_OFFSET: usize = 209;
+/// Any note byte with bit 7 set is a tie; factory programs store middle C plus
+/// that bit.
+const PROGRAM_TIE_NOTE: u16 = 0x80 | 60;
 const MAX_LAYER_NRPN: u16 = 1043;
 
 /// Layer-specific Rev2 program-image and NRPN addressing.
@@ -217,7 +220,10 @@ impl<L: Layer> LayerDecoder<L> {
                 store_program_nrpn(
                     raw,
                     base + step_index as u16,
-                    lane.note.rev2_raw(),
+                    match lane.note {
+                        PolyNote::Tie => PROGRAM_TIE_NOTE,
+                        PolyNote::Note(_) => lane.note.rev2_raw(),
+                    },
                     L::DATA_OFFSET,
                 );
                 store_program_nrpn(
