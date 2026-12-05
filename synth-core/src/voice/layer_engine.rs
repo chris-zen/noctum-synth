@@ -20,7 +20,7 @@ use crate::{
     sequencer::model::SequencerTransportCommand,
     sequencer::{
         gated::{GatedEvent, GatedSequencer},
-        poly::{PolyEvent, PolySequencer, PolyStepEvent},
+        poly::{PolyEvent, PolyNoteOn, PolySequencer, PolyStepEvent},
         recorder::{RecorderEvent, StepRecorder},
     },
     voice::{
@@ -511,7 +511,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 .poly_note_off(pool.region_mut(self.region), note);
             return;
         }
-        if let Some((selected, velocity)) = self.pressed_keys.selected(self.key_mode) {
+        if let Some((selected, velocity)) = self.unison_held_note() {
             self.update_unison_group(
                 pool,
                 selected,
@@ -524,6 +524,17 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         } else if !self.allocated.sustain_pressed {
             self.release_unison_group(pool);
         }
+    }
+
+    /// The note the unison stack falls back to: a held key, else a sequence note.
+    fn unison_held_note(&self) -> Option<(u8, f32)> {
+        self.pressed_keys.selected(self.key_mode).or_else(|| {
+            let mut sequenced = PressedKeys::default();
+            for (note, velocity) in self.allocated.sequence_notes.into_iter().flatten() {
+                sequenced.press(note, velocity);
+            }
+            sequenced.selected(self.key_mode)
+        })
     }
 
     fn unison_targets(&self, root: u8) -> ([u8; 16], usize) {
@@ -715,7 +726,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
         }
         if self.unison.enabled {
-            if self.allocated.sustain_pressed && !pressed && self.pressed_keys.is_empty() {
+            if self.allocated.sustain_pressed && !pressed && self.unison_held_note().is_none() {
                 self.release_unison_group(pool);
             }
             self.allocated.sustain_pressed = pressed;
@@ -920,16 +931,31 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     fn release_sequence_lanes(&mut self, pool: &mut VoicePool<PACKS>, lanes: [bool; 6]) {
+        let mut released_unison_note = false;
         for (lane, release) in lanes.iter().copied().enumerate() {
             if release {
+                released_unison_note |= self.allocated.sequence_notes[lane].take().is_some();
                 self.allocated
                     .sequence_note_off(pool.region_mut(self.region), lane as u8);
             }
+        }
+        if !released_unison_note {
+            return;
+        }
+        match self.unison_held_note() {
+            Some((note, velocity)) => {
+                self.update_unison_group(pool, note, velocity, false, false, None, false);
+            }
+            None => self.release_unison_group(pool),
         }
     }
 
     fn apply_poly_step(&mut self, pool: &mut VoicePool<PACKS>, event: PolyStepEvent) {
         self.release_sequence_lanes(pool, event.note_off);
+        if self.unison.enabled {
+            self.start_unison_sequence_notes(pool, event.note_on);
+            return;
+        }
         for note in event.note_on.into_iter().flatten() {
             self.allocated.sequence_note_on(
                 pool.region_mut(self.region),
@@ -937,6 +963,25 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 note.note,
                 note.velocity,
             );
+        }
+    }
+
+    /// Plays a sequencer step through the unison stack, as a key press would, so
+    /// the patch's chord memory and detune apply to it. Key priority picks the
+    /// root when a step holds several notes.
+    fn start_unison_sequence_notes(
+        &mut self,
+        pool: &mut VoicePool<PACKS>,
+        notes: [Option<PolyNoteOn>; 6],
+    ) {
+        let mut started = PressedKeys::default();
+        for note in notes.into_iter().flatten() {
+            self.allocated.sequence_notes[usize::from(note.lane)] =
+                Some((note.note, note.velocity));
+            started.press(note.note, note.velocity);
+        }
+        if let Some((note, velocity)) = started.selected(self.key_mode) {
+            self.update_unison_group(pool, note, velocity, true, true, None, false);
         }
     }
 
@@ -1568,6 +1613,8 @@ struct AllocatedVoices<const PACKS: usize> {
     sustain_pressed: bool,
     next_voice: usize,
     owners: [VoiceOwner; 32],
+    /// Sequencer notes sounding through the unison stack, by lane.
+    sequence_notes: [Option<(u8, f32)>; 6],
 }
 
 impl<const PACKS: usize> AllocatedVoices<PACKS> {
@@ -1581,6 +1628,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
             sustain_pressed: false,
             next_voice: 0,
             owners: [VoiceOwner::None; 32],
+            sequence_notes: [None; 6],
         }
     }
 
@@ -1588,6 +1636,7 @@ impl<const PACKS: usize> AllocatedVoices<PACKS> {
         self.held.clear();
         self.sustained.clear();
         self.owners.fill(VoiceOwner::None);
+        self.sequence_notes = [None; 6];
     }
 
     fn voice_location(voice_idx: usize) -> VoiceLocation {
@@ -2085,6 +2134,44 @@ mod tests {
             "Record+key must transpose the sequence while also sounding the live note"
         );
         assert!(!voices.active_notes().contains(&60));
+    }
+
+    #[test]
+    fn unison_chord_memory_voices_each_sequencer_note() {
+        let mut patch = poly_patch(&[62]);
+        patch.unison_enabled = true;
+        patch.unison_mode = UnisonMode::Chord;
+        patch.unison_chord = ChordMemory::from_notes([60, 64, 67]);
+        let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(48_000.0);
+        voices.apply_patch(&patch);
+        voices.handle_control(ControlMessage::SetSequencerRunning {
+            target: LayerTarget::Edit,
+            running: true,
+        });
+
+        render_once(&mut voices);
+
+        let notes: heapless::Vec<u8, 16> = voices.active_notes().iter().collect();
+        assert_eq!(notes.as_slice(), &[62, 66, 69]);
+
+        // A released key must hand the stack back to the sequence, not silence it.
+        voices.handle_control(ControlMessage::NoteOn {
+            note: 50,
+            velocity: 1.0,
+        });
+        voices.handle_control(ControlMessage::NoteOff { note: 50 });
+        process_frames(&mut voices, 480);
+        for note in [62, 66, 69] {
+            assert!(find_gated_note(&voices, note).is_some());
+        }
+
+        voices.handle_control(ControlMessage::SetSequencerRunning {
+            target: LayerTarget::Edit,
+            running: false,
+        });
+        for note in [62, 66, 69] {
+            assert!(find_gated_note(&voices, note).is_none());
+        }
     }
 
     #[test]

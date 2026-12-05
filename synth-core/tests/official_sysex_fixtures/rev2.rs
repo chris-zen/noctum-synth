@@ -140,6 +140,38 @@ fn f1_002_stack_sequences_play_on_both_layers() {
 }
 
 #[test]
+fn chord_stab_maj7_sequence_plays_all_32_steps_as_major_seventh_chords() {
+    const ROOTS: [u8; 8] = [60, 63, 65, 67, 60, 63, 58, 60];
+    let patch = decode::program_data(factory_message(323)).unwrap().patch;
+    assert_eq!(patch.layer_a.name.as_str(), "Chord Stab Maj7");
+    let steps = &patch.layer_a.sequence.poly.steps;
+    assert_eq!(steps.iter().position(|step| step.is_reset()), Some(32));
+
+    let mut engine = engine_playing(&patch, &[LayerId::A]);
+    let mut played = 0;
+    let mut previous = None;
+    // Ten milliseconds per block, so every step is observed after its attack.
+    let mut block = [0.0; 960];
+    while played <= 32 {
+        engine.process(&mut block);
+        let step = engine.sequencer_active_step(LayerId::A);
+        if step == previous {
+            continue;
+        }
+        previous = step;
+        engine.process(&mut block);
+        let step = usize::from(step.unwrap());
+        assert_eq!(step, played % 32);
+        let root = ROOTS[step / 4];
+        let notes = engine.active_notes();
+        for note in [0, 4, 7, 11].map(|interval| root + interval) {
+            assert!(notes.contains(&note), "step {step} is missing {note}");
+        }
+        played += 1;
+    }
+}
+
+#[test]
 fn factory_bank_tempo_bytes_stay_in_their_documented_ranges() {
     let mut raw = [0_u8; PROGRAM_DATA_LEN];
     for message in FACTORY_SYSEX.as_chunks::<PROGRAM_DATA_SYSEX_LEN>().0 {

@@ -20,6 +20,10 @@ sequence cannot release a live note at the same pitch.
 - A rest silences its lane.
 - A step with all six lanes unused (Reset/End) loops playback to step 1. An
   unused lane on any other step leaves the remaining notes playable.
+- With unison on, sequencer notes play through the unison stack as keys do, so
+  detune and chord memory apply. When a step holds several notes, the patch's
+  key priority picks one. This is inferred from the factory programs, such as
+  chord-memory patches whose sequences store single notes.
 - In Normal mode, UI Play and Stop address the edited layer. In Stack and Split
   modes they address both audible layers so dual-layer factory sequences play as
   a complete preset. MIDI transport remains layer-addressed. Stop releases only
