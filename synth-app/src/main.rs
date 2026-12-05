@@ -7,11 +7,7 @@ mod midi;
 mod patch_store;
 mod ui;
 
-use crate::{
-    audio::{AudioConfig, AudioManager},
-    engine::create_synth_engine_bridge,
-    ui::app::APP_TITLE,
-};
+use crate::{audio::AudioManager, engine::create_synth_engine_bridge, ui::app::APP_TITLE};
 
 fn main() -> eframe::Result {
     let (engine_audio, engine_bridge) = create_synth_engine_bridge(synth_core::VOICE_COUNT);
@@ -29,18 +25,14 @@ fn main() -> eframe::Result {
         }
     };
 
-    let audio_device = audio_device_arg.or_else(|| config.settings.audio_device.clone());
-    let audio_input = audio_input_arg.or_else(|| config.settings.audio_input.clone());
-    let sample_rate = config.settings.sample_rate;
-    let filter_oversampling = config.settings.filter_oversampling;
-    let filter_type = config.filter_type;
-    let audio_config = AudioConfig {
-        output_device: audio_device,
-        input_device: audio_input,
-        sample_rate,
-        filter_oversampling,
-        filter_type,
-    };
+    let mut audio_config = config.settings.audio_config(config.filter_type);
+    if let Some(device) = audio_device_arg {
+        audio_config.output_device = Some(device);
+    }
+    if let Some(device) = audio_input_arg {
+        audio_config.input_pair = config.settings.input_pair_for(Some(&device));
+        audio_config.input_device = Some(device);
+    }
     let audio_manager = AudioManager::start(engine_bridge.clone(), engine_audio, audio_config);
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png"))
