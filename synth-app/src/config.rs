@@ -34,9 +34,14 @@ impl fmt::Display for ConfigError {
 impl std::error::Error for ConfigError {}
 
 #[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     #[serde(skip)]
     path: PathBuf,
+    /// Top-level entries this build could not read, such as a setting written
+    /// by a newer build. They run on defaults here and are saved back untouched.
+    #[serde(skip)]
+    unreadable: serde_json::Map<String, serde_json::Value>,
     pub active_tab: Tab,
     pub settings: Settings,
     #[serde(default)]
@@ -60,7 +65,7 @@ impl Config {
         let path = dirs.config_dir().join(CONFIG_FILE);
 
         let mut config = match std::fs::read_to_string(&path) {
-            Ok(contents) => serde_json::from_str(&contents).map_err(ConfigError::Parse)?,
+            Ok(contents) => Self::parse(&contents)?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Self::default(),
             Err(err) => return Err(ConfigError::Io(err)),
         };
@@ -72,12 +77,114 @@ impl Config {
         Ok(config)
     }
 
+    /// Reads a config file. Another build may have saved values this one does
+    /// not know, such as a filter model added on a different branch. Rather than
+    /// refusing to start, entries that fail to read fall back to their defaults
+    /// and stay in the file as they were.
+    fn parse(contents: &str) -> Result<Self, ConfigError> {
+        let error = match serde_json::from_str::<Self>(contents) {
+            Ok(config) => return Ok(config),
+            Err(error) => error,
+        };
+        let Ok(serde_json::Value::Object(entries)) = serde_json::from_str(contents) else {
+            return Err(ConfigError::Parse(error));
+        };
+
+        let mut readable = serde_json::Map::new();
+        let mut unreadable = serde_json::Map::new();
+        for (key, value) in entries {
+            let alone = serde_json::Map::from_iter([(key.clone(), value.clone())]);
+            match serde_json::from_value::<Self>(serde_json::Value::Object(alone)) {
+                Ok(_) => readable.insert(key, value),
+                Err(error) => {
+                    eprintln!(
+                        "Config: ignoring unreadable \"{key}\", kept as is in the file: {error}"
+                    );
+                    unreadable.insert(key, value)
+                }
+            };
+        }
+        let mut config: Self = serde_json::from_value(serde_json::Value::Object(readable))
+            .map_err(ConfigError::Parse)?;
+        config.unreadable = unreadable;
+        Ok(config)
+    }
+
+    fn to_json(&self) -> Option<String> {
+        let mut value = serde_json::to_value(self).ok()?;
+        if let serde_json::Value::Object(entries) = &mut value {
+            for (key, raw) in &self.unreadable {
+                entries.insert(key.clone(), raw.clone());
+            }
+        }
+        serde_json::to_string_pretty(&value).ok()
+    }
+
     pub fn save(&self) {
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Ok(serialized) = serde_json::to_string_pretty(self) {
+        if let Some(serialized) = self.to_json() {
             let _ = std::fs::write(&self.path, serialized);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A config saved by a build that has a filter model this one lacks.
+    fn newer_filter_config() -> String {
+        let mut settings = serde_json::to_value(Settings::default()).unwrap();
+        settings["sample_rate"] = 96_000.into();
+        serde_json::json!({
+            "active_tab": "Settings",
+            "settings": settings,
+            "filter_type": "a_filter_from_a_newer_build",
+            "analysis_open": true,
+            "muted": true,
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn unknown_filter_falls_back_without_discarding_other_settings() {
+        let config = Config::parse(&newer_filter_config()).unwrap();
+
+        assert_eq!(config.filter_type, synth_core::dsp::FilterType::default());
+        assert_eq!(config.settings.sample_rate, Some(96_000));
+        assert!(config.analysis_open);
+        assert!(config.muted);
+        assert!(config.unreadable.contains_key("filter_type"));
+        assert_eq!(config.unreadable.len(), 1);
+    }
+
+    #[test]
+    fn unreadable_entries_are_saved_back_unchanged() {
+        let mut config = Config::parse(&newer_filter_config()).unwrap();
+        config.muted = false;
+
+        let saved: serde_json::Value = serde_json::from_str(&config.to_json().unwrap()).unwrap();
+
+        assert_eq!(saved["filter_type"], "a_filter_from_a_newer_build");
+        assert_eq!(saved["muted"], false);
+        assert_eq!(saved["settings"]["sample_rate"], 96_000);
+    }
+
+    #[test]
+    fn valid_config_has_nothing_unreadable() {
+        let config = Config::parse(r#"{ "filter_type": "pass_through" }"#).unwrap();
+
+        assert_eq!(config.filter_type, synth_core::dsp::FilterType::PassThrough);
+        assert!(config.unreadable.is_empty());
+    }
+
+    #[test]
+    fn invalid_json_is_still_an_error() {
+        assert!(matches!(
+            Config::parse("{ not json"),
+            Err(ConfigError::Parse(_))
+        ));
     }
 }

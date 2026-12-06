@@ -7,7 +7,10 @@ as the end-user product or a reusable host SDK.
 
 The application uses `eframe` and `egui` for its UI, CPAL for real-time audio,
 and `midir` for MIDI input and output. It saves patch and settings state between
-runs and shows live voice and timing status.
+runs and shows live voice and timing status. A setting in the config file that
+this build cannot read, such as a filter model added by a newer build, falls
+back to its default for the run, is reported on the console, and is written
+back unchanged when the config is saved.
 
 ## Main views
 
