@@ -1,5 +1,4 @@
-use std::fmt;
-use std::path::PathBuf;
+use std::{fmt, path::PathBuf, sync::OnceLock};
 
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
@@ -11,8 +10,26 @@ use crate::ui::{
     viewport::WindowGeometry,
 };
 
-pub(crate) const APP_NAME_FOLDER: &str = "Noctum";
+const APP_NAME_FOLDER: &str = "Noctum";
 const CONFIG_FILE: &str = "config.json";
+
+/// Folder chosen with `--config`, set once at startup.
+static CONFIG_DIR_OVERRIDE: OnceLock<PathBuf> = OnceLock::new();
+
+/// Makes [`config_dir`] return `dir` for the rest of the run, so several
+/// copies of the app (for example one per git worktree) keep separate settings
+/// and patches. Only the first call has an effect.
+pub fn override_config_dir(dir: PathBuf) {
+    let _ = CONFIG_DIR_OVERRIDE.set(dir);
+}
+
+/// Folder holding `config.json`, the autosaved `patch.json` and `patches/`.
+pub(crate) fn config_dir() -> Option<PathBuf> {
+    if let Some(dir) = CONFIG_DIR_OVERRIDE.get() {
+        return Some(dir.clone());
+    }
+    ProjectDirs::from("", "", APP_NAME_FOLDER).map(|dirs| dirs.config_dir().to_path_buf())
+}
 
 #[derive(Debug)]
 pub enum ConfigError {
@@ -61,8 +78,9 @@ pub struct Config {
 
 impl Config {
     pub fn try_new() -> Result<Self, ConfigError> {
-        let dirs = ProjectDirs::from("", "", APP_NAME_FOLDER).ok_or(ConfigError::NoConfigDir)?;
-        let path = dirs.config_dir().join(CONFIG_FILE);
+        let path = config_dir()
+            .ok_or(ConfigError::NoConfigDir)?
+            .join(CONFIG_FILE);
 
         let mut config = match std::fs::read_to_string(&path) {
             Ok(contents) => Self::parse(&contents)?,

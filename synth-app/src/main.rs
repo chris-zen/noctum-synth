@@ -1,21 +1,38 @@
 //! Desktop synthesizer application: real-time audio, MIDI, and egui UI.
 
 mod audio;
+mod cli;
 mod config;
 mod engine;
 mod midi;
 mod patch_store;
 mod ui;
 
-use crate::{audio::AudioManager, engine::create_synth_engine_bridge, ui::app::APP_TITLE};
+use crate::{
+    audio::AudioManager, cli::Args, engine::create_synth_engine_bridge, ui::app::APP_TITLE,
+};
 
 fn main() -> eframe::Result {
-    let (engine_audio, engine_bridge) = create_synth_engine_bridge(synth_core::VOICE_COUNT);
+    let Args {
+        config_dir,
+        midi_port,
+        audio_output_device: audio_device_arg,
+        audio_input_device: audio_input_arg,
+    } = match Args::parse(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(err) => {
+            eprintln!("{err}");
+            eprintln!(
+                "Usage: synth-app [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]"
+            );
+            std::process::exit(2);
+        }
+    };
+    if let Some(dir) = config_dir {
+        config::override_config_dir(dir);
+    }
 
-    let mut args = std::env::args().skip(1);
-    let midi_port = args.next().filter(|arg| !arg.is_empty());
-    let audio_device_arg = args.next().filter(|arg| !arg.is_empty());
-    let audio_input_arg = args.next().filter(|arg| !arg.is_empty());
+    let (engine_audio, engine_bridge) = create_synth_engine_bridge(synth_core::VOICE_COUNT);
 
     let config = match config::Config::try_new() {
         Ok(config) => config,

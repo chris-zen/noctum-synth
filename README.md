@@ -41,6 +41,17 @@ cargo build --release
 cargo run --release -p synth-app
 ```
 
+Settings, the autosaved patch and saved patches live in the platform config
+folder. To run several copies side by side (for example one per git worktree)
+without them sharing state, give each its own folder:
+
+```bash
+cargo run --release -p synth-app -- --config /tmp/noctum-feature-a
+```
+
+`--config` can be combined with the optional MIDI port, audio output and audio
+input arguments: `synth-app [--config <dir>] [midi-port] [audio-output] [audio-input]`.
+
 ## Documentation
 
 Project documentation is built with [mdBook](https://rust-lang.github.io/mdBook/)
