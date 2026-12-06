@@ -349,6 +349,37 @@ mod tests {
     };
 
     #[test]
+    fn hard_sync_is_described_as_oscillator_two_resetting_oscillator_one() {
+        let about = about("mixer", "hard_sync");
+        assert!(
+            about.contains("Restarts oscillator 1 every time oscillator 2"),
+            "{about}"
+        );
+        assert!(about.contains("osc2_enabled"), "{about}");
+        assert!(!about.contains("oscillator 2 from oscillator 1"), "{about}");
+    }
+
+    #[test]
+    fn descriptions_carry_the_numbers_needed_to_choose_values() {
+        for (group, key, phrase) in [
+            ("lfo_1", "lfo1_depth", "127 semitones"),
+            ("lfo_1", "lfo1_waveform", "Reverse Saw (falls from 1)"),
+            ("lfo_1", "lfo1_key_sync", "sequencer"),
+            ("lfo_1", "lfo1_sync_division", "one cycle every 32 steps"),
+            ("oscillator_2", "osc2_enabled", "off in the init patch"),
+            ("effects", "effect_clock_sync", "three delays"),
+            ("effects", "effect_mix", "not a send level"),
+            ("effects", "effect_param2", "feedback for the delays"),
+            ("sequencer", "sequencer_type", "no glide"),
+            ("amplifier", "program_volume", "master volume is separate"),
+            ("filter", "filter_resonance", "0.71"),
+        ] {
+            let about = about(group, key);
+            assert!(about.contains(phrase), "{key} lacks {phrase:?}: {about}");
+        }
+    }
+
+    #[test]
     fn numbers_are_clamped_and_reported() {
         let parsed = parse_param("filter_resonance", &json!(1.5)).unwrap();
         assert_eq!(parsed.id, ParamId::FilterResonance);
@@ -487,5 +518,17 @@ mod tests {
             ]
         );
         assert!(routes.iter().all(Value::is_object));
+    }
+
+    fn about(group: &str, key: &str) -> String {
+        catalogue(None)[group]
+            .as_array()
+            .unwrap_or_else(|| panic!("group {group} missing"))
+            .iter()
+            .find(|entry| entry["key"] == key)
+            .unwrap_or_else(|| panic!("{key} missing"))["about"]
+            .as_str()
+            .unwrap()
+            .to_owned()
     }
 }

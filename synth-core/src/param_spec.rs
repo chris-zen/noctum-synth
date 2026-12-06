@@ -427,18 +427,31 @@ const OSC_FINE: &str = "Fine detune in cents.";
 const OSC_SHAPE: &str = "Pulse width / waveform morph; 0.5 is square or neutral.";
 const OSC_LEVEL: &str = "Oscillator output level before the mixer.";
 const OSC_ENABLED: &str = "Turns the oscillator on or off.";
+const OSC2_ENABLED: &str = "Turns oscillator 2 on. It is off in the init patch; raise osc_mix \
+                            as well to hear it.";
 const OSC_WAVEFORM: &str = "Starting waveform: saw, saw+triangle, triangle, or pulse.";
 const OSC_NOTE_RESET: &str = "Restarts the oscillator phase on every note for repeatable attacks.";
 const OSC_KEYBOARD: &str = "Oscillator pitch follows the keyboard; off gives a fixed pitch drone.";
 const OSC_GLIDE: &str = "Per-oscillator glide rate or time (0 = none); see glide_mode.";
 const ENV_SUSTAIN: &str = "Level held while the key is down, after decay.";
 const LFO_RATE: &str = "Free-running LFO rate in Hz (used when clock sync is off).";
-const LFO_DEPTH: &str = "LFO modulation amount. For oscillator pitch, 0.76 is about one octave.";
-const LFO_WAVEFORM: &str = "LFO shape.";
-const LFO_DESTINATION: &str = "What the LFO modulates.";
-const LFO_CLOCK_SYNC: &str = "Locks the LFO rate to the layer clock using the sync division.";
-const LFO_SYNC_DIVISION: &str = "LFO period in clock steps when clock sync is on.";
-const LFO_KEY_SYNC: &str = "Restarts the LFO on every note.";
+const LFO_DEPTH: &str = "LFO amount, applied before its destination and before any matrix \
+                         route from this LFO; 0 silences both. Not a percentage: 1.0 is 127 \
+                         semitones on Filter Cutoff (0.1 = 12.7) and 15.875 semitones on \
+                         oscillator pitch (0.76 = one octave).";
+const LFO_WAVEFORM: &str = "LFO shape. Triangle and Sample & Hold are bipolar (-1..1). Saw \
+                            (rises from 0), Reverse Saw (falls from 1) and Square (high first) \
+                            are unipolar (0..1).";
+const LFO_DESTINATION: &str = "What the LFO modulates directly. The depth cannot be negative; \
+                               use a matrix route with a negative amount to invert.";
+const LFO_CLOCK_SYNC: &str = "Uses the sync division instead of the rate, timed from the layer \
+                              bpm and clock_divide.";
+const LFO_SYNC_DIVISION: &str = "LFO period in clock steps when clock sync is on: 32 Steps is \
+                                 one cycle every 32 steps (slow), 1/16 Step is 16 cycles per \
+                                 step (fast).";
+const LFO_KEY_SYNC: &str = "Restarts the LFO at the start of its cycle on every note, including \
+                            sequencer and arpeggiator steps. Off: it runs freely and is not \
+                            aligned to the transport.";
 
 #[rustfmt::skip]
 static SPECS: [ParamSpec; PARAM_COUNT] = {
@@ -452,7 +465,7 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         continuous(P::Osc1ShapeMod, "osc1_shape_mod", G::Oscillator1, ParamUnit::Amount, 0.0, SHAPE_MOD_MAX, OSC_SHAPE),
         amount(P::Osc1Level, "osc1_level", G::Oscillator1, OSC_LEVEL),
         choice(P::Osc2Waveform, "osc2_waveform", G::Oscillator2, 4, osc_waveform_label, OSC_WAVEFORM),
-        toggle(P::Osc2Enabled, "osc2_enabled", G::Oscillator2, OSC_ENABLED),
+        toggle(P::Osc2Enabled, "osc2_enabled", G::Oscillator2, OSC2_ENABLED),
         continuous(P::Osc2Frequency, "osc2_frequency", G::Oscillator2, ParamUnit::NoteIndex, 0.0, 120.0, OSC_FREQUENCY),
         continuous(P::Osc2FineTune, "osc2_fine_tune", G::Oscillator2, ParamUnit::Cents, -50.0, 50.0, OSC_FINE),
         continuous(P::Osc2ShapeMod, "osc2_shape_mod", G::Oscillator2, ParamUnit::Amount, 0.0, SHAPE_MOD_MAX, OSC_SHAPE),
@@ -460,19 +473,19 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         amount(P::OscMix, "osc_mix", G::Mixer, "Balance between oscillator 1 (0) and oscillator 2 (1)."),
         amount(P::SubOscLevel, "sub_osc_level", G::Mixer, "Sub oscillator level, one octave below oscillator 1, for bass weight."),
         amount(P::NoiseLevel, "noise_level", G::Mixer, "White noise level for breath, percussion, or texture."),
-        toggle(P::HardSync, "hard_sync", G::Mixer, "Resets oscillator 2 from oscillator 1 for harmonically intense sweeps."),
-        amount(P::OscSlop, "osc_slop", G::Mixer, "Analog-style random pitch drift between voices."),
+        toggle(P::HardSync, "hard_sync", G::Mixer, "Restarts oscillator 1 every time oscillator 2 starts a cycle (oscillator 2 is the master). Needs osc2_enabled; tune oscillator 1 above oscillator 2 for sync sweeps."),
+        amount(P::OscSlop, "osc_slop", G::Mixer, "Random pitch drift per voice for analog-style instability; 0 is perfectly stable."),
         toggle(P::Osc1NoteReset, "osc1_note_reset", G::Oscillator1, OSC_NOTE_RESET),
         toggle(P::Osc2NoteReset, "osc2_note_reset", G::Oscillator2, OSC_NOTE_RESET),
         toggle(P::Osc1KeyboardOn, "osc1_keyboard_on", G::Oscillator1, OSC_KEYBOARD),
         toggle(P::Osc2KeyboardOn, "osc2_keyboard_on", G::Oscillator2, OSC_KEYBOARD),
         amount(P::Osc1Glide, "osc1_glide", G::Oscillator1, OSC_GLIDE),
         amount(P::Osc2Glide, "osc2_glide", G::Oscillator2, OSC_GLIDE),
-        continuous(P::FilterCutoff, "filter_cutoff", G::Filter, ParamUnit::Hz, CUTOFF_MIN_HZ, CUTOFF_MAX_HZ, "Low-pass cutoff frequency; lower is darker. The Rev2 panel steps in semitones."),
-        amount(P::FilterResonance, "filter_resonance", G::Filter, "Emphasis at the cutoff; high values approach self-oscillation."),
+        continuous(P::FilterCutoff, "filter_cutoff", G::Filter, ParamUnit::Hz, CUTOFF_MIN_HZ, CUTOFF_MAX_HZ, "Low-pass cutoff in Hz; lower is darker. Everything that modulates it (envelope, key track, LFO, matrix) works in semitones."),
+        amount(P::FilterResonance, "filter_resonance", G::Filter, "Emphasis at the cutoff. The 4-pole filter self-oscillates from about 0.71."),
         choice(P::FilterPoles, "filter_poles", G::Filter, 2, filter_poles_label, "Filter slope: gentle 2-pole (12 dB/oct) or steep 4-pole (24 dB/oct)."),
-        continuous(P::FilterKeyTrack, "filter_key_track", G::Filter, ParamUnit::Multiplier, 0.0, FILTER_KEY_TRACK_MAX, "How much the cutoff follows the keyboard; 1.0 tracks pitch exactly."),
-        bipolar(P::FilterEnvAmount, "filter_env_amount", G::Filter, "Filter envelope depth; positive opens the filter with the envelope."),
+        continuous(P::FilterKeyTrack, "filter_key_track", G::Filter, ParamUnit::Multiplier, 0.0, FILTER_KEY_TRACK_MAX, "How much the cutoff follows the keyboard: 0 keeps it fixed, 1.0 tracks pitch exactly."),
+        bipolar(P::FilterEnvAmount, "filter_env_amount", G::Filter, "Filter envelope depth: positive opens the filter with the envelope, negative closes it, 0 leaves the cutoff alone."),
         amount(P::FilterVelocity, "filter_velocity", G::Filter, "How much velocity scales the filter envelope."),
         amount(P::FilterAudioMod, "filter_audio_mod", G::Filter, "Audio-rate cutoff modulation from oscillator 1 for aggressive, inharmonic tones."),
         delay(P::FilterEgDelay, "filter_eg_delay", G::FilterEnvelope, "Wait before the filter envelope attack starts."),
@@ -502,7 +515,7 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         choice(P::KeyMode, "key_mode", G::Voicing, 6, key_mode_label, "Note priority for unison and mono playing; Retrigger variants restart envelopes on every note."),
         toggle(P::UnisonEnabled, "unison_enabled", G::Voicing, "Stacks voices on each note for a fat mono sound."),
         choice(P::UnisonMode, "unison_mode", G::Voicing, 17, unison_mode_label, "Voices per unison note, or Chord to play the stored chord."),
-        continuous(P::UnisonDetune, "unison_detune", G::Voicing, ParamUnit::Cents, 0.0, 16.0, "Detune spread between unison voices in cents."),
+        continuous(P::UnisonDetune, "unison_detune", G::Voicing, ParamUnit::Cents, 0.0, 16.0, "Detune spread between stacked unison voices in cents; only heard with unison_enabled."),
         continuous(P::Bpm, "bpm", G::Clock, ParamUnit::Bpm, 30.0, 250.0, "Layer tempo for the arpeggiator, sequencer, and synced LFOs."),
         choice(P::ClockDivide, "clock_divide", G::Clock, 13, clock_division_label, "Step length of the arpeggiator and sequencer relative to the beat."),
         continuous(P::Lfo1Rate, "lfo1_rate", G::Lfo1, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
@@ -534,11 +547,11 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         choice(P::Lfo4SyncDivision, "lfo4_sync_division", G::Lfo4, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
         toggle(P::Lfo4KeySync, "lfo4_key_sync", G::Lfo4, LFO_KEY_SYNC),
         toggle(P::EffectEnabled, "effect_enabled", G::Effects, "Turns the layer effect on."),
-        choice(P::EffectType, "effect_type", G::Effects, 13, effect_type_label, "Effect algorithm; effect_param1/effect_param2 change meaning per algorithm."),
-        amount(P::EffectMix, "effect_mix", G::Effects, "Dry/wet balance of the effect."),
-        toggle(P::EffectClockSync, "effect_clock_sync", G::Effects, "Syncs time-based effects to the layer clock."),
-        amount(P::EffectParam1, "effect_param1", G::Effects, "First effect control (time, rate, or drive depending on the algorithm)."),
-        amount(P::EffectParam2, "effect_param2", G::Effects, "Second effect control (feedback, depth, or tone depending on the algorithm)."),
+        choice(P::EffectType, "effect_type", G::Effects, 13, effect_type_label, "Effect algorithm; effect_param1 and effect_param2 change meaning per algorithm. Delay Mono is clean but mono; DDL Stereo and Bucket Brigade Delay are stereo with saturating feedback."),
+        amount(P::EffectMix, "effect_mix", G::Effects, "Dry/wet crossfade, not a send level: 0 is dry only, 1 is wet only."),
+        toggle(P::EffectClockSync, "effect_clock_sync", G::Effects, "Syncs the three delays to the layer bpm; no effect on the other algorithms. effect_param1 then picks one of 11 beat divisions."),
+        amount(P::EffectParam1, "effect_param1", G::Effects, "First effect control: delay time (1-1000 ms, or a beat division per tenth when synced), modulation rate, drive, or cutoff, depending on the algorithm."),
+        amount(P::EffectParam2, "effect_param2", G::Effects, "Second effect control: feedback for the delays; depth, damping, tone, tracking, or output gain for the others."),
         hidden(amount(P::AnalogDrift, "analog_drift", G::Mixer, "Alias of osc_slop.")),
         hidden(amount(P::VcaDrive, "vca_drive", G::Amplifier, "Reserved; has no effect.")),
         amount(P::PanSpread, "pan_spread", G::Amplifier, "Stereo spread of voices across the field."),
@@ -551,9 +564,9 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         toggle(P::ArpHold, "arp_hold", G::Arpeggiator, "Latches the arpeggio after keys are released."),
         toggle(P::ArpBeatSync, "arp_beat_sync", G::Arpeggiator, "Starts new arpeggios on the next beat."),
         choice(P::ArpSustainMode, "arp_sustain_mode", G::Arpeggiator, 3, arp_sustain_mode_label, "What the sustain pedal does while the arpeggiator runs."),
-        choice(P::SequencerType, "sequencer_type", G::Sequencer, 2, sequencer_type_label, "Gated: 4 modulation tracks of 16 steps; Polyphonic: 64 note steps of up to 6 notes."),
-        choice(P::GatedSequencerMode, "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "How the gated sequencer gates envelopes and resets on new keys."),
-        amount(P::ProgramVolume, "program_volume", G::Amplifier, "Overall layer volume."),
+        choice(P::SequencerType, "sequencer_type", G::Sequencer, 2, sequencer_type_label, "Gated: 4 modulation tracks of 16 steps that advance while a key is held. Polyphonic: 64 note steps of up to 6 notes, with half-step gates and no glide."),
+        choice(P::GatedSequencerMode, "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "Normal restarts on the first key and gates the envelopes. No Reset keeps its position. No Gate lets the keys gate the envelopes. Key Step advances one step per key press."),
+        amount(P::ProgramVolume, "program_volume", G::Amplifier, "Layer volume, saved with the patch. Lower it when the output limiter engages; the app master volume is separate."),
         continuous(P::PitchBendRange, "pitch_bend_range", G::Voicing, ParamUnit::Semitones, 0.0, 12.0, "Pitch bend range in semitones."),
     ]
 };

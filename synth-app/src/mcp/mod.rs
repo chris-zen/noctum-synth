@@ -12,6 +12,7 @@ pub mod dispatch;
 pub mod notes;
 pub mod params;
 pub mod render;
+pub mod semantics;
 pub mod sequence;
 pub mod server;
 

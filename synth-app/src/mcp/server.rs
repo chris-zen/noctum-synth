@@ -43,6 +43,7 @@ use crate::mcp::{
         catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params, parse_route,
     },
     render::{RenderNote, RenderRequest, render_async, save_wav},
+    semantics::{SEMANTICS_GUIDE, SEMANTICS_URI, semantics},
     sequence::{
         GatedTrackInput, PolyStepInput, SequenceEdit, build_gated_tracks, build_poly,
         parse_gated_mode,
@@ -65,6 +66,12 @@ const SOUND_DESIGN_GUIDE: &str = include_str!("sound_design_guide.md");
 const GUIDE_URI: &str = "synth://guide/sound-design";
 const PARAMETERS_URI: &str = "synth://parameters";
 const CURRENT_PATCH_URI: &str = "synth://patch/current";
+/// First thing `describe_synth` says, so the rules are read before values are set.
+const START_HERE: &str = "Read `semantics` before setting values: it gives the units and depth \
+    scales (LFO and matrix depths are in semitones, not percentages), LFO polarity, what each \
+    effect parameter does, the sequencer rules and the init patch. Call describe_synth without \
+    groups to get it. The same rules as text are in synth://guide/semantics; recipes are in \
+    synth://guide/sound-design.";
 
 /// Server instructions sent to clients at initialization.
 const INSTRUCTIONS: &str = "\
@@ -73,18 +80,28 @@ These tools edit the patch the user hears; the app's knobs move as you change th
 saved until you call save_patch.
 
 Workflow for a sound-design request:
-1. describe_synth once to learn parameter keys, ranges and choices (filter by groups to keep it short).
+1. describe_synth once: parameter keys, ranges and choices, plus `semantics`, the rules for units, \
+depth scales, LFOs, effects and sequencers. Read semantics before setting values.
 2. get_patch to see the starting point; init_patch or new_patch for a design from scratch.
 3. set_params in batches; values may be numbers, booleans, or choice labels. Replies show the values \
 actually stored (clamped to range).
 4. render_preview to hear the result as numbers and a spectrogram, adjust, repeat.
 5. save_patch when the user is happy (or when they named the patch).
-Read the synth://guide/sound-design resource (or call describe_synth) for recipes and for how to read renders.
+Resources: synth://guide/semantics has the rules as text; synth://guide/sound-design has recipes and \
+how to read renders.
+
+Easy to get wrong:
+- lfoN_depth is not a percentage. Filter-cutoff modulation is in semitones, 127 at full depth, so \
+0.1 moves the cutoff 12.7 semitones.
+- effect_clock_sync only affects the three delays.
+- Sequencer notes do not glide.
+- The init patch has oscillator 2 off and osc_mix at 0.
+- hard_sync resets oscillator 1 from oscillator 2 and needs osc2_enabled.
 
 Conventions: notes are MIDI numbers or names with C3 = middle C = MIDI 60, as on the Prophet keyboard. \
 This is one octave below the C4 = 60 convention, so pass numbers if unsure. Only the app's sequencer \
-grid numbers octaves from C0 = MIDI 0, like the Rev2 sequencer; still call middle C C3 when talking to \
-the user. Layer arguments are \"A\", \"B\", or omitted for the layer selected in the app. \
+grid shows that note as C5, because it numbers octaves from C0 = MIDI 0 like the Rev2 sequencer; still \
+call middle C C3 when talking to the user. Layer arguments are \"A\", \"B\", or omitted for the layer selected in the app. \
 The arpeggiator is bypassed while the polyphonic sequencer runs. Sequence pitches are relative to \
 key 60: holding C3 plays them as written. The gated sequencer only advances while a key is held.";
 
@@ -268,7 +285,8 @@ pub struct LayerSetupArgs {
     /// Filter model name as listed by describe_synth.
     #[serde(default)]
     pub filter_model: Option<String>,
-    /// App output volume 0-1.
+    /// App output volume 0-1. Not saved with the patch and not applied by render_preview;
+    /// the per-layer level is the program_volume parameter.
     #[serde(default)]
     pub master_volume: Option<f32>,
 }
@@ -326,12 +344,14 @@ pub struct SetModulationArgs {
     pub layer: Option<String>,
     /// Free slot 1-8, or a dedicated source: "mod_wheel", "pressure", "breath", "velocity", "footswitch".
     pub slot: Value,
-    /// Source name as listed by describe_synth (ignored for dedicated slots).
+    /// Source name as listed by describe_synth (ignored for dedicated slots). "Noise" and
+    /// "Audio Out" always produce zero.
     #[serde(default)]
     pub source: Option<String>,
     /// Destination name as listed by describe_synth.
     pub destination: String,
-    /// Depth -1..1.
+    /// Depth -1..1; negative inverts. Full scale is 63.5 semitones on oscillator pitch and
+    /// 127 semitones on filter cutoff.
     pub amount: f32,
 }
 
@@ -378,7 +398,7 @@ pub struct SetSequenceArgs {
     #[serde(default)]
     pub layer: Option<String>,
     /// 1-64 steps; the sequence loops after the last. Each step: {"notes": ["E2","G2"], "velocity": 100},
-    /// {"tie": true} to hold the previous step, or {} for a rest.
+    /// {"tie": true} to hold the previous step, or {} for a rest. Notes gate for half a step.
     pub steps: Vec<PolyStepInput>,
     /// Tempo in BPM (30-250).
     #[serde(default)]
@@ -393,7 +413,8 @@ pub struct SetGatedSequenceArgs {
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
-    /// "Normal", "No Reset", "No Gate", "No Gate/No Reset" or "Key Step".
+    /// "Normal", "No Reset", "No Gate", "No Gate No Reset" or "Key Step"; describe_synth
+    /// semantics says which restart on a new key and which gate the envelopes.
     #[serde(default)]
     pub mode: Option<String>,
     /// Tracks to replace; tracks not listed keep their steps.
@@ -453,7 +474,8 @@ pub struct RenderPreviewArgs {
     /// Keys to play. Default: C3 (MIDI 60) held for 1 s (none when use_sequencer is true).
     #[serde(default)]
     pub notes: Option<Vec<RenderNoteArgs>>,
-    /// Starts the sequencers at time 0 (the gated sequencer also needs held notes).
+    /// Starts the sequencers at time 0 (the gated sequencer also needs held notes). The
+    /// envelope numbers are then unreliable; read the onsets instead.
     #[serde(default)]
     pub use_sequencer: bool,
     /// Total length in seconds; default covers the notes plus a 1.5 s tail. Capped by the app setting.
@@ -470,7 +492,7 @@ pub struct RenderPreviewArgs {
 #[tool_router]
 impl NoctumTools {
     #[tool(
-        description = "Renders the sound offline (not through the speakers) and measures it: peak/RMS level, envelope (attack, decay, sustain, release), spectrum (centroid, rolloff, flatness, band energy, strongest partials), pitch, note onsets with pitches, rhythm, stereo width, amplitude modulation, plus a log-frequency spectrogram image (time left to right, 30 Hz bottom to 20 kHz top). Use it after each design step to check the sound matches the brief; arpeggios need held notes, sequences need use_sequencer."
+        description = "Renders the sound offline in a private engine (not through the speakers; master_volume is not applied) and measures it: peak/RMS level and limiter, envelope (attack, decay, sustain, release), spectrum (centroid, rolloff, flatness, band energy, strongest partials), pitch, note onsets with pitches, rhythm, stereo width, amplitude modulation, plus a log-frequency spectrogram image (time left to right, 30 Hz bottom to 20 kHz top). Use it after each design step. Arpeggios need held notes; sequences need use_sequencer, and the gated sequencer also needs held notes. Caveats: the envelope numbers describe the whole render as one event, so with use_sequencer, an arpeggio or several notes read the onsets and the spectrogram instead. pitch is a single estimate that chords, a sub oscillator, detune or short notes can fool; confirm with strongest_partials. If the limiter engaged, lower program_volume, not master_volume."
     )]
     async fn render_preview(
         &self,
@@ -536,7 +558,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Parameter catalogue: every parameter key with its group, range and unit or choices, default and meaning; plus modulation sources and destinations, layer modes and filter models. Call once before designing."
+        description = "Call once before designing. Returns start_here, the parameter catalogue (key, group, range and unit or choices, default, meaning), and semantics: versioned rules for note names, modulation depth scales in semitones, modulation sources with their support status, LFO polarity and sync, effect parameter tables, sequencer rules, init patch values and how to read renders. Also lists modulation sources and destinations, layer modes and filter models. With groups it returns only those parameter groups, without semantics."
     )]
     async fn describe_synth(
         &self,
@@ -547,9 +569,11 @@ impl NoctumTools {
             Err(error) => return Ok(error_result(error)),
         };
         let mut description = json!({
+            "start_here": START_HERE,
             "parameters": catalogue(groups.as_deref()),
         });
         if groups.is_none() {
+            description["semantics"] = semantics();
             description["modulation_sources"] = json!(
                 ModSource::ALL
                     .iter()
@@ -574,7 +598,8 @@ impl NoctumTools {
             );
             description["notes"] = json!(
                 "Note names use C3 = middle C = MIDI 60. Envelope times are seconds, cutoff is Hz, \
-                 oscillator frequency is a note index (24 = no transposition with key tracking on)."
+                 oscillator frequency is a note index (24 = no transposition with key tracking on). \
+                 Modulation depths are in semitones: see semantics."
             );
         }
         Ok(json_result(&description))
@@ -599,7 +624,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Sets parameters on one layer of the live patch, e.g. {\"params\": {\"filter_cutoff\": 900, \"amp_eg_attack\": 0.002, \"osc1_waveform\": \"Pulse\"}}. Out-of-range numbers are clamped; the reply lists the stored values."
+        description = "Sets parameters on one layer of the live patch, e.g. {\"params\": {\"filter_cutoff\": 900, \"amp_eg_attack\": 0.002, \"osc1_waveform\": \"Pulse\"}}. Keys, ranges, units and choice labels come from describe_synth. Numbers outside the range are clamped, and the reply lists the stored values and which were clamped. Toggles take true/false; choices take a label or an index. An unknown key or label is an error and nothing is changed. Depths are not percentages: read describe_synth semantics before setting lfoN_depth or the effect parameters."
     )]
     async fn set_params(
         &self,
@@ -634,7 +659,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Layer topology and app-wide sound settings: layer mode (normal/stack/split), split point, which layer the app edits, filter model, master volume."
+        description = "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params)."
     )]
     async fn set_layer_setup(
         &self,
@@ -647,7 +672,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Resets the program (or one layer) to the init patch: one saw oscillator, open filter, organ envelope. A clean start for a new design; the patch name is kept."
+        description = "Resets the program (or one layer) to the init patch; the patch name is kept. Init is one saw on oscillator 1 with oscillator 2 off (osc2_enabled false, osc_mix 0), no sub or noise, the filter fully open with no envelope amount, an organ-like amplifier envelope, no LFO depth and the effect off. Enable oscillator 2 and raise osc_mix yourself if the design needs it."
     )]
     async fn init_patch(
         &self,
@@ -659,7 +684,9 @@ impl NoctumTools {
         }
     }
 
-    #[tool(description = "Stored patch names. Factory patches are named F<bank>-<NNN>-<title>.")]
+    #[tool(
+        description = "Stored patch names. Factory patches are named F<bank>-<NNN>-<title> with banks F1 to F6; they can be loaded but never overwritten."
+    )]
     async fn list_patches(
         &self,
         Parameters(args): Parameters<ListPatchesArgs>,
@@ -670,7 +697,9 @@ impl NoctumTools {
         .await
     }
 
-    #[tool(description = "Loads a stored patch into the synth, replacing the current sound.")]
+    #[tool(
+        description = "Loads a stored patch into the synth, replacing the current sound; unsaved edits are lost. Give the name exactly as list_patches shows it. Factory patches can be loaded."
+    )]
     async fn load_patch(
         &self,
         Parameters(args): Parameters<NameArgs>,
@@ -679,7 +708,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Creates and saves a new named patch, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it."
+        description = "Creates and saves a new named patch, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. Factory names (banks F1 to F6) are refused, and so is the name of an existing patch unless that patch was created over MCP in this session."
     )]
     async fn new_patch(
         &self,
@@ -702,7 +731,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Saves the current sound. Without a name it saves under the loaded patch's name. Factory names are refused; replacing an existing patch needs overwrite: true and the user's permission in the app settings."
+        description = "Saves the current sound. Without a name it saves under the loaded patch's name. Factory names (banks F1 to F6) are always refused. Replacing an existing patch needs overwrite: true and the app setting that allows the AI to overwrite patches; a patch created over MCP in this session can be updated without either."
     )]
     async fn save_patch(
         &self,
@@ -746,7 +775,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Routes a modulation source to a destination in a mod-matrix slot (1-8) or a dedicated slot (mod_wheel, pressure, breath, velocity, footswitch). Amount is -1..1; pitch destinations reach about ±5 octaves at full amount, so small amounts (±0.02) give vibrato. LFO and Env 3 destinations are normal parameters (lfo1_destination, aux_eg_destination)."
+        description = "Sets a matrix route: slot 1-8, or a dedicated slot (mod_wheel, pressure, breath, velocity, footswitch) whose source is fixed. The signal is source x amount x the destination's full scale. Amount is -1..1 and a negative amount inverts. Full scales: oscillator pitch 63.5 semitones (0.02 is vibrato, 0.19 about an octave); filter cutoff 127 semitones (0.1 is 12.7 semitones); most others add to a 0..1 parameter. An LFO source is already scaled by its lfoN_depth, so that depth must be above 0. The sources Noise and Audio Out always produce zero. Direct routes are parameters, not matrix slots: lfoN_destination with lfoN_depth (unipolar; pitch 15.875 semitones at depth 1) and aux_eg_destination with aux_eg_amount (bipolar)."
     )]
     async fn set_modulation(
         &self,
@@ -791,7 +820,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Configures the arpeggiator of a layer in one call (any field may be omitted). The arpeggiator plays held keys; it is bypassed while the polyphonic sequencer runs. Audition with play_note (a held chord) or render_preview."
+        description = "Configures the arpeggiator of a layer in one call (any field may be omitted). The arpeggiator plays held keys at the layer bpm and clock_divide; it is bypassed while the polyphonic sequencer runs. Arpeggio notes glide when glide_enabled is on. Audition with play_note (a held chord) or render_preview with held notes."
     )]
     async fn set_arpeggiator(
         &self,
@@ -822,7 +851,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Writes the polyphonic step sequence of a layer and selects the polyphonic sequencer. Pitches are relative to key 60: holding C3, MIDI 60 (or starting the transport) plays them as written, other keys transpose. Up to 6 notes per step; each note gates for half a step. With unison on, a step plays as one stacked voice. Start it with sequencer_transport."
+        description = "Replaces the whole polyphonic step sequence of a layer and selects the polyphonic sequencer. 1-64 steps of up to 6 notes: a step is {\"notes\": [...]}, {\"tie\": true} to hold the previous step, or {} for a rest (there is no rest field). Each note gates for half a step unless the next step is a tie. Pitches are relative to key 60: the transport or a held C3, MIDI 60, plays them as written, other keys transpose. Sequencer notes never glide, whatever glide_enabled says. With unison on, a step plays as one stacked voice. Start it with sequencer_transport."
     )]
     async fn set_sequence(
         &self,
@@ -860,7 +889,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Writes gated (modulation) sequencer tracks of a layer and selects the gated sequencer. Four tracks of up to 16 values 0-125 (or \"rest\"), each routed to a modulation destination; track 1 also gates the envelopes. It advances only while a key is held (or per key press in Key Step mode)."
+        description = "Writes gated (modulation) sequencer tracks of a layer and selects the gated sequencer; tracks not listed keep their steps. Four tracks of up to 16 values 0-125 (125 = full scale, unipolar) or \"rest\"; 0 is a value, not a rest. Each track goes to a modulation destination, \"Off\", or \"Slew\" (tracks 2 and 4 only: track 2 smooths track 1, track 4 smooths track 3). On oscillator pitch destinations one unit is half a semitone (14 = 7 semitones, 24 = one octave). Track 1 also gates the envelopes, and a rest on it skips the gate. It advances only while a key is held, or one step per key press in Key Step mode, so render_preview needs held notes."
     )]
     async fn set_gated_sequence(
         &self,
@@ -881,7 +910,9 @@ impl NoctumTools {
         }
     }
 
-    #[tool(description = "Both sequencers of a layer as notes and values, plus its tempo.")]
+    #[tool(
+        description = "Both sequencers of a layer as notes and values, plus its tempo. Each polyphonic note is an object with its MIDI number, name (C3 = MIDI 60) and velocity; set_sequence takes just names or numbers. A rest reads {\"rest\": true}: write it back to set_sequence as {}."
+    )]
     async fn get_sequence(
         &self,
         Parameters(args): Parameters<LayerArgs>,
@@ -1019,6 +1050,9 @@ impl ServerHandler for NoctumTools {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListResourcesResult, ErrorData> {
         Ok(ListResourcesResult::with_all_items(vec![
+            Resource::new(SEMANTICS_URI, "semantics")
+                .with_description("What parameters and tools mean: note names, modulation depth scales, LFOs, effects, sequencers, init patch, renders. Read before designing")
+                .with_mime_type("text/markdown"),
             Resource::new(GUIDE_URI, "sound-design-guide")
                 .with_description("Recipes for common sounds, arpeggios and sequences, and how to read render_preview")
                 .with_mime_type("text/markdown"),
@@ -1037,6 +1071,7 @@ impl ServerHandler for NoctumTools {
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let (text, mime) = match request.uri.as_str() {
+            SEMANTICS_URI => (SEMANTICS_GUIDE.to_owned(), "text/markdown"),
             GUIDE_URI => (SOUND_DESIGN_GUIDE.to_owned(), "text/markdown"),
             PARAMETERS_URI => (pretty(&catalogue(None)), "application/json"),
             CURRENT_PATCH_URI => {
@@ -1151,7 +1186,7 @@ const PROMPTS: &[PromptTemplate] = &[
             ("patch_name", "Name to save it under (optional)", false),
         ],
         template: "Design a sound on the Noctum synth for this brief: {brief}\n\n\
-            Read synth://guide/sound-design first. Start from init_patch (or new_patch if a name is given: {patch_name}). \
+            Read synth://guide/semantics and synth://guide/sound-design first. Start from init_patch (or new_patch if a name is given: {patch_name}). \
             Set parameters in batches, then call render_preview with notes that suit the role and compare the \
             measurements with the brief; iterate until they match. Finally play_note so I can hear it, and save it \
             if a patch name was given.",
@@ -1169,7 +1204,7 @@ const PROMPTS: &[PromptTemplate] = &[
         ],
         template: "Write a sequence on the Noctum synth: {description}\n\n\
             If a patch name is given ({patch_name}), load_patch it first. Use set_sequence (pitches as you want to \
-            hear them, ties for long notes, rests for space), set a fitting bpm and clock_divide, then render_preview \
+            hear them, ties for long notes, {} for rests; notes gate for half a step and never glide), set a fitting bpm and clock_divide, then render_preview \
             with use_sequencer: true and check that the onsets and pitches match what you wrote. Start the transport \
             with sequencer_transport so I can hear it, and save_patch when done.",
     },
@@ -1183,7 +1218,7 @@ const PROMPTS: &[PromptTemplate] = &[
         )],
         template: "Create an interesting arpeggio for the current Noctum patch. {description}\n\n\
             Use set_arpeggiator (mode, octaves, repeats, bpm, clock_divide) and add movement such as a filter LFO if \
-            it helps. Check it with render_preview holding a chord, then play_note a chord for a few seconds so I can \
+            it helps (LFO depth on the cutoff is in semitones: 0.1 is 12.7). Check it with render_preview holding a chord, then play_note a chord for a few seconds so I can \
             hear it.",
     },
 ];
@@ -1337,9 +1372,11 @@ mod tests {
             McpSettings,
             bridge::{LayerChoice, McpBridge, McpRequest},
             dispatch::{McpContext, handle},
+            semantics::SEMANTICS_VERSION,
             server::{
-                LayerSetupArgs, RenderNoteArgs, RenderPreviewArgs, constant_time_eq, layer_setup,
-                parse_layer, render_request, start,
+                INSTRUCTIONS, LayerSetupArgs, RenderNoteArgs, RenderPreviewArgs,
+                SOUND_DESIGN_GUIDE, constant_time_eq, layer_setup, parse_layer, render_request,
+                start,
             },
         },
         patch_store::PatchManager,
@@ -1418,6 +1455,113 @@ mod tests {
         );
         let guide_text = guide["result"]["contents"][0]["text"].as_str().unwrap();
         assert!(guide_text.contains("Berlin-school pluck"));
+        let (_, rules) = post(
+            port,
+            Some(&session),
+            &json!({
+                "jsonrpc": "2.0", "id": 7, "method": "resources/read",
+                "params": {"uri": "synth://guide/semantics"}
+            }),
+        );
+        let rules_text = rules["result"]["contents"][0]["text"].as_str().unwrap();
+        assert!(rules_text.contains("127 semitones"), "{rules_text}");
+        let (_, described) = post(
+            port,
+            Some(&session),
+            &json!({
+                "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+                "params": {"name": "describe_synth", "arguments": {}}
+            }),
+        );
+        let described: Value =
+            serde_json::from_str(described["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(described["semantics"]["version"], SEMANTICS_VERSION);
+        for section in ["lfos", "effects", "sequencers", "init_patch", "modulation"] {
+            assert!(
+                described["semantics"][section].is_object(),
+                "{section} missing"
+            );
+        }
+        assert!(
+            described["start_here"]
+                .as_str()
+                .unwrap()
+                .contains("semantics")
+        );
+        for kept in [
+            "parameters",
+            "modulation_sources",
+            "modulation_destinations",
+            "dedicated_modulation_slots",
+            "layer_modes",
+            "filter_models",
+            "notes",
+        ] {
+            assert!(!described[kept].is_null(), "{kept} missing");
+        }
+        let descriptions: Vec<(&str, &str)> = tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|tool| {
+                (
+                    tool["name"].as_str().unwrap(),
+                    tool["description"].as_str().unwrap(),
+                )
+            })
+            .collect();
+        for (tool, phrases) in [
+            (
+                "set_sequence",
+                &[
+                    "half a step",
+                    "never glide",
+                    "{} for a rest",
+                    "stacked voice",
+                ][..],
+            ),
+            (
+                "set_gated_sequence",
+                &[
+                    "tracks 2 and 4 only",
+                    "half a semitone",
+                    "while a key is held",
+                ][..],
+            ),
+            (
+                "render_preview",
+                &[
+                    "whole render as one event",
+                    "strongest_partials",
+                    "program_volume",
+                ][..],
+            ),
+            (
+                "set_modulation",
+                &[
+                    "63.5 semitones",
+                    "127 semitones",
+                    "negative amount inverts",
+                    "always produce zero",
+                ][..],
+            ),
+            ("init_patch", &["oscillator 2 off"][..]),
+            ("set_layer_setup", &["program_volume"][..]),
+            ("get_sequence", &["{\"rest\": true}"][..]),
+        ] {
+            let description = descriptions
+                .iter()
+                .find(|(name, _)| *name == tool)
+                .unwrap_or_else(|| panic!("{tool} missing"))
+                .1;
+            for phrase in phrases {
+                assert!(
+                    description.contains(phrase),
+                    "{tool} description lacks {phrase:?}: {description}"
+                );
+            }
+        }
         let (_, prompt) = post(
             port,
             Some(&session),
@@ -1455,6 +1599,47 @@ mod tests {
 
         drop(server);
         ui.join().unwrap();
+    }
+
+    #[test]
+    fn the_guide_states_the_rules_agents_got_wrong() {
+        for phrase in [
+            "0.08 is about 10 semitones",
+            "Reverse Saw starts at 1 and falls",
+            "the feedback is soft-clipped",
+            "left and right are summed to mono",
+            "Sequencer notes do not glide",
+            "`hard_sync` restarts oscillator 1 every time oscillator 2",
+            "C3 = middle C = MIDI 60",
+            "shows MIDI 60 as C5",
+            "`effect_clock_sync` only affects the three delays",
+            "\"Noise\" and \"Audio Out\" always produce zero",
+            "`master_volume` comes after the limiter",
+        ] {
+            assert!(
+                SOUND_DESIGN_GUIDE.contains(phrase),
+                "guide lacks {phrase:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_instructions_point_at_semantics_and_the_common_traps() {
+        for phrase in [
+            "semantics",
+            "synth://guide/semantics",
+            "not a percentage",
+            "only affects the three delays",
+            "Sequencer notes do not glide",
+            "oscillator 2 off",
+            "C3 = middle C = MIDI 60",
+            "shows that note as C5",
+        ] {
+            assert!(
+                INSTRUCTIONS.contains(phrase),
+                "instructions lack {phrase:?}"
+            );
+        }
     }
 
     #[test]

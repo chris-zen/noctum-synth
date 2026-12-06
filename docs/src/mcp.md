@@ -57,7 +57,7 @@ sequencer does, so the same note 60 reads C5 there. See
 
 | Tool | Purpose |
 |---|---|
-| `describe_synth` | Parameter catalogue (key, group, range and unit or choices, default, meaning), modulation sources and destinations, layer modes, filter models. |
+| `describe_synth` | Parameter catalogue (key, group, range and unit or choices, default, meaning), the `semantics` rules (see below), modulation sources and destinations, layer modes, filter models. |
 | `get_patch` | The live program: name, modified flag, layer mode, split point, every parameter and active modulation route. |
 | `set_params` | Sets any parameters by key; values may be numbers, booleans or choice labels. Out-of-range values are clamped, and the reply lists stored values and which were clamped. |
 | `set_layer_setup` | Layer mode (normal, stack, split), split point, edited layer, filter model, master volume. |
@@ -76,6 +76,7 @@ sequencer does, so the same note 60 reads C5 there. See
 
 The server also offers these resources:
 
+- `synth://guide/semantics`: what the parameters and tools mean, as text;
 - `synth://guide/sound-design`: recipes for plucks, basses, electric pianos,
   brass, pads, arpeggios and sequences, and how to read a render;
 - `synth://parameters`;
@@ -87,6 +88,36 @@ It also offers three prompts: `design_sound`, `design_sequence` and
 Edits go through the same code paths as the knobs. If a MIDI output is
 selected, they are also echoed to it as NRPN, so connected Rev2 hardware
 follows along.
+
+## Semantics
+
+A client cannot read the synth's source, so the server states the rules that
+are easy to guess wrong. `describe_synth` returns them as a `semantics` object
+with a `version`, and `synth://guide/semantics` has the same rules as text.
+They cover:
+
+- **note names and layers**: middle C is `C3` (MIDI 60), and only the
+  sequencer grid shows it as `C5`; what `normal`, `stack` and `split` play;
+  `program_volume` (per layer, saved) against `master_volume` (the app's
+  output);
+- **modulation**: direct LFO and Env 3 routes against matrix routes, and the
+  depth scales. Full depth is 127 semitones on the filter cutoff, 63.5
+  semitones on oscillator pitch from the matrix, and 15.875 semitones from a
+  direct LFO. Each source lists its range, and `Noise` and `Audio Out` are
+  marked unsupported because they always produce zero;
+- **LFOs**: which waveforms are bipolar or unipolar and where each starts,
+  key sync, free running, and the clock-sync divisions;
+- **filter and oscillators**: self-oscillation, and hard sync (oscillator 2
+  restarts oscillator 1 and must be enabled);
+- **effects**: what `effect_param1` and `effect_param2` do per algorithm, the
+  synced delay divisions, and how the three delays differ (mono summing,
+  saturating feedback);
+- **sequencers**: half-step gates, ties and rests, no glide on sequenced
+  notes, and the gated sequencer's values, pitch scale, Slew and modes;
+- **init patch** values, and how to read a **render**.
+
+The numbers that `synth-core` exports are read from it. The others restate
+private constants of the DSP code and are checked by tests in `synth-app`.
 
 ## Render feedback
 
