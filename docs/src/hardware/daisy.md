@@ -143,7 +143,7 @@ for exact timing boundaries, counter storage, stage hooks, and comparison rules.
 ### Factory-preset benchmark
 
 Evaluates all 512 Layer A programs from the Prophet Rev2 v1.0 factory bank.
-Each program receives a four-note chord (C4, E4, G4, C5) at full velocity and
+Each program receives a four-note chord (C3, E3, G3, C4; MIDI 60, 64, 67, 72) at full velocity and
 measures block time across attack, steady-state, and parameter-change scenarios.
 
 The bank must already live in QSPI at offset `0x006DA000` (end of the 8 MiB

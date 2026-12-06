@@ -4,6 +4,7 @@ use synth_core::{LayerId, Patch};
 
 use crate::{
     engine::SynthEngineControl,
+    note_name::NoteNaming,
     patch_store::PatchManager,
     ui::{
         params::state::ParamsState,
@@ -27,8 +28,8 @@ const PATCH_RESET_LABEL: &str = "Reset";
 const PLAY_PITCH_CLASSES: &[&str] = &[
     "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
 ];
-const PLAY_OCTAVE_MIN: i8 = 0;
-const PLAY_OCTAVE_MAX: i8 = 8;
+const PLAY_OCTAVE_MIN: i8 = -1;
+const PLAY_OCTAVE_MAX: i8 = 7;
 
 pub(crate) fn command_row(
     ui: &mut egui::Ui,
@@ -442,6 +443,22 @@ fn patch_factory_bank(name: &str) -> Option<usize> {
 }
 
 fn play_midi_note(pitch_class: u8, octave: i8) -> u8 {
-    let note = i32::from(octave + 1) * 12 + i32::from(pitch_class);
+    let note =
+        (i32::from(octave) - NoteNaming::Keyboard.first_octave()) * 12 + i32::from(pitch_class);
     note.clamp(0, 127) as u8
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ui::params::{patches::play_midi_note, state::ParamsState};
+
+    #[test]
+    fn play_control_starts_on_middle_c() {
+        let state = ParamsState::default();
+        assert_eq!(state.play_octave, 3);
+        assert_eq!(
+            play_midi_note(state.play_pitch_class, state.play_octave),
+            60
+        );
+    }
 }

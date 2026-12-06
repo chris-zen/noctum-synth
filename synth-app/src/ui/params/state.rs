@@ -49,7 +49,7 @@ impl Default for ParamsState {
             effect_runtime_params: [EffectRuntimeParams::default(); EFFECT_TYPE_COUNT],
             master_volume: 1.0,
             play_pitch_class: 0,
-            play_octave: 4,
+            play_octave: 3,
         }
     }
 }

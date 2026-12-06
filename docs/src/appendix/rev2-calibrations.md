@@ -42,14 +42,14 @@ pitch range of that route.
 | Spec | Value |
 | --- | --- |
 | Cutoff step | 1 semitone per raw tick |
-| A4 reference | raw **93** = 440 Hz (raw 105 = 880 Hz) |
+| 440 Hz reference | raw **93** = 440 Hz (raw 105 = 880 Hz) |
 | Cutoff max | raw **164** |
 | Key Amount unity | raw **64** = 1:1 keyboard tracking |
-| Key Amount 64 + Cutoff 0 at C4 | filter near C2 (−2 octaves) |
+| Key Amount 64 + Cutoff 0 at middle C | filter near C1 (−2 octaves) |
 | Key Amount 64 + Cutoff 24 | self-osc / cutoff tracks the played note |
 | Audio Mod full | ±1 octave cutoff sweep from Osc 1 |
 
-The manuals give no frequency for cutoff values, so the A4 row is **derived,
+The manuals give no frequency for cutoff values, so the 440 Hz row is **derived,
 not measured**. Only the relative law is established: with Key Amount 64, raw 24
 tracks the played note and raw 0 sits two octaves below it. Pairing that law
 with a key-tracking reference of MIDI note 0 (the origin of the Note Number mod
@@ -61,10 +61,18 @@ overturn it.
 
 ## Note names
 
-Noctum labels notes the way the Prophet does: MIDI 0 is C0 and MIDI 127 is G10,
-so middle C (MIDI 60, 261.6 Hz) is C5. This applies to the sequencer, Osc Freq
-and cutoff displays. The analysis views label measured audio pitch with the
-usual convention (middle C = C4).
+MIDI note numbers are never shifted: middle C is always 60 (261.6 Hz). Only
+the octave label varies, because the Rev2 itself numbers octaves two ways.
+
+| Where | Middle C | Range | Source |
+| --- | --- | --- | --- |
+| Split point | C3 | C-2…G8 | Rev2 User's Guide, Split Point `C-2...C8` |
+| Play control, analysis views, cutoff note, MCP tools | C3 | C-2…G8 | Noctum's own readouts, following the split point |
+| Sequencer grid | C5 | C0…G10 | Rev2 User's Guide, polyphonic sequence note `C0 - G10` |
+| Osc Freq knob | — | C0…C10 | Panel index of the 0–120 setting, not a MIDI note |
+
+These come from the manual text. None has been checked against the display of a
+Rev2.
 
 ## Envelope timing
 

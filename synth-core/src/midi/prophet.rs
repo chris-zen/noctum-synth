@@ -2,7 +2,7 @@
 //!
 //! Program/NRPN cutoff is converted to Hz at the MIDI frontier; [`LayerPatch`] stores
 //! Hz only. Official docs: 0–164 in semitone steps over more than 13 octaves
-//! (Prophet '08 / Prophet 12). That span is ~2 Hz–26.6 kHz with A4 at raw 93
+//! (Prophet '08 / Prophet 12). That span is ~2 Hz–26.6 kHz with 440 Hz at raw 93
 //! (derived calibration, see [`FILTER_CUTOFF_A4_RAW`]). DSI oscillator freq
 //! likewise starts below 20 Hz (8 Hz). The DSP processing floor of 20 Hz applies
 //! to the modulated cutoff, not to this program decode.
@@ -36,7 +36,7 @@ pub fn shape_mod_to_raw(value: f32) -> u16 {
 /// Prophet cutoff raw maximum from the
 /// [Rev2 User's Guide, Appendix E](https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf).
 pub const FILTER_CUTOFF_RAW_MAX: u16 = 164;
-/// Cutoff raw value that maps to A4 = 440 Hz (A5 = 880 Hz is raw 105).
+/// Cutoff raw value that maps to 440 Hz (880 Hz is raw 105).
 ///
 /// Derived, not measured. The only hardware-established law is relative: with
 /// Key Amount 64, cutoff raw 24 tracks the played note and raw 0 sits two

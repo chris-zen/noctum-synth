@@ -4,10 +4,13 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 use std::sync::Arc;
 
-use crate::ui::analysis::{
-    oscilloscope::OscilloscopeState,
-    real_time::{HoverStatus, SignalSource, SpectrumChannel},
-    spectrum::{self, SpectrumConfig},
+use crate::{
+    note_name::NoteNaming,
+    ui::analysis::{
+        oscilloscope::OscilloscopeState,
+        real_time::{HoverStatus, SignalSource, SpectrumChannel},
+        spectrum::{self, SpectrumConfig},
+    },
 };
 
 const INPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 150, 45);
@@ -587,16 +590,11 @@ fn format_midi_note(hz: f32) -> String {
     if hz <= 0.0 {
         return "-".to_string();
     }
-    const NOTE_NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
     let midi = (69.0 + 12.0 * (hz / 440.0).log2()).round() as i32;
     if !(0..=127).contains(&midi) {
         return "-".to_string();
     }
-    let name = NOTE_NAMES[(midi % 12) as usize];
-    let octave = midi / 12 - 1;
-    format!("{} ({}{})", midi, name, octave)
+    format!("{midi} ({})", NoteNaming::Keyboard.name(midi))
 }
 
 #[cfg(test)]

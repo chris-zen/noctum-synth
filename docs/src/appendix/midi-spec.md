@@ -99,7 +99,7 @@ The same formulas are inverted when encoding output.
 |---|---|---|
 | **Linear 0–1** | `raw / max` | Volume, resonance, mix levels, pan spread |
 | **Linear range** | `lo + (raw / max) × (hi − lo)` | Envelope times, semitone offsets, cents |
-| **Semitone cutoff** | `440 × 2^((raw − 93) / 12)` (~2 Hz–26.6 kHz; raw 93 = A4 = 440 Hz) | Filter cutoff (Prophet program/NRPN). Converted to Hz at the MIDI frontier; patches store Hz. |
+| **Semitone cutoff** | `440 × 2^((raw − 93) / 12)` (~2 Hz–26.6 kHz; raw 93 = 440 Hz) | Filter cutoff (Prophet program/NRPN). Converted to Hz at the MIDI frontier; patches store Hz. |
 | **Key track** | `raw / 64` | Filter keyboard amount (64 = 1:1) |
 | **Logarithmic** | `lo × (hi / lo)^(raw / max)` | LFO rate |
 | **Bipolar** | `(raw / max) × 2 − 1` | Envelope amounts, modulation depth |

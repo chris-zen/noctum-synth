@@ -9,7 +9,7 @@ use synth_core::{
     },
 };
 
-use crate::engine::SynthEngineControl;
+use crate::{engine::SynthEngineControl, note_name::NoteNaming};
 
 pub const KNOB_SIZE: f32 = 32.0;
 pub const MASTER_KNOB_SIZE: f32 = 22.0;
@@ -19,10 +19,6 @@ const KNOB_FONT_SIZE: f32 = 11.0;
 const KNOB_SWEEP_START: f32 = 1.0 / 12.0;
 const KNOB_SWEEP_RANGE: f32 = 10.0 / 12.0;
 const KNOB_LABEL_OVERLAP: f32 = -6.0;
-
-const NOTE_NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
 
 pub fn param_knob_f32(
     ui: &mut egui::Ui,
@@ -832,60 +828,19 @@ pub(crate) fn format_seconds_display(seconds: f32) -> String {
 }
 
 fn value_to_note_name(value: f32) -> String {
-    let v = value.clamp(0.0, 120.0) as i32;
-    let note = NOTE_NAMES[(v % 12) as usize];
-    let octave = v / 12;
-    format!("{note}{octave}")
+    NoteNaming::Panel.name(value.clamp(0.0, 120.0) as i32)
 }
 
-/// Prophet naming (C0 = MIDI 0) of the pitch a cutoff raw value sits at.
+/// Name of the pitch a cutoff raw value sits at.
 fn filter_cutoff_raw_to_note_name(raw: f32) -> String {
-    let midi = raw.round() as i32 - FILTER_CUTOFF_A4_RAW as i32 + 69;
-    let note = NOTE_NAMES[midi.rem_euclid(12) as usize];
-    let octave = midi.div_euclid(12);
-    format!("{note}{octave}")
+    NoteNaming::Keyboard.name(raw.round() as i32 - FILTER_CUTOFF_A4_RAW as i32 + 69)
 }
 
 fn parse_note_name(text: &str) -> Option<f32> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return None;
-    }
-
-    let first = trimmed.chars().next()?.to_ascii_uppercase();
-    let note_idx = NOTE_NAMES.iter().position(|&n| n.starts_with(first))?;
-
-    let mut pos = 1;
-    let accidental = if trimmed.len() > pos {
-        match trimmed.chars().nth(pos) {
-            Some('#') => {
-                pos += 1;
-                1
-            }
-            Some('b') => {
-                pos += 1;
-                -1
-            }
-            _ => 0,
-        }
-    } else {
-        0
-    };
-
-    let note_with_accidental = (note_idx as i32 + accidental).rem_euclid(12) as usize;
-    let octave_str: String = trimmed[pos..]
-        .chars()
-        .take_while(|c| *c == '-' || c.is_ascii_digit())
-        .collect();
-
-    let octave: i32 = octave_str.parse().ok()?;
-    let value = octave * 12 + note_with_accidental as i32;
-
-    if (0..=120).contains(&value) {
-        Some(value as f32)
-    } else {
-        None
-    }
+    NoteNaming::Panel
+        .parse(text)
+        .filter(|value| *value <= 120)
+        .map(f32::from)
 }
 
 fn knob_note_edit(
@@ -1040,6 +995,15 @@ fn knob_value_edit(
 mod tests {
     use super::*;
     use crate::engine::create_synth_engine_bridge;
+
+    #[test]
+    fn note_readouts_under_the_knobs() {
+        assert_eq!(filter_cutoff_raw_to_note_name(FILTER_CUTOFF_A4_RAW), "A3");
+        assert_eq!(value_to_note_name(24.0), "C2");
+        assert_eq!(parse_note_name("C2"), Some(24.0));
+        assert_eq!(parse_note_name("C10"), Some(120.0));
+        assert_eq!(parse_note_name("C#10"), None);
+    }
 
     #[test]
     fn format_seconds_display_switches_units_at_one_second() {

@@ -21,7 +21,7 @@ use crate::{
 
 // Rev2 Osc Freq home (panel C2). Key-on zero transpose: pitch = note + (raw - 24).
 const FREQ_HOME_SEMITONES: f32 = 24.0;
-// Key-off reference (MIDI C2). With raw at home, Key off plays ~65 Hz; raw 0 ≈ 16 Hz.
+// Key-off reference (MIDI note 36). With raw at home, Key off plays ~65 Hz; raw 0 ≈ 16 Hz.
 const KEY_OFF_REF_SEMITONES: f32 = 36.0;
 const OSC1_SEED_ROLE: usize = 0;
 const OSC2_SEED_ROLE: usize = 1;

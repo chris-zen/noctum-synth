@@ -105,7 +105,7 @@ a Rest/Reset cell supplies velocity 127 automatically; an existing numeric
 velocity is preserved. Inactive raw note values under Rest/Reset remain intact,
 so loading and saving an untouched program is lossless. All visible labels and
 markers use ASCII characters supported by the egui font. Event accepts MIDI
-note numbers or ASCII note names such as `C4`, `C#4`, and `Db4`; Velocity accepts
+note numbers or ASCII note names such as `C5` (MIDI 60), `C#5`, and `Db5`; Velocity accepts
 values `1`-`127` without a `V` prefix.
 
 Bulk clears require a second confirmation. They enter the bounded audio queue as

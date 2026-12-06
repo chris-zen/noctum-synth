@@ -47,10 +47,13 @@ removes the host check, so a token is mandatory.
 ## Tools
 
 All tools that take a `layer` accept `"A"` or `"B"`. Without one, they act on
-the layer selected in the app. Notes are names or MIDI numbers, with
-**C4 = middle C = MIDI 60**. The app's own sequencer editor uses Prophet
-naming, where middle C is shown as C5, so replies always include the MIDI
-number too.
+the layer selected in the app. Notes are MIDI numbers or names, with
+**C3 = middle C = MIDI 60**, as on the Prophet keyboard. This is one octave
+below the common C4 = 60 convention, so a name read with that convention lands
+an octave high; MIDI numbers are unambiguous, and replies always include them.
+The app's sequencer grid is the exception: it numbers notes as the Rev2
+sequencer does, so the same note 60 reads C5 there. See
+[Note names](appendix/rev2-calibrations.md#note-names).
 
 | Tool | Purpose |
 |---|---|

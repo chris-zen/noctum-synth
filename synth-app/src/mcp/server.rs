@@ -81,10 +81,12 @@ actually stored (clamped to range).
 5. save_patch when the user is happy (or when they named the patch).
 Read the synth://guide/sound-design resource (or call describe_synth) for recipes and for how to read renders.
 
-Conventions: notes are names with C4 = middle C = MIDI 60 (the app's own editor labels middle C as C5) \
-or MIDI numbers. Layer arguments are \"A\", \"B\", or omitted for the layer selected in the app. \
+Conventions: notes are MIDI numbers or names with C3 = middle C = MIDI 60, as on the Prophet keyboard. \
+This is one octave below the C4 = 60 convention, so pass numbers if unsure. Only the app's sequencer \
+grid numbers octaves from C0 = MIDI 0, like the Rev2 sequencer; still call middle C C3 when talking to \
+the user. Layer arguments are \"A\", \"B\", or omitted for the layer selected in the app. \
 The arpeggiator is bypassed while the polyphonic sequencer runs. Sequence pitches are relative to \
-key 60: holding C4 plays them as written. The gated sequencer only advances while a key is held.";
+key 60: holding C3 plays them as written. The gated sequencer only advances while a key is held.";
 
 /// A running server; dropping it stops the server and frees the port.
 pub struct RunningServer {
@@ -375,7 +377,7 @@ pub struct SetSequenceArgs {
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
-    /// 1-64 steps; the sequence loops after the last. Each step: {"notes": ["E3","G3"], "velocity": 100},
+    /// 1-64 steps; the sequence loops after the last. Each step: {"notes": ["E2","G2"], "velocity": 100},
     /// {"tie": true} to hold the previous step, or {} for a rest.
     pub steps: Vec<PolyStepInput>,
     /// Tempo in BPM (30-250).
@@ -418,7 +420,7 @@ pub struct TransportArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlayNoteArgs {
-    /// Notes to play together: names (C4 = middle C) or MIDI numbers.
+    /// Notes to play together: names (C3 = middle C) or MIDI numbers.
     pub notes: Vec<Value>,
     /// Velocity 1-127 (default 100).
     #[serde(default)]
@@ -430,7 +432,7 @@ pub struct PlayNoteArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RenderNoteArgs {
-    /// Note name (C4 = middle C) or MIDI number.
+    /// Note name (C3 = middle C) or MIDI number.
     pub note: Value,
     /// Velocity 1-127 (default 100).
     #[serde(default)]
@@ -448,7 +450,7 @@ pub struct RenderPreviewArgs {
     /// Stored patch name to render instead of the live sound.
     #[serde(default)]
     pub source: Option<String>,
-    /// Keys to play. Default: C4 held for 1 s (none when use_sequencer is true).
+    /// Keys to play. Default: C3 (MIDI 60) held for 1 s (none when use_sequencer is true).
     #[serde(default)]
     pub notes: Option<Vec<RenderNoteArgs>>,
     /// Starts the sequencers at time 0 (the gated sequencer also needs held notes).
@@ -571,7 +573,7 @@ impl NoctumTools {
                     .collect::<Vec<_>>()
             );
             description["notes"] = json!(
-                "Note names use C4 = middle C = MIDI 60. Envelope times are seconds, cutoff is Hz, \
+                "Note names use C3 = middle C = MIDI 60. Envelope times are seconds, cutoff is Hz, \
                  oscillator frequency is a note index (24 = no transposition with key tracking on)."
             );
         }
@@ -820,7 +822,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Writes the polyphonic step sequence of a layer and selects the polyphonic sequencer. Pitches are relative to key 60: holding C4 (or starting the transport) plays them as written, other keys transpose. Up to 6 notes per step; each note gates for half a step. With unison on, a step plays as one stacked voice. Start it with sequencer_transport."
+        description = "Writes the polyphonic step sequence of a layer and selects the polyphonic sequencer. Pitches are relative to key 60: holding C3, MIDI 60 (or starting the transport) plays them as written, other keys transpose. Up to 6 notes per step; each note gates for half a step. With unison on, a step plays as one stacked voice. Start it with sequencer_transport."
     )]
     async fn set_sequence(
         &self,
@@ -1373,7 +1375,7 @@ mod tests {
             body["result"]["instructions"]
                 .as_str()
                 .unwrap()
-                .contains("C4 = middle C")
+                .contains("C3 = middle C")
         );
         let session = header(&headers, "mcp-session-id").expect("session id");
         post_notification(
@@ -1629,7 +1631,7 @@ mod tests {
 
         let long = RenderPreviewArgs {
             notes: Some(vec![RenderNoteArgs {
-                note: json!("E1"),
+                note: json!("E0"),
                 velocity: Some(127),
                 start_s: Some(0.5),
                 length_s: Some(100.0),
@@ -1659,7 +1661,7 @@ mod tests {
     fn layer_setup_parses_notes_and_modes() {
         let setup = layer_setup(&LayerSetupArgs {
             mode: Some("Split".into()),
-            split_point: Some(json!("C4")),
+            split_point: Some(json!("C3")),
             ..LayerSetupArgs::default()
         })
         .unwrap();

@@ -14,8 +14,8 @@ keys below are the ones `set_params` takes. Check ranges with
 2. Build the sound in a few `set_params` batches. Do the source first
    (oscillators and mixer), then the filter, then the envelopes, then
    movement (LFOs, mod matrix), and the effect last.
-3. Call `render_preview` with notes that suit the role: a bass around E1-E2,
-   a lead or pluck around C4-C5, chords for pads and keys. Check the
+3. Call `render_preview` with notes that suit the role: a bass around E0-E1,
+   a lead or pluck around C3-C4, chords for pads and keys. Check the
    numbers against the brief (see "Reading a render"). Adjust, then render
    again.
 4. Let the user hear the sound with `play_note`, or with `sequencer_transport`
@@ -91,7 +91,7 @@ keys below are the ones `set_params` takes. Check ranges with
   0.2-0.3.
 - Amp envelope: fast attack, sustain 0.8-1.
 - Target: most energy in the sub and bass bands, a pitch reading on the
-  played note (E1 ≈ 41 Hz), and a clear onset on each note.
+  played note (E0 ≈ 41 Hz), and a clear onset on each note.
 - Render overlapping notes (each note's start before the previous note's
   end) to verify the glide.
 
@@ -124,7 +124,7 @@ keys below are the ones `set_params` takes. Check ranges with
 
 - The arpeggiator plays the keys being held.
   - In `render_preview`, give a chord whose notes overlap (for example
-    E3, G3 and B3 held for 4 s).
+    E2, G2 and B2 held for 4 s).
   - For the user, use `play_note` with a chord and a long `duration_ms`.
 - `set_arpeggiator` sets mode (Up, Down, Up/Down, Assign, Random), octaves
   (1-3), repeats (1-3), hold, `bpm` and `clock_divide` ("1/8", "1/16",
@@ -136,7 +136,7 @@ keys below are the ones `set_params` takes. Check ranges with
 ## Sequences
 
 - Pitches are relative to key 60, so write them as the notes you want to
-  hear and start the transport, or hold C4.
+  hear and start the transport, or hold C3 (MIDI 60).
 - Rests: `{}`. Ties: `{"tie": true}`. Chords: several notes in one step.
 - Each note gates for half a step, so short steps with a pluck sound
   staccato, and ties make longer notes.

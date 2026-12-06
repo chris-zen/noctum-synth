@@ -10,6 +10,7 @@ use synth_core::{
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
+    note_name::NoteNaming,
     ui::params::layer_control_bar,
 };
 
@@ -825,11 +826,7 @@ fn poly_note_label(raw: u16) -> String {
     if raw >= 128 {
         return "=".to_owned();
     }
-    let names = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    // Prophet naming: MIDI 0 is C0 and 127 is G10, so middle C (60) is C5.
-    format!("{}{}", names[usize::from(raw % 12)], raw / 12)
+    NoteNaming::Panel.name(i32::from(raw))
 }
 
 fn poly_event_raw(step: PolyLaneStep) -> u16 {
@@ -902,35 +899,7 @@ fn parse_poly_note(text: &str) -> Option<f64> {
         return (raw <= 127).then_some(f64::from(raw));
     }
 
-    let bytes = text.as_bytes();
-    let note = *bytes.first()?;
-    let semitone = match note.to_ascii_uppercase() {
-        b'C' => 0_i16,
-        b'D' => 2,
-        b'E' => 4,
-        b'F' => 5,
-        b'G' => 7,
-        b'A' => 9,
-        b'B' => 11,
-        _ => return None,
-    };
-    let mut octave_start = 1;
-    let accidental = match bytes.get(1).copied() {
-        Some(b'#') => {
-            octave_start = 2;
-            1_i16
-        }
-        Some(b'b') => {
-            octave_start = 2;
-            -1_i16
-        }
-        _ => 0,
-    };
-    let octave = text.get(octave_start..)?.parse::<i16>().ok()?;
-    let midi_note = octave * 12 + semitone + accidental;
-    (0..=127)
-        .contains(&midi_note)
-        .then_some(f64::from(midi_note))
+    NoteNaming::Panel.parse(text).map(f64::from)
 }
 
 fn poly_velocity_label(raw: u16) -> String {

@@ -6,6 +6,7 @@ mod config;
 mod engine;
 mod mcp;
 mod midi;
+mod note_name;
 mod patch_store;
 mod ui;
 

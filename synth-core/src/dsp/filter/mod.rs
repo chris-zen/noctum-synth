@@ -48,7 +48,7 @@ const ENV_DEPTH_SEMITONES: f32 = 127.0;
 /// Full audio-rate filter modulation depth in semitones (one octave).
 const AUDIO_MOD_DEPTH_SEMITONES: f32 = 12.0;
 /// MIDI note that produces zero semitones of filter keyboard tracking.
-/// Prophet Key Amount 64 is 1:1; with cutoff raw 0, C4 (MIDI 60) tracks to C2 (−2 octaves).
+/// Prophet Key Amount 64 is 1:1; with cutoff raw 0, middle C (MIDI 60) tracks two octaves down.
 /// Pairs with `FILTER_CUTOFF_A4_RAW`: together they fix the absolute cutoff scale.
 const KEY_TRACK_REFERENCE_NOTE: f32 = 0.0;
 /// Prophet Key Amount max (raw 127) relative to unity at raw 64.

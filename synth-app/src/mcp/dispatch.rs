@@ -591,7 +591,7 @@ mod tests {
         assert_eq!(fixture.patch.mode, LayerMode::Split);
         assert_eq!(fixture.patch.split_point, 55);
         assert_eq!(fixture.edit_layer, LayerId::B);
-        assert_eq!(reply["split_point"]["name"], "G3");
+        assert_eq!(reply["split_point"]["name"], "G2");
         let full = fixture.run(McpOp::GetPatch {
             layer: None,
             groups: None,
@@ -628,7 +628,7 @@ mod tests {
     fn sequence_edits_reach_the_patch_and_read_back() {
         let mut fixture = Fixture::new();
         let poly = build_poly(&[PolyStepInput {
-            notes: vec![NoteInput::Name("E3".into())],
+            notes: vec![NoteInput::Name("E2".into())],
             ..PolyStepInput::default()
         }])
         .unwrap();

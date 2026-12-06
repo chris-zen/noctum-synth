@@ -28,7 +28,7 @@ const GATED_VALUE_MAX: u8 = 125;
 /// One polyphonic sequencer step as a tool describes it.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
 pub struct PolyStepInput {
-    /// Notes played on this step, at most 6: names such as "E3" (C4 = middle C =
+    /// Notes played on this step, at most 6: names such as "E2" (C3 = middle C =
     /// MIDI 60) or MIDI numbers. Leave empty (and tie false) for a rest.
     #[serde(default)]
     pub notes: Vec<NoteInput>,
@@ -398,7 +398,7 @@ mod tests {
     #[test]
     fn poly_steps_encode_notes_ties_and_rests() {
         let poly = build_poly(&[
-            step(&["E3", "G3", "B3"], Some(90)),
+            step(&["E2", "G2", "B2"], Some(90)),
             PolyStepInput {
                 tie: true,
                 ..Default::default()
@@ -424,14 +424,14 @@ mod tests {
 
     #[test]
     fn poly_input_errors_name_the_step() {
-        let error = build_poly(&[step(&["C4"], None), step(&["Z9"], None)]).unwrap_err();
+        let error = build_poly(&[step(&["C3"], None), step(&["Z9"], None)]).unwrap_err();
         assert!(error.starts_with("Step 2"), "{error}");
         assert!(build_poly(&[]).is_err());
-        let seven = ["C4", "D4", "E4", "F4", "G4", "A4", "B4"];
+        let seven = ["C3", "D3", "E3", "F3", "G3", "A3", "B3"];
         assert!(build_poly(&[step(&seven, None)]).is_err());
         let zero_velocity = PolyStepInput {
             velocity: Some(0),
-            ..step(&["C4"], None)
+            ..step(&["C3"], None)
         };
         assert!(build_poly(&[zero_velocity]).is_err());
     }
@@ -475,7 +475,7 @@ mod tests {
             sequencer_type: SequencerType::Gated,
             ..LayerSequence::default()
         };
-        let poly = build_poly(&[step(&["C4", "E4"], None)]).unwrap();
+        let poly = build_poly(&[step(&["C3", "E3"], None)]).unwrap();
         let new = SequenceEdit::Poly(Box::new(poly)).apply(&old);
         assert_eq!(new.sequencer_type, SequencerType::Polyphonic);
 
@@ -494,7 +494,7 @@ mod tests {
     fn json_view_reads_back_what_was_written() {
         let sequence = LayerSequence {
             poly: build_poly(&[
-                step(&["E3"], Some(80)),
+                step(&["E2"], Some(80)),
                 PolyStepInput {
                     tie: true,
                     ..Default::default()
@@ -510,7 +510,7 @@ mod tests {
         assert_eq!(
             view["polyphonic"]["steps"],
             json!([
-                {"notes": [{"note": 52, "name": "E3", "velocity": 80}]},
+                {"notes": [{"note": 52, "name": "E2", "velocity": 80}]},
                 {"tie": true},
                 {"rest": true},
             ])

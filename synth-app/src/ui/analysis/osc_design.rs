@@ -8,7 +8,10 @@ use synth_core::{
     dsp::{BandlimitingMethod, Waveform},
 };
 
-use crate::ui::analysis::spectrum::{self, SpectrumConfig};
+use crate::{
+    note_name::NoteNaming,
+    ui::analysis::spectrum::{self, SpectrumConfig},
+};
 
 const WF_BOTTOM_H: f32 = 14.0;
 
@@ -260,7 +263,7 @@ pub fn show(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
         ui.label(format!(
             "{:.0} ({})",
             state.note,
-            note_name(state.note as u8)
+            NoteNaming::Keyboard.name(state.note as i32)
         ));
         ui.separator();
         ui.label("SR:");
@@ -916,13 +919,6 @@ fn draw_harmonics(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
 
 fn midi_to_hz(note: f32) -> f32 {
     440.0 * 2.0f32.powf((note - 69.0) / 12.0)
-}
-
-fn note_name(note: u8) -> String {
-    let names = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    format!("{}{}", names[(note % 12) as usize], (note as i32 / 12) - 1)
 }
 
 fn int_to_waveform(value: usize) -> Waveform {

@@ -2,7 +2,7 @@ use eframe::egui;
 
 use synth_core::{LayerId, LayerMode, LayerPlaybackStatus, MAX_SPLIT_POINT, Patch};
 
-use crate::engine::SynthEngineControl;
+use crate::{engine::SynthEngineControl, note_name::NoteNaming};
 
 pub(crate) fn layer_control_bar(
     ui: &mut egui::Ui,
@@ -97,9 +97,20 @@ fn select_ui_edit_layer(edit_layer: &mut LayerId, next: LayerId) {
 }
 
 fn format_midi_note(note: u8) -> String {
-    const NAMES: [&str; 12] = [
-        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-    ];
-    let octave = i16::from(note) / 12 - 1;
-    format!("{}{} ({note})", NAMES[usize::from(note % 12)], octave)
+    format!("{} ({note})", NoteNaming::Keyboard.name(i32::from(note)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{mcp::notes::parse_note_name, ui::params::layers::format_midi_note};
+
+    #[test]
+    fn split_point_label_matches_what_the_tools_read() {
+        assert_eq!(format_midi_note(60), "C3 (60)");
+        for note in 0..=127 {
+            let label = format_midi_note(note);
+            let name = label.split(' ').next().unwrap();
+            assert_eq!(parse_note_name(name).unwrap(), note);
+        }
+    }
 }

@@ -678,7 +678,7 @@ mod tests {
         let report = analyse(&stereo(sine, vec![1.0]));
         let rms = report["levels"]["rms_dbfs"].as_f64().unwrap();
         assert!((rms - (-9.03)).abs() < 0.1, "rms {rms}");
-        assert_eq!(report["pitch"]["note"], "A3");
+        assert_eq!(report["pitch"]["note"], "A2");
         let hz = report["pitch"]["hz"].as_f64().unwrap();
         assert!((hz - 220.0).abs() < 1.0, "pitch {hz}");
         let centroid = report["spectrum"]["centroid_hz"].as_f64().unwrap();
@@ -721,7 +721,7 @@ mod tests {
             .as_f64()
             .unwrap();
         assert!((interval - 0.5).abs() < 0.02, "interval {interval}");
-        assert_eq!(report["onsets"]["events"][2]["pitch"]["note"], "A4");
+        assert_eq!(report["onsets"]["events"][2]["pitch"]["note"], "A3");
     }
 
     #[test]
