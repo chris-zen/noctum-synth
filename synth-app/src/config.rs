@@ -10,7 +10,7 @@ use crate::ui::{
     viewport::WindowGeometry,
 };
 
-const APP_NAME_FOLDER: &str = "Noctum";
+pub(crate) const APP_NAME_FOLDER: &str = "Noctum";
 const CONFIG_FILE: &str = "config.json";
 
 /// Folder chosen with `--config`, set once at startup.

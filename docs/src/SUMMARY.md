@@ -22,6 +22,7 @@
 # Application
 
 - [Development Harness](application.md)
+- [AI Sound Design (MCP)](mcp.md)
 
 # SDK
 

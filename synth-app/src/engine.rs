@@ -348,7 +348,26 @@ impl SynthEngineControl {
         destination: ModDestination,
         amount: f32,
     ) {
-        let layer = self.edit_layer();
+        self.set_layer_modulation(
+            self.edit_layer(),
+            route,
+            enabled,
+            source,
+            destination,
+            amount,
+        );
+    }
+
+    /// Like [`Self::set_modulation`] for an explicit layer.
+    pub fn set_layer_modulation(
+        &self,
+        layer: LayerId,
+        route: ModRoute,
+        enabled: bool,
+        source: ModSource,
+        destination: ModDestination,
+        amount: f32,
+    ) {
         self.send(ControlMessage::SetModulation {
             target: LayerTarget::Explicit(layer),
             route,
@@ -362,7 +381,11 @@ impl SynthEngineControl {
     }
 
     pub fn set_param(&self, param: ParamId, value: f32) {
-        let layer = self.edit_layer();
+        self.set_layer_param(self.edit_layer(), param, value);
+    }
+
+    /// Like [`Self::set_param`] for an explicit layer.
+    pub fn set_layer_param(&self, layer: LayerId, param: ParamId, value: f32) {
         self.send(ControlMessage::SetParam {
             target: LayerTarget::Explicit(layer),
             param,

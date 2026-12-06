@@ -34,7 +34,9 @@ back unchanged when the config is saved.
 ## Settings
 
 Settings covers MIDI ports, MIDI clock, audio I/O, sample rate, filter
-oversampling, the modulation rate (sample rate divided by 1 to 16), and theme.
+oversampling, the modulation rate (sample rate divided by 1 to 16), theme, and
+the optional MCP server that lets an AI client design sounds (see
+[AI Sound Design](mcp.md)).
 Audio device and sample-rate changes apply at runtime with a brief
 interruption; the current patch is reloaded afterward. An optional input can
 be opened at the output sample rate and summed into the synth output, or used

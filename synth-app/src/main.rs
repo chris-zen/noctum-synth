@@ -4,6 +4,7 @@ mod audio;
 mod cli;
 mod config;
 mod engine;
+mod mcp;
 mod midi;
 mod patch_store;
 mod ui;

@@ -52,6 +52,15 @@ cargo run --release -p synth-app -- --config /tmp/noctum-feature-a
 `--config` can be combined with the optional MIDI port, audio output and audio
 input arguments: `synth-app [--config <dir>] [midi-port] [audio-output] [audio-input]`.
 
+To design sounds with an AI client, enable **Settings → MCP server** and
+connect, for example, Claude Code:
+
+```bash
+claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
+```
+
+See [AI Sound Design (MCP)](docs/src/mcp.md) for the tools and options.
+
 ## Documentation
 
 Project documentation is built with [mdBook](https://rust-lang.github.io/mdBook/)

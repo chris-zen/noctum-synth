@@ -162,6 +162,17 @@ pub(crate) fn factory_slot_slug(bank: u8, program: u8) -> Option<String> {
     Some(format!("F{bank}-{program:03}"))
 }
 
+/// Whether `name` follows the factory pattern `F<bank 1-6>-<NNN>-...`.
+pub(crate) fn is_factory_patch_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    bytes.len() >= 7
+        && bytes[0] == b'F'
+        && (b'1'..=b'6').contains(&bytes[1])
+        && bytes[2] == b'-'
+        && bytes[3..6].iter().all(u8::is_ascii_digit)
+        && bytes[6] == b'-'
+}
+
 pub(crate) fn patch_filename(title: &str) -> String {
     let sanitized = sanitize_filename(title);
     if sanitized.is_empty() {

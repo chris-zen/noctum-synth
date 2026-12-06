@@ -12,6 +12,10 @@ use synth_core::{
 use crate::{
     audio::{self, AppliedAudioConfig, AudioConfig, AudioManager},
     engine::SynthEngineControl,
+    mcp::{
+        MAX_RENDER_SECONDS_LIMIT, MIN_PORT, McpServerManager, McpSettings, McpStatus,
+        generate_token,
+    },
     midi,
 };
 
@@ -107,6 +111,8 @@ pub struct Settings {
     #[serde(default)]
     pub blep_method_id: Option<String>,
     pub dark_theme: bool,
+    #[serde(default)]
+    pub mcp: McpSettings,
 }
 
 impl Settings {
@@ -211,6 +217,7 @@ impl Default for Settings {
             wavetable_bank_id: default_wavetable_bank_id(),
             blep_method_id: None,
             dark_theme: true,
+            mcp: McpSettings::default(),
         }
     }
 }
@@ -230,6 +237,7 @@ const CHANNELS_LIST_WIDTH: f32 = 60.0;
 const SEPARATOR_WIDTH: f32 = 8.0;
 const APPLY_BUTTON_FILL: egui::Color32 = egui::Color32::from_rgb(40, 100, 180);
 const UNAVAILABLE_PORT_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 80, 80);
+const MCP_RUNNING_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 180, 100);
 
 /// Snapshot of the audio settings currently in use by the live audio session.
 #[derive(Clone)]
@@ -253,6 +261,8 @@ impl AudioBaseline {
     }
 }
 
+/// Draws the Settings tab. Returns true when settings changed in a way that
+/// should be saved right away (the MCP server was applied).
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
@@ -263,7 +273,9 @@ pub fn show(
     filter_type: FilterType,
     control: &crate::engine::SynthEngineControl,
     midi_inputs: &mut midi::MidiInputManager,
-) {
+    mcp: &mut McpServerManager,
+) -> bool {
+    let mut save_now = false;
     let previous_clock_mode = settings.midi_clock_mode;
     let previous_clock_source = settings.midi_clock_source.clone();
     let previous_output_clock_mode = settings.midi_output_clock_mode;
@@ -333,6 +345,9 @@ pub fn show(
             });
             ui.add_space(PANEL_SPACING);
 
+            mcp_panel(ui, full_width, &mut settings.mcp, mcp, &mut save_now);
+            ui.add_space(PANEL_SPACING);
+
             general_panel(ui, full_width, settings);
         });
 
@@ -360,6 +375,7 @@ pub fn show(
     if settings.midi_output_clock_mode != previous_output_clock_mode {
         control.set_midi_output_clock_mode(settings.midi_output_clock_mode);
     }
+    save_now
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1033,6 +1049,124 @@ fn general_panel(ui: &mut egui::Ui, width: f32, settings: &mut Settings) {
     });
 }
 
+/// Lets an AI client edit sounds through the embedded MCP server.
+fn mcp_panel(
+    ui: &mut egui::Ui,
+    width: f32,
+    settings: &mut McpSettings,
+    manager: &mut McpServerManager,
+    save_now: &mut bool,
+) {
+    settings_panel(
+        ui,
+        width,
+        "MCP server (AI sound design)",
+        |ui, _| {
+            let was_enabled = settings.enabled;
+            ui.checkbox(&mut settings.enabled, "Enable MCP server")
+                .on_hover_text("Lets an AI client such as Claude read and edit the live patch");
+            if settings.enabled != was_enabled {
+                manager.apply(settings, ui.ctx());
+                *save_now = true;
+            }
+            ui.add_space(4.0);
+
+            egui::Grid::new("mcp_settings_grid")
+                .num_columns(2)
+                .spacing([12.0, 6.0])
+                .show(ui, |ui| {
+                    ui.label("Port");
+                    ui.add(egui::DragValue::new(&mut settings.port).range(MIN_PORT..=u16::MAX));
+                    ui.end_row();
+
+                    ui.label("Access token");
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut settings.auth_token)
+                                .hint_text("none (this computer only)")
+                                .desired_width(280.0),
+                        );
+                        if ui.button("Generate").clicked() {
+                            settings.auth_token = generate_token();
+                        }
+                        if !settings.auth_token.is_empty() && ui.button("Clear").clicked() {
+                            settings.auth_token.clear();
+                        }
+                    });
+                    ui.end_row();
+
+                    ui.label("Longest render");
+                    ui.add(
+                        egui::DragValue::new(&mut settings.max_render_seconds)
+                            .range(1..=MAX_RENDER_SECONDS_LIMIT)
+                            .suffix(" s"),
+                    );
+                    ui.end_row();
+                });
+            ui.checkbox(
+                &mut settings.allow_lan,
+                "Allow other computers on the network",
+            );
+            if settings.allow_lan {
+                ui.colored_label(
+                    UNAVAILABLE_PORT_COLOR,
+                    "Anyone on the network who has the token can change and save your patches.",
+                );
+            }
+            ui.checkbox(
+                &mut settings.allow_overwrite_patches,
+                "Allow the AI to overwrite existing patches",
+            )
+            .on_hover_text("Off: the AI can only create new patches and update ones it created");
+
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                match manager.status() {
+                    McpStatus::Running(address) => {
+                        ui.colored_label(MCP_RUNNING_COLOR, format!("Running on {address}"));
+                    }
+                    McpStatus::Stopped => {
+                        ui.label("Stopped");
+                    }
+                    McpStatus::Error(error) => {
+                        ui.colored_label(UNAVAILABLE_PORT_COLOR, format!("Error: {error}"));
+                    }
+                }
+                if settings.enabled && manager.is_pending(settings) {
+                    let button = egui::Button::new("Apply changes").fill(APPLY_BUTTON_FILL);
+                    if ui.add(button).clicked() {
+                        manager.apply(settings, ui.ctx());
+                        *save_now = true;
+                    }
+                }
+            });
+
+            ui.add_space(4.0);
+            let command = mcp_connect_command(settings);
+            ui.horizontal(|ui| {
+                ui.label("Connect Claude Code:");
+                if ui.button("Copy").clicked() {
+                    ui.ctx().copy_text(command.clone());
+                }
+            });
+            ui.add(egui::Label::new(egui::RichText::new(command).monospace()).wrap());
+        },
+    );
+}
+
+/// `claude mcp add` command that connects Claude Code to this server.
+fn mcp_connect_command(settings: &McpSettings) -> String {
+    let mut command = format!(
+        "claude mcp add --transport http noctum {}",
+        settings.local_url()
+    );
+    let token = settings.auth_token.trim();
+    if !token.is_empty() {
+        command.push_str(&format!(" --header \"Authorization: Bearer {token}\""));
+    }
+    command
+}
+
 fn default_control_divisor() -> u32 {
     1
 }
@@ -1176,5 +1310,27 @@ mod tests {
         );
         assert_eq!(settings.wavetable_bank_id, BankId::ALL[0].0);
         assert_eq!(settings.blep_method_id, None);
+    }
+
+    #[test]
+    fn legacy_settings_keep_the_mcp_server_off() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        value.as_object_mut().unwrap().remove("mcp");
+
+        let settings: Settings = serde_json::from_value(value).unwrap();
+
+        assert_eq!(settings.mcp, McpSettings::default());
+        assert!(!settings.mcp.enabled);
+    }
+
+    #[test]
+    fn connect_command_includes_the_token_when_set() {
+        let mut settings = McpSettings::default();
+        assert_eq!(
+            mcp_connect_command(&settings),
+            "claude mcp add --transport http noctum http://127.0.0.1:7411/mcp"
+        );
+        settings.auth_token = "abc".into();
+        assert!(mcp_connect_command(&settings).ends_with("--header \"Authorization: Bearer abc\""));
     }
 }

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeSet,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -15,6 +16,11 @@ use crate::{
     audio::AudioManager,
     config::Config,
     engine::{AudioMetrics, MidiUiUpdate, SynthEngineBridge},
+    mcp::{
+        McpServerManager,
+        bridge::McpRequest,
+        dispatch::{self, McpContext},
+    },
     midi::{self, MidiInputManager},
     patch_store::PatchManager,
     ui::{
@@ -59,6 +65,9 @@ pub struct App {
     applied_audio_generation: u64,
     last_autosave: Instant,
     muted: bool,
+    mcp: McpServerManager,
+    /// Patches the MCP server created this session; it may save them again.
+    mcp_created_patches: BTreeSet<String>,
 }
 
 impl App {
@@ -135,6 +144,11 @@ impl App {
         engine.control.set_wavetable_bank(wavetable_bank);
         engine.control.set_oscillator_engine(oscillator_engine);
 
+        let mut mcp = McpServerManager::new();
+        if config.settings.mcp.enabled {
+            mcp.apply(&config.settings.mcp, &cc.egui_ctx);
+        }
+
         Self {
             engine,
             active_tab: config.active_tab,
@@ -161,6 +175,34 @@ impl App {
             applied_audio_generation,
             last_autosave: Instant::now(),
             muted,
+            mcp,
+            mcp_created_patches: BTreeSet::new(),
+        }
+    }
+
+    /// Answers queued MCP tool calls against the live patch.
+    fn handle_mcp_requests(&mut self) {
+        let requests = self.mcp.take_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let sample_rate = self.audio_manager.applied().sample_rate;
+        let mut filter_type = self.filter_type.lock();
+        let mut ctx = McpContext {
+            patch: &mut self.patch,
+            edit_layer: &mut self.edit_layer,
+            patch_mgr: &mut self.patch_mgr,
+            engine: &self.engine.control,
+            params_state: &mut self.params_state,
+            filter_type: &mut filter_type,
+            muted: self.muted,
+            filter_oversampling: self.config.settings.filter_oversampling,
+            sample_rate,
+            allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
+            created_patches: &mut self.mcp_created_patches,
+        };
+        for McpRequest { op, reply } in requests {
+            let _ = reply.send(dispatch::handle(&mut ctx, op));
         }
     }
 
@@ -326,6 +368,7 @@ impl eframe::App for App {
         for update in midi_updates {
             self.apply_midi_ui_update(update);
         }
+        self.handle_mcp_requests();
 
         let mut imports = Vec::new();
         self.engine
@@ -462,7 +505,7 @@ impl eframe::App for App {
             Tab::Settings => {
                 let applied = self.audio_manager.applied();
                 let filter_type = *self.filter_type.lock();
-                settings_view::show(
+                let save_now = settings_view::show(
                     ui,
                     &mut self.config.settings,
                     &self.audio_baseline,
@@ -471,7 +514,11 @@ impl eframe::App for App {
                     filter_type,
                     &self.engine.control,
                     &mut self.midi_inputs,
+                    &mut self.mcp,
                 );
+                if save_now {
+                    self.config.save();
+                }
                 if self.config.settings.dark_theme != self.theme_dark {
                     self.theme_dark = self.config.settings.dark_theme;
                     ui.ctx().set_visuals(if self.config.settings.dark_theme {
