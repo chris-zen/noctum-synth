@@ -19,8 +19,8 @@ RUST_MIN_STACK=16777216
 Example:
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test -p synth-core --tests
-RUST_MIN_STACK=16777216 cargo test --workspace
+RUST_MIN_STACK=16777216 cargo test --quiet -p synth-core --tests
+RUST_MIN_STACK=16777216 cargo test --quiet --workspace
 ```
 
 Do not treat a stack overflow in these tests as a product bug until the run

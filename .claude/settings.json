@@ -1,0 +1,7 @@
+{
+  "env": {
+    "CARGO_TERM_QUIET": "true",
+    "CARGO_TERM_PROGRESS_WHEN": "never",
+    "RUST_MIN_STACK": "16777216"
+  }
+}
