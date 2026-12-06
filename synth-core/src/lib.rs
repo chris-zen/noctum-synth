@@ -71,6 +71,7 @@ pub mod engine;
 pub mod fixed_index_list;
 pub mod math;
 pub mod midi;
+pub mod param_spec;
 pub mod patch;
 pub mod patch_storage;
 pub(crate) mod pressed_keys;
@@ -85,6 +86,7 @@ pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
 pub use dsp::WavetableSupportStatus;
 pub use effects::{EffectModulation, Effects};
 pub use engine::{LayerPlaybackStatus, SynthEngine, SynthEngineWithMemory};
+pub use param_spec::{PARAM_COUNT, ParamGroup, ParamKind, ParamSpec, ParamUnit};
 pub use patch::{
     AmplifierParams, ArpMode, ArpParams, ArpSustainMode, AuxEnvelopeParams, ChordMemory,
     ClockDivision, DedicatedModSlot, DedicatedModSource, EffectParams, EffectType, FilterParams,
@@ -235,6 +237,135 @@ pub enum ParamId {
 }
 
 impl ParamId {
+    /// Every parameter in declaration order (`ALL[id as usize] == id`).
+    pub const ALL: [Self; PARAM_COUNT] = [
+        Self::Osc1Waveform,
+        Self::Osc1Enabled,
+        Self::Osc1Frequency,
+        Self::Osc1FineTune,
+        Self::Osc1ShapeMod,
+        Self::Osc1Level,
+        Self::Osc2Waveform,
+        Self::Osc2Enabled,
+        Self::Osc2Frequency,
+        Self::Osc2FineTune,
+        Self::Osc2ShapeMod,
+        Self::Osc2Level,
+        Self::OscMix,
+        Self::SubOscLevel,
+        Self::NoiseLevel,
+        Self::HardSync,
+        Self::OscSlop,
+        Self::Osc1NoteReset,
+        Self::Osc2NoteReset,
+        Self::Osc1KeyboardOn,
+        Self::Osc2KeyboardOn,
+        Self::Osc1Glide,
+        Self::Osc2Glide,
+        Self::FilterCutoff,
+        Self::FilterResonance,
+        Self::FilterPoles,
+        Self::FilterKeyTrack,
+        Self::FilterEnvAmount,
+        Self::FilterVelocity,
+        Self::FilterAudioMod,
+        Self::FilterEgDelay,
+        Self::FilterEgAttack,
+        Self::FilterEgDecay,
+        Self::FilterEgSustain,
+        Self::FilterEgRelease,
+        Self::VcaInitialLevel,
+        Self::AmpEnvAmount,
+        Self::AmpVelocity,
+        Self::AmpEgDelay,
+        Self::AmpEgAttack,
+        Self::AmpEgDecay,
+        Self::AmpEgSustain,
+        Self::AmpEgRelease,
+        Self::AuxEgDestination,
+        Self::AuxEgAmount,
+        Self::AuxEgVelocity,
+        Self::AuxEgDelay,
+        Self::AuxEgAttack,
+        Self::AuxEgDecay,
+        Self::AuxEgSustain,
+        Self::AuxEgRelease,
+        Self::AuxEgLoop,
+        Self::GlideMode,
+        Self::GlideEnabled,
+        Self::KeyMode,
+        Self::UnisonEnabled,
+        Self::UnisonMode,
+        Self::UnisonDetune,
+        Self::Bpm,
+        Self::ClockDivide,
+        Self::Lfo1Rate,
+        Self::Lfo1Depth,
+        Self::Lfo1Waveform,
+        Self::Lfo1Destination,
+        Self::Lfo1ClockSync,
+        Self::Lfo1SyncDivision,
+        Self::Lfo1KeySync,
+        Self::Lfo2Rate,
+        Self::Lfo2Depth,
+        Self::Lfo2Waveform,
+        Self::Lfo2Destination,
+        Self::Lfo2ClockSync,
+        Self::Lfo2SyncDivision,
+        Self::Lfo2KeySync,
+        Self::Lfo3Rate,
+        Self::Lfo3Depth,
+        Self::Lfo3Waveform,
+        Self::Lfo3Destination,
+        Self::Lfo3ClockSync,
+        Self::Lfo3SyncDivision,
+        Self::Lfo3KeySync,
+        Self::Lfo4Rate,
+        Self::Lfo4Depth,
+        Self::Lfo4Waveform,
+        Self::Lfo4Destination,
+        Self::Lfo4ClockSync,
+        Self::Lfo4SyncDivision,
+        Self::Lfo4KeySync,
+        Self::EffectEnabled,
+        Self::EffectType,
+        Self::EffectMix,
+        Self::EffectClockSync,
+        Self::EffectParam1,
+        Self::EffectParam2,
+        Self::AnalogDrift,
+        Self::VcaDrive,
+        Self::PanSpread,
+        Self::PanModMode,
+        Self::ArpEnabled,
+        Self::ArpMode,
+        Self::ArpRange,
+        Self::ArpRepeats,
+        Self::ArpRelatch,
+        Self::ArpHold,
+        Self::ArpBeatSync,
+        Self::ArpSustainMode,
+        Self::SequencerType,
+        Self::GatedSequencerMode,
+        Self::ProgramVolume,
+        Self::PitchBendRange,
+    ];
+
+    /// Host-facing metadata: key, range, unit, choices, and description.
+    pub fn spec(self) -> &'static ParamSpec {
+        param_spec::spec(self)
+    }
+
+    /// Looks up a parameter by its [`ParamSpec::key`], ignoring ASCII case.
+    pub fn from_key(key: &str) -> Option<Self> {
+        param_spec::from_key(key)
+    }
+
+    /// Value this parameter has in [`LayerPatch::default`].
+    pub fn default_value(self) -> f32 {
+        param_spec::default_value(self)
+    }
+
     /// Human-readable parameter label shared by hosts and diagnostics.
     pub const fn name(self) -> &'static str {
         match self {

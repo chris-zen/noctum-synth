@@ -38,10 +38,25 @@ so it remains `no_std` and independent of a platform timer.
 
 ## Parameter values
 
-`ParamId` is intentionally a compact host address space rather than a UI
-description. Hosts should present user-friendly labels, units, ranges, and
-enums themselves. The `LayerPatch` conversion helpers are the authoritative mapping
-from stored typed values to message values.
+`ParamId` is a compact host address space. Its metadata lives in the
+`param_spec` module so hosts don't have to restate it:
+
+- `ParamId::ALL` lists every parameter in declaration order.
+- `ParamId::spec()` returns a `ParamSpec` with:
+  - a stable snake_case `key` such as `filter_cutoff`;
+  - the panel `group`;
+  - the value range and unit (`ParamKind::Continuous`);
+  - for toggles and choices, the choice labels in index order (`ParamKind::Choice`);
+  - a one-line description.
+- `ParamId::from_key()` resolves a key.
+- `ParamId::default_value()` reads the value from `LayerPatch::default()`.
+- `ParamSpec::clamp()` normalizes an incoming value to the range, snapping
+  toggles and choices to whole values.
+- Aliases and no-op ids are marked `hidden`.
+
+Text protocols and agents (such as the synth-app MCP server) address
+parameters by key. The `LayerPatch` conversion helpers stay the authoritative
+mapping from stored typed values to message values.
 
 The shared `midi::rev2` module translates Sequential Rev2 CC and NRPN messages
 to this host address space, encodes parameter changes back to NRPN sequences,
