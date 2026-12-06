@@ -1057,101 +1057,96 @@ fn mcp_panel(
     manager: &mut McpServerManager,
     save_now: &mut bool,
 ) {
-    settings_panel(
-        ui,
-        width,
-        "MCP server (AI sound design)",
-        |ui, _| {
-            let was_enabled = settings.enabled;
-            ui.checkbox(&mut settings.enabled, "Enable MCP server")
-                .on_hover_text("Lets an AI client such as Claude read and edit the live patch");
-            if settings.enabled != was_enabled {
-                manager.apply(settings, ui.ctx());
-                *save_now = true;
-            }
-            ui.add_space(4.0);
+    settings_panel(ui, width, "MCP server (AI sound design)", |ui, _| {
+        let was_enabled = settings.enabled;
+        ui.checkbox(&mut settings.enabled, "Enable MCP server")
+            .on_hover_text("Lets an AI client such as Claude read and edit the live patch");
+        if settings.enabled != was_enabled {
+            manager.apply(settings, ui.ctx());
+            *save_now = true;
+        }
+        ui.add_space(4.0);
 
-            egui::Grid::new("mcp_settings_grid")
-                .num_columns(2)
-                .spacing([12.0, 6.0])
-                .show(ui, |ui| {
-                    ui.label("Port");
-                    ui.add(egui::DragValue::new(&mut settings.port).range(MIN_PORT..=u16::MAX));
-                    ui.end_row();
+        egui::Grid::new("mcp_settings_grid")
+            .num_columns(2)
+            .spacing([12.0, 6.0])
+            .show(ui, |ui| {
+                ui.label("Port");
+                ui.add(egui::DragValue::new(&mut settings.port).range(MIN_PORT..=u16::MAX));
+                ui.end_row();
 
-                    ui.label("Access token");
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(&mut settings.auth_token)
-                                .hint_text("none (this computer only)")
-                                .desired_width(280.0),
-                        );
-                        if ui.button("Generate").clicked() {
-                            settings.auth_token = generate_token();
-                        }
-                        if !settings.auth_token.is_empty() && ui.button("Clear").clicked() {
-                            settings.auth_token.clear();
-                        }
-                    });
-                    ui.end_row();
-
-                    ui.label("Longest render");
+                ui.label("Access token");
+                ui.horizontal(|ui| {
                     ui.add(
-                        egui::DragValue::new(&mut settings.max_render_seconds)
-                            .range(1..=MAX_RENDER_SECONDS_LIMIT)
-                            .suffix(" s"),
+                        egui::TextEdit::singleline(&mut settings.auth_token)
+                            .hint_text("none (this computer only)")
+                            .desired_width(280.0),
                     );
-                    ui.end_row();
+                    if ui.button("Generate").clicked() {
+                        settings.auth_token = generate_token();
+                    }
+                    if !settings.auth_token.is_empty() && ui.button("Clear").clicked() {
+                        settings.auth_token.clear();
+                    }
                 });
-            ui.checkbox(
-                &mut settings.allow_lan,
-                "Allow other computers on the network",
-            );
-            if settings.allow_lan {
-                ui.colored_label(
-                    UNAVAILABLE_PORT_COLOR,
-                    "Anyone on the network who has the token can change and save your patches.",
+                ui.end_row();
+
+                ui.label("Longest render");
+                ui.add(
+                    egui::DragValue::new(&mut settings.max_render_seconds)
+                        .range(1..=MAX_RENDER_SECONDS_LIMIT)
+                        .suffix(" s"),
                 );
+                ui.end_row();
+            });
+        ui.checkbox(
+            &mut settings.allow_lan,
+            "Allow other computers on the network",
+        );
+        if settings.allow_lan {
+            ui.colored_label(
+                UNAVAILABLE_PORT_COLOR,
+                "Anyone on the network who has the token can change and save your patches.",
+            );
+        }
+        ui.checkbox(
+            &mut settings.allow_overwrite_patches,
+            "Allow the AI to overwrite existing patches",
+        )
+        .on_hover_text("Off: the AI can only create new patches and update ones it created");
+
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            match manager.status() {
+                McpStatus::Running(address) => {
+                    ui.colored_label(MCP_RUNNING_COLOR, format!("Running on {address}"));
+                }
+                McpStatus::Stopped => {
+                    ui.label("Stopped");
+                }
+                McpStatus::Error(error) => {
+                    ui.colored_label(UNAVAILABLE_PORT_COLOR, format!("Error: {error}"));
+                }
             }
-            ui.checkbox(
-                &mut settings.allow_overwrite_patches,
-                "Allow the AI to overwrite existing patches",
-            )
-            .on_hover_text("Off: the AI can only create new patches and update ones it created");
+            if settings.enabled && manager.is_pending(settings) {
+                let button = egui::Button::new("Apply changes").fill(APPLY_BUTTON_FILL);
+                if ui.add(button).clicked() {
+                    manager.apply(settings, ui.ctx());
+                    *save_now = true;
+                }
+            }
+        });
 
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                match manager.status() {
-                    McpStatus::Running(address) => {
-                        ui.colored_label(MCP_RUNNING_COLOR, format!("Running on {address}"));
-                    }
-                    McpStatus::Stopped => {
-                        ui.label("Stopped");
-                    }
-                    McpStatus::Error(error) => {
-                        ui.colored_label(UNAVAILABLE_PORT_COLOR, format!("Error: {error}"));
-                    }
-                }
-                if settings.enabled && manager.is_pending(settings) {
-                    let button = egui::Button::new("Apply changes").fill(APPLY_BUTTON_FILL);
-                    if ui.add(button).clicked() {
-                        manager.apply(settings, ui.ctx());
-                        *save_now = true;
-                    }
-                }
-            });
-
-            ui.add_space(4.0);
-            let command = mcp_connect_command(settings);
-            ui.horizontal(|ui| {
-                ui.label("Connect Claude Code:");
-                if ui.button("Copy").clicked() {
-                    ui.ctx().copy_text(command.clone());
-                }
-            });
-            ui.add(egui::Label::new(egui::RichText::new(command).monospace()).wrap());
-        },
-    );
+        ui.add_space(4.0);
+        let command = mcp_connect_command(settings);
+        ui.horizontal(|ui| {
+            ui.label("Connect Claude Code:");
+            if ui.button("Copy").clicked() {
+                ui.ctx().copy_text(command.clone());
+            }
+        });
+        ui.add(egui::Label::new(egui::RichText::new(command).monospace()).wrap());
+    });
 }
 
 /// `claude mcp add` command that connects Claude Code to this server.
