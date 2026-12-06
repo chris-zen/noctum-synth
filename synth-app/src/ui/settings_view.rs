@@ -56,6 +56,9 @@ pub struct Settings {
     #[serde(default)]
     pub midi_output_clock_mode: MidiClockMode,
     pub audio_device: Option<String>,
+    /// Stereo pair played on each output device, by device name.
+    #[serde(default)]
+    pub audio_output_pairs: BTreeMap<String, u16>,
     #[serde(default)]
     pub audio_input: Option<String>,
     /// Stereo pair captured from each input device, by device name.
@@ -81,6 +84,7 @@ impl Settings {
     pub fn audio_config(&self, filter_type: FilterType) -> AudioConfig {
         AudioConfig {
             output_device: self.audio_device.clone(),
+            output_pair: self.output_pair(),
             input_device: self.audio_input.clone(),
             input_pair: self.input_pair(),
             sample_rate: self.sample_rate,
@@ -89,17 +93,31 @@ impl Settings {
         }
     }
 
+    /// Stereo pair of the selected output device; 0 is outputs 1+2.
+    pub fn output_pair(&self) -> u16 {
+        self.output_pair_for(self.audio_device.as_deref())
+    }
+
+    /// Stereo pair last chosen for output `device`.
+    pub fn output_pair_for(&self, device: Option<&str>) -> u16 {
+        saved_pair(&self.audio_output_pairs, device)
+    }
+
+    /// Chooses the stereo pair of the selected output device.
+    pub fn set_output_pair(&mut self, pair: u16) {
+        if let Some(device) = &self.audio_device {
+            self.audio_output_pairs.insert(device.clone(), pair);
+        }
+    }
+
     /// Stereo pair of the selected input device; 0 is inputs 1+2.
     pub fn input_pair(&self) -> u16 {
         self.input_pair_for(self.audio_input.as_deref())
     }
 
-    /// Stereo pair last chosen for `device`.
+    /// Stereo pair last chosen for input `device`.
     pub fn input_pair_for(&self, device: Option<&str>) -> u16 {
-        device
-            .and_then(|device| self.audio_input_pairs.get(device))
-            .copied()
-            .unwrap_or(0)
+        saved_pair(&self.audio_input_pairs, device)
     }
 
     /// Chooses the stereo pair of the selected input device.
@@ -136,6 +154,13 @@ impl Settings {
     }
 }
 
+fn saved_pair(pairs: &BTreeMap<String, u16>, device: Option<&str>) -> u16 {
+    device
+        .and_then(|device| pairs.get(device))
+        .copied()
+        .unwrap_or(0)
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
@@ -146,6 +171,7 @@ impl Default for Settings {
             midi_clock_source: None,
             midi_output_clock_mode: MidiClockMode::Off,
             audio_device: None,
+            audio_output_pairs: BTreeMap::new(),
             audio_input: None,
             audio_input_pairs: BTreeMap::new(),
             sample_rate: None,
@@ -177,6 +203,7 @@ const UNAVAILABLE_PORT_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 80, 8
 #[derive(Clone)]
 pub struct AudioBaseline {
     pub audio_device: Option<String>,
+    pub output_pair: u16,
     pub audio_input: Option<String>,
     pub input_pair: u16,
     pub sample_rate: Option<u32>,
@@ -186,6 +213,7 @@ impl AudioBaseline {
     pub fn from_settings(settings: &Settings) -> Self {
         Self {
             audio_device: settings.audio_device.clone(),
+            output_pair: settings.output_pair(),
             audio_input: settings.audio_input.clone(),
             input_pair: settings.input_pair(),
             sample_rate: settings.sample_rate,
@@ -213,12 +241,17 @@ pub fn show(
     control.midi_output().refresh_available_ports();
     let audio_devices = audio::list_output_devices();
     let audio_inputs = audio::list_input_devices();
+    let output_channels = settings
+        .audio_device
+        .as_deref()
+        .and_then(audio::output_channel_count);
     let input_channels = settings
         .audio_input
         .as_deref()
         .and_then(audio::input_channel_count);
 
-    let output_pending = settings.audio_device != baseline.audio_device;
+    let output_pending = settings.audio_device != baseline.audio_device
+        || settings.output_pair() != baseline.output_pair;
     let input_pending = settings.audio_input != baseline.audio_input
         || settings.input_pair() != baseline.input_pair;
     let rate_pending = settings.sample_rate != baseline.sample_rate;
@@ -250,6 +283,7 @@ pub fn show(
                 filter_type,
                 &audio_devices,
                 &audio_inputs,
+                output_channels,
                 input_channels,
             );
             ui.add_space(PANEL_SPACING);
@@ -602,21 +636,19 @@ fn truncated_selectable(
     )
 }
 
-/// Widths of the output device, input device and sample rate columns. The input
-/// column is wider by the channel list nested in it, so both device lists match.
-fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32, f32) {
+/// Widths of each device column (output and input) and of the sample rate column.
+fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32) {
     let gaps = spacing * 4.0;
     let usable = (content_width - gaps - 2.0 * SEPARATOR_WIDTH).max(0.0);
     if usable <= 0.0 {
-        return (0.0, 0.0, 0.0);
+        return (0.0, 0.0);
     }
     let rate = (usable * 0.26).clamp(80.0, SAMPLE_RATE_COLUMN_WIDTH);
-    let channels = nested_channels_width(spacing).min((usable - rate).max(0.0));
-    let device = ((usable - rate - channels) / 2.0).max(0.0);
-    (device, device + channels, rate)
+    let device = ((usable - rate) / 2.0).max(0.0);
+    (device, rate)
 }
 
-/// Width the channel list and its separator take inside the input column.
+/// Width the channel list and its separator take inside a device column.
 fn nested_channels_width(spacing: f32) -> f32 {
     CHANNELS_LIST_WIDTH + SEPARATOR_WIDTH + 2.0 * spacing
 }
@@ -632,6 +664,7 @@ fn audio_settings_panel(
     filter_type: FilterType,
     output_devices: &[String],
     input_devices: &[String],
+    output_channels: Option<u16>,
     input_channels: Option<u16>,
 ) {
     let frame = egui::Frame::group(ui.style());
@@ -646,42 +679,42 @@ fn audio_settings_panel(
             ui.separator();
 
             let spacing = ui.spacing().item_spacing.x;
-            let (output_width, input_width, rate_width) =
-                audio_column_widths(content_width, spacing);
+            let (device_width, rate_width) = audio_column_widths(content_width, spacing);
 
             ui.horizontal_top(|ui| {
                 ui.set_max_width(content_width);
-                let configured_outputs = settings.audio_device.iter().cloned().collect::<Vec<_>>();
-                let merged_outputs = midi::merged_port_list(output_devices, &configured_outputs);
-
-                settings_column(
+                device_column(
                     ui,
-                    output_width,
+                    device_width,
                     "Output Device",
-                    "audio_list_scroll",
-                    COLUMN_LIST_HEIGHT,
-                    |ui| {
-                        if merged_outputs.is_empty() {
-                            ui.label("No audio output devices detected.");
-                        }
-                        for device in &merged_outputs {
-                            let selected =
-                                settings.audio_device.as_deref() == Some(device.as_str());
-                            let unavailable =
-                                selected && !output_devices.iter().any(|listed| listed == device);
-                            let label = if unavailable {
-                                egui::RichText::new(device).color(UNAVAILABLE_PORT_COLOR)
-                            } else {
-                                egui::RichText::new(device)
-                            };
-                            if truncated_selectable(ui, selected, label).clicked() && !selected {
-                                settings.audio_device = Some(device.clone());
-                            }
+                    ["audio_list_scroll", "audio_output_pair_list_scroll"],
+                    settings,
+                    |ui, settings| output_device_list(ui, settings, output_devices),
+                    |ui, settings| {
+                        if settings.audio_device.is_some()
+                            && let Some(pair) =
+                                pair_list(ui, output_channels, settings.output_pair())
+                        {
+                            settings.set_output_pair(pair);
                         }
                     },
                 );
                 ui.separator();
-                input_device_column(ui, input_width, settings, input_devices, input_channels);
+                device_column(
+                    ui,
+                    device_width,
+                    "Input Device",
+                    ["audio_input_list_scroll", "audio_input_pair_list_scroll"],
+                    settings,
+                    |ui, settings| input_device_list(ui, settings, input_devices),
+                    |ui, settings| {
+                        if settings.audio_input.is_some()
+                            && let Some(pair) = pair_list(ui, input_channels, settings.input_pair())
+                        {
+                            settings.set_input_pair(pair);
+                        }
+                    },
+                );
                 ui.separator();
                 settings_column(
                     ui,
@@ -740,45 +773,63 @@ fn audio_settings_panel(
     });
 }
 
-/// Input devices, with the selected device's channel pairs listed beside them.
-fn input_device_column(
+/// A device list, with the selected device's channel pairs listed beside it.
+fn device_column(
     ui: &mut egui::Ui,
     width: f32,
+    title: &str,
+    [device_list_id, pair_list_id]: [&str; 2],
     settings: &mut Settings,
-    input_devices: &[String],
-    input_channels: Option<u16>,
+    add_devices: impl FnOnce(&mut egui::Ui, &mut Settings),
+    add_pairs: impl FnOnce(&mut egui::Ui, &mut Settings),
 ) {
     ui.vertical(|ui| {
         ui.set_width(width);
         ui.set_max_width(width);
-        ui.strong("Input Device");
+        ui.strong(title);
         ui.separator();
         ui.horizontal_top(|ui| {
             let spacing = ui.spacing().item_spacing.x;
             let device_width = (width - nested_channels_width(spacing)).max(0.0);
             ui.vertical(|ui| {
                 ui.set_width(device_width);
-                settings_list(
-                    ui,
-                    "audio_input_list_scroll",
-                    device_width,
-                    COLUMN_LIST_HEIGHT,
-                    |ui| input_device_list(ui, settings, input_devices),
-                );
+                settings_list(ui, device_list_id, device_width, COLUMN_LIST_HEIGHT, |ui| {
+                    add_devices(ui, settings)
+                });
             });
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_width(CHANNELS_LIST_WIDTH);
                 settings_list(
                     ui,
-                    "audio_input_pair_list_scroll",
+                    pair_list_id,
                     CHANNELS_LIST_WIDTH,
                     COLUMN_LIST_HEIGHT,
-                    |ui| input_pair_list(ui, settings, input_channels),
+                    |ui| add_pairs(ui, settings),
                 );
             });
         });
     });
+}
+
+fn output_device_list(ui: &mut egui::Ui, settings: &mut Settings, output_devices: &[String]) {
+    let configured_outputs = settings.audio_device.iter().cloned().collect::<Vec<_>>();
+    let merged_outputs = midi::merged_port_list(output_devices, &configured_outputs);
+    if merged_outputs.is_empty() {
+        ui.label("No audio output devices detected.");
+    }
+    for device in &merged_outputs {
+        let selected = settings.audio_device.as_deref() == Some(device.as_str());
+        let unavailable = selected && !output_devices.iter().any(|listed| listed == device);
+        let label = if unavailable {
+            egui::RichText::new(device).color(UNAVAILABLE_PORT_COLOR)
+        } else {
+            egui::RichText::new(device)
+        };
+        if truncated_selectable(ui, selected, label).clicked() && !selected {
+            settings.audio_device = Some(device.clone());
+        }
+    }
 }
 
 fn input_device_list(ui: &mut egui::Ui, settings: &mut Settings, input_devices: &[String]) {
@@ -805,26 +856,25 @@ fn input_device_list(ui: &mut egui::Ui, settings: &mut Settings, input_devices: 
     }
 }
 
-fn input_pair_list(ui: &mut egui::Ui, settings: &mut Settings, input_channels: Option<u16>) {
-    if settings.audio_input.is_none() {
-        return;
-    }
-    let channels = input_channels.unwrap_or(0);
-    let pairs = audio::input_pair_count(channels);
-    let current = settings.input_pair();
+/// Lists a device's channel pairs and returns the newly clicked one.
+fn pair_list(ui: &mut egui::Ui, channels: Option<u16>, current: u16) -> Option<u16> {
+    let channels = channels.unwrap_or(0);
+    let pairs = audio::channel_pair_count(channels);
+    let mut clicked = None;
     for pair in 0..pairs {
         let selected = pair == current;
-        let label = audio::input_pair_label(pair, channels);
+        let label = audio::channel_pair_label(pair, channels);
         if truncated_selectable(ui, selected, label).clicked() && !selected {
-            settings.set_input_pair(pair);
+            clicked = Some(pair);
         }
     }
     // The saved pair stays listed when the device is unplugged or offers fewer channels.
     if current >= pairs {
-        let label = egui::RichText::new(audio::input_pair_label(current, channels))
+        let label = egui::RichText::new(audio::channel_pair_label(current, channels))
             .color(UNAVAILABLE_PORT_COLOR);
         truncated_selectable(ui, true, label);
     }
+    clicked
 }
 
 fn oversampling_panel(
@@ -942,6 +992,34 @@ mod tests {
         assert_eq!(restored.input_pair(), 1);
         restored.audio_input = Some("Scarlett".into());
         assert_eq!(restored.input_pair(), 2);
+    }
+
+    #[test]
+    fn output_and_input_pairs_are_remembered_separately() {
+        let mut settings = Settings {
+            audio_device: Some("Scarlett".into()),
+            audio_input: Some("Scarlett".into()),
+            ..Settings::default()
+        };
+        settings.set_output_pair(3);
+        settings.set_input_pair(1);
+
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: Settings = serde_json::from_str(&json).unwrap();
+
+        assert_eq!((restored.output_pair(), restored.input_pair()), (3, 1));
+    }
+
+    #[test]
+    fn legacy_settings_play_on_the_first_output_pair() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("audio_output_pairs");
+        object.insert("audio_device".into(), "Scarlett".into());
+
+        let settings: Settings = serde_json::from_value(value).unwrap();
+
+        assert_eq!(settings.output_pair(), 0);
     }
 
     #[test]

@@ -37,9 +37,10 @@ interruption; the current patch is reloaded afterward. An optional input can
 be opened at the output sample rate and summed into the synth output, or used
 only for Analysis comparison.
 
-On an interface with more than two inputs, the list beside the devices under
-**Input Device** chooses which stereo pair is captured (1+2, 3+4, and so on). The choice is saved per
-input device. A mono input feeds both sides.
+On an interface with more than two channels, the list beside the devices under
+**Output Device** and **Input Device** chooses which stereo pair is played or
+captured (1+2, 3+4, and so on). The synth plays only on the chosen output pair.
+Each choice is saved per device. A mono input feeds both sides.
 
 **MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
 selected MIDI output at 24 pulses per quarter note. Slave takes tempo from the
@@ -238,5 +239,5 @@ cargo run --release -p synth-app
 
 Pick devices in Settings after launch. Positional CLI filters (MIDI port, then
 output and input device names) still work for scripting but are not the usual
-path. The saved input pair applies only when the input argument is the full
-device name; otherwise inputs 1+2 are captured.
+path. A saved channel pair applies only when the argument is the full device
+name; otherwise channels 1+2 are used.

@@ -27,6 +27,7 @@ fn main() -> eframe::Result {
 
     let mut audio_config = config.settings.audio_config(config.filter_type);
     if let Some(device) = audio_device_arg {
+        audio_config.output_pair = config.settings.output_pair_for(Some(&device));
         audio_config.output_device = Some(device);
     }
     if let Some(device) = audio_input_arg {

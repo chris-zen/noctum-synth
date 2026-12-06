@@ -10,7 +10,7 @@
 //!   2. **Audio-thread processing** — the callback logic, free of `cpal` types.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, SupportedStreamConfig};
+use cpal::{SampleFormat, SupportedStreamConfig, SupportedStreamConfigRange};
 use parking_lot::RwLock;
 use rtrb::RingBuffer;
 use std::sync::Arc;
@@ -46,9 +46,13 @@ fn describe_config(config: &AudioConfig) -> String {
         .sample_rate
         .map(|rate| format!("{rate} Hz"))
         .unwrap_or_else(|| "device default".to_string());
-    let output = config.output_device.as_deref().unwrap_or("system default");
+    let output = format!(
+        "{} ({})",
+        config.output_device.as_deref().unwrap_or("system default"),
+        describe_pair("outputs", config.output_pair)
+    );
     let input = match config.input_device.as_deref() {
-        Some(device) => format!("{device} ({})", describe_pair(config.input_pair)),
+        Some(device) => format!("{device} ({})", describe_pair("inputs", config.input_pair)),
         None => "none".to_string(),
     };
     format!("output={output}, input={input}, rate={rate}")
@@ -66,6 +70,8 @@ use crate::engine::{
 #[derive(Clone)]
 pub struct AudioConfig {
     pub output_device: Option<String>,
+    /// Stereo pair played on the output device; 0 is outputs 1+2.
+    pub output_pair: u16,
     pub input_device: Option<String>,
     /// Stereo pair captured from the input device; 0 is inputs 1+2.
     pub input_pair: u16,
@@ -427,6 +433,7 @@ fn applied_audio_config(info: &SessionInfo, error: Option<String>) -> AppliedAud
 fn effective_config(config: &AudioConfig, info: &SessionInfo) -> AudioConfig {
     AudioConfig {
         output_device: config.output_device.clone(),
+        output_pair: config.output_pair,
         input_device: config.input_device.clone(),
         input_pair: config.input_pair,
         sample_rate: info.sample_rate_setting,
@@ -468,6 +475,7 @@ fn probe_session(
         host,
         config.output_device.as_deref(),
         config.sample_rate,
+        config.output_pair,
         fallback_allowed,
     )?;
     let sample_rate = output.sample_rate as u32;
@@ -493,11 +501,11 @@ fn probe_output(
     host: &cpal::Host,
     filter: Option<&str>,
     desired_rate: Option<u32>,
+    pair: u16,
     fallback_allowed: bool,
 ) -> Result<ProbedOutput, String> {
-    open_output(host, filter, desired_rate, false, fallback_allowed)
+    open_output(host, filter, desired_rate, pair, false, fallback_allowed)
         .map(|output| ProbedOutput { output })
-        .ok_or_else(|| "No audio output device available.".to_string())
 }
 
 fn start_session(
@@ -522,8 +530,10 @@ fn build_session(
     let output_name = device_name(&output.device);
 
     log_audio(format!(
-        "Configuring output \"{output_name}\" at {} Hz",
-        probed.sample_rate
+        "Configuring output \"{output_name}\" at {} Hz, {}ch, playing {}",
+        probed.sample_rate,
+        output.channels,
+        describe_pair("outputs", output.pair)
     ));
     if !stream_builds(&output.device, &output.config) {
         return Err(format!(
@@ -543,7 +553,7 @@ fn build_session(
             filter,
             probed.sample_rate,
             config.input_pair,
-            output.channels,
+            mix_channel_count(output.channels),
             options.disconnected.clone(),
             options.session_generation.clone(),
         )
@@ -557,6 +567,7 @@ fn build_session(
         engine_audio,
         output.sample_rate,
         output.channels,
+        output.pair_channels,
         input_consumer,
         config.filter_oversampling,
         config.filter_type,
@@ -612,6 +623,9 @@ struct Output {
     config: SupportedStreamConfig,
     sample_rate: f32,
     channels: usize,
+    pair: u16,
+    /// Device channels `(left, right)` the stereo mix is played on.
+    pair_channels: (usize, usize),
     sample_rate_setting: Option<u32>,
 }
 
@@ -624,45 +638,65 @@ fn sample_rate_setting_for_ui(requested: Option<u32>, actual_hz: u32) -> Option<
 }
 
 /// Resolves the output device (by name filter, else default) and its config.
+/// `pair` belongs to the filtered device, so a fallback device plays outputs 1+2.
 fn open_output(
     host: &cpal::Host,
     filter: Option<&str>,
     desired_rate: Option<u32>,
+    pair: u16,
     verify_build: bool,
     fallback_allowed: bool,
-) -> Option<Output> {
+) -> Result<Output, String> {
+    let unavailable = || "No audio output device available.".to_string();
     let devices: Vec<cpal::Device> = host
         .output_devices()
         .map(|devices| devices.collect())
         .unwrap_or_default();
 
-    let device = match (filter, fallback_allowed) {
-        (Some(filter), true) => find_device(&devices, filter).or_else(|| {
-            log_audio(format!(
-                "No audio output matching \"{filter}\"; falling back to system default"
-            ));
-            host.default_output_device()
-        }),
-        (Some(filter), false) => find_device(&devices, filter).or_else(|| {
+    let (device, pair) = match (
+        filter,
+        filter.and_then(|filter| find_device(&devices, filter)),
+    ) {
+        (_, Some(device)) => (device, pair),
+        (Some(filter), None) if !fallback_allowed => {
             log_audio(format!(
                 "Audio output \"{filter}\" not available — waiting for device"
             ));
-            None
-        }),
-        (None, _) => host.default_output_device(),
-    }?;
+            return Err(unavailable());
+        }
+        (filter, None) => {
+            if let Some(filter) = filter {
+                log_audio(format!(
+                    "No audio output matching \"{filter}\"; falling back to system default"
+                ));
+            }
+            (host.default_output_device().ok_or_else(unavailable)?, 0)
+        }
+    };
 
-    let config = choose_output_config(&device, desired_rate, verify_build)?;
+    let Some(config) = choose_output_config(&device, desired_rate, pair, verify_build) else {
+        return Err(match max_output_channels(&device) {
+            Some(channels) if pair > 0 => format!(
+                "Output \"{}\" has {channels} channel(s); {} unavailable.",
+                device_name(&device),
+                describe_pair("outputs", pair)
+            ),
+            _ => unavailable(),
+        });
+    };
     let sample_rate = config.sample_rate() as f32;
     let actual_hz = sample_rate as u32;
     let channels = config.channels() as usize;
+    let pair_channels = channel_pair(pair, channels).ok_or_else(unavailable)?;
     let sample_rate_setting = sample_rate_setting_for_ui(desired_rate, actual_hz);
 
-    Some(Output {
+    Ok(Output {
         device,
         config,
         sample_rate,
         channels,
+        pair,
+        pair_channels,
         sample_rate_setting,
     })
 }
@@ -678,20 +712,25 @@ fn log_available_outputs(host: &cpal::Host) {
     }
 }
 
-/// Picks a stereo F32 output config, preferring `desired_rate` when supported
-/// and otherwise falling back to the device default.
+/// Picks a stereo F32 output config, or the smallest one reaching stereo pair
+/// `pair`, preferring `desired_rate` when supported and otherwise falling back to
+/// the device default.
 fn choose_output_config(
     device: &cpal::Device,
     desired_rate: Option<u32>,
+    pair: u16,
     verify_build: bool,
 ) -> Option<SupportedStreamConfig> {
     let default = device.default_output_config().ok()?;
+    let has_pair = |channels: u16| channel_pair(pair, usize::from(channels)).is_some();
 
     if let Some(rate) = desired_rate {
         let at_rate = device.supported_output_configs().ok().and_then(|configs| {
             configs
                 .filter(|config| {
-                    config.sample_format() == SampleFormat::F32 && config.contains_rate(rate)
+                    config.sample_format() == SampleFormat::F32
+                        && config.contains_rate(rate)
+                        && has_pair(config.channels())
                 })
                 .min_by_key(|config| {
                     // Prefer stereo, then the smallest channel count that supports the rate.
@@ -726,7 +765,9 @@ fn choose_output_config(
     let default_rate = default.sample_rate();
     let stereo_f32 = device.supported_output_configs().ok().and_then(|configs| {
         configs
-            .filter(|config| config.sample_format() == SampleFormat::F32)
+            .filter(|config| {
+                config.sample_format() == SampleFormat::F32 && has_pair(config.channels())
+            })
             .min_by_key(|config| {
                 if config.channels() == 2 {
                     0
@@ -745,7 +786,7 @@ fn choose_output_config(
             })
     });
 
-    stereo_f32.or(Some(default))
+    stereo_f32.or_else(|| has_pair(default.channels()).then_some(default))
 }
 
 /// Attempts to build (and immediately drop) a no-op output stream to confirm
@@ -829,7 +870,7 @@ fn open_input(
     };
 
     let in_channels = usize::from(config.channels());
-    let (left, right) = input_pair_channels(pair, in_channels)?;
+    let (left, right) = channel_pair(pair, in_channels)?;
     let capacity = engine::MAX_AUDIO_BUF * out_channels * 4;
     let (producer, consumer) = RingBuffer::<f32>::new(capacity);
     let capture = InputCapture {
@@ -844,7 +885,7 @@ fn open_input(
     log_audio(format!(
         "Input \"{}\" configured at {sample_rate} Hz, {in_channels}ch, capturing {}",
         device_name(&device),
-        describe_pair(pair)
+        describe_pair("inputs", pair)
     ));
     Some(Input { stream, consumer })
 }
@@ -877,12 +918,12 @@ fn choose_input_config(
 
     configs
         .into_iter()
-        .find(|config| input_pair_channels(pair, usize::from(config.channels())).is_some())
+        .find(|config| channel_pair(pair, usize::from(config.channels())).is_some())
         .ok_or_else(|| {
             format!(
                 "Input \"{}\" has {max_channels} channel(s) at {sample_rate}Hz; {} unavailable.",
                 device_name(device),
-                describe_pair(pair)
+                describe_pair("inputs", pair)
             )
         })
 }
@@ -939,13 +980,27 @@ pub fn list_input_devices() -> Vec<String> {
     device_names(cpal::default_host().input_devices().ok())
 }
 
+/// Most output channels offered by the device matching `filter`, or `None` when
+/// it is not available.
+pub fn output_channel_count(filter: &str) -> Option<u16> {
+    let devices: Vec<cpal::Device> = cpal::default_host().output_devices().ok()?.collect();
+    max_output_channels(&find_device(&devices, filter)?)
+}
+
 /// Most input channels offered by the device matching `filter`, or `None` when
 /// it is not available.
 pub fn input_channel_count(filter: &str) -> Option<u16> {
     let devices: Vec<cpal::Device> = cpal::default_host().input_devices().ok()?.collect();
-    find_device(&devices, filter)?
-        .supported_input_configs()
-        .ok()?
+    let device = find_device(&devices, filter)?;
+    max_f32_channels(device.supported_input_configs().ok()?)
+}
+
+fn max_output_channels(device: &cpal::Device) -> Option<u16> {
+    max_f32_channels(device.supported_output_configs().ok()?)
+}
+
+fn max_f32_channels(configs: impl Iterator<Item = SupportedStreamConfigRange>) -> Option<u16> {
+    configs
         .filter(|config| config.sample_format() == SampleFormat::F32)
         .map(|config| config.channels())
         .max()
@@ -985,16 +1040,16 @@ fn find_device(devices: &[cpal::Device], filter: &str) -> Option<cpal::Device> {
         .cloned()
 }
 
-// --- input channel pairs --------------------------------------------------
+// --- channel pairs --------------------------------------------------------
 
-/// Number of selectable stereo pairs on an input with `channels` channels. A
-/// mono input counts as one; an unpaired last channel is not selectable.
-pub fn input_pair_count(channels: u16) -> u16 {
+/// Number of selectable stereo pairs on a device with `channels` channels. A
+/// mono device counts as one; an unpaired last channel is not selectable.
+pub fn channel_pair_count(channels: u16) -> u16 {
     if channels == 1 { 1 } else { channels / 2 }
 }
 
-/// Channel numbers of stereo pair `pair` on an input with `channels` channels.
-pub fn input_pair_label(pair: u16, channels: u16) -> String {
+/// Channel numbers of stereo pair `pair` on a device with `channels` channels.
+pub fn channel_pair_label(pair: u16, channels: u16) -> String {
     if channels == 1 && pair == 0 {
         "1".to_string()
     } else {
@@ -1004,13 +1059,13 @@ pub fn input_pair_label(pair: u16, channels: u16) -> String {
 }
 
 /// Stereo pair `pair` as named in logs and errors.
-fn describe_pair(pair: u16) -> String {
-    format!("inputs {}", input_pair_label(pair, 2))
+fn describe_pair(direction: &str, pair: u16) -> String {
+    format!("{direction} {}", channel_pair_label(pair, 2))
 }
 
 /// Device channel indices `(left, right)` of stereo pair `pair`, or `None` when
-/// the device has too few channels. A mono device feeds both sides.
-fn input_pair_channels(pair: u16, channels: usize) -> Option<(usize, usize)> {
+/// the device has too few channels. A mono device serves as both sides.
+fn channel_pair(pair: u16, channels: usize) -> Option<(usize, usize)> {
     if channels == 1 {
         return (pair == 0).then_some((0, 0));
     }
@@ -1033,6 +1088,7 @@ struct Renderer {
     analysis_enabled: Arc<AtomicBool>,
     sample_rate: f32,
     channels: usize,
+    output_pair: (usize, usize),
     last_midi_clock_status: MidiClockStatus,
     last_layer_playback_status: synth_core::LayerPlaybackStatus,
     last_sequencer_playback: [SequencerPlaybackStatus; 2],
@@ -1044,6 +1100,7 @@ impl Renderer {
         engine_audio: SynthEngineAudio,
         sample_rate: f32,
         channels: usize,
+        output_pair: (usize, usize),
         input: Option<rtrb::Consumer<f32>>,
         filter_oversampling: FilterOversampling,
         filter_type: FilterType,
@@ -1077,6 +1134,7 @@ impl Renderer {
             analysis_enabled,
             sample_rate,
             channels,
+            output_pair,
             last_midi_clock_status,
             last_layer_playback_status,
             last_sequencer_playback: [SequencerPlaybackStatus::default(); 2],
@@ -1085,7 +1143,8 @@ impl Renderer {
     }
 
     /// Fills one interleaved output buffer: drains control messages, renders the
-    /// synth, mixes in any input, and publishes spectrum/timing feedback.
+    /// synth, mixes in any input, plays the result on the selected output pair,
+    /// and publishes spectrum/timing feedback.
     fn render(&mut self, data: &mut [f32]) {
         let callback_start = Instant::now();
         let frames = data.len() / self.channels;
@@ -1116,13 +1175,17 @@ impl Renderer {
         }
 
         let render_start = Instant::now();
-        self.engine.process_interleaved(data, self.channels);
+        // The mix is rendered at the front of the buffer, then spread onto the
+        // device's channels.
+        let mix_channels = mix_channel_count(self.channels);
+        let mix = &mut data[..frames * mix_channels];
+        self.engine.process_interleaved(mix, mix_channels);
         let analysis_enabled = self.analysis_enabled.load(Ordering::Relaxed);
         if analysis_enabled {
             capture_analysis_chunks(
-                data,
+                mix,
                 self.input.as_mut(),
-                self.channels,
+                mix_channels,
                 frames,
                 self.input_enabled.load(Ordering::Relaxed),
                 self.analysis_frame_position,
@@ -1130,13 +1193,16 @@ impl Renderer {
             );
         } else if let Some(consumer) = self.input.as_mut() {
             consume_input(
-                data,
+                mix,
                 consumer,
-                self.channels,
+                mix_channels,
                 frames,
                 self.input_enabled.load(Ordering::Relaxed),
                 None,
             );
+        }
+        if self.channels > mix_channels {
+            route_output(data, self.channels, self.output_pair);
         }
         self.analysis_frame_position = self.analysis_frame_position.wrapping_add(frames as u64);
         let render_elapsed = render_start.elapsed();
@@ -1192,6 +1258,24 @@ impl Renderer {
         {
             self.engine_audio.feedback.push_metrics(metrics);
         }
+    }
+}
+
+/// Channels of the synth mix: stereo, or mono on a mono device.
+fn mix_channel_count(device_channels: usize) -> usize {
+    device_channels.min(2)
+}
+
+/// Moves the stereo mix at the front of `data` onto channels `(left, right)` of
+/// each `channels`-wide device frame and silences the rest. Works backwards so
+/// that no frame is overwritten before it has been read.
+fn route_output(data: &mut [f32], channels: usize, (left, right): (usize, usize)) {
+    for index in (0..data.len() / channels).rev() {
+        let (mix_left, mix_right) = (data[index * 2], data[index * 2 + 1]);
+        let frame = &mut data[index * channels..(index + 1) * channels];
+        frame.fill(0.0);
+        frame[left] = mix_left;
+        frame[right] = mix_right;
     }
 }
 
@@ -1263,7 +1347,7 @@ fn capture_synth_block(data: &[f32], channels: usize) -> AudioBlock {
 }
 
 /// Captures one stereo pair of an input device into a ring buffer for the output
-/// thread, laid out on the output's channel count.
+/// thread, laid out like the synth mix.
 struct InputCapture {
     producer: rtrb::Producer<f32>,
     in_channels: usize,
@@ -1276,10 +1360,10 @@ impl InputCapture {
     fn capture(&mut self, data: &[f32]) {
         for frame in data.chunks_exact(self.in_channels) {
             for out in 0..self.out_channels {
-                let sample = match out {
-                    0 => frame[self.left],
-                    1 => frame[self.right],
-                    _ => 0.0,
+                let sample = if out == 0 {
+                    frame[self.left]
+                } else {
+                    frame[self.right]
                 };
                 let _ = self.producer.push(sample);
             }
@@ -1423,8 +1507,8 @@ impl AudioTiming {
 #[cfg(test)]
 mod tests {
     use super::{
-        InputCapture, Renderer, capture_analysis_chunks, capture_synth_block, consume_input,
-        input_pair_channels, input_pair_count, input_pair_label,
+        InputCapture, Renderer, capture_analysis_chunks, capture_synth_block, channel_pair,
+        channel_pair_count, channel_pair_label, consume_input, route_output,
     };
     use crate::engine;
     use rtrb::RingBuffer;
@@ -1458,18 +1542,18 @@ mod tests {
 
     #[test]
     fn input_pairs_cover_only_whole_pairs() {
-        assert_eq!(input_pair_count(0), 0);
-        assert_eq!(input_pair_count(1), 1);
-        assert_eq!(input_pair_count(2), 1);
-        assert_eq!(input_pair_count(5), 2);
-        assert_eq!(input_pair_label(0, 1), "1");
-        assert_eq!(input_pair_label(2, 8), "5+6");
+        assert_eq!(channel_pair_count(0), 0);
+        assert_eq!(channel_pair_count(1), 1);
+        assert_eq!(channel_pair_count(2), 1);
+        assert_eq!(channel_pair_count(5), 2);
+        assert_eq!(channel_pair_label(0, 1), "1");
+        assert_eq!(channel_pair_label(2, 8), "5+6");
 
-        assert_eq!(input_pair_channels(0, 1), Some((0, 0)));
-        assert_eq!(input_pair_channels(1, 1), None);
-        assert_eq!(input_pair_channels(3, 8), Some((6, 7)));
-        assert_eq!(input_pair_channels(4, 8), None);
-        assert_eq!(input_pair_channels(2, 5), None);
+        assert_eq!(channel_pair(0, 1), Some((0, 0)));
+        assert_eq!(channel_pair(1, 1), None);
+        assert_eq!(channel_pair(3, 8), Some((6, 7)));
+        assert_eq!(channel_pair(4, 8), None);
+        assert_eq!(channel_pair(2, 5), None);
     }
 
     #[test]
@@ -1478,12 +1562,47 @@ mod tests {
 
         assert_eq!(captured(&frame, 8, 2, 2), [0.5, 0.6]);
         assert_eq!(captured(&frame, 8, 2, 1), [0.5]);
-        assert_eq!(captured(&frame, 8, 2, 4), [0.5, 0.6, 0.0, 0.0]);
     }
 
     #[test]
     fn input_capture_copies_a_mono_device_to_both_sides() {
         assert_eq!(captured(&[0.25], 1, 0, 2), [0.25, 0.25]);
+    }
+
+    #[test]
+    fn output_routing_moves_the_mix_to_the_selected_pair() {
+        let mut data = [0.9_f32; 12];
+        data[..4].copy_from_slice(&[0.1, 0.2, 0.3, 0.4]);
+
+        route_output(&mut data, 6, (2, 3));
+
+        assert_eq!(
+            data,
+            [0.0, 0.0, 0.1, 0.2, 0.0, 0.0, 0.0, 0.0, 0.3, 0.4, 0.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn renderer_plays_only_on_the_selected_output_pair() {
+        let (audio, _bridge) = crate::engine::create_synth_engine_bridge(16);
+        let (mut producer, consumer) = RingBuffer::<f32>::new(4);
+        producer.push(0.25).unwrap();
+        producer.push(-0.5).unwrap();
+        let mut renderer = Renderer::new(
+            audio,
+            48_000.0,
+            8,
+            (4, 5),
+            Some(consumer),
+            FilterOversampling::Off,
+            FilterType::default(),
+        )
+        .unwrap();
+        let mut output = [0.9_f32; 8];
+
+        renderer.render(&mut output);
+
+        assert_eq!(output, [0.0, 0.0, 0.0, 0.0, 0.25, -0.5, 0.0, 0.0]);
     }
 
     #[test]
@@ -1505,6 +1624,7 @@ mod tests {
             audio,
             48_000.0,
             2,
+            (0, 1),
             None,
             FilterOversampling::Off,
             FilterType::default(),
@@ -1659,6 +1779,7 @@ mod tests {
             audio,
             48_000.0,
             2,
+            (0, 1),
             None,
             FilterOversampling::Off,
             FilterType::default(),
@@ -1723,7 +1844,7 @@ mod tests {
 
     fn captured(data: &[f32], in_channels: usize, pair: u16, out_channels: usize) -> Vec<f32> {
         let (producer, mut consumer) = RingBuffer::<f32>::new(16);
-        let (left, right) = input_pair_channels(pair, in_channels).unwrap();
+        let (left, right) = channel_pair(pair, in_channels).unwrap();
         let mut capture = InputCapture {
             producer,
             in_channels,
