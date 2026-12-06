@@ -28,6 +28,10 @@ pub struct MidiInputEntry {
     pub patches: bool,
     #[serde(default)]
     pub forward: bool,
+    /// MIDI channel to listen on, from 0 for channel 1 to 15 for channel 16.
+    /// `None` listens on all channels.
+    #[serde(default)]
+    pub channel: Option<u8>,
 }
 
 impl MidiInputEntry {
@@ -37,8 +41,34 @@ impl MidiInputEntry {
             control: true,
             patches: true,
             forward: false,
+            channel: None,
         }
     }
+}
+
+/// Number of MIDI channels.
+const MIDI_CHANNELS: u8 = 16;
+
+fn midi_channel_label(channel: Option<u8>) -> String {
+    match channel {
+        Some(channel) => (channel + 1).to_string(),
+        None => "All".to_owned(),
+    }
+}
+
+/// Picker for the channel an input listens on, with an option for all of them.
+fn midi_channel_picker(ui: &mut egui::Ui, port: &str, channel: &mut Option<u8>) {
+    egui::ComboBox::from_id_salt(("midi_input_channel", port))
+        .selected_text(midi_channel_label(*channel))
+        .width(48.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(channel, None, "All");
+            for index in 0..MIDI_CHANNELS {
+                ui.selectable_value(channel, Some(index), (index + 1).to_string());
+            }
+        })
+        .response
+        .on_hover_text("MIDI channel this input listens on");
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -353,8 +383,8 @@ fn midi_settings_panel(
             ui.strong("MIDI");
             ui.separator();
 
-            let gap = ui.spacing().item_spacing.x;
-            let col_width = ((content_width - gap) / 2.0).max(0.0);
+            let (input_width, output_width) =
+                midi_column_widths(content_width, ui.spacing().item_spacing.x);
 
             ui.horizontal_top(|ui| {
                 ui.set_height(COLUMN_HEADER_HEIGHT + list_height);
@@ -367,7 +397,7 @@ fn midi_settings_panel(
 
                 settings_column(
                     ui,
-                    col_width,
+                    input_width,
                     "Input Devices",
                     "midi_input_list_scroll",
                     list_height,
@@ -430,6 +460,7 @@ fn midi_settings_panel(
                                                     clock = !clock;
                                                     clock_change = Some(clock);
                                                 }
+                                                midi_channel_picker(ui, port, &mut entry.channel);
                                             });
                                         }
                                     },
@@ -456,7 +487,7 @@ fn midi_settings_panel(
 
                 settings_column(
                     ui,
-                    col_width,
+                    output_width,
                     "Output Device",
                     "midi_output_list_scroll",
                     list_height,
@@ -689,6 +720,15 @@ fn truncated_selectable(
             .frame_when_inactive(true)
             .truncate(),
     )
+}
+
+/// Widths of the MIDI input and output columns. Each input row carries a channel
+/// picker and four toggles, so the input column takes the larger share.
+fn midi_column_widths(content_width: f32, spacing: f32) -> (f32, f32) {
+    const INPUT_SHARE: f32 = 0.62;
+    let usable = (content_width - 2.0 * spacing - SEPARATOR_WIDTH).max(0.0);
+    let input = usable * INPUT_SHARE;
+    (input, usable - input)
 }
 
 /// Widths of each device column (output and input) and of the sample rate column.
@@ -1036,6 +1076,30 @@ mod tests {
             (small.midi, small.audio, small.rates),
             (MIN_LIST_HEIGHT, MIN_LIST_HEIGHT, MIN_LIST_HEIGHT)
         );
+    }
+
+    #[test]
+    fn midi_input_column_is_wider_than_the_output_column() {
+        let (input, output) = midi_column_widths(1000.0, 8.0);
+
+        assert!(input > output);
+        assert!((input + output + 2.0 * 8.0 + SEPARATOR_WIDTH - 1000.0).abs() < 0.01);
+        assert_eq!(midi_column_widths(10.0, 8.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn input_channel_defaults_to_all_and_roundtrips() {
+        let legacy: MidiInputEntry =
+            serde_json::from_str(r#"{"port":"Keys","control":true}"#).unwrap();
+        assert_eq!(legacy.channel, None);
+
+        let mut entry = MidiInputEntry::new("Keys");
+        entry.channel = Some(9);
+        let restored: MidiInputEntry =
+            serde_json::from_str(&serde_json::to_string(&entry).unwrap()).unwrap();
+        assert_eq!(restored.channel, Some(9));
+        assert_eq!(midi_channel_label(restored.channel), "10");
+        assert_eq!(midi_channel_label(None), "All");
     }
 
     #[test]

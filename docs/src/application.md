@@ -45,6 +45,11 @@ On an interface with more than two channels, the list beside the devices under
 captured (1+2, 3+4, and so on). The synth plays only on the chosen output pair.
 Each choice is saved per device. A mono input feeds both sides.
 
+Each selected MIDI input has a channel picker (**All**, or **1** to **16**). The synth plays notes, pitch bend, pressure, and controllers only
+from the chosen channel; with All it listens on every channel, as before.
+System messages are not channel messages: SysEx patches, clock, and Forward
+are not filtered by channel. Changing the channel releases held notes.
+
 **MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
 selected MIDI output at 24 pulses per quarter note. Slave takes tempo from the
 MIDI input marked as the clock source and shows the live effective BPM in the

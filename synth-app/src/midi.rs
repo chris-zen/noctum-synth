@@ -86,23 +86,49 @@ pub struct MidiInputFlags {
     patches: AtomicBool,
     forward: AtomicBool,
     clock: AtomicBool,
+    /// 0 to 15 for one channel, `ALL_CHANNELS` for every channel.
+    channel: AtomicU8,
 }
 
 impl MidiInputFlags {
+    const ALL_CHANNELS: u8 = 0xff;
+
+    fn channel_value(entry: &MidiInputEntry) -> u8 {
+        entry
+            .channel
+            .filter(|channel| *channel < 16)
+            .unwrap_or(Self::ALL_CHANNELS)
+    }
+
     fn from_entry(entry: &MidiInputEntry, clock: bool) -> Arc<Self> {
         Arc::new(Self {
             control: AtomicBool::new(entry.control),
             patches: AtomicBool::new(entry.patches),
             forward: AtomicBool::new(entry.forward),
             clock: AtomicBool::new(clock),
+            channel: AtomicU8::new(Self::channel_value(entry)),
         })
     }
 
-    fn sync(&self, entry: &MidiInputEntry, clock: bool) {
+    /// Returns whether the channel this input listens on changed.
+    fn sync(&self, entry: &MidiInputEntry, clock: bool) -> bool {
         self.control.store(entry.control, Ordering::Relaxed);
         self.patches.store(entry.patches, Ordering::Relaxed);
         self.forward.store(entry.forward, Ordering::Relaxed);
         self.clock.store(clock, Ordering::Relaxed);
+        self.channel
+            .swap(Self::channel_value(entry), Ordering::Relaxed)
+            != Self::channel_value(entry)
+    }
+
+    /// Whether the synth should act on `message`. Only channel messages carry a
+    /// channel; system messages are always accepted.
+    fn accepts_channel(&self, message: &[u8]) -> bool {
+        let wanted = self.channel.load(Ordering::Relaxed);
+        match message.first() {
+            Some(status @ 0x80..=0xef) if wanted != Self::ALL_CHANNELS => status & 0x0f == wanted,
+            _ => true,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -155,7 +181,7 @@ impl MidiInputFlags {
             return;
         }
 
-        if self.control.load(Ordering::Relaxed) {
+        if self.control.load(Ordering::Relaxed) && self.accepts_channel(message) {
             handle_midi_control(message, control, decoder);
         }
     }
@@ -775,7 +801,10 @@ impl MidiInputManager {
         for entry in entries {
             let is_clock_source = clock_source == Some(entry.port.as_str());
             if let Some(managed) = self.connections.get(&entry.port) {
-                managed.flags.sync(entry, is_clock_source);
+                // Notes held on the old channel would never see their note off.
+                if managed.flags.sync(entry, is_clock_source) {
+                    self.control.all_notes_off();
+                }
                 self.pending
                     .insert(entry.port.clone(), managed.flags.clone());
                 continue;
@@ -1219,6 +1248,7 @@ mod tests {
             patches: AtomicBool::new(true),
             forward: AtomicBool::new(false),
             clock: AtomicBool::new(false),
+            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
         })
     }
 
@@ -1710,6 +1740,7 @@ mod tests {
             patches: AtomicBool::new(true),
             forward: AtomicBool::new(false),
             clock: AtomicBool::new(false),
+            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
         });
         flags.as_ref().handle_message(
             0,
@@ -1732,6 +1763,7 @@ mod tests {
             patches: AtomicBool::new(false),
             forward: AtomicBool::new(false),
             clock: AtomicBool::new(true),
+            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
         });
         let clock = shared_clock_mode(MidiClockMode::Slave);
         flags.as_ref().handle_message(
@@ -1778,6 +1810,7 @@ mod tests {
             patches: AtomicBool::new(false),
             forward: AtomicBool::new(false),
             clock: AtomicBool::new(false),
+            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
         });
         let message = stored_program_message(4, 0);
         flags.as_ref().handle_message(
@@ -1795,6 +1828,70 @@ mod tests {
             .view
             .drain_midi_program_imports(|program| imported = Some(program));
         assert!(imported.is_none());
+    }
+
+    fn flags_on_channel(channel: Option<u8>) -> Arc<MidiInputFlags> {
+        let mut entry = MidiInputEntry::new("test input");
+        entry.channel = channel;
+        MidiInputFlags::from_entry(&entry, false)
+    }
+
+    fn pops_control_event(flags: &MidiInputFlags, message: &[u8]) -> bool {
+        let (mut audio, bridge) = create_synth_engine_bridge(16);
+        let mut decoder = rev2::ControllerDecoder::default();
+        flags.handle_message(
+            0,
+            message,
+            "test input",
+            &bridge.control,
+            &mut decoder,
+            &MidiOutputHandle::default(),
+            &shared_clock_mode(MidiClockMode::Off),
+        );
+        audio.control.0.pop().is_ok()
+    }
+
+    #[test]
+    fn all_channels_accepts_every_channel() {
+        let flags = flags_on_channel(None);
+        for channel in 0..16u8 {
+            assert!(pops_control_event(&flags, &[0x90 | channel, 60, 100]));
+        }
+    }
+
+    #[test]
+    fn selected_channel_ignores_the_others() {
+        let flags = flags_on_channel(Some(2));
+        assert!(pops_control_event(&flags, &[0x92, 60, 100]));
+        assert!(!pops_control_event(&flags, &[0x90, 60, 100]));
+        assert!(!pops_control_event(&flags, &[0x93, 60, 100]));
+        // Every kind of channel message is filtered, not only notes.
+        assert!(pops_control_event(&flags, &[0xe2, 0, 64]));
+        assert!(!pops_control_event(&flags, &[0xe0, 0, 64]));
+        assert!(pops_control_event(&flags, &[0xb2, 1, 64]));
+        assert!(!pops_control_event(&flags, &[0xb0, 1, 64]));
+        assert!(pops_control_event(&flags, &[0xd2, 90]));
+        assert!(!pops_control_event(&flags, &[0xd0, 90]));
+    }
+
+    #[test]
+    fn channel_filter_leaves_sysex_and_clock_alone() {
+        let flags = flags_on_channel(Some(5));
+        assert!(flags.accepts_channel(&[0xf0, 0x01, 0xf7]));
+        assert!(flags.accepts_channel(&[0xf8]));
+        assert!(flags.accepts_channel(&[0xfa]));
+    }
+
+    #[test]
+    fn changing_channel_is_reported_once() {
+        let mut entry = MidiInputEntry::new("test input");
+        let flags = MidiInputFlags::from_entry(&entry, false);
+        assert!(!flags.sync(&entry, false));
+        entry.channel = Some(9);
+        assert!(flags.sync(&entry, false));
+        assert!(!flags.sync(&entry, false));
+        assert!(!flags.accepts_channel(&[0x90, 60, 100]));
+        assert!(flags.accepts_channel(&[0x99, 60, 100]));
     }
 
     #[test]
