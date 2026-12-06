@@ -188,11 +188,13 @@ impl Default for Settings {
 const SAMPLE_RATE_OPTIONS: [u32; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
 const CONTROL_DIVISOR_OPTIONS: [u32; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
 
-const PANEL_HEIGHT: f32 = 180.0;
-const AUDIO_PANEL_HEIGHT: f32 = PANEL_HEIGHT + 36.0;
-const MIDI_PANEL_HEIGHT: f32 = PANEL_HEIGHT + 84.0;
+/// Height of a column's title and separator, above its list.
+const COLUMN_HEADER_HEIGHT: f32 = 27.0;
+/// Page height outside the lists, used until the first frame has been measured.
+const ESTIMATED_PAGE_OVERHEAD: f32 = 420.0;
+/// The lists stop shrinking here, and the page scrolls instead.
+const MIN_LIST_HEIGHT: f32 = 64.0;
 const PANEL_SPACING: f32 = 12.0;
-const COLUMN_LIST_HEIGHT: f32 = PANEL_HEIGHT - 56.0;
 const SAMPLE_RATE_COLUMN_WIDTH: f32 = 160.0;
 const CHANNELS_LIST_WIDTH: f32 = 60.0;
 const SEPARATOR_WIDTH: f32 = 8.0;
@@ -257,7 +259,11 @@ pub fn show(
     let rate_pending = settings.sample_rate != baseline.sample_rate;
     let audio_pending = output_pending || input_pending || rate_pending;
 
-    egui::ScrollArea::vertical()
+    let overhead_id = egui::Id::new("settings_page_overhead");
+    let measured_overhead = ui.data(|data| data.get_temp::<f32>(overhead_id));
+    let list_heights = ListHeights::new(ui, measured_overhead);
+
+    let scroll = egui::ScrollArea::vertical()
         .id_salt("settings_scroll")
         .show(ui, |ui| {
             let full_width = ui.available_width();
@@ -270,6 +276,7 @@ pub fn show(
                 control,
                 &midi_input_ports,
                 &midi_output_ports,
+                list_heights.midi,
             );
             ui.add_space(PANEL_SPACING);
 
@@ -285,18 +292,27 @@ pub fn show(
                 &audio_inputs,
                 output_channels,
                 input_channels,
+                list_heights.audio,
             );
             ui.add_space(PANEL_SPACING);
 
             let half_width = ((full_width - PANEL_SPACING) / 2.0).max(0.0);
             ui.horizontal_top(|ui| {
-                oversampling_panel(ui, half_width, settings, control);
-                control_rate_panel(ui, half_width, settings, control);
+                oversampling_panel(ui, half_width, settings, control, list_heights.rates);
+                control_rate_panel(ui, half_width, settings, control, list_heights.rates);
             });
             ui.add_space(PANEL_SPACING);
 
             general_panel(ui, full_width, settings);
         });
+
+    // Everything on the page except the lists, as laid out this frame. The next
+    // frame sizes the lists to what is left of the window.
+    let overhead = scroll.content_size.y - list_heights.total();
+    if measured_overhead.is_none_or(|previous| (previous - overhead).abs() > 0.5) {
+        ui.data_mut(|data| data.insert_temp(overhead_id, overhead));
+        ui.ctx().request_repaint();
+    }
 
     midi_inputs.sync(
         &settings.midi_inputs,
@@ -316,6 +332,7 @@ pub fn show(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn midi_settings_panel(
     ui: &mut egui::Ui,
     width: f32,
@@ -324,6 +341,7 @@ fn midi_settings_panel(
     control: &SynthEngineControl,
     midi_input_ports: &[String],
     midi_output_ports: &[String],
+    list_height: f32,
 ) {
     let frame = egui::Frame::group(ui.style());
     let content_width = (width - frame.total_margin().sum().x).max(0.0);
@@ -332,7 +350,6 @@ fn midi_settings_panel(
         ui.vertical(|ui| {
             ui.set_width(content_width);
             ui.set_max_width(content_width);
-            ui.set_height(MIDI_PANEL_HEIGHT);
             ui.strong("MIDI");
             ui.separator();
 
@@ -340,6 +357,7 @@ fn midi_settings_panel(
             let col_width = ((content_width - gap) / 2.0).max(0.0);
 
             ui.horizontal_top(|ui| {
+                ui.set_height(COLUMN_HEADER_HEIGHT + list_height);
                 let configured_inputs: Vec<String> = settings
                     .midi_inputs
                     .iter()
@@ -352,7 +370,7 @@ fn midi_settings_panel(
                     col_width,
                     "Input Devices",
                     "midi_input_list_scroll",
-                    COLUMN_LIST_HEIGHT,
+                    list_height,
                     |ui| {
                         if merged_inputs.is_empty() {
                             ui.label("No MIDI input devices detected.");
@@ -441,7 +459,7 @@ fn midi_settings_panel(
                     col_width,
                     "Output Device",
                     "midi_output_list_scroll",
-                    COLUMN_LIST_HEIGHT,
+                    list_height,
                     |ui| {
                         if merged_outputs.is_empty() {
                             ui.label("No MIDI output devices detected.");
@@ -568,6 +586,42 @@ fn midi_settings_panel(
     });
 }
 
+/// List heights that make the panels fill the window.
+struct ListHeights {
+    midi: f32,
+    audio: f32,
+    rates: f32,
+}
+
+impl ListHeights {
+    /// The audio panel lists the most devices, so it takes the largest share.
+    const AUDIO_WEIGHT: f32 = 2.0;
+    const WEIGHT_SUM: f32 = Self::AUDIO_WEIGHT + 2.0;
+
+    /// `overhead` is the page height outside the lists measured on the previous
+    /// frame; the first frame estimates it.
+    fn new(ui: &egui::Ui, overhead: Option<f32>) -> Self {
+        let overhead = overhead.unwrap_or(ESTIMATED_PAGE_OVERHEAD);
+        Self::split(ui.available_height() - overhead)
+    }
+
+    /// The height the lists take on the page; the two bottom lists sit side by side.
+    fn total(&self) -> f32 {
+        self.midi + self.audio + self.rates
+    }
+
+    /// Shares the height left for lists out between the panels.
+    fn split(lists_height: f32) -> Self {
+        let unit = lists_height.max(0.0).floor() / Self::WEIGHT_SUM;
+        let list = |weight: f32| (unit * weight).max(MIN_LIST_HEIGHT);
+        Self {
+            midi: list(1.0),
+            audio: list(Self::AUDIO_WEIGHT),
+            rates: list(1.0),
+        }
+    }
+}
+
 /// Renders a fixed-height settings group whose frame fits within `width`. The
 /// content width (already accounting for the frame margins) is passed to
 /// `add_contents` so inner widgets never overflow the right edge.
@@ -582,7 +636,6 @@ fn settings_panel(
     frame.show(ui, |ui| {
         ui.vertical(|ui| {
             ui.set_width(content_width);
-            ui.set_height(PANEL_HEIGHT);
             ui.strong(title);
             ui.separator();
             add_contents(ui, content_width);
@@ -600,7 +653,9 @@ fn settings_list(
 ) {
     egui::ScrollArea::vertical()
         .id_salt(id)
+        .min_scrolled_height(max_height)
         .max_height(max_height)
+        .auto_shrink([true, false])
         .show(ui, |ui| {
             ui.set_width(width);
             add_items(ui);
@@ -666,6 +721,7 @@ fn audio_settings_panel(
     input_devices: &[String],
     output_channels: Option<u16>,
     input_channels: Option<u16>,
+    list_height: f32,
 ) {
     let frame = egui::Frame::group(ui.style());
     let content_width = (width - frame.total_margin().sum().x).max(0.0);
@@ -674,14 +730,39 @@ fn audio_settings_panel(
         ui.vertical(|ui| {
             ui.set_width(content_width);
             ui.set_max_width(content_width);
-            ui.set_height(AUDIO_PANEL_HEIGHT);
-            ui.strong("Audio");
+            ui.horizontal(|ui| {
+                ui.strong("Audio");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let reconnect_enabled = !applied.applying;
+                    if ui
+                        .add_enabled(reconnect_enabled, egui::Button::new("Reconnect"))
+                        .clicked()
+                    {
+                        audio_manager.apply(settings.audio_config(filter_type));
+                    }
+
+                    let enabled = pending && !applied.applying;
+                    let label = if applied.applying {
+                        "Applying..."
+                    } else {
+                        "Apply changes"
+                    };
+                    let mut button = egui::Button::new(label);
+                    if enabled {
+                        button = button.fill(APPLY_BUTTON_FILL);
+                    }
+                    if ui.add_enabled(enabled, button).clicked() {
+                        audio_manager.apply(settings.audio_config(filter_type));
+                    }
+                });
+            });
             ui.separator();
 
             let spacing = ui.spacing().item_spacing.x;
             let (device_width, rate_width) = audio_column_widths(content_width, spacing);
 
             ui.horizontal_top(|ui| {
+                ui.set_height(COLUMN_HEADER_HEIGHT + list_height);
                 ui.set_max_width(content_width);
                 device_column(
                     ui,
@@ -689,6 +770,7 @@ fn audio_settings_panel(
                     "Output Device",
                     ["audio_list_scroll", "audio_output_pair_list_scroll"],
                     settings,
+                    list_height,
                     |ui, settings| output_device_list(ui, settings, output_devices),
                     |ui, settings| {
                         if settings.audio_device.is_some()
@@ -706,6 +788,7 @@ fn audio_settings_panel(
                     "Input Device",
                     ["audio_input_list_scroll", "audio_input_pair_list_scroll"],
                     settings,
+                    list_height,
                     |ui, settings| input_device_list(ui, settings, input_devices),
                     |ui, settings| {
                         if settings.audio_input.is_some()
@@ -721,7 +804,7 @@ fn audio_settings_panel(
                     rate_width,
                     "Sample Rate",
                     "sample_rate_list_scroll",
-                    COLUMN_LIST_HEIGHT,
+                    list_height,
                     |ui| {
                         let default_selected = settings.sample_rate.is_none();
                         if ui
@@ -744,42 +827,19 @@ fn audio_settings_panel(
                     },
                 );
             });
-
-            ui.add_space(8.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let reconnect_enabled = !applied.applying;
-                if ui
-                    .add_enabled(reconnect_enabled, egui::Button::new("Reconnect"))
-                    .clicked()
-                {
-                    audio_manager.apply(settings.audio_config(filter_type));
-                }
-
-                let enabled = pending && !applied.applying;
-                let label = if applied.applying {
-                    "Applying..."
-                } else {
-                    "Apply changes"
-                };
-                let mut button = egui::Button::new(label);
-                if enabled {
-                    button = button.fill(APPLY_BUTTON_FILL);
-                }
-                if ui.add_enabled(enabled, button).clicked() {
-                    audio_manager.apply(settings.audio_config(filter_type));
-                }
-            });
         });
     });
 }
 
 /// A device list, with the selected device's channel pairs listed beside it.
+#[allow(clippy::too_many_arguments)]
 fn device_column(
     ui: &mut egui::Ui,
     width: f32,
     title: &str,
     [device_list_id, pair_list_id]: [&str; 2],
     settings: &mut Settings,
+    list_height: f32,
     add_devices: impl FnOnce(&mut egui::Ui, &mut Settings),
     add_pairs: impl FnOnce(&mut egui::Ui, &mut Settings),
 ) {
@@ -789,24 +849,21 @@ fn device_column(
         ui.strong(title);
         ui.separator();
         ui.horizontal_top(|ui| {
+            ui.set_height(list_height);
             let spacing = ui.spacing().item_spacing.x;
             let device_width = (width - nested_channels_width(spacing)).max(0.0);
             ui.vertical(|ui| {
                 ui.set_width(device_width);
-                settings_list(ui, device_list_id, device_width, COLUMN_LIST_HEIGHT, |ui| {
+                settings_list(ui, device_list_id, device_width, list_height, |ui| {
                     add_devices(ui, settings)
                 });
             });
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_width(CHANNELS_LIST_WIDTH);
-                settings_list(
-                    ui,
-                    pair_list_id,
-                    CHANNELS_LIST_WIDTH,
-                    COLUMN_LIST_HEIGHT,
-                    |ui| add_pairs(ui, settings),
-                );
+                settings_list(ui, pair_list_id, CHANNELS_LIST_WIDTH, list_height, |ui| {
+                    add_pairs(ui, settings)
+                });
             });
         });
     });
@@ -882,29 +939,24 @@ fn oversampling_panel(
     width: f32,
     settings: &mut Settings,
     control: &SynthEngineControl,
+    list_height: f32,
 ) {
     settings_panel(ui, width, "Filter Oversampling", |ui, width| {
-        settings_list(
-            ui,
-            "filter_oversampling_scroll",
-            width,
-            COLUMN_LIST_HEIGHT,
-            |ui| {
-                for (mode, label) in [
-                    (FilterOversampling::Auto, "Auto"),
-                    (FilterOversampling::Off, "Off"),
-                    (FilterOversampling::X2, "2x"),
-                    (FilterOversampling::X4, "4x"),
-                ] {
-                    if ui
-                        .selectable_value(&mut settings.filter_oversampling, mode, label)
-                        .changed()
-                    {
-                        control.set_filter_oversampling(settings.filter_oversampling);
-                    }
+        settings_list(ui, "filter_oversampling_scroll", width, list_height, |ui| {
+            for (mode, label) in [
+                (FilterOversampling::Auto, "Auto"),
+                (FilterOversampling::Off, "Off"),
+                (FilterOversampling::X2, "2x"),
+                (FilterOversampling::X4, "4x"),
+            ] {
+                if ui
+                    .selectable_value(&mut settings.filter_oversampling, mode, label)
+                    .changed()
+                {
+                    control.set_filter_oversampling(settings.filter_oversampling);
                 }
-            },
-        );
+            }
+        });
     });
 }
 
@@ -913,29 +965,24 @@ fn control_rate_panel(
     width: f32,
     settings: &mut Settings,
     control: &SynthEngineControl,
+    list_height: f32,
 ) {
     settings_panel(ui, width, "Modulation Rate", |ui, width| {
-        settings_list(
-            ui,
-            "control_divisor_scroll",
-            width,
-            COLUMN_LIST_HEIGHT,
-            |ui| {
-                for divisor in CONTROL_DIVISOR_OPTIONS {
-                    let label = if divisor == 1 {
-                        "Sample rate".to_owned()
-                    } else {
-                        format!("Sample rate / {divisor}")
-                    };
-                    if ui
-                        .selectable_value(&mut settings.control_divisor, divisor, label)
-                        .changed()
-                    {
-                        control.set_control_divisor(settings.control_divisor);
-                    }
+        settings_list(ui, "control_divisor_scroll", width, list_height, |ui| {
+            for divisor in CONTROL_DIVISOR_OPTIONS {
+                let label = if divisor == 1 {
+                    "Sample rate".to_owned()
+                } else {
+                    format!("Sample rate / {divisor}")
+                };
+                if ui
+                    .selectable_value(&mut settings.control_divisor, divisor, label)
+                    .changed()
+                {
+                    control.set_control_divisor(settings.control_divisor);
                 }
-            },
-        );
+            }
+        });
     });
 }
 
@@ -974,6 +1021,21 @@ mod tests {
 
         assert_eq!(settings.midi_clock_mode, MidiClockMode::Slave);
         assert_eq!(settings.midi_output_clock_mode, MidiClockMode::Off);
+    }
+
+    #[test]
+    fn window_height_is_shared_by_the_lists() {
+        let lists = ListHeights::split(400.0);
+        assert_eq!(
+            (lists.midi, lists.audio, lists.rates),
+            (100.0, 200.0, 100.0)
+        );
+
+        let small = ListHeights::split(-30.0);
+        assert_eq!(
+            (small.midi, small.audio, small.rates),
+            (MIN_LIST_HEIGHT, MIN_LIST_HEIGHT, MIN_LIST_HEIGHT)
+        );
     }
 
     #[test]
