@@ -5,7 +5,7 @@ use crate::dsp::filter::MAX_CUTOFF_HZ;
 use crate::{
     ChordMemory, ClockDivision, ControlMessage, GatedSequencerMode, GlideMode, KeyMode, LayerPatch,
     ModDestination, ParamId, PolyStep, SequenceUpdate, SequencerRecordCommand, SequencerType,
-    UnisonMode, VOICE_PACKS, VOICES_PER_BLOCK,
+    UNISON_DETUNE_MAX_CENTS, UnisonMode, VOICE_PACKS, VOICES_PER_BLOCK,
     arp::{ArpEngine, ArpEvent},
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
@@ -38,7 +38,7 @@ pub fn unison_detune_cents(voice_index: usize, voice_count: usize, amount: f32) 
         return 0.0;
     }
     let position = 2.0 * voice_index as f32 / (voice_count - 1) as f32 - 1.0;
-    position * amount.clamp(0.0, 16.0)
+    position * amount.clamp(0.0, UNISON_DETUNE_MAX_CENTS)
 }
 
 /// Physical SIMD voice storage shared by logical layer engines.
@@ -269,7 +269,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.glide.mode = patch.glide_mode;
         self.unison.enabled = patch.unison_enabled;
         self.unison.mode = patch.unison_mode;
-        self.unison.detune = patch.unison_detune.clamp(0.0, 16.0);
+        self.unison.detune = patch.unison_detune.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
         self.unison.chord = patch.unison_chord;
         self.arp.set_params(&patch.arp);
         self.gated.apply_sequence(&patch.sequence);
@@ -757,7 +757,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 return;
             }
             ParamId::UnisonDetune => {
-                self.unison.detune = value.clamp(0.0, 16.0);
+                self.unison.detune = value.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
                 if self.unison.enabled {
                     self.refresh_unison_detune(pool);
                 }

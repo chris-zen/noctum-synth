@@ -90,7 +90,8 @@ pub use patch::{
     ClockDivision, DedicatedModSlot, DedicatedModSource, EffectParams, EffectType, FilterParams,
     GlideMode, KeyMode, LFO_COUNT, LayerPatch, LfoParams, LfoSyncDivision,
     MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute, ModSource,
-    OscillatorPatch, PanModMode, PatchName, REV2_SHAPE_MOD_CENTER, UnisonMode,
+    OscillatorPatch, PanModMode, PatchName, REV2_SHAPE_MOD_CENTER, UNISON_DETUNE_MAX_CENTS,
+    UnisonMode,
 };
 pub use patch_storage::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError};
 pub use profiling::{RenderProfiler, RenderStage};

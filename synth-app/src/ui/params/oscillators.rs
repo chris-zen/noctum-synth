@@ -1,8 +1,10 @@
+use std::ops::RangeInclusive;
+
 use eframe::egui;
 
 use synth_core::{
-    BankId, GlideMode, KeyMode, LayerPatch, OscillatorEngineType, ParamId, UnisonMode,
-    dsp::BandlimitingMethod, glide_seconds,
+    BankId, GlideMode, KeyMode, LayerPatch, OscillatorEngineType, ParamId, UNISON_DETUNE_MAX_CENTS,
+    UnisonMode, dsp::BandlimitingMethod, glide_seconds,
 };
 
 use crate::{
@@ -33,6 +35,8 @@ const UNISON_COLUMN_W: f32 = 90.0;
 const UNISON_CONTROL_W: f32 = 88.0;
 const UNISON_BUTTON_SIZE: egui::Vec2 = egui::vec2(UNISON_CONTROL_W, 22.0);
 const UNISON_CELL_H: f32 = 80.0;
+/// Detune knob travel in cents: the whole range the engine and Rev2 NRPN accept.
+const UNISON_DETUNE_RANGE: RangeInclusive<f32> = 0.0..=UNISON_DETUNE_MAX_CENTS;
 
 pub(crate) fn oscillators_module(
     ui: &mut egui::Ui,
@@ -441,11 +445,12 @@ pub(crate) fn oscillators_module(
                     egui::vec2(UNISON_COLUMN_W, CONTROL_CELL_H),
                     egui::Layout::top_down(egui::Align::Center),
                     |ui| {
-                        param_knob_f32(
+                        param_knob_f32_custom(
                             ui,
-                            "Detune",
+                            || "Detune".into(),
+                            format_cents_display,
                             &mut layer.unison_detune,
-                            0.0..=1.0,
+                            UNISON_DETUNE_RANGE,
                             0.0,
                             ParamId::UnisonDetune,
                             engine,
@@ -590,4 +595,55 @@ fn linked_glide_knob(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEn
 
 fn format_glide_display(amount: f32) -> String {
     format_seconds_display(glide_seconds(amount))
+}
+
+fn format_cents_display(cents: f32) -> String {
+    format!("{cents:.1}\u{a0}cents")
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_core::midi::{prophet::NRPN_RADIX, rev2::ControllerEncoder};
+
+    use super::*;
+
+    #[test]
+    fn unison_detune_knob_spans_the_range_the_patch_accepts() {
+        let (min, max) = UNISON_DETUNE_RANGE.into_inner();
+        let mut layer = LayerPatch::default();
+
+        for (sent, stored) in [(min, min), (max, max), (min - 1.0, min), (max + 1.0, max)] {
+            layer.set_param(ParamId::UnisonDetune, sent);
+            assert_eq!(layer.unison_detune, stored, "set_param({sent})");
+        }
+    }
+
+    #[test]
+    fn unison_detune_knob_reaches_the_rev2_nrpn_extremes() {
+        let (min, max) = UNISON_DETUNE_RANGE.into_inner();
+
+        assert_eq!(rev2_unison_detune_raw(min), 0);
+        assert_eq!(rev2_unison_detune_raw(max), 16);
+    }
+
+    #[test]
+    fn format_cents_display_shows_tenths_with_the_unit() {
+        assert_eq!(format_cents_display(0.0), "0.0\u{a0}cents");
+        assert_eq!(format_cents_display(5.25), "5.2\u{a0}cents");
+        assert_eq!(format_cents_display(16.0), "16.0\u{a0}cents");
+    }
+
+    /// Data-entry value of the NRPN the Rev2 encoder sends for a detune in cents.
+    fn rev2_unison_detune_raw(cents: f32) -> u16 {
+        let mut messages = Vec::new();
+        assert!(
+            ControllerEncoder::default().param(0, ParamId::UnisonDetune, cents, |message| {
+                messages.push(message)
+            })
+        );
+        let [_, _, data_msb, data_lsb] = messages[..] else {
+            panic!("expected one four-message NRPN, got {messages:?}");
+        };
+        u16::from(data_msb[2]) * NRPN_RADIX + u16::from(data_lsb[2])
+    }
 }

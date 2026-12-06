@@ -2,7 +2,7 @@
 
 use crate::{
     DedicatedModSource, LayerId, LayerMode, LfoSyncDivision, MAX_SPLIT_POINT, ModDestination,
-    ModRoute, ModSource, ParamId, SequenceUpdate, SequencerType,
+    ModRoute, ModSource, ParamId, SequenceUpdate, SequencerType, UNISON_DETUNE_MAX_CENTS,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     math::F32,
     midi::{
@@ -150,7 +150,10 @@ impl ControllerEncoder {
             ParamId::KeyMode => (NRPN_KEY_MODE, key_mode_raw(value)),
             ParamId::UnisonEnabled => (NRPN_UNISON_ENABLED, bool_raw(value)),
             ParamId::UnisonMode => (NRPN_UNISON_MODE, quantize(value, 0.0, 16.0, 16)),
-            ParamId::UnisonDetune => (NRPN_UNISON_DETUNE, quantize(value, 0.0, 16.0, 16)),
+            ParamId::UnisonDetune => (
+                NRPN_UNISON_DETUNE,
+                quantize(value, 0.0, UNISON_DETUNE_MAX_CENTS, 16),
+            ),
             ParamId::Bpm => (
                 179,
                 F32(value.clamp(f32::from(MIN_BPM), f32::from(MAX_BPM)))

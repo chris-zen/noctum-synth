@@ -21,6 +21,8 @@ pub const LFO_COUNT: usize = 4;
 pub const MOD_MATRIX_FREE_SLOT_COUNT: usize = 8;
 pub const MAX_ARP_NOTES: usize = 16;
 pub const MAX_ARP_STEPS: usize = MAX_ARP_NOTES * 3 * 3;
+/// Largest unison detune in cents; Rev2 raw `0..=16` maps one cent per step.
+pub const UNISON_DETUNE_MAX_CENTS: f32 = 16.0;
 
 pub type PatchName = heapless::String<PATCH_NAME_CAPACITY>;
 
@@ -1540,7 +1542,7 @@ impl LayerPatch {
             ParamId::KeyMode => self.key_mode = KeyMode::from_index(value as usize),
             ParamId::UnisonEnabled => self.unison_enabled = flag,
             ParamId::UnisonMode => self.unison_mode = UnisonMode::from_index(value as usize),
-            ParamId::UnisonDetune => self.unison_detune = value.clamp(0.0, 16.0),
+            ParamId::UnisonDetune => self.unison_detune = value.clamp(0.0, UNISON_DETUNE_MAX_CENTS),
             ParamId::Bpm => self.bpm = value.clamp(30.0, 250.0),
             ParamId::ClockDivide => self.clock_divide = ClockDivision::from_index(value as usize),
             ParamId::FilterCutoff => self.filter.cutoff = value,
