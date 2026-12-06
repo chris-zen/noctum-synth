@@ -75,8 +75,8 @@ frequency.
   positive amount is a very large pitch jump; for a one-octave blip, use
   about **24**.
 - Note Number to Osc Freq also uses the matrix scale. Stacked matrix amounts
-  totaling about **256** approximate the Osc Key Tracking switch; Note Number
-  to Cutoff with amount about **128** approximates Filter Key Amount **64**.
+  totaling **256** match the Osc Key Tracking switch; Note Number
+  to Cutoff totaling **128** matches Filter Key Amount **64**.
 
 Gated sequencer steps to Osc Freq stay at **half a semitone per raw step**,
 independent of those amount tables.

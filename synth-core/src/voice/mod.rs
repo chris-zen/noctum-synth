@@ -70,6 +70,9 @@ pub use oscillators::{OscillatorModulation, OscillatorParams, OscillatorsOutput}
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;
 const LFO_RATE_MOD_OCTAVES: f32 = 4.0;
+/// Note Number as a mod source is `note / 128`, so that Rev2 amount 256 into
+/// Osc Frequency follows the keyboard exactly (forum topic 3203).
+const NOTE_NUMBER_MOD_SPAN: f32 = 128.0;
 /// Random roles 0 and 1 are the oscillators, 2 the noise; the LFOs follow.
 const LFO_SEED_ROLE_BASE: usize = 8;
 /// Short smooth release used before replacing an audible voice (SynthLab precedent).
@@ -1564,7 +1567,9 @@ impl VoiceDriver {
             ModSource::FootPedal => VoicesVecF32::splat(context.performance.foot),
             ModSource::ExpressionPedal => VoicesVecF32::splat(context.performance.expression),
             ModSource::Velocity => context.velocities,
-            ModSource::NoteNumber => self.lanes.notes_as_f32() * VoicesVecF32::splat(1.0 / 127.0),
+            ModSource::NoteNumber => {
+                self.lanes.notes_as_f32() * VoicesVecF32::splat(1.0 / NOTE_NUMBER_MOD_SPAN)
+            }
             ModSource::Dc => VoicesVecF32::splat(1.0),
         }
     }
@@ -2322,29 +2327,29 @@ mod tests {
     }
 
     #[test]
-    fn matrix_note_number_osc_freq_steps_half_semitone_per_key_at_full_amount() {
-        let (mut block_low, mut patch_modulation) = test_block(48_000.0, &LayerPatch::default());
-        let (mut block_high, _) = test_block(48_000.0, &LayerPatch::default());
-        patch_modulation.set_mod_route(
-            ModRoute::Free(0),
-            true,
-            ModSource::NoteNumber,
-            ModDestination::Osc1Frequency,
-            1.0,
-        );
-        block_low.note_on(0, 60, 1.0, false);
-        block_high.note_on(0, 61, 1.0, false);
+    fn matrix_note_number_amount_256_follows_the_keyboard() {
+        let (_, mut patch_modulation) = test_block(48_000.0, &LayerPatch::default());
+        for (slot, raw) in [127.0, 127.0, 2.0].into_iter().enumerate() {
+            patch_modulation.set_mod_route(
+                ModRoute::Free(slot),
+                true,
+                ModSource::NoteNumber,
+                ModDestination::Osc1Frequency,
+                raw / 127.0,
+            );
+        }
 
-        let low =
-            modulation_step_compiled(&mut block_low, &patch_modulation, modulation_context(0));
-        let high =
-            modulation_step_compiled(&mut block_high, &patch_modulation, modulation_context(0));
-        let delta = high.oscillators.osc1_frequency_semitones.lane(0)
-            - low.oscillators.osc1_frequency_semitones.lane(0);
-        assert!(
-            (delta - 0.5).abs() < 1.0e-3,
-            "full matrix note-number amount should step 0.5 ST per key, got {delta}"
-        );
+        for note in [36, 60, 96] {
+            let (mut block, _) = test_block(48_000.0, &LayerPatch::default());
+            block.note_on(0, note, 1.0, false);
+            let modulation =
+                modulation_step_compiled(&mut block, &patch_modulation, modulation_context(0));
+            let semitones = modulation.oscillators.osc1_frequency_semitones.lane(0);
+            assert!(
+                (semitones - f32::from(note)).abs() < 1.0e-3,
+                "note {note} should add {note} semitones, got {semitones}"
+            );
+        }
     }
 
     #[test]
@@ -3301,9 +3306,9 @@ mod tests {
         for (lane, delta) in delta.into_iter().enumerate() {
             let note = if lane == 1 { 64.0 } else { 60.0 };
             assert!(
-                (delta - note / 127.0).abs() < 1.0e-6,
+                (delta - note / 128.0).abs() < 1.0e-6,
                 "lane {lane} delta {delta} expected {}",
-                note / 127.0
+                note / 128.0
             );
         }
     }

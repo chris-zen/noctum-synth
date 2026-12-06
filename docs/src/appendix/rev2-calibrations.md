@@ -87,12 +87,15 @@ maxima.
 
 ## Note Number as a mod source
 
-Note Number starts at MIDI note 0.
+Note Number starts at MIDI note 0 and counts out of 128: an amount of 128 adds
+one raw destination step per key. The figures come from the
+[forum appendix](https://forum.sequential.com/index.php?topic=3203.0) and look
+calculated rather than measured.
 
-| Goal | Rough Note Num amount |
+| Goal | Note Num amount |
 | --- | ---: |
-| Match Osc Key Tracking (on) | ~256 to Osc Freq (often split across slots) |
-| Match Key Amount 64 to cutoff | ~128 to Filter Cutoff |
+| Match Osc Key Tracking (on) | 256 to Osc Freq (split across slots) |
+| Match Key Amount 64 to cutoff | 128 to Filter Cutoff (split across slots) |
 
 A negative DC offset may be needed so the first physical key starts at a useful
 baseline.
