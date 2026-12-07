@@ -2,7 +2,7 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use synth_core::{
-    ControlClock, LayerPatch, ModDestination, OscillatorEngineType, ParamId, PerformanceModulation,
+    ControlClock, LayerPatch, ModDestination, ParamId, PerformanceModulation, SourceEngineKind,
     VoiceBlock, voice::PatchModulation,
 };
 
@@ -28,7 +28,9 @@ fn main() {
     let divisor = synth_core::ControlClock::new(divisor).divisor();
     eprintln!(
         "VoiceBlock perf: build=production profiling_hooks=false scope=voice_block engine={} voices={} warmup=4096 {ITERATIONS} iterations, {SAMPLE_RATE:.0}Hz, control divisor {divisor}, {BUFFER_FRAMES}-frame estimate",
-        std::env::args().nth(2).unwrap_or_else(|| "blep".to_owned()),
+        std::env::args()
+            .nth(2)
+            .unwrap_or_else(|| "analog-rev2".to_owned()),
         synth_core::VOICES_PER_BLOCK
     );
 
@@ -64,10 +66,12 @@ fn time_case(make_block: fn() -> BenchVoice, divisor: u32) -> Duration {
     bench
         .block
         .set_control_rate(SAMPLE_RATE / clock.divisor() as f32);
-    let engine = std::env::args().nth(2).unwrap_or_else(|| "blep".to_owned());
-    bench
-        .block
-        .set_oscillator_engine(OscillatorEngineType::from_id(&engine).expect("blep or wavetable"));
+    let engine = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "analog-rev2".to_owned());
+    bench.block.set_source_engine(
+        SourceEngineKind::from_id(&engine).expect("analog-rev2 or measured-rev2"),
+    );
     let mut warmup = synth_core::create_render_context!();
     for _ in 0..4096 {
         warmup.set_control_clock(clock);

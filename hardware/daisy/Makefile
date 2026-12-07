@@ -8,20 +8,20 @@ FACTORY_ZLIB := target/factory-bank.zlib
 
 # ── Models ──────────────────────────────────────────
 # Micro 4 — 4 voices, half-rate DSP, Analog OTA Lite
-FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep
+FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2
 
 # Micro 4 with the other filter models, for cost comparison only
-FEATURES_micro-4-ota = fast-math,wide-4,voice-block-4,downsampling,filter-ota-cascade,osc-blep
-FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-transistor-ladder,osc-blep
-FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-variable,osc-blep
+FEATURES_micro-4-ota = fast-math,wide-4,voice-block-4,downsampling,filter-ota-cascade,engine-analog-rev2
+FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-transistor-ladder,engine-analog-rev2
+FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-variable,engine-analog-rev2
 
 # Micro 1 — 1 voice, full-rate DSP, Transistor Ladder
-FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,osc-blep
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2
 
 # Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
-FEATURES_pass-1 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,osc-blep
-FEATURES_pass-2 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,voice-packs-2,osc-blep
-FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-through,osc-blep
+FEATURES_pass-1 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,engine-analog-rev2
+FEATURES_pass-2 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,voice-packs-2,engine-analog-rev2
+FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-through,engine-analog-rev2
 
 # ── Targets ─────────────────────────────────────────
 # Do not list pattern-stem targets (build-micro-4, …) in .PHONY: Make 4.4+

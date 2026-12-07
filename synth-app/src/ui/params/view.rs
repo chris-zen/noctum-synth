@@ -19,7 +19,7 @@ use crate::{
             },
             lfo::lfo_module,
             modulation::modulation_matrix_panel,
-            oscillators::{oscillator_engine_combo, oscillators_module},
+            oscillators::{oscillators_module, source_engine_combo},
             patches::{command_row, patch_control_bar},
             state::ParamsState,
         },
@@ -83,24 +83,24 @@ pub fn show(
         .auto_shrink([false, false])
         .show(ui, |ui| {
             let layer = patch.layer_mut(*edit_layer);
-            let mut oscillator_engine = state.oscillator_engine;
+            let mut source_engine = state.source_engine;
             let mut blep_method = state.blep_method;
-            let mut wavetable_bank = state.wavetable_bank;
+            let mut measured_bank = state.measured_bank;
             module_panel_with_header(ui, "Oscillators", 0.0, |part, ui| match part {
                 ModulePanelPart::HeaderRight => {
-                    oscillator_engine_combo(
+                    source_engine_combo(
                         ui,
-                        &mut oscillator_engine,
+                        &mut source_engine,
                         &mut blep_method,
-                        &mut wavetable_bank,
+                        &mut measured_bank,
                         engine,
                     );
                 }
                 ModulePanelPart::Contents => oscillators_module(ui, layer, engine),
             });
-            state.oscillator_engine = oscillator_engine;
+            state.source_engine = source_engine;
             state.blep_method = blep_method;
-            state.wavetable_bank = wavetable_bank;
+            state.measured_bank = measured_bank;
 
             ui.add_space(8.0);
 

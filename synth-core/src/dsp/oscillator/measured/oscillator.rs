@@ -3,13 +3,13 @@
 use crate::{
     REV2_SHAPE_MOD_CENTER,
     dsp::{
-        Waveform, WavetableSupportStatus,
+        MeasuredSupportStatus, Waveform,
         oscillator::analog_oscillator::{
             AnalogOscillator, LaneMask, OscillatorStep, pulse_width_from_shape, sanitize_frequency,
             shape_mod_offset,
         },
         oscillator::blep::{table_blep_post_step_correction_lane, table_points_per_side_lane},
-        oscillator::wavetable_bank::{WavetableBank, WavetableTableOscillator},
+        oscillator::measured::bank::{MeasuredBank, MeasuredTableOscillator},
     },
     math::{
         WideF32,
@@ -30,18 +30,18 @@ const PITCH_GRID_REFRESH_SAMPLES: u8 = 16;
 
 /// Measured source with staged parameters and a procedural fallback.
 /// Setters request changes; call `update_control` before `render_audio` to apply them.
-pub struct Wavetable<const N: usize> {
+pub struct MeasuredOscillator<const N: usize> {
     requested: RequestedParams<N>,
     applied: AppliedParams<N>,
     dirty: DirtyFlags,
     sample_rate: f32,
     baseline: AnalogOscillator<N>,
-    measured: Rows<WavetableTableOscillator, N>,
-    measured_secondary: Rows<WavetableTableOscillator, N>,
+    measured: Rows<MeasuredTableOscillator, N>,
+    measured_secondary: Rows<MeasuredTableOscillator, N>,
     measured_waveform_lanes: Rows<bool, N>,
     measured_lanes: Rows<bool, N>,
     measured_amounts: Rows<f32, N>,
-    support_statuses: Rows<WavetableSupportStatus, N>,
+    support_statuses: Rows<MeasuredSupportStatus, N>,
     sync_correction: Rows<[f32; SYNC_BLEP_SAMPLES], N>,
     sync_correction_index: usize,
     slop_enabled: bool,
@@ -49,12 +49,12 @@ pub struct Wavetable<const N: usize> {
     pitch_grid_dirty: bool,
 }
 
-impl<const N: usize> Wavetable<N> {
+impl<const N: usize> MeasuredOscillator<N> {
     /// Number of elements (voices) the source renders.
     const ELEMENTS: usize = VecF32::<N>::LEN;
 
     pub fn new_seeded(
-        bank: WavetableBank,
+        bank: MeasuredBank,
         sample_rate: f32,
         first_voice: usize,
         role: usize,
@@ -66,12 +66,12 @@ impl<const N: usize> Wavetable<N> {
             dirty: DirtyFlags::default(),
             sample_rate,
             baseline: AnalogOscillator::new_engine_seeded(sample_rate, first_voice, role),
-            measured: Rows::from_fn(|_| WavetableTableOscillator::new(bank, sample_rate)),
-            measured_secondary: Rows::from_fn(|_| WavetableTableOscillator::new(bank, sample_rate)),
+            measured: Rows::from_fn(|_| MeasuredTableOscillator::new(bank, sample_rate)),
+            measured_secondary: Rows::from_fn(|_| MeasuredTableOscillator::new(bank, sample_rate)),
             measured_waveform_lanes: Rows::splat(true),
             measured_lanes: Rows::splat(true),
             measured_amounts: Rows::splat(1.0),
-            support_statuses: Rows::splat(WavetableSupportStatus::Measured),
+            support_statuses: Rows::splat(MeasuredSupportStatus::Measured),
             sync_correction: Rows::splat([0.0; SYNC_BLEP_SAMPLES]),
             sync_correction_index: 0,
             slop_enabled: false,
@@ -253,11 +253,11 @@ impl<const N: usize> Wavetable<N> {
         self.baseline.frequency_hz()
     }
 
-    pub fn support_status(&self) -> WavetableSupportStatus {
+    pub fn support_status(&self) -> MeasuredSupportStatus {
         self.support_statuses[0]
     }
 
-    pub fn set_bank(&mut self, bank: WavetableBank) {
+    pub fn set_bank(&mut self, bank: MeasuredBank) {
         if !self.requested.bank.same_storage(bank) {
             self.requested.bank = bank;
             self.dirty.bank = true;
@@ -413,10 +413,10 @@ impl<const N: usize> Wavetable<N> {
 }
 
 fn combined_status(
-    primary: WavetableSupportStatus,
-    secondary: WavetableSupportStatus,
-) -> WavetableSupportStatus {
-    use WavetableSupportStatus::{
+    primary: MeasuredSupportStatus,
+    secondary: MeasuredSupportStatus,
+) -> MeasuredSupportStatus {
+    use MeasuredSupportStatus::{
         AboveCapturedRange, FundamentalAboveNyquistGuard, InvalidFrequency, Measured,
         TransitionToFallback, UnsupportedPlaybackRate,
     };
@@ -447,10 +447,10 @@ struct RequestedParams<const N: usize> {
     shape: VecF32<N>,
     slop: VecF32<N>,
     enabled: bool,
-    bank: WavetableBank,
+    bank: MeasuredBank,
 }
 impl<const N: usize> RequestedParams<N> {
-    fn new(bank: WavetableBank) -> Self {
+    fn new(bank: MeasuredBank) -> Self {
         Self {
             waveform: Waveform::Saw,
             frequency_hz: VecF32::ZERO,
@@ -470,7 +470,7 @@ struct AppliedParams<const N: usize> {
     morph_amount: Rows<f32, N>,
     pulse_width: Rows<f32, N>,
     enabled: bool,
-    bank: WavetableBank,
+    bank: MeasuredBank,
 }
 impl<const N: usize> AppliedParams<N> {
     fn new(params: RequestedParams<N>) -> Self {
@@ -510,22 +510,22 @@ mod tests {
     use std::boxed::Box;
     use std::vec;
 
-    use crate::voice::MONOLOGUE_WAVETABLE_BANK_PROFILE;
+    use crate::dsp::MONOLOGUE_MEASURED_PROFILE;
 
     use super::*;
 
-    fn constant_measured_bank() -> WavetableBank {
-        let profile = &MONOLOGUE_WAVETABLE_BANK_PROFILE;
-        WavetableBank::new_unchecked_for_test(
+    fn constant_measured_bank() -> MeasuredBank {
+        let profile = &MONOLOGUE_MEASURED_PROFILE;
+        MeasuredBank::new_unchecked_for_test(
             Box::leak(vec![0.25; profile.sample_count].into_boxed_slice()),
             profile,
         )
     }
 
-    fn ramp_measured_bank() -> WavetableBank {
-        let profile = &MONOLOGUE_WAVETABLE_BANK_PROFILE;
+    fn ramp_measured_bank() -> MeasuredBank {
+        let profile = &MONOLOGUE_MEASURED_PROFILE;
         let mut samples = vec![0.0; profile.sample_count];
-        for waveform in 0..crate::dsp::WAVETABLE_WAVEFORMS {
+        for waveform in 0..crate::dsp::MEASURED_WAVEFORMS {
             for (mip, &length) in profile.mip_table_lengths.iter().enumerate() {
                 let length = usize::from(length);
                 for pitch in 0..profile.saw_hz.len() {
@@ -539,14 +539,14 @@ mod tests {
                 }
             }
         }
-        WavetableBank::new_unchecked_for_test(Box::leak(samples.into_boxed_slice()), profile)
+        MeasuredBank::new_unchecked_for_test(Box::leak(samples.into_boxed_slice()), profile)
     }
 
     #[test]
     fn pending_shape_and_cancelled_bank_edit_do_not_touch_pitch_or_phase() {
         let bank = ramp_measured_bank();
-        let mut source = Wavetable::<1>::new_seeded(bank, 48_000.0, 0, 0);
-        let mut reference = Wavetable::<1>::new_seeded(bank, 48_000.0, 0, 0);
+        let mut source = MeasuredOscillator::<1>::new_seeded(bank, 48_000.0, 0, 0);
+        let mut reference = MeasuredOscillator::<1>::new_seeded(bank, 48_000.0, 0, 0);
         let mut context = crate::create_render_context!();
         for oscillator in [&mut source, &mut reference] {
             oscillator.set_frequency(VecF32::<1>::splat(220.0));
@@ -581,7 +581,8 @@ mod tests {
 
     #[test]
     fn measured_live_source_renders_supported_lanes_and_falls_back_safely() {
-        let mut source = Wavetable::<1>::new_seeded(constant_measured_bank(), 48_000.0, 0, 0);
+        let mut source =
+            MeasuredOscillator::<1>::new_seeded(constant_measured_bank(), 48_000.0, 0, 0);
         source.set_waveform(Waveform::Triangle);
         source.set_frequency(VecF32::<1>::splat(220.0));
         let mut context = crate::create_render_context!();
@@ -641,8 +642,8 @@ mod tests {
     #[test]
     fn measured_live_source_applies_slop_to_the_audible_phase() {
         let bank = ramp_measured_bank();
-        let mut stable = Wavetable::<1>::new_seeded(bank, 48_000.0, 0, 0);
-        let mut sloppy = Wavetable::<1>::new_seeded(bank, 48_000.0, 0, 0);
+        let mut stable = MeasuredOscillator::<1>::new_seeded(bank, 48_000.0, 0, 0);
+        let mut sloppy = MeasuredOscillator::<1>::new_seeded(bank, 48_000.0, 0, 0);
         for source in [&mut stable, &mut sloppy] {
             source.set_waveform(Waveform::Saw);
             source.set_frequency(VecF32::<1>::splat(220.0));
@@ -688,7 +689,7 @@ mod tests {
 
     #[test]
     fn set_frequency_after_slop_init_does_not_defer_pitch_grid() {
-        let mut source = Wavetable::<1>::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
+        let mut source = MeasuredOscillator::<1>::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
         source.set_slop_lanes(VecF32::<1>::splat(0.0));
         source.set_waveform(Waveform::Saw);
         let before = source.measured[0].pitch_grid_refreshes_for_test();
@@ -721,7 +722,7 @@ mod tests {
 
     #[test]
     fn slop_updates_phase_increment_per_sample_but_pitch_grid_at_control_rate() {
-        let mut source = Wavetable::<1>::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
+        let mut source = MeasuredOscillator::<1>::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
         source.set_waveform(Waveform::Saw);
         source.set_frequency(VecF32::<1>::splat(220.0));
         source.set_slop_lanes(VecF32::<1>::splat(1.0));
@@ -749,7 +750,7 @@ mod tests {
 
     #[test]
     fn glide_updates_mips_per_sample_but_pitch_grid_at_control_rate() {
-        let mut source = Wavetable::<1>::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
+        let mut source = MeasuredOscillator::<1>::new_seeded(ramp_measured_bank(), 48_000.0, 0, 0);
         source.set_waveform(Waveform::Saw);
         source.set_frequency(VecF32::<1>::splat(110.0));
         let mut context = crate::create_render_context!();
@@ -773,7 +774,10 @@ mod tests {
             "pitch-grid search unexpectedly ran {refreshes} times for 256 glide samples"
         );
     }
-    fn render(source: &mut Wavetable<1>, context: &mut RenderContext<'_>) -> OscillatorStep<1> {
+    fn render(
+        source: &mut MeasuredOscillator<1>,
+        context: &mut RenderContext<'_>,
+    ) -> OscillatorStep<1> {
         source.update_control(context);
         source.render_audio(context)
     }
@@ -792,9 +796,14 @@ mod tests {
             Waveform::Triangle,
             Waveform::Pulse,
         ] {
-            let mut together = Wavetable::<N>::new_seeded(bank, 48_000.0, FIRST_VOICE, 0);
-            let mut alone: [Wavetable<1>; N] = core::array::from_fn(|register| {
-                Wavetable::new_seeded(bank, 48_000.0, FIRST_VOICE + register * WideF32::LANES, 0)
+            let mut together = MeasuredOscillator::<N>::new_seeded(bank, 48_000.0, FIRST_VOICE, 0);
+            let mut alone: [MeasuredOscillator<1>; N] = core::array::from_fn(|register| {
+                MeasuredOscillator::new_seeded(
+                    bank,
+                    48_000.0,
+                    FIRST_VOICE + register * WideF32::LANES,
+                    0,
+                )
             });
             let elements = VecF32::<N>::LEN;
             let pitch = |element: usize, step: usize| {

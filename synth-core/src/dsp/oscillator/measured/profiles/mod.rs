@@ -1,17 +1,17 @@
-//! Feature-gated generated wavetable assets compiled into the desktop binary.
+//! Feature-gated generated measured bank assets compiled into the desktop binary.
 
-mod monologue_profile;
-mod prophet5_profile;
+mod monologue;
+mod prophet5;
 
-use crate::dsp::WavetableBank;
+use crate::dsp::MeasuredBank;
 
-use super::BankId;
+use super::MeasuredBankId;
 
-pub use monologue_profile::MONOLOGUE_WAVETABLE_BANK_PROFILE;
-pub use prophet5_profile::PROPHET5_WAVETABLE_BANK_PROFILE;
+pub use monologue::MONOLOGUE_MEASURED_PROFILE;
+pub use prophet5::PROPHET5_MEASURED_PROFILE;
 
-const MONOLOGUE_SAMPLE_COUNT: usize = MONOLOGUE_WAVETABLE_BANK_PROFILE.sample_count;
-const PROPHET5_SAMPLE_COUNT: usize = PROPHET5_WAVETABLE_BANK_PROFILE.sample_count;
+const MONOLOGUE_SAMPLE_COUNT: usize = MONOLOGUE_MEASURED_PROFILE.sample_count;
+const PROPHET5_SAMPLE_COUNT: usize = PROPHET5_MEASURED_PROFILE.sample_count;
 
 static MONOLOGUE_BYTES: AlignedBytes<{ MONOLOGUE_SAMPLE_COUNT * 4 }> =
     AlignedBytes(*include_bytes!("monologue.f32le"));
@@ -19,14 +19,13 @@ static MONOLOGUE_BYTES: AlignedBytes<{ MONOLOGUE_SAMPLE_COUNT * 4 }> =
 static PROPHET5_BYTES: AlignedBytes<{ PROPHET5_SAMPLE_COUNT * 4 }> =
     AlignedBytes(*include_bytes!("prophet5.f32le"));
 
-pub(super) fn bank(id: BankId) -> WavetableBank {
+pub(super) fn bank(id: MeasuredBankId) -> MeasuredBank {
     match id {
-        BankId::Monologue => WavetableBank::from_compiled(
-            samples(&MONOLOGUE_BYTES),
-            &MONOLOGUE_WAVETABLE_BANK_PROFILE,
-        ),
-        BankId::Prophet5 => {
-            WavetableBank::from_compiled(samples(&PROPHET5_BYTES), &PROPHET5_WAVETABLE_BANK_PROFILE)
+        MeasuredBankId::Monologue => {
+            MeasuredBank::from_compiled(samples(&MONOLOGUE_BYTES), &MONOLOGUE_MEASURED_PROFILE)
+        }
+        MeasuredBankId::Prophet5 => {
+            MeasuredBank::from_compiled(samples(&PROPHET5_BYTES), &PROPHET5_MEASURED_PROFILE)
         }
     }
 }
@@ -52,12 +51,12 @@ mod tests {
 
     #[test]
     fn compiled_assets_match_their_generated_profiles() {
-        for id in BankId::ALL.iter().map(|(_, id)| *id) {
+        for id in MeasuredBankId::ALL.iter().map(|(_, id)| *id) {
             let compiled = bank(id);
-            let validated = WavetableBank::new(
+            let validated = MeasuredBank::new(
                 match id {
-                    BankId::Monologue => samples(&MONOLOGUE_BYTES),
-                    BankId::Prophet5 => samples(&PROPHET5_BYTES),
+                    MeasuredBankId::Monologue => samples(&MONOLOGUE_BYTES),
+                    MeasuredBankId::Prophet5 => samples(&PROPHET5_BYTES),
                 },
                 compiled.profile(),
             )

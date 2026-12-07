@@ -4,8 +4,8 @@
 use crate::RenderProfiler;
 use crate::{
     ClockDivision, ControlMessage, EffectType, GatedSequence, LayerId, LayerMode, LayerTarget,
-    ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence, SequenceClear,
-    SequencerFeedback, VOICE_PACKS,
+    MeasuredBankId, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
+    SequenceClear, SequencerFeedback, VOICE_PACKS,
     control_clock::ControlClock,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
@@ -18,7 +18,7 @@ use crate::{
     rate_adapter::RateAdapter,
     sequencer::model::SequencerTransportCommand,
     sequencer::recorder::RecorderEvent,
-    voice::{ActiveNotes, BankId, LayerEngine, OscillatorEngineType, VoicePool, VoiceRegion},
+    voice::{ActiveNotes, LayerEngine, SourceEngineKind, VoicePool, VoiceRegion},
 };
 
 /// Fixed headroom between the polyphonic voice sum and global effects.
@@ -169,9 +169,9 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     has_rendered_audio: bool,
     sequencer_feedback: heapless::Deque<SequencerFeedback, 32>,
     sequencer_feedback_lost: bool,
-    oscillator_engine: OscillatorEngineType,
+    source_engine: SourceEngineKind,
     blep_method: crate::dsp::BandlimitingMethod,
-    wavetable_bank: BankId,
+    measured_bank: MeasuredBankId,
 }
 
 impl<const PACKS: usize, const FX_SAMPLES: usize>
@@ -263,9 +263,9 @@ where
             has_rendered_audio: false,
             sequencer_feedback: heapless::Deque::new(),
             sequencer_feedback_lost: false,
-            oscillator_engine: OscillatorEngineType::default_engine(),
+            source_engine: SourceEngineKind::default_engine(),
             blep_method: default_blep_method(),
-            wavetable_bank: BankId::Monologue,
+            measured_bank: MeasuredBankId::Monologue,
         }
     }
 
@@ -302,9 +302,9 @@ where
             ControlMessage::SetMasterVolume(volume) => {
                 self.master_volume.set_target(volume.clamp(0.0, 1.0));
             }
-            ControlMessage::SetOscillatorEngine(engine) => self.set_oscillator_engine(engine),
+            ControlMessage::SetSourceEngine(engine) => self.set_source_engine(engine),
             ControlMessage::SetBlepMethod(method) => self.set_blep_method(method),
-            ControlMessage::SetWavetableBank(bank) => self.set_wavetable_bank(bank),
+            ControlMessage::SetMeasuredBank(bank) => self.set_measured_bank(bank),
             ControlMessage::MidiRealtime(event) => self.handle_midi_realtime(event),
             ControlMessage::SetModulation {
                 target,
@@ -867,10 +867,9 @@ where
             layer.clear_note_state();
         }
         self.voice_pool.reset();
-        self.voice_pool
-            .set_oscillator_engine(self.oscillator_engine);
+        self.voice_pool.set_source_engine(self.source_engine);
         self.voice_pool.set_blep_method(self.blep_method);
-        self.voice_pool.set_wavetable_bank(self.wavetable_bank);
+        self.voice_pool.set_measured_bank(self.measured_bank);
         self.output_limiter.reset();
         self.rate_adapter = RateAdapter::default();
         self.control_clock.reset();
@@ -1092,12 +1091,12 @@ where
             .unwrap_or(0)
     }
 
-    pub fn set_oscillator_engine(&mut self, engine: OscillatorEngineType) {
-        if self.oscillator_engine == engine {
+    pub fn set_source_engine(&mut self, engine: SourceEngineKind) {
+        if self.source_engine == engine {
             return;
         }
-        self.oscillator_engine = engine;
-        self.voice_pool.set_oscillator_engine(engine);
+        self.source_engine = engine;
+        self.voice_pool.set_source_engine(engine);
     }
 
     pub fn set_blep_method(&mut self, method: crate::dsp::BandlimitingMethod) {
@@ -1108,12 +1107,12 @@ where
         self.voice_pool.set_blep_method(method);
     }
 
-    pub fn set_wavetable_bank(&mut self, bank: BankId) {
-        if self.wavetable_bank == bank {
+    pub fn set_measured_bank(&mut self, bank: MeasuredBankId) {
+        if self.measured_bank == bank {
             return;
         }
-        self.wavetable_bank = bank;
-        self.voice_pool.set_wavetable_bank(bank);
+        self.measured_bank = bank;
+        self.voice_pool.set_measured_bank(bank);
     }
 
     pub fn note_on(&mut self, note: u8, velocity: f32) {

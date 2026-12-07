@@ -76,11 +76,11 @@ A voice has three parts:
   here, so the absolute glided pitch is a modulation signal.
 - **Oscillators**: base oscillator parameters combined with the modulation
   deltas and the keyboard pitch.
-- **Shaper**: `ShaperControl` holds filter, amp, and pan base parameters and
+- **Shaper**: `ShaperController` holds filter, amp, and pan base parameters and
   resolves them with the modulation signals into `ShaperControls`. `ShaperStage`
   is the emulated filter, DC blocker, VCA, and pan.
 
-`VoiceDriver` runs the first two parts plus `ShaperControl`. `VoiceBlock` is a
+`VoiceDriver` runs the first two parts plus `ShaperController`. `VoiceBlock` is a
 `VoiceDriver` feeding a `ShaperStage`. On a tick, `VoiceDriver::update_control`
 advances pitch, envelopes, and LFOs, evaluates modulation routes, applies
 oscillator changes, and resolves the shaper controls. Between ticks every
@@ -90,8 +90,8 @@ oscillator samples.
 ```mermaid
 flowchart LR
     Tick["control tick"] --> Update["VoiceDriver::update_control"]
-    Update --> Osc["Oscillators::apply_control"]
-    Update --> Drive["ShaperControl::resolve (held)"]
+    Update --> Osc["SourceEngineSlot::update_control"]
+    Update --> Drive["ShaperController::resolve (held)"]
     Drive --> Frame["VoiceDriver::shaper_controls: ShaperControls"]
     Osc --> Render["VoiceDriver::render_source (every sample)"]
     Drive --> Render

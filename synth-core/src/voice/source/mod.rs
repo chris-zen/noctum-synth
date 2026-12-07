@@ -1,150 +1,137 @@
-//! Selection between the oscillator engines compiled into the build.
+//! Source engines: everything that produces a voice block's signal before
+//! the filter.
 //!
-//! Three layers produce a voice block's pre-filter audio:
+//! Three layers are involved:
 //!
 //! 1. `crate::dsp::oscillator`: one oscillator, vectorised over the lanes of
 //!    a block.
-//! 2. [`Oscillators`]: the oscillator section built from two of those plus
-//!    sub oscillator, noise, mix and sync.
-//! 3. [`OscillatorEngines`] (this module): one section per engine, and which
-//!    of them is heard.
+//! 2. An engine, such as [`Rev2Engine`]: the oscillators, sub oscillator,
+//!    noise, mix and sync of one synthesizer architecture.
+//! 3. [`SourceEngineSlot`] (this module): the engines compiled into the
+//!    build, and which of them is heard.
 //!
 //! Parameters are written to every engine, so a newly selected one already
 //! has the patch. Notes, control updates and rendering go to the selected
 //! engine only; the others keep their state without being rendered. A
 //! selection is requested first and takes effect on the next control tick.
 
+pub(crate) mod rev2;
+
 use crate::{
     ParamId,
-    dsp::{BandlimitingMethod, Waveform, WavetableSupportStatus},
+    dsp::{BandlimitingMethod, MeasuredBankId, MeasuredSupportStatus, Waveform},
     patch::LayerPatch,
     profiling::RenderContext,
 };
 
-use super::{
-    block_layout::VoicesVecF32,
-    keyboard_pitch::KeyboardSemitones,
-    oscillators::{OscillatorModulation, Oscillators, OscillatorsOutput},
-};
+use super::{block_layout::VoicesVecF32, keyboard_pitch::KeyboardSemitones};
 
-#[cfg(feature = "osc-wavetable")]
-mod wavetable_banks;
+pub use rev2::{OscillatorModulation, OscillatorParams, Rev2Engine, SourceOutput};
 
-#[cfg(feature = "osc-wavetable")]
-pub use wavetable_banks::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
+/// The Rev2 architecture with analog (band-limited) oscillators.
+#[cfg(feature = "engine-analog-rev2")]
+pub type AnalogRev2Engine = Rev2Engine;
 
-/// Stable, session-level oscillator engine selection.
+/// The Rev2 architecture with measured oscillators.
+#[cfg(feature = "engine-measured-rev2")]
+pub type MeasuredRev2Engine =
+    Rev2Engine<crate::dsp::MeasuredOscillator<{ crate::voice::block_layout::BLOCK_REGISTERS }>>;
+
+/// Stable, session-level source engine selection.
+///
+/// A kind names how the sound is made and whose architecture it follows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum OscillatorEngineType {
-    #[cfg(feature = "osc-blep")]
-    Blep,
-    #[cfg(feature = "osc-wavetable")]
-    Wavetable,
+pub enum SourceEngineKind {
+    #[cfg(feature = "engine-analog-rev2")]
+    AnalogRev2,
+    #[cfg(feature = "engine-measured-rev2")]
+    MeasuredRev2,
 }
 
-impl OscillatorEngineType {
+impl SourceEngineKind {
     pub const ALL: &'static [(&'static str, Self)] = &[
-        #[cfg(feature = "osc-blep")]
-        ("blep", Self::Blep),
-        #[cfg(feature = "osc-wavetable")]
-        ("wavetable", Self::Wavetable),
+        #[cfg(feature = "engine-analog-rev2")]
+        ("analog-rev2", Self::AnalogRev2),
+        #[cfg(feature = "engine-measured-rev2")]
+        ("measured-rev2", Self::MeasuredRev2),
+    ];
+
+    /// Ids written by earlier versions; read by [`Self::from_id`], never written.
+    const LEGACY_IDS: &'static [(&'static str, Self)] = &[
+        #[cfg(feature = "engine-analog-rev2")]
+        ("blep", Self::AnalogRev2),
+        #[cfg(feature = "engine-measured-rev2")]
+        ("wavetable", Self::MeasuredRev2),
     ];
 
     pub const fn id(self) -> &'static str {
         match self {
-            #[cfg(feature = "osc-blep")]
-            Self::Blep => "blep",
-            #[cfg(feature = "osc-wavetable")]
-            Self::Wavetable => "wavetable",
+            #[cfg(feature = "engine-analog-rev2")]
+            Self::AnalogRev2 => "analog-rev2",
+            #[cfg(feature = "engine-measured-rev2")]
+            Self::MeasuredRev2 => "measured-rev2",
         }
     }
 
+    /// Resolves a saved id, including the ids earlier versions wrote.
     pub fn from_id(id: &str) -> Option<Self> {
         Self::ALL
             .iter()
+            .chain(Self::LEGACY_IDS)
             .find_map(|&(candidate_id, engine)| (candidate_id == id).then_some(engine))
     }
 
     pub const fn name(self) -> &'static str {
         match self {
-            #[cfg(feature = "osc-blep")]
-            Self::Blep => "BLEP",
-            #[cfg(feature = "osc-wavetable")]
-            Self::Wavetable => "Measured Wavetable",
+            #[cfg(feature = "engine-analog-rev2")]
+            Self::AnalogRev2 => "Analog Rev2",
+            #[cfg(feature = "engine-measured-rev2")]
+            Self::MeasuredRev2 => "Measured Rev2",
         }
     }
 
     pub const fn default_engine() -> Self {
-        #[cfg(feature = "osc-blep")]
-        return Self::Blep;
-        #[cfg(all(not(feature = "osc-blep"), feature = "osc-wavetable"))]
-        Self::Wavetable
+        #[cfg(feature = "engine-analog-rev2")]
+        return Self::AnalogRev2;
+        #[cfg(all(not(feature = "engine-analog-rev2"), feature = "engine-measured-rev2"))]
+        Self::MeasuredRev2
     }
 
     pub const fn blep_methods(self) -> &'static [BandlimitingMethod] {
         match self {
-            #[cfg(feature = "osc-blep")]
-            Self::Blep => BandlimitingMethod::ALL,
-            #[cfg(feature = "osc-wavetable")]
-            Self::Wavetable => &[],
+            #[cfg(feature = "engine-analog-rev2")]
+            Self::AnalogRev2 => BandlimitingMethod::ALL,
+            #[cfg(feature = "engine-measured-rev2")]
+            Self::MeasuredRev2 => &[],
         }
     }
 
-    pub const fn wavetable_banks(self) -> &'static [(&'static str, BankId)] {
+    pub const fn measured_banks(self) -> &'static [(&'static str, MeasuredBankId)] {
         match self {
-            #[cfg(feature = "osc-blep")]
-            Self::Blep => &[],
-            #[cfg(feature = "osc-wavetable")]
-            Self::Wavetable => BankId::ALL,
+            #[cfg(feature = "engine-analog-rev2")]
+            Self::AnalogRev2 => &[],
+            #[cfg(feature = "engine-measured-rev2")]
+            Self::MeasuredRev2 => MeasuredBankId::ALL,
         }
     }
 
+    /// The engine together with the variant it is set to, as shown in a list.
     pub const fn selection_name(
         self,
         _blep_method: BandlimitingMethod,
-        _bank: BankId,
+        _bank: MeasuredBankId,
     ) -> &'static str {
         match self {
-            #[cfg(feature = "osc-blep")]
-            Self::Blep => _blep_method.name(),
-            #[cfg(feature = "osc-wavetable")]
-            Self::Wavetable => _bank.name(),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum BankId {
-    Monologue,
-    Prophet5,
-}
-
-impl BankId {
-    pub const ALL: &'static [(&'static str, Self)] =
-        &[("monologue", Self::Monologue), ("prophet5", Self::Prophet5)];
-
-    pub const fn id(self) -> &'static str {
-        match self {
-            Self::Monologue => "monologue",
-            Self::Prophet5 => "prophet5",
-        }
-    }
-
-    pub fn from_id(id: &str) -> Option<Self> {
-        Self::ALL
-            .iter()
-            .find_map(|&(candidate_id, bank)| (candidate_id == id).then_some(bank))
-    }
-
-    #[cfg(feature = "osc-wavetable")]
-    pub fn compiled_bank(self) -> crate::dsp::WavetableBank {
-        wavetable_banks::bank(self)
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Monologue => "Wavetable (Monologue)",
-            Self::Prophet5 => "Wavetable (Prophet-5 V)",
+            #[cfg(feature = "engine-analog-rev2")]
+            Self::AnalogRev2 => match _blep_method {
+                BandlimitingMethod::Blep => "Analog Rev2 (Table BLEP)",
+                BandlimitingMethod::PolyBlep => "Analog Rev2 (PolyBLEP / PolyBLAMP)",
+            },
+            #[cfg(feature = "engine-measured-rev2")]
+            Self::MeasuredRev2 => match _bank {
+                MeasuredBankId::Monologue => "Measured Rev2 (Monologue)",
+                MeasuredBankId::Prophet5 => "Measured Rev2 (Prophet-5 V)",
+            },
         }
     }
 }
@@ -156,83 +143,79 @@ const fn default_blep_method() -> BandlimitingMethod {
     BandlimitingMethod::Blep
 }
 
-#[cfg(feature = "osc-wavetable")]
-type WavetableSource =
-    crate::dsp::oscillator::wavetable::Wavetable<{ crate::voice::block_layout::BLOCK_REGISTERS }>;
-
-/// The oscillator engines of one voice block. Selecting another engine does
+/// The source engines of one voice block. Selecting another engine does
 /// not rebuild it or discard its phase and history.
-pub struct OscillatorEngines {
-    requested: OscillatorEngineType,
-    selected: OscillatorEngineType,
-    #[cfg(feature = "osc-blep")]
-    blep: Oscillators,
-    #[cfg(feature = "osc-blep")]
+pub struct SourceEngineSlot {
+    requested: SourceEngineKind,
+    selected: SourceEngineKind,
+    #[cfg(feature = "engine-analog-rev2")]
+    analog: AnalogRev2Engine,
+    #[cfg(feature = "engine-analog-rev2")]
     blep_method: BandlimitingMethod,
-    #[cfg(feature = "osc-wavetable")]
-    wavetable: Oscillators<WavetableSource>,
-    #[cfg(feature = "osc-wavetable")]
-    wavetable_bank: BankId,
+    #[cfg(feature = "engine-measured-rev2")]
+    measured: MeasuredRev2Engine,
+    #[cfg(feature = "engine-measured-rev2")]
+    measured_bank: MeasuredBankId,
 }
 
 macro_rules! selected {
     ($owner:expr, $method:ident($($argument:expr),* $(,)?)) => {
         match $owner.selected {
-            #[cfg(feature = "osc-blep")]
-            OscillatorEngineType::Blep => $owner.blep.$method($($argument),*),
-            #[cfg(feature = "osc-wavetable")]
-            OscillatorEngineType::Wavetable => $owner.wavetable.$method($($argument),*),
+            #[cfg(feature = "engine-analog-rev2")]
+            SourceEngineKind::AnalogRev2 => $owner.analog.$method($($argument),*),
+            #[cfg(feature = "engine-measured-rev2")]
+            SourceEngineKind::MeasuredRev2 => $owner.measured.$method($($argument),*),
         }
     };
 }
 
 macro_rules! broadcast {
     ($owner:expr, $method:ident($($argument:expr),* $(,)?)) => {{
-        #[cfg(feature = "osc-blep")]
-        $owner.blep.$method($($argument),*);
-        #[cfg(feature = "osc-wavetable")]
-        $owner.wavetable.$method($($argument),*);
+        #[cfg(feature = "engine-analog-rev2")]
+        $owner.analog.$method($($argument),*);
+        #[cfg(feature = "engine-measured-rev2")]
+        $owner.measured.$method($($argument),*);
     }};
 }
 
-impl OscillatorEngines {
+impl SourceEngineSlot {
     pub fn new(sample_rate: f32) -> Self {
         Self::new_seeded(sample_rate, 0)
     }
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
-        #[cfg(feature = "osc-blep")]
+        #[cfg(feature = "engine-analog-rev2")]
         let blep_method = default_blep_method();
-        #[cfg(feature = "osc-blep")]
-        let mut blep = Oscillators::new_seeded(sample_rate, block_index);
-        #[cfg(feature = "osc-blep")]
-        blep.set_bandlimiting_method(blep_method);
-        #[cfg(feature = "osc-wavetable")]
-        let wavetable_bank = BankId::Monologue;
+        #[cfg(feature = "engine-analog-rev2")]
+        let mut analog = AnalogRev2Engine::new_seeded(sample_rate, block_index);
+        #[cfg(feature = "engine-analog-rev2")]
+        analog.set_bandlimiting_method(blep_method);
+        #[cfg(feature = "engine-measured-rev2")]
+        let measured_bank = MeasuredBankId::Monologue;
         Self {
-            requested: OscillatorEngineType::default_engine(),
-            selected: OscillatorEngineType::default_engine(),
-            #[cfg(feature = "osc-blep")]
-            blep,
-            #[cfg(feature = "osc-blep")]
+            requested: SourceEngineKind::default_engine(),
+            selected: SourceEngineKind::default_engine(),
+            #[cfg(feature = "engine-analog-rev2")]
+            analog,
+            #[cfg(feature = "engine-analog-rev2")]
             blep_method,
-            #[cfg(feature = "osc-wavetable")]
-            wavetable: Oscillators::new_wavetable_seeded(
+            #[cfg(feature = "engine-measured-rev2")]
+            measured: MeasuredRev2Engine::new_measured_seeded(
                 sample_rate,
-                wavetable_banks::bank(wavetable_bank),
+                measured_bank.compiled_bank(),
                 block_index,
             ),
-            #[cfg(feature = "osc-wavetable")]
-            wavetable_bank,
+            #[cfg(feature = "engine-measured-rev2")]
+            measured_bank,
         }
     }
 
     /// Requested engine selection; becomes audible at the next control update.
-    pub const fn requested(&self) -> OscillatorEngineType {
+    pub const fn requested(&self) -> SourceEngineKind {
         self.requested
     }
 
-    pub fn select(&mut self, next: OscillatorEngineType) {
+    pub fn select(&mut self, next: SourceEngineKind) {
         self.requested = next;
     }
 
@@ -241,13 +224,13 @@ impl OscillatorEngines {
         if self.selected == next {
             return;
         }
-        #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
+        #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
         match (self.selected, next) {
-            (OscillatorEngineType::Blep, OscillatorEngineType::Wavetable) => {
-                self.wavetable.synchronize_runtime_from(&self.blep)
+            (SourceEngineKind::AnalogRev2, SourceEngineKind::MeasuredRev2) => {
+                self.measured.synchronize_runtime_from(&self.analog)
             }
-            (OscillatorEngineType::Wavetable, OscillatorEngineType::Blep) => {
-                self.blep.synchronize_runtime_from(&self.wavetable)
+            (SourceEngineKind::MeasuredRev2, SourceEngineKind::AnalogRev2) => {
+                self.analog.synchronize_runtime_from(&self.measured)
             }
             _ => {}
         }
@@ -255,51 +238,50 @@ impl OscillatorEngines {
     }
 
     pub const fn blep_method(&self) -> BandlimitingMethod {
-        #[cfg(feature = "osc-blep")]
+        #[cfg(feature = "engine-analog-rev2")]
         return self.blep_method;
-        #[cfg(not(feature = "osc-blep"))]
+        #[cfg(not(feature = "engine-analog-rev2"))]
         default_blep_method()
     }
 
     pub fn set_blep_method(&mut self, method: BandlimitingMethod) {
-        #[cfg(feature = "osc-blep")]
+        #[cfg(feature = "engine-analog-rev2")]
         if self.blep_method != method {
-            self.blep.set_bandlimiting_method(method);
+            self.analog.set_bandlimiting_method(method);
             self.blep_method = method;
         }
-        #[cfg(not(feature = "osc-blep"))]
+        #[cfg(not(feature = "engine-analog-rev2"))]
         let _ = method;
     }
 
-    pub const fn wavetable_bank(&self) -> BankId {
-        #[cfg(feature = "osc-wavetable")]
-        return self.wavetable_bank;
-        #[cfg(not(feature = "osc-wavetable"))]
-        BankId::Monologue
+    pub const fn measured_bank(&self) -> MeasuredBankId {
+        #[cfg(feature = "engine-measured-rev2")]
+        return self.measured_bank;
+        #[cfg(not(feature = "engine-measured-rev2"))]
+        MeasuredBankId::Monologue
     }
 
-    pub fn set_wavetable_bank(&mut self, bank: BankId) {
-        #[cfg(feature = "osc-wavetable")]
-        if self.wavetable_bank != bank {
-            self.wavetable
-                .set_wavetable_bank(wavetable_banks::bank(bank));
-            self.wavetable_bank = bank;
+    pub fn set_measured_bank(&mut self, bank: MeasuredBankId) {
+        #[cfg(feature = "engine-measured-rev2")]
+        if self.measured_bank != bank {
+            self.measured.set_measured_bank(bank.compiled_bank());
+            self.measured_bank = bank;
         }
-        #[cfg(not(feature = "osc-wavetable"))]
+        #[cfg(not(feature = "engine-measured-rev2"))]
         let _ = bank;
     }
 
-    pub fn wavetable_support_status(&self) -> WavetableSupportStatus {
+    pub fn measured_support_status(&self) -> MeasuredSupportStatus {
         match self.selected {
-            #[cfg(feature = "osc-blep")]
-            OscillatorEngineType::Blep => WavetableSupportStatus::Measured,
-            #[cfg(feature = "osc-wavetable")]
-            OscillatorEngineType::Wavetable => self.wavetable.wavetable_support_status(),
+            #[cfg(feature = "engine-analog-rev2")]
+            SourceEngineKind::AnalogRev2 => MeasuredSupportStatus::Measured,
+            #[cfg(feature = "engine-measured-rev2")]
+            SourceEngineKind::MeasuredRev2 => self.measured.measured_support_status(),
         }
     }
 
     #[cfg(test)]
-    pub(crate) fn params(&self) -> &crate::voice::oscillators::RequestedParams {
+    pub(crate) fn params(&self) -> &rev2::RequestedParams {
         selected!(self, params())
     }
 
@@ -312,12 +294,12 @@ impl OscillatorEngines {
     }
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
-        #[cfg(not(feature = "osc-blep"))]
+        #[cfg(not(feature = "engine-analog-rev2"))]
         let handled = false;
-        #[cfg(feature = "osc-blep")]
-        let handled = self.blep.set_param(id, value);
-        #[cfg(feature = "osc-wavetable")]
-        let handled = self.wavetable.set_param(id, value) || handled;
+        #[cfg(feature = "engine-analog-rev2")]
+        let handled = self.analog.set_param(id, value);
+        #[cfg(feature = "engine-measured-rev2")]
+        let handled = self.measured.set_param(id, value) || handled;
         handled
     }
 
@@ -333,7 +315,7 @@ impl OscillatorEngines {
     }
 
     /// Renders one audio sample from the last applied control state.
-    pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorsOutput {
+    pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceOutput {
         selected!(self, render_audio(context))
     }
 
@@ -357,20 +339,20 @@ impl OscillatorEngines {
 /// Isolated single-oscillator renderer used by desktop analysis views.
 /// Selection and DSP both go through the same retained engine owner as live audio.
 pub struct OscillatorPreview {
-    engines: OscillatorEngines,
+    engines: SourceEngineSlot,
     frequency_hz: f32,
 }
 
 impl OscillatorPreview {
     pub fn new(
         sample_rate: f32,
-        engine: OscillatorEngineType,
+        engine: SourceEngineKind,
         blep_method: BandlimitingMethod,
-        bank: BankId,
+        bank: MeasuredBankId,
     ) -> Self {
-        let mut engines = OscillatorEngines::new(sample_rate);
+        let mut engines = SourceEngineSlot::new(sample_rate);
         engines.set_blep_method(blep_method);
-        engines.set_wavetable_bank(bank);
+        engines.set_measured_bank(bank);
         engines.select(engine);
         for (id, value) in [
             (ParamId::Osc1Enabled, 1.0),
@@ -416,52 +398,52 @@ impl OscillatorPreview {
         self.engines.render_audio(context).audio.lane(0)
     }
 
-    pub fn wavetable_support_status(&self) -> WavetableSupportStatus {
-        self.engines.wavetable_support_status()
+    pub fn measured_support_status(&self) -> MeasuredSupportStatus {
+        self.engines.measured_support_status()
     }
 }
 
 #[cfg(test)]
 mod tests {
-    #[cfg(feature = "osc-wavetable")]
-    use super::{BankId, OscillatorPreview};
-    use super::{OscillatorEngineType, OscillatorEngines};
+    #[cfg(feature = "engine-measured-rev2")]
+    use super::{MeasuredBankId, OscillatorPreview};
+    use super::{SourceEngineKind, SourceEngineSlot};
     use crate::{
         ParamId,
         dsp::Waveform,
         voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32},
-        voice::oscillators::{OscillatorModulation, Oscillators},
+        voice::source::{OscillatorModulation, Rev2Engine},
     };
 
-    #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
     #[test]
     fn engine_selection_is_applied_only_on_a_control_tick() {
-        let mut owner = OscillatorEngines::new(48_000.0);
-        let mut reference = OscillatorEngines::new(48_000.0);
+        let mut owner = SourceEngineSlot::new(48_000.0);
+        let mut reference = SourceEngineSlot::new(48_000.0);
         let mut context = crate::create_render_context!();
         for engine in [&mut owner, &mut reference] {
             engine.set_note_frequency(VoicesVecF32::splat(220.0));
             engine.update_control(None, &OscillatorModulation::default(), &mut context);
         }
-        owner.select(OscillatorEngineType::Wavetable);
-        assert_eq!(owner.requested(), OscillatorEngineType::Wavetable);
+        owner.select(SourceEngineKind::MeasuredRev2);
+        assert_eq!(owner.requested(), SourceEngineKind::MeasuredRev2);
         for _ in 0..32 {
             assert_eq!(
                 owner.render_audio(&mut context).audio,
                 reference.render_audio(&mut context).audio
             );
         }
-        assert_eq!(owner.selected, OscillatorEngineType::Blep);
+        assert_eq!(owner.selected, SourceEngineKind::AnalogRev2);
         owner.update_control(None, &OscillatorModulation::default(), &mut context);
-        assert_eq!(owner.selected, OscillatorEngineType::Wavetable);
+        assert_eq!(owner.selected, SourceEngineKind::MeasuredRev2);
         assert_eq!(owner.osc1_frequency_hz(), reference.osc1_frequency_hz());
     }
 
     #[test]
-    #[cfg(feature = "osc-blep")]
+    #[cfg(feature = "engine-analog-rev2")]
     fn blep_owner_is_bit_identical_to_the_existing_section() {
-        let mut reference = Oscillators::new(48_000.0);
-        let mut owner = OscillatorEngines::new(48_000.0);
+        let mut reference = Rev2Engine::new(48_000.0);
+        let mut owner = SourceEngineSlot::new(48_000.0);
         reference.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
         reference.set_param(ParamId::Osc2Waveform, Waveform::Pulse.index() as f32);
         reference.set_param(ParamId::Osc1ShapeMod, 0.23);
@@ -516,10 +498,10 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "osc-blep")]
+    #[cfg(feature = "engine-analog-rev2")]
     fn changing_blep_method_retains_the_engine_and_phase() {
-        let mut reference = Oscillators::new(48_000.0);
-        let mut owner = OscillatorEngines::new(48_000.0);
+        let mut reference = Rev2Engine::new(48_000.0);
+        let mut owner = SourceEngineSlot::new(48_000.0);
         reference.set_note_frequency(VoicesVecF32::splat(220.0));
         owner.set_note_frequency(VoicesVecF32::splat(220.0));
         for _ in 0..127 {
@@ -574,12 +556,12 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
-    fn wavetable_bank_round_trip_retains_phase_history() {
-        fn configured() -> OscillatorEngines {
-            let mut owner = OscillatorEngines::new(96_000.0);
-            owner.select(OscillatorEngineType::Wavetable);
+    fn measured_bank_round_trip_retains_phase_history() {
+        fn configured() -> SourceEngineSlot {
+            let mut owner = SourceEngineSlot::new(96_000.0);
+            owner.select(SourceEngineKind::MeasuredRev2);
             owner.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
             owner.set_note_frequency(VoicesVecF32::splat(220.0));
             owner
@@ -607,8 +589,8 @@ mod tests {
                 changed.render_audio(&mut changed_context)
             };
         }
-        changed.set_wavetable_bank(BankId::Prophet5);
-        changed.set_wavetable_bank(BankId::Monologue);
+        changed.set_measured_bank(MeasuredBankId::Prophet5);
+        changed.set_measured_bank(MeasuredBankId::Monologue);
 
         for _ in 0..32 {
             let mut reference_context = crate::create_render_context!();
@@ -638,16 +620,16 @@ mod tests {
                     .audio
                     .into_array::<VOICES_PER_BLOCK>()
                     .map(f32::to_bits),
-                "bank round trip discarded wavetable phase history"
+                "bank round trip discarded measured phase history"
             );
         }
     }
 
-    #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
     #[test]
     fn engine_switch_synchronizes_keyboard_pitch_without_discarding_blep_history() {
-        fn configured() -> OscillatorEngines {
-            let mut owner = OscillatorEngines::new(48_000.0);
+        fn configured() -> SourceEngineSlot {
+            let mut owner = SourceEngineSlot::new(48_000.0);
             owner.set_param(ParamId::Osc1Frequency, 24.0);
             owner.trigger_note(0, [[72.0; VOICES_PER_BLOCK]; 2]);
             owner
@@ -677,9 +659,9 @@ mod tests {
         }
 
         let pitch_before = switched.osc1_frequency_hz();
-        switched.select(OscillatorEngineType::Wavetable);
+        switched.select(SourceEngineKind::MeasuredRev2);
         assert_eq!(switched.osc1_frequency_hz(), pitch_before);
-        switched.select(OscillatorEngineType::Blep);
+        switched.select(SourceEngineKind::AnalogRev2);
 
         let mut reference_context = crate::create_render_context!();
         let mut switched_context = crate::create_render_context!();
@@ -712,11 +694,11 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
-    fn wavetable_engine_applies_detune_and_keyboard_pitch_updates() {
-        let mut owner = OscillatorEngines::new(48_000.0);
-        owner.select(OscillatorEngineType::Wavetable);
+    fn measured_engine_applies_detune_and_keyboard_pitch_updates() {
+        let mut owner = SourceEngineSlot::new(48_000.0);
+        owner.select(SourceEngineKind::MeasuredRev2);
         owner.set_param(ParamId::Osc1Frequency, 24.0);
         owner.set_param(ParamId::Osc1FineTune, 37.0);
         owner.set_note_frequency(VoicesVecF32::splat(crate::tuning::midi_to_hz(60)));
@@ -741,24 +723,24 @@ mod tests {
         assert!(owner.osc1_frequency_hz().lane(0) > before);
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
     fn oscillator_preview_matches_the_live_engine_path() {
         for sample_rate in [44_100.0, 48_000.0, 96_000.0, 192_000.0] {
             let mut preview = OscillatorPreview::new(
                 sample_rate,
-                OscillatorEngineType::Wavetable,
+                SourceEngineKind::MeasuredRev2,
                 crate::dsp::BandlimitingMethod::Blep,
-                BankId::Monologue,
+                MeasuredBankId::Monologue,
             );
             preview.set_waveform(Waveform::Pulse);
             preview.set_shape(0.63);
             preview.set_frequency(220.0);
             preview.reset();
 
-            let mut live = OscillatorEngines::new(sample_rate);
-            live.set_wavetable_bank(BankId::Monologue);
-            live.select(OscillatorEngineType::Wavetable);
+            let mut live = SourceEngineSlot::new(sample_rate);
+            live.set_measured_bank(MeasuredBankId::Monologue);
+            live.select(SourceEngineKind::MeasuredRev2);
             live.set_param(ParamId::Osc1Enabled, 1.0);
             live.set_param(ParamId::Osc2Enabled, 0.0);
             live.set_param(ParamId::OscMix, 0.0);
@@ -787,7 +769,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
     fn monologue_v2_is_measured_across_qualified_and_core_rates() {
         for sample_rate in [24_000.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
@@ -799,9 +781,9 @@ mod tests {
             ] {
                 let mut preview = OscillatorPreview::new(
                     sample_rate,
-                    OscillatorEngineType::Wavetable,
+                    SourceEngineKind::MeasuredRev2,
                     crate::dsp::BandlimitingMethod::Blep,
-                    BankId::Monologue,
+                    MeasuredBankId::Monologue,
                 );
                 preview.set_waveform(waveform);
                 for frequency in frequencies {
@@ -810,9 +792,9 @@ mod tests {
                         {
                             let mut context = crate::create_render_context!();
                             preview.next_sample(&mut context);
-                            preview.wavetable_support_status()
+                            preview.measured_support_status()
                         },
-                        crate::dsp::WavetableSupportStatus::Measured,
+                        crate::dsp::MeasuredSupportStatus::Measured,
                         "rate={sample_rate} waveform={waveform:?} frequency={frequency}"
                     );
                 }
@@ -820,7 +802,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
     fn prophet5_v2_is_measured_across_qualified_and_core_rates() {
         for sample_rate in [24_000.0, 44_100.0, 48_000.0, 96_000.0, 192_000.0] {
@@ -832,9 +814,9 @@ mod tests {
             ] {
                 let mut preview = OscillatorPreview::new(
                     sample_rate,
-                    OscillatorEngineType::Wavetable,
+                    SourceEngineKind::MeasuredRev2,
                     crate::dsp::BandlimitingMethod::Blep,
-                    BankId::Prophet5,
+                    MeasuredBankId::Prophet5,
                 );
                 preview.set_waveform(waveform);
                 for frequency in frequencies {
@@ -843,9 +825,9 @@ mod tests {
                         {
                             let mut context = crate::create_render_context!();
                             preview.next_sample(&mut context);
-                            preview.wavetable_support_status()
+                            preview.measured_support_status()
                         },
-                        crate::dsp::WavetableSupportStatus::Measured,
+                        crate::dsp::MeasuredSupportStatus::Measured,
                         "rate={sample_rate} waveform={waveform:?} frequency={frequency}"
                     );
                 }
@@ -853,22 +835,22 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
     fn compiled_banks_report_domain_status_across_captured_midi() {
         for (bank_id, max_hz) in [
             (
-                BankId::Monologue,
-                crate::MONOLOGUE_WAVETABLE_BANK_PROFILE.saw_max_hz,
+                MeasuredBankId::Monologue,
+                crate::MONOLOGUE_MEASURED_PROFILE.saw_max_hz,
             ),
             (
-                BankId::Prophet5,
-                crate::PROPHET5_WAVETABLE_BANK_PROFILE.saw_max_hz,
+                MeasuredBankId::Prophet5,
+                crate::PROPHET5_MEASURED_PROFILE.saw_max_hz,
             ),
         ] {
             let mut preview = OscillatorPreview::new(
                 48_000.0,
-                OscillatorEngineType::Wavetable,
+                SourceEngineKind::MeasuredRev2,
                 crate::dsp::BandlimitingMethod::Blep,
                 bank_id,
             );
@@ -876,23 +858,23 @@ mod tests {
             for midi in 16..=90 {
                 let frequency = 440.0 * libm::exp2f((midi as f32 - 69.0) / 12.0);
                 preview.set_frequency(frequency);
-                let status = preview.wavetable_support_status();
+                let status = preview.measured_support_status();
                 if frequency <= max_hz {
                     assert_eq!(
                         status,
-                        crate::dsp::WavetableSupportStatus::Measured,
+                        crate::dsp::MeasuredSupportStatus::Measured,
                         "bank={bank_id:?} midi={midi} frequency={frequency}"
                     );
                 } else if frequency < max_hz * libm::exp2f(1.0 / 12.0) {
                     assert_eq!(
                         status,
-                        crate::dsp::WavetableSupportStatus::TransitionToFallback,
+                        crate::dsp::MeasuredSupportStatus::TransitionToFallback,
                         "bank={bank_id:?} midi={midi} frequency={frequency}"
                     );
                 } else {
                     assert_eq!(
                         status,
-                        crate::dsp::WavetableSupportStatus::AboveCapturedRange,
+                        crate::dsp::MeasuredSupportStatus::AboveCapturedRange,
                         "bank={bank_id:?} midi={midi} frequency={frequency}"
                     );
                 }
@@ -900,14 +882,14 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
     fn oscillator_preview_exposes_the_captured_range_transition() {
         let mut preview = OscillatorPreview::new(
             48_000.0,
-            OscillatorEngineType::Wavetable,
+            SourceEngineKind::MeasuredRev2,
             crate::dsp::BandlimitingMethod::Blep,
-            BankId::Monologue,
+            MeasuredBankId::Monologue,
         );
         preview.set_waveform(Waveform::Pulse);
         preview.set_frequency(1_263.157_8 * libm::exp2f(0.5 / 12.0));
@@ -915,28 +897,28 @@ mod tests {
             {
                 let mut context = crate::create_render_context!();
                 preview.next_sample(&mut context);
-                preview.wavetable_support_status()
+                preview.measured_support_status()
             },
-            crate::dsp::WavetableSupportStatus::TransitionToFallback
+            crate::dsp::MeasuredSupportStatus::TransitionToFallback
         );
         preview.set_frequency(1_263.157_8 * libm::exp2f(1.01 / 12.0));
         assert_eq!(
             {
                 let mut context = crate::create_render_context!();
                 preview.next_sample(&mut context);
-                preview.wavetable_support_status()
+                preview.measured_support_status()
             },
-            crate::dsp::WavetableSupportStatus::AboveCapturedRange
+            crate::dsp::MeasuredSupportStatus::AboveCapturedRange
         );
     }
 
-    #[cfg(feature = "osc-wavetable")]
+    #[cfg(feature = "engine-measured-rev2")]
     #[test]
-    fn compiled_bank_selection_changes_wavetable_output() {
-        fn configured(bank: super::BankId) -> OscillatorEngines {
-            let mut owner = OscillatorEngines::new(96_000.0);
-            owner.set_wavetable_bank(bank);
-            owner.select(OscillatorEngineType::Wavetable);
+    fn compiled_bank_selection_changes_measured_output() {
+        fn configured(bank: super::MeasuredBankId) -> SourceEngineSlot {
+            let mut owner = SourceEngineSlot::new(96_000.0);
+            owner.set_measured_bank(bank);
+            owner.select(SourceEngineKind::MeasuredRev2);
             owner.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
             owner.set_param(ParamId::Osc2Enabled, 0.0);
             owner.set_param(ParamId::OscMix, 0.0);
@@ -944,8 +926,8 @@ mod tests {
             owner
         }
 
-        let mut monologue = configured(super::BankId::Monologue);
-        let mut prophet5 = configured(super::BankId::Prophet5);
+        let mut monologue = configured(super::MeasuredBankId::Monologue);
+        let mut prophet5 = configured(super::MeasuredBankId::Prophet5);
         let mut maximum_difference = 0.0_f32;
         for _ in 0..512 {
             let mut monologue_context = crate::create_render_context!();
@@ -975,14 +957,36 @@ mod tests {
 
     #[test]
     fn stable_engine_and_bank_ids_round_trip_through_descriptors() {
-        for &(id, engine) in OscillatorEngineType::ALL {
-            assert_eq!(OscillatorEngineType::from_id(id), Some(engine));
+        for &(id, engine) in SourceEngineKind::ALL {
+            assert_eq!(SourceEngineKind::from_id(id), Some(engine));
         }
-        assert_eq!(OscillatorEngineType::from_id("unknown"), None);
+        assert_eq!(SourceEngineKind::from_id("unknown"), None);
 
-        for &(id, bank) in super::BankId::ALL {
-            assert_eq!(super::BankId::from_id(id), Some(bank));
+        for &(id, bank) in super::MeasuredBankId::ALL {
+            assert_eq!(super::MeasuredBankId::from_id(id), Some(bank));
         }
-        assert_eq!(super::BankId::from_id("unknown"), None);
+        assert_eq!(super::MeasuredBankId::from_id("unknown"), None);
+    }
+
+    #[test]
+    fn engine_ids_written_by_earlier_versions_still_load() {
+        #[cfg(feature = "engine-analog-rev2")]
+        {
+            let engine = SourceEngineKind::from_id("blep").expect("earlier analog id");
+            assert_eq!(engine, SourceEngineKind::AnalogRev2);
+            assert_eq!(engine.id(), "analog-rev2");
+        }
+        #[cfg(feature = "engine-measured-rev2")]
+        {
+            let engine = SourceEngineKind::from_id("wavetable").expect("earlier measured id");
+            assert_eq!(engine, SourceEngineKind::MeasuredRev2);
+            assert_eq!(engine.id(), "measured-rev2");
+        }
+        for &(id, _) in SourceEngineKind::ALL {
+            assert!(
+                !matches!(id, "blep" | "wavetable"),
+                "{id} is no longer written"
+            );
+        }
     }
 }

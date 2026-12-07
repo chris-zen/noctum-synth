@@ -11,8 +11,8 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use synth_core::{
-    BankId, LayerId, LayerMode, ModDestination, ModRoute, ModSource, OscillatorEngineType,
-    ParamGroup, ParamId, Patch,
+    LayerId, LayerMode, MeasuredBankId, ModDestination, ModRoute, ModSource, ParamGroup, ParamId,
+    Patch, SourceEngineKind,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
 };
 
@@ -187,8 +187,8 @@ pub struct RenderSnapshot {
     pub edit_layer: LayerId,
     pub filter_type: FilterType,
     pub filter_oversampling: FilterOversampling,
-    pub oscillator_engine: OscillatorEngineType,
+    pub source_engine: SourceEngineKind,
     pub blep_method: BandlimitingMethod,
-    pub wavetable_bank: BankId,
+    pub measured_bank: MeasuredBankId,
     pub sample_rate: u32,
 }

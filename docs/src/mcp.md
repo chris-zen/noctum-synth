@@ -175,7 +175,7 @@ private constants of the DSP code and are checked by tests in `synth-app`.
 
 `render_preview` plays the current patch, or a named stored patch, in a
 private engine, so it never interrupts live playback. It uses the app's filter
-model, oversampling, oscillator engine, BLEP method, wavetable bank and sample
+model, oversampling, source engine, BLEP method, measured bank and sample
 rate, but not the master volume. `source` names a stored patch. Each entry of
 `notes` has `note`, `velocity?`, `start_s?` and `length_s?`; without `notes` it
 holds MIDI 60 for one second. With `use_sequencer: true` it starts the

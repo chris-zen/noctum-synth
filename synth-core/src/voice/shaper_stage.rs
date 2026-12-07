@@ -1,10 +1,10 @@
 use crate::{
     ParamId,
-    dsp::{FilterBank, FilterBankDrive, FilterOversampling, FilterType, dc_blocker::DcBlocker},
+    dsp::{FilterBank, FilterBankTerms, FilterOversampling, FilterType, dc_blocker::DcBlocker},
     voice::{
-        OscillatorsOutput,
+        SourceOutput,
         block_layout::{BLOCK_REGISTERS, VoicesArrayOf, VoicesVecF32},
-        pan::PanDrive,
+        pan::PanTerms,
     },
 };
 
@@ -21,20 +21,20 @@ pub struct ShaperControls {
 
 /// Exact control-rate terms the shaper stage applies to every audio sample.
 #[derive(Clone, Copy)]
-pub(crate) struct ShaperDrive {
-    pub filter: FilterBankDrive<BLOCK_REGISTERS>,
+pub(crate) struct ShaperTerms {
+    pub filter: FilterBankTerms<BLOCK_REGISTERS>,
     pub gain: VoicesVecF32,
     pub lifecycle_gain: VoicesVecF32,
-    pub pan: PanDrive,
+    pub pan: PanTerms,
 }
 
-impl ShaperDrive {
+impl ShaperTerms {
     pub(crate) const fn new() -> Self {
         Self {
-            filter: FilterBankDrive::new(),
+            filter: FilterBankTerms::new(),
             gain: VoicesVecF32::ZERO,
             lifecycle_gain: VoicesVecF32::ZERO,
-            pan: PanDrive::CENTERED,
+            pan: PanTerms::CENTERED,
         }
     }
 
@@ -68,18 +68,18 @@ impl ShaperStage {
 
     pub(crate) fn process(
         &mut self,
-        oscillators: &OscillatorsOutput,
-        drive: &ShaperDrive,
+        oscillators: &SourceOutput,
+        terms: &ShaperTerms,
     ) -> (f32, f32) {
-        let filtered = self.filter.process_drive(
+        let filtered = self.filter.process_terms(
             oscillators.audio,
             oscillators.osc1,
-            &drive.filter,
+            &terms.filter,
             self.sample_rate,
         );
         let blocked = self.dc_blocker.process(filtered);
-        let output = blocked * drive.gain * drive.lifecycle_gain;
-        drive.pan.mix(output)
+        let output = blocked * terms.gain * terms.lifecycle_gain;
+        terms.pan.mix(output)
     }
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {

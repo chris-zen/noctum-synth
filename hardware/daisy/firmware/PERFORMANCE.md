@@ -119,8 +119,8 @@ from the half-rate internal DSP setting.
 Desktop timing is a different scope and platform:
 
 ```sh
-cargo run --release -p synth-tools --bin voice_block_perf -- 2 blep
-cargo run --release -p synth-tools --bin voice_block_perf -- 2 wavetable
+cargo run --release -p synth-tools --bin voice_block_perf -- 2 analog-rev2
+cargo run --release -p synth-tools --bin voice_block_perf -- 2 measured-rev2
 ```
 
 It reports its build/scope and warmup configuration. It does not measure the full

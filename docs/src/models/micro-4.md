@@ -44,7 +44,7 @@ make bench-dsp-micro-4
 make bench-factory-banks-micro-4
 ```
 
-Feature set: `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep`. See the
+Feature set: `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2`. See the
 [Daisy Seed](../hardware/daisy.md) guide for the full flag list.
 
 ## MIDI and program storage

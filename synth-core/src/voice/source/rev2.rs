@@ -1,16 +1,16 @@
-//! The oscillator section of a voice block: oscillator 1 and 2, the sub
-//! oscillator, noise, their mix, and hard sync.
+//! The source engine with the Prophet Rev2 architecture: oscillator 1 and 2,
+//! the sub oscillator, noise, their mix, hard sync and slop.
 //!
-//! [`Oscillators`] is generic over the oscillator it mixes (`Source`), so the
-//! same section runs with either oscillator in `crate::dsp::oscillator`.
+//! [`Rev2Engine`] is generic over the oscillator it mixes (`Osc`), so the
+//! same architecture runs with either oscillator in `crate::dsp::oscillator`.
 //!
-//! Parameters arrive through [`Oscillators::set_param`] and
-//! [`Oscillators::apply_params`]. They are stored as requested values and
-//! reach the audio on the next [`Oscillators::update_control`];
-//! [`Oscillators::render_audio`] then produces one sample per call.
+//! Parameters arrive through [`Rev2Engine::set_param`] and
+//! [`Rev2Engine::apply_params`]. They are stored as requested values and
+//! reach the audio on the next [`Rev2Engine::update_control`];
+//! [`Rev2Engine::render_audio`] then produces one sample per call.
 
-#[cfg(feature = "osc-wavetable")]
-use crate::dsp::oscillator::wavetable::Wavetable;
+#[cfg(feature = "engine-measured-rev2")]
+use crate::dsp::MeasuredOscillator;
 use crate::{
     ParamId, REV2_SHAPE_MOD_CENTER,
     dsp::{
@@ -36,7 +36,7 @@ const OSC1_SEED_ROLE: usize = 0;
 const OSC2_SEED_ROLE: usize = 1;
 const NOISE_SEED_ROLE: usize = 2;
 
-trait VoiceOscillatorSource {
+trait EngineOscillator {
     fn set_waveform(&mut self, waveform: Waveform);
     fn set_shape_lanes(&mut self, shape: VoicesVecF32);
     fn set_enabled(&mut self, enabled: bool);
@@ -50,9 +50,9 @@ trait VoiceOscillatorSource {
     fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep<BLOCK_REGISTERS>;
 }
 
-macro_rules! impl_voice_oscillator_source {
+macro_rules! impl_engine_oscillator {
     ($source:ty) => {
-        impl VoiceOscillatorSource for $source {
+        impl EngineOscillator for $source {
             fn set_waveform(&mut self, waveform: Waveform) {
                 self.set_waveform(waveform);
             }
@@ -107,9 +107,9 @@ macro_rules! impl_voice_oscillator_source {
     };
 }
 
-impl_voice_oscillator_source!(AnalogOscillator<BLOCK_REGISTERS>);
-#[cfg(feature = "osc-wavetable")]
-impl_voice_oscillator_source!(Wavetable<BLOCK_REGISTERS>);
+impl_engine_oscillator!(AnalogOscillator<BLOCK_REGISTERS>);
+#[cfg(feature = "engine-measured-rev2")]
+impl_engine_oscillator!(MeasuredOscillator<BLOCK_REGISTERS>);
 
 /// Oscillator section for one voice block: two analog oscillators, sub, and noise.
 ///
@@ -117,9 +117,9 @@ impl_voice_oscillator_source!(Wavetable<BLOCK_REGISTERS>);
 /// the fields around it; without this, changes elsewhere in the voice move
 /// render time by up to about one percent on desktop.
 #[repr(align(64))]
-pub struct Oscillators<Source = AnalogOscillator<BLOCK_REGISTERS>> {
-    osc1: Source,
-    osc2: Source,
+pub struct Rev2Engine<Osc = AnalogOscillator<BLOCK_REGISTERS>> {
+    osc1: Osc,
+    osc2: Osc,
     sub_osc: AnalogSubOscillator<BLOCK_REGISTERS>,
     noise: WhiteNoise<BLOCK_REGISTERS>,
     requested: RequestedParams,
@@ -129,7 +129,7 @@ pub struct Oscillators<Source = AnalogOscillator<BLOCK_REGISTERS>> {
     keyboard_semitones: KeyboardSemitones,
 }
 
-impl Oscillators<AnalogOscillator<BLOCK_REGISTERS>> {
+impl Rev2Engine<AnalogOscillator<BLOCK_REGISTERS>> {
     #[cfg(test)]
     pub fn new(sample_rate: f32) -> Self {
         Self::new_seeded(sample_rate, 0)
@@ -150,34 +150,34 @@ impl Oscillators<AnalogOscillator<BLOCK_REGISTERS>> {
     }
 }
 
-#[cfg(feature = "osc-wavetable")]
-impl Oscillators<Wavetable<BLOCK_REGISTERS>> {
-    pub fn new_wavetable_seeded(
+#[cfg(feature = "engine-measured-rev2")]
+impl Rev2Engine<MeasuredOscillator<BLOCK_REGISTERS>> {
+    pub fn new_measured_seeded(
         sample_rate: f32,
-        bank: crate::dsp::WavetableBank,
+        bank: crate::dsp::MeasuredBank,
         block_index: usize,
     ) -> Self {
         let first_voice = block_index * VOICES_PER_BLOCK;
         Self::with_sources(
-            Wavetable::new_seeded(bank, sample_rate, first_voice, OSC1_SEED_ROLE),
-            Wavetable::new_seeded(bank, sample_rate, first_voice, OSC2_SEED_ROLE),
+            MeasuredOscillator::new_seeded(bank, sample_rate, first_voice, OSC1_SEED_ROLE),
+            MeasuredOscillator::new_seeded(bank, sample_rate, first_voice, OSC2_SEED_ROLE),
             WhiteNoise::new_seeded(first_voice, NOISE_SEED_ROLE),
         )
     }
 
-    pub fn set_wavetable_bank(&mut self, bank: crate::dsp::WavetableBank) {
+    pub fn set_measured_bank(&mut self, bank: crate::dsp::MeasuredBank) {
         self.osc1.set_bank(bank);
         self.osc2.set_bank(bank);
     }
 
-    pub(crate) fn wavetable_support_status(&self) -> crate::dsp::WavetableSupportStatus {
+    pub(crate) fn measured_support_status(&self) -> crate::dsp::MeasuredSupportStatus {
         self.osc1.support_status()
     }
 }
 
 #[allow(private_bounds)]
-impl<Source: VoiceOscillatorSource> Oscillators<Source> {
-    fn with_sources(osc1: Source, osc2: Source, noise: WhiteNoise<BLOCK_REGISTERS>) -> Self {
+impl<Osc: EngineOscillator> Rev2Engine<Osc> {
+    fn with_sources(osc1: Osc, osc2: Osc, noise: WhiteNoise<BLOCK_REGISTERS>) -> Self {
         let mut oscillators = Self {
             osc1,
             osc2,
@@ -208,10 +208,10 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     /// Dormant engines intentionally do not render, so their phase remains their
     /// own, but they must resume at the currently audible pitch rather than at
     /// stale note state.
-    #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
-    pub(crate) fn synchronize_runtime_from<OtherSource: VoiceOscillatorSource>(
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+    pub(crate) fn synchronize_runtime_from<OtherSource: EngineOscillator>(
         &mut self,
-        other: &Oscillators<OtherSource>,
+        other: &Rev2Engine<OtherSource>,
     ) {
         self.keyboard_semitones = other.keyboard_semitones;
         self.dirty = DirtyFlags::all();
@@ -578,7 +578,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     }
 
     /// Renders using only applied controls and audio-rate source state.
-    pub fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorsOutput {
+    pub fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> SourceOutput {
         let osc2_step = self.osc2.render_audio(ctx);
         if self.applied.sync_enabled {
             self.osc1
@@ -600,7 +600,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
 
         crate::profiler_end!(ctx, RenderStage::OscillatorMix);
-        OscillatorsOutput {
+        SourceOutput {
             osc1,
             osc2,
             sub,
@@ -636,7 +636,7 @@ fn osc_mix_to_gains(mix: f32) -> (f32, f32) {
     (1.0 - osc2, osc2)
 }
 
-/// Per-lane modulation offsets applied before the oscillator section renders.
+/// Per-lane modulation offsets applied before the engine renders.
 #[derive(Clone, Copy, PartialEq)]
 pub struct OscillatorModulation {
     /// Additive normalized slop modulation, resolved against the requested base amount.
@@ -670,7 +670,7 @@ impl Default for OscillatorModulation {
 }
 
 /// Raw per-oscillator outputs and the mixed audio bus for one sample step.
-pub struct OscillatorsOutput {
+pub struct SourceOutput {
     pub osc1: VoicesVecF32,
     pub osc2: VoicesVecF32,
     pub sub: VoicesVecF32,
@@ -680,7 +680,7 @@ pub struct OscillatorsOutput {
     pub audio_source_active: bool,
 }
 
-/// LayerPatch-level settings for the full oscillator section.
+/// LayerPatch-level settings for the full Rev2 engine.
 #[derive(Debug, Clone)]
 pub(crate) struct RequestedParams {
     pub osc1: OscillatorParams,
@@ -804,17 +804,14 @@ impl DirtyFlags {
 
 #[cfg(test)]
 mod tests {
-    use super::{OscillatorModulation, Oscillators, Waveform, osc_mix_to_gains};
+    use super::{OscillatorModulation, Rev2Engine, Waveform, osc_mix_to_gains};
     use crate::tuning::midi_to_hz;
     use crate::voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32};
     use crate::{GlideMode, voice::keyboard_pitch::KeyboardPitch};
 
     const SAMPLE_RATE: f32 = 44_100.0;
 
-    fn next(
-        oscillators: &mut Oscillators,
-        modulation: OscillatorModulation,
-    ) -> super::OscillatorsOutput {
+    fn next(oscillators: &mut Rev2Engine, modulation: OscillatorModulation) -> super::SourceOutput {
         let mut ctx = crate::create_render_context!();
         {
             oscillators.update_control(None, &modulation, &mut ctx);
@@ -822,7 +819,7 @@ mod tests {
         }
     }
 
-    fn settle(oscillators: &mut Oscillators, frames: usize) {
+    fn settle(oscillators: &mut Rev2Engine, frames: usize) {
         for _ in 0..frames {
             next(oscillators, OscillatorModulation::default());
         }
@@ -830,7 +827,7 @@ mod tests {
 
     #[test]
     fn between_tick_parameter_edits_wait_for_the_next_control_update() {
-        let mut section = Oscillators::new(48_000.0);
+        let mut section = Rev2Engine::new(48_000.0);
         section.set_osc1_enabled(false);
         let mut ctx = crate::create_render_context!();
         for sample in 0..12 {
@@ -853,7 +850,7 @@ mod tests {
 
     #[test]
     fn base_shape_edit_preserves_held_external_modulation() {
-        let mut section = Oscillators::new(48_000.0);
+        let mut section = Rev2Engine::new(48_000.0);
         let modulation = OscillatorModulation {
             osc1_shape: VoicesVecF32::splat(0.2),
             ..Default::default()
@@ -863,7 +860,7 @@ mod tests {
         section.update_control(None, &modulation, &mut ctx);
         section.set_osc1_shape_mod(0.6);
         section.update_control(None, &modulation, &mut ctx);
-        let mut expected = Oscillators::new(48_000.0);
+        let mut expected = Rev2Engine::new(48_000.0);
         expected.set_osc1_shape_mod(0.8);
         expected.update_control(None, &OscillatorModulation::default(), &mut ctx);
         for _ in 0..256 {
@@ -877,8 +874,8 @@ mod tests {
     #[test]
     fn note_reset_off_advances_phase_before_first_note() {
         let frequency = VoicesVecF32::splat(midi_to_hz(60));
-        let mut immediate = Oscillators::new(SAMPLE_RATE);
-        let mut delayed = Oscillators::new(SAMPLE_RATE);
+        let mut immediate = Rev2Engine::new(SAMPLE_RATE);
+        let mut delayed = Rev2Engine::new(SAMPLE_RATE);
         immediate.set_osc1_note_reset(false);
         delayed.set_osc1_note_reset(false);
 
@@ -901,8 +898,8 @@ mod tests {
     #[test]
     fn disabled_osc2_keeps_advancing_when_note_reset_is_off() {
         let frequency = VoicesVecF32::splat(220.0);
-        let mut audible = Oscillators::new(SAMPLE_RATE);
-        let mut muted = Oscillators::new(SAMPLE_RATE);
+        let mut audible = Rev2Engine::new(SAMPLE_RATE);
+        let mut muted = Rev2Engine::new(SAMPLE_RATE);
         for oscillators in [&mut audible, &mut muted] {
             oscillators.set_osc2_enabled(true);
             oscillators.set_osc2_note_reset(false);
@@ -928,7 +925,7 @@ mod tests {
 
     #[test]
     fn output_reports_whether_an_audio_source_drives_the_filter() {
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         assert!(next(&mut oscillators, OscillatorModulation::default()).audio_source_active);
 
         oscillators.set_mix(1.0);
@@ -952,7 +949,7 @@ mod tests {
         fn positive_ratio(shape_mod: f32) -> f32 {
             let frequency = VoicesVecF32::splat(110.0);
             let period = (SAMPLE_RATE / 110.0).round() as usize;
-            let mut oscillators = Oscillators::new(SAMPLE_RATE);
+            let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
             oscillators.set_osc1_waveform(Waveform::Pulse);
             oscillators.set_osc1_shape_mod(shape_mod);
             oscillators.set_note_frequency(frequency);
@@ -992,7 +989,7 @@ mod tests {
 
     #[test]
     fn default_has_osc2_disabled_and_osc1_only_mix() {
-        let oscillators = Oscillators::new(SAMPLE_RATE);
+        let oscillators = Rev2Engine::new(SAMPLE_RATE);
         let params = oscillators.params();
 
         assert!(params.osc1.enabled);
@@ -1003,7 +1000,7 @@ mod tests {
     #[test]
     fn mix_crossfade_routes_audio_between_oscillators() {
         let frequency = VoicesVecF32::splat(440.0);
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         oscillators.set_note_frequency(frequency);
         oscillators.set_sub_octave(0.0);
         oscillators.set_noise(0.0);
@@ -1045,7 +1042,7 @@ mod tests {
 
     #[test]
     fn keyboard_off_uses_key_off_ref_at_freq_home() {
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         oscillators.set_note_frequency(VoicesVecF32::splat(midi_to_hz(72)));
         oscillators.set_osc1_keyboard_on(false);
         {
@@ -1063,7 +1060,7 @@ mod tests {
 
     #[test]
     fn freq_home_with_key_on_tracks_played_note_at_concert_pitch() {
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         oscillators.set_osc1_frequency_semitones(24.0);
         oscillators.set_note_frequency(VoicesVecF32::splat(midi_to_hz(60)));
         {
@@ -1081,7 +1078,7 @@ mod tests {
 
     #[test]
     fn key_off_raw_zero_matches_rev2_sixteen_hz_floor() {
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         oscillators.set_osc1_frequency_semitones(0.0);
         oscillators.set_osc1_keyboard_on(false);
         {
@@ -1102,7 +1099,7 @@ mod tests {
         let frequency = VoicesVecF32::splat(midi_to_hz(60));
         let samples = 1_200;
 
-        let mut without_sync = Oscillators::new(SAMPLE_RATE);
+        let mut without_sync = Rev2Engine::new(SAMPLE_RATE);
         without_sync.set_osc2_enabled(true);
         without_sync.set_note_frequency(frequency);
         without_sync.set_osc1_frequency_semitones(48.0);
@@ -1110,7 +1107,7 @@ mod tests {
         without_sync.set_sync(false);
         let unsynced_gap = max_wrap_gap(&mut without_sync, samples);
 
-        let mut with_sync = Oscillators::new(SAMPLE_RATE);
+        let mut with_sync = Rev2Engine::new(SAMPLE_RATE);
         with_sync.set_osc2_enabled(true);
         with_sync.set_note_frequency(frequency);
         with_sync.set_osc1_frequency_semitones(48.0);
@@ -1129,13 +1126,13 @@ mod tests {
         let frequency = VoicesVecF32::splat(midi_to_hz(60));
         let samples = 400;
 
-        let mut reference = Oscillators::new(SAMPLE_RATE);
+        let mut reference = Rev2Engine::new(SAMPLE_RATE);
         reference.set_osc2_enabled(false);
         reference.set_note_frequency(frequency);
         reference.set_sync(false);
         let reference_gap = max_wrap_gap(&mut reference, samples);
 
-        let mut with_sync = Oscillators::new(SAMPLE_RATE);
+        let mut with_sync = Rev2Engine::new(SAMPLE_RATE);
         with_sync.set_osc2_enabled(false);
         with_sync.set_note_frequency(frequency);
         with_sync.set_sync(true);
@@ -1150,7 +1147,7 @@ mod tests {
     #[test]
     fn modulation_levels_affect_sub_noise_and_mix() {
         let frequency = VoicesVecF32::splat(220.0);
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         oscillators.set_note_frequency(frequency);
         oscillators.set_sub_octave(0.25);
         oscillators.set_noise(0.25);
@@ -1203,7 +1200,7 @@ mod tests {
     fn note_on_resets_sub_only_when_osc1_note_reset() {
         let frequency = VoicesVecF32::splat(220.0);
 
-        let mut reference = Oscillators::new(SAMPLE_RATE);
+        let mut reference = Rev2Engine::new(SAMPLE_RATE);
         reference.set_sub_octave(1.0);
         reference.set_note_frequency(frequency);
         reference.note_on(0, frequency);
@@ -1211,7 +1208,7 @@ mod tests {
             .sub
             .lane(0);
 
-        let mut with_reset = Oscillators::new(SAMPLE_RATE);
+        let mut with_reset = Rev2Engine::new(SAMPLE_RATE);
         with_reset.set_sub_octave(1.0);
         with_reset.set_note_frequency(frequency);
         with_reset.set_osc1_note_reset(true);
@@ -1222,7 +1219,7 @@ mod tests {
             .sub
             .lane(0);
 
-        let mut without_reset = Oscillators::new(SAMPLE_RATE);
+        let mut without_reset = Rev2Engine::new(SAMPLE_RATE);
         without_reset.set_sub_octave(1.0);
         without_reset.set_note_frequency(frequency);
         without_reset.set_osc1_note_reset(false);
@@ -1249,7 +1246,7 @@ mod tests {
         let period = (SAMPLE_RATE / 110.0).round() as usize;
 
         let positive_ratio = |shape_mod: f32, shape_modulation: f32| {
-            let mut oscillators = Oscillators::new(SAMPLE_RATE);
+            let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
             oscillators.set_osc1_waveform(Waveform::Pulse);
             oscillators.set_osc1_shape_mod(shape_mod);
             oscillators.set_note_frequency(frequency);
@@ -1279,7 +1276,7 @@ mod tests {
         );
     }
 
-    fn max_wrap_gap(oscillators: &mut Oscillators, samples: usize) -> usize {
+    fn max_wrap_gap(oscillators: &mut Rev2Engine, samples: usize) -> usize {
         let mut prev = 0.0f32;
         let mut gap = 0usize;
         let mut max_gap = 0usize;
@@ -1302,7 +1299,7 @@ mod tests {
 
     #[test]
     fn glide_actively_changes_oscillator_frequency_each_sample() {
-        let mut oscillators = Oscillators::new(44_100.0);
+        let mut oscillators = Rev2Engine::new(44_100.0);
         let mut pitch = KeyboardPitch::new(44_100.0);
         pitch.set_amount(0, 1.0);
         pitch.set_mode(GlideMode::FixedRate);
@@ -1317,7 +1314,7 @@ mod tests {
         // After one sample the frequency must change because the glide
         // increments the Q16.16 pitch tracker and update_control
         // recomputes the oscillator Hz.
-        let step = |oscillators: &mut Oscillators, pitch: &mut KeyboardPitch| {
+        let step = |oscillators: &mut Rev2Engine, pitch: &mut KeyboardPitch| {
             let keyboard = pitch.advance().then(|| pitch.semitones());
             let mut ctx = crate::create_render_context!();
             oscillators.update_control(keyboard, &OscillatorModulation::default(), &mut ctx);
@@ -1357,7 +1354,7 @@ mod tests {
             return;
         }
         let period = (SAMPLE_RATE / 110.0).round() as usize;
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         oscillators.set_osc1_waveform(Waveform::Pulse);
         oscillators.set_osc1_shape_mod(0.0);
         oscillators.set_note_frequency(VoicesVecF32::splat(110.0));
@@ -1389,7 +1386,7 @@ mod tests {
 
     #[test]
     fn slop_modulation_leaves_the_requested_base_untouched() {
-        let mut oscillators = Oscillators::new(SAMPLE_RATE);
+        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
         oscillators.set_slop(0.25);
         let modulation = OscillatorModulation {
             slop: VoicesVecF32::splat(0.5),
@@ -1401,8 +1398,8 @@ mod tests {
 
     #[test]
     fn oscillator_seed_roles_decorrelate_noise_across_blocks() {
-        let mut first = Oscillators::new_seeded(SAMPLE_RATE, 0);
-        let mut second = Oscillators::new_seeded(SAMPLE_RATE, 1);
+        let mut first = Rev2Engine::new_seeded(SAMPLE_RATE, 0);
+        let mut second = Rev2Engine::new_seeded(SAMPLE_RATE, 1);
         for oscillators in [&mut first, &mut second] {
             oscillators.set_noise(1.0);
         }

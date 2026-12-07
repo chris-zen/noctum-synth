@@ -46,7 +46,7 @@
 //! - [`patch`] — parameter bundles and LFO destinations
 
 #![no_std]
-#![cfg_attr(feature = "osc-wavetable", allow(long_running_const_eval))]
+#![cfg_attr(feature = "engine-measured-rev2", allow(long_running_const_eval))]
 
 #[cfg(not(any(
     all(feature = "wide-8", not(feature = "wide-4"), not(feature = "wide-1")),
@@ -58,9 +58,9 @@ compile_error!("Exactly one of the `wide-8`, `wide-4`, or `wide-1` features must
 #[cfg(all(feature = "voice-block-1", feature = "voice-block-4"))]
 compile_error!("At most one of the `voice-block-1` and `voice-block-4` features may be enabled.");
 
-#[cfg(not(any(feature = "osc-blep", feature = "osc-wavetable")))]
+#[cfg(not(any(feature = "engine-analog-rev2", feature = "engine-measured-rev2")))]
 compile_error!(
-    "At least one oscillator engine is required; enable `osc-blep`, `osc-wavetable`, or `osc-all`."
+    "At least one source engine is required; enable `engine-analog-rev2`, `engine-measured-rev2`, or `engine-all`."
 );
 
 pub(crate) mod arp;
@@ -83,7 +83,9 @@ pub mod tuning;
 pub mod voice;
 
 pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
-pub use dsp::WavetableSupportStatus;
+#[cfg(feature = "engine-measured-rev2")]
+pub use dsp::{MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE};
+pub use dsp::{MeasuredBankId, MeasuredSupportStatus};
 pub use effects::{EffectModulation, Effects};
 pub use engine::{
     EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
@@ -111,9 +113,7 @@ pub use voice::{
     BLOCK_REGISTERS, PerformanceModulation, VOICES_PER_BLOCK, VoiceBlock, VoiceDriver,
     VoicesArrayOf, VoicesVecF32, glide_seconds,
 };
-pub use voice::{BankId, OscillatorEngineType, OscillatorPreview};
-#[cfg(feature = "osc-wavetable")]
-pub use voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
+pub use voice::{OscillatorPreview, SourceEngineKind};
 
 use crate::{
     dsp::{FilterOversampling, FilterType},
@@ -569,12 +569,12 @@ pub enum ControlMessage {
     /// self-oscillation, distortion on loud patches. An instrument voicing,
     /// not part of the patch.
     SetFilterOutputSaturation(bool),
-    /// Selects the complete pre-filter oscillator engine outside patch state.
-    SetOscillatorEngine(OscillatorEngineType),
+    /// Selects the source engine outside patch state.
+    SetSourceEngine(SourceEngineKind),
     /// Selects the BLEP kernel without making it part of patch state.
     SetBlepMethod(dsp::BandlimitingMethod),
-    /// Selects a compiled wavetable bank without making it part of patch state.
-    SetWavetableBank(BankId),
+    /// Selects a compiled measured bank without making it part of patch state.
+    SetMeasuredBank(MeasuredBankId),
     NoteOn {
         note: u8,
         velocity: f32,

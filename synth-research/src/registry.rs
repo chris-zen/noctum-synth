@@ -8,12 +8,11 @@ use core::mem::size_of;
 
 use synth_core::{
     dsp::{
-        BandlimitingMethod, Waveform, WavetableBank,
+        BandlimitingMethod, MONOLOGUE_MEASURED_PROFILE, MeasuredBank, MeasuredOscillator,
+        PROPHET5_MEASURED_PROFILE, Waveform,
         oscillator::analog_oscillator::{AnalogOscillator, LaneMask},
-        oscillator::wavetable::Wavetable,
     },
     math::{WideF32, vector::Vectorised},
-    voice::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE},
 };
 
 /// One register of voices: the research sources render a single voice.
@@ -39,8 +38,8 @@ pub enum ResearchModelId {
     TableBlep,
     PolyBlep,
     Wavetable,
-    WavetableMonologue,
-    WavetableProphet5,
+    MeasuredMonologue,
+    MeasuredProphet5,
     TargetConditioned,
     TargetConditionedV2,
     GrayBoxSawCore,
@@ -54,8 +53,8 @@ impl ResearchModelId {
         Self::TableBlep,
         Self::PolyBlep,
         Self::Wavetable,
-        Self::WavetableMonologue,
-        Self::WavetableProphet5,
+        Self::MeasuredMonologue,
+        Self::MeasuredProphet5,
         Self::TargetConditioned,
         Self::TargetConditionedV2,
         Self::GrayBoxSawCore,
@@ -69,8 +68,8 @@ impl ResearchModelId {
             Self::TableBlep => "table-blep-v1",
             Self::PolyBlep => "polyblep-v1",
             Self::Wavetable => "wavetable-prototype-v1",
-            Self::WavetableMonologue => "korg-monologue-measured-wavetable-v1",
-            Self::WavetableProphet5 => "prophet5-wavetable-v1",
+            Self::MeasuredMonologue => "korg-monologue-measured-wavetable-v1",
+            Self::MeasuredProphet5 => "prophet5-wavetable-v1",
             Self::TargetConditioned => "target-conditioned-phase-filter-v1",
             Self::TargetConditionedV2 => "target-conditioned-phase-filter-v2",
             Self::GrayBoxSawCore => "korg-monologue-gray-box-saw-core-v1",
@@ -192,9 +191,9 @@ pub enum ResearchEvent {
 pub enum ResearchError {
     UnknownModel,
     MissingIdealWavetableBank,
-    MissingWavetableBank,
+    MissingMeasuredBank,
     UnexpectedIdealWavetableBank,
-    UnexpectedWavetableBank,
+    UnexpectedMeasuredBank,
     InvalidSampleRate,
     InvalidFrequency,
     InvalidShape,
@@ -283,7 +282,7 @@ enum RegisteredSource {
     TableBlep(AnalogOscillator<1>),
     PolyBlep(AnalogOscillator<1>),
     Wavetable(IdealWavetableOscillator),
-    PitchWavetable(Wavetable<1>),
+    Measured(MeasuredOscillator<1>),
     TargetConditioned(TargetConditionedOscillator),
     GrayBox(GrayBoxOscillator),
     NonlinearPhase(NonlinearPhaseOscillator),
@@ -298,7 +297,7 @@ pub struct RegisteredResearchModel {
     source: RegisteredSource,
     sample_rate_hz: f32,
     ideal_wavetable_bank: Option<IdealWavetableBank>,
-    wavetable_bank: Option<WavetableBank>,
+    measured_bank: Option<MeasuredBank>,
     configured_case: Option<ResearchRenderCase>,
     target_phase_amount: f32,
     target_filter_amount: f32,
@@ -315,8 +314,8 @@ macro_rules! with_source_mut {
                 $body
             }
             RegisteredSource::Wavetable($oscillator) => $body,
-            RegisteredSource::PitchWavetable(_) => {
-                unreachable!("pitch wavetable source uses its scalar adapter")
+            RegisteredSource::Measured(_) => {
+                unreachable!("measured source uses its scalar adapter")
             }
             RegisteredSource::TargetConditioned(_) => {
                 unreachable!("target-conditioned source uses its scalar adapter")
@@ -339,17 +338,17 @@ impl RegisteredResearchModel {
         id: ResearchModelId,
         sample_rate_hz: f32,
         ideal_wavetable_bank: Option<IdealWavetableBank>,
-        wavetable_bank: Option<WavetableBank>,
+        measured_bank: Option<MeasuredBank>,
     ) -> Result<RegisteredSource, ResearchError> {
         if id != ResearchModelId::Wavetable && ideal_wavetable_bank.is_some() {
             return Err(ResearchError::UnexpectedIdealWavetableBank);
         }
         if !matches!(
             id,
-            ResearchModelId::WavetableMonologue | ResearchModelId::WavetableProphet5
-        ) && wavetable_bank.is_some()
+            ResearchModelId::MeasuredMonologue | ResearchModelId::MeasuredProphet5
+        ) && measured_bank.is_some()
         {
-            return Err(ResearchError::UnexpectedWavetableBank);
+            return Err(ResearchError::UnexpectedMeasuredBank);
         }
         match id {
             ResearchModelId::Baseline => Ok(RegisteredSource::Baseline(
@@ -371,9 +370,9 @@ impl RegisteredResearchModel {
                     IdealWavetableOscillator::new_wavetable(sample_rate_hz, bank),
                 ))
             }
-            ResearchModelId::WavetableMonologue | ResearchModelId::WavetableProphet5 => {
-                let bank = wavetable_bank.ok_or(ResearchError::MissingWavetableBank)?;
-                Ok(RegisteredSource::PitchWavetable(Wavetable::new_seeded(
+            ResearchModelId::MeasuredMonologue | ResearchModelId::MeasuredProphet5 => {
+                let bank = measured_bank.ok_or(ResearchError::MissingMeasuredBank)?;
+                Ok(RegisteredSource::Measured(MeasuredOscillator::new_seeded(
                     bank,
                     sample_rate_hz,
                     0,
@@ -407,7 +406,7 @@ impl RegisteredResearchModel {
             self.id,
             self.sample_rate_hz,
             self.ideal_wavetable_bank,
-            self.wavetable_bank,
+            self.measured_bank,
         )
         .expect("validated research model assets must remain available");
         self.apply_target_parameters();
@@ -470,7 +469,7 @@ impl RegisteredResearchModel {
         if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
             return oscillator.configure(case);
         }
-        if let RegisteredSource::PitchWavetable(oscillator) = &mut self.source {
+        if let RegisteredSource::Measured(oscillator) = &mut self.source {
             if case.sample_rate_hz < 43_200.0 {
                 return Err(ResearchError::UnsupportedEvent);
             }
@@ -534,7 +533,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
             oscillator.reset(reset_phase);
             return;
         }
-        if let RegisteredSource::PitchWavetable(oscillator) = &mut self.source {
+        if let RegisteredSource::Measured(oscillator) = &mut self.source {
             for lane in 0..WideF32::LANES {
                 oscillator.trigger_lane(lane, reset_phase);
             }
@@ -568,7 +567,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                         oscillator.set_frequency(frequency_hz)
                     }
                     RegisteredSource::LpBlit(oscillator) => oscillator.set_frequency(frequency_hz),
-                    RegisteredSource::PitchWavetable(oscillator) => {
+                    RegisteredSource::Measured(oscillator) => {
                         oscillator.set_frequency(RegF32::splat(frequency_hz));
                         let mut context = synth_core::create_render_context!();
                         oscillator.update_control(&mut context);
@@ -593,7 +592,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     RegisteredSource::TargetConditioned(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::NonlinearPhase(oscillator) => oscillator.set_shape(shape),
                     RegisteredSource::LpBlit(oscillator) => oscillator.set_shape(shape),
-                    RegisteredSource::PitchWavetable(oscillator) => {
+                    RegisteredSource::Measured(oscillator) => {
                         oscillator.set_shape_lanes(RegF32::splat(shape))
                     }
 
@@ -612,7 +611,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
                     RegisteredSource::TargetConditioned(oscillator) => {
                         oscillator.hard_sync(subsample_offset)
                     }
-                    RegisteredSource::PitchWavetable(oscillator) => {
+                    RegisteredSource::Measured(oscillator) => {
                         oscillator.hard_sync_reset(
                             LaneMask::from_fn(|_| true),
                             RegF32::splat(subsample_offset),
@@ -646,7 +645,7 @@ impl OscillatorResearchModel for RegisteredResearchModel {
         if let RegisteredSource::LpBlit(oscillator) = &mut self.source {
             return oscillator.next_sample();
         }
-        if let RegisteredSource::PitchWavetable(oscillator) = &mut self.source {
+        if let RegisteredSource::Measured(oscillator) = &mut self.source {
             let mut context = synth_core::create_render_context!();
             return {
                 oscillator.update_control(&mut context);
@@ -840,9 +839,9 @@ impl ResearchRegistry {
                 bounded_render_cost: true,
                 no_std_compatible: true,
             },
-            ResearchModelId::WavetableMonologue => ResearchModelDescriptor {
+            ResearchModelId::MeasuredMonologue => ResearchModelDescriptor {
                 id: id.as_str(),
-                name: "Wavetable (Monologue)",
+                name: "Measured (Monologue)",
                 revision: 1,
                 family: ResearchModelFamily::PhaseKernel,
                 capabilities: ResearchModelCapabilities {
@@ -851,16 +850,15 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: true,
-                mutable_state_bytes: size_of::<Wavetable<1>>(),
-                immutable_asset_bytes: MONOLOGUE_WAVETABLE_BANK_PROFILE.sample_count
-                    * size_of::<f32>(),
+                mutable_state_bytes: size_of::<MeasuredOscillator<1>>(),
+                immutable_asset_bytes: MONOLOGUE_MEASURED_PROFILE.sample_count * size_of::<f32>(),
                 latency_samples: 0,
                 bounded_render_cost: true,
                 no_std_compatible: true,
             },
-            ResearchModelId::WavetableProphet5 => ResearchModelDescriptor {
+            ResearchModelId::MeasuredProphet5 => ResearchModelDescriptor {
                 id: id.as_str(),
-                name: "Wavetable (Prophet-5 V)",
+                name: "Measured (Prophet-5 V)",
                 revision: 1,
                 family: ResearchModelFamily::PhaseKernel,
                 capabilities: ResearchModelCapabilities {
@@ -869,9 +867,8 @@ impl ResearchRegistry {
                     ..analysis_only_capabilities
                 },
                 requires_external_asset: true,
-                mutable_state_bytes: size_of::<Wavetable<1>>(),
-                immutable_asset_bytes: PROPHET5_WAVETABLE_BANK_PROFILE.sample_count
-                    * size_of::<f32>(),
+                mutable_state_bytes: size_of::<MeasuredOscillator<1>>(),
+                immutable_asset_bytes: PROPHET5_MEASURED_PROFILE.sample_count * size_of::<f32>(),
                 latency_samples: 0,
                 bounded_render_cost: true,
                 no_std_compatible: true,
@@ -1028,15 +1025,15 @@ impl ResearchRegistry {
                 KORG_MONOLOGUE_PHASE_FILTER_V2.target_id,
                 PROFILE_JSON_SHA256_V2,
             )),
-            ResearchModelId::WavetableMonologue => Some((
-                MONOLOGUE_WAVETABLE_BANK_PROFILE.id,
-                MONOLOGUE_WAVETABLE_BANK_PROFILE.target_id,
-                MONOLOGUE_WAVETABLE_BANK_PROFILE.manifest_sha256,
+            ResearchModelId::MeasuredMonologue => Some((
+                MONOLOGUE_MEASURED_PROFILE.id,
+                MONOLOGUE_MEASURED_PROFILE.target_id,
+                MONOLOGUE_MEASURED_PROFILE.manifest_sha256,
             )),
-            ResearchModelId::WavetableProphet5 => Some((
-                PROPHET5_WAVETABLE_BANK_PROFILE.id,
-                PROPHET5_WAVETABLE_BANK_PROFILE.target_id,
-                PROPHET5_WAVETABLE_BANK_PROFILE.manifest_sha256,
+            ResearchModelId::MeasuredProphet5 => Some((
+                PROPHET5_MEASURED_PROFILE.id,
+                PROPHET5_MEASURED_PROFILE.target_id,
+                PROPHET5_MEASURED_PROFILE.manifest_sha256,
             )),
             ResearchModelId::GrayBoxSawCore => Some((
                 KORG_MONOLOGUE_GRAY_BOX_V1.id,
@@ -1065,7 +1062,7 @@ impl ResearchRegistry {
             )?,
             sample_rate_hz,
             ideal_wavetable_bank,
-            wavetable_bank: None,
+            measured_bank: None,
             configured_case: None,
             target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,
             target_filter_amount: TARGET_CONDITIONED_PARAMETERS[1].default,
@@ -1075,24 +1072,24 @@ impl ResearchRegistry {
         })
     }
 
-    pub fn create_wavetable(
+    pub fn create_measured(
         sample_rate_hz: f32,
-        bank: WavetableBank,
+        bank: MeasuredBank,
     ) -> Result<RegisteredResearchModel, ResearchError> {
         if !sample_rate_hz.is_finite() || sample_rate_hz <= 0.0 {
             return Err(ResearchError::InvalidSampleRate);
         }
         let id = match bank.profile().id {
-            id if id == MONOLOGUE_WAVETABLE_BANK_PROFILE.id => ResearchModelId::WavetableMonologue,
-            id if id == PROPHET5_WAVETABLE_BANK_PROFILE.id => ResearchModelId::WavetableProphet5,
-            _ => return Err(ResearchError::MissingWavetableBank),
+            id if id == MONOLOGUE_MEASURED_PROFILE.id => ResearchModelId::MeasuredMonologue,
+            id if id == PROPHET5_MEASURED_PROFILE.id => ResearchModelId::MeasuredProphet5,
+            _ => return Err(ResearchError::MissingMeasuredBank),
         };
         Ok(RegisteredResearchModel {
             id,
             source: RegisteredResearchModel::create_source(id, sample_rate_hz, None, Some(bank))?,
             sample_rate_hz,
             ideal_wavetable_bank: None,
-            wavetable_bank: Some(bank),
+            measured_bank: Some(bank),
             configured_case: None,
             target_phase_amount: TARGET_CONDITIONED_PARAMETERS[0].default,
             target_filter_amount: TARGET_CONDITIONED_PARAMETERS[1].default,

@@ -8,7 +8,7 @@ use eframe::egui;
 use parking_lot::Mutex;
 
 use synth_core::{
-    BankId, LayerId, LayerTarget, OscillatorEngineType, Patch, SequencerFeedback,
+    LayerId, LayerTarget, MeasuredBankId, Patch, SequencerFeedback, SourceEngineKind,
     dsp::{BandlimitingMethod, FilterType},
 };
 
@@ -128,11 +128,10 @@ impl App {
 
         let mut patch_mgr = PatchManager::new();
         let mut params_state = ParamsState::default();
-        let (oscillator_engine, blep_method, wavetable_bank) =
-            restore_oscillator_selection(&config);
-        params_state.oscillator_engine = oscillator_engine;
+        let (source_engine, blep_method, measured_bank) = restore_oscillator_selection(&config);
+        params_state.source_engine = source_engine;
         params_state.blep_method = blep_method;
-        params_state.wavetable_bank = wavetable_bank;
+        params_state.measured_bank = measured_bank;
         let mut patch = Patch::default();
         if let Some((restored, loaded_name, baseline, save_name)) = patch_mgr.load_autosave() {
             patch_mgr.restore_autosave_metadata(loaded_name, baseline, save_name);
@@ -141,8 +140,8 @@ impl App {
         let muted = config.muted;
         engine.control.load_program_respecting_mute(&patch, muted);
         engine.control.set_blep_method(blep_method);
-        engine.control.set_wavetable_bank(wavetable_bank);
-        engine.control.set_oscillator_engine(oscillator_engine);
+        engine.control.set_measured_bank(measured_bank);
+        engine.control.set_source_engine(source_engine);
 
         let mut mcp = McpServerManager::new();
         if config.settings.mcp.enabled {
@@ -246,13 +245,13 @@ impl App {
                 .set_filter_type(*self.filter_type.lock());
             self.engine
                 .control
-                .set_oscillator_engine(self.params_state.oscillator_engine);
+                .set_source_engine(self.params_state.source_engine);
             self.engine
                 .control
                 .set_blep_method(self.params_state.blep_method);
             self.engine
                 .control
-                .set_wavetable_bank(self.params_state.wavetable_bank);
+                .set_measured_bank(self.params_state.measured_bank);
             self.engine
                 .control
                 .set_midi_clock_mode(self.config.settings.midi_clock_mode);
@@ -268,9 +267,8 @@ impl App {
         self.config.filter_type = *self.filter_type.lock();
         self.config.muted = self.muted;
         self.config.input_enabled = self.engine.control.input_enabled();
-        self.config.settings.oscillator_engine_id =
-            self.params_state.oscillator_engine.id().to_owned();
-        self.config.settings.wavetable_bank_id = self.params_state.wavetable_bank.id().to_owned();
+        self.config.settings.source_engine_id = self.params_state.source_engine.id().to_owned();
+        self.config.settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
         self.config.save();
         self.patch_mgr.save_program_autosave(&self.patch);
@@ -554,22 +552,22 @@ fn metrics_text(metrics: &AudioMetrics) -> String {
 
 fn restore_oscillator_selection(
     config: &Config,
-) -> (OscillatorEngineType, BandlimitingMethod, BankId) {
-    let engine = OscillatorEngineType::from_id(&config.settings.oscillator_engine_id)
-        .unwrap_or_else(|| {
-            let fallback = OscillatorEngineType::default_engine();
+) -> (SourceEngineKind, BandlimitingMethod, MeasuredBankId) {
+    let engine =
+        SourceEngineKind::from_id(&config.settings.source_engine_id).unwrap_or_else(|| {
+            let fallback = SourceEngineKind::default_engine();
             eprintln!(
                 "Unknown or unavailable oscillator engine {:?}; using {}",
-                config.settings.oscillator_engine_id,
+                config.settings.source_engine_id,
                 fallback.id()
             );
             fallback
         });
-    let bank = BankId::from_id(&config.settings.wavetable_bank_id).unwrap_or_else(|| {
-        let fallback = BankId::ALL[0].1;
+    let bank = MeasuredBankId::from_id(&config.settings.measured_bank_id).unwrap_or_else(|| {
+        let fallback = MeasuredBankId::ALL[0].1;
         eprintln!(
-            "Unknown wavetable bank {:?}; using {}",
-            config.settings.wavetable_bank_id,
+            "Unknown measured bank {:?}; using {}",
+            config.settings.measured_bank_id,
             fallback.id()
         );
         fallback

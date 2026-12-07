@@ -16,12 +16,11 @@ mod lanes;
 mod layer_engine;
 mod lfo;
 mod modulation;
-mod osc_engine;
-mod oscillators;
 mod pan;
 mod param_mod;
 mod shaper_control;
 mod shaper_stage;
+mod source;
 
 pub use block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32};
 pub use layer_engine::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion};
@@ -58,15 +57,19 @@ use param_mod::{
     EnvelopeTimeTarget, ParamBases, ParamModulation, PreviousParamSignals, ResolvedParams,
     is_modulatable_param, matrix_amount_slot,
 };
-use shaper_control::{ShaperControl, ShaperSignals};
-use shaper_stage::ShaperDrive;
+use shaper_control::{ShaperController, ShaperSignals};
+use shaper_stage::ShaperTerms;
 
 pub use keyboard_pitch::glide_seconds;
 pub use modulation::PatchModulation;
-pub use osc_engine::{BankId, OscillatorEngineType, OscillatorEngines, OscillatorPreview};
-#[cfg(feature = "osc-wavetable")]
-pub use osc_engine::{MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE};
-pub use oscillators::{OscillatorModulation, OscillatorParams, OscillatorsOutput};
+#[cfg(feature = "engine-analog-rev2")]
+pub use source::AnalogRev2Engine;
+#[cfg(feature = "engine-measured-rev2")]
+pub use source::MeasuredRev2Engine;
+pub use source::{
+    OscillatorModulation, OscillatorParams, OscillatorPreview, Rev2Engine, SourceEngineKind,
+    SourceEngineSlot, SourceOutput,
+};
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;
 const LFO_RATE_MOD_OCTAVES: f32 = 4.0;
@@ -281,11 +284,7 @@ impl VoiceBlock {
         self.stage.set_poles(patch.filter.poles);
     }
 
-    fn process_stage(
-        &mut self,
-        osc: &OscillatorsOutput,
-        ctx: &mut RenderContext<'_>,
-    ) -> (f32, f32) {
+    fn process_stage(&mut self, osc: &SourceOutput, ctx: &mut RenderContext<'_>) -> (f32, f32) {
         crate::profiler_begin!(ctx, RenderStage::Filter);
         let stereo = self.stage.process(osc, self.driver.shaper_drive());
         crate::profiler_end!(ctx, RenderStage::Filter);
@@ -310,15 +309,15 @@ impl DerefMut for VoiceBlock {
 /// Four-lane voice driver: oscillators, modulation, and shaper controls.
 ///
 /// Each lane can hold a separate note. Envelopes, LFOs, and the modulation matrix
-/// run at the control rate; oscillators render every sample from the held drive.
+/// run at the control rate; oscillators render every sample from the held control-rate terms.
 /// [`Self::shaper_controls`] exposes the filter/VCA/pan values that real
 /// filter and VCA circuits would consume.
 pub struct VoiceDriver {
     lanes: Lanes,
-    oscillators: OscillatorEngines,
+    source: SourceEngineSlot,
     pitch: KeyboardPitch,
     envelopes: VoiceEnvelopes,
-    shaper: ShaperControl,
+    shaper: ShaperController,
     aux: AuxEnv,
     aux_amount: WideParameterSmoother<BLOCK_REGISTERS>,
     lfos: [Lfo; LFO_COUNT],
@@ -349,10 +348,10 @@ impl VoiceDriver {
     pub(crate) fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         Self {
             lanes: Lanes::new(sample_rate),
-            oscillators: OscillatorEngines::new_seeded(sample_rate, block_index),
+            source: SourceEngineSlot::new_seeded(sample_rate, block_index),
             pitch: KeyboardPitch::new(sample_rate),
             envelopes: VoiceEnvelopes::new(sample_rate),
-            shaper: ShaperControl::new(sample_rate),
+            shaper: ShaperController::new(sample_rate),
             aux: AuxEnv::new(sample_rate),
             aux_amount: WideParameterSmoother::new(
                 0.0,
@@ -406,9 +405,9 @@ impl VoiceDriver {
         self.shaper.controls()
     }
 
-    /// Exact control-rate drive terms applied to every audio sample.
-    pub(crate) fn shaper_drive(&self) -> &ShaperDrive {
-        self.shaper.drive()
+    /// Exact control-rate terms applied to every audio sample.
+    pub(crate) fn shaper_drive(&self) -> &ShaperTerms {
+        self.shaper.terms()
     }
 
     /// Recomputes LFO engine rates after tempo or clock-division changes.
@@ -421,7 +420,7 @@ impl VoiceDriver {
     }
 
     fn sync_keyboard_pitch(&mut self) {
-        self.oscillators.set_keyboard_pitch(self.pitch.semitones());
+        self.source.set_keyboard_pitch(self.pitch.semitones());
     }
 
     fn lifecycle_shutdown_samples(&self) -> u32 {
@@ -489,7 +488,7 @@ impl VoiceDriver {
             .start_note
             .map(|start| f32::from(start) + tuning_cents[lane] / 100.0);
         self.pitch.note_on(lane, semitones, start, glide.enabled);
-        self.oscillators.trigger_note(lane, self.pitch.semitones());
+        self.source.trigger_note(lane, self.pitch.semitones());
     }
 
     /// Retriggers envelopes on a sounding lane and retunes with optional glide.
@@ -634,7 +633,7 @@ impl VoiceDriver {
         performance: PerformanceModulation,
         modulation: &PatchModulation,
         ctx: &mut RenderContext<'_>,
-    ) -> OscillatorsOutput {
+    ) -> SourceOutput {
         if self.control_stale || ctx.control_tick() {
             self.update_control(performance, modulation, ctx);
         }
@@ -761,7 +760,7 @@ impl VoiceDriver {
         crate::profiler_end!(ctx, RenderStage::EnvelopesAndModulation);
 
         let keyboard = self.pitch.advance().then(|| self.pitch.semitones());
-        self.oscillators
+        self.source
             .update_control(keyboard, &audio_modulation.oscillators, ctx);
 
         crate::profiler_begin!(ctx, RenderStage::AmplifierAndPan);
@@ -784,9 +783,9 @@ impl VoiceDriver {
     }
 
     /// Renders one oscillator sample from the held control state.
-    pub fn render_source(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorsOutput {
+    pub fn render_source(&mut self, ctx: &mut RenderContext<'_>) -> SourceOutput {
         crate::profiler_begin!(ctx, RenderStage::Oscillators);
-        let osc = self.oscillators.render_audio(ctx);
+        let osc = self.source.render_audio(ctx);
         crate::profiler_end!(ctx, RenderStage::Oscillators);
         osc
     }
@@ -1093,16 +1092,16 @@ impl VoiceDriver {
         self.sync_keyboard_pitch();
     }
 
-    pub fn set_oscillator_engine(&mut self, engine: OscillatorEngineType) {
-        self.oscillators.select(engine);
+    pub fn set_source_engine(&mut self, engine: SourceEngineKind) {
+        self.source.select(engine);
     }
 
     pub fn set_blep_method(&mut self, method: crate::dsp::BandlimitingMethod) {
-        self.oscillators.set_blep_method(method);
+        self.source.set_blep_method(method);
     }
 
-    pub fn set_wavetable_bank(&mut self, bank: BankId) {
-        self.oscillators.set_wavetable_bank(bank);
+    pub fn set_measured_bank(&mut self, bank: crate::MeasuredBankId) {
+        self.source.set_measured_bank(bank);
     }
 
     pub fn set_filter_cutoff(&mut self, cutoff: f32) {
@@ -1341,7 +1340,7 @@ impl VoiceDriver {
     pub(crate) fn apply_voice_patch(&mut self, patch: &LayerPatch) {
         self.param_bases = ParamBases::from_patch(patch);
         self.applied_params = self.param_bases.resolved();
-        self.oscillators.apply_params(patch);
+        self.source.apply_params(patch);
         self.pitch.apply_params(patch);
         self.sync_keyboard_pitch();
         self.shaper.apply_params(patch);
@@ -1381,7 +1380,7 @@ impl VoiceDriver {
             ParamId::AuxEgDecay => self.set_aux_decay(value),
             ParamId::AuxEgRelease => self.set_aux_release(value),
             ParamId::OscSlop | ParamId::AnalogDrift => {
-                self.oscillators.set_param(id, value);
+                self.source.set_param(id, value);
             }
             _ => return false,
         }
@@ -1395,10 +1394,10 @@ impl VoiceDriver {
         }
         if self.pitch.set_param(id, value) {
             self.sync_keyboard_pitch();
-            self.oscillators.set_param(id, value);
+            self.source.set_param(id, value);
             return;
         }
-        if self.oscillators.set_param(id, value)
+        if self.source.set_param(id, value)
             || self.envelopes.set_param(id, value)
             || self.shaper.set_param(id, value)
             || self.aux.set_param(id, value)
@@ -1537,8 +1536,8 @@ impl VoiceDriver {
         &self.lfos
     }
 
-    pub(crate) fn oscillators(&self) -> &OscillatorEngines {
-        &self.oscillators
+    pub(crate) fn source(&self) -> &SourceEngineSlot {
+        &self.source
     }
 
     fn effective_lfo_rate_hz(&self, index: usize) -> f32 {
@@ -2603,7 +2602,7 @@ mod tests {
             .position(|gate| *gate)
             .unwrap();
         let expected = crate::tuning::midi_to_hz(112);
-        let osc1_freq = block.oscillators().osc1_frequency_hz().lane(lane);
+        let osc1_freq = block.source().osc1_frequency_hz().lane(lane);
         assert_eq!(block.lanes().note(lane), 64);
         assert!(
             (osc1_freq - expected).abs() < 0.1,
@@ -2634,15 +2633,15 @@ mod tests {
             .position(|gate| *gate)
             .unwrap();
         assert!(
-            (block.oscillators().params().osc1.frequency_semitones - 120.0).abs() < f32::EPSILON,
+            (block.source().params().osc1.frequency_semitones - 120.0).abs() < f32::EPSILON,
             "osc1 frequency param should clamp to 120"
         );
         assert!(
-            (block.oscillators().params().osc1.fine_tune_cents - 50.0).abs() < f32::EPSILON,
+            (block.source().params().osc1.fine_tune_cents - 50.0).abs() < f32::EPSILON,
             "osc1 fine tune should clamp to +50 cents"
         );
         let expected = crate::tuning::midi_to_hz(120) * 2.0f32.powf(50.0 / 1200.0);
-        let osc1_freq = block.oscillators().osc1_frequency_hz().lane(lane);
+        let osc1_freq = block.source().osc1_frequency_hz().lane(lane);
 
         assert!(
             (osc1_freq - expected).abs() < 0.5,
@@ -2657,7 +2656,7 @@ mod tests {
         voices.handle_control(ControlMessage::edit_param(ParamId::Osc2Enabled, 1.0));
         voices.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.25));
 
-        let params = voices[0].oscillators.params();
+        let params = voices[0].source.params();
         assert_eq!(params.osc_mix, 0.25);
     }
 
@@ -2675,7 +2674,7 @@ mod tests {
         let stable_block = &stable[0];
         for lane in 0..VOICES_PER_BLOCK {
             let expected = crate::tuning::midi_to_hz(stable_block.lanes().notes_array()[lane]);
-            let freq = stable_block.oscillators().osc1_frequency_hz().lane(lane);
+            let freq = stable_block.source().osc1_frequency_hz().lane(lane);
             assert!(
                 (freq - expected).abs() < 0.1,
                 "slop 0 should not detune lane {lane}, got {freq}, expected {expected}"
@@ -2695,7 +2694,7 @@ mod tests {
         let sloppy_block = &sloppy[0];
         let offsets: VoicesArrayOf<f32> = core::array::from_fn(|lane| {
             let expected = crate::tuning::midi_to_hz(sloppy_block.lanes().notes_array()[lane]);
-            sloppy_block.oscillators().osc1_frequency_hz().lane(lane) - expected
+            sloppy_block.source().osc1_frequency_hz().lane(lane) - expected
         });
 
         assert!(
@@ -2720,7 +2719,7 @@ mod tests {
         let block = &voices[0];
         for lane in 0..VOICES_PER_BLOCK {
             let expected = crate::tuning::midi_to_hz(block.lanes().notes_array()[lane]);
-            let freq = block.oscillators().osc1_frequency_hz().lane(lane);
+            let freq = block.source().osc1_frequency_hz().lane(lane);
             assert!(
                 (freq - expected).abs() < 0.1,
                 "clearing slop should restore lane {lane}, got {freq}, expected {expected}"
@@ -2734,7 +2733,7 @@ mod tests {
         voices.handle_control(ControlMessage::edit_param(ParamId::Osc1NoteReset, 0.0));
         voices.handle_control(ControlMessage::edit_param(ParamId::Osc2NoteReset, 1.0));
 
-        let params = voices[0].oscillators.params();
+        let params = voices[0].source.params();
         assert!(!params.osc1.note_reset);
         assert!(params.osc2.note_reset);
     }
@@ -2744,7 +2743,7 @@ mod tests {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(ParamId::HardSync, 1.0));
 
-        assert!(voices[0].oscillators.params().sync);
+        assert!(voices[0].source.params().sync);
     }
 
     #[test]
@@ -2769,7 +2768,7 @@ mod tests {
         process_frames(&mut voices, 1_000);
 
         let block = &voices[0];
-        let freq = block.oscillators().osc1_frequency_hz().lane(0);
+        let freq = block.source().osc1_frequency_hz().lane(0);
         let expected = crate::tuning::midi_to_hz(72);
         assert!(
             (freq - expected).abs() < 5.0,

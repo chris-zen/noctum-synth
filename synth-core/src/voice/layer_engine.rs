@@ -112,9 +112,9 @@ impl<const PACKS: usize> VoicePool<PACKS> {
         }
     }
 
-    pub fn set_oscillator_engine(&mut self, engine: crate::OscillatorEngineType) {
+    pub fn set_source_engine(&mut self, engine: crate::SourceEngineKind) {
         for block in &mut self.blocks {
-            block.set_oscillator_engine(engine);
+            block.set_source_engine(engine);
         }
     }
 
@@ -124,9 +124,9 @@ impl<const PACKS: usize> VoicePool<PACKS> {
         }
     }
 
-    pub fn set_wavetable_bank(&mut self, bank: crate::BankId) {
+    pub fn set_measured_bank(&mut self, bank: crate::MeasuredBankId) {
         for block in &mut self.blocks {
-            block.set_wavetable_bank(bank);
+            block.set_measured_bank(bank);
         }
     }
 
@@ -358,9 +358,9 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             ControlMessage::SetMidiClockMode(_)
             | ControlMessage::SetMasterVolume(_)
             | ControlMessage::MidiRealtime(_) => {}
-            ControlMessage::SetOscillatorEngine(_)
+            ControlMessage::SetSourceEngine(_)
             | ControlMessage::SetBlepMethod(_)
-            | ControlMessage::SetWavetableBank(_) => {}
+            | ControlMessage::SetMeasuredBank(_) => {}
             ControlMessage::SetModulation {
                 route,
                 enabled,
@@ -1435,7 +1435,7 @@ mod test_support {
         pub(crate) fn update_oscillator_controls(&mut self) {
             let mut context = crate::create_render_context!();
             for block in self.pool.region_mut(self.layer.region) {
-                block.driver.oscillators.update_control(
+                block.driver.source.update_control(
                     None,
                     &crate::voice::OscillatorModulation::default(),
                     &mut context,
@@ -2333,7 +2333,7 @@ mod tests {
     ) -> f32 {
         voices.update_oscillator_controls();
         let (block, lane) = find_gated_note(voices, note).expect("note should be gated");
-        voices[block].oscillators().osc1_frequency_hz().lane(lane)
+        voices[block].source().osc1_frequency_hz().lane(lane)
     }
 
     #[test]
@@ -2485,7 +2485,7 @@ mod tests {
         assert!((tuning.iter().sum::<f32>()).abs() < 0.001);
         voices.update_oscillator_controls();
         let frequencies = voices[0]
-            .oscillators()
+            .source()
             .osc1_frequency_hz()
             .into_array::<{ VOICES_PER_BLOCK }>();
         let center = crate::tuning::midi_to_hz(60);
@@ -2748,7 +2748,7 @@ mod tests {
         }
         voices.update_oscillator_controls();
         let frequencies = voices[0]
-            .oscillators()
+            .source()
             .osc1_frequency_hz()
             .into_array::<{ VOICES_PER_BLOCK }>();
         let center = crate::tuning::midi_to_hz(60);
@@ -2789,13 +2789,13 @@ mod tests {
         process_frames(&mut voices, 8);
         let age = voices[0].lanes().age(0);
         let before = voices[0]
-            .oscillators()
+            .source()
             .osc1_frequency_hz()
             .into_array::<{ VOICES_PER_BLOCK }>();
         voices.handle_control(ControlMessage::edit_param(ParamId::UnisonDetune, 12.0));
         voices.update_oscillator_controls();
         let after = voices[0]
-            .oscillators()
+            .source()
             .osc1_frequency_hz()
             .into_array::<{ VOICES_PER_BLOCK }>();
         assert_eq!(voices[0].lanes().age(0), age);
@@ -2931,7 +2931,7 @@ mod tests {
 
         for lane in 0..4 {
             let expected = crate::tuning::midi_to_hz(block.lanes().notes_array()[lane]);
-            let osc1_freq = block.oscillators().osc1_frequency_hz().lane(lane);
+            let osc1_freq = block.source().osc1_frequency_hz().lane(lane);
             assert!(
                 (osc1_freq - expected).abs() < 0.1,
                 "lane {lane} should keep its own pitch, got {} expected {expected}",
@@ -2953,7 +2953,7 @@ mod tests {
 
         let expected = crate::tuning::midi_to_hz(62);
         let block = &voices[0];
-        let osc1 = block.oscillators().osc1_frequency_hz().lane(0);
+        let osc1 = block.source().osc1_frequency_hz().lane(0);
         assert!(
             (osc1 - expected).abs() < 0.1,
             "osc 1 was {osc1}, expected {expected}"
@@ -2980,7 +2980,7 @@ mod tests {
         render_once(&mut voices);
 
         let block = &voices[0];
-        let osc1 = block.oscillators().osc1_frequency_hz().lane(0);
+        let osc1 = block.source().osc1_frequency_hz().lane(0);
         let matrix_semitones = 0.5 * crate::midi::prophet::MATRIX_OSC_FREQ_SEMITONES_AT_FULL;
         let expected_osc1 =
             crate::tuning::midi_to_hz(60) * F32((2.0 + matrix_semitones) / 12.0).exp2().as_f32();
@@ -4014,13 +4014,13 @@ mod tests {
             note: 60,
             velocity: 1.0,
         });
-        let before = voices[0].oscillators().osc1_frequency_hz().lane(0);
+        let before = voices[0].source().osc1_frequency_hz().lane(0);
 
         voices.handle_control(ControlMessage::NoteOn {
             note: 72,
             velocity: 1.0,
         });
-        let start = voices[0].oscillators().osc1_frequency_hz().lane(0);
+        let start = voices[0].source().osc1_frequency_hz().lane(0);
         assert!(
             (start - before).abs() < 0.1,
             "glide should start from current pitch; before={before}, start={start}"
@@ -4033,18 +4033,18 @@ mod tests {
         for _ in 0..32 {
             process_frames(&mut voices, 1);
         }
-        let progressing = voices[0].oscillators().osc1_frequency_hz().lane(0);
+        let progressing = voices[0].source().osc1_frequency_hz().lane(0);
         assert!(progressing > start);
         assert!(progressing < before * 2.0);
 
         for _ in 0..48_000 {
             process_frames(&mut voices, 1);
         }
-        let pre = voices[0].oscillators().osc1_frequency_hz().lane(0);
+        let pre = voices[0].source().osc1_frequency_hz().lane(0);
         for _ in 0..1_000 {
             process_frames(&mut voices, 1);
         }
-        let post = voices[0].oscillators().osc1_frequency_hz().lane(0);
+        let post = voices[0].source().osc1_frequency_hz().lane(0);
         assert!(
             (post - pre).abs() / pre < 1.0e-6,
             "frequency should be stable after glide completes; pre {pre}, post {post}"

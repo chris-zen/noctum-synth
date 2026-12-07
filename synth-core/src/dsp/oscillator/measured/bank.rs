@@ -1,23 +1,23 @@
-//! External pitch-conditioned, multirate wavetable bank and scalar oscillator.
+//! External pitch-conditioned, multirate measured bank and scalar oscillator.
 
 use crate::{
     dsp::{
-        Waveform, WavetableSupportStatus,
+        MeasuredSupportStatus, Waveform,
         oscillator::analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH},
     },
     math::F32,
 };
 
-pub const WAVETABLE_WAVEFORMS: usize = 3;
-pub const WAVETABLE_MIP_COUNT: usize = 33;
-pub const WAVETABLE_MAX_HARMONIC: usize = 1023;
-pub const WAVETABLE_MIP_HARMONIC_LIMITS: [u16; WAVETABLE_MIP_COUNT] = [
+pub const MEASURED_WAVEFORMS: usize = 3;
+pub const MEASURED_MIP_COUNT: usize = 33;
+pub const MEASURED_MAX_HARMONIC: usize = 1023;
+pub const MEASURED_MIP_HARMONIC_LIMITS: [u16; MEASURED_MIP_COUNT] = [
     1023, 860, 723, 607, 510, 428, 359, 301, 253, 212, 178, 149, 125, 105, 88, 73, 61, 51, 42, 35,
     29, 24, 20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1,
 ];
 
 #[derive(Clone, Copy, Debug)]
-pub struct WavetableProfile {
+pub struct MeasuredProfile {
     pub id: &'static str,
     pub target_id: &'static str,
     pub manifest_sha256: &'static str,
@@ -42,7 +42,7 @@ pub struct WavetableProfile {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WavetableBankError {
+pub enum MeasuredBankError {
     WrongSampleCount { expected: usize, actual: usize },
     NonFinite,
     ChecksumMismatch { expected: u32, actual: u32 },
@@ -50,51 +50,51 @@ pub enum WavetableBankError {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct WavetableBankReport {
+pub struct MeasuredBankReport {
     pub samples: u32,
     pub bytes: u32,
     pub checksum: u32,
 }
 
 #[derive(Clone, Copy)]
-pub struct WavetableBank {
+pub struct MeasuredBank {
     samples: &'static [f32],
-    profile: &'static WavetableProfile,
+    profile: &'static MeasuredProfile,
 }
 
-impl WavetableBank {
+impl MeasuredBank {
     pub(crate) fn same_storage(self, other: Self) -> bool {
         core::ptr::eq(self.samples, other.samples) && core::ptr::eq(self.profile, other.profile)
     }
 
     pub(crate) const fn from_compiled(
         samples: &'static [f32],
-        profile: &'static WavetableProfile,
+        profile: &'static MeasuredProfile,
     ) -> Self {
         assert!(samples.len() == profile.sample_count);
-        assert!(profile.sample_count == WAVETABLE_WAVEFORMS * profile.samples_per_waveform);
+        assert!(profile.sample_count == MEASURED_WAVEFORMS * profile.samples_per_waveform);
         Self { samples, profile }
     }
 
     pub fn new(
         samples: &'static [f32],
-        profile: &'static WavetableProfile,
-    ) -> Result<Self, WavetableBankError> {
+        profile: &'static MeasuredProfile,
+    ) -> Result<Self, MeasuredBankError> {
         if !profile_is_valid(profile) {
-            return Err(WavetableBankError::InvalidProfile);
+            return Err(MeasuredBankError::InvalidProfile);
         }
         if samples.len() != profile.sample_count {
-            return Err(WavetableBankError::WrongSampleCount {
+            return Err(MeasuredBankError::WrongSampleCount {
                 expected: profile.sample_count,
                 actual: samples.len(),
             });
         }
         if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err(WavetableBankError::NonFinite);
+            return Err(MeasuredBankError::NonFinite);
         }
         let actual = fnv1a_samples(samples);
         if actual != profile.fnv1a32 {
-            return Err(WavetableBankError::ChecksumMismatch {
+            return Err(MeasuredBankError::ChecksumMismatch {
                 expected: profile.fnv1a32,
                 actual,
             });
@@ -102,12 +102,12 @@ impl WavetableBank {
         Ok(Self { samples, profile })
     }
 
-    pub fn profile(self) -> &'static WavetableProfile {
+    pub fn profile(self) -> &'static MeasuredProfile {
         self.profile
     }
 
-    pub fn report(self) -> WavetableBankReport {
-        WavetableBankReport {
+    pub fn report(self) -> MeasuredBankReport {
+        MeasuredBankReport {
             samples: self.samples.len() as u32,
             bytes: core::mem::size_of_val(self.samples) as u32,
             checksum: fnv1a_samples(self.samples),
@@ -117,7 +117,7 @@ impl WavetableBank {
     #[cfg(test)]
     pub(crate) fn new_unchecked_for_test(
         samples: &'static [f32],
-        profile: &'static WavetableProfile,
+        profile: &'static MeasuredProfile,
     ) -> Self {
         assert_eq!(samples.len(), profile.sample_count);
         Self { samples, profile }
@@ -158,10 +158,10 @@ struct MipSelection {
     richer_amount: f32,
 }
 
-include!(concat!(env!("OUT_DIR"), "/wavetable_mip_lookup.rs"));
+include!(concat!(env!("OUT_DIR"), "/measured_mip_lookup.rs"));
 
-pub(crate) struct WavetableTableOscillator {
-    bank: WavetableBank,
+pub(crate) struct MeasuredTableOscillator {
+    bank: MeasuredBank,
     sample_rate_hz: f32,
     frequency_hz: f32,
     phase_increment: f32,
@@ -171,14 +171,14 @@ pub(crate) struct WavetableTableOscillator {
     upper_pitch: usize,
     pitch_amount: f32,
     mip: MipSelection,
-    status: WavetableSupportStatus,
+    status: MeasuredSupportStatus,
     measured_amount: f32,
     #[cfg(test)]
     pitch_grid_refreshes: usize,
 }
 
-impl WavetableTableOscillator {
-    pub(crate) fn new(bank: WavetableBank, sample_rate_hz: f32) -> Self {
+impl MeasuredTableOscillator {
+    pub(crate) fn new(bank: MeasuredBank, sample_rate_hz: f32) -> Self {
         let mut result = Self {
             bank,
             sample_rate_hz,
@@ -189,8 +189,8 @@ impl WavetableTableOscillator {
             lower_pitch: 0,
             upper_pitch: 0,
             pitch_amount: 0.0,
-            mip: MIP_SELECTION_LOOKUP[WAVETABLE_MAX_HARMONIC],
-            status: WavetableSupportStatus::Measured,
+            mip: MIP_SELECTION_LOOKUP[MEASURED_MAX_HARMONIC],
+            status: MeasuredSupportStatus::Measured,
             measured_amount: 1.0,
             #[cfg(test)]
             pitch_grid_refreshes: 0,
@@ -205,7 +205,7 @@ impl WavetableTableOscillator {
         }
     }
 
-    pub(crate) fn set_bank(&mut self, bank: WavetableBank) {
+    pub(crate) fn set_bank(&mut self, bank: MeasuredBank) {
         self.bank = bank;
         self.refresh_frequency_state(true);
     }
@@ -236,7 +236,7 @@ impl WavetableTableOscillator {
         true
     }
 
-    pub(crate) fn set_frequency_live(&mut self, frequency_hz: f32) -> WavetableSupportStatus {
+    pub(crate) fn set_frequency_live(&mut self, frequency_hz: f32) -> MeasuredSupportStatus {
         self.set_frequency_live_control_rate(frequency_hz, true)
     }
 
@@ -244,7 +244,7 @@ impl WavetableTableOscillator {
         &mut self,
         frequency_hz: f32,
         refresh_pitch_grid: bool,
-    ) -> WavetableSupportStatus {
+    ) -> MeasuredSupportStatus {
         self.frequency_hz = frequency_hz;
         self.phase_increment = frequency_hz / self.sample_rate_hz;
         self.refresh_frequency_state(refresh_pitch_grid);
@@ -345,8 +345,8 @@ impl WavetableTableOscillator {
     fn refresh_frequency_state(&mut self, refresh_pitch_grid: bool) {
         self.status = self.calculate_support_status();
         self.measured_amount = match self.status {
-            WavetableSupportStatus::Measured => 1.0,
-            WavetableSupportStatus::TransitionToFallback => {
+            MeasuredSupportStatus::Measured => 1.0,
+            MeasuredSupportStatus::TransitionToFallback => {
                 let maximum = self.maximum_frequency();
                 1.0 - 12.0 * libm::log2f(self.frequency_hz / maximum)
             }
@@ -357,7 +357,7 @@ impl WavetableTableOscillator {
             if !self.bank.profile.mip_harmonic_limits.is_empty() {
                 let safe_harmonics =
                     F32(0.45 / self.phase_increment).floor().as_f32().max(0.0) as usize;
-                self.mip = MIP_SELECTION_LOOKUP[safe_harmonics.min(WAVETABLE_MAX_HARMONIC)];
+                self.mip = MIP_SELECTION_LOOKUP[safe_harmonics.min(MEASURED_MAX_HARMONIC)];
             } else {
                 self.mip = MipSelection {
                     richer: 0,
@@ -371,30 +371,30 @@ impl WavetableTableOscillator {
         }
     }
 
-    fn calculate_support_status(&self) -> WavetableSupportStatus {
+    fn calculate_support_status(&self) -> MeasuredSupportStatus {
         if !self.sample_rate_hz.is_finite()
             || self.sample_rate_hz <= 0.0
             || !self.frequency_hz.is_finite()
             || self.frequency_hz <= 0.0
             || !self.phase_increment.is_finite()
         {
-            return WavetableSupportStatus::InvalidFrequency;
+            return MeasuredSupportStatus::InvalidFrequency;
         }
         if self.bank.profile.mip_harmonic_limits.is_empty()
             && self.sample_rate_hz < self.bank.profile.legacy_reference_sample_rate_hz * 0.90
         {
-            return WavetableSupportStatus::UnsupportedPlaybackRate;
+            return MeasuredSupportStatus::UnsupportedPlaybackRate;
         }
         if self.phase_increment > 0.45 {
-            return WavetableSupportStatus::FundamentalAboveNyquistGuard;
+            return MeasuredSupportStatus::FundamentalAboveNyquistGuard;
         }
         let maximum = self.maximum_frequency();
         if self.frequency_hz <= maximum {
-            WavetableSupportStatus::Measured
+            MeasuredSupportStatus::Measured
         } else if self.frequency_hz < maximum * libm::exp2f(1.0 / 12.0) {
-            WavetableSupportStatus::TransitionToFallback
+            MeasuredSupportStatus::TransitionToFallback
         } else {
-            WavetableSupportStatus::AboveCapturedRange
+            MeasuredSupportStatus::AboveCapturedRange
         }
     }
 
@@ -441,12 +441,12 @@ impl WavetableTableOscillator {
     }
 }
 
-fn profile_is_valid(profile: &WavetableProfile) -> bool {
+fn profile_is_valid(profile: &MeasuredProfile) -> bool {
     let pitch_count = profile.saw_hz.len();
     if pitch_count == 0
         || pitch_count != profile.triangle_hz.len()
         || pitch_count != profile.pulse_hz.len()
-        || profile.sample_count != WAVETABLE_WAVEFORMS * profile.samples_per_waveform
+        || profile.sample_count != MEASURED_WAVEFORMS * profile.samples_per_waveform
         || !profile.source_sample_rate_hz.is_finite()
         || profile.source_sample_rate_hz <= 0.0
     {
@@ -462,9 +462,9 @@ fn profile_is_valid(profile: &WavetableProfile) -> bool {
             && profile.legacy_reference_sample_rate_hz > 0.0
             && profile.samples_per_waveform == pitch_count * profile.legacy_table_length;
     }
-    if profile.mip_harmonic_limits.len() != WAVETABLE_MIP_COUNT
-        || profile.mip_table_lengths.len() != WAVETABLE_MIP_COUNT
-        || profile.mip_offsets.len() != WAVETABLE_MIP_COUNT
+    if profile.mip_harmonic_limits.len() != MEASURED_MIP_COUNT
+        || profile.mip_table_lengths.len() != MEASURED_MIP_COUNT
+        || profile.mip_offsets.len() != MEASURED_MIP_COUNT
         || profile.legacy_table_length != 0
         || profile.legacy_reference_sample_rate_hz != 0.0
     {
@@ -473,10 +473,10 @@ fn profile_is_valid(profile: &WavetableProfile) -> bool {
     let mut expected_offset = 0usize;
     let mut previous_limit = u16::MAX;
     #[allow(clippy::needless_range_loop)]
-    for mip in 0..WAVETABLE_MIP_COUNT {
+    for mip in 0..MEASURED_MIP_COUNT {
         let limit = profile.mip_harmonic_limits[mip];
         let length = usize::from(profile.mip_table_lengths[mip]);
-        if limit != WAVETABLE_MIP_HARMONIC_LIMITS[mip]
+        if limit != MEASURED_MIP_HARMONIC_LIMITS[mip]
             || limit >= previous_limit
             || !length.is_power_of_two()
             || length < 256
@@ -516,22 +516,22 @@ mod tests {
     use super::*;
 
     const PITCHES: [f32; 2] = [110.0, 220.0];
-    const LIMITS: [u16; WAVETABLE_MIP_COUNT] = [
+    const LIMITS: [u16; MEASURED_MIP_COUNT] = [
         1023, 860, 723, 607, 510, 428, 359, 301, 253, 212, 178, 149, 125, 105, 88, 73, 61, 51, 42,
         35, 29, 24, 20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1,
     ];
-    const LENGTHS: [u16; WAVETABLE_MIP_COUNT] = [
+    const LENGTHS: [u16; MEASURED_MIP_COUNT] = [
         2048, 2048, 2048, 2048, 1024, 1024, 1024, 1024, 512, 512, 512, 512, 512, 512, 512, 512,
         256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256, 256,
     ];
-    const OFFSETS: [u32; WAVETABLE_MIP_COUNT] = mip_offsets();
+    const OFFSETS: [u32; MEASURED_MIP_COUNT] = mip_offsets();
     const SAMPLES_PER_WAVEFORM: usize = samples_per_waveform();
-    static PROFILE: WavetableProfile = WavetableProfile {
+    static PROFILE: MeasuredProfile = MeasuredProfile {
         id: "test-v2",
         target_id: "test",
         manifest_sha256: "",
         fnv1a32: 0,
-        sample_count: WAVETABLE_WAVEFORMS * SAMPLES_PER_WAVEFORM,
+        sample_count: MEASURED_WAVEFORMS * SAMPLES_PER_WAVEFORM,
         samples_per_waveform: SAMPLES_PER_WAVEFORM,
         source_sample_rate_hz: 96_000.0,
         mip_harmonic_limits: &LIMITS,
@@ -550,16 +550,16 @@ mod tests {
     #[test]
     fn profile_layout_is_validated_before_samples() {
         assert!(matches!(
-            WavetableBank::new(&[], &PROFILE),
-            Err(WavetableBankError::WrongSampleCount { .. })
+            MeasuredBank::new(&[], &PROFILE),
+            Err(MeasuredBankError::WrongSampleCount { .. })
         ));
     }
 
     #[test]
     fn mip_selection_never_exceeds_the_guard() {
         let samples = Box::leak(vec![0.0; PROFILE.sample_count].into_boxed_slice());
-        let bank = WavetableBank::new_unchecked_for_test(samples, &PROFILE);
-        let mut oscillator = WavetableTableOscillator::new(bank, 48_000.0);
+        let bank = MeasuredBank::new_unchecked_for_test(samples, &PROFILE);
+        let mut oscillator = MeasuredTableOscillator::new(bank, 48_000.0);
         oscillator.set_waveform_live(Waveform::Saw);
         for midi in 0..=127 {
             let frequency = 440.0 * libm::exp2f((midi as f32 - 69.0) / 12.0);
@@ -576,44 +576,44 @@ mod tests {
     #[test]
     fn upper_boundary_crossfades_for_exactly_one_semitone() {
         let samples = Box::leak(vec![0.0; PROFILE.sample_count].into_boxed_slice());
-        let bank = WavetableBank::new_unchecked_for_test(samples, &PROFILE);
-        let mut oscillator = WavetableTableOscillator::new(bank, 48_000.0);
+        let bank = MeasuredBank::new_unchecked_for_test(samples, &PROFILE);
+        let mut oscillator = MeasuredTableOscillator::new(bank, 48_000.0);
         assert_eq!(
             oscillator.set_frequency_live(220.0),
-            WavetableSupportStatus::Measured
+            MeasuredSupportStatus::Measured
         );
         assert_eq!(
             oscillator.set_frequency_live(220.0 * libm::exp2f(0.5 / 12.0)),
-            WavetableSupportStatus::TransitionToFallback
+            MeasuredSupportStatus::TransitionToFallback
         );
         assert!((oscillator.measured_amount() - 0.5).abs() < 1.0e-5);
         assert_eq!(
             oscillator.set_frequency_live(220.0 * libm::exp2f(1.0 / 12.0)),
-            WavetableSupportStatus::AboveCapturedRange
+            MeasuredSupportStatus::AboveCapturedRange
         );
     }
 
     #[test]
     fn invalid_frequency_and_unguarded_fundamental_have_explicit_statuses() {
         let samples = Box::leak(vec![0.0; PROFILE.sample_count].into_boxed_slice());
-        let bank = WavetableBank::new_unchecked_for_test(samples, &PROFILE);
-        let mut oscillator = WavetableTableOscillator::new(bank, 48_000.0);
+        let bank = MeasuredBank::new_unchecked_for_test(samples, &PROFILE);
+        let mut oscillator = MeasuredTableOscillator::new(bank, 48_000.0);
         assert_eq!(
             oscillator.set_frequency_live(22_000.0),
-            WavetableSupportStatus::FundamentalAboveNyquistGuard
+            MeasuredSupportStatus::FundamentalAboveNyquistGuard
         );
         assert_eq!(
             oscillator.set_frequency_live(0.0),
-            WavetableSupportStatus::InvalidFrequency
+            MeasuredSupportStatus::InvalidFrequency
         );
     }
 
     #[test]
     fn every_mip_boundary_keeps_shape_pwm_and_sync_sampling_finite() {
         let samples = Box::leak(vec![0.0; PROFILE.sample_count].into_boxed_slice());
-        let bank = WavetableBank::new_unchecked_for_test(samples, &PROFILE);
-        let mut oscillator = WavetableTableOscillator::new(bank, 48_000.0);
-        for limit in WAVETABLE_MIP_HARMONIC_LIMITS {
+        let bank = MeasuredBank::new_unchecked_for_test(samples, &PROFILE);
+        let mut oscillator = MeasuredTableOscillator::new(bank, 48_000.0);
+        for limit in MEASURED_MIP_HARMONIC_LIMITS {
             let frequency = 0.45 * 48_000.0 / f32::from(limit);
             oscillator.set_frequency_live(frequency);
             oscillator.hard_sync_reset(0.37);
@@ -624,11 +624,11 @@ mod tests {
         }
     }
 
-    const fn mip_offsets() -> [u32; WAVETABLE_MIP_COUNT] {
-        let mut result = [0; WAVETABLE_MIP_COUNT];
+    const fn mip_offsets() -> [u32; MEASURED_MIP_COUNT] {
+        let mut result = [0; MEASURED_MIP_COUNT];
         let mut offset = 0;
         let mut index = 0;
-        while index < WAVETABLE_MIP_COUNT {
+        while index < MEASURED_MIP_COUNT {
             result[index] = offset;
             offset += PITCHES.len() as u32 * LENGTHS[index] as u32;
             index += 1;
@@ -639,7 +639,7 @@ mod tests {
     const fn samples_per_waveform() -> usize {
         let mut result = 0;
         let mut index = 0;
-        while index < WAVETABLE_MIP_COUNT {
+        while index < MEASURED_MIP_COUNT {
             result += PITCHES.len() * LENGTHS[index] as usize;
             index += 1;
         }

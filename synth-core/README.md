@@ -40,16 +40,22 @@ layout and defaults live under [`patch`](src/patch.rs).
 ## Oscillator implementations
 
 Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator/),
-including analog and sub oscillators, BLEP helpers, and wavetable playback.
+including analog and sub oscillators, BLEP helpers, and measured-bank playback.
 Common types remain re-exported from `dsp`.
 
-The live oscillator section (`voice/oscillators.rs`) shares pitch, glide, sync,
-sub, noise, and mixing between two sources:
+A source engine is everything that produces a voice's signal before the
+filter. The Rev2 engine ([`voice/source/rev2.rs`](src/voice/source/rev2.rs))
+shares pitch, glide, sync, sub, noise, and mixing between two oscillators, and
+each oscillator gives one engine feature:
 
-- `osc-blep` (default): the concrete `dsp::AnalogOscillator`, with selectable
+- `engine-analog-rev2` (default): `dsp::AnalogOscillator`, with selectable
   table BLEP and PolyBLEP methods.
-- `osc-wavetable`: measured, pitch-conditioned banks through `wavetable`
-  and `wavetable_bank`. This source retains a procedural fallback.
+- `engine-measured-rev2`: `dsp::MeasuredOscillator`, playing measured,
+  pitch-conditioned banks from `dsp::oscillator::measured`. This oscillator
+  retains a procedural fallback.
+
+`engine-all` enables both; [`voice/source/mod.rs`](src/voice/source/mod.rs)
+holds the compiled engines and the selection.
 
 Oscillator experiments, fitted experimental profiles, the ideal wavetable
 reference, comparison metrics, and the model registry live in
@@ -59,7 +65,7 @@ Core exposes only production DSP and its normal public source APIs.
 
 ### Oscillator control and audio contract
 
-The production waveform sources and oscillator section keep requested settings,
+The production oscillators and the Rev2 engine keep requested settings,
 applied settings, and audio state together. Their contract is:
 
 1. Parameter setters modify module-local `RequestedParams` and mark the affected
@@ -69,7 +75,7 @@ applied settings, and audio state together. Their contract is:
 3. `render_audio(...)` advances audio state using applied parameters.
 
 Parameter edits take effect on the next explicit control update. Effective pitch
-and wavetable support diagnostics report applied state. Phase resets and hard
+and measured support diagnostics report applied state. Phase resets and hard
 sync remain immediate events operating on that state.
 
 ```rust

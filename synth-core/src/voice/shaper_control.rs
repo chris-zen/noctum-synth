@@ -3,24 +3,24 @@ use crate::{
     patch::LayerPatch,
     voice::{
         ShaperControls, amplifier::Amplifier, block_layout::VoicesVecF32, filter::FilterControl,
-        pan::Pan, shaper_stage::ShaperDrive,
+        pan::Pan, shaper_stage::ShaperTerms,
     },
 };
 
-pub(crate) struct ShaperControl {
+pub(crate) struct ShaperController {
     pub(crate) filter: FilterControl,
     pub(crate) amplifier: Amplifier,
     pub(crate) pan: Pan,
-    drive: ShaperDrive,
+    terms: ShaperTerms,
 }
 
-impl ShaperControl {
+impl ShaperController {
     pub(crate) fn new(sample_rate: f32) -> Self {
         Self {
             filter: FilterControl::new(sample_rate),
             amplifier: Amplifier::new(sample_rate),
             pan: Pan::new(),
-            drive: ShaperDrive::new(),
+            terms: ShaperTerms::new(),
         }
     }
 
@@ -42,7 +42,7 @@ impl ShaperControl {
             || self.pan.set_param(id, value)
     }
 
-    pub(crate) fn resolve(&mut self, signals: &ShaperSignals) -> &ShaperDrive {
+    pub(crate) fn resolve(&mut self, signals: &ShaperSignals) -> &ShaperTerms {
         let filter = self.filter.resolve(
             signals.note,
             signals.filter_env,
@@ -53,7 +53,7 @@ impl ShaperControl {
             signals.audio_mod,
         );
         self.amplifier.advance_smoothers();
-        self.drive = ShaperDrive {
+        self.terms = ShaperTerms {
             filter,
             gain: self
                 .amplifier
@@ -61,15 +61,15 @@ impl ShaperControl {
             lifecycle_gain: signals.lifecycle_gain,
             pan: self.pan.resolve(signals.pan, signals.pan_positions),
         };
-        &self.drive
+        &self.terms
     }
 
-    pub(crate) fn drive(&self) -> &ShaperDrive {
-        &self.drive
+    pub(crate) fn terms(&self) -> &ShaperTerms {
+        &self.terms
     }
 
     pub(crate) fn controls(&self) -> ShaperControls {
-        self.drive.controls()
+        self.terms.controls()
     }
 }
 

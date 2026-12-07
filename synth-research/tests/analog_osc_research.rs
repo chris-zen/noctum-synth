@@ -1,9 +1,9 @@
 use std::sync::OnceLock;
 
 use synth_core::{
-    BankId, MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorEngineType, ParamId, REV2_SHAPE_MOD_CENTER,
+    MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, ParamId, REV2_SHAPE_MOD_CENTER, SourceEngineKind,
     SynthEngineWithMemory,
-    dsp::{FilterType, Waveform, WavetableBank},
+    dsp::{FilterType, MeasuredBank, Waveform},
 };
 use synth_research::{
     IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchError,
@@ -35,7 +35,7 @@ fn zero_wavetable_bank() -> IdealWavetableBank {
     })
 }
 
-fn generated_measured_bank() -> Option<WavetableBank> {
+fn generated_measured_bank() -> Option<MeasuredBank> {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../target/analog-osc/banks/korg-monologue-measured-wavetable-v2.f32le");
     let bytes = std::fs::read(path).ok()?;
@@ -49,7 +49,7 @@ fn generated_measured_bank() -> Option<WavetableBank> {
         .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         .collect::<Vec<_>>()
         .into_boxed_slice();
-    WavetableBank::new(Box::leak(samples), &MONOLOGUE_WAVETABLE_BANK_PROFILE).ok()
+    MeasuredBank::new(Box::leak(samples), &MONOLOGUE_MEASURED_PROFILE).ok()
 }
 
 #[test]
@@ -57,8 +57,8 @@ fn wavetable_live_engine_smoke_test() {
     let effects = vec![0.0; 96_000].into_boxed_slice();
     let mut engine =
         SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-    engine.set_wavetable_bank(BankId::Monologue);
-    engine.set_oscillator_engine(OscillatorEngineType::Wavetable);
+    engine.set_measured_bank(MeasuredBankId::Monologue);
+    engine.set_source_engine(SourceEngineKind::MeasuredRev2);
     engine.set_filter_type(FilterType::PassThrough);
     engine.set_param(ParamId::Osc1Waveform, Waveform::Triangle.index() as f32);
     engine.note_on(57, 1.0);
@@ -88,7 +88,7 @@ fn wavetable_live_engine_smoke_test() {
         );
     }
 
-    engine.set_oscillator_engine(OscillatorEngineType::Blep);
+    engine.set_source_engine(SourceEngineKind::AnalogRev2);
     let mut after_switch = vec![0.0; 1_024];
     engine.process(&mut after_switch);
     assert!(after_switch.iter().all(|sample| sample.is_finite()));
@@ -109,11 +109,11 @@ fn oscillator_selection_changes_preserve_held_voices() {
     engine.process(&mut warmup);
     assert_eq!(engine.active_voice_count(), 1);
 
-    engine.set_oscillator_engine(OscillatorEngineType::Wavetable);
+    engine.set_source_engine(SourceEngineKind::MeasuredRev2);
     assert_eq!(engine.active_voice_count(), 1);
-    engine.set_wavetable_bank(BankId::Monologue);
+    engine.set_measured_bank(MeasuredBankId::Monologue);
     assert_eq!(engine.active_voice_count(), 1);
-    engine.set_oscillator_engine(OscillatorEngineType::Blep);
+    engine.set_source_engine(SourceEngineKind::AnalogRev2);
     assert_eq!(engine.active_voice_count(), 1);
     engine.set_blep_method(synth_core::dsp::BandlimitingMethod::PolyBlep);
     assert_eq!(engine.active_voice_count(), 1);
@@ -126,13 +126,13 @@ fn oscillator_selection_changes_preserve_held_voices() {
 
 #[test]
 fn measured_banks_survive_initial_patch_apply() {
-    fn render(engine_type: OscillatorEngineType) -> Vec<f32> {
+    fn render(engine_type: SourceEngineKind) -> Vec<f32> {
         let effects = vec![0.0; 96_000].into_boxed_slice();
         let mut engine =
             SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-        engine.set_wavetable_bank(BankId::Monologue);
+        engine.set_measured_bank(MeasuredBankId::Monologue);
         engine.apply_patch(&synth_core::Patch::default());
-        engine.set_oscillator_engine(engine_type);
+        engine.set_source_engine(engine_type);
         engine.set_filter_type(FilterType::PassThrough);
         engine.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
         engine.set_param(ParamId::Osc1Enabled, 1.0);
@@ -143,8 +143,8 @@ fn measured_banks_survive_initial_patch_apply() {
         output
     }
 
-    let measured = render(OscillatorEngineType::Wavetable);
-    let baseline = render(OscillatorEngineType::Blep);
+    let measured = render(SourceEngineKind::MeasuredRev2);
+    let baseline = render(SourceEngineKind::AnalogRev2);
     let maximum_difference = measured
         .iter()
         .zip(&baseline)
@@ -162,8 +162,8 @@ fn wavetable_live_engine_slop_changes_the_audible_output() {
         let effects = vec![0.0; 96_000].into_boxed_slice();
         let mut engine =
             SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-        engine.set_wavetable_bank(BankId::Monologue);
-        engine.set_oscillator_engine(OscillatorEngineType::Wavetable);
+        engine.set_measured_bank(MeasuredBankId::Monologue);
+        engine.set_source_engine(SourceEngineKind::MeasuredRev2);
         engine.set_filter_type(FilterType::PassThrough);
         engine.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
         engine.set_param(ParamId::Osc1Enabled, 1.0);
@@ -197,8 +197,8 @@ fn wavetable_live_engine_hard_sync_changes_the_audible_output() {
         let effects = vec![0.0; 96_000].into_boxed_slice();
         let mut engine =
             SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
-        engine.set_wavetable_bank(BankId::Monologue);
-        engine.set_oscillator_engine(OscillatorEngineType::Wavetable);
+        engine.set_measured_bank(MeasuredBankId::Monologue);
+        engine.set_source_engine(SourceEngineKind::MeasuredRev2);
         engine.set_filter_type(FilterType::PassThrough);
         engine.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
         engine.set_param(ParamId::Osc2Waveform, Waveform::Saw.index() as f32);
@@ -287,12 +287,12 @@ fn registry_order_and_descriptors_are_stable() {
     assert_eq!(v2_profile.0, "korg-monologue-phase-filter-v2");
     assert_eq!(v2_profile.1, "korg-monologue-v1");
     assert_eq!(v2_profile.2.len(), 64);
-    let measured = ResearchRegistry::target_profile_metadata(ResearchModelId::WavetableMonologue)
+    let measured = ResearchRegistry::target_profile_metadata(ResearchModelId::MeasuredMonologue)
         .expect("measured bank has target provenance");
     assert_eq!(measured.0, "korg-monologue-measured-wavetable-v2");
     assert_eq!(measured.1, "korg-monologue-v1");
     assert_eq!(measured.2.len(), 64);
-    let arturia = ResearchRegistry::target_profile_metadata(ResearchModelId::WavetableProphet5)
+    let arturia = ResearchRegistry::target_profile_metadata(ResearchModelId::MeasuredProphet5)
         .expect("prophet5 wavetable bank has target provenance");
     assert_eq!(arturia.0, "prophet5-wavetable-bank-v2");
     assert_eq!(arturia.1, "arturia-prophet5-v1");
@@ -720,7 +720,7 @@ fn wavetable_triangle_remains_continuous_during_dense_pitch_sweep() {
     case.frequency_hz = 20.7;
     case.shape = 0.4;
     case.warmup_samples = 0;
-    let mut model = ResearchRegistry::create_wavetable(48_000.0, bank).unwrap();
+    let mut model = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
     model.configure(case).unwrap();
     for _ in 0..8_192 {
         let _ = model.next_sample();
@@ -818,9 +818,9 @@ fn wavetable_hard_sync_preserves_subsample_timing() {
     case.shape = 0.35;
     case.warmup_samples = 0;
 
-    let mut at_start = ResearchRegistry::create_wavetable(48_000.0, bank).unwrap();
-    let mut at_end = ResearchRegistry::create_wavetable(48_000.0, bank).unwrap();
-    let mut repeated = ResearchRegistry::create_wavetable(48_000.0, bank).unwrap();
+    let mut at_start = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
+    let mut at_end = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
+    let mut repeated = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
     for model in [&mut at_start, &mut at_end, &mut repeated] {
         model.configure(case).unwrap();
         for _ in 0..137 {
@@ -885,7 +885,7 @@ fn wavetable_hard_sync_is_bounded_for_every_shape_path() {
         case.frequency_hz = 440.0;
         case.shape = shape;
         case.warmup_samples = 0;
-        let mut model = ResearchRegistry::create_wavetable(48_000.0, bank).unwrap();
+        let mut model = ResearchRegistry::create_measured(48_000.0, bank).unwrap();
         model.configure(case).unwrap();
 
         for offset in [0.0, 0.25, 0.5, 0.75, 1.0] {
@@ -1104,8 +1104,8 @@ fn invalid_cases_and_assets_fail_before_rendering() {
         Err(ResearchError::MissingIdealWavetableBank)
     ));
     assert!(matches!(
-        ResearchRegistry::create(ResearchModelId::WavetableMonologue, 48_000.0, None),
-        Err(ResearchError::MissingWavetableBank)
+        ResearchRegistry::create(ResearchModelId::MeasuredMonologue, 48_000.0, None),
+        Err(ResearchError::MissingMeasuredBank)
     ));
     assert!(matches!(
         ResearchRegistry::create(

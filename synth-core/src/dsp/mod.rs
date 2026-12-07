@@ -16,13 +16,16 @@ pub(crate) mod rng;
 pub(crate) mod upsampler;
 
 pub use filter::{Filter, FilterOversampling, FilterType};
-pub(crate) use filter::{FilterBank, FilterBankDrive, FilterBankModulation, FilterSettings};
+pub(crate) use filter::{FilterBank, FilterBankModulation, FilterBankTerms, FilterSettings};
 pub use lfo::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ};
 pub use noise::WhiteNoise;
-pub use oscillator::{AnalogOscillator, BandlimitingMethod, Waveform, WavetableSupportStatus};
-#[cfg(feature = "osc-wavetable")]
 pub use oscillator::{
-    WAVETABLE_MAX_HARMONIC, WAVETABLE_MIP_COUNT, WAVETABLE_MIP_HARMONIC_LIMITS,
-    WAVETABLE_WAVEFORMS, WavetableBank, WavetableBankError, WavetableBankReport, WavetableProfile,
+    AnalogOscillator, BandlimitingMethod, MeasuredBankId, MeasuredSupportStatus, Waveform,
+};
+#[cfg(feature = "engine-measured-rev2")]
+pub use oscillator::{
+    MEASURED_MAX_HARMONIC, MEASURED_MIP_COUNT, MEASURED_MIP_HARMONIC_LIMITS, MEASURED_WAVEFORMS,
+    MONOLOGUE_MEASURED_PROFILE, MeasuredBank, MeasuredBankError, MeasuredBankReport,
+    MeasuredOscillator, MeasuredProfile, PROPHET5_MEASURED_PROFILE,
 };
 pub use parameter_smoother::DEFAULT_PARAMETER_SMOOTHING_SECONDS;

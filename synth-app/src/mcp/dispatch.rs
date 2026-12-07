@@ -409,9 +409,9 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
         edit_layer: *ctx.edit_layer,
         filter_type: *ctx.filter_type,
         filter_oversampling: ctx.filter_oversampling,
-        oscillator_engine: ctx.params_state.oscillator_engine,
+        source_engine: ctx.params_state.source_engine,
         blep_method: ctx.params_state.blep_method,
-        wavetable_bank: ctx.params_state.wavetable_bank,
+        measured_bank: ctx.params_state.measured_bank,
         sample_rate: if ctx.sample_rate > 0 {
             ctx.sample_rate
         } else {

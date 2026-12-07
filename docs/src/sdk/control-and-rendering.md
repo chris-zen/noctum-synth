@@ -20,7 +20,7 @@ transport. `synth-app` demonstrates that pattern with `rtrb`.
 | `SetSequencerTransport`, `SetSequencerRunning`, `SequencerRecord` | Drive sequencer playback and recording. |
 | `SetMasterVolume` | Set the device-global output level, which is not stored in the patch. |
 | `SetFilterType` | Select a filter model and reset its per-voice state. |
-| `SetOscillatorEngine`, `SetBlepMethod`, `SetWavetableBank` | Select the oscillator implementation; none is part of patch state. |
+| `SetSourceEngine`, `SetBlepMethod`, `SetMeasuredBank` | Select the source engine and its variant; none is part of patch state. |
 | `SetFilterOversampling` | Change nonlinear-filter oversampling without rebuilding the stream. |
 | `SetControlDivisor(n)` | Run modulation once every `n` samples (`1` = sample rate, clamped to `1..=16`). Envelope, LFO, glide, and smoothing times stay in seconds. |
 | `SetLayerMode`, `SetSplitPoint`, `SetEditLayer` | Update stored topology or edit/audition selection. |

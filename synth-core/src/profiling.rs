@@ -39,7 +39,7 @@ pub enum RenderStage {
     ControlRateRouting,
     /// Per-sample interpolation of control-rate modulation values.
     ControlRateInterpolation,
-    /// Complete oscillator section, including the nested stages below.
+    /// Complete source engine, including the nested stages below.
     Oscillators,
     /// Frequency and shape modulation updates.
     OscillatorControl,

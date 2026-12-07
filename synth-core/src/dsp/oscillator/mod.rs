@@ -1,37 +1,16 @@
-//! Reusable analog, BLEP, and measured wavetable oscillator DSP.
+//! Reusable oscillator DSP: the analog (BLEP) oscillator and the measured oscillator.
 
 pub mod analog_oscillator;
 pub mod analog_sub_oscillator;
 pub mod blep;
-#[cfg(feature = "osc-wavetable")]
-pub mod wavetable;
-#[cfg(feature = "osc-wavetable")]
-pub(crate) mod wavetable_bank;
+pub mod measured;
 
 pub use analog_oscillator::{AnalogOscillator, Waveform};
 pub use blep::BandlimitingMethod;
-#[cfg(feature = "osc-wavetable")]
-pub use wavetable_bank::{
-    WAVETABLE_MAX_HARMONIC, WAVETABLE_MIP_COUNT, WAVETABLE_MIP_HARMONIC_LIMITS,
-    WAVETABLE_WAVEFORMS, WavetableBank, WavetableBankError, WavetableBankReport, WavetableProfile,
+#[cfg(feature = "engine-measured-rev2")]
+pub use measured::{
+    MEASURED_MAX_HARMONIC, MEASURED_MIP_COUNT, MEASURED_MIP_HARMONIC_LIMITS, MEASURED_WAVEFORMS,
+    MONOLOGUE_MEASURED_PROFILE, MeasuredBank, MeasuredBankError, MeasuredBankReport,
+    MeasuredOscillator, MeasuredProfile, PROPHET5_MEASURED_PROFILE,
 };
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum WavetableSupportStatus {
-    Measured,
-    TransitionToFallback,
-    AboveCapturedRange,
-    UnsupportedPlaybackRate,
-    InvalidFrequency,
-    FundamentalAboveNyquistGuard,
-}
-
-impl WavetableSupportStatus {
-    pub const fn uses_measured(self) -> bool {
-        matches!(self, Self::Measured | Self::TransitionToFallback)
-    }
-
-    pub const fn is_warning(self) -> bool {
-        !matches!(self, Self::Measured)
-    }
-}
+pub use measured::{MeasuredBankId, MeasuredSupportStatus};

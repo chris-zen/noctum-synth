@@ -1,7 +1,7 @@
 use crate::{
     ParamId,
     dsp::{
-        DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterBankDrive, FilterBankModulation, FilterSettings,
+        DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterBankModulation, FilterBankTerms, FilterSettings,
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
     },
     patch::FilterParams,
@@ -13,7 +13,7 @@ pub struct FilterControl {
     settings: FilterSettings,
     env_amount: WideParameterSmoother<BLOCK_REGISTERS>,
     env_velocity_amount: ParameterSmoother,
-    drive: FilterBankDrive<BLOCK_REGISTERS>,
+    terms: FilterBankTerms<BLOCK_REGISTERS>,
     revision: u32,
 }
 
@@ -31,7 +31,7 @@ impl FilterControl {
                 sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
             ),
-            drive: FilterBankDrive::new(),
+            terms: FilterBankTerms::new(),
             revision: 0,
         }
     }
@@ -127,10 +127,10 @@ impl FilterControl {
         cutoff_mod_uniform_semitones: Option<f32>,
         resonance_mod: VoicesVecF32,
         audio_mod: VoicesVecF32,
-    ) -> FilterBankDrive<BLOCK_REGISTERS> {
+    ) -> FilterBankTerms<BLOCK_REGISTERS> {
         let env_amount = self.env_amount.render_audio();
         let env_velocity_amount = self.env_velocity_amount.render_audio();
-        let mut drive = self.settings.resolve_bank(&FilterBankModulation {
+        let mut terms = self.settings.resolve_bank(&FilterBankModulation {
             note,
             filter_env,
             velocity,
@@ -141,11 +141,11 @@ impl FilterControl {
             resonance_mod,
             audio_mod,
         });
-        if drive != self.drive {
+        if terms != self.terms {
             self.revision = self.revision.wrapping_add(1);
         }
-        self.drive = drive;
-        drive.set_revision(self.revision);
-        drive
+        self.terms = terms;
+        terms.set_revision(self.revision);
+        terms
     }
 }

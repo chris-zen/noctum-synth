@@ -65,11 +65,11 @@ impl Pan {
         self.resolve(pan_mod, voice_position).mix(lanes)
     }
 
-    pub(crate) fn resolve(&self, pan_mod: VoicesVecF32, voice_position: VoicesVecF32) -> PanDrive {
+    pub(crate) fn resolve(&self, pan_mod: VoicesVecF32, voice_position: VoicesVecF32) -> PanTerms {
         if self.spread == 0.0
             && (self.mode == PanModMode::Alternate || pan_mod == VoicesVecF32::ZERO)
         {
-            return PanDrive::CENTERED;
+            return PanTerms::CENTERED;
         }
 
         let position = match self.mode {
@@ -85,19 +85,19 @@ impl Pan {
             * VoicesVecF32::splat(core::f32::consts::FRAC_PI_4);
         let (sin, cos) = angle.sin_cos();
 
-        PanDrive { position, sin, cos }
+        PanTerms { position, sin, cos }
     }
 }
 
-/// Per-lane stereo position resolved at control rate, applied per sample by [`PanDrive::mix`].
+/// Per-lane stereo position resolved at control rate, applied per sample by [`PanTerms::mix`].
 #[derive(Clone, Copy)]
-pub(crate) struct PanDrive {
+pub(crate) struct PanTerms {
     position: VoicesVecF32,
     sin: VoicesVecF32,
     cos: VoicesVecF32,
 }
 
-impl PanDrive {
+impl PanTerms {
     pub(crate) const CENTERED: Self = Self {
         position: VoicesVecF32::ZERO,
         sin: CENTERED_PAN_SIN,

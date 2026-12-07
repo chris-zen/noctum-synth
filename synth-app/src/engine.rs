@@ -7,9 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use synth_core::{
-    BankId, ChordMemory, ControlMessage, LayerId, LayerMode, LayerPlaybackStatus, LayerTarget,
-    ModDestination, ModRoute, ModSource, ModulationParam, OscillatorEngineType, ParamId, Patch,
-    SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand,
+    ChordMemory, ControlMessage, LayerId, LayerMode, LayerPlaybackStatus, LayerTarget,
+    MeasuredBankId, ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch,
+    SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SourceEngineKind,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     midi::{
         clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
@@ -565,16 +565,16 @@ impl SynthEngineControl {
         self.send(ControlMessage::SetFilterOutputSaturation(enabled));
     }
 
-    pub fn set_oscillator_engine(&self, engine: OscillatorEngineType) {
-        self.send(ControlMessage::SetOscillatorEngine(engine));
+    pub fn set_source_engine(&self, engine: SourceEngineKind) {
+        self.send(ControlMessage::SetSourceEngine(engine));
     }
 
     pub fn set_blep_method(&self, method: BandlimitingMethod) {
         self.send(ControlMessage::SetBlepMethod(method));
     }
 
-    pub fn set_wavetable_bank(&self, bank: BankId) {
-        self.send(ControlMessage::SetWavetableBank(bank));
+    pub fn set_measured_bank(&self, bank: MeasuredBankId) {
+        self.send(ControlMessage::SetMeasuredBank(bank));
     }
 
     pub fn set_midi_clock_mode(&self, mode: MidiClockMode) {

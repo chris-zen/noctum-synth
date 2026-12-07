@@ -91,9 +91,9 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
         .map_err(|error| format!("Could not build the render engine: {error:?}"))?;
     engine.set_filter_type(snapshot.filter_type);
     engine.set_filter_oversampling(snapshot.filter_oversampling);
-    engine.set_oscillator_engine(snapshot.oscillator_engine);
+    engine.set_source_engine(snapshot.source_engine);
     engine.set_blep_method(snapshot.blep_method);
-    engine.set_wavetable_bank(snapshot.wavetable_bank);
+    engine.set_measured_bank(snapshot.measured_bank);
     engine.apply_patch(&snapshot.patch);
     engine.handle_control(ControlMessage::SetEditLayer(snapshot.edit_layer));
     if request.run_sequencer {
@@ -247,7 +247,7 @@ fn audible_layers(mode: LayerMode, edit_layer: LayerId) -> Vec<LayerId> {
 #[cfg(test)]
 mod tests {
     use synth_core::{
-        BankId, LayerId, OscillatorEngineType, ParamId, Patch,
+        LayerId, MeasuredBankId, ParamId, Patch, SourceEngineKind,
         dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     };
 
@@ -317,9 +317,9 @@ mod tests {
             edit_layer: LayerId::A,
             filter_type: FilterType::default(),
             filter_oversampling: FilterOversampling::Auto,
-            oscillator_engine: OscillatorEngineType::default_engine(),
+            source_engine: SourceEngineKind::default_engine(),
             blep_method: BandlimitingMethod::ALL[0],
-            wavetable_bank: BankId::ALL[0].1,
+            measured_bank: MeasuredBankId::ALL[0].1,
             sample_rate: 48_000,
         }
     }

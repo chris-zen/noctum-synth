@@ -1,5 +1,5 @@
 use synth_core::{
-    BankId, EffectParams, EffectType, LayerPatch, OscillatorEngineType, ParamId,
+    EffectParams, EffectType, LayerPatch, MeasuredBankId, ParamId, SourceEngineKind,
     dsp::BandlimitingMethod,
 };
 
@@ -27,9 +27,9 @@ impl Default for EffectRuntimeParams {
 
 #[derive(Clone)]
 pub struct ParamsState {
-    pub oscillator_engine: OscillatorEngineType,
+    pub source_engine: SourceEngineKind,
     pub blep_method: BandlimitingMethod,
-    pub wavetable_bank: BankId,
+    pub measured_bank: MeasuredBankId,
     pub selected_lfo: usize,
     pub selected_mod_route: usize,
     effect_runtime_params: [EffectRuntimeParams; EFFECT_TYPE_COUNT],
@@ -41,9 +41,9 @@ pub struct ParamsState {
 impl Default for ParamsState {
     fn default() -> Self {
         Self {
-            oscillator_engine: OscillatorEngineType::default_engine(),
+            source_engine: SourceEngineKind::default_engine(),
             blep_method: BandlimitingMethod::Blep,
-            wavetable_bank: BankId::Monologue,
+            measured_bank: MeasuredBankId::Monologue,
             selected_lfo: 0,
             selected_mod_route: 0,
             effect_runtime_params: [EffectRuntimeParams::default(); EFFECT_TYPE_COUNT],

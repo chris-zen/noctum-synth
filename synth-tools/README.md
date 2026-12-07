@@ -1,6 +1,6 @@
 # synth-tools
 
-Host-only binaries for performance checks, DSP measurements, and wavetable
+Host-only binaries for performance checks, DSP measurements, and measured-bank
 prototyping against [`synth-core`](../synth-core). Not published; keeps
 `synth-core` free of Cargo examples and host CLIs.
 
@@ -19,11 +19,11 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`sample_rate_quality`](src/bin/sample_rate_quality.rs) | Offline spectral CSV for candidate sample rates (oscillator / filter / effects) |
 | [`analog_osc_research`](src/bin/analog_osc_research.rs) | Registered oscillator renderer, metrics/artifacts, and Plan 12 diagnostic CSV |
 | [`generate_wavetable_bank`](src/bin/generate_wavetable_bank.rs) | Write retained **ideal** f32 (and Q15 comparison) wavetable bank files |
-| [`wavetable_bank`](src/bin/wavetable_bank.rs) | Build **measured** pitch-conditioned bank from `synth-capture` NPZs |
+| [`measured_bank`](src/bin/measured_bank.rs) | Build **measured** pitch-conditioned bank from `synth-capture` NPZs |
 | [`wavetable_listening_samples`](src/bin/wavetable_listening_samples.rs) | Short WAV listening samples for the wavetable prototype report |
 | [`factory_corpus_acceptance`](src/bin/factory_corpus_acceptance.rs) | Full 512-program, two-layer topology/filter acceptance with per-program CSV |
-| [`analog_osc_dynamic`](src/bin/analog_osc_dynamic.rs) | Dynamic characterisation of the measured-wavetable candidate |
-| [`wavetable_multirate_benchmark`](src/bin/wavetable_multirate_benchmark.rs) | Measured-bank timing and soak across sample rates |
+| [`analog_osc_dynamic`](src/bin/analog_osc_dynamic.rs) | Dynamic characterisation of the measured oscillator candidate |
+| [`measured_multirate_benchmark`](src/bin/measured_multirate_benchmark.rs) | Measured-bank timing and soak across sample rates |
 | [`sequencer_perf`](src/bin/sequencer_perf.rs) | Callback timing with the sequencers running |
 | [`sequencer_runtime_perf`](src/bin/sequencer_runtime_perf.rs) | Isolated timing of the sequencer playback runtimes |
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
@@ -43,11 +43,11 @@ Rows ending in `_off` run without oversampling, as the Daisy does.
 
 ```bash
 cargo run --release -p synth-tools --bin voice_block_perf
-cargo run --release -p synth-tools --bin voice_block_perf -- <control-divisor> [blep|wavetable]
+cargo run --release -p synth-tools --bin voice_block_perf -- <control-divisor> [analog-rev2|measured-rev2]
 ```
 
 Optional first argument is the control-rate divisor (default `1`: modulation at the sample rate).
-The second argument selects `blep` (default) or `wavetable`. Each case warms up
+The second argument selects `analog-rev2` (default) or `measured-rev2`. Each case warms up
 for 4,096 samples before timing 200,000 samples. It requires core profiling to be
 compiled out. For timing scopes, feature rules, and comparison methodology, read
 the [performance measurement guide](../hardware/daisy/firmware/PERFORMANCE.md).
@@ -106,7 +106,7 @@ Plan 13 metrics, limits, and disposition are documented in
 Uses the ideal reference implementation in `synth-research::ideal_wavetable`.
 `synth-tools` depends directly on `synth-research` for experimental models and
 comparison infrastructure.
-This is separate from the live measured wavetable engine.
+This is separate from the live measured engine.
 
 ```bash
 cargo run --release -p synth-tools --bin generate_wavetable_bank
@@ -115,7 +115,7 @@ cargo run --release -p synth-tools --bin generate_wavetable_bank -- <output-dire
 
 Default output directory: `target/wavetable-prototype`.
 
-### `wavetable_bank`
+### `measured_bank`
 
 Builds schema-v2 Monologue or Prophet measured banks from extract NPZs. Every
 pitch knot receives the universal 33-level harmonic mip hierarchy; capture
@@ -128,10 +128,10 @@ capture→bank runbook:
 [`../synth-capture/docs/characterise-a-synth.md`](../synth-capture/docs/characterise-a-synth.md).
 
 ```bash
-cargo run --release -p synth-tools --locked --bin wavetable_bank -- \
+cargo run --release -p synth-tools --locked --bin measured_bank -- \
   --bank prophet5
 
-cargo run --release -p synth-tools --locked --bin wavetable_bank -- \
+cargo run --release -p synth-tools --locked --bin measured_bank -- \
   --bank monologue
 ```
 
@@ -149,14 +149,14 @@ cargo run --release -p synth-tools --bin wavetable_listening_samples
 
 Writes WAVs under `plans/wavetable-listening/`.
 
-### `wavetable_multirate_benchmark`
+### `measured_multirate_benchmark`
 
-Benchmarks compiled measured wavetable banks through the full Pass Through synth
+Benchmarks compiled measured banks through the full Pass Through synth
 engine with 1, 4, and 16 active voices at 44.1, 48, 96, and 192 kHz, then runs
 the 48 kHz sixteen-voice mip/slop soak for each selected bank.
 
 ```bash
-cargo run --release -p synth-tools --bin wavetable_multirate_benchmark -- --bank all
+cargo run --release -p synth-tools --bin measured_multirate_benchmark -- --bank all
 ```
 
 `--bank` accepts `all` (default), `monologue`, or `prophet5`. Use `--output

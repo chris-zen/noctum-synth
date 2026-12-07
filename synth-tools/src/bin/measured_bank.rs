@@ -1,6 +1,6 @@
 use std::{env, path::PathBuf, process::ExitCode};
 
-use synth_tools::wavetable_bank::{BankRequest, build_bank, default_research_root};
+use synth_tools::measured_bank::{BankRequest, build_bank, default_research_root};
 
 fn main() -> ExitCode {
     match run(env::args().skip(1).collect()) {
@@ -99,10 +99,10 @@ fn print_help() {
     let research = default_research_root();
     println!(
         "\
-wavetable_bank — build a universal pitch-by-mip measured wavetable bank
+measured_bank — build a universal pitch-by-mip measured bank
 
 USAGE:
-  cargo run --release -p synth-tools --bin wavetable_bank -- [OPTIONS]
+  cargo run --release -p synth-tools --bin measured_bank -- [OPTIONS]
 
 OPTIONS:
   --bank <prophet5|monologue>    Select target defaults (default prophet5)

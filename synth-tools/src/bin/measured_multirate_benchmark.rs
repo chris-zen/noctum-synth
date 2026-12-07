@@ -9,7 +9,7 @@ use std::{
 use serde_json::json;
 
 use synth_core::dsp::{FilterType, Waveform};
-use synth_core::{BankId, OscillatorEngineType, ParamId, SynthEngineWithMemory};
+use synth_core::{MeasuredBankId, ParamId, SourceEngineKind, SynthEngineWithMemory};
 
 const PACKS: usize = 4;
 const BLOCK_FRAMES: usize = 64;
@@ -55,14 +55,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn bank_profile_id(bank: BankId) -> &'static str {
+fn bank_profile_id(bank: MeasuredBankId) -> &'static str {
     match bank {
-        BankId::Monologue => "korg-monologue-measured-wavetable-v2",
-        BankId::Prophet5 => "prophet5-wavetable-bank-v2",
+        MeasuredBankId::Monologue => "korg-monologue-measured-wavetable-v2",
+        MeasuredBankId::Prophet5 => "prophet5-wavetable-bank-v2",
     }
 }
 
-fn measure_case(bank: BankId, sample_rate_hz: f32, voice_count: usize) -> serde_json::Value {
+fn measure_case(
+    bank: MeasuredBankId,
+    sample_rate_hz: f32,
+    voice_count: usize,
+) -> serde_json::Value {
     let mut engine = configured_engine(bank, sample_rate_hz, voice_count, false);
     let mut block = [0.0_f32; BLOCK_FRAMES];
     for _ in 0..WARMUP_BLOCKS {
@@ -97,7 +101,7 @@ fn measure_case(bank: BankId, sample_rate_hz: f32, voice_count: usize) -> serde_
     })
 }
 
-fn soak(bank: BankId, seconds: f32) -> serde_json::Value {
+fn soak(bank: MeasuredBankId, seconds: f32) -> serde_json::Value {
     let sample_rate_hz = 48_000.0;
     let block_count = (seconds * sample_rate_hz / BLOCK_FRAMES as f32).round() as usize;
     let deadline_ns = 1_000_000_000.0 * BLOCK_FRAMES as f64 / f64::from(sample_rate_hz);
@@ -186,7 +190,7 @@ fn configure_benchmark_thread() -> Result<&'static str, Box<dyn std::error::Erro
 }
 
 fn configured_engine(
-    bank: BankId,
+    bank: MeasuredBankId,
     sample_rate_hz: f32,
     voice_count: usize,
     slop: bool,
@@ -196,8 +200,8 @@ fn configured_engine(
         SynthEngineWithMemory::<_, PACKS>::new_with_effects_memory(sample_rate_hz, effects)
             .expect("valid effects memory");
     engine.set_filter_type(FilterType::PassThrough);
-    engine.set_wavetable_bank(bank);
-    engine.set_oscillator_engine(OscillatorEngineType::Wavetable);
+    engine.set_measured_bank(bank);
+    engine.set_source_engine(SourceEngineKind::MeasuredRev2);
     engine.set_param(ParamId::AmpEgAttack, 0.0);
     engine.set_param(ParamId::AmpEgDecay, 0.0);
     engine.set_param(ParamId::AmpEgSustain, 1.0);
@@ -218,10 +222,10 @@ fn percentile(sorted: &[f64], amount: f64) -> f64 {
     sorted[((sorted.len() - 1) as f64 * amount).round() as usize]
 }
 
-fn parse_args() -> Result<(PathBuf, f32, Vec<BankId>), Box<dyn std::error::Error>> {
+fn parse_args() -> Result<(PathBuf, f32, Vec<MeasuredBankId>), Box<dyn std::error::Error>> {
     let mut output = PathBuf::from("target/analog-osc/multirate-wavetable/runtime-v2.json");
     let mut soak_seconds: f32 = 60.0;
-    let mut banks = vec![BankId::Monologue, BankId::Prophet5];
+    let mut banks = vec![MeasuredBankId::Monologue, MeasuredBankId::Prophet5];
     let mut args = env::args().skip(1);
     while let Some(argument) = args.next() {
         match argument.as_str() {
@@ -232,15 +236,15 @@ fn parse_args() -> Result<(PathBuf, f32, Vec<BankId>), Box<dyn std::error::Error
             "--bank" => {
                 let value = args.next().ok_or("missing --bank value")?;
                 banks = match value.as_str() {
-                    "all" => vec![BankId::Monologue, BankId::Prophet5],
-                    "monologue" => vec![BankId::Monologue],
-                    "prophet5" => vec![BankId::Prophet5],
+                    "all" => vec![MeasuredBankId::Monologue, MeasuredBankId::Prophet5],
+                    "monologue" => vec![MeasuredBankId::Monologue],
+                    "prophet5" => vec![MeasuredBankId::Prophet5],
                     _ => return Err(format!("unknown --bank value: {value}").into()),
                 };
             }
             "--help" | "-h" => {
                 println!(
-                    "wavetable_multirate_benchmark [--output FILE] [--soak-seconds SECONDS] [--bank all|monologue|prophet5]"
+                    "measured_multirate_benchmark [--output FILE] [--soak-seconds SECONDS] [--bank all|monologue|prophet5]"
                 );
                 std::process::exit(0);
             }

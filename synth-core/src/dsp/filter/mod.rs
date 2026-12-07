@@ -45,7 +45,7 @@ use state_variable::StateVariable;
 use transistor_ladder::TransistorLadder;
 
 pub(crate) use control::{
-    FilterBankDrive, FilterBankModulation, FilterDrive, FilterModulation, FilterSettings,
+    FilterBankModulation, FilterBankTerms, FilterModulation, FilterSettings, FilterTerms,
 };
 
 /// Lowest cutoff used when applying filter coefficients after modulation.
@@ -698,7 +698,7 @@ impl Filter {
         env_amount: WideF32,
         env_velocity_amount: f32,
     ) -> WideF32 {
-        let drive = self.settings.resolve(&FilterModulation {
+        let terms = self.settings.resolve(&FilterModulation {
             note,
             filter_env,
             velocity,
@@ -709,14 +709,14 @@ impl Filter {
             resonance_mod,
             audio_mod,
         });
-        self.process_drive(input, osc1_audio, &drive, sample_rate)
+        self.process_terms(input, osc1_audio, &terms, sample_rate)
     }
 
-    pub(crate) fn process_drive(
+    pub(crate) fn process_terms(
         &mut self,
         input: WideF32,
         osc1_audio: WideF32,
-        drive: &FilterDrive,
+        terms: &FilterTerms,
         sample_rate: f32,
     ) -> WideF32 {
         #[cfg(feature = "filter-pass-through")]
@@ -724,23 +724,23 @@ impl Filter {
             return input;
         }
 
-        if drive.settings.cutoff() != self.settings.cutoff() {
+        if terms.settings.cutoff() != self.settings.cutoff() {
             self.algorithm.invalidate_coefficients();
         }
-        self.settings = drive.settings;
+        self.settings = terms.settings;
 
         let frame = FilterFrame {
             input,
             cutoff_hz: self.settings.cutoff(),
-            cutoff_mod_semitones: drive.cutoff_mod_semitones(osc1_audio),
-            cutoff_mod_uniform_semitones: drive.route_uniform_semitones,
-            resonance_control: drive.resonance_control,
-            shaped_resonance: drive.shaped_resonance,
+            cutoff_mod_semitones: terms.cutoff_mod_semitones(osc1_audio),
+            cutoff_mod_uniform_semitones: terms.route_uniform_semitones,
+            resonance_control: terms.resonance_control,
+            shaped_resonance: terms.shaped_resonance,
             poles: self.poles,
             oversampling: self.oversampling,
             sample_rate,
-            static_cutoff: drive.static_cutoff,
-            coefficient_revision: drive.revision,
+            static_cutoff: terms.static_cutoff,
+            coefficient_revision: terms.revision,
             two_pole_self_oscillation: self.two_pole_self_oscillation,
             output_saturation: self.output_saturation,
         };
@@ -827,11 +827,11 @@ impl<const N: usize> FilterBank<N> {
         self.algorithm.reset_lane(lane);
     }
 
-    pub(crate) fn process_drive(
+    pub(crate) fn process_terms(
         &mut self,
         input: Vectorised<WideF32, N>,
         osc1_audio: Vectorised<WideF32, N>,
-        drive: &FilterBankDrive<N>,
+        terms: &FilterBankTerms<N>,
         sample_rate: f32,
     ) -> Vectorised<WideF32, N> {
         #[cfg(feature = "filter-pass-through")]
@@ -839,25 +839,25 @@ impl<const N: usize> FilterBank<N> {
             return input;
         }
 
-        if drive.settings.cutoff() != self.settings.cutoff() {
+        if terms.settings.cutoff() != self.settings.cutoff() {
             self.algorithm.invalidate_coefficients();
         }
-        self.settings = drive.settings;
+        self.settings = terms.settings;
 
         let frame = FilterBankFrame {
             input,
             cutoff_hz: self.settings.cutoff(),
             cutoff_mod_semitones: Vectorised::from_registers(unrolled(|register| {
-                drive.cutoff_mod_semitones(register, osc1_audio.registers()[register])
+                terms.cutoff_mod_semitones(register, osc1_audio.registers()[register])
             })),
-            cutoff_mod_uniform_semitones: drive.route_uniform_semitones,
-            resonance_control: drive.resonance_control,
-            shaped_resonance: drive.shaped_resonance,
+            cutoff_mod_uniform_semitones: terms.route_uniform_semitones,
+            resonance_control: terms.resonance_control,
+            shaped_resonance: terms.shaped_resonance,
             poles: self.poles,
             oversampling: self.oversampling,
             sample_rate,
-            static_cutoff: drive.static_cutoff,
-            coefficient_revision: drive.revision,
+            static_cutoff: terms.static_cutoff,
+            coefficient_revision: terms.revision,
             two_pole_self_oscillation: self.two_pole_self_oscillation,
             output_saturation: self.output_saturation,
         };
@@ -2081,7 +2081,7 @@ mod tests {
             let mut settings = FilterSettings::new();
             settings.set_cutoff(cutoff_raw_to_hz(cutoff));
             settings.set_key_track(key_track_from_raw(key_amount));
-            let drive = settings.resolve(&FilterModulation {
+            let terms = settings.resolve(&FilterModulation {
                 note: WideF32::splat(f32::from(note)),
                 filter_env: WideF32::ZERO,
                 velocity: WideF32::ZERO,
@@ -2092,7 +2092,7 @@ mod tests {
                 resonance_mod: WideF32::ZERO,
                 audio_mod: WideF32::ZERO,
             });
-            let actual_hz = drive.cutoff_hz().to_array()[0];
+            let actual_hz = terms.cutoff_hz().to_array()[0];
 
             assert!(
                 (actual_hz / expected_hz - 1.0).abs() < 1.0e-3,
@@ -2859,14 +2859,14 @@ mod bank_tests {
                     .reset_lane(last - (last / WideF32::LANES) * WideF32::LANES);
             }
             let modulation = modulation::<N>(0, step);
-            let drive = settings.resolve_bank(&modulation);
+            let terms = settings.resolve_bank(&modulation);
             let signal = input::<N>(0, step);
-            let output = together.process_drive(signal, signal, &drive, 48_000.0);
+            let output = together.process_terms(signal, signal, &terms, 48_000.0);
             for (register, bank) in alone.iter_mut().enumerate() {
                 let register_drive = settings.resolve_bank(&registers_of(&modulation, register));
                 let register_signal = Vec::<1>::from_registers([signal.registers()[register]]);
                 let single =
-                    bank.process_drive(register_signal, register_signal, &register_drive, 48_000.0);
+                    bank.process_terms(register_signal, register_signal, &register_drive, 48_000.0);
                 for lane in 0..WideF32::LANES {
                     let element = register * WideF32::LANES + lane;
                     assert_eq!(
@@ -2889,21 +2889,21 @@ mod bank_tests {
         settings.set_cutoff(900.0);
         settings.set_resonance(0.4);
         let modulation = modulation::<N>(2, 17);
-        let drive = settings.resolve_bank(&modulation);
-        let cutoff = drive.cutoff_hz();
-        let resonance = drive.resonance_control();
+        let terms = settings.resolve_bank(&modulation);
+        let cutoff = terms.cutoff_hz();
+        let resonance = terms.resonance_control();
         for register in 0..N {
             let expected = settings.resolve(&modulation.register(register));
             assert_eq!(cutoff.registers()[register], expected.cutoff_hz());
             assert_eq!(resonance.registers()[register], expected.resonance_control);
         }
         // A register without audio-rate terms gets the revision, the others none.
-        let mut revised = drive;
+        let mut revised = terms;
         revised.set_revision(7);
         for register in 0..N {
-            let drive = revised.register(register);
-            let audio = drive.has_audio_rate_terms();
-            assert_eq!(drive.revision, (!audio).then_some(7), "register {register}");
+            let terms = revised.register(register);
+            let audio = terms.has_audio_rate_terms();
+            assert_eq!(terms.revision, (!audio).then_some(7), "register {register}");
         }
     }
 }

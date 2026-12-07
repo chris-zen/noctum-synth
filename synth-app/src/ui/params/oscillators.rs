@@ -3,8 +3,8 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 
 use synth_core::{
-    BankId, GlideMode, KeyMode, LayerPatch, OscillatorEngineType, ParamId, UNISON_DETUNE_MAX_CENTS,
-    UnisonMode, dsp::BandlimitingMethod, glide_seconds,
+    GlideMode, KeyMode, LayerPatch, MeasuredBankId, ParamId, SourceEngineKind,
+    UNISON_DETUNE_MAX_CENTS, UnisonMode, dsp::BandlimitingMethod, glide_seconds,
 };
 
 use crate::{
@@ -474,55 +474,55 @@ pub(crate) fn oscillators_module(
     });
 }
 
-pub(crate) fn oscillator_engine_combo(
+pub(crate) fn source_engine_combo(
     ui: &mut egui::Ui,
-    selected: &mut OscillatorEngineType,
+    selected: &mut SourceEngineKind,
     blep_method: &mut BandlimitingMethod,
-    wavetable_bank: &mut BankId,
+    measured_bank: &mut MeasuredBankId,
     engine: &SynthEngineControl,
 ) {
-    egui::ComboBox::from_id_salt("oscillator_engine")
-        .selected_text(selected.selection_name(*blep_method, *wavetable_bank))
+    egui::ComboBox::from_id_salt("source_engine")
+        .selected_text(selected.selection_name(*blep_method, *measured_bank))
         .show_ui(ui, |ui| {
-            for &(_, candidate) in OscillatorEngineType::ALL {
+            for &(_, candidate) in SourceEngineKind::ALL {
                 for &method in candidate.blep_methods() {
                     if ui
                         .selectable_label(
                             *selected == candidate && *blep_method == method,
-                            method.name(),
+                            candidate.selection_name(method, *measured_bank),
                         )
                         .clicked()
                     {
                         *selected = candidate;
                         *blep_method = method;
-                        engine.set_oscillator_engine(candidate);
+                        engine.set_source_engine(candidate);
                         engine.set_blep_method(method);
                         ui.close();
                     }
                 }
-                for &(_, bank) in candidate.wavetable_banks() {
+                for &(_, bank) in candidate.measured_banks() {
                     if ui
                         .selectable_label(
-                            *selected == candidate && *wavetable_bank == bank,
-                            bank.name(),
+                            *selected == candidate && *measured_bank == bank,
+                            candidate.selection_name(*blep_method, bank),
                         )
                         .clicked()
                     {
                         *selected = candidate;
-                        *wavetable_bank = bank;
-                        engine.set_wavetable_bank(bank);
-                        engine.set_oscillator_engine(candidate);
+                        *measured_bank = bank;
+                        engine.set_measured_bank(bank);
+                        engine.set_source_engine(candidate);
                         ui.close();
                     }
                 }
                 if candidate.blep_methods().is_empty()
-                    && candidate.wavetable_banks().is_empty()
+                    && candidate.measured_banks().is_empty()
                     && ui
                         .selectable_label(*selected == candidate, candidate.name())
                         .clicked()
                 {
                     *selected = candidate;
-                    engine.set_oscillator_engine(candidate);
+                    engine.set_source_engine(candidate);
                     ui.close();
                 }
             }

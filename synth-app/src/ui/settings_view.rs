@@ -4,7 +4,7 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use synth_core::{
-    BankId, OscillatorEngineType,
+    MeasuredBankId, SourceEngineKind,
     dsp::{FilterOversampling, FilterType},
     midi::clock::{MidiClockMode, MidiTransportState},
 };
@@ -110,10 +110,10 @@ pub struct Settings {
     pub filter_output_saturation: bool,
     #[serde(default = "default_control_divisor")]
     pub control_divisor: u32,
-    #[serde(default = "default_oscillator_engine_id")]
-    pub oscillator_engine_id: String,
-    #[serde(default = "default_wavetable_bank_id")]
-    pub wavetable_bank_id: String,
+    #[serde(default = "default_source_engine_id", alias = "oscillator_engine_id")]
+    pub source_engine_id: String,
+    #[serde(default = "default_measured_bank_id", alias = "wavetable_bank_id")]
+    pub measured_bank_id: String,
     #[serde(default)]
     pub blep_method_id: Option<String>,
     pub dark_theme: bool,
@@ -221,8 +221,8 @@ impl Default for Settings {
             two_pole_self_oscillation: false,
             filter_output_saturation: false,
             control_divisor: default_control_divisor(),
-            oscillator_engine_id: default_oscillator_engine_id(),
-            wavetable_bank_id: default_wavetable_bank_id(),
+            source_engine_id: default_source_engine_id(),
+            measured_bank_id: default_measured_bank_id(),
             blep_method_id: None,
             dark_theme: true,
             mcp: McpSettings::default(),
@@ -1225,12 +1225,12 @@ fn default_control_divisor() -> u32 {
     1
 }
 
-fn default_oscillator_engine_id() -> String {
-    OscillatorEngineType::default_engine().id().to_owned()
+fn default_source_engine_id() -> String {
+    SourceEngineKind::default_engine().id().to_owned()
 }
 
-fn default_wavetable_bank_id() -> String {
-    BankId::ALL[0].0.to_owned()
+fn default_measured_bank_id() -> String {
+    MeasuredBankId::ALL[0].0.to_owned()
 }
 
 #[cfg(test)]
@@ -1352,18 +1352,36 @@ mod tests {
     fn legacy_settings_default_missing_oscillator_ids() {
         let mut value = serde_json::to_value(Settings::default()).unwrap();
         let object = value.as_object_mut().unwrap();
-        object.remove("oscillator_engine_id");
-        object.remove("wavetable_bank_id");
+        object.remove("source_engine_id");
+        object.remove("measured_bank_id");
         object.remove("blep_method_id");
 
         let settings: Settings = serde_json::from_value(value).unwrap();
 
         assert_eq!(
-            settings.oscillator_engine_id,
-            OscillatorEngineType::default_engine().id()
+            settings.source_engine_id,
+            SourceEngineKind::default_engine().id()
         );
-        assert_eq!(settings.wavetable_bank_id, BankId::ALL[0].0);
+        assert_eq!(settings.measured_bank_id, MeasuredBankId::ALL[0].0);
         assert_eq!(settings.blep_method_id, None);
+    }
+
+    #[test]
+    fn settings_saved_under_the_earlier_field_names_still_load() {
+        let mut value = serde_json::to_value(Settings::default()).unwrap();
+        let object = value.as_object_mut().unwrap();
+        object.remove("source_engine_id");
+        object.remove("measured_bank_id");
+        object.insert("oscillator_engine_id".into(), "wavetable".into());
+        object.insert("wavetable_bank_id".into(), "prophet5".into());
+
+        let settings: Settings = serde_json::from_value(value).unwrap();
+
+        assert_eq!(settings.source_engine_id, "wavetable");
+        assert_eq!(settings.measured_bank_id, "prophet5");
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert!(saved.get("oscillator_engine_id").is_none());
+        assert!(saved.get("wavetable_bank_id").is_none());
     }
 
     #[test]

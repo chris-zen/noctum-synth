@@ -39,8 +39,8 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 
 | Model | Features |
 | --- | --- |
-| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep` |
-| Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,osc-blep` |
+| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2` |
+| Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2` |
 
 | Feature | Effect |
 | --- | --- |
@@ -74,7 +74,7 @@ Examples:
 ```sh
 cargo build --release -p noctum-micro --features diagnostics
 cargo build --release -p noctum-micro --no-default-features \
-  --features fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep,diagnostics
+  --features fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,diagnostics
 ```
 
 ## Flashing

@@ -31,7 +31,7 @@ perf-zero = [
 	"synth-core/filter-oversampling",
 	"synth-core/profiling",
 	"synth-core/fast-math",
-	"synth-core/osc-blep",
+	"synth-core/engine-analog-rev2",
 ]
 perf-zero2 = [
 	"synth-core/wide-1",
@@ -39,7 +39,7 @@ perf-zero2 = [
 	"synth-core/filter-oversampling",
 	"synth-core/profiling",
 	"synth-core/fast-math",
-	"synth-core/osc-blep",
+	"synth-core/engine-analog-rev2",
 ]
 perf-rpi3 = [
 	"synth-core/wide-1",
@@ -47,14 +47,14 @@ perf-rpi3 = [
 	"synth-core/filter-oversampling",
 	"synth-core/profiling",
 	"synth-core/fast-math",
-	"synth-core/osc-blep",
+	"synth-core/engine-analog-rev2",
 ]
 perf-rpi4 = [
 	"synth-core/wide-4",
 	"synth-core/filter-all",
 	"synth-core/serde",
 	"synth-core/profiling",
-	"synth-core/osc-blep",
+	"synth-core/engine-analog-rev2",
 ]
 
 [dependencies]

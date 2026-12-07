@@ -79,8 +79,8 @@ fn renders_are_repeatable() {
 /// purpose (single filter models, half-rate DSP, other oscillator engines).
 #[cfg(all(
     feature = "filter-all",
-    feature = "osc-blep",
-    not(feature = "osc-wavetable"),
+    feature = "engine-analog-rev2",
+    not(feature = "engine-measured-rev2"),
     not(feature = "oscillator-polyblep"),
     not(feature = "downsampling")
 ))]

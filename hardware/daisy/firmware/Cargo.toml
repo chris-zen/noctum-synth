@@ -8,7 +8,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["fast-math", "wide-4", "voice-block-4", "downsampling", "filter-ota-lite", "osc-blep"]
+default = ["fast-math", "wide-4", "voice-block-4", "downsampling", "filter-ota-lite", "engine-analog-rev2"]
 audio-profiling = ["diagnostics", "synth-core/profiling"]
 diagnostics = []
 fast-math = ["synth-core/fast-math"]
@@ -25,7 +25,7 @@ filter-state-variable = ["synth-core/filter-state-variable"]
 filter-pass-through = ["synth-core/filter-pass-through"]
 voice-packs-2 = []
 oscillator-polyblep = ["synth-core/oscillator-polyblep"]
-osc-blep = ["synth-core/osc-blep"]
+engine-analog-rev2 = ["synth-core/engine-analog-rev2"]
 usb-audio-test-tone = []
 usb-audio-raw-test = []
 bench-factory-banks = ["dep:tools-micro"]

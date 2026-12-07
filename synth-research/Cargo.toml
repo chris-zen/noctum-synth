@@ -16,5 +16,5 @@ oscillator-polyblep = ["synth-core/oscillator-polyblep"]
 profiling = ["synth-core/profiling"]
 
 [dependencies]
-synth-core = { path = "../synth-core", default-features = false, features = ["osc-all", "filter-all", "serde"] }
+synth-core = { path = "../synth-core", default-features = false, features = ["engine-all", "filter-all", "serde"] }
 libm = "0.2"

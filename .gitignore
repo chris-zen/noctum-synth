@@ -26,6 +26,6 @@ plans/wavetable-listening/
 *.pkl
 *.pickle
 *.f32le
-!synth-core/src/voice/osc_engine/wavetable_banks/*.f32le
+!synth-core/src/dsp/oscillator/measured/profiles/*.f32le
 *.sendmidi
 TODO.md
