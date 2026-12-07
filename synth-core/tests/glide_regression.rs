@@ -137,13 +137,15 @@ fn digest(samples: &[f32]) -> u64 {
 // implementation bit-for-bit. The osc-2-keyboard-off setup now coalesces tuning
 // and keyboard tracking in one control update; its initial correction-history
 // difference was measured below 6.79e-6 at divisors 1 and 4.
+// All re-baselined when the desktop default filter became the Analog OTA Cascade
+// and oversampling moved to the half-band resampler.
 const DIGESTS: [[u64; 2]; 6] = [
-    [0x32a97a0e9280500d, 0x2eec43700a001c69],
-    [0x9e51022730c324c9, 0x3e0f5172f6f1bfd1],
-    [0x7bedde0d68caee39, 0xb6b86890977b3d51],
-    [0x494436f086453b29, 0x1535b7d207c224fd],
-    [0x9fd636fb224df771, 0xd413f54270410bc1],
-    [0x1d60b689e22065f1, 0x2efc4a1f268e9b59],
+    [0x9c34d6e4bd901569, 0xc9b5aff980d05a55],
+    [0x6ef8c78215925a39, 0xc24d46af0e14c8c9],
+    [0x75f8bd7d0b86c171, 0xcfe5630183785c21],
+    [0x3bb37351cc0d7279, 0xa698d8d69a78322d],
+    [0x672560ea58a9bbc1, 0x63bb490b31064c49],
+    [0x64c307f97b8beabd, 0x71d8529414bc916d],
 ];
 
 #[test]

@@ -24,16 +24,16 @@ detune spread.
 
 ## Low-pass filter
 
-**Gain-Limited TPT** — a four-stage trapezoidal integration cascade with
-analytic, gain-limited feedback. Switchable between 2-pole (gentler) and 4-pole
-(steeper) slopes. Self-oscillating at high resonance settings. Supports keyboard
-tracking, envelope amount, velocity sensitivity, and audio-rate modulation from
-oscillator 1.
+**Analog OTA Lite** — a four-stage OTA cascade with a saturating resonance
+loop, fitted to a Novation Peak. Switchable between 2-pole (gentler) and 4-pole
+(steeper) slopes. Self-oscillating at the top of the resonance range. Supports
+keyboard tracking, envelope amount, velocity sensitivity, and audio-rate
+modulation from oscillator 1.
 
-This is the CPU-floor filter candidate selected for the STM32H750. The desktop
-application offers four additional filter models for auditioning during
-development; the Micro 4 firmware compiles only Gain-Limited TPT
-(`filter-gain-limited`).
+It is the desktop's Analog OTA Cascade cut down to one division a sample for
+the STM32H750, and runs without oversampling. The desktop application offers
+the other filter models for auditioning; the Micro 4 firmware compiles only
+Analog OTA Lite (`filter-ota-lite`).
 
 ## Build
 
@@ -44,7 +44,7 @@ make bench-dsp-micro-4
 make bench-factory-banks-micro-4
 ```
 
-Feature set: `fast-math,wide-4,voice-block-4,downsampling,filter-gain-limited,osc-blep`. See the
+Feature set: `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep`. See the
 [Daisy Seed](../hardware/daisy.md) guide for the full flag list.
 
 ## MIDI and program storage

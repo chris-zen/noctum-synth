@@ -27,11 +27,12 @@ cd hardware/rpi
 
 | Cargo feature | Used for | `synth-core` flags / voices |
 | --- | --- | --- |
-| `perf-zero2` (default) | Pi Zero 2 W / Pi 3 | same as `perf-zero`; 16 voices / 2 layers |
+| `perf-zero2` (default) | Pi Zero 2 W | same as `perf-zero`; 16 voices / 2 layers |
+| `perf-rpi3` | Pi 3 | as `perf-zero2` with `filter-ota-cascade`, the full Analog OTA Cascade |
 | `perf-rpi4` | Pi 4 | desktop defaults: `wide-4`, `filter-all`, `serde`, plus `profiling`; 16 voices / 2 layers |
-| `perf-zero` | Pi Zero W (legacy) | `wide-1`, `filter-gain-limited`, `profiling`, `fast-math`; 1 voice / 1 layer |
+| `perf-zero` | Pi Zero W (legacy) | `wide-1`, `filter-ota-lite`, `profiling`, `fast-math`; 1 voice / 1 layer |
 
-Buildroot selects the feature from the board (`cortex-a72` → `perf-rpi4`, other `aarch64` → `perf-zero2`).
+Buildroot takes the feature set from `BR2_PACKAGE_SYNTH_FEATURES`, which defaults by CPU (`cortex-a72` → `perf-rpi4`, other `aarch64` → `perf-zero2`, else `perf-zero`); the Pi 3 configs set `perf-rpi3`.
 
 ## Fast iteration
 

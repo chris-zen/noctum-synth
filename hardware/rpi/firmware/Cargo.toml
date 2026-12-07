@@ -27,14 +27,24 @@ default = ["perf-zero2"]
 perf-zero = [
 	"synth-core/wide-1",
 	"synth-core/voice-block-1",
-	"synth-core/filter-gain-limited",
+	"synth-core/filter-ota-lite",
+	"synth-core/filter-oversampling",
 	"synth-core/profiling",
 	"synth-core/fast-math",
 	"synth-core/osc-blep",
 ]
 perf-zero2 = [
 	"synth-core/wide-1",
-	"synth-core/filter-gain-limited",
+	"synth-core/filter-ota-lite",
+	"synth-core/filter-oversampling",
+	"synth-core/profiling",
+	"synth-core/fast-math",
+	"synth-core/osc-blep",
+]
+perf-rpi3 = [
+	"synth-core/wide-1",
+	"synth-core/filter-ota-cascade",
+	"synth-core/filter-oversampling",
 	"synth-core/profiling",
 	"synth-core/fast-math",
 	"synth-core/osc-blep",

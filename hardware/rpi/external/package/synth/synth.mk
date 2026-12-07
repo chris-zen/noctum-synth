@@ -17,16 +17,13 @@ SYNTH_CARGO = /opt/rust/cargo/bin/cargo
 SYNTH_MANIFEST = $(BR2_EXTERNAL_SYNTH_PATH)/../firmware/Cargo.toml
 SYNTH_TARGET_DIR = $(@D)/cargo-target
 
-ifeq ($(BR2_cortex_a72),y)
+ifeq ($(BR2_aarch64),y)
 SYNTH_RUST_TARGET = aarch64-unknown-linux-gnu
-SYNTH_CARGO_FEATURES = --no-default-features --features perf-rpi4
-else ifeq ($(BR2_aarch64),y)
-SYNTH_RUST_TARGET = aarch64-unknown-linux-gnu
-SYNTH_CARGO_FEATURES = --no-default-features --features perf-zero2
 else
 SYNTH_RUST_TARGET = arm-unknown-linux-gnueabihf
-SYNTH_CARGO_FEATURES = --no-default-features --features perf-zero
 endif
+SYNTH_CARGO_FEATURES = --no-default-features \
+	--features $(call qstrip,$(BR2_PACKAGE_SYNTH_FEATURES))
 
 SYNTH_TRIPLE_ENV = $(call UPPERCASE,$(subst -,_,$(SYNTH_RUST_TARGET)))
 

@@ -71,8 +71,6 @@ impl ShaperStage {
         oscillators: &OscillatorsOutput,
         drive: &ShaperDrive,
     ) -> (f32, f32) {
-        self.filter
-            .set_self_oscillation_color_enabled(!oscillators.audio_source_active);
         let filtered = self.filter.process_drive(
             oscillators.audio,
             oscillators.osc1,
@@ -102,5 +100,13 @@ impl ShaperStage {
 
     pub fn set_oversampling(&mut self, oversampling: FilterOversampling) {
         self.filter.set_oversampling(oversampling);
+    }
+
+    pub fn set_two_pole_self_oscillation(&mut self, enabled: bool) {
+        self.filter.set_two_pole_self_oscillation(enabled);
+    }
+
+    pub fn set_output_saturation(&mut self, enabled: bool) {
+        self.filter.set_output_saturation(enabled);
     }
 }

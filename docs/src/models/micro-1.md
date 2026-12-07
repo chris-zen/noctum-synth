@@ -9,8 +9,8 @@ for fidelity.
 
 ## Low-pass filter
 
-**Huovilainen Ladder** — nonlinear Moog-style ladder reference. Self-oscillating
-at high resonance. Same modulation controls as Micro 4 (keyboard tracking,
+**Transistor Ladder** — a saturating Moog-style ladder whose drive follows the
+signal level. Self-oscillating at the top of the resonance range. Same modulation controls as Micro 4 (keyboard tracking,
 envelope amount, velocity, audio-rate mod from oscillator 1).
 
 ## Other characteristics
@@ -32,5 +32,5 @@ make bench-dsp-micro-1
 make bench-factory-banks-micro-1
 ```
 
-Feature set: `fast-math,wide-1,filter-huovilainen,osc-blep`. See the
+Feature set: `fast-math,wide-1,voice-block-1,filter-transistor-ladder,osc-blep`. See the
 [Daisy Seed](../hardware/daisy.md) guide for the full flag list.

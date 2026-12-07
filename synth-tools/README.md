@@ -15,6 +15,7 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`filter_perf`](src/bin/filter_perf.rs) | Filter model timing (ns/sample-block, buffer estimates) |
 | [`voice_block_perf`](src/bin/voice_block_perf.rs) | `VoiceBlock` render timing for neutral / active / modulation / self-osc cases |
 | [`filter_measurements`](src/bin/filter_measurements.rs) | Deterministic per-model gain, slope, and self-oscillation metrics |
+| [`filter_survey`](src/bin/filter_survey.rs) | Per-model CSV: resonance peaks across cutoffs, passband level vs resonance, saturation vs input level, self-oscillation tracking and onset |
 | [`sample_rate_quality`](src/bin/sample_rate_quality.rs) | Offline spectral CSV for candidate sample rates (oscillator / filter / effects) |
 | [`analog_osc_research`](src/bin/analog_osc_research.rs) | Registered oscillator renderer, metrics/artifacts, and Plan 12 diagnostic CSV |
 | [`generate_wavetable_bank`](src/bin/generate_wavetable_bank.rs) | Write retained **ideal** f32 (and Q15 comparison) wavetable bank files |
@@ -36,6 +37,7 @@ cargo run --release -p synth-tools --bin filter_perf -- <filter-model-name>
 ```
 
 Optional first argument limits the run to one `FilterType` name.
+Rows ending in `_off` run without oversampling, as the Daisy does.
 
 ### `voice_block_perf`
 
@@ -55,6 +57,18 @@ the [performance measurement guide](../hardware/daisy/firmware/PERFORMANCE.md).
 ```bash
 cargo run --release -p synth-tools --bin filter_measurements
 ```
+
+### `filter_survey`
+
+```bash
+cargo run --release -p synth-tools --bin filter_survey
+cargo run --release -p synth-tools --bin filter_survey -- [--rate=<hz>] <response|level|tracking|all> [<filter-model-name>]
+```
+
+Prints CSV sections for every implemented model except Pass Through, at 48 kHz
+or at `--rate` (24000 is the Daisy Micro 4 DSP rate).
+`response` covers oversampling Off and Auto; `level` and `tracking` use Off,
+the Daisy setting.
 
 ### `sample_rate_quality`
 
@@ -162,7 +176,8 @@ cargo run --release -p synth-tools --bin factory_corpus_acceptance -- \
 ```
 
 Runs constrained Layer A/B and stored Normal/Stack/Split scenarios through the
-Gain-Limited TPT and Huovilainen filters. It validates the official mode
+Analog OTA Lite and Transistor Ladder filters (the Micro 4 and Micro 1
+models). It validates the official mode
 distribution and four documented factory regressions, then writes peak/RMS,
 active-layer voices, non-finite count, limiter engagement, names, and host
 callback timing for every program.

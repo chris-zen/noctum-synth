@@ -248,6 +248,16 @@ impl VoiceBlock {
         self.stage.set_oversampling(oversampling);
     }
 
+    /// Lets the shaper stage's two-pole filter self-oscillate.
+    pub fn set_two_pole_self_oscillation(&mut self, enabled: bool) {
+        self.stage.set_two_pole_self_oscillation(enabled);
+    }
+
+    /// Adds the post-filter saturation to the shaper stage's filter.
+    pub fn set_output_saturation(&mut self, enabled: bool) {
+        self.stage.set_output_saturation(enabled);
+    }
+
     /// Selects the filter model used by the shaper stage.
     pub fn set_filter_type(&mut self, filter_type: FilterType) {
         self.stage.set_filter_type(filter_type);

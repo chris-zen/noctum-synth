@@ -317,7 +317,7 @@ fn run_scenario(period: u32, budget: u32, name: &str, configure: impl FnOnce(&mu
 }
 
 fn configure_benchmark_defaults(engine: &mut BenchEngine) {
-	engine.set_filter_type(FilterType::GainLimitedTpt);
+	engine.set_filter_type(FilterType::default());
 	engine.set_filter_oversampling(FilterOversampling::Off);
 }
 

@@ -34,13 +34,13 @@ arm-none-eabi-objcopy -O binary \
 ## Feature flags
 
 Features are additive. The default set is `fast-math`, `wide-4`,
-`downsampling`, and `filter-gain-limited` (Micro 4). Use
+`downsampling`, and `filter-ota-lite` (Micro 4). Use
 `--no-default-features` when selecting a different model:
 
 | Model | Features |
 | --- | --- |
-| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-gain-limited,osc-blep` |
-| Micro 1 | `fast-math,wide-1,voice-block-1,filter-huovilainen,osc-blep` |
+| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep` |
+| Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,osc-blep` |
 
 | Feature | Effect |
 | --- | --- |
@@ -50,8 +50,10 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 | `voice-block-4` | A voice block holds four voices (Micro 4; default); needs `wide-4` or `wide-1` |
 | `voice-block-1` | A voice block holds one voice (Micro 1); needs `wide-1` |
 | `downsampling` | Runs DSP at 24 kHz and reconstructs 48 kHz output (default for four voices) |
-| `filter-gain-limited` | Compiles Gain-Limited TPT (Micro 4; default) |
-| `filter-huovilainen` | Compiles Huovilainen Ladder (Micro 1) |
+| `filter-ota-lite` | Compiles Analog OTA Lite (Micro 4; default) |
+| `filter-transistor-ladder` | Compiles Transistor Ladder (Micro 1) |
+| `filter-ota-cascade` | Compiles the full Analog OTA Cascade (cost comparison: `micro-4-ota`) |
+| `filter-state-variable` | Compiles State Variable (cost comparison: `micro-4-svf`) |
 | `filter-pass-through` | Compiles Pass Through (Raw) for oscillator-floor / voice-budget benches |
 | `voice-packs-2` | Factory bench only: two `VoiceBlock` packs (2 voices with `wide-1` and `voice-block-1`) |
 | `oscillator-polyblep` | Uses PolyBLEP anti-aliasing instead of the default BLEP |
@@ -72,7 +74,7 @@ Examples:
 ```sh
 cargo build --release -p noctum-micro --features diagnostics
 cargo build --release -p noctum-micro --no-default-features \
-  --features fast-math,wide-4,downsampling,filter-gain-limited,diagnostics
+  --features fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep,diagnostics
 ```
 
 ## Flashing

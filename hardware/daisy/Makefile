@@ -7,11 +7,16 @@ FACTORY_SYX := $(REPO_ROOT)/Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
 FACTORY_ZLIB := target/factory-bank.zlib
 
 # ── Models ──────────────────────────────────────────
-# Micro 4 — 4 voices, half-rate DSP, Gain-Limited TPT
-FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-gain-limited,osc-blep
+# Micro 4 — 4 voices, half-rate DSP, Analog OTA Lite
+FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep
 
-# Micro 1 — 1 voice, full-rate DSP, Huovilainen ladder
-FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-huovilainen,osc-blep
+# Micro 4 with the other filter models, for cost comparison only
+FEATURES_micro-4-ota = fast-math,wide-4,voice-block-4,downsampling,filter-ota-cascade,osc-blep
+FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-transistor-ladder,osc-blep
+FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-variable,osc-blep
+
+# Micro 1 — 1 voice, full-rate DSP, Transistor Ladder
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,osc-blep
 
 # Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
 FEATURES_pass-1 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,osc-blep
@@ -23,7 +28,7 @@ FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-throug
 # treats those as empty explicit rules and skips the pattern recipes.
 .PHONY: factory-banks-flash clean
 
-MODELS = micro-4 micro-1
+MODELS = micro-4 micro-4-ota micro-4-ladder micro-4-svf micro-1
 PASS_MODELS = pass-1 pass-2 pass-4
 
 define model_rules

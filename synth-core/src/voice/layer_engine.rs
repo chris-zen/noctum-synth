@@ -1288,6 +1288,19 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             block.set_filter_type(filter_type);
         }
     }
+
+    pub fn set_two_pole_self_oscillation(&mut self, pool: &mut VoicePool<PACKS>, enabled: bool) {
+        for block in pool.region_mut(self.region) {
+            block.set_two_pole_self_oscillation(enabled);
+        }
+    }
+
+    pub fn set_output_saturation(&mut self, pool: &mut VoicePool<PACKS>, enabled: bool) {
+        for block in pool.region_mut(self.region) {
+            block.set_output_saturation(enabled);
+        }
+    }
+
     pub(crate) fn effects_mut(&mut self) -> &mut EffectsState {
         &mut self.effects
     }

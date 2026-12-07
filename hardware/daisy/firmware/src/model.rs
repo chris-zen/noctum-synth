@@ -6,29 +6,29 @@
 use synth_core::dsp::{FilterOversampling, FilterType};
 
 #[cfg(not(any(
-    feature = "filter-distributed-newton",
-    feature = "filter-scalar-feedback",
-    feature = "filter-gain-limited",
-    feature = "filter-huovilainen",
     feature = "filter-cascaded-svf",
+    feature = "filter-ota-cascade",
+    feature = "filter-ota-lite",
+    feature = "filter-transistor-ladder",
+    feature = "filter-state-variable",
     feature = "filter-pass-through",
 )))]
 compile_error!(
-    "enable exactly one filter feature: filter-distributed-newton, \
-     filter-scalar-feedback, filter-gain-limited, filter-huovilainen, \
-     filter-cascaded-svf, or filter-pass-through"
+    "enable exactly one filter feature: filter-cascaded-svf, filter-ota-cascade, \
+     filter-ota-lite, filter-transistor-ladder, filter-state-variable, or \
+     filter-pass-through"
 );
 
-#[cfg(feature = "filter-distributed-newton")]
-pub const FILTER_TYPE: FilterType = FilterType::DistributedNewtonTpt;
-#[cfg(feature = "filter-scalar-feedback")]
-pub const FILTER_TYPE: FilterType = FilterType::ScalarFeedbackTpt;
-#[cfg(feature = "filter-gain-limited")]
-pub const FILTER_TYPE: FilterType = FilterType::GainLimitedTpt;
-#[cfg(feature = "filter-huovilainen")]
-pub const FILTER_TYPE: FilterType = FilterType::HuovilainenLadder;
 #[cfg(feature = "filter-cascaded-svf")]
 pub const FILTER_TYPE: FilterType = FilterType::CascadedTptSvf;
+#[cfg(feature = "filter-ota-cascade")]
+pub const FILTER_TYPE: FilterType = FilterType::OtaCascade;
+#[cfg(feature = "filter-ota-lite")]
+pub const FILTER_TYPE: FilterType = FilterType::OtaLite;
+#[cfg(feature = "filter-transistor-ladder")]
+pub const FILTER_TYPE: FilterType = FilterType::TransistorLadder;
+#[cfg(feature = "filter-state-variable")]
+pub const FILTER_TYPE: FilterType = FilterType::StateVariable;
 #[cfg(feature = "filter-pass-through")]
 pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 

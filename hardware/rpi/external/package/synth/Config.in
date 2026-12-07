@@ -7,5 +7,15 @@ config BR2_PACKAGE_SYNTH
 	help
 	  Noctum Mini synthesizer (synth-core over ALSA USB gadget).
 
+config BR2_PACKAGE_SYNTH_FEATURES
+	string "synth cargo feature set"
+	depends on BR2_PACKAGE_SYNTH
+	default "perf-rpi4" if BR2_cortex_a72
+	default "perf-zero2" if BR2_aarch64
+	default "perf-zero"
+	help
+	  The synth-rpi feature set, which picks the filter model and voice
+	  count for the board. The Pi 3 configs set perf-rpi3.
+
 comment "synth needs a toolchain w/ threads"
 	depends on !BR2_TOOLCHAIN_HAS_THREADS

@@ -557,6 +557,14 @@ impl SynthEngineControl {
         self.send(ControlMessage::SetFilterType(filter_type));
     }
 
+    pub fn set_two_pole_self_oscillation(&self, enabled: bool) {
+        self.send(ControlMessage::SetTwoPoleSelfOscillation(enabled));
+    }
+
+    pub fn set_filter_output_saturation(&self, enabled: bool) {
+        self.send(ControlMessage::SetFilterOutputSaturation(enabled));
+    }
+
     pub fn set_oscillator_engine(&self, engine: OscillatorEngineType) {
         self.send(ControlMessage::SetOscillatorEngine(engine));
     }

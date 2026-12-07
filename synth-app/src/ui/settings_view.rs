@@ -102,6 +102,12 @@ pub struct Settings {
     pub sample_rate: Option<u32>,
     #[serde(default)]
     pub filter_oversampling: FilterOversampling,
+    /// Lets the 2-pole filter self-oscillate, as the Peak's does.
+    #[serde(default)]
+    pub two_pole_self_oscillation: bool,
+    /// Adds the saturation that follows the Peak's filter.
+    #[serde(default)]
+    pub filter_output_saturation: bool,
     #[serde(default = "default_control_divisor")]
     pub control_divisor: u32,
     #[serde(default = "default_oscillator_engine_id")]
@@ -212,6 +218,8 @@ impl Default for Settings {
             audio_input_pairs: BTreeMap::new(),
             sample_rate: None,
             filter_oversampling: FilterOversampling::Auto,
+            two_pole_self_oscillation: false,
+            filter_output_saturation: false,
             control_divisor: default_control_divisor(),
             oscillator_engine_id: default_oscillator_engine_id(),
             wavetable_bank_id: default_wavetable_bank_id(),
@@ -345,10 +353,13 @@ pub fn show(
             });
             ui.add_space(PANEL_SPACING);
 
-            mcp_panel(ui, full_width, &mut settings.mcp, mcp, &mut save_now);
+            ui.horizontal_top(|ui| {
+                filter_voicing_panel(ui, half_width, settings, filter_type, control);
+                general_panel(ui, half_width, settings);
+            });
             ui.add_space(PANEL_SPACING);
 
-            general_panel(ui, full_width, settings);
+            mcp_panel(ui, full_width, &mut settings.mcp, mcp, &mut save_now);
         });
 
     // Everything on the page except the lists, as laid out this frame. The next
@@ -1039,6 +1050,54 @@ fn control_rate_panel(
                 }
             }
         });
+    });
+}
+
+fn filter_voicing_panel(
+    ui: &mut egui::Ui,
+    width: f32,
+    settings: &mut Settings,
+    filter_type: FilterType,
+    control: &SynthEngineControl,
+) {
+    settings_panel(ui, width, "Filter Voicing", |ui, _width| {
+        // Only the OTA models have these; the other models ignore them.
+        let applies = matches!(filter_type, FilterType::OtaCascade | FilterType::OtaLite);
+        let unavailable = format!(
+            "No effect with the {} filter model: select {}.",
+            filter_type.name(),
+            FilterType::OtaCascade.name(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 16.0;
+            let self_oscillation = ui
+                .add_enabled(
+                    applies,
+                    egui::Checkbox::new(
+                        &mut settings.two_pole_self_oscillation,
+                        "2-pole self-oscillation",
+                    ),
+                )
+                .on_hover_text("On, the 2-pole filter self-oscillates like the Peak's. Off, it rings without oscillating, like the Rev2's.")
+                .on_disabled_hover_text(&unavailable);
+            if self_oscillation.changed() {
+                control.set_two_pole_self_oscillation(settings.two_pole_self_oscillation);
+            }
+            let saturation = ui
+                .add_enabled(
+                    applies,
+                    egui::Checkbox::new(
+                        &mut settings.filter_output_saturation,
+                        "Output saturation",
+                    ),
+                )
+                .on_hover_text("Adds the saturation that follows the Peak's filter: harmonics on self-oscillation, distortion on loud patches.")
+                .on_disabled_hover_text(&unavailable);
+            if saturation.changed() {
+                control.set_filter_output_saturation(settings.filter_output_saturation);
+            }
+        });
+        ui.add_space(8.0);
     });
 }
 

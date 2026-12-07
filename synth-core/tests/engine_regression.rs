@@ -115,5 +115,7 @@ fn representative_one_layer_render_is_bit_identical() {
     // the previous render; the arpeggio segment differs by at most 9.9e-5 (peak 0.61,
     // RMS of the difference 5.4e-5), because blocks that used to idle now share
     // their per-block parameter smoothers with the sounding voices.
-    assert_eq!(hash, 0x3130_ffa6_734d_6d1f);
+    // Re-baselined again when the desktop default filter became the Analog OTA
+    // Cascade and oversampling moved to the half-band resampler.
+    assert_eq!(hash, 0xcd1b_ecff_5bc7_0462);
 }

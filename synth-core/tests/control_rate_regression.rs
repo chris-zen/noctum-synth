@@ -223,14 +223,18 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
 // (voice migration, M2.3): with `NoiseLevel` at 0 all seven digests equal the
 // previous ones, so only the noise stream changed. Unchanged by the move to eight
 // voices per block (M2.7): these scenarios sound one voice, so no sum changes.
+// "audio mod and resonance" re-baselined when the Distributed Newton filter moved
+// to one feedback law across its self-oscillation threshold (resonance 0.8).
+// All re-baselined when the desktop default filter became the Analog OTA Cascade
+// and oversampling moved to the half-band resampler.
 const DIVISOR_ONE_DIGESTS: [u64; 7] = [
-    0xf4c2cd6729956365,
-    0x0769e308e3ffa949,
-    0xc3a25d56c7df59c1,
-    0xae94f22e51dd7aa5,
-    0x6e78d95d9a856ee8,
-    0x20ce627f240a21a9,
-    0x3a5f8f105f367dd9,
+    0xfff20cd44856e6fd,
+    0x4535b7717674a4e5,
+    0x557b7228dc399c35,
+    0x9aa9cdcf3020d6a1,
+    0x8dc7ea0edee12bb2,
+    0xac06dfde034fd6c5,
+    0x2fba8349af30ee35,
 ];
 
 #[test]
@@ -241,7 +245,12 @@ fn divisor_one_renders_match_the_explicit_control_tick_reference() {
             .iter()
             .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         assert!(peak > 0.01, "{name} rendered silence");
-        assert_eq!(digest(&samples), expected, "{name}");
+        assert_eq!(
+            digest(&samples),
+            expected,
+            "{name}: {:#018x}",
+            digest(&samples)
+        );
     }
 }
 

@@ -145,6 +145,8 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     sustain_pressed: bool,
     filter_oversampling: FilterOversampling,
     filter_type: FilterType,
+    two_pole_self_oscillation: bool,
+    filter_output_saturation: bool,
     midi_clock: MidiClockFollower,
     output_limiter: LookaheadLimiter,
     master_volume: ParameterSmoother,
@@ -218,6 +220,8 @@ where
             sustain_pressed: false,
             filter_oversampling: FilterOversampling::default(),
             filter_type: FilterType::default(),
+            two_pole_self_oscillation: false,
+            filter_output_saturation: false,
             midi_clock: MidiClockFollower::new(sample_rate),
             output_limiter: LookaheadLimiter::new(internal_sample_rate),
             master_volume: ParameterSmoother::new(
@@ -398,6 +402,12 @@ where
             }
             ControlMessage::SetControlDivisor(divisor) => self.set_control_divisor(divisor),
             ControlMessage::SetFilterType(filter_type) => self.set_filter_type(filter_type),
+            ControlMessage::SetTwoPoleSelfOscillation(enabled) => {
+                self.set_two_pole_self_oscillation(enabled);
+            }
+            ControlMessage::SetFilterOutputSaturation(enabled) => {
+                self.set_filter_output_saturation(enabled);
+            }
             ControlMessage::NoteOn { note, velocity } => self.route_note_on(note, velocity),
             ControlMessage::NoteOff { note } => self.route_note_off(note),
             ControlMessage::AllNotesOff => self.clear_all_notes(),
@@ -605,6 +615,28 @@ where
 
     pub fn control_divisor(&self) -> u32 {
         self.control_clock.divisor()
+    }
+
+    /// Lets every voice's two-pole filter self-oscillate, as the Peak's does.
+    pub fn set_two_pole_self_oscillation(&mut self, enabled: bool) {
+        self.two_pole_self_oscillation = enabled;
+        self.for_each_active_layer(|layer, pool| {
+            layer.set_two_pole_self_oscillation(pool, enabled);
+        });
+    }
+
+    pub fn two_pole_self_oscillation(&self) -> bool {
+        self.two_pole_self_oscillation
+    }
+
+    /// Adds the saturation that follows the Peak's filter to every voice.
+    pub fn set_filter_output_saturation(&mut self, enabled: bool) {
+        self.filter_output_saturation = enabled;
+        self.for_each_active_layer(|layer, pool| layer.set_output_saturation(pool, enabled));
+    }
+
+    pub fn filter_output_saturation(&self) -> bool {
+        self.filter_output_saturation
     }
 
     /// Applies a filter model to all voices, resetting their filter state.
@@ -833,6 +865,14 @@ where
         self.for_each_active_layer(|layer, pool| layer.set_filter_oversampling(pool, oversampling));
         let filter_type = self.filter_type;
         self.for_each_active_layer(|layer, pool| layer.set_filter_type(pool, filter_type));
+        let two_pole_self_oscillation = self.two_pole_self_oscillation;
+        self.for_each_active_layer(|layer, pool| {
+            layer.set_two_pole_self_oscillation(pool, two_pole_self_oscillation);
+        });
+        let output_saturation = self.filter_output_saturation;
+        self.for_each_active_layer(|layer, pool| {
+            layer.set_output_saturation(pool, output_saturation);
+        });
 
         self.route_mask.fill(0);
         let held = self.physical_keys.clone();
@@ -1623,7 +1663,7 @@ mod tests {
             .unwrap();
         engine.set_filter_oversampling(FilterOversampling::X2);
         #[cfg(feature = "filter-all")]
-        engine.set_filter_type(FilterType::GainLimitedTpt);
+        engine.set_filter_type(FilterType::OtaLite);
         engine.note_on(60, 0.75);
         engine.sustain_pedal(true);
         engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
@@ -1634,7 +1674,7 @@ mod tests {
         assert_eq!(engine.layer_active_voice_count(LayerId::B), 1);
         assert_eq!(engine.filter_oversampling, FilterOversampling::X2);
         #[cfg(feature = "filter-all")]
-        assert_eq!(engine.filter_type, FilterType::GainLimitedTpt);
+        assert_eq!(engine.filter_type, FilterType::OtaLite);
 
         engine.note_off(60);
         assert_eq!(engine.layer_active_voice_count(LayerId::A), 1);
@@ -2717,6 +2757,96 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "filter-all")]
+    fn two_pole_self_oscillation_setting_survives_a_layer_change() {
+        let render = |enabled: bool| {
+            let mut engine =
+                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                    48_000.0, [0.0; 64],
+                )
+                .unwrap();
+            engine.set_filter_type(FilterType::OtaCascade);
+            engine.handle_control(ControlMessage::SetTwoPoleSelfOscillation(enabled));
+            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
+            finish_topology_transition(&mut engine);
+            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+            finish_topology_transition(&mut engine);
+            assert_eq!(engine.two_pole_self_oscillation(), enabled);
+            for (param, value) in [
+                (ParamId::Osc1Enabled, 0.0),
+                (ParamId::Osc2Enabled, 0.0),
+                (ParamId::NoiseLevel, 0.0),
+                (ParamId::SubOscLevel, 0.0),
+                (ParamId::AmpEgAttack, 0.0005),
+                (ParamId::AmpEgSustain, 1.0),
+                (ParamId::FilterCutoff, 1_000.0),
+                (ParamId::FilterResonance, 1.0),
+                (ParamId::FilterPoles, 0.0),
+            ] {
+                engine.handle_control(ControlMessage::edit_param(param, value));
+            }
+            engine.note_on(60, 0.8);
+            let mut buffer = std::vec![0.0; 48_000 * 2];
+            engine.process(&mut buffer);
+            left_rms(&buffer[48_000..])
+        };
+
+        let ringing = render(false);
+        let oscillating = render(true);
+        assert!(
+            ringing < 0.01,
+            "Rev2 2-pole should not oscillate, RMS {ringing}"
+        );
+        assert!(
+            oscillating > 0.05,
+            "Peak 2-pole should oscillate with no input, RMS {oscillating}"
+        );
+    }
+
+    #[test]
+    #[cfg(feature = "filter-all")]
+    fn filter_output_saturation_setting_survives_a_layer_change() {
+        let render = |enabled: bool| {
+            let mut engine =
+                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                    48_000.0, [0.0; 64],
+                )
+                .unwrap();
+            engine.set_filter_type(FilterType::OtaCascade);
+            engine.handle_control(ControlMessage::SetFilterOutputSaturation(enabled));
+            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
+            finish_topology_transition(&mut engine);
+            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+            finish_topology_transition(&mut engine);
+            assert_eq!(engine.filter_output_saturation(), enabled);
+            for (param, value) in [
+                (ParamId::Osc1Enabled, 0.0),
+                (ParamId::Osc2Enabled, 0.0),
+                (ParamId::NoiseLevel, 0.0),
+                (ParamId::SubOscLevel, 0.0),
+                (ParamId::AmpEgAttack, 0.0005),
+                (ParamId::AmpEgSustain, 1.0),
+                (ParamId::FilterCutoff, 1_000.0),
+                (ParamId::FilterResonance, 1.0),
+            ] {
+                engine.handle_control(ControlMessage::edit_param(param, value));
+            }
+            engine.note_on(60, 0.8);
+            let mut buffer = std::vec![0.0; 48_000 * 2];
+            engine.process(&mut buffer);
+            left_rms(&buffer[48_000..])
+        };
+
+        // The saturation compresses the four-pole oscillation by about 0.9 dB.
+        let clean = render(false);
+        let saturated = render(true);
+        assert!(
+            saturated < clean * 0.95 && saturated > clean * 0.8,
+            "clean RMS {clean}, saturated RMS {saturated}"
+        );
+    }
+
+    #[test]
     fn normal_chords_stay_below_output_clamp() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         for note in [48, 55, 60, 64, 67, 72] {
@@ -3376,8 +3506,8 @@ mod tests {
         assert_eq!(engine.layers[0].program_volume(), 0.25);
     }
 
-    // The 0.02 DC limit is tuned for the Distributed Newton model; the Micro 4
-    // Gain-Limited model at half rate settles at about -0.0208.
+    // The 0.02 DC limit was tuned at the full rate with every model compiled
+    // in; it is not checked for the single-model half-rate builds.
     #[cfg(feature = "filter-all")]
     #[test]
     fn wide_pulse_sustain_settles_to_near_zero_dc() {

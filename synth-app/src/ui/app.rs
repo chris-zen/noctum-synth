@@ -237,6 +237,12 @@ impl App {
                 .set_control_divisor(self.config.settings.control_divisor);
             self.engine
                 .control
+                .set_two_pole_self_oscillation(self.config.settings.two_pole_self_oscillation);
+            self.engine
+                .control
+                .set_filter_output_saturation(self.config.settings.filter_output_saturation);
+            self.engine
+                .control
                 .set_filter_type(*self.filter_type.lock());
             self.engine
                 .control

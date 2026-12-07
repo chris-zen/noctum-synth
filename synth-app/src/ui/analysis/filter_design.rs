@@ -959,11 +959,11 @@ fn draw_model_curve(
 fn model_color(filter_type: FilterType) -> egui::Color32 {
     match filter_type {
         FilterType::PassThrough => egui::Color32::from_rgb(210, 210, 210),
-        FilterType::DistributedNewtonTpt => egui::Color32::from_rgb(255, 214, 102),
-        FilterType::ScalarFeedbackTpt => egui::Color32::from_rgb(100, 205, 255),
-        FilterType::GainLimitedTpt => egui::Color32::from_rgb(130, 225, 145),
-        FilterType::HuovilainenLadder => egui::Color32::from_rgb(235, 135, 230),
         FilterType::CascadedTptSvf => egui::Color32::from_rgb(255, 145, 95),
+        FilterType::OtaCascade => egui::Color32::from_rgb(255, 95, 115),
+        FilterType::OtaLite => egui::Color32::from_rgb(255, 170, 190),
+        FilterType::TransistorLadder => egui::Color32::from_rgb(235, 135, 230),
+        FilterType::StateVariable => egui::Color32::from_rgb(120, 190, 255),
     }
 }
 

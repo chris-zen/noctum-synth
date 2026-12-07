@@ -559,6 +559,14 @@ pub enum ControlMessage {
     SetControlDivisor(u32),
     /// Selects a filter model and resets its per-voice DSP state.
     SetFilterType(FilterType),
+    /// Lets the two-pole filter self-oscillate at the top of the resonance
+    /// knob, as the Peak's does, instead of stopping just short, as the Rev2's
+    /// does. An instrument voicing, not part of the patch.
+    SetTwoPoleSelfOscillation(bool),
+    /// Adds the saturation that follows the Peak's filter: harmonics on
+    /// self-oscillation, distortion on loud patches. An instrument voicing,
+    /// not part of the patch.
+    SetFilterOutputSaturation(bool),
     /// Selects the complete pre-filter oscillator engine outside patch state.
     SetOscillatorEngine(OscillatorEngineType),
     /// Selects the BLEP kernel without making it part of patch state.

@@ -26,18 +26,23 @@ voice-block-1 = []
 official-sysex-fixtures = []
 
 # Per-filter model features
-filter-distributed-newton = []
-filter-scalar-feedback = []
-filter-gain-limited = []
-filter-huovilainen = []
 filter-cascaded-svf = []
+filter-ota-cascade = []
+filter-ota-lite = []
+filter-transistor-ladder = []
+filter-state-variable = []
 filter-pass-through = []
+# Optional 2x/4x filter oversampling with its half-band resampler. Without it
+# every filter runs at the base rate and keeps no resampler state (the Daisy
+# builds, which never oversample).
+filter-oversampling = []
 filter-all = [
-    "filter-distributed-newton",
-    "filter-scalar-feedback",
-    "filter-gain-limited",
-    "filter-huovilainen",
+    "filter-oversampling",
     "filter-cascaded-svf",
+    "filter-ota-cascade",
+    "filter-ota-lite",
+    "filter-transistor-ladder",
+    "filter-state-variable",
     "filter-pass-through",
 ]
 

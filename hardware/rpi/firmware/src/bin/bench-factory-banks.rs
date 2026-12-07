@@ -211,7 +211,7 @@ fn parse_source() -> PathBuf {
 
 fn configured_engine() -> BenchEngine {
 	let mut engine = new_engine();
-	engine.set_filter_type(FilterType::GainLimitedTpt);
+	engine.set_filter_type(FilterType::default());
 	engine.set_filter_oversampling(FilterOversampling::Off);
 	engine
 }

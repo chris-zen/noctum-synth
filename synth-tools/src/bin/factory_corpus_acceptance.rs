@@ -19,7 +19,7 @@ const MEASURE_BLOCKS: usize = 256;
 const TRANSITION_BLOCKS: usize = 24;
 const EFFECT_SAMPLES_PER_LAYER: usize = 48_000 * 2;
 const NOTES: [u8; 4] = [48, 55, 64, 72];
-const FILTERS: [FilterType; 2] = [FilterType::GainLimitedTpt, FilterType::HuovilainenLadder];
+const FILTERS: [FilterType; 2] = [FilterType::OtaLite, FilterType::TransistorLadder];
 
 type ConstrainedEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
 type DesktopEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2>;
@@ -308,7 +308,7 @@ fn validate_reported_presets(bytes: &[u8]) {
 fn dominant_frequency(patch: &Patch) -> f32 {
     const FRAMES: usize = 48_000;
     const FFT_LEN: usize = 32_768;
-    let mut engine = configured_desktop(patch, FilterType::GainLimitedTpt);
+    let mut engine = configured_desktop(patch, FilterType::OtaLite);
     engine.note_on(60, 1.0);
     let mut interleaved = vec![0.0_f32; FRAMES * 2];
     engine.process_interleaved(&mut interleaved, 2);

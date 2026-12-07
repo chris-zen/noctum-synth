@@ -56,7 +56,11 @@ case "${PLATFORM}" in
 		RUST_TARGET=aarch64-unknown-linux-gnu
 		CARGO_FEATURES="--no-default-features --features perf-rpi4"
 		;;
-	zero2-dev|zero2-prod|rpi3-dev|rpi3-prod)
+	rpi3-dev|rpi3-prod)
+		RUST_TARGET=aarch64-unknown-linux-gnu
+		CARGO_FEATURES="--no-default-features --features perf-rpi3"
+		;;
+	zero2-dev|zero2-prod)
 		RUST_TARGET=aarch64-unknown-linux-gnu
 		CARGO_FEATURES="--no-default-features --features perf-zero2"
 		;;
