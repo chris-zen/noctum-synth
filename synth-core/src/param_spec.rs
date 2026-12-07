@@ -64,6 +64,16 @@ impl ParamSpec {
         }
     }
 
+    /// Limits `value` to `min..=max` without snapping toggles or choices.
+    ///
+    /// This is the check [`LayerPatch::set_param`] applies to everything it
+    /// stores; [`Self::clamp`] additionally normalises toggles and choices for
+    /// hosts that display the result. NaN is returned unchanged: callers
+    /// decide what an absent value means.
+    pub fn bound(&self, value: f32) -> f32 {
+        value.clamp(self.min, self.max)
+    }
+
     /// Label of choice `index`, or `None` for non-choice parameters and bad indices.
     pub fn choice_label(&self, index: usize) -> Option<&'static str> {
         match self.kind {

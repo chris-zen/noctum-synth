@@ -124,13 +124,14 @@ impl PatchFile {
         }
         let mut patch = Patch::new(self.layers.a, self.layers.b, self.mode, self.split_point);
         match self.schema_version {
-            1 => {
-                migrate_shape_mod_v1_to_v2(&mut patch);
-                Some(patch)
-            }
-            PATCH_SCHEMA_VERSION => Some(patch),
-            _ => None,
+            1 => migrate_shape_mod_v1_to_v2(&mut patch),
+            PATCH_SCHEMA_VERSION => {}
+            _ => return None,
         }
+        // A file is outside input: JSON can hold any number, and one too large
+        // for `f32` arrives as infinity.
+        patch.validate();
+        Some(patch)
     }
 }
 
@@ -174,8 +175,8 @@ impl Patch {
     /// Clamp externally populated fields to the supported patch contract.
     pub fn validate(&mut self) {
         self.set_split_point(self.split_point);
-        self.layer_a.sequence.validate();
-        self.layer_b.sequence.validate();
+        self.layer_a.validate();
+        self.layer_b.validate();
     }
 }
 
@@ -233,6 +234,86 @@ mod tests {
         patch.split_point = u8::MAX;
         patch.validate();
         assert_eq!(patch.split_point, MAX_SPLIT_POINT);
+    }
+
+    #[test]
+    fn validate_brings_directly_written_fields_back_into_range() {
+        let mut patch = Patch::default();
+        patch.layer_a.filter.cutoff = f32::INFINITY;
+        patch.layer_a.filter.resonance = -3.0;
+        patch.layer_a.amplifier.eg_release = f32::NAN;
+        patch.layer_b.program_volume = f32::NAN;
+        patch.layer_b.mod_matrix.free_slots[0].amount = f32::NAN;
+        patch.layer_b.mod_matrix.free_slots[1].amount = 1e9;
+        patch.layer_b.mod_matrix.dedicated[0].amount = f32::NEG_INFINITY;
+
+        patch.validate();
+
+        let default = LayerPatch::default();
+        assert_eq!(
+            patch.layer_a.filter.cutoff,
+            crate::ParamId::FilterCutoff.spec().max
+        );
+        assert_eq!(patch.layer_a.filter.resonance, 0.0);
+        assert_eq!(
+            patch.layer_a.amplifier.eg_release,
+            default.amplifier.eg_release
+        );
+        assert_eq!(patch.layer_b.program_volume, default.program_volume);
+        assert_eq!(patch.layer_b.mod_matrix.free_slots[0].amount, 0.0);
+        assert_eq!(patch.layer_b.mod_matrix.free_slots[1].amount, 1.0);
+        assert_eq!(patch.layer_b.mod_matrix.dedicated[0].amount, -1.0);
+        let mut record = [0; crate::PATCH_RECORD_SIZE];
+        assert_eq!(crate::PatchRecord::encode(&patch, &mut record), Ok(()));
+    }
+
+    #[test]
+    fn validate_leaves_a_valid_patch_unchanged() {
+        let mut patch = Patch::default();
+        patch.layer_a.set_param(crate::ParamId::FilterCutoff, 640.0);
+        patch.layer_a.set_param(crate::ParamId::ArpRange, 2.0);
+        patch.layer_b.set_param(crate::ParamId::FilterPoles, 0.0);
+        let mut before = [[0.0; crate::PARAM_COUNT]; 2];
+        patch
+            .layer_a
+            .for_each_param(|id, value| before[0][id as usize] = value);
+        patch
+            .layer_b
+            .for_each_param(|id, value| before[1][id as usize] = value);
+
+        patch.validate();
+
+        patch
+            .layer_a
+            .for_each_param(|id, value| assert_eq!(before[0][id as usize], value, "{id:?}"));
+        patch
+            .layer_b
+            .for_each_param(|id, value| assert_eq!(before[1][id as usize], value, "{id:?}"));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn patch_file_with_out_of_range_numbers_loads_as_a_storable_patch() {
+        let mut json = serde_json::to_value(PatchFile::from(&Patch::default())).unwrap();
+        // Too large for `f32`: serde narrows it to infinity.
+        json["layers"]["a"]["filter"]["cutoff"] = serde_json::json!(1e300);
+        json["layers"]["b"]["amplifier"]["eg_release"] = serde_json::json!(-1e9);
+
+        let patch = serde_json::from_value::<PatchFile>(json)
+            .unwrap()
+            .into_patch()
+            .unwrap();
+
+        assert_eq!(
+            patch.layer_a.filter.cutoff,
+            crate::ParamId::FilterCutoff.spec().max
+        );
+        assert_eq!(
+            patch.layer_b.amplifier.eg_release,
+            crate::ParamId::AmpEgRelease.spec().min
+        );
+        let mut record = [0; crate::PATCH_RECORD_SIZE];
+        assert_eq!(crate::PatchRecord::encode(&patch, &mut record), Ok(()));
     }
 
     #[cfg(feature = "serde")]

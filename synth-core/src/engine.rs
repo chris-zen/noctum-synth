@@ -32,8 +32,18 @@ const TOPOLOGY_FADE_SAMPLES: usize = 256;
 pub type SynthEngine<const PACKS: usize = VOICE_PACKS, const FX_SAMPLES: usize = 48_000> =
     SynthEngineWithMemory<[f32; FX_SAMPLES], PACKS>;
 
+/// Lowest sample rate the DSP is built for. Filter and smoothing coefficients
+/// are not defined below it.
+pub const MIN_SAMPLE_RATE: f32 = 1_000.0;
+
+fn is_valid_sample_rate(sample_rate: f32) -> bool {
+    sample_rate.is_finite() && sample_rate >= MIN_SAMPLE_RATE
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineInitError {
+    /// The sample rate is not a finite number of at least [`MIN_SAMPLE_RATE`].
+    InvalidSampleRate,
     UnsupportedLayerCount,
     EmptyEffectsMemory,
     UnevenLayerMemory,
@@ -127,9 +137,13 @@ impl TopologyTransition {
 
 /// Owns all voices and renders stereo audio from [`ControlMessage`] input.
 ///
-/// Construct with [`SynthEngine::new`], feed control messages from the host
-/// thread, then call [`SynthEngine::process`] or
-/// [`SynthEngine::process_interleaved`] on the audio thread.
+/// Construct with [`SynthEngine::new`], apply control messages with
+/// [`SynthEngine::handle_control`], then call [`SynthEngine::process`] or
+/// [`SynthEngine::process_interleaved`].
+///
+/// Control and rendering both take `&mut self`, so they run on one thread. A
+/// host with a separate control thread sends its messages through a queue of
+/// its own and applies them on the audio thread between render calls.
 pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize = 1> {
     effects_memory: Memory,
     voice_pool: VoicePool<PACKS>,
@@ -154,6 +168,7 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     control_clock: ControlClock,
     has_rendered_audio: bool,
     sequencer_feedback: heapless::Deque<SequencerFeedback, 32>,
+    sequencer_feedback_lost: bool,
     oscillator_engine: OscillatorEngineType,
     blep_method: crate::dsp::BandlimitingMethod,
     wavetable_bank: BankId,
@@ -168,8 +183,19 @@ impl<const PACKS: usize, const FX_SAMPLES: usize>
     );
 
     /// Creates an engine at `sample_rate` with inline effects storage.
+    ///
+    /// This constructor cannot fail, so a sample rate that is not a finite
+    /// number of at least [`MIN_SAMPLE_RATE`] is replaced by
+    /// [`DEFAULT_SAMPLE_RATE`](crate::DEFAULT_SAMPLE_RATE): the engine then
+    /// plays at the wrong pitch instead of producing NaN.
+    /// [`Self::new_with_effects_memory`] reports the same input as an error.
     pub fn new(sample_rate: f32) -> Self {
         let () = Self::_VALID_INLINE_MEMORY;
+        let sample_rate = if is_valid_sample_rate(sample_rate) {
+            sample_rate
+        } else {
+            crate::DEFAULT_SAMPLE_RATE
+        };
         Self::build(sample_rate, [0.0; FX_SAMPLES])
     }
 }
@@ -184,6 +210,9 @@ where
         mut effects_memory: Memory,
     ) -> Result<Self, EngineInitError> {
         let memory_len = effects_memory.as_ref().len();
+        if !is_valid_sample_rate(sample_rate) {
+            return Err(EngineInitError::InvalidSampleRate);
+        }
         if LAYERS != 1 && LAYERS != 2 {
             return Err(EngineInitError::UnsupportedLayerCount);
         }
@@ -233,6 +262,7 @@ where
             control_clock: ControlClock::every_sample(),
             has_rendered_audio: false,
             sequencer_feedback: heapless::Deque::new(),
+            sequencer_feedback_lost: false,
             oscillator_engine: OscillatorEngineType::default_engine(),
             blep_method: default_blep_method(),
             wavetable_bank: BankId::Monologue,
@@ -240,7 +270,12 @@ where
     }
 
     /// Applies a single control or performance message.
+    ///
+    /// A message carrying a NaN value is ignored.
     pub fn handle_control(&mut self, msg: ControlMessage) {
+        if msg.carries_nan() {
+            return;
+        }
         match msg {
             ControlMessage::SetParam {
                 target,
@@ -720,6 +755,9 @@ where
     }
 
     fn set_target_param(&mut self, target: LayerTarget, param: ParamId, value: f32) {
+        // The patch and the running voices must agree, so both get the value
+        // the patch stores.
+        let value = param.spec().bound(value);
         let layer_id = self.resolve_target(target);
         self.patch.layer_mut(layer_id).set_param(param, value);
         let Some(index) = self.active_layer_index(layer_id) else {
@@ -997,14 +1035,29 @@ where
                 }
             };
             if self.sequencer_feedback.push_back(feedback).is_err() {
+                self.sequencer_feedback_lost = true;
                 let _ = self.sequencer_feedback.pop_front();
                 let _ = self.sequencer_feedback.push_back(feedback);
             }
         }
     }
 
+    /// Takes the oldest pending sequencer event.
+    ///
+    /// The queue holds 32 events and drops the oldest when full; see
+    /// [`Self::take_sequencer_feedback_lost`].
     pub fn pop_sequencer_feedback(&mut self) -> Option<SequencerFeedback> {
         self.sequencer_feedback.pop_front()
+    }
+
+    /// Whether feedback events were dropped since the last call, and clears
+    /// the flag.
+    ///
+    /// The engine's patch is always complete; only the event stream has a gap.
+    /// A host that mirrors sequence steps from feedback should reload them
+    /// when this returns `true`.
+    pub fn take_sequencer_feedback_lost(&mut self) -> bool {
+        core::mem::take(&mut self.sequencer_feedback_lost)
     }
 
     pub fn playback_status(&self) -> LayerPlaybackStatus {
@@ -1095,12 +1148,16 @@ where
         self.handle_control(ControlMessage::ControlChange { controller, value });
     }
 
-    /// Renders mono audio into `buffer` (duplicated internally from the stereo mix).
+    /// Renders interleaved stereo audio into `buffer` (left, right, left, ...).
     pub fn process(&mut self, buffer: &mut [f32]) {
         self.process_interleaved(buffer, 2);
     }
 
     /// Renders interleaved audio with `channels` samples per frame (1 = mono, 2 = stereo).
+    ///
+    /// Further channels repeat the stereo pair. Samples that do not make up a
+    /// whole frame (a buffer length that is not a multiple of `channels`, or
+    /// zero `channels`) are set to silence.
     pub fn process_interleaved(&mut self, buffer: &mut [f32], channels: usize) {
         let mut ctx = crate::create_render_context!();
         self.process_interleaved_inner(buffer, channels, &mut ctx);
@@ -1125,6 +1182,7 @@ where
         ctx: &mut RenderContext<'_>,
     ) {
         if channels == 0 {
+            buffer.fill(0.0);
             return;
         }
 
@@ -1137,7 +1195,8 @@ where
             return;
         }
 
-        for frame in buffer.chunks_exact_mut(channels) {
+        let mut frames = buffer.chunks_exact_mut(channels);
+        for frame in &mut frames {
             if self.rate_adapter.needs_render() {
                 ctx.set_control_clock(self.control_clock);
                 let rendered = self.next(ctx);
@@ -1154,6 +1213,8 @@ where
                 }
             }
         }
+        // Never leave what the host had in the buffer: it may be old audio.
+        frames.into_remainder().fill(0.0);
     }
 
     fn render_layer(
@@ -1221,10 +1282,7 @@ where
         let (left, right) = self.output_limiter.next(mixed_left, mixed_right);
         self.transition.advance();
         let gain = self.master_volume.render_audio() * self.transition.gain;
-        let output = (
-            (left * gain).clamp(-1.0, 1.0),
-            (right * gain).clamp(-1.0, 1.0),
-        );
+        let output = (output_sample(left * gain), output_sample(right * gain));
         crate::profiler_end!(ctx, RenderStage::MasterOutput);
         output
     }
@@ -1257,6 +1315,17 @@ where
             .filter(|index| mask & (1 << index) != 0)
             .map(|index| self.layers[index].active_voice_count(&self.voice_pool))
             .sum()
+    }
+}
+
+/// Final guard before the host: full scale at most, and silence in place of a
+/// NaN, which `clamp` would pass through to the converter.
+#[inline(always)]
+fn output_sample(sample: f32) -> f32 {
+    if sample.is_nan() {
+        0.0
+    } else {
+        sample.clamp(-1.0, 1.0)
     }
 }
 
@@ -1313,6 +1382,148 @@ mod tests {
         engine.process(&mut output);
         engine.process(&mut output);
         assert!(output.iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn a_parameter_beyond_its_range_reaches_the_voices_as_the_patch_stores_it() {
+        let mut clamped = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut reference = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        clamped.set_param(ParamId::FilterCutoff, 1.0e9);
+        reference.set_param(ParamId::FilterCutoff, ParamId::FilterCutoff.spec().max);
+        clamped.set_param(ParamId::FilterResonance, 7.0);
+        reference.set_param(ParamId::FilterResonance, 1.0);
+        let mut actual = [0.0; 2048];
+        let mut expected = [0.0; 2048];
+        for engine in [&mut clamped, &mut reference] {
+            engine.note_on(57, 0.9);
+        }
+        clamped.process_interleaved(&mut actual, 2);
+        reference.process_interleaved(&mut expected, 2);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn samples_outside_a_whole_frame_are_silenced() {
+        let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        engine.note_on(57, 0.9);
+        let mut buffer = [9.0; 7];
+        engine.process_interleaved(&mut buffer, 3);
+        assert_eq!(buffer[6], 0.0);
+        assert!(buffer[..6].iter().all(|sample| sample.abs() <= 1.0));
+
+        let mut buffer = [9.0; 5];
+        engine.process_interleaved(&mut buffer, 8);
+        assert_eq!(buffer, [0.0; 5]);
+        engine.process_interleaved(&mut buffer, 0);
+        assert_eq!(buffer, [0.0; 5]);
+    }
+
+    #[test]
+    fn unusable_sample_rates_are_rejected_or_replaced() {
+        for bad in [0.0, -48_000.0, 10.0, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                SynthEngineWithMemory::<_, 1, 1>::new_with_effects_memory(bad, [0.0; 4]).err(),
+                Some(EngineInitError::InvalidSampleRate),
+                "{bad}"
+            );
+            let mut engine = SynthEngine::<1>::new(bad);
+            engine.note_on(57, 0.9);
+            let mut buffer = [0.0; 2048];
+            engine.process_interleaved(&mut buffer, 2);
+            assert!(buffer.iter().all(|sample| sample.is_finite()), "{bad}");
+            assert!(left_rms(&buffer) > 0.001, "{bad}");
+        }
+    }
+
+    #[test]
+    fn dropped_sequencer_feedback_is_reported_once() {
+        let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        engine.set_param(ParamId::SequencerType, 1.0);
+        engine.handle_control(ControlMessage::SequencerRecord {
+            target: LayerTarget::Edit,
+            command: crate::SequencerRecordCommand::Start,
+        });
+        assert!(!engine.take_sequencer_feedback_lost());
+        for step in 0..40 {
+            engine.note_on(40 + step % 20, 0.8);
+            engine.note_off(40 + step % 20);
+        }
+        assert!(engine.take_sequencer_feedback_lost());
+        assert!(!engine.take_sequencer_feedback_lost());
+    }
+
+    #[test]
+    fn output_guard_silences_nan_and_limits_everything_else() {
+        assert_eq!(super::output_sample(f32::NAN), 0.0);
+        assert_eq!(super::output_sample(f32::INFINITY), 1.0);
+        assert_eq!(super::output_sample(f32::NEG_INFINITY), -1.0);
+        assert_eq!(super::output_sample(0.25), 0.25);
+    }
+
+    #[test]
+    fn nan_control_values_are_ignored() {
+        let nan = f32::NAN;
+        let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut reference = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        for engine in [&mut engine, &mut reference] {
+            engine.note_on(57, 0.9);
+        }
+
+        for param in ParamId::ALL {
+            engine.set_param(param, nan);
+        }
+        engine.handle_control(ControlMessage::SetMasterVolume(nan));
+        engine.handle_control(ControlMessage::SetTempoBpm {
+            target: LayerTarget::Edit,
+            bpm: nan,
+        });
+        engine.handle_control(ControlMessage::SetModulation {
+            target: LayerTarget::Edit,
+            route: ModRoute::Free(0),
+            enabled: true,
+            source: ModSource::ModWheel,
+            destination: ModDestination::FilterCutoff,
+            amount: nan,
+        });
+        engine.handle_control(ControlMessage::SetModulationParam {
+            target: LayerTarget::Edit,
+            route: ModRoute::Free(0),
+            parameter: crate::ModulationParam::Amount(nan),
+        });
+        engine.note_on(64, nan);
+        engine.pitch_bend(nan);
+        engine.mod_wheel(nan);
+        engine.pressure(nan);
+        engine.control_change(74, nan);
+
+        let mut actual = [0.0; 2048];
+        let mut expected = [0.0; 2048];
+        engine.process_interleaved(&mut actual, 2);
+        reference.process_interleaved(&mut expected, 2);
+        assert_eq!(actual, expected);
+        assert_eq!(engine.master_volume(), reference.master_volume());
+    }
+
+    #[test]
+    fn a_patch_holding_nan_does_not_outlive_the_next_patch() {
+        let mut poisoned = Patch::default();
+        for param in ParamId::ALL {
+            poisoned.layer_a.set_param(param, f32::NAN);
+        }
+        let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+        let mut buffer = [0.0; 4096];
+        engine.note_on(57, 0.9);
+        engine.process_interleaved(&mut buffer, 2);
+
+        engine.apply_patch(&poisoned);
+        engine.process_interleaved(&mut buffer, 2);
+        assert!(buffer.iter().all(|sample| sample.is_finite()));
+
+        engine.apply_patch(&Patch::default());
+        engine.process_interleaved(&mut buffer, 2);
+        engine.process_interleaved(&mut buffer, 2);
+        assert!(buffer.iter().all(|sample| sample.is_finite()));
+        assert!(left_rms(&buffer) > 0.001, "note should sound again");
     }
 
     #[test]

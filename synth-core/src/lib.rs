@@ -85,7 +85,9 @@ pub mod voice;
 pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
 pub use dsp::WavetableSupportStatus;
 pub use effects::{EffectModulation, Effects};
-pub use engine::{LayerPlaybackStatus, SynthEngine, SynthEngineWithMemory};
+pub use engine::{
+    EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
+};
 pub use param_spec::{PARAM_COUNT, ParamGroup, ParamKind, ParamSpec, ParamUnit};
 pub use patch::{
     AmplifierParams, ArpMode, ArpParams, ArpSustainMode, AuxEnvelopeParams, ChordMemory,
@@ -600,6 +602,30 @@ pub enum ControlMessage {
 }
 
 impl ControlMessage {
+    /// Whether the message carries a NaN value.
+    ///
+    /// NaN has no meaning as a control value and survives every clamp, so the
+    /// engine drops such a message instead of letting it into the DSP state.
+    /// Infinities are left alone: the receiving parameter clamps them to the
+    /// end of its range.
+    pub(crate) fn carries_nan(&self) -> bool {
+        match *self {
+            Self::SetParam { value, .. }
+            | Self::SetMasterVolume(value)
+            | Self::PitchBend { value }
+            | Self::ModWheel { value }
+            | Self::Pressure { value }
+            | Self::ControlChange { value, .. } => value.is_nan(),
+            Self::SetTempoBpm { bpm, .. } => bpm.is_nan(),
+            Self::NoteOn { velocity, .. } => velocity.is_nan(),
+            Self::SetModulation { amount, .. } => amount.is_nan(),
+            Self::SetModulationParam { parameter, .. } => {
+                matches!(parameter, ModulationParam::Amount(amount) if amount.is_nan())
+            }
+            _ => false,
+        }
+    }
+
     /// Builds an edit-layer parameter update for controls without an explicit layer.
     pub const fn edit_param(param: ParamId, value: f32) -> Self {
         Self::SetParam {

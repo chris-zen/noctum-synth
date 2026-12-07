@@ -213,6 +213,14 @@ pub struct LayerEngine<const PACKS: usize = VOICE_PACKS> {
 impl<const PACKS: usize> LayerEngine<PACKS> {
     const _VALID_PACK_COUNT: () = assert!(PACKS > 0, "layer must contain at least one voice pack");
 
+    /// Creates a layer for a pool of at most 32 voices, the capacity of the
+    /// voice bookkeeping. A larger pool is rejected at compile time:
+    ///
+    /// ```compile_fail
+    /// use synth_core::voice::LayerEngine;
+    ///
+    /// let _ = LayerEngine::<64>::new(48_000.0);
+    /// ```
     pub fn new(sample_rate: f32) -> Self {
         let () = Self::_VALID_PACK_COUNT;
         let patch = LayerPatch::default();
@@ -1367,9 +1375,9 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.performance.sequence = self.gated.outputs();
         let release = self.poly.apply_sequence(sequence);
         self.release_sequence_lanes(pool, release);
-        for track in 0..crate::sequencer::model::GATED_TRACK_COUNT {
+        for (track, gated) in sequence.gated.tracks.iter().enumerate() {
             self.modulation
-                .set_gated_destination(track, sequence.gated.tracks[track].destination);
+                .set_gated_destination(track, gated.destination);
         }
         self.modulation
             .set_gated_enabled(sequence.sequencer_type == SequencerType::Gated);
@@ -1631,10 +1639,16 @@ struct AllocatedVoices<const PACKS: usize> {
 }
 
 impl<const PACKS: usize> AllocatedVoices<PACKS> {
-    const _VOICE_CAPACITY: () = assert!(PACKS * VOICES_PER_BLOCK <= 32);
+    /// `owners` and the sustain bitmask hold 32 voices.
+    const VOICE_CAPACITY: () = assert!(
+        PACKS * VOICES_PER_BLOCK <= 32,
+        "a layer manages at most 32 voices"
+    );
     const VOICE_COUNT: usize = PACKS * VOICES_PER_BLOCK;
 
     const fn new() -> Self {
+        // An associated constant is only checked where it is used.
+        let () = Self::VOICE_CAPACITY;
         Self {
             held: FixedIndexList::new(),
             sustained: SustainedVoices { bits: 0 },

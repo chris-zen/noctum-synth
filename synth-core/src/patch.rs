@@ -1319,6 +1319,35 @@ impl LayerPatch {
 
     /// Calls `f` once per parameter with the corresponding [`ParamId`] and value
     /// formatted for [`ControlMessage::SetParam`].
+    /// Brings every field back inside the patch contract.
+    ///
+    /// Fields are public and deserialised directly, so a patch built or loaded
+    /// outside [`Self::set_param`] can hold anything. Parameters are limited to
+    /// their range, a NaN parameter takes its default, non-finite modulation
+    /// amounts become zero and the sequences are normalised.
+    pub fn validate(&mut self) {
+        let mut values = [0.0; crate::PARAM_COUNT];
+        self.for_each_param(|id, value| values[id as usize] = value);
+        for id in ParamId::ALL {
+            let value = values[id as usize];
+            self.set_param(
+                id,
+                if value.is_nan() {
+                    id.default_value()
+                } else {
+                    value
+                },
+            );
+        }
+        for slot in &mut self.mod_matrix.free_slots {
+            slot.amount = mod_amount(slot.amount);
+        }
+        for slot in &mut self.mod_matrix.dedicated {
+            slot.amount = mod_amount(slot.amount);
+        }
+        self.sequence.validate();
+    }
+
     pub fn for_each_param(&self, mut f: impl FnMut(ParamId, f32)) {
         let s = Self::bool_f32;
         let wi = Self::lfo_waveform_index;
@@ -1510,7 +1539,18 @@ impl LayerPatch {
     }
 
     /// Updates one patch parameter using the same normalization as MIDI and UI hosts.
+    /// Stores one parameter, limited to the range in its [`ParamSpec`].
+    ///
+    /// This is the only way a parameter value enters the patch from outside
+    /// (control messages, MIDI, flash records), so a stored value can always be
+    /// shown, saved and rendered. NaN is ignored and leaves the field as it was.
+    ///
+    /// [`ParamSpec`]: crate::ParamSpec
     pub fn set_param(&mut self, id: ParamId, value: f32) {
+        if value.is_nan() {
+            return;
+        }
+        let value = id.spec().bound(value);
         let flag = value >= 0.5;
         match id {
             ParamId::Osc1Waveform => self.osc1.waveform = value as u8,
@@ -1677,14 +1717,14 @@ impl LayerPatch {
                     slot.enabled = enabled;
                     slot.source = source;
                     slot.destination = destination;
-                    slot.amount = amount;
+                    slot.amount = mod_amount(amount);
                 }
             }
             ModRoute::Dedicated(dedicated) => {
                 if let Some(slot) = self.mod_matrix.dedicated.get_mut(dedicated.index()) {
                     slot.enabled = enabled;
                     slot.destination = destination;
-                    slot.amount = amount;
+                    slot.amount = mod_amount(amount);
                 }
             }
         }
@@ -1699,7 +1739,7 @@ impl LayerPatch {
                         crate::ModulationParam::Destination(destination) => {
                             slot.destination = destination
                         }
-                        crate::ModulationParam::Amount(amount) => slot.amount = amount,
+                        crate::ModulationParam::Amount(amount) => slot.amount = mod_amount(amount),
                     }
                     slot.enabled =
                         slot.source != ModSource::Off && slot.destination != ModDestination::Off;
@@ -1711,13 +1751,23 @@ impl LayerPatch {
                         crate::ModulationParam::Destination(destination) => {
                             slot.destination = destination
                         }
-                        crate::ModulationParam::Amount(amount) => slot.amount = amount,
+                        crate::ModulationParam::Amount(amount) => slot.amount = mod_amount(amount),
                         crate::ModulationParam::Source(_) => {}
                     }
                     slot.enabled = slot.destination != ModDestination::Off;
                 }
             }
         }
+    }
+}
+
+/// A modulation amount as the voices use it: -1 to 1, and no modulation for
+/// a value that is not a number.
+fn mod_amount(amount: f32) -> f32 {
+    if amount.is_nan() {
+        0.0
+    } else {
+        amount.clamp(-1.0, 1.0)
     }
 }
 
@@ -1763,6 +1813,32 @@ impl Default for LayerPatch {
 
 #[cfg(all(test, feature = "serde"))]
 mod tests {
+    #[test]
+    fn set_param_limits_values_to_the_spec_range_and_ignores_nan() {
+        let mut patch = super::LayerPatch::default();
+        for id in crate::ParamId::ALL {
+            let spec = id.spec();
+            if spec.hidden {
+                continue;
+            }
+            let read = |patch: &super::LayerPatch| {
+                let mut found = f32::NAN;
+                patch.for_each_param(|param, value| {
+                    if param == id {
+                        found = value;
+                    }
+                });
+                found
+            };
+            patch.set_param(id, f32::INFINITY);
+            assert_eq!(read(&patch), spec.max, "{id:?} upper bound");
+            patch.set_param(id, f32::NEG_INFINITY);
+            assert_eq!(read(&patch), spec.min, "{id:?} lower bound");
+            patch.set_param(id, f32::NAN);
+            assert_eq!(read(&patch), spec.min, "{id:?} after NaN");
+        }
+    }
+
     use super::*;
 
     #[test]

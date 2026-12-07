@@ -14,6 +14,10 @@ pub fn smoothing_coefficient_euler_approx(sample_rate: f32, time_seconds: f32) -
     (1.0 / (sample_rate.max(1.0) * time_seconds.max(1.0 / sample_rate.max(1.0)))).clamp(0.0, 1.0)
 }
 
+/// One-pole smoother for a single control value.
+///
+/// The value it holds is always finite: non-finite targets are dropped at the
+/// setters rather than checked on every rendered sample.
 #[derive(Clone, Copy, Debug)]
 pub struct ParameterSmoother {
     current: f32,
@@ -51,13 +55,22 @@ impl ParameterSmoother {
         self.coefficient = coefficient.clamp(0.0, 1.0);
     }
 
+    /// Sets the value to move toward. A NaN or infinite target is ignored: one
+    /// would make `current` non-finite for good, since every later step is
+    /// computed from it.
     pub fn set_target(&mut self, target: f32) {
-        self.target = target;
+        if target.is_finite() {
+            self.target = target;
+        }
     }
 
+    /// Jumps to `value`. A NaN or infinite value is ignored, as in
+    /// [`Self::set_target`].
     pub fn snap(&mut self, value: f32) {
-        self.current = value;
-        self.target = value;
+        if value.is_finite() {
+            self.current = value;
+            self.target = value;
+        }
     }
 
     pub fn value(&self) -> f32 {
@@ -74,7 +87,7 @@ impl ParameterSmoother {
     }
 
     pub fn next_toward(&mut self, target: f32) -> f32 {
-        self.target = target;
+        self.set_target(target);
         self.render_audio()
     }
 
@@ -89,6 +102,10 @@ impl ParameterSmoother {
 }
 
 /// One smoother per element of a vector of `N` registers.
+///
+/// The control-rate setters ignore non-finite targets element by element, as
+/// [`ParameterSmoother`] does. [`Self::next_toward`] runs on the render path and
+/// takes its target as given.
 #[derive(Clone, Copy, Debug)]
 pub struct WideParameterSmoother<const N: usize> {
     current: Vectorised<WideF32, N>,
@@ -130,26 +147,34 @@ impl<const N: usize> WideParameterSmoother<N> {
     }
 
     pub fn set_target_all(&mut self, target: f32) {
-        self.target = Vectorised::splat(target);
+        if target.is_finite() {
+            self.target = Vectorised::splat(target);
+        }
     }
 
     pub fn set_target_lanes(&mut self, target: Vectorised<WideF32, N>) {
-        self.target = target;
+        self.target = Vectorised::select(target.is_finite(), target, self.target);
     }
 
     pub fn set_target_lane(&mut self, lane: usize, target: f32) {
-        self.target = self.target.replace_lane(lane, target);
+        if target.is_finite() {
+            self.target = self.target.replace_lane(lane, target);
+        }
     }
 
     pub fn snap_lane(&mut self, lane: usize, value: f32) {
-        self.current = self.current.replace_lane(lane, value);
-        self.target = self.target.replace_lane(lane, value);
+        if value.is_finite() {
+            self.current = self.current.replace_lane(lane, value);
+            self.target = self.target.replace_lane(lane, value);
+        }
     }
 
     pub fn snap_all(&mut self, value: f32) {
-        let value = Vectorised::splat(value);
-        self.current = value;
-        self.target = value;
+        if value.is_finite() {
+            let value = Vectorised::splat(value);
+            self.current = value;
+            self.target = value;
+        }
     }
 
     pub fn value(&self) -> Vectorised<WideF32, N> {
@@ -210,6 +235,26 @@ mod tests {
     }
 
     #[test]
+    fn non_finite_targets_leave_the_smoother_usable() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut smoother = ParameterSmoother::new(0.25, 44_100.0, 0.005);
+            smoother.set_target(bad);
+            smoother.snap(bad);
+            assert_eq!(smoother.next_toward(bad), 0.25, "{bad}");
+            smoother.set_target(1.0);
+            for _ in 0..10_000 {
+                smoother.render_audio();
+            }
+            assert_eq!(smoother.value(), 1.0, "{bad}");
+        }
+    }
+
+    #[test]
+    fn wide_non_finite_targets_are_ignored_per_element() {
+        at_every_size!(check_non_finite_targets);
+    }
+
+    #[test]
     fn coefficient_clamps_at_extreme_sample_rate() {
         let coeff = smoothing_coefficient(1.0, 0.005);
         assert!((0.0..=1.0).contains(&coeff));
@@ -254,6 +299,27 @@ mod tests {
         assert!(output.lane(last) < 0.5, "N={N}");
         for lane in 1..last {
             assert_eq!(output.lane(lane), 0.0, "N={N} lane {lane}");
+        }
+    }
+
+    fn check_non_finite_targets<const N: usize>() {
+        let len = Vectorised::<WideF32, N>::LEN;
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut smoother = WideParameterSmoother::<N>::new(0.25, 44_100.0, 0.005);
+            smoother.set_target_all(bad);
+            smoother.snap_all(bad);
+            smoother.set_target_lane(0, bad);
+            smoother.snap_lane(len - 1, bad);
+            assert_eq!(smoother.render_audio(), Vectorised::splat(0.25), "N={N}");
+
+            // Only the bad element keeps its old target.
+            let mixed =
+                Vectorised::<WideF32, N>::from_fn(|lane| if lane == 0 { bad } else { 0.75 });
+            smoother.set_target_lanes(mixed);
+            for lane in 0..len {
+                let expected = if lane == 0 { 0.25 } else { 0.75 };
+                assert_eq!(smoother.target().lane(lane), expected, "N={N} lane {lane}");
+            }
         }
     }
 

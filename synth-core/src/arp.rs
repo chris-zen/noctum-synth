@@ -8,8 +8,12 @@ use crate::{
     sequencer::clock::{StepClock, StepClockEvent},
 };
 
+/// Most held keys the arpeggiator plays. Further keys stay held, and the
+/// pattern uses the most recently pressed [`MAX_ARP_NOTES`] of them.
 pub const MAX_ARP_NOTES: usize = 16;
-pub const MAX_ARP_STEPS: usize = MAX_ARP_NOTES * 3 * 3;
+/// One pass over the held notes: up-down plays every note but the two ends twice.
+const MAX_ARP_PATTERN_NOTES: usize = MAX_ARP_NOTES * 2;
+pub const MAX_ARP_STEPS: usize = MAX_ARP_PATTERN_NOTES * 3 * 3;
 
 #[derive(Debug, Clone, Copy)]
 struct ArpStep {
@@ -224,48 +228,38 @@ impl ArpEngine {
             return;
         }
 
-        let held: heapless::Vec<(u8, f32), MAX_ARP_NOTES> = self.held_notes.iter().collect();
+        // `held_notes` can hold every MIDI key (128 with hold or the pedal), so
+        // this must not collect: `heapless` panics when a collect overflows.
+        let surplus = self.held_notes.iter().count().saturating_sub(MAX_ARP_NOTES);
+        let mut held: heapless::Vec<(u8, f32), MAX_ARP_NOTES> = heapless::Vec::new();
+        for entry in self.held_notes.iter().skip(surplus) {
+            let _ = held.push(entry);
+        }
 
-        let mut notes: heapless::Vec<(u8, f32), MAX_ARP_NOTES> = heapless::Vec::new();
         match self.params.mode {
-            ArpMode::Up => {
-                let mut sorted = held.clone();
-                sorted.sort_unstable_by_key(|(n, _)| *n);
-                notes = sorted;
-            }
-            ArpMode::Down => {
-                let mut sorted = held.clone();
-                sorted.sort_unstable_by_key(|(n, _)| core::cmp::Reverse(*n));
-                notes = sorted;
-            }
-            ArpMode::UpDown => {
-                let mut sorted = held.clone();
-                sorted.sort_unstable_by_key(|(n, _)| *n);
-                for item in &sorted {
-                    let _ = notes.push(*item);
-                }
-                if sorted.len() > 2 {
-                    let mut rev = sorted.clone();
-                    rev.sort_unstable_by_key(|(n, _)| core::cmp::Reverse(*n));
-                    for item in rev.iter().skip(1).take(rev.len() - 2) {
-                        let _ = notes.push(*item);
-                    }
-                }
-            }
+            ArpMode::Up | ArpMode::UpDown => held.sort_unstable_by_key(|(n, _)| *n),
+            ArpMode::Down => held.sort_unstable_by_key(|(n, _)| core::cmp::Reverse(*n)),
             ArpMode::Random => {
-                let mut randomized = held.clone();
                 let seed = (self.cycle_count as u64)
                     .wrapping_mul(6_364_136_223_846_793_005)
                     .wrapping_add(1_442_695_040_888_963_407);
                 let mut rng = Pcg32::seed_from_u64(seed);
-                for i in (1..randomized.len()).rev() {
+                for i in (1..held.len()).rev() {
                     let j = (rng.next_u32() as usize) % (i + 1);
-                    randomized.swap(i, j);
+                    held.swap(i, j);
                 }
-                notes = randomized;
             }
-            ArpMode::Assign => {
-                notes = held;
+            ArpMode::Assign => {}
+        }
+
+        let mut notes: heapless::Vec<(u8, f32), MAX_ARP_PATTERN_NOTES> = heapless::Vec::new();
+        for item in &held {
+            let _ = notes.push(*item);
+        }
+        if self.params.mode == ArpMode::UpDown && held.len() > 2 {
+            // The way back down, without repeating the top or bottom note.
+            for item in held.iter().rev().skip(1).take(held.len() - 2) {
+                let _ = notes.push(*item);
             }
         }
 
@@ -372,6 +366,41 @@ mod tests {
         assert_eq!(next_note(&mut arp), 72);
         assert_eq!(next_note(&mut arp), 60);
         assert_eq!(next_note(&mut arp), 67);
+    }
+
+    #[test]
+    fn more_held_keys_than_the_arp_plays_keeps_the_newest() {
+        for mode in ArpMode::ALL {
+            let mut arp = ArpEngine::new(44100.0);
+            arp.params.enabled = true;
+            arp.params.mode = mode;
+            for note in 0..128 {
+                arp.note_on(note, 1.0);
+            }
+            let cycle = if mode == ArpMode::UpDown {
+                MAX_ARP_NOTES * 2 - 2
+            } else {
+                MAX_ARP_NOTES
+            };
+            let notes: Vec<u8> = (0..cycle).map(|_| next_note(&mut arp)).collect();
+            assert!(
+                notes.iter().all(|note| *note >= 128 - MAX_ARP_NOTES as u8),
+                "{mode:?}: {notes:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn updown_with_every_slot_held_plays_the_whole_way_down() {
+        let mut arp = ArpEngine::new(44100.0);
+        arp.params.enabled = true;
+        arp.params.mode = ArpMode::UpDown;
+        for note in 0..MAX_ARP_NOTES as u8 {
+            arp.note_on(note, 1.0);
+        }
+        let notes: Vec<u8> = (0..30).map(|_| next_note(&mut arp)).collect();
+        let expected: Vec<u8> = (0..16).chain((1..15).rev()).collect();
+        assert_eq!(notes, expected);
     }
 
     #[test]
