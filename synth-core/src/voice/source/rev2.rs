@@ -128,7 +128,8 @@ impl_engine_oscillator!(AnalogOscillator<BLOCK_REGISTERS>);
 #[cfg(feature = "engine-measured-rev2")]
 impl_engine_oscillator!(MeasuredOscillator<BLOCK_REGISTERS>);
 
-/// Oscillator section for one voice block: two analog oscillators, sub, and noise.
+/// The Rev2 source engine of one voice block: two oscillators, the sub
+/// oscillator and noise.
 ///
 /// Aligned to a cache line so that where its vectors fall does not depend on
 /// the fields around it; without this, changes elsewhere in the voice move
@@ -407,7 +408,7 @@ impl<Osc: EngineOscillator> SourceEngine for Rev2Engine<Osc> {
 #[allow(private_bounds)]
 impl<Osc: EngineOscillator> Rev2Engine<Osc> {
     fn with_sources(osc1: Osc, osc2: Osc, noise: WhiteNoise<BLOCK_REGISTERS>) -> Self {
-        let mut oscillators = Self {
+        let mut engine = Self {
             osc1,
             osc2,
             sub_osc: AnalogSubOscillator::default(),
@@ -419,8 +420,8 @@ impl<Osc: EngineOscillator> Rev2Engine<Osc> {
             keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; VOICES_PER_BLOCK]; 2],
         };
         let mut context = crate::create_render_context!();
-        oscillators.update_control(None, &OscillatorModulation::default(), &mut context);
-        oscillators
+        engine.update_control(None, &OscillatorModulation::default(), &mut context);
+        engine
     }
 
     #[cfg(test)]
@@ -848,33 +849,33 @@ mod tests {
 
     const SAMPLE_RATE: f32 = 44_100.0;
 
-    fn next(oscillators: &mut Rev2Engine, modulation: OscillatorModulation) -> super::SourceOutput {
+    fn next(engine: &mut Rev2Engine, modulation: OscillatorModulation) -> super::SourceOutput {
         let mut ctx = crate::create_render_context!();
         {
-            oscillators.update_control(None, &modulation, &mut ctx);
-            oscillators.render_audio(&mut ctx)
+            engine.update_control(None, &modulation, &mut ctx);
+            engine.render_audio(&mut ctx)
         }
     }
 
-    fn settle(oscillators: &mut Rev2Engine, frames: usize) {
+    fn settle(engine: &mut Rev2Engine, frames: usize) {
         for _ in 0..frames {
-            next(oscillators, OscillatorModulation::default());
+            next(engine, OscillatorModulation::default());
         }
     }
 
     #[test]
     fn between_tick_parameter_edits_wait_for_the_next_control_update() {
-        let mut section = Rev2Engine::new(48_000.0);
-        section.set_osc1_enabled(false);
+        let mut engine = Rev2Engine::new(48_000.0);
+        engine.set_osc1_enabled(false);
         let mut ctx = crate::create_render_context!();
         for sample in 0..12 {
             if sample == 6 {
-                section.set_noise(1.0);
+                engine.set_noise(1.0);
             }
             if sample % 4 == 0 {
-                section.update_control(None, &OscillatorModulation::default(), &mut ctx);
+                engine.update_control(None, &OscillatorModulation::default(), &mut ctx);
             }
-            let output = section.render_audio(&mut ctx);
+            let output = engine.render_audio(&mut ctx);
             if sample < 8 {
                 assert_eq!(output.noise, VoicesVecF32::ZERO);
                 assert!(!output.audio_source_active);
@@ -887,22 +888,22 @@ mod tests {
 
     #[test]
     fn base_shape_edit_preserves_held_external_modulation() {
-        let mut section = Rev2Engine::new(48_000.0);
+        let mut engine = Rev2Engine::new(48_000.0);
         let modulation = OscillatorModulation {
             osc1_shape: VoicesVecF32::splat(0.2),
             ..Default::default()
         };
         let mut ctx = crate::create_render_context!();
-        section.set_osc1_shape_mod(0.3);
-        section.update_control(None, &modulation, &mut ctx);
-        section.set_osc1_shape_mod(0.6);
-        section.update_control(None, &modulation, &mut ctx);
+        engine.set_osc1_shape_mod(0.3);
+        engine.update_control(None, &modulation, &mut ctx);
+        engine.set_osc1_shape_mod(0.6);
+        engine.update_control(None, &modulation, &mut ctx);
         let mut expected = Rev2Engine::new(48_000.0);
         expected.set_osc1_shape_mod(0.8);
         expected.update_control(None, &OscillatorModulation::default(), &mut ctx);
         for _ in 0..256 {
             assert_eq!(
-                section.render_audio(&mut ctx).audio,
+                engine.render_audio(&mut ctx).audio,
                 expected.render_audio(&mut ctx).audio
             );
         }
@@ -937,10 +938,10 @@ mod tests {
         let frequency = VoicesVecF32::splat(220.0);
         let mut audible = Rev2Engine::new(SAMPLE_RATE);
         let mut muted = Rev2Engine::new(SAMPLE_RATE);
-        for oscillators in [&mut audible, &mut muted] {
-            oscillators.set_osc2_enabled(true);
-            oscillators.set_osc2_note_reset(false);
-            oscillators.note_on(0, frequency);
+        for engine in [&mut audible, &mut muted] {
+            engine.set_osc2_enabled(true);
+            engine.set_osc2_note_reset(false);
+            engine.note_on(0, frequency);
         }
 
         muted.set_osc2_enabled(false);
@@ -962,23 +963,23 @@ mod tests {
 
     #[test]
     fn output_reports_whether_an_audio_source_drives_the_filter() {
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        assert!(next(&mut oscillators, OscillatorModulation::default()).audio_source_active);
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        assert!(next(&mut engine, OscillatorModulation::default()).audio_source_active);
 
-        oscillators.set_mix(1.0);
+        engine.set_mix(1.0);
         assert!(
-            !next(&mut oscillators, OscillatorModulation::default()).audio_source_active,
+            !next(&mut engine, OscillatorModulation::default()).audio_source_active,
             "an enabled oscillator at zero mixer gain is not an audible source"
         );
-        oscillators.set_osc2_enabled(true);
-        assert!(next(&mut oscillators, OscillatorModulation::default()).audio_source_active);
+        engine.set_osc2_enabled(true);
+        assert!(next(&mut engine, OscillatorModulation::default()).audio_source_active);
 
-        oscillators.set_osc1_enabled(false);
-        oscillators.set_osc2_enabled(false);
-        assert!(!next(&mut oscillators, OscillatorModulation::default()).audio_source_active);
+        engine.set_osc1_enabled(false);
+        engine.set_osc2_enabled(false);
+        assert!(!next(&mut engine, OscillatorModulation::default()).audio_source_active);
 
-        oscillators.set_noise(0.1);
-        assert!(next(&mut oscillators, OscillatorModulation::default()).audio_source_active);
+        engine.set_noise(0.1);
+        assert!(next(&mut engine, OscillatorModulation::default()).audio_source_active);
     }
 
     #[test]
@@ -986,14 +987,14 @@ mod tests {
         fn positive_ratio(shape_mod: f32) -> f32 {
             let frequency = VoicesVecF32::splat(110.0);
             let period = (SAMPLE_RATE / 110.0).round() as usize;
-            let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-            oscillators.set_osc1_waveform(Waveform::Pulse);
-            oscillators.set_osc1_shape_mod(shape_mod);
-            oscillators.set_note_frequency(frequency);
+            let mut engine = Rev2Engine::new(SAMPLE_RATE);
+            engine.set_osc1_waveform(Waveform::Pulse);
+            engine.set_osc1_shape_mod(shape_mod);
+            engine.set_note_frequency(frequency);
 
             let mut positive = 0usize;
             for _ in 0..period {
-                let output = next(&mut oscillators, OscillatorModulation::default());
+                let output = next(&mut engine, OscillatorModulation::default());
                 if output.osc1.lane(0) > 0.0 {
                     positive += 1;
                 }
@@ -1026,8 +1027,8 @@ mod tests {
 
     #[test]
     fn default_has_osc2_disabled_and_osc1_only_mix() {
-        let oscillators = Rev2Engine::new(SAMPLE_RATE);
-        let params = oscillators.params();
+        let engine = Rev2Engine::new(SAMPLE_RATE);
+        let params = engine.params();
 
         assert!(params.osc1.enabled);
         assert!(!params.osc2.enabled);
@@ -1037,14 +1038,14 @@ mod tests {
     #[test]
     fn mix_crossfade_routes_audio_between_oscillators() {
         let frequency = VoicesVecF32::splat(440.0);
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        oscillators.set_note_frequency(frequency);
-        oscillators.set_sub_octave(0.0);
-        oscillators.set_noise(0.0);
-        settle(&mut oscillators, 64);
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        engine.set_note_frequency(frequency);
+        engine.set_sub_octave(0.0);
+        engine.set_noise(0.0);
+        settle(&mut engine, 64);
 
-        oscillators.set_mix(0.0);
-        let osc1_only = next(&mut oscillators, OscillatorModulation::default());
+        engine.set_mix(0.0);
+        let osc1_only = next(&mut engine, OscillatorModulation::default());
         let osc1_audio = osc1_only.audio.lane(0);
         let osc1_expected = osc1_only.osc1.lane(0);
         assert!(
@@ -1056,11 +1057,11 @@ mod tests {
             "default osc2 should be disabled and silent"
         );
 
-        oscillators.set_osc2_enabled(true);
-        settle(&mut oscillators, 16);
+        engine.set_osc2_enabled(true);
+        settle(&mut engine, 16);
 
-        oscillators.set_mix(1.0);
-        let osc2_only = next(&mut oscillators, OscillatorModulation::default());
+        engine.set_mix(1.0);
+        let osc2_only = next(&mut engine, OscillatorModulation::default());
         let osc2_audio = osc2_only.audio.lane(0);
         let osc2_expected = osc2_only.osc2.lane(0);
         assert!(
@@ -1068,8 +1069,8 @@ mod tests {
             "mix 1 should pass only osc2, got {osc2_audio} vs {osc2_expected}"
         );
 
-        oscillators.set_mix(0.35);
-        let blended = next(&mut oscillators, OscillatorModulation::default());
+        engine.set_mix(0.35);
+        let blended = next(&mut engine, OscillatorModulation::default());
         let expected = blended.osc1.lane(0) * 0.65 + blended.osc2.lane(0) * 0.35;
         assert!(
             (blended.audio.lane(0) - expected).abs() < 1e-4,
@@ -1079,15 +1080,15 @@ mod tests {
 
     #[test]
     fn keyboard_off_uses_key_off_ref_at_freq_home() {
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        oscillators.set_note_frequency(VoicesVecF32::splat(midi_to_hz(72)));
-        oscillators.set_osc1_keyboard_on(false);
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        engine.set_note_frequency(VoicesVecF32::splat(midi_to_hz(72)));
+        engine.set_osc1_keyboard_on(false);
         {
             let mut ctx = crate::create_render_context!();
-            oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
+            engine.update_control(None, &OscillatorModulation::default(), &mut ctx);
         }
 
-        let freq = oscillators.osc1_frequency_hz().lane(0);
+        let freq = engine.osc1_frequency_hz().lane(0);
         let expected = midi_to_hz(36);
         assert!(
             (freq - expected).abs() < 0.1,
@@ -1097,15 +1098,15 @@ mod tests {
 
     #[test]
     fn freq_home_with_key_on_tracks_played_note_at_concert_pitch() {
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        oscillators.set_osc1_frequency_semitones(24.0);
-        oscillators.set_note_frequency(VoicesVecF32::splat(midi_to_hz(60)));
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        engine.set_osc1_frequency_semitones(24.0);
+        engine.set_note_frequency(VoicesVecF32::splat(midi_to_hz(60)));
         {
             let mut ctx = crate::create_render_context!();
-            oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
+            engine.update_control(None, &OscillatorModulation::default(), &mut ctx);
         }
 
-        let freq = oscillators.osc1_frequency_hz().lane(0);
+        let freq = engine.osc1_frequency_hz().lane(0);
         let expected = midi_to_hz(60);
         assert!(
             (freq - expected).abs() < 0.1,
@@ -1115,15 +1116,15 @@ mod tests {
 
     #[test]
     fn key_off_raw_zero_matches_rev2_sixteen_hz_floor() {
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        oscillators.set_osc1_frequency_semitones(0.0);
-        oscillators.set_osc1_keyboard_on(false);
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        engine.set_osc1_frequency_semitones(0.0);
+        engine.set_osc1_keyboard_on(false);
         {
             let mut ctx = crate::create_render_context!();
-            oscillators.update_control(None, &OscillatorModulation::default(), &mut ctx);
+            engine.update_control(None, &OscillatorModulation::default(), &mut ctx);
         }
 
-        let freq = oscillators.osc1_frequency_hz().lane(0);
+        let freq = engine.osc1_frequency_hz().lane(0);
         let expected = midi_to_hz(12);
         assert!(
             (freq - expected).abs() < 0.5,
@@ -1184,14 +1185,14 @@ mod tests {
     #[test]
     fn modulation_levels_affect_sub_noise_and_mix() {
         let frequency = VoicesVecF32::splat(220.0);
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        oscillators.set_note_frequency(frequency);
-        oscillators.set_sub_octave(0.25);
-        oscillators.set_noise(0.25);
-        oscillators.set_mix(0.0);
-        settle(&mut oscillators, 32);
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        engine.set_note_frequency(frequency);
+        engine.set_sub_octave(0.25);
+        engine.set_noise(0.25);
+        engine.set_mix(0.0);
+        settle(&mut engine, 32);
 
-        let base = next(&mut oscillators, OscillatorModulation::default());
+        let base = next(&mut engine, OscillatorModulation::default());
         assert!(
             base.sub.lane(0).abs() > 0.0,
             "sub octave level should contribute to sub output"
@@ -1206,7 +1207,7 @@ mod tests {
             noise_level: VoicesVecF32::splat(0.75),
             ..Default::default()
         };
-        let modulated = next(&mut oscillators, boosted);
+        let modulated = next(&mut engine, boosted);
 
         assert!(
             modulated.sub.lane(0).abs() > base.sub.lane(0).abs(),
@@ -1217,16 +1218,16 @@ mod tests {
             "noise_level modulation should increase noise contribution"
         );
 
-        oscillators.set_sub_octave(0.0);
-        oscillators.set_noise(0.0);
-        oscillators.set_osc2_enabled(true);
-        settle(&mut oscillators, 16);
+        engine.set_sub_octave(0.0);
+        engine.set_noise(0.0);
+        engine.set_osc2_enabled(true);
+        settle(&mut engine, 16);
 
         let mix_modulation = OscillatorModulation {
             mix: VoicesVecF32::splat(1.0),
             ..Default::default()
         };
-        let osc2_only = next(&mut oscillators, mix_modulation);
+        let osc2_only = next(&mut engine, mix_modulation);
         assert!(
             (osc2_only.audio.lane(0) - osc2_only.osc2.lane(0)).abs() < 1e-4,
             "mix modulation should push output to osc2 only when sub and noise are off"
@@ -1283,10 +1284,10 @@ mod tests {
         let period = (SAMPLE_RATE / 110.0).round() as usize;
 
         let positive_ratio = |shape_mod: f32, shape_modulation: f32| {
-            let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-            oscillators.set_osc1_waveform(Waveform::Pulse);
-            oscillators.set_osc1_shape_mod(shape_mod);
-            oscillators.set_note_frequency(frequency);
+            let mut engine = Rev2Engine::new(SAMPLE_RATE);
+            engine.set_osc1_waveform(Waveform::Pulse);
+            engine.set_osc1_shape_mod(shape_mod);
+            engine.set_note_frequency(frequency);
 
             let modulation = OscillatorModulation {
                 osc1_shape: VoicesVecF32::splat(shape_modulation),
@@ -1295,7 +1296,7 @@ mod tests {
 
             let mut positive = 0usize;
             for _ in 0..period {
-                let output = next(&mut oscillators, modulation);
+                let output = next(&mut engine, modulation);
                 if output.osc1.lane(0) > 0.0 {
                     positive += 1;
                 }
@@ -1313,14 +1314,12 @@ mod tests {
         );
     }
 
-    fn max_wrap_gap(oscillators: &mut Rev2Engine, samples: usize) -> usize {
+    fn max_wrap_gap(engine: &mut Rev2Engine, samples: usize) -> usize {
         let mut prev = 0.0f32;
         let mut gap = 0usize;
         let mut max_gap = 0usize;
         for _ in 0..samples {
-            let sample = next(oscillators, OscillatorModulation::default())
-                .osc1
-                .lane(0);
+            let sample = next(engine, OscillatorModulation::default()).osc1.lane(0);
             // Detect the falling zero crossing rather than assuming that a
             // band-limited edge completes within one sample.
             if prev > 0.0 && sample <= 0.0 && sample < prev - 0.1 {
@@ -1336,7 +1335,7 @@ mod tests {
 
     #[test]
     fn glide_actively_changes_oscillator_frequency_each_sample() {
-        let mut oscillators = Rev2Engine::new(44_100.0);
+        let mut engine = Rev2Engine::new(44_100.0);
         let mut pitch = KeyboardPitch::new(44_100.0);
         pitch.set_amount(0, 1.0);
         pitch.set_mode(GlideMode::FixedRate);
@@ -1344,21 +1343,21 @@ mod tests {
 
         // 24-semitone glide from note 48 to note 72 (C3→C5).
         pitch.note_on(0, [72.0; VOICES_PER_BLOCK], Some(48.0), true);
-        oscillators.set_keyboard_pitch(pitch.semitones());
+        engine.set_keyboard_pitch(pitch.semitones());
 
-        let freq_at_trigger = oscillators.osc1_frequency_hz().lane(0);
+        let freq_at_trigger = engine.osc1_frequency_hz().lane(0);
 
         // After one sample the frequency must change because the glide
         // increments the Q16.16 pitch tracker and update_control
         // recomputes the oscillator Hz.
-        let step = |oscillators: &mut Rev2Engine, pitch: &mut KeyboardPitch| {
+        let step = |engine: &mut Rev2Engine, pitch: &mut KeyboardPitch| {
             let keyboard = pitch.advance().then(|| pitch.semitones());
             let mut ctx = crate::create_render_context!();
-            oscillators.update_control(keyboard, &OscillatorModulation::default(), &mut ctx);
-            oscillators.render_audio(&mut ctx);
+            engine.update_control(keyboard, &OscillatorModulation::default(), &mut ctx);
+            engine.render_audio(&mut ctx);
         };
-        step(&mut oscillators, &mut pitch);
-        let freq_after_one = oscillators.osc1_frequency_hz().lane(0);
+        step(&mut engine, &mut pitch);
+        let freq_after_one = engine.osc1_frequency_hz().lane(0);
 
         assert_ne!(
             freq_after_one, freq_at_trigger,
@@ -1369,9 +1368,9 @@ mod tests {
         // FixedRate glide) and verify the frequency moves in the correct
         // direction (upward glide: note 48 → note 72).
         for _ in 0..100_000 {
-            step(&mut oscillators, &mut pitch);
+            step(&mut engine, &mut pitch);
         }
-        let freq_after_many = oscillators.osc1_frequency_hz().lane(0);
+        let freq_after_many = engine.osc1_frequency_hz().lane(0);
 
         assert!(
             freq_after_many > freq_after_one,
@@ -1391,10 +1390,10 @@ mod tests {
             return;
         }
         let period = (SAMPLE_RATE / 110.0).round() as usize;
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        oscillators.set_osc1_waveform(Waveform::Pulse);
-        oscillators.set_osc1_shape_mod(0.0);
-        oscillators.set_note_frequency(VoicesVecF32::splat(110.0));
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        engine.set_osc1_waveform(Waveform::Pulse);
+        engine.set_osc1_shape_mod(0.0);
+        engine.set_note_frequency(VoicesVecF32::splat(110.0));
 
         let modulation = OscillatorModulation {
             osc1_shape: VoicesVecF32::from_fn(|lane| if lane == 0 { 0.0 } else { 0.9 }),
@@ -1403,7 +1402,7 @@ mod tests {
 
         let mut positive = [0usize; VOICES_PER_BLOCK];
         for _ in 0..period {
-            let output = next(&mut oscillators, modulation);
+            let output = next(&mut engine, modulation);
             for (lane, sample) in output
                 .osc1
                 .into_array::<VOICES_PER_BLOCK>()
@@ -1423,22 +1422,22 @@ mod tests {
 
     #[test]
     fn slop_modulation_leaves_the_requested_base_untouched() {
-        let mut oscillators = Rev2Engine::new(SAMPLE_RATE);
-        oscillators.set_slop(0.25);
+        let mut engine = Rev2Engine::new(SAMPLE_RATE);
+        engine.set_slop(0.25);
         let modulation = OscillatorModulation {
             slop: VoicesVecF32::splat(0.5),
             ..Default::default()
         };
-        next(&mut oscillators, modulation);
-        assert_eq!(oscillators.params().osc_slop, 0.25);
+        next(&mut engine, modulation);
+        assert_eq!(engine.params().osc_slop, 0.25);
     }
 
     #[test]
     fn oscillator_seed_roles_decorrelate_noise_across_blocks() {
         let mut first = Rev2Engine::new_seeded(SAMPLE_RATE, 0);
         let mut second = Rev2Engine::new_seeded(SAMPLE_RATE, 1);
-        for oscillators in [&mut first, &mut second] {
-            oscillators.set_noise(1.0);
+        for engine in [&mut first, &mut second] {
+            engine.set_noise(1.0);
         }
 
         let first_noise = next(&mut first, OscillatorModulation::default()).noise;

@@ -583,32 +583,32 @@ mod tests {
     #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
     #[test]
     fn engine_selection_is_applied_only_on_a_control_tick() {
-        let mut owner = SourceEngineSlot::new(48_000.0);
+        let mut slot = SourceEngineSlot::new(48_000.0);
         let mut reference = SourceEngineSlot::new(48_000.0);
         let mut context = crate::create_render_context!();
-        for engine in [&mut owner, &mut reference] {
+        for engine in [&mut slot, &mut reference] {
             engine.set_note_frequency(VoicesVecF32::splat(220.0));
             engine.update_control(None, &OscillatorModulation::default(), &mut context);
         }
-        owner.select(SourceEngineKind::MeasuredRev2);
-        assert_eq!(owner.requested(), SourceEngineKind::MeasuredRev2);
+        slot.select(SourceEngineKind::MeasuredRev2);
+        assert_eq!(slot.requested(), SourceEngineKind::MeasuredRev2);
         for _ in 0..32 {
             assert_eq!(
-                owner.render_audio(&mut context).audio,
+                slot.render_audio(&mut context).audio,
                 reference.render_audio(&mut context).audio
             );
         }
-        assert_eq!(owner.engine.kind(), SourceEngineKind::AnalogRev2);
-        owner.update_control(None, &OscillatorModulation::default(), &mut context);
-        assert_eq!(owner.engine.kind(), SourceEngineKind::MeasuredRev2);
-        assert_eq!(owner.osc1_frequency_hz(), reference.osc1_frequency_hz());
+        assert_eq!(slot.engine.kind(), SourceEngineKind::AnalogRev2);
+        slot.update_control(None, &OscillatorModulation::default(), &mut context);
+        assert_eq!(slot.engine.kind(), SourceEngineKind::MeasuredRev2);
+        assert_eq!(slot.osc1_frequency_hz(), reference.osc1_frequency_hz());
     }
 
     #[test]
     #[cfg(feature = "engine-analog-rev2")]
-    fn blep_owner_is_bit_identical_to_the_existing_section() {
+    fn the_slot_renders_the_same_as_the_engine_it_holds() {
         let mut reference = Rev2Engine::new(48_000.0);
-        let mut owner = SourceEngineSlot::new(48_000.0);
+        let mut slot = SourceEngineSlot::new(48_000.0);
         reference.set_param(
             Rev2Param::Osc(OscSlot::Osc1, OscParam::Waveform),
             Waveform::Saw.index() as f32,
@@ -622,19 +622,19 @@ mod tests {
         reference.set_param(Rev2Param::Mix, 0.41);
         reference.set_param(Rev2Param::SubLevel, 0.2);
         reference.set_note_frequency(VoicesVecF32::splat(220.0));
-        owner.set_param(
+        slot.set_param(
             ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
             Waveform::Saw.index() as f32,
         );
-        owner.set_param(
+        slot.set_param(
             ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
             Waveform::Pulse.index() as f32,
         );
-        owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.23);
-        owner.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape), 0.67);
-        owner.set_param(ParamId::rev2(Rev2Param::Mix), 0.41);
-        owner.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
-        owner.set_note_frequency(VoicesVecF32::splat(220.0));
+        slot.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.23);
+        slot.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape), 0.67);
+        slot.set_param(ParamId::rev2(Rev2Param::Mix), 0.41);
+        slot.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
+        slot.set_note_frequency(VoicesVecF32::splat(220.0));
 
         for _ in 0..512 {
             let mut reference_context = crate::create_render_context!();
@@ -648,8 +648,8 @@ mod tests {
                 reference.render_audio(&mut reference_context)
             };
             let owned = {
-                owner.update_control(None, &OscillatorModulation::default(), &mut owner_context);
-                owner.render_audio(&mut owner_context)
+                slot.update_control(None, &OscillatorModulation::default(), &mut owner_context);
+                slot.render_audio(&mut owner_context)
             };
             assert_eq!(
                 reference
@@ -678,9 +678,9 @@ mod tests {
     #[cfg(feature = "engine-analog-rev2")]
     fn changing_blep_method_retains_the_engine_and_phase() {
         let mut reference = Rev2Engine::new(48_000.0);
-        let mut owner = SourceEngineSlot::new(48_000.0);
+        let mut slot = SourceEngineSlot::new(48_000.0);
         reference.set_note_frequency(VoicesVecF32::splat(220.0));
-        owner.set_note_frequency(VoicesVecF32::splat(220.0));
+        slot.set_note_frequency(VoicesVecF32::splat(220.0));
         for _ in 0..127 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
@@ -693,17 +693,14 @@ mod tests {
                 reference.render_audio(&mut reference_context)
             };
             let _ = {
-                owner.update_control(None, &OscillatorModulation::default(), &mut owner_context);
-                owner.render_audio(&mut owner_context)
+                slot.update_control(None, &OscillatorModulation::default(), &mut owner_context);
+                slot.render_audio(&mut owner_context)
             };
         }
 
         reference.set_bandlimiting_method(crate::dsp::BandlimitingMethod::PolyBlep);
-        owner.set_blep_method(crate::dsp::BandlimitingMethod::PolyBlep);
-        assert_eq!(
-            owner.blep_method(),
-            crate::dsp::BandlimitingMethod::PolyBlep
-        );
+        slot.set_blep_method(crate::dsp::BandlimitingMethod::PolyBlep);
+        assert_eq!(slot.blep_method(), crate::dsp::BandlimitingMethod::PolyBlep);
         for _ in 0..32 {
             let mut reference_context = crate::create_render_context!();
             let mut owner_context = crate::create_render_context!();
@@ -716,8 +713,8 @@ mod tests {
                 reference.render_audio(&mut reference_context)
             };
             let actual = {
-                owner.update_control(None, &OscillatorModulation::default(), &mut owner_context);
-                owner.render_audio(&mut owner_context)
+                slot.update_control(None, &OscillatorModulation::default(), &mut owner_context);
+                slot.render_audio(&mut owner_context)
             };
             assert_eq!(
                 expected
@@ -737,14 +734,14 @@ mod tests {
     #[test]
     fn measured_bank_round_trip_retains_phase_history() {
         fn configured() -> SourceEngineSlot {
-            let mut owner = SourceEngineSlot::new(96_000.0);
-            owner.select(SourceEngineKind::MeasuredRev2);
-            owner.set_param(
+            let mut slot = SourceEngineSlot::new(96_000.0);
+            slot.select(SourceEngineKind::MeasuredRev2);
+            slot.set_param(
                 ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
                 Waveform::Pulse.index() as f32,
             );
-            owner.set_note_frequency(VoicesVecF32::splat(220.0));
-            owner
+            slot.set_note_frequency(VoicesVecF32::splat(220.0));
+            slot
         }
 
         let mut reference = configured();
@@ -809,10 +806,10 @@ mod tests {
     #[test]
     fn a_selection_reverted_before_the_control_tick_keeps_the_engine() {
         fn configured() -> SourceEngineSlot {
-            let mut owner = SourceEngineSlot::new(48_000.0);
-            owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
-            owner.trigger_note(0, [[72.0; VOICES_PER_BLOCK]; 2]);
-            owner
+            let mut slot = SourceEngineSlot::new(48_000.0);
+            slot.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
+            slot.trigger_note(0, [[72.0; VOICES_PER_BLOCK]; 2]);
+            slot
         }
 
         let mut reference = configured();
@@ -982,30 +979,30 @@ mod tests {
     #[cfg(feature = "engine-measured-rev2")]
     #[test]
     fn measured_engine_applies_detune_and_keyboard_pitch_updates() {
-        let mut owner = SourceEngineSlot::new(48_000.0);
-        owner.select(SourceEngineKind::MeasuredRev2);
-        owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
-        owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune), 37.0);
-        owner.set_note_frequency(VoicesVecF32::splat(crate::tuning::midi_to_hz(60)));
+        let mut slot = SourceEngineSlot::new(48_000.0);
+        slot.select(SourceEngineKind::MeasuredRev2);
+        slot.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
+        slot.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune), 37.0);
+        slot.set_note_frequency(VoicesVecF32::splat(crate::tuning::midi_to_hz(60)));
         let mut context = crate::create_render_context!();
-        owner.update_control(None, &OscillatorModulation::default(), &mut context);
+        slot.update_control(None, &OscillatorModulation::default(), &mut context);
         let expected = crate::tuning::midi_to_hz(60) * libm::exp2f(0.37 / 12.0);
-        let actual = owner.osc1_frequency_hz().lane(0);
+        let actual = slot.osc1_frequency_hz().lane(0);
         assert!(
             (actual - expected).abs() < 0.02,
             "detuned frequency {actual}"
         );
 
-        owner.trigger_note(0, [[48.0; VOICES_PER_BLOCK]; 2]);
-        owner.update_control(None, &OscillatorModulation::default(), &mut context);
-        let before = owner.osc1_frequency_hz().lane(0);
+        slot.trigger_note(0, [[48.0; VOICES_PER_BLOCK]; 2]);
+        slot.update_control(None, &OscillatorModulation::default(), &mut context);
+        let before = slot.osc1_frequency_hz().lane(0);
         let mut context = crate::create_render_context!();
-        owner.update_control(
+        slot.update_control(
             Some([[72.0; VOICES_PER_BLOCK]; 2]),
             &OscillatorModulation::default(),
             &mut context,
         );
-        assert!(owner.osc1_frequency_hz().lane(0) > before);
+        assert!(slot.osc1_frequency_hz().lane(0) > before);
     }
 
     #[cfg(feature = "engine-measured-rev2")]
@@ -1204,17 +1201,17 @@ mod tests {
     #[test]
     fn compiled_bank_selection_changes_measured_output() {
         fn configured(bank: super::MeasuredBankId) -> SourceEngineSlot {
-            let mut owner = SourceEngineSlot::new(96_000.0);
-            owner.set_measured_bank(bank);
-            owner.select(SourceEngineKind::MeasuredRev2);
-            owner.set_param(
+            let mut slot = SourceEngineSlot::new(96_000.0);
+            slot.set_measured_bank(bank);
+            slot.select(SourceEngineKind::MeasuredRev2);
+            slot.set_param(
                 ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
                 Waveform::Saw.index() as f32,
             );
-            owner.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
-            owner.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
-            owner.set_note_frequency(VoicesVecF32::splat(220.0));
-            owner
+            slot.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+            slot.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+            slot.set_note_frequency(VoicesVecF32::splat(220.0));
+            slot
         }
 
         let mut monologue = configured(super::MeasuredBankId::Monologue);
