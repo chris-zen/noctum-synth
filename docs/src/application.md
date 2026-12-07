@@ -253,8 +253,9 @@ synth-app [--config <dir>] [midi-port] [audio-output-device] [audio-input-device
 
 ## Where files are kept
 
-Settings (`config.json`), the autosaved patch (`patch.json`) and saved patches
-(`patches/`) live in the platform config folder:
+Settings (`config.json`), the autosaved patch (`patch.json`), saved patches
+(`patches/`) and WAV captures from the MCP server (`captures/`) live in the
+platform config folder:
 
 | OS | Config folder |
 |---|---|
@@ -263,9 +264,8 @@ Settings (`config.json`), the autosaved patch (`patch.json`) and saved patches
 | Windows | `C:\Users\<user>\AppData\Roaming\Noctum\config\` |
 
 `--config <dir>` (or `--config=<dir>`) uses another folder instead, so several
-copies of the app, such as one per git worktree, keep separate settings and
-patches. WAV captures from the MCP server are the exception: they always go to
-`captures/` in the platform folder.
+copies of the app, such as one per git worktree, keep separate settings,
+patches and captures.
 
 ```bash
 cargo run --release -p synth-app -- --config /tmp/noctum-feature-a

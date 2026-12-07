@@ -10,7 +10,7 @@ use crate::ui::{
     viewport::WindowGeometry,
 };
 
-pub(crate) const APP_NAME_FOLDER: &str = "Noctum";
+const APP_NAME_FOLDER: &str = "Noctum";
 const CONFIG_FILE: &str = "config.json";
 
 /// Folder chosen with `--config`, set once at startup.
@@ -23,7 +23,8 @@ pub fn override_config_dir(dir: PathBuf) {
     let _ = CONFIG_DIR_OVERRIDE.set(dir);
 }
 
-/// Folder holding `config.json`, the autosaved `patch.json` and `patches/`.
+/// Folder holding `config.json`, the autosaved `patch.json`, `patches/` and
+/// `captures/`.
 pub(crate) fn config_dir() -> Option<PathBuf> {
     if let Some(dir) = CONFIG_DIR_OVERRIDE.get() {
         return Some(dir.clone());

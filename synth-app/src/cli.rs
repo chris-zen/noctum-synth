@@ -12,8 +12,8 @@ const CONFIG_FLAG: &str = "--config";
 /// An empty positional argument counts as not given.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
-    /// Folder holding `config.json`, the autosaved `patch.json` and `patches/`,
-    /// instead of the platform's config folder.
+    /// Folder holding `config.json`, the autosaved `patch.json`, `patches/` and
+    /// `captures/`, instead of the platform's config folder.
     pub config_dir: Option<PathBuf>,
     pub midi_port: Option<String>,
     pub audio_output_device: Option<String>,

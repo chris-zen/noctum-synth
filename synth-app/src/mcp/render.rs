@@ -10,7 +10,7 @@ use synth_core::{
     ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory, VOICE_PACKS,
 };
 
-use crate::{config::APP_NAME_FOLDER, mcp::bridge::RenderSnapshot};
+use crate::{config::config_dir, mcp::bridge::RenderSnapshot};
 
 /// Frames per engine call, like a small audio callback.
 const BLOCK_FRAMES: usize = 48;
@@ -150,8 +150,8 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
 
 /// Saves `rendered` as a 32-bit float WAV under the app's captures folder.
 pub fn save_wav(rendered: &Rendered, label: &str) -> Result<PathBuf, String> {
-    let dir = directories::ProjectDirs::from("", "", APP_NAME_FOLDER)
-        .map(|dirs| dirs.config_dir().join("captures"))
+    let dir = config_dir()
+        .map(|dir| dir.join("captures"))
         .ok_or("No configuration folder for captures")?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let stamp = std::time::SystemTime::now()

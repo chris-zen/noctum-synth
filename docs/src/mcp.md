@@ -197,10 +197,10 @@ reports:
 - a **spectrogram**: a PNG with time from left to right and a logarithmic
   frequency axis from 30 Hz at the bottom to 20 kHz at the top.
 
-With `save_wav: true` the render is also written as a 32-bit float WAV to the
-`captures` folder in the platform config folder (see
-[Where files are kept](application.md#where-files-are-kept)). It stays there
-even when the app runs with `--config`. Only the newest 20 captures are kept.
+With `save_wav: true` the render is also written as a 32-bit float WAV to a
+`captures` folder next to the `patches` folder (see
+[Where files are kept](application.md#where-files-are-kept)). Only the newest
+20 captures are kept.
 
 ## Limits
 
