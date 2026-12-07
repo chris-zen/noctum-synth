@@ -433,17 +433,15 @@ impl<Osc: EngineOscillator> Rev2Engine<Osc> {
         self.osc1.frequency_hz()
     }
 
-    /// Copies note pitch control state when activating another retained engine.
-    ///
-    /// Dormant engines intentionally do not render, so their phase remains their
-    /// own, but they must resume at the currently audible pitch rather than at
-    /// stale note state.
+    /// Takes over the settings and note pitch of the engine this one replaces
+    /// in the slot. Phase and history start fresh.
     #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
-    pub(crate) fn synchronize_runtime_from<OtherSource: EngineOscillator>(
+    pub(crate) fn continue_from<PreviousOsc: EngineOscillator>(
         &mut self,
-        other: &Rev2Engine<OtherSource>,
+        previous: &Rev2Engine<PreviousOsc>,
     ) {
-        self.keyboard_semitones = other.keyboard_semitones;
+        self.requested = previous.requested.clone();
+        self.keyboard_semitones = previous.keyboard_semitones;
         self.dirty = DirtyFlags::all();
     }
 
@@ -720,7 +718,7 @@ pub struct SourceOutput {
 }
 
 /// LayerPatch-level settings for the full Rev2 engine.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RequestedParams {
     pub osc1: OscillatorParams,
     pub osc2: OscillatorParams,
@@ -755,7 +753,7 @@ impl Default for RequestedParams {
 }
 
 /// Settings for a single analog oscillator (waveform, tuning, keyboard tracking, etc.).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct OscillatorParams {
     pub enabled: bool,
     pub waveform: Waveform,

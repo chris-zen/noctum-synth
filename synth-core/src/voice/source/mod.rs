@@ -8,13 +8,17 @@
 //! 2. An engine, such as [`Rev2Engine`]: the oscillators, sub oscillator,
 //!    noise, mix and sync of one synthesizer architecture. Every engine
 //!    implements [`SourceEngine`] and defines its own parameters.
-//! 3. [`SourceEngineSlot`] (this module): the engines compiled into the
-//!    build, and which of them is heard.
+//! 3. [`SourceEngineSlot`] (this module): the one engine a voice block is
+//!    using, out of those compiled into the build.
 //!
-//! Parameters are written to every engine, so a newly selected one already
-//! has the patch. Notes, control updates and rendering go to the selected
-//! engine only; the others keep their state without being rendered. A
-//! selection is requested first and takes effect on the next control tick.
+//! Parameters, notes, control updates and rendering all go to the engine in
+//! the slot. Selecting another kind is requested first and takes effect on
+//! the next control tick: the new engine is built there and takes over the
+//! settings and note pitch of the one it replaces.
+//!
+//! To add an engine: implement [`SourceEngine`], add a variant to
+//! [`SourceEngineKind`] and to the slot's engine enum, and add its cargo
+//! feature.
 
 pub(crate) mod rev2;
 
@@ -235,39 +239,46 @@ const fn default_blep_method() -> BandlimitingMethod {
     BandlimitingMethod::Blep
 }
 
-/// The source engines of one voice block. Selecting another engine does
-/// not rebuild it or discard its phase and history.
+/// The source engine of one voice block.
+///
+/// The slot holds one engine at a time. Selecting another kind builds that
+/// engine on the next control tick and hands it the settings and the pitch of
+/// the one it replaces, so held notes continue at their pitch; the phase and
+/// history of the replaced engine are not kept.
 pub struct SourceEngineSlot {
+    engine: Engine,
     requested: SourceEngineKind,
-    selected: SourceEngineKind,
-    #[cfg(feature = "engine-analog-rev2")]
-    analog: AnalogRev2Engine,
+    sample_rate: f32,
+    block_index: usize,
     #[cfg(feature = "engine-analog-rev2")]
     blep_method: BandlimitingMethod,
-    #[cfg(feature = "engine-measured-rev2")]
-    measured: MeasuredRev2Engine,
     #[cfg(feature = "engine-measured-rev2")]
     measured_bank: MeasuredBankId,
 }
 
-macro_rules! selected {
-    ($owner:expr, $method:ident($($argument:expr),* $(,)?)) => {
-        match $owner.selected {
-            #[cfg(feature = "engine-analog-rev2")]
-            SourceEngineKind::AnalogRev2 => $owner.analog.$method($($argument),*),
-            #[cfg(feature = "engine-measured-rev2")]
-            SourceEngineKind::MeasuredRev2 => $owner.measured.$method($($argument),*),
-        }
-    };
+/// The engines a slot can hold: one variant per engine compiled into the
+/// build.
+///
+/// The engine is stored in place, so the slot is as large as the largest
+/// engine and replacing one never allocates.
+#[allow(clippy::large_enum_variant)]
+enum Engine {
+    #[cfg(feature = "engine-analog-rev2")]
+    AnalogRev2(AnalogRev2Engine),
+    #[cfg(feature = "engine-measured-rev2")]
+    MeasuredRev2(MeasuredRev2Engine),
 }
 
-macro_rules! broadcast {
-    ($owner:expr, $method:ident($($argument:expr),* $(,)?)) => {{
-        #[cfg(feature = "engine-analog-rev2")]
-        $owner.analog.$method($($argument),*);
-        #[cfg(feature = "engine-measured-rev2")]
-        $owner.measured.$method($($argument),*);
-    }};
+/// Runs `$body` on the engine in the slot, whichever kind it is.
+macro_rules! with_engine {
+    ($slot_engine:expr, $engine:ident => $body:expr) => {
+        match $slot_engine {
+            #[cfg(feature = "engine-analog-rev2")]
+            Engine::AnalogRev2($engine) => $body,
+            #[cfg(feature = "engine-measured-rev2")]
+            Engine::MeasuredRev2($engine) => $body,
+        }
+    };
 }
 
 impl SourceEngineSlot {
@@ -276,27 +287,26 @@ impl SourceEngineSlot {
     }
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
+        let kind = SourceEngineKind::default_engine();
         #[cfg(feature = "engine-analog-rev2")]
         let blep_method = default_blep_method();
-        #[cfg(feature = "engine-analog-rev2")]
-        let mut analog = AnalogRev2Engine::new_seeded(sample_rate, block_index);
-        #[cfg(feature = "engine-analog-rev2")]
-        analog.set_bandlimiting_method(blep_method);
         #[cfg(feature = "engine-measured-rev2")]
         let measured_bank = MeasuredBankId::Monologue;
         Self {
-            requested: SourceEngineKind::default_engine(),
-            selected: SourceEngineKind::default_engine(),
-            #[cfg(feature = "engine-analog-rev2")]
-            analog,
+            engine: Engine::build(
+                kind,
+                sample_rate,
+                block_index,
+                #[cfg(feature = "engine-analog-rev2")]
+                blep_method,
+                #[cfg(feature = "engine-measured-rev2")]
+                measured_bank,
+            ),
+            requested: kind,
+            sample_rate,
+            block_index,
             #[cfg(feature = "engine-analog-rev2")]
             blep_method,
-            #[cfg(feature = "engine-measured-rev2")]
-            measured: MeasuredRev2Engine::new_measured_seeded(
-                sample_rate,
-                measured_bank.compiled_bank(),
-                block_index,
-            ),
             #[cfg(feature = "engine-measured-rev2")]
             measured_bank,
         }
@@ -311,24 +321,6 @@ impl SourceEngineSlot {
         self.requested = next;
     }
 
-    fn apply_selection(&mut self) {
-        let next = self.requested;
-        if self.selected == next {
-            return;
-        }
-        #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
-        match (self.selected, next) {
-            (SourceEngineKind::AnalogRev2, SourceEngineKind::MeasuredRev2) => {
-                self.measured.synchronize_runtime_from(&self.analog)
-            }
-            (SourceEngineKind::MeasuredRev2, SourceEngineKind::AnalogRev2) => {
-                self.analog.synchronize_runtime_from(&self.measured)
-            }
-            _ => {}
-        }
-        self.selected = next;
-    }
-
     pub const fn blep_method(&self) -> BandlimitingMethod {
         #[cfg(feature = "engine-analog-rev2")]
         return self.blep_method;
@@ -336,11 +328,16 @@ impl SourceEngineSlot {
         default_blep_method()
     }
 
+    /// Sets the band-limiting method of the analog engine. It is remembered
+    /// while another engine is in the slot.
     pub fn set_blep_method(&mut self, method: BandlimitingMethod) {
         #[cfg(feature = "engine-analog-rev2")]
         if self.blep_method != method {
-            self.analog.set_bandlimiting_method(method);
             self.blep_method = method;
+            #[allow(irrefutable_let_patterns)]
+            if let Engine::AnalogRev2(engine) = &mut self.engine {
+                engine.set_bandlimiting_method(method);
+            }
         }
         #[cfg(not(feature = "engine-analog-rev2"))]
         let _ = method;
@@ -353,48 +350,47 @@ impl SourceEngineSlot {
         MeasuredBankId::Monologue
     }
 
+    /// Sets the bank of the measured engine. It is remembered while another
+    /// engine is in the slot.
     pub fn set_measured_bank(&mut self, bank: MeasuredBankId) {
         #[cfg(feature = "engine-measured-rev2")]
         if self.measured_bank != bank {
-            self.measured.set_measured_bank(bank.compiled_bank());
             self.measured_bank = bank;
+            #[allow(irrefutable_let_patterns)]
+            if let Engine::MeasuredRev2(engine) = &mut self.engine {
+                engine.set_measured_bank(bank.compiled_bank());
+            }
         }
         #[cfg(not(feature = "engine-measured-rev2"))]
         let _ = bank;
     }
 
     pub fn measured_support_status(&self) -> MeasuredSupportStatus {
-        match self.selected {
+        match &self.engine {
             #[cfg(feature = "engine-analog-rev2")]
-            SourceEngineKind::AnalogRev2 => MeasuredSupportStatus::Measured,
+            Engine::AnalogRev2(_) => MeasuredSupportStatus::Measured,
             #[cfg(feature = "engine-measured-rev2")]
-            SourceEngineKind::MeasuredRev2 => self.measured.measured_support_status(),
+            Engine::MeasuredRev2(engine) => engine.measured_support_status(),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn params(&self) -> &rev2::RequestedParams {
-        selected!(self, params())
+        with_engine!(&self.engine, engine => engine.params())
     }
 
     pub fn osc1_frequency_hz(&self) -> VoicesVecF32 {
-        selected!(self, osc1_frequency_hz())
+        with_engine!(&self.engine, engine => engine.osc1_frequency_hz())
     }
 
     pub fn apply_params(&mut self, patch: &LayerPatch) {
-        broadcast!(self, apply_params(patch));
+        with_engine!(&mut self.engine, engine => engine.apply_params(patch));
     }
 
-    /// Routes a parameter to every engine that has it. Returns whether any
+    /// Routes a parameter to the engine in the slot. Returns whether the
     /// engine uses it.
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
-        #[cfg(not(feature = "engine-analog-rev2"))]
-        let handled = false;
-        #[cfg(feature = "engine-analog-rev2")]
-        let handled = set_engine_param(&mut self.analog, id, value);
-        #[cfg(feature = "engine-measured-rev2")]
-        let handled = set_engine_param(&mut self.measured, id, value) || handled;
-        handled
+        with_engine!(&mut self.engine, engine => set_engine_param(engine, id, value))
     }
 
     /// Applies keyboard pitch changes, pitch modulation, and shape modulation; call once per control tick.
@@ -405,28 +401,95 @@ impl SourceEngineSlot {
         context: &mut RenderContext<'_>,
     ) {
         self.apply_selection();
-        selected!(self, update_control(keyboard, modulation, context));
+        with_engine!(&mut self.engine, engine => engine.update_control(keyboard, modulation, context));
     }
 
     /// Renders one audio sample from the last applied control state.
     pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceOutput {
-        selected!(self, render_audio(context))
+        with_engine!(&mut self.engine, engine => engine.render_audio(context))
     }
 
     pub fn set_note_frequency(&mut self, frequency: VoicesVecF32) {
-        selected!(self, set_note_frequency(frequency));
+        with_engine!(&mut self.engine, engine => engine.set_note_frequency(frequency));
     }
 
     pub fn note_on(&mut self, lane: usize, frequency: VoicesVecF32) {
-        selected!(self, note_on(lane, frequency));
+        with_engine!(&mut self.engine, engine => engine.note_on(lane, frequency));
     }
 
     pub(crate) fn trigger_note(&mut self, lane: usize, keyboard: KeyboardSemitones) {
-        selected!(self, trigger_note(lane, keyboard));
+        with_engine!(&mut self.engine, engine => engine.trigger_note(lane, keyboard));
     }
 
     pub(crate) fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
-        selected!(self, set_keyboard_pitch(keyboard));
+        with_engine!(&mut self.engine, engine => engine.set_keyboard_pitch(keyboard));
+    }
+
+    /// Replaces the engine in the slot when another kind was requested.
+    fn apply_selection(&mut self) {
+        if self.requested == self.engine.kind() {
+            return;
+        }
+        let mut next = Engine::build(
+            self.requested,
+            self.sample_rate,
+            self.block_index,
+            #[cfg(feature = "engine-analog-rev2")]
+            self.blep_method,
+            #[cfg(feature = "engine-measured-rev2")]
+            self.measured_bank,
+        );
+        next.continue_from(&self.engine);
+        self.engine = next;
+    }
+}
+
+impl Engine {
+    fn build(
+        kind: SourceEngineKind,
+        sample_rate: f32,
+        block_index: usize,
+        #[cfg(feature = "engine-analog-rev2")] blep_method: BandlimitingMethod,
+        #[cfg(feature = "engine-measured-rev2")] measured_bank: MeasuredBankId,
+    ) -> Self {
+        match kind {
+            #[cfg(feature = "engine-analog-rev2")]
+            SourceEngineKind::AnalogRev2 => {
+                let mut engine = AnalogRev2Engine::new_seeded(sample_rate, block_index);
+                engine.set_bandlimiting_method(blep_method);
+                Self::AnalogRev2(engine)
+            }
+            #[cfg(feature = "engine-measured-rev2")]
+            SourceEngineKind::MeasuredRev2 => {
+                Self::MeasuredRev2(MeasuredRev2Engine::new_measured_seeded(
+                    sample_rate,
+                    measured_bank.compiled_bank(),
+                    block_index,
+                ))
+            }
+        }
+    }
+
+    const fn kind(&self) -> SourceEngineKind {
+        match self {
+            #[cfg(feature = "engine-analog-rev2")]
+            Self::AnalogRev2(_) => SourceEngineKind::AnalogRev2,
+            #[cfg(feature = "engine-measured-rev2")]
+            Self::MeasuredRev2(_) => SourceEngineKind::MeasuredRev2,
+        }
+    }
+
+    /// Takes over from the engine this one replaces. Engines of the same
+    /// architecture hand over their settings and pitch directly.
+    fn continue_from(&mut self, previous: &Self) {
+        #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+        match (self, previous) {
+            (Self::AnalogRev2(next), Self::MeasuredRev2(previous)) => next.continue_from(previous),
+            (Self::MeasuredRev2(next), Self::AnalogRev2(previous)) => next.continue_from(previous),
+            _ => {}
+        }
+        #[cfg(not(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2")))]
+        let _ = previous;
     }
 }
 
@@ -435,9 +498,9 @@ fn set_engine_param<Engine: SourceEngine>(engine: &mut Engine, id: ParamId, valu
 }
 
 /// Isolated single-oscillator renderer used by desktop analysis views.
-/// Selection and DSP both go through the same retained engine owner as live audio.
+/// Selection and DSP both go through the same slot as live audio.
 pub struct OscillatorPreview {
-    engines: SourceEngineSlot,
+    slot: SourceEngineSlot,
     frequency_hz: f32,
 }
 
@@ -448,10 +511,10 @@ impl OscillatorPreview {
         blep_method: BandlimitingMethod,
         bank: MeasuredBankId,
     ) -> Self {
-        let mut engines = SourceEngineSlot::new(sample_rate);
-        engines.set_blep_method(blep_method);
-        engines.set_measured_bank(bank);
-        engines.select(engine);
+        let mut slot = SourceEngineSlot::new(sample_rate);
+        slot.set_blep_method(blep_method);
+        slot.set_measured_bank(bank);
+        slot.select(engine);
         for (id, value) in [
             (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0),
             (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0),
@@ -462,45 +525,44 @@ impl OscillatorPreview {
             (ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset), 1.0),
             (ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack), 1.0),
         ] {
-            engines.set_param(id, value);
+            slot.set_param(id, value);
         }
         Self {
-            engines,
+            slot,
             frequency_hz: 440.0,
         }
     }
 
     pub fn set_waveform(&mut self, waveform: Waveform) {
-        self.engines.set_param(
+        self.slot.set_param(
             ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
             waveform.index() as f32,
         );
     }
 
     pub fn set_shape(&mut self, shape: f32) {
-        self.engines
+        self.slot
             .set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
     }
 
     pub fn set_frequency(&mut self, frequency_hz: f32) {
         self.frequency_hz = frequency_hz.max(0.0);
-        self.engines
+        self.slot
             .set_note_frequency(VoicesVecF32::splat(self.frequency_hz));
     }
 
     pub fn reset(&mut self) {
-        self.engines
-            .note_on(0, VoicesVecF32::splat(self.frequency_hz));
+        self.slot.note_on(0, VoicesVecF32::splat(self.frequency_hz));
     }
 
     pub fn next_sample(&mut self, context: &mut RenderContext<'_>) -> f32 {
-        self.engines
+        self.slot
             .update_control(None, &OscillatorModulation::default(), context);
-        self.engines.render_audio(context).audio.lane(0)
+        self.slot.render_audio(context).audio.lane(0)
     }
 
     pub fn measured_support_status(&self) -> MeasuredSupportStatus {
-        self.engines.measured_support_status()
+        self.slot.measured_support_status()
     }
 }
 
@@ -536,9 +598,9 @@ mod tests {
                 reference.render_audio(&mut context).audio
             );
         }
-        assert_eq!(owner.selected, SourceEngineKind::AnalogRev2);
+        assert_eq!(owner.engine.kind(), SourceEngineKind::AnalogRev2);
         owner.update_control(None, &OscillatorModulation::default(), &mut context);
-        assert_eq!(owner.selected, SourceEngineKind::MeasuredRev2);
+        assert_eq!(owner.engine.kind(), SourceEngineKind::MeasuredRev2);
         assert_eq!(owner.osc1_frequency_hz(), reference.osc1_frequency_hz());
     }
 
@@ -745,7 +807,7 @@ mod tests {
 
     #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
     #[test]
-    fn engine_switch_synchronizes_keyboard_pitch_without_discarding_blep_history() {
+    fn a_selection_reverted_before_the_control_tick_keeps_the_engine() {
         fn configured() -> SourceEngineSlot {
             let mut owner = SourceEngineSlot::new(48_000.0);
             owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
@@ -808,8 +870,113 @@ mod tests {
                 .audio
                 .into_array::<VOICES_PER_BLOCK>()
                 .map(f32::to_bits),
-            "select-away/select-back discarded retained BLEP history"
+            "a selection that never reached a control tick replaced the engine"
         );
+    }
+
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+    fn render<const SAMPLES: usize>(
+        slot: &mut SourceEngineSlot,
+    ) -> [[u32; VOICES_PER_BLOCK]; SAMPLES] {
+        core::array::from_fn(|_| {
+            let mut context = crate::create_render_context!();
+            slot.update_control(None, &OscillatorModulation::default(), &mut context);
+            slot.render_audio(&mut context)
+                .audio
+                .into_array::<VOICES_PER_BLOCK>()
+                .map(f32::to_bits)
+        })
+    }
+
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+    fn set_test_patch(slot: &mut SourceEngineSlot) {
+        for (id, value) in [
+            (
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                Waveform::Pulse.index() as f32,
+            ),
+            (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.31),
+            (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0),
+            (ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune), 7.0),
+            (ParamId::rev2(Rev2Param::Mix), 0.4),
+            (ParamId::rev2(Rev2Param::SubLevel), 0.25),
+        ] {
+            assert!(slot.set_param(id, value), "{id:?}");
+        }
+    }
+
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+    #[test]
+    fn a_replacing_engine_takes_over_settings_and_pitch() {
+        let mut slot = SourceEngineSlot::new(48_000.0);
+        set_test_patch(&mut slot);
+        slot.trigger_note(0, [[67.0; VOICES_PER_BLOCK]; 2]);
+        render::<64>(&mut slot);
+        let settings = slot.params().clone();
+        let pitch = slot.osc1_frequency_hz();
+
+        slot.select(SourceEngineKind::MeasuredRev2);
+        render::<1>(&mut slot);
+
+        assert_eq!(slot.engine.kind(), SourceEngineKind::MeasuredRev2);
+        assert_eq!(*slot.params(), settings);
+        assert_eq!(slot.osc1_frequency_hz(), pitch);
+    }
+
+    /// Returning to an engine builds it again: it sounds like one that was
+    /// never replaced, given the same settings and note, and it has the
+    /// band-limiting method that was set while it was out of the slot.
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+    #[test]
+    fn an_engine_selected_again_starts_fresh_with_its_remembered_settings() {
+        let method = crate::dsp::BandlimitingMethod::PolyBlep;
+        let note = [[67.0; VOICES_PER_BLOCK]; 2];
+
+        let mut switched = SourceEngineSlot::new(48_000.0);
+        set_test_patch(&mut switched);
+        switched.trigger_note(0, note);
+        render::<64>(&mut switched);
+        switched.select(SourceEngineKind::MeasuredRev2);
+        render::<64>(&mut switched);
+        switched.set_blep_method(method);
+        switched.select(SourceEngineKind::AnalogRev2);
+        switched.apply_selection();
+        assert_eq!(switched.engine.kind(), SourceEngineKind::AnalogRev2);
+        assert_eq!(switched.blep_method(), method);
+
+        let mut fresh = SourceEngineSlot::new(48_000.0);
+        fresh.set_blep_method(method);
+        set_test_patch(&mut fresh);
+
+        switched.trigger_note(0, note);
+        fresh.trigger_note(0, note);
+        assert_eq!(render::<256>(&mut switched), render::<256>(&mut fresh));
+    }
+
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+    #[test]
+    fn the_measured_bank_is_remembered_while_another_engine_is_in_the_slot() {
+        let mut set_before = SourceEngineSlot::new(48_000.0);
+        set_before.set_measured_bank(MeasuredBankId::Prophet5);
+        set_before.select(SourceEngineKind::MeasuredRev2);
+        set_before.apply_selection();
+
+        let mut set_after = SourceEngineSlot::new(48_000.0);
+        set_after.select(SourceEngineKind::MeasuredRev2);
+        set_after.apply_selection();
+        set_after.set_measured_bank(MeasuredBankId::Prophet5);
+
+        let mut other_bank = SourceEngineSlot::new(48_000.0);
+        other_bank.select(SourceEngineKind::MeasuredRev2);
+        other_bank.apply_selection();
+
+        for slot in [&mut set_before, &mut set_after, &mut other_bank] {
+            set_test_patch(slot);
+            slot.trigger_note(0, [[67.0; VOICES_PER_BLOCK]; 2]);
+        }
+        let expected = render::<256>(&mut set_after);
+        assert_eq!(render::<256>(&mut set_before), expected);
+        assert_ne!(render::<256>(&mut other_bank), expected);
     }
 
     #[cfg(feature = "engine-measured-rev2")]
