@@ -20,9 +20,16 @@ use std::{fs, path::PathBuf};
 
 use metrics::{Metrics, Tolerances};
 
-/// Reference summaries, recorded from the legacy voice blocks (git tag
-/// `legacy-voice-blocks`) at `wide-4`. Accurate and `fast-math` builds use
-/// different transcendental approximations, so each has its own reference.
+/// Reference summaries, recorded at `wide-4` with the default filter model.
+/// They were first taken from the legacy voice blocks (git tag
+/// `legacy-voice-blocks`) and recorded again when the filter models were
+/// replaced, since the old default model no longer exists. Accurate and
+/// `fast-math` builds use different transcendental approximations, so each
+/// has its own reference.
+///
+/// A change that alters the sound on purpose records new summaries in the
+/// same commit (see the module docs); otherwise this suite stays red and
+/// hides later regressions.
 const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/audio_metrics");
 
 fn fixture_dir() -> PathBuf {
@@ -65,7 +72,7 @@ fn renders_are_repeatable() {
     }
 }
 
-/// Every render matches the recorded legacy summary within the tolerances.
+/// Every render matches the recorded summary within the tolerances.
 ///
 /// Only meaningful where the reference was recorded: the accurate-filter, blep
 /// oscillator, full-rate configuration. Other feature sets change the sound on
@@ -78,7 +85,7 @@ fn renders_are_repeatable() {
     not(feature = "downsampling")
 ))]
 #[test]
-fn renders_match_the_recorded_legacy_summaries() {
+fn renders_match_the_recorded_summaries() {
     let mut failures = Vec::new();
     for scenario in scenarios::all() {
         let path = fixture_dir().join(format!("{}.json", scenario.name));
@@ -103,7 +110,7 @@ fn renders_match_the_recorded_legacy_summaries() {
     }
     assert!(
         failures.is_empty(),
-        "renders differ from the legacy reference:\n{}",
+        "renders differ from the recorded reference:\n{}",
         failures.join("\n")
     );
 }
