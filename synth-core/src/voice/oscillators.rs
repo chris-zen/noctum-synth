@@ -206,12 +206,8 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     pub fn apply_params(&mut self, patch: &LayerPatch) {
         self.apply_oscillator_patch(0, &patch.osc1);
         self.apply_oscillator_patch(1, &patch.osc2);
-        if patch.osc1.level <= 0.0 {
-            self.set_mix(1.0);
-        }
-        if patch.osc2.level <= 0.0 {
-            self.set_mix(0.0);
-        }
+        self.set_osc1_level(patch.osc1.level);
+        self.set_osc2_level(patch.osc2.level);
         self.set_mix(patch.osc_mix);
         self.set_sub_octave(patch.sub_osc_level);
         self.set_noise(patch.noise_level);
@@ -231,16 +227,8 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
             ParamId::Osc2FineTune => self.set_osc2_fine_tune_cents(value),
             ParamId::Osc1ShapeMod => self.set_osc1_shape_mod(value),
             ParamId::Osc2ShapeMod => self.set_osc2_shape_mod(value),
-            ParamId::Osc1Level => {
-                if value <= 0.0 {
-                    self.set_mix(1.0);
-                }
-            }
-            ParamId::Osc2Level => {
-                if value <= 0.0 {
-                    self.set_mix(0.0);
-                }
-            }
+            ParamId::Osc1Level => self.set_osc1_level(value),
+            ParamId::Osc2Level => self.set_osc2_level(value),
             ParamId::OscMix => self.set_mix(value),
             ParamId::SubOscLevel => self.set_sub_octave(value),
             ParamId::NoiseLevel => self.set_noise(value),
@@ -399,6 +387,24 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
+    /// Oscillator 1 level into the mixer; the mix balance scales it further.
+    pub fn set_osc1_level(&mut self, level: f32) {
+        let value = level.clamp(0.0, 1.0);
+        if self.requested.osc1_level != value {
+            self.requested.osc1_level = value;
+            self.dirty.mix = true;
+        }
+    }
+
+    /// Oscillator 2 level into the mixer; the mix balance scales it further.
+    pub fn set_osc2_level(&mut self, level: f32) {
+        let value = level.clamp(0.0, 1.0);
+        if self.requested.osc2_level != value {
+            self.requested.osc2_level = value;
+            self.dirty.mix = true;
+        }
+    }
+
     pub fn set_mix(&mut self, mix: f32) {
         let value = mix.clamp(0.0, 1.0);
         if self.requested.osc_mix != value {
@@ -529,10 +535,13 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
                 .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
             let mix = (VoicesVecF32::splat(self.requested.osc_mix) + modulation.mix)
                 .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            let osc1_gain = (VoicesVecF32::splat(1.0) - mix + modulation.osc1_level)
+            let osc1_gain = ((VoicesVecF32::splat(1.0) - mix)
+                * VoicesVecF32::splat(self.requested.osc1_level)
+                + modulation.osc1_level)
                 .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            let osc2_gain =
-                (mix + modulation.osc2_level).clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let osc2_gain = (mix * VoicesVecF32::splat(self.requested.osc2_level)
+                + modulation.osc2_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
             self.applied = AppliedParams {
                 osc1_gain,
                 osc2_gain,
@@ -664,6 +673,9 @@ pub(crate) struct RequestedParams {
     pub osc2: OscillatorParams,
     pub sync: bool,
     pub osc_mix: f32,
+    /// Level of each oscillator before the mix balance, `0.0..=1.0`.
+    pub osc1_level: f32,
+    pub osc2_level: f32,
     pub sub_octave: f32,
     pub noise: f32,
     pub osc_slop: f32,
@@ -680,6 +692,8 @@ impl Default for RequestedParams {
             osc2,
             sync: false,
             osc_mix: 0.0,
+            osc1_level: 1.0,
+            osc2_level: 1.0,
             sub_octave: 0.0,
             noise: 0.0,
             osc_slop: 0.0,

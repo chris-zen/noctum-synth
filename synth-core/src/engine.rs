@@ -1385,6 +1385,41 @@ mod tests {
     }
 
     #[test]
+    fn oscillator_level_scales_its_oscillator_and_comes_back() {
+        fn rms_at(level: Option<f32>, restore: bool) -> f32 {
+            let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
+            engine.handle_control(ControlMessage::SetFilterType(
+                crate::dsp::FilterType::PassThrough,
+            ));
+            if let Some(level) = level {
+                engine.set_param(ParamId::Osc1Level, level);
+            }
+            if restore {
+                engine.set_param(ParamId::Osc1Level, 1.0);
+            }
+            engine.note_on(57, 0.9);
+            let mut buffer = [0.0; 8192];
+            engine.process_interleaved(&mut buffer, 2);
+            engine.process_interleaved(&mut buffer, 2);
+            left_rms(&buffer)
+        }
+
+        let full = rms_at(None, false);
+        let half = rms_at(Some(0.5), false);
+        assert!(full > 0.01, "full level should sound, RMS {full}");
+        assert!(
+            (half / full - 0.5).abs() < 0.05,
+            "half level should halve the output, {half} against {full}"
+        );
+        assert!(rms_at(Some(0.0), false) < 1.0e-4, "zero level is silent");
+        assert_eq!(
+            rms_at(Some(0.0), true),
+            full,
+            "restoring the level restores the sound"
+        );
+    }
+
+    #[test]
     fn a_parameter_beyond_its_range_reaches_the_voices_as_the_patch_stores_it() {
         let mut clamped = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
         let mut reference = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
