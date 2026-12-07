@@ -15,18 +15,44 @@ pub const PATCH_RECORD_SIZE: usize = 3072;
 const MAGIC: [u8; 4] = *b"ASPG";
 const VERSION: u8 = 3;
 const HEADER_LEN: usize = 12;
+/// Parameter order written by this build.
+const PARAM_IDS: &[ParamId] = &PARAM_IDS_V3;
 const PARAM_COUNT: usize = PARAM_IDS.len();
 const SEQUENCE_PAYLOAD_LEN: usize =
     GATED_TRACK_COUNT * (1 + GATED_STEP_COUNT) + POLY_STEP_COUNT * POLY_LANE_COUNT * 2;
-const LAYER_PAYLOAD_LEN: usize = PARAM_COUNT * 2
-    + MOD_MATRIX_FREE_SLOT_COUNT * 5
-    + DedicatedModSource::COUNT * 4
-    + 1
-    + PATCH_NAME_CAPACITY
-    + 1
-    + CHORD_MEMORY_CAPACITY
-    + SEQUENCE_PAYLOAD_LEN;
-const PAYLOAD_LEN: usize = 2 + LAYER_PAYLOAD_LEN * 2;
+const LAYER_PAYLOAD_LEN: usize = layer_payload_len(PARAM_COUNT);
+const PAYLOAD_LEN: usize = payload_len(PARAM_COUNT);
+
+/// Bytes one layer takes in a record that stores `param_count` parameters.
+const fn layer_payload_len(param_count: usize) -> usize {
+    param_count * 2
+        + MOD_MATRIX_FREE_SLOT_COUNT * 5
+        + DedicatedModSource::COUNT * 4
+        + 1
+        + PATCH_NAME_CAPACITY
+        + 1
+        + CHORD_MEMORY_CAPACITY
+        + SEQUENCE_PAYLOAD_LEN
+}
+
+const fn payload_len(param_count: usize) -> usize {
+    2 + layer_payload_len(param_count) * 2
+}
+
+/// Parameter order of a record version, or `None` for a version this build
+/// cannot read.
+///
+/// A record stores its parameters by position, so each version's list is
+/// frozen once records of that version exist. To store a new parameter, add a
+/// version with its own list (the old one plus the new id) and point
+/// [`PARAM_IDS`] at it; older records then still load, and the parameters they
+/// lack keep their defaults.
+const fn param_ids(version: u8) -> Option<&'static [ParamId]> {
+    match version {
+        2 | 3 => Some(&PARAM_IDS_V3),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PatchRecordError {
@@ -85,14 +111,15 @@ impl PatchRecord {
             return Err(PatchRecordError::InvalidMagic);
         }
         let version = input[4];
-        if version != VERSION && version != 2 {
+        let Some(ids) = param_ids(version) else {
             return Err(PatchRecordError::UnsupportedVersion);
-        }
-        if usize::from(input[5]) != PARAM_COUNT {
+        };
+        if usize::from(input[5]) != ids.len() {
             return Err(PatchRecordError::CodecDrift);
         }
+        let expected_len = payload_len(ids.len());
         let payload_len = usize::from(u16::from_le_bytes([input[6], input[7]]));
-        if payload_len != PAYLOAD_LEN || HEADER_LEN + payload_len > PATCH_RECORD_SIZE {
+        if payload_len != expected_len || HEADER_LEN + payload_len > PATCH_RECORD_SIZE {
             return Err(PatchRecordError::InvalidLength);
         }
         let payload = &input[HEADER_LEN..HEADER_LEN + payload_len];
@@ -112,16 +139,12 @@ impl PatchRecord {
         if split_point > MAX_SPLIT_POINT {
             return Err(PatchRecordError::InvalidPayload);
         }
-        let layer_a = decode_layer(&mut cursor)?;
-        let layer_b = decode_layer(&mut cursor)?;
-        if cursor.position() != PAYLOAD_LEN {
+        let layer_a = decode_layer(&mut cursor, version, ids)?;
+        let layer_b = decode_layer(&mut cursor, version, ids)?;
+        if cursor.position() != expected_len {
             return Err(PatchRecordError::InvalidLength);
         }
-        let mut patch = Patch::new(layer_a, layer_b, mode, split_point);
-        if version == 2 {
-            migrate_shape_mod_v2_to_v3(&mut patch);
-        }
-        Ok(patch)
+        Ok(Patch::new(layer_a, layer_b, mode, split_point))
     }
 
     pub fn is_erased(input: &[u8; PATCH_RECORD_SIZE]) -> bool {
@@ -129,12 +152,17 @@ impl PatchRecord {
     }
 }
 
-fn migrate_shape_mod_v2_to_v3(patch: &mut Patch) {
-    const SCALE: f32 = 99.0 / 100.0;
-    patch.layer_a.osc1.shape_mod *= SCALE;
-    patch.layer_a.osc2.shape_mod *= SCALE;
-    patch.layer_b.osc1.shape_mod *= SCALE;
-    patch.layer_b.osc2.shape_mod *= SCALE;
+/// Converts a stored value to the current scale of its parameter.
+///
+/// Version 2 stored Shape Mod on `0.0..=1.0`; it now ends at `0.99`. The
+/// conversion runs before the value enters the patch, where it is limited to
+/// the current range.
+fn migrate_value(version: u8, id: ParamId, value: f32) -> f32 {
+    const SHAPE_MOD_V2_SCALE: f32 = 99.0 / 100.0;
+    match (version, id) {
+        (2, ParamId::Osc1ShapeMod | ParamId::Osc2ShapeMod) => value * SHAPE_MOD_V2_SCALE,
+        _ => value,
+    }
 }
 
 fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), PatchRecordError> {
@@ -204,15 +232,19 @@ fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), Patch
     Ok(())
 }
 
-fn decode_layer(cursor: &mut Reader<'_>) -> Result<LayerPatch, PatchRecordError> {
+fn decode_layer(
+    cursor: &mut Reader<'_>,
+    version: u8,
+    ids: &[ParamId],
+) -> Result<LayerPatch, PatchRecordError> {
     let start = cursor.position();
     let mut patch = LayerPatch::default();
-    for id in PARAM_IDS {
+    for id in ids.iter().copied() {
         let value = f16_to_f32(cursor.u16()?);
         if !value.is_finite() {
             return Err(PatchRecordError::NonFiniteValue);
         }
-        patch.set_param(id, value);
+        patch.set_param(id, migrate_value(version, id, value));
     }
     for slot in &mut patch.mod_matrix.free_slots {
         slot.enabled = cursor.u8()? != 0;
@@ -272,7 +304,7 @@ fn decode_layer(cursor: &mut Reader<'_>) -> Result<LayerPatch, PatchRecordError>
             lane.velocity = PolyVelocity::from_rev2_raw(u16::from(cursor.u8()?));
         }
     }
-    if cursor.position() - start != LAYER_PAYLOAD_LEN {
+    if cursor.position() - start != layer_payload_len(ids.len()) {
         return Err(PatchRecordError::InvalidLength);
     }
     Ok(patch)
@@ -429,7 +461,8 @@ pub fn crc32(bytes: &[u8]) -> u32 {
     !crc
 }
 
-const PARAM_IDS: [ParamId; 109] = [
+/// Parameter order of record versions 2 and 3. Frozen: see [`param_ids`].
+const PARAM_IDS_V3: [ParamId; 109] = [
     ParamId::Osc1Waveform,
     ParamId::Osc1Enabled,
     ParamId::Osc1Frequency,
@@ -677,7 +710,7 @@ mod tests {
         for _ in 0..128 {
             let mut patch = Patch::default();
             for layer in [&mut patch.layer_a, &mut patch.layer_b] {
-                for id in PARAM_IDS {
+                for id in PARAM_IDS.iter().copied() {
                     layer.set_param(id, random_unit(&mut rng) * 510.0 - 10.0);
                 }
                 for slot in &mut layer.mod_matrix.free_slots {
