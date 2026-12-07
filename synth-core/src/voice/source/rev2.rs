@@ -4,10 +4,11 @@
 //! [`Rev2Engine`] is generic over the oscillator it mixes (`Osc`), so the
 //! same architecture runs with either oscillator in `crate::dsp::oscillator`.
 //!
-//! Parameters arrive through [`Rev2Engine::set_param`] and
-//! [`Rev2Engine::apply_params`]. They are stored as requested values and
-//! reach the audio on the next [`Rev2Engine::update_control`];
-//! [`Rev2Engine::render_audio`] then produces one sample per call.
+//! The voice drives it through [`SourceEngine`]. Parameters arrive through
+//! [`SourceEngine::set_param`] and [`SourceEngine::apply_params`]. They are
+//! stored as requested values and reach the audio on the next
+//! [`SourceEngine::update_control`]; [`SourceEngine::render_audio`] then
+//! produces one sample per call.
 
 #[cfg(feature = "engine-measured-rev2")]
 use crate::dsp::MeasuredOscillator;
@@ -25,7 +26,7 @@ use crate::{
     voice::{
         block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
         keyboard_pitch::{DEFAULT_NOTE_SEMITONES, KeyboardSemitones},
-        source::{OscParam, OscSlot, SourceParam},
+        source::{OscParam, OscSlot, SourceEngine, SourceParam},
     },
 };
 
@@ -192,48 +193,19 @@ impl Rev2Engine<MeasuredOscillator<BLOCK_REGISTERS>> {
 }
 
 #[allow(private_bounds)]
-impl<Osc: EngineOscillator> Rev2Engine<Osc> {
-    fn with_sources(osc1: Osc, osc2: Osc, noise: WhiteNoise<BLOCK_REGISTERS>) -> Self {
-        let mut oscillators = Self {
-            osc1,
-            osc2,
-            sub_osc: AnalogSubOscillator::default(),
-            noise,
-            requested: RequestedParams::default(),
-            applied: AppliedParams::default(),
-            dirty: DirtyFlags::all(),
-            last_modulation: OscillatorModulation::default(),
-            keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; VOICES_PER_BLOCK]; 2],
-        };
-        let mut context = crate::create_render_context!();
-        oscillators.update_control(None, &OscillatorModulation::default(), &mut context);
-        oscillators
+impl<Osc: EngineOscillator> SourceEngine for Rev2Engine<Osc> {
+    type ParamId = Rev2Param;
+
+    fn param(id: ParamId) -> Option<Rev2Param> {
+        match id {
+            ParamId::Source(SourceParam::Rev2(param)) => Some(param),
+            // The voice-level drift control drives the same slop.
+            ParamId::Voice(VoiceParam::AnalogDrift) => Some(Rev2Param::Slop),
+            _ => None,
+        }
     }
 
-    #[cfg(test)]
-    pub(crate) fn params(&self) -> &RequestedParams {
-        &self.requested
-    }
-
-    pub fn osc1_frequency_hz(&self) -> VoicesVecF32 {
-        self.osc1.frequency_hz()
-    }
-
-    /// Copies note pitch control state when activating another retained engine.
-    ///
-    /// Dormant engines intentionally do not render, so their phase remains their
-    /// own, but they must resume at the currently audible pitch rather than at
-    /// stale note state.
-    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
-    pub(crate) fn synchronize_runtime_from<OtherSource: EngineOscillator>(
-        &mut self,
-        other: &Rev2Engine<OtherSource>,
-    ) {
-        self.keyboard_semitones = other.keyboard_semitones;
-        self.dirty = DirtyFlags::all();
-    }
-
-    pub fn apply_params(&mut self, patch: &LayerPatch) {
+    fn apply_params(&mut self, patch: &LayerPatch) {
         self.apply_oscillator_patch(0, &patch.osc1);
         self.apply_oscillator_patch(1, &patch.osc2);
         self.set_osc1_level(patch.osc1.level);
@@ -245,13 +217,7 @@ impl<Osc: EngineOscillator> Rev2Engine<Osc> {
         self.set_slop(patch.osc_slop);
     }
 
-    pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
-        let param = match id {
-            ParamId::Source(SourceParam::Rev2(param)) => param,
-            // The voice-level drift control drives the same slop.
-            ParamId::Voice(VoiceParam::AnalogDrift) => Rev2Param::Slop,
-            _ => return false,
-        };
+    fn set_param(&mut self, param: Rev2Param, value: f32) -> bool {
         let flag = value >= 0.5;
         match param {
             Rev2Param::Osc(OscSlot::Osc1, param) => match param {
@@ -284,6 +250,201 @@ impl<Osc: EngineOscillator> Rev2Engine<Osc> {
             Rev2Param::Slop => self.set_slop(value),
         }
         true
+    }
+
+    fn set_note_frequency(&mut self, note_frequency_hz: VoicesVecF32) {
+        let semitones: VoicesArrayOf<f32> =
+            note_frequency_hz.into_array().map(frequency_to_semitones);
+        self.set_keyboard_pitch([semitones; 2]);
+    }
+
+    fn note_on(&mut self, lane: usize, note_frequency_hz: VoicesVecF32) {
+        let target: VoicesArrayOf<f32> = note_frequency_hz.into_array().map(frequency_to_semitones);
+        for pitch in &mut self.keyboard_semitones {
+            pitch[lane] = target[lane];
+        }
+        self.dirty.pitch = true;
+        self.trigger_lane(lane);
+    }
+
+    fn trigger_note(&mut self, lane: usize, keyboard: KeyboardSemitones) {
+        self.set_keyboard_pitch(keyboard);
+        self.trigger_lane(lane);
+    }
+
+    fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
+        self.keyboard_semitones = keyboard;
+        self.dirty.pitch = true;
+    }
+
+    /// Resolves requested settings and external modulation on a control tick.
+    fn update_control(
+        &mut self,
+        keyboard: Option<KeyboardSemitones>,
+        modulation: &OscillatorModulation,
+        ctx: &mut RenderContext<'_>,
+    ) {
+        crate::profiler_begin!(ctx, RenderStage::OscillatorControl);
+        if let Some(keyboard) = keyboard
+            && self.keyboard_semitones != keyboard
+        {
+            self.keyboard_semitones = keyboard;
+            self.dirty.pitch = true;
+        }
+        let old = &self.last_modulation;
+        self.dirty.pitch |= modulation.osc1_frequency_semitones != old.osc1_frequency_semitones
+            || modulation.osc2_frequency_semitones != old.osc2_frequency_semitones;
+        self.dirty.shape |=
+            modulation.osc1_shape != old.osc1_shape || modulation.osc2_shape != old.osc2_shape;
+        self.dirty.slop |= modulation.slop != old.slop;
+        self.dirty.mix |= modulation.mix != old.mix
+            || modulation.osc1_level != old.osc1_level
+            || modulation.osc2_level != old.osc2_level
+            || modulation.sub_level != old.sub_level
+            || modulation.noise_level != old.noise_level;
+        if self.dirty.source {
+            self.osc1.set_enabled(self.requested.osc1.enabled);
+            self.osc2.set_enabled(self.requested.osc2.enabled);
+            self.osc1.set_waveform(self.requested.osc1.waveform);
+            self.osc2.set_waveform(self.requested.osc2.waveform);
+            self.applied.note_reset = [
+                self.requested.osc1.note_reset,
+                self.requested.osc2.note_reset,
+            ];
+            self.dirty.mix = true;
+        }
+        if self.dirty.pitch {
+            self.update_frequencies_modulated(
+                modulation.osc1_frequency_semitones,
+                modulation.osc2_frequency_semitones,
+            );
+        }
+        if self.dirty.shape {
+            self.osc1.set_shape_lanes(modulated_shape(
+                self.requested.osc1.shape_mod,
+                modulation.osc1_shape,
+            ));
+            self.osc2.set_shape_lanes(modulated_shape(
+                self.requested.osc2.shape_mod,
+                modulation.osc2_shape,
+            ));
+        }
+        if self.dirty.slop {
+            let slop = (VoicesVecF32::splat(self.requested.osc_slop) + modulation.slop)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            self.osc1.set_slop_lanes(slop);
+            self.osc2.set_slop_lanes(slop);
+        }
+        if self.dirty.mix {
+            let sub_level = (VoicesVecF32::splat(self.requested.sub_octave) + modulation.sub_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let noise_level = (VoicesVecF32::splat(self.requested.noise) + modulation.noise_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let mix = (VoicesVecF32::splat(self.requested.osc_mix) + modulation.mix)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let osc1_gain = ((VoicesVecF32::splat(1.0) - mix)
+                * VoicesVecF32::splat(self.requested.osc1_level)
+                + modulation.osc1_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            let osc2_gain = (mix * VoicesVecF32::splat(self.requested.osc2_level)
+                + modulation.osc2_level)
+                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
+            self.applied = AppliedParams {
+                osc1_gain,
+                osc2_gain,
+                sub_level,
+                noise_level,
+                sync_enabled: self.requested.sync && self.requested.osc2.enabled,
+                audio_source_active: (self.requested.osc1.enabled
+                    && osc1_gain != VoicesVecF32::ZERO)
+                    || (self.requested.osc2.enabled && osc2_gain != VoicesVecF32::ZERO)
+                    || sub_level != VoicesVecF32::ZERO
+                    || noise_level != VoicesVecF32::ZERO,
+                note_reset: self.applied.note_reset,
+            };
+        }
+        self.last_modulation = *modulation;
+        self.dirty = DirtyFlags::default();
+        crate::profiler_end!(ctx, RenderStage::OscillatorControl);
+        self.osc1.update_control(ctx);
+        self.osc2.update_control(ctx);
+    }
+
+    /// Renders using only applied controls and audio-rate source state.
+    fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> SourceOutput {
+        let osc2_step = self.osc2.render_audio(ctx);
+        if self.applied.sync_enabled {
+            self.osc1
+                .hard_sync_reset(osc2_step.wrapped, osc2_step.subsample_offset);
+        }
+        let osc1 = self.osc1.render_audio(ctx).output;
+        crate::profiler_begin!(ctx, RenderStage::OscillatorMix);
+        let osc2 = osc2_step.output;
+        let sub = if self.applied.sub_level == VoicesVecF32::ZERO {
+            VoicesVecF32::ZERO
+        } else {
+            self.sub_osc.render_audio(self.osc1.phase_increment()) * self.applied.sub_level
+        };
+        let noise = if self.applied.noise_level == VoicesVecF32::ZERO {
+            VoicesVecF32::ZERO
+        } else {
+            self.noise.render_audio() * self.applied.noise_level
+        };
+        let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
+
+        crate::profiler_end!(ctx, RenderStage::OscillatorMix);
+        SourceOutput {
+            osc1,
+            osc2,
+            sub,
+            noise,
+            audio,
+            audio_source_active: self.applied.audio_source_active,
+        }
+    }
+}
+
+#[allow(private_bounds)]
+impl<Osc: EngineOscillator> Rev2Engine<Osc> {
+    fn with_sources(osc1: Osc, osc2: Osc, noise: WhiteNoise<BLOCK_REGISTERS>) -> Self {
+        let mut oscillators = Self {
+            osc1,
+            osc2,
+            sub_osc: AnalogSubOscillator::default(),
+            noise,
+            requested: RequestedParams::default(),
+            applied: AppliedParams::default(),
+            dirty: DirtyFlags::all(),
+            last_modulation: OscillatorModulation::default(),
+            keyboard_semitones: [[DEFAULT_NOTE_SEMITONES; VOICES_PER_BLOCK]; 2],
+        };
+        let mut context = crate::create_render_context!();
+        oscillators.update_control(None, &OscillatorModulation::default(), &mut context);
+        oscillators
+    }
+
+    #[cfg(test)]
+    pub(crate) fn params(&self) -> &RequestedParams {
+        &self.requested
+    }
+
+    /// Frequency oscillator 1 is running at, after tuning, glide and slop.
+    pub fn osc1_frequency_hz(&self) -> VoicesVecF32 {
+        self.osc1.frequency_hz()
+    }
+
+    /// Copies note pitch control state when activating another retained engine.
+    ///
+    /// Dormant engines intentionally do not render, so their phase remains their
+    /// own, but they must resume at the currently audible pitch rather than at
+    /// stale note state.
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
+    pub(crate) fn synchronize_runtime_from<OtherSource: EngineOscillator>(
+        &mut self,
+        other: &Rev2Engine<OtherSource>,
+    ) {
+        self.keyboard_semitones = other.keyboard_semitones;
+        self.dirty = DirtyFlags::all();
     }
 
     fn apply_oscillator_patch(&mut self, index: usize, patch: &OscillatorPatch) {
@@ -480,162 +641,11 @@ impl<Osc: EngineOscillator> Rev2Engine<Osc> {
         }
     }
 
-    pub fn set_note_frequency(&mut self, note_frequency_hz: VoicesVecF32) {
-        let semitones: VoicesArrayOf<f32> =
-            note_frequency_hz.into_array().map(frequency_to_semitones);
-        self.set_keyboard_pitch([semitones; 2]);
-    }
-
-    pub fn note_on(&mut self, lane: usize, note_frequency_hz: VoicesVecF32) {
-        let target: VoicesArrayOf<f32> = note_frequency_hz.into_array().map(frequency_to_semitones);
-        for pitch in &mut self.keyboard_semitones {
-            pitch[lane] = target[lane];
-        }
-        self.dirty.pitch = true;
-        self.trigger_lane(lane);
-    }
-
-    pub(crate) fn trigger_note(&mut self, lane: usize, keyboard: KeyboardSemitones) {
-        self.set_keyboard_pitch(keyboard);
-        self.trigger_lane(lane);
-    }
-
-    pub(crate) fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
-        self.keyboard_semitones = keyboard;
-        self.dirty.pitch = true;
-    }
-
     fn trigger_lane(&mut self, lane: usize) {
         self.osc1.trigger_lane(lane, self.applied.note_reset[0]);
         self.osc2.trigger_lane(lane, self.applied.note_reset[1]);
         if self.applied.note_reset[0] {
             self.sub_osc.reset_lane(lane);
-        }
-    }
-
-    /// Resolves requested settings and external modulation on a control tick.
-    pub fn update_control(
-        &mut self,
-        keyboard: Option<KeyboardSemitones>,
-        modulation: &OscillatorModulation,
-        ctx: &mut RenderContext<'_>,
-    ) {
-        crate::profiler_begin!(ctx, RenderStage::OscillatorControl);
-        if let Some(keyboard) = keyboard
-            && self.keyboard_semitones != keyboard
-        {
-            self.keyboard_semitones = keyboard;
-            self.dirty.pitch = true;
-        }
-        let old = &self.last_modulation;
-        self.dirty.pitch |= modulation.osc1_frequency_semitones != old.osc1_frequency_semitones
-            || modulation.osc2_frequency_semitones != old.osc2_frequency_semitones;
-        self.dirty.shape |=
-            modulation.osc1_shape != old.osc1_shape || modulation.osc2_shape != old.osc2_shape;
-        self.dirty.slop |= modulation.slop != old.slop;
-        self.dirty.mix |= modulation.mix != old.mix
-            || modulation.osc1_level != old.osc1_level
-            || modulation.osc2_level != old.osc2_level
-            || modulation.sub_level != old.sub_level
-            || modulation.noise_level != old.noise_level;
-        if self.dirty.source {
-            self.osc1.set_enabled(self.requested.osc1.enabled);
-            self.osc2.set_enabled(self.requested.osc2.enabled);
-            self.osc1.set_waveform(self.requested.osc1.waveform);
-            self.osc2.set_waveform(self.requested.osc2.waveform);
-            self.applied.note_reset = [
-                self.requested.osc1.note_reset,
-                self.requested.osc2.note_reset,
-            ];
-            self.dirty.mix = true;
-        }
-        if self.dirty.pitch {
-            self.update_frequencies_modulated(
-                modulation.osc1_frequency_semitones,
-                modulation.osc2_frequency_semitones,
-            );
-        }
-        if self.dirty.shape {
-            self.osc1.set_shape_lanes(modulated_shape(
-                self.requested.osc1.shape_mod,
-                modulation.osc1_shape,
-            ));
-            self.osc2.set_shape_lanes(modulated_shape(
-                self.requested.osc2.shape_mod,
-                modulation.osc2_shape,
-            ));
-        }
-        if self.dirty.slop {
-            let slop = (VoicesVecF32::splat(self.requested.osc_slop) + modulation.slop)
-                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            self.osc1.set_slop_lanes(slop);
-            self.osc2.set_slop_lanes(slop);
-        }
-        if self.dirty.mix {
-            let sub_level = (VoicesVecF32::splat(self.requested.sub_octave) + modulation.sub_level)
-                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            let noise_level = (VoicesVecF32::splat(self.requested.noise) + modulation.noise_level)
-                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            let mix = (VoicesVecF32::splat(self.requested.osc_mix) + modulation.mix)
-                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            let osc1_gain = ((VoicesVecF32::splat(1.0) - mix)
-                * VoicesVecF32::splat(self.requested.osc1_level)
-                + modulation.osc1_level)
-                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            let osc2_gain = (mix * VoicesVecF32::splat(self.requested.osc2_level)
-                + modulation.osc2_level)
-                .clamp(VoicesVecF32::ZERO, VoicesVecF32::splat(1.0));
-            self.applied = AppliedParams {
-                osc1_gain,
-                osc2_gain,
-                sub_level,
-                noise_level,
-                sync_enabled: self.requested.sync && self.requested.osc2.enabled,
-                audio_source_active: (self.requested.osc1.enabled
-                    && osc1_gain != VoicesVecF32::ZERO)
-                    || (self.requested.osc2.enabled && osc2_gain != VoicesVecF32::ZERO)
-                    || sub_level != VoicesVecF32::ZERO
-                    || noise_level != VoicesVecF32::ZERO,
-                note_reset: self.applied.note_reset,
-            };
-        }
-        self.last_modulation = *modulation;
-        self.dirty = DirtyFlags::default();
-        crate::profiler_end!(ctx, RenderStage::OscillatorControl);
-        self.osc1.update_control(ctx);
-        self.osc2.update_control(ctx);
-    }
-
-    /// Renders using only applied controls and audio-rate source state.
-    pub fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> SourceOutput {
-        let osc2_step = self.osc2.render_audio(ctx);
-        if self.applied.sync_enabled {
-            self.osc1
-                .hard_sync_reset(osc2_step.wrapped, osc2_step.subsample_offset);
-        }
-        let osc1 = self.osc1.render_audio(ctx).output;
-        crate::profiler_begin!(ctx, RenderStage::OscillatorMix);
-        let osc2 = osc2_step.output;
-        let sub = if self.applied.sub_level == VoicesVecF32::ZERO {
-            VoicesVecF32::ZERO
-        } else {
-            self.sub_osc.render_audio(self.osc1.phase_increment()) * self.applied.sub_level
-        };
-        let noise = if self.applied.noise_level == VoicesVecF32::ZERO {
-            VoicesVecF32::ZERO
-        } else {
-            self.noise.render_audio() * self.applied.noise_level
-        };
-        let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
-
-        crate::profiler_end!(ctx, RenderStage::OscillatorMix);
-        SourceOutput {
-            osc1,
-            osc2,
-            sub,
-            noise,
-            audio,
-            audio_source_active: self.applied.audio_source_active,
         }
     }
 
@@ -833,7 +843,7 @@ impl DirtyFlags {
 
 #[cfg(test)]
 mod tests {
-    use super::{OscillatorModulation, Rev2Engine, Waveform, osc_mix_to_gains};
+    use super::{OscillatorModulation, Rev2Engine, SourceEngine, Waveform, osc_mix_to_gains};
     use crate::tuning::midi_to_hz;
     use crate::voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32};
     use crate::{GlideMode, voice::keyboard_pitch::KeyboardPitch};

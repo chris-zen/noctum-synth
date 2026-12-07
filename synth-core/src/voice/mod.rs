@@ -69,7 +69,7 @@ pub use source::AnalogRev2Engine;
 pub use source::MeasuredRev2Engine;
 pub use source::{
     OscParam, OscSlot, OscillatorModulation, OscillatorParams, OscillatorPreview, Rev2Engine,
-    Rev2Param, SourceEngineKind, SourceEngineSlot, SourceOutput, SourceParam,
+    Rev2Param, SourceEngine, SourceEngineKind, SourceEngineSlot, SourceOutput, SourceParam,
 };
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;

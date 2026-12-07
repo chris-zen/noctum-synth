@@ -6,7 +6,8 @@
 //! 1. `crate::dsp::oscillator`: one oscillator, vectorised over the lanes of
 //!    a block.
 //! 2. An engine, such as [`Rev2Engine`]: the oscillators, sub oscillator,
-//!    noise, mix and sync of one synthesizer architecture.
+//!    noise, mix and sync of one synthesizer architecture. Every engine
+//!    implements [`SourceEngine`] and defines its own parameters.
 //! 3. [`SourceEngineSlot`] (this module): the engines compiled into the
 //!    build, and which of them is heard.
 //!
@@ -36,6 +37,52 @@ pub use rev2::{OscillatorModulation, OscillatorParams, Rev2Engine, Rev2Param, So
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SourceParam {
     Rev2(Rev2Param),
+}
+
+/// What a voice needs from the engine that produces its source signal.
+///
+/// An engine owns its parameters: [`Self::ParamId`] names them and
+/// [`Self::param`] says which patch-wide addresses reach it. Settings that are
+/// not parameters, such as the band-limiting method or the measured bank,
+/// stay on the engine that has them.
+pub trait SourceEngine {
+    /// The engine's own parameters.
+    type ParamId: Copy;
+
+    /// The engine's parameter behind a patch-wide address, or `None` when the
+    /// address belongs to something else.
+    fn param(id: ParamId) -> Option<Self::ParamId>;
+
+    /// Takes every setting of the engine from a patch.
+    fn apply_params(&mut self, patch: &LayerPatch);
+
+    /// Requests a parameter value, heard from the next control update.
+    /// Returns whether the engine uses the parameter.
+    fn set_param(&mut self, param: Self::ParamId, value: f32) -> bool;
+
+    /// Sets the pitch of every lane without starting a note.
+    fn set_note_frequency(&mut self, frequency: VoicesVecF32);
+
+    /// Starts a note on `lane` at the pitch `frequency` holds for it.
+    fn note_on(&mut self, lane: usize, frequency: VoicesVecF32);
+
+    /// Starts a note on `lane` at the keyboard pitch, which may be gliding.
+    fn trigger_note(&mut self, lane: usize, keyboard: KeyboardSemitones);
+
+    /// Sets the keyboard pitch of every lane without starting a note.
+    fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones);
+
+    /// Applies requested settings, keyboard pitch and modulation; called
+    /// once per control tick.
+    fn update_control(
+        &mut self,
+        keyboard: Option<KeyboardSemitones>,
+        modulation: &OscillatorModulation,
+        context: &mut RenderContext<'_>,
+    );
+
+    /// Renders one sample from the last applied control state.
+    fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceOutput;
 }
 
 /// One of the two main oscillators of an oscillator-based engine.
@@ -338,13 +385,15 @@ impl SourceEngineSlot {
         broadcast!(self, apply_params(patch));
     }
 
+    /// Routes a parameter to every engine that has it. Returns whether any
+    /// engine uses it.
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         #[cfg(not(feature = "engine-analog-rev2"))]
         let handled = false;
         #[cfg(feature = "engine-analog-rev2")]
-        let handled = self.analog.set_param(id, value);
+        let handled = set_engine_param(&mut self.analog, id, value);
         #[cfg(feature = "engine-measured-rev2")]
-        let handled = self.measured.set_param(id, value) || handled;
+        let handled = set_engine_param(&mut self.measured, id, value) || handled;
         handled
     }
 
@@ -379,6 +428,10 @@ impl SourceEngineSlot {
     pub(crate) fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
         selected!(self, set_keyboard_pitch(keyboard));
     }
+}
+
+fn set_engine_param<Engine: SourceEngine>(engine: &mut Engine, id: ParamId, value: f32) -> bool {
+    Engine::param(id).is_some_and(|param| engine.set_param(param, value))
 }
 
 /// Isolated single-oscillator renderer used by desktop analysis views.
@@ -456,11 +509,13 @@ mod tests {
     #[cfg(feature = "engine-measured-rev2")]
     use super::{MeasuredBankId, OscillatorPreview};
     use super::{SourceEngineKind, SourceEngineSlot};
+    #[cfg(feature = "engine-analog-rev2")]
+    use crate::voice::source::{Rev2Engine, SourceEngine};
     use crate::{
         OscParam, OscSlot, ParamId, Rev2Param,
         dsp::Waveform,
         voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32},
-        voice::source::{OscillatorModulation, Rev2Engine},
+        voice::source::OscillatorModulation,
     };
 
     #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
@@ -493,17 +548,17 @@ mod tests {
         let mut reference = Rev2Engine::new(48_000.0);
         let mut owner = SourceEngineSlot::new(48_000.0);
         reference.set_param(
-            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            Rev2Param::Osc(OscSlot::Osc1, OscParam::Waveform),
             Waveform::Saw.index() as f32,
         );
         reference.set_param(
-            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+            Rev2Param::Osc(OscSlot::Osc2, OscParam::Waveform),
             Waveform::Pulse.index() as f32,
         );
-        reference.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.23);
-        reference.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape), 0.67);
-        reference.set_param(ParamId::rev2(Rev2Param::Mix), 0.41);
-        reference.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
+        reference.set_param(Rev2Param::Osc(OscSlot::Osc1, OscParam::Shape), 0.23);
+        reference.set_param(Rev2Param::Osc(OscSlot::Osc2, OscParam::Shape), 0.67);
+        reference.set_param(Rev2Param::Mix, 0.41);
+        reference.set_param(Rev2Param::SubLevel, 0.2);
         reference.set_note_frequency(VoicesVecF32::splat(220.0));
         owner.set_param(
             ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
