@@ -4,11 +4,11 @@ Portable, `no_std` virtual-analog synthesis library for Rust.
 
 ## Overview
 
-`synth-core` contains the full sound engine: band-limited oscillators, ladder
-filter, envelopes, LFOs, and 16-voice voice management.
+`synth-core` contains the full sound engine: band-limited oscillators, a choice
+of filter models, envelopes, LFOs, and voice management (16 voices by default).
 
 The underlying algorithms are based on *Designing Software Synthesizer Plugins
-in C++* by Will C. Pirkle (BLEP/polyBLEP oscillators, ladder filter, envelope
+in C++* by Will C. Pirkle (BLEP/polyBLEP oscillators, filters, envelope
 curves, noise generation, and related techniques). They have been adapted to
 match the Prophet Rev2 voice architecture and reimplemented in Rust with
 SIMD (`wide`), so each [`VoiceBlock`](src/voice/) renders `VOICES_PER_BLOCK`

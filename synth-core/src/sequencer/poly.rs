@@ -786,8 +786,8 @@ mod tests {
     fn reset_loops_correctly_from_every_nonzero_position() {
         for reset_at in 1..64 {
             let mut sequence = patch(&[lane_step(note(60, 127))]);
-            for step in 1..reset_at {
-                sequence.poly.steps[step] = lane_step(PolyLaneStep {
+            for step in &mut sequence.poly.steps[1..reset_at] {
+                *step = lane_step(PolyLaneStep {
                     note: PolyNote::Note(60),
                     velocity: PolyVelocity::Rest,
                 });
@@ -805,8 +805,8 @@ mod tests {
     #[test]
     fn one_step_can_emit_all_six_lanes() {
         let mut step = lane_step(note(60, 1));
-        for lane in 0..6 {
-            step.lanes[lane] = note(60 + lane as u8, 127 - lane as u8);
+        for (index, lane) in step.lanes.iter_mut().enumerate() {
+            *lane = note(60 + index as u8, 127 - index as u8);
         }
         let mut engine = started(&patch(&[step]));
         let PolyEvent::Step(event) = engine.advance().unwrap() else {

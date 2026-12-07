@@ -9,8 +9,9 @@ FEATURES_wide8-fast = wide-8,filter-all,serde,fast-math,osc-blep
 FEATURES_daisy-micro-4 = wide-4,voice-block-4,downsampling,filter-ota-lite,osc-blep
 FEATURES_daisy-micro-1 = wide-1,voice-block-1,filter-transistor-ladder,osc-blep
 FEATURES_polyblep = wide-4,filter-all,serde,oscillator-polyblep,osc-blep
+FEATURES_osc-all = wide-4,filter-all,serde,osc-all
 
-MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast daisy-micro-4 daisy-micro-1 polyblep
+MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast daisy-micro-4 daisy-micro-1 polyblep osc-all
 
 .PHONY: test test-matrix $(MATRIX)
 

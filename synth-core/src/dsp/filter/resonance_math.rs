@@ -27,8 +27,8 @@ mod backend {
 
     /// `x^1.75 == x * sqrt(x) * sqrt(sqrt(x))` on `[0, 1]`.
     ///
-    /// LLVM lowers the square roots to the Cortex-M7 FPv5 `VSQRT.F32`
-    /// instruction, avoiding a general logarithm/exponential power function.
+    /// Two `VSQRT.F32` instructions replace a general logarithm/exponential
+    /// power function.
     #[inline(always)]
     pub(super) fn shape(value: f32) -> f32 {
         let square_root = hardware_sqrt(value);

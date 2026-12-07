@@ -290,7 +290,7 @@ mod tests {
     fn passband_keeps_half_of_the_ladder_bass_loss() {
         // The loop divides the passband by 1 + k; half of k is restored.
         for (resonance, k) in [(0.25, 1.068), (0.5, 2.136), (0.9, 3.844)] {
-            let expected = 20.0 * ((1.0 + 0.5 * k) / (1.0 + k) as f32).log10();
+            let expected = 20.0 * ((1.0_f32 + 0.5 * k) / (1.0 + k)).log10();
             let measured = 20.0 * gain(2_000.0, resonance, 100.0, 4, 0.001).log10();
             assert!(
                 (measured - expected).abs() < 0.3,
