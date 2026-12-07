@@ -101,7 +101,9 @@ Easy to get wrong:
 Conventions: notes are MIDI numbers or names with C3 = middle C = MIDI 60, as on the Prophet keyboard. \
 This is one octave below the C4 = 60 convention, so pass numbers if unsure. Only the app's sequencer \
 grid shows that note as C5, because it numbers octaves from C0 = MIDI 0 like the Rev2 sequencer; still \
-call middle C C3 when talking to the user. Layer arguments are \"A\", \"B\", or omitted for the layer selected in the app. \
+call middle C C3 when talking to the user. Layer arguments are \"A\", \"B\", or omitted for the layer \
+selected in the app; without one, init_patch resets the whole program and get_patch and \
+sequencer_transport cover every audible layer. \
 The arpeggiator is bypassed while the polyphonic sequencer runs. Sequence pitches are relative to \
 key 60: holding C3 plays them as written. The gated sequencer only advances while a key is held.";
 

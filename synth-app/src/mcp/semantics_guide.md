@@ -31,7 +31,9 @@ Where this says "undefined" or "not exposed", the synth has no such control.
 - `edit_layer` is the layer the app's knobs show. In `normal` mode it is also
   the only audible layer. In `stack` and `split` both layers are audible
   whatever it is.
-- A tool call without `layer` acts on the layer selected in the app.
+- A tool call without `layer` acts on the layer selected in the app, with
+  these exceptions: `init_patch` resets the whole program, both layers, while
+  `get_patch` and `sequencer_transport` cover every audible layer.
 - `program_volume` is a per-layer parameter, saved with the patch.
 - `master_volume` (in `set_layer_setup`) is the app's output volume. It is not
   saved with the patch, and `render_preview` does not apply it.

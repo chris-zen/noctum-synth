@@ -18,7 +18,7 @@ use synth_core::{
 use crate::mcp::{notes::note_name, params::display_value};
 
 /// Bumped when a rule below changes meaning, so clients can tell.
-pub const SEMANTICS_VERSION: u32 = 1;
+pub const SEMANTICS_VERSION: u32 = 2;
 /// Long-form reference served as `synth://guide/semantics`.
 pub const SEMANTICS_GUIDE: &str = include_str!("semantics_guide.md");
 pub const SEMANTICS_URI: &str = "synth://guide/semantics";
@@ -119,7 +119,9 @@ fn notes_and_layers() -> Value {
             stack: both sound on every key. split: A below the split point, B from it up.",
         "edit_layer": "edit_layer is the layer the app's knobs show. In normal mode it is also \
             the only audible layer; in stack and split both layers are audible whatever it is.",
-        "omitted_layer": "A tool call without layer acts on the layer selected in the app.",
+        "omitted_layer": "A tool call without layer acts on the layer selected in the app, \
+            with these exceptions: init_patch resets the whole program, both layers, while \
+            get_patch and sequencer_transport cover every audible layer.",
         "volume": "program_volume is a per-layer parameter saved with the patch. \
             master_volume (set_layer_setup) is the app's output volume, not saved with the patch.",
     })
