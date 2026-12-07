@@ -208,13 +208,8 @@ Native files use schema version 1 and contain `mode`, `split_point`, and
 `layers.a` / `layers.b`. Older raw single-`LayerPatch` JSON files are not
 accepted; re-import their source programs instead.
 
-Imported patches are saved alongside user-saved patches:
-
-| OS | Location |
-|---|---|
-| macOS | `~/Library/Application Support/noctum/patches/` |
-| Linux | `~/.local/share/noctum/patches/` |
-| Windows | `C:\Users\<user>\AppData\Roaming\noctum\patches\` |
+Imported patches are saved alongside user-saved patches in the `patches` folder
+(see [Where files are kept](#where-files-are-kept)).
 
 If the MIDI program import queue fills up, a message is printed to the console.
 Send SysEx at a reasonable speed. Hardware program memory accepts both Rev2 and
@@ -251,3 +246,27 @@ Pick devices in Settings after launch. Positional CLI filters (MIDI port, then
 output and input device names) still work for scripting but are not the usual
 path. A saved channel pair applies only when the argument is the full device
 name; otherwise channels 1+2 are used.
+
+```text
+synth-app [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
+```
+
+## Where files are kept
+
+Settings (`config.json`), the autosaved patch (`patch.json`) and saved patches
+(`patches/`) live in the platform config folder:
+
+| OS | Config folder |
+|---|---|
+| macOS | `~/Library/Application Support/Noctum/` |
+| Linux | `~/.config/noctum/` (under `$XDG_CONFIG_HOME` if set) |
+| Windows | `C:\Users\<user>\AppData\Roaming\Noctum\config\` |
+
+`--config <dir>` (or `--config=<dir>`) uses another folder instead, so several
+copies of the app, such as one per git worktree, keep separate settings and
+patches. WAV captures from the MCP server are the exception: they always go to
+`captures/` in the platform folder.
+
+```bash
+cargo run --release -p synth-app -- --config /tmp/noctum-feature-a
+```

@@ -3,8 +3,8 @@
 Every voice follows the same subtractive signal path. The oscillators and noise
 make a harmonically rich source; the filter removes or emphasizes harmonics;
 the amplifier envelope shapes the note over time; and pan spread places voices
-in the stereo field. The global effect is applied only after all active voices
-have been mixed.
+in the stereo field. Each layer's effect is applied only after that layer's
+active voices have been mixed.
 
 ```mermaid
 flowchart LR
@@ -16,7 +16,7 @@ flowchart LR
     Filter["Resonant low-pass filter"]
     VCA["Amplifier envelope"]
     Pan["Stereo pan spread"]
-    FX["Global effects"]
+    FX["Layer effect"]
     Out["Stereo output"]
 
     Keys --> Osc
@@ -34,8 +34,8 @@ flowchart LR
 
 Each voice has two main oscillators. Both can use saw, saw/triangle morph,
 triangle, or pulse shapes. Tune them together for a focused sound, offset them
-slightly for width and movement, or use oscillator 2 as the slave in a hard-sync
-lead. Shape changes the character of the selected waveform.
+slightly for width and movement, or use oscillator 1 as the slave in a hard-sync
+lead, with oscillator 2 resetting it. Shape changes the character of the selected waveform.
 
 The sub oscillator adds low-frequency weight. White noise can add breath,
 percussion, or texture. Oscillator mix balances the two primary oscillators;
@@ -71,5 +71,5 @@ without duplicating the signal.
 ## Polyphony
 
 The instrument has 16 voices. For a player, a voice is simply one independently
-articulated note. Internally, the engine renders them in groups of four, but
-that implementation detail does not change patch behavior or the 16-note limit.
+articulated note. Internally, the engine renders them in blocks, but that
+implementation detail does not change patch behavior or the 16-note limit.

@@ -1,4 +1,4 @@
-# Micro 1 (Planned)
+# Micro 1
 
 A monophonic variant of the Micro platform built on the same Daisy Seed 1.1.
 

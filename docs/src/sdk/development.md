@@ -1,7 +1,8 @@
 # SDK: Development Workflow
 
-The workspace contains `synth-core`, the portable DSP library, and `synth-app`,
-the desktop harness. Rust API reference material is generated separately from
+The workspace is built around `synth-core`, the portable DSP library, and
+`synth-app`, the desktop harness, with host tooling in `synth-tools`,
+`synth-capture` and `synth-research`. Rust API reference material is generated separately from
 this narrative book.
 
 ## Requirements

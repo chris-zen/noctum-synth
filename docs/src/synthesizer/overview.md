@@ -2,7 +2,7 @@
 
 Noctum is a 16-voice subtractive polysynth. Each played note has its own
 oscillator phase, filter and envelope movement, while the instrument shares a
-single set of patch controls and global effects.
+single set of patch controls and one effect per layer.
 
 It is designed for the familiar range of subtractive synthesis: solid basses,
 sync leads, resonant sweeps, animated pads, and stereo textures. The sound

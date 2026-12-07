@@ -2,15 +2,16 @@
 
 Modulation turns a static patch into a responsive instrument. A route takes one
 source, applies an amount, and sends it to one destination. Sources include
-performance gestures, envelopes, LFOs, note number, velocity, noise, and the
-audio signal itself.
+performance gestures, envelopes, LFOs, gated-sequencer tracks, note number,
+velocity, and a constant (DC). The Rev2 Noise and Audio Out sources can be
+selected but are not implemented: they always produce zero.
 
 ```mermaid
 flowchart LR
     Perf["Performance controls"]
     Env["Filter, amp, and aux envelopes"]
     LFO["LFO 1-4"]
-    Other["Velocity, key, noise, audio"]
+    Other["Velocity, key, sequencer, DC"]
     Routes["Modulation routes"]
     Dest["Pitch, tone, level, pan, effects"]
 
@@ -86,14 +87,14 @@ summarized in [Rev2 control calibrations](../appendix/rev2-calibrations.md).
 
 ## Effects
 
-Effects process the complete stereo voice mix, after polyphony and panning. One
-global effect is active at a time, with enable, type, mix, clock sync, and two
+Effects process a layer's stereo voice mix, after polyphony and panning. Each
+layer has one effect, with enable, type, mix, clock sync, and two
 effect-specific parameters.
 
 | Effect | Character |
 | --- | --- |
 | Delay Mono | A centered echo made from the summed stereo input. |
-| DDL Stereo | Clean stereo digital delay. |
+| DDL Stereo | Stereo digital delay whose feedback saturates, so repeats distort. |
 | Bucket-Brigade Delay | Darker, smoothed delay character. |
 | Chorus | Stereo pitch and time movement. |
 | Phaser High / Low / Mst | Three phaser characters. |

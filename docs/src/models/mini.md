@@ -2,7 +2,7 @@
 
 A Raspberry Pi–class model between Micro and Pro, targeting the Raspberry Pi
 Zero 2 W. Buildroot appliance images and the `synth-rpi` userspace firmware live
-under [`hardware/rpi/`](../../hardware/rpi/). See the
+under [`hardware/rpi/`](../../../hardware/rpi/). See the
 [Raspberry Pi hardware guide](../hardware/rpi.md) for build, flash, and bench
 workflows.
 

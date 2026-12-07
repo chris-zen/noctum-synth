@@ -12,7 +12,7 @@ the Rust parameter identifiers used by hosts.
 | Shape Mod | Pulse duty / morph fraction (`0.5` = square / neutral; Rev2 panel `0..=99` via `×100`). |
 | Level and oscillator mix | Balance the two main oscillators. |
 | Sub oscillator and noise | Add bass weight or noisy texture. |
-| Hard sync | Reset oscillator 2 from oscillator 1 for harmonically intense sweep sounds. |
+| Hard sync | Reset oscillator 1 from oscillator 2 for harmonically intense sweep sounds. Oscillator 2 must be enabled. |
 | Slop | Introduce analog-style pitch variation. |
 | Glide | Slide from the previously played pitch. Rate sets both oscillators; the individual oscillator controls can then diverge. Fixed Rate scales duration with interval, Fixed Time does not, and the two Auto modes glide only while playing legato. |
 | Note reset and keyboard tracking | Choose repeatable phase starts and whether oscillator pitch follows the keyboard. |
@@ -69,8 +69,8 @@ modes retune legato without restarting the sound.
 Chord mode stores the intervals of a held chord from its lowest note. A single
 key then transposes that voicing. Press Unison while Chord mode is selected and
 notes are held to replace the stored voicing. Native patches preserve the
-chord; the supplied Rev2 MIDI documentation does not identify the external
-program bytes that contain it.
+chord, and Rev2 program imports read it from byte positions inferred from the
+factory programs (see the [MIDI Spec](../appendix/midi-spec.md)).
 
 ## Master clock
 

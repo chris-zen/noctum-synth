@@ -14,6 +14,13 @@ transport. `synth-app` demonstrates that pattern with `rtrb`.
 | `SetParam { target, param, value }` | Update one layer parameter. `LayerTarget::Edit` resolves against engine-owned edit state; `Explicit(A/B)` does not depend on decoder state. |
 | `SetModulation { ... }` | Configure a free or dedicated modulation route. |
 | `SetModulationParam { ... }` | Update one source, destination, or amount field of a modulation route. This supports incremental control protocols such as NRPN. |
+| `SetUnisonChord` | Replace a layer's chord-memory voicing. |
+| `SetTempoBpm` | Set a layer's local tempo, used while no external clock is active. |
+| `SetSequence`, `ClearSequence` | Edit or clear a layer's sequences. |
+| `SetSequencerTransport`, `SetSequencerRunning`, `SequencerRecord` | Drive sequencer playback and recording. |
+| `SetMasterVolume` | Set the device-global output level, which is not stored in the patch. |
+| `SetFilterType` | Select a filter model and reset its per-voice state. |
+| `SetOscillatorEngine`, `SetBlepMethod`, `SetWavetableBank` | Select the oscillator implementation; none is part of patch state. |
 | `SetFilterOversampling` | Change nonlinear-filter oversampling without rebuilding the stream. |
 | `SetControlDivisor(n)` | Run modulation once every `n` samples (`1` = sample rate, clamped to `1..=16`). Envelope, LFO, glide, and smoothing times stay in seconds. |
 | `SetLayerMode`, `SetSplitPoint`, `SetEditLayer` | Update stored topology or edit/audition selection. |

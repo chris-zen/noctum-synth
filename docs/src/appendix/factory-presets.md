@@ -81,8 +81,8 @@ List ports with `amidi -l`.
 ## What Gets Stored
 
 - Both layers, their names and supported parameters, Normal/Stack/Split mode,
-  split point, arpeggiator, effects, and modulation are stored. Sequencer and
-  global settings remain unsupported.
+  split point, arpeggiator, effects, modulation, and sequences are stored.
+  Global settings remain unsupported, as does the Prophet '08 arpeggiator.
 - Micro 1 and Micro 4 keep the complete program but render one selected layer
   through their single voice/effects pipeline. Recall selects A. NRPN 4190 can
   select B; Stack/Split status is reported as degraded because simultaneous

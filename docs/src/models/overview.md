@@ -6,8 +6,8 @@ compatibility. They differ in platform, voice count, internal sample rate, and
 physical I/O.
 
 The naming convention combines the platform with the maximum voice count:
-**Micro 4** is a Daisy Seed model with four voices, **Micro 1** will be the
-same platform configured for a single voice.
+**Micro 4** is a Daisy Seed model with four voices, **Micro 1** is the same
+platform configured for a single voice.
 
 | Model | Platform | Voices | Internal Rate | Output Rate | Status |
 | --- | --- | --- | --- | --- | --- |

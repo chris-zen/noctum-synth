@@ -3,7 +3,7 @@
 Noctum is a virtual-analog polysynth inspired by the Sequential Prophet Rev2: a
 subtractive instrument with two oscillators per voice, a resonant low-pass
 filter, three envelopes, four LFOs, flexible modulation routing, stereo spread,
-and global effects. It is an original implementation, not a clone.
+and an effect per layer. It is an original implementation, not a clone.
 
 Noctum is available in different hardware [models](models/overview.md), each
 running the same sound engine and sharing the same patch format and MIDI
@@ -19,9 +19,9 @@ levels, and effects. Eight freely assignable modulation routes plus five
 dedicated performance routes let you build patches that respond to velocity,
 aftertouch, mod wheel, and more.
 
-Stereo output with per-voice pan spread places chords across the field. Global
+Stereo output with per-voice pan spread places chords across the field. Per-layer
 effects — delay, chorus, flanger, phaser, reverb, ring modulation, distortion,
-and high-pass filtering — process the mixed voice output.
+and high-pass filtering — process each layer's mixed voice output.
 
 16-voice polyphony on the desktop application. Hardware models balance voice
 count against CPU budget to keep a consistent sound character.

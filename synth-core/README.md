@@ -31,6 +31,9 @@ layout and defaults live under [`patch`](src/patch.rs).
 | [`dsp`](src/dsp/) | Generic DSP (oscillators, filter, envelopes, LFOs) |
 | [`math::vector`](src/math/vector/) | Logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width |
 | [`patch`](src/patch.rs) | Parameter structs and LFO destinations |
+| [`param_spec`](src/param_spec.rs) | Parameter registry: key, group, range, unit or choices, description |
+| [`sequencer`](src/sequencer/) | Polyphonic and gated sequencers |
+| [`midi`](src/midi/) | Prophet Rev2 and Prophet '08 MIDI and SysEx codecs |
 | [`noise`](src/dsp/noise.rs) | White (and internal pink) noise |
 | [`tuning`](src/tuning.rs) | MIDI note → Hz conversion |
 
@@ -101,7 +104,7 @@ use synth_core::{ParamId, SynthEngine};
 let sample_rate = 44_100.0;
 let mut engine = SynthEngine::new(sample_rate);
 
-engine.set_param(ParamId::FilterCutoff, 0.4);
+engine.set_param(ParamId::FilterCutoff, 4_000.0); // Hz
 engine.note_on(57, 0.9);
 
 let mut interleaved = [0.0f32; 1024];

@@ -1,8 +1,8 @@
 # AI Sound Design (MCP)
 
 `synth-app` can run an embedded [Model Context Protocol](https://modelcontextprotocol.io)
-server, so an AI client such as Claude Code or Claude Desktop can design sounds
-on the running synth. You might ask, for example:
+server, so an AI client such as Claude Code can design sounds on the running
+synth. You might ask, for example:
 
 - "I need a pluck for Berlin-school music that I can use as the main melody."
 - "I need a deep bass that gives energy and has some glide for interesting
@@ -18,27 +18,36 @@ measurements of the result, plus a spectrogram image.
 
 ## Enabling the server
 
-Open **Settings → MCP server (AI sound design)**:
+Start `synth-app` (`cargo run --release -p synth-app`) and open
+**Settings → MCP server (AI sound design)**:
 
 | Setting | Default | Meaning |
 |---|---|---|
-| Enable MCP server | off | Starts the server immediately; it also starts at launch while enabled. |
-| Port | 7411 | TCP port of the endpoint `http://127.0.0.1:<port>/mcp`. |
-| Access token | empty | When set, clients must send `Authorization: Bearer <token>`. **Generate** creates a random one. |
-| Longest render | 20 s | Upper bound for one `render_preview` (at most 60 s). |
+| Enable MCP server | off | Starts or stops the server immediately; it also starts at launch while enabled. |
+| Port | 7411 | TCP port of the endpoint `http://127.0.0.1:<port>/mcp`; 1024 or higher. |
+| Access token | empty | When set, clients must send `Authorization: Bearer <token>`. **Generate** creates a random 32-character one and **Clear** removes it. |
+| Longest render | 20 s | Upper bound for one `render_preview` (1 to 60 s). Longer requests are shortened. |
 | Allow other computers on the network | off | Listens on all interfaces instead of loopback. Requires a token. |
-| Allow the AI to overwrite existing patches | off | Off: the AI can create new patches and update the ones it created in this session, but not replace others. |
+| Allow the AI to overwrite existing patches | off | Off: the AI can create new patches and update the ones it has saved since the app started, but not replace others. |
 
-Changes to the other settings apply when you press **Apply
-changes**. The status line shows the address the server is running on, or an
-error such as a port already in use. The panel also shows a ready-made
-command, with a **Copy** button, to connect Claude Code:
+While the server is enabled, a change to the port, token, render length or
+network access takes effect when you press **Apply changes**, which restarts
+the server. The overwrite permission takes effect at once. The status line shows
+**Running on** with the listening address, **Stopped**, or an error such as a
+port already in use or network access without a token.
+
+## Connecting a client
+
+The panel shows a ready-made command, with a **Copy** button, to connect Claude
+Code:
 
 ```bash
 claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
 ```
 
 With a token, the command adds `--header "Authorization: Bearer <token>"`.
+Another client needs to support MCP Streamable HTTP; give it the same URL and,
+with a token, the same header. The server identifies itself as `noctum-synth`.
 
 By default the server only listens on `127.0.0.1` and accepts only local
 `Host` headers, which protects against DNS rebinding. Allowing network access
@@ -46,48 +55,91 @@ removes the host check, so a token is mandatory.
 
 ## Tools
 
-All tools that take a `layer` accept `"A"` or `"B"`. Without one, they act on
-the layer selected in the app. Notes are MIDI numbers or names, with
-**C3 = middle C = MIDI 60**, as on the Prophet keyboard. This is one octave
-below the common C4 = 60 convention, so a name read with that convention lands
-an octave high; MIDI numbers are unambiguous, and replies always include them.
-The app's sequencer grid is the exception: it numbers notes as the Rev2
-sequencer does, so the same note 60 reads C5 there. See
+Notes are MIDI numbers or names, with **C3 = middle C = MIDI 60**, as on the
+Prophet keyboard. This is one octave below the common C4 = 60 convention, so a
+name read with that convention lands an octave high; MIDI numbers are
+unambiguous, and replies that name a note include its number. The app's
+sequencer grid is the exception: it numbers notes as the Rev2 sequencer does, so
+the same note 60 reads C5 there. See
 [Note names](appendix/rev2-calibrations.md#note-names).
 
-| Tool | Purpose |
+A `layer` argument is `"A"` or `"B"`. When it is omitted, most tools act on the
+layer selected in the app. `get_patch` and `sequencer_transport` then cover
+every audible layer, and `init_patch` resets the whole program.
+
+Optional arguments are marked with `?`.
+
+### Reading and editing the sound
+
+| Tool | Arguments | Purpose |
+|---|---|---|
+| `describe_synth` | `groups?` | Parameter catalogue (key, group, range and unit or choices, default, meaning), the `semantics` rules (see below), modulation sources and destinations, dedicated slots, layer modes and filter models. With `groups`, only those parameter groups. |
+| `get_patch` | `layer?`, `groups?` | The live program: name, modified flag, layer mode, split point, parameters and active modulation routes. With `groups`, only those parameters and no modulation. |
+| `set_params` | `params`, `layer?` | Sets parameters by key; values may be numbers, booleans or choice labels. Out-of-range numbers are clamped, and the reply lists stored values and which were clamped. An unknown key or label changes nothing. |
+| `set_layer_setup` | `mode?`, `split_point?`, `edit_layer?`, `filter_model?`, `master_volume?` | Layer mode (`normal`, `stack`, `split`), split point, edited layer, filter model and the app's output volume. |
+| `init_patch` | `layer?` | Resets the program or one layer to the init sound, keeping the name. |
+| `get_modulation` | `layer?` | Active modulation routes. |
+| `set_modulation` | `slot`, `destination`, `amount`, `source?`, `layer?` | Sets mod-matrix slot 1–8, or a dedicated slot (`mod_wheel`, `pressure`, `breath`, `velocity`, `footswitch`), which needs no `source`. `amount` is -1 to 1. |
+| `clear_modulation` | `slot`, `layer?` | Turns one slot off. |
+
+The parameter groups are `oscillator_1`, `oscillator_2`, `mixer`, `voicing`,
+`filter`, `filter_envelope`, `amplifier`, `amp_envelope`, `aux_envelope`,
+`lfo_1` to `lfo_4`, `effects`, `clock`, `arpeggiator` and `sequencer`.
+
+### Patches
+
+| Tool | Arguments | Purpose |
+|---|---|---|
+| `list_patches` | `filter?` | Stored patch names containing `filter`, ignoring case; at most 200 per reply. |
+| `load_patch` | `name` | Loads a stored patch, discarding unsaved edits. |
+| `new_patch` | `name`, `from?` | Creates and saves a named patch from the init sound (`"init"`, default) or the current one (`"current"`). |
+| `save_patch` | `name?`, `overwrite?` | Saves the current sound, by default under the loaded name. |
+
+Factory names (banks `F1`–`F6`) are always refused. Replacing any other existing
+patch needs both `overwrite: true` and the overwrite setting, except for patches
+saved over MCP since the app started.
+
+### Arpeggiator and sequencers
+
+| Tool | Arguments | Purpose |
+|---|---|---|
+| `set_arpeggiator` | `enabled?`, `mode?`, `octaves?` (1–3), `repeats?` (1–3), `hold?`, `bpm?`, `clock_divide?`, `layer?` | Configures the arpeggiator in one call. |
+| `set_sequence` | `steps`, `bpm?`, `clock_divide?`, `layer?` | Replaces the polyphonic sequence with 1–64 steps. A step is `notes` (up to 6) with `velocity?` or per-note `velocities?`, `{"tie": true}`, or `{}` for a rest. |
+| `set_gated_sequence` | `tracks`, `mode?`, `layer?` | Replaces the listed gated tracks. Each has `track` (1–4), `destination` and `steps` (up to 16 values 0–125 or `"rest"`). |
+| `get_sequence` | `layer?` | Both sequencers of a layer and its tempo. |
+| `clear_sequence` | `sequencer`, `layer?` | Empties the `"polyphonic"` or `"gated"` sequence. |
+| `sequencer_transport` | `action`, `layer?` | `"start"` or `"stop"` playback in the app. |
+
+### Listening and rendering
+
+| Tool | Arguments | Purpose |
+|---|---|---|
+| `play_note` | `notes`, `velocity?`, `duration_ms?` | Plays 1–16 notes through the speakers for the user (default 800 ms, at most 10 s). |
+| `all_notes_off` | none | Silences every note. |
+| `render_preview` | `source?`, `notes?`, `use_sequencer?`, `duration_s?`, `spectrogram?`, `save_wav?` | Offline render with measurements and a spectrogram (see below). |
+
+## Resources and prompts
+
+| Resource | Content |
 |---|---|
-| `describe_synth` | Parameter catalogue (key, group, range and unit or choices, default, meaning), the `semantics` rules (see below), modulation sources and destinations, layer modes, filter models. |
-| `get_patch` | The live program: name, modified flag, layer mode, split point, every parameter and active modulation route. |
-| `set_params` | Sets any parameters by key; values may be numbers, booleans or choice labels. Out-of-range values are clamped, and the reply lists stored values and which were clamped. |
-| `set_layer_setup` | Layer mode (normal, stack, split), split point, edited layer, filter model, master volume. |
-| `init_patch` | Resets the program or one layer to the init sound. |
-| `list_patches`, `load_patch` | Browse and load stored patches. |
-| `new_patch` | Creates and saves a named patch from the init or the current sound. |
-| `save_patch` | Saves the current sound. Factory names (`F1`–`F6`) are refused. |
-| `get_modulation`, `set_modulation`, `clear_modulation` | Mod-matrix slots 1–8 and the dedicated mod wheel, pressure, breath, velocity and footswitch routes. |
-| `set_arpeggiator` | Arpeggiator mode, octaves, repeats, hold, tempo and clock division in one call. |
-| `set_sequence` | Writes the polyphonic sequence as steps of notes, ties and rests; the loop ends after the last step. |
-| `set_gated_sequence` | Writes gated-sequencer tracks (values 0–125 or rest, with a destination per track). |
-| `get_sequence`, `clear_sequence` | Read or empty a layer's sequences. |
-| `sequencer_transport` | Starts or stops playback in the app. |
-| `play_note`, `all_notes_off` | Plays notes through the speakers for the user to hear. |
-| `render_preview` | Offline render with measurements and a spectrogram (see below). |
+| `synth://guide/semantics` | What the parameters and tools mean, as text. |
+| `synth://guide/sound-design` | Recipes for plucks, basses, electric pianos, brass, pads, arpeggios and sequences, and how to read a render. |
+| `synth://parameters` | The parameter catalogue as JSON. |
+| `synth://patch/current` | The live program as JSON. |
 
-The server also offers these resources:
+| Prompt | Arguments | Task |
+|---|---|---|
+| `design_sound` | `brief`, `patch_name?` | Design a sound from a description, checking it with renders. |
+| `design_sequence` | `description`, `patch_name?` | Write a polyphonic sequence. |
+| `design_arpeggio` | `description?` | Create an arpeggio for the current patch. |
 
-- `synth://guide/semantics`: what the parameters and tools mean, as text;
-- `synth://guide/sound-design`: recipes for plucks, basses, electric pianos,
-  brass, pads, arpeggios and sequences, and how to read a render;
-- `synth://parameters`;
-- `synth://patch/current`.
-
-It also offers three prompts: `design_sound`, `design_sequence` and
-`design_arpeggio`.
+The server also sends instructions at connection time with the suggested
+workflow and the points that are easiest to get wrong.
 
 Edits go through the same code paths as the knobs. If a MIDI output is
-selected, they are also echoed to it as NRPN, so connected Rev2 hardware
-follows along.
+selected, they are also sent to it (NRPN for single edits, a Program Edit Buffer
+SysEx when a whole program is loaded or many parameters change at once), so
+connected Rev2 hardware follows along.
 
 ## Semantics
 
@@ -122,9 +174,15 @@ private constants of the DSP code and are checked by tests in `synth-app`.
 ## Render feedback
 
 `render_preview` plays the current patch, or a named stored patch, in a
-private engine. It uses the app's filter model, oversampling, oscillator
-engine, wavetable bank and sample rate, so it never interrupts live playback.
-It can play timed notes, start the sequencers, or both. The reply reports:
+private engine, so it never interrupts live playback. It uses the app's filter
+model, oversampling, oscillator engine, BLEP method, wavetable bank and sample
+rate, but not the master volume. `source` names a stored patch. Each entry of
+`notes` has `note`, `velocity?`, `start_s?` and `length_s?`; without `notes` it
+holds MIDI 60 for one second. With `use_sequencer: true` it starts the
+sequencers, with no default note. The length defaults to the notes plus a 1.5 s
+tail (at least 6 s with the sequencer), up to **Longest render**; at most 256
+notes are accepted. `spectrogram: false` leaves out the image. The reply
+reports:
 
 - **levels**: peak and RMS dBFS, crest factor, DC offset, clipping and
   non-finite samples, whether the output limiter engaged;
@@ -139,9 +197,10 @@ It can play timed notes, start the sequencers, or both. The reply reports:
 - a **spectrogram**: a PNG with time from left to right and a logarithmic
   frequency axis from 30 Hz at the bottom to 20 kHz at the top.
 
-With `save_wav: true` the render is also written as a 32-bit float WAV to a
-`captures` folder next to the `patches` folder. Only the newest 20 captures
-are kept.
+With `save_wav: true` the render is also written as a 32-bit float WAV to the
+`captures` folder in the platform config folder (see
+[Where files are kept](application.md#where-files-are-kept)). It stays there
+even when the app runs with `--config`. Only the newest 20 captures are kept.
 
 ## Limits
 
