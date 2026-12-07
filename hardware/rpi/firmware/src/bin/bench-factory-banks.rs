@@ -7,7 +7,9 @@ use std::time::Instant;
 use synth_core::dsp::{FilterOversampling, FilterType};
 use synth_core::midi::rev2::{PROGRAM_DATA_SYSEX_LEN, decode};
 use synth_core::profiling::RenderStage;
-use synth_core::{ControlMessage, LayerId, LayerMode, ParamId};
+use synth_core::{
+	ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, OscParam, OscSlot, ParamId,
+};
 
 use synth_rpi::bench::{
 	BenchEngine, RawTiming, SAMPLE_RATE_HZ, budget_ns, budget_permille, elapsed_ns, flush_stdout,
@@ -254,19 +256,19 @@ fn measure_control_stress(
 		let started = Instant::now();
 		for (param, value) in [
 			(
-				ParamId::FilterCutoff,
+				ParamId::Filter(FilterParam::Cutoff),
 				patch.filter.cutoff * (1.0 + direction * 0.001),
 			),
 			(
-				ParamId::FilterResonance,
+				ParamId::Filter(FilterParam::Resonance),
 				patch.filter.resonance + direction * 0.001,
 			),
 			(
-				ParamId::Osc1ShapeMod,
+				ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
 				patch.osc1.shape_mod + direction * 0.001,
 			),
 			(
-				ParamId::EffectParam1,
+				ParamId::Effect(EffectParam::Param1),
 				patch.effects.param1 + direction * 0.001,
 			),
 		] {

@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use synth_core::{
     GatedDestination, GatedSequence, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence,
     ModDestination, ParamId, PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity,
-    SequenceUpdate, SequencerType,
+    SequenceUpdate, SequencerParam, SequencerType,
     sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
 };
 
@@ -151,7 +151,7 @@ pub fn build_gated_tracks(tracks: &[GatedTrackInput]) -> Result<Vec<(usize, Gate
 
 /// Parses a gated mode label such as `Key Step`.
 pub fn parse_gated_mode(text: &str) -> Result<GatedSequencerMode, String> {
-    let spec = ParamId::GatedSequencerMode.spec();
+    let spec = ParamId::Sequencer(SequencerParam::GatedMode).spec();
     crate::mcp::params::parse_param(spec.key, &json!(text))
         .map(|parsed| GatedSequencerMode::from_index(parsed.value as usize))
 }
@@ -177,7 +177,7 @@ pub fn sequence_json(sequence: &LayerSequence) -> Value {
         },
         "polyphonic": { "length": poly_length, "steps": poly_steps },
         "gated": {
-            "mode": ParamId::GatedSequencerMode
+            "mode": ParamId::Sequencer(SequencerParam::GatedMode)
                 .spec()
                 .choice_label(sequence.gated_mode.index()),
             "tracks": gated_tracks,

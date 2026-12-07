@@ -1,6 +1,7 @@
 use crate::{
-    ClockDivision, GatedDestination, GatedSequencerMode, GatedStep, LfoSyncDivision,
-    ModDestination, ParamId, SequencerType,
+    ClockDivision, EnvId, EnvParam, GatedDestination, GatedSequencerMode, GatedStep, LfoParam,
+    LfoSlot, LfoSyncDivision, ModDestination, OscParam, OscSlot, ParamId, SequencerType,
+    VoiceParam,
     dsp::MIN_LFO_RATE_HZ,
     midi::{
         p08::{
@@ -19,12 +20,12 @@ use crate::{
 #[test]
 fn all_p08_envelope_stages_use_prophet_timing_conversion() {
     for (number, param) in [
-        (23, ParamId::FilterEgAttack),
-        (24, ParamId::FilterEgDecay),
-        (33, ParamId::AmpEgAttack),
-        (34, ParamId::AmpEgDecay),
-        (61, ParamId::AuxEgAttack),
-        (62, ParamId::AuxEgDecay),
+        (23, ParamId::Env(EnvId::Filter, EnvParam::Attack)),
+        (24, ParamId::Env(EnvId::Filter, EnvParam::Decay)),
+        (33, ParamId::Env(EnvId::Amp, EnvParam::Attack)),
+        (34, ParamId::Env(EnvId::Amp, EnvParam::Decay)),
+        (61, ParamId::Env(EnvId::Aux, EnvParam::Attack)),
+        (62, ParamId::Env(EnvId::Aux, EnvParam::Decay)),
     ] {
         let mut decoded = None;
         map_nrpn(number, 31, &mut |update| decoded = Some(update));
@@ -36,9 +37,9 @@ fn all_p08_envelope_stages_use_prophet_timing_conversion() {
     }
 
     for (number, param) in [
-        (26, ParamId::FilterEgRelease),
-        (36, ParamId::AmpEgRelease),
-        (64, ParamId::AuxEgRelease),
+        (26, ParamId::Env(EnvId::Filter, EnvParam::Release)),
+        (36, ParamId::Env(EnvId::Amp, EnvParam::Release)),
+        (64, ParamId::Env(EnvId::Aux, EnvParam::Release)),
     ] {
         let mut decoded = None;
         map_nrpn(number, 127, &mut |update| decoded = Some(update));
@@ -139,9 +140,18 @@ fn oscillator_shape_uses_p08_waveform_order() {
     assert_eq!(
         updates,
         [
-            Some(MidiUpdate::Param(ParamId::Osc1Enabled, 1.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1Waveform, 2.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.5)),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+                1.0
+            )),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                2.0
+            )),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+                0.5
+            )),
         ]
     );
 
@@ -159,9 +169,18 @@ fn oscillator_shape_uses_p08_waveform_order() {
     assert_eq!(
         updates,
         [
-            Some(MidiUpdate::Param(ParamId::Osc1Enabled, 1.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1Waveform, 1.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.5)),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+                1.0
+            )),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                1.0
+            )),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+                0.5
+            )),
         ]
     );
 }
@@ -169,10 +188,26 @@ fn oscillator_shape_uses_p08_waveform_order() {
 #[test]
 fn oscillator_keyboard_parameters_map_for_both_oscillators() {
     for (number, raw, expected) in [
-        (4, 0, MidiUpdate::Param(ParamId::Osc1KeyboardOn, 0.0)),
-        (4, 1, MidiUpdate::Param(ParamId::Osc1KeyboardOn, 1.0)),
-        (9, 0, MidiUpdate::Param(ParamId::Osc2KeyboardOn, 0.0)),
-        (9, 1, MidiUpdate::Param(ParamId::Osc2KeyboardOn, 1.0)),
+        (
+            4,
+            0,
+            MidiUpdate::Param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack), 0.0),
+        ),
+        (
+            4,
+            1,
+            MidiUpdate::Param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack), 1.0),
+        ),
+        (
+            9,
+            0,
+            MidiUpdate::Param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::KeyTrack), 0.0),
+        ),
+        (
+            9,
+            1,
+            MidiUpdate::Param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::KeyTrack), 1.0),
+        ),
     ] {
         let mut update = None;
         map_nrpn(number, raw, &mut |value| update = Some(value));
@@ -183,9 +218,24 @@ fn oscillator_keyboard_parameters_map_for_both_oscillators() {
 #[test]
 fn glide_parameters_map_to_the_shared_patch_model() {
     for (number, raw, expected) in [
-        (3, 64, MidiUpdate::Param(ParamId::Osc1Glide, 64.0 / 127.0)),
-        (8, 127, MidiUpdate::Param(ParamId::Osc2Glide, 1.0)),
-        (11, 3, MidiUpdate::Param(ParamId::GlideMode, 3.0)),
+        (
+            3,
+            64,
+            MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide),
+                64.0 / 127.0,
+            ),
+        ),
+        (
+            8,
+            127,
+            MidiUpdate::Param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 1.0),
+        ),
+        (
+            11,
+            3,
+            MidiUpdate::Param(ParamId::Voice(VoiceParam::GlideMode), 3.0),
+        ),
     ] {
         let mut update = None;
         map_nrpn(number, raw, &mut |value| update = Some(value));
@@ -206,10 +256,13 @@ fn p08_unison_modes_translate_to_rev2_first_patch_values() {
         updates,
         [
             Some(MidiUpdate::Param(
-                ParamId::UnisonMode,
+                ParamId::Voice(VoiceParam::UnisonMode),
                 crate::UnisonMode::V8.index() as f32,
             )),
-            Some(MidiUpdate::Param(ParamId::UnisonDetune, 16.0)),
+            Some(MidiUpdate::Param(
+                ParamId::Voice(VoiceParam::UnisonDetune),
+                16.0
+            )),
         ]
     );
 
@@ -218,7 +271,7 @@ fn p08_unison_modes_translate_to_rev2_first_patch_values() {
     assert_eq!(
         update,
         Some(MidiUpdate::Param(
-            ParamId::KeyMode,
+            ParamId::Voice(VoiceParam::KeyMode),
             crate::KeyMode::HighRetrigger.index() as f32,
         ))
     );
@@ -246,9 +299,18 @@ fn combined_shape_raw_value_decodes_pulse_and_shape_mod() {
     assert_eq!(
         updates,
         [
-            Some(MidiUpdate::Param(ParamId::Osc1Enabled, 1.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1Waveform, 3.0)),
-            Some(MidiUpdate::Param(ParamId::Osc1ShapeMod, 0.5)),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+                1.0
+            )),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                3.0
+            )),
+            Some(MidiUpdate::Param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+                0.5
+            )),
         ]
     );
 }
@@ -276,9 +338,12 @@ fn p08_lfo_rate_decodes_free_rate_and_all_sync_divisions() {
         assert_eq!(
             updates,
             [
-                Some(MidiUpdate::Param(ParamId::Lfo1ClockSync, 1.0)),
                 Some(MidiUpdate::Param(
-                    ParamId::Lfo1SyncDivision,
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::ClockSync),
+                    1.0
+                )),
+                Some(MidiUpdate::Param(
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision),
                     division.index() as f32,
                 )),
             ]

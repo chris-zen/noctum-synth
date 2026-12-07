@@ -1,7 +1,7 @@
 use eframe::egui;
 
 use synth_core::{
-    LayerPatch, ParamId,
+    EnvId, EnvParam, FilterParam, LayerPatch, ParamId,
     dsp::{
         FilterType,
         envelope::{
@@ -66,7 +66,7 @@ pub(crate) fn filter_module(
                         ui,
                         "Cutoff",
                         &mut layer.filter.cutoff,
-                        ParamId::FilterCutoff,
+                        ParamId::Filter(FilterParam::Cutoff),
                         engine,
                     );
                 });
@@ -77,7 +77,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.resonance,
                         0.0..=1.0,
                         0.0,
-                        ParamId::FilterResonance,
+                        ParamId::Filter(FilterParam::Resonance),
                         engine,
                     );
                 });
@@ -87,7 +87,7 @@ pub(crate) fn filter_module(
                         "Env Amt",
                         &mut layer.filter.env_amount,
                         0.0,
-                        ParamId::FilterEnvAmount,
+                        ParamId::Env(EnvId::Filter, EnvParam::Amount),
                         engine,
                     );
                 });
@@ -98,7 +98,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.velocity,
                         0.0..=1.0,
                         0.0,
-                        ParamId::FilterVelocity,
+                        ParamId::Env(EnvId::Filter, EnvParam::Velocity),
                         engine,
                     );
                 });
@@ -107,7 +107,7 @@ pub(crate) fn filter_module(
                         ui,
                         "Key Amt",
                         &mut layer.filter.key_track,
-                        ParamId::FilterKeyTrack,
+                        ParamId::Filter(FilterParam::KeyTrack),
                         engine,
                     );
                 });
@@ -118,7 +118,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.audio_mod,
                         0.0..=1.0,
                         0.0,
-                        ParamId::FilterAudioMod,
+                        ParamId::Filter(FilterParam::AudioMod),
                         engine,
                     );
                 });
@@ -141,7 +141,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.eg_delay,
                         0.0..=5.0,
                         0.0,
-                        ParamId::FilterEgDelay,
+                        ParamId::Env(EnvId::Filter, EnvParam::Delay),
                         engine,
                     );
                 });
@@ -153,7 +153,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.eg_attack,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_ATTACK_SECONDS,
-                        ParamId::FilterEgAttack,
+                        ParamId::Env(EnvId::Filter, EnvParam::Attack),
                         engine,
                     );
                 });
@@ -165,7 +165,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.eg_decay,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_DECAY_SECONDS,
-                        ParamId::FilterEgDecay,
+                        ParamId::Env(EnvId::Filter, EnvParam::Decay),
                         engine,
                     );
                 });
@@ -176,7 +176,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.eg_sustain,
                         0.0..=1.0,
                         DEFAULT_SUSTAIN_LEVEL,
-                        ParamId::FilterEgSustain,
+                        ParamId::Env(EnvId::Filter, EnvParam::Sustain),
                         engine,
                     );
                 });
@@ -188,7 +188,7 @@ pub(crate) fn filter_module(
                         &mut layer.filter.eg_release,
                         MIN_TIME_SECONDS..=ENVELOPE_RELEASE_MAX_SECONDS,
                         DEFAULT_RELEASE_SECONDS,
-                        ParamId::FilterEgRelease,
+                        ParamId::Env(EnvId::Filter, EnvParam::Release),
                         engine,
                     );
                 });
@@ -203,7 +203,7 @@ fn pole_toggle(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineCo
         apply_param(
             layer,
             engine,
-            ParamId::FilterPoles,
+            ParamId::Filter(FilterParam::Poles),
             if four_pole { 0.0 } else { 1.0 },
         );
     }

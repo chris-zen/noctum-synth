@@ -12,7 +12,7 @@
 #[cfg(feature = "engine-measured-rev2")]
 use crate::dsp::MeasuredOscillator;
 use crate::{
-    ParamId, REV2_SHAPE_MOD_CENTER,
+    ParamId, REV2_SHAPE_MOD_CENTER, VoiceParam,
     dsp::{
         BandlimitingMethod, Waveform,
         noise::WhiteNoise,
@@ -25,8 +25,24 @@ use crate::{
     voice::{
         block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
         keyboard_pitch::{DEFAULT_NOTE_SEMITONES, KeyboardSemitones},
+        source::{OscParam, OscSlot, SourceParam},
     },
 };
+
+/// The parameters of the Rev2 architecture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Rev2Param {
+    /// A parameter of oscillator 1 or 2.
+    Osc(OscSlot, OscParam),
+    /// Balance between oscillator 1 and 2.
+    Mix,
+    SubLevel,
+    NoiseLevel,
+    /// Oscillator 2 restarts oscillator 1.
+    HardSync,
+    /// Random detune between the oscillators.
+    Slop,
+}
 
 // Rev2 Osc Freq home (panel C2). Key-on zero transpose: pitch = note + (raw - 24).
 const FREQ_HOME_SEMITONES: f32 = 24.0;
@@ -230,29 +246,42 @@ impl<Osc: EngineOscillator> Rev2Engine<Osc> {
     }
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
-        match id {
-            ParamId::Osc1Waveform => self.set_osc1_waveform(Waveform::from_index(value as usize)),
-            ParamId::Osc1Enabled => self.set_osc1_enabled(value >= 0.5),
-            ParamId::Osc2Waveform => self.set_osc2_waveform(Waveform::from_index(value as usize)),
-            ParamId::Osc2Enabled => self.set_osc2_enabled(value >= 0.5),
-            ParamId::Osc1Frequency => self.set_osc1_frequency_semitones(value),
-            ParamId::Osc2Frequency => self.set_osc2_frequency_semitones(value),
-            ParamId::Osc1FineTune => self.set_osc1_fine_tune_cents(value),
-            ParamId::Osc2FineTune => self.set_osc2_fine_tune_cents(value),
-            ParamId::Osc1ShapeMod => self.set_osc1_shape_mod(value),
-            ParamId::Osc2ShapeMod => self.set_osc2_shape_mod(value),
-            ParamId::Osc1Level => self.set_osc1_level(value),
-            ParamId::Osc2Level => self.set_osc2_level(value),
-            ParamId::OscMix => self.set_mix(value),
-            ParamId::SubOscLevel => self.set_sub_octave(value),
-            ParamId::NoiseLevel => self.set_noise(value),
-            ParamId::HardSync => self.set_sync(value >= 0.5),
-            ParamId::OscSlop | ParamId::AnalogDrift => self.set_slop(value),
-            ParamId::Osc1NoteReset => self.set_osc1_note_reset(value >= 0.5),
-            ParamId::Osc2NoteReset => self.set_osc2_note_reset(value >= 0.5),
-            ParamId::Osc1KeyboardOn => self.set_osc1_keyboard_on(value >= 0.5),
-            ParamId::Osc2KeyboardOn => self.set_osc2_keyboard_on(value >= 0.5),
+        let param = match id {
+            ParamId::Source(SourceParam::Rev2(param)) => param,
+            // The voice-level drift control drives the same slop.
+            ParamId::Voice(VoiceParam::AnalogDrift) => Rev2Param::Slop,
             _ => return false,
+        };
+        let flag = value >= 0.5;
+        match param {
+            Rev2Param::Osc(OscSlot::Osc1, param) => match param {
+                OscParam::Waveform => self.set_osc1_waveform(Waveform::from_index(value as usize)),
+                OscParam::Enabled => self.set_osc1_enabled(flag),
+                OscParam::Pitch => self.set_osc1_frequency_semitones(value),
+                OscParam::FineTune => self.set_osc1_fine_tune_cents(value),
+                OscParam::Shape => self.set_osc1_shape_mod(value),
+                OscParam::Level => self.set_osc1_level(value),
+                OscParam::NoteReset => self.set_osc1_note_reset(flag),
+                OscParam::KeyTrack => self.set_osc1_keyboard_on(flag),
+                // Glide belongs to the keyboard pitch, not to the engine.
+                OscParam::Glide => return false,
+            },
+            Rev2Param::Osc(OscSlot::Osc2, param) => match param {
+                OscParam::Waveform => self.set_osc2_waveform(Waveform::from_index(value as usize)),
+                OscParam::Enabled => self.set_osc2_enabled(flag),
+                OscParam::Pitch => self.set_osc2_frequency_semitones(value),
+                OscParam::FineTune => self.set_osc2_fine_tune_cents(value),
+                OscParam::Shape => self.set_osc2_shape_mod(value),
+                OscParam::Level => self.set_osc2_level(value),
+                OscParam::NoteReset => self.set_osc2_note_reset(flag),
+                OscParam::KeyTrack => self.set_osc2_keyboard_on(flag),
+                OscParam::Glide => return false,
+            },
+            Rev2Param::Mix => self.set_mix(value),
+            Rev2Param::SubLevel => self.set_sub_octave(value),
+            Rev2Param::NoiseLevel => self.set_noise(value),
+            Rev2Param::HardSync => self.set_sync(flag),
+            Rev2Param::Slop => self.set_slop(value),
         }
         true
     }

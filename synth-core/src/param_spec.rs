@@ -12,8 +12,9 @@
 //! [`ControlMessage::SetParam`]: crate::ControlMessage::SetParam
 
 use crate::{
-    ClockDivision, EffectType, GlideMode, KeyMode, LayerPatch, LfoSyncDivision, ModDestination,
-    ParamId, UnisonMode,
+    AmpParam, ArpParam, AuxEnvParam, ClockDivision, EffectParam, EffectType, EnvId, EnvParam,
+    FilterParam, GlideMode, GlobalParam, KeyMode, LayerPatch, LfoParam, LfoSlot, LfoSyncDivision,
+    ModDestination, OscParam, OscSlot, ParamId, Rev2Param, SequencerParam, UnisonMode, VoiceParam,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, envelope::MIN_TIME_SECONDS},
     midi::prophet::{
         ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS, FILTER_KEY_TRACK_MAX,
@@ -195,7 +196,7 @@ impl ParamGroup {
 
 /// Metadata for `id`.
 pub fn spec(id: ParamId) -> &'static ParamSpec {
-    &SPECS[id as usize]
+    &SPECS[id.index()]
 }
 
 /// Looks up a parameter by its [`ParamSpec::key`], ignoring ASCII case.
@@ -468,123 +469,123 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
     use ParamGroup as G;
     use ParamId as P;
     [
-        choice(P::Osc1Waveform, "osc1_waveform", G::Oscillator1, 4, osc_waveform_label, OSC_WAVEFORM),
-        toggle(P::Osc1Enabled, "osc1_enabled", G::Oscillator1, OSC_ENABLED),
-        continuous(P::Osc1Frequency, "osc1_frequency", G::Oscillator1, ParamUnit::NoteIndex, 0.0, 120.0, OSC_FREQUENCY),
-        continuous(P::Osc1FineTune, "osc1_fine_tune", G::Oscillator1, ParamUnit::Cents, -50.0, 50.0, OSC_FINE),
-        continuous(P::Osc1ShapeMod, "osc1_shape_mod", G::Oscillator1, ParamUnit::Amount, 0.0, SHAPE_MOD_MAX, OSC_SHAPE),
-        amount(P::Osc1Level, "osc1_level", G::Oscillator1, OSC_LEVEL),
-        choice(P::Osc2Waveform, "osc2_waveform", G::Oscillator2, 4, osc_waveform_label, OSC_WAVEFORM),
-        toggle(P::Osc2Enabled, "osc2_enabled", G::Oscillator2, OSC2_ENABLED),
-        continuous(P::Osc2Frequency, "osc2_frequency", G::Oscillator2, ParamUnit::NoteIndex, 0.0, 120.0, OSC_FREQUENCY),
-        continuous(P::Osc2FineTune, "osc2_fine_tune", G::Oscillator2, ParamUnit::Cents, -50.0, 50.0, OSC_FINE),
-        continuous(P::Osc2ShapeMod, "osc2_shape_mod", G::Oscillator2, ParamUnit::Amount, 0.0, SHAPE_MOD_MAX, OSC_SHAPE),
-        amount(P::Osc2Level, "osc2_level", G::Oscillator2, OSC_LEVEL),
-        amount(P::OscMix, "osc_mix", G::Mixer, "Balance between oscillator 1 (0) and oscillator 2 (1)."),
-        amount(P::SubOscLevel, "sub_osc_level", G::Mixer, "Sub oscillator level, one octave below oscillator 1, for bass weight."),
-        amount(P::NoiseLevel, "noise_level", G::Mixer, "White noise level for breath, percussion, or texture."),
-        toggle(P::HardSync, "hard_sync", G::Mixer, "Restarts oscillator 1 every time oscillator 2 starts a cycle (oscillator 2 is the master). Needs osc2_enabled; tune oscillator 1 above oscillator 2 for sync sweeps."),
-        amount(P::OscSlop, "osc_slop", G::Mixer, "Random pitch drift per voice for analog-style instability; 0 is perfectly stable."),
-        toggle(P::Osc1NoteReset, "osc1_note_reset", G::Oscillator1, OSC_NOTE_RESET),
-        toggle(P::Osc2NoteReset, "osc2_note_reset", G::Oscillator2, OSC_NOTE_RESET),
-        toggle(P::Osc1KeyboardOn, "osc1_keyboard_on", G::Oscillator1, OSC_KEYBOARD),
-        toggle(P::Osc2KeyboardOn, "osc2_keyboard_on", G::Oscillator2, OSC_KEYBOARD),
-        amount(P::Osc1Glide, "osc1_glide", G::Oscillator1, OSC_GLIDE),
-        amount(P::Osc2Glide, "osc2_glide", G::Oscillator2, OSC_GLIDE),
-        continuous(P::FilterCutoff, "filter_cutoff", G::Filter, ParamUnit::Hz, CUTOFF_MIN_HZ, CUTOFF_MAX_HZ, "Low-pass cutoff in Hz; lower is darker. Everything that modulates it (envelope, key track, LFO, matrix) works in semitones."),
-        amount(P::FilterResonance, "filter_resonance", G::Filter, "Emphasis at the cutoff. The 4-pole filter self-oscillates from about 0.71."),
-        choice(P::FilterPoles, "filter_poles", G::Filter, 2, filter_poles_label, "Filter slope: gentle 2-pole (12 dB/oct) or steep 4-pole (24 dB/oct)."),
-        continuous(P::FilterKeyTrack, "filter_key_track", G::Filter, ParamUnit::Multiplier, 0.0, FILTER_KEY_TRACK_MAX, "How much the cutoff follows the keyboard: 0 keeps it fixed, 1.0 tracks pitch exactly."),
-        bipolar(P::FilterEnvAmount, "filter_env_amount", G::Filter, "Filter envelope depth: positive opens the filter with the envelope, negative closes it, 0 leaves the cutoff alone."),
-        amount(P::FilterVelocity, "filter_velocity", G::Filter, "How much velocity scales the filter envelope."),
-        amount(P::FilterAudioMod, "filter_audio_mod", G::Filter, "Audio-rate cutoff modulation from oscillator 1 for aggressive, inharmonic tones."),
-        delay(P::FilterEgDelay, "filter_eg_delay", G::FilterEnvelope, "Wait before the filter envelope attack starts."),
-        seconds(P::FilterEgAttack, "filter_eg_attack", G::FilterEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Filter envelope attack time."),
-        seconds(P::FilterEgDecay, "filter_eg_decay", G::FilterEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Filter envelope decay time; short values give plucks."),
-        amount(P::FilterEgSustain, "filter_eg_sustain", G::FilterEnvelope, ENV_SUSTAIN),
-        seconds(P::FilterEgRelease, "filter_eg_release", G::FilterEnvelope, ENVELOPE_RELEASE_MAX_SECONDS, "Filter envelope release time after key up."),
-        amount(P::VcaInitialLevel, "vca_initial_level", G::Amplifier, "VCA level with no envelope, for drones; usually 0."),
-        amount(P::AmpEnvAmount, "amp_env_amount", G::Amplifier, "Amplifier envelope depth; usually 1."),
-        amount(P::AmpVelocity, "amp_velocity", G::Amplifier, "How much velocity scales loudness."),
-        delay(P::AmpEgDelay, "amp_eg_delay", G::AmpEnvelope, "Wait before the amplifier envelope attack starts."),
-        seconds(P::AmpEgAttack, "amp_eg_attack", G::AmpEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Amplifier attack time; short for percussive, long for pads."),
-        seconds(P::AmpEgDecay, "amp_eg_decay", G::AmpEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Amplifier decay time towards the sustain level."),
-        amount(P::AmpEgSustain, "amp_eg_sustain", G::AmpEnvelope, ENV_SUSTAIN),
-        seconds(P::AmpEgRelease, "amp_eg_release", G::AmpEnvelope, ENVELOPE_RELEASE_MAX_SECONDS, "Amplifier release time after key up."),
-        choice(P::AuxEgDestination, "aux_eg_destination", G::AuxEnvelope, ModDestination::COUNT, mod_destination_label, "What envelope 3 modulates."),
-        bipolar(P::AuxEgAmount, "aux_eg_amount", G::AuxEnvelope, "Envelope 3 depth on its destination."),
-        amount(P::AuxEgVelocity, "aux_eg_velocity", G::AuxEnvelope, "How much velocity scales envelope 3."),
-        delay(P::AuxEgDelay, "aux_eg_delay", G::AuxEnvelope, "Wait before the envelope 3 attack starts."),
-        seconds(P::AuxEgAttack, "aux_eg_attack", G::AuxEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Envelope 3 attack time."),
-        seconds(P::AuxEgDecay, "aux_eg_decay", G::AuxEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Envelope 3 decay time."),
-        amount(P::AuxEgSustain, "aux_eg_sustain", G::AuxEnvelope, ENV_SUSTAIN),
-        seconds(P::AuxEgRelease, "aux_eg_release", G::AuxEnvelope, ENVELOPE_RELEASE_MAX_SECONDS, "Envelope 3 release time."),
-        toggle(P::AuxEgLoop, "aux_eg_loop", G::AuxEnvelope, "Repeats envelope 3 while the key is held, like an LFO."),
-        choice(P::GlideMode, "glide_mode", G::Voicing, 4, glide_mode_label, "Fixed Rate scales glide time with interval; Fixed Time does not; Auto modes glide only when playing legato."),
-        toggle(P::GlideEnabled, "glide_enabled", G::Voicing, "Turns portamento on; set osc1_glide/osc2_glide for its rate."),
-        choice(P::KeyMode, "key_mode", G::Voicing, 6, key_mode_label, "Note priority for unison and mono playing; Retrigger variants restart envelopes on every note."),
-        toggle(P::UnisonEnabled, "unison_enabled", G::Voicing, "Stacks voices on each note for a fat mono sound."),
-        choice(P::UnisonMode, "unison_mode", G::Voicing, 17, unison_mode_label, "Voices per unison note, or Chord to play the stored chord."),
-        continuous(P::UnisonDetune, "unison_detune", G::Voicing, ParamUnit::Cents, 0.0, 16.0, "Detune spread between stacked unison voices in cents; only heard with unison_enabled."),
-        continuous(P::Bpm, "bpm", G::Clock, ParamUnit::Bpm, 30.0, 250.0, "Layer tempo for the arpeggiator, sequencer, and synced LFOs."),
-        choice(P::ClockDivide, "clock_divide", G::Clock, 13, clock_division_label, "Step length of the arpeggiator and sequencer relative to the beat."),
-        continuous(P::Lfo1Rate, "lfo1_rate", G::Lfo1, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
-        amount(P::Lfo1Depth, "lfo1_depth", G::Lfo1, LFO_DEPTH),
-        choice(P::Lfo1Waveform, "lfo1_waveform", G::Lfo1, 5, lfo_waveform_label, LFO_WAVEFORM),
-        choice(P::Lfo1Destination, "lfo1_destination", G::Lfo1, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
-        toggle(P::Lfo1ClockSync, "lfo1_clock_sync", G::Lfo1, LFO_CLOCK_SYNC),
-        choice(P::Lfo1SyncDivision, "lfo1_sync_division", G::Lfo1, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
-        toggle(P::Lfo1KeySync, "lfo1_key_sync", G::Lfo1, LFO_KEY_SYNC),
-        continuous(P::Lfo2Rate, "lfo2_rate", G::Lfo2, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
-        amount(P::Lfo2Depth, "lfo2_depth", G::Lfo2, LFO_DEPTH),
-        choice(P::Lfo2Waveform, "lfo2_waveform", G::Lfo2, 5, lfo_waveform_label, LFO_WAVEFORM),
-        choice(P::Lfo2Destination, "lfo2_destination", G::Lfo2, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
-        toggle(P::Lfo2ClockSync, "lfo2_clock_sync", G::Lfo2, LFO_CLOCK_SYNC),
-        choice(P::Lfo2SyncDivision, "lfo2_sync_division", G::Lfo2, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
-        toggle(P::Lfo2KeySync, "lfo2_key_sync", G::Lfo2, LFO_KEY_SYNC),
-        continuous(P::Lfo3Rate, "lfo3_rate", G::Lfo3, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
-        amount(P::Lfo3Depth, "lfo3_depth", G::Lfo3, LFO_DEPTH),
-        choice(P::Lfo3Waveform, "lfo3_waveform", G::Lfo3, 5, lfo_waveform_label, LFO_WAVEFORM),
-        choice(P::Lfo3Destination, "lfo3_destination", G::Lfo3, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
-        toggle(P::Lfo3ClockSync, "lfo3_clock_sync", G::Lfo3, LFO_CLOCK_SYNC),
-        choice(P::Lfo3SyncDivision, "lfo3_sync_division", G::Lfo3, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
-        toggle(P::Lfo3KeySync, "lfo3_key_sync", G::Lfo3, LFO_KEY_SYNC),
-        continuous(P::Lfo4Rate, "lfo4_rate", G::Lfo4, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
-        amount(P::Lfo4Depth, "lfo4_depth", G::Lfo4, LFO_DEPTH),
-        choice(P::Lfo4Waveform, "lfo4_waveform", G::Lfo4, 5, lfo_waveform_label, LFO_WAVEFORM),
-        choice(P::Lfo4Destination, "lfo4_destination", G::Lfo4, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
-        toggle(P::Lfo4ClockSync, "lfo4_clock_sync", G::Lfo4, LFO_CLOCK_SYNC),
-        choice(P::Lfo4SyncDivision, "lfo4_sync_division", G::Lfo4, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
-        toggle(P::Lfo4KeySync, "lfo4_key_sync", G::Lfo4, LFO_KEY_SYNC),
-        toggle(P::EffectEnabled, "effect_enabled", G::Effects, "Turns the layer effect on."),
-        choice(P::EffectType, "effect_type", G::Effects, 13, effect_type_label, "Effect algorithm; effect_param1 and effect_param2 change meaning per algorithm. Delay Mono is clean but mono; DDL Stereo and Bucket Brigade Delay are stereo with saturating feedback."),
-        amount(P::EffectMix, "effect_mix", G::Effects, "Dry/wet crossfade, not a send level: 0 is dry only, 1 is wet only."),
-        toggle(P::EffectClockSync, "effect_clock_sync", G::Effects, "Syncs the three delays to the layer bpm; no effect on the other algorithms. effect_param1 then picks one of 11 beat divisions."),
-        amount(P::EffectParam1, "effect_param1", G::Effects, "First effect control: delay time (1-1000 ms, or a beat division per tenth when synced), modulation rate, drive, or cutoff, depending on the algorithm."),
-        amount(P::EffectParam2, "effect_param2", G::Effects, "Second effect control: feedback for the delays; depth, damping, tone, tracking, or output gain for the others."),
-        hidden(amount(P::AnalogDrift, "analog_drift", G::Mixer, "Alias of osc_slop.")),
-        hidden(amount(P::VcaDrive, "vca_drive", G::Amplifier, "Reserved; has no effect.")),
-        amount(P::PanSpread, "pan_spread", G::Amplifier, "Stereo spread of voices across the field."),
-        choice(P::PanModMode, "pan_mod_mode", G::Amplifier, 2, pan_mod_mode_label, "Alternate: pan modulation widens the voice spread; Fixed: it moves the whole program."),
-        toggle(P::ArpEnabled, "arp_enabled", G::Arpeggiator, "Turns the arpeggiator on; it plays held keys at the layer bpm and clock_divide (bypassed while the polyphonic sequencer runs)."),
-        choice(P::ArpMode, "arp_mode", G::Arpeggiator, 5, arp_mode_label, "Arpeggio note order; Assign plays keys in the order they were pressed."),
-        choice(P::ArpRange, "arp_range", G::Arpeggiator, 3, arp_range_label, "Octaves the arpeggio spans."),
-        choice(P::ArpRepeats, "arp_repeats", G::Arpeggiator, 3, arp_repeats_label, "Times each arpeggio note repeats."),
-        toggle(P::ArpRelatch, "arp_relatch", G::Arpeggiator, "A new chord replaces the latched notes instead of adding to them."),
-        toggle(P::ArpHold, "arp_hold", G::Arpeggiator, "Latches the arpeggio after keys are released."),
-        toggle(P::ArpBeatSync, "arp_beat_sync", G::Arpeggiator, "Starts new arpeggios on the next beat."),
-        choice(P::ArpSustainMode, "arp_sustain_mode", G::Arpeggiator, 3, arp_sustain_mode_label, "What the sustain pedal does while the arpeggiator runs."),
-        choice(P::SequencerType, "sequencer_type", G::Sequencer, 2, sequencer_type_label, "Gated: 4 modulation tracks of 16 steps that advance while a key is held. Polyphonic: 64 note steps of up to 6 notes, with half-step gates and no glide."),
-        choice(P::GatedSequencerMode, "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "Normal restarts on the first key and gates the envelopes. No Reset keeps its position. No Gate lets the keys gate the envelopes. Key Step advances one step per key press."),
-        amount(P::ProgramVolume, "program_volume", G::Amplifier, "Layer volume, saved with the patch. Lower it when the output limiter engages; the app master volume is separate."),
-        continuous(P::PitchBendRange, "pitch_bend_range", G::Voicing, ParamUnit::Semitones, 0.0, 12.0, "Pitch bend range in semitones."),
+        choice(P::rev2_osc(OscSlot::Osc1, OscParam::Waveform), "osc1_waveform", G::Oscillator1, 4, osc_waveform_label, OSC_WAVEFORM),
+        toggle(P::rev2_osc(OscSlot::Osc1, OscParam::Enabled), "osc1_enabled", G::Oscillator1, OSC_ENABLED),
+        continuous(P::rev2_osc(OscSlot::Osc1, OscParam::Pitch), "osc1_frequency", G::Oscillator1, ParamUnit::NoteIndex, 0.0, 120.0, OSC_FREQUENCY),
+        continuous(P::rev2_osc(OscSlot::Osc1, OscParam::FineTune), "osc1_fine_tune", G::Oscillator1, ParamUnit::Cents, -50.0, 50.0, OSC_FINE),
+        continuous(P::rev2_osc(OscSlot::Osc1, OscParam::Shape), "osc1_shape_mod", G::Oscillator1, ParamUnit::Amount, 0.0, SHAPE_MOD_MAX, OSC_SHAPE),
+        amount(P::rev2_osc(OscSlot::Osc1, OscParam::Level), "osc1_level", G::Oscillator1, OSC_LEVEL),
+        choice(P::rev2_osc(OscSlot::Osc2, OscParam::Waveform), "osc2_waveform", G::Oscillator2, 4, osc_waveform_label, OSC_WAVEFORM),
+        toggle(P::rev2_osc(OscSlot::Osc2, OscParam::Enabled), "osc2_enabled", G::Oscillator2, OSC2_ENABLED),
+        continuous(P::rev2_osc(OscSlot::Osc2, OscParam::Pitch), "osc2_frequency", G::Oscillator2, ParamUnit::NoteIndex, 0.0, 120.0, OSC_FREQUENCY),
+        continuous(P::rev2_osc(OscSlot::Osc2, OscParam::FineTune), "osc2_fine_tune", G::Oscillator2, ParamUnit::Cents, -50.0, 50.0, OSC_FINE),
+        continuous(P::rev2_osc(OscSlot::Osc2, OscParam::Shape), "osc2_shape_mod", G::Oscillator2, ParamUnit::Amount, 0.0, SHAPE_MOD_MAX, OSC_SHAPE),
+        amount(P::rev2_osc(OscSlot::Osc2, OscParam::Level), "osc2_level", G::Oscillator2, OSC_LEVEL),
+        amount(P::rev2(Rev2Param::Mix), "osc_mix", G::Mixer, "Balance between oscillator 1 (0) and oscillator 2 (1)."),
+        amount(P::rev2(Rev2Param::SubLevel), "sub_osc_level", G::Mixer, "Sub oscillator level, one octave below oscillator 1, for bass weight."),
+        amount(P::rev2(Rev2Param::NoiseLevel), "noise_level", G::Mixer, "White noise level for breath, percussion, or texture."),
+        toggle(P::rev2(Rev2Param::HardSync), "hard_sync", G::Mixer, "Restarts oscillator 1 every time oscillator 2 starts a cycle (oscillator 2 is the master). Needs osc2_enabled; tune oscillator 1 above oscillator 2 for sync sweeps."),
+        amount(P::rev2(Rev2Param::Slop), "osc_slop", G::Mixer, "Random pitch drift per voice for analog-style instability; 0 is perfectly stable."),
+        toggle(P::rev2_osc(OscSlot::Osc1, OscParam::NoteReset), "osc1_note_reset", G::Oscillator1, OSC_NOTE_RESET),
+        toggle(P::rev2_osc(OscSlot::Osc2, OscParam::NoteReset), "osc2_note_reset", G::Oscillator2, OSC_NOTE_RESET),
+        toggle(P::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack), "osc1_keyboard_on", G::Oscillator1, OSC_KEYBOARD),
+        toggle(P::rev2_osc(OscSlot::Osc2, OscParam::KeyTrack), "osc2_keyboard_on", G::Oscillator2, OSC_KEYBOARD),
+        amount(P::rev2_osc(OscSlot::Osc1, OscParam::Glide), "osc1_glide", G::Oscillator1, OSC_GLIDE),
+        amount(P::rev2_osc(OscSlot::Osc2, OscParam::Glide), "osc2_glide", G::Oscillator2, OSC_GLIDE),
+        continuous(P::Filter(FilterParam::Cutoff), "filter_cutoff", G::Filter, ParamUnit::Hz, CUTOFF_MIN_HZ, CUTOFF_MAX_HZ, "Low-pass cutoff in Hz; lower is darker. Everything that modulates it (envelope, key track, LFO, matrix) works in semitones."),
+        amount(P::Filter(FilterParam::Resonance), "filter_resonance", G::Filter, "Emphasis at the cutoff. The 4-pole filter self-oscillates from about 0.71."),
+        choice(P::Filter(FilterParam::Poles), "filter_poles", G::Filter, 2, filter_poles_label, "Filter slope: gentle 2-pole (12 dB/oct) or steep 4-pole (24 dB/oct)."),
+        continuous(P::Filter(FilterParam::KeyTrack), "filter_key_track", G::Filter, ParamUnit::Multiplier, 0.0, FILTER_KEY_TRACK_MAX, "How much the cutoff follows the keyboard: 0 keeps it fixed, 1.0 tracks pitch exactly."),
+        bipolar(P::Env(EnvId::Filter, EnvParam::Amount), "filter_env_amount", G::Filter, "Filter envelope depth: positive opens the filter with the envelope, negative closes it, 0 leaves the cutoff alone."),
+        amount(P::Env(EnvId::Filter, EnvParam::Velocity), "filter_velocity", G::Filter, "How much velocity scales the filter envelope."),
+        amount(P::Filter(FilterParam::AudioMod), "filter_audio_mod", G::Filter, "Audio-rate cutoff modulation from oscillator 1 for aggressive, inharmonic tones."),
+        delay(P::Env(EnvId::Filter, EnvParam::Delay), "filter_eg_delay", G::FilterEnvelope, "Wait before the filter envelope attack starts."),
+        seconds(P::Env(EnvId::Filter, EnvParam::Attack), "filter_eg_attack", G::FilterEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Filter envelope attack time."),
+        seconds(P::Env(EnvId::Filter, EnvParam::Decay), "filter_eg_decay", G::FilterEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Filter envelope decay time; short values give plucks."),
+        amount(P::Env(EnvId::Filter, EnvParam::Sustain), "filter_eg_sustain", G::FilterEnvelope, ENV_SUSTAIN),
+        seconds(P::Env(EnvId::Filter, EnvParam::Release), "filter_eg_release", G::FilterEnvelope, ENVELOPE_RELEASE_MAX_SECONDS, "Filter envelope release time after key up."),
+        amount(P::Amp(AmpParam::Level), "vca_initial_level", G::Amplifier, "VCA level with no envelope, for drones; usually 0."),
+        amount(P::Env(EnvId::Amp, EnvParam::Amount), "amp_env_amount", G::Amplifier, "Amplifier envelope depth; usually 1."),
+        amount(P::Env(EnvId::Amp, EnvParam::Velocity), "amp_velocity", G::Amplifier, "How much velocity scales loudness."),
+        delay(P::Env(EnvId::Amp, EnvParam::Delay), "amp_eg_delay", G::AmpEnvelope, "Wait before the amplifier envelope attack starts."),
+        seconds(P::Env(EnvId::Amp, EnvParam::Attack), "amp_eg_attack", G::AmpEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Amplifier attack time; short for percussive, long for pads."),
+        seconds(P::Env(EnvId::Amp, EnvParam::Decay), "amp_eg_decay", G::AmpEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Amplifier decay time towards the sustain level."),
+        amount(P::Env(EnvId::Amp, EnvParam::Sustain), "amp_eg_sustain", G::AmpEnvelope, ENV_SUSTAIN),
+        seconds(P::Env(EnvId::Amp, EnvParam::Release), "amp_eg_release", G::AmpEnvelope, ENVELOPE_RELEASE_MAX_SECONDS, "Amplifier release time after key up."),
+        choice(P::AuxEnv(AuxEnvParam::Destination), "aux_eg_destination", G::AuxEnvelope, ModDestination::COUNT, mod_destination_label, "What envelope 3 modulates."),
+        bipolar(P::Env(EnvId::Aux, EnvParam::Amount), "aux_eg_amount", G::AuxEnvelope, "Envelope 3 depth on its destination."),
+        amount(P::Env(EnvId::Aux, EnvParam::Velocity), "aux_eg_velocity", G::AuxEnvelope, "How much velocity scales envelope 3."),
+        delay(P::Env(EnvId::Aux, EnvParam::Delay), "aux_eg_delay", G::AuxEnvelope, "Wait before the envelope 3 attack starts."),
+        seconds(P::Env(EnvId::Aux, EnvParam::Attack), "aux_eg_attack", G::AuxEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Envelope 3 attack time."),
+        seconds(P::Env(EnvId::Aux, EnvParam::Decay), "aux_eg_decay", G::AuxEnvelope, ENVELOPE_ATTACK_DECAY_MAX_SECONDS, "Envelope 3 decay time."),
+        amount(P::Env(EnvId::Aux, EnvParam::Sustain), "aux_eg_sustain", G::AuxEnvelope, ENV_SUSTAIN),
+        seconds(P::Env(EnvId::Aux, EnvParam::Release), "aux_eg_release", G::AuxEnvelope, ENVELOPE_RELEASE_MAX_SECONDS, "Envelope 3 release time."),
+        toggle(P::AuxEnv(AuxEnvParam::Loop), "aux_eg_loop", G::AuxEnvelope, "Repeats envelope 3 while the key is held, like an LFO."),
+        choice(P::Voice(VoiceParam::GlideMode), "glide_mode", G::Voicing, 4, glide_mode_label, "Fixed Rate scales glide time with interval; Fixed Time does not; Auto modes glide only when playing legato."),
+        toggle(P::Voice(VoiceParam::GlideEnabled), "glide_enabled", G::Voicing, "Turns portamento on; set osc1_glide/osc2_glide for its rate."),
+        choice(P::Voice(VoiceParam::KeyMode), "key_mode", G::Voicing, 6, key_mode_label, "Note priority for unison and mono playing; Retrigger variants restart envelopes on every note."),
+        toggle(P::Voice(VoiceParam::UnisonEnabled), "unison_enabled", G::Voicing, "Stacks voices on each note for a fat mono sound."),
+        choice(P::Voice(VoiceParam::UnisonMode), "unison_mode", G::Voicing, 17, unison_mode_label, "Voices per unison note, or Chord to play the stored chord."),
+        continuous(P::Voice(VoiceParam::UnisonDetune), "unison_detune", G::Voicing, ParamUnit::Cents, 0.0, 16.0, "Detune spread between stacked unison voices in cents; only heard with unison_enabled."),
+        continuous(P::Global(GlobalParam::Bpm), "bpm", G::Clock, ParamUnit::Bpm, 30.0, 250.0, "Layer tempo for the arpeggiator, sequencer, and synced LFOs."),
+        choice(P::Global(GlobalParam::ClockDivide), "clock_divide", G::Clock, 13, clock_division_label, "Step length of the arpeggiator and sequencer relative to the beat."),
+        continuous(P::Lfo(LfoSlot::Lfo1, LfoParam::Rate), "lfo1_rate", G::Lfo1, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
+        amount(P::Lfo(LfoSlot::Lfo1, LfoParam::Depth), "lfo1_depth", G::Lfo1, LFO_DEPTH),
+        choice(P::Lfo(LfoSlot::Lfo1, LfoParam::Waveform), "lfo1_waveform", G::Lfo1, 5, lfo_waveform_label, LFO_WAVEFORM),
+        choice(P::Lfo(LfoSlot::Lfo1, LfoParam::Destination), "lfo1_destination", G::Lfo1, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
+        toggle(P::Lfo(LfoSlot::Lfo1, LfoParam::ClockSync), "lfo1_clock_sync", G::Lfo1, LFO_CLOCK_SYNC),
+        choice(P::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision), "lfo1_sync_division", G::Lfo1, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
+        toggle(P::Lfo(LfoSlot::Lfo1, LfoParam::KeySync), "lfo1_key_sync", G::Lfo1, LFO_KEY_SYNC),
+        continuous(P::Lfo(LfoSlot::Lfo2, LfoParam::Rate), "lfo2_rate", G::Lfo2, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
+        amount(P::Lfo(LfoSlot::Lfo2, LfoParam::Depth), "lfo2_depth", G::Lfo2, LFO_DEPTH),
+        choice(P::Lfo(LfoSlot::Lfo2, LfoParam::Waveform), "lfo2_waveform", G::Lfo2, 5, lfo_waveform_label, LFO_WAVEFORM),
+        choice(P::Lfo(LfoSlot::Lfo2, LfoParam::Destination), "lfo2_destination", G::Lfo2, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
+        toggle(P::Lfo(LfoSlot::Lfo2, LfoParam::ClockSync), "lfo2_clock_sync", G::Lfo2, LFO_CLOCK_SYNC),
+        choice(P::Lfo(LfoSlot::Lfo2, LfoParam::SyncDivision), "lfo2_sync_division", G::Lfo2, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
+        toggle(P::Lfo(LfoSlot::Lfo2, LfoParam::KeySync), "lfo2_key_sync", G::Lfo2, LFO_KEY_SYNC),
+        continuous(P::Lfo(LfoSlot::Lfo3, LfoParam::Rate), "lfo3_rate", G::Lfo3, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
+        amount(P::Lfo(LfoSlot::Lfo3, LfoParam::Depth), "lfo3_depth", G::Lfo3, LFO_DEPTH),
+        choice(P::Lfo(LfoSlot::Lfo3, LfoParam::Waveform), "lfo3_waveform", G::Lfo3, 5, lfo_waveform_label, LFO_WAVEFORM),
+        choice(P::Lfo(LfoSlot::Lfo3, LfoParam::Destination), "lfo3_destination", G::Lfo3, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
+        toggle(P::Lfo(LfoSlot::Lfo3, LfoParam::ClockSync), "lfo3_clock_sync", G::Lfo3, LFO_CLOCK_SYNC),
+        choice(P::Lfo(LfoSlot::Lfo3, LfoParam::SyncDivision), "lfo3_sync_division", G::Lfo3, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
+        toggle(P::Lfo(LfoSlot::Lfo3, LfoParam::KeySync), "lfo3_key_sync", G::Lfo3, LFO_KEY_SYNC),
+        continuous(P::Lfo(LfoSlot::Lfo4, LfoParam::Rate), "lfo4_rate", G::Lfo4, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
+        amount(P::Lfo(LfoSlot::Lfo4, LfoParam::Depth), "lfo4_depth", G::Lfo4, LFO_DEPTH),
+        choice(P::Lfo(LfoSlot::Lfo4, LfoParam::Waveform), "lfo4_waveform", G::Lfo4, 5, lfo_waveform_label, LFO_WAVEFORM),
+        choice(P::Lfo(LfoSlot::Lfo4, LfoParam::Destination), "lfo4_destination", G::Lfo4, ModDestination::COUNT, mod_destination_label, LFO_DESTINATION),
+        toggle(P::Lfo(LfoSlot::Lfo4, LfoParam::ClockSync), "lfo4_clock_sync", G::Lfo4, LFO_CLOCK_SYNC),
+        choice(P::Lfo(LfoSlot::Lfo4, LfoParam::SyncDivision), "lfo4_sync_division", G::Lfo4, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
+        toggle(P::Lfo(LfoSlot::Lfo4, LfoParam::KeySync), "lfo4_key_sync", G::Lfo4, LFO_KEY_SYNC),
+        toggle(P::Effect(EffectParam::Enabled), "effect_enabled", G::Effects, "Turns the layer effect on."),
+        choice(P::Effect(EffectParam::Type), "effect_type", G::Effects, 13, effect_type_label, "Effect algorithm; effect_param1 and effect_param2 change meaning per algorithm. Delay Mono is clean but mono; DDL Stereo and Bucket Brigade Delay are stereo with saturating feedback."),
+        amount(P::Effect(EffectParam::Mix), "effect_mix", G::Effects, "Dry/wet crossfade, not a send level: 0 is dry only, 1 is wet only."),
+        toggle(P::Effect(EffectParam::ClockSync), "effect_clock_sync", G::Effects, "Syncs the three delays to the layer bpm; no effect on the other algorithms. effect_param1 then picks one of 11 beat divisions."),
+        amount(P::Effect(EffectParam::Param1), "effect_param1", G::Effects, "First effect control: delay time (1-1000 ms, or a beat division per tenth when synced), modulation rate, drive, or cutoff, depending on the algorithm."),
+        amount(P::Effect(EffectParam::Param2), "effect_param2", G::Effects, "Second effect control: feedback for the delays; depth, damping, tone, tracking, or output gain for the others."),
+        hidden(amount(P::Voice(VoiceParam::AnalogDrift), "analog_drift", G::Mixer, "Alias of osc_slop.")),
+        hidden(amount(P::Amp(AmpParam::Drive), "vca_drive", G::Amplifier, "Reserved; has no effect.")),
+        amount(P::Amp(AmpParam::PanSpread), "pan_spread", G::Amplifier, "Stereo spread of voices across the field."),
+        choice(P::Amp(AmpParam::PanModMode), "pan_mod_mode", G::Amplifier, 2, pan_mod_mode_label, "Alternate: pan modulation widens the voice spread; Fixed: it moves the whole program."),
+        toggle(P::Arp(ArpParam::Enabled), "arp_enabled", G::Arpeggiator, "Turns the arpeggiator on; it plays held keys at the layer bpm and clock_divide (bypassed while the polyphonic sequencer runs)."),
+        choice(P::Arp(ArpParam::Mode), "arp_mode", G::Arpeggiator, 5, arp_mode_label, "Arpeggio note order; Assign plays keys in the order they were pressed."),
+        choice(P::Arp(ArpParam::Range), "arp_range", G::Arpeggiator, 3, arp_range_label, "Octaves the arpeggio spans."),
+        choice(P::Arp(ArpParam::Repeats), "arp_repeats", G::Arpeggiator, 3, arp_repeats_label, "Times each arpeggio note repeats."),
+        toggle(P::Arp(ArpParam::Relatch), "arp_relatch", G::Arpeggiator, "A new chord replaces the latched notes instead of adding to them."),
+        toggle(P::Arp(ArpParam::Hold), "arp_hold", G::Arpeggiator, "Latches the arpeggio after keys are released."),
+        toggle(P::Arp(ArpParam::BeatSync), "arp_beat_sync", G::Arpeggiator, "Starts new arpeggios on the next beat."),
+        choice(P::Arp(ArpParam::SustainMode), "arp_sustain_mode", G::Arpeggiator, 3, arp_sustain_mode_label, "What the sustain pedal does while the arpeggiator runs."),
+        choice(P::Sequencer(SequencerParam::Type), "sequencer_type", G::Sequencer, 2, sequencer_type_label, "Gated: 4 modulation tracks of 16 steps that advance while a key is held. Polyphonic: 64 note steps of up to 6 notes, with half-step gates and no glide."),
+        choice(P::Sequencer(SequencerParam::GatedMode), "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "Normal restarts on the first key and gates the envelopes. No Reset keeps its position. No Gate lets the keys gate the envelopes. Key Step advances one step per key press."),
+        amount(P::Global(GlobalParam::ProgramVolume), "program_volume", G::Amplifier, "Layer volume, saved with the patch. Lower it when the output limiter engages; the app master volume is separate."),
+        continuous(P::Voice(VoiceParam::PitchBendRange), "pitch_bend_range", G::Voicing, ParamUnit::Semitones, 0.0, 12.0, "Pitch bend range in semitones."),
     ]
 };
 
 #[cfg(test)]
 mod tests {
     use crate::{
-        ArpMode, LayerPatch, ParamId,
+        ArpMode, ArpParam, FilterParam, GlobalParam, LayerPatch, ParamId,
         param_spec::{ParamKind, default_value, from_key, spec},
     };
 
@@ -593,7 +594,7 @@ mod tests {
     #[test]
     fn table_order_matches_param_id_discriminants() {
         for (index, id) in ParamId::ALL.iter().copied().enumerate() {
-            assert_eq!(id as usize, index, "{id:?} is out of declaration order");
+            assert_eq!(id.index(), index, "{id:?} is out of declaration order");
             assert_eq!(SPECS[index].id, id, "spec row {index} is not {id:?}");
         }
     }
@@ -615,7 +616,10 @@ mod tests {
             );
             assert_eq!(from_key(row.key), Some(row.id));
         }
-        assert_eq!(from_key("FILTER_CUTOFF"), Some(ParamId::FilterCutoff));
+        assert_eq!(
+            from_key("FILTER_CUTOFF"),
+            Some(ParamId::Filter(FilterParam::Cutoff))
+        );
         assert_eq!(from_key("no_such_param"), None);
     }
 
@@ -686,7 +690,7 @@ mod tests {
 
     #[test]
     fn arp_mode_labels_follow_index_not_all_order() {
-        let row = spec(ParamId::ArpMode);
+        let row = spec(ParamId::Arp(ArpParam::Mode));
         for mode in ArpMode::ALL {
             let label = row.choice_label(mode.index()).unwrap();
             assert_eq!(ArpMode::from_index(row.choice_index(label).unwrap()), mode);
@@ -697,7 +701,7 @@ mod tests {
 
     #[test]
     fn cutoff_range_covers_the_rev2_panel() {
-        let row = spec(ParamId::FilterCutoff);
+        let row = spec(ParamId::Filter(FilterParam::Cutoff));
         let panel_min = crate::midi::prophet::cutoff_raw_to_hz(0);
         let panel_max = crate::midi::prophet::filter_cutoff_max_hz();
         assert!(row.min <= panel_min && panel_min - row.min < 0.1);
@@ -706,12 +710,15 @@ mod tests {
 
     #[test]
     fn clamp_snaps_toggles_and_choices() {
-        assert_eq!(spec(ParamId::ArpEnabled).clamp(0.7), 1.0);
-        assert_eq!(spec(ParamId::ArpEnabled).clamp(0.2), 0.0);
-        assert_eq!(spec(ParamId::ArpMode).clamp(2.6), 3.0);
-        assert_eq!(spec(ParamId::ArpMode).clamp(9.0), 4.0);
-        assert_eq!(spec(ParamId::FilterResonance).clamp(-1.0), 0.0);
-        assert_eq!(spec(ParamId::Bpm).clamp(1000.0), 250.0);
+        assert_eq!(spec(ParamId::Arp(ArpParam::Enabled)).clamp(0.7), 1.0);
+        assert_eq!(spec(ParamId::Arp(ArpParam::Enabled)).clamp(0.2), 0.0);
+        assert_eq!(spec(ParamId::Arp(ArpParam::Mode)).clamp(2.6), 3.0);
+        assert_eq!(spec(ParamId::Arp(ArpParam::Mode)).clamp(9.0), 4.0);
+        assert_eq!(
+            spec(ParamId::Filter(FilterParam::Resonance)).clamp(-1.0),
+            0.0
+        );
+        assert_eq!(spec(ParamId::Global(GlobalParam::Bpm)).clamp(1000.0), 250.0);
     }
 
     fn emitted(patch: &LayerPatch, id: ParamId) -> Option<f32> {

@@ -775,20 +775,20 @@ mod tests {
 
     #[test]
     fn classic_waveforms_select_the_intended_synth_app_waveforms() {
-        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+        use synth_core::{OscParam, OscSlot, ParamId, midi::rev2::MidiUpdate};
 
         for (oscillator, parameter, enabled, waveform_param) in [
             (
                 OscillatorId::One,
                 2,
-                ParamId::Osc1Enabled,
-                ParamId::Osc1Waveform,
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
             ),
             (
                 OscillatorId::Two,
                 7,
-                ParamId::Osc2Enabled,
-                ParamId::Osc2Waveform,
+                ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+                ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
             ),
         ] {
             for (waveform, raw, waveform_index) in [
@@ -831,11 +831,19 @@ mod tests {
 
     #[test]
     fn pulse_width_sweeps_both_sides_of_square_in_synth_app_decoder() {
-        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+        use synth_core::{OscParam, OscSlot, ParamId, midi::rev2::MidiUpdate};
 
         for (oscillator, number, param) in [
-            (OscillatorId::One, 102, ParamId::Osc1ShapeMod),
-            (OscillatorId::Two, 103, ParamId::Osc2ShapeMod),
+            (
+                OscillatorId::One,
+                102,
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            ),
+            (
+                OscillatorId::Two,
+                103,
+                ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape),
+            ),
         ] {
             for duty in [0.1_f32, 0.5, 0.9] {
                 let mut target = Rev2V1::new(channel());
@@ -923,7 +931,7 @@ mod tests {
                     assert!(updates.iter().any(|update| matches!(
                         update,
                         synth_core::midi::rev2::MidiUpdate::Param {
-                            param: synth_core::ParamId::Osc1Frequency,
+                            param: synth_core::ParamId::Source(synth_core::SourceParam::Rev2(synth_core::Rev2Param::Osc(synth_core::OscSlot::Osc1, synth_core::OscParam::Pitch))),
                             value,
                             ..
                         } if *value == 24.0

@@ -1,5 +1,5 @@
 use crate::{
-    ParamId,
+    FilterParam, ParamId,
     dsp::{FilterBank, FilterBankTerms, FilterOversampling, FilterType, dc_blocker::DcBlocker},
     voice::{
         SourceOutput,
@@ -84,7 +84,7 @@ impl ShaperStage {
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         match id {
-            ParamId::FilterPoles => self.set_poles(if value < 0.5 { 2 } else { 4 }),
+            ParamId::Filter(FilterParam::Poles) => self.set_poles(if value < 0.5 { 2 } else { 4 }),
             _ => return false,
         }
         true

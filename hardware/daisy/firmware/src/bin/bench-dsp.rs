@@ -17,8 +17,10 @@ use noctum_micro::{
 #[cfg(feature = "audio-profiling")]
 use synth_core::profiling::RenderStage;
 use synth_core::{
-    ControlMessage, DedicatedModSource, EffectType, GlideMode, LayerPatch, LayerTarget,
-    ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch, SynthEngineWithMemory,
+    AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
+    EnvParam, FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+    ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
+    Rev2Param, SynthEngineWithMemory, VoiceParam,
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
 };
@@ -126,7 +128,7 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-osc1-sawtri", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::SawTri);
-        engine.set_param(ParamId::Osc1ShapeMod, 0.5);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.5);
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-square", |engine| {
         configure_single_oscillator_pulse(engine, 0.0);
@@ -139,15 +141,15 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-lfo-unrouted", |engine| {
         configure_single_oscillator_pulse(engine, 0.5);
-        engine.set_param(ParamId::Lfo1Rate, 5.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-direct-pwm", |engine| {
         configure_single_oscillator_pulse(engine, 0.5);
-        engine.set_param(ParamId::Lfo1Rate, 5.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
         engine.set_param(
-            ParamId::Lfo1Destination,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::Osc1ShapeMod.index() as f32,
         );
     });
@@ -164,8 +166,8 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-pwm", |engine| {
         configure_single_oscillator_pulse(engine, 0.5);
-        engine.set_param(ParamId::Lfo1Rate, 5.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
             route: ModRoute::Free(0),
@@ -180,8 +182,8 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-hard-sync", |engine| {
         configure_dual_oscillator(engine);
-        engine.set_param(ParamId::Osc2Frequency, 84.0);
-        engine.set_param(ParamId::HardSync, 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch), 84.0);
+        engine.set_param(ParamId::rev2(Rev2Param::HardSync), 1.0);
     });
     run_scenario(&mut sdram, "four-lane-divergent-mips", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::Saw);
@@ -192,10 +194,10 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-pitch-mip-crossing", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::Saw);
-        engine.set_param(ParamId::Lfo1Rate, 997.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 997.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
         engine.set_param(
-            ParamId::Lfo1Destination,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::Osc1Frequency.index() as f32,
         );
     });
@@ -221,7 +223,7 @@ fn main() -> ! {
         configure_cutoff_modulation_base(engine);
         configure_cutoff_lfo(engine);
         engine.set_param(
-            ParamId::Lfo1Destination,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::FilterCutoff.index() as f32,
         );
     });
@@ -549,62 +551,77 @@ fn configure_four_notes(engine: &mut HardwareSynth) {
 
 fn configure_single_oscillator_waveform(engine: &mut HardwareSynth, waveform: Waveform) {
     configure_four_notes(engine);
-    engine.set_param(ParamId::Osc1Enabled, 1.0);
-    engine.set_param(ParamId::Osc1Waveform, waveform as u8 as f32);
-    engine.set_param(ParamId::Osc1ShapeMod, 0.0);
-    engine.set_param(ParamId::Osc2Enabled, 0.0);
-    engine.set_param(ParamId::OscMix, 0.0);
-    engine.set_param(ParamId::SubOscLevel, 0.0);
-    engine.set_param(ParamId::NoiseLevel, 0.0);
-    engine.set_param(ParamId::HardSync, 0.0);
-    engine.set_param(ParamId::OscSlop, 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        waveform as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::HardSync), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::Slop), 0.0);
 }
 
 fn configure_single_oscillator_pulse(engine: &mut HardwareSynth, shape: f32) {
     configure_single_oscillator_waveform(engine, Waveform::Pulse);
-    engine.set_param(ParamId::Osc1ShapeMod, shape);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
 }
 
 fn configure_self_oscillation(engine: &mut HardwareSynth, oversampling: FilterOversampling) {
     configure_four_notes(engine);
-    engine.set_param(ParamId::Osc1Enabled, 0.0);
-    engine.set_param(ParamId::Osc2Enabled, 0.0);
-    engine.set_param(ParamId::SubOscLevel, 0.0);
-    engine.set_param(ParamId::NoiseLevel, 0.0);
-    engine.set_param(ParamId::FilterCutoff, 440.0);
-    engine.set_param(ParamId::FilterResonance, 1.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 440.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 1.0);
     engine.set_filter_oversampling(oversampling);
 }
 
 fn configure_cutoff_modulation_base(engine: &mut HardwareSynth) {
     configure_single_oscillator_waveform(engine, Waveform::Saw);
-    engine.set_param(ParamId::FilterCutoff, 1_200.0);
-    engine.set_param(ParamId::FilterResonance, 0.65);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 1_200.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 0.65);
     engine.set_filter_oversampling(FilterOversampling::Off);
 }
 
 fn configure_cutoff_lfo(engine: &mut HardwareSynth) {
-    engine.set_param(ParamId::Lfo1Rate, 5.0);
-    engine.set_param(ParamId::Lfo1Depth, 0.8);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.8);
 }
 
 fn configure_dual_oscillator(engine: &mut HardwareSynth) {
     configure_single_oscillator_waveform(engine, Waveform::Saw);
-    engine.set_param(ParamId::Osc2Enabled, 1.0);
-    engine.set_param(ParamId::Osc2Waveform, Waveform::Saw as u8 as f32);
-    engine.set_param(ParamId::OscMix, 0.5);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        Waveform::Saw as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
 }
 
 fn configure_active_glide(engine: &mut HardwareSynth) {
-    engine.set_param(ParamId::Osc1Enabled, 1.0);
-    engine.set_param(ParamId::Osc1Waveform, Waveform::Saw as u8 as f32);
-    engine.set_param(ParamId::Osc2Enabled, 1.0);
-    engine.set_param(ParamId::Osc2Waveform, Waveform::Saw as u8 as f32);
-    engine.set_param(ParamId::OscMix, 0.5);
-    engine.set_param(ParamId::Osc1Glide, 1.0);
-    engine.set_param(ParamId::Osc2Glide, 1.0);
-    engine.set_param(ParamId::GlideMode, GlideMode::FixedTime.index() as f32);
-    engine.set_param(ParamId::GlideEnabled, 1.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        Waveform::Saw as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        Waveform::Saw as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide), 1.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 1.0);
+    engine.set_param(
+        ParamId::Voice(VoiceParam::GlideMode),
+        GlideMode::FixedTime.index() as f32,
+    );
+    engine.set_param(ParamId::Voice(VoiceParam::GlideEnabled), 1.0);
 
     engine.note_on(48, 1.0);
     engine.all_notes_off();
@@ -653,18 +670,18 @@ fn configure_lfo_route(
 fn configure_eight_free_routes(engine: &mut HardwareSynth) {
     configure_dual_oscillator(engine);
     for (param, rate) in [
-        (ParamId::Lfo1Rate, 2.0),
-        (ParamId::Lfo2Rate, 3.0),
-        (ParamId::Lfo3Rate, 5.0),
-        (ParamId::Lfo4Rate, 7.0),
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 2.0),
+        (ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate), 3.0),
+        (ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate), 5.0),
+        (ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Rate), 7.0),
     ] {
         engine.set_param(param, rate);
     }
     for param in [
-        ParamId::Lfo1Depth,
-        ParamId::Lfo2Depth,
-        ParamId::Lfo3Depth,
-        ParamId::Lfo4Depth,
+        ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+        ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Depth),
+        ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Depth),
+        ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Depth),
     ] {
         engine.set_param(param, 0.8);
     }
@@ -703,18 +720,30 @@ fn configure_eight_free_routes(engine: &mut HardwareSynth) {
 fn configure_route_saturation(engine: &mut HardwareSynth) {
     configure_eight_free_routes(engine);
     for (destination_param, destination) in [
-        (ParamId::Lfo1Destination, ModDestination::Osc1Frequency),
-        (ParamId::Lfo2Destination, ModDestination::Osc2Frequency),
-        (ParamId::Lfo3Destination, ModDestination::NoiseLevel),
-        (ParamId::Lfo4Destination, ModDestination::SubOscLevel),
+        (
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
+            ModDestination::Osc1Frequency,
+        ),
+        (
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Destination),
+            ModDestination::Osc2Frequency,
+        ),
+        (
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Destination),
+            ModDestination::NoiseLevel,
+        ),
+        (
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Destination),
+            ModDestination::SubOscLevel,
+        ),
     ] {
         engine.set_param(destination_param, destination.index() as f32);
     }
     engine.set_param(
-        ParamId::AuxEgDestination,
+        ParamId::AuxEnv(AuxEnvParam::Destination),
         ModDestination::FilterAudioMod.index() as f32,
     );
-    engine.set_param(ParamId::AuxEgAmount, 0.5);
+    engine.set_param(ParamId::Env(EnvId::Aux, EnvParam::Amount), 0.5);
 
     for (source, destination) in [
         (DedicatedModSource::ModWheel, ModDestination::Vca),
@@ -756,9 +785,15 @@ fn run_effect_transition_scenario(sdram: &mut Sdram) {
         } else {
             EffectType::Reverb
         };
-        engine.set_param(ParamId::EffectType, effect.index() as f32);
-        engine.set_param(ParamId::EffectParam1, (block & 31) as f32 / 31.0);
-        engine.set_param(ParamId::EffectParam2, ((block + 11) & 31) as f32 / 31.0);
+        engine.set_param(ParamId::Effect(EffectParam::Type), effect.index() as f32);
+        engine.set_param(
+            ParamId::Effect(EffectParam::Param1),
+            (block & 31) as f32 / 31.0,
+        );
+        engine.set_param(
+            ParamId::Effect(EffectParam::Param2),
+            ((block + 11) & 31) as f32 / 31.0,
+        );
         engine.process_interleaved(&mut output, 2);
         timing.observe(DWT::cycle_count().wrapping_sub(started));
         black_box(output[0]);
@@ -794,14 +829,14 @@ fn run_control_burst_scenario(
     }
 
     let params = [
-        ParamId::FilterCutoff,
-        ParamId::FilterResonance,
-        ParamId::Osc1ShapeMod,
-        ParamId::EffectParam1,
-        ParamId::EffectParam2,
-        ParamId::OscMix,
-        ParamId::PanSpread,
-        ParamId::ProgramVolume,
+        ParamId::Filter(FilterParam::Cutoff),
+        ParamId::Filter(FilterParam::Resonance),
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+        ParamId::Effect(EffectParam::Param1),
+        ParamId::Effect(EffectParam::Param2),
+        ParamId::rev2(Rev2Param::Mix),
+        ParamId::Amp(AmpParam::PanSpread),
+        ParamId::Global(GlobalParam::ProgramVolume),
     ];
     let mut timing = RawTiming::new();
     let mut control_max = 0_u32;
@@ -871,15 +906,15 @@ fn run_adaptive_block(
 }
 
 fn configure_modulation_heavy(engine: &mut HardwareSynth) {
-    engine.set_param(ParamId::FilterCutoff, 1_200.0);
-    engine.set_param(ParamId::FilterResonance, 0.65);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 1_200.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 0.65);
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.set_param(ParamId::Osc2Enabled, 1.0);
-    engine.set_param(ParamId::OscMix, 0.5);
-    engine.set_param(ParamId::SubOscLevel, 0.2);
-    engine.set_param(ParamId::NoiseLevel, 0.15);
-    engine.set_param(ParamId::Lfo1Rate, 5.0);
-    engine.set_param(ParamId::Lfo1Depth, 0.8);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
+    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
+    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.15);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.8);
     engine.handle_control(ControlMessage::SetModulation {
         target: LayerTarget::Edit,
         route: ModRoute::Free(0),
@@ -892,24 +927,27 @@ fn configure_modulation_heavy(engine: &mut HardwareSynth) {
 
 fn configure_effect(engine: &mut HardwareSynth, effect: EffectType) {
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.set_param(ParamId::EffectEnabled, 1.0);
-    engine.set_param(ParamId::EffectType, effect.index() as f32);
-    engine.set_param(ParamId::EffectMix, 0.5);
-    engine.set_param(ParamId::EffectClockSync, 0.0);
-    engine.set_param(ParamId::EffectParam1, 0.5);
-    engine.set_param(ParamId::EffectParam2, 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::Enabled), 1.0);
+    engine.set_param(ParamId::Effect(EffectParam::Type), effect.index() as f32);
+    engine.set_param(ParamId::Effect(EffectParam::Mix), 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::ClockSync), 0.0);
+    engine.set_param(ParamId::Effect(EffectParam::Param1), 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::Param2), 0.5);
 }
 
 fn configure_worst_case(engine: &mut HardwareSynth) {
     configure_modulation_heavy(engine);
-    engine.set_param(ParamId::FilterCutoff, 440.0);
-    engine.set_param(ParamId::FilterResonance, 1.0);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 440.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 1.0);
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.set_param(ParamId::EffectEnabled, 1.0);
-    engine.set_param(ParamId::EffectType, EffectType::Reverb.index() as f32);
-    engine.set_param(ParamId::EffectMix, 0.5);
-    engine.set_param(ParamId::EffectParam1, 0.8);
-    engine.set_param(ParamId::EffectParam2, 0.6);
+    engine.set_param(ParamId::Effect(EffectParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::Effect(EffectParam::Type),
+        EffectType::Reverb.index() as f32,
+    );
+    engine.set_param(ParamId::Effect(EffectParam::Mix), 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::Param1), 0.8);
+    engine.set_param(ParamId::Effect(EffectParam::Param2), 0.6);
 }
 
 const RAW_HISTOGRAM_BINS: usize = 128;

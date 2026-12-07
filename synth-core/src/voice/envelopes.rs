@@ -1,5 +1,5 @@
 use crate::{
-    ParamId,
+    EnvId, EnvParam, ParamId,
     dsp::envelope::DadsrEnvelope,
     patch::{AmplifierParams, FilterParams},
     voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
@@ -39,16 +39,18 @@ impl VoiceEnvelopes {
 
     pub(crate) fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         match id {
-            ParamId::FilterEgDelay => self.filter.set_delay_seconds(value),
-            ParamId::FilterEgAttack => self.filter.set_attack_seconds(value),
-            ParamId::FilterEgDecay => self.filter.set_decay_seconds(value),
-            ParamId::FilterEgSustain => self.filter.set_sustain_level(value),
-            ParamId::FilterEgRelease => self.filter.set_release_seconds(value),
-            ParamId::AmpEgDelay => self.amp.set_delay_seconds(value),
-            ParamId::AmpEgAttack => self.amp.set_attack_seconds(value),
-            ParamId::AmpEgDecay => self.amp.set_decay_seconds(value),
-            ParamId::AmpEgSustain => self.amp.set_sustain_level(value),
-            ParamId::AmpEgRelease => self.amp.set_release_seconds(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Delay) => self.filter.set_delay_seconds(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Attack) => self.filter.set_attack_seconds(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Decay) => self.filter.set_decay_seconds(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Sustain) => self.filter.set_sustain_level(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Release) => {
+                self.filter.set_release_seconds(value)
+            }
+            ParamId::Env(EnvId::Amp, EnvParam::Delay) => self.amp.set_delay_seconds(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Attack) => self.amp.set_attack_seconds(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Decay) => self.amp.set_decay_seconds(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain) => self.amp.set_sustain_level(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Release) => self.amp.set_release_seconds(value),
             _ => return false,
         }
         true

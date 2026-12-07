@@ -1,5 +1,5 @@
 use crate::{
-    ParamId,
+    EnvId, EnvParam, FilterParam, ParamId,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterBankModulation, FilterBankTerms, FilterSettings,
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
@@ -52,12 +52,12 @@ impl FilterControl {
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         match id {
-            ParamId::FilterCutoff => self.set_cutoff(value),
-            ParamId::FilterResonance => self.set_resonance(value),
-            ParamId::FilterKeyTrack => self.set_key_track(value),
-            ParamId::FilterEnvAmount => self.set_env_amount(value),
-            ParamId::FilterVelocity => self.set_env_velocity_amount(value),
-            ParamId::FilterAudioMod => self.set_audio_mod(value),
+            ParamId::Filter(FilterParam::Cutoff) => self.set_cutoff(value),
+            ParamId::Filter(FilterParam::Resonance) => self.set_resonance(value),
+            ParamId::Filter(FilterParam::KeyTrack) => self.set_key_track(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Amount) => self.set_env_amount(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Velocity) => self.set_env_velocity_amount(value),
+            ParamId::Filter(FilterParam::AudioMod) => self.set_audio_mod(value),
             _ => return false,
         }
         true

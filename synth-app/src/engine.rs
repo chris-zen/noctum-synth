@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 
 use synth_core::{
-    ChordMemory, ControlMessage, LayerId, LayerMode, LayerPlaybackStatus, LayerTarget,
+    ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerPlaybackStatus, LayerTarget,
     MeasuredBankId, ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch,
     SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SourceEngineKind,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
@@ -391,7 +391,7 @@ impl SynthEngineControl {
             param,
             value,
         });
-        if param == ParamId::Bpm {
+        if param == ParamId::Global(GlobalParam::Bpm) {
             self.midi_output.set_master_bpm(value);
         }
         self.midi_output.send_param(layer, param, value);
@@ -968,7 +968,7 @@ pub fn rebind_audio_channels(bridge: &SynthEngineBridge) -> SynthEngineAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use synth_core::LayerPatch;
+    use synth_core::{FilterParam, LayerPatch};
 
     #[test]
     fn analysis_capture_flag_survives_audio_channel_rebind() {
@@ -1032,7 +1032,7 @@ mod tests {
         for value in 0..CONTROL_QUEUE_CAPACITY {
             bridge
                 .control
-                .set_param_audio_only(ParamId::FilterCutoff, value as f32);
+                .set_param_audio_only(ParamId::Filter(FilterParam::Cutoff), value as f32);
         }
 
         let control = bridge.control.clone();
@@ -1061,7 +1061,7 @@ mod tests {
         for value in 0..CONTROL_QUEUE_CAPACITY {
             bridge
                 .control
-                .set_param_audio_only(ParamId::FilterCutoff, value as f32);
+                .set_param_audio_only(ParamId::Filter(FilterParam::Cutoff), value as f32);
         }
 
         let control = bridge.control.clone();
@@ -1127,7 +1127,7 @@ mod tests {
         for value in 0..MIDI_UI_QUEUE_CAPACITY {
             bridge.control.send_midi_ui(MidiUiUpdate::Param {
                 target: LayerTarget::Edit,
-                param: ParamId::FilterCutoff,
+                param: ParamId::Filter(FilterParam::Cutoff),
                 value: value as f32,
             });
         }

@@ -130,7 +130,7 @@ pub fn message_to_controls(
 #[cfg(test)]
 mod tests {
     use synth_core::midi::rev2;
-    use synth_core::{ControlMessage, LayerId, LayerTarget, ParamId};
+    use synth_core::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId};
     use wmidi::MidiMessage;
 
     use super::{message_to_control, message_to_controls};
@@ -160,7 +160,7 @@ mod tests {
             command,
             Some(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             })
         ));

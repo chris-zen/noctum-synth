@@ -6,8 +6,9 @@
 ))]
 
 use synth_core::{
-    ControlMessage, LayerTarget, ModDestination, ModRoute, ModSource, ParamId, SynthEngine,
-    VOICE_PACKS,
+    AmpParam, AuxEnvParam, ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, LfoParam,
+    LfoSlot, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
+    SynthEngine, VOICE_PACKS, VoiceParam,
 };
 
 type Engine = SynthEngine<VOICE_PACKS, 4096>;
@@ -74,27 +75,27 @@ fn digest(samples: &[f32]) -> u64 {
 }
 
 const BASE: &[(ParamId, f32)] = &[
-    (ParamId::Osc1Enabled, 1.0),
-    (ParamId::Osc2Enabled, 1.0),
-    (ParamId::Osc1Waveform, 0.0),
-    (ParamId::Osc2Waveform, 3.0),
-    (ParamId::Osc2FineTune, 6.0),
-    (ParamId::OscMix, 0.4),
-    (ParamId::SubOscLevel, 0.2),
-    (ParamId::NoiseLevel, 0.05),
-    (ParamId::FilterCutoff, 1_800.0),
-    (ParamId::FilterResonance, 0.35),
-    (ParamId::AmpEgAttack, 0.01),
-    (ParamId::AmpEgDecay, 0.2),
-    (ParamId::AmpEgSustain, 0.6),
-    (ParamId::AmpEgRelease, 0.15),
+    (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0),
+    (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0),
+    (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform), 0.0),
+    (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform), 3.0),
+    (ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune), 6.0),
+    (ParamId::rev2(Rev2Param::Mix), 0.4),
+    (ParamId::rev2(Rev2Param::SubLevel), 0.2),
+    (ParamId::rev2(Rev2Param::NoiseLevel), 0.05),
+    (ParamId::Filter(FilterParam::Cutoff), 1_800.0),
+    (ParamId::Filter(FilterParam::Resonance), 0.35),
+    (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.01),
+    (ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.2),
+    (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.6),
+    (ParamId::Env(EnvId::Amp, EnvParam::Release), 0.15),
 ];
 
 macro_rules! params {
     ($($extra:expr),* $(,)?) => {{
         const EXTRA: &[(ParamId, f32)] = &[$($extra),*];
         const ALL: [(ParamId, f32); BASE.len() + EXTRA.len()] = {
-            let mut all = [(ParamId::Osc1Enabled, 0.0); BASE.len() + EXTRA.len()];
+            let mut all = [(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 0.0); BASE.len() + EXTRA.len()];
             let mut index = 0;
             while index < BASE.len() {
                 all[index] = BASE[index];
@@ -117,12 +118,12 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
             "filter envelope, key track and velocity",
             Scenario {
                 params: params![
-                    (ParamId::FilterEnvAmount, 0.7),
-                    (ParamId::FilterVelocity, 0.4),
-                    (ParamId::FilterKeyTrack, 1.0),
-                    (ParamId::FilterEgAttack, 0.02),
-                    (ParamId::FilterEgDecay, 0.3),
-                    (ParamId::FilterEgSustain, 0.3),
+                    (ParamId::Env(EnvId::Filter, EnvParam::Amount), 0.7),
+                    (ParamId::Env(EnvId::Filter, EnvParam::Velocity), 0.4),
+                    (ParamId::Filter(FilterParam::KeyTrack), 1.0),
+                    (ParamId::Env(EnvId::Filter, EnvParam::Attack), 0.02),
+                    (ParamId::Env(EnvId::Filter, EnvParam::Decay), 0.3),
+                    (ParamId::Env(EnvId::Filter, EnvParam::Sustain), 0.3),
                 ],
                 routes: &[],
                 lfo_destinations: &[],
@@ -132,8 +133,8 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
             "audio mod and resonance",
             Scenario {
                 params: params![
-                    (ParamId::FilterAudioMod, 0.45),
-                    (ParamId::FilterResonance, 0.8),
+                    (ParamId::Filter(FilterParam::AudioMod), 0.45),
+                    (ParamId::Filter(FilterParam::Resonance), 0.8),
                 ],
                 routes: &[],
                 lfo_destinations: &[],
@@ -142,25 +143,37 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
         (
             "lfo to cutoff single route",
             Scenario {
-                params: params![(ParamId::Lfo1Rate, 5.5), (ParamId::Lfo1Depth, 0.5)],
+                params: params![
+                    (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.5),
+                    (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.5)
+                ],
                 routes: &[],
-                lfo_destinations: &[(ParamId::Lfo1Destination, ModDestination::FilterCutoff)],
+                lfo_destinations: &[(
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
+                    ModDestination::FilterCutoff,
+                )],
             },
         ),
         (
             "lfo to pwm and pitch",
             Scenario {
                 params: params![
-                    (ParamId::Lfo1Rate, 3.0),
-                    (ParamId::Lfo1Depth, 0.4),
-                    (ParamId::Lfo2Rate, 6.5),
-                    (ParamId::Lfo2Depth, 0.2),
-                    (ParamId::Osc1Waveform, 3.0),
+                    (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 3.0),
+                    (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.4),
+                    (ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate), 6.5),
+                    (ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Depth), 0.2),
+                    (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform), 3.0),
                 ],
                 routes: &[],
                 lfo_destinations: &[
-                    (ParamId::Lfo1Destination, ModDestination::Osc1ShapeMod),
-                    (ParamId::Lfo2Destination, ModDestination::OscAllFrequency),
+                    (
+                        ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
+                        ModDestination::Osc1ShapeMod,
+                    ),
+                    (
+                        ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Destination),
+                        ModDestination::OscAllFrequency,
+                    ),
                 ],
             },
         ),
@@ -168,10 +181,10 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
             "matrix routes to vca pan resonance and cutoff",
             Scenario {
                 params: params![
-                    (ParamId::PanSpread, 0.6),
-                    (ParamId::Lfo3Rate, 2.0),
-                    (ParamId::Lfo3Depth, 0.7),
-                    (ParamId::AmpVelocity, 0.5),
+                    (ParamId::Amp(AmpParam::PanSpread), 0.6),
+                    (ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate), 2.0),
+                    (ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Depth), 0.7),
+                    (ParamId::Env(EnvId::Amp, EnvParam::Velocity), 0.5),
                 ],
                 routes: &[
                     (ModSource::Lfo3, ModDestination::Pan, 0.5),
@@ -186,26 +199,29 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
             "aux envelope to pitch and filter env time",
             Scenario {
                 params: params![
-                    (ParamId::AuxEgAmount, 0.5),
-                    (ParamId::AuxEgAttack, 0.05),
-                    (ParamId::AuxEgDecay, 0.3),
-                    (ParamId::AuxEgSustain, 0.2),
-                    (ParamId::FilterEnvAmount, 0.5),
+                    (ParamId::Env(EnvId::Aux, EnvParam::Amount), 0.5),
+                    (ParamId::Env(EnvId::Aux, EnvParam::Attack), 0.05),
+                    (ParamId::Env(EnvId::Aux, EnvParam::Decay), 0.3),
+                    (ParamId::Env(EnvId::Aux, EnvParam::Sustain), 0.2),
+                    (ParamId::Env(EnvId::Filter, EnvParam::Amount), 0.5),
                 ],
                 routes: &[(ModSource::Dc, ModDestination::Env3Attack, 0.4)],
-                lfo_destinations: &[(ParamId::AuxEgDestination, ModDestination::Osc2Frequency)],
+                lfo_destinations: &[(
+                    ParamId::AuxEnv(AuxEnvParam::Destination),
+                    ModDestination::Osc2Frequency,
+                )],
             },
         ),
         (
             "glide with key track and vca bias",
             Scenario {
                 params: params![
-                    (ParamId::GlideEnabled, 1.0),
-                    (ParamId::GlideMode, 0.0),
-                    (ParamId::Osc1Glide, 60.0),
-                    (ParamId::Osc2Glide, 60.0),
-                    (ParamId::FilterKeyTrack, 1.0),
-                    (ParamId::VcaInitialLevel, 0.1),
+                    (ParamId::Voice(VoiceParam::GlideEnabled), 1.0),
+                    (ParamId::Voice(VoiceParam::GlideMode), 0.0),
+                    (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide), 60.0),
+                    (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 60.0),
+                    (ParamId::Filter(FilterParam::KeyTrack), 1.0),
+                    (ParamId::Amp(AmpParam::Level), 0.1),
                 ],
                 routes: &[],
                 lfo_destinations: &[],

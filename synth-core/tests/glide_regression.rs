@@ -5,7 +5,10 @@
     not(feature = "oscillator-polyblep")
 ))]
 
-use synth_core::{ControlMessage, ParamId, SynthEngine, VOICE_PACKS};
+use synth_core::{
+    ControlMessage, EnvId, EnvParam, FilterParam, OscParam, OscSlot, ParamId, Rev2Param,
+    SourceParam, SynthEngine, VOICE_PACKS, VoiceParam,
+};
 
 type Engine = SynthEngine<VOICE_PACKS, 4096>;
 
@@ -15,20 +18,50 @@ struct Scenario {
 }
 
 const BASE: &[(ParamId, f32)] = &[
-    (ParamId::Osc1Enabled, 1.0),
-    (ParamId::Osc2Enabled, 1.0),
-    (ParamId::Osc1Waveform, 0.0),
-    (ParamId::Osc2Waveform, 0.0),
-    (ParamId::Osc2FineTune, 4.0),
-    (ParamId::OscMix, 0.5),
-    (ParamId::FilterCutoff, 1_500.0),
-    (ParamId::FilterResonance, 0.3),
-    (ParamId::FilterKeyTrack, 1.0),
-    (ParamId::FilterEnvAmount, 0.4),
-    (ParamId::AmpEgAttack, 0.005),
-    (ParamId::AmpEgSustain, 0.8),
-    (ParamId::AmpEgRelease, 0.1),
-    (ParamId::GlideEnabled, 1.0),
+    (
+        ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+            OscSlot::Osc1,
+            OscParam::Enabled,
+        ))),
+        1.0,
+    ),
+    (
+        ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+            OscSlot::Osc2,
+            OscParam::Enabled,
+        ))),
+        1.0,
+    ),
+    (
+        ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+            OscSlot::Osc1,
+            OscParam::Waveform,
+        ))),
+        0.0,
+    ),
+    (
+        ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+            OscSlot::Osc2,
+            OscParam::Waveform,
+        ))),
+        0.0,
+    ),
+    (
+        ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+            OscSlot::Osc2,
+            OscParam::FineTune,
+        ))),
+        4.0,
+    ),
+    (ParamId::Source(SourceParam::Rev2(Rev2Param::Mix)), 0.5),
+    (ParamId::Filter(FilterParam::Cutoff), 1_500.0),
+    (ParamId::Filter(FilterParam::Resonance), 0.3),
+    (ParamId::Filter(FilterParam::KeyTrack), 1.0),
+    (ParamId::Env(EnvId::Filter, EnvParam::Amount), 0.4),
+    (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.005),
+    (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.8),
+    (ParamId::Env(EnvId::Amp, EnvParam::Release), 0.1),
+    (ParamId::Voice(VoiceParam::GlideEnabled), 1.0),
 ];
 
 fn scenarios() -> Vec<Scenario> {
@@ -36,54 +69,138 @@ fn scenarios() -> Vec<Scenario> {
         Scenario {
             name: "fixed rate glide on both oscillators",
             params: &[
-                (ParamId::GlideMode, 0.0),
-                (ParamId::Osc1Glide, 0.55),
-                (ParamId::Osc2Glide, 0.55),
+                (ParamId::Voice(VoiceParam::GlideMode), 0.0),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::Glide,
+                    ))),
+                    0.55,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc2,
+                        OscParam::Glide,
+                    ))),
+                    0.55,
+                ),
             ],
         },
         Scenario {
             name: "fixed time glide with different amounts",
             params: &[
-                (ParamId::GlideMode, 2.0),
-                (ParamId::Osc1Glide, 0.35),
-                (ParamId::Osc2Glide, 0.9),
+                (ParamId::Voice(VoiceParam::GlideMode), 2.0),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::Glide,
+                    ))),
+                    0.35,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc2,
+                        OscParam::Glide,
+                    ))),
+                    0.9,
+                ),
             ],
         },
         Scenario {
             name: "auto glide with osc 1 keyboard off",
             params: &[
-                (ParamId::GlideMode, 1.0),
-                (ParamId::Osc1Glide, 0.7),
-                (ParamId::Osc2Glide, 0.7),
-                (ParamId::Osc1KeyboardOn, 0.0),
+                (ParamId::Voice(VoiceParam::GlideMode), 1.0),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::Glide,
+                    ))),
+                    0.7,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc2,
+                        OscParam::Glide,
+                    ))),
+                    0.7,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::KeyTrack,
+                    ))),
+                    0.0,
+                ),
             ],
         },
         Scenario {
             name: "osc 2 keyboard off with osc 1 glide only",
             params: &[
-                (ParamId::GlideMode, 3.0),
-                (ParamId::Osc1Glide, 0.8),
-                (ParamId::Osc2Glide, 0.0),
-                (ParamId::Osc2KeyboardOn, 0.0),
+                (ParamId::Voice(VoiceParam::GlideMode), 3.0),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::Glide,
+                    ))),
+                    0.8,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc2,
+                        OscParam::Glide,
+                    ))),
+                    0.0,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc2,
+                        OscParam::KeyTrack,
+                    ))),
+                    0.0,
+                ),
             ],
         },
         Scenario {
             name: "unison detune with glide",
             params: &[
-                (ParamId::GlideMode, 0.0),
-                (ParamId::Osc1Glide, 0.5),
-                (ParamId::Osc2Glide, 0.5),
-                (ParamId::UnisonEnabled, 1.0),
-                (ParamId::UnisonDetune, 0.6),
+                (ParamId::Voice(VoiceParam::GlideMode), 0.0),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::Glide,
+                    ))),
+                    0.5,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc2,
+                        OscParam::Glide,
+                    ))),
+                    0.5,
+                ),
+                (ParamId::Voice(VoiceParam::UnisonEnabled), 1.0),
+                (ParamId::Voice(VoiceParam::UnisonDetune), 0.6),
             ],
         },
         Scenario {
             name: "last note priority with glide",
             params: &[
-                (ParamId::GlideMode, 2.0),
-                (ParamId::Osc1Glide, 0.6),
-                (ParamId::Osc2Glide, 0.6),
-                (ParamId::KeyMode, 4.0),
+                (ParamId::Voice(VoiceParam::GlideMode), 2.0),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::Glide,
+                    ))),
+                    0.6,
+                ),
+                (
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc2,
+                        OscParam::Glide,
+                    ))),
+                    0.6,
+                ),
+                (ParamId::Voice(VoiceParam::KeyMode), 4.0),
             ],
         },
     ]

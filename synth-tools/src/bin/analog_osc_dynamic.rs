@@ -8,8 +8,8 @@ use std::time::Instant;
 
 use serde::Serialize;
 use synth_core::{
-    GlideMode, MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, ParamId, SourceEngineKind,
-    SynthEngineWithMemory, VOICE_PACKS,
+    EnvId, EnvParam, GlideMode, MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, OscParam, OscSlot,
+    ParamId, Rev2Param, SourceEngineKind, SynthEngineWithMemory, VOICE_PACKS, VoiceParam,
     dsp::{FilterType, MeasuredBank, Waveform},
 };
 use synth_research::{
@@ -348,7 +348,7 @@ fn characterize_engine(
         if profile == "combined-one" {
             let time = block_index as f32 * ENGINE_BLOCK_FRAMES as f32 / sample_rate_hz;
             let shape = 0.475 + 0.475 * (std::f32::consts::TAU * 3.7 * time).sin();
-            engine.set_param(ParamId::Osc1ShapeMod, shape);
+            engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
             if block_index > 0 && block_index % 200 == 0 {
                 engine.note_off(current_note);
                 current_note = dynamic_notes[(block_index / 200) % dynamic_notes.len()];
@@ -388,29 +388,41 @@ fn characterize_engine(
 
 fn configure_engine(engine: &mut SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS>, profile: &str) {
     engine.set_filter_type(FilterType::PassThrough);
-    engine.set_param(ParamId::AmpEgAttack, 0.0);
-    engine.set_param(ParamId::AmpEgDecay, 0.0);
-    engine.set_param(ParamId::AmpEgSustain, 1.0);
-    engine.set_param(ParamId::AmpEgRelease, 0.0);
-    engine.set_param(ParamId::Osc1Enabled, 1.0);
-    engine.set_param(ParamId::Osc2Enabled, f32::from(profile == "combined-one"));
-    engine.set_param(ParamId::OscMix, 0.0);
-    engine.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
-    engine.set_param(ParamId::Osc2Waveform, Waveform::Saw.index() as f32);
-    engine.set_param(ParamId::Osc1ShapeMod, 0.35);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+        f32::from(profile == "combined-one"),
+    );
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        Waveform::Pulse.index() as f32,
+    );
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        Waveform::Saw.index() as f32,
+    );
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.35);
     if profile == "steady-four-slop" {
-        engine.set_param(ParamId::OscSlop, 1.0);
+        engine.set_param(ParamId::rev2(Rev2Param::Slop), 1.0);
     }
     if profile == "combined-one" {
-        engine.set_param(ParamId::Osc1FineTune, 17.0);
-        engine.set_param(ParamId::Osc2FineTune, -13.0);
-        engine.set_param(ParamId::Osc2Frequency, 48.0);
-        engine.set_param(ParamId::HardSync, 1.0);
-        engine.set_param(ParamId::OscSlop, 1.0);
-        engine.set_param(ParamId::Osc1Glide, 0.35);
-        engine.set_param(ParamId::Osc2Glide, 0.35);
-        engine.set_param(ParamId::GlideMode, GlideMode::FixedTime.index() as f32);
-        engine.set_param(ParamId::GlideEnabled, 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune), 17.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune), -13.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch), 48.0);
+        engine.set_param(ParamId::rev2(Rev2Param::HardSync), 1.0);
+        engine.set_param(ParamId::rev2(Rev2Param::Slop), 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide), 0.35);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 0.35);
+        engine.set_param(
+            ParamId::Voice(VoiceParam::GlideMode),
+            GlideMode::FixedTime.index() as f32,
+        );
+        engine.set_param(ParamId::Voice(VoiceParam::GlideEnabled), 1.0);
     }
 }
 

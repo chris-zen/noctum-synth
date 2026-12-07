@@ -252,7 +252,9 @@ mod tests {
         let default = LayerPatch::default();
         assert_eq!(
             patch.layer_a.filter.cutoff,
-            crate::ParamId::FilterCutoff.spec().max
+            crate::ParamId::Filter(crate::FilterParam::Cutoff)
+                .spec()
+                .max
         );
         assert_eq!(patch.layer_a.filter.resonance, 0.0);
         assert_eq!(
@@ -270,25 +272,31 @@ mod tests {
     #[test]
     fn validate_leaves_a_valid_patch_unchanged() {
         let mut patch = Patch::default();
-        patch.layer_a.set_param(crate::ParamId::FilterCutoff, 640.0);
-        patch.layer_a.set_param(crate::ParamId::ArpRange, 2.0);
-        patch.layer_b.set_param(crate::ParamId::FilterPoles, 0.0);
+        patch
+            .layer_a
+            .set_param(crate::ParamId::Filter(crate::FilterParam::Cutoff), 640.0);
+        patch
+            .layer_a
+            .set_param(crate::ParamId::Arp(crate::ArpParam::Range), 2.0);
+        patch
+            .layer_b
+            .set_param(crate::ParamId::Filter(crate::FilterParam::Poles), 0.0);
         let mut before = [[0.0; crate::PARAM_COUNT]; 2];
         patch
             .layer_a
-            .for_each_param(|id, value| before[0][id as usize] = value);
+            .for_each_param(|id, value| before[0][id.index()] = value);
         patch
             .layer_b
-            .for_each_param(|id, value| before[1][id as usize] = value);
+            .for_each_param(|id, value| before[1][id.index()] = value);
 
         patch.validate();
 
         patch
             .layer_a
-            .for_each_param(|id, value| assert_eq!(before[0][id as usize], value, "{id:?}"));
+            .for_each_param(|id, value| assert_eq!(before[0][id.index()], value, "{id:?}"));
         patch
             .layer_b
-            .for_each_param(|id, value| assert_eq!(before[1][id as usize], value, "{id:?}"));
+            .for_each_param(|id, value| assert_eq!(before[1][id.index()], value, "{id:?}"));
     }
 
     #[cfg(feature = "serde")]
@@ -306,11 +314,15 @@ mod tests {
 
         assert_eq!(
             patch.layer_a.filter.cutoff,
-            crate::ParamId::FilterCutoff.spec().max
+            crate::ParamId::Filter(crate::FilterParam::Cutoff)
+                .spec()
+                .max
         );
         assert_eq!(
             patch.layer_b.amplifier.eg_release,
-            crate::ParamId::AmpEgRelease.spec().min
+            crate::ParamId::Env(crate::EnvId::Amp, crate::EnvParam::Release)
+                .spec()
+                .min
         );
         let mut record = [0; crate::PATCH_RECORD_SIZE];
         assert_eq!(crate::PatchRecord::encode(&patch, &mut record), Ok(()));

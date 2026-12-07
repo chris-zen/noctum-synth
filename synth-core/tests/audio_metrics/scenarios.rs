@@ -5,7 +5,11 @@
 //! `random` marks scenarios whose sound depends on seeded random streams (noise,
 //! slop, sample-and-hold); those are compared statistically, not tightly.
 
-use synth_core::{ControlMessage, ModDestination, ParamId, SynthEngine, VOICE_PACKS};
+use synth_core::{
+    AmpParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam, LfoParam,
+    LfoSlot, ModDestination, OscParam, OscSlot, ParamId, Rev2Param, SynthEngine, VOICE_PACKS,
+    VoiceParam,
+};
 
 use crate::metrics::SAMPLE_RATE;
 
@@ -83,17 +87,29 @@ pub fn render(scenario: &Scenario) -> Vec<f32> {
 pub fn all() -> Vec<Scenario> {
     let mut scenarios = vec![
         single_note("saw_note", 0.0, vec![]),
-        single_note("sawtri_note", 1.0, vec![(ParamId::Osc1ShapeMod, 0.5)]),
+        single_note(
+            "sawtri_note",
+            1.0,
+            vec![(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.5)],
+        ),
         single_note("triangle_note", 2.0, vec![]),
-        single_note("pulse_note", 3.0, vec![(ParamId::Osc1ShapeMod, 0.3)]),
-        chord("chord_full_poly", 16, vec![(ParamId::PanSpread, 1.0)]),
+        single_note(
+            "pulse_note",
+            3.0,
+            vec![(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.3)],
+        ),
+        chord(
+            "chord_full_poly",
+            16,
+            vec![(ParamId::Amp(AmpParam::PanSpread), 1.0)],
+        ),
         chord(
             "chord_unison",
             4,
             vec![
-                (ParamId::UnisonEnabled, 1.0),
-                (ParamId::UnisonMode, 3.0),
-                (ParamId::UnisonDetune, 0.4),
+                (ParamId::Voice(VoiceParam::UnisonEnabled), 1.0),
+                (ParamId::Voice(VoiceParam::UnisonMode), 3.0),
+                (ParamId::Voice(VoiceParam::UnisonDetune), 0.4),
             ],
         ),
         Scenario {
@@ -101,14 +117,14 @@ pub fn all() -> Vec<Scenario> {
             random: false,
             frames: 28_800,
             setup: vec![
-                (ParamId::FilterCutoff, 300.0),
-                (ParamId::FilterResonance, 0.6),
+                (ParamId::Filter(FilterParam::Cutoff), 300.0),
+                (ParamId::Filter(FilterParam::Resonance), 0.6),
             ],
             events: vec![
                 note_on(0, 48),
-                param(6_000, ParamId::FilterCutoff, 900.0),
-                param(12_000, ParamId::FilterCutoff, 2_500.0),
-                param(18_000, ParamId::FilterCutoff, 7_000.0),
+                param(6_000, ParamId::Filter(FilterParam::Cutoff), 900.0),
+                param(12_000, ParamId::Filter(FilterParam::Cutoff), 2_500.0),
+                param(18_000, ParamId::Filter(FilterParam::Cutoff), 7_000.0),
                 note_off(24_000, 48),
             ],
         },
@@ -117,10 +133,10 @@ pub fn all() -> Vec<Scenario> {
             random: false,
             frames: 24_000,
             setup: vec![
-                (ParamId::FilterCutoff, 1_200.0),
-                (ParamId::FilterResonance, 1.0),
-                (ParamId::FilterKeyTrack, 1.0),
-                (ParamId::Osc1Level, 0.05),
+                (ParamId::Filter(FilterParam::Cutoff), 1_200.0),
+                (ParamId::Filter(FilterParam::Resonance), 1.0),
+                (ParamId::Filter(FilterParam::KeyTrack), 1.0),
+                (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Level), 0.05),
             ],
             events: vec![note_on(0, 60), note_off(18_000, 60)],
         },
@@ -129,10 +145,10 @@ pub fn all() -> Vec<Scenario> {
             random: false,
             frames: 36_000,
             setup: vec![
-                (ParamId::AmpEgAttack, 0.12),
-                (ParamId::AmpEgDecay, 0.2),
-                (ParamId::AmpEgSustain, 0.4),
-                (ParamId::AmpEgRelease, 0.25),
+                (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.12),
+                (ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.2),
+                (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.4),
+                (ParamId::Env(EnvId::Amp, EnvParam::Release), 0.25),
             ],
             events: vec![note_on(0, 55), note_off(20_000, 55)],
         },
@@ -141,11 +157,11 @@ pub fn all() -> Vec<Scenario> {
             random: false,
             frames: 24_000,
             setup: vec![
-                (ParamId::Lfo1Rate, 5.0),
-                (ParamId::Lfo1Depth, 0.3),
-                (ParamId::Lfo1Waveform, 0.0),
+                (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0),
+                (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.3),
+                (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform), 0.0),
                 (
-                    ParamId::Lfo1Destination,
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
                     ModDestination::OscAllFrequency.index() as f32,
                 ),
             ],
@@ -156,13 +172,13 @@ pub fn all() -> Vec<Scenario> {
             random: true,
             frames: 48_000,
             setup: vec![
-                (ParamId::FilterCutoff, 1_500.0),
-                (ParamId::FilterResonance, 0.4),
-                (ParamId::Lfo1Rate, 12.0),
-                (ParamId::Lfo1Depth, 0.8),
-                (ParamId::Lfo1Waveform, 4.0),
+                (ParamId::Filter(FilterParam::Cutoff), 1_500.0),
+                (ParamId::Filter(FilterParam::Resonance), 0.4),
+                (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 12.0),
+                (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.8),
+                (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform), 4.0),
                 (
-                    ParamId::Lfo1Destination,
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
                     ModDestination::FilterCutoff.index() as f32,
                 ),
             ],
@@ -173,9 +189,9 @@ pub fn all() -> Vec<Scenario> {
             random: true,
             frames: 48_000,
             setup: vec![
-                (ParamId::Osc1Level, 0.0),
-                (ParamId::NoiseLevel, 1.0),
-                (ParamId::FilterCutoff, 6_000.0),
+                (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Level), 0.0),
+                (ParamId::rev2(Rev2Param::NoiseLevel), 1.0),
+                (ParamId::Filter(FilterParam::Cutoff), 6_000.0),
             ],
             events: chord_events(16, 40_000),
         },
@@ -184,9 +200,9 @@ pub fn all() -> Vec<Scenario> {
             random: true,
             frames: 48_000,
             setup: vec![
-                (ParamId::OscSlop, 1.0),
-                (ParamId::Osc2Enabled, 1.0),
-                (ParamId::OscMix, 0.5),
+                (ParamId::rev2(Rev2Param::Slop), 1.0),
+                (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0),
+                (ParamId::rev2(Rev2Param::Mix), 0.5),
             ],
             events: chord_events(16, 40_000),
         },
@@ -198,27 +214,30 @@ pub fn all() -> Vec<Scenario> {
 /// Plain, repeatable starting patch: one oscillator, no randomness, no effects.
 fn base_setup() -> Vec<(ParamId, f32)> {
     vec![
-        (ParamId::EffectEnabled, 0.0),
-        (ParamId::OscSlop, 0.0),
-        (ParamId::AnalogDrift, 0.0),
-        (ParamId::NoiseLevel, 0.0),
-        (ParamId::SubOscLevel, 0.0),
-        (ParamId::Osc1Waveform, 0.0),
-        (ParamId::Osc2Enabled, 0.0),
-        (ParamId::OscMix, 0.0),
-        (ParamId::FilterCutoff, 4_000.0),
-        (ParamId::FilterResonance, 0.0),
-        (ParamId::AmpEgAttack, 0.005),
-        (ParamId::AmpEgDecay, 0.1),
-        (ParamId::AmpEgSustain, 0.8),
-        (ParamId::AmpEgRelease, 0.1),
-        (ParamId::UnisonEnabled, 0.0),
-        (ParamId::ProgramVolume, 0.8),
+        (ParamId::Effect(EffectParam::Enabled), 0.0),
+        (ParamId::rev2(Rev2Param::Slop), 0.0),
+        (ParamId::Voice(VoiceParam::AnalogDrift), 0.0),
+        (ParamId::rev2(Rev2Param::NoiseLevel), 0.0),
+        (ParamId::rev2(Rev2Param::SubLevel), 0.0),
+        (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform), 0.0),
+        (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0),
+        (ParamId::rev2(Rev2Param::Mix), 0.0),
+        (ParamId::Filter(FilterParam::Cutoff), 4_000.0),
+        (ParamId::Filter(FilterParam::Resonance), 0.0),
+        (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.005),
+        (ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.1),
+        (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.8),
+        (ParamId::Env(EnvId::Amp, EnvParam::Release), 0.1),
+        (ParamId::Voice(VoiceParam::UnisonEnabled), 0.0),
+        (ParamId::Global(GlobalParam::ProgramVolume), 0.8),
     ]
 }
 
 fn single_note(name: &'static str, waveform: f32, extra: Vec<(ParamId, f32)>) -> Scenario {
-    let mut setup = vec![(ParamId::Osc1Waveform, waveform)];
+    let mut setup = vec![(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        waveform,
+    )];
     setup.extend(extra);
     Scenario {
         name,

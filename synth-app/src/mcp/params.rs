@@ -340,7 +340,8 @@ mod tests {
     use serde_json::{Map, Value, json};
 
     use synth_core::{
-        DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource, ParamGroup, ParamId,
+        ArpParam, DedicatedModSource, FilterParam, LayerPatch, ModDestination, ModRoute, ModSource,
+        ParamGroup, ParamId,
     };
 
     use crate::mcp::params::{
@@ -382,7 +383,7 @@ mod tests {
     #[test]
     fn numbers_are_clamped_and_reported() {
         let parsed = parse_param("filter_resonance", &json!(1.5)).unwrap();
-        assert_eq!(parsed.id, ParamId::FilterResonance);
+        assert_eq!(parsed.id, ParamId::Filter(FilterParam::Resonance));
         assert_eq!(parsed.value, 1.0);
         assert!(parsed.clamped);
 
@@ -445,10 +446,16 @@ mod tests {
 
     #[test]
     fn display_uses_labels_bools_and_rounding() {
-        assert_eq!(display_value(ParamId::ArpMode.spec(), 4.0), json!("Random"));
-        assert_eq!(display_value(ParamId::ArpHold.spec(), 1.0), json!(true));
         assert_eq!(
-            display_value(ParamId::FilterCutoff.spec(), 1234.5678),
+            display_value(ParamId::Arp(ArpParam::Mode).spec(), 4.0),
+            json!("Random")
+        );
+        assert_eq!(
+            display_value(ParamId::Arp(ArpParam::Hold).spec(), 1.0),
+            json!(true)
+        );
+        assert_eq!(
+            display_value(ParamId::Filter(FilterParam::Cutoff).spec(), 1234.5678),
             json!(1234.6)
         );
         assert_eq!(round_sig(0.000123456), 0.00012346);
@@ -457,8 +464,8 @@ mod tests {
     #[test]
     fn layer_params_round_trip_through_parse() {
         let mut layer = LayerPatch::default();
-        layer.set_param(ParamId::FilterCutoff, 640.0);
-        layer.set_param(ParamId::ArpMode, 3.0);
+        layer.set_param(ParamId::Filter(FilterParam::Cutoff), 640.0);
+        layer.set_param(ParamId::Arp(ArpParam::Mode), 3.0);
         let values = layer_params(&layer, None);
         let mut restored = LayerPatch::default();
         for parsed in parse_params(&values).unwrap() {

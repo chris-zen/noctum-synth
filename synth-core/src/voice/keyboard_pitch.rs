@@ -1,5 +1,5 @@
 use crate::{
-    GlideMode, ParamId,
+    GlideMode, OscParam, ParamId, Rev2Param, SourceParam, VoiceParam,
     math::F32,
     patch::LayerPatch,
     voice::block_layout::{VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
@@ -84,12 +84,16 @@ impl KeyboardPitch {
 
     pub(crate) fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         match id {
-            ParamId::Osc1KeyboardOn => self.set_keyboard_on(0, value >= 0.5),
-            ParamId::Osc2KeyboardOn => self.set_keyboard_on(1, value >= 0.5),
-            ParamId::Osc1Glide => self.set_amount(0, value),
-            ParamId::Osc2Glide => self.set_amount(1, value),
-            ParamId::GlideMode => self.set_mode(GlideMode::from_index(value as usize)),
-            ParamId::GlideEnabled => self.set_enabled(value >= 0.5),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(slot, OscParam::KeyTrack))) => {
+                self.set_keyboard_on(slot.index(), value >= 0.5)
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(slot, OscParam::Glide))) => {
+                self.set_amount(slot.index(), value)
+            }
+            ParamId::Voice(VoiceParam::GlideMode) => {
+                self.set_mode(GlideMode::from_index(value as usize))
+            }
+            ParamId::Voice(VoiceParam::GlideEnabled) => self.set_enabled(value >= 0.5),
             _ => return false,
         }
         true

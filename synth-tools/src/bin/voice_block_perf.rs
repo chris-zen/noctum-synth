@@ -2,8 +2,8 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use synth_core::{
-    ControlClock, LayerPatch, ModDestination, ParamId, PerformanceModulation, SourceEngineKind,
-    VoiceBlock, voice::PatchModulation,
+    ControlClock, LayerPatch, ModDestination, OscParam, OscSlot, ParamId, PerformanceModulation,
+    Rev2Param, SourceEngineKind, VoiceBlock, voice::PatchModulation,
 };
 
 const SAMPLE_RATE: f32 = 44_100.0;
@@ -120,9 +120,15 @@ fn modulation_heavy_block() -> BenchVoice {
     bench.block.set_filter_env_amount(0.5);
     bench.block.set_filter_velocity(0.5);
     bench.block.set_filter_audio_mod(0.35);
-    bench.block.set_param(ParamId::Osc2Enabled, 1.0);
-    bench.block.set_param(ParamId::NoiseLevel, 0.15);
-    bench.block.set_param(ParamId::SubOscLevel, 0.2);
+    bench
+        .block
+        .set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    bench
+        .block
+        .set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.15);
+    bench
+        .block
+        .set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
     bench.block.set_pan_spread(1.0);
     bench.block.set_lfo_rate_hz(0, 0.9);
     bench.block.set_lfo_depth(0, 0.7);

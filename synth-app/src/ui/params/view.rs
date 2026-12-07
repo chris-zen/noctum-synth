@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::{LayerId, LayerPlaybackStatus, ParamId, Patch, dsp::FilterType};
+use synth_core::{LayerId, LayerPlaybackStatus, ParamId, Patch, VoiceParam, dsp::FilterType};
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
@@ -222,7 +222,7 @@ pub fn show(
                                                     &mut layer.pitch_bend_range,
                                                     0.0..=12.0,
                                                     2.0,
-                                                    ParamId::PitchBendRange,
+                                                    ParamId::Voice(VoiceParam::PitchBendRange),
                                                     engine,
                                                 );
                                             });

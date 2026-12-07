@@ -1,5 +1,5 @@
 use crate::{
-    ParamId,
+    AmpParam, ParamId,
     math::{WideF32, vector::Vectorised},
     patch::PanModMode,
     voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
@@ -30,8 +30,8 @@ impl Pan {
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         match id {
-            ParamId::PanSpread => self.set_spread(value),
-            ParamId::PanModMode => self.set_mod_mode(PanModMode::from_param(value)),
+            ParamId::Amp(AmpParam::PanSpread) => self.set_spread(value),
+            ParamId::Amp(AmpParam::PanModMode) => self.set_mod_mode(PanModMode::from_param(value)),
             _ => return false,
         }
         true

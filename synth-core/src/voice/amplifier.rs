@@ -1,5 +1,5 @@
 use crate::{
-    ParamId,
+    AmpParam, EnvId, EnvParam, ParamId,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS,
         parameter_smoother::{ParameterSmoother, WideParameterSmoother},
@@ -49,9 +49,9 @@ impl Amplifier {
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         match id {
-            ParamId::VcaInitialLevel => self.set_initial_level(value),
-            ParamId::AmpEnvAmount => self.set_env_amount(value),
-            ParamId::AmpVelocity => self.set_velocity_amount(value),
+            ParamId::Amp(AmpParam::Level) => self.set_initial_level(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Amount) => self.set_env_amount(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity) => self.set_velocity_amount(value),
             _ => return false,
         }
         true

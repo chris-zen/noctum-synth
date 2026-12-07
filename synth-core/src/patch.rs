@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    LayerSequence, ParamId,
+    AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
+    LayerSequence, LfoParam, LfoSlot, OscParam, OscSlot, ParamId, Rev2Param, SequencerParam,
+    SourceParam, VoiceParam,
     dsp::{
         LfoWaveform, MIN_LFO_RATE_HZ,
         envelope::{
@@ -1327,9 +1329,9 @@ impl LayerPatch {
     /// amounts become zero and the sequences are normalised.
     pub fn validate(&mut self) {
         let mut values = [0.0; crate::PARAM_COUNT];
-        self.for_each_param(|id, value| values[id as usize] = value);
+        self.for_each_param(|id, value| values[id.index()] = value);
         for id in ParamId::ALL {
-            let value = values[id as usize];
+            let value = values[id.index()];
             self.set_param(
                 id,
                 if value.is_nan() {
@@ -1352,154 +1354,215 @@ impl LayerPatch {
         let s = Self::bool_f32;
         let wi = Self::lfo_waveform_index;
 
-        f(ParamId::Osc1Waveform, self.osc1.waveform as f32);
-        f(ParamId::Osc1Enabled, s(self.osc1.enabled));
-        f(ParamId::Osc1Frequency, self.osc1.frequency);
-        f(ParamId::Osc1FineTune, self.osc1.fine_tune);
-        f(ParamId::Osc1ShapeMod, self.osc1.shape_mod);
-        f(ParamId::Osc1Level, self.osc1.level);
-        f(ParamId::Osc1NoteReset, s(self.osc1.note_reset));
-        f(ParamId::Osc1KeyboardOn, s(self.osc1.keyboard_on));
-        f(ParamId::Osc1Glide, self.osc1.glide);
-
-        f(ParamId::Osc2Waveform, self.osc2.waveform as f32);
-        f(ParamId::Osc2Enabled, s(self.osc2.enabled));
-        f(ParamId::Osc2Frequency, self.osc2.frequency);
-        f(ParamId::Osc2FineTune, self.osc2.fine_tune);
-        f(ParamId::Osc2ShapeMod, self.osc2.shape_mod);
-        f(ParamId::Osc2Level, self.osc2.level);
-        f(ParamId::Osc2NoteReset, s(self.osc2.note_reset));
-        f(ParamId::Osc2KeyboardOn, s(self.osc2.keyboard_on));
-        f(ParamId::Osc2Glide, self.osc2.glide);
-
-        f(ParamId::OscMix, self.osc_mix);
-        f(ParamId::SubOscLevel, self.sub_osc_level);
-        f(ParamId::NoiseLevel, self.noise_level);
-        f(ParamId::HardSync, s(self.hard_sync));
-        f(ParamId::OscSlop, self.osc_slop);
-        f(ParamId::GlideMode, self.glide_mode.index() as f32);
-        f(ParamId::GlideEnabled, s(self.glide_enabled));
-        f(ParamId::PitchBendRange, self.pitch_bend_range);
-        f(ParamId::KeyMode, self.key_mode.index() as f32);
-        f(ParamId::UnisonEnabled, s(self.unison_enabled));
-        f(ParamId::UnisonMode, self.unison_mode.index() as f32);
-        f(ParamId::UnisonDetune, self.unison_detune);
-        f(ParamId::Bpm, self.bpm);
-        f(ParamId::ClockDivide, self.clock_divide.index() as f32);
-
-        f(ParamId::FilterCutoff, self.filter.cutoff);
-        f(ParamId::FilterResonance, self.filter.resonance);
-        f(
-            ParamId::FilterPoles,
-            if self.filter.poles <= 2 { 0.0 } else { 1.0 },
-        );
-        f(ParamId::FilterKeyTrack, self.filter.key_track);
-        f(ParamId::FilterEnvAmount, self.filter.env_amount);
-        f(ParamId::FilterVelocity, self.filter.velocity);
-        f(ParamId::FilterAudioMod, self.filter.audio_mod);
-        f(ParamId::FilterEgDelay, self.filter.eg_delay);
-        f(ParamId::FilterEgAttack, self.filter.eg_attack);
-        f(ParamId::FilterEgDecay, self.filter.eg_decay);
-        f(ParamId::FilterEgSustain, self.filter.eg_sustain);
-        f(ParamId::FilterEgRelease, self.filter.eg_release);
-
-        f(ParamId::PanSpread, self.amplifier.pan_spread);
-        f(ParamId::PanModMode, self.amplifier.pan_mod_mode.as_param());
-        f(ParamId::VcaInitialLevel, self.amplifier.initial_level);
-        f(ParamId::AmpEnvAmount, self.amplifier.env_amount);
-        f(ParamId::AmpVelocity, self.amplifier.velocity);
-        f(ParamId::AmpEgDelay, self.amplifier.eg_delay);
-        f(ParamId::AmpEgAttack, self.amplifier.eg_attack);
-        f(ParamId::AmpEgDecay, self.amplifier.eg_decay);
-        f(ParamId::AmpEgSustain, self.amplifier.eg_sustain);
-        f(ParamId::AmpEgRelease, self.amplifier.eg_release);
-
-        f(
-            ParamId::AuxEgDestination,
-            self.aux_envelope.destination.index() as f32,
-        );
-        f(ParamId::AuxEgAmount, self.aux_envelope.amount);
-        f(ParamId::AuxEgVelocity, self.aux_envelope.velocity);
-        f(ParamId::AuxEgDelay, self.aux_envelope.delay);
-        f(ParamId::AuxEgAttack, self.aux_envelope.attack);
-        f(ParamId::AuxEgDecay, self.aux_envelope.decay);
-        f(ParamId::AuxEgSustain, self.aux_envelope.sustain);
-        f(ParamId::AuxEgRelease, self.aux_envelope.release);
-        f(ParamId::AuxEgLoop, s(self.aux_envelope.repeat));
-
-        let rate = [
-            ParamId::Lfo1Rate,
-            ParamId::Lfo2Rate,
-            ParamId::Lfo3Rate,
-            ParamId::Lfo4Rate,
-        ];
-        let depth = [
-            ParamId::Lfo1Depth,
-            ParamId::Lfo2Depth,
-            ParamId::Lfo3Depth,
-            ParamId::Lfo4Depth,
-        ];
-        let waveform = [
-            ParamId::Lfo1Waveform,
-            ParamId::Lfo2Waveform,
-            ParamId::Lfo3Waveform,
-            ParamId::Lfo4Waveform,
-        ];
-        let destination = [
-            ParamId::Lfo1Destination,
-            ParamId::Lfo2Destination,
-            ParamId::Lfo3Destination,
-            ParamId::Lfo4Destination,
-        ];
-        let clock = [
-            ParamId::Lfo1ClockSync,
-            ParamId::Lfo2ClockSync,
-            ParamId::Lfo3ClockSync,
-            ParamId::Lfo4ClockSync,
-        ];
-        let sync_division = [
-            ParamId::Lfo1SyncDivision,
-            ParamId::Lfo2SyncDivision,
-            ParamId::Lfo3SyncDivision,
-            ParamId::Lfo4SyncDivision,
-        ];
-        let key = [
-            ParamId::Lfo1KeySync,
-            ParamId::Lfo2KeySync,
-            ParamId::Lfo3KeySync,
-            ParamId::Lfo4KeySync,
-        ];
-
-        for i in 0..4 {
-            let lfo = &self.lfos[i];
-            f(rate[i], lfo.rate_hz);
-            f(depth[i], lfo.depth);
-            f(waveform[i], wi(lfo.waveform));
-            f(destination[i], lfo.destination.index() as f32);
-            f(clock[i], s(lfo.clock_sync));
-            f(sync_division[i], lfo.sync_division.index() as f32);
-            f(key[i], s(lfo.key_sync));
+        for (slot, osc) in [(OscSlot::Osc1, &self.osc1), (OscSlot::Osc2, &self.osc2)] {
+            let mut osc_param = |param, value| f(ParamId::rev2_osc(slot, param), value);
+            osc_param(OscParam::Waveform, osc.waveform as f32);
+            osc_param(OscParam::Enabled, s(osc.enabled));
+            osc_param(OscParam::Pitch, osc.frequency);
+            osc_param(OscParam::FineTune, osc.fine_tune);
+            osc_param(OscParam::Shape, osc.shape_mod);
+            osc_param(OscParam::Level, osc.level);
+            osc_param(OscParam::NoteReset, s(osc.note_reset));
+            osc_param(OscParam::KeyTrack, s(osc.keyboard_on));
+            osc_param(OscParam::Glide, osc.glide);
         }
 
-        f(ParamId::EffectEnabled, s(self.effects.enabled));
-        f(ParamId::EffectType, self.effects.effect_type.index() as f32);
-        f(ParamId::EffectMix, self.effects.mix);
-        f(ParamId::EffectClockSync, s(self.effects.clock_sync));
-        f(ParamId::EffectParam1, self.effects.param1);
-        f(ParamId::EffectParam2, self.effects.param2);
-
-        f(ParamId::ArpEnabled, s(self.arp.enabled));
-        f(ParamId::ArpMode, self.arp.mode.index() as f32);
-        f(ParamId::ArpRange, (self.arp.range.saturating_sub(1)) as f32);
+        f(ParamId::rev2(Rev2Param::Mix), self.osc_mix);
+        f(ParamId::rev2(Rev2Param::SubLevel), self.sub_osc_level);
+        f(ParamId::rev2(Rev2Param::NoiseLevel), self.noise_level);
+        f(ParamId::rev2(Rev2Param::HardSync), s(self.hard_sync));
+        f(ParamId::rev2(Rev2Param::Slop), self.osc_slop);
         f(
-            ParamId::ArpRepeats,
+            ParamId::Voice(VoiceParam::GlideMode),
+            self.glide_mode.index() as f32,
+        );
+        f(
+            ParamId::Voice(VoiceParam::GlideEnabled),
+            s(self.glide_enabled),
+        );
+        f(
+            ParamId::Voice(VoiceParam::PitchBendRange),
+            self.pitch_bend_range,
+        );
+        f(
+            ParamId::Voice(VoiceParam::KeyMode),
+            self.key_mode.index() as f32,
+        );
+        f(
+            ParamId::Voice(VoiceParam::UnisonEnabled),
+            s(self.unison_enabled),
+        );
+        f(
+            ParamId::Voice(VoiceParam::UnisonMode),
+            self.unison_mode.index() as f32,
+        );
+        f(ParamId::Voice(VoiceParam::UnisonDetune), self.unison_detune);
+        f(ParamId::Global(GlobalParam::Bpm), self.bpm);
+        f(
+            ParamId::Global(GlobalParam::ClockDivide),
+            self.clock_divide.index() as f32,
+        );
+
+        f(ParamId::Filter(FilterParam::Cutoff), self.filter.cutoff);
+        f(
+            ParamId::Filter(FilterParam::Resonance),
+            self.filter.resonance,
+        );
+        f(
+            ParamId::Filter(FilterParam::Poles),
+            if self.filter.poles <= 2 { 0.0 } else { 1.0 },
+        );
+        f(
+            ParamId::Filter(FilterParam::KeyTrack),
+            self.filter.key_track,
+        );
+        f(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            self.filter.env_amount,
+        );
+        f(
+            ParamId::Env(EnvId::Filter, EnvParam::Velocity),
+            self.filter.velocity,
+        );
+        f(
+            ParamId::Filter(FilterParam::AudioMod),
+            self.filter.audio_mod,
+        );
+        f(
+            ParamId::Env(EnvId::Filter, EnvParam::Delay),
+            self.filter.eg_delay,
+        );
+        f(
+            ParamId::Env(EnvId::Filter, EnvParam::Attack),
+            self.filter.eg_attack,
+        );
+        f(
+            ParamId::Env(EnvId::Filter, EnvParam::Decay),
+            self.filter.eg_decay,
+        );
+        f(
+            ParamId::Env(EnvId::Filter, EnvParam::Sustain),
+            self.filter.eg_sustain,
+        );
+        f(
+            ParamId::Env(EnvId::Filter, EnvParam::Release),
+            self.filter.eg_release,
+        );
+
+        f(ParamId::Amp(AmpParam::PanSpread), self.amplifier.pan_spread);
+        f(
+            ParamId::Amp(AmpParam::PanModMode),
+            self.amplifier.pan_mod_mode.as_param(),
+        );
+        f(ParamId::Amp(AmpParam::Level), self.amplifier.initial_level);
+        f(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            self.amplifier.env_amount,
+        );
+        f(
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            self.amplifier.velocity,
+        );
+        f(
+            ParamId::Env(EnvId::Amp, EnvParam::Delay),
+            self.amplifier.eg_delay,
+        );
+        f(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            self.amplifier.eg_attack,
+        );
+        f(
+            ParamId::Env(EnvId::Amp, EnvParam::Decay),
+            self.amplifier.eg_decay,
+        );
+        f(
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            self.amplifier.eg_sustain,
+        );
+        f(
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            self.amplifier.eg_release,
+        );
+
+        f(
+            ParamId::AuxEnv(AuxEnvParam::Destination),
+            self.aux_envelope.destination.index() as f32,
+        );
+        f(
+            ParamId::Env(EnvId::Aux, EnvParam::Amount),
+            self.aux_envelope.amount,
+        );
+        f(
+            ParamId::Env(EnvId::Aux, EnvParam::Velocity),
+            self.aux_envelope.velocity,
+        );
+        f(
+            ParamId::Env(EnvId::Aux, EnvParam::Delay),
+            self.aux_envelope.delay,
+        );
+        f(
+            ParamId::Env(EnvId::Aux, EnvParam::Attack),
+            self.aux_envelope.attack,
+        );
+        f(
+            ParamId::Env(EnvId::Aux, EnvParam::Decay),
+            self.aux_envelope.decay,
+        );
+        f(
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+            self.aux_envelope.sustain,
+        );
+        f(
+            ParamId::Env(EnvId::Aux, EnvParam::Release),
+            self.aux_envelope.release,
+        );
+        f(
+            ParamId::AuxEnv(AuxEnvParam::Loop),
+            s(self.aux_envelope.repeat),
+        );
+
+        for (slot, lfo) in LfoSlot::ALL.into_iter().zip(&self.lfos) {
+            let mut lfo_param = |param, value| f(ParamId::Lfo(slot, param), value);
+            lfo_param(LfoParam::Rate, lfo.rate_hz);
+            lfo_param(LfoParam::Depth, lfo.depth);
+            lfo_param(LfoParam::Waveform, wi(lfo.waveform));
+            lfo_param(LfoParam::Destination, lfo.destination.index() as f32);
+            lfo_param(LfoParam::ClockSync, s(lfo.clock_sync));
+            lfo_param(LfoParam::SyncDivision, lfo.sync_division.index() as f32);
+            lfo_param(LfoParam::KeySync, s(lfo.key_sync));
+        }
+
+        f(
+            ParamId::Effect(EffectParam::Enabled),
+            s(self.effects.enabled),
+        );
+        f(
+            ParamId::Effect(EffectParam::Type),
+            self.effects.effect_type.index() as f32,
+        );
+        f(ParamId::Effect(EffectParam::Mix), self.effects.mix);
+        f(
+            ParamId::Effect(EffectParam::ClockSync),
+            s(self.effects.clock_sync),
+        );
+        f(ParamId::Effect(EffectParam::Param1), self.effects.param1);
+        f(ParamId::Effect(EffectParam::Param2), self.effects.param2);
+
+        f(ParamId::Arp(ArpParam::Enabled), s(self.arp.enabled));
+        f(ParamId::Arp(ArpParam::Mode), self.arp.mode.index() as f32);
+        f(
+            ParamId::Arp(ArpParam::Range),
+            (self.arp.range.saturating_sub(1)) as f32,
+        );
+        f(
+            ParamId::Arp(ArpParam::Repeats),
             (self.arp.repeats.saturating_sub(1)) as f32,
         );
-        f(ParamId::ArpRelatch, s(self.arp.relatch));
-        f(ParamId::ArpHold, s(self.arp.hold));
-        f(ParamId::ArpBeatSync, s(self.arp.beat_sync));
+        f(ParamId::Arp(ArpParam::Relatch), s(self.arp.relatch));
+        f(ParamId::Arp(ArpParam::Hold), s(self.arp.hold));
+        f(ParamId::Arp(ArpParam::BeatSync), s(self.arp.beat_sync));
         f(
-            ParamId::ArpSustainMode,
+            ParamId::Arp(ArpParam::SustainMode),
             match self.arp.sustain_mode {
                 ArpSustainMode::ArpHold => 0.0,
                 ArpSustainMode::Sustain => 1.0,
@@ -1507,16 +1570,19 @@ impl LayerPatch {
             },
         );
         f(
-            ParamId::SequencerType,
+            ParamId::Sequencer(SequencerParam::Type),
             self.sequence.sequencer_type.index() as f32,
         );
         f(
-            ParamId::GatedSequencerMode,
+            ParamId::Sequencer(SequencerParam::GatedMode),
             self.sequence.gated_mode.index() as f32,
         );
 
-        f(ParamId::ProgramVolume, self.program_volume);
-        f(ParamId::AnalogDrift, self.osc_slop);
+        f(
+            ParamId::Global(GlobalParam::ProgramVolume),
+            self.program_volume,
+        );
+        f(ParamId::Voice(VoiceParam::AnalogDrift), self.osc_slop);
     }
 
     pub fn for_each_modulation(&self, mut f: impl FnMut(ModRoute, ModMatrixSlot)) {
@@ -1553,153 +1619,131 @@ impl LayerPatch {
         let value = id.spec().bound(value);
         let flag = value >= 0.5;
         match id {
-            ParamId::Osc1Waveform => self.osc1.waveform = value as u8,
-            ParamId::Osc1Enabled => self.osc1.enabled = flag,
-            ParamId::Osc1Frequency => self.osc1.frequency = value,
-            ParamId::Osc1FineTune => self.osc1.fine_tune = value,
-            ParamId::Osc1ShapeMod => self.osc1.shape_mod = value,
-            ParamId::Osc1Level => self.osc1.level = value,
-            ParamId::Osc1NoteReset => self.osc1.note_reset = flag,
-            ParamId::Osc1KeyboardOn => self.osc1.keyboard_on = flag,
-            ParamId::Osc1Glide => self.osc1.glide = value,
-            ParamId::Osc2Waveform => self.osc2.waveform = value as u8,
-            ParamId::Osc2Enabled => self.osc2.enabled = flag,
-            ParamId::Osc2Frequency => self.osc2.frequency = value,
-            ParamId::Osc2FineTune => self.osc2.fine_tune = value,
-            ParamId::Osc2ShapeMod => self.osc2.shape_mod = value,
-            ParamId::Osc2Level => self.osc2.level = value,
-            ParamId::Osc2NoteReset => self.osc2.note_reset = flag,
-            ParamId::Osc2KeyboardOn => self.osc2.keyboard_on = flag,
-            ParamId::Osc2Glide => self.osc2.glide = value,
-            ParamId::OscMix => self.osc_mix = value,
-            ParamId::SubOscLevel => self.sub_osc_level = value,
-            ParamId::NoiseLevel => self.noise_level = value,
-            ParamId::HardSync => self.hard_sync = flag,
-            ParamId::OscSlop | ParamId::AnalogDrift => self.osc_slop = value,
-            ParamId::GlideMode => self.glide_mode = GlideMode::from_index(value as usize),
-            ParamId::GlideEnabled => self.glide_enabled = flag,
-            ParamId::PitchBendRange => self.pitch_bend_range = value.clamp(0.0, 12.0),
-            ParamId::KeyMode => self.key_mode = KeyMode::from_index(value as usize),
-            ParamId::UnisonEnabled => self.unison_enabled = flag,
-            ParamId::UnisonMode => self.unison_mode = UnisonMode::from_index(value as usize),
-            ParamId::UnisonDetune => self.unison_detune = value.clamp(0.0, UNISON_DETUNE_MAX_CENTS),
-            ParamId::Bpm => self.bpm = value.clamp(30.0, 250.0),
-            ParamId::ClockDivide => self.clock_divide = ClockDivision::from_index(value as usize),
-            ParamId::FilterCutoff => self.filter.cutoff = value,
-            ParamId::FilterResonance => self.filter.resonance = value,
-            ParamId::FilterPoles => self.filter.poles = if flag { 4 } else { 2 },
-            ParamId::FilterKeyTrack => self.filter.key_track = value,
-            ParamId::FilterEnvAmount => self.filter.env_amount = value,
-            ParamId::FilterVelocity => self.filter.velocity = value,
-            ParamId::FilterAudioMod => self.filter.audio_mod = value,
-            ParamId::FilterEgDelay => self.filter.eg_delay = value,
-            ParamId::FilterEgAttack => self.filter.eg_attack = value,
-            ParamId::FilterEgDecay => self.filter.eg_decay = value,
-            ParamId::FilterEgSustain => self.filter.eg_sustain = value,
-            ParamId::FilterEgRelease => self.filter.eg_release = value,
-            ParamId::PanSpread => self.amplifier.pan_spread = value,
-            ParamId::PanModMode => self.amplifier.pan_mod_mode = PanModMode::from_param(value),
-            ParamId::VcaInitialLevel => self.amplifier.initial_level = value.clamp(0.0, 1.0),
-            ParamId::AmpEnvAmount => self.amplifier.env_amount = value,
-            ParamId::AmpVelocity => self.amplifier.velocity = value,
-            ParamId::AmpEgDelay => self.amplifier.eg_delay = value,
-            ParamId::AmpEgAttack => self.amplifier.eg_attack = value,
-            ParamId::AmpEgDecay => self.amplifier.eg_decay = value,
-            ParamId::AmpEgSustain => self.amplifier.eg_sustain = value,
-            ParamId::AmpEgRelease => self.amplifier.eg_release = value,
-            ParamId::AuxEgDestination => {
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(slot, param))) => {
+                let osc = match slot {
+                    OscSlot::Osc1 => &mut self.osc1,
+                    OscSlot::Osc2 => &mut self.osc2,
+                };
+                match param {
+                    OscParam::Waveform => osc.waveform = value as u8,
+                    OscParam::Enabled => osc.enabled = flag,
+                    OscParam::Pitch => osc.frequency = value,
+                    OscParam::FineTune => osc.fine_tune = value,
+                    OscParam::Shape => osc.shape_mod = value,
+                    OscParam::Level => osc.level = value,
+                    OscParam::NoteReset => osc.note_reset = flag,
+                    OscParam::KeyTrack => osc.keyboard_on = flag,
+                    OscParam::Glide => osc.glide = value,
+                }
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Mix)) => self.osc_mix = value,
+            ParamId::Source(SourceParam::Rev2(Rev2Param::SubLevel)) => self.sub_osc_level = value,
+            ParamId::Source(SourceParam::Rev2(Rev2Param::NoiseLevel)) => self.noise_level = value,
+            ParamId::Source(SourceParam::Rev2(Rev2Param::HardSync)) => self.hard_sync = flag,
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Slop))
+            | ParamId::Voice(VoiceParam::AnalogDrift) => self.osc_slop = value,
+            ParamId::Voice(VoiceParam::GlideMode) => {
+                self.glide_mode = GlideMode::from_index(value as usize)
+            }
+            ParamId::Voice(VoiceParam::GlideEnabled) => self.glide_enabled = flag,
+            ParamId::Voice(VoiceParam::PitchBendRange) => {
+                self.pitch_bend_range = value.clamp(0.0, 12.0)
+            }
+            ParamId::Voice(VoiceParam::KeyMode) => {
+                self.key_mode = KeyMode::from_index(value as usize)
+            }
+            ParamId::Voice(VoiceParam::UnisonEnabled) => self.unison_enabled = flag,
+            ParamId::Voice(VoiceParam::UnisonMode) => {
+                self.unison_mode = UnisonMode::from_index(value as usize)
+            }
+            ParamId::Voice(VoiceParam::UnisonDetune) => {
+                self.unison_detune = value.clamp(0.0, UNISON_DETUNE_MAX_CENTS)
+            }
+            ParamId::Global(GlobalParam::Bpm) => self.bpm = value.clamp(30.0, 250.0),
+            ParamId::Global(GlobalParam::ClockDivide) => {
+                self.clock_divide = ClockDivision::from_index(value as usize)
+            }
+            ParamId::Filter(FilterParam::Cutoff) => self.filter.cutoff = value,
+            ParamId::Filter(FilterParam::Resonance) => self.filter.resonance = value,
+            ParamId::Filter(FilterParam::Poles) => self.filter.poles = if flag { 4 } else { 2 },
+            ParamId::Filter(FilterParam::KeyTrack) => self.filter.key_track = value,
+            ParamId::Env(EnvId::Filter, EnvParam::Amount) => self.filter.env_amount = value,
+            ParamId::Env(EnvId::Filter, EnvParam::Velocity) => self.filter.velocity = value,
+            ParamId::Filter(FilterParam::AudioMod) => self.filter.audio_mod = value,
+            ParamId::Env(EnvId::Filter, EnvParam::Delay) => self.filter.eg_delay = value,
+            ParamId::Env(EnvId::Filter, EnvParam::Attack) => self.filter.eg_attack = value,
+            ParamId::Env(EnvId::Filter, EnvParam::Decay) => self.filter.eg_decay = value,
+            ParamId::Env(EnvId::Filter, EnvParam::Sustain) => self.filter.eg_sustain = value,
+            ParamId::Env(EnvId::Filter, EnvParam::Release) => self.filter.eg_release = value,
+            ParamId::Amp(AmpParam::PanSpread) => self.amplifier.pan_spread = value,
+            ParamId::Amp(AmpParam::PanModMode) => {
+                self.amplifier.pan_mod_mode = PanModMode::from_param(value)
+            }
+            ParamId::Amp(AmpParam::Level) => self.amplifier.initial_level = value.clamp(0.0, 1.0),
+            ParamId::Env(EnvId::Amp, EnvParam::Amount) => self.amplifier.env_amount = value,
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity) => self.amplifier.velocity = value,
+            ParamId::Env(EnvId::Amp, EnvParam::Delay) => self.amplifier.eg_delay = value,
+            ParamId::Env(EnvId::Amp, EnvParam::Attack) => self.amplifier.eg_attack = value,
+            ParamId::Env(EnvId::Amp, EnvParam::Decay) => self.amplifier.eg_decay = value,
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain) => self.amplifier.eg_sustain = value,
+            ParamId::Env(EnvId::Amp, EnvParam::Release) => self.amplifier.eg_release = value,
+            ParamId::AuxEnv(AuxEnvParam::Destination) => {
                 self.aux_envelope.destination = ModDestination::from_index(value as usize)
             }
-            ParamId::AuxEgAmount => self.aux_envelope.amount = value,
-            ParamId::AuxEgVelocity => self.aux_envelope.velocity = value,
-            ParamId::AuxEgDelay => self.aux_envelope.delay = value,
-            ParamId::AuxEgAttack => self.aux_envelope.attack = value,
-            ParamId::AuxEgDecay => self.aux_envelope.decay = value,
-            ParamId::AuxEgSustain => self.aux_envelope.sustain = value,
-            ParamId::AuxEgRelease => self.aux_envelope.release = value,
-            ParamId::AuxEgLoop => self.aux_envelope.repeat = flag,
-            ParamId::Lfo1Rate => self.lfos[0].rate_hz = value,
-            ParamId::Lfo1Depth => self.lfos[0].depth = value,
-            ParamId::Lfo1Waveform => {
-                self.lfos[0].waveform = LfoWaveform::from_index(value as usize)
+            ParamId::Env(EnvId::Aux, EnvParam::Amount) => self.aux_envelope.amount = value,
+            ParamId::Env(EnvId::Aux, EnvParam::Velocity) => self.aux_envelope.velocity = value,
+            ParamId::Env(EnvId::Aux, EnvParam::Delay) => self.aux_envelope.delay = value,
+            ParamId::Env(EnvId::Aux, EnvParam::Attack) => self.aux_envelope.attack = value,
+            ParamId::Env(EnvId::Aux, EnvParam::Decay) => self.aux_envelope.decay = value,
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain) => self.aux_envelope.sustain = value,
+            ParamId::Env(EnvId::Aux, EnvParam::Release) => self.aux_envelope.release = value,
+            ParamId::AuxEnv(AuxEnvParam::Loop) => self.aux_envelope.repeat = flag,
+            ParamId::Lfo(slot, param) => {
+                let lfo = &mut self.lfos[slot.index()];
+                match param {
+                    LfoParam::Rate => lfo.rate_hz = value,
+                    LfoParam::Depth => lfo.depth = value,
+                    LfoParam::Waveform => lfo.waveform = LfoWaveform::from_index(value as usize),
+                    LfoParam::Destination => {
+                        lfo.destination = ModDestination::from_index(value as usize)
+                    }
+                    LfoParam::ClockSync => lfo.clock_sync = flag,
+                    LfoParam::SyncDivision => {
+                        lfo.sync_division = LfoSyncDivision::from_index(value as usize)
+                    }
+                    LfoParam::KeySync => lfo.key_sync = flag,
+                }
             }
-            ParamId::Lfo1Destination => {
-                self.lfos[0].destination = ModDestination::from_index(value as usize)
-            }
-            ParamId::Lfo1ClockSync => self.lfos[0].clock_sync = flag,
-            ParamId::Lfo1SyncDivision => {
-                self.lfos[0].sync_division = LfoSyncDivision::from_index(value as usize)
-            }
-            ParamId::Lfo1KeySync => self.lfos[0].key_sync = flag,
-            ParamId::Lfo2Rate => self.lfos[1].rate_hz = value,
-            ParamId::Lfo2Depth => self.lfos[1].depth = value,
-            ParamId::Lfo2Waveform => {
-                self.lfos[1].waveform = LfoWaveform::from_index(value as usize)
-            }
-            ParamId::Lfo2Destination => {
-                self.lfos[1].destination = ModDestination::from_index(value as usize)
-            }
-            ParamId::Lfo2ClockSync => self.lfos[1].clock_sync = flag,
-            ParamId::Lfo2SyncDivision => {
-                self.lfos[1].sync_division = LfoSyncDivision::from_index(value as usize)
-            }
-            ParamId::Lfo2KeySync => self.lfos[1].key_sync = flag,
-            ParamId::Lfo3Rate => self.lfos[2].rate_hz = value,
-            ParamId::Lfo3Depth => self.lfos[2].depth = value,
-            ParamId::Lfo3Waveform => {
-                self.lfos[2].waveform = LfoWaveform::from_index(value as usize)
-            }
-            ParamId::Lfo3Destination => {
-                self.lfos[2].destination = ModDestination::from_index(value as usize)
-            }
-            ParamId::Lfo3ClockSync => self.lfos[2].clock_sync = flag,
-            ParamId::Lfo3SyncDivision => {
-                self.lfos[2].sync_division = LfoSyncDivision::from_index(value as usize)
-            }
-            ParamId::Lfo3KeySync => self.lfos[2].key_sync = flag,
-            ParamId::Lfo4Rate => self.lfos[3].rate_hz = value,
-            ParamId::Lfo4Depth => self.lfos[3].depth = value,
-            ParamId::Lfo4Waveform => {
-                self.lfos[3].waveform = LfoWaveform::from_index(value as usize)
-            }
-            ParamId::Lfo4Destination => {
-                self.lfos[3].destination = ModDestination::from_index(value as usize)
-            }
-            ParamId::Lfo4ClockSync => self.lfos[3].clock_sync = flag,
-            ParamId::Lfo4SyncDivision => {
-                self.lfos[3].sync_division = LfoSyncDivision::from_index(value as usize)
-            }
-            ParamId::Lfo4KeySync => self.lfos[3].key_sync = flag,
-            ParamId::EffectEnabled => self.effects.enabled = flag,
-            ParamId::EffectType => {
+            ParamId::Effect(EffectParam::Enabled) => self.effects.enabled = flag,
+            ParamId::Effect(EffectParam::Type) => {
                 self.effects.effect_type = EffectType::from_index(value as usize)
             }
-            ParamId::EffectMix => self.effects.mix = value,
-            ParamId::EffectClockSync => self.effects.clock_sync = flag,
-            ParamId::EffectParam1 => self.effects.param1 = value,
-            ParamId::EffectParam2 => self.effects.param2 = value,
-            ParamId::ProgramVolume => self.program_volume = value,
-            ParamId::ArpEnabled => self.arp.enabled = flag,
-            ParamId::ArpMode => self.arp.mode = ArpMode::from_index(value as usize),
-            ParamId::ArpRange => self.arp.range = (value as u8).clamp(0, 2) + 1,
-            ParamId::ArpRepeats => self.arp.repeats = (value as u8).clamp(0, 2) + 1,
-            ParamId::ArpRelatch => self.arp.relatch = flag,
-            ParamId::ArpHold => self.arp.hold = flag,
-            ParamId::ArpBeatSync => self.arp.beat_sync = flag,
-            ParamId::ArpSustainMode => {
+            ParamId::Effect(EffectParam::Mix) => self.effects.mix = value,
+            ParamId::Effect(EffectParam::ClockSync) => self.effects.clock_sync = flag,
+            ParamId::Effect(EffectParam::Param1) => self.effects.param1 = value,
+            ParamId::Effect(EffectParam::Param2) => self.effects.param2 = value,
+            ParamId::Global(GlobalParam::ProgramVolume) => self.program_volume = value,
+            ParamId::Arp(ArpParam::Enabled) => self.arp.enabled = flag,
+            ParamId::Arp(ArpParam::Mode) => self.arp.mode = ArpMode::from_index(value as usize),
+            ParamId::Arp(ArpParam::Range) => self.arp.range = (value as u8).clamp(0, 2) + 1,
+            ParamId::Arp(ArpParam::Repeats) => self.arp.repeats = (value as u8).clamp(0, 2) + 1,
+            ParamId::Arp(ArpParam::Relatch) => self.arp.relatch = flag,
+            ParamId::Arp(ArpParam::Hold) => self.arp.hold = flag,
+            ParamId::Arp(ArpParam::BeatSync) => self.arp.beat_sync = flag,
+            ParamId::Arp(ArpParam::SustainMode) => {
                 self.arp.sustain_mode = match value as usize {
                     0 => ArpSustainMode::ArpHold,
                     2 => ArpSustainMode::ArpHoldMom,
                     _ => ArpSustainMode::Sustain,
                 }
             }
-            ParamId::SequencerType => {
+            ParamId::Sequencer(SequencerParam::Type) => {
                 self.sequence.sequencer_type = crate::SequencerType::from_index(value as usize)
             }
-            ParamId::GatedSequencerMode => {
+            ParamId::Sequencer(SequencerParam::GatedMode) => {
                 self.sequence.gated_mode = crate::GatedSequencerMode::from_index(value as usize)
             }
-            ParamId::VcaDrive => {}
+            ParamId::Amp(AmpParam::Drive) => {}
         }
     }
 

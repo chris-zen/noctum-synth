@@ -1,7 +1,7 @@
 use eframe::egui;
 
 use synth_core::{
-    LayerPatch, ModDestination, ParamId,
+    AuxEnvParam, EnvId, EnvParam, LayerPatch, ModDestination, ParamId,
     dsp::envelope::{
         DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS,
         DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
@@ -41,7 +41,7 @@ pub(crate) fn auxiliary_envelope_module(
                         "Env Amt",
                         &mut layer.aux_envelope.amount,
                         0.0,
-                        ParamId::AuxEgAmount,
+                        ParamId::Env(EnvId::Aux, EnvParam::Amount),
                         engine,
                     );
                 });
@@ -52,7 +52,7 @@ pub(crate) fn auxiliary_envelope_module(
                         &mut layer.aux_envelope.velocity,
                         0.0..=1.0,
                         0.0,
-                        ParamId::AuxEgVelocity,
+                        ParamId::Env(EnvId::Aux, EnvParam::Velocity),
                         engine,
                     );
                 });
@@ -64,7 +64,7 @@ pub(crate) fn auxiliary_envelope_module(
                         &mut layer.aux_envelope.delay,
                         0.0..=5.0,
                         0.0,
-                        ParamId::AuxEgDelay,
+                        ParamId::Env(EnvId::Aux, EnvParam::Delay),
                         engine,
                     );
                 });
@@ -93,7 +93,7 @@ pub(crate) fn auxiliary_envelope_module(
                                     apply_param(
                                         layer,
                                         engine,
-                                        ParamId::AuxEgLoop,
+                                        ParamId::AuxEnv(AuxEnvParam::Loop),
                                         if layer.aux_envelope.repeat { 1.0 } else { 0.0 },
                                     );
                                 }
@@ -112,7 +112,7 @@ pub(crate) fn auxiliary_envelope_module(
                         &mut layer.aux_envelope.attack,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_ATTACK_SECONDS,
-                        ParamId::AuxEgAttack,
+                        ParamId::Env(EnvId::Aux, EnvParam::Attack),
                         engine,
                     );
                 });
@@ -124,7 +124,7 @@ pub(crate) fn auxiliary_envelope_module(
                         &mut layer.aux_envelope.decay,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_DECAY_SECONDS,
-                        ParamId::AuxEgDecay,
+                        ParamId::Env(EnvId::Aux, EnvParam::Decay),
                         engine,
                     );
                 });
@@ -135,7 +135,7 @@ pub(crate) fn auxiliary_envelope_module(
                         &mut layer.aux_envelope.sustain,
                         0.0..=1.0,
                         DEFAULT_SUSTAIN_LEVEL,
-                        ParamId::AuxEgSustain,
+                        ParamId::Env(EnvId::Aux, EnvParam::Sustain),
                         engine,
                     );
                 });
@@ -147,7 +147,7 @@ pub(crate) fn auxiliary_envelope_module(
                         &mut layer.aux_envelope.release,
                         MIN_TIME_SECONDS..=ENVELOPE_RELEASE_MAX_SECONDS,
                         DEFAULT_RELEASE_SECONDS,
-                        ParamId::AuxEgRelease,
+                        ParamId::Env(EnvId::Aux, EnvParam::Release),
                         engine,
                     );
                 });
@@ -178,7 +178,7 @@ fn aux_destination_cell(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &Synt
                             apply_param(
                                 layer,
                                 engine,
-                                ParamId::AuxEgDestination,
+                                ParamId::AuxEnv(AuxEnvParam::Destination),
                                 destination.index() as f32,
                             );
                             ui.close();

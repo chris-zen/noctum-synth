@@ -3,7 +3,8 @@
 use core::marker::PhantomData;
 
 use crate::{
-    ChordMemory, LayerId, LayerPatch, PanModMode, ParamId, PolyNote, SequencerType, UnisonMode,
+    AmpParam, ChordMemory, LayerId, LayerPatch, LfoParam, LfoSlot, PanModMode, ParamId, PolyNote,
+    SequencerParam, SequencerType, UnisonMode,
     midi::rev2::{
         encoder::ControllerEncoder,
         ids::{
@@ -115,7 +116,7 @@ impl<L: Layer> LayerDecoder<L> {
         ));
         patch.name = decode_patch_name(&raw[L::NAME_RANGE]);
         patch.set_param(
-            ParamId::VcaInitialLevel,
+            ParamId::Amp(AmpParam::Level),
             unit(
                 u16::from(raw[L::DATA_OFFSET + VCA_INITIAL_LEVEL_OFFSET]),
                 127,
@@ -141,18 +142,18 @@ impl<L: Layer> LayerDecoder<L> {
         let mut encoder = ControllerEncoder::default();
         patch.for_each_param(|param, value| {
             // Program byte 139 uses enum polarity, not live NRPN 183 polarity.
-            if param == ParamId::SequencerType {
+            if param == ParamId::Sequencer(SequencerParam::Type) {
                 return;
             }
             let inactive_lfo_rate = match param {
-                ParamId::Lfo1Rate => patch.lfos[0].clock_sync,
-                ParamId::Lfo2Rate => patch.lfos[1].clock_sync,
-                ParamId::Lfo3Rate => patch.lfos[2].clock_sync,
-                ParamId::Lfo4Rate => patch.lfos[3].clock_sync,
-                ParamId::Lfo1SyncDivision => !patch.lfos[0].clock_sync,
-                ParamId::Lfo2SyncDivision => !patch.lfos[1].clock_sync,
-                ParamId::Lfo3SyncDivision => !patch.lfos[2].clock_sync,
-                ParamId::Lfo4SyncDivision => !patch.lfos[3].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate) => patch.lfos[0].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate) => patch.lfos[1].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate) => patch.lfos[2].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Rate) => patch.lfos[3].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision) => !patch.lfos[0].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo2, LfoParam::SyncDivision) => !patch.lfos[1].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo3, LfoParam::SyncDivision) => !patch.lfos[2].clock_sync,
+                ParamId::Lfo(LfoSlot::Lfo4, LfoParam::SyncDivision) => !patch.lfos[3].clock_sync,
                 _ => false,
             };
             if inactive_lfo_rate {

@@ -995,6 +995,7 @@ fn knob_value_edit(
 mod tests {
     use super::*;
     use crate::engine::create_synth_engine_bridge;
+    use synth_core::{EnvId, EnvParam, LfoParam, LfoSlot, OscParam, OscSlot};
 
     #[test]
     fn note_readouts_under_the_knobs() {
@@ -1036,7 +1037,7 @@ mod tests {
                 &mut envelope,
                 0.0005..=synth_core::midi::prophet::ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                 0.0005,
-                ParamId::FilterEgAttack,
+                ParamId::Env(EnvId::Filter, EnvParam::Attack),
                 &bridge.control,
             );
             param_knob_log_hz(
@@ -1046,7 +1047,7 @@ mod tests {
                 0.022,
                 30.0,
                 1.0,
-                ParamId::Lfo1Rate,
+                ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
                 &bridge.control,
             );
             param_knob_note(
@@ -1055,7 +1056,7 @@ mod tests {
                 &mut note,
                 0.0..=120.0,
                 60.0,
-                ParamId::Osc1Frequency,
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
                 &bridge.control,
             );
             master_volume(ui, &mut master, &bridge.control, true);

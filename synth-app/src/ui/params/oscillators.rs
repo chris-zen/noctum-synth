@@ -3,8 +3,9 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 
 use synth_core::{
-    GlideMode, KeyMode, LayerPatch, MeasuredBankId, ParamId, SourceEngineKind,
-    UNISON_DETUNE_MAX_CENTS, UnisonMode, dsp::BandlimitingMethod, glide_seconds,
+    GlideMode, KeyMode, LayerPatch, MeasuredBankId, OscParam, OscSlot, ParamId, Rev2Param,
+    SourceEngineKind, UNISON_DETUNE_MAX_CENTS, UnisonMode, VoiceParam, dsp::BandlimitingMethod,
+    glide_seconds,
 };
 
 use crate::{
@@ -58,7 +59,7 @@ pub(crate) fn oscillators_module(
                             0.0..=120.0,
                             24.0,
                             24.0,
-                            ParamId::Osc1Frequency,
+                            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
                             engine,
                         );
                     } else {
@@ -68,7 +69,7 @@ pub(crate) fn oscillators_module(
                             &mut layer.osc1.frequency,
                             0.0..=120.0,
                             24.0,
-                            ParamId::Osc1Frequency,
+                            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
                             engine,
                         );
                     }
@@ -80,7 +81,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.osc1.fine_tune,
                         -50.0..=50.0,
                         0.0,
-                        ParamId::Osc1FineTune,
+                        ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune),
                         engine,
                     );
                 });
@@ -88,7 +89,7 @@ pub(crate) fn oscillators_module(
                     param_knob_shape_mod(
                         ui,
                         &mut layer.osc1.shape_mod,
-                        ParamId::Osc1ShapeMod,
+                        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
                         engine,
                     );
                 });
@@ -107,7 +108,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.osc1.glide,
                         0.0..=1.0,
                         0.0,
-                        ParamId::Osc1Glide,
+                        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide),
                         engine,
                     );
                 });
@@ -121,7 +122,7 @@ pub(crate) fn oscillators_module(
                                 WAVE_BUTTON_SIZE,
                                 "On",
                                 &mut layer.osc1.enabled,
-                                ParamId::Osc1Enabled,
+                                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
                                 engine,
                             );
                             param_toggle_sized(
@@ -129,7 +130,7 @@ pub(crate) fn oscillators_module(
                                 WAVE_BUTTON_SIZE,
                                 "Key",
                                 &mut layer.osc1.keyboard_on,
-                                ParamId::Osc1KeyboardOn,
+                                ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack),
                                 engine,
                             );
                             param_toggle_sized(
@@ -137,7 +138,7 @@ pub(crate) fn oscillators_module(
                                 WAVE_BUTTON_SIZE,
                                 "Reset",
                                 &mut layer.osc1.note_reset,
-                                ParamId::Osc1NoteReset,
+                                ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset),
                                 engine,
                             );
                         });
@@ -147,8 +148,8 @@ pub(crate) fn oscillators_module(
                     ui,
                     &mut layer.osc1.waveform,
                     &mut layer.osc1.enabled,
-                    ParamId::Osc1Waveform,
-                    ParamId::Osc1Enabled,
+                    ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                    ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
                     engine,
                 );
                 control_cell(ui, |ui| {
@@ -158,7 +159,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.sub_osc_level,
                         0.0..=1.0,
                         0.0,
-                        ParamId::SubOscLevel,
+                        ParamId::rev2(Rev2Param::SubLevel),
                         engine,
                     );
                 });
@@ -169,7 +170,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.noise_level,
                         0.0..=1.0,
                         0.0,
-                        ParamId::NoiseLevel,
+                        ParamId::rev2(Rev2Param::NoiseLevel),
                         engine,
                     );
                 });
@@ -194,13 +195,18 @@ pub(crate) fn oscillators_module(
                                     layer.unison_chord = chord;
                                     layer.unison_enabled = true;
                                     engine.set_unison_chord(chord);
-                                    apply_param(layer, engine, ParamId::UnisonEnabled, 1.0);
+                                    apply_param(
+                                        layer,
+                                        engine,
+                                        ParamId::Voice(VoiceParam::UnisonEnabled),
+                                        1.0,
+                                    );
                                 } else {
                                     layer.unison_enabled = !layer.unison_enabled;
                                     apply_param(
                                         layer,
                                         engine,
-                                        ParamId::UnisonEnabled,
+                                        ParamId::Voice(VoiceParam::UnisonEnabled),
                                         f32::from(layer.unison_enabled),
                                     );
                                 }
@@ -223,7 +229,7 @@ pub(crate) fn oscillators_module(
                                             apply_param(
                                                 layer,
                                                 engine,
-                                                ParamId::UnisonMode,
+                                                ParamId::Voice(VoiceParam::UnisonMode),
                                                 mode.index() as f32,
                                             );
                                             ui.close();
@@ -248,7 +254,7 @@ pub(crate) fn oscillators_module(
                                             apply_param(
                                                 layer,
                                                 engine,
-                                                ParamId::KeyMode,
+                                                ParamId::Voice(VoiceParam::KeyMode),
                                                 mode.index() as f32,
                                             );
                                             ui.close();
@@ -269,7 +275,7 @@ pub(crate) fn oscillators_module(
                                 GLIDE_BUTTON_SIZE,
                                 "Glide",
                                 &mut layer.glide_enabled,
-                                ParamId::GlideEnabled,
+                                ParamId::Voice(VoiceParam::GlideEnabled),
                                 engine,
                             );
                             ui.add_space(4.0);
@@ -290,7 +296,7 @@ pub(crate) fn oscillators_module(
                                             apply_param(
                                                 layer,
                                                 engine,
-                                                ParamId::GlideMode,
+                                                ParamId::Voice(VoiceParam::GlideMode),
                                                 mode.index() as f32,
                                             );
                                             ui.close();
@@ -309,7 +315,7 @@ pub(crate) fn oscillators_module(
                             COMBO_BUTTON_SIZE,
                             "Sync",
                             &mut layer.hard_sync,
-                            ParamId::HardSync,
+                            ParamId::rev2(Rev2Param::HardSync),
                             engine,
                         );
                     },
@@ -326,7 +332,7 @@ pub(crate) fn oscillators_module(
                             0.0..=120.0,
                             24.0,
                             24.0,
-                            ParamId::Osc2Frequency,
+                            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch),
                             engine,
                         );
                     } else {
@@ -336,7 +342,7 @@ pub(crate) fn oscillators_module(
                             &mut layer.osc2.frequency,
                             0.0..=120.0,
                             24.0,
-                            ParamId::Osc2Frequency,
+                            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch),
                             engine,
                         );
                     }
@@ -348,7 +354,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.osc2.fine_tune,
                         -50.0..=50.0,
                         0.0,
-                        ParamId::Osc2FineTune,
+                        ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune),
                         engine,
                     );
                 });
@@ -356,7 +362,7 @@ pub(crate) fn oscillators_module(
                     param_knob_shape_mod(
                         ui,
                         &mut layer.osc2.shape_mod,
-                        ParamId::Osc2ShapeMod,
+                        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape),
                         engine,
                     );
                 });
@@ -375,7 +381,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.osc2.glide,
                         0.0..=1.0,
                         0.0,
-                        ParamId::Osc2Glide,
+                        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide),
                         engine,
                     );
                 });
@@ -389,7 +395,7 @@ pub(crate) fn oscillators_module(
                                 WAVE_BUTTON_SIZE,
                                 "On",
                                 &mut layer.osc2.enabled,
-                                ParamId::Osc2Enabled,
+                                ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
                                 engine,
                             );
                             param_toggle_sized(
@@ -397,7 +403,7 @@ pub(crate) fn oscillators_module(
                                 WAVE_BUTTON_SIZE,
                                 "Key",
                                 &mut layer.osc2.keyboard_on,
-                                ParamId::Osc2KeyboardOn,
+                                ParamId::rev2_osc(OscSlot::Osc2, OscParam::KeyTrack),
                                 engine,
                             );
                             param_toggle_sized(
@@ -405,7 +411,7 @@ pub(crate) fn oscillators_module(
                                 WAVE_BUTTON_SIZE,
                                 "Reset",
                                 &mut layer.osc2.note_reset,
-                                ParamId::Osc2NoteReset,
+                                ParamId::rev2_osc(OscSlot::Osc2, OscParam::NoteReset),
                                 engine,
                             );
                         });
@@ -415,8 +421,8 @@ pub(crate) fn oscillators_module(
                     ui,
                     &mut layer.osc2.waveform,
                     &mut layer.osc2.enabled,
-                    ParamId::Osc2Waveform,
-                    ParamId::Osc2Enabled,
+                    ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+                    ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
                     engine,
                 );
                 control_cell(ui, |ui| {
@@ -426,7 +432,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.osc_mix,
                         0.0..=1.0,
                         0.0,
-                        ParamId::OscMix,
+                        ParamId::rev2(Rev2Param::Mix),
                         engine,
                     );
                 });
@@ -437,7 +443,7 @@ pub(crate) fn oscillators_module(
                         &mut layer.osc_slop,
                         0.0..=1.0,
                         0.0,
-                        ParamId::OscSlop,
+                        ParamId::rev2(Rev2Param::Slop),
                         engine,
                     );
                 });
@@ -452,7 +458,7 @@ pub(crate) fn oscillators_module(
                             &mut layer.unison_detune,
                             UNISON_DETUNE_RANGE,
                             0.0,
-                            ParamId::UnisonDetune,
+                            ParamId::Voice(VoiceParam::UnisonDetune),
                             engine,
                         );
                     },
@@ -585,7 +591,10 @@ fn linked_glide_knob(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEn
         &mut glide,
         0.0..=1.0,
         0.0,
-        [ParamId::Osc1Glide, ParamId::Osc2Glide],
+        [
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide),
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide),
+        ],
         engine,
     ) {
         layer.osc1.glide = glide;
@@ -613,7 +622,7 @@ mod tests {
         let mut layer = LayerPatch::default();
 
         for (sent, stored) in [(min, min), (max, max), (min - 1.0, min), (max + 1.0, max)] {
-            layer.set_param(ParamId::UnisonDetune, sent);
+            layer.set_param(ParamId::Voice(VoiceParam::UnisonDetune), sent);
             assert_eq!(layer.unison_detune, stored, "set_param({sent})");
         }
     }
@@ -636,11 +645,12 @@ mod tests {
     /// Data-entry value of the NRPN the Rev2 encoder sends for a detune in cents.
     fn rev2_unison_detune_raw(cents: f32) -> u16 {
         let mut messages = Vec::new();
-        assert!(
-            ControllerEncoder::default().param(0, ParamId::UnisonDetune, cents, |message| {
-                messages.push(message)
-            })
-        );
+        assert!(ControllerEncoder::default().param(
+            0,
+            ParamId::Voice(VoiceParam::UnisonDetune),
+            cents,
+            |message| { messages.push(message) }
+        ));
         let [_, _, data_msb, data_lsb] = messages[..] else {
             panic!("expected one four-message NRPN, got {messages:?}");
         };

@@ -9,7 +9,10 @@ use std::{
 use serde_json::json;
 
 use synth_core::dsp::{FilterType, Waveform};
-use synth_core::{MeasuredBankId, ParamId, SourceEngineKind, SynthEngineWithMemory};
+use synth_core::{
+    EnvId, EnvParam, MeasuredBankId, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
+    SynthEngineWithMemory,
+};
 
 const PACKS: usize = 4;
 const BLOCK_FRAMES: usize = 64;
@@ -123,7 +126,7 @@ fn soak(bank: MeasuredBankId, seconds: f32) -> serde_json::Value {
         }
         let shape = 0.5
             + 0.49 * (std::f32::consts::TAU * block_index as f32 / (sample_rate_hz * 0.37)).sin();
-        engine.set_param(ParamId::Osc1ShapeMod, shape);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
         let started = Instant::now();
         engine.process_interleaved(&mut block, 1);
         let elapsed_ns = started.elapsed().as_nanos() as f64;
@@ -202,16 +205,19 @@ fn configured_engine(
     engine.set_filter_type(FilterType::PassThrough);
     engine.set_measured_bank(bank);
     engine.set_source_engine(SourceEngineKind::MeasuredRev2);
-    engine.set_param(ParamId::AmpEgAttack, 0.0);
-    engine.set_param(ParamId::AmpEgDecay, 0.0);
-    engine.set_param(ParamId::AmpEgSustain, 1.0);
-    engine.set_param(ParamId::AmpEgRelease, 0.0);
-    engine.set_param(ParamId::Osc1Enabled, 1.0);
-    engine.set_param(ParamId::Osc2Enabled, 0.0);
-    engine.set_param(ParamId::OscMix, 0.0);
-    engine.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
-    engine.set_param(ParamId::Osc1ShapeMod, 0.35);
-    engine.set_param(ParamId::OscSlop, if slop { 1.0 } else { 0.0 });
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        Waveform::Pulse.index() as f32,
+    );
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.35);
+    engine.set_param(ParamId::rev2(Rev2Param::Slop), if slop { 1.0 } else { 0.0 });
     for note in NOTES.iter().take(voice_count) {
         engine.note_on(*note, 1.0);
     }

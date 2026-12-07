@@ -1,5 +1,5 @@
 use crate::{
-    ParamId,
+    AuxEnvParam, EnvId, EnvParam, ParamId,
     dsp::{DEFAULT_PARAMETER_SMOOTHING_SECONDS, parameter_smoother::ParameterSmoother},
     patch::AuxEnvelopeParams,
     voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
@@ -39,13 +39,13 @@ impl AuxEnv {
 
     pub fn set_param(&mut self, id: ParamId, value: f32) -> bool {
         match id {
-            ParamId::AuxEgVelocity => self.set_velocity_amount(value),
-            ParamId::AuxEgDelay => self.set_delay_seconds(value),
-            ParamId::AuxEgAttack => self.set_attack_seconds(value),
-            ParamId::AuxEgDecay => self.set_decay_seconds(value),
-            ParamId::AuxEgSustain => self.set_sustain_level(value),
-            ParamId::AuxEgRelease => self.set_release_seconds(value),
-            ParamId::AuxEgLoop => self.set_repeat(value >= 0.5),
+            ParamId::Env(EnvId::Aux, EnvParam::Velocity) => self.set_velocity_amount(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Delay) => self.set_delay_seconds(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Attack) => self.set_attack_seconds(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Decay) => self.set_decay_seconds(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain) => self.set_sustain_level(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Release) => self.set_release_seconds(value),
+            ParamId::AuxEnv(AuxEnvParam::Loop) => self.set_repeat(value >= 0.5),
             _ => return false,
         }
         true

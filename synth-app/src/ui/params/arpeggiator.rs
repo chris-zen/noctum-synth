@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::{ArpMode, ArpSustainMode, LayerPatch, ParamId};
+use synth_core::{ArpMode, ArpParam, ArpSustainMode, LayerPatch, ParamId};
 
 use crate::{
     engine::SynthEngineControl,
@@ -31,13 +31,19 @@ pub(crate) fn arpeggiator_module(
                     toggle_size,
                     "On",
                     &mut layer.arp.enabled,
-                    ParamId::ArpEnabled,
+                    ParamId::Arp(ArpParam::Enabled),
                     engine,
                 );
             });
 
             control_cell(ui, |ui| {
-                param_knob_one_based(ui, "Range", &mut layer.arp.range, ParamId::ArpRange, engine);
+                param_knob_one_based(
+                    ui,
+                    "Range",
+                    &mut layer.arp.range,
+                    ParamId::Arp(ArpParam::Range),
+                    engine,
+                );
             });
 
             ui.allocate_ui_with_layout(
@@ -64,7 +70,7 @@ pub(crate) fn arpeggiator_module(
                     toggle_size,
                     "Hold",
                     &mut layer.arp.hold,
-                    ParamId::ArpHold,
+                    ParamId::Arp(ArpParam::Hold),
                     engine,
                 );
             });
@@ -74,7 +80,7 @@ pub(crate) fn arpeggiator_module(
                     ui,
                     "Repeats",
                     &mut layer.arp.repeats,
-                    ParamId::ArpRepeats,
+                    ParamId::Arp(ArpParam::Repeats),
                     engine,
                 );
             });
@@ -88,7 +94,7 @@ pub(crate) fn arpeggiator_module(
                         toggle_wide_size,
                         "Relatch",
                         &mut layer.arp.relatch,
-                        ParamId::ArpRelatch,
+                        ParamId::Arp(ArpParam::Relatch),
                         engine,
                     );
                     param_toggle_sized(
@@ -96,7 +102,7 @@ pub(crate) fn arpeggiator_module(
                         toggle_wide_size,
                         "Beat Sync",
                         &mut layer.arp.beat_sync,
-                        ParamId::ArpBeatSync,
+                        ParamId::Arp(ArpParam::BeatSync),
                         engine,
                     );
                 },
@@ -130,7 +136,12 @@ fn arp_mode_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngin
                     .selectable_value(&mut layer.arp.mode, mode, name)
                     .clicked()
                 {
-                    apply_param(layer, engine, ParamId::ArpMode, mode.index() as f32);
+                    apply_param(
+                        layer,
+                        engine,
+                        ParamId::Arp(ArpParam::Mode),
+                        mode.index() as f32,
+                    );
                     ui.close();
                 }
             }
@@ -156,7 +167,7 @@ fn arp_sustain_combo(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEn
                     .selectable_value(&mut layer.arp.sustain_mode, mode, label)
                     .clicked()
                 {
-                    apply_param(layer, engine, ParamId::ArpSustainMode, value);
+                    apply_param(layer, engine, ParamId::Arp(ArpParam::SustainMode), value);
                     ui.close();
                 }
             }

@@ -247,7 +247,7 @@ fn audible_layers(mode: LayerMode, edit_layer: LayerId) -> Vec<LayerId> {
 #[cfg(test)]
 mod tests {
     use synth_core::{
-        LayerId, MeasuredBankId, ParamId, Patch, SourceEngineKind,
+        EnvId, EnvParam, LayerId, MeasuredBankId, ParamId, Patch, SourceEngineKind,
         dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     };
 
@@ -262,7 +262,7 @@ mod tests {
         short_release
             .patch
             .layer_a
-            .set_param(ParamId::AmpEgRelease, 0.05);
+            .set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 0.05);
         let rendered = run_on_big_stack(move || {
             render(
                 &short_release,

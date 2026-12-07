@@ -234,8 +234,8 @@ fn is_topology_control(command: &ControlMessage) -> bool {
 #[cfg(test)]
 mod tests {
     use synth_core::{
-        ControlMessage, GatedStep, LayerId, LayerMode, LayerTarget, ModDestination, ModRoute,
-        ModSource, ModulationParam, ParamId, SequenceUpdate,
+        ControlMessage, FilterParam, GatedStep, LayerId, LayerMode, LayerTarget, ModDestination,
+        ModRoute, ModSource, ModulationParam, ParamId, SequenceUpdate,
     };
 
     use super::{CONTROL_QUEUE_CAPACITY, ControlQueue};
@@ -313,7 +313,10 @@ mod tests {
         let queue = ControlQueue::new();
         assert!(
             queue
-                .try_send(ControlMessage::edit_param(ParamId::FilterCutoff, 0.1))
+                .try_send(ControlMessage::edit_param(
+                    ParamId::Filter(FilterParam::Cutoff),
+                    0.1
+                ))
                 .is_ok()
         );
         assert!(
@@ -323,7 +326,10 @@ mod tests {
         );
         assert!(
             queue
-                .try_send(ControlMessage::edit_param(ParamId::FilterCutoff, 0.9))
+                .try_send(ControlMessage::edit_param(
+                    ParamId::Filter(FilterParam::Cutoff),
+                    0.9
+                ))
                 .is_ok()
         );
         assert!(

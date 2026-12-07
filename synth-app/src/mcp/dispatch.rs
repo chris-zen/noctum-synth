@@ -444,7 +444,7 @@ fn patch_summary(ctx: &McpContext<'_>) -> Value {
 fn tempo_json(layer: &LayerPatch) -> Value {
     json!({
         "bpm": layer.bpm,
-        "clock_divide": synth_core::ParamId::ClockDivide
+        "clock_divide": synth_core::ParamId::Global(synth_core::GlobalParam::ClockDivide)
             .spec()
             .choice_label(layer.clock_divide.index()),
     })
@@ -539,7 +539,8 @@ mod tests {
     use serde_json::json;
 
     use synth_core::{
-        LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Patch, PolyNote,
+        ArpParam, FilterParam, LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId,
+        Patch, PolyNote,
         dsp::{FilterOversampling, FilterType},
     };
 
@@ -559,7 +560,10 @@ mod tests {
         let mut fixture = Fixture::new();
         let reply = fixture.run(McpOp::SetParams {
             layer: LayerChoice::Edit,
-            values: vec![(ParamId::FilterCutoff, 800.0), (ParamId::ArpEnabled, 1.0)],
+            values: vec![
+                (ParamId::Filter(FilterParam::Cutoff), 800.0),
+                (ParamId::Arp(ArpParam::Enabled), 1.0),
+            ],
         });
         assert_eq!(fixture.patch.layer_a.filter.cutoff, 800.0);
         assert!(fixture.patch.layer_a.arp.enabled);
@@ -573,7 +577,7 @@ mod tests {
         let mut fixture = Fixture::new();
         fixture.run(McpOp::SetParams {
             layer: LayerChoice::B,
-            values: vec![(ParamId::FilterCutoff, 300.0)],
+            values: vec![(ParamId::Filter(FilterParam::Cutoff), 300.0)],
         });
         assert_eq!(fixture.patch.layer_b.filter.cutoff, 300.0);
         assert_ne!(fixture.patch.layer_a.filter.cutoff, 300.0);

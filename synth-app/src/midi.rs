@@ -12,8 +12,8 @@ use std::{
 use wmidi::MidiMessage;
 
 use synth_core::{
-    LayerId, LayerMode, LayerTarget, ModDestination, ModRoute, ModSource, ModulationParam, ParamId,
-    Patch, SequenceClear, SequenceUpdate,
+    AmpParam, GlobalParam, LayerId, LayerMode, LayerTarget, ModDestination, ModRoute, ModSource,
+    ModulationParam, ParamId, Patch, SequenceClear, SequenceUpdate,
     midi::{
         clock::{MidiClockMode, MidiRealtimeEvent},
         p08,
@@ -522,7 +522,7 @@ impl MidiOutputHandle {
         if let Some(patch) = state.desired_patch.as_mut() {
             patch.layer_mut(layer).set_param(param, value);
         }
-        if param == ParamId::PanModMode {
+        if param == ParamId::Amp(AmpParam::PanModMode) {
             state.selected_layer = layer;
             // CC 10 is edit-targeted on the Rev2, so explicitly select the
             // requested layer even when our cached selection already matches.
@@ -540,7 +540,7 @@ impl MidiOutputHandle {
         {
             return;
         }
-        if param == ParamId::PanModMode {
+        if param == ParamId::Amp(AmpParam::PanModMode) {
             state.send_controller_messages(&messages[..len]);
         } else {
             state.send_messages(&messages[..len]);
@@ -719,7 +719,7 @@ impl MidiOutputHandle {
         if let Some(patch) = state.desired_patch.as_mut() {
             patch.layer_mut(layer).set_param(param, value);
         }
-        if param == ParamId::Bpm && layer == state.selected_layer {
+        if param == ParamId::Global(GlobalParam::Bpm) && layer == state.selected_layer {
             state.master_bpm = value.clamp(30.0, 250.0);
         }
         let _ = state
@@ -1191,7 +1191,7 @@ fn send_changed_nrpn_messages(
 mod tests {
     use super::*;
     use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
-    use synth_core::{ControlMessage, LayerTarget, SequenceUpdate};
+    use synth_core::{ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, SequenceUpdate};
 
     fn handle_midi(
         message: &[u8],
@@ -1269,7 +1269,7 @@ mod tests {
             audio.control.0.pop(),
             Ok(AudioCommand::Control(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::A),
-                param: ParamId::FilterEnvAmount,
+                param: ParamId::Env(EnvId::Filter, EnvParam::Amount),
                 value: 1.0,
             }))
         ));
@@ -1281,7 +1281,7 @@ mod tests {
             ui_update,
             Some(MidiUiUpdate::Param {
                 target: LayerTarget::Explicit(LayerId::A),
-                param: ParamId::FilterEnvAmount,
+                param: ParamId::Env(EnvId::Filter, EnvParam::Amount),
                 value: 1.0,
             })
         ));
@@ -1340,7 +1340,7 @@ mod tests {
                 &bridge.control,
                 rev2::MidiUpdate::Param {
                     target,
-                    param: ParamId::FilterResonance,
+                    param: ParamId::Filter(FilterParam::Resonance),
                     value: 0.5,
                 },
             );
@@ -1348,7 +1348,7 @@ mod tests {
                 audio.control.0.pop(),
                 Ok(AudioCommand::Control(ControlMessage::SetParam {
                     target: queued_target,
-                    param: ParamId::FilterResonance,
+                    param: ParamId::Filter(FilterParam::Resonance),
                     value: 0.5,
                 })) if queued_target == target
             ));
@@ -1358,7 +1358,7 @@ mod tests {
             &bridge.control,
             rev2::MidiUpdate::Param {
                 target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             },
         );
@@ -1366,7 +1366,7 @@ mod tests {
             audio.control.0.pop(),
             Ok(AudioCommand::Control(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             }))
         ));
@@ -1384,7 +1384,7 @@ mod tests {
         let output = MidiOutputHandle::default();
         assert!(!output.send_patch(&Patch::default()));
 
-        output.send_param(LayerId::A, ParamId::Bpm, 137.0);
+        output.send_param(LayerId::A, ParamId::Global(GlobalParam::Bpm), 137.0);
         assert!(output.set_output_clock_mode(MidiClockMode::SlaveNoStartStop));
 
         let state = output.state.lock();
@@ -1457,10 +1457,10 @@ mod tests {
         output.cache_split_point(72);
         output.cache_param(
             LayerTarget::Explicit(LayerId::A),
-            ParamId::FilterResonance,
+            ParamId::Filter(FilterParam::Resonance),
             0.25,
         );
-        output.send_param(LayerId::B, ParamId::PanModMode, 1.0);
+        output.send_param(LayerId::B, ParamId::Amp(AmpParam::PanModMode), 1.0);
 
         let state = output.state.lock();
         let cached = state.desired_patch.as_ref().unwrap();

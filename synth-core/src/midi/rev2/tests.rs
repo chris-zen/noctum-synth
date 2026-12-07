@@ -3,9 +3,11 @@
 use heapless::Vec;
 
 use crate::{
-    ChordMemory, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode, LayerPatch,
-    LayerTarget, LfoSyncDivision, ModDestination, ModSource, PanModMode, ParamId, Patch,
-    PolyLaneStep, PolyNote, PolyVelocity, SequenceUpdate, SequencerType,
+    AmpParam, ChordMemory, EnvId, EnvParam, FilterParam, GatedDestination, GatedSequencerMode,
+    GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+    LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, PanModMode, ParamId, Patch,
+    PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate, SequencerParam, SequencerType,
+    SourceParam, VoiceParam,
     midi::{
         clock::MidiClockMode,
         prophet::{
@@ -78,14 +80,19 @@ fn nrpn_round_trips_bipolar_filter_envelope() {
     let mut encoder = ControllerEncoder::default();
     let mut decoder = ControllerDecoder::default();
     let mut decoded = None;
-    assert!(encoder.param(0, ParamId::FilterEnvAmount, 1.0, |message| {
-        decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
-    }));
+    assert!(encoder.param(
+        0,
+        ParamId::Env(EnvId::Filter, EnvParam::Amount),
+        1.0,
+        |message| {
+            decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
+        }
+    ));
     assert_eq!(
         decoded,
         Some(param_update(
             LayerTarget::Explicit(LayerId::A),
-            ParamId::FilterEnvAmount,
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
             1.0,
         ))
     );
@@ -97,14 +104,16 @@ fn bpm_nrpn_uses_direct_rev2_values() {
         let mut encoder = ControllerEncoder::default();
         let mut decoder = ControllerDecoder::default();
         let mut decoded = None;
-        assert!(encoder.param(0, ParamId::Bpm, bpm, |message| {
-            decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
-        }));
+        assert!(
+            encoder.param(0, ParamId::Global(GlobalParam::Bpm), bpm, |message| {
+                decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
+            })
+        );
         assert_eq!(
             decoded,
             Some(param_update(
                 LayerTarget::Explicit(LayerId::A),
-                ParamId::Bpm,
+                ParamId::Global(GlobalParam::Bpm),
                 bpm,
             ))
         );
@@ -126,7 +135,7 @@ fn filter_cutoff_nrpn_uses_semitone_ticks() {
             decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
         });
         let Some(MidiUpdate::Param {
-            param: ParamId::FilterCutoff,
+            param: ParamId::Filter(FilterParam::Cutoff),
             value: hz,
             ..
         }) = decoded
@@ -146,7 +155,7 @@ fn filter_cutoff_cc_matches_nrpn_index_not_full_open() {
     let mut cc_hz = None;
     decoder.control_change(0, 102, 127, |update| {
         if let MidiUpdate::Param {
-            param: ParamId::FilterCutoff,
+            param: ParamId::Filter(FilterParam::Cutoff),
             value: hz,
             ..
         } = update
@@ -158,7 +167,7 @@ fn filter_cutoff_cc_matches_nrpn_index_not_full_open() {
     emit_nrpn(0, 15, 127, &mut |message| {
         decoder.control_change(0, message[1], message[2], |update| {
             if let MidiUpdate::Param {
-                param: ParamId::FilterCutoff,
+                param: ParamId::Filter(FilterParam::Cutoff),
                 value: hz,
                 ..
             } = update
@@ -185,7 +194,7 @@ fn filter_key_track_64_decodes_to_unity() {
         decoded,
         Some(param_update(
             LayerTarget::Explicit(LayerId::A),
-            ParamId::FilterKeyTrack,
+            ParamId::Filter(FilterParam::KeyTrack),
             1.0,
         ))
     );
@@ -233,7 +242,7 @@ fn master_volume_cc7_is_global_and_nrpn_29_is_program_volume() {
     assert!(encoder.param_for_layer(
         0,
         LayerId::A,
-        ParamId::ProgramVolume,
+        ParamId::Global(GlobalParam::ProgramVolume),
         64.0 / 127.0,
         |message| {
             decoder.control_change(0, message[1], message[2], |update| {
@@ -245,7 +254,7 @@ fn master_volume_cc7_is_global_and_nrpn_29_is_program_volume() {
         updates.as_slice(),
         &[param_update(
             LayerTarget::Explicit(LayerId::A),
-            ParamId::ProgramVolume,
+            ParamId::Global(GlobalParam::ProgramVolume),
             64.0 / 127.0,
         )]
     );
@@ -260,7 +269,7 @@ fn synced_lfo_nrpn_decodes_for_either_rate_and_sync_order() {
             emit_nrpn(0, number, value, &mut |message| {
                 decoder.control_change(0, message[1], message[2], |update| {
                     if let MidiUpdate::Param {
-                        param: ParamId::Lfo1SyncDivision,
+                        param: ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision),
                         value,
                         ..
                     } = update
@@ -304,14 +313,19 @@ fn unison_nrpn_uses_rev2_ranges_and_key_mode_order() {
     let mut encoder = ControllerEncoder::default();
     let mut decoder = ControllerDecoder::default();
     let mut decoded = None;
-    assert!(encoder.param(0, ParamId::UnisonDetune, 16.0, |message| {
-        decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
-    }));
+    assert!(encoder.param(
+        0,
+        ParamId::Voice(VoiceParam::UnisonDetune),
+        16.0,
+        |message| {
+            decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
+        }
+    ));
     assert_eq!(
         decoded,
         Some(param_update(
             LayerTarget::Explicit(LayerId::A),
-            ParamId::UnisonDetune,
+            ParamId::Voice(VoiceParam::UnisonDetune),
             16.0,
         ))
     );
@@ -319,7 +333,7 @@ fn unison_nrpn_uses_rev2_ranges_and_key_mode_order() {
     let mut decoded = None;
     assert!(encoder.param(
         0,
-        ParamId::KeyMode,
+        ParamId::Voice(VoiceParam::KeyMode),
         crate::KeyMode::High.index() as f32,
         |message| {
             decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
@@ -329,7 +343,7 @@ fn unison_nrpn_uses_rev2_ranges_and_key_mode_order() {
         decoded,
         Some(param_update(
             LayerTarget::Explicit(LayerId::A),
-            ParamId::KeyMode,
+            ParamId::Voice(VoiceParam::KeyMode),
             crate::KeyMode::High.index() as f32,
         ))
     );
@@ -448,7 +462,11 @@ fn pan_mod_mode_round_trips_as_cc10() {
     let mut encoder = ControllerEncoder::default();
     let mut decoder = ControllerDecoder::default();
     let mut message = [0_u8; 3];
-    assert!(encoder.param(3, ParamId::PanModMode, 1.0, |encoded| { message = encoded }));
+    assert!(
+        encoder.param(3, ParamId::Amp(AmpParam::PanModMode), 1.0, |encoded| {
+            message = encoded
+        })
+    );
     assert_eq!(message, [0xb3, 10, 127]);
 
     let mut decoded = None;
@@ -457,7 +475,11 @@ fn pan_mod_mode_round_trips_as_cc10() {
     }));
     assert_eq!(
         decoded,
-        Some(param_update(LayerTarget::Edit, ParamId::PanModMode, 1.0,))
+        Some(param_update(
+            LayerTarget::Edit,
+            ParamId::Amp(AmpParam::PanModMode),
+            1.0,
+        ))
     );
 }
 
@@ -466,14 +488,24 @@ fn oscillator_shape_combines_enabled_and_waveform() {
     let mut encoder = ControllerEncoder::default();
     let mut messages = [[0; 3]; 8];
     let mut len = 0;
-    encoder.param(0, ParamId::Osc1Waveform, 3.0, |message| {
-        messages[len] = message;
-        len += 1;
-    });
-    encoder.param(0, ParamId::Osc1Enabled, 0.0, |message| {
-        messages[len] = message;
-        len += 1;
-    });
+    encoder.param(
+        0,
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        3.0,
+        |message| {
+            messages[len] = message;
+            len += 1;
+        },
+    );
+    encoder.param(
+        0,
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+        0.0,
+        |message| {
+            messages[len] = message;
+            len += 1;
+        },
+    );
     assert_eq!(messages[3], [0xb0, 38, 4]);
     assert_eq!(messages[7], [0xb0, 38, 0]);
 }
@@ -854,7 +886,7 @@ fn live_sequencer_on_off_nrpn_uses_on_for_gated_and_off_for_polyphonic() {
             assert!(ControllerEncoder::default().param_for_layer(
                 0,
                 layer,
-                ParamId::SequencerType,
+                ParamId::Sequencer(SequencerParam::Type),
                 sequencer_type.index() as f32,
                 |message| {
                     param_messages[param_len] = message;
@@ -1065,7 +1097,7 @@ fn layer_b_nrpn_and_edit_layer_updates_are_explicit() {
         updates.as_slice(),
         &[param_update(
             LayerTarget::Explicit(LayerId::B),
-            ParamId::FilterResonance,
+            ParamId::Filter(FilterParam::Resonance),
             96.0 / 127.0,
         )]
     );
@@ -1084,7 +1116,7 @@ fn layer_b_nrpn_and_edit_layer_updates_are_explicit() {
         updates.as_slice(),
         &[param_update(
             LayerTarget::Edit,
-            ParamId::FilterResonance,
+            ParamId::Filter(FilterParam::Resonance),
             64.0 / 127.0,
         )]
     );
@@ -1099,7 +1131,7 @@ fn layer_b_nrpn_and_edit_layer_updates_are_explicit() {
         updates.as_slice(),
         &[param_update(
             LayerTarget::Explicit(LayerId::A),
-            ParamId::FilterResonance,
+            ParamId::Filter(FilterParam::Resonance),
             32.0 / 127.0,
         )]
     );
@@ -1111,36 +1143,50 @@ fn controller_encoder_addresses_layer_b_and_edit_layer_explicitly() {
     let mut decoder = ControllerDecoder::default();
     let mut updates = Vec::<MidiUpdate, 8>::new();
 
-    assert!(
-        encoder.param_for_layer(0, LayerId::B, ParamId::FilterResonance, 0.75, |message| {
+    assert!(encoder.param_for_layer(
+        0,
+        LayerId::B,
+        ParamId::Filter(FilterParam::Resonance),
+        0.75,
+        |message| {
             decoder.control_change(0, message[1], message[2], |update| {
                 updates.push(update).unwrap();
             });
-        },)
-    );
+        },
+    ));
     assert!(matches!(
         updates.as_slice(),
         [MidiUpdate::Param {
             target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::FilterResonance,
+            param: ParamId::Filter(FilterParam::Resonance),
             ..
         }]
     ));
 
     updates.clear();
-    assert!(encoder.param_for_layer(0, LayerId::A, ParamId::Osc1Enabled, 0.0, |_| {}));
-    assert!(
-        encoder.param_for_layer(0, LayerId::B, ParamId::Osc1Waveform, 3.0, |message| {
+    assert!(encoder.param_for_layer(
+        0,
+        LayerId::A,
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+        0.0,
+        |_| {}
+    ));
+    assert!(encoder.param_for_layer(
+        0,
+        LayerId::B,
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        3.0,
+        |message| {
             decoder.control_change(0, message[1], message[2], |update| {
                 updates.push(update).unwrap();
             });
-        },)
-    );
+        },
+    ));
     assert!(updates.iter().any(|update| matches!(
         update,
         MidiUpdate::Param {
             target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::Osc1Enabled,
+            param: ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc1, OscParam::Enabled))),
             value,
         } if *value == 1.0
     )));
@@ -1190,7 +1236,7 @@ fn interleaved_layer_lfo_state_is_independent() {
         updates.as_slice(),
         [MidiUpdate::Param {
             target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::Lfo1Rate,
+            param: ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
             ..
         }]
     ));
@@ -1201,7 +1247,7 @@ fn interleaved_layer_lfo_state_is_independent() {
         updates.as_slice(),
         [MidiUpdate::Param {
             target: LayerTarget::Explicit(LayerId::A),
-            param: ParamId::Lfo1SyncDivision,
+            param: ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision),
             ..
         }]
     ));
@@ -1213,7 +1259,14 @@ fn rev2_oscillator_shape_uses_rev2_waveform_order() {
         let mut waveform = None;
         emit_osc_shape(
             &mut |update| {
-                if let MappedUpdate::Param(ParamId::Osc1Waveform, value) = update {
+                if let MappedUpdate::Param(
+                    ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                        OscSlot::Osc1,
+                        OscParam::Waveform,
+                    ))),
+                    value,
+                ) = update
+                {
                     waveform = Some(value);
                 }
             },
@@ -1229,10 +1282,15 @@ fn shape_mod_nrpn_round_trips() {
     let mut encoder = ControllerEncoder::default();
     let mut messages = [[0_u8; 3]; 4];
     let mut len = 0;
-    encoder.param(0, ParamId::Osc1ShapeMod, 0.5, |message| {
-        messages[len] = message;
-        len += 1;
-    });
+    encoder.param(
+        0,
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+        0.5,
+        |message| {
+            messages[len] = message;
+            len += 1;
+        },
+    );
     assert_eq!(len, 4);
     let number = u16::from(messages[0][2]) * 128 + u16::from(messages[1][2]);
     let value = u16::from(messages[2][2]) * 128 + u16::from(messages[3][2]);
@@ -1243,7 +1301,10 @@ fn shape_mod_nrpn_round_trips() {
     map_nrpn(number, value, &mut |update| decoded = Some(update));
     assert_eq!(
         decoded,
-        Some(MappedUpdate::Param(ParamId::Osc1ShapeMod, 0.5,))
+        Some(MappedUpdate::Param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            0.5,
+        ))
     );
 }
 
@@ -1253,7 +1314,10 @@ fn shape_mod_cc_round_trips() {
     map_cc(30, 64, &mut |update| decoded = Some(update));
     assert_eq!(
         decoded,
-        Some(MappedUpdate::Param(ParamId::Osc1ShapeMod, 64.0 / 127.0,))
+        Some(MappedUpdate::Param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            64.0 / 127.0,
+        ))
     );
 }
 

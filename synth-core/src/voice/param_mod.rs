@@ -1,5 +1,5 @@
 use crate::{
-    ParamId,
+    EnvId, EnvParam, ParamId, Rev2Param, SourceParam, VoiceParam,
     midi::prophet::{attack_decay_raw, attack_decay_seconds, release_raw, release_seconds},
     patch::{LayerPatch, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination},
     voice::block_layout::{VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
@@ -72,19 +72,10 @@ pub(crate) fn matrix_amount_slot(destination: ModDestination) -> Option<u8> {
 pub(crate) fn is_modulatable_param(id: ParamId) -> bool {
     matches!(
         id,
-        ParamId::FilterEnvAmount
-            | ParamId::FilterEgAttack
-            | ParamId::FilterEgDecay
-            | ParamId::FilterEgRelease
-            | ParamId::AmpEnvAmount
-            | ParamId::AmpEgAttack
-            | ParamId::AmpEgDecay
-            | ParamId::AmpEgRelease
-            | ParamId::AuxEgAttack
-            | ParamId::AuxEgDecay
-            | ParamId::AuxEgRelease
-            | ParamId::OscSlop
-            | ParamId::AnalogDrift
+        ParamId::Env(EnvId::Filter | EnvId::Amp, EnvParam::Amount)
+            | ParamId::Env(_, EnvParam::Attack | EnvParam::Decay | EnvParam::Release)
+            | ParamId::Source(SourceParam::Rev2(Rev2Param::Slop))
+            | ParamId::Voice(VoiceParam::AnalogDrift)
     )
 }
 

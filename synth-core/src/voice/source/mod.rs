@@ -26,7 +26,52 @@ use crate::{
 
 use super::{block_layout::VoicesVecF32, keyboard_pitch::KeyboardSemitones};
 
-pub use rev2::{OscillatorModulation, OscillatorParams, Rev2Engine, SourceOutput};
+pub use rev2::{OscillatorModulation, OscillatorParams, Rev2Engine, Rev2Param, SourceOutput};
+
+/// A parameter of the source engine.
+///
+/// Each engine architecture defines its own parameters, so there is one
+/// variant per architecture. The analog and measured Rev2 engines share
+/// [`Rev2Param`] because they have the same controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceParam {
+    Rev2(Rev2Param),
+}
+
+/// One of the two main oscillators of an oscillator-based engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OscSlot {
+    Osc1,
+    Osc2,
+}
+
+impl OscSlot {
+    pub const ALL: [Self; 2] = [Self::Osc1, Self::Osc2];
+
+    /// Zero-based position, for arrays that hold one value per oscillator.
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// The parameters one oscillator has. Oscillator-based engines embed this in
+/// their own parameter enum, as [`Rev2Param::Osc`] does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OscParam {
+    Waveform,
+    Enabled,
+    /// Coarse pitch in semitones.
+    Pitch,
+    FineTune,
+    /// Pulse width or wave shape.
+    Shape,
+    Level,
+    /// Restart the wave at every note.
+    NoteReset,
+    /// Follow the keyboard, or stay at a fixed pitch.
+    KeyTrack,
+    Glide,
+}
 
 /// The Rev2 architecture with analog (band-limited) oscillators.
 #[cfg(feature = "engine-analog-rev2")]
@@ -355,14 +400,14 @@ impl OscillatorPreview {
         engines.set_measured_bank(bank);
         engines.select(engine);
         for (id, value) in [
-            (ParamId::Osc1Enabled, 1.0),
-            (ParamId::Osc2Enabled, 0.0),
-            (ParamId::OscMix, 0.0),
-            (ParamId::SubOscLevel, 0.0),
-            (ParamId::NoiseLevel, 0.0),
-            (ParamId::OscSlop, 0.0),
-            (ParamId::Osc1NoteReset, 1.0),
-            (ParamId::Osc1KeyboardOn, 1.0),
+            (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0),
+            (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0),
+            (ParamId::rev2(Rev2Param::Mix), 0.0),
+            (ParamId::rev2(Rev2Param::SubLevel), 0.0),
+            (ParamId::rev2(Rev2Param::NoiseLevel), 0.0),
+            (ParamId::rev2(Rev2Param::Slop), 0.0),
+            (ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset), 1.0),
+            (ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack), 1.0),
         ] {
             engines.set_param(id, value);
         }
@@ -373,12 +418,15 @@ impl OscillatorPreview {
     }
 
     pub fn set_waveform(&mut self, waveform: Waveform) {
-        self.engines
-            .set_param(ParamId::Osc1Waveform, waveform.index() as f32);
+        self.engines.set_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            waveform.index() as f32,
+        );
     }
 
     pub fn set_shape(&mut self, shape: f32) {
-        self.engines.set_param(ParamId::Osc1ShapeMod, shape);
+        self.engines
+            .set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
     }
 
     pub fn set_frequency(&mut self, frequency_hz: f32) {
@@ -409,7 +457,7 @@ mod tests {
     use super::{MeasuredBankId, OscillatorPreview};
     use super::{SourceEngineKind, SourceEngineSlot};
     use crate::{
-        ParamId,
+        OscParam, OscSlot, ParamId, Rev2Param,
         dsp::Waveform,
         voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32},
         voice::source::{OscillatorModulation, Rev2Engine},
@@ -444,19 +492,31 @@ mod tests {
     fn blep_owner_is_bit_identical_to_the_existing_section() {
         let mut reference = Rev2Engine::new(48_000.0);
         let mut owner = SourceEngineSlot::new(48_000.0);
-        reference.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
-        reference.set_param(ParamId::Osc2Waveform, Waveform::Pulse.index() as f32);
-        reference.set_param(ParamId::Osc1ShapeMod, 0.23);
-        reference.set_param(ParamId::Osc2ShapeMod, 0.67);
-        reference.set_param(ParamId::OscMix, 0.41);
-        reference.set_param(ParamId::SubOscLevel, 0.2);
+        reference.set_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            Waveform::Saw.index() as f32,
+        );
+        reference.set_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+            Waveform::Pulse.index() as f32,
+        );
+        reference.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.23);
+        reference.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape), 0.67);
+        reference.set_param(ParamId::rev2(Rev2Param::Mix), 0.41);
+        reference.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
         reference.set_note_frequency(VoicesVecF32::splat(220.0));
-        owner.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
-        owner.set_param(ParamId::Osc2Waveform, Waveform::Pulse.index() as f32);
-        owner.set_param(ParamId::Osc1ShapeMod, 0.23);
-        owner.set_param(ParamId::Osc2ShapeMod, 0.67);
-        owner.set_param(ParamId::OscMix, 0.41);
-        owner.set_param(ParamId::SubOscLevel, 0.2);
+        owner.set_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            Waveform::Saw.index() as f32,
+        );
+        owner.set_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+            Waveform::Pulse.index() as f32,
+        );
+        owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.23);
+        owner.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape), 0.67);
+        owner.set_param(ParamId::rev2(Rev2Param::Mix), 0.41);
+        owner.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
         owner.set_note_frequency(VoicesVecF32::splat(220.0));
 
         for _ in 0..512 {
@@ -562,7 +622,10 @@ mod tests {
         fn configured() -> SourceEngineSlot {
             let mut owner = SourceEngineSlot::new(96_000.0);
             owner.select(SourceEngineKind::MeasuredRev2);
-            owner.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
+            owner.set_param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                Waveform::Pulse.index() as f32,
+            );
             owner.set_note_frequency(VoicesVecF32::splat(220.0));
             owner
         }
@@ -630,7 +693,7 @@ mod tests {
     fn engine_switch_synchronizes_keyboard_pitch_without_discarding_blep_history() {
         fn configured() -> SourceEngineSlot {
             let mut owner = SourceEngineSlot::new(48_000.0);
-            owner.set_param(ParamId::Osc1Frequency, 24.0);
+            owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
             owner.trigger_note(0, [[72.0; VOICES_PER_BLOCK]; 2]);
             owner
         }
@@ -699,8 +762,8 @@ mod tests {
     fn measured_engine_applies_detune_and_keyboard_pitch_updates() {
         let mut owner = SourceEngineSlot::new(48_000.0);
         owner.select(SourceEngineKind::MeasuredRev2);
-        owner.set_param(ParamId::Osc1Frequency, 24.0);
-        owner.set_param(ParamId::Osc1FineTune, 37.0);
+        owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0);
+        owner.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune), 37.0);
         owner.set_note_frequency(VoicesVecF32::splat(crate::tuning::midi_to_hz(60)));
         let mut context = crate::create_render_context!();
         owner.update_control(None, &OscillatorModulation::default(), &mut context);
@@ -741,16 +804,19 @@ mod tests {
             let mut live = SourceEngineSlot::new(sample_rate);
             live.set_measured_bank(MeasuredBankId::Monologue);
             live.select(SourceEngineKind::MeasuredRev2);
-            live.set_param(ParamId::Osc1Enabled, 1.0);
-            live.set_param(ParamId::Osc2Enabled, 0.0);
-            live.set_param(ParamId::OscMix, 0.0);
-            live.set_param(ParamId::SubOscLevel, 0.0);
-            live.set_param(ParamId::NoiseLevel, 0.0);
-            live.set_param(ParamId::OscSlop, 0.0);
-            live.set_param(ParamId::Osc1NoteReset, 1.0);
-            live.set_param(ParamId::Osc1KeyboardOn, 1.0);
-            live.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
-            live.set_param(ParamId::Osc1ShapeMod, 0.63);
+            live.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+            live.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+            live.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+            live.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
+            live.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+            live.set_param(ParamId::rev2(Rev2Param::Slop), 0.0);
+            live.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset), 1.0);
+            live.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack), 1.0);
+            live.set_param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                Waveform::Pulse.index() as f32,
+            );
+            live.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.63);
             live.set_note_frequency(VoicesVecF32::splat(220.0));
             live.note_on(0, VoicesVecF32::splat(220.0));
 
@@ -919,9 +985,12 @@ mod tests {
             let mut owner = SourceEngineSlot::new(96_000.0);
             owner.set_measured_bank(bank);
             owner.select(SourceEngineKind::MeasuredRev2);
-            owner.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
-            owner.set_param(ParamId::Osc2Enabled, 0.0);
-            owner.set_param(ParamId::OscMix, 0.0);
+            owner.set_param(
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+                Waveform::Saw.index() as f32,
+            );
+            owner.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+            owner.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
             owner.set_note_frequency(VoicesVecF32::splat(220.0));
             owner
         }

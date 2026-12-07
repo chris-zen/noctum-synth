@@ -9,7 +9,9 @@
 use serde_json::{Value, json};
 
 use synth_core::{
-    EffectType, GatedSequencerMode, LfoSyncDivision, ModDestination, ModSource, ParamId,
+    EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam,
+    LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId,
+    Rev2Param, SequencerParam,
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, filter::SELF_OSC_RESONANCE_START},
     midi::prophet::{LFO_OSC_FREQ_SEMITONES_AT_FULL, MATRIX_OSC_FREQ_SEMITONES_AT_FULL},
     sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
@@ -54,28 +56,28 @@ const SYNCED_DELAY_BEATS: [(&str, f32); 11] = [
 ];
 /// Parameters shown as the init patch's starting point.
 const INIT_PATCH_PARAMS: [ParamId; 22] = [
-    ParamId::Osc1Enabled,
-    ParamId::Osc1Waveform,
-    ParamId::Osc1Frequency,
-    ParamId::Osc2Enabled,
-    ParamId::Osc2Frequency,
-    ParamId::OscMix,
-    ParamId::SubOscLevel,
-    ParamId::NoiseLevel,
-    ParamId::FilterCutoff,
-    ParamId::FilterResonance,
-    ParamId::FilterPoles,
-    ParamId::FilterEnvAmount,
-    ParamId::AmpEgAttack,
-    ParamId::AmpEgDecay,
-    ParamId::AmpEgSustain,
-    ParamId::AmpEgRelease,
-    ParamId::AmpVelocity,
-    ParamId::Lfo1Depth,
-    ParamId::Lfo1KeySync,
-    ParamId::EffectEnabled,
-    ParamId::EffectMix,
-    ParamId::ProgramVolume,
+    ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+    ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+    ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
+    ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+    ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch),
+    ParamId::rev2(Rev2Param::Mix),
+    ParamId::rev2(Rev2Param::SubLevel),
+    ParamId::rev2(Rev2Param::NoiseLevel),
+    ParamId::Filter(FilterParam::Cutoff),
+    ParamId::Filter(FilterParam::Resonance),
+    ParamId::Filter(FilterParam::Poles),
+    ParamId::Env(EnvId::Filter, EnvParam::Amount),
+    ParamId::Env(EnvId::Amp, EnvParam::Attack),
+    ParamId::Env(EnvId::Amp, EnvParam::Decay),
+    ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+    ParamId::Env(EnvId::Amp, EnvParam::Release),
+    ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync),
+    ParamId::Effect(EffectParam::Enabled),
+    ParamId::Effect(EffectParam::Mix),
+    ParamId::Global(GlobalParam::ProgramVolume),
 ];
 
 /// The rules, as one compact JSON object.
@@ -335,7 +337,7 @@ fn lfos() -> Value {
             .map(|waveform| {
                 let (range, start) = lfo_shape(*waveform);
                 json!({
-                    "name": ParamId::Lfo1Waveform.spec().choice_label(waveform.index()),
+                    "name": ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform).spec().choice_label(waveform.index()),
                     "polarity": if is_bipolar(*waveform) { "bipolar" } else { "unipolar" },
                     "range": range,
                     "cycle": start,
@@ -585,11 +587,11 @@ fn sequencers() -> Value {
                 step per key press instead of following the clock.",
             "replace": "set_gated_sequence replaces only the tracks it lists and selects the \
                 gated sequencer.",
-            "modes": (0..ParamId::GatedSequencerMode.spec().choice_count())
+            "modes": (0..ParamId::Sequencer(SequencerParam::GatedMode).spec().choice_count())
                 .map(|index| {
                     let mode = GatedSequencerMode::from_index(index);
                     json!({
-                        "name": ParamId::GatedSequencerMode.spec().choice_label(index),
+                        "name": ParamId::Sequencer(SequencerParam::GatedMode).spec().choice_label(index),
                         "restarts_on_first_key": mode.resets_on_key(),
                         "gates_envelopes": mode.gates_envelopes(),
                         "steps_per_key_press": mode == GatedSequencerMode::KeyStep,

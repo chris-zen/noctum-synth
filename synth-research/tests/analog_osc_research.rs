@@ -1,8 +1,8 @@
 use std::sync::OnceLock;
 
 use synth_core::{
-    MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, ParamId, REV2_SHAPE_MOD_CENTER, SourceEngineKind,
-    SynthEngineWithMemory,
+    EnvId, EnvParam, MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, OscParam, OscSlot, ParamId,
+    REV2_SHAPE_MOD_CENTER, Rev2Param, SourceEngineKind, SynthEngineWithMemory,
     dsp::{FilterType, MeasuredBank, Waveform},
 };
 use synth_research::{
@@ -60,7 +60,10 @@ fn wavetable_live_engine_smoke_test() {
     engine.set_measured_bank(MeasuredBankId::Monologue);
     engine.set_source_engine(SourceEngineKind::MeasuredRev2);
     engine.set_filter_type(FilterType::PassThrough);
-    engine.set_param(ParamId::Osc1Waveform, Waveform::Triangle.index() as f32);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        Waveform::Triangle.index() as f32,
+    );
     engine.note_on(57, 1.0);
     let mut output = vec![0.0; 16_384];
     engine.process(&mut output);
@@ -74,8 +77,11 @@ fn wavetable_live_engine_smoke_test() {
         (Waveform::Pulse, 0.0),
         (Waveform::Pulse, 0.9),
     ] {
-        engine.set_param(ParamId::Osc1Waveform, waveform.index() as f32);
-        engine.set_param(ParamId::Osc1ShapeMod, shape);
+        engine.set_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            waveform.index() as f32,
+        );
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
         let mut shaped = vec![0.0; 2_048];
         engine.process(&mut shaped);
         assert!(
@@ -100,10 +106,10 @@ fn oscillator_selection_changes_preserve_held_voices() {
     let mut engine =
         SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
     engine.set_filter_type(FilterType::PassThrough);
-    engine.set_param(ParamId::AmpEgAttack, 0.0);
-    engine.set_param(ParamId::AmpEgDecay, 0.0);
-    engine.set_param(ParamId::AmpEgSustain, 1.0);
-    engine.set_param(ParamId::AmpEgRelease, 1.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 1.0);
     engine.note_on(57, 1.0);
     let mut warmup = vec![0.0; 2_048];
     engine.process(&mut warmup);
@@ -134,9 +140,12 @@ fn measured_banks_survive_initial_patch_apply() {
         engine.apply_patch(&synth_core::Patch::default());
         engine.set_source_engine(engine_type);
         engine.set_filter_type(FilterType::PassThrough);
-        engine.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
-        engine.set_param(ParamId::Osc1Enabled, 1.0);
-        engine.set_param(ParamId::Osc2Enabled, 0.0);
+        engine.set_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            Waveform::Saw.index() as f32,
+        );
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
         engine.note_on(57, 1.0);
         let mut output = vec![0.0; 8_192];
         engine.process(&mut output);
@@ -165,10 +174,13 @@ fn wavetable_live_engine_slop_changes_the_audible_output() {
         engine.set_measured_bank(MeasuredBankId::Monologue);
         engine.set_source_engine(SourceEngineKind::MeasuredRev2);
         engine.set_filter_type(FilterType::PassThrough);
-        engine.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
-        engine.set_param(ParamId::Osc1Enabled, 1.0);
-        engine.set_param(ParamId::Osc2Enabled, 0.0);
-        engine.set_param(ParamId::OscSlop, slop);
+        engine.set_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            Waveform::Saw.index() as f32,
+        );
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+        engine.set_param(ParamId::rev2(Rev2Param::Slop), slop);
         engine.process(&mut [0.0; 2]);
         engine.note_on(57, 1.0);
         let mut output = vec![0.0; 16_384];
@@ -200,14 +212,20 @@ fn wavetable_live_engine_hard_sync_changes_the_audible_output() {
         engine.set_measured_bank(MeasuredBankId::Monologue);
         engine.set_source_engine(SourceEngineKind::MeasuredRev2);
         engine.set_filter_type(FilterType::PassThrough);
-        engine.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
-        engine.set_param(ParamId::Osc2Waveform, Waveform::Saw.index() as f32);
-        engine.set_param(ParamId::Osc1Frequency, 36.0);
-        engine.set_param(ParamId::Osc2Frequency, 60.0);
-        engine.set_param(ParamId::Osc1Enabled, 1.0);
-        engine.set_param(ParamId::Osc2Enabled, 1.0);
-        engine.set_param(ParamId::OscMix, 0.0);
-        engine.set_param(ParamId::HardSync, f32::from(hard_sync));
+        engine.set_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            Waveform::Saw.index() as f32,
+        );
+        engine.set_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+            Waveform::Saw.index() as f32,
+        );
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 36.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch), 60.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+        engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+        engine.set_param(ParamId::rev2(Rev2Param::HardSync), f32::from(hard_sync));
         engine.note_on(57, 1.0);
         let mut output = vec![0.0; 16_384];
         engine.process(&mut output);

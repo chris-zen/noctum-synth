@@ -6,40 +6,51 @@
 ))]
 
 use synth_core::{
-    ArpMode, ControlMessage, EffectType, GlideMode, LayerPatch, LayerTarget, ModDestination,
-    ModRoute, ModSource, ParamId, Patch, SynthEngine, UnisonMode, VOICE_PACKS,
+    ArpMode, ArpParam, ControlMessage, EffectParam, EffectType, EnvId, EnvParam, FilterParam,
+    GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute,
+    ModSource, OscParam, OscSlot, ParamId, Patch, Rev2Param, SynthEngine, UnisonMode, VOICE_PACKS,
+    VoiceParam,
 };
 
 #[test]
 fn representative_one_layer_render_is_bit_identical() {
     let mut engine = SynthEngine::<VOICE_PACKS, 4096>::new(48_000.0);
     for (param, value) in [
-        (ParamId::Osc1Waveform, 2.0),
-        (ParamId::Osc1ShapeMod, 0.37),
-        (ParamId::Osc2FineTune, 7.25),
-        (ParamId::OscMix, 0.42),
-        (ParamId::FilterCutoff, 3_200.0),
-        (ParamId::FilterResonance, 0.31),
-        (ParamId::AmpEgAttack, 0.004),
-        (ParamId::AmpEgDecay, 0.18),
-        (ParamId::AmpEgSustain, 0.73),
-        (ParamId::Lfo1Rate, 4.7),
-        (ParamId::Lfo1Depth, 0.24),
+        (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform), 2.0),
+        (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.37),
+        (ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune), 7.25),
+        (ParamId::rev2(Rev2Param::Mix), 0.42),
+        (ParamId::Filter(FilterParam::Cutoff), 3_200.0),
+        (ParamId::Filter(FilterParam::Resonance), 0.31),
+        (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.004),
+        (ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.18),
+        (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.73),
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 4.7),
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.24),
         (
-            ParamId::Lfo1Destination,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::OscAllFrequency.index() as f32,
         ),
-        (ParamId::GlideEnabled, 1.0),
-        (ParamId::GlideMode, GlideMode::FixedRate.index() as f32),
-        (ParamId::UnisonMode, UnisonMode::V4.index() as f32),
-        (ParamId::UnisonDetune, 5.5),
-        (ParamId::UnisonEnabled, 1.0),
-        (ParamId::EffectEnabled, 1.0),
-        (ParamId::EffectType, EffectType::DelayMono.index() as f32),
-        (ParamId::EffectMix, 0.36),
-        (ParamId::EffectParam1, 0.08),
-        (ParamId::EffectParam2, 0.41),
-        (ParamId::ProgramVolume, 0.77),
+        (ParamId::Voice(VoiceParam::GlideEnabled), 1.0),
+        (
+            ParamId::Voice(VoiceParam::GlideMode),
+            GlideMode::FixedRate.index() as f32,
+        ),
+        (
+            ParamId::Voice(VoiceParam::UnisonMode),
+            UnisonMode::V4.index() as f32,
+        ),
+        (ParamId::Voice(VoiceParam::UnisonDetune), 5.5),
+        (ParamId::Voice(VoiceParam::UnisonEnabled), 1.0),
+        (ParamId::Effect(EffectParam::Enabled), 1.0),
+        (
+            ParamId::Effect(EffectParam::Type),
+            EffectType::DelayMono.index() as f32,
+        ),
+        (ParamId::Effect(EffectParam::Mix), 0.36),
+        (ParamId::Effect(EffectParam::Param1), 0.08),
+        (ParamId::Effect(EffectParam::Param2), 0.41),
+        (ParamId::Global(GlobalParam::ProgramVolume), 0.77),
     ] {
         engine.handle_control(ControlMessage::edit_param(param, value));
     }
@@ -90,12 +101,18 @@ fn representative_one_layer_render_is_bit_identical() {
     engine.process(&mut rendered[start..]);
 
     engine.all_notes_off();
-    engine.handle_control(ControlMessage::edit_param(ParamId::UnisonEnabled, 0.0));
     engine.handle_control(ControlMessage::edit_param(
-        ParamId::ArpMode,
+        ParamId::Voice(VoiceParam::UnisonEnabled),
+        0.0,
+    ));
+    engine.handle_control(ControlMessage::edit_param(
+        ParamId::Arp(ArpParam::Mode),
         ArpMode::UpDown.index() as f32,
     ));
-    engine.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
+    engine.handle_control(ControlMessage::edit_param(
+        ParamId::Arp(ArpParam::Enabled),
+        1.0,
+    ));
     engine.note_on(60, 0.72);
     engine.note_on(64, 0.76);
     engine.note_on(67, 0.8);

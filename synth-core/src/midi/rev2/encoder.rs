@@ -1,8 +1,10 @@
 //! Live Rev2 NRPN/CC parameter encoder.
 
 use crate::{
-    DedicatedModSource, LayerId, LayerMode, LfoSyncDivision, MAX_SPLIT_POINT, ModDestination,
-    ModRoute, ModSource, ParamId, SequenceUpdate, SequencerType, UNISON_DETUNE_MAX_CENTS,
+    AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
+    GlobalParam, LayerId, LayerMode, LfoParam, LfoSlot, LfoSyncDivision, MAX_SPLIT_POINT,
+    ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param, SequenceUpdate,
+    SequencerParam, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS, VoiceParam,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     math::F32,
     midi::{
@@ -89,7 +91,7 @@ impl ControllerEncoder {
             LayerId::A => 0,
             LayerId::B => 1,
         };
-        if param == ParamId::PanModMode {
+        if param == ParamId::Amp(AmpParam::PanModMode) {
             emit([
                 MIDI_CC_STATUS_BASE | (channel & MIDI_CHANNEL_MASK),
                 CC_PAN_MOD_MODE,
@@ -98,171 +100,322 @@ impl ControllerEncoder {
             return true;
         }
         let mapped = match param {
-            ParamId::Osc1Waveform => {
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc1,
+                OscParam::Waveform,
+            ))) => {
                 self.oscillator_waveforms[layer_index][0] = value as u8;
                 (
                     NRPN_OSC1_SHAPE,
                     u16::from(self.oscillator_shape(layer_index, 0)),
                 )
             }
-            ParamId::Osc1Enabled => {
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc1,
+                OscParam::Enabled,
+            ))) => {
                 self.oscillator_enabled[layer_index][0] = value >= 0.5;
                 (
                     NRPN_OSC1_SHAPE,
                     u16::from(self.oscillator_shape(layer_index, 0)),
                 )
             }
-            ParamId::Osc1Frequency => (NRPN_OSC1_FREQUENCY, quantize(value, 0.0, 120.0, 120)),
-            ParamId::Osc1FineTune => (NRPN_OSC1_FINE_TUNE, quantize(value, -50.0, 50.0, 100)),
-            ParamId::Osc1ShapeMod => (NRPN_OSC1_SHAPE_MOD, shape_mod_to_raw(value)),
-            ParamId::Osc2Waveform => {
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc1, OscParam::Pitch))) => {
+                (NRPN_OSC1_FREQUENCY, quantize(value, 0.0, 120.0, 120))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc1,
+                OscParam::FineTune,
+            ))) => (NRPN_OSC1_FINE_TUNE, quantize(value, -50.0, 50.0, 100)),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc1, OscParam::Shape))) => {
+                (NRPN_OSC1_SHAPE_MOD, shape_mod_to_raw(value))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc2,
+                OscParam::Waveform,
+            ))) => {
                 self.oscillator_waveforms[layer_index][1] = value as u8;
                 (
                     NRPN_OSC2_SHAPE,
                     u16::from(self.oscillator_shape(layer_index, 1)),
                 )
             }
-            ParamId::Osc2Enabled => {
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc2,
+                OscParam::Enabled,
+            ))) => {
                 self.oscillator_enabled[layer_index][1] = value >= 0.5;
                 (
                     NRPN_OSC2_SHAPE,
                     u16::from(self.oscillator_shape(layer_index, 1)),
                 )
             }
-            ParamId::Osc2Frequency => (NRPN_OSC2_FREQUENCY, quantize(value, 0.0, 120.0, 120)),
-            ParamId::Osc2FineTune => (NRPN_OSC2_FINE_TUNE, quantize(value, -50.0, 50.0, 100)),
-            ParamId::Osc2ShapeMod => (NRPN_OSC2_SHAPE_MOD, shape_mod_to_raw(value)),
-            ParamId::OscMix => (NRPN_OSC_MIX, quantize(value, 0.0, 1.0, 127)),
-            ParamId::SubOscLevel => (NRPN_SUB_OSC_LEVEL, quantize(value, 0.0, 1.0, 127)),
-            ParamId::NoiseLevel => (NRPN_NOISE_LEVEL, quantize(value, 0.0, 1.0, 127)),
-            ParamId::HardSync => (NRPN_HARD_SYNC, bool_raw(value)),
-            ParamId::OscSlop | ParamId::AnalogDrift => {
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc2, OscParam::Pitch))) => {
+                (NRPN_OSC2_FREQUENCY, quantize(value, 0.0, 120.0, 120))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc2,
+                OscParam::FineTune,
+            ))) => (NRPN_OSC2_FINE_TUNE, quantize(value, -50.0, 50.0, 100)),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc2, OscParam::Shape))) => {
+                (NRPN_OSC2_SHAPE_MOD, shape_mod_to_raw(value))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Mix)) => {
+                (NRPN_OSC_MIX, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::SubLevel)) => {
+                (NRPN_SUB_OSC_LEVEL, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::NoiseLevel)) => {
+                (NRPN_NOISE_LEVEL, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::HardSync)) => {
+                (NRPN_HARD_SYNC, bool_raw(value))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Slop))
+            | ParamId::Voice(VoiceParam::AnalogDrift) => {
                 (NRPN_OSC_SLOP, quantize(value, 0.0, 1.0, 127))
             }
-            ParamId::Osc1NoteReset => (NRPN_OSC1_NOTE_RESET, bool_raw(value)),
-            ParamId::Osc2NoteReset => (NRPN_OSC2_NOTE_RESET, bool_raw(value)),
-            ParamId::Osc1KeyboardOn => (NRPN_OSC1_KEYBOARD, bool_raw(value)),
-            ParamId::Osc2KeyboardOn => (NRPN_OSC2_KEYBOARD, bool_raw(value)),
-            ParamId::Osc1Glide => (NRPN_OSC1_GLIDE, quantize(value, 0.0, 1.0, 127)),
-            ParamId::Osc2Glide => (NRPN_OSC2_GLIDE, quantize(value, 0.0, 1.0, 127)),
-            ParamId::GlideMode => (NRPN_GLIDE_MODE, quantize(value, 0.0, 3.0, 3)),
-            ParamId::GlideEnabled => (NRPN_GLIDE_ENABLED, bool_raw(value)),
-            ParamId::KeyMode => (NRPN_KEY_MODE, key_mode_raw(value)),
-            ParamId::UnisonEnabled => (NRPN_UNISON_ENABLED, bool_raw(value)),
-            ParamId::UnisonMode => (NRPN_UNISON_MODE, quantize(value, 0.0, 16.0, 16)),
-            ParamId::UnisonDetune => (
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc1,
+                OscParam::NoteReset,
+            ))) => (NRPN_OSC1_NOTE_RESET, bool_raw(value)),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc2,
+                OscParam::NoteReset,
+            ))) => (NRPN_OSC2_NOTE_RESET, bool_raw(value)),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc1,
+                OscParam::KeyTrack,
+            ))) => (NRPN_OSC1_KEYBOARD, bool_raw(value)),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(
+                OscSlot::Osc2,
+                OscParam::KeyTrack,
+            ))) => (NRPN_OSC2_KEYBOARD, bool_raw(value)),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc1, OscParam::Glide))) => {
+                (NRPN_OSC1_GLIDE, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc2, OscParam::Glide))) => {
+                (NRPN_OSC2_GLIDE, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Voice(VoiceParam::GlideMode) => {
+                (NRPN_GLIDE_MODE, quantize(value, 0.0, 3.0, 3))
+            }
+            ParamId::Voice(VoiceParam::GlideEnabled) => (NRPN_GLIDE_ENABLED, bool_raw(value)),
+            ParamId::Voice(VoiceParam::KeyMode) => (NRPN_KEY_MODE, key_mode_raw(value)),
+            ParamId::Voice(VoiceParam::UnisonEnabled) => (NRPN_UNISON_ENABLED, bool_raw(value)),
+            ParamId::Voice(VoiceParam::UnisonMode) => {
+                (NRPN_UNISON_MODE, quantize(value, 0.0, 16.0, 16))
+            }
+            ParamId::Voice(VoiceParam::UnisonDetune) => (
                 NRPN_UNISON_DETUNE,
                 quantize(value, 0.0, UNISON_DETUNE_MAX_CENTS, 16),
             ),
-            ParamId::Bpm => (
+            ParamId::Global(GlobalParam::Bpm) => (
                 179,
                 F32(value.clamp(f32::from(MIN_BPM), f32::from(MAX_BPM)))
                     .round()
                     .as_f32() as u16,
             ),
-            ParamId::ClockDivide => (NRPN_CLOCK_DIVIDE, quantize(value, 0.0, 12.0, 12)),
-            ParamId::FilterCutoff => (
+            ParamId::Global(GlobalParam::ClockDivide) => {
+                (NRPN_CLOCK_DIVIDE, quantize(value, 0.0, 12.0, 12))
+            }
+            ParamId::Filter(FilterParam::Cutoff) => (
                 NRPN_FILTER_CUTOFF,
                 cutoff_hz_to_raw(value, FILTER_CUTOFF_RAW_MAX),
             ),
-            ParamId::FilterResonance => (NRPN_FILTER_RESONANCE, quantize(value, 0.0, 1.0, 127)),
-            ParamId::FilterPoles => (NRPN_FILTER_POLES, bool_raw(value)),
-            ParamId::FilterKeyTrack => (NRPN_FILTER_KEY_TRACK, key_track_to_raw(value)),
-            ParamId::FilterEnvAmount => (NRPN_FILTER_ENV_AMOUNT, quantize(value, -1.0, 1.0, 254)),
-            ParamId::FilterVelocity => (NRPN_FILTER_VELOCITY, quantize(value, 0.0, 1.0, 127)),
-            ParamId::FilterAudioMod => (NRPN_FILTER_AUDIO_MOD, quantize(value, 0.0, 1.0, 127)),
-            ParamId::FilterEgDelay => (NRPN_FILTER_EG_DELAY, quantize(value, 0.0, 5.0, 127)),
-            ParamId::FilterEgAttack => (NRPN_FILTER_EG_ATTACK, attack_decay_raw(value)),
-            ParamId::FilterEgDecay => (NRPN_FILTER_EG_DECAY, attack_decay_raw(value)),
-            ParamId::FilterEgSustain => (NRPN_FILTER_EG_SUSTAIN, quantize(value, 0.0, 1.0, 127)),
-            ParamId::FilterEgRelease => (NRPN_FILTER_EG_RELEASE, release_raw(value)),
-            ParamId::PanSpread => (NRPN_PAN_SPREAD, quantize(value, 0.0, 1.0, 127)),
-            ParamId::AmpEnvAmount => (NRPN_AMP_ENV_AMOUNT, quantize(value, 0.0, 1.0, 127)),
-            ParamId::AmpVelocity => (NRPN_AMP_VELOCITY, quantize(value, 0.0, 1.0, 127)),
-            ParamId::AmpEgDelay => (NRPN_AMP_EG_DELAY, quantize(value, 0.0, 5.0, 127)),
-            ParamId::AmpEgAttack => (NRPN_AMP_EG_ATTACK, attack_decay_raw(value)),
-            ParamId::AmpEgDecay => (NRPN_AMP_EG_DECAY, attack_decay_raw(value)),
-            ParamId::AmpEgSustain => (NRPN_AMP_EG_SUSTAIN, quantize(value, 0.0, 1.0, 127)),
-            ParamId::AmpEgRelease => (NRPN_AMP_EG_RELEASE, release_raw(value)),
-            ParamId::AuxEgDestination => (NRPN_AUX_EG_DESTINATION, quantize(value, 0.0, 52.0, 52)),
-            ParamId::AuxEgAmount => (NRPN_AUX_EG_AMOUNT, quantize(value, -1.0, 1.0, 254)),
-            ParamId::AuxEgVelocity => (NRPN_AUX_EG_VELOCITY, quantize(value, 0.0, 1.0, 127)),
-            ParamId::AuxEgDelay => (NRPN_AUX_EG_DELAY, quantize(value, 0.0, 5.0, 127)),
-            ParamId::AuxEgAttack => (NRPN_AUX_EG_ATTACK, attack_decay_raw(value)),
-            ParamId::AuxEgDecay => (NRPN_AUX_EG_DECAY, attack_decay_raw(value)),
-            ParamId::AuxEgSustain => (NRPN_AUX_EG_SUSTAIN, quantize(value, 0.0, 1.0, 127)),
-            ParamId::AuxEgRelease => (NRPN_AUX_EG_RELEASE, release_raw(value)),
-            ParamId::AuxEgLoop => (NRPN_AUX_EG_LOOP, bool_raw(value)),
-            ParamId::Lfo1Rate => (
+            ParamId::Filter(FilterParam::Resonance) => {
+                (NRPN_FILTER_RESONANCE, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Filter(FilterParam::Poles) => (NRPN_FILTER_POLES, bool_raw(value)),
+            ParamId::Filter(FilterParam::KeyTrack) => {
+                (NRPN_FILTER_KEY_TRACK, key_track_to_raw(value))
+            }
+            ParamId::Env(EnvId::Filter, EnvParam::Amount) => {
+                (NRPN_FILTER_ENV_AMOUNT, quantize(value, -1.0, 1.0, 254))
+            }
+            ParamId::Env(EnvId::Filter, EnvParam::Velocity) => {
+                (NRPN_FILTER_VELOCITY, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Filter(FilterParam::AudioMod) => {
+                (NRPN_FILTER_AUDIO_MOD, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Env(EnvId::Filter, EnvParam::Delay) => {
+                (NRPN_FILTER_EG_DELAY, quantize(value, 0.0, 5.0, 127))
+            }
+            ParamId::Env(EnvId::Filter, EnvParam::Attack) => {
+                (NRPN_FILTER_EG_ATTACK, attack_decay_raw(value))
+            }
+            ParamId::Env(EnvId::Filter, EnvParam::Decay) => {
+                (NRPN_FILTER_EG_DECAY, attack_decay_raw(value))
+            }
+            ParamId::Env(EnvId::Filter, EnvParam::Sustain) => {
+                (NRPN_FILTER_EG_SUSTAIN, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Env(EnvId::Filter, EnvParam::Release) => {
+                (NRPN_FILTER_EG_RELEASE, release_raw(value))
+            }
+            ParamId::Amp(AmpParam::PanSpread) => (NRPN_PAN_SPREAD, quantize(value, 0.0, 1.0, 127)),
+            ParamId::Env(EnvId::Amp, EnvParam::Amount) => {
+                (NRPN_AMP_ENV_AMOUNT, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity) => {
+                (NRPN_AMP_VELOCITY, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Env(EnvId::Amp, EnvParam::Delay) => {
+                (NRPN_AMP_EG_DELAY, quantize(value, 0.0, 5.0, 127))
+            }
+            ParamId::Env(EnvId::Amp, EnvParam::Attack) => {
+                (NRPN_AMP_EG_ATTACK, attack_decay_raw(value))
+            }
+            ParamId::Env(EnvId::Amp, EnvParam::Decay) => {
+                (NRPN_AMP_EG_DECAY, attack_decay_raw(value))
+            }
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain) => {
+                (NRPN_AMP_EG_SUSTAIN, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Env(EnvId::Amp, EnvParam::Release) => {
+                (NRPN_AMP_EG_RELEASE, release_raw(value))
+            }
+            ParamId::AuxEnv(AuxEnvParam::Destination) => {
+                (NRPN_AUX_EG_DESTINATION, quantize(value, 0.0, 52.0, 52))
+            }
+            ParamId::Env(EnvId::Aux, EnvParam::Amount) => {
+                (NRPN_AUX_EG_AMOUNT, quantize(value, -1.0, 1.0, 254))
+            }
+            ParamId::Env(EnvId::Aux, EnvParam::Velocity) => {
+                (NRPN_AUX_EG_VELOCITY, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Env(EnvId::Aux, EnvParam::Delay) => {
+                (NRPN_AUX_EG_DELAY, quantize(value, 0.0, 5.0, 127))
+            }
+            ParamId::Env(EnvId::Aux, EnvParam::Attack) => {
+                (NRPN_AUX_EG_ATTACK, attack_decay_raw(value))
+            }
+            ParamId::Env(EnvId::Aux, EnvParam::Decay) => {
+                (NRPN_AUX_EG_DECAY, attack_decay_raw(value))
+            }
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain) => {
+                (NRPN_AUX_EG_SUSTAIN, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Env(EnvId::Aux, EnvParam::Release) => {
+                (NRPN_AUX_EG_RELEASE, release_raw(value))
+            }
+            ParamId::AuxEnv(AuxEnvParam::Loop) => (NRPN_AUX_EG_LOOP, bool_raw(value)),
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate) => (
                 NRPN_LFO1_RATE,
                 quantize_log(value, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, 150),
             ),
-            ParamId::Lfo1SyncDivision => (
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision) => (
                 NRPN_LFO1_RATE,
                 LfoSyncDivision::from_index(value as usize).rev2_raw(),
             ),
-            ParamId::Lfo1Waveform => (NRPN_LFO1_WAVEFORM, quantize(value, 0.0, 4.0, 4)),
-            ParamId::Lfo1Depth => (NRPN_LFO1_DEPTH, quantize(value, 0.0, 1.0, 127)),
-            ParamId::Lfo1Destination => (NRPN_LFO1_DESTINATION, quantize(value, 0.0, 52.0, 52)),
-            ParamId::Lfo1ClockSync => (NRPN_LFO1_CLOCK_SYNC, bool_raw(value)),
-            ParamId::Lfo1KeySync => (NRPN_LFO1_KEY_SYNC, bool_raw(value)),
-            ParamId::Lfo2Rate => (
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform) => {
+                (NRPN_LFO1_WAVEFORM, quantize(value, 0.0, 4.0, 4))
+            }
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth) => {
+                (NRPN_LFO1_DEPTH, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination) => {
+                (NRPN_LFO1_DESTINATION, quantize(value, 0.0, 52.0, 52))
+            }
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::ClockSync) => {
+                (NRPN_LFO1_CLOCK_SYNC, bool_raw(value))
+            }
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync) => (NRPN_LFO1_KEY_SYNC, bool_raw(value)),
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate) => (
                 NRPN_LFO2_RATE,
                 quantize_log(value, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, 150),
             ),
-            ParamId::Lfo2SyncDivision => (
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::SyncDivision) => (
                 NRPN_LFO2_RATE,
                 LfoSyncDivision::from_index(value as usize).rev2_raw(),
             ),
-            ParamId::Lfo2Waveform => (NRPN_LFO2_WAVEFORM, quantize(value, 0.0, 4.0, 4)),
-            ParamId::Lfo2Depth => (NRPN_LFO2_DEPTH, quantize(value, 0.0, 1.0, 127)),
-            ParamId::Lfo2Destination => (NRPN_LFO2_DESTINATION, quantize(value, 0.0, 52.0, 52)),
-            ParamId::Lfo2ClockSync => (NRPN_LFO2_CLOCK_SYNC, bool_raw(value)),
-            ParamId::Lfo2KeySync => (NRPN_LFO2_KEY_SYNC, bool_raw(value)),
-            ParamId::Lfo3Rate => (
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Waveform) => {
+                (NRPN_LFO2_WAVEFORM, quantize(value, 0.0, 4.0, 4))
+            }
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Depth) => {
+                (NRPN_LFO2_DEPTH, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Destination) => {
+                (NRPN_LFO2_DESTINATION, quantize(value, 0.0, 52.0, 52))
+            }
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::ClockSync) => {
+                (NRPN_LFO2_CLOCK_SYNC, bool_raw(value))
+            }
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::KeySync) => (NRPN_LFO2_KEY_SYNC, bool_raw(value)),
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate) => (
                 NRPN_LFO3_RATE,
                 quantize_log(value, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, 150),
             ),
-            ParamId::Lfo3SyncDivision => (
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::SyncDivision) => (
                 NRPN_LFO3_RATE,
                 LfoSyncDivision::from_index(value as usize).rev2_raw(),
             ),
-            ParamId::Lfo3Waveform => (NRPN_LFO3_WAVEFORM, quantize(value, 0.0, 4.0, 4)),
-            ParamId::Lfo3Depth => (NRPN_LFO3_DEPTH, quantize(value, 0.0, 1.0, 127)),
-            ParamId::Lfo3Destination => (NRPN_LFO3_DESTINATION, quantize(value, 0.0, 52.0, 52)),
-            ParamId::Lfo3ClockSync => (NRPN_LFO3_CLOCK_SYNC, bool_raw(value)),
-            ParamId::Lfo3KeySync => (NRPN_LFO3_KEY_SYNC, bool_raw(value)),
-            ParamId::Lfo4Rate => (
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Waveform) => {
+                (NRPN_LFO3_WAVEFORM, quantize(value, 0.0, 4.0, 4))
+            }
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Depth) => {
+                (NRPN_LFO3_DEPTH, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Destination) => {
+                (NRPN_LFO3_DESTINATION, quantize(value, 0.0, 52.0, 52))
+            }
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::ClockSync) => {
+                (NRPN_LFO3_CLOCK_SYNC, bool_raw(value))
+            }
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::KeySync) => (NRPN_LFO3_KEY_SYNC, bool_raw(value)),
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Rate) => (
                 NRPN_LFO4_RATE,
                 quantize_log(value, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, 150),
             ),
-            ParamId::Lfo4SyncDivision => (
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::SyncDivision) => (
                 NRPN_LFO4_RATE,
                 LfoSyncDivision::from_index(value as usize).rev2_raw(),
             ),
-            ParamId::Lfo4Waveform => (NRPN_LFO4_WAVEFORM, quantize(value, 0.0, 4.0, 4)),
-            ParamId::Lfo4Depth => (NRPN_LFO4_DEPTH, quantize(value, 0.0, 1.0, 127)),
-            ParamId::Lfo4Destination => (NRPN_LFO4_DESTINATION, quantize(value, 0.0, 52.0, 52)),
-            ParamId::Lfo4ClockSync => (NRPN_LFO4_CLOCK_SYNC, bool_raw(value)),
-            ParamId::Lfo4KeySync => (NRPN_LFO4_KEY_SYNC, bool_raw(value)),
-            ParamId::EffectEnabled => (NRPN_EFFECT_ENABLED, bool_raw(value)),
-            ParamId::EffectType => (NRPN_EFFECT_TYPE, quantize(value, 0.0, 12.0, 12)),
-            ParamId::EffectMix => (NRPN_EFFECT_MIX, quantize(value, 0.0, 1.0, 127)),
-            ParamId::EffectClockSync => (NRPN_EFFECT_CLOCK_SYNC, bool_raw(value)),
-            ParamId::EffectParam1 => (NRPN_EFFECT_PARAM1, quantize(value, 0.0, 1.0, 255)),
-            ParamId::EffectParam2 => (NRPN_EFFECT_PARAM2, quantize(value, 0.0, 1.0, 127)),
-            ParamId::ProgramVolume => (NRPN_PROGRAM_VOLUME, quantize(value, 0.0, 1.0, 127)),
-            ParamId::PitchBendRange => (NRPN_PITCH_BEND_RANGE, quantize(value, 0.0, 12.0, 12)),
-            ParamId::ArpEnabled => (NRPN_ARP_ENABLED, bool_raw(value)),
-            ParamId::ArpMode => (NRPN_ARP_MODE, quantize(value, 0.0, 4.0, 4)),
-            ParamId::ArpRange => (NRPN_ARP_RANGE, quantize(value, 0.0, 2.0, 2)),
-            ParamId::ArpRepeats => (NRPN_ARP_REPEATS, quantize(value, 0.0, 2.0, 2)),
-            ParamId::ArpRelatch => (NRPN_ARP_RELATCH, bool_raw(value)),
-            ParamId::SequencerType => (
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Waveform) => {
+                (NRPN_LFO4_WAVEFORM, quantize(value, 0.0, 4.0, 4))
+            }
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Depth) => {
+                (NRPN_LFO4_DEPTH, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Destination) => {
+                (NRPN_LFO4_DESTINATION, quantize(value, 0.0, 52.0, 52))
+            }
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::ClockSync) => {
+                (NRPN_LFO4_CLOCK_SYNC, bool_raw(value))
+            }
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::KeySync) => (NRPN_LFO4_KEY_SYNC, bool_raw(value)),
+            ParamId::Effect(EffectParam::Enabled) => (NRPN_EFFECT_ENABLED, bool_raw(value)),
+            ParamId::Effect(EffectParam::Type) => {
+                (NRPN_EFFECT_TYPE, quantize(value, 0.0, 12.0, 12))
+            }
+            ParamId::Effect(EffectParam::Mix) => (NRPN_EFFECT_MIX, quantize(value, 0.0, 1.0, 127)),
+            ParamId::Effect(EffectParam::ClockSync) => (NRPN_EFFECT_CLOCK_SYNC, bool_raw(value)),
+            ParamId::Effect(EffectParam::Param1) => {
+                (NRPN_EFFECT_PARAM1, quantize(value, 0.0, 1.0, 255))
+            }
+            ParamId::Effect(EffectParam::Param2) => {
+                (NRPN_EFFECT_PARAM2, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Global(GlobalParam::ProgramVolume) => {
+                (NRPN_PROGRAM_VOLUME, quantize(value, 0.0, 1.0, 127))
+            }
+            ParamId::Voice(VoiceParam::PitchBendRange) => {
+                (NRPN_PITCH_BEND_RANGE, quantize(value, 0.0, 12.0, 12))
+            }
+            ParamId::Arp(ArpParam::Enabled) => (NRPN_ARP_ENABLED, bool_raw(value)),
+            ParamId::Arp(ArpParam::Mode) => (NRPN_ARP_MODE, quantize(value, 0.0, 4.0, 4)),
+            ParamId::Arp(ArpParam::Range) => (NRPN_ARP_RANGE, quantize(value, 0.0, 2.0, 2)),
+            ParamId::Arp(ArpParam::Repeats) => (NRPN_ARP_REPEATS, quantize(value, 0.0, 2.0, 2)),
+            ParamId::Arp(ArpParam::Relatch) => (NRPN_ARP_RELATCH, bool_raw(value)),
+            ParamId::Sequencer(SequencerParam::Type) => (
                 NRPN_SEQUENCER_TYPE,
                 u16::from(quantize(value, 0.0, 1.0, 1) == SequencerType::Gated.index() as u16),
             ),
-            ParamId::GatedSequencerMode => (NRPN_GATED_MODE, quantize(value, 0.0, 4.0, 4)),
+            ParamId::Sequencer(SequencerParam::GatedMode) => {
+                (NRPN_GATED_MODE, quantize(value, 0.0, 4.0, 4))
+            }
             _ => return false,
         };
         let layer_offset = match layer {

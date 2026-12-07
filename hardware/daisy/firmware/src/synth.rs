@@ -356,7 +356,7 @@ mod tests {
 
     use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
     use synth_core::midi::rev2;
-    use synth_core::{ControlMessage, LayerId, LayerTarget, ParamId};
+    use synth_core::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId};
 
     use crate::midi_control::{message_to_control, message_to_controls, realtime_to_control};
     #[cfg(feature = "diagnostics")]
@@ -480,7 +480,7 @@ mod tests {
             command,
             Some(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::A),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             })
         ));
@@ -506,7 +506,7 @@ mod tests {
             command,
             Some(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             })
         ));

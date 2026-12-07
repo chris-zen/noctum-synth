@@ -29,7 +29,8 @@ pub use shaper_stage::{ShaperControls, ShaperStage};
 use core::ops::{Deref, DerefMut};
 
 use crate::{
-    DEFAULT_TEMPO_BPM, GlideMode, ModSource, ParamId, VOICE_COUNT,
+    AmpParam, AuxEnvParam, DEFAULT_TEMPO_BPM, EnvId, EnvParam, GlideMode, GlobalParam, LfoParam,
+    ModSource, ParamId, VOICE_COUNT, VoiceParam,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform,
         parameter_smoother::WideParameterSmoother,
@@ -67,8 +68,8 @@ pub use source::AnalogRev2Engine;
 #[cfg(feature = "engine-measured-rev2")]
 pub use source::MeasuredRev2Engine;
 pub use source::{
-    OscillatorModulation, OscillatorParams, OscillatorPreview, Rev2Engine, SourceEngineKind,
-    SourceEngineSlot, SourceOutput,
+    OscParam, OscSlot, OscillatorModulation, OscillatorParams, OscillatorPreview, Rev2Engine,
+    Rev2Param, SourceEngineKind, SourceEngineSlot, SourceOutput, SourceParam,
 };
 
 const LFO_CUTOFF_DEPTH_SEMITONES: f32 = 127.0;
@@ -1368,18 +1369,19 @@ impl VoiceDriver {
             return false;
         }
         match id {
-            ParamId::FilterEnvAmount => self.set_filter_env_amount(value),
-            ParamId::FilterEgAttack => self.set_filter_attack(value),
-            ParamId::FilterEgDecay => self.set_filter_decay(value),
-            ParamId::FilterEgRelease => self.set_filter_release(value),
-            ParamId::AmpEnvAmount => self.set_amp_env_amount(value),
-            ParamId::AmpEgAttack => self.set_amp_attack(value),
-            ParamId::AmpEgDecay => self.set_amp_decay(value),
-            ParamId::AmpEgRelease => self.set_amp_release(value),
-            ParamId::AuxEgAttack => self.set_aux_attack(value),
-            ParamId::AuxEgDecay => self.set_aux_decay(value),
-            ParamId::AuxEgRelease => self.set_aux_release(value),
-            ParamId::OscSlop | ParamId::AnalogDrift => {
+            ParamId::Env(EnvId::Filter, EnvParam::Amount) => self.set_filter_env_amount(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Attack) => self.set_filter_attack(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Decay) => self.set_filter_decay(value),
+            ParamId::Env(EnvId::Filter, EnvParam::Release) => self.set_filter_release(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Amount) => self.set_amp_env_amount(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Attack) => self.set_amp_attack(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Decay) => self.set_amp_decay(value),
+            ParamId::Env(EnvId::Amp, EnvParam::Release) => self.set_amp_release(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Attack) => self.set_aux_attack(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Decay) => self.set_aux_decay(value),
+            ParamId::Env(EnvId::Aux, EnvParam::Release) => self.set_aux_release(value),
+            ParamId::Source(SourceParam::Rev2(Rev2Param::Slop))
+            | ParamId::Voice(VoiceParam::AnalogDrift) => {
                 self.source.set_param(id, value);
             }
             _ => return false,
@@ -1405,67 +1407,34 @@ impl VoiceDriver {
             return;
         }
         match id {
-            ParamId::AuxEgDestination | ParamId::AuxEgAmount => {}
-            ParamId::Lfo1Rate => self.set_lfo_rate_hz(0, value),
-            ParamId::Lfo2Rate => self.set_lfo_rate_hz(1, value),
-            ParamId::Lfo3Rate => self.set_lfo_rate_hz(2, value),
-            ParamId::Lfo4Rate => self.set_lfo_rate_hz(3, value),
-            ParamId::Lfo1Depth => self.set_lfo_depth(0, value),
-            ParamId::Lfo2Depth => self.set_lfo_depth(1, value),
-            ParamId::Lfo3Depth => self.set_lfo_depth(2, value),
-            ParamId::Lfo4Depth => self.set_lfo_depth(3, value),
-            ParamId::Lfo1Waveform => {
-                self.set_lfo_waveform(0, LfoWaveform::from_index(value as usize))
+            ParamId::AuxEnv(AuxEnvParam::Destination)
+            | ParamId::Env(EnvId::Aux, EnvParam::Amount) => {}
+            ParamId::Lfo(slot, param) => {
+                let lfo = slot.index();
+                match param {
+                    LfoParam::Rate => self.set_lfo_rate_hz(lfo, value),
+                    LfoParam::Depth => self.set_lfo_depth(lfo, value),
+                    LfoParam::Waveform => {
+                        self.set_lfo_waveform(lfo, LfoWaveform::from_index(value as usize))
+                    }
+                    LfoParam::Destination => {
+                        self.set_lfo_destination(lfo, ModDestination::from_index(value as usize))
+                    }
+                    LfoParam::ClockSync => self.set_lfo_clock_sync(lfo, value >= 0.5),
+                    LfoParam::SyncDivision => {
+                        self.set_lfo_sync_division(lfo, LfoSyncDivision::from_index(value as usize))
+                    }
+                    LfoParam::KeySync => self.set_lfo_key_sync(lfo, value >= 0.5),
+                }
             }
-            ParamId::Lfo2Waveform => {
-                self.set_lfo_waveform(1, LfoWaveform::from_index(value as usize))
-            }
-            ParamId::Lfo3Waveform => {
-                self.set_lfo_waveform(2, LfoWaveform::from_index(value as usize))
-            }
-            ParamId::Lfo4Waveform => {
-                self.set_lfo_waveform(3, LfoWaveform::from_index(value as usize))
-            }
-            ParamId::Lfo1Destination => {
-                self.set_lfo_destination(0, ModDestination::from_index(value as usize));
-            }
-            ParamId::Lfo2Destination => {
-                self.set_lfo_destination(1, ModDestination::from_index(value as usize));
-            }
-            ParamId::Lfo3Destination => {
-                self.set_lfo_destination(2, ModDestination::from_index(value as usize));
-            }
-            ParamId::Lfo4Destination => {
-                self.set_lfo_destination(3, ModDestination::from_index(value as usize));
-            }
-            ParamId::Lfo1ClockSync => self.set_lfo_clock_sync(0, value >= 0.5),
-            ParamId::Lfo2ClockSync => self.set_lfo_clock_sync(1, value >= 0.5),
-            ParamId::Lfo3ClockSync => self.set_lfo_clock_sync(2, value >= 0.5),
-            ParamId::Lfo4ClockSync => self.set_lfo_clock_sync(3, value >= 0.5),
-            ParamId::Lfo1SyncDivision => {
-                self.set_lfo_sync_division(0, LfoSyncDivision::from_index(value as usize))
-            }
-            ParamId::Lfo2SyncDivision => {
-                self.set_lfo_sync_division(1, LfoSyncDivision::from_index(value as usize))
-            }
-            ParamId::Lfo3SyncDivision => {
-                self.set_lfo_sync_division(2, LfoSyncDivision::from_index(value as usize))
-            }
-            ParamId::Lfo4SyncDivision => {
-                self.set_lfo_sync_division(3, LfoSyncDivision::from_index(value as usize))
-            }
-            ParamId::Lfo1KeySync => self.set_lfo_key_sync(0, value >= 0.5),
-            ParamId::Lfo2KeySync => self.set_lfo_key_sync(1, value >= 0.5),
-            ParamId::Lfo3KeySync => self.set_lfo_key_sync(2, value >= 0.5),
-            ParamId::Lfo4KeySync => self.set_lfo_key_sync(3, value >= 0.5),
-            ParamId::PitchBendRange => self.set_pitch_bend_range(value),
-            ParamId::ProgramVolume
-            | ParamId::KeyMode
-            | ParamId::UnisonEnabled
-            | ParamId::UnisonMode
-            | ParamId::UnisonDetune => {}
-            ParamId::Bpm => self.set_tempo_bpm(value),
-            ParamId::ClockDivide => {
+            ParamId::Voice(VoiceParam::PitchBendRange) => self.set_pitch_bend_range(value),
+            ParamId::Global(GlobalParam::ProgramVolume)
+            | ParamId::Voice(VoiceParam::KeyMode)
+            | ParamId::Voice(VoiceParam::UnisonEnabled)
+            | ParamId::Voice(VoiceParam::UnisonMode)
+            | ParamId::Voice(VoiceParam::UnisonDetune) => {}
+            ParamId::Global(GlobalParam::Bpm) => self.set_tempo_bpm(value),
+            ParamId::Global(GlobalParam::ClockDivide) => {
                 self.set_clock_division(ClockDivision::from_index(value as usize))
             }
             _ => {}
@@ -1584,92 +1553,20 @@ impl VoiceDriver {
 }
 
 const fn is_section_patch_param(id: ParamId) -> bool {
-    matches!(
-        id,
-        ParamId::Osc1Waveform
-            | ParamId::Osc1Enabled
-            | ParamId::Osc1Frequency
-            | ParamId::Osc1FineTune
-            | ParamId::Osc1ShapeMod
-            | ParamId::Osc1Level
-            | ParamId::Osc1NoteReset
-            | ParamId::Osc1KeyboardOn
-            | ParamId::Osc1Glide
-            | ParamId::Osc2Waveform
-            | ParamId::Osc2Enabled
-            | ParamId::Osc2Frequency
-            | ParamId::Osc2FineTune
-            | ParamId::Osc2ShapeMod
-            | ParamId::Osc2Level
-            | ParamId::Osc2NoteReset
-            | ParamId::Osc2KeyboardOn
-            | ParamId::Osc2Glide
-            | ParamId::OscMix
-            | ParamId::SubOscLevel
-            | ParamId::NoiseLevel
-            | ParamId::HardSync
-            | ParamId::OscSlop
-            | ParamId::AnalogDrift
-            | ParamId::GlideMode
-            | ParamId::GlideEnabled
-            | ParamId::FilterCutoff
-            | ParamId::FilterResonance
-            | ParamId::FilterPoles
-            | ParamId::FilterKeyTrack
-            | ParamId::FilterEnvAmount
-            | ParamId::FilterVelocity
-            | ParamId::FilterAudioMod
-            | ParamId::FilterEgDelay
-            | ParamId::FilterEgAttack
-            | ParamId::FilterEgDecay
-            | ParamId::FilterEgSustain
-            | ParamId::FilterEgRelease
-            | ParamId::VcaInitialLevel
-            | ParamId::AmpEnvAmount
-            | ParamId::AmpVelocity
-            | ParamId::AmpEgDelay
-            | ParamId::AmpEgAttack
-            | ParamId::AmpEgDecay
-            | ParamId::AmpEgSustain
-            | ParamId::AmpEgRelease
-            | ParamId::PanSpread
-            | ParamId::PanModMode
-            | ParamId::AuxEgVelocity
-            | ParamId::AuxEgDelay
-            | ParamId::AuxEgAttack
-            | ParamId::AuxEgDecay
-            | ParamId::AuxEgSustain
-            | ParamId::AuxEgRelease
-            | ParamId::AuxEgLoop
-            | ParamId::Lfo1Rate
-            | ParamId::Lfo2Rate
-            | ParamId::Lfo3Rate
-            | ParamId::Lfo4Rate
-            | ParamId::Lfo1Depth
-            | ParamId::Lfo2Depth
-            | ParamId::Lfo3Depth
-            | ParamId::Lfo4Depth
-            | ParamId::Lfo1Waveform
-            | ParamId::Lfo2Waveform
-            | ParamId::Lfo3Waveform
-            | ParamId::Lfo4Waveform
-            | ParamId::Lfo1Destination
-            | ParamId::Lfo2Destination
-            | ParamId::Lfo3Destination
-            | ParamId::Lfo4Destination
-            | ParamId::Lfo1ClockSync
-            | ParamId::Lfo2ClockSync
-            | ParamId::Lfo3ClockSync
-            | ParamId::Lfo4ClockSync
-            | ParamId::Lfo1SyncDivision
-            | ParamId::Lfo2SyncDivision
-            | ParamId::Lfo3SyncDivision
-            | ParamId::Lfo4SyncDivision
-            | ParamId::Lfo1KeySync
-            | ParamId::Lfo2KeySync
-            | ParamId::Lfo3KeySync
-            | ParamId::Lfo4KeySync
-    )
+    match id {
+        ParamId::Source(_)
+        | ParamId::Filter(_)
+        | ParamId::Lfo(..)
+        | ParamId::Env(EnvId::Filter | EnvId::Amp, _) => true,
+        ParamId::Env(EnvId::Aux, param) => !matches!(param, EnvParam::Amount),
+        ParamId::AuxEnv(param) => matches!(param, AuxEnvParam::Loop),
+        ParamId::Amp(param) => !matches!(param, AmpParam::Drive),
+        ParamId::Voice(param) => matches!(
+            param,
+            VoiceParam::AnalogDrift | VoiceParam::GlideMode | VoiceParam::GlideEnabled
+        ),
+        ParamId::Effect(_) | ParamId::Arp(_) | ParamId::Sequencer(_) | ParamId::Global(_) => false,
+    }
 }
 
 /// Accumulated LFO rate and depth modulation for one control tick.
@@ -1818,7 +1715,8 @@ impl PreparedCutoffModulation {
 mod tests {
     use super::*;
     use crate::{
-        ControlClock, ControlMessage, ParamId,
+        AmpParam, AuxEnvParam, ControlClock, ControlMessage, EnvId, EnvParam, FilterParam,
+        LfoParam, LfoSlot, OscParam, OscSlot, ParamId, Rev2Param,
         dsp::MAX_LFO_RATE_HZ,
         midi::prophet::attack_decay_seconds,
         patch::{DedicatedModSource, ModMatrixSlot, ModRoute},
@@ -2474,7 +2372,10 @@ mod tests {
     #[test]
     fn pan_spread_creates_stereo_separation() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::PanSpread, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::PanSpread),
+            1.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2509,7 +2410,10 @@ mod tests {
     #[test]
     fn pan_spread_pans_a_single_voice_to_its_physical_position() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::PanSpread, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::PanSpread),
+            1.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2526,11 +2430,20 @@ mod tests {
     #[test]
     fn pan_lfo_modulates_spread_width_instead_of_offset() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::PanSpread, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Waveform, 3.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::Lfo1Destination,
+            ParamId::Amp(AmpParam::PanSpread),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform),
+            3.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::Pan.index() as f32,
         ));
 
@@ -2554,8 +2467,14 @@ mod tests {
     #[test]
     fn repeated_notes_advance_through_physical_voice_pan_positions() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::PanSpread, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgRelease, 0.0005));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::PanSpread),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            0.0005,
+        ));
 
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -2584,7 +2503,10 @@ mod tests {
     #[test]
     fn oscillator_tuning_param_does_not_replace_midi_note() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc1Frequency, 72.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
+            72.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 64,
             velocity: 1.0,
@@ -2614,8 +2536,14 @@ mod tests {
     #[test]
     fn oscillator_frequency_and_fine_tune_use_natural_units_and_clamp() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc1Frequency, 240.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc1FineTune, 99.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
+            240.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune),
+            99.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 24,
             velocity: 1.0,
@@ -2652,9 +2580,18 @@ mod tests {
     #[test]
     fn osc_mix_is_canonical_balance_control() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc1Enabled, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc2Enabled, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.25));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.25,
+        ));
 
         let params = voices[0].source.params();
         assert_eq!(params.osc_mix, 0.25);
@@ -2682,7 +2619,10 @@ mod tests {
         }
 
         let mut sloppy = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        sloppy.handle_control(ControlMessage::edit_param(ParamId::OscSlop, 1.0));
+        sloppy.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Slop),
+            1.0,
+        ));
         sloppy.update_oscillator_controls();
         for note in [60, 64, 67, 72] {
             sloppy.handle_control(ControlMessage::NoteOn {
@@ -2706,7 +2646,10 @@ mod tests {
     #[test]
     fn clearing_osc_slop_restores_intended_frequency() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::OscSlop, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Slop),
+            1.0,
+        ));
         for note in [60, 64, 67, 72] {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
@@ -2714,7 +2657,10 @@ mod tests {
             });
         }
 
-        voices.handle_control(ControlMessage::edit_param(ParamId::OscSlop, 0.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Slop),
+            0.0,
+        ));
         voices.update_oscillator_controls();
         let block = &voices[0];
         for lane in 0..VOICES_PER_BLOCK {
@@ -2730,8 +2676,14 @@ mod tests {
     #[test]
     fn note_reset_flags_are_routed_to_oscillators() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc1NoteReset, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc2NoteReset, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::NoteReset),
+            1.0,
+        ));
 
         let params = voices[0].source.params();
         assert!(!params.osc1.note_reset);
@@ -2741,7 +2693,10 @@ mod tests {
     #[test]
     fn hard_sync_param_is_routed_to_oscillators() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::HardSync, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::HardSync),
+            1.0,
+        ));
 
         assert!(voices[0].source.params().sync);
     }
@@ -2750,16 +2705,25 @@ mod tests {
     fn aux_envelope_to_oscillator_frequency_modulates_pitch() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::AuxEgDestination,
+            ParamId::AuxEnv(AuxEnvParam::Destination),
             ModDestination::Osc1Frequency.index() as f32,
         ));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::AuxEgAmount,
+            ParamId::Env(EnvId::Aux, EnvParam::Amount),
             24.0 / 127.0,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::AuxEgAttack, 0.0005));
-        voices.handle_control(ControlMessage::edit_param(ParamId::AuxEgDecay, 5.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::AuxEgSustain, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Attack),
+            0.0005,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Decay),
+            5.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+            1.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2780,15 +2744,33 @@ mod tests {
     fn aux_repeat_keeps_envelope_cycling_while_held() {
         let mut repeating = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(1_000.0);
         repeating.handle_control(ControlMessage::edit_param(
-            ParamId::AuxEgDestination,
+            ParamId::AuxEnv(AuxEnvParam::Destination),
             ModDestination::FilterCutoff.index() as f32,
         ));
-        repeating.handle_control(ControlMessage::edit_param(ParamId::AuxEgAmount, 1.0));
-        repeating.handle_control(ControlMessage::edit_param(ParamId::AuxEgAttack, 0.001));
-        repeating.handle_control(ControlMessage::edit_param(ParamId::AuxEgDecay, 0.001));
-        repeating.handle_control(ControlMessage::edit_param(ParamId::AuxEgSustain, 0.5));
-        repeating.handle_control(ControlMessage::edit_param(ParamId::AuxEgRelease, 0.001));
-        repeating.handle_control(ControlMessage::edit_param(ParamId::AuxEgLoop, 1.0));
+        repeating.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Amount),
+            1.0,
+        ));
+        repeating.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Attack),
+            0.001,
+        ));
+        repeating.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Decay),
+            0.001,
+        ));
+        repeating.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+            0.5,
+        ));
+        repeating.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Aux, EnvParam::Release),
+            0.001,
+        ));
+        repeating.handle_control(ControlMessage::edit_param(
+            ParamId::AuxEnv(AuxEnvParam::Loop),
+            1.0,
+        ));
         repeating.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2810,11 +2792,26 @@ mod tests {
     #[test]
     fn vca_initial_level_at_one_ignores_amp_envelope_amount() {
         let mut drone = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        drone.handle_control(ControlMessage::edit_param(ParamId::VcaInitialLevel, 1.0));
-        drone.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 0.0));
-        drone.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-        drone.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.001));
-        drone.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::Level),
+            1.0,
+        ));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            0.0,
+        ));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            0.0,
+        ));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.001,
+        ));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            1.0,
+        ));
         drone.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2827,11 +2824,26 @@ mod tests {
         );
 
         let mut gated = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        gated.handle_control(ControlMessage::edit_param(ParamId::VcaInitialLevel, 0.0));
-        gated.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 0.0));
-        gated.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-        gated.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.001));
-        gated.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
+        gated.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::Level),
+            0.0,
+        ));
+        gated.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            0.0,
+        ));
+        gated.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            0.0,
+        ));
+        gated.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.001,
+        ));
+        gated.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            1.0,
+        ));
         gated.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2844,11 +2856,26 @@ mod tests {
         );
 
         let mut enveloped = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        enveloped.handle_control(ControlMessage::edit_param(ParamId::VcaInitialLevel, 0.0));
-        enveloped.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 1.0));
-        enveloped.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-        enveloped.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.001));
-        enveloped.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
+        enveloped.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::Level),
+            0.0,
+        ));
+        enveloped.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            1.0,
+        ));
+        enveloped.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            0.0,
+        ));
+        enveloped.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.001,
+        ));
+        enveloped.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            1.0,
+        ));
         enveloped.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2864,10 +2891,22 @@ mod tests {
     #[test]
     fn vca_initial_level_keeps_drone_rendering_after_amp_release() {
         let mut drone = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        drone.handle_control(ControlMessage::edit_param(ParamId::VcaInitialLevel, 0.25));
-        drone.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 1.0));
-        drone.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-        drone.handle_control(ControlMessage::edit_param(ParamId::AmpEgRelease, 0.0005));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::Level),
+            0.25,
+        ));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            1.0,
+        ));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.0005,
+        ));
+        drone.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            0.0005,
+        ));
         drone.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2980,7 +3019,7 @@ mod tests {
             voice_block_next(&mut block, &modulation);
         }
 
-        block.set_param(ParamId::AmpEgSustain, 0.25);
+        block.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.25);
         let measure = (sample_rate * 0.005) as usize;
         let mut sum = 0.0;
         for _ in 0..measure {
@@ -3012,7 +3051,7 @@ mod tests {
             voice_block_next(&mut block, &modulation);
         }
 
-        block.set_param(ParamId::AmpEnvAmount, 1.0);
+        block.set_param(ParamId::Env(EnvId::Amp, EnvParam::Amount), 1.0);
         let (left_before, _) = voice_block_next(&mut block, &modulation);
         let (left_after, _) = voice_block_next(&mut block, &modulation);
         let step = (left_after - left_before).abs();
@@ -3040,7 +3079,7 @@ mod tests {
             voice_block_next(&mut block, &modulation);
         }
 
-        block.set_param(ParamId::AmpEnvAmount, 1.0);
+        block.set_param(ParamId::Env(EnvId::Amp, EnvParam::Amount), 1.0);
         for _ in 0..64 {
             voice_block_next(&mut block, &modulation);
         }
@@ -3059,30 +3098,30 @@ mod tests {
     #[test]
     fn filter_envelope_amount_opens_closed_filter() {
         let mut with_env = VoiceBlock::new(44_100.0);
-        with_env.set_param(ParamId::FilterCutoff, 112.0);
-        with_env.set_param(ParamId::FilterEnvAmount, 1.0);
-        with_env.set_param(ParamId::FilterEgAttack, 0.0005);
-        with_env.set_param(ParamId::FilterEgDecay, 5.0);
-        with_env.set_param(ParamId::FilterEgSustain, 1.0);
-        with_env.set_param(ParamId::AmpEnvAmount, 1.0);
-        with_env.set_param(ParamId::AmpEgAttack, 0.0005);
-        with_env.set_param(ParamId::AmpEgDecay, 0.0005);
-        with_env.set_param(ParamId::AmpEgSustain, 1.0);
-        with_env.set_param(ParamId::OscMix, 0.0);
-        with_env.set_param(ParamId::NoiseLevel, 0.0);
-        with_env.set_param(ParamId::SubOscLevel, 0.0);
+        with_env.set_param(ParamId::Filter(FilterParam::Cutoff), 112.0);
+        with_env.set_param(ParamId::Env(EnvId::Filter, EnvParam::Amount), 1.0);
+        with_env.set_param(ParamId::Env(EnvId::Filter, EnvParam::Attack), 0.0005);
+        with_env.set_param(ParamId::Env(EnvId::Filter, EnvParam::Decay), 5.0);
+        with_env.set_param(ParamId::Env(EnvId::Filter, EnvParam::Sustain), 1.0);
+        with_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Amount), 1.0);
+        with_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0005);
+        with_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0005);
+        with_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0);
+        with_env.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+        with_env.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+        with_env.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
         assert!((with_env.filter().env_amount().lane(0) - 1.0).abs() < 1e-6);
 
         let mut without_env = VoiceBlock::new(44_100.0);
-        without_env.set_param(ParamId::FilterCutoff, 112.0);
-        without_env.set_param(ParamId::FilterEnvAmount, 0.0);
-        without_env.set_param(ParamId::AmpEnvAmount, 1.0);
-        without_env.set_param(ParamId::AmpEgAttack, 0.0005);
-        without_env.set_param(ParamId::AmpEgDecay, 0.0005);
-        without_env.set_param(ParamId::AmpEgSustain, 1.0);
-        without_env.set_param(ParamId::OscMix, 0.0);
-        without_env.set_param(ParamId::NoiseLevel, 0.0);
-        without_env.set_param(ParamId::SubOscLevel, 0.0);
+        without_env.set_param(ParamId::Filter(FilterParam::Cutoff), 112.0);
+        without_env.set_param(ParamId::Env(EnvId::Filter, EnvParam::Amount), 0.0);
+        without_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Amount), 1.0);
+        without_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0005);
+        without_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0005);
+        without_env.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0);
+        without_env.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+        without_env.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+        without_env.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
 
         with_env.note_on(0, 60, 1.0, false);
         without_env.note_on(0, 60, 1.0, false);
@@ -3205,7 +3244,7 @@ mod tests {
         let (mut block, _) = test_block(48_000.0, &patch);
         let before = block.param_bases_aux_attack_raw();
 
-        block.set_param(ParamId::AuxEgAttack, 2.0);
+        block.set_param(ParamId::Env(EnvId::Aux, EnvParam::Attack), 2.0);
 
         let after = block.param_bases_aux_attack_raw();
         assert_ne!(before, after);

@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::{EffectType, LayerPatch, ParamId};
+use synth_core::{EffectParam, EffectType, LayerPatch, ParamId};
 
 use crate::{
     engine::SynthEngineControl,
@@ -32,7 +32,7 @@ pub(crate) fn effects_module(
                         ui,
                         "On",
                         &mut layer.effects.enabled,
-                        ParamId::EffectEnabled,
+                        ParamId::Effect(EffectParam::Enabled),
                         engine,
                     );
                 },
@@ -49,7 +49,7 @@ pub(crate) fn effects_module(
                     &mut layer.effects.mix,
                     0.0..=1.0,
                     0.0,
-                    ParamId::EffectMix,
+                    ParamId::Effect(EffectParam::Mix),
                     engine,
                 );
             });
@@ -62,7 +62,7 @@ pub(crate) fn effects_module(
                     &mut layer.effects.param1,
                     0.0..=1.0,
                     0.25,
-                    ParamId::EffectParam1,
+                    ParamId::Effect(EffectParam::Param1),
                     engine,
                 );
             });
@@ -73,7 +73,7 @@ pub(crate) fn effects_module(
                     &mut layer.effects.param2,
                     0.0..=1.0,
                     0.25,
-                    ParamId::EffectParam2,
+                    ParamId::Effect(EffectParam::Param2),
                     engine,
                 );
             });
@@ -88,7 +88,7 @@ pub(crate) fn effects_module(
                             ui,
                             "Clk Sync",
                             &mut layer.effects.clock_sync,
-                            ParamId::EffectClockSync,
+                            ParamId::Effect(EffectParam::ClockSync),
                             engine,
                         );
                     },

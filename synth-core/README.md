@@ -105,12 +105,12 @@ had maximum differences below `6.79e-6`.
 ## Example
 
 ```rust
-use synth_core::{ParamId, SynthEngine};
+use synth_core::{FilterParam, ParamId, SynthEngine};
 
 let sample_rate = 44_100.0;
 let mut engine = SynthEngine::new(sample_rate);
 
-engine.set_param(ParamId::FilterCutoff, 4_000.0); // Hz
+engine.set_param(ParamId::Filter(FilterParam::Cutoff), 4_000.0); // Hz
 engine.note_on(57, 0.9);
 
 let mut interleaved = [0.0f32; 1024];

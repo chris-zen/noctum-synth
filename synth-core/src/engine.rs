@@ -3,9 +3,9 @@
 #[cfg(feature = "profiling")]
 use crate::RenderProfiler;
 use crate::{
-    ClockDivision, ControlMessage, EffectType, GatedSequence, LayerId, LayerMode, LayerTarget,
-    MeasuredBankId, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
-    SequenceClear, SequencerFeedback, VOICE_PACKS,
+    ClockDivision, ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId,
+    LayerMode, LayerTarget, MeasuredBankId, ModDestination, ModRoute, ModSource, ParamId, Patch,
+    PolySequence, SequenceClear, SequencerFeedback, VOICE_PACKS,
     control_clock::ControlClock,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
@@ -296,7 +296,7 @@ where
                 }
             }
             ControlMessage::SetTempoBpm { target, bpm } => {
-                self.set_target_param(target, ParamId::Bpm, bpm)
+                self.set_target_param(target, ParamId::Global(GlobalParam::Bpm), bpm)
             }
             ControlMessage::SetMidiClockMode(mode) => self.set_midi_clock_mode(mode),
             ControlMessage::SetMasterVolume(volume) => {
@@ -544,7 +544,11 @@ where
     /// In slave modes this updates the editable fallback without displacing an
     /// already-learned external tempo.
     pub fn set_tempo_bpm(&mut self, tempo_bpm: f32) {
-        self.set_target_param(LayerTarget::Edit, ParamId::Bpm, tempo_bpm);
+        self.set_target_param(
+            LayerTarget::Edit,
+            ParamId::Global(GlobalParam::Bpm),
+            tempo_bpm,
+        );
     }
 
     pub fn tempo_bpm(&self) -> f32 {
@@ -622,7 +626,7 @@ where
     pub fn set_clock_division(&mut self, division: ClockDivision) {
         self.set_target_param(
             LayerTarget::Edit,
-            ParamId::ClockDivide,
+            ParamId::Global(GlobalParam::ClockDivide),
             division.index() as f32,
         );
     }
@@ -765,18 +769,26 @@ where
         };
 
         match param {
-            ParamId::ProgramVolume => self.layers[index].set_program_volume(value),
-            ParamId::EffectEnabled => self.layers[index].effects_mut().set_enabled(value >= 0.5),
-            ParamId::EffectType => self.layers[index]
+            ParamId::Global(GlobalParam::ProgramVolume) => {
+                self.layers[index].set_program_volume(value)
+            }
+            ParamId::Effect(EffectParam::Enabled) => {
+                self.layers[index].effects_mut().set_enabled(value >= 0.5)
+            }
+            ParamId::Effect(EffectParam::Type) => self.layers[index]
                 .effects_mut()
                 .set_type(EffectType::from_index(value as usize)),
-            ParamId::EffectMix => self.layers[index].effects_mut().set_mix(value),
-            ParamId::EffectClockSync => self.layers[index]
+            ParamId::Effect(EffectParam::Mix) => self.layers[index].effects_mut().set_mix(value),
+            ParamId::Effect(EffectParam::ClockSync) => self.layers[index]
                 .effects_mut()
                 .set_clock_sync(value >= 0.5),
-            ParamId::EffectParam1 => self.layers[index].effects_mut().set_param1(value),
-            ParamId::EffectParam2 => self.layers[index].effects_mut().set_param2(value),
-            ParamId::Bpm => {
+            ParamId::Effect(EffectParam::Param1) => {
+                self.layers[index].effects_mut().set_param1(value)
+            }
+            ParamId::Effect(EffectParam::Param2) => {
+                self.layers[index].effects_mut().set_param2(value)
+            }
+            ParamId::Global(GlobalParam::Bpm) => {
                 self.layers[index].set_local_tempo_bpm(value);
                 if let Some(external) = self.external_tempo() {
                     self.layers[index].set_tempo_bpm(&mut self.voice_pool, external);
@@ -785,7 +797,7 @@ where
                     self.layers[index].set_tempo_bpm(&mut self.voice_pool, local);
                 }
             }
-            ParamId::ClockDivide => self.layers[index].set_clock_division(
+            ParamId::Global(GlobalParam::ClockDivide) => self.layers[index].set_clock_division(
                 &mut self.voice_pool,
                 ClockDivision::from_index(value as usize),
             ),
@@ -1342,9 +1354,11 @@ mod tests {
     use crate::dsp::FilterType;
     use crate::midi::clock::{MidiClockMode, MidiRealtimeEvent, MidiTransportState};
     use crate::{
-        ClockDivision, ControlMessage, DEFAULT_SAMPLE_RATE, DEFAULT_TEMPO_BPM, DedicatedModSource,
-        EffectType, LayerId, LayerMode, LayerPatch, LayerTarget, ModDestination, ModRoute,
-        ModSource, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, SequencerFeedback,
+        AmpParam, AuxEnvParam, ClockDivision, ControlMessage, DEFAULT_SAMPLE_RATE,
+        DEFAULT_TEMPO_BPM, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
+        FilterParam, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+        ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch, PolyLaneStep,
+        PolyNote, PolyVelocity, Rev2Param, SequencerFeedback, SequencerParam,
         SequencerRecordCommand, SequencerType, SynthEngine, SynthEngineWithMemory, VOICE_PACKS,
         engine::EngineInitError,
     };
@@ -1391,10 +1405,10 @@ mod tests {
                 crate::dsp::FilterType::PassThrough,
             ));
             if let Some(level) = level {
-                engine.set_param(ParamId::Osc1Level, level);
+                engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Level), level);
             }
             if restore {
-                engine.set_param(ParamId::Osc1Level, 1.0);
+                engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Level), 1.0);
             }
             engine.note_on(57, 0.9);
             let mut buffer = [0.0; 8192];
@@ -1422,10 +1436,13 @@ mod tests {
     fn a_parameter_beyond_its_range_reaches_the_voices_as_the_patch_stores_it() {
         let mut clamped = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
         let mut reference = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
-        clamped.set_param(ParamId::FilterCutoff, 1.0e9);
-        reference.set_param(ParamId::FilterCutoff, ParamId::FilterCutoff.spec().max);
-        clamped.set_param(ParamId::FilterResonance, 7.0);
-        reference.set_param(ParamId::FilterResonance, 1.0);
+        clamped.set_param(ParamId::Filter(FilterParam::Cutoff), 1.0e9);
+        reference.set_param(
+            ParamId::Filter(FilterParam::Cutoff),
+            ParamId::Filter(FilterParam::Cutoff).spec().max,
+        );
+        clamped.set_param(ParamId::Filter(FilterParam::Resonance), 7.0);
+        reference.set_param(ParamId::Filter(FilterParam::Resonance), 1.0);
         let mut actual = [0.0; 2048];
         let mut expected = [0.0; 2048];
         for engine in [&mut clamped, &mut reference] {
@@ -1472,7 +1489,7 @@ mod tests {
     #[test]
     fn dropped_sequencer_feedback_is_reported_once() {
         let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
-        engine.set_param(ParamId::SequencerType, 1.0);
+        engine.set_param(ParamId::Sequencer(SequencerParam::Type), 1.0);
         engine.handle_control(ControlMessage::SequencerRecord {
             target: LayerTarget::Edit,
             command: crate::SequencerRecordCommand::Start,
@@ -1641,7 +1658,7 @@ mod tests {
 
         engine.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Explicit(LayerId::A),
-            param: ParamId::ProgramVolume,
+            param: ParamId::Global(GlobalParam::ProgramVolume),
             value: 0.4,
         });
         assert_eq!(engine.patch.layer_a.program_volume, 0.4);
@@ -1702,7 +1719,7 @@ mod tests {
             engine.handle_control(ControlMessage::SustainPedal { pressed: true });
             engine.handle_control(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: (index as f32 / 63.0).clamp(0.0, 1.0),
             });
             engine.handle_control(ControlMessage::SetEditLayer(if index & 1 == 0 {
@@ -1777,8 +1794,12 @@ mod tests {
                 split_point: 60,
                 ..Patch::default()
             };
-            patch.layer_a.set_param(ParamId::EffectEnabled, 1.0);
-            patch.layer_b.set_param(ParamId::EffectEnabled, 1.0);
+            patch
+                .layer_a
+                .set_param(ParamId::Effect(EffectParam::Enabled), 1.0);
+            patch
+                .layer_b
+                .set_param(ParamId::Effect(EffectParam::Enabled), 1.0);
 
             let mut reference =
                 SynthEngineWithMemory::<[f32; 128], { VOICE_PACKS }, 2>::new_with_effects_memory(
@@ -1858,12 +1879,12 @@ mod tests {
             .unwrap();
         engine.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Explicit(LayerId::A),
-            param: ParamId::EffectEnabled,
+            param: ParamId::Effect(EffectParam::Enabled),
             value: 1.0,
         });
         engine.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Explicit(LayerId::A),
-            param: ParamId::EffectType,
+            param: ParamId::Effect(EffectParam::Type),
             value: EffectType::DelayMono.index() as f32,
         });
         engine.effects_memory[64..].fill(37.0);
@@ -1882,12 +1903,12 @@ mod tests {
         engine.effects_memory[..64].fill(19.0);
         engine.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::EffectEnabled,
+            param: ParamId::Effect(EffectParam::Enabled),
             value: 1.0,
         });
         engine.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::EffectType,
+            param: ParamId::Effect(EffectParam::Type),
             value: EffectType::DelayMono.index() as f32,
         });
         engine.note_on(67, 1.0);
@@ -2008,7 +2029,7 @@ mod tests {
 
         engine.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::ProgramVolume,
+            param: ParamId::Global(GlobalParam::ProgramVolume),
             value: 0.4,
         });
         assert_eq!(engine.layers[0].program_volume(), 0.2);
@@ -2031,12 +2052,18 @@ mod tests {
     #[test]
     fn live_program_volume_smooths_while_patch_recall_snaps() {
         let mut engine = SynthEngine::<1, 64>::new(48_000.0);
-        engine.handle_control(ControlMessage::edit_param(ParamId::ProgramVolume, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Global(GlobalParam::ProgramVolume),
+            1.0,
+        ));
         let mut settle = std::vec![0.0; 2_048 * 2];
         engine.process(&mut settle);
         assert!((engine.layers[0].program_volume_current() - 1.0).abs() < 1e-3);
 
-        engine.handle_control(ControlMessage::edit_param(ParamId::ProgramVolume, 0.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Global(GlobalParam::ProgramVolume),
+            0.0,
+        ));
         assert_eq!(engine.layers[0].program_volume(), 0.0);
         assert!(
             engine.layers[0].program_volume_current() > 0.9,
@@ -2064,11 +2091,26 @@ mod tests {
     #[test]
     fn global_master_volume_scales_output_without_changing_program_volume() {
         let mut engine = SynthEngine::<1, 64>::new(48_000.0);
-        engine.handle_control(ControlMessage::edit_param(ParamId::ProgramVolume, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgDecay, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Global(GlobalParam::ProgramVolume),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Enabled),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Decay),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            1.0,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2517,7 +2559,7 @@ mod tests {
         assert_eq!(engine.clock_division(), ClockDivision::Quarter);
 
         engine.set_param(
-            ParamId::ClockDivide,
+            ParamId::Global(GlobalParam::ClockDivide),
             ClockDivision::EighthTriplet.index() as f32,
         );
         assert_eq!(engine.clock_division(), ClockDivision::EighthTriplet);
@@ -2550,7 +2592,9 @@ mod tests {
     #[test]
     fn profiled_render_balances_every_stage_boundary() {
         use crate::{
-            ControlMessage, EffectType, ModDestination, ParamId, RenderProfiler, RenderStage,
+            AmpParam, AuxEnvParam, ControlMessage, EffectParam, EffectType, EnvId, EnvParam,
+            FilterParam, GlobalParam, LfoParam, LfoSlot, ModDestination, OscParam, OscSlot,
+            ParamId, RenderProfiler, RenderStage, Rev2Param, SequencerParam, SourceParam,
         };
 
         struct BoundaryCounter {
@@ -2569,15 +2613,24 @@ mod tests {
         }
 
         let mut engine = SynthEngine::<{ VOICE_PACKS }, 64>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 1.0));
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::EffectType,
+            ParamId::Effect(EffectParam::Enabled),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Type),
             EffectType::Reverb.index() as f32,
         ));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectMix, 0.5));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::Lfo1Destination,
+            ParamId::Effect(EffectParam::Mix),
+            0.5,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::FilterCutoff.index() as f32,
         ));
         engine.note_on(60, 1.0);
@@ -2630,9 +2683,18 @@ mod tests {
     #[cfg(all(not(feature = "downsampling"), not(feature = "wide-1")))]
     fn default_note_on_renders_oscillator_without_noise() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::NoiseLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::SubLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2648,10 +2710,22 @@ mod tests {
     #[test]
     fn vca_initial_level_drone_produces_audio_without_amp_envelope() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::VcaInitialLevel, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::Level),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::NoiseLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::SubLevel),
+            0.0,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2670,8 +2744,14 @@ mod tests {
     #[test]
     fn note_off_decays_instead_of_cutting_to_silence() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.002));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgRelease, 0.05));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.002,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            0.05,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -2705,7 +2785,7 @@ mod tests {
         fn release_rms(release_seconds: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::AmpEgRelease,
+                ParamId::Env(EnvId::Amp, EnvParam::Release),
                 release_seconds,
             ));
             engine.handle_control(ControlMessage::NoteOn {
@@ -2739,7 +2819,10 @@ mod tests {
     #[test]
     fn amp_delay_param_delays_initial_output() {
         let mut delayed = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        delayed.handle_control(ControlMessage::edit_param(ParamId::AmpEgDelay, 0.05));
+        delayed.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Delay),
+            0.05,
+        ));
         let delayed_rms = rendered_note_rms(delayed, 60, 1.0, 512);
 
         let immediate = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
@@ -2754,13 +2837,25 @@ mod tests {
     #[test]
     fn amp_env_amount_controls_output_level() {
         let mut full = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        full.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-        full.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 1.0));
+        full.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            0.0,
+        ));
+        full.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            1.0,
+        ));
         let full_rms = rendered_note_rms(full, 60, 1.0, 4096);
 
         let mut reduced = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        reduced.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-        reduced.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 0.25));
+        reduced.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            0.0,
+        ));
+        reduced.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            0.25,
+        ));
         let reduced_rms = rendered_note_rms(reduced, 60, 1.0, 4096);
 
         assert!(
@@ -2774,11 +2869,11 @@ mod tests {
         fn render(env_amount: f32, velocity_amount: f32, note_velocity: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::AmpEnvAmount,
+                ParamId::Env(EnvId::Amp, EnvParam::Amount),
                 env_amount,
             ));
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::AmpVelocity,
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 velocity_amount,
             ));
             rendered_note_rms(engine, 60, note_velocity, 4096)
@@ -2804,11 +2899,11 @@ mod tests {
         fn render(env_amount: f32, velocity_amount: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::AmpEnvAmount,
+                ParamId::Env(EnvId::Amp, EnvParam::Amount),
                 env_amount,
             ));
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::AmpVelocity,
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                 velocity_amount,
             ));
             rendered_note_rms(engine, 60, 1.0, 4096)
@@ -2827,21 +2922,54 @@ mod tests {
     fn filter_envelope_params_shape_filter_modulation() {
         fn filtered_attack_rms(filter_attack_seconds: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 112.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 1.0));
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::FilterEgAttack,
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                112.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Attack),
                 filter_attack_seconds,
             ));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgDecay, 5.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgSustain, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgDecay, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Decay),
+                5.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Sustain),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Attack),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Decay),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+                1.0,
+            ));
             engine.handle_control(ControlMessage::NoteOn {
                 note: 60,
                 velocity: 1.0,
@@ -2865,22 +2993,58 @@ mod tests {
     fn filter_delay_param_delays_filter_envelope_modulation() {
         fn filtered_delay_rms(delay_seconds: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 112.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 1.0));
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::FilterEgDelay,
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                112.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Delay),
                 delay_seconds,
             ));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgAttack, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgDecay, 5.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgSustain, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgDecay, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Attack),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Decay),
+                5.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Sustain),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Attack),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Decay),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+                1.0,
+            ));
             rendered_note_rms(engine, 60, 1.0, 2048)
         }
 
@@ -2897,20 +3061,50 @@ mod tests {
     fn filter_velocity_param_controls_filter_envelope_depth() {
         fn filtered_velocity_rms(filter_velocity: f32, note_velocity: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 80.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::FilterVelocity,
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                80.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Velocity),
                 filter_velocity,
             ));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgAttack, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgDecay, 5.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgSustain, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Attack),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Decay),
+                5.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Sustain),
+                1.0,
+            ));
             rendered_note_rms(engine, 60, note_velocity, 4096)
         }
 
@@ -2933,17 +3127,50 @@ mod tests {
     fn filter_velocity_offsets_inverted_filter_envelope_depth() {
         fn filtered_velocity_rms(note_velocity: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 1780.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, -1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterVelocity, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgAttack, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgDecay, 5.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEgSustain, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                1780.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                -1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Velocity),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Attack),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Decay),
+                5.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Sustain),
+                1.0,
+            ));
             rendered_note_rms(engine, 60, note_velocity, 4096)
         }
 
@@ -2959,21 +3186,39 @@ mod tests {
     #[test]
     fn filter_control_params_remain_wired_and_stable() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgDecay, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::NoiseLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::SubLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Decay),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            1.0,
+        ));
 
         for (param, value) in [
-            (ParamId::FilterCutoff, 225.0),
-            (ParamId::FilterResonance, 0.8),
-            (ParamId::FilterPoles, 0.0),
-            (ParamId::FilterKeyTrack, 0.5),
-            (ParamId::FilterEnvAmount, 0.4),
-            (ParamId::FilterVelocity, 0.5),
-            (ParamId::FilterAudioMod, 0.25),
+            (ParamId::Filter(FilterParam::Cutoff), 225.0),
+            (ParamId::Filter(FilterParam::Resonance), 0.8),
+            (ParamId::Filter(FilterParam::Poles), 0.0),
+            (ParamId::Filter(FilterParam::KeyTrack), 0.5),
+            (ParamId::Env(EnvId::Filter, EnvParam::Amount), 0.4),
+            (ParamId::Env(EnvId::Filter, EnvParam::Velocity), 0.5),
+            (ParamId::Filter(FilterParam::AudioMod), 0.25),
         ] {
             engine.handle_control(ControlMessage::edit_param(param, value));
         }
@@ -3018,15 +3263,15 @@ mod tests {
             finish_topology_transition(&mut engine);
             assert_eq!(engine.two_pole_self_oscillation(), enabled);
             for (param, value) in [
-                (ParamId::Osc1Enabled, 0.0),
-                (ParamId::Osc2Enabled, 0.0),
-                (ParamId::NoiseLevel, 0.0),
-                (ParamId::SubOscLevel, 0.0),
-                (ParamId::AmpEgAttack, 0.0005),
-                (ParamId::AmpEgSustain, 1.0),
-                (ParamId::FilterCutoff, 1_000.0),
-                (ParamId::FilterResonance, 1.0),
-                (ParamId::FilterPoles, 0.0),
+                (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 0.0),
+                (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0),
+                (ParamId::rev2(Rev2Param::NoiseLevel), 0.0),
+                (ParamId::rev2(Rev2Param::SubLevel), 0.0),
+                (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0005),
+                (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0),
+                (ParamId::Filter(FilterParam::Cutoff), 1_000.0),
+                (ParamId::Filter(FilterParam::Resonance), 1.0),
+                (ParamId::Filter(FilterParam::Poles), 0.0),
             ] {
                 engine.handle_control(ControlMessage::edit_param(param, value));
             }
@@ -3065,14 +3310,14 @@ mod tests {
             finish_topology_transition(&mut engine);
             assert_eq!(engine.filter_output_saturation(), enabled);
             for (param, value) in [
-                (ParamId::Osc1Enabled, 0.0),
-                (ParamId::Osc2Enabled, 0.0),
-                (ParamId::NoiseLevel, 0.0),
-                (ParamId::SubOscLevel, 0.0),
-                (ParamId::AmpEgAttack, 0.0005),
-                (ParamId::AmpEgSustain, 1.0),
-                (ParamId::FilterCutoff, 1_000.0),
-                (ParamId::FilterResonance, 1.0),
+                (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 0.0),
+                (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0),
+                (ParamId::rev2(Rev2Param::NoiseLevel), 0.0),
+                (ParamId::rev2(Rev2Param::SubLevel), 0.0),
+                (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0005),
+                (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0),
+                (ParamId::Filter(FilterParam::Cutoff), 1_000.0),
+                (ParamId::Filter(FilterParam::Resonance), 1.0),
             ] {
                 engine.handle_control(ControlMessage::edit_param(param, value));
             }
@@ -3158,7 +3403,10 @@ mod tests {
     #[test]
     fn multichannel_output_repeats_stereo_pairs() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::PanSpread, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::PanSpread),
+            1.0,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3242,10 +3490,22 @@ mod tests {
     #[test]
     fn hard_sync_keeps_osc1_audible_with_osc1_only_mix() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc2Enabled, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::HardSync, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.002));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::HardSync),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.002,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3265,8 +3525,14 @@ mod tests {
     #[cfg(all(not(feature = "downsampling"), not(feature = "wide-1")))]
     fn enabling_hard_sync_on_active_note_keeps_osc1_audible() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc2Enabled, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+            1.0,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3275,7 +3541,10 @@ mod tests {
         let mut before = std::vec![0.0; 1024 * 2];
         engine.process(&mut before);
 
-        engine.handle_control(ControlMessage::edit_param(ParamId::HardSync, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::HardSync),
+            1.0,
+        ));
         let mut after = std::vec![0.0; 4096 * 2];
         engine.process(&mut after);
         let rms = left_rms(&after);
@@ -3289,10 +3558,22 @@ mod tests {
     #[test]
     fn hard_sync_with_osc2_off_does_not_mute_or_reset_osc1() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc2Enabled, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::HardSync, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.002));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::HardSync),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.002,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3312,17 +3593,41 @@ mod tests {
     fn lfo_to_filter_cutoff_opens_filter() {
         fn render_with_lfo(enabled: bool) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 46.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                46.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                0.0,
+            ));
             if enabled {
-                engine.handle_control(ControlMessage::edit_param(ParamId::Lfo1Waveform, 3.0));
-                engine.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
                 engine.handle_control(ControlMessage::edit_param(
-                    ParamId::Lfo1Destination,
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform),
+                    3.0,
+                ));
+                engine.handle_control(ControlMessage::edit_param(
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+                    1.0,
+                ));
+                engine.handle_control(ControlMessage::edit_param(
+                    ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
                     ModDestination::FilterCutoff.index() as f32,
                 ));
             }
@@ -3341,22 +3646,55 @@ mod tests {
     fn aux_envelope_to_filter_cutoff_opens_filter() {
         fn render_with_aux(enabled: bool) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 46.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                46.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                0.0,
+            ));
             if enabled {
                 engine.handle_control(ControlMessage::edit_param(
-                    ParamId::AuxEgDestination,
+                    ParamId::AuxEnv(AuxEnvParam::Destination),
                     ModDestination::FilterCutoff.index() as f32,
                 ));
-                engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgAmount, 1.0));
-                engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgAttack, 0.0005));
-                engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgDecay, 5.0));
-                engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgSustain, 1.0));
+                engine.handle_control(ControlMessage::edit_param(
+                    ParamId::Env(EnvId::Aux, EnvParam::Amount),
+                    1.0,
+                ));
+                engine.handle_control(ControlMessage::edit_param(
+                    ParamId::Env(EnvId::Aux, EnvParam::Attack),
+                    0.0005,
+                ));
+                engine.handle_control(ControlMessage::edit_param(
+                    ParamId::Env(EnvId::Aux, EnvParam::Decay),
+                    5.0,
+                ));
+                engine.handle_control(ControlMessage::edit_param(
+                    ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+                    1.0,
+                ));
             }
             rendered_note_rms(engine, 60, 1.0, 4096)
         }
@@ -3373,21 +3711,54 @@ mod tests {
     fn aux_envelope_amount_can_invert_filter_modulation() {
         fn render_with_aux_amount(amount: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 225.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::AuxEgDestination,
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                225.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::AuxEnv(AuxEnvParam::Destination),
                 ModDestination::FilterCutoff.index() as f32,
             ));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgAmount, amount));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgAttack, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgDecay, 5.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgSustain, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Amount),
+                amount,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Attack),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Decay),
+                5.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+                1.0,
+            ));
             rendered_note_rms(engine, 60, 1.0, 4096)
         }
 
@@ -3403,22 +3774,58 @@ mod tests {
     fn aux_velocity_param_controls_modulation_depth() {
         fn render_with_velocity(note_velocity: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 46.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::AuxEgDestination,
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                46.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::AuxEnv(AuxEnvParam::Destination),
                 ModDestination::FilterCutoff.index() as f32,
             ));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgAmount, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgVelocity, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgAttack, 0.0005));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgDecay, 5.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AuxEgSustain, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Amount),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Velocity),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Attack),
+                0.0005,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Decay),
+                5.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+                1.0,
+            ));
             rendered_note_rms(engine, 60, note_velocity, 4096)
         }
 
@@ -3434,14 +3841,38 @@ mod tests {
     fn mod_matrix_lfo_to_filter_cutoff_opens_filter() {
         fn render_with_matrix(enabled: bool) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 46.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::Lfo1Waveform, 3.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                46.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform),
+                3.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+                1.0,
+            ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
                 route: ModRoute::Free(0),
@@ -3465,13 +3896,34 @@ mod tests {
     fn dedicated_mod_wheel_to_filter_cutoff_uses_controller_value() {
         fn render_with_wheel(value: f32) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 46.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::NoiseLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::rev2(Rev2Param::SubLevel),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Cutoff),
+                46.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Filter(FilterParam::Resonance),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Filter, EnvParam::Amount),
+                0.0,
+            ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
                 route: ModRoute::Dedicated(DedicatedModSource::ModWheel),
@@ -3496,8 +3948,14 @@ mod tests {
     fn disabled_mod_matrix_route_has_no_effect() {
         fn render_with_route(enabled: bool) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 0.25));
-            engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Amount),
+                0.25,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+                0.0,
+            ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
                 route: ModRoute::Free(0),
@@ -3520,12 +3978,24 @@ mod tests {
     #[test]
     fn lfo_to_vca_changes_output_level_over_time() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpVelocity, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Lfo1Rate, 67.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::Lfo1Destination,
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
+            67.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::Vca.index() as f32,
         ));
         engine.handle_control(ControlMessage::NoteOn {
@@ -3550,11 +4020,26 @@ mod tests {
     #[test]
     fn filter_oversampling_control_message_can_change_while_rendering() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 2000.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::NoiseLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::SubLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Cutoff),
+            2000.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Resonance),
+            1.0,
+        ));
         engine.handle_control(ControlMessage::SetFilterOversampling(
             FilterOversampling::Off,
         ));
@@ -3584,12 +4069,21 @@ mod tests {
         fn render(enabled: bool) -> Vec<f32> {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::edit_param(
-                ParamId::EffectEnabled,
+                ParamId::Effect(EffectParam::Enabled),
                 if enabled { 1.0 } else { 0.0 },
             ));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectType, 11.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectMix, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam1, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Type),
+                11.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Mix),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Param1),
+                1.0,
+            ));
             engine.handle_control(ControlMessage::NoteOn {
                 note: 60,
                 velocity: 1.0,
@@ -3616,12 +4110,30 @@ mod tests {
     #[test]
     fn mono_delay_produces_tail_after_note_release() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgRelease, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectType, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectMix, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam1, 0.03));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam2, 0.55));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Enabled),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Type),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Mix),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Param1),
+            0.03,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Param2),
+            0.55,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3643,11 +4155,26 @@ mod tests {
     fn high_pass_effect_reduces_low_notes_more_than_high_notes() {
         fn render_note(note: u8) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectType, 12.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectMix, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam1, 0.65));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam2, 0.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Enabled),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Type),
+                12.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Mix),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Param1),
+                0.65,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Param2),
+                0.0,
+            ));
             rendered_note_rms(engine, note, 1.0, 4096)
         }
 
@@ -3662,11 +4189,26 @@ mod tests {
     #[test]
     fn distortion_effect_stays_finite_and_bounded() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectType, 11.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectMix, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam1, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam2, 1.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Enabled),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Type),
+            11.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Mix),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Param1),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Param2),
+            1.0,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3685,12 +4227,30 @@ mod tests {
     #[test]
     fn reverb_effect_produces_decay_tail() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgRelease, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectType, 9.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectMix, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam1, 0.8));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam2, 0.5));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Enabled),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Type),
+            9.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Mix),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Param1),
+            0.8,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Param2),
+            0.5,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3712,10 +4272,22 @@ mod tests {
     fn modulation_matrix_can_control_fx_mix() {
         fn render_with_fx_mix_mod(enabled: bool) -> f32 {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 1.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectType, 11.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectMix, 0.0));
-            engine.handle_control(ControlMessage::edit_param(ParamId::EffectParam1, 1.0));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Enabled),
+                1.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Type),
+                11.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Mix),
+                0.0,
+            ));
+            engine.handle_control(ControlMessage::edit_param(
+                ParamId::Effect(EffectParam::Param1),
+                1.0,
+            ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
                 route: ModRoute::Free(0),
@@ -3757,19 +4329,58 @@ mod tests {
     #[test]
     fn wide_pulse_sustain_settles_to_near_zero_dc() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc1Waveform, 3.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc1ShapeMod, 0.67));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc2Enabled, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 8_000.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgDecay, 0.0005));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEgSustain, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::ProgramVolume, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 0.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            3.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            0.67,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::SubLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::NoiseLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Cutoff),
+            8_000.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Decay),
+            0.0005,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Global(GlobalParam::ProgramVolume),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Enabled),
+            0.0,
+        ));
         engine.handle_control(ControlMessage::NoteOn {
             note: 36,
             velocity: 1.0,
@@ -3800,21 +4411,66 @@ mod tests {
     fn warmed_wide_pulse_does_not_emit_a_note_on_dc_transient() {
         let sample_rate = 48_000.0;
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(sample_rate);
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc1Waveform, 3.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc1Frequency, 57.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc1ShapeMod, 0.67));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc1KeyboardOn, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc1NoteReset, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::Osc2Enabled, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::OscMix, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::SubOscLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::NoiseLevel, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::FilterCutoff, 8_000.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::VcaInitialLevel, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::AmpEnvAmount, 0.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::ProgramVolume, 1.0));
-        engine.handle_control(ControlMessage::edit_param(ParamId::EffectEnabled, 0.0));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+            3.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
+            57.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            0.67,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::Mix),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::SubLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::rev2(Rev2Param::NoiseLevel),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Cutoff),
+            8_000.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::Level),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            0.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Global(GlobalParam::ProgramVolume),
+            1.0,
+        ));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Effect(EffectParam::Enabled),
+            0.0,
+        ));
 
         let mut warmup = std::vec![0.0; sample_rate as usize];
         engine.process(&mut warmup);

@@ -13,7 +13,8 @@ use noctum_micro::{
     profiling::{AudioProfiler, Snapshot},
 };
 use synth_core::{
-    ControlMessage, LayerId, LayerMode, ModDestination, ParamId, Patch, SynthEngineWithMemory,
+    ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, ModDestination, OscParam,
+    OscSlot, ParamId, Patch, SynthEngineWithMemory,
     midi::rev2::{PROGRAM_DATA_SYSEX_LEN, decode},
     profiling::RenderStage,
 };
@@ -493,19 +494,19 @@ fn measure_control_stress(
         let direction = if index & 1 == 0 { 1.0 } else { -1.0 };
         for (param, value) in [
             (
-                ParamId::FilterCutoff,
+                ParamId::Filter(FilterParam::Cutoff),
                 patch.filter.cutoff * (1.0 + direction * 0.001),
             ),
             (
-                ParamId::FilterResonance,
+                ParamId::Filter(FilterParam::Resonance),
                 patch.filter.resonance + direction * 0.001,
             ),
             (
-                ParamId::Osc1ShapeMod,
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
                 patch.osc1.shape_mod + direction * 0.001,
             ),
             (
-                ParamId::EffectParam1,
+                ParamId::Effect(EffectParam::Param1),
                 patch.effects.param1 + direction * 0.001,
             ),
         ] {
@@ -655,10 +656,16 @@ impl AdaptiveBudgetSummary {
             );
         }
         for (param, value) in [
-            (ParamId::FilterCutoff, patch.filter.cutoff),
-            (ParamId::FilterResonance, patch.filter.resonance),
-            (ParamId::Osc1ShapeMod, patch.osc1.shape_mod),
-            (ParamId::EffectParam1, patch.effects.param1),
+            (ParamId::Filter(FilterParam::Cutoff), patch.filter.cutoff),
+            (
+                ParamId::Filter(FilterParam::Resonance),
+                patch.filter.resonance,
+            ),
+            (
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+                patch.osc1.shape_mod,
+            ),
+            (ParamId::Effect(EffectParam::Param1), patch.effects.param1),
         ] {
             assert!(
                 controls

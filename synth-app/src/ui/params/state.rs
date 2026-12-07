@@ -1,5 +1,5 @@
 use synth_core::{
-    EffectParams, EffectType, LayerPatch, MeasuredBankId, ParamId, SourceEngineKind,
+    EffectParam, EffectParams, EffectType, LayerPatch, MeasuredBankId, ParamId, SourceEngineKind,
     dsp::BandlimitingMethod,
 };
 
@@ -76,14 +76,29 @@ impl ParamsState {
         layer.effects.clock_sync = params.clock_sync;
         layer.effects.param1 = params.param1;
         layer.effects.param2 = params.param2;
-        apply_param(layer, engine, ParamId::EffectType, effect_type as f32);
         apply_param(
             layer,
             engine,
-            ParamId::EffectClockSync,
+            ParamId::Effect(EffectParam::Type),
+            effect_type as f32,
+        );
+        apply_param(
+            layer,
+            engine,
+            ParamId::Effect(EffectParam::ClockSync),
             f32::from(params.clock_sync),
         );
-        apply_param(layer, engine, ParamId::EffectParam1, params.param1);
-        apply_param(layer, engine, ParamId::EffectParam2, params.param2);
+        apply_param(
+            layer,
+            engine,
+            ParamId::Effect(EffectParam::Param1),
+            params.param1,
+        );
+        apply_param(
+            layer,
+            engine,
+            ParamId::Effect(EffectParam::Param2),
+            params.param2,
+        );
     }
 }

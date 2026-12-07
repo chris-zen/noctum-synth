@@ -1,9 +1,11 @@
 //! Shared Rev2 NRPN/CC parameter maps and program-image field layout.
 
 use crate::{
-    DedicatedModSource, GatedDestination, GatedSequencerMode, GatedStep, LayerMode,
+    AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
+    GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerMode, LfoParam, LfoSlot,
     LfoSyncDivision, MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource, ModulationParam,
-    ParamId, PolyNote, PolyVelocity, SequenceUpdate, SequencerType,
+    OscParam, OscSlot, ParamId, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate, SequencerType,
+    VoiceParam,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     math::F32,
     midi::{
@@ -215,9 +217,15 @@ pub(super) fn emit_param(emit: &mut impl FnMut(MappedUpdate), param: ParamId, va
 
 pub(super) fn emit_osc_shape(emit: &mut impl FnMut(MappedUpdate), osc1: bool, raw: u16) {
     let (enabled_param, waveform_param) = if osc1 {
-        (ParamId::Osc1Enabled, ParamId::Osc1Waveform)
+        (
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        )
     } else {
-        (ParamId::Osc2Enabled, ParamId::Osc2Waveform)
+        (
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        )
     };
     emit_param(emit, enabled_param, f32::from(raw != 0));
     if raw != 0 {
@@ -234,24 +242,40 @@ pub(super) fn map_cc(controller: u8, raw: u8, emit: &mut impl FnMut(MappedUpdate
     match controller {
         CC_EFFECT_TYPE => emit_param(
             emit,
-            ParamId::EffectType,
+            ParamId::Effect(EffectParam::Type),
             F32(ranged(raw, 127, 0.0, 12.0)).round().as_f32(),
         ),
-        CC_GLIDE_MODE => emit_param(emit, ParamId::GlideMode, f32::from(raw.min(3))),
+        CC_GLIDE_MODE => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::GlideMode),
+            f32::from(raw.min(3)),
+        ),
         CC_MASTER_VOLUME | CC_MASTER_VOLUME_ALT => emit(MappedUpdate::MasterVolume(unit(raw, 127))),
-        CC_SUB_OSC_LEVEL => emit_param(emit, ParamId::SubOscLevel, unit(raw, 127)),
-        CC_OSC_SLOP => emit_param(emit, ParamId::OscSlop, unit(raw, 127)),
-        CC_PAN_MOD_MODE => emit_param(emit, ParamId::PanModMode, f32::from(raw >= 64)),
-        CC_EFFECT_PARAM1 => emit_param(emit, ParamId::EffectParam1, unit(raw, 127)),
-        CC_EFFECT_PARAM2 => emit_param(emit, ParamId::EffectParam2, unit(raw, 127)),
+        CC_SUB_OSC_LEVEL => emit_param(emit, ParamId::rev2(Rev2Param::SubLevel), unit(raw, 127)),
+        CC_OSC_SLOP => emit_param(emit, ParamId::rev2(Rev2Param::Slop), unit(raw, 127)),
+        CC_PAN_MOD_MODE => emit_param(
+            emit,
+            ParamId::Amp(AmpParam::PanModMode),
+            f32::from(raw >= 64),
+        ),
+        CC_EFFECT_PARAM1 => emit_param(emit, ParamId::Effect(EffectParam::Param1), unit(raw, 127)),
+        CC_EFFECT_PARAM2 => emit_param(emit, ParamId::Effect(EffectParam::Param2), unit(raw, 127)),
         CC_BPM => emit_param(
             emit,
-            ParamId::Bpm,
+            ParamId::Global(GlobalParam::Bpm),
             f32::from(raw.clamp(MIN_BPM.into(), MAX_BPM.into())),
         ),
-        CC_CLOCK_DIVIDE => emit_param(emit, ParamId::ClockDivide, f32::from(raw.min(12))),
-        CC_EFFECT_ENABLED => emit_param(emit, ParamId::EffectEnabled, f32::from(raw >= 64)),
-        CC_EFFECT_MIX => emit_param(emit, ParamId::EffectMix, unit(raw, 127)),
+        CC_CLOCK_DIVIDE => emit_param(
+            emit,
+            ParamId::Global(GlobalParam::ClockDivide),
+            f32::from(raw.min(12)),
+        ),
+        CC_EFFECT_ENABLED => emit_param(
+            emit,
+            ParamId::Effect(EffectParam::Enabled),
+            f32::from(raw >= 64),
+        ),
+        CC_EFFECT_MIX => emit_param(emit, ParamId::Effect(EffectParam::Mix), unit(raw, 127)),
         CC_LAYER_MODE => {
             let Some(mode) = layer_mode_from_raw(raw.min(2) as u8) else {
                 return false;
@@ -261,67 +285,197 @@ pub(super) fn map_cc(controller: u8, raw: u8, emit: &mut impl FnMut(MappedUpdate
         CC_SPLIT_POINT => emit(MappedUpdate::SplitPoint(
             raw.min(u16::from(MAX_SPLIT_POINT)) as u8,
         )),
-        CC_OSC1_FREQUENCY => emit_param(emit, ParamId::Osc1Frequency, f32::from(raw.min(120))),
-        CC_OSC1_FINE_TUNE => emit_param(emit, ParamId::Osc1FineTune, ranged(raw, 127, -50.0, 50.0)),
+        CC_OSC1_FREQUENCY => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
+            f32::from(raw.min(120)),
+        ),
+        CC_OSC1_FINE_TUNE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune),
+            ranged(raw, 127, -50.0, 50.0),
+        ),
         CC_OSC1_SHAPE => emit_osc_shape(
             emit,
             true,
             F32(ranged(raw, 127, 0.0, 4.0)).round().as_f32() as u16,
         ),
-        CC_OSC1_GLIDE => emit_param(emit, ParamId::Osc1Glide, unit(raw, 127)),
-        CC_OSC2_FREQUENCY => emit_param(emit, ParamId::Osc2Frequency, f32::from(raw.min(120))),
-        CC_OSC2_FINE_TUNE => emit_param(emit, ParamId::Osc2FineTune, ranged(raw, 127, -50.0, 50.0)),
+        CC_OSC1_GLIDE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide),
+            unit(raw, 127),
+        ),
+        CC_OSC2_FREQUENCY => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch),
+            f32::from(raw.min(120)),
+        ),
+        CC_OSC2_FINE_TUNE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune),
+            ranged(raw, 127, -50.0, 50.0),
+        ),
         CC_OSC2_SHAPE => emit_osc_shape(
             emit,
             false,
             F32(ranged(raw, 127, 0.0, 4.0)).round().as_f32() as u16,
         ),
-        CC_OSC2_GLIDE => emit_param(emit, ParamId::Osc2Glide, unit(raw, 127)),
-        CC_OSC_MIX => emit_param(emit, ParamId::OscMix, unit(raw, 127)),
-        CC_NOISE_LEVEL => emit_param(emit, ParamId::NoiseLevel, unit(raw, 127)),
-        CC_OSC1_SHAPE_MOD => emit_param(emit, ParamId::Osc1ShapeMod, unit(raw, 127)),
-        CC_OSC2_SHAPE_MOD => emit_param(emit, ParamId::Osc2ShapeMod, unit(raw, 127)),
-        CC_GLIDE_ENABLED => emit_param(emit, ParamId::GlideEnabled, f32::from(raw >= 64)),
-        CC_FILTER_RESONANCE | CC_FILTER_RESONANCE_ALT => {
-            emit_param(emit, ParamId::FilterResonance, unit(raw, 127))
-        }
-        CC_FILTER_CUTOFF | CC_FILTER_CUTOFF_ALT => {
-            emit_param(emit, ParamId::FilterCutoff, cutoff_raw_to_hz(raw.min(127)))
-        }
-        CC_AMP_EG_SUSTAIN => emit_param(emit, ParamId::AmpEgSustain, unit(raw, 127)),
-        CC_AMP_EG_RELEASE => emit_param(emit, ParamId::AmpEgRelease, release_seconds(raw)),
-        CC_AUX_EG_SUSTAIN => emit_param(emit, ParamId::AuxEgSustain, unit(raw, 127)),
-        CC_AUX_EG_RELEASE => emit_param(emit, ParamId::AuxEgRelease, release_seconds(raw)),
+        CC_OSC2_GLIDE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide),
+            unit(raw, 127),
+        ),
+        CC_OSC_MIX => emit_param(emit, ParamId::rev2(Rev2Param::Mix), unit(raw, 127)),
+        CC_NOISE_LEVEL => emit_param(emit, ParamId::rev2(Rev2Param::NoiseLevel), unit(raw, 127)),
+        CC_OSC1_SHAPE_MOD => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            unit(raw, 127),
+        ),
+        CC_OSC2_SHAPE_MOD => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape),
+            unit(raw, 127),
+        ),
+        CC_GLIDE_ENABLED => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::GlideEnabled),
+            f32::from(raw >= 64),
+        ),
+        CC_FILTER_RESONANCE | CC_FILTER_RESONANCE_ALT => emit_param(
+            emit,
+            ParamId::Filter(FilterParam::Resonance),
+            unit(raw, 127),
+        ),
+        CC_FILTER_CUTOFF | CC_FILTER_CUTOFF_ALT => emit_param(
+            emit,
+            ParamId::Filter(FilterParam::Cutoff),
+            cutoff_raw_to_hz(raw.min(127)),
+        ),
+        CC_AMP_EG_SUSTAIN => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            unit(raw, 127),
+        ),
+        CC_AMP_EG_RELEASE => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            release_seconds(raw),
+        ),
+        CC_AUX_EG_SUSTAIN => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+            unit(raw, 127),
+        ),
+        CC_AUX_EG_RELEASE => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Release),
+            release_seconds(raw),
+        ),
         CC_AUX_EG_DESTINATION => emit_param(
             emit,
-            ParamId::AuxEgDestination,
+            ParamId::AuxEnv(AuxEnvParam::Destination),
             F32(ranged(raw, 127, 0.0, 52.0)).round().as_f32(),
         ),
-        CC_AUX_EG_AMOUNT => emit_param(emit, ParamId::AuxEgAmount, bipolar(raw, 127)),
-        CC_AUX_EG_VELOCITY => emit_param(emit, ParamId::AuxEgVelocity, unit(raw, 127)),
-        CC_AUX_EG_DELAY => emit_param(emit, ParamId::AuxEgDelay, ranged(raw, 127, 0.0, 5.0)),
-        CC_AUX_EG_ATTACK => emit_param(emit, ParamId::AuxEgAttack, attack_decay_seconds(raw)),
-        CC_AUX_EG_DECAY => emit_param(emit, ParamId::AuxEgDecay, attack_decay_seconds(raw)),
-        CC_FILTER_KEY_TRACK => emit_param(emit, ParamId::FilterKeyTrack, key_track_from_raw(raw)),
-        CC_FILTER_AUDIO_MOD => emit_param(emit, ParamId::FilterAudioMod, unit(raw, 127)),
-        CC_FILTER_ENV_AMOUNT => emit_param(emit, ParamId::FilterEnvAmount, bipolar(raw, 127)),
-        CC_FILTER_VELOCITY => emit_param(emit, ParamId::FilterVelocity, unit(raw, 127)),
-        CC_FILTER_EG_DELAY => emit_param(emit, ParamId::FilterEgDelay, ranged(raw, 127, 0.0, 5.0)),
-        CC_FILTER_EG_ATTACK => emit_param(emit, ParamId::FilterEgAttack, attack_decay_seconds(raw)),
-        CC_FILTER_EG_DECAY => emit_param(emit, ParamId::FilterEgDecay, attack_decay_seconds(raw)),
-        CC_FILTER_EG_SUSTAIN => emit_param(emit, ParamId::FilterEgSustain, unit(raw, 127)),
-        CC_FILTER_EG_RELEASE => emit_param(emit, ParamId::FilterEgRelease, release_seconds(raw)),
-        CC_PAN_SPREAD => emit_param(emit, ParamId::PanSpread, unit(raw, 127)),
-        CC_VCA_INITIAL_LEVEL => emit_param(emit, ParamId::VcaInitialLevel, unit(raw, 127)),
-        CC_AMP_ENV_AMOUNT => emit_param(emit, ParamId::AmpEnvAmount, unit(raw, 127)),
-        CC_AMP_VELOCITY => emit_param(emit, ParamId::AmpVelocity, unit(raw, 127)),
-        CC_AMP_EG_DELAY => emit_param(emit, ParamId::AmpEgDelay, ranged(raw, 127, 0.0, 5.0)),
-        CC_AMP_EG_ATTACK => emit_param(emit, ParamId::AmpEgAttack, attack_decay_seconds(raw)),
-        CC_AMP_EG_DECAY => emit_param(emit, ParamId::AmpEgDecay, attack_decay_seconds(raw)),
-        CC_ARP_ENABLED => emit_param(emit, ParamId::ArpEnabled, f32::from(raw >= 64)),
-        CC_ARP_MODE => emit_param(emit, ParamId::ArpMode, f32::from(raw.min(4))),
-        CC_ARP_RANGE => emit_param(emit, ParamId::ArpRange, f32::from(raw.min(2))),
-        CC_ARP_REPEATS => emit_param(emit, ParamId::ArpRepeats, f32::from(raw.min(2))),
+        CC_AUX_EG_AMOUNT => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Amount),
+            bipolar(raw, 127),
+        ),
+        CC_AUX_EG_VELOCITY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Velocity),
+            unit(raw, 127),
+        ),
+        CC_AUX_EG_DELAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Delay),
+            ranged(raw, 127, 0.0, 5.0),
+        ),
+        CC_AUX_EG_ATTACK => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Attack),
+            attack_decay_seconds(raw),
+        ),
+        CC_AUX_EG_DECAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Decay),
+            attack_decay_seconds(raw),
+        ),
+        CC_FILTER_KEY_TRACK => emit_param(
+            emit,
+            ParamId::Filter(FilterParam::KeyTrack),
+            key_track_from_raw(raw),
+        ),
+        CC_FILTER_AUDIO_MOD => {
+            emit_param(emit, ParamId::Filter(FilterParam::AudioMod), unit(raw, 127))
+        }
+        CC_FILTER_ENV_AMOUNT => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            bipolar(raw, 127),
+        ),
+        CC_FILTER_VELOCITY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Velocity),
+            unit(raw, 127),
+        ),
+        CC_FILTER_EG_DELAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Delay),
+            ranged(raw, 127, 0.0, 5.0),
+        ),
+        CC_FILTER_EG_ATTACK => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Attack),
+            attack_decay_seconds(raw),
+        ),
+        CC_FILTER_EG_DECAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Decay),
+            attack_decay_seconds(raw),
+        ),
+        CC_FILTER_EG_SUSTAIN => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Sustain),
+            unit(raw, 127),
+        ),
+        CC_FILTER_EG_RELEASE => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Release),
+            release_seconds(raw),
+        ),
+        CC_PAN_SPREAD => emit_param(emit, ParamId::Amp(AmpParam::PanSpread), unit(raw, 127)),
+        CC_VCA_INITIAL_LEVEL => emit_param(emit, ParamId::Amp(AmpParam::Level), unit(raw, 127)),
+        CC_AMP_ENV_AMOUNT => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            unit(raw, 127),
+        ),
+        CC_AMP_VELOCITY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            unit(raw, 127),
+        ),
+        CC_AMP_EG_DELAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Delay),
+            ranged(raw, 127, 0.0, 5.0),
+        ),
+        CC_AMP_EG_ATTACK => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            attack_decay_seconds(raw),
+        ),
+        CC_AMP_EG_DECAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Decay),
+            attack_decay_seconds(raw),
+        ),
+        CC_ARP_ENABLED => emit_param(emit, ParamId::Arp(ArpParam::Enabled), f32::from(raw >= 64)),
+        CC_ARP_MODE => emit_param(emit, ParamId::Arp(ArpParam::Mode), f32::from(raw.min(4))),
+        CC_ARP_RANGE => emit_param(emit, ParamId::Arp(ArpParam::Range), f32::from(raw.min(2))),
+        CC_ARP_REPEATS => emit_param(emit, ParamId::Arp(ArpParam::Repeats), f32::from(raw.min(2))),
         _ => return false,
     }
     true
@@ -364,16 +518,16 @@ pub(super) fn map_nrpn_with_lfo(
 
 fn emit_rev2_lfo_rate(lfo: usize, raw: u16, synced: bool, emit: &mut impl FnMut(MappedUpdate)) {
     const RATE: [ParamId; 4] = [
-        ParamId::Lfo1Rate,
-        ParamId::Lfo2Rate,
-        ParamId::Lfo3Rate,
-        ParamId::Lfo4Rate,
+        ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
+        ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate),
+        ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate),
+        ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Rate),
     ];
     const SYNC_DIVISION: [ParamId; 4] = [
-        ParamId::Lfo1SyncDivision,
-        ParamId::Lfo2SyncDivision,
-        ParamId::Lfo3SyncDivision,
-        ParamId::Lfo4SyncDivision,
+        ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision),
+        ParamId::Lfo(LfoSlot::Lfo2, LfoParam::SyncDivision),
+        ParamId::Lfo(LfoSlot::Lfo3, LfoParam::SyncDivision),
+        ParamId::Lfo(LfoSlot::Lfo4, LfoParam::SyncDivision),
     ];
     if synced {
         emit_param(
@@ -392,123 +546,339 @@ fn emit_rev2_lfo_rate(lfo: usize, raw: u16, synced: bool, emit: &mut impl FnMut(
 
 const fn lfo_clock_sync_param(lfo: usize) -> ParamId {
     match lfo {
-        1 => ParamId::Lfo2ClockSync,
-        2 => ParamId::Lfo3ClockSync,
-        3 => ParamId::Lfo4ClockSync,
-        _ => ParamId::Lfo1ClockSync,
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::ClockSync),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::ClockSync),
+        3 => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::ClockSync),
+        _ => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::ClockSync),
     }
 }
 
 pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate)) {
     match number {
-        NRPN_OSC1_FREQUENCY => emit_param(emit, ParamId::Osc1Frequency, f32::from(raw.min(120))),
-        NRPN_OSC1_FINE_TUNE => {
-            emit_param(emit, ParamId::Osc1FineTune, f32::from(raw.min(100)) - 50.0)
-        }
+        NRPN_OSC1_FREQUENCY => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
+            f32::from(raw.min(120)),
+        ),
+        NRPN_OSC1_FINE_TUNE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune),
+            f32::from(raw.min(100)) - 50.0,
+        ),
         NRPN_OSC1_SHAPE => emit_osc_shape(emit, true, raw.min(4)),
-        NRPN_OSC1_GLIDE => emit_param(emit, ParamId::Osc1Glide, unit(raw, 127)),
-        NRPN_OSC1_KEYBOARD => emit_param(emit, ParamId::Osc1KeyboardOn, f32::from(raw != 0)),
-        NRPN_OSC2_FREQUENCY => emit_param(emit, ParamId::Osc2Frequency, f32::from(raw.min(120))),
-        NRPN_OSC2_FINE_TUNE => {
-            emit_param(emit, ParamId::Osc2FineTune, f32::from(raw.min(100)) - 50.0)
-        }
+        NRPN_OSC1_GLIDE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide),
+            unit(raw, 127),
+        ),
+        NRPN_OSC1_KEYBOARD => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::KeyTrack),
+            f32::from(raw != 0),
+        ),
+        NRPN_OSC2_FREQUENCY => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch),
+            f32::from(raw.min(120)),
+        ),
+        NRPN_OSC2_FINE_TUNE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune),
+            f32::from(raw.min(100)) - 50.0,
+        ),
         NRPN_OSC2_SHAPE => emit_osc_shape(emit, false, raw.min(4)),
-        NRPN_OSC2_GLIDE => emit_param(emit, ParamId::Osc2Glide, unit(raw, 127)),
-        NRPN_OSC2_KEYBOARD => emit_param(emit, ParamId::Osc2KeyboardOn, f32::from(raw != 0)),
-        NRPN_HARD_SYNC => emit_param(emit, ParamId::HardSync, f32::from(raw != 0)),
-        NRPN_GLIDE_MODE => emit_param(emit, ParamId::GlideMode, f32::from(raw.min(3))),
-        NRPN_OSC_SLOP => emit_param(emit, ParamId::OscSlop, unit(raw, 127)),
-        NRPN_OSC_MIX => emit_param(emit, ParamId::OscMix, unit(raw, 127)),
-        NRPN_NOISE_LEVEL => emit_param(emit, ParamId::NoiseLevel, unit(raw, 127)),
+        NRPN_OSC2_GLIDE => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide),
+            unit(raw, 127),
+        ),
+        NRPN_OSC2_KEYBOARD => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::KeyTrack),
+            f32::from(raw != 0),
+        ),
+        NRPN_HARD_SYNC => emit_param(
+            emit,
+            ParamId::rev2(Rev2Param::HardSync),
+            f32::from(raw != 0),
+        ),
+        NRPN_GLIDE_MODE => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::GlideMode),
+            f32::from(raw.min(3)),
+        ),
+        NRPN_OSC_SLOP => emit_param(emit, ParamId::rev2(Rev2Param::Slop), unit(raw, 127)),
+        NRPN_OSC_MIX => emit_param(emit, ParamId::rev2(Rev2Param::Mix), unit(raw, 127)),
+        NRPN_NOISE_LEVEL => emit_param(emit, ParamId::rev2(Rev2Param::NoiseLevel), unit(raw, 127)),
         NRPN_FILTER_CUTOFF => emit_param(
             emit,
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             cutoff_raw_to_hz(raw.min(FILTER_CUTOFF_RAW_MAX)),
         ),
-        NRPN_FILTER_RESONANCE => emit_param(emit, ParamId::FilterResonance, unit(raw, 127)),
-        NRPN_FILTER_KEY_TRACK => emit_param(emit, ParamId::FilterKeyTrack, key_track_from_raw(raw)),
-        NRPN_FILTER_AUDIO_MOD => emit_param(emit, ParamId::FilterAudioMod, unit(raw, 127)),
-        NRPN_FILTER_POLES => emit_param(emit, ParamId::FilterPoles, f32::from(raw != 0)),
-        NRPN_FILTER_ENV_AMOUNT => emit_param(emit, ParamId::FilterEnvAmount, bipolar(raw, 254)),
-        NRPN_FILTER_VELOCITY => emit_param(emit, ParamId::FilterVelocity, unit(raw, 127)),
-        NRPN_FILTER_EG_DELAY => {
-            emit_param(emit, ParamId::FilterEgDelay, ranged(raw, 127, 0.0, 5.0))
+        NRPN_FILTER_RESONANCE => emit_param(
+            emit,
+            ParamId::Filter(FilterParam::Resonance),
+            unit(raw, 127),
+        ),
+        NRPN_FILTER_KEY_TRACK => emit_param(
+            emit,
+            ParamId::Filter(FilterParam::KeyTrack),
+            key_track_from_raw(raw),
+        ),
+        NRPN_FILTER_AUDIO_MOD => {
+            emit_param(emit, ParamId::Filter(FilterParam::AudioMod), unit(raw, 127))
         }
-        NRPN_FILTER_EG_ATTACK => {
-            emit_param(emit, ParamId::FilterEgAttack, attack_decay_seconds(raw))
-        }
-        NRPN_FILTER_EG_DECAY => emit_param(emit, ParamId::FilterEgDecay, attack_decay_seconds(raw)),
-        NRPN_FILTER_EG_SUSTAIN => emit_param(emit, ParamId::FilterEgSustain, unit(raw, 127)),
-        NRPN_FILTER_EG_RELEASE => emit_param(emit, ParamId::FilterEgRelease, release_seconds(raw)),
-        NRPN_PAN_SPREAD => emit_param(emit, ParamId::PanSpread, unit(raw, 127)),
-        NRPN_PROGRAM_VOLUME => emit_param(emit, ParamId::ProgramVolume, unit(raw, 127)),
-        NRPN_AMP_ENV_AMOUNT => emit_param(emit, ParamId::AmpEnvAmount, unit(raw, 127)),
-        NRPN_AMP_VELOCITY => emit_param(emit, ParamId::AmpVelocity, unit(raw, 127)),
-        NRPN_AMP_EG_DELAY => emit_param(emit, ParamId::AmpEgDelay, ranged(raw, 127, 0.0, 5.0)),
-        NRPN_AMP_EG_ATTACK => emit_param(emit, ParamId::AmpEgAttack, attack_decay_seconds(raw)),
-        NRPN_AMP_EG_DECAY => emit_param(emit, ParamId::AmpEgDecay, attack_decay_seconds(raw)),
-        NRPN_AMP_EG_SUSTAIN => emit_param(emit, ParamId::AmpEgSustain, unit(raw, 127)),
-        NRPN_AMP_EG_RELEASE => emit_param(emit, ParamId::AmpEgRelease, release_seconds(raw)),
+        NRPN_FILTER_POLES => emit_param(
+            emit,
+            ParamId::Filter(FilterParam::Poles),
+            f32::from(raw != 0),
+        ),
+        NRPN_FILTER_ENV_AMOUNT => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            bipolar(raw, 254),
+        ),
+        NRPN_FILTER_VELOCITY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Velocity),
+            unit(raw, 127),
+        ),
+        NRPN_FILTER_EG_DELAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Delay),
+            ranged(raw, 127, 0.0, 5.0),
+        ),
+        NRPN_FILTER_EG_ATTACK => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Attack),
+            attack_decay_seconds(raw),
+        ),
+        NRPN_FILTER_EG_DECAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Decay),
+            attack_decay_seconds(raw),
+        ),
+        NRPN_FILTER_EG_SUSTAIN => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Sustain),
+            unit(raw, 127),
+        ),
+        NRPN_FILTER_EG_RELEASE => emit_param(
+            emit,
+            ParamId::Env(EnvId::Filter, EnvParam::Release),
+            release_seconds(raw),
+        ),
+        NRPN_PAN_SPREAD => emit_param(emit, ParamId::Amp(AmpParam::PanSpread), unit(raw, 127)),
+        NRPN_PROGRAM_VOLUME => emit_param(
+            emit,
+            ParamId::Global(GlobalParam::ProgramVolume),
+            unit(raw, 127),
+        ),
+        NRPN_AMP_ENV_AMOUNT => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Amount),
+            unit(raw, 127),
+        ),
+        NRPN_AMP_VELOCITY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Velocity),
+            unit(raw, 127),
+        ),
+        NRPN_AMP_EG_DELAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Delay),
+            ranged(raw, 127, 0.0, 5.0),
+        ),
+        NRPN_AMP_EG_ATTACK => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            attack_decay_seconds(raw),
+        ),
+        NRPN_AMP_EG_DECAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Decay),
+            attack_decay_seconds(raw),
+        ),
+        NRPN_AMP_EG_SUSTAIN => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Sustain),
+            unit(raw, 127),
+        ),
+        NRPN_AMP_EG_RELEASE => emit_param(
+            emit,
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            release_seconds(raw),
+        ),
         NRPN_LFO1_RATE..=NRPN_LFO4_CLOCK_SYNC => map_lfo_nrpn(number, raw, emit),
         NRPN_AUX_EG_DESTINATION => emit_param(
             emit,
-            ParamId::AuxEgDestination,
+            ParamId::AuxEnv(AuxEnvParam::Destination),
             f32::from(ModDestination::from_index(usize::from(raw.min(52))).index() as u16),
         ),
-        NRPN_AUX_EG_AMOUNT => emit_param(emit, ParamId::AuxEgAmount, bipolar(raw, 254)),
-        NRPN_AUX_EG_VELOCITY => emit_param(emit, ParamId::AuxEgVelocity, unit(raw, 127)),
-        NRPN_AUX_EG_DELAY => emit_param(emit, ParamId::AuxEgDelay, ranged(raw, 127, 0.0, 5.0)),
-        NRPN_AUX_EG_ATTACK => emit_param(emit, ParamId::AuxEgAttack, attack_decay_seconds(raw)),
-        NRPN_AUX_EG_DECAY => emit_param(emit, ParamId::AuxEgDecay, attack_decay_seconds(raw)),
-        NRPN_AUX_EG_SUSTAIN => emit_param(emit, ParamId::AuxEgSustain, unit(raw, 127)),
-        NRPN_AUX_EG_RELEASE => emit_param(emit, ParamId::AuxEgRelease, release_seconds(raw)),
+        NRPN_AUX_EG_AMOUNT => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Amount),
+            bipolar(raw, 254),
+        ),
+        NRPN_AUX_EG_VELOCITY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Velocity),
+            unit(raw, 127),
+        ),
+        NRPN_AUX_EG_DELAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Delay),
+            ranged(raw, 127, 0.0, 5.0),
+        ),
+        NRPN_AUX_EG_ATTACK => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Attack),
+            attack_decay_seconds(raw),
+        ),
+        NRPN_AUX_EG_DECAY => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Decay),
+            attack_decay_seconds(raw),
+        ),
+        NRPN_AUX_EG_SUSTAIN => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Sustain),
+            unit(raw, 127),
+        ),
+        NRPN_AUX_EG_RELEASE => emit_param(
+            emit,
+            ParamId::Env(EnvId::Aux, EnvParam::Release),
+            release_seconds(raw),
+        ),
         NRPN_FREE_MOD_START..=NRPN_FREE_MOD_END => map_free_mod_nrpn(number, raw, emit),
-        NRPN_AUX_EG_LOOP => emit_param(emit, ParamId::AuxEgLoop, f32::from(raw != 0)),
-        NRPN_OSC1_NOTE_RESET => emit_param(emit, ParamId::Osc1NoteReset, f32::from(raw != 0)),
-        NRPN_PITCH_BEND_RANGE => emit_param(emit, ParamId::PitchBendRange, f32::from(raw.min(12))),
-        NRPN_OSC1_SHAPE_MOD => emit_param(emit, ParamId::Osc1ShapeMod, shape_mod_from_raw(raw)),
-        NRPN_OSC2_SHAPE_MOD => emit_param(emit, ParamId::Osc2ShapeMod, shape_mod_from_raw(raw)),
-        NRPN_OSC2_NOTE_RESET => emit_param(emit, ParamId::Osc2NoteReset, f32::from(raw != 0)),
-        NRPN_LFO1_KEY_SYNC => emit_param(emit, ParamId::Lfo1KeySync, f32::from(raw != 0)),
-        NRPN_LFO2_KEY_SYNC => emit_param(emit, ParamId::Lfo2KeySync, f32::from(raw != 0)),
-        NRPN_LFO3_KEY_SYNC => emit_param(emit, ParamId::Lfo3KeySync, f32::from(raw != 0)),
-        NRPN_LFO4_KEY_SYNC => emit_param(emit, ParamId::Lfo4KeySync, f32::from(raw != 0)),
-        NRPN_SUB_OSC_LEVEL => emit_param(emit, ParamId::SubOscLevel, unit(raw, 127)),
-        NRPN_GLIDE_ENABLED => emit_param(emit, ParamId::GlideEnabled, f32::from(raw != 0)),
+        NRPN_AUX_EG_LOOP => emit_param(
+            emit,
+            ParamId::AuxEnv(AuxEnvParam::Loop),
+            f32::from(raw != 0),
+        ),
+        NRPN_OSC1_NOTE_RESET => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset),
+            f32::from(raw != 0),
+        ),
+        NRPN_PITCH_BEND_RANGE => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::PitchBendRange),
+            f32::from(raw.min(12)),
+        ),
+        NRPN_OSC1_SHAPE_MOD => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            shape_mod_from_raw(raw),
+        ),
+        NRPN_OSC2_SHAPE_MOD => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape),
+            shape_mod_from_raw(raw),
+        ),
+        NRPN_OSC2_NOTE_RESET => emit_param(
+            emit,
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::NoteReset),
+            f32::from(raw != 0),
+        ),
+        NRPN_LFO1_KEY_SYNC => emit_param(
+            emit,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync),
+            f32::from(raw != 0),
+        ),
+        NRPN_LFO2_KEY_SYNC => emit_param(
+            emit,
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::KeySync),
+            f32::from(raw != 0),
+        ),
+        NRPN_LFO3_KEY_SYNC => emit_param(
+            emit,
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::KeySync),
+            f32::from(raw != 0),
+        ),
+        NRPN_LFO4_KEY_SYNC => emit_param(
+            emit,
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::KeySync),
+            f32::from(raw != 0),
+        ),
+        NRPN_SUB_OSC_LEVEL => emit_param(emit, ParamId::rev2(Rev2Param::SubLevel), unit(raw, 127)),
+        NRPN_GLIDE_ENABLED => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::GlideEnabled),
+            f32::from(raw != 0),
+        ),
         NRPN_DEDICATED_MOD_START..=NRPN_DEDICATED_MOD_END => {
             map_dedicated_mod_nrpn(number, raw, emit)
         }
-        NRPN_EFFECT_ENABLED => emit_param(emit, ParamId::EffectEnabled, f32::from(raw != 0)),
-        NRPN_EFFECT_TYPE => emit_param(emit, ParamId::EffectType, f32::from(raw.min(12))),
-        NRPN_EFFECT_MIX => emit_param(emit, ParamId::EffectMix, unit(raw, 127)),
-        NRPN_EFFECT_PARAM1 => emit_param(emit, ParamId::EffectParam1, unit(raw, 255)),
-        NRPN_EFFECT_PARAM2 => emit_param(emit, ParamId::EffectParam2, unit(raw, 127)),
-        NRPN_EFFECT_CLOCK_SYNC => emit_param(emit, ParamId::EffectClockSync, f32::from(raw != 0)),
+        NRPN_EFFECT_ENABLED => emit_param(
+            emit,
+            ParamId::Effect(EffectParam::Enabled),
+            f32::from(raw != 0),
+        ),
+        NRPN_EFFECT_TYPE => emit_param(
+            emit,
+            ParamId::Effect(EffectParam::Type),
+            f32::from(raw.min(12)),
+        ),
+        NRPN_EFFECT_MIX => emit_param(emit, ParamId::Effect(EffectParam::Mix), unit(raw, 127)),
+        NRPN_EFFECT_PARAM1 => {
+            emit_param(emit, ParamId::Effect(EffectParam::Param1), unit(raw, 255))
+        }
+        NRPN_EFFECT_PARAM2 => {
+            emit_param(emit, ParamId::Effect(EffectParam::Param2), unit(raw, 127))
+        }
+        NRPN_EFFECT_CLOCK_SYNC => emit_param(
+            emit,
+            ParamId::Effect(EffectParam::ClockSync),
+            f32::from(raw != 0),
+        ),
         NRPN_LAYER_MODE => {
             if let Some(mode) = layer_mode_from_raw(raw.min(2) as u8) {
                 emit(MappedUpdate::LayerMode(mode));
             }
         }
-        NRPN_UNISON_DETUNE => emit_param(emit, ParamId::UnisonDetune, f32::from(raw.min(16))),
-        NRPN_UNISON_ENABLED => emit_param(emit, ParamId::UnisonEnabled, f32::from(raw != 0)),
-        NRPN_UNISON_MODE => emit_param(emit, ParamId::UnisonMode, f32::from(raw.min(16))),
-        NRPN_KEY_MODE => emit_param(emit, ParamId::KeyMode, key_mode_index(raw)),
+        NRPN_UNISON_DETUNE => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::UnisonDetune),
+            f32::from(raw.min(16)),
+        ),
+        NRPN_UNISON_ENABLED => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::UnisonEnabled),
+            f32::from(raw != 0),
+        ),
+        NRPN_UNISON_MODE => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::UnisonMode),
+            f32::from(raw.min(16)),
+        ),
+        NRPN_KEY_MODE => emit_param(
+            emit,
+            ParamId::Voice(VoiceParam::KeyMode),
+            key_mode_index(raw),
+        ),
         NRPN_SPLIT_POINT => emit(MappedUpdate::SplitPoint(
             raw.min(u16::from(MAX_SPLIT_POINT)) as u8,
         )),
-        NRPN_CLOCK_DIVIDE => emit_param(emit, ParamId::ClockDivide, f32::from(raw.min(12))),
+        NRPN_CLOCK_DIVIDE => emit_param(
+            emit,
+            ParamId::Global(GlobalParam::ClockDivide),
+            f32::from(raw.min(12)),
+        ),
         NRPN_BPM => emit_param(
             emit,
-            ParamId::Bpm,
+            ParamId::Global(GlobalParam::Bpm),
             f32::from(raw.clamp(MIN_BPM.into(), MAX_BPM.into())),
         ),
         NRPN_SEQUENCER_RUNNING => emit(MappedUpdate::SequencerRunning(raw != 0)),
         NRPN_SEQUENCER_RECORDING => emit(MappedUpdate::SequencerRecording(raw != 0)),
-        NRPN_ARP_ENABLED => emit_param(emit, ParamId::ArpEnabled, f32::from(raw != 0)),
-        NRPN_ARP_MODE => emit_param(emit, ParamId::ArpMode, f32::from(raw.min(4))),
-        NRPN_ARP_RANGE => emit_param(emit, ParamId::ArpRange, f32::from(raw.min(2))),
-        NRPN_ARP_REPEATS => emit_param(emit, ParamId::ArpRepeats, f32::from(raw.min(2))),
-        NRPN_ARP_RELATCH => emit_param(emit, ParamId::ArpRelatch, f32::from(raw != 0)),
+        NRPN_ARP_ENABLED => emit_param(emit, ParamId::Arp(ArpParam::Enabled), f32::from(raw != 0)),
+        NRPN_ARP_MODE => emit_param(emit, ParamId::Arp(ArpParam::Mode), f32::from(raw.min(4))),
+        NRPN_ARP_RANGE => emit_param(emit, ParamId::Arp(ArpParam::Range), f32::from(raw.min(2))),
+        NRPN_ARP_REPEATS => {
+            emit_param(emit, ParamId::Arp(ArpParam::Repeats), f32::from(raw.min(2)))
+        }
+        NRPN_ARP_RELATCH => emit_param(emit, ParamId::Arp(ArpParam::Relatch), f32::from(raw != 0)),
         NRPN_GATED_MODE => emit(MappedUpdate::Sequence(SequenceUpdate::GatedMode(
             GatedSequencerMode::from_index(usize::from(raw.min(4))),
         ))),
@@ -561,32 +931,32 @@ fn map_lfo_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate)) {
     let field = (number - NRPN_LFO1_RATE) % 5;
     let params = [
         [
-            ParamId::Lfo1Rate,
-            ParamId::Lfo1Waveform,
-            ParamId::Lfo1Depth,
-            ParamId::Lfo1Destination,
-            ParamId::Lfo1ClockSync,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform),
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::ClockSync),
         ],
         [
-            ParamId::Lfo2Rate,
-            ParamId::Lfo2Waveform,
-            ParamId::Lfo2Depth,
-            ParamId::Lfo2Destination,
-            ParamId::Lfo2ClockSync,
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate),
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Waveform),
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Depth),
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Destination),
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::ClockSync),
         ],
         [
-            ParamId::Lfo3Rate,
-            ParamId::Lfo3Waveform,
-            ParamId::Lfo3Depth,
-            ParamId::Lfo3Destination,
-            ParamId::Lfo3ClockSync,
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate),
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Waveform),
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Depth),
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Destination),
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::ClockSync),
         ],
         [
-            ParamId::Lfo4Rate,
-            ParamId::Lfo4Waveform,
-            ParamId::Lfo4Depth,
-            ParamId::Lfo4Destination,
-            ParamId::Lfo4ClockSync,
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Rate),
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Waveform),
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Depth),
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Destination),
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::ClockSync),
         ],
     ];
     let value = match field {

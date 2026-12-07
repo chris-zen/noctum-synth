@@ -2,10 +2,10 @@ use eframe::egui;
 use std::ops::Range;
 
 use synth_core::{
-    ClockDivision, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerPlaybackStatus,
-    LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity,
-    SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SequencerType,
-    midi::clock::MidiClockMode,
+    ClockDivision, GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerId,
+    LayerPlaybackStatus, LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep, PolyNote,
+    PolyVelocity, SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand,
+    SequencerType, midi::clock::MidiClockMode,
 };
 
 use crate::{
@@ -160,8 +160,8 @@ pub(crate) fn sequencer_control_bar(
                 );
                 if !slave && bpm_response.changed() {
                     let layer_patch = patch.layer_mut(layer);
-                    layer_patch.set_param(ParamId::Bpm, bpm);
-                    engine.set_param(ParamId::Bpm, bpm);
+                    layer_patch.set_param(ParamId::Global(GlobalParam::Bpm), bpm);
+                    engine.set_param(ParamId::Global(GlobalParam::Bpm), bpm);
                 }
                 bpm_response.on_hover_text(if slave {
                     "Effective BPM estimated from MIDI clock; switch MIDI Clock away from Slave to edit"
@@ -182,8 +182,8 @@ pub(crate) fn sequencer_control_bar(
                             {
                                 let value = division.index() as f32;
                                 let layer_patch = patch.layer_mut(layer);
-                                layer_patch.set_param(ParamId::ClockDivide, value);
-                                engine.set_param(ParamId::ClockDivide, value);
+                                layer_patch.set_param(ParamId::Global(GlobalParam::ClockDivide), value);
+                                engine.set_param(ParamId::Global(GlobalParam::ClockDivide), value);
                                 ui.close();
                             }
                         }

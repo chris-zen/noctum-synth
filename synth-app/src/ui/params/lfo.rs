@@ -1,7 +1,7 @@
 use eframe::egui;
 
 use synth_core::{
-    LayerPatch, LfoSyncDivision, ModDestination, ParamId,
+    LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ParamId,
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
 };
 
@@ -207,64 +207,64 @@ fn lfo_destination_selector(
 
 fn lfo_rate_param(index: usize) -> ParamId {
     match index {
-        0 => ParamId::Lfo1Rate,
-        1 => ParamId::Lfo2Rate,
-        2 => ParamId::Lfo3Rate,
-        _ => ParamId::Lfo4Rate,
+        0 => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate),
+        _ => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Rate),
     }
 }
 
 fn lfo_depth_param(index: usize) -> ParamId {
     match index {
-        0 => ParamId::Lfo1Depth,
-        1 => ParamId::Lfo2Depth,
-        2 => ParamId::Lfo3Depth,
-        _ => ParamId::Lfo4Depth,
+        0 => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Depth),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Depth),
+        _ => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Depth),
     }
 }
 
 fn lfo_waveform_param(index: usize) -> ParamId {
     match index {
-        0 => ParamId::Lfo1Waveform,
-        1 => ParamId::Lfo2Waveform,
-        2 => ParamId::Lfo3Waveform,
-        _ => ParamId::Lfo4Waveform,
+        0 => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Waveform),
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Waveform),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Waveform),
+        _ => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Waveform),
     }
 }
 
 fn lfo_destination_param(index: usize) -> ParamId {
     match index {
-        0 => ParamId::Lfo1Destination,
-        1 => ParamId::Lfo2Destination,
-        2 => ParamId::Lfo3Destination,
-        _ => ParamId::Lfo4Destination,
+        0 => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Destination),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Destination),
+        _ => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Destination),
     }
 }
 
 fn lfo_clock_sync_param(index: usize) -> ParamId {
     match index {
-        0 => ParamId::Lfo1ClockSync,
-        1 => ParamId::Lfo2ClockSync,
-        2 => ParamId::Lfo3ClockSync,
-        _ => ParamId::Lfo4ClockSync,
+        0 => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::ClockSync),
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::ClockSync),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::ClockSync),
+        _ => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::ClockSync),
     }
 }
 
 fn lfo_sync_division_param(index: usize) -> ParamId {
     match index {
-        0 => ParamId::Lfo1SyncDivision,
-        1 => ParamId::Lfo2SyncDivision,
-        2 => ParamId::Lfo3SyncDivision,
-        _ => ParamId::Lfo4SyncDivision,
+        0 => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision),
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::SyncDivision),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::SyncDivision),
+        _ => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::SyncDivision),
     }
 }
 
 fn lfo_key_sync_param(index: usize) -> ParamId {
     match index {
-        0 => ParamId::Lfo1KeySync,
-        1 => ParamId::Lfo2KeySync,
-        2 => ParamId::Lfo3KeySync,
-        _ => ParamId::Lfo4KeySync,
+        0 => ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync),
+        1 => ParamId::Lfo(LfoSlot::Lfo2, LfoParam::KeySync),
+        2 => ParamId::Lfo(LfoSlot::Lfo3, LfoParam::KeySync),
+        _ => ParamId::Lfo(LfoSlot::Lfo4, LfoParam::KeySync),
     }
 }
 

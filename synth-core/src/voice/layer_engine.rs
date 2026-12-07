@@ -3,9 +3,10 @@
 #[cfg(test)]
 use crate::dsp::filter::MAX_CUTOFF_HZ;
 use crate::{
-    ChordMemory, ClockDivision, ControlMessage, GatedSequencerMode, GlideMode, KeyMode, LayerPatch,
-    ModDestination, ParamId, PolyStep, SequenceUpdate, SequencerRecordCommand, SequencerType,
-    UNISON_DETUNE_MAX_CENTS, UnisonMode, VOICE_PACKS, VOICES_PER_BLOCK,
+    ArpParam, AuxEnvParam, ChordMemory, ClockDivision, ControlMessage, EnvId, EnvParam,
+    GatedSequencerMode, GlideMode, KeyMode, LayerPatch, LfoParam, ModDestination, ParamId,
+    PolyStep, SequenceUpdate, SequencerParam, SequencerRecordCommand, SequencerType,
+    UNISON_DETUNE_MAX_CENTS, UnisonMode, VOICE_PACKS, VOICES_PER_BLOCK, VoiceParam,
     arp::{ArpEngine, ArpEvent},
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
@@ -746,7 +747,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
 
     fn set_param(&mut self, pool: &mut VoicePool<PACKS>, id: ParamId, value: f32) {
         match id {
-            ParamId::UnisonEnabled => {
+            ParamId::Voice(VoiceParam::UnisonEnabled) => {
                 let enabled = value >= 0.5;
                 if enabled != self.unison.enabled {
                     self.unison.enabled = enabled;
@@ -754,7 +755,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 }
                 return;
             }
-            ParamId::UnisonMode => {
+            ParamId::Voice(VoiceParam::UnisonMode) => {
                 let mode = UnisonMode::from_index(value as usize);
                 if mode != self.unison.mode {
                     self.unison.mode = mode;
@@ -764,14 +765,14 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 }
                 return;
             }
-            ParamId::UnisonDetune => {
+            ParamId::Voice(VoiceParam::UnisonDetune) => {
                 self.unison.detune = value.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
                 if self.unison.enabled {
                     self.refresh_unison_detune(pool);
                 }
                 return;
             }
-            ParamId::KeyMode => {
+            ParamId::Voice(VoiceParam::KeyMode) => {
                 self.key_mode = KeyMode::from_index(value as usize);
                 if self.unison.enabled
                     && let Some((note, velocity)) = self.pressed_keys.selected(self.key_mode)
@@ -780,29 +781,21 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 }
                 return;
             }
-            ParamId::GlideEnabled => self.glide.enabled = value >= 0.5,
-            ParamId::GlideMode => self.glide.mode = GlideMode::from_index(value as usize),
-            ParamId::Lfo1Depth => self.modulation.set_lfo_depth(0, value),
-            ParamId::Lfo2Depth => self.modulation.set_lfo_depth(1, value),
-            ParamId::Lfo3Depth => self.modulation.set_lfo_depth(2, value),
-            ParamId::Lfo4Depth => self.modulation.set_lfo_depth(3, value),
-            ParamId::Lfo1Destination => self
+            ParamId::Voice(VoiceParam::GlideEnabled) => self.glide.enabled = value >= 0.5,
+            ParamId::Voice(VoiceParam::GlideMode) => {
+                self.glide.mode = GlideMode::from_index(value as usize)
+            }
+            ParamId::Lfo(slot, LfoParam::Depth) => {
+                self.modulation.set_lfo_depth(slot.index(), value)
+            }
+            ParamId::Lfo(slot, LfoParam::Destination) => self
                 .modulation
-                .set_lfo_destination(0, ModDestination::from_index(value as usize)),
-            ParamId::Lfo2Destination => self
-                .modulation
-                .set_lfo_destination(1, ModDestination::from_index(value as usize)),
-            ParamId::Lfo3Destination => self
-                .modulation
-                .set_lfo_destination(2, ModDestination::from_index(value as usize)),
-            ParamId::Lfo4Destination => self
-                .modulation
-                .set_lfo_destination(3, ModDestination::from_index(value as usize)),
-            ParamId::AuxEgDestination => self
+                .set_lfo_destination(slot.index(), ModDestination::from_index(value as usize)),
+            ParamId::AuxEnv(AuxEnvParam::Destination) => self
                 .modulation
                 .set_aux_destination(ModDestination::from_index(value as usize)),
-            ParamId::AuxEgAmount => self.modulation.set_aux_amount(value),
-            ParamId::ArpEnabled => {
+            ParamId::Env(EnvId::Aux, EnvParam::Amount) => self.modulation.set_aux_amount(value),
+            ParamId::Arp(ArpParam::Enabled) => {
                 let became_enabled = value >= 0.5 && !self.arp.params().enabled;
                 self.arp.set_enabled(value >= 0.5);
                 if became_enabled {
@@ -815,49 +808,49 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 self.rebuild_sounding_notes(pool);
                 return;
             }
-            ParamId::ArpMode => {
+            ParamId::Arp(ArpParam::Mode) => {
                 self.arp.set_params(&crate::patch::ArpParams {
                     mode: crate::patch::ArpMode::from_index(value as usize),
                     ..self.arp.params().clone()
                 });
                 return;
             }
-            ParamId::ArpRange => {
+            ParamId::Arp(ArpParam::Range) => {
                 self.arp.set_params(&crate::patch::ArpParams {
                     range: (value as u8).clamp(0, 2) + 1,
                     ..self.arp.params().clone()
                 });
                 return;
             }
-            ParamId::ArpRepeats => {
+            ParamId::Arp(ArpParam::Repeats) => {
                 self.arp.set_params(&crate::patch::ArpParams {
                     repeats: (value as u8).clamp(0, 2) + 1,
                     ..self.arp.params().clone()
                 });
                 return;
             }
-            ParamId::ArpRelatch => {
+            ParamId::Arp(ArpParam::Relatch) => {
                 self.arp.set_params(&crate::patch::ArpParams {
                     relatch: value >= 0.5,
                     ..self.arp.params().clone()
                 });
                 return;
             }
-            ParamId::ArpHold => {
+            ParamId::Arp(ArpParam::Hold) => {
                 self.arp.set_params(&crate::patch::ArpParams {
                     hold: value >= 0.5,
                     ..self.arp.params().clone()
                 });
                 return;
             }
-            ParamId::ArpBeatSync => {
+            ParamId::Arp(ArpParam::BeatSync) => {
                 self.arp.set_params(&crate::patch::ArpParams {
                     beat_sync: value >= 0.5,
                     ..self.arp.params().clone()
                 });
                 return;
             }
-            ParamId::ArpSustainMode => {
+            ParamId::Arp(ArpParam::SustainMode) => {
                 let mode = match value as usize {
                     0 => crate::patch::ArpSustainMode::ArpHold,
                     2 => crate::patch::ArpSustainMode::ArpHoldMom,
@@ -869,12 +862,12 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 });
                 return;
             }
-            ParamId::SequencerType => {
+            ParamId::Sequencer(SequencerParam::Type) => {
                 let update = SequenceUpdate::Type(SequencerType::from_index(value as usize));
                 self.apply_sequence_update(pool, update);
                 return;
             }
-            ParamId::GatedSequencerMode => {
+            ParamId::Sequencer(SequencerParam::GatedMode) => {
                 self.gated
                     .apply_update(SequenceUpdate::GatedMode(GatedSequencerMode::from_index(
                         value as usize,
@@ -886,17 +879,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         for block in pool.region_mut(self.region) {
             block.set_param(id, value);
         }
-        if matches!(
-            id,
-            ParamId::Lfo1Depth
-                | ParamId::Lfo2Depth
-                | ParamId::Lfo3Depth
-                | ParamId::Lfo4Depth
-                | ParamId::Lfo1Destination
-                | ParamId::Lfo2Destination
-                | ParamId::Lfo3Destination
-                | ParamId::Lfo4Destination
-        ) {
+        if matches!(id, ParamId::Lfo(_, LfoParam::Depth | LfoParam::Destination)) {
             self.sync_lfo_engines(pool);
         }
     }
@@ -1909,9 +1892,10 @@ fn midi_filter_cutoff_hz(value: f32) -> f32 {
 mod tests {
     use super::*;
     use crate::{
-        GatedSequencerMode, GatedStep, LayerTarget, ModDestination, ModRoute, ModSource,
-        ModulationParam, ParamId, PolyLaneStep, PolyNote, PolyVelocity, SequenceUpdate,
-        SequencerType, VOICE_COUNT, voice::REV2_VOICE_PAN_POSITIONS,
+        AmpParam, ArpParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GatedStep,
+        LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource, ModulationParam,
+        OscParam, OscSlot, ParamId, PolyLaneStep, PolyNote, PolyVelocity, SequenceUpdate,
+        SequencerType, VOICE_COUNT, VoiceParam, voice::REV2_VOICE_PAN_POSITIONS,
     };
 
     fn process_frames<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, frames: usize) {
@@ -1941,10 +1925,13 @@ mod tests {
 
     fn enable_unison<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, mode: UnisonMode) {
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::UnisonMode,
+            ParamId::Voice(VoiceParam::UnisonMode),
             mode.index() as f32,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::UnisonEnabled, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::UnisonEnabled),
+            1.0,
+        ));
     }
 
     #[test]
@@ -2319,12 +2306,18 @@ mod tests {
     }
 
     fn configure_glide<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, mode: GlideMode) {
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc1Glide, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::GlideMode,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::GlideMode),
             mode.index() as f32,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::GlideEnabled, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::GlideEnabled),
+            1.0,
+        ));
     }
 
     fn gated_note_frequency<const PACKS: usize>(
@@ -2469,7 +2462,10 @@ mod tests {
     #[cfg(feature = "wide-4")]
     fn unison_detune_is_symmetric_and_centered() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::UnisonDetune, 16.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::UnisonDetune),
+            16.0,
+        ));
         enable_unison(&mut voices, UnisonMode::V4);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -2529,7 +2525,7 @@ mod tests {
     fn retrigger_key_modes_restart_unison_group_in_place() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::KeyMode,
+            ParamId::Voice(VoiceParam::KeyMode),
             KeyMode::LowRetrigger.index() as f32,
         ));
         enable_unison(&mut voices, UnisonMode::V2);
@@ -2552,7 +2548,7 @@ mod tests {
     fn last_retrigger_unison_glides_without_a_pending_voice_steal() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(48_000.0);
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::KeyMode,
+            ParamId::Voice(VoiceParam::KeyMode),
             KeyMode::LastRetrigger.index() as f32,
         ));
         configure_glide(&mut voices, GlideMode::FixedTime);
@@ -2725,7 +2721,10 @@ mod tests {
     #[test]
     fn repeated_unison_note_waits_for_click_safe_shutdown_and_keeps_detune() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::UnisonDetune, 12.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::UnisonDetune),
+            12.0,
+        ));
         enable_unison(&mut voices, UnisonMode::V4);
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -2761,7 +2760,7 @@ mod tests {
         for (mode, expected, fallback) in [(KeyMode::High, 67, 60), (KeyMode::Last, 55, 67)] {
             let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
             voices.handle_control(ControlMessage::edit_param(
-                ParamId::KeyMode,
+                ParamId::Voice(VoiceParam::KeyMode),
                 mode.index() as f32,
             ));
             enable_unison(&mut voices, UnisonMode::V2);
@@ -2792,7 +2791,10 @@ mod tests {
             .source()
             .osc1_frequency_hz()
             .into_array::<{ VOICES_PER_BLOCK }>();
-        voices.handle_control(ControlMessage::edit_param(ParamId::UnisonDetune, 12.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::UnisonDetune),
+            12.0,
+        ));
         voices.update_oscillator_controls();
         let after = voices[0]
             .source()
@@ -2844,7 +2846,7 @@ mod tests {
     fn disabling_unison_revoices_all_physically_held_keys_polyphonically() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::KeyMode,
+            ParamId::Voice(VoiceParam::KeyMode),
             KeyMode::Last.index() as f32,
         ));
         enable_unison(&mut voices, UnisonMode::V4);
@@ -2855,7 +2857,10 @@ mod tests {
             });
         }
         assert!(voices.active_notes().iter().all(|note| note == 64));
-        voices.handle_control(ControlMessage::edit_param(ParamId::UnisonEnabled, 0.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::UnisonEnabled),
+            0.0,
+        ));
         let notes = voices.active_notes();
         assert_eq!(notes.len(), 2);
         assert!(notes.contains(&60));
@@ -3048,9 +3053,18 @@ mod tests {
             return;
         }
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Rate, 25.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1KeySync, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
+            25.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync),
+            1.0,
+        ));
 
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -3087,9 +3101,18 @@ mod tests {
     #[test]
     fn lfo_key_sync_phase_is_independent_for_voices_in_other_blocks() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Rate, 25.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1KeySync, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
+            25.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync),
+            1.0,
+        ));
 
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -3119,16 +3142,28 @@ mod tests {
     #[test]
     fn rebuilding_held_notes_does_not_reset_key_synced_lfos() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Depth, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1Rate, 25.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Lfo1KeySync, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
+            25.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync),
+            1.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
         });
         process_frames(&mut voices, 64);
 
-        voices.handle_control(ControlMessage::edit_param(ParamId::UnisonEnabled, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::UnisonEnabled),
+            1.0,
+        ));
         process_frames(&mut voices, 1);
 
         assert!(
@@ -3182,7 +3217,10 @@ mod tests {
     fn stolen_voice_starts_after_five_millisecond_shutdown() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
-        voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.0005,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3217,7 +3255,10 @@ mod tests {
     fn note_off_cancels_a_pending_stolen_note() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
-        voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.0005,
+        ));
         for note in 60..steal_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
@@ -3242,7 +3283,10 @@ mod tests {
     fn sustain_holds_and_then_cancels_a_pending_stolen_note() {
         let mut voices = TestLayerEngine::<1>::new(44_100.0);
         let steal_note = 60 + VOICES_PER_BLOCK as u8;
-        voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgAttack, 0.0005));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Attack),
+            0.0005,
+        ));
         for note in 60..steal_note {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
@@ -3446,7 +3490,10 @@ mod tests {
     #[test]
     fn retrigger_preserves_physical_voice_pan_position() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::PanSpread, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Amp(AmpParam::PanSpread),
+            1.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3468,7 +3515,10 @@ mod tests {
     #[test]
     fn reuses_fully_silent_lane_after_release() {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::AmpEgRelease, 0.0005));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Amp, EnvParam::Release),
+            0.0005,
+        ));
         for note in 60..=75u8 {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
@@ -3499,13 +3549,22 @@ mod tests {
     #[test]
     fn staccato_c3_to_c5_triggers_glide_in_fixed_rate_mode() {
         let mut voices = TestLayerEngine::<4>::new(44_100.0);
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc1Glide, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::Osc2Glide, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::GlideMode,
+            ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::GlideMode),
             GlideMode::FixedRate.index() as f32,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::GlideEnabled, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Voice(VoiceParam::GlideEnabled),
+            1.0,
+        ));
 
         // Press C3 (MIDI 48), then release it.
         voices.handle_control(ControlMessage::NoteOn {
@@ -3557,14 +3616,23 @@ mod tests {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             MAX_CUTOFF_HZ,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::ArpMode,
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Mode),
             crate::patch::ArpMode::Assign.index() as f32,
         ));
 
@@ -3622,16 +3690,25 @@ mod tests {
         // Keep filter wide open for audibility
         let mut ctx = crate::create_render_context!();
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             MAX_CUTOFF_HZ,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            0.0,
+        ));
 
         // Press three notes — first note triggers immediate step
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::ArpMode,
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Mode),
             crate::patch::ArpMode::Up.index() as f32,
         ));
         voices.handle_control(ControlMessage::NoteOn {
@@ -3702,14 +3779,23 @@ mod tests {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             MAX_CUTOFF_HZ,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::ArpMode,
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Mode),
             crate::patch::ArpMode::Assign.index() as f32,
         ));
 
@@ -3760,14 +3846,23 @@ mod tests {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             MAX_CUTOFF_HZ,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::ArpMode,
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Mode),
             crate::patch::ArpMode::Up.index() as f32,
         ));
         // ClockDivide is routed through SynthEngine, not set_param; call directly
@@ -3813,14 +3908,23 @@ mod tests {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             MAX_CUTOFF_HZ,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::ArpMode,
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Mode),
             crate::patch::ArpMode::Up.index() as f32,
         ));
 
@@ -3865,15 +3969,27 @@ mod tests {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             MAX_CUTOFF_HZ,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpHold, 1.0));
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::ArpMode,
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Hold),
+            1.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Mode),
             crate::patch::ArpMode::Up.index() as f32,
         ));
 
@@ -3906,14 +4022,23 @@ mod tests {
         let mut voices = TestLayerEngine::<{ crate::VOICE_PACKS }>::new(sample_rate);
 
         voices.handle_control(ControlMessage::edit_param(
-            ParamId::FilterCutoff,
+            ParamId::Filter(FilterParam::Cutoff),
             MAX_CUTOFF_HZ,
         ));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterResonance, 0.0));
-        voices.handle_control(ControlMessage::edit_param(ParamId::FilterEnvAmount, 0.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Filter(FilterParam::Resonance),
+            0.0,
+        ));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Env(EnvId::Filter, EnvParam::Amount),
+            0.0,
+        ));
 
         // Press notes while arp is ON — they go to arp held_notes, not direct allocation
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -3924,7 +4049,10 @@ mod tests {
         });
 
         // Disable arp — should clear internal state but pressed_keys remain
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 0.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            0.0,
+        ));
         // Notes are still physically held and revoice polyphonically
         assert!(
             !voices.active_notes().is_empty(),
@@ -3932,7 +4060,10 @@ mod tests {
         );
 
         // Re-enable arp — pressed_keys are still held, should rebuild from them
-        voices.handle_control(ControlMessage::edit_param(ParamId::ArpEnabled, 1.0));
+        voices.handle_control(ControlMessage::edit_param(
+            ParamId::Arp(ArpParam::Enabled),
+            1.0,
+        ));
         process_frames(&mut voices, 1);
         assert!(
             !voices.active_notes().is_empty(),

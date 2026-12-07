@@ -12,10 +12,10 @@ rate, submit control messages, and render into a buffer from the audio thread.
 ## Minimal host
 
 ```rust,ignore
-use synth_core::{ParamId, SynthEngine};
+use synth_core::{FilterParam, ParamId, SynthEngine};
 
 let mut engine = SynthEngine::new(48_000.0);
-engine.set_param(ParamId::FilterCutoff, 4_000.0);
+engine.set_param(ParamId::Filter(FilterParam::Cutoff), 4_000.0);
 engine.note_on(60, 0.9);
 
 let mut stereo = [0.0_f32; 256 * 2];
@@ -33,7 +33,7 @@ whose length is a whole number of frames; any incomplete tail is ignored.
 | --- | --- |
 | `SynthEngine` | Owns voices, effects, master volume, and rendering. |
 | `ControlMessage` | Host-to-engine protocol for notes, parameters, modulation, performance data, and filter quality. |
-| `ParamId` | Address of one continuous or indexed synth setting. |
+| `ParamId` | Address of one continuous or indexed synth setting: the module, the instance where there are several, and the parameter, as in `ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate)`. |
 | `LayerPatch` | One layer's serializable sound parameters, including modulation and effects. |
 | `Patch` | Complete two-layer patch, including mode and split point. |
 | `ModRoute`, `ModSource`, `ModDestination` | Modulation routing model. |
@@ -45,13 +45,15 @@ whose length is a whole number of frames; any incomplete tail is ignored.
 use targeted control messages for live edits:
 
 ```rust,ignore
-use synth_core::{ControlMessage, LayerId, LayerTarget, ParamId, Patch, SynthEngine};
+use synth_core::{
+    ControlMessage, FilterParam, LayerId, LayerTarget, ParamId, Patch, SynthEngine,
+};
 
 fn load_and_edit(engine: &mut SynthEngine, patch: &Patch) {
     engine.apply_patch(patch);
     engine.handle_control(ControlMessage::SetParam {
         target: LayerTarget::Explicit(LayerId::B),
-        param: ParamId::FilterCutoff,
+        param: ParamId::Filter(FilterParam::Cutoff),
         value: 2_000.0,
     });
 }

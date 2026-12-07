@@ -1,7 +1,7 @@
 use eframe::egui;
 
 use synth_core::{
-    LayerPatch, PanModMode, ParamId,
+    AmpParam, EnvId, EnvParam, GlobalParam, LayerPatch, PanModMode, ParamId,
     dsp::envelope::{
         DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS,
         DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
@@ -36,7 +36,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.pan_spread,
                         0.0..=1.0,
                         0.0,
-                        ParamId::PanSpread,
+                        ParamId::Amp(AmpParam::PanSpread),
                         engine,
                     );
                 });
@@ -47,7 +47,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.env_amount,
                         0.0..=1.0,
                         1.0,
-                        ParamId::AmpEnvAmount,
+                        ParamId::Env(EnvId::Amp, EnvParam::Amount),
                         engine,
                     );
                 });
@@ -58,7 +58,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.velocity,
                         0.0..=1.0,
                         1.0,
-                        ParamId::AmpVelocity,
+                        ParamId::Env(EnvId::Amp, EnvParam::Velocity),
                         engine,
                     );
                 });
@@ -70,7 +70,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.eg_delay,
                         0.0..=5.0,
                         0.0,
-                        ParamId::AmpEgDelay,
+                        ParamId::Env(EnvId::Amp, EnvParam::Delay),
                         engine,
                     );
                 });
@@ -81,7 +81,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.program_volume,
                         0.0..=1.0,
                         0.8,
-                        ParamId::ProgramVolume,
+                        ParamId::Global(GlobalParam::ProgramVolume),
                         engine,
                     );
                 });
@@ -95,7 +95,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.eg_attack,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_ATTACK_SECONDS,
-                        ParamId::AmpEgAttack,
+                        ParamId::Env(EnvId::Amp, EnvParam::Attack),
                         engine,
                     );
                 });
@@ -107,7 +107,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.eg_decay,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_DECAY_SECONDS,
-                        ParamId::AmpEgDecay,
+                        ParamId::Env(EnvId::Amp, EnvParam::Decay),
                         engine,
                     );
                 });
@@ -118,7 +118,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.eg_sustain,
                         0.0..=1.0,
                         DEFAULT_SUSTAIN_LEVEL,
-                        ParamId::AmpEgSustain,
+                        ParamId::Env(EnvId::Amp, EnvParam::Sustain),
                         engine,
                     );
                 });
@@ -130,7 +130,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.amplifier.eg_release,
                         MIN_TIME_SECONDS..=ENVELOPE_RELEASE_MAX_SECONDS,
                         DEFAULT_RELEASE_SECONDS,
-                        ParamId::AmpEgRelease,
+                        ParamId::Env(EnvId::Amp, EnvParam::Release),
                         engine,
                     );
                 });
@@ -162,7 +162,7 @@ pub(crate) fn amplifier_module(
                                         apply_param(
                                             layer,
                                             engine,
-                                            ParamId::PanModMode,
+                                            ParamId::Amp(AmpParam::PanModMode),
                                             mode.as_param(),
                                         );
                                     }
