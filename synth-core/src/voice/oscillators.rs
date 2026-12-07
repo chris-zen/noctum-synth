@@ -1,4 +1,13 @@
-//! Dual-oscillator mixer with sub oscillator, noise, and sync.
+//! The oscillator section of a voice block: oscillator 1 and 2, the sub
+//! oscillator, noise, their mix, and hard sync.
+//!
+//! [`Oscillators`] is generic over the oscillator it mixes (`Source`), so the
+//! same section runs with either oscillator in `crate::dsp::oscillator`.
+//!
+//! Parameters arrive through [`Oscillators::set_param`] and
+//! [`Oscillators::apply_params`]. They are stored as requested values and
+//! reach the audio on the next [`Oscillators::update_control`];
+//! [`Oscillators::render_audio`] then produces one sample per call.
 
 #[cfg(feature = "osc-wavetable")]
 use crate::dsp::oscillator::wavetable::Wavetable;
@@ -103,6 +112,11 @@ impl_voice_oscillator_source!(AnalogOscillator<BLOCK_REGISTERS>);
 impl_voice_oscillator_source!(Wavetable<BLOCK_REGISTERS>);
 
 /// Oscillator section for one voice block: two analog oscillators, sub, and noise.
+///
+/// Aligned to a cache line so that where its vectors fall does not depend on
+/// the fields around it; without this, changes elsewhere in the voice move
+/// render time by up to about one percent on desktop.
+#[repr(align(64))]
 pub struct Oscillators<Source = AnalogOscillator<BLOCK_REGISTERS>> {
     osc1: Source,
     osc2: Source,
@@ -267,7 +281,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc1_enabled(&mut self, enabled: bool) {
+    fn set_osc1_enabled(&mut self, enabled: bool) {
         let value = enabled;
         if self.requested.osc1.enabled != value {
             self.requested.osc1.enabled = value;
@@ -275,7 +289,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc2_enabled(&mut self, enabled: bool) {
+    fn set_osc2_enabled(&mut self, enabled: bool) {
         let value = enabled;
         if self.requested.osc2.enabled != value {
             self.requested.osc2.enabled = value;
@@ -283,7 +297,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc1_waveform(&mut self, waveform: Waveform) {
+    fn set_osc1_waveform(&mut self, waveform: Waveform) {
         let value = waveform;
         if self.requested.osc1.waveform != value {
             self.requested.osc1.waveform = value;
@@ -291,7 +305,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc2_waveform(&mut self, waveform: Waveform) {
+    fn set_osc2_waveform(&mut self, waveform: Waveform) {
         let value = waveform;
         if self.requested.osc2.waveform != value {
             self.requested.osc2.waveform = value;
@@ -299,7 +313,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc1_frequency_semitones(&mut self, semitones: f32) {
+    fn set_osc1_frequency_semitones(&mut self, semitones: f32) {
         let value = semitones.clamp(0.0, 120.0);
         if self.requested.osc1.frequency_semitones != value {
             self.requested.osc1.frequency_semitones = value;
@@ -307,7 +321,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc2_frequency_semitones(&mut self, semitones: f32) {
+    fn set_osc2_frequency_semitones(&mut self, semitones: f32) {
         let value = semitones.clamp(0.0, 120.0);
         if self.requested.osc2.frequency_semitones != value {
             self.requested.osc2.frequency_semitones = value;
@@ -315,7 +329,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc1_fine_tune_cents(&mut self, cents: f32) {
+    fn set_osc1_fine_tune_cents(&mut self, cents: f32) {
         let value = cents.clamp(-50.0, 50.0);
         if self.requested.osc1.fine_tune_cents != value {
             self.requested.osc1.fine_tune_cents = value;
@@ -323,7 +337,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc2_fine_tune_cents(&mut self, cents: f32) {
+    fn set_osc2_fine_tune_cents(&mut self, cents: f32) {
         let value = cents.clamp(-50.0, 50.0);
         if self.requested.osc2.fine_tune_cents != value {
             self.requested.osc2.fine_tune_cents = value;
@@ -331,7 +345,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc1_shape_mod(&mut self, shape_mod: f32) {
+    fn set_osc1_shape_mod(&mut self, shape_mod: f32) {
         let value = shape_mod.clamp(0.0, 1.0);
         if self.requested.osc1.shape_mod != value {
             self.requested.osc1.shape_mod = value;
@@ -339,7 +353,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc2_shape_mod(&mut self, shape_mod: f32) {
+    fn set_osc2_shape_mod(&mut self, shape_mod: f32) {
         let value = shape_mod.clamp(0.0, 1.0);
         if self.requested.osc2.shape_mod != value {
             self.requested.osc2.shape_mod = value;
@@ -347,7 +361,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc1_note_reset(&mut self, note_reset: bool) {
+    fn set_osc1_note_reset(&mut self, note_reset: bool) {
         let value = note_reset;
         if self.requested.osc1.note_reset != value {
             self.requested.osc1.note_reset = value;
@@ -355,7 +369,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc2_note_reset(&mut self, note_reset: bool) {
+    fn set_osc2_note_reset(&mut self, note_reset: bool) {
         let value = note_reset;
         if self.requested.osc2.note_reset != value {
             self.requested.osc2.note_reset = value;
@@ -363,7 +377,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc1_keyboard_on(&mut self, keyboard_on: bool) {
+    fn set_osc1_keyboard_on(&mut self, keyboard_on: bool) {
         let value = keyboard_on;
         if self.requested.osc1.keyboard_on != value {
             self.requested.osc1.keyboard_on = value;
@@ -371,7 +385,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_osc2_keyboard_on(&mut self, keyboard_on: bool) {
+    fn set_osc2_keyboard_on(&mut self, keyboard_on: bool) {
         let value = keyboard_on;
         if self.requested.osc2.keyboard_on != value {
             self.requested.osc2.keyboard_on = value;
@@ -379,7 +393,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_sync(&mut self, sync: bool) {
+    fn set_sync(&mut self, sync: bool) {
         let value = sync;
         if self.requested.sync != value {
             self.requested.sync = value;
@@ -388,7 +402,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     }
 
     /// Oscillator 1 level into the mixer; the mix balance scales it further.
-    pub fn set_osc1_level(&mut self, level: f32) {
+    fn set_osc1_level(&mut self, level: f32) {
         let value = level.clamp(0.0, 1.0);
         if self.requested.osc1_level != value {
             self.requested.osc1_level = value;
@@ -397,7 +411,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
     }
 
     /// Oscillator 2 level into the mixer; the mix balance scales it further.
-    pub fn set_osc2_level(&mut self, level: f32) {
+    fn set_osc2_level(&mut self, level: f32) {
         let value = level.clamp(0.0, 1.0);
         if self.requested.osc2_level != value {
             self.requested.osc2_level = value;
@@ -405,7 +419,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_mix(&mut self, mix: f32) {
+    fn set_mix(&mut self, mix: f32) {
         let value = mix.clamp(0.0, 1.0);
         if self.requested.osc_mix != value {
             self.requested.osc_mix = value;
@@ -413,7 +427,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_sub_octave(&mut self, level: f32) {
+    fn set_sub_octave(&mut self, level: f32) {
         let value = level.clamp(0.0, 1.0);
         if self.requested.sub_octave != value {
             self.requested.sub_octave = value;
@@ -421,7 +435,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_noise(&mut self, level: f32) {
+    fn set_noise(&mut self, level: f32) {
         let value = level.clamp(0.0, 1.0);
         if self.requested.noise != value {
             self.requested.noise = value;
@@ -429,7 +443,7 @@ impl<Source: VoiceOscillatorSource> Oscillators<Source> {
         }
     }
 
-    pub fn set_slop(&mut self, slop: f32) {
+    fn set_slop(&mut self, slop: f32) {
         let value = slop.clamp(0.0, 1.0);
         if self.requested.osc_slop != value {
             self.requested.osc_slop = value;

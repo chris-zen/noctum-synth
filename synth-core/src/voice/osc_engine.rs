@@ -1,10 +1,18 @@
-//! Retained owner for complete pre-filter oscillator engines.
+//! Selection between the oscillator engines compiled into the build.
 //!
-//! Engine parameters and selection are requested first, then applied on control
-//! ticks. Dormant sources retain their audio state without being rendered.
-
-#[cfg(feature = "osc-blep")]
-use core::ops::{Deref, DerefMut};
+//! Three layers produce a voice block's pre-filter audio:
+//!
+//! 1. `crate::dsp::oscillator`: one oscillator, vectorised over the lanes of
+//!    a block.
+//! 2. [`Oscillators`]: the oscillator section built from two of those plus
+//!    sub oscillator, noise, mix and sync.
+//! 3. [`OscillatorEngines`] (this module): one section per engine, and which
+//!    of them is heard.
+//!
+//! Parameters are written to every engine, so a newly selected one already
+//! has the patch. Notes, control updates and rendering go to the selected
+//! engine only; the others keep their state without being rendered. A
+//! selection is requested first and takes effect on the next control tick.
 
 use crate::{
     ParamId,
@@ -141,36 +149,6 @@ impl BankId {
     }
 }
 
-/// Complete production BLEP source section: Osc 1/2, sub, noise, mix, sync,
-/// and their private state.
-#[cfg(feature = "osc-blep")]
-pub struct BlepEngine {
-    section: Oscillators,
-    method: BandlimitingMethod,
-}
-
-#[cfg(feature = "osc-blep")]
-impl BlepEngine {
-    fn new(sample_rate: f32, block_index: usize) -> Self {
-        let method = default_blep_method();
-        let mut section = Oscillators::new_seeded(sample_rate, block_index);
-        section.set_bandlimiting_method(method);
-        Self { section, method }
-    }
-
-    pub const fn method(&self) -> BandlimitingMethod {
-        self.method
-    }
-
-    pub fn set_method(&mut self, method: BandlimitingMethod) {
-        if self.method == method {
-            return;
-        }
-        self.section.set_bandlimiting_method(method);
-        self.method = method;
-    }
-}
-
 const fn default_blep_method() -> BandlimitingMethod {
     #[cfg(feature = "oscillator-polyblep")]
     return BandlimitingMethod::PolyBlep;
@@ -178,81 +156,32 @@ const fn default_blep_method() -> BandlimitingMethod {
     BandlimitingMethod::Blep
 }
 
-#[cfg(feature = "osc-blep")]
-impl Deref for BlepEngine {
-    type Target = Oscillators;
-
-    fn deref(&self) -> &Self::Target {
-        &self.section
-    }
-}
-
-#[cfg(feature = "osc-blep")]
-impl DerefMut for BlepEngine {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.section
-    }
-}
-
 #[cfg(feature = "osc-wavetable")]
-pub struct WavetableEngine {
-    section: Oscillators<
-        crate::dsp::oscillator::wavetable::Wavetable<
-            { crate::voice::block_layout::BLOCK_REGISTERS },
-        >,
-    >,
-    bank: BankId,
-}
+type WavetableSource =
+    crate::dsp::oscillator::wavetable::Wavetable<{ crate::voice::block_layout::BLOCK_REGISTERS }>;
 
-#[cfg(feature = "osc-wavetable")]
-impl WavetableEngine {
-    fn new(sample_rate: f32, block_index: usize) -> Self {
-        let bank = BankId::Monologue;
-        Self {
-            section: Oscillators::new_wavetable_seeded(
-                sample_rate,
-                wavetable_banks::bank(bank),
-                block_index,
-            ),
-            bank,
-        }
-    }
-
-    pub const fn bank(&self) -> BankId {
-        self.bank
-    }
-
-    pub fn set_bank(&mut self, bank: BankId) {
-        if self.bank == bank {
-            return;
-        }
-        self.section.set_wavetable_bank(wavetable_banks::bank(bank));
-        self.bank = bank;
-    }
-
-    pub fn support_status(&self) -> WavetableSupportStatus {
-        self.section.wavetable_support_status()
-    }
-}
-
-/// One retained owner per voice block. Engine selection does not reconstruct
-/// the concrete engine or discard its phase/history.
+/// The oscillator engines of one voice block. Selecting another engine does
+/// not rebuild it or discard its phase and history.
 pub struct OscillatorEngines {
     requested: OscillatorEngineType,
     selected: OscillatorEngineType,
     #[cfg(feature = "osc-blep")]
-    blep: BlepEngine,
+    blep: Oscillators,
+    #[cfg(feature = "osc-blep")]
+    blep_method: BandlimitingMethod,
     #[cfg(feature = "osc-wavetable")]
-    wavetable: WavetableEngine,
+    wavetable: Oscillators<WavetableSource>,
+    #[cfg(feature = "osc-wavetable")]
+    wavetable_bank: BankId,
 }
 
 macro_rules! selected {
     ($owner:expr, $method:ident($($argument:expr),* $(,)?)) => {
         match $owner.selected {
             #[cfg(feature = "osc-blep")]
-            OscillatorEngineType::Blep => $owner.blep.section.$method($($argument),*),
+            OscillatorEngineType::Blep => $owner.blep.$method($($argument),*),
             #[cfg(feature = "osc-wavetable")]
-            OscillatorEngineType::Wavetable => $owner.wavetable.section.$method($($argument),*),
+            OscillatorEngineType::Wavetable => $owner.wavetable.$method($($argument),*),
         }
     };
 }
@@ -260,9 +189,9 @@ macro_rules! selected {
 macro_rules! broadcast {
     ($owner:expr, $method:ident($($argument:expr),* $(,)?)) => {{
         #[cfg(feature = "osc-blep")]
-        $owner.blep.section.$method($($argument),*);
+        $owner.blep.$method($($argument),*);
         #[cfg(feature = "osc-wavetable")]
-        $owner.wavetable.section.$method($($argument),*);
+        $owner.wavetable.$method($($argument),*);
     }};
 }
 
@@ -272,13 +201,29 @@ impl OscillatorEngines {
     }
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
+        #[cfg(feature = "osc-blep")]
+        let blep_method = default_blep_method();
+        #[cfg(feature = "osc-blep")]
+        let mut blep = Oscillators::new_seeded(sample_rate, block_index);
+        #[cfg(feature = "osc-blep")]
+        blep.set_bandlimiting_method(blep_method);
+        #[cfg(feature = "osc-wavetable")]
+        let wavetable_bank = BankId::Monologue;
         Self {
             requested: OscillatorEngineType::default_engine(),
             selected: OscillatorEngineType::default_engine(),
             #[cfg(feature = "osc-blep")]
-            blep: BlepEngine::new(sample_rate, block_index),
+            blep,
+            #[cfg(feature = "osc-blep")]
+            blep_method,
             #[cfg(feature = "osc-wavetable")]
-            wavetable: WavetableEngine::new(sample_rate, block_index),
+            wavetable: Oscillators::new_wavetable_seeded(
+                sample_rate,
+                wavetable_banks::bank(wavetable_bank),
+                block_index,
+            ),
+            #[cfg(feature = "osc-wavetable")]
+            wavetable_bank,
         }
     }
 
@@ -298,14 +243,12 @@ impl OscillatorEngines {
         }
         #[cfg(all(feature = "osc-blep", feature = "osc-wavetable"))]
         match (self.selected, next) {
-            (OscillatorEngineType::Blep, OscillatorEngineType::Wavetable) => self
-                .wavetable
-                .section
-                .synchronize_runtime_from(&self.blep.section),
-            (OscillatorEngineType::Wavetable, OscillatorEngineType::Blep) => self
-                .blep
-                .section
-                .synchronize_runtime_from(&self.wavetable.section),
+            (OscillatorEngineType::Blep, OscillatorEngineType::Wavetable) => {
+                self.wavetable.synchronize_runtime_from(&self.blep)
+            }
+            (OscillatorEngineType::Wavetable, OscillatorEngineType::Blep) => {
+                self.blep.synchronize_runtime_from(&self.wavetable)
+            }
             _ => {}
         }
         self.selected = next;
@@ -313,28 +256,35 @@ impl OscillatorEngines {
 
     pub const fn blep_method(&self) -> BandlimitingMethod {
         #[cfg(feature = "osc-blep")]
-        return self.blep.method();
+        return self.blep_method;
         #[cfg(not(feature = "osc-blep"))]
         default_blep_method()
     }
 
     pub fn set_blep_method(&mut self, method: BandlimitingMethod) {
         #[cfg(feature = "osc-blep")]
-        self.blep.set_method(method);
+        if self.blep_method != method {
+            self.blep.set_bandlimiting_method(method);
+            self.blep_method = method;
+        }
         #[cfg(not(feature = "osc-blep"))]
         let _ = method;
     }
 
     pub const fn wavetable_bank(&self) -> BankId {
         #[cfg(feature = "osc-wavetable")]
-        return self.wavetable.bank();
+        return self.wavetable_bank;
         #[cfg(not(feature = "osc-wavetable"))]
         BankId::Monologue
     }
 
     pub fn set_wavetable_bank(&mut self, bank: BankId) {
         #[cfg(feature = "osc-wavetable")]
-        self.wavetable.set_bank(bank);
+        if self.wavetable_bank != bank {
+            self.wavetable
+                .set_wavetable_bank(wavetable_banks::bank(bank));
+            self.wavetable_bank = bank;
+        }
         #[cfg(not(feature = "osc-wavetable"))]
         let _ = bank;
     }
@@ -344,7 +294,7 @@ impl OscillatorEngines {
             #[cfg(feature = "osc-blep")]
             OscillatorEngineType::Blep => WavetableSupportStatus::Measured,
             #[cfg(feature = "osc-wavetable")]
-            OscillatorEngineType::Wavetable => self.wavetable.support_status(),
+            OscillatorEngineType::Wavetable => self.wavetable.wavetable_support_status(),
         }
     }
 
@@ -365,9 +315,9 @@ impl OscillatorEngines {
         #[cfg(not(feature = "osc-blep"))]
         let handled = false;
         #[cfg(feature = "osc-blep")]
-        let handled = self.blep.section.set_param(id, value);
+        let handled = self.blep.set_param(id, value);
         #[cfg(feature = "osc-wavetable")]
-        let handled = self.wavetable.section.set_param(id, value) || handled;
+        let handled = self.wavetable.set_param(id, value) || handled;
         handled
     }
 
@@ -402,82 +352,6 @@ impl OscillatorEngines {
     pub(crate) fn set_keyboard_pitch(&mut self, keyboard: KeyboardSemitones) {
         selected!(self, set_keyboard_pitch(keyboard));
     }
-
-    pub fn set_osc1_enabled(&mut self, value: bool) {
-        broadcast!(self, set_osc1_enabled(value));
-    }
-
-    pub fn set_osc2_enabled(&mut self, value: bool) {
-        broadcast!(self, set_osc2_enabled(value));
-    }
-
-    pub fn set_osc1_waveform(&mut self, value: Waveform) {
-        broadcast!(self, set_osc1_waveform(value));
-    }
-
-    pub fn set_osc2_waveform(&mut self, value: Waveform) {
-        broadcast!(self, set_osc2_waveform(value));
-    }
-
-    pub fn set_osc1_frequency_semitones(&mut self, value: f32) {
-        broadcast!(self, set_osc1_frequency_semitones(value));
-    }
-
-    pub fn set_osc2_frequency_semitones(&mut self, value: f32) {
-        broadcast!(self, set_osc2_frequency_semitones(value));
-    }
-
-    pub fn set_osc1_fine_tune_cents(&mut self, value: f32) {
-        broadcast!(self, set_osc1_fine_tune_cents(value));
-    }
-
-    pub fn set_osc2_fine_tune_cents(&mut self, value: f32) {
-        broadcast!(self, set_osc2_fine_tune_cents(value));
-    }
-
-    pub fn set_osc1_shape_mod(&mut self, value: f32) {
-        broadcast!(self, set_osc1_shape_mod(value));
-    }
-
-    pub fn set_osc2_shape_mod(&mut self, value: f32) {
-        broadcast!(self, set_osc2_shape_mod(value));
-    }
-
-    pub fn set_osc1_note_reset(&mut self, value: bool) {
-        broadcast!(self, set_osc1_note_reset(value));
-    }
-
-    pub fn set_osc2_note_reset(&mut self, value: bool) {
-        broadcast!(self, set_osc2_note_reset(value));
-    }
-
-    pub fn set_osc1_keyboard_on(&mut self, value: bool) {
-        broadcast!(self, set_osc1_keyboard_on(value));
-    }
-
-    pub fn set_osc2_keyboard_on(&mut self, value: bool) {
-        broadcast!(self, set_osc2_keyboard_on(value));
-    }
-
-    pub fn set_sync(&mut self, value: bool) {
-        broadcast!(self, set_sync(value));
-    }
-
-    pub fn set_mix(&mut self, value: f32) {
-        broadcast!(self, set_mix(value));
-    }
-
-    pub fn set_sub_octave(&mut self, value: f32) {
-        broadcast!(self, set_sub_octave(value));
-    }
-
-    pub fn set_noise(&mut self, value: f32) {
-        broadcast!(self, set_noise(value));
-    }
-
-    pub fn set_slop(&mut self, value: f32) {
-        broadcast!(self, set_slop(value));
-    }
 }
 
 /// Isolated single-oscillator renderer used by desktop analysis views.
@@ -498,14 +372,18 @@ impl OscillatorPreview {
         engines.set_blep_method(blep_method);
         engines.set_wavetable_bank(bank);
         engines.select(engine);
-        engines.set_osc1_enabled(true);
-        engines.set_osc2_enabled(false);
-        engines.set_mix(0.0);
-        engines.set_sub_octave(0.0);
-        engines.set_noise(0.0);
-        engines.set_slop(0.0);
-        engines.set_osc1_note_reset(true);
-        engines.set_osc1_keyboard_on(true);
+        for (id, value) in [
+            (ParamId::Osc1Enabled, 1.0),
+            (ParamId::Osc2Enabled, 0.0),
+            (ParamId::OscMix, 0.0),
+            (ParamId::SubOscLevel, 0.0),
+            (ParamId::NoiseLevel, 0.0),
+            (ParamId::OscSlop, 0.0),
+            (ParamId::Osc1NoteReset, 1.0),
+            (ParamId::Osc1KeyboardOn, 1.0),
+        ] {
+            engines.set_param(id, value);
+        }
         Self {
             engines,
             frequency_hz: 440.0,
@@ -513,11 +391,12 @@ impl OscillatorPreview {
     }
 
     pub fn set_waveform(&mut self, waveform: Waveform) {
-        self.engines.set_osc1_waveform(waveform);
+        self.engines
+            .set_param(ParamId::Osc1Waveform, waveform.index() as f32);
     }
 
     pub fn set_shape(&mut self, shape: f32) {
-        self.engines.set_osc1_shape_mod(shape);
+        self.engines.set_param(ParamId::Osc1ShapeMod, shape);
     }
 
     pub fn set_frequency(&mut self, frequency_hz: f32) {
@@ -548,6 +427,7 @@ mod tests {
     use super::{BankId, OscillatorPreview};
     use super::{OscillatorEngineType, OscillatorEngines};
     use crate::{
+        ParamId,
         dsp::Waveform,
         voice::block_layout::{VOICES_PER_BLOCK, VoicesVecF32},
         voice::oscillators::{OscillatorModulation, Oscillators},
@@ -582,19 +462,19 @@ mod tests {
     fn blep_owner_is_bit_identical_to_the_existing_section() {
         let mut reference = Oscillators::new(48_000.0);
         let mut owner = OscillatorEngines::new(48_000.0);
-        reference.set_osc1_waveform(Waveform::Saw);
-        reference.set_osc2_waveform(Waveform::Pulse);
-        reference.set_osc1_shape_mod(0.23);
-        reference.set_osc2_shape_mod(0.67);
-        reference.set_mix(0.41);
-        reference.set_sub_octave(0.2);
+        reference.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
+        reference.set_param(ParamId::Osc2Waveform, Waveform::Pulse.index() as f32);
+        reference.set_param(ParamId::Osc1ShapeMod, 0.23);
+        reference.set_param(ParamId::Osc2ShapeMod, 0.67);
+        reference.set_param(ParamId::OscMix, 0.41);
+        reference.set_param(ParamId::SubOscLevel, 0.2);
         reference.set_note_frequency(VoicesVecF32::splat(220.0));
-        owner.set_osc1_waveform(Waveform::Saw);
-        owner.set_osc2_waveform(Waveform::Pulse);
-        owner.set_osc1_shape_mod(0.23);
-        owner.set_osc2_shape_mod(0.67);
-        owner.set_mix(0.41);
-        owner.set_sub_octave(0.2);
+        owner.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
+        owner.set_param(ParamId::Osc2Waveform, Waveform::Pulse.index() as f32);
+        owner.set_param(ParamId::Osc1ShapeMod, 0.23);
+        owner.set_param(ParamId::Osc2ShapeMod, 0.67);
+        owner.set_param(ParamId::OscMix, 0.41);
+        owner.set_param(ParamId::SubOscLevel, 0.2);
         owner.set_note_frequency(VoicesVecF32::splat(220.0));
 
         for _ in 0..512 {
@@ -700,7 +580,7 @@ mod tests {
         fn configured() -> OscillatorEngines {
             let mut owner = OscillatorEngines::new(96_000.0);
             owner.select(OscillatorEngineType::Wavetable);
-            owner.set_osc1_waveform(Waveform::Pulse);
+            owner.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
             owner.set_note_frequency(VoicesVecF32::splat(220.0));
             owner
         }
@@ -768,7 +648,7 @@ mod tests {
     fn engine_switch_synchronizes_keyboard_pitch_without_discarding_blep_history() {
         fn configured() -> OscillatorEngines {
             let mut owner = OscillatorEngines::new(48_000.0);
-            owner.set_osc1_frequency_semitones(24.0);
+            owner.set_param(ParamId::Osc1Frequency, 24.0);
             owner.trigger_note(0, [[72.0; VOICES_PER_BLOCK]; 2]);
             owner
         }
@@ -837,8 +717,8 @@ mod tests {
     fn wavetable_engine_applies_detune_and_keyboard_pitch_updates() {
         let mut owner = OscillatorEngines::new(48_000.0);
         owner.select(OscillatorEngineType::Wavetable);
-        owner.set_osc1_frequency_semitones(24.0);
-        owner.set_osc1_fine_tune_cents(37.0);
+        owner.set_param(ParamId::Osc1Frequency, 24.0);
+        owner.set_param(ParamId::Osc1FineTune, 37.0);
         owner.set_note_frequency(VoicesVecF32::splat(crate::tuning::midi_to_hz(60)));
         let mut context = crate::create_render_context!();
         owner.update_control(None, &OscillatorModulation::default(), &mut context);
@@ -879,16 +759,16 @@ mod tests {
             let mut live = OscillatorEngines::new(sample_rate);
             live.set_wavetable_bank(BankId::Monologue);
             live.select(OscillatorEngineType::Wavetable);
-            live.set_osc1_enabled(true);
-            live.set_osc2_enabled(false);
-            live.set_mix(0.0);
-            live.set_sub_octave(0.0);
-            live.set_noise(0.0);
-            live.set_slop(0.0);
-            live.set_osc1_note_reset(true);
-            live.set_osc1_keyboard_on(true);
-            live.set_osc1_waveform(Waveform::Pulse);
-            live.set_osc1_shape_mod(0.63);
+            live.set_param(ParamId::Osc1Enabled, 1.0);
+            live.set_param(ParamId::Osc2Enabled, 0.0);
+            live.set_param(ParamId::OscMix, 0.0);
+            live.set_param(ParamId::SubOscLevel, 0.0);
+            live.set_param(ParamId::NoiseLevel, 0.0);
+            live.set_param(ParamId::OscSlop, 0.0);
+            live.set_param(ParamId::Osc1NoteReset, 1.0);
+            live.set_param(ParamId::Osc1KeyboardOn, 1.0);
+            live.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
+            live.set_param(ParamId::Osc1ShapeMod, 0.63);
             live.set_note_frequency(VoicesVecF32::splat(220.0));
             live.note_on(0, VoicesVecF32::splat(220.0));
 
@@ -1057,9 +937,9 @@ mod tests {
             let mut owner = OscillatorEngines::new(96_000.0);
             owner.set_wavetable_bank(bank);
             owner.select(OscillatorEngineType::Wavetable);
-            owner.set_osc1_waveform(Waveform::Saw);
-            owner.set_osc2_enabled(false);
-            owner.set_mix(0.0);
+            owner.set_param(ParamId::Osc1Waveform, Waveform::Saw.index() as f32);
+            owner.set_param(ParamId::Osc2Enabled, 0.0);
+            owner.set_param(ParamId::OscMix, 0.0);
             owner.set_note_frequency(VoicesVecF32::splat(220.0));
             owner
         }

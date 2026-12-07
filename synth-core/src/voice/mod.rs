@@ -32,7 +32,7 @@ use core::ops::{Deref, DerefMut};
 use crate::{
     DEFAULT_TEMPO_BPM, GlideMode, ModSource, ParamId, VOICE_COUNT,
     dsp::{
-        DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform, Waveform,
+        DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform,
         parameter_smoother::WideParameterSmoother,
     },
     effects::EffectModulation,
@@ -1073,66 +1073,6 @@ impl VoiceDriver {
             .unwrap_or(0)
     }
 
-    pub fn set_osc1_note_param(&mut self, note_param: f32) {
-        self.oscillators.set_osc1_frequency_semitones(note_param);
-    }
-
-    pub fn set_osc2_note_param(&mut self, note_param: f32) {
-        self.oscillators.set_osc2_frequency_semitones(note_param);
-    }
-
-    pub fn set_osc1_fine(&mut self, cents: f32) {
-        self.oscillators.set_osc1_fine_tune_cents(cents);
-    }
-
-    pub fn set_osc2_fine(&mut self, cents: f32) {
-        self.oscillators.set_osc2_fine_tune_cents(cents);
-    }
-
-    pub fn set_osc1_waveform(&mut self, waveform: Waveform) {
-        self.oscillators.set_osc1_waveform(waveform);
-    }
-
-    pub fn set_osc2_waveform(&mut self, waveform: Waveform) {
-        self.oscillators.set_osc2_waveform(waveform);
-    }
-
-    pub fn set_osc1_enabled(&mut self, enabled: bool) {
-        self.oscillators.set_osc1_enabled(enabled);
-    }
-
-    pub fn set_osc2_enabled(&mut self, enabled: bool) {
-        self.oscillators.set_osc2_enabled(enabled);
-    }
-
-    pub fn set_osc1_shape_mod(&mut self, shape_mod: f32) {
-        self.oscillators.set_osc1_shape_mod(shape_mod);
-    }
-
-    pub fn set_osc2_shape_mod(&mut self, shape_mod: f32) {
-        self.oscillators.set_osc2_shape_mod(shape_mod);
-    }
-
-    pub fn set_osc1_note_reset(&mut self, note_reset: bool) {
-        self.oscillators.set_osc1_note_reset(note_reset);
-    }
-
-    pub fn set_osc2_note_reset(&mut self, note_reset: bool) {
-        self.oscillators.set_osc2_note_reset(note_reset);
-    }
-
-    pub fn set_osc1_keyboard_on(&mut self, keyboard_on: bool) {
-        self.pitch.set_keyboard_on(0, keyboard_on);
-        self.sync_keyboard_pitch();
-        self.oscillators.set_osc1_keyboard_on(keyboard_on);
-    }
-
-    pub fn set_osc2_keyboard_on(&mut self, keyboard_on: bool) {
-        self.pitch.set_keyboard_on(1, keyboard_on);
-        self.sync_keyboard_pitch();
-        self.oscillators.set_osc2_keyboard_on(keyboard_on);
-    }
-
     pub fn set_osc1_glide(&mut self, amount: f32) {
         self.pitch.set_amount(0, amount);
         self.sync_keyboard_pitch();
@@ -1151,26 +1091,6 @@ impl VoiceDriver {
     pub fn set_glide_enabled(&mut self, enabled: bool) {
         self.pitch.set_enabled(enabled);
         self.sync_keyboard_pitch();
-    }
-
-    pub fn set_osc_mix(&mut self, mix: f32) {
-        self.oscillators.set_mix(mix);
-    }
-
-    pub fn set_sub_osc_level(&mut self, level: f32) {
-        self.oscillators.set_sub_octave(level);
-    }
-
-    pub fn set_noise_level(&mut self, level: f32) {
-        self.oscillators.set_noise(level);
-    }
-
-    pub fn set_hard_sync(&mut self, sync: bool) {
-        self.oscillators.set_sync(sync);
-    }
-
-    pub fn set_osc_slop(&mut self, slop: f32) {
-        self.oscillators.set_slop(slop);
     }
 
     pub fn set_oscillator_engine(&mut self, engine: OscillatorEngineType) {
@@ -1460,7 +1380,9 @@ impl VoiceDriver {
             ParamId::AuxEgAttack => self.set_aux_attack(value),
             ParamId::AuxEgDecay => self.set_aux_decay(value),
             ParamId::AuxEgRelease => self.set_aux_release(value),
-            ParamId::OscSlop | ParamId::AnalogDrift => self.set_osc_slop(value),
+            ParamId::OscSlop | ParamId::AnalogDrift => {
+                self.oscillators.set_param(id, value);
+            }
             _ => return false,
         }
         true
