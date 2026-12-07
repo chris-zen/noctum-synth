@@ -9,7 +9,7 @@ use crate::{
     domain::{CaptureCase, FrequencyHz, ParameterSetting},
     extraction::{
         CaptureExtractor, ExtractionError, ExtractionSummary, ExtractorDescriptor, analysis,
-        ensure_project_complete, estimate_frequency, extract_pitch, wav_reader,
+        ensure_project_complete, estimate_frequency, extract_pitch, oscillation_line, wav_reader,
     },
     project::{CaptureProject, sha256_file},
     protocols::{
@@ -19,6 +19,10 @@ use crate::{
         control_law_resonance_v1::CONTROL_LAW_RESONANCE_V1_ID,
         drift_longform_v1::DRIFT_LONGFORM_V1_ID, drive_level_v1::DRIVE_LEVEL_V1_ID,
         filter_env_shape_v1::FILTER_ENV_SHAPE_V1_ID, filter_frf_v1::FILTER_FRF_V1_ID,
+        filter_resonance_level_v1::FILTER_RESONANCE_LEVEL_V1_ID,
+        filter_resonance_level_v2::FILTER_RESONANCE_LEVEL_V2_ID,
+        filter_self_oscillation_v1::FILTER_SELF_OSCILLATION_V1_ID,
+        filter_stage_drive_v1::FILTER_STAGE_DRIVE_V1_ID,
         level_nonlinearity_v1::LEVEL_NONLINEARITY_V1_ID, lfo_rate_law_v1::LFO_RATE_LAW_V1_ID,
         lfo_rate_law_v2::LFO_RATE_LAW_V2_ID, oscillator_pwm_static_v1::OSCILLATOR_PWM_STATIC_V1_ID,
         oscillator_two_spotcheck_v1::OSCILLATOR_TWO_SPOTCHECK_V1_ID,
@@ -27,7 +31,7 @@ use crate::{
 };
 
 pub const EXTRACTOR_REVISION: u32 = 3;
-pub const SUPPORTED_PROTOCOL_IDS: [&str; 15] = [
+pub const SUPPORTED_PROTOCOL_IDS: [&str; 19] = [
     CHAIN_LOOPBACK_V1_ID,
     CONTROL_LAW_PITCH_V1_ID,
     CONTROL_LAW_CUTOFF_V1_ID,
@@ -43,13 +47,23 @@ pub const SUPPORTED_PROTOCOL_IDS: [&str; 15] = [
     DRIFT_LONGFORM_V1_ID,
     LEVEL_NONLINEARITY_V1_ID,
     VOICE_VARIATION_V1_ID,
+    FILTER_RESONANCE_LEVEL_V1_ID,
+    FILTER_RESONANCE_LEVEL_V2_ID,
+    FILTER_SELF_OSCILLATION_V1_ID,
+    FILTER_STAGE_DRIVE_V1_ID,
 ];
 
 const SPECTRUM_FRAMES: usize = 8_192;
 const RESONANCE_SPECTRUM_FRAMES: usize = 131_072;
+/// Analysis size for level-sweep takes whose peaks can be only a few hertz wide.
+const FINE_RESONANCE_FRAMES: usize = 65_536;
+const PASSBAND_MIN_HZ: f64 = 40.0;
+const PASSBAND_MAX_HZ: f64 = 120.0;
 const SELF_OSCILLATION_MIN_RMS: f64 = 1e-4; // -80 dBFS
 const TRAJECTORY_WINDOW_FRAMES: usize = 4_096;
 const TRAJECTORY_HOP_FRAMES: usize = 1_024;
+const RESONANCE_PEAK_MIN_HZ: f64 = 30.0;
+const RESONANCE_PEAK_MAX_HZ: f64 = 20_000.0;
 
 #[derive(Clone, Debug)]
 pub struct ProtocolSuiteExtractorV1 {
@@ -123,13 +137,21 @@ impl CaptureExtractor for ProtocolSuiteExtractorV1 {
 
         let cases = loaded
             .iter()
-            .map(|loaded| {
+            .map(|case| {
+                let level_reference =
+                    level_reference_frames(&self.protocol_id).and_then(|frames| {
+                        level_matched_reference(&loaded, case.case, sample_rate_hz, frames)
+                    });
                 summarize_case(
                     &self.protocol_id,
-                    loaded,
+                    case,
                     sample_rate_hz,
                     silence_rms,
-                    reference_spectrum.as_ref(),
+                    if level_reference_frames(&self.protocol_id).is_some() {
+                        level_reference.as_ref()
+                    } else {
+                        reference_spectrum.as_ref()
+                    },
                 )
             })
             .collect::<Vec<_>>();
@@ -228,6 +250,36 @@ fn load_case<'a>(
     })
 }
 
+/// The open-filter take captured at the same noise level as `case`.
+fn level_matched_reference(
+    loaded: &[LoadedCase<'_>],
+    case: &CaptureCase,
+    sample_rate_hz: u32,
+    frames: usize,
+) -> Option<analysis::WelchSpectrum> {
+    let level = noise_level(case)?;
+    let reference = loaded.iter().find(|candidate| {
+        candidate.case.id.ends_with("/reference") && noise_level(candidate.case) == Some(level)
+    })?;
+    analysis::welch_power_spectrum(&reference.samples, f64::from(sample_rate_hz), frames, 0.5)
+}
+
+/// Analysis size of the level-matched reference for protocols that use one.
+fn level_reference_frames(protocol_id: &str) -> Option<usize> {
+    match protocol_id {
+        FILTER_RESONANCE_LEVEL_V1_ID => Some(SPECTRUM_FRAMES),
+        FILTER_RESONANCE_LEVEL_V2_ID => Some(FINE_RESONANCE_FRAMES),
+        _ => None,
+    }
+}
+
+fn noise_level(case: &CaptureCase) -> Option<f32> {
+    case.settings.iter().find_map(|setting| match setting {
+        ParameterSetting::NoiseLevel(level) => Some(level.get()),
+        _ => None,
+    })
+}
+
 fn summarize_case(
     protocol_id: &str,
     loaded: &LoadedCase<'_>,
@@ -255,12 +307,19 @@ fn summarize_case(
         }
         OSCILLATOR_PWM_STATIC_V1_ID => pwm_metrics(loaded.case, samples, sample_rate_hz),
         FILTER_FRF_V1_ID => frf_metrics(samples, sample_rate_hz, reference_spectrum),
+        FILTER_RESONANCE_LEVEL_V1_ID => {
+            resonance_level_metrics(samples, sample_rate_hz, reference_spectrum)
+        }
+        FILTER_RESONANCE_LEVEL_V2_ID => {
+            resonance_level_v2_metrics(samples, sample_rate_hz, reference_spectrum)
+        }
+        FILTER_SELF_OSCILLATION_V1_ID => self_oscillation_metrics(samples, sample_rate_hz),
         AMP_ENV_SHAPE_V1_ID => envelope_metrics(loaded.case, samples, sample_rate_hz),
         FILTER_ENV_SHAPE_V1_ID => filter_envelope_metrics(samples, sample_rate_hz),
         LFO_RATE_LAW_V1_ID => modulation_metrics(loaded.case, samples, sample_rate_hz),
         LFO_RATE_LAW_V2_ID => modulation_metrics_v2(loaded.case, samples, sample_rate_hz),
         OSCILLATOR_TWO_SPOTCHECK_V1_ID => harmonic_metrics(loaded.case, samples, sample_rate_hz),
-        DRIVE_LEVEL_V1_ID | LEVEL_NONLINEARITY_V1_ID => {
+        DRIVE_LEVEL_V1_ID | LEVEL_NONLINEARITY_V1_ID | FILTER_STAGE_DRIVE_V1_ID => {
             harmonic_metrics(loaded.case, samples, sample_rate_hz)
         }
         DRIFT_LONGFORM_V1_ID | VOICE_VARIATION_V1_ID => {
@@ -290,6 +349,8 @@ fn aggregate_metrics(protocol_id: &str, cases: &[CaseSummary]) -> Value {
         CONTROL_LAW_CUTOFF_V1_ID => cutoff_fit(cases),
         CONTROL_LAW_RESONANCE_V1_ID => resonance_onset(cases),
         VOICE_VARIATION_V1_ID => voice_variation_summary(cases),
+        FILTER_SELF_OSCILLATION_V1_ID => self_oscillation_onsets(cases),
+        FILTER_RESONANCE_LEVEL_V2_ID => peak_gain_table(cases),
         _ => Value::Null,
     }
 }
@@ -571,6 +632,259 @@ fn frf_metrics(
         "phase_response": null,
         "spectral_landmarks": spectral_landmarks(samples, sample_rate_hz),
     })
+}
+
+/// Tallest point of the output/reference ratio, smoothed over three bins to
+/// keep single-bin noise scatter from setting the peak.
+fn resonance_level_metrics(
+    samples: &[f32],
+    sample_rate_hz: u32,
+    reference: Option<&analysis::WelchSpectrum>,
+) -> Value {
+    let spectrum =
+        analysis::welch_power_spectrum(samples, f64::from(sample_rate_hz), SPECTRUM_FRAMES, 0.5);
+    let peak = spectrum.zip(reference).and_then(|(spectrum, reference)| {
+        spectrum
+            .power
+            .windows(3)
+            .zip(reference.power.windows(3))
+            .enumerate()
+            .map(|(index, (output, input))| {
+                let frequency_hz = (index + 1) as f64 * spectrum.bin_hz;
+                let input = input.iter().sum::<f64>();
+                let gain = if input > 1e-30 {
+                    output.iter().sum::<f64>() / input
+                } else {
+                    0.0
+                };
+                (frequency_hz, gain)
+            })
+            .filter(|(frequency_hz, _)| {
+                (RESONANCE_PEAK_MIN_HZ..=RESONANCE_PEAK_MAX_HZ).contains(frequency_hz)
+            })
+            .max_by(|left, right| left.1.total_cmp(&right.1))
+    });
+    let mut metrics = frf_metrics(samples, sample_rate_hz, reference);
+    metrics["peak_frequency_hz"] = json!(peak.map(|(frequency_hz, _)| frequency_hz));
+    metrics["peak_gain_db"] = json!(finite(
+        peak.filter(|(_, gain)| *gain > 0.0)
+            .map(|(_, gain)| 10.0 * gain.log10())
+    ));
+    metrics
+}
+
+/// Peak gain, peak frequency and 40-120 Hz passband gain against a
+/// level-matched reference, at 2^16-point resolution and with no smoothing
+/// wider than the three-bin sum the peak search uses.
+fn resonance_level_v2_metrics(
+    samples: &[f32],
+    sample_rate_hz: u32,
+    reference: Option<&analysis::WelchSpectrum>,
+) -> Value {
+    let spectrum = analysis::welch_power_spectrum(
+        samples,
+        f64::from(sample_rate_hz),
+        FINE_RESONANCE_FRAMES,
+        0.5,
+    );
+    let (mut peak_frequency_hz, mut peak_gain_db, mut peak_width_hz, mut passband_gain_db) =
+        (None, None, None, None);
+    if let (Some(spectrum), Some(reference)) = (spectrum.as_ref(), reference) {
+        let bin_hz = spectrum.bin_hz;
+        let gains = spectrum
+            .power
+            .windows(3)
+            .zip(reference.power.windows(3))
+            .enumerate()
+            .map(|(index, (output, input))| {
+                let input = input.iter().sum::<f64>();
+                let gain = if input > 1e-30 {
+                    output.iter().sum::<f64>() / input
+                } else {
+                    0.0
+                };
+                ((index + 1) as f64 * bin_hz, gain)
+            })
+            .collect::<Vec<_>>();
+        let peak = gains
+            .iter()
+            .copied()
+            .filter(|(frequency_hz, _)| {
+                (RESONANCE_PEAK_MIN_HZ..=RESONANCE_PEAK_MAX_HZ).contains(frequency_hz)
+            })
+            .enumerate()
+            .max_by(|left, right| left.1.1.total_cmp(&right.1.1));
+        if let Some((_, (frequency_hz, gain))) = peak.filter(|(_, (_, gain))| *gain > 0.0) {
+            peak_frequency_hz = Some(frequency_hz);
+            peak_gain_db = finite(Some(10.0 * gain.log10()));
+            let center = (frequency_hz / bin_hz).round() as usize - 1;
+            let half = gain * 0.5;
+            let lower = (0..=center)
+                .rev()
+                .find(|index| gains[*index].1 < half)
+                .unwrap_or(0);
+            let upper = (center..gains.len())
+                .find(|index| gains[*index].1 < half)
+                .unwrap_or(gains.len() - 1);
+            peak_width_hz = Some((upper - lower) as f64 * bin_hz);
+        }
+        let band = |power: &[f64]| {
+            power
+                .iter()
+                .enumerate()
+                .filter(|(bin, _)| {
+                    (PASSBAND_MIN_HZ..=PASSBAND_MAX_HZ).contains(&(*bin as f64 * bin_hz))
+                })
+                .map(|(_, value)| *value)
+                .sum::<f64>()
+        };
+        let input = band(&reference.power);
+        if input > 1e-30 {
+            passband_gain_db = finite(Some(10.0 * (band(&spectrum.power) / input).log10()));
+        }
+    }
+    json!({
+        "analysis_frames": FINE_RESONANCE_FRAMES,
+        "peak_frequency_hz": peak_frequency_hz,
+        "peak_gain_db": peak_gain_db,
+        "peak_width_3db_hz": peak_width_hz,
+        "passband_gain_db_40_120_hz": passband_gain_db,
+        "oscillation_line": analysis_line(samples, sample_rate_hz),
+    })
+}
+
+fn analysis_line(samples: &[f32], sample_rate_hz: u32) -> Value {
+    oscillation_line::detect_line(samples, f64::from(sample_rate_hz))
+        .map_or(Value::Null, |report| report.to_json())
+}
+
+fn self_oscillation_metrics(samples: &[f32], sample_rate_hz: u32) -> Value {
+    let mut metrics = match analysis_line(samples, sample_rate_hz) {
+        Value::Object(map) => Value::Object(map),
+        _ => json!({ "self_oscillating": false, "frequency_hz": null }),
+    };
+    metrics["min_rms_dbfs_gate"] = Value::Null;
+    metrics
+}
+
+fn raw_resonance(case: &CaseSummary) -> Option<u16> {
+    case.settings.iter().find_map(|setting| match setting {
+        ParameterSetting::FilterResonance(value) => Some((value.get() * 127.0).round() as u16),
+        _ => None,
+    })
+}
+
+fn filter_poles_label(case: &CaseSummary) -> &'static str {
+    case.settings
+        .iter()
+        .find_map(|setting| match setting {
+            ParameterSetting::FilterPoles(crate::domain::FilterPoles::Two) => Some("two_pole"),
+            ParameterSetting::FilterPoles(crate::domain::FilterPoles::Four) => Some("four_pole"),
+            _ => None,
+        })
+        .unwrap_or("unspecified")
+}
+
+/// First oscillating raw step per filter mode and cutoff, and how far the
+/// oscillation frequency sits from its value at the top step, in cents.
+fn self_oscillation_onsets(cases: &[CaseSummary]) -> Value {
+    let mut groups = std::collections::BTreeMap::<(String, u32), Vec<(u16, &CaseSummary)>>::new();
+    for case in cases {
+        if noise_level_of(case).is_some() {
+            continue;
+        }
+        let (Some(raw), Some(cutoff)) = (raw_resonance(case), cutoff_of(case)) else {
+            continue;
+        };
+        groups
+            .entry((
+                filter_poles_label(case).to_string(),
+                (cutoff * 1000.0).round() as u32,
+            ))
+            .or_default()
+            .push((raw, case));
+    }
+    let groups = groups
+        .into_iter()
+        .map(|((poles, cutoff_milli), mut steps)| {
+            steps.sort_by_key(|(raw, _)| *raw);
+            let oscillates =
+                |case: &CaseSummary| case.analysis["self_oscillating"].as_bool().unwrap_or(false);
+            let first = steps
+                .iter()
+                .find(|(_, case)| oscillates(case))
+                .map(|(raw, _)| *raw);
+            let top_frequency = steps
+                .last()
+                .filter(|(_, case)| oscillates(case))
+                .and_then(|(_, case)| case.analysis["frequency_hz"].as_f64());
+            json!({
+                "filter_poles": poles,
+                "cutoff_normalized": f64::from(cutoff_milli) / 1000.0,
+                "first_oscillating_raw_step": first,
+                "all_steps_above_first_oscillate": first.is_none_or(|first| {
+                    steps.iter().filter(|(raw, _)| *raw >= first).all(|(_, case)| oscillates(case))
+                }),
+                "steps": steps.iter().map(|(raw, case)| {
+                    let frequency = case.analysis["frequency_hz"].as_f64();
+                    json!({
+                        "raw_resonance": raw,
+                        "self_oscillating": oscillates(case),
+                        "frequency_hz": frequency,
+                        "cents_from_top_step": frequency
+                            .zip(top_frequency)
+                            .filter(|_| oscillates(case))
+                            .map(|(frequency, top)| 1200.0 * (frequency / top).log2()),
+                        "rms_dbfs": case.rms_dbfs,
+                        "peak": case.peak,
+                        "prominence_db": case.analysis["prominence_db"],
+                        "noise_floor_db": case.analysis["noise_floor_db"],
+                        "line_width_hz": case.analysis["line_width_hz"],
+                        "line_power_fraction": case.analysis["line_power_fraction"],
+                        "rms_block_cv": case.analysis["rms_block_cv"],
+                    })
+                }).collect::<Vec<_>>(),
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({ "onset_by_cutoff": groups })
+}
+
+fn noise_level_of(case: &CaseSummary) -> Option<f32> {
+    case.settings.iter().find_map(|setting| match setting {
+        ParameterSetting::NoiseLevel(level) => Some(level.get()),
+        _ => None,
+    })
+}
+
+fn cutoff_of(case: &CaseSummary) -> Option<f32> {
+    case.settings.iter().find_map(|setting| match setting {
+        ParameterSetting::FilterCutoffNormalized(value) => Some(value.get()),
+        _ => None,
+    })
+}
+
+/// Peak gain against noise level for each raw resonance step.
+fn peak_gain_table(cases: &[CaseSummary]) -> Value {
+    let mut table =
+        std::collections::BTreeMap::<u16, std::collections::BTreeMap<String, Value>>::new();
+    for case in cases {
+        let (Some(raw), Some(level)) = (raw_resonance(case), noise_level_of(case)) else {
+            continue;
+        };
+        if case.case_id.ends_with("/reference") {
+            continue;
+        }
+        table.entry(raw).or_default().insert(
+            format!("{level}"),
+            json!({
+                "peak_gain_db": case.analysis["peak_gain_db"],
+                "peak_frequency_hz": case.analysis["peak_frequency_hz"],
+                "passband_gain_db": case.analysis["passband_gain_db_40_120_hz"],
+            }),
+        );
+    }
+    json!({ "by_raw_resonance_and_noise_level": table })
 }
 
 fn envelope_metrics(case: &CaptureCase, samples: &[f32], sample_rate_hz: u32) -> Value {
@@ -965,13 +1279,22 @@ fn method_for(protocol_id: &str) -> &'static str {
         }
         OSCILLATOR_PWM_STATIC_V1_ID => "robust cycle extraction and midpoint duty measurement",
         FILTER_FRF_V1_ID => "Welch output/reference power ratio",
+        FILTER_RESONANCE_LEVEL_V1_ID => {
+            "peak of the Welch output/reference power ratio against a level-matched reference"
+        }
         AMP_ENV_SHAPE_V1_ID => "2 ms block-RMS envelope landmarks",
         FILTER_ENV_SHAPE_V1_ID => "windowed self-oscillation frequency trajectory",
         LFO_RATE_LAW_V1_ID => "windowed pitch trajectory and rising mean crossings",
         LFO_RATE_LAW_V2_ID => "long low-rate pitch trajectory and symmetric high-rate FM sidebands",
         OSCILLATOR_TWO_SPOTCHECK_V1_ID => "isolated oscillator-two pitch and harmonic ratios",
-        DRIVE_LEVEL_V1_ID | LEVEL_NONLINEARITY_V1_ID => {
+        DRIVE_LEVEL_V1_ID | LEVEL_NONLINEARITY_V1_ID | FILTER_STAGE_DRIVE_V1_ID => {
             "robust median cycle and complex harmonic ratios"
+        }
+        FILTER_RESONANCE_LEVEL_V2_ID => {
+            "peak and 40-120 Hz passband of the 2^16-point Welch output/reference power ratio against a level-matched reference"
+        }
+        FILTER_SELF_OSCILLATION_V1_ID => {
+            "strongest 2^16-point Welch line against the median spectral floor, required in every quarter of the take"
         }
         DRIFT_LONGFORM_V1_ID => "windowed pitch trajectory statistics",
         VOICE_VARIATION_V1_ID => {
@@ -989,6 +1312,18 @@ fn limitations_for(protocol_id: &str) -> Vec<&'static str> {
         FILTER_FRF_V1_ID => vec![
             "Independent internal-noise takes support a magnitude estimate only. Phase requires a coherent stimulus and simultaneous reference channel and is intentionally null.",
         ],
+        FILTER_RESONANCE_LEVEL_V1_ID => vec![
+            "Peak gain comes from independent noise takes, so it carries estimation scatter and under-reads peaks narrower than the analysis bins.",
+        ],
+        FILTER_RESONANCE_LEVEL_V2_ID => vec![
+            "Peak gain comes from independent noise takes and is summed over three 1.46 Hz bins, so it under-reads peaks narrower than that and carries estimation scatter. Takes at or above self-oscillation onset measure the oscillation line against noise, not a small-signal gain.",
+        ],
+        FILTER_SELF_OSCILLATION_V1_ID => vec![
+            "Oscillation means a line at least 20 dB over the median floor in the whole take and in each quarter, holding at least half the spectral power, with block-RMS variation of at most 0.15. A near-onset filter ringing on its own noise is narrow-band but its envelope wanders, so it is rejected; the raw prominence, line fraction and variation are reported for borderline steps. Floor and line powers are dB re 1.0 per-bin Welch power, not dBFS RMS.",
+        ],
+        FILTER_STAGE_DRIVE_V1_ID => vec![
+            "Output RMS and harmonic ratios depend on the Peak's master level, which is not part of the project; compare ratios within one project.",
+        ],
         CONTROL_LAW_RESONANCE_V1_ID => vec![
             "Below self-oscillation onset the muted-oscillator cases do not provide an excited response, so Q may be absent.",
         ],
@@ -1003,8 +1338,10 @@ fn limitations_for(protocol_id: &str) -> Vec<&'static str> {
 mod tests {
     use crate::{
         extraction::protocol_suite_v1::{
-            CaseSummary, SUPPORTED_PROTOCOL_IDS, cutoff_fit, envelope_metrics,
-            estimate_series_rate, resonance_metrics, spectral_landmarks,
+            CaseSummary, LoadedCase, SUPPORTED_PROTOCOL_IDS, cutoff_fit, envelope_metrics,
+            estimate_series_rate, level_matched_reference, peak_gain_table,
+            resonance_level_metrics, resonance_level_v2_metrics, resonance_metrics,
+            self_oscillation_metrics, self_oscillation_onsets, spectral_landmarks,
             symmetric_fm_sideband_rate, voice_variation_summary, zero_crossing_frequency_rate,
         },
         protocols::CaptureProtocol,
@@ -1016,7 +1353,7 @@ mod tests {
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(unique.len(), 15);
+        assert_eq!(unique.len(), 19);
     }
 
     #[test]
@@ -1083,6 +1420,31 @@ mod tests {
             resonance_metrics(&audible, 96_000)["self_oscillating"],
             true
         );
+    }
+
+    #[test]
+    fn resonance_level_metrics_report_the_peak_over_a_level_matched_reference() {
+        let protocol = crate::protocols::filter_resonance_level_v1::FilterResonanceLevelV1;
+        let config = protocol.default_config("peak-v1").unwrap();
+        let cases = protocol.build_cases(&config).unwrap();
+        // One reference per level at a distinct amplitude, then a 50% level take.
+        let loaded = [(&cases[0], 0.1), (&cases[6], 0.2), (&cases[12], 0.4)]
+            .into_iter()
+            .map(|(case, amplitude)| LoadedCase {
+                case,
+                samples: noise(192_000, amplitude),
+                wav_sha256: String::new(),
+            })
+            .collect::<Vec<_>>();
+        let reference =
+            level_matched_reference(&loaded, &cases[7], 96_000, super::SPECTRUM_FRAMES).unwrap();
+        let output = resonator(&loaded[1].samples, 2_000.0, 96_000.0);
+
+        let metrics = resonance_level_metrics(&output, 96_000, Some(&reference));
+
+        assert!((metrics["peak_frequency_hz"].as_f64().unwrap() - 2_000.0).abs() < 24.0);
+        // Unity at DC with Q = 10 puts the peak 20 dB up.
+        assert!((metrics["peak_gain_db"].as_f64().unwrap() - 20.0).abs() < 1.5);
     }
 
     #[test]
@@ -1168,6 +1530,150 @@ mod tests {
         let metrics = envelope_metrics(&case, &samples, 96_000);
         let attack = metrics["attack_10_to_90_secs"].as_f64().unwrap();
         assert!((0.06..0.10).contains(&attack));
+    }
+
+    #[test]
+    fn level_v2_metrics_report_peak_and_passband_at_fine_resolution() {
+        let input = noise(768_000, 0.2);
+        let output = resonator(&input, 2_000.0, 96_000.0);
+        let reference = crate::extraction::analysis::welch_power_spectrum(
+            &input,
+            96_000.0,
+            super::FINE_RESONANCE_FRAMES,
+            0.5,
+        )
+        .unwrap();
+        let metrics = resonance_level_v2_metrics(&output, 96_000, Some(&reference));
+        // A Q = 10 peak is ~200 Hz wide, so independent-noise scatter can move
+        // the tallest bin anywhere within its half-width.
+        assert!((metrics["peak_frequency_hz"].as_f64().unwrap() - 2_000.0).abs() < 100.0);
+        assert!((metrics["peak_gain_db"].as_f64().unwrap() - 20.0).abs() < 3.0);
+        // The biquad has unity gain at DC, so the 40-120 Hz passband reads 0 dB.
+        assert!(
+            metrics["passband_gain_db_40_120_hz"]
+                .as_f64()
+                .unwrap()
+                .abs()
+                < 1.0
+        );
+        assert!(metrics["peak_width_3db_hz"].as_f64().unwrap() > 0.0);
+        assert_eq!(metrics["oscillation_line"]["self_oscillating"], false);
+    }
+
+    #[test]
+    fn self_oscillation_metrics_flag_a_steady_line_and_ignore_noise() {
+        let tone = sine(640.5, 96_000.0, 768_000, 0.01);
+        let hum = noise(768_000, 1e-5);
+        let with_line = tone
+            .iter()
+            .zip(&hum)
+            .map(|(a, b)| a + b)
+            .collect::<Vec<_>>();
+        let metrics = self_oscillation_metrics(&with_line, 96_000);
+        assert_eq!(metrics["self_oscillating"], true);
+        assert!((metrics["frequency_hz"].as_f64().unwrap() - 640.5).abs() < 0.1);
+        assert_eq!(
+            self_oscillation_metrics(&hum, 96_000)["self_oscillating"],
+            false
+        );
+        assert_eq!(
+            self_oscillation_metrics(&[0.0; 768_000], 96_000)["self_oscillating"],
+            false
+        );
+    }
+
+    fn oscillation_case(raw: u16, frequency: Option<f64>, cutoff: f32) -> CaseSummary {
+        CaseSummary {
+            case_id: format!("step-{raw}"),
+            wav_sha256: String::new(),
+            midi_note: None,
+            settings: vec![
+                crate::domain::ParameterSetting::FilterPoles(crate::domain::FilterPoles::Four),
+                crate::domain::ParameterSetting::FilterCutoffNormalized(
+                    crate::domain::UnitInterval::try_new(cutoff).unwrap(),
+                ),
+                crate::domain::ParameterSetting::FilterResonance(
+                    crate::domain::UnitInterval::try_new(f32::from(raw) / 127.0).unwrap(),
+                ),
+            ],
+            rms_dbfs: None,
+            peak: 0.0,
+            dc: 0.0,
+            analysis: serde_json::json!({
+                "self_oscillating": frequency.is_some(),
+                "frequency_hz": frequency,
+            }),
+        }
+    }
+
+    #[test]
+    fn onset_report_finds_first_oscillating_step_and_cents_from_the_top() {
+        let cases = [
+            oscillation_case(110, None, 0.5),
+            oscillation_case(111, None, 0.5),
+            oscillation_case(112, Some(640.0 * 2f64.powf(-20.0 / 1200.0)), 0.5),
+            oscillation_case(127, Some(640.0), 0.5),
+            oscillation_case(110, None, 0.7),
+            oscillation_case(127, Some(2_600.0), 0.7),
+        ];
+        let report = self_oscillation_onsets(&cases);
+        let groups = report["onset_by_cutoff"].as_array().unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0]["cutoff_normalized"], 0.5);
+        assert_eq!(groups[0]["first_oscillating_raw_step"], 112);
+        assert_eq!(groups[1]["first_oscillating_raw_step"], 127);
+        let cents = groups[0]["steps"][2]["cents_from_top_step"]
+            .as_f64()
+            .unwrap();
+        assert!((cents + 20.0).abs() < 1e-6);
+        assert!(groups[0]["steps"][0]["cents_from_top_step"].is_null());
+    }
+
+    #[test]
+    fn peak_gain_table_is_keyed_by_raw_step_then_noise_level() {
+        let case = |raw: u16, level: f32, gain: f64| {
+            let mut case = oscillation_case(raw, None, 0.5);
+            case.settings
+                .push(crate::domain::ParameterSetting::NoiseLevel(
+                    crate::domain::UnitInterval::try_new(level).unwrap(),
+                ));
+            case.analysis = serde_json::json!({"peak_gain_db": gain});
+            case
+        };
+        let table = peak_gain_table(&[case(114, 0.25, 30.0), case(114, 1.0, 24.0)]);
+        let row = &table["by_raw_resonance_and_noise_level"]["114"];
+        assert_eq!(row["0.25"]["peak_gain_db"], 30.0);
+        assert_eq!(row["1"]["peak_gain_db"], 24.0);
+    }
+
+    fn noise(frames: usize, amplitude: f32) -> Vec<f32> {
+        let mut state = 0x2545_F491_u32;
+        (0..frames)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                amplitude * ((state as f32 / u32::MAX as f32) * 2.0 - 1.0)
+            })
+            .collect()
+    }
+
+    /// RBJ low-pass biquad with Q = 10.
+    fn resonator(input: &[f32], frequency: f64, sample_rate: f64) -> Vec<f32> {
+        let omega = 2.0 * std::f64::consts::PI * frequency / sample_rate;
+        let alpha = omega.sin() / 20.0;
+        let b0 = (1.0 - omega.cos()) / 2.0;
+        let (a0, a1, a2) = (1.0 + alpha, -2.0 * omega.cos(), 1.0 - alpha);
+        let (mut x1, mut x2, mut y1, mut y2) = (0.0, 0.0, 0.0, 0.0);
+        input
+            .iter()
+            .map(|sample| {
+                let x0 = f64::from(*sample);
+                let y0 = (b0 * (x0 + 2.0 * x1 + x2) - a1 * y1 - a2 * y2) / a0;
+                (x2, x1, y2, y1) = (x1, x0, y1, y0);
+                y0 as f32
+            })
+            .collect()
     }
 
     fn sine(frequency: f64, sample_rate: f64, frames: usize, amplitude: f64) -> Vec<f32> {

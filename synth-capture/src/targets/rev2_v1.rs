@@ -940,9 +940,13 @@ mod tests {
         for protocol_id in crate::protocols::registered_protocol_ids() {
             let protocol = crate::protocols::resolve_protocol(protocol_id).unwrap();
             if protocol.validate_target(&capabilities).is_err() {
-                assert_eq!(
-                    protocol_id,
-                    crate::protocols::drive_level_v1::DRIVE_LEVEL_V1_ID
+                assert!(
+                    [
+                        crate::protocols::drive_level_v1::DRIVE_LEVEL_V1_ID,
+                        crate::protocols::filter_stage_drive_v1::FILTER_STAGE_DRIVE_V1_ID,
+                    ]
+                    .contains(&protocol_id),
+                    "{protocol_id}"
                 );
                 continue;
             }
@@ -975,7 +979,7 @@ mod tests {
         }
         assert_eq!(
             supported,
-            crate::protocols::registered_protocol_ids().len() - 1
+            crate::protocols::registered_protocol_ids().len() - 2
         );
     }
 }

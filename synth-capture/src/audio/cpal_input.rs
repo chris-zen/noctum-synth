@@ -18,8 +18,11 @@ const RING_SECONDS: usize = 8;
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const STREAM_BUILD_TIMEOUT: Duration = Duration::from_secs(5);
 const DEVICE_SETTLE_DELAY: Duration = Duration::from_millis(200);
+const OPEN_ATTEMPTS: usize = 3;
+const RATE_CHANGE_SETTLE: Duration = Duration::from_millis(1000);
 const RESET_STABILIZE_ATTEMPTS: usize = 8;
 
+#[derive(Clone, Debug)]
 pub struct CpalInputConfig {
     pub device_name: String,
     pub sample_rate: u32,
@@ -40,7 +43,29 @@ impl CpalAudioInput {
         Self::open_with_stop(config, Arc::new(std::sync::atomic::AtomicBool::new(false)))
     }
 
+    /// Opens the input, retrying when the device changes sample rate under a
+    /// freshly built stream (some USB interfaces fall back to another rate
+    /// when idle, and CoreAudio invalidates the stream as it switches).
     pub fn open_with_stop(
+        config: CpalInputConfig,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<Self, AudioError> {
+        let mut last_error = None;
+        for _ in 0..OPEN_ATTEMPTS {
+            let mut input = Self::open_once(config.clone(), Arc::clone(&stop))?;
+            thread::sleep(RATE_CHANGE_SETTLE);
+            match input.health_error() {
+                None => {
+                    input.reset_health();
+                    return Ok(input);
+                }
+                Some(err) => last_error = Some(err),
+            }
+        }
+        Err(last_error.expect("at least one open attempt"))
+    }
+
+    fn open_once(
         config: CpalInputConfig,
         stop: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<Self, AudioError> {
@@ -387,7 +412,8 @@ where
     T: cpal::SizedSample,
     F: Fn(T) -> f32 + Send + 'static,
 {
-    let err_fn = move |_err| {
+    let err_fn = move |err| {
+        eprintln!("audio stream error: {err:?}");
         errors.fetch_add(1, Ordering::AcqRel);
     };
     device

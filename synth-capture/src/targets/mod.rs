@@ -10,6 +10,7 @@ use crate::{
 
 pub mod fake_render;
 pub mod nrpn;
+pub mod peak_v1;
 pub mod pro2_v1;
 pub mod prophet5_v1;
 pub mod rev2_v1;
@@ -218,6 +219,7 @@ impl<T: SynthTarget + ?Sized> SynthTarget for Box<T> {
 
 pub fn build_target(target_id: &str, channel: MidiChannel) -> Option<Box<dyn SynthTarget>> {
     match target_id {
+        peak_v1::TARGET_ID => Some(Box::new(peak_v1::PeakV1::new(channel))),
         prophet5_v1::TARGET_ID => Some(Box::new(prophet5_v1::Prophet5V1::new(channel))),
         pro2_v1::TARGET_ID => Some(Box::new(pro2_v1::Pro2V1::new(channel))),
         rev2_v1::TARGET_ID => Some(Box::new(rev2_v1::Rev2V1::new(channel))),
@@ -234,6 +236,9 @@ pub fn native_value_for(target_id: &str, setting: &ParameterSetting) -> Option<u
             }
             _ => None,
         };
+    }
+    if target_id == peak_v1::TARGET_ID {
+        return peak_v1::native_value(setting);
     }
     let mut target = build_target(target_id, MidiChannel::try_new(1).ok()?)?;
     let mut midi = crate::midi::TranscriptTransport::new(crate::midi::FakeMidiTransport::default());
@@ -256,6 +261,7 @@ pub fn native_value_for(target_id: &str, setting: &ParameterSetting) -> Option<u
 
 pub fn resolve_target(target_id: &str) -> Option<TargetDescriptor> {
     match target_id {
+        peak_v1::TARGET_ID => Some(peak_v1::descriptor()),
         prophet5_v1::TARGET_ID => Some(prophet5_v1::descriptor()),
         pro2_v1::TARGET_ID => Some(pro2_v1::descriptor()),
         rev2_v1::TARGET_ID => Some(rev2_v1::descriptor()),
@@ -269,6 +275,7 @@ pub fn resolve_target_capabilities(
     target_id: &str,
 ) -> Option<crate::protocols::TargetCapabilities> {
     match target_id {
+        peak_v1::TARGET_ID => Some(peak_v1::capabilities()),
         prophet5_v1::TARGET_ID => Some(prophet5_v1::capabilities()),
         pro2_v1::TARGET_ID => Some(pro2_v1::capabilities()),
         rev2_v1::TARGET_ID | rev2_v1::EMULATION_TARGET_ID => Some(rev2_v1::capabilities()),
@@ -279,6 +286,10 @@ pub fn resolve_target_capabilities(
 
 pub fn resolve_target_audio_requirements(target_id: &str) -> Option<AudioRequirements> {
     match target_id {
+        peak_v1::TARGET_ID => Some(AudioRequirements {
+            required_sample_rate_hz: Some(peak_v1::REQUIRED_SAMPLE_RATE_HZ),
+            require_native_float32: true,
+        }),
         prophet5_v1::TARGET_ID => Some(AudioRequirements {
             required_sample_rate_hz: Some(prophet5_v1::REQUIRED_SAMPLE_RATE_HZ),
             require_native_float32: true,

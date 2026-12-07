@@ -7,6 +7,9 @@ research. It does not host plugins and does not depend on Python at runtime.
 **Characterise a synth (end-to-end):**
 [`docs/characterise-a-synth.md`](docs/characterise-a-synth.md)
 
+**Measure the Novation Peak's analog filter (`peak-v1`):**
+[`docs/characterise-a-filter-peak.md`](docs/characterise-a-filter-peak.md)
+
 Build and test with a locked lockfile:
 
 ```bash

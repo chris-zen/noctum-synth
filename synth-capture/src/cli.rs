@@ -32,7 +32,7 @@ use crate::{
         TargetMetadata,
     },
     runner::{RunConfig, RunSummary, install_ctrlc_flag, run_capture_with_reporter},
-    targets::{StdinOperatorConfirmer, SynthTarget, pro2_v1, prophet5_v1, rev2_v1},
+    targets::{StdinOperatorConfirmer, SynthTarget, peak_v1, pro2_v1, prophet5_v1, rev2_v1},
     terminal::{ColorChoice, Palette, ReporterConfig, TerminalReporter, format_duration},
 };
 
@@ -880,6 +880,7 @@ fn render_case_ops(
 fn build_live_target(document: &ProjectDocument) -> Result<Box<dyn SynthTarget>, CommandFailure> {
     let channel = document.protocol_config.midi_channel;
     let target: Box<dyn SynthTarget> = match document.target.id.as_str() {
+        peak_v1::TARGET_ID => Box::new(peak_v1::PeakV1::new(channel)),
         prophet5_v1::TARGET_ID => Box::new(prophet5_v1::Prophet5V1::new(channel)),
         pro2_v1::TARGET_ID => Box::new(pro2_v1::Pro2V1::new(channel)),
         rev2_v1::TARGET_ID => Box::new(rev2_v1::Rev2V1::new(channel)),
@@ -1251,6 +1252,9 @@ mod tests {
             let target_id = match protocol_id {
                 crate::protocols::level_nonlinearity_v1::LEVEL_NONLINEARITY_V1_ID
                 | crate::protocols::voice_variation_v1::VOICE_VARIATION_V1_ID
+                | crate::protocols::filter_resonance_level_v1::FILTER_RESONANCE_LEVEL_V1_ID
+                | crate::protocols::filter_resonance_level_v2::FILTER_RESONANCE_LEVEL_V2_ID
+                | crate::protocols::filter_self_oscillation_v1::FILTER_SELF_OSCILLATION_V1_ID
                 | crate::protocols::oscillator_two_spotcheck_v1::OSCILLATOR_TWO_SPOTCHECK_V1_ID => {
                     "rev2-emulation-v1"
                 }
