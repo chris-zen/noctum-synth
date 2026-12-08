@@ -22,15 +22,18 @@ mod shaper_control;
 mod shaper_stage;
 mod source;
 
-pub use block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32};
+pub use block_layout::{
+    BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32, voice_pan_position,
+};
+pub(crate) use lanes::NoteGlide;
 pub use layer_engine::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion};
 pub use shaper_stage::{ShaperControls, ShaperStage};
 
 use core::ops::{Deref, DerefMut};
 
 use crate::{
-    AmpParam, AuxEnvParam, DEFAULT_TEMPO_BPM, EnvId, EnvParam, GlideMode, GlobalParam, LfoParam,
-    ModSource, ParamId, VOICE_COUNT, VoiceParam,
+    AmpParam, AuxEnvParam, EnvId, EnvParam, GlideMode, GlobalParam, LfoParam, ModSource, ParamId,
+    VOICE_COUNT, VoiceParam,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform,
         parameter_smoother::WideParameterSmoother,
@@ -38,11 +41,12 @@ use crate::{
     effects::EffectModulation,
     math::F32,
     patch::{
-        ClockDivision, LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT,
-        ModDestination, PanModMode,
+        LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
+        PanModMode,
     },
     profiling::{RenderContext, RenderStage},
     sequencer::model::GATED_TRACK_COUNT,
+    tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
 };
 use aux_env::AuxEnv;
 use envelopes::VoiceEnvelopes;
@@ -99,27 +103,6 @@ pub const REV2_VOICE_PAN_POSITIONS: [f32; VOICE_COUNT] = [
     0.125, -0.125,
 ];
 
-/// Return the deterministic spread coefficient for one physical voice.
-///
-/// Voices alternate right/left. Each pair moves one equal step toward center,
-/// with the step size derived from the available polyphony. `voice_count` is
-/// expected to be a non-zero even number, as all engine configurations contain
-/// four-lane voice blocks.
-pub const fn voice_pan_position(voice_index: usize, voice_count: usize) -> f32 {
-    if voice_count == 0 {
-        return 0.0;
-    }
-    let pair_count = voice_count.div_ceil(2);
-    let wrapped_index = voice_index % voice_count;
-    let pair_index = wrapped_index / 2;
-    let magnitude = (pair_count - pair_index) as f32 / pair_count as f32;
-    if wrapped_index.is_multiple_of(2) {
-        magnitude
-    } else {
-        -magnitude
-    }
-}
-
 /// Real-time performance controls sampled once per control tick.
 ///
 /// Controllers are normalized for the modulation matrix. Sequence lanes carry
@@ -154,15 +137,6 @@ impl Default for PerformanceModulation {
             sequence: [0.0; GATED_TRACK_COUNT],
         }
     }
-}
-
-/// Optional pitch glide applied when a lane starts or retunes.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct NoteGlide {
-    /// Absolute MIDI note to glide from; `None` uses the lane's current pitch.
-    pub start_note: Option<u8>,
-    /// When false, the oscillator jumps to the target without ramping.
-    pub enabled: bool,
 }
 
 /// How an inactive [`VoiceBlock`] should advance for one sample.

@@ -1,4 +1,47 @@
-use crate::patch::KeyMode;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum KeyMode {
+    #[default]
+    Low,
+    LowRetrigger,
+    High,
+    HighRetrigger,
+    Last,
+    LastRetrigger,
+}
+
+impl KeyMode {
+    pub const ALL: [Self; 6] = [
+        Self::Low,
+        Self::LowRetrigger,
+        Self::High,
+        Self::HighRetrigger,
+        Self::Last,
+        Self::LastRetrigger,
+    ];
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Low => "Low Note",
+            Self::LowRetrigger => "Low / Retrig",
+            Self::High => "High Note",
+            Self::HighRetrigger => "High / Retrig",
+            Self::Last => "Last Note",
+            Self::LastRetrigger => "Last / Retrig",
+        }
+    }
+}
 
 #[derive(Clone)]
 pub(crate) struct PressedKeys {

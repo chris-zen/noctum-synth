@@ -1,11 +1,13 @@
 use rand_core::Rng;
 use rand_core::SeedableRng;
 use rand_pcg::Pcg32;
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
 
 use crate::{
-    patch::{ArpMode, ArpParams, ArpSustainMode, ClockDivision},
     pressed_keys::PressedKeys,
     sequencer::clock::{StepClock, StepClockEvent},
+    tempo::ClockDivision,
 };
 
 /// Most held keys the arpeggiator plays. Further keys stay held, and the
@@ -14,6 +16,84 @@ pub const MAX_ARP_NOTES: usize = 16;
 /// One pass over the held notes: up-down plays every note but the two ends twice.
 const MAX_ARP_PATTERN_NOTES: usize = MAX_ARP_NOTES * 2;
 pub const MAX_ARP_STEPS: usize = MAX_ARP_PATTERN_NOTES * 3 * 3;
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ArpMode {
+    #[default]
+    Up,
+    Down,
+    UpDown,
+    Assign,
+    Random,
+}
+
+impl ArpMode {
+    pub const ALL: [Self; 5] = [
+        Self::Up,
+        Self::Down,
+        Self::UpDown,
+        Self::Random,
+        Self::Assign,
+    ];
+
+    pub const fn from_index(index: usize) -> Self {
+        match index {
+            1 => Self::Down,
+            2 => Self::UpDown,
+            3 => Self::Assign,
+            4 => Self::Random,
+            _ => Self::Up,
+        }
+    }
+
+    pub const fn index(self) -> usize {
+        match self {
+            Self::Up => 0,
+            Self::Down => 1,
+            Self::UpDown => 2,
+            Self::Assign => 3,
+            Self::Random => 4,
+        }
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ArpSustainMode {
+    ArpHold,
+    #[default]
+    Sustain,
+    ArpHoldMom,
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone)]
+pub struct ArpParams {
+    pub enabled: bool,
+    pub mode: ArpMode,
+    pub range: u8,
+    pub repeats: u8,
+    pub relatch: bool,
+    pub hold: bool,
+    pub beat_sync: bool,
+    pub sustain_mode: ArpSustainMode,
+}
+
+impl Default for ArpParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: ArpMode::Up,
+            range: 1,
+            repeats: 1,
+            relatch: false,
+            hold: false,
+            beat_sync: false,
+            sustain_mode: ArpSustainMode::default(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 struct ArpStep {
@@ -306,7 +386,6 @@ impl ArpEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::patch::{ArpMode, ArpSustainMode};
     extern crate std;
     use std::vec::Vec;
 

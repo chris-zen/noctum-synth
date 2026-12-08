@@ -5,11 +5,14 @@ use core::{
     ops::{Deref, DerefMut},
 };
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
 use crate::{
-    DEFAULT_TEMPO_BPM, EffectParams, EffectType,
     dsp::parameter_smoother::{ParameterSmoother, smoothing_coefficient_euler_approx},
     math::{F32, TAU},
     profiling::{RenderContext, RenderStage},
+    tempo::DEFAULT_TEMPO_BPM,
     tuning::midi_to_hz,
 };
 
@@ -29,6 +32,103 @@ const PHASER_LOW_FEEDBACK: f32 = 0.35;
 const PHASER_MST_FEEDBACK: f32 = 0.58;
 const FLANGER_1_FEEDBACK: f32 = 0.72;
 const FLANGER_2_FEEDBACK: f32 = 0.0;
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EffectType {
+    DelayMono,
+    DdlStereo,
+    #[cfg_attr(feature = "serde", serde(alias = "BbdDelay"))]
+    BucketBrigadeDelay,
+    Chorus,
+    PhaserHigh,
+    PhaserLow,
+    PhaserMst,
+    Flanger1,
+    Flanger2,
+    Reverb,
+    RingMod,
+    Distortion,
+    HighPassFilter,
+}
+
+impl EffectType {
+    pub const ALL: [Self; 13] = [
+        Self::DelayMono,
+        Self::DdlStereo,
+        Self::BucketBrigadeDelay,
+        Self::Chorus,
+        Self::PhaserHigh,
+        Self::PhaserLow,
+        Self::PhaserMst,
+        Self::Flanger1,
+        Self::Flanger2,
+        Self::Reverb,
+        Self::RingMod,
+        Self::Distortion,
+        Self::HighPassFilter,
+    ];
+
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or(Self::DelayMono)
+    }
+
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|effect| *effect == self)
+            .unwrap_or(0)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::DelayMono => "Delay Mono",
+            Self::DdlStereo => "DDL Stereo",
+            Self::BucketBrigadeDelay => "Bucket Brigade Delay",
+            Self::Chorus => "Chorus",
+            Self::PhaserHigh => "Phaser High",
+            Self::PhaserLow => "Phaser Low",
+            Self::PhaserMst => "Phaser Mst",
+            Self::Flanger1 => "Flanger 1",
+            Self::Flanger2 => "Flanger 2",
+            Self::Reverb => "Reverb",
+            Self::RingMod => "Ring Mod",
+            Self::Distortion => "Distortion",
+            Self::HighPassFilter => "HP Filter",
+        }
+    }
+
+    pub fn is_delay(self) -> bool {
+        matches!(
+            self,
+            Self::DelayMono | Self::DdlStereo | Self::BucketBrigadeDelay
+        )
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy)]
+pub struct EffectParams {
+    pub enabled: bool,
+    pub effect_type: EffectType,
+    pub mix: f32,
+    pub clock_sync: bool,
+    pub param1: f32,
+    pub param2: f32,
+}
+
+impl Default for EffectParams {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            effect_type: EffectType::DelayMono,
+            mix: 0.0,
+            clock_sync: false,
+            param1: 0.25,
+            param2: 0.25,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct EffectModulation {

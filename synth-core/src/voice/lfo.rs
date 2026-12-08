@@ -1,6 +1,7 @@
 use crate::{
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
-    patch::{ClockDivision, LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination},
+    patch::{LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination},
+    tempo::ClockDivision,
     voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 

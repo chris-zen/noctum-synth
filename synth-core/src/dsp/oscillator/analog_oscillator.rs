@@ -1,6 +1,6 @@
 use crate::math::vector::unrolled;
 use crate::{
-    DEFAULT_SAMPLE_RATE, REV2_SHAPE_MOD_CENTER,
+    DEFAULT_SAMPLE_RATE,
     dsp::{
         oscillator::blep::{
             BandlimitingMethod, PulseBlepState, blep_pulse, blep_pulse_prepared, blep_saw,
@@ -15,6 +15,8 @@ use crate::{
     profiling::{RenderContext, RenderStage},
 };
 
+/// Rev2 Shape Mod center: NRPN raw `50` maps to this float (square / neutral morph).
+pub const REV2_SHAPE_MOD_CENTER: f32 = 0.5;
 pub(crate) const MIN_PHASE_INC: f32 = 0.0;
 pub(crate) const MAX_PHASE_INC: f32 = 0.499;
 pub(crate) const MIN_PULSE_WIDTH: f32 = 0.01;

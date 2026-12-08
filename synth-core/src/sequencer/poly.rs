@@ -1,7 +1,6 @@
 //! Six-lane Prophet-style polyphonic sequencer playback runtime.
 
 use crate::{
-    patch::ClockDivision,
     sequencer::{
         clock::{StepClock, StepClockEvent},
         model::{
@@ -9,6 +8,7 @@ use crate::{
             SequenceUpdate, SequencerType,
         },
     },
+    tempo::ClockDivision,
 };
 
 const PACKED_NOTE_MASK: u16 = 0x00ff;
@@ -402,8 +402,8 @@ impl PolySequencer {
 mod tests {
     use super::*;
     use crate::{
-        patch::ClockDivision,
         sequencer::model::{PolyLaneStep, PolyNote, PolyStep, PolyVelocity},
+        tempo::ClockDivision,
     };
 
     #[test]

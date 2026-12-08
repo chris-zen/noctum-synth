@@ -1,6 +1,6 @@
 //! Shared sample/MIDI step clock for the arpeggiator and sequencers.
 
-use crate::{DEFAULT_TEMPO_BPM, patch::ClockDivision};
+use crate::tempo::{ClockDivision, DEFAULT_TEMPO_BPM};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StepClockEvent {

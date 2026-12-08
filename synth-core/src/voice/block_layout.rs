@@ -38,6 +38,27 @@ const _: () = {
     assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
 };
 
+/// Return the deterministic spread coefficient for one physical voice.
+///
+/// Voices alternate right/left. Each pair moves one equal step toward center,
+/// with the step size derived from the available polyphony. `voice_count` is
+/// expected to be a non-zero even number, as all engine configurations contain
+/// four-lane voice blocks.
+pub const fn voice_pan_position(voice_index: usize, voice_count: usize) -> f32 {
+    if voice_count == 0 {
+        return 0.0;
+    }
+    let pair_count = voice_count.div_ceil(2);
+    let wrapped_index = voice_index % voice_count;
+    let pair_index = wrapped_index / 2;
+    let magnitude = (pair_count - pair_index) as f32 / pair_count as f32;
+    if wrapped_index.is_multiple_of(2) {
+        magnitude
+    } else {
+        -magnitude
+    }
+}
+
 /// Index of a voice in the whole pool, from its block and its position in it.
 pub(crate) const fn voice_index(block_index: usize, voice_in_block: usize) -> usize {
     block_index * VOICES_PER_BLOCK + voice_in_block

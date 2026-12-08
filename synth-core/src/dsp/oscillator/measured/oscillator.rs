@@ -1,12 +1,11 @@
 //! Pitch-conditioned measured oscillator with procedural fallback.
 
 use crate::{
-    REV2_SHAPE_MOD_CENTER,
     dsp::{
         MeasuredSupportStatus, Waveform,
         oscillator::analog_oscillator::{
-            AnalogOscillator, LaneMask, OscillatorStep, pulse_width_from_shape, sanitize_frequency,
-            shape_mod_offset,
+            AnalogOscillator, LaneMask, OscillatorStep, REV2_SHAPE_MOD_CENTER,
+            pulse_width_from_shape, sanitize_frequency, shape_mod_offset,
         },
         oscillator::blep::{table_blep_post_step_correction_lane, table_points_per_side_lane},
         oscillator::measured::bank::{MeasuredBank, MeasuredTableOscillator},

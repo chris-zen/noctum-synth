@@ -7,14 +7,19 @@ use crate::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
     LayerSequence, LfoParam, LfoSlot, OscParam, OscSlot, ParamId, Rev2Param, SequencerParam,
     SourceParam, VoiceParam,
+    arp::{ArpMode, ArpParams, ArpSustainMode},
     dsp::{
         LfoWaveform, MIN_LFO_RATE_HZ,
         envelope::{
             DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS,
             DEFAULT_SUSTAIN_LEVEL,
         },
+        oscillator::analog_oscillator::REV2_SHAPE_MOD_CENTER,
     },
+    effects::{EffectParams, EffectType},
     midi::prophet,
+    pressed_keys::KeyMode,
+    tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
 };
 
 pub const PATCH_NAME_CAPACITY: usize = 20;
@@ -433,211 +438,6 @@ impl Default for ModMatrix {
     }
 }
 
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EffectType {
-    DelayMono,
-    DdlStereo,
-    #[cfg_attr(feature = "serde", serde(alias = "BbdDelay"))]
-    BucketBrigadeDelay,
-    Chorus,
-    PhaserHigh,
-    PhaserLow,
-    PhaserMst,
-    Flanger1,
-    Flanger2,
-    Reverb,
-    RingMod,
-    Distortion,
-    HighPassFilter,
-}
-
-impl EffectType {
-    pub const ALL: [Self; 13] = [
-        Self::DelayMono,
-        Self::DdlStereo,
-        Self::BucketBrigadeDelay,
-        Self::Chorus,
-        Self::PhaserHigh,
-        Self::PhaserLow,
-        Self::PhaserMst,
-        Self::Flanger1,
-        Self::Flanger2,
-        Self::Reverb,
-        Self::RingMod,
-        Self::Distortion,
-        Self::HighPassFilter,
-    ];
-
-    pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or(Self::DelayMono)
-    }
-
-    pub fn index(self) -> usize {
-        Self::ALL
-            .iter()
-            .position(|effect| *effect == self)
-            .unwrap_or(0)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::DelayMono => "Delay Mono",
-            Self::DdlStereo => "DDL Stereo",
-            Self::BucketBrigadeDelay => "Bucket Brigade Delay",
-            Self::Chorus => "Chorus",
-            Self::PhaserHigh => "Phaser High",
-            Self::PhaserLow => "Phaser Low",
-            Self::PhaserMst => "Phaser Mst",
-            Self::Flanger1 => "Flanger 1",
-            Self::Flanger2 => "Flanger 2",
-            Self::Reverb => "Reverb",
-            Self::RingMod => "Ring Mod",
-            Self::Distortion => "Distortion",
-            Self::HighPassFilter => "HP Filter",
-        }
-    }
-
-    pub fn is_delay(self) -> bool {
-        matches!(
-            self,
-            Self::DelayMono | Self::DdlStereo | Self::BucketBrigadeDelay
-        )
-    }
-}
-
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone, Copy)]
-pub struct EffectParams {
-    pub enabled: bool,
-    pub effect_type: EffectType,
-    pub mix: f32,
-    pub clock_sync: bool,
-    pub param1: f32,
-    pub param2: f32,
-}
-
-impl Default for EffectParams {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            effect_type: EffectType::DelayMono,
-            mix: 0.0,
-            clock_sync: false,
-            param1: 0.25,
-            param2: 0.25,
-        }
-    }
-}
-
-/// Master-clock step division relative to one quarter note.
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ClockDivision {
-    Half,
-    #[default]
-    Quarter,
-    Eighth,
-    EighthHalfSwing,
-    EighthSwing,
-    EighthTriplet,
-    Sixteenth,
-    SixteenthHalfSwing,
-    SixteenthSwing,
-    SixteenthTriplet,
-    ThirtySecond,
-    ThirtySecondTriplet,
-    SixtyFourthTriplet,
-}
-
-impl ClockDivision {
-    pub const ALL: [Self; 13] = [
-        Self::Half,
-        Self::Quarter,
-        Self::Eighth,
-        Self::EighthHalfSwing,
-        Self::EighthSwing,
-        Self::EighthTriplet,
-        Self::Sixteenth,
-        Self::SixteenthHalfSwing,
-        Self::SixteenthSwing,
-        Self::SixteenthTriplet,
-        Self::ThirtySecond,
-        Self::ThirtySecondTriplet,
-        Self::SixtyFourthTriplet,
-    ];
-
-    pub const fn from_index(index: usize) -> Self {
-        match index {
-            0 => Self::Half,
-            2 => Self::Eighth,
-            3 => Self::EighthHalfSwing,
-            4 => Self::EighthSwing,
-            5 => Self::EighthTriplet,
-            6 => Self::Sixteenth,
-            7 => Self::SixteenthHalfSwing,
-            8 => Self::SixteenthSwing,
-            9 => Self::SixteenthTriplet,
-            10 => Self::ThirtySecond,
-            11 => Self::ThirtySecondTriplet,
-            12 => Self::SixtyFourthTriplet,
-            _ => Self::Quarter,
-        }
-    }
-
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Half => 0,
-            Self::Quarter => 1,
-            Self::Eighth => 2,
-            Self::EighthHalfSwing => 3,
-            Self::EighthSwing => 4,
-            Self::EighthTriplet => 5,
-            Self::Sixteenth => 6,
-            Self::SixteenthHalfSwing => 7,
-            Self::SixteenthSwing => 8,
-            Self::SixteenthTriplet => 9,
-            Self::ThirtySecond => 10,
-            Self::ThirtySecondTriplet => 11,
-            Self::SixtyFourthTriplet => 12,
-        }
-    }
-
-    pub const fn name(self) -> &'static str {
-        match self {
-            Self::Half => "1/2",
-            Self::Quarter => "1/4",
-            Self::Eighth => "1/8",
-            Self::EighthHalfSwing => "1/8 Half",
-            Self::EighthSwing => "1/8 Swing",
-            Self::EighthTriplet => "1/8 Trip",
-            Self::Sixteenth => "1/16",
-            Self::SixteenthHalfSwing => "1/16 Half",
-            Self::SixteenthSwing => "1/16 Swing",
-            Self::SixteenthTriplet => "1/16 Trip",
-            Self::ThirtySecond => "1/32",
-            Self::ThirtySecondTriplet => "1/32 Trip",
-            Self::SixtyFourthTriplet => "1/64 Trip",
-        }
-    }
-
-    /// Nominal master-clock steps per quarter note. Swing changes event timing,
-    /// but not the continuous LFO's average frequency.
-    pub const fn steps_per_quarter(self) -> f32 {
-        match self {
-            Self::Half => 0.5,
-            Self::Quarter => 1.0,
-            Self::Eighth | Self::EighthHalfSwing | Self::EighthSwing => 2.0,
-            Self::EighthTriplet => 3.0,
-            Self::Sixteenth | Self::SixteenthHalfSwing | Self::SixteenthSwing => 4.0,
-            Self::SixteenthTriplet => 6.0,
-            Self::ThirtySecond => 8.0,
-            Self::ThirtySecondTriplet => 12.0,
-            Self::SixtyFourthTriplet => 16.0,
-        }
-    }
-}
-
 /// LFO cycles relative to one master-clock step while clock sync is enabled.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -984,48 +784,6 @@ impl GlideMode {
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum KeyMode {
-    #[default]
-    Low,
-    LowRetrigger,
-    High,
-    HighRetrigger,
-    Last,
-    LastRetrigger,
-}
-
-impl KeyMode {
-    pub const ALL: [Self; 6] = [
-        Self::Low,
-        Self::LowRetrigger,
-        Self::High,
-        Self::HighRetrigger,
-        Self::Last,
-        Self::LastRetrigger,
-    ];
-
-    pub fn from_index(index: usize) -> Self {
-        Self::ALL.get(index).copied().unwrap_or_default()
-    }
-
-    pub fn index(self) -> usize {
-        Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Low => "Low Note",
-            Self::LowRetrigger => "Low / Retrig",
-            Self::High => "High Note",
-            Self::HighRetrigger => "High / Retrig",
-            Self::Last => "Last Note",
-            Self::LastRetrigger => "Last / Retrig",
-        }
-    }
-}
-
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum UnisonMode {
     #[default]
     V1,
@@ -1178,9 +936,6 @@ pub struct OscillatorPatch {
     pub glide: f32,
 }
 
-/// Rev2 Shape Mod center: NRPN raw `50` maps to this float (square / neutral morph).
-pub const REV2_SHAPE_MOD_CENTER: f32 = 0.5;
-
 impl Default for OscillatorPatch {
     fn default() -> Self {
         Self {
@@ -1193,84 +948,6 @@ impl Default for OscillatorPatch {
             note_reset: true,
             keyboard_on: true,
             glide: 0.0,
-        }
-    }
-}
-
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ArpMode {
-    #[default]
-    Up,
-    Down,
-    UpDown,
-    Assign,
-    Random,
-}
-
-impl ArpMode {
-    pub const ALL: [Self; 5] = [
-        Self::Up,
-        Self::Down,
-        Self::UpDown,
-        Self::Random,
-        Self::Assign,
-    ];
-
-    pub const fn from_index(index: usize) -> Self {
-        match index {
-            1 => Self::Down,
-            2 => Self::UpDown,
-            3 => Self::Assign,
-            4 => Self::Random,
-            _ => Self::Up,
-        }
-    }
-
-    pub const fn index(self) -> usize {
-        match self {
-            Self::Up => 0,
-            Self::Down => 1,
-            Self::UpDown => 2,
-            Self::Assign => 3,
-            Self::Random => 4,
-        }
-    }
-}
-
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ArpSustainMode {
-    ArpHold,
-    #[default]
-    Sustain,
-    ArpHoldMom,
-}
-
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone)]
-pub struct ArpParams {
-    pub enabled: bool,
-    pub mode: ArpMode,
-    pub range: u8,
-    pub repeats: u8,
-    pub relatch: bool,
-    pub hold: bool,
-    pub beat_sync: bool,
-    pub sustain_mode: ArpSustainMode,
-}
-
-impl Default for ArpParams {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            mode: ArpMode::Up,
-            range: 1,
-            repeats: 1,
-            relatch: false,
-            hold: false,
-            beat_sync: false,
-            sustain_mode: ArpSustainMode::default(),
         }
     }
 }
@@ -1836,7 +1513,7 @@ impl Default for LayerPatch {
             unison_mode: UnisonMode::default(),
             unison_detune: 0.0,
             unison_chord: ChordMemory::default(),
-            bpm: crate::DEFAULT_TEMPO_BPM,
+            bpm: DEFAULT_TEMPO_BPM,
             clock_divide: ClockDivision::default(),
             filter: FilterParams {
                 cutoff: prophet::filter_cutoff_max_hz(),
@@ -1906,18 +1583,6 @@ mod tests {
 
         assert_eq!(decoded.osc1.glide, 0.0);
         assert_eq!(decoded.osc2.glide, 0.0);
-    }
-
-    #[test]
-    fn clock_divisions_have_stable_indices_and_nominal_rates() {
-        let expected = [
-            0.5, 1.0, 2.0, 2.0, 2.0, 3.0, 4.0, 4.0, 4.0, 6.0, 8.0, 12.0, 16.0,
-        ];
-        for (index, division) in ClockDivision::ALL.iter().copied().enumerate() {
-            assert_eq!(division.index(), index);
-            assert_eq!(ClockDivision::from_index(index), division);
-            assert_eq!(division.steps_per_quarter(), expected[index]);
-        }
     }
 
     #[test]

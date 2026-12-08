@@ -6,10 +6,8 @@
 
 use crate::{
     dsp::{DEFAULT_PARAMETER_SMOOTHING_SECONDS, parameter_smoother::WideParameterSmoother},
-    voice::{
-        NoteGlide,
-        block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
-        voice_pan_position,
+    voice::block_layout::{
+        BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32, voice_pan_position,
     },
 };
 
@@ -20,6 +18,15 @@ struct LaneFade {
     target: f32,
     remaining: u32,
     total: u32,
+}
+
+/// Optional pitch glide applied when a lane starts or retunes.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct NoteGlide {
+    /// Absolute MIDI note to glide from; `None` uses the lane's current pitch.
+    pub start_note: Option<u8>,
+    /// When false, the oscillator jumps to the target without ramping.
+    pub enabled: bool,
 }
 
 /// Note waiting to start after the current lane finishes a voice-steal shutdown.

@@ -2,7 +2,6 @@
 
 use crate::{
     midi::prophet::attack_decay_seconds,
-    patch::ClockDivision,
     sequencer::{
         clock::{StepClock, StepClockEvent},
         model::{
@@ -10,6 +9,7 @@ use crate::{
             GatedSequencerMode, LayerSequence, SequenceUpdate, SequencerType,
         },
     },
+    tempo::ClockDivision,
 };
 
 const GATED_RESET: u8 = 126;

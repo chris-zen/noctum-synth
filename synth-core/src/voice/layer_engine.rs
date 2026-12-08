@@ -226,7 +226,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         let () = Self::_VALID_PACK_COUNT;
         let patch = LayerPatch::default();
         let mut effects = EffectsState::new(sample_rate);
-        effects.set_tempo_bpm(crate::DEFAULT_TEMPO_BPM);
+        effects.set_tempo_bpm(crate::tempo::DEFAULT_TEMPO_BPM);
         Self {
             region: VoiceRegion::all::<PACKS>(),
             allocated: AllocatedVoices::new(),
@@ -243,8 +243,8 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             poly: PolySequencer::new(sample_rate),
             recorder: StepRecorder::default(),
             effects,
-            local_tempo_bpm: crate::DEFAULT_TEMPO_BPM,
-            tempo_bpm: crate::DEFAULT_TEMPO_BPM,
+            local_tempo_bpm: crate::tempo::DEFAULT_TEMPO_BPM,
+            tempo_bpm: crate::tempo::DEFAULT_TEMPO_BPM,
             clock_division: ClockDivision::default(),
             program_volume: ParameterSmoother::new(
                 0.8,
@@ -809,42 +809,42 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 return;
             }
             ParamId::Arp(ArpParam::Mode) => {
-                self.arp.set_params(&crate::patch::ArpParams {
-                    mode: crate::patch::ArpMode::from_index(value as usize),
+                self.arp.set_params(&crate::arp::ArpParams {
+                    mode: crate::arp::ArpMode::from_index(value as usize),
                     ..self.arp.params().clone()
                 });
                 return;
             }
             ParamId::Arp(ArpParam::Range) => {
-                self.arp.set_params(&crate::patch::ArpParams {
+                self.arp.set_params(&crate::arp::ArpParams {
                     range: (value as u8).clamp(0, 2) + 1,
                     ..self.arp.params().clone()
                 });
                 return;
             }
             ParamId::Arp(ArpParam::Repeats) => {
-                self.arp.set_params(&crate::patch::ArpParams {
+                self.arp.set_params(&crate::arp::ArpParams {
                     repeats: (value as u8).clamp(0, 2) + 1,
                     ..self.arp.params().clone()
                 });
                 return;
             }
             ParamId::Arp(ArpParam::Relatch) => {
-                self.arp.set_params(&crate::patch::ArpParams {
+                self.arp.set_params(&crate::arp::ArpParams {
                     relatch: value >= 0.5,
                     ..self.arp.params().clone()
                 });
                 return;
             }
             ParamId::Arp(ArpParam::Hold) => {
-                self.arp.set_params(&crate::patch::ArpParams {
+                self.arp.set_params(&crate::arp::ArpParams {
                     hold: value >= 0.5,
                     ..self.arp.params().clone()
                 });
                 return;
             }
             ParamId::Arp(ArpParam::BeatSync) => {
-                self.arp.set_params(&crate::patch::ArpParams {
+                self.arp.set_params(&crate::arp::ArpParams {
                     beat_sync: value >= 0.5,
                     ..self.arp.params().clone()
                 });
@@ -852,11 +852,11 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
             ParamId::Arp(ArpParam::SustainMode) => {
                 let mode = match value as usize {
-                    0 => crate::patch::ArpSustainMode::ArpHold,
-                    2 => crate::patch::ArpSustainMode::ArpHoldMom,
-                    _ => crate::patch::ArpSustainMode::Sustain,
+                    0 => crate::arp::ArpSustainMode::ArpHold,
+                    2 => crate::arp::ArpSustainMode::ArpHoldMom,
+                    _ => crate::arp::ArpSustainMode::Sustain,
                 };
-                self.arp.set_params(&crate::patch::ArpParams {
+                self.arp.set_params(&crate::arp::ArpParams {
                     sustain_mode: mode,
                     ..self.arp.params().clone()
                 });
@@ -3633,7 +3633,7 @@ mod tests {
         ));
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Arp(ArpParam::Mode),
-            crate::patch::ArpMode::Assign.index() as f32,
+            crate::arp::ArpMode::Assign.index() as f32,
         ));
 
         // Simulate pressing C, then E, then G quickly
@@ -3709,7 +3709,7 @@ mod tests {
         ));
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Arp(ArpParam::Mode),
-            crate::patch::ArpMode::Up.index() as f32,
+            crate::arp::ArpMode::Up.index() as f32,
         ));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -3796,7 +3796,7 @@ mod tests {
         ));
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Arp(ArpParam::Mode),
-            crate::patch::ArpMode::Assign.index() as f32,
+            crate::arp::ArpMode::Assign.index() as f32,
         ));
 
         // Press C
@@ -3863,10 +3863,10 @@ mod tests {
         ));
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Arp(ArpParam::Mode),
-            crate::patch::ArpMode::Up.index() as f32,
+            crate::arp::ArpMode::Up.index() as f32,
         ));
         // ClockDivide is routed through SynthEngine, not set_param; call directly
-        voices.set_clock_division(crate::patch::ClockDivision::Sixteenth);
+        voices.set_clock_division(crate::tempo::ClockDivision::Sixteenth);
 
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -3925,7 +3925,7 @@ mod tests {
         ));
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Arp(ArpParam::Mode),
-            crate::patch::ArpMode::Up.index() as f32,
+            crate::arp::ArpMode::Up.index() as f32,
         ));
 
         voices.handle_control(ControlMessage::NoteOn {
@@ -3990,7 +3990,7 @@ mod tests {
         ));
         voices.handle_control(ControlMessage::edit_param(
             ParamId::Arp(ArpParam::Mode),
-            crate::patch::ArpMode::Up.index() as f32,
+            crate::arp::ArpMode::Up.index() as f32,
         ));
 
         voices.handle_control(ControlMessage::NoteOn {

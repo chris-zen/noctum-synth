@@ -1,7 +1,7 @@
 //! Host benchmark hooks for the private sequencer playback runtimes.
 
 use crate::{
-    patch::{ClockDivision, ModDestination},
+    patch::ModDestination,
     sequencer::{
         clock::StepClock,
         gated::{GatedEvent, GatedSequencer},
@@ -11,6 +11,7 @@ use crate::{
         },
         poly::{PolyEvent, PolySequencer},
     },
+    tempo::ClockDivision,
 };
 
 pub fn sequencer_runtime_sizes() -> [usize; 3] {

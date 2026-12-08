@@ -80,14 +80,18 @@ pub mod profiling;
 pub mod program;
 mod rate_adapter;
 pub mod sequencer;
+pub mod tempo;
 pub mod tuning;
 pub mod voice;
 
+pub use arp::{ArpMode, ArpParams, ArpSustainMode};
 pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
 #[cfg(feature = "engine-measured-rev2")]
 pub use dsp::{MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE};
-pub use dsp::{MeasuredBankId, MeasuredSupportStatus};
-pub use effects::{EffectModulation, Effects};
+pub use dsp::{
+    MeasuredBankId, MeasuredSupportStatus, oscillator::analog_oscillator::REV2_SHAPE_MOD_CENTER,
+};
+pub use effects::{EffectModulation, EffectParams, EffectType, Effects};
 pub use engine::{
     EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
 };
@@ -97,14 +101,13 @@ pub use param_id::{
 };
 pub use param_spec::{PARAM_COUNT, ParamGroup, ParamKind, ParamSpec, ParamUnit};
 pub use patch::{
-    AmplifierParams, ArpMode, ArpParams, ArpSustainMode, AuxEnvelopeParams, ChordMemory,
-    ClockDivision, DedicatedModSlot, DedicatedModSource, EffectParams, EffectType, FilterParams,
-    GlideMode, KeyMode, LFO_COUNT, LayerPatch, LfoParams, LfoSyncDivision,
+    AmplifierParams, AuxEnvelopeParams, ChordMemory, DedicatedModSlot, DedicatedModSource,
+    FilterParams, GlideMode, LFO_COUNT, LayerPatch, LfoParams, LfoSyncDivision,
     MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute, ModSource,
-    OscillatorPatch, PanModMode, PatchName, REV2_SHAPE_MOD_CENTER, UNISON_DETUNE_MAX_CENTS,
-    UnisonMode,
+    OscillatorPatch, PanModMode, PatchName, UNISON_DETUNE_MAX_CENTS, UnisonMode,
 };
 pub use patch_storage::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError};
+pub use pressed_keys::KeyMode;
 pub use profiling::{RenderProfiler, RenderStage};
 pub use program::{LayerId, LayerMode, LayerTarget, MAX_SPLIT_POINT, Patch};
 #[cfg(feature = "serde")]
@@ -114,6 +117,7 @@ pub use sequencer::model::{
     PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity, SequenceClear, SequenceUpdate,
     SequencerFeedback, SequencerRecordCommand, SequencerType,
 };
+pub use tempo::{ClockDivision, DEFAULT_TEMPO_BPM};
 pub use voice::{
     BLOCK_REGISTERS, PerformanceModulation, VOICES_PER_BLOCK, VoiceBlock, VoiceDriver,
     VoicesArrayOf, VoicesVecF32, glide_seconds,
@@ -292,5 +296,3 @@ const _: () = assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
 
 /// Default sample rate used when constructing DSP objects (44.1 kHz).
 pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;
-/// Default transport tempo used by clock-synchronized effects.
-pub const DEFAULT_TEMPO_BPM: f32 = 120.0;
