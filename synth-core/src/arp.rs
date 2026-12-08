@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     pressed_keys::PressedKeys,
-    sequencer::clock::{StepClock, StepClockEvent},
+    step_clock::{StepClock, StepClockEvent},
     tempo::ClockDivision,
 };
 

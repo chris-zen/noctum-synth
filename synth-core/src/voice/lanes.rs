@@ -165,7 +165,7 @@ impl Lanes {
     }
 
     /// Returns the current lifecycle gain for every lane.
-    pub(super) fn lifecycle_gains_array(&self) -> VoicesArrayOf<f32> {
+    pub(crate) fn lifecycle_gains_array(&self) -> VoicesArrayOf<f32> {
         self.lanes.map(|lane| lane.lifecycle_gain)
     }
 

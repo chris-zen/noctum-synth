@@ -8,7 +8,7 @@ use crate::{
     },
 };
 
-/// Voices processed together by one [`VoiceBlock`](crate::VoiceBlock).
+/// Voices processed together by one [`VoiceBlock`](crate::prophet_rev2::VoiceBlock).
 ///
 /// Eight, or 4 or 1 with the `voice-block-4` or `voice-block-1` feature (the
 /// Daisy builds, whose single block is the whole voice pool). Independent of the

@@ -1,7 +1,7 @@
 //! Generic, reusable signal-processing building blocks.
 //!
 //! Nothing in this module imports patch parameters, modulation destinations, or
-//! voice allocation — those live in [`crate::voice`] / [`crate::patch`].
+//! voice allocation — those live in the instrument modules.
 
 pub mod dc_blocker;
 pub mod envelope;

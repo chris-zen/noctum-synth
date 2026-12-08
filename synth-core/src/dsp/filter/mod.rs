@@ -1005,7 +1005,7 @@ mod tests {
         FilterType, LadderFilter, MIN_BASE_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
     };
     use crate::math::WideF32;
-    use crate::midi::prophet::{cutoff_raw_to_hz, key_track_from_raw};
+    use crate::prophet_rev2::units::{cutoff_raw_to_hz, key_track_from_raw};
     use crate::tuning::midi_to_hz;
 
     extern crate std;
@@ -2318,8 +2318,8 @@ mod tests {
     #[test]
     fn unity_key_track_zero_cutoff_maps_c4_to_c2() {
         let sr = 44100.0;
-        let cutoff = crate::midi::prophet::cutoff_raw_to_hz(0);
-        let key_track = crate::midi::prophet::key_track_from_raw(64);
+        let cutoff = crate::prophet_rev2::units::cutoff_raw_to_hz(0);
+        let key_track = crate::prophet_rev2::units::key_track_from_raw(64);
         let c2_hz = midi_to_hz(36);
         let pitch =
             estimate_self_oscillation_pitch_hz(cutoff, 60.0, key_track, default_tuning_cents(), sr);
@@ -2333,8 +2333,8 @@ mod tests {
     #[test]
     fn play_the_filter_recipe_tracks_played_intervals() {
         let sr = 44100.0;
-        let cutoff = crate::midi::prophet::cutoff_raw_to_hz(24);
-        let key_track = crate::midi::prophet::key_track_from_raw(64);
+        let cutoff = crate::prophet_rev2::units::cutoff_raw_to_hz(24);
+        let key_track = crate::prophet_rev2::units::key_track_from_raw(64);
         assert!((key_track - 1.0).abs() < f32::EPSILON);
 
         let c3 =

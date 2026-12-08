@@ -1,8 +1,8 @@
 //! Imported program dumps from external MIDI sources.
 
 use crate::{
-    Patch,
-    midi::{p08, rev2},
+    prophet_08,
+    prophet_rev2::{self, Patch},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -13,8 +13,8 @@ pub enum MidiProgramSource {
 
 #[derive(Debug, Clone)]
 pub enum ProgramData {
-    Rev2(rev2::ProgramData),
-    P08(p08::ProgramData),
+    Rev2(prophet_rev2::midi::ProgramData),
+    P08(prophet_08::midi::ProgramData),
 }
 
 impl ProgramData {
