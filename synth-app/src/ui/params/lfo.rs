@@ -1,8 +1,8 @@
 use eframe::egui;
 
 use synth_core::{
-    LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ParamId,
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
+    prophet_rev2::{LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ParamId},
 };
 
 use crate::{

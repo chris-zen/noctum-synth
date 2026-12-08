@@ -105,7 +105,7 @@ had maximum differences below `6.79e-6`.
 ## Example
 
 ```rust
-use synth_core::{FilterParam, ParamId, SynthEngine};
+use synth_core::prophet_rev2::{FilterParam, ParamId, SynthEngine};
 
 let sample_rate = 44_100.0;
 let mut engine = SynthEngine::new(sample_rate);

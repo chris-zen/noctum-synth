@@ -6,8 +6,11 @@
 ))]
 
 use synth_core::{
-    ControlMessage, EnvId, EnvParam, FilterParam, OscParam, OscSlot, ParamId, Rev2Param,
-    SourceParam, SynthEngine, VOICE_PACKS, VoiceParam,
+    VOICE_PACKS,
+    prophet_rev2::{
+        ControlMessage, EnvId, EnvParam, FilterParam, OscParam, OscSlot, ParamId, Rev2Param,
+        SourceParam, SynthEngine, VoiceParam,
+    },
 };
 
 type Engine = SynthEngine<VOICE_PACKS, 4096>;

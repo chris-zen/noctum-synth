@@ -4,8 +4,9 @@
 //! synthesizer voice: dual band-limited oscillators, sub oscillator, noise, a
 //! nonlinear ladder filter, three envelopes, and four LFOs. Sixteen voices are
 //! rendered in blocks of [`VOICES_PER_BLOCK`] voices (eight, or four or one on the
-//! Micro builds) held in SIMD registers, so each [`VoiceBlock`] processes several
-//! notes in parallel whatever the register width.
+//! Micro builds) held in SIMD registers, so each
+//! [`VoiceBlock`](prophet_rev2::VoiceBlock) processes several notes in parallel
+//! whatever the register width.
 //!
 //! DSP algorithms are based on *Designing Software Synthesizer Plugins in C++*
 //! by Will C. Pirkle, adapted to the Prophet Rev2 architecture and ported to
@@ -21,14 +22,15 @@
 //!                         └── layer targeting / note routing / topology
 //! ```
 //!
-//! Host applications send [`ControlMessage`] values (note events, MIDI
-//! controllers, and [`ParamId`] parameter updates). [`SynthEngine`] drains
-//! those messages and fills an output buffer each audio callback.
+//! Host applications send [`ControlMessage`](prophet_rev2::ControlMessage)
+//! values (note events, MIDI controllers, and [`ParamId`](prophet_rev2::ParamId)
+//! parameter updates). [`SynthEngine`](prophet_rev2::SynthEngine) drains those
+//! messages and fills an output buffer each audio callback.
 //!
 //! # Quick start
 //!
 //! ```
-//! use synth_core::{SynthEngine, VOICE_PACKS};
+//! use synth_core::{VOICE_PACKS, prophet_rev2::SynthEngine};
 //!
 //! let mut engine = SynthEngine::<VOICE_PACKS>::new(synth_core::DEFAULT_SAMPLE_RATE);
 //! engine.note_on(60, 1.0);
@@ -40,10 +42,11 @@
 //! # Modules
 //!
 //! - [`dsp`] — generic signal processing (oscillators, filter, envelopes, LFOs)
-//! - [`engine`] — top-level [`SynthEngine`] and master gain
-//! - [`midi`] — MIDI clock, program import, and instrument SysEx codecs
-//! - [`voice`] — layer allocation, shared voice storage, and per-block DSP chain
-//! - [`patch`] — parameter bundles and LFO destinations
+//! - [`midi`] — MIDI clock and import of instrument program dumps
+//! - [`voice`] — voice-block layout and per-lane note state
+//! - [`prophet_rev2`] — the Prophet Rev2: parameters, patch, MIDI mapping,
+//!   voice chain, layers and the top-level engine
+//! - [`prophet_08`] — Prophet '08 program import into a Rev2 patch
 
 #![no_std]
 #![cfg_attr(feature = "engine-measured-rev2", allow(long_running_const_eval))]
@@ -90,15 +93,12 @@ pub use dsp::{
 pub use effects::{EffectModulation, EffectParams, EffectType, Effects};
 pub use pressed_keys::KeyMode;
 pub use profiling::{RenderProfiler, RenderStage};
-// Temporary: the old root names, until the rest of the workspace imports
-// them from the instrument module.
-pub use prophet_rev2::*;
 pub use tempo::{ClockDivision, DEFAULT_TEMPO_BPM};
 pub use voice::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32};
 
 /// Total polyphonic voice count.
 pub const VOICE_COUNT: usize = 16;
-/// Number of [`VoiceBlock`] instances (`VOICE_COUNT / VOICES_PER_BLOCK`).
+/// Number of voice blocks (`VOICE_COUNT / VOICES_PER_BLOCK`).
 pub const VOICE_PACKS: usize = VOICE_COUNT / VOICES_PER_BLOCK;
 const _: () = assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
 

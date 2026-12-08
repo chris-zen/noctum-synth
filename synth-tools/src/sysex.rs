@@ -1,6 +1,6 @@
 //! SysEx message framing for host MIDI tools.
 
-use synth_core::midi::rev2::PROGRAM_DATA_SYSEX_LEN;
+use synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN;
 
 const SYSEX_START: u8 = 0xf0;
 const SYSEX_END: u8 = 0xf7;
@@ -97,9 +97,9 @@ impl<'a> Iterator for SysexMessages<'a> {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::{
+    use synth_core::prophet_rev2::{
         Patch,
-        midi::rev2::{PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode},
+        midi::{PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode},
     };
 
     use super::{SysexAssembler, iter_messages};

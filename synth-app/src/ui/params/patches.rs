@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::{LayerId, Patch};
+use synth_core::prophet_rev2::{LayerId, Patch};
 
 use crate::{
     engine::SynthEngineControl,

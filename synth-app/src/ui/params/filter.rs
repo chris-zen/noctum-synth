@@ -1,7 +1,6 @@
 use eframe::egui;
 
 use synth_core::{
-    EnvId, EnvParam, FilterParam, LayerPatch, ParamId,
     dsp::{
         FilterType,
         envelope::{
@@ -9,7 +8,10 @@ use synth_core::{
             DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
         },
     },
-    midi::prophet::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
+    prophet_rev2::{
+        EnvId, EnvParam, FilterParam, LayerPatch, ParamId,
+        units::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
+    },
 };
 
 use crate::{

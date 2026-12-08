@@ -32,7 +32,10 @@ use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use tokio_util::sync::CancellationToken;
 
-use synth_core::{LayerId, LayerMode, ModDestination, ModSource, dsp::FilterType};
+use synth_core::{
+    dsp::FilterType,
+    prophet_rev2::{LayerId, LayerMode, ModDestination, ModSource},
+};
 
 use crate::mcp::{
     ENDPOINT_PATH, McpSettings,
@@ -1364,8 +1367,8 @@ mod tests {
     use serde_json::{Value, json};
 
     use synth_core::{
-        LayerId, Patch,
         dsp::{FilterOversampling, FilterType},
+        prophet_rev2::{LayerId, Patch},
     };
 
     use crate::{

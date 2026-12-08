@@ -1,6 +1,6 @@
 //! Prophet Rev2 bank selection parsing for bulk SysEx retrieve.
 
-use synth_core::midi::rev2::program::MAX_BANK;
+use synth_core::prophet_rev2::midi::program::MAX_BANK;
 
 const PROGRAMS_PER_BANK: u8 = 128;
 

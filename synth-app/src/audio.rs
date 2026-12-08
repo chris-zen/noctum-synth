@@ -20,9 +20,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use synth_core::{
-    ControlMessage, SynthEngineWithMemory, VOICE_PACKS,
+    VOICE_PACKS,
     dsp::{FilterOversampling, FilterType},
     midi::clock::MidiClockStatus,
+    prophet_rev2::{ControlMessage, SynthEngineWithMemory},
 };
 
 /// How long to wait for `cpal` to switch the device sample rate and build a
@@ -1090,7 +1091,7 @@ struct Renderer {
     channels: usize,
     output_pair: (usize, usize),
     last_midi_clock_status: MidiClockStatus,
-    last_layer_playback_status: synth_core::LayerPlaybackStatus,
+    last_layer_playback_status: synth_core::prophet_rev2::LayerPlaybackStatus,
     last_sequencer_playback: [SequencerPlaybackStatus; 2],
     analysis_frame_position: u64,
 }
@@ -1234,9 +1235,12 @@ impl Renderer {
             self.last_layer_playback_status = layer_playback_status;
         }
 
-        for (index, layer) in [synth_core::LayerId::A, synth_core::LayerId::B]
-            .into_iter()
-            .enumerate()
+        for (index, layer) in [
+            synth_core::prophet_rev2::LayerId::A,
+            synth_core::prophet_rev2::LayerId::B,
+        ]
+        .into_iter()
+        .enumerate()
         {
             let status = SequencerPlaybackStatus {
                 running: self.engine.sequencer_running(layer),

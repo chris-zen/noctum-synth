@@ -8,9 +8,12 @@ use std::time::Instant;
 
 use serde::Serialize;
 use synth_core::{
-    EnvId, EnvParam, GlideMode, MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, OscParam, OscSlot,
-    ParamId, Rev2Param, SourceEngineKind, SynthEngineWithMemory, VOICE_PACKS, VoiceParam,
+    MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, VOICE_PACKS,
     dsp::{FilterType, MeasuredBank, Waveform},
+    prophet_rev2::{
+        EnvId, EnvParam, GlideMode, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
+        SynthEngineWithMemory, VoiceParam,
+    },
 };
 use synth_research::{
     OscillatorResearchModel, ResearchEvent, ResearchModelId, ResearchRegistry, ResearchRenderCase,

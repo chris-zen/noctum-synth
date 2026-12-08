@@ -5,9 +5,9 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use synth_core::dsp::{FilterOversampling, FilterType};
-use synth_core::midi::rev2::{PROGRAM_DATA_SYSEX_LEN, decode};
 use synth_core::profiling::RenderStage;
-use synth_core::{
+use synth_core::prophet_rev2::midi::{PROGRAM_DATA_SYSEX_LEN, decode};
+use synth_core::prophet_rev2::{
 	ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, OscParam, OscSlot, ParamId,
 };
 
@@ -226,7 +226,7 @@ fn note_on_chord(engine: &mut BenchEngine) {
 
 fn measure_patch_transition(
 	engine: &mut BenchEngine,
-	patch: &synth_core::Patch,
+	patch: &synth_core::prophet_rev2::Patch,
 	output: &mut [f32],
 	block_budget_ns: u32,
 ) -> RawTiming {
@@ -245,7 +245,7 @@ fn measure_patch_transition(
 
 fn measure_control_stress(
 	engine: &mut BenchEngine,
-	patch: &synth_core::LayerPatch,
+	patch: &synth_core::prophet_rev2::LayerPatch,
 	output: &mut [f32],
 	block_budget_ns: u32,
 	blocks: usize,
@@ -316,7 +316,7 @@ fn measure_mode_transitions(
 }
 
 fn profile_patch(
-	patch: &synth_core::Patch,
+	patch: &synth_core::prophet_rev2::Patch,
 	frames: u32,
 	block_budget_ns: u32,
 	warmup: usize,
@@ -503,7 +503,11 @@ impl Summary {
 		}
 	}
 
-	fn observe_features(&mut self, patch: &synth_core::LayerPatch, timing: &RawTiming) {
+	fn observe_features(
+		&mut self,
+		patch: &synth_core::prophet_rev2::LayerPatch,
+		timing: &RawTiming,
+	) {
 		self.effects[usize::from(patch.effects.enabled)].observe(timing);
 		self.dual_osc[usize::from(patch.osc2.enabled)].observe(timing);
 	}

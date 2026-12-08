@@ -1,8 +1,8 @@
 //! Pure MIDI-to-engine control translation shared by firmware and host tests.
 
 use synth_core::{
-    ControlMessage,
-    midi::{clock::MidiRealtimeEvent, rev2},
+    midi::clock::MidiRealtimeEvent,
+    prophet_rev2::{ControlMessage, midi as rev2},
 };
 use wmidi::MidiMessage;
 
@@ -111,9 +111,9 @@ pub fn message_to_controls(
                     emit(ControlMessage::SequencerRecord {
                         target,
                         command: if recording {
-                            synth_core::SequencerRecordCommand::Start
+                            synth_core::prophet_rev2::SequencerRecordCommand::Start
                         } else {
-                            synth_core::SequencerRecordCommand::Stop
+                            synth_core::prophet_rev2::SequencerRecordCommand::Stop
                         },
                     })
                 }
@@ -129,8 +129,8 @@ pub fn message_to_controls(
 
 #[cfg(test)]
 mod tests {
-    use synth_core::midi::rev2;
-    use synth_core::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId};
+    use synth_core::prophet_rev2::midi as rev2;
+    use synth_core::prophet_rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId};
     use wmidi::MidiMessage;
 
     use super::{message_to_control, message_to_controls};

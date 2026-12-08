@@ -9,9 +9,11 @@ use std::collections::BTreeSet;
 use serde_json::{Map, Value, json};
 
 use synth_core::{
-    LayerId, LayerMode, LayerPatch, LayerTarget, ModDestination, ModRoute, ModSource, Patch,
-    PatchName, SequenceClear,
     dsp::{FilterOversampling, FilterType},
+    prophet_rev2::{
+        LayerId, LayerMode, LayerPatch, LayerTarget, ModDestination, ModRoute, ModSource, Patch,
+        PatchName, SequenceClear,
+    },
 };
 
 use crate::{
@@ -95,7 +97,7 @@ pub fn handle(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String> {
 fn get_patch(
     ctx: &McpContext<'_>,
     layer: Option<LayerChoice>,
-    groups: Option<&[synth_core::ParamGroup]>,
+    groups: Option<&[synth_core::prophet_rev2::ParamGroup]>,
 ) -> Value {
     let layers = match layer {
         Some(choice) => vec![choice.resolve(*ctx.edit_layer)],
@@ -120,7 +122,7 @@ fn get_patch(
 fn set_params(
     ctx: &mut McpContext<'_>,
     layer: LayerChoice,
-    values: &[(synth_core::ParamId, f32)],
+    values: &[(synth_core::prophet_rev2::ParamId, f32)],
 ) -> Value {
     let layer = layer.resolve(*ctx.edit_layer);
     let bulk = values.len() >= BULK_EDIT_THRESHOLD;
@@ -444,7 +446,7 @@ fn patch_summary(ctx: &McpContext<'_>) -> Value {
 fn tempo_json(layer: &LayerPatch) -> Value {
     json!({
         "bpm": layer.bpm,
-        "clock_divide": synth_core::ParamId::Global(synth_core::GlobalParam::ClockDivide)
+        "clock_divide": synth_core::prophet_rev2::ParamId::Global(synth_core::prophet_rev2::GlobalParam::ClockDivide)
             .spec()
             .choice_label(layer.clock_divide.index()),
     })
@@ -539,9 +541,11 @@ mod tests {
     use serde_json::json;
 
     use synth_core::{
-        ArpParam, FilterParam, LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId,
-        Patch, PolyNote,
         dsp::{FilterOversampling, FilterType},
+        prophet_rev2::{
+            ArpParam, FilterParam, LayerId, LayerMode, ModDestination, ModRoute, ModSource,
+            ParamId, Patch, PolyNote,
+        },
     };
 
     use crate::{

@@ -12,7 +12,7 @@ rate, submit control messages, and render into a buffer from the audio thread.
 ## Minimal host
 
 ```rust,ignore
-use synth_core::{FilterParam, ParamId, SynthEngine};
+use synth_core::prophet_rev2::{FilterParam, ParamId, SynthEngine};
 
 let mut engine = SynthEngine::new(48_000.0);
 engine.set_param(ParamId::Filter(FilterParam::Cutoff), 4_000.0);
@@ -45,7 +45,7 @@ whose length is a whole number of frames; any incomplete tail is ignored.
 use targeted control messages for live edits:
 
 ```rust,ignore
-use synth_core::{
+use synth_core::prophet_rev2::{
     ControlMessage, FilterParam, LayerId, LayerTarget, ParamId, Patch, SynthEngine,
 };
 

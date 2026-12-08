@@ -8,9 +8,12 @@ use rustfft::FftPlanner;
 use rustfft::num_complex::Complex32;
 
 use synth_core::{
-    ControlMessage, LayerId, LayerMode, Patch, SynthEngineWithMemory, VOICE_PACKS,
+    VOICE_PACKS,
     dsp::{FilterOversampling, FilterType},
-    midi::rev2::{PROGRAM_DATA_SYSEX_LEN, decode},
+    prophet_rev2::{
+        ControlMessage, LayerId, LayerMode, Patch, SynthEngineWithMemory,
+        midi::{PROGRAM_DATA_SYSEX_LEN, decode},
+    },
 };
 
 const SAMPLE_RATE: f32 = 48_000.0;

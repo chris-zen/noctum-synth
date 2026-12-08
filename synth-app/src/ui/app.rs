@@ -8,8 +8,9 @@ use eframe::egui;
 use parking_lot::Mutex;
 
 use synth_core::{
-    LayerId, LayerTarget, MeasuredBankId, Patch, SequencerFeedback, SourceEngineKind,
+    MeasuredBankId,
     dsp::{BandlimitingMethod, FilterType},
+    prophet_rev2::{LayerId, LayerTarget, Patch, SequencerFeedback, SourceEngineKind},
 };
 
 use crate::{

@@ -65,7 +65,7 @@ Text protocols and agents (such as the synth-app MCP server) address
 parameters by key. The `LayerPatch` conversion helpers stay the authoritative
 mapping from stored typed values to message values.
 
-The shared `midi::rev2` module translates Sequential Rev2 CC and NRPN messages
+The shared `prophet_rev2::midi` module translates Sequential Rev2 CC and NRPN messages
 to this host address space, encodes parameter changes back to NRPN sequences,
 maps global clock mode NRPN 4099, and converts Program Edit Buffer SysEx
 messages to and from `Patch`. SysEx packing and layer-address conversion remain
@@ -89,8 +89,8 @@ so Layer B, mode, and split point are not lost.
 
 ```rust,ignore
 fn render_callback(
-    engine: &mut synth_core::SynthEngine,
-    pending: impl Iterator<Item = synth_core::ControlMessage>,
+    engine: &mut synth_core::prophet_rev2::SynthEngine,
+    pending: impl Iterator<Item = synth_core::prophet_rev2::ControlMessage>,
     output: &mut [f32],
     channels: usize,
 ) {

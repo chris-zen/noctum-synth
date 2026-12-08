@@ -11,9 +11,12 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use synth_core::{
-    LayerId, LayerMode, MeasuredBankId, ModDestination, ModRoute, ModSource, ParamGroup, ParamId,
-    Patch, SourceEngineKind,
+    MeasuredBankId,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
+    prophet_rev2::{
+        LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamGroup, ParamId, Patch,
+        SourceEngineKind,
+    },
 };
 
 use crate::mcp::sequence::SequenceEdit;

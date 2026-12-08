@@ -6,9 +6,11 @@
 //! slop, sample-and-hold); those are compared statistically, not tightly.
 
 use synth_core::{
-    AmpParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam, LfoParam,
-    LfoSlot, ModDestination, OscParam, OscSlot, ParamId, Rev2Param, SynthEngine, VOICE_PACKS,
-    VoiceParam,
+    VOICE_PACKS,
+    prophet_rev2::{
+        AmpParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam, LfoParam,
+        LfoSlot, ModDestination, OscParam, OscSlot, ParamId, Rev2Param, SynthEngine, VoiceParam,
+    },
 };
 
 use crate::metrics::SAMPLE_RATE;

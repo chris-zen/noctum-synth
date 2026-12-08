@@ -17,12 +17,15 @@ use noctum_micro::{
 #[cfg(feature = "audio-profiling")]
 use synth_core::profiling::RenderStage;
 use synth_core::{
-    AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
-    EnvParam, FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
-    ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
-    Rev2Param, SynthEngineWithMemory, VoiceParam,
+    EffectType,
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
+    prophet_rev2::{
+        AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam,
+        FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+        ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
+        Rev2Param, SynthEngineWithMemory, VoiceParam,
+    },
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;

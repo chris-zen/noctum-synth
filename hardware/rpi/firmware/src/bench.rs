@@ -4,7 +4,7 @@ use std::io::{self, Write};
 use std::time::Instant;
 
 use synth_core::profiling::RenderStage;
-use synth_core::{SynthEngineWithMemory, VOICE_PACKS};
+use synth_core::{VOICE_PACKS, prophet_rev2::SynthEngineWithMemory};
 
 use crate::profiling::{AudioProfiler, Snapshot};
 

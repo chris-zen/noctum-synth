@@ -1,14 +1,14 @@
 //! Official Sequential Prophet '08 factory-bank regressions.
 
 use synth_core::{
-    ClockDivision, GatedDestination, GatedSequencerMode, GatedStep, GlideMode, KeyMode, LayerPatch,
-    PanModMode, SequencerType, UnisonMode,
-    midi::{
-        p08::{
-            PROGRAM_DATA_SYSEX_LEN, decode,
-            program::{PROGRAM_DATA_LEN, PROGRAM_PACKED_LEN},
-        },
-        prophet::unpack_program_data,
+    ClockDivision, KeyMode,
+    prophet_08::midi::{
+        PROGRAM_DATA_SYSEX_LEN, decode,
+        program::{PROGRAM_DATA_LEN, PROGRAM_PACKED_LEN},
+    },
+    prophet_rev2::{
+        GatedDestination, GatedSequencerMode, GatedStep, GlideMode, LayerPatch, PanModMode,
+        SequencerType, UnisonMode, units::unpack_program_data,
     },
 };
 

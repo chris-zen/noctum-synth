@@ -2,10 +2,14 @@ use eframe::egui;
 use egui_knob::{Knob, KnobStyle};
 
 use synth_core::{
-    ParamId, REV2_SHAPE_MOD_CENTER,
-    midi::prophet::{
-        FILTER_CUTOFF_A4_RAW, FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX, SHAPE_MOD_RAW_MAX,
-        SHAPE_MOD_SCALE, cutoff_hz_to_raw, cutoff_raw_to_hz, key_track_from_raw, key_track_to_raw,
+    REV2_SHAPE_MOD_CENTER,
+    prophet_rev2::{
+        ParamId,
+        units::{
+            FILTER_CUTOFF_A4_RAW, FILTER_CUTOFF_RAW_MAX, FILTER_KEY_TRACK_RAW_MAX,
+            SHAPE_MOD_RAW_MAX, SHAPE_MOD_SCALE, cutoff_hz_to_raw, cutoff_raw_to_hz,
+            key_track_from_raw, key_track_to_raw,
+        },
     },
 };
 
@@ -995,7 +999,7 @@ fn knob_value_edit(
 mod tests {
     use super::*;
     use crate::engine::create_synth_engine_bridge;
-    use synth_core::{EnvId, EnvParam, LfoParam, LfoSlot, OscParam, OscSlot};
+    use synth_core::prophet_rev2::{EnvId, EnvParam, LfoParam, LfoSlot, OscParam, OscSlot};
 
     #[test]
     fn note_readouts_under_the_knobs() {
@@ -1035,7 +1039,7 @@ mod tests {
                 ui,
                 "Attack",
                 &mut envelope,
-                0.0005..=synth_core::midi::prophet::ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
+                0.0005..=synth_core::prophet_rev2::units::ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                 0.0005,
                 ParamId::Env(EnvId::Filter, EnvParam::Attack),
                 &bridge.control,

@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value, json};
 
-use synth_core::{
+use synth_core::prophet_rev2::{
     DedicatedModSource, LayerPatch, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModRoute,
     ModSource, ParamGroup, ParamId, ParamKind, ParamSpec,
 };
@@ -339,7 +339,7 @@ fn unknown_param_message(key: &str) -> String {
 mod tests {
     use serde_json::{Map, Value, json};
 
-    use synth_core::{
+    use synth_core::prophet_rev2::{
         ArpParam, DedicatedModSource, FilterParam, LayerPatch, ModDestination, ModRoute, ModSource,
         ParamGroup, ParamId,
     };

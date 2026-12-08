@@ -12,13 +12,14 @@ use std::{
 use wmidi::MidiMessage;
 
 use synth_core::{
-    AmpParam, GlobalParam, LayerId, LayerMode, LayerTarget, ModDestination, ModRoute, ModSource,
-    ModulationParam, ParamId, Patch, SequenceClear, SequenceUpdate,
     midi::{
         clock::{MidiClockMode, MidiRealtimeEvent},
-        p08,
         program::ProgramData,
-        rev2,
+    },
+    prophet_08::midi as p08,
+    prophet_rev2::{
+        AmpParam, GlobalParam, LayerId, LayerMode, LayerTarget, ModDestination, ModRoute,
+        ModSource, ModulationParam, ParamId, Patch, SequenceClear, SequenceUpdate, midi as rev2,
     },
 };
 
@@ -592,10 +593,12 @@ impl MidiOutputHandle {
         if let Some(patch) = state.desired_patch.as_mut() {
             match section {
                 SequenceClear::Gated => {
-                    patch.layer_mut(layer).sequence.gated = synth_core::GatedSequence::default();
+                    patch.layer_mut(layer).sequence.gated =
+                        synth_core::prophet_rev2::GatedSequence::default();
                 }
                 SequenceClear::Polyphonic => {
-                    patch.layer_mut(layer).sequence.poly = synth_core::PolySequence::default();
+                    patch.layer_mut(layer).sequence.poly =
+                        synth_core::prophet_rev2::PolySequence::default();
                 }
             }
         }
@@ -1191,7 +1194,9 @@ fn send_changed_nrpn_messages(
 mod tests {
     use super::*;
     use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
-    use synth_core::{ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, SequenceUpdate};
+    use synth_core::prophet_rev2::{
+        ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, SequenceUpdate,
+    };
 
     fn handle_midi(
         message: &[u8],
@@ -1471,7 +1476,7 @@ mod tests {
         assert_eq!(cached.layer_a.filter.resonance, 0.25);
         assert_eq!(
             cached.layer_b.amplifier.pan_mod_mode,
-            synth_core::PanModMode::Fixed
+            synth_core::prophet_rev2::PanModMode::Fixed
         );
     }
 
@@ -1487,7 +1492,7 @@ mod tests {
         output.send_sequencer_recording(LayerId::B, true);
         output.send_sequence(
             LayerId::B,
-            SequenceUpdate::Type(synth_core::SequencerType::Gated),
+            SequenceUpdate::Type(synth_core::prophet_rev2::SequencerType::Gated),
         );
 
         let state = output.state.lock();
@@ -1497,7 +1502,7 @@ mod tests {
         assert_eq!(state.selected_layer, LayerId::B);
         assert_eq!(
             cached.layer_b.sequence.sequencer_type,
-            synth_core::SequencerType::Gated
+            synth_core::prophet_rev2::SequencerType::Gated
         );
     }
 
@@ -1627,16 +1632,19 @@ mod tests {
     fn inbound_edit_buffer_updates_engine_and_ui_path() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
         let mut program = Patch {
-            mode: synth_core::LayerMode::Stack,
+            mode: synth_core::prophet_rev2::LayerMode::Stack,
             ..Default::default()
         };
         program.layer_a.filter.resonance = 1.0;
         program.layer_b.filter.resonance = 0.5;
-        program.layer_a.sequence.sequencer_type = synth_core::SequencerType::Polyphonic;
-        program.layer_a.sequence.gated.tracks[0].steps[0] = synth_core::GatedStep::Value(125);
-        program.layer_a.sequence.poly.steps[0].lanes[0].note = synth_core::PolyNote::Tie;
+        program.layer_a.sequence.sequencer_type =
+            synth_core::prophet_rev2::SequencerType::Polyphonic;
+        program.layer_a.sequence.gated.tracks[0].steps[0] =
+            synth_core::prophet_rev2::GatedStep::Value(125);
+        program.layer_a.sequence.poly.steps[0].lanes[0].note =
+            synth_core::prophet_rev2::PolyNote::Tie;
         program.layer_a.sequence.poly.steps[0].lanes[0].velocity =
-            synth_core::PolyVelocity::Velocity(127);
+            synth_core::prophet_rev2::PolyVelocity::Velocity(127);
         let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         rev2::encode::program_edit_buffer(&program, &mut message).unwrap();
         let mut decoder = rev2::ControllerDecoder::default();
@@ -1645,10 +1653,10 @@ mod tests {
         assert!(matches!(
             audio.control.0.pop(),
             Ok(AudioCommand::Program(patch))
-                if patch.mode == synth_core::LayerMode::Stack
+                if patch.mode == synth_core::prophet_rev2::LayerMode::Stack
                     && (patch.layer_b.filter.resonance - 0.5).abs() < 0.01
                     && patch.layer_a.sequence.poly.steps[0].lanes[0].note
-                        == synth_core::PolyNote::Tie
+                        == synth_core::prophet_rev2::PolyNote::Tie
         ));
         let mut ui_program = None;
         bridge.view.drain_midi_ui_updates(|update| {
@@ -1659,13 +1667,13 @@ mod tests {
         let ui_program = ui_program.expect("program UI update");
         assert_eq!(
             ui_program.layer_a.sequence.gated.tracks[0].steps[0],
-            synth_core::GatedStep::Value(125)
+            synth_core::prophet_rev2::GatedStep::Value(125)
         );
         assert_eq!(
             ui_program.layer_a.sequence.poly.steps[0].lanes[0].velocity,
-            synth_core::PolyVelocity::Velocity(127)
+            synth_core::prophet_rev2::PolyVelocity::Velocity(127)
         );
-        assert_eq!(ui_program.mode, synth_core::LayerMode::Stack);
+        assert_eq!(ui_program.mode, synth_core::prophet_rev2::LayerMode::Stack);
         assert!((ui_program.layer_a.filter.resonance - 1.0).abs() < 0.01);
         assert!((ui_program.layer_b.filter.resonance - 0.5).abs() < 0.01);
     }

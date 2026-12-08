@@ -4,10 +4,13 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use synth_core::{
-    ClockDivision, ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, LayerId,
-    LayerMode, LayerTarget, ModDestination, Patch, PolyLaneStep, PolyNote, PolyVelocity,
-    SequencerType, SynthEngineWithMemory, VOICE_PACKS, dsp::FilterOversampling,
-    sequencer::model::SequencerTransportCommand,
+    ClockDivision, VOICE_PACKS,
+    dsp::FilterOversampling,
+    prophet_rev2::{
+        ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode,
+        LayerTarget, ModDestination, Patch, PolyLaneStep, PolyNote, PolyVelocity, SequencerType,
+        SynthEngineWithMemory, sequencer::model::SequencerTransportCommand,
+    },
 };
 
 const SAMPLE_RATE: f32 = 48_000.0;
@@ -131,18 +134,18 @@ fn active_layers(case: Case) -> &'static [LayerId] {
     }
 }
 
-fn configure_stored_gated_slew(layer: &mut synth_core::LayerPatch) {
+fn configure_stored_gated_slew(layer: &mut synth_core::prophet_rev2::LayerPatch) {
     layer.sequence.sequencer_type = SequencerType::Polyphonic;
     configure_gated_payload(layer, true);
 }
 
-fn configure_gated(layer: &mut synth_core::LayerPatch, slew: bool) {
+fn configure_gated(layer: &mut synth_core::prophet_rev2::LayerPatch, slew: bool) {
     layer.sequence.sequencer_type = SequencerType::Gated;
     layer.sequence.gated_mode = GatedSequencerMode::NoGate;
     configure_gated_payload(layer, slew);
 }
 
-fn configure_gated_payload(layer: &mut synth_core::LayerPatch, slew: bool) {
+fn configure_gated_payload(layer: &mut synth_core::prophet_rev2::LayerPatch, slew: bool) {
     layer.sequence.gated.tracks[0].destination =
         GatedDestination::Modulation(ModDestination::Osc1Frequency);
     layer.sequence.gated.tracks[1].destination = if slew {
@@ -157,7 +160,7 @@ fn configure_gated_payload(layer: &mut synth_core::LayerPatch, slew: bool) {
     }
 }
 
-fn configure_poly(layer: &mut synth_core::LayerPatch, lanes: usize) {
+fn configure_poly(layer: &mut synth_core::prophet_rev2::LayerPatch, lanes: usize) {
     layer.sequence.sequencer_type = SequencerType::Polyphonic;
     for step in 0..64 {
         for lane in 0..lanes {

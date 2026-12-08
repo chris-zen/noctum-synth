@@ -8,7 +8,7 @@ pub mod task;
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use synth_core::Patch;
+use synth_core::prophet_rev2::Patch;
 
 pub const STORAGE_QUEUE_CAPACITY: usize = 8;
 
@@ -31,7 +31,7 @@ pub fn init(
     resources: embassy_daisy::qspi::QspiFlashResources,
 ) -> (
     store::ProgramStore<embassy_daisy::qspi::QspiFlash>,
-    synth_core::Patch,
+    synth_core::prophet_rev2::Patch,
     u8,
 ) {
     let mut qspi = QspiFlash::new(resources);
@@ -75,7 +75,7 @@ pub fn init(
                 last_bank,
                 last_program
             );
-            synth_core::Patch::default()
+            synth_core::prophet_rev2::Patch::default()
         }
     };
     (program_store, initial_patch, last_bank)

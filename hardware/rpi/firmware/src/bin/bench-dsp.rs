@@ -3,10 +3,13 @@ use std::time::Instant;
 
 use synth_core::dsp::{FilterOversampling, FilterType, Waveform};
 use synth_core::{
-	AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
-	EnvParam, FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
-	ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
-	Rev2Param, VoiceParam,
+	EffectType,
+	prophet_rev2::{
+		AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam,
+		FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+		ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
+		Rev2Param, VoiceParam,
+	},
 };
 use synth_rpi::bench::{
 	budget_ns, flush_stdout, measured_blocks, measure_profiled, measure_uninstrumented,

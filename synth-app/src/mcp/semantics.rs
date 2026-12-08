@@ -9,12 +9,15 @@
 use serde_json::{Value, json};
 
 use synth_core::{
-    EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam,
-    LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId,
-    Rev2Param, SequencerParam,
+    EffectType,
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, filter::SELF_OSC_RESONANCE_START},
-    midi::prophet::{LFO_OSC_FREQ_SEMITONES_AT_FULL, MATRIX_OSC_FREQ_SEMITONES_AT_FULL},
-    sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
+    prophet_rev2::{
+        EffectParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam, LfoParam,
+        LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
+        SequencerParam,
+        sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
+        units::{LFO_OSC_FREQ_SEMITONES_AT_FULL, MATRIX_OSC_FREQ_SEMITONES_AT_FULL},
+    },
 };
 
 use crate::mcp::{notes::note_name, params::display_value};
@@ -645,7 +648,7 @@ fn round3(value: f32) -> f64 {
 mod tests {
     use serde_json::Value;
 
-    use synth_core::{ModDestination, ModSource};
+    use synth_core::prophet_rev2::{ModDestination, ModSource};
 
     use crate::mcp::semantics::{SEMANTICS_GUIDE, SEMANTICS_VERSION, semantics};
 

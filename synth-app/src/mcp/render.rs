@@ -7,7 +7,8 @@
 use std::path::PathBuf;
 
 use synth_core::{
-    ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory, VOICE_PACKS,
+    VOICE_PACKS,
+    prophet_rev2::{ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory},
 };
 
 use crate::{config::config_dir, mcp::bridge::RenderSnapshot};
@@ -247,8 +248,9 @@ fn audible_layers(mode: LayerMode, edit_layer: LayerId) -> Vec<LayerId> {
 #[cfg(test)]
 mod tests {
     use synth_core::{
-        EnvId, EnvParam, LayerId, MeasuredBankId, ParamId, Patch, SourceEngineKind,
+        MeasuredBankId,
         dsp::{BandlimitingMethod, FilterOversampling, FilterType},
+        prophet_rev2::{EnvId, EnvParam, LayerId, ParamId, Patch, SourceEngineKind},
     };
 
     use crate::mcp::{

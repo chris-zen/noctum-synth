@@ -4,9 +4,10 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use synth_core::{
-    MeasuredBankId, SourceEngineKind,
+    MeasuredBankId,
     dsp::{FilterOversampling, FilterType},
     midi::clock::{MidiClockMode, MidiTransportState},
+    prophet_rev2::SourceEngineKind,
 };
 
 use crate::{

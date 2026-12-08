@@ -2,7 +2,7 @@
 
 #[cfg(feature = "audio-profiling")]
 use synth_core::RenderStage;
-use synth_core::{ModRoute, ModulationParam, ParamId};
+use synth_core::prophet_rev2::{ModRoute, ModulationParam, ParamId};
 
 #[derive(Clone, Copy)]
 #[cfg_attr(
@@ -176,7 +176,7 @@ mod enabled {
     use embassy_sync::channel::Channel;
     #[cfg(feature = "audio-profiling")]
     use synth_core::RenderStage;
-    use synth_core::{ModRoute, ModulationParam};
+    use synth_core::prophet_rev2::{ModRoute, ModulationParam};
 
     use crate::diagnostics::Event;
 

@@ -4,7 +4,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use heapless::Deque;
 
-use synth_core::{ControlMessage, LayerTarget, SequenceUpdate};
+use synth_core::prophet_rev2::{ControlMessage, LayerTarget, SequenceUpdate};
 
 // Keep this small so the bounded in-place scan spends negligible time in its
 // critical section even under an NRPN flood.
@@ -233,7 +233,7 @@ fn is_topology_control(command: &ControlMessage) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::{
+    use synth_core::prophet_rev2::{
         ControlMessage, FilterParam, GatedStep, LayerId, LayerMode, LayerTarget, ModDestination,
         ModRoute, ModSource, ModulationParam, ParamId, SequenceUpdate,
     };

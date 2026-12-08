@@ -8,7 +8,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use synth_core::{
+use synth_core::prophet_rev2::{
     GatedDestination, GatedSequence, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence,
     ModDestination, ParamId, PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity,
     SequenceUpdate, SequencerParam, SequencerType,
@@ -385,7 +385,7 @@ fn gated_track_json(index: usize, track: &GatedTrack) -> Value {
 mod tests {
     use serde_json::json;
 
-    use synth_core::{
+    use synth_core::prophet_rev2::{
         GatedDestination, GatedSequencerMode, GatedStep, LayerSequence, ModDestination, PolyNote,
         PolyVelocity, SequenceUpdate, SequencerType,
     };

@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use alsa::pcm::{Access, Format, HwParams, State, PCM};
 use alsa::{Direction, ValueOr};
-use synth_core::{ControlMessage, SynthEngineWithMemory, VOICE_PACKS};
+use synth_core::{VOICE_PACKS, prophet_rev2::{ControlMessage, SynthEngineWithMemory}};
 
 mod midi;
 

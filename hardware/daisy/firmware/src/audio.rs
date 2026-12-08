@@ -13,7 +13,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use heapless::Deque;
 
-use synth_core::{
+use synth_core::prophet_rev2::{
     ControlMessage, LayerId, LayerMode, Patch, SequencerFeedback, SynthEngineWithMemory,
 };
 #[cfg(feature = "audio-profiling")]

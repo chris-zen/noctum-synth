@@ -4,8 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use synth_core::PatchFile;
-use synth_core::midi::rev2;
+use synth_core::prophet_rev2::PatchFile;
+use synth_core::prophet_rev2::midi as rev2;
 use synth_tools::sysex::iter_messages;
 
 fn main() -> ExitCode {

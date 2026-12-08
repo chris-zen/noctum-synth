@@ -1,6 +1,8 @@
 use eframe::egui;
 
-use synth_core::{DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource};
+use synth_core::prophet_rev2::{
+    DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource,
+};
 
 use crate::{
     engine::SynthEngineControl,

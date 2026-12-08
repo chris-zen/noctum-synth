@@ -1,14 +1,15 @@
 //! Official Sequential Rev2 factory-bank regressions.
 
 use synth_core::{
-    ControlMessage, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, Patch,
-    PolyVelocity, SynthEngineWithMemory, VOICE_PACKS,
-    midi::{
-        prophet::unpack_program_data,
-        rev2::{
+    VOICE_PACKS,
+    prophet_rev2::{
+        ControlMessage, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, Patch,
+        PolyVelocity, SynthEngineWithMemory,
+        midi::{
             PROGRAM_DATA_LEN, PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN,
             PROGRAM_PACKED_LEN, decode, encode,
         },
+        units::unpack_program_data,
     },
 };
 

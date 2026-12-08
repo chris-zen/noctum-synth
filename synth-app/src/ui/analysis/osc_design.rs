@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 use synth_core::{
-    MeasuredBankId, MeasuredSupportStatus, OscillatorPreview, SourceEngineKind,
+    MeasuredBankId, MeasuredSupportStatus,
     dsp::{BandlimitingMethod, Waveform},
+    prophet_rev2::{OscillatorPreview, SourceEngineKind},
 };
 
 use crate::{

@@ -1,8 +1,8 @@
 //! Official Rev2 factory programs round-tripped through patch storage.
 
-use synth_core::{
+use synth_core::prophet_rev2::{
     LayerPatch,
-    midi::rev2::{PROGRAM_DATA_SYSEX_LEN, decode},
+    midi::{PROGRAM_DATA_SYSEX_LEN, decode},
     patch_storage::{PATCH_RECORD_SIZE, PatchRecord},
 };
 

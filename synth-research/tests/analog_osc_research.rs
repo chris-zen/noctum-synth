@@ -1,9 +1,12 @@
 use std::sync::OnceLock;
 
 use synth_core::{
-    EnvId, EnvParam, MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, OscParam, OscSlot, ParamId,
-    REV2_SHAPE_MOD_CENTER, Rev2Param, SourceEngineKind, SynthEngineWithMemory,
+    MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, REV2_SHAPE_MOD_CENTER,
     dsp::{FilterType, MeasuredBank, Waveform},
+    prophet_rev2::{
+        EnvId, EnvParam, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
+        SynthEngineWithMemory,
+    },
 };
 use synth_research::{
     IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchError,
@@ -137,7 +140,7 @@ fn measured_banks_survive_initial_patch_apply() {
         let mut engine =
             SynthEngineWithMemory::<_, 1>::new_with_effects_memory(48_000.0, effects).unwrap();
         engine.set_measured_bank(MeasuredBankId::Monologue);
-        engine.apply_patch(&synth_core::Patch::default());
+        engine.apply_patch(&synth_core::prophet_rev2::Patch::default());
         engine.set_source_engine(engine_type);
         engine.set_filter_type(FilterType::PassThrough);
         engine.set_param(

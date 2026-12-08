@@ -5,8 +5,8 @@ use wmidi::MidiMessage;
 use embassy_daisy::usb::midi::DecodeError;
 
 use synth_core::{
-    ControlMessage, Patch,
-    midi::{p08, rev2},
+    prophet_08::midi as p08,
+    prophet_rev2::{ControlMessage, Patch, midi as rev2},
 };
 
 use crate::{
@@ -355,8 +355,8 @@ mod tests {
     use wmidi::MidiMessage;
 
     use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
-    use synth_core::midi::rev2;
-    use synth_core::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId};
+    use synth_core::prophet_rev2::midi as rev2;
+    use synth_core::prophet_rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId};
 
     use crate::midi_control::{message_to_control, message_to_controls, realtime_to_control};
     #[cfg(feature = "diagnostics")]

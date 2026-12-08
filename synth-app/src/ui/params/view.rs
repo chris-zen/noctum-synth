@@ -1,6 +1,9 @@
 use eframe::egui;
 
-use synth_core::{LayerId, LayerPlaybackStatus, ParamId, Patch, VoiceParam, dsp::FilterType};
+use synth_core::{
+    dsp::FilterType,
+    prophet_rev2::{LayerId, LayerPlaybackStatus, ParamId, Patch, VoiceParam},
+};
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
