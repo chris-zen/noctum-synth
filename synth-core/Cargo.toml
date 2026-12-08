@@ -14,6 +14,9 @@ sequencer-benchmark = []
 fast-math = ["dep:micromath"]
 downsampling = []
 oscillator-polyblep = []
+# Source engines (the oscillator section) compiled into the `prophet_rev2`
+# voice. They do not select an instrument: no feature does, and the instrument
+# modules are always compiled.
 engine-analog-rev2 = []
 engine-measured-rev2 = []
 engine-all = ["engine-analog-rev2", "engine-measured-rev2"]

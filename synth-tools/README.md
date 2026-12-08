@@ -13,7 +13,7 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | Binary | Purpose |
 | --- | --- |
 | [`filter_perf`](src/bin/filter_perf.rs) | Filter model timing (ns/sample-block, buffer estimates) |
-| [`voice_block_perf`](src/bin/voice_block_perf.rs) | `VoiceBlock` render timing for neutral / active / modulation / self-osc cases |
+| [`voice_block_perf`](src/bin/voice_block_perf.rs) | `prophet_rev2::VoiceBlock` render timing for neutral / active / modulation / self-osc cases |
 | [`filter_measurements`](src/bin/filter_measurements.rs) | Deterministic per-model gain, slope, and self-oscillation metrics |
 | [`filter_survey`](src/bin/filter_survey.rs) | Per-model CSV: resonance peaks across cutoffs, passband level vs resonance, saturation vs input level, self-oscillation tracking and onset |
 | [`sample_rate_quality`](src/bin/sample_rate_quality.rs) | Offline spectral CSV for candidate sample rates (oscillator / filter / effects) |

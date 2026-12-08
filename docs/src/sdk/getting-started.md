@@ -6,8 +6,14 @@ of desktop UI, device enumeration, file storage, or MIDI backends. A host can
 therefore use it in a desktop app, plugin wrapper, embedded runtime, or other
 audio environment.
 
-The host-facing entry point is `SynthEngine`. Construct it at the audio sample
-rate, submit control messages, and render into a buffer from the audio thread.
+The crate holds shared parts (maths, DSP, effects) and one instrument, the
+Prophet Rev2, in the `prophet_rev2` module. Everything a host needs to play it
+is exported from that module; see
+[Instruments and Shared Parts](instruments.md) for the split.
+
+The host-facing entry point is `prophet_rev2::SynthEngine`. Construct it at the
+audio sample rate, submit control messages, and render into a buffer from the
+audio thread.
 
 ## Minimal host
 
@@ -28,6 +34,9 @@ to even channels and right to odd channels. The engine expects an audio buffer
 whose length is a whole number of frames; any incomplete tail is ignored.
 
 ## Main SDK types
+
+All of these are in `synth_core::prophet_rev2`, except `FilterOversampling`,
+which is in `synth_core::dsp`.
 
 | Type | Role |
 | --- | --- |

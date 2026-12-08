@@ -4,7 +4,7 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 
 | Path | Role |
 | --- | --- |
-| [`synth-core/`](synth-core/) | `#![no_std]` DSP library |
+| [`synth-core/`](synth-core/) | `#![no_std]` DSP library: generic parts plus one module per instrument ([`prophet_rev2`](synth-core/src/prophet_rev2/)) |
 | [`synth-app/`](synth-app/) | Desktop harness |
 | [`synth-tools/`](synth-tools/) | Host-only binaries |
 | [`synth-capture/`](synth-capture/) | Host MIDI/audio capture + extraction |
@@ -15,6 +15,8 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules/) (do not restate here).
 
 `synth-core` stays `no_std`. Host tooling → `synth-tools` only.
+
+In `synth-core`, generic code never names an instrument module; instrument code goes under the module named after its front panel. See [`synth-core/README.md`](synth-core/README.md#overview).
 
 ## Commands & docs
 

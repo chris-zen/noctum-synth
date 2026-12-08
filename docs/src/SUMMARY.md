@@ -29,6 +29,7 @@
 - [Getting Started](sdk/getting-started.md)
 - [Control and Rendering](sdk/control-and-rendering.md)
 - [Engine Architecture](sdk/engine-architecture.md)
+- [Instruments and Shared Parts](sdk/instruments.md)
 - [Development Workflow](sdk/development.md)
 
 # Hardware

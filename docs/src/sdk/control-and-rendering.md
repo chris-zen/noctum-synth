@@ -1,9 +1,13 @@
 # SDK: Control and Rendering
 
-This page defines the host contract. Keep ownership of `SynthEngine` and all
-calls that mutate or render it on one audio-processing context. Other threads
-should pass control events to that context through the host's queue or lock-free
-transport. `synth-app` demonstrates that pattern with `rtrb`.
+This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
+`ControlMessage`, `ParamId`, `Patch` and the other types named here are in
+`synth_core::prophet_rev2` unless a module is given.
+
+Keep ownership of `SynthEngine` and all calls that mutate or render it on one
+audio-processing context. Other threads should pass control events to that
+context through the host's queue or lock-free transport. `synth-app`
+demonstrates that pattern with `rtrb`.
 
 ## Control messages
 
@@ -37,7 +41,7 @@ sustain pedal, and generic control changes. They forward to the same message
 handling path. The engine consumes only the generic program representation and
 has no dependency on MIDI or device-specific protocols.
 
-`MidiClockStatus` reports configured and effective modes, live state, learned
+`midi::clock::MidiClockStatus` reports configured and effective modes, live state, learned
 and effective BPM, transport state, and pulse position. Hosts must timestamp
 Timing Clock at receipt using a monotonic microsecond clock. The core derives
 tempo at 24 PPQN and advances its clock-loss timer from rendered output frames,
@@ -46,7 +50,7 @@ so it remains `no_std` and independent of a platform timer.
 ## Parameter values
 
 `ParamId` is a compact host address space. Its metadata lives in the
-`param_spec` module so hosts don't have to restate it:
+`prophet_rev2::param_spec` module so hosts don't have to restate it:
 
 - `ParamId::ALL` lists every parameter in declaration order.
 - `ParamId::spec()` returns a `ParamSpec` with:

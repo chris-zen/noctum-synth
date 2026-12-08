@@ -26,7 +26,7 @@ voice counts and form factors, one shared engine.
 ## Project structure
 
 - `synth-research` — oscillator experiments, ideal reference, and comparison metrics; depends on core
-- `synth-core` — portable `#![no_std]` DSP & Synth library (voice engine, effects, MIDI codec)
+- `synth-core` — portable `#![no_std]` DSP & Synth library: generic parts (DSP, effects, arpeggiator) and the Prophet Rev2 instrument (`prophet_rev2`: voice engine, patch, MIDI codec)
 - `synth-app` — desktop development harness
 - `synth-tools` — host-side perf, measurement, and measured-bank tooling
 - `synth-capture` — host-only MIDI/audio capture and cycle extraction for external synth references

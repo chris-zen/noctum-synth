@@ -27,25 +27,22 @@ use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
 use synth_core::{
-    LayerPatch,
-    midi::{
-        p08::{PROGRAM_DATA_SYSEX_LEN, decode},
-        prophet::unpack_program_data,
+    prophet_08::midi::{PROGRAM_DATA_SYSEX_LEN, decode},
+    prophet_rev2::{
+        LayerPatch,
+        patch_storage::{PATCH_RECORD_SIZE, PatchRecord},
+        units::unpack_program_data,
     },
-    patch_storage::{LAYER_PATCH_RECORD_SIZE, LayerPatchRecord},
 };
 
 use crate::{
-    ControlMessage, ParamId, VoiceManager,
     dsp::MIN_LFO_RATE_HZ,
-    midi::{
-        p08::{
-            decode,
-            layer::{Layer, LayerA},
-            map::{MidiUpdate, map_nrpn},
-        },
-        rev2::SysexError,
+    prophet_08::midi::{
+        decode,
+        layer::{Layer, LayerA},
+        map::{MidiUpdate, map_nrpn},
     },
+    prophet_rev2::{ControlMessage, ParamId, midi::SysexError},
 };
 ```
 
