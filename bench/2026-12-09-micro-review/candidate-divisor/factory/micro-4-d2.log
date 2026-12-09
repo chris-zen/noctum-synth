@@ -1,0 +1,21 @@
+     [38;5;10m[1mFinished[0m in 0.83s
+[INFO ] initializing factory-preset benchmark presets=512 bytes=1201152 qspi_offset=0x6da000 control_divisor=2 (bench_factory_banks src/bin/bench-factory-banks.rs:47)
+[INFO ] validated factory bank CRC32=0x3df33c23 (bench_factory_banks src/bin/bench-factory-banks.rs:392)
+[INFO ] FACTORY raw bank=1 program=1 scenario=transition avg=171257 p95=247500 p99=247500 max=246454 max_permille=770 target_headroom=25546 deadline_headroom=73546 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-a-attack avg=235747 p95=240000 p99=245000 max=245681 max_permille=767 target_headroom=26319 deadline_headroom=74319 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-a-steady avg=235362 p95=237500 p99=237500 max=237429 max_permille=741 target_headroom=34571 deadline_headroom=82571 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-a-controls avg=241523 p95=245000 p99=245000 max=243138 max_permille=759 target_headroom=28862 deadline_headroom=76862 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+[INFO ] FACTORY raw bank=1 program=1 scenario=edit-transition avg=232140 p95=245000 p99=252500 max=250805 max_permille=783 target_headroom=21195 deadline_headroom=69195 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-b-steady avg=240904 p95=245000 p99=245000 max=244653 max_permille=764 target_headroom=27347 deadline_headroom=75347 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-b-controls avg=246711 p95=250000 p99=250000 max=249792 max_permille=780 target_headroom=22208 deadline_headroom=70208 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+[INFO ] FACTORY raw bank=1 program=1 scenario=mode-transition avg=241641 p95=242500 p99=242500 max=242227 max_permille=756 target_headroom=29773 deadline_headroom=77773 overruns=0 (bench_factory_banks src/bin/bench-factory-banks.rs:847)
+Firmware exited unexpectedly: Multiple
+[33m WARN[0m [2mprobe_rs::probe::stlink[0m[2m:[0m send_jtag_command 242 failed: SwdApFault
+[33m WARN[0m [2mprobe_rs_debug::debug_info[0m[2m:[0m UNWIND: Error while checking for exception context. The stack trace will not include the calling frames.
+Probe(Arm(Probe(ProbeSpecific(BoxedProbeError(CommandFailed(SwdApFault))))))
+Core 0
+    Frame 0: [38;5;14m[1mHardFault_[0m @ [38;5;11m0x24049538[39m
+        [38;5;7m[2m/Users/chris/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cortex-m-rt-0.7.5/src/lib.rs:1103:1[0m
+    Frame 1: [38;5;14m[1mUNWIND: Error while checking for exception context. The stack trace will not include the calling frames.
+Probe(Arm(Probe(ProbeSpecific(BoxedProbeError(CommandFailed(SwdApFault))))))[0m @ [38;5;11m0x24049538[39m
+Error: Multiple

@@ -10,6 +10,12 @@ at 480 MHz). The firmware crate is `noctum-micro` under `hardware/daisy/`.
   rustup target add thumbv7em-none-eabihf
   ```
 - `arm-none-eabi-objcopy` (arm-none-eabi-binutils) for creating raw binaries
+- [flip-link](https://github.com/knurling-rs/flip-link), the linker set in
+  `hardware/daisy/.cargo/config.toml`. It puts the stack below `.data`/`.bss`,
+  so a stack overflow faults at once instead of corrupting statics:
+  ```sh
+  cargo install flip-link
+  ```
 - A Daisy Seed 1.1 with the official bootloader installed
 
 Optional:

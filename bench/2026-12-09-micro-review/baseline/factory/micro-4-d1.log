@@ -1,0 +1,39 @@
+     [38;5;10m[1mFinished[0m in 0.83s
+[INFO ] initializing factory-preset benchmark presets=512 bytes=1201152 qspi_offset=0x6da000 (bench_factory_banks src/bin/bench-factory-banks.rs:47)
+[INFO ] validated factory bank CRC32=0x3df33c23 (bench_factory_banks src/bin/bench-factory-banks.rs:390)
+[INFO ] FACTORY raw bank=1 program=1 scenario=transition avg=232422 p95=357500 p99=357500 max=356620 max_permille=1114 target_headroom=0 deadline_headroom=0 overruns=3 (bench_factory_banks src/bin/bench-factory-banks.rs:836)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-a-attack avg=342275 p95=347500 p99=352500 max=351260 max_permille=1097 target_headroom=0 deadline_headroom=0 overruns=128 (bench_factory_banks src/bin/bench-factory-banks.rs:836)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-a-steady avg=340480 p95=342500 p99=342500 max=342884 max_permille=1071 target_headroom=0 deadline_headroom=0 overruns=512 (bench_factory_banks src/bin/bench-factory-banks.rs:836)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-a-controls avg=342816 p95=345000 p99=345000 max=344948 max_permille=1077 target_headroom=0 deadline_headroom=0 overruns=128 (bench_factory_banks src/bin/bench-factory-banks.rs:836)
+[INFO ] FACTORY raw bank=1 program=1 scenario=edit-transition avg=333407 p95=352500 p99=365000 max=363878 max_permille=1137 target_headroom=0 deadline_headroom=0 overruns=23 (bench_factory_banks src/bin/bench-factory-banks.rs:836)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-b-steady avg=352422 p95=355000 p99=357500 max=356742 max_permille=1114 target_headroom=0 deadline_headroom=0 overruns=512 (bench_factory_banks src/bin/bench-factory-banks.rs:836)
+[INFO ] FACTORY raw bank=1 program=1 scenario=layer-b-controls avg=354871 p95=357500 p99=357500 max=356992 max_permille=1115 target_headroom=0 deadline_headroom=0 overruns=128 (bench_factory_banks src/bin/bench-factory-banks.rs:836)
+Firmware exited unexpectedly: Multiple
+Core 0
+    Frame 0: [38;5;14m[1mHardFault_[0m @ [38;5;11m0x24048f28[39m
+        [38;5;7m[2m/Users/chris/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cortex-m-rt-0.7.5/src/lib.rs:1103:1[0m
+    Frame 1: [38;5;14m[1mHardFault <Cause: Escalated UsageFault <Cause: Undefined instruction>>[0m @ [38;5;11m0x24047dce[39m
+    Frame 2: [38;5;14m[1m__udf[0m @ [38;5;11m0x24047dce[39m [38;5;3m[3minline[0m
+        [38;5;7m[2m./asm/lib.rs:48:1[0m
+    Frame 3: [38;5;14m[1m__udf[0m @ [38;5;11m0x24047dce[39m
+        [38;5;7m[2m./asm/lib.rs:51:17[0m
+    Frame 4: [38;5;14m[1mudf[0m @ [38;5;11m0x2401eb26[39m [38;5;3m[3minline[0m
+        [38;5;7m[2m/Users/chris/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cortex-m-0.7.7/src/call_asm.rs:19:21[0m
+    Frame 5: [38;5;14m[1mhard_fault[0m @ [38;5;11m0x2401eb24[39m
+        [38;5;7m[2m/Users/chris/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/panic-probe-1.0.0/src/lib.rs:86:5[0m
+    Frame 6: [38;5;14m[1mpanic[0m @ [38;5;11m0x2401eb0a[39m
+        [38;5;7m[2m/Users/chris/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/panic-probe-1.0.0/src/lib.rs:54:9[0m
+    Frame 7: [38;5;14m[1mpanic_fmt[0m @ [38;5;11m0x2401aef8[39m
+        [38;5;7m[2m/rustc/254b59607d4417e9dffbc307138ae5c86280fe4c/library/core/src/panicking.rs:80:14[0m
+    Frame 8: [38;5;14m[1massert_failed_inner[0m @ [38;5;11m0x2401b5d4[39m
+        [38;5;7m[2m/rustc/254b59607d4417e9dffbc307138ae5c86280fe4c/library/core/src/panicking.rs:439:17[0m
+    Frame 9: [38;5;14m[1massert_failed<synth_prophet::rev2::program::LayerMode, synth_prophet::rev2::program::LayerMode>[0m @ [38;5;11m0x2401aa14[39m
+        [38;5;7m[2m/Users/chris/.rustup/toolchains/1.93.0-aarch64-apple-darwin/lib/rustlib/src/rust/library/core/src/panicking.rs:394:5[0m
+    Frame 10: [38;5;14m[1mmeasure_mode_transitions[0m @ [38;5;11m0x240182d4[39m [38;5;3m[3minline[0m
+        [38;5;7m[2m/private/tmp/claude-501/s/250503910404/scratchpad/baseline-src/hardware/daisy/firmware/src/bin/bench-factory-banks.rs:563:9[0m
+    Frame 11: [38;5;14m[1m__cortex_m_rt_main[0m @ [38;5;11m0x2401665e[39m
+        [38;5;7m[2m/private/tmp/claude-501/s/250503910404/scratchpad/baseline-src/hardware/daisy/firmware/src/bin/bench-factory-banks.rs:302:31[0m
+    Frame 12: [38;5;14m[1m__cortex_m_rt_main_trampoline[0m @ [38;5;11m0x2401ab1e[39m
+        [38;5;7m[2m/private/tmp/claude-501/s/250503910404/scratchpad/baseline-src/hardware/daisy/firmware/src/bin/bench-factory-banks.rs:45:1[0m
+    Frame 13: [38;5;14m[1mReset[0m @ [38;5;11m0x240002d2[39m
+Error: Multiple

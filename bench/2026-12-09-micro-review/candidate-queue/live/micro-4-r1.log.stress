@@ -1,0 +1,5 @@
+scenario=silence repeat=1 messages=0 send_ms=0 settle_ms=3000 rms_dbfs_left=-180.0 rms_dbfs_right=-180.0 queue_full_logs=0 xrun_logs=0 faults=0
+scenario=release-flood repeat=1 messages=6401 send_ms=0 settle_ms=3000 rms_dbfs_left=-180.0 rms_dbfs_right=-180.0 queue_full_logs=0 xrun_logs=0 faults=0
+scenario=sustain-flood repeat=1 messages=563 send_ms=0 settle_ms=3000 rms_dbfs_left=-180.0 rms_dbfs_right=-180.0 queue_full_logs=32 xrun_logs=0 faults=0
+scenario=bend-flood repeat=1 messages=8010 send_ms=0 settle_ms=3000 rms_dbfs_left=-180.0 rms_dbfs_right=-180.0 queue_full_logs=0 xrun_logs=0 faults=0
+scenario=nrpn-dump repeat=1 messages=1368 send_ms=2 settle_ms=3000 rms_dbfs_left=-180.0 rms_dbfs_right=-180.0 queue_full_logs=0 xrun_logs=0 faults=0

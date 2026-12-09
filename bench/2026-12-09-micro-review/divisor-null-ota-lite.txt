@@ -1,0 +1,20 @@
+filter=OtaLite programs=512 hold_s=1.0 release_s=0.5
+divisor=2 programs=512 residual_db median=-47.7 p90=-23.4 worst=2.7 (Space Invaders)
+  worst: 2.7 dB  Space Invaders
+  worst: 1.8 dB  Let's Go Slow
+  worst: 0.2 dB  Atonal Bells
+  worst: -3.3 dB  Cheap Wurly
+  worst: -4.3 dB  Sexican Seq
+divisor=4 programs=512 residual_db median=-40.2 p90=-15.6 worst=5.5 (Atonal Bells)
+  worst: 5.5 dB  Atonal Bells
+  worst: 3.3 dB  Rip It Down
+  worst: 2.3 dB  Space Invaders
+  worst: 1.8 dB  Modem Attack Pad
+  worst: 1.6 dB  Let's Go Slow
+divisor=8 programs=512 residual_db median=-32.7 p90=-7.1 worst=4.6 (Sparkeys)
+  worst: 4.6 dB  Sparkeys
+  worst: 4.5 dB  Kick 1 Time
+  worst: 4.1 dB  Toy Mallet
+  worst: 3.4 dB  Atonal Bells
+  worst: 3.4 dB  Jungleizer
+./target/release/control_divisor_null  ota-lite 2 4 8  221.24s user 1.51s system 97% cpu 3:47.79 total
