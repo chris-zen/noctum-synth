@@ -54,43 +54,8 @@ const TABLE_SIDE_SCALE: f32 = (TABLE_SIDE - 1) as f32;
 
 include!("blep_table.rs");
 
-/// Full scale of the 16-bit table: the residual stays within `[-1, 1]`.
-const TABLE_Q15: f32 = 32_767.0;
-
-/// The BLEP table in 16 bits (8 KB instead of 16 KB of cache), rounded once.
-/// Its quantisation, 1.5e-5, is about 96 dB below the edge it corrects.
-static BLEP_TABLE_I16: [i16; 2 * TABLE_SIDE] = {
-    let mut table = [0i16; 2 * TABLE_SIDE];
-    let mut index = 0;
-    while index < 2 * TABLE_SIDE {
-        let value = BLEP_TABLE_PIRKLE[index] * TABLE_Q15;
-        table[index] = (if value >= 0.0 { value + 0.5 } else { value - 0.5 }) as i16;
-        index += 1;
-    }
-    table
-};
-
-/// One cycle of phase in the Q32 accumulator.
-const PHASE_ONE: f32 = 4_294_967_296.0;
-
-/// A phase in `[0, 1)` as Q32 (one cycle is 2^32), the accumulator format.
-#[inline(always)]
-fn phase_to_q32(phase: f32) -> u32 {
-    (phase * PHASE_ONE) as u64 as u32
-}
-
-/// A Q32 phase as `f32` in `[0, 1)`: the top 24 bits convert exactly, so the
-/// result never rounds up to 1.
-#[inline(always)]
-fn phase_from_q32(phase: u32) -> f32 {
-    (phase >> 8) as f32 * (1.0 / 16_777_216.0)
-}
-
-/// A signed phase offset in `(-1, 1)` as a Q32 step that wraps.
-#[inline(always)]
-fn offset_to_q32(offset: f32) -> u32 {
-    ((offset * PHASE_ONE) as i64) as u32
-}
+/// One copy of the table in memory whatever the number of call sites.
+static BLEP_TABLE: [f32; 2 * TABLE_SIDE] = BLEP_TABLE_PIRKLE;
 
 /// Per-element quantities that depend only on the phase increment, prepared
 /// on the control tick so that a sample needs no divide.
@@ -102,15 +67,6 @@ struct IncrementTerms<const N: usize> {
     table_scale: F32Rows<f32, N>,
     /// `1 / phase_inc` (0 when stopped), for the sync offset and polyBLAMP.
     inverse: F32Rows<f32, N>,
-    /// The phase increment in Q32.
-    increment_q32: F32Rows<u32, N>,
-    /// The window in Q32, and the phase above which the left side of the
-    /// edge begins, `2^32 - window` (`u32::MAX` when stopped: no correction).
-    window_q32: F32Rows<u32, N>,
-    left_q32: F32Rows<u32, N>,
-    /// `(TABLE_SIDE - 1) * 2^32 / window`: a Q32 phase distance times this,
-    /// shifted down by 32, is the table index.
-    index_scale: F32Rows<u32, N>,
 }
 
 impl<const N: usize> IncrementTerms<N> {
@@ -120,67 +76,50 @@ impl<const N: usize> IncrementTerms<N> {
             window: F32Rows::splat(0.0),
             table_scale: F32Rows::splat(0.0),
             inverse: F32Rows::splat(0.0),
-            increment_q32: F32Rows::splat(0),
-            window_q32: F32Rows::splat(0),
-            left_q32: F32Rows::splat(u32::MAX),
-            index_scale: F32Rows::splat(0),
         };
         for element in 0..VecF32::<N>::LEN {
             let inc = phase_inc[element];
             let window = inc * table_points_per_side_lane(inc) as f32;
             terms.window[element] = window;
-            terms.increment_q32[element] = phase_to_q32(inc);
-            let window_q32 = phase_to_q32(window);
-            if window > 0.0 && window_q32 > 0 {
+            if window > 0.0 {
                 terms.table_scale[element] = TABLE_SIDE_SCALE / window;
                 terms.inverse[element] = 1.0 / inc;
-                terms.window_q32[element] = window_q32;
-                terms.left_q32[element] = window_q32.wrapping_neg();
-                terms.index_scale[element] =
-                    ((TABLE_SIDE_SCALE as f64 * f64::from(PHASE_ONE)) / f64::from(window_q32)) as u32;
             }
         }
         terms
     }
 }
 
-/// The table BLEP residual of the saw's falling edge, as
-/// `blep::table_blep_falling_correction_lane` computes it, on a Q32 phase: integer edge tests, the index from
-/// one 32x32 multiply, and the 16-bit table.
+/// The table BLEP residual of the saw's falling edge at `phase`, as
+/// `blep::table_blep_falling_correction_lane` computes it, with the divide by
+/// the window replaced by the prepared `scale`.
 #[inline(always)]
-fn falling_correction_q32(phase: u32, window: u32, left: u32, scale: u32) -> f32 {
-    if phase > left {
-        // Distance to the edge, (1 - phase), as Q32; index (SIDE - 1) - d * scale.
-        let distance = phase.wrapping_neg();
-        let index = (TABLE_SIDE - 1) - ((u64::from(distance) * u64::from(scale)) >> 32) as usize;
-        -f32::from(BLEP_TABLE_I16[index.min(TABLE_SIDE - 1)]) * (1.0 / TABLE_Q15)
+fn falling_correction(phase: f32, window: f32, scale: f32) -> f32 {
+    if phase > 1.0 - window {
+        // Left of the edge: t = (1 - phase) / window, index (1 - t) * (SIDE - 1).
+        let index = (TABLE_SIDE_SCALE - (1.0 - phase) * scale) as usize;
+        -BLEP_TABLE[index.min(TABLE_SIDE - 1)]
     } else if phase < window {
-        let index = ((u64::from(phase) * u64::from(scale)) >> 32) as usize + TABLE_SIDE;
-        -f32::from(BLEP_TABLE_I16[index.min(2 * TABLE_SIDE - 1)]) * (1.0 / TABLE_Q15)
+        let index = (phase * scale) as usize + TABLE_SIDE;
+        -BLEP_TABLE[index.min(2 * TABLE_SIDE - 1)]
     } else {
         0.0
     }
 }
 
-/// The naive saw `2 * phase - 1` of a Q32 phase: the phase less half a cycle,
-/// read as a signed Q31 number.
 #[inline(always)]
-fn naive_saw_q32(phase: u32) -> f32 {
-    (phase.wrapping_sub(1 << 31) as i32) as f32 * (1.0 / 2_147_483_648.0)
+fn table_saw(phase: f32, window: f32, scale: f32) -> f32 {
+    phase * 2.0 - 1.0 + falling_correction(phase, window, scale)
 }
 
 #[inline(always)]
-fn table_saw_q32(phase: u32, terms: (u32, u32, u32)) -> f32 {
-    naive_saw_q32(phase) + falling_correction_q32(phase, terms.0, terms.1, terms.2)
-}
-
-/// The pulse on a Q32 phase: the second edge's phase is a wrapping subtract.
-#[inline(always)]
-fn table_pulse_q32(phase: u32, edge: u32, terms: (u32, u32, u32)) -> f32 {
-    let naive = if phase >= edge { 1.0 } else { -1.0 };
-    let shifted = phase.wrapping_sub(edge);
-    naive + falling_correction_q32(phase, terms.0, terms.1, terms.2)
-        - falling_correction_q32(shifted, terms.0, terms.1, terms.2)
+fn table_pulse(phase: f32, width: f32, edge: f32, window: f32, scale: f32) -> f32 {
+    let (naive, shifted) = if phase >= edge {
+        (1.0, phase - edge)
+    } else {
+        (-1.0, phase + width)
+    };
+    naive + falling_correction(phase, window, scale) - falling_correction(shifted, window, scale)
 }
 
 /// [`polyblamp2_triangle`] for one element with the prepared `1 / dt`.
@@ -212,6 +151,18 @@ fn polyblamp2_corner_element(phase_from_corner: f32, dt: f32, inverse_dt: f32) -
     t * t * t * dt * (1.0 / 3.0)
 }
 
+/// Wraps a phase in `[-1, 2)` into `[0, 1)`.
+#[inline(always)]
+fn wrap_once(phase: f32) -> f32 {
+    if phase >= 1.0 {
+        phase - 1.0
+    } else if phase < 0.0 {
+        phase + 1.0
+    } else {
+        phase
+    }
+}
+
 /// A virtual-analog oscillator using BLEP/PolyBLEP waveform generation, one
 /// independent voice per element of a vector of `N` registers.
 ///
@@ -229,10 +180,9 @@ pub struct FastAnalogOscillator<const N: usize> {
     dirty: DirtyFlags,
     sample_rate: f32,
     inverse_sample_rate: f32,
-    /// Phase in Q32: one cycle is 2^32, so it wraps by itself.
-    phase: F32Rows<u32, N>,
+    phase: F32Rows<f32, N>,
     /// Phase at the start of the last rendered sample, for the sync offset.
-    last_phase: F32Rows<u32, N>,
+    last_phase: F32Rows<f32, N>,
     phase_inc: VecF32<N>,
     terms: IncrementTerms<N>,
     phase_inc_rows: F32Rows<f32, N>,
@@ -244,10 +194,8 @@ pub struct FastAnalogOscillator<const N: usize> {
     /// Pulse width and the phase of its rising edge, `1 - width`, per element.
     pulse_width: F32Rows<f32, N>,
     pulse_edge: F32Rows<f32, N>,
-    pulse_edge_q32: F32Rows<u32, N>,
     /// Saw/triangle morph: phase shift of the second copy and its blend.
     morph_shift: F32Rows<f32, N>,
-    morph_shift_q32: F32Rows<u32, N>,
     morph_amount: F32Rows<f32, N>,
     morph_active: bool,
     shape_rows: F32Rows<f32, N>,
@@ -276,8 +224,8 @@ impl<const N: usize> Default for FastAnalogOscillator<N> {
             dirty: DirtyFlags::default(),
             sample_rate: DEFAULT_SAMPLE_RATE,
             inverse_sample_rate: 1.0 / DEFAULT_SAMPLE_RATE,
-            phase: F32Rows::splat(0),
-            last_phase: F32Rows::splat(0),
+            phase: F32Rows::splat(0.0),
+            last_phase: F32Rows::splat(0.0),
             phase_inc: VecF32::ZERO,
             terms: IncrementTerms::new(VecF32::ZERO),
             phase_inc_rows: F32Rows::splat(0.0),
@@ -287,9 +235,7 @@ impl<const N: usize> Default for FastAnalogOscillator<N> {
             pulse_blep: PulseBlepState::new(VecF32::splat(0.5)),
             pulse_width: F32Rows::splat(0.5),
             pulse_edge: F32Rows::splat(0.5),
-            pulse_edge_q32: F32Rows::splat(1 << 31),
             morph_shift: F32Rows::splat(0.0),
-            morph_shift_q32: F32Rows::splat(0),
             morph_amount: F32Rows::splat(0.0),
             morph_active: false,
             shape_rows: F32Rows::splat(REV2_SHAPE_MOD_CENTER),
@@ -377,15 +323,14 @@ impl<const N: usize> FastAnalogOscillator<N> {
     /// Sets the phase of all elements, wrapped into `[0, 1)`.
     pub fn set_phase(&mut self, phase: VecF32<N>) {
         let phase = phase.wrap01();
-        let rows = to_rows(phase);
-        self.phase = F32Rows::from_fn(|element| phase_to_q32(rows[element]));
+        self.phase = to_rows(phase);
         self.triangle_integrator = naive_triangle(phase);
     }
 
     /// Resets one element to its waveform-appropriate starting phase.
     pub fn start_phase_lane(&mut self, lane: usize) {
         let start_phase = 0.0;
-        self.phase[lane] = phase_to_q32(start_phase);
+        self.phase[lane] = start_phase;
         let tri = naive_triangle_scalar(start_phase);
         self.triangle_integrator = self.triangle_integrator.replace_lane(lane, tri);
     }
@@ -400,12 +345,7 @@ impl<const N: usize> FastAnalogOscillator<N> {
         let remaining = (one - subsample_offset).clamp(VecF32::ZERO, one);
         let synced_phase = self.phase_inc * remaining;
 
-        let synced = to_rows(synced_phase);
-        for element in 0..VecF32::<N>::LEN {
-            if reset.lane(element) {
-                self.phase[element] = phase_to_q32(synced[element]);
-            }
-        }
+        self.phase = to_rows(VecF32::select(reset, synced_phase, from_rows(self.phase)));
         self.triangle_integrator = VecF32::select(
             reset,
             naive_triangle(synced_phase),
@@ -417,8 +357,7 @@ impl<const N: usize> FastAnalogOscillator<N> {
     /// sample, in `[0, 1)`, for hard sync; 0 where it did not wrap.
     pub fn wrap_subsample_offset(&self, wrapped: LaneMask<N>) -> VecF32<N> {
         let offset = F32Rows::from_fn(|element| {
-            ((1.0 - phase_from_q32(self.last_phase[element])) * self.terms.inverse[element])
-                .clamp(0.0, 1.0)
+            ((1.0 - self.last_phase[element]) * self.terms.inverse[element]).clamp(0.0, 1.0)
         });
         VecF32::select(wrapped, from_rows(offset), VecF32::ZERO)
     }
@@ -481,7 +420,7 @@ impl<const N: usize> FastAnalogOscillator<N> {
             self.applied.method = self.requested.method;
             self.clear_correction_transition();
             if matches!(self.applied.waveform, Waveform::Triangle | Waveform::SawTri) {
-                self.triangle_integrator = naive_triangle(self.phase_f32());
+                self.triangle_integrator = naive_triangle(from_rows(self.phase));
             }
         }
         if self.dirty.shape {
@@ -500,7 +439,7 @@ impl<const N: usize> FastAnalogOscillator<N> {
             let was_audible = self.audible;
             self.audible = self.applied.enabled_mask != VecF32::ZERO;
             if self.audible && !was_audible {
-                self.triangle_integrator = naive_triangle(self.phase_f32());
+                self.triangle_integrator = naive_triangle(from_rows(self.phase));
             }
         }
         let slop_changed = self.dirty.slop && self.applied.slop != self.requested.slop;
@@ -537,10 +476,10 @@ impl<const N: usize> FastAnalogOscillator<N> {
         let phi = self.phase;
         let mut wrapped = [[false; LANES]; N];
         for element in 0..VecF32::<N>::LEN {
-            let next = phi[element].wrapping_add(self.terms.increment_q32[element]);
-            // The accumulator wraps on its own; a carry is a cycle's end.
-            wrapped[element / LANES][element % LANES] = next < phi[element];
-            self.phase[element] = next;
+            let next = phi[element] + self.phase_inc_rows[element];
+            let wraps = next >= 1.0;
+            wrapped[element / LANES][element % LANES] = wraps;
+            self.phase[element] = if wraps { next - 1.0 } else { next };
         }
         self.last_phase = phi;
         let wrapped = LaneMask::from_fn(|element| wrapped[element / LANES][element % LANES]);
@@ -553,7 +492,6 @@ impl<const N: usize> FastAnalogOscillator<N> {
         {
             self.table_waveform(&phi)
         } else {
-            let phi = F32Rows::from_fn(|element| phase_from_q32(phi[element]));
             self.reference_waveform(from_rows(phi), wrapped)
         };
         crate::profiler_end!(ctx, RenderStage::OscillatorWaveform);
@@ -566,37 +504,40 @@ impl<const N: usize> FastAnalogOscillator<N> {
 
     /// The table BLEP waveforms, from prepared per-element terms.
     #[inline(always)]
-    fn table_waveform(&mut self, phi: &F32Rows<u32, N>) -> VecF32<N> {
+    fn table_waveform(&mut self, phi: &F32Rows<f32, N>) -> VecF32<N> {
         let terms = &self.terms;
-        let edge = |element: usize| {
-            (
-                terms.window_q32[element],
-                terms.left_q32[element],
-                terms.index_scale[element],
-            )
-        };
         let output = match self.applied.waveform {
             Waveform::Saw => F32Rows::from_fn(|element| {
+                let (window, scale) = (terms.window[element], terms.table_scale[element]);
                 let phase = phi[element];
-                let raw = table_saw_q32(phase, edge(element));
+                let raw = table_saw(phase, window, scale);
                 if self.morph_active {
-                    let shifted = phase.wrapping_add(self.morph_shift_q32[element]);
-                    let shifted = table_saw_q32(shifted, edge(element));
+                    let shifted =
+                        table_saw(wrap_once(phase + self.morph_shift[element]), window, scale);
                     raw + (shifted - raw) * self.morph_amount[element]
                 } else {
                     raw
                 }
             }),
             Waveform::Pulse => F32Rows::from_fn(|element| {
-                table_pulse_q32(phi[element], self.pulse_edge_q32[element], edge(element))
+                table_pulse(
+                    phi[element],
+                    self.pulse_width[element],
+                    self.pulse_edge[element],
+                    terms.window[element],
+                    terms.table_scale[element],
+                )
             }),
             Waveform::Triangle => F32Rows::from_fn(|element| {
                 let (dt, inverse) = (self.phase_inc_rows[element], terms.inverse[element]);
                 let phase = phi[element];
-                let raw = polyblamp2_triangle_element(phase_from_q32(phase), dt, inverse);
+                let raw = polyblamp2_triangle_element(phase, dt, inverse);
                 if self.morph_active {
-                    let shifted = phase.wrapping_add(self.morph_shift_q32[element]);
-                    let shifted = polyblamp2_triangle_element(phase_from_q32(shifted), dt, inverse);
+                    let shifted = polyblamp2_triangle_element(
+                        wrap_once(phase + self.morph_shift[element]),
+                        dt,
+                        inverse,
+                    );
                     raw + (shifted - raw) * self.morph_amount[element]
                 } else {
                     raw
@@ -604,9 +545,9 @@ impl<const N: usize> FastAnalogOscillator<N> {
             }),
             Waveform::SawTri => F32Rows::from_fn(|element| {
                 let phase = phi[element];
-                let saw = table_saw_q32(phase, edge(element));
+                let saw = table_saw(phase, terms.window[element], terms.table_scale[element]);
                 let tri = polyblamp2_triangle_element(
-                    phase_from_q32(phase),
+                    phase,
                     self.phase_inc_rows[element],
                     terms.inverse[element],
                 );
@@ -616,11 +557,6 @@ impl<const N: usize> FastAnalogOscillator<N> {
         let output = from_rows(output);
         self.last_output = output;
         output
-    }
-
-    /// The phase as `f32` in `[0, 1)`.
-    fn phase_f32(&self) -> VecF32<N> {
-        from_rows(F32Rows::from_fn(|element| phase_from_q32(self.phase[element])))
     }
 
     /// The copied general path: polyBLEP, and the crossfade of a BLEP
@@ -647,9 +583,7 @@ impl<const N: usize> FastAnalogOscillator<N> {
         let amount = to_rows(self.applied.morph_amount);
         self.pulse_width = width;
         self.pulse_edge = F32Rows::from_fn(|element| 1.0 - width[element]);
-        self.pulse_edge_q32 = F32Rows::from_fn(|element| phase_to_q32(1.0 - width[element]));
         self.morph_shift = F32Rows::from_fn(|element| offset[element] * 0.5);
-        self.morph_shift_q32 = F32Rows::from_fn(|element| offset_to_q32(offset[element] * 0.5));
         self.morph_amount = amount;
         self.morph_active = self.applied.morph_amount != VecF32::ZERO;
         self.shape_rows = to_rows(self.applied.shape);
@@ -809,7 +743,7 @@ impl<const N: usize> FastAnalogOscillator<N> {
 
         self.triangle_integrator = VecF32::select(
             wrapped,
-            naive_triangle(self.phase_f32()),
+            naive_triangle(from_rows(self.phase)),
             self.triangle_integrator,
         );
     }
@@ -1250,7 +1184,7 @@ impl DirtyFlags {
 /// registers. Its increment, half of oscillator 1's, is set on the control
 /// tick with [`Self::set_phase_increment`].
 pub struct FastSubOscillator<const N: usize> {
-    phase: F32Rows<u32, N>,
+    phase: F32Rows<f32, N>,
     phase_inc: F32Rows<f32, N>,
     terms: IncrementTerms<N>,
 }
@@ -1258,7 +1192,7 @@ pub struct FastSubOscillator<const N: usize> {
 impl<const N: usize> Default for FastSubOscillator<N> {
     fn default() -> Self {
         Self {
-            phase: F32Rows::splat(0),
+            phase: F32Rows::splat(0.0),
             phase_inc: F32Rows::splat(0.0),
             terms: IncrementTerms::new(VecF32::ZERO),
         }
@@ -1267,11 +1201,11 @@ impl<const N: usize> Default for FastSubOscillator<N> {
 
 impl<const N: usize> FastSubOscillator<N> {
     pub fn reset(&mut self) {
-        self.phase = F32Rows::splat(0);
+        self.phase = F32Rows::splat(0.0);
     }
 
     pub fn reset_lane(&mut self, lane: usize) {
-        self.phase[lane] = 0;
+        self.phase[lane] = 0.0;
     }
 
     /// Follows oscillator 1's phase increment, one octave down.
@@ -1287,13 +1221,15 @@ impl<const N: usize> FastSubOscillator<N> {
     pub fn render_audio(&mut self) -> VecF32<N> {
         let output = F32Rows::from_fn(|element| {
             let phase = self.phase[element];
-            self.phase[element] = phase.wrapping_add(self.terms.increment_q32[element]);
-            let edge = (
-                self.terms.window_q32[element],
-                self.terms.left_q32[element],
-                self.terms.index_scale[element],
-            );
-            -table_pulse_q32(phase, 1 << 31, edge)
+            let next = phase + self.phase_inc[element];
+            self.phase[element] = if next >= 1.0 { next - 1.0 } else { next };
+            -table_pulse(
+                phase,
+                0.5,
+                0.5,
+                self.terms.window[element],
+                self.terms.table_scale[element],
+            )
         });
         from_rows(output)
     }
