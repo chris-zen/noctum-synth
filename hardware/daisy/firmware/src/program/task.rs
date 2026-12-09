@@ -19,6 +19,7 @@ pub async fn run_task(
 ) -> ! {
     loop {
         let request = requests.receive().await;
+        crate::audio::QUEUE_SPACE.signal(());
         match &request {
             ProgramStorageRequest::Load { bank, program } => {
                 let started = embassy_time::Instant::now().as_micros();

@@ -9,6 +9,7 @@ use embassy_futures::yield_now;
 use embassy_stm32::interrupt;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
+use embassy_sync::signal::Signal;
 
 #[cfg(feature = "audio-profiling")]
 use synth_core::{RenderProfiler, RenderStage};
@@ -29,6 +30,10 @@ pub const BLOCK_CYCLE_BUDGET: u32 =
     embassy_daisy::clocks::SYSCLK_HZ / embassy_daisy::audio::SAMPLE_RATE_HZ * BLOCK_LENGTH as u32;
 
 static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+
+/// Raised whenever a consumer frees queue space; the USB-MIDI reader waits on it
+/// instead of dropping events when a queue is full.
+pub static QUEUE_SPACE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static OVERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 static UNDERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 
@@ -171,19 +176,23 @@ pub async fn run_task(
             profiler.begin_block();
             profiler.begin(RenderStage::ControlDrain);
         }
+        let mut consumed = false;
         if let Ok(patch) = patches.try_receive() {
+            consumed = true;
             engine.apply_patch(&patch);
             emit_playback_status(engine);
             adaptive_control_budget.reset();
         }
 
         if let Ok(command) = performance.try_receive() {
+            consumed = true;
             let topology = is_topology_control(&command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
             }
         } else if let Ok(command) = controls.try_receive() {
+            consumed = true;
             emit_control_diagnostics(&command);
             let topology = is_topology_control(&command);
             engine.handle_control(command);
@@ -195,6 +204,7 @@ pub async fn run_task(
         let effective_budget = adaptive_control_budget.effective_budget();
         while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
             if let Ok(command) = performance.try_receive() {
+                consumed = true;
                 let topology = is_topology_control(&command);
                 engine.handle_control(command);
                 if topology {
@@ -203,6 +213,7 @@ pub async fn run_task(
                 continue;
             }
             if let Ok(command) = controls.try_receive() {
+                consumed = true;
                 emit_control_diagnostics(&command);
                 let topology = is_topology_control(&command);
                 engine.handle_control(command);
@@ -214,6 +225,9 @@ pub async fn run_task(
             break;
         }
         let adaptive_spent = DWT::cycle_count().wrapping_sub(extras_started);
+        if consumed {
+            QUEUE_SPACE.signal(());
+        }
         #[cfg(feature = "audio-profiling")]
         profiler.end(RenderStage::ControlDrain);
 

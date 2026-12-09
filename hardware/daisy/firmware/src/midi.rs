@@ -2,7 +2,7 @@
 
 use embassy_daisy::usb::{
     Builder, Config, EndpointError,
-    midi::{Decoder, MessageHandler, MidiClass, dispatch_events},
+    midi::{Decoder, MessageHandler, MidiClass, MidiEventHandler, MidiEventPacket},
 };
 use embassy_executor::InterruptExecutor;
 use embassy_stm32::interrupt;
@@ -32,6 +32,13 @@ pub const DEVELOPMENT_PID: u16 = 0xcafe;
 const MANUFACTURER: &str = "chris-zen";
 const PRODUCT: &str = "Noctum (development)";
 const CONTROL_BUFFER_SIZE: usize = 128;
+/// Room every queue keeps before the reader decodes one more USB-MIDI event.
+/// One event yields at most one control or performance command (two for safety),
+/// one storage request, or one patch.
+const EVENT_ROOM: usize = 2;
+/// Longest wait for room before an event is decoded anyway (and may be dropped):
+/// a liveness guard for a consumer that stopped, longer than a flash save.
+const ROOM_WAIT_LIMIT_MS: u64 = 5_000;
 
 static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 
@@ -77,12 +84,37 @@ async fn run_task(
         storage,
         initial_bank,
     );
-    run(resources, handler, audio_buffer).await
+    let room = || {
+        performance.free() >= EVENT_ROOM
+            && controls.free() >= EVENT_ROOM
+            && storage.free_capacity() >= 1
+            && patches.free_capacity() >= 1
+    };
+    run(resources, handler, room, audio_buffer).await
+}
+
+/// Holds the USB OUT endpoint (the host sees NAKs) until every queue has room.
+///
+/// Returns `false` when the guard expired: the consumer is considered stalled
+/// and later events are decoded without waiting until room appears again.
+async fn wait_for_room(room: &impl Fn() -> bool) -> bool {
+    use embassy_futures::select::{Either, select};
+    use embassy_time::{Duration, Instant, Timer};
+
+    let deadline = Instant::now() + Duration::from_millis(ROOM_WAIT_LIMIT_MS);
+    while !room() {
+        if let Either::Second(()) = select(crate::audio::QUEUE_SPACE.wait(), Timer::at(deadline)).await
+        {
+            return false;
+        }
+    }
+    true
 }
 
 async fn run<H>(
     resources: embassy_daisy::usb::UsbResources,
     handler: H,
+    room: impl Fn() -> bool,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
 ) -> !
 where
@@ -166,6 +198,7 @@ where
     let receive_fut = async {
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(handler);
         let mut packet = [0u8; 64];
+        let mut consumer_stalled = false;
         loop {
             class.wait_connection().await;
             decoder.reset();
@@ -174,7 +207,18 @@ where
             loop {
                 match class.read_packet(&mut packet).await {
                     Ok(length) => {
-                        let trailing = dispatch_events(&packet[..length], &mut decoder);
+                        let complete = length - length % 4;
+                        for event in packet[..complete].chunks_exact(4) {
+                            if room() {
+                                consumer_stalled = false;
+                            } else if !consumer_stalled && !wait_for_room(&room).await {
+                                consumer_stalled = true;
+                            }
+                            decoder.handle(MidiEventPacket::new([
+                                event[0], event[1], event[2], event[3],
+                            ]));
+                        }
+                        let trailing = length - complete;
                         if trailing != 0 {
                             crate::diagnostics::emit(
                                 crate::diagnostics::Event::UsbMidiTrailingBytes {
