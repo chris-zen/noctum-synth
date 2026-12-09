@@ -435,6 +435,22 @@ impl<Osc: EngineOscillator> Rev2Engine<Osc> {
         &self.requested
     }
 
+    /// The settings and note pitch a replacing engine takes over.
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
+    pub(crate) fn handover(&self) -> (&RequestedParams, KeyboardSemitones) {
+        (&self.requested, self.keyboard_semitones)
+    }
+
+    /// Takes over the settings and note pitch of the fast engine this one
+    /// replaces in the slot. Phase and history start fresh.
+    #[cfg(all(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
+    pub(crate) fn continue_from_fast(&mut self, previous: &super::rev2_fast::Rev2FastEngine) {
+        let (requested, keyboard) = previous.handover();
+        self.requested = requested.clone();
+        self.keyboard_semitones = keyboard;
+        self.dirty = DirtyFlags::all();
+    }
+
     /// Frequency oscillator 1 is running at, after tuning, glide and slop.
     pub fn osc1_frequency_hz(&self) -> VoicesVecF32 {
         self.osc1.frequency_hz()
@@ -808,7 +824,7 @@ fn oscillator_frequency(
         * ((total_semitones - VoicesVecF32::splat(69.0)) * VoicesVecF32::splat(1.0 / 12.0)).exp2()
 }
 
-fn frequency_to_semitones(frequency_hz: f32) -> f32 {
+pub(super) fn frequency_to_semitones(frequency_hz: f32) -> f32 {
     69.0 + 12.0
         * F32(frequency_hz.max(f32::MIN_POSITIVE) / 440.0)
             .accurate_log2()

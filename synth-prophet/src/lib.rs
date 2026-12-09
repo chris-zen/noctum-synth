@@ -24,9 +24,13 @@
 #![no_std]
 #![cfg_attr(feature = "engine-measured-rev2", allow(long_running_const_eval))]
 
-#[cfg(not(any(feature = "engine-analog-rev2", feature = "engine-measured-rev2")))]
+#[cfg(not(any(
+    feature = "engine-analog-rev2",
+    feature = "engine-measured-rev2",
+    feature = "engine-analog-fast"
+)))]
 compile_error!(
-    "At least one source engine is required; enable `engine-analog-rev2`, `engine-measured-rev2`, or `engine-all`."
+    "At least one source engine is required; enable `engine-analog-rev2`, `engine-analog-fast`, `engine-measured-rev2`, or `engine-all`."
 );
 
 pub mod program;

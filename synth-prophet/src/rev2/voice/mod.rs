@@ -67,6 +67,8 @@ use shaper_stage::ShaperTerms;
 
 pub use keyboard_pitch::glide_seconds;
 pub use modulation::PatchModulation;
+#[cfg(feature = "engine-analog-fast")]
+pub use source::AnalogFastEngine;
 #[cfg(feature = "engine-analog-rev2")]
 pub use source::AnalogRev2Engine;
 #[cfg(feature = "engine-measured-rev2")]
@@ -1069,6 +1071,12 @@ impl VoiceDriver {
 
     pub fn set_source_engine(&mut self, engine: SourceEngineKind) {
         self.source.select(engine);
+    }
+
+    /// Selects the source engine and builds it at once; see
+    /// [`SourceEngineSlot::select_now`].
+    pub fn set_source_engine_now(&mut self, engine: SourceEngineKind) {
+        self.source.select_now(engine);
     }
 
     pub fn set_blep_method(&mut self, method: synth_core::dsp::BandlimitingMethod) {
