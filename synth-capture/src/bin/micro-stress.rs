@@ -4,8 +4,11 @@
 //! tails, then records the device's USB audio and reports its level. A level
 //! well above the noise floor after every note was released means a stuck note.
 //!
-//! usage: micro-stress <scenario> [--repeat N] [--settle-ms MS] [--device SUBSTR]
-//! scenarios: release-flood, sustain-flood, bend-flood, nrpn-dump, silence
+//! usage: micro-stress <scenario> [--repeat N] [--settle-ms MS] [--device SUBSTR] [--syx FILE]
+//! scenarios: release-flood, sustain-flood, bend-flood, nrpn-dump, patch-flood, silence
+//!
+//! `patch-flood` holds a chord and sends 32 Program Edit Buffer dumps made from
+//! the Program Data dumps in `--syx` (RAM only: nothing is written to flash).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,6 +32,7 @@ fn main() {
         option("--settle-ms").map_or(3_000, |value| value.parse().expect("--settle-ms")),
     );
     let device = option("--device").unwrap_or_else(|| DEFAULT_DEVICE.to_string());
+    let syx = option("--syx");
 
     let mut midi = open_midi(&device);
     let started = Instant::now();
@@ -39,6 +43,7 @@ fn main() {
             "sustain-flood" => sustain_flood(&mut midi),
             "bend-flood" => bend_flood(&mut midi),
             "nrpn-dump" => nrpn_dump(&mut midi),
+            "patch-flood" => patch_flood(&mut midi, syx.as_deref().unwrap_or_else(|| usage())),
             "silence" => 0,
             _ => usage(),
         };
@@ -57,7 +62,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: micro-stress <release-flood|sustain-flood|bend-flood|nrpn-dump|silence> [--repeat N] [--settle-ms MS] [--device SUBSTR]"
+        "usage: micro-stress <release-flood|sustain-flood|bend-flood|nrpn-dump|patch-flood|silence> [--repeat N] [--settle-ms MS] [--device SUBSTR] [--syx FILE]"
     );
     std::process::exit(2)
 }
@@ -160,6 +165,35 @@ fn nrpn_dump(midi: &mut MidiOutputConnection) -> usize {
             sent += send(midi, &[0xb0, 6, (value >> 7) as u8]);
             sent += send(midi, &[0xb0, 38, (value & 0x7f) as u8]);
         }
+    }
+    sent
+}
+
+/// Program changes while a chord sounds, each one a Program Edit Buffer dump.
+fn patch_flood(midi: &mut MidiOutputConnection, syx: &str) -> usize {
+    let bytes = std::fs::read(syx).expect("read --syx file");
+    let programs: Vec<Vec<u8>> = bytes
+        .split_inclusive(|byte| *byte == 0xf7)
+        .filter(|message| message.len() > 6 && message[..4] == [0xf0, 0x01, 0x2f, 0x02])
+        .take(32)
+        .map(|message| {
+            // Program Data: F0 01 2F 02 bank program data… F7 → Edit Buffer: F0 01 2F 03 data… F7.
+            let mut edit = std::vec![0xf0, 0x01, 0x2f, 0x03];
+            edit.extend_from_slice(&message[6..]);
+            edit
+        })
+        .collect();
+    assert!(!programs.is_empty(), "no Rev2 Program Data dumps in {syx}");
+    let mut sent = 0;
+    for note in [48, 55, 60, 64] {
+        sent += send(midi, &[0x90, note, 100]);
+    }
+    for program in &programs {
+        sent += send(midi, program);
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    for note in [48, 55, 60, 64] {
+        sent += send(midi, &[0x80, note, 0]);
     }
     sent
 }
