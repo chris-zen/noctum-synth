@@ -19,8 +19,10 @@ optimization change.
   timed desktop measurements. Values below are ratios of per-version medians.
 - Daisy Seed STM32H750, 480 MHz, 48 kHz, four voices, 32 stereo frames/block,
   Cortex-M7 release scheduling, fat LTO, one codegen unit, `fast-math`, `wide-4`,
-  table BLEP, gain-limited filter, filter oversampling off. I-cache enabled,
-  D-cache disabled, matching the existing `bench-dsp` initialization. Each case
+  table BLEP, gain-limited filter, filter oversampling off. I-cache enabled.
+  (Erratum, 2026-12-09: the original text said D-cache disabled. `bench-dsp`
+  disables it, but `sdram.init` re-enables it before measuring, so these runs
+  had the D-cache on, like the firmware.) Each case
   warms 128 blocks and measures 512 uninstrumented blocks. Three repetitions
   per case/divisor; medians of the three average-cycle measurements are compared.
 - Primary Daisy results compile **all core profiling hooks out**, rather than

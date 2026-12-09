@@ -4,7 +4,7 @@
 #![no_main]
 
 use core::hint::black_box;
-use cortex_m::peripheral::DWT;
+use cortex_m::peripheral::{DWT, SCB};
 use embassy_daisy::{Board, audio::BLOCK_LENGTH, sdram::Sdram};
 use {defmt_rtt as _, panic_probe as _};
 
@@ -47,7 +47,7 @@ fn main() -> ! {
     // instruction-cache effects (the layout-independent cost).
     let icache_off = matches!(option_env!("NOCTUM_BENCH_ICACHE"), Some("off"));
     defmt::info!(
-        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache={} dcache=false",
+        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache={}",
         benchmark_mode(),
         PROFILING_ENABLED,
         divisor,
@@ -76,6 +76,13 @@ fn main() -> ! {
         .sdram
         .init(&mut core.MPU, &mut core.SCB, &mut core.CPUID)
         .expect("SDRAM data/address-line test failed");
+    // The SDRAM bring-up installs the MPU regions and re-enables the D-cache,
+    // exactly as the firmware does, so report the state that is measured.
+    defmt::info!(
+        "DSP benchmark caches icache={} dcache={}",
+        SCB::icache_enabled(),
+        SCB::dcache_enabled()
+    );
 
     run_scenario(&mut sdram, "idle", |_| {});
     run_scenario(&mut sdram, "four-note-dual-oscillator-glide", |engine| {

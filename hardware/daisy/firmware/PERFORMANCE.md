@@ -87,7 +87,10 @@ divisor**, not necessarily output rate / divisor.
 
 The startup banner records build mode, actual compiled profiling state, output/DSP/
 control rates, voice capacity, frames, warmup/measured block counts, cycle budget,
-and cache configuration. Each raw result also records mode, divisor, voices, and
+and cache configuration. The cache state is printed after SDRAM bring-up
+(`DSP benchmark caches icache=… dcache=…`), because `sdram.init` installs the
+MPU regions and re-enables the D-cache just as the firmware does: both run with
+the D-cache on. Each raw result also records mode, divisor, voices, and
 scope. Normal cases use `scope=engine`; stress cases use
 `scope=controls_and_engine`. Voice count is a snapshot, not a guarantee that every
 voice remains active throughout a release tail.
