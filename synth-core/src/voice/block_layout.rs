@@ -60,12 +60,12 @@ pub const fn voice_pan_position(voice_index: usize, voice_count: usize) -> f32 {
 }
 
 /// Index of a voice in the whole pool, from its block and its position in it.
-pub(crate) const fn voice_index(block_index: usize, voice_in_block: usize) -> usize {
+pub const fn voice_index(block_index: usize, voice_in_block: usize) -> usize {
     block_index * VOICES_PER_BLOCK + voice_in_block
 }
 
 /// Block and position in the block of a voice of the whole pool.
-pub(crate) const fn voice_location(voice: usize) -> (usize, usize) {
+pub const fn voice_location(voice: usize) -> (usize, usize) {
     let block_index = voice / VOICES_PER_BLOCK;
     // Not `%`: clippy rejects a modulo by a constant that is 1 in some builds.
     (block_index, voice - block_index * VOICES_PER_BLOCK)

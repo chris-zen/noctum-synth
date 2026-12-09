@@ -44,7 +44,7 @@ use state_variable::StateVariable;
 #[cfg(feature = "filter-transistor-ladder")]
 use transistor_ladder::TransistorLadder;
 
-pub(crate) use control::{
+pub use control::{
     FilterBankModulation, FilterBankTerms, FilterModulation, FilterSettings, FilterTerms,
 };
 
@@ -55,7 +55,7 @@ pub(crate) const MIN_CUTOFF_HZ: f32 = 20.0;
 /// clamped to [`MIN_CUTOFF_HZ`] for coefficient calculation.
 pub(crate) const MIN_BASE_CUTOFF_HZ: f32 = 1.0;
 /// Highest cutoff accepted by every filter model.
-pub(crate) const MAX_CUTOFF_HZ: f32 = 18_000.0;
+pub const MAX_CUTOFF_HZ: f32 = 18_000.0;
 /// Full filter-envelope modulation depth in semitones (Prophet Env Amount ±127 ticks).
 const ENV_DEPTH_SEMITONES: f32 = 127.0;
 /// Full audio-rate filter modulation depth in semitones (one octave).
@@ -755,7 +755,7 @@ impl Filter {
 /// What the registers share (model, settings, poles, oversampling) is stored and
 /// updated once; each register keeps only its own model state, so an element sounds
 /// the same whichever register it sits in. Settings changes are broadcast.
-pub(crate) struct FilterBank<const N: usize> {
+pub struct FilterBank<const N: usize> {
     filter_type: FilterType,
     settings: FilterSettings,
     poles: u8,
@@ -781,7 +781,8 @@ impl<const N: usize> Default for FilterBank<N> {
 }
 
 impl<const N: usize> FilterBank<N> {
-    pub(crate) fn set_filter_type(&mut self, filter_type: FilterType) {
+    /// Selects the filter model.
+    pub fn set_filter_type(&mut self, filter_type: FilterType) {
         let filter_type = available_filter_type(filter_type);
         if self.filter_type == filter_type {
             return;
@@ -790,7 +791,8 @@ impl<const N: usize> FilterBank<N> {
         self.algorithm = BankAlgorithmState::new(filter_type);
     }
 
-    pub(crate) fn set_poles(&mut self, poles: u8) {
+    /// Sets the number of poles (2 or 4).
+    pub fn set_poles(&mut self, poles: u8) {
         let poles = if poles <= 2 { 2 } else { 4 };
         if self.poles != poles {
             self.poles = poles;
@@ -798,7 +800,8 @@ impl<const N: usize> FilterBank<N> {
         }
     }
 
-    pub(crate) fn set_oversampling(&mut self, oversampling: FilterOversampling) {
+    /// Sets the oversampling factor.
+    pub fn set_oversampling(&mut self, oversampling: FilterOversampling) {
         if self.oversampling != oversampling {
             self.oversampling = oversampling;
             self.algorithm.clear_oversampling_state();
@@ -808,7 +811,7 @@ impl<const N: usize> FilterBank<N> {
     /// Lets the two-pole mode self-oscillate at the top of the resonance
     /// knob, as the Peak's does; off, it stops just short, as the Rev2's
     /// does. Only the OTA cascade models the difference.
-    pub(crate) fn set_two_pole_self_oscillation(&mut self, enabled: bool) {
+    pub fn set_two_pole_self_oscillation(&mut self, enabled: bool) {
         if self.two_pole_self_oscillation != enabled {
             self.two_pole_self_oscillation = enabled;
             self.algorithm.invalidate_coefficients();
@@ -817,7 +820,7 @@ impl<const N: usize> FilterBank<N> {
 
     /// Adds the saturation that follows the Peak's filter. Only the OTA
     /// cascade models it.
-    pub(crate) fn set_output_saturation(&mut self, enabled: bool) {
+    pub fn set_output_saturation(&mut self, enabled: bool) {
         self.output_saturation = enabled;
     }
 
@@ -827,7 +830,8 @@ impl<const N: usize> FilterBank<N> {
         self.algorithm.reset_lane(lane);
     }
 
-    pub(crate) fn process_terms(
+    /// Filters one register of voices with already resolved control terms.
+    pub fn process_terms(
         &mut self,
         input: Vectorised<WideF32, N>,
         osc1_audio: Vectorised<WideF32, N>,
@@ -1005,7 +1009,6 @@ mod tests {
         FilterType, LadderFilter, MIN_BASE_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
     };
     use crate::math::WideF32;
-    use crate::prophet_rev2::units::{cutoff_raw_to_hz, key_track_from_raw};
     use crate::tuning::midi_to_hz;
 
     extern crate std;
@@ -2066,21 +2069,32 @@ mod tests {
         assert_eq!(filter.cutoff(), MIN_BASE_CUTOFF_HZ);
     }
 
+    // Cutoffs and key tracking as the Prophet Rev2 stores them, written as the
+    // values that `synth-core`'s callers get from the Prophet unit conversions:
+    // `cutoff_raw_to_hz(raw)` is `440 * 2^((raw - 105) / 12)` and
+    // `key_track_from_raw(raw)` is `raw / 64`. `synth-prophet` has a test that
+    // keeps these literals equal to the conversions.
+    const CUTOFF_RAW_0_HZ: f32 = 1.021_974_9;
+    const CUTOFF_RAW_24_HZ: f32 = 4.087_899_7;
+    const CUTOFF_RAW_105_HZ: f32 = 440.0;
+    const KEY_TRACK_NONE: f32 = 0.0;
+    const KEY_TRACK_UNITY: f32 = 1.0;
+
     #[test]
     fn stored_cutoff_and_key_amount_resolve_to_the_measured_frequencies() {
-        // (cutoff raw, key amount raw, MIDI note, effective cutoff in Hz)
+        // (cutoff in Hz, key tracking, MIDI note, effective cutoff in Hz)
         let cases = [
-            (105, 0, 36_u8, 440.0),
-            (105, 0, 84, 440.0),
-            (0, 64, 60, midi_to_hz(36)),
-            (24, 64, 60, midi_to_hz(60)),
-            (24, 64, 72, midi_to_hz(72)),
+            (CUTOFF_RAW_105_HZ, KEY_TRACK_NONE, 36_u8, 440.0),
+            (CUTOFF_RAW_105_HZ, KEY_TRACK_NONE, 84, 440.0),
+            (CUTOFF_RAW_0_HZ, KEY_TRACK_UNITY, 60, midi_to_hz(36)),
+            (CUTOFF_RAW_24_HZ, KEY_TRACK_UNITY, 60, midi_to_hz(60)),
+            (CUTOFF_RAW_24_HZ, KEY_TRACK_UNITY, 72, midi_to_hz(72)),
         ];
 
-        for (cutoff, key_amount, note, expected_hz) in cases {
+        for (cutoff, key_track, note, expected_hz) in cases {
             let mut settings = FilterSettings::new();
-            settings.set_cutoff(cutoff_raw_to_hz(cutoff));
-            settings.set_key_track(key_track_from_raw(key_amount));
+            settings.set_cutoff(cutoff);
+            settings.set_key_track(key_track);
             let terms = settings.resolve(&FilterModulation {
                 note: WideF32::splat(f32::from(note)),
                 filter_env: WideF32::ZERO,
@@ -2096,7 +2110,7 @@ mod tests {
 
             assert!(
                 (actual_hz / expected_hz - 1.0).abs() < 1.0e-3,
-                "cutoff {cutoff}, key amount {key_amount}, note {note}: \
+                "cutoff {cutoff} Hz, key tracking {key_track}, note {note}: \
                  expected {expected_hz} Hz, got {actual_hz} Hz"
             );
         }
@@ -2318,8 +2332,8 @@ mod tests {
     #[test]
     fn unity_key_track_zero_cutoff_maps_c4_to_c2() {
         let sr = 44100.0;
-        let cutoff = crate::prophet_rev2::units::cutoff_raw_to_hz(0);
-        let key_track = crate::prophet_rev2::units::key_track_from_raw(64);
+        let cutoff = CUTOFF_RAW_0_HZ;
+        let key_track = KEY_TRACK_UNITY;
         let c2_hz = midi_to_hz(36);
         let pitch =
             estimate_self_oscillation_pitch_hz(cutoff, 60.0, key_track, default_tuning_cents(), sr);
@@ -2333,8 +2347,8 @@ mod tests {
     #[test]
     fn play_the_filter_recipe_tracks_played_intervals() {
         let sr = 44100.0;
-        let cutoff = crate::prophet_rev2::units::cutoff_raw_to_hz(24);
-        let key_track = crate::prophet_rev2::units::key_track_from_raw(64);
+        let cutoff = CUTOFF_RAW_24_HZ;
+        let key_track = KEY_TRACK_UNITY;
         assert!((key_track - 1.0).abs() < f32::EPSILON);
 
         let c3 =

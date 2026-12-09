@@ -20,6 +20,18 @@ pub enum BandlimitingMethod {
     Blep,
 }
 
+/// The bandlimiting method a new oscillator uses: polyBLEP with the
+/// `oscillator-polyblep` feature, the table BLEP without it.
+///
+/// Instruments read it here, so the choice follows this crate's feature and
+/// not a feature of their own.
+pub const DEFAULT_BANDLIMITING_METHOD: BandlimitingMethod = if cfg!(feature = "oscillator-polyblep")
+{
+    BandlimitingMethod::PolyBlep
+} else {
+    BandlimitingMethod::Blep
+};
+
 impl BandlimitingMethod {
     pub const ALL: &'static [Self] = &[Self::Blep, Self::PolyBlep];
 
@@ -355,7 +367,7 @@ pub fn table_points_per_side_lane(phase_inc: f32) -> u32 {
 /// Returns the causal, post-edge half of the table BLEP for an arbitrary
 /// amplitude step. `samples_since_edge` may include a fractional sample so
 /// hard-sync events retain their sub-sample timing.
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 pub fn table_blep_post_step_correction_lane(
     samples_since_edge: f32,
     step: f32,

@@ -9,21 +9,21 @@
 //! The bank identifier and the support status are available in every build, so
 //! control code does not depend on the engine being compiled in.
 
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 pub(crate) mod bank;
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 pub mod oscillator;
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 mod profiles;
 
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 pub use bank::{
     MEASURED_MAX_HARMONIC, MEASURED_MIP_COUNT, MEASURED_MIP_HARMONIC_LIMITS, MEASURED_WAVEFORMS,
     MeasuredBank, MeasuredBankError, MeasuredBankReport, MeasuredProfile,
 };
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 pub use oscillator::MeasuredOscillator;
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 pub use profiles::{MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE};
 
 /// A captured instrument whose waveforms the measured oscillator can play.
@@ -50,7 +50,7 @@ impl MeasuredBankId {
             .find_map(|&(candidate_id, bank)| (candidate_id == id).then_some(bank))
     }
 
-    #[cfg(feature = "engine-measured-rev2")]
+    #[cfg(feature = "measured-oscillator")]
     pub fn compiled_bank(self) -> MeasuredBank {
         profiles::bank(self)
     }

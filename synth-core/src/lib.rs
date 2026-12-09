@@ -86,7 +86,7 @@
 //!   [`prophet_rev2`]
 
 #![no_std]
-#![cfg_attr(feature = "engine-measured-rev2", allow(long_running_const_eval))]
+#![cfg_attr(feature = "measured-oscillator", allow(long_running_const_eval))]
 
 #[cfg(not(any(
     all(feature = "wide-8", not(feature = "wide-4"), not(feature = "wide-1")),
@@ -103,26 +103,26 @@ compile_error!(
     "At least one source engine is required; enable `engine-analog-rev2`, `engine-measured-rev2`, or `engine-all`."
 );
 
-pub(crate) mod arp;
+pub mod arp;
 pub mod control_clock;
 pub mod dsp;
 pub mod effects;
 pub mod fixed_index_list;
 pub mod math;
 pub mod midi;
-pub(crate) mod pressed_keys;
+pub mod pressed_keys;
 pub mod profiling;
 pub mod prophet_08;
 pub mod prophet_rev2;
-mod rate_adapter;
-pub(crate) mod step_clock;
+pub mod rate_adapter;
+pub mod step_clock;
 pub mod tempo;
 pub mod tuning;
 pub mod voice;
 
 pub use arp::{ArpMode, ArpParams, ArpSustainMode};
 pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
-#[cfg(feature = "engine-measured-rev2")]
+#[cfg(feature = "measured-oscillator")]
 pub use dsp::{MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE};
 pub use dsp::{
     MeasuredBankId, MeasuredSupportStatus, oscillator::analog_oscillator::REV2_SHAPE_MOD_CENTER,

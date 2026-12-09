@@ -6,35 +6,41 @@
 //! reconstructs the output. Feature selection is the Makefile's responsibility.
 
 #[cfg(not(feature = "downsampling"))]
-pub(crate) use full_rate::RateAdapter;
+pub use full_rate::RateAdapter;
 #[cfg(feature = "downsampling")]
-pub(crate) use half_rate::RateAdapter;
+pub use half_rate::RateAdapter;
 
 #[cfg(not(feature = "downsampling"))]
 mod full_rate {
+    /// Passes frames through at the external rate (no `downsampling` feature).
     #[derive(Default)]
-    pub(crate) struct RateAdapter {
+    pub struct RateAdapter {
         frame: (f32, f32),
     }
 
     impl RateAdapter {
-        pub(crate) const fn internal_sample_rate(external_sample_rate: f32) -> f32 {
+        /// The rate the DSP runs at for a given external rate.
+        pub const fn internal_sample_rate(external_sample_rate: f32) -> f32 {
             external_sample_rate
         }
 
-        pub(crate) const fn needs_render(&self) -> bool {
+        /// Whether the DSP must render a frame before the next output.
+        pub const fn needs_render(&self) -> bool {
             true
         }
 
-        pub(crate) fn submit(&mut self, frame: (f32, f32)) {
+        /// Hands over a rendered frame.
+        pub fn submit(&mut self, frame: (f32, f32)) {
             self.frame = frame;
         }
 
-        pub(crate) const fn output(&self) -> (f32, f32) {
+        /// The frame to output now.
+        pub const fn output(&self) -> (f32, f32) {
             self.frame
         }
 
-        pub(crate) const fn advance(&mut self) {}
+        /// Moves on to the next output frame.
+        pub const fn advance(&mut self) {}
     }
 }
 
@@ -42,29 +48,35 @@ mod full_rate {
 mod half_rate {
     use crate::dsp::upsampler::Upsampler;
 
+    /// Renders at half the external rate and reconstructs the output (`downsampling` feature).
     #[derive(Default)]
-    pub(crate) struct RateAdapter {
+    pub struct RateAdapter {
         upsampler: Upsampler,
     }
 
     impl RateAdapter {
-        pub(crate) fn internal_sample_rate(external_sample_rate: f32) -> f32 {
+        /// The rate the DSP runs at for a given external rate.
+        pub fn internal_sample_rate(external_sample_rate: f32) -> f32 {
             (external_sample_rate * 0.5).max(1.0)
         }
 
-        pub(crate) const fn needs_render(&self) -> bool {
+        /// Whether the DSP must render a frame before the next output.
+        pub const fn needs_render(&self) -> bool {
             self.upsampler.needs_input()
         }
 
-        pub(crate) fn submit(&mut self, frame: (f32, f32)) {
+        /// Hands over a rendered frame.
+        pub fn submit(&mut self, frame: (f32, f32)) {
             self.upsampler.submit(frame);
         }
 
-        pub(crate) fn output(&self) -> (f32, f32) {
+        /// The frame to output now.
+        pub fn output(&self) -> (f32, f32) {
             self.upsampler.output()
         }
 
-        pub(crate) fn advance(&mut self) {
+        /// Moves on to the next output frame.
+        pub fn advance(&mut self) {
             self.upsampler.advance();
         }
     }

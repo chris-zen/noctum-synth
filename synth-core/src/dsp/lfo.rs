@@ -84,7 +84,7 @@ impl<const N: usize> Lfo<N> {
 
     /// Seeds element `i` for voice `first_voice + i`; `role` tells the voice's
     /// random streams apart.
-    pub(crate) fn new_seeded(sample_rate: f32, first_voice: usize, role: usize) -> Self {
+    pub fn new_seeded(sample_rate: f32, first_voice: usize, role: usize) -> Self {
         let mut lfo = Self {
             phase: Vectorised::ZERO,
             phase_uniform: true,
@@ -176,7 +176,7 @@ impl<const N: usize> Lfo<N> {
 
     /// Advances phase without evaluating the waveform. This preserves latent
     /// phase and sample-and-hold RNG state for LFOs whose output is not used.
-    pub(crate) fn advance_silent(&mut self) {
+    pub fn advance_silent(&mut self) {
         self.advance();
     }
 

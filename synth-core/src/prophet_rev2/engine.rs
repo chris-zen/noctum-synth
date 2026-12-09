@@ -267,7 +267,7 @@ where
             sequencer_feedback: heapless::Deque::new(),
             sequencer_feedback_lost: false,
             source_engine: SourceEngineKind::default_engine(),
-            blep_method: default_blep_method(),
+            blep_method: crate::dsp::DEFAULT_BANDLIMITING_METHOD,
             measured_bank: MeasuredBankId::Monologue,
         }
     }
@@ -1341,13 +1341,6 @@ fn output_sample(sample: f32) -> f32 {
     } else {
         sample.clamp(-1.0, 1.0)
     }
-}
-
-const fn default_blep_method() -> crate::dsp::BandlimitingMethod {
-    #[cfg(feature = "oscillator-polyblep")]
-    return crate::dsp::BandlimitingMethod::PolyBlep;
-    #[cfg(not(feature = "oscillator-polyblep"))]
-    crate::dsp::BandlimitingMethod::Blep
 }
 
 #[cfg(test)]

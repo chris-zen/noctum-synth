@@ -101,13 +101,15 @@ struct ArpStep {
     velocity: f32,
 }
 
+/// What the arpeggiator asks its owner to do after an advance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ArpEvent {
+pub enum ArpEvent {
     Step(u8),
     Release(u8),
 }
 
-pub(crate) struct ArpEngine {
+/// The arpeggiator: turns held notes into a stepped sequence of note events.
+pub struct ArpEngine {
     params: ArpParams,
     held_notes: PressedKeys,
     pending_notes: PressedKeys,
@@ -122,7 +124,8 @@ pub(crate) struct ArpEngine {
 }
 
 impl ArpEngine {
-    pub(crate) fn new(sample_rate: f32) -> Self {
+    /// Creates an arpeggiator that runs at `sample_rate`.
+    pub fn new(sample_rate: f32) -> Self {
         Self {
             params: ArpParams::default(),
             held_notes: PressedKeys::default(),
@@ -138,16 +141,19 @@ impl ArpEngine {
         }
     }
 
-    pub(crate) fn params(&self) -> &ArpParams {
+    /// The current settings.
+    pub fn params(&self) -> &ArpParams {
         &self.params
     }
 
-    pub(crate) fn set_params(&mut self, params: &ArpParams) {
+    /// Replaces the settings.
+    pub fn set_params(&mut self, params: &ArpParams) {
         self.params = params.clone();
         self.rebuild_sequence();
     }
 
-    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+    /// Turns the arpeggiator on or off.
+    pub fn set_enabled(&mut self, enabled: bool) {
         if self.params.enabled == enabled {
             return;
         }
@@ -159,23 +165,28 @@ impl ArpEngine {
         }
     }
 
-    pub(crate) fn set_tempo_bpm(&mut self, tempo_bpm: f32) {
+    /// Sets the internal tempo in beats per minute.
+    pub fn set_tempo_bpm(&mut self, tempo_bpm: f32) {
         self.clock.set_tempo_bpm(tempo_bpm);
     }
 
-    pub(crate) fn set_clock_division(&mut self, division: ClockDivision) {
+    /// Sets how many steps make up a beat.
+    pub fn set_clock_division(&mut self, division: ClockDivision) {
         self.clock.set_division(division);
     }
 
-    pub(crate) fn set_external_clock(&mut self, external: bool) {
+    /// Chooses whether steps follow external MIDI clock ticks.
+    pub fn set_external_clock(&mut self, external: bool) {
         self.clock.set_external(external);
     }
 
-    pub(crate) fn midi_clock_tick(&mut self) {
+    /// Feeds one external MIDI clock tick.
+    pub fn midi_clock_tick(&mut self) {
         self.clock.midi_tick();
     }
 
-    pub(crate) fn note_on(&mut self, note: u8, velocity: f32) {
+    /// Adds a held note.
+    pub fn note_on(&mut self, note: u8, velocity: f32) {
         if self.params.relatch && !self.params.hold {
             self.held_notes.clear();
         }
@@ -187,7 +198,8 @@ impl ArpEngine {
         self.rebuild_sequence();
     }
 
-    pub(crate) fn note_off(&mut self, note: u8) {
+    /// Releases a note.
+    pub fn note_off(&mut self, note: u8) {
         self.pending_notes.release(note);
         if !self.params.hold {
             let arp_hold_mom_engaged = self.sustain_pedal
@@ -199,7 +211,8 @@ impl ArpEngine {
         }
     }
 
-    pub(crate) fn all_notes_off(&mut self) {
+    /// Releases every note.
+    pub fn all_notes_off(&mut self) {
         self.held_notes.clear();
         self.pending_notes.clear();
         self.sequence.clear();
@@ -210,7 +223,8 @@ impl ArpEngine {
         self.needs_rebuild = false;
     }
 
-    pub(crate) fn set_sustain_pedal(&mut self, pressed: bool) {
+    /// Presses or releases the sustain pedal.
+    pub fn set_sustain_pedal(&mut self, pressed: bool) {
         let was_pressed = self.sustain_pedal;
         self.sustain_pedal = pressed;
 
@@ -240,14 +254,16 @@ impl ArpEngine {
         }
     }
 
-    pub(crate) fn sustain_forward(&self) -> bool {
+    /// Whether the sustain pedal is holding released notes in the pattern.
+    pub fn sustain_forward(&self) -> bool {
         match self.params.sustain_mode {
             ArpSustainMode::ArpHold | ArpSustainMode::ArpHoldMom => false,
             ArpSustainMode::Sustain => true,
         }
     }
 
-    pub(crate) fn advance(&mut self, samples: usize) -> Option<ArpEvent> {
+    /// Advances by `samples` frames and returns the event that falls in them, if any.
+    pub fn advance(&mut self, samples: usize) -> Option<ArpEvent> {
         if self.needs_rebuild {
             self.needs_rebuild = false;
             self.rebuild_sequence();
@@ -291,11 +307,13 @@ impl ArpEngine {
         Some(ArpEvent::Step(step_note.note))
     }
 
-    pub(crate) fn current_note(&self) -> Option<u8> {
+    /// The note currently sounding, if any.
+    pub fn current_note(&self) -> Option<u8> {
         self.current_note
     }
 
-    pub(crate) fn current_velocity(&self) -> f32 {
+    /// The velocity of the note currently sounding.
+    pub fn current_velocity(&self) -> f32 {
         self.current_velocity
     }
 

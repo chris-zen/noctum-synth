@@ -22,7 +22,7 @@ struct LaneFade {
 
 /// Optional pitch glide applied when a lane starts or retunes.
 #[derive(Clone, Copy, Default)]
-pub(crate) struct NoteGlide {
+pub struct NoteGlide {
     /// Absolute MIDI note to glide from; `None` uses the lane's current pitch.
     pub start_note: Option<u8>,
     /// When false, the oscillator jumps to the target without ramping.
@@ -31,7 +31,7 @@ pub(crate) struct NoteGlide {
 
 /// Note waiting to start after the current lane finishes a voice-steal shutdown.
 #[derive(Clone, Copy)]
-pub(crate) struct PendingNote {
+pub struct PendingNote {
     /// MIDI note number to trigger once the lane is silent.
     pub note: u8,
     /// Note-on velocity in `0.0..=1.0`.
@@ -77,7 +77,7 @@ impl Default for Lane {
 /// Velocity is smoothed across control ticks. Lifecycle gain is a separate
 /// multiplier used when a biased VCA would otherwise make a stolen or restarted
 /// lane audible immediately.
-pub(crate) struct Lanes {
+pub struct Lanes {
     lanes: VoicesArrayOf<Lane>,
     velocity: WideParameterSmoother<BLOCK_REGISTERS>,
     pending_mask: u8,
@@ -165,7 +165,7 @@ impl Lanes {
     }
 
     /// Returns the current lifecycle gain for every lane.
-    pub(crate) fn lifecycle_gains_array(&self) -> VoicesArrayOf<f32> {
+    pub fn lifecycle_gains_array(&self) -> VoicesArrayOf<f32> {
         self.lanes.map(|lane| lane.lifecycle_gain)
     }
 
@@ -384,21 +384,24 @@ impl Lanes {
     }
 }
 
-#[cfg(test)]
 impl Lanes {
-    pub(crate) fn pan_positions_array(&self) -> VoicesArrayOf<f32> {
+    /// Pan position of every voice.
+    pub fn pan_positions_array(&self) -> VoicesArrayOf<f32> {
         self.lanes.map(|lane| lane.pan_position)
     }
 
-    pub(crate) fn gates_array(&self) -> VoicesArrayOf<bool> {
+    /// Gate of every voice.
+    pub fn gates_array(&self) -> VoicesArrayOf<bool> {
         self.lanes.map(|lane| lane.gate)
     }
 
-    pub(crate) fn notes_array(&self) -> VoicesArrayOf<u8> {
+    /// MIDI note of every voice.
+    pub fn notes_array(&self) -> VoicesArrayOf<u8> {
         self.lanes.map(|lane| lane.note)
     }
 
-    pub(crate) fn note(&self, lane: usize) -> u8 {
+    /// MIDI note of one voice.
+    pub fn note(&self, lane: usize) -> u8 {
         self.lanes[lane].note
     }
 }

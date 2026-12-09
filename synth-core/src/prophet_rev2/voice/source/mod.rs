@@ -23,7 +23,10 @@
 pub(crate) mod rev2;
 
 use crate::{
-    dsp::{BandlimitingMethod, MeasuredBankId, MeasuredSupportStatus, Waveform},
+    dsp::{
+        BandlimitingMethod, DEFAULT_BANDLIMITING_METHOD, MeasuredBankId, MeasuredSupportStatus,
+        Waveform,
+    },
     profiling::RenderContext,
     prophet_rev2::{ParamId, patch::LayerPatch},
     voice::VoicesVecF32,
@@ -232,13 +235,6 @@ impl SourceEngineKind {
     }
 }
 
-const fn default_blep_method() -> BandlimitingMethod {
-    #[cfg(feature = "oscillator-polyblep")]
-    return BandlimitingMethod::PolyBlep;
-    #[cfg(not(feature = "oscillator-polyblep"))]
-    BandlimitingMethod::Blep
-}
-
 /// The source engine of one voice block.
 ///
 /// The slot holds one engine at a time. Selecting another kind builds that
@@ -289,7 +285,7 @@ impl SourceEngineSlot {
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         let kind = SourceEngineKind::default_engine();
         #[cfg(feature = "engine-analog-rev2")]
-        let blep_method = default_blep_method();
+        let blep_method = DEFAULT_BANDLIMITING_METHOD;
         #[cfg(feature = "engine-measured-rev2")]
         let measured_bank = MeasuredBankId::Monologue;
         Self {
@@ -325,7 +321,7 @@ impl SourceEngineSlot {
         #[cfg(feature = "engine-analog-rev2")]
         return self.blep_method;
         #[cfg(not(feature = "engine-analog-rev2"))]
-        default_blep_method()
+        DEFAULT_BANDLIMITING_METHOD
     }
 
     /// Sets the band-limiting method of the analog engine. It is remembered

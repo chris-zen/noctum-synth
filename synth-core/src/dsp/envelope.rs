@@ -109,8 +109,8 @@ impl<const N: usize> DadsrEnvelope<N> {
         state.curve.set_attack(seconds, sample_rate);
     }
 
-    #[cfg(test)]
-    pub(crate) fn attack_seconds(&self, lane: usize) -> f32 {
+    /// Attack time of one voice, in seconds.
+    pub fn attack_seconds(&self, lane: usize) -> f32 {
         self.state(lane).attack_seconds
     }
 
@@ -196,13 +196,13 @@ impl<const N: usize> DadsrEnvelope<N> {
     }
 
     /// Smoothly silences a lane over a fixed interval for click-free voice reuse.
-    pub(crate) fn shutdown_lane(&mut self, lane: usize, seconds: f32) {
+    pub fn shutdown_lane(&mut self, lane: usize, seconds: f32) {
         let params = &self.params;
         self.states[lane].shutdown(seconds, params);
     }
 
     /// Returns a lane to its inactive zero state without disturbing adjacent lanes.
-    pub(crate) fn reset_lane(&mut self, lane: usize) {
+    pub fn reset_lane(&mut self, lane: usize) {
         self.state_mut(lane).reset();
     }
 

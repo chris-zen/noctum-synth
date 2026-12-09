@@ -14,11 +14,14 @@ sequencer-benchmark = []
 fast-math = ["dep:micromath"]
 downsampling = []
 oscillator-polyblep = []
+# Measured-oscillator banks and their lookup tables in `dsp`. Instrument
+# features turn it on; it names no instrument.
+measured-oscillator = []
 # Source engines (the oscillator section) compiled into the `prophet_rev2`
 # voice. They do not select an instrument: no feature does, and the instrument
 # modules are always compiled.
 engine-analog-rev2 = []
-engine-measured-rev2 = []
+engine-measured-rev2 = ["measured-oscillator"]
 engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
 wide-8 = []
 wide-4 = []

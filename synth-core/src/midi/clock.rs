@@ -99,7 +99,8 @@ pub struct MidiClockStatus {
 const WINDOW: usize = 5;
 const MICROS_PER_MINUTE: f32 = 60_000_000.0;
 
-pub(crate) struct MidiClockFollower {
+/// Follows incoming MIDI clock and reports the tempo it learns.
+pub struct MidiClockFollower {
     mode: MidiClockMode,
     live: bool,
     learned_bpm: Option<f32>,
@@ -114,7 +115,8 @@ pub(crate) struct MidiClockFollower {
 }
 
 impl MidiClockFollower {
-    pub(crate) fn new(sample_rate: f32) -> Self {
+    /// Creates a follower for `sample_rate`.
+    pub fn new(sample_rate: f32) -> Self {
         Self {
             mode: MidiClockMode::Off,
             live: false,
@@ -130,7 +132,8 @@ impl MidiClockFollower {
         }
     }
 
-    pub(crate) fn set_mode(&mut self, mode: MidiClockMode) -> bool {
+    /// Selects the clock mode; returns whether anything changed.
+    pub fn set_mode(&mut self, mode: MidiClockMode) -> bool {
         if self.mode == mode {
             return false;
         }
@@ -150,7 +153,8 @@ impl MidiClockFollower {
         self.pulse_position = 0;
     }
 
-    pub(crate) fn handle(&mut self, event: MidiRealtimeEvent) -> Option<f32> {
+    /// Handles a realtime message; returns a newly learned tempo, if any.
+    pub fn handle(&mut self, event: MidiRealtimeEvent) -> Option<f32> {
         match event {
             MidiRealtimeEvent::TimingClock { timestamp_micros } => self.tick(timestamp_micros),
             MidiRealtimeEvent::Start if self.mode.receives_start_stop() => {
@@ -204,7 +208,8 @@ impl MidiClockFollower {
         Some(learned)
     }
 
-    pub(crate) fn advance(&mut self, frames: usize) {
+    /// Advances by `frames` frames of audio.
+    pub fn advance(&mut self, frames: usize) {
         if !self.live && self.transport != MidiTransportState::Running {
             return;
         }
@@ -218,15 +223,18 @@ impl MidiClockFollower {
         }
     }
 
-    pub(crate) const fn learned_bpm(&self) -> Option<f32> {
+    /// The tempo learned from incoming clock, if any.
+    pub const fn learned_bpm(&self) -> Option<f32> {
         self.learned_bpm
     }
 
-    pub(crate) const fn mode(&self) -> MidiClockMode {
+    /// The current mode.
+    pub const fn mode(&self) -> MidiClockMode {
         self.mode
     }
 
-    pub(crate) fn status(&self, effective_bpm: f32) -> MidiClockStatus {
+    /// The status to report for the tempo that is actually in use.
+    pub fn status(&self, effective_bpm: f32) -> MidiClockStatus {
         MidiClockStatus {
             configured_mode: self.mode,
             effective_mode: self.mode.effective(),

@@ -43,8 +43,9 @@ impl KeyMode {
     }
 }
 
+/// The keys currently held, with the velocity each was pressed at.
 #[derive(Clone)]
-pub(crate) struct PressedKeys {
+pub struct PressedKeys {
     order: [u16; 128],
     len: usize,
 }
@@ -59,7 +60,8 @@ impl Default for PressedKeys {
 }
 
 impl PressedKeys {
-    pub(crate) fn press(&mut self, note: u8, velocity: f32) {
+    /// Presses a key.
+    pub fn press(&mut self, note: u8, velocity: f32) {
         if note >= 128 {
             return;
         }
@@ -69,7 +71,8 @@ impl PressedKeys {
         self.len += 1;
     }
 
-    pub(crate) fn release(&mut self, note: u8) {
+    /// Releases a key.
+    pub fn release(&mut self, note: u8) {
         let Some(index) = self.order[..self.len]
             .iter()
             .position(|held| (*held >> 8) as u8 == note)
@@ -80,15 +83,18 @@ impl PressedKeys {
         self.len -= 1;
     }
 
-    pub(crate) fn clear(&mut self) {
+    /// Releases every key.
+    pub fn clear(&mut self) {
         self.len = 0;
     }
 
-    pub(crate) fn is_empty(&self) -> bool {
+    /// Whether no key is held.
+    pub fn is_empty(&self) -> bool {
         self.len == 0
     }
 
-    pub(crate) fn selected(&self, mode: KeyMode) -> Option<(u8, f32)> {
+    /// The note and velocity to play under `mode`, if any key is held.
+    pub fn selected(&self, mode: KeyMode) -> Option<(u8, f32)> {
         let packed = match mode {
             KeyMode::Low | KeyMode::LowRetrigger => *self.order[..self.len]
                 .iter()
@@ -101,7 +107,8 @@ impl PressedKeys {
         Some(((packed >> 8) as u8, f32::from(packed & 0x7f) / 127.0))
     }
 
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u8, f32)> + '_ {
+    /// The held keys, oldest first.
+    pub fn iter(&self) -> impl Iterator<Item = (u8, f32)> + '_ {
         self.order[..self.len]
             .iter()
             .copied()

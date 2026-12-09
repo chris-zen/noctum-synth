@@ -28,7 +28,7 @@ impl<const N: usize> Default for WhiteNoise<N> {
 impl<const N: usize> WhiteNoise<N> {
     /// Seeds element `i` for voice `first_voice + i`; `role` tells the voice's
     /// random streams apart.
-    pub(crate) fn new_seeded(first_voice: usize, role: usize) -> Self {
+    pub fn new_seeded(first_voice: usize, role: usize) -> Self {
         let words = |register: usize, word: fn((i32, i32)) -> i32| {
             WideI32::new(core::array::from_fn(|lane| {
                 let voice = first_voice + register * WideF32::LANES + lane;

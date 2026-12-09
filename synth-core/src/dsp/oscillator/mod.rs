@@ -6,8 +6,8 @@ pub mod blep;
 pub mod measured;
 
 pub use analog_oscillator::{AnalogOscillator, Waveform};
-pub use blep::BandlimitingMethod;
-#[cfg(feature = "engine-measured-rev2")]
+pub use blep::{BandlimitingMethod, DEFAULT_BANDLIMITING_METHOD};
+#[cfg(feature = "measured-oscillator")]
 pub use measured::{
     MEASURED_MAX_HARMONIC, MEASURED_MIP_COUNT, MEASURED_MIP_HARMONIC_LIMITS, MEASURED_WAVEFORMS,
     MONOLOGUE_MEASURED_PROFILE, MeasuredBank, MeasuredBankError, MeasuredBankReport,

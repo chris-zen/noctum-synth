@@ -2,13 +2,15 @@
 
 use crate::tempo::{ClockDivision, DEFAULT_TEMPO_BPM};
 
+/// A step boundary reported by [`StepClock::advance`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StepClockEvent {
+pub enum StepClockEvent {
     Boundary,
     Half,
 }
 
-pub(crate) struct StepClock {
+/// Counts note steps from an internal tempo or from external MIDI clock ticks.
+pub struct StepClock {
     sample_rate: f32,
     tempo_bpm: f32,
     division: ClockDivision,
@@ -22,7 +24,8 @@ pub(crate) struct StepClock {
 }
 
 impl StepClock {
-    pub(crate) fn new(sample_rate: f32) -> Self {
+    /// Creates a clock that runs at `sample_rate`.
+    pub fn new(sample_rate: f32) -> Self {
         let division = ClockDivision::default();
         let mut clock = Self {
             sample_rate: sample_rate.max(1.0),
@@ -40,14 +43,16 @@ impl StepClock {
         clock
     }
 
-    pub(crate) fn set_tempo_bpm(&mut self, bpm: f32) {
+    /// Sets the internal tempo in beats per minute.
+    pub fn set_tempo_bpm(&mut self, bpm: f32) {
         let progress = (self.phase / self.duration.max(1.0)).clamp(0.0, 1.0);
         self.tempo_bpm = bpm.clamp(30.0, 250.0);
         self.duration = self.step_duration();
         self.phase = progress * self.duration;
     }
 
-    pub(crate) fn set_division(&mut self, division: ClockDivision) {
+    /// Sets how many steps make up a beat.
+    pub fn set_division(&mut self, division: ClockDivision) {
         let progress = (self.phase / self.duration.max(1.0)).clamp(0.0, 1.0);
         self.division = division;
         self.duration = self.step_duration();
@@ -55,7 +60,8 @@ impl StepClock {
         self.midi_pulses = 0.0;
     }
 
-    pub(crate) fn set_external(&mut self, external: bool) {
+    /// Chooses whether steps follow external MIDI clock ticks.
+    pub fn set_external(&mut self, external: bool) {
         if self.external != external {
             self.external = external;
             self.phase = 0.0;
@@ -65,7 +71,8 @@ impl StepClock {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    /// Restarts the step count.
+    pub fn reset(&mut self) {
         self.phase = 0.0;
         self.half_sent = false;
         self.long_step = true;
@@ -74,12 +81,13 @@ impl StepClock {
         self.duration = self.step_duration();
     }
 
-    pub(crate) fn trigger_immediate(&mut self) {
+    /// Makes the next advance report a step at once.
+    pub fn trigger_immediate(&mut self) {
         self.pending_boundaries = self.pending_boundaries.saturating_add(1);
     }
 
     /// Add one MIDI timing-clock pulse (24 pulses per quarter note).
-    pub(crate) fn midi_tick(&mut self) {
+    pub fn midi_tick(&mut self) {
         if !self.external {
             return;
         }
@@ -91,7 +99,8 @@ impl StepClock {
         }
     }
 
-    pub(crate) fn advance(&mut self, samples: usize) -> Option<StepClockEvent> {
+    /// Advances by `samples` frames and returns the step that falls in them, if any.
+    pub fn advance(&mut self, samples: usize) -> Option<StepClockEvent> {
         if self.pending_boundaries > 0 {
             self.pending_boundaries -= 1;
             self.begin_next_step();

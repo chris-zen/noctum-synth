@@ -14,7 +14,7 @@ const RELEASE_TIME_CONSTANTS: f32 = 6.907_755_4;
 /// Normal signals pass unchanged apart from the fixed lookahead delay. When
 /// either channel exceeds the ceiling, both channels receive the same gain so
 /// the stereo image and relative note levels remain intact.
-pub(crate) struct LookaheadLimiter {
+pub struct LookaheadLimiter {
     left_delay: [f32; LOOKAHEAD_SAMPLES],
     right_delay: [f32; LOOKAHEAD_SAMPLES],
     write_index: usize,
@@ -26,7 +26,8 @@ pub(crate) struct LookaheadLimiter {
 }
 
 impl LookaheadLimiter {
-    pub(crate) fn new(sample_rate: f32) -> Self {
+    /// Creates a limiter for `sample_rate`.
+    pub fn new(sample_rate: f32) -> Self {
         let release_samples = (sample_rate.max(1.0) * RELEASE_SECONDS).max(1.0);
         let release_coefficient = (RELEASE_TIME_CONSTANTS / release_samples).min(1.0);
 
@@ -42,7 +43,8 @@ impl LookaheadLimiter {
         }
     }
 
-    pub(crate) fn reset(&mut self) {
+    /// Clears the delay line and the gain.
+    pub fn reset(&mut self) {
         self.left_delay.fill(0.0);
         self.right_delay.fill(0.0);
         self.write_index = 0;
@@ -52,12 +54,14 @@ impl LookaheadLimiter {
         self.hold_samples = 0;
     }
 
-    pub(crate) fn is_engaged(&self) -> bool {
+    /// Whether the limiter is currently reducing the gain.
+    pub fn is_engaged(&self) -> bool {
         self.gain < 1.0 || self.attack_target < 1.0 || self.hold_samples > 0
     }
 
+    /// Limits one stereo frame and returns the delayed, limited frame.
     #[inline(always)]
-    pub(crate) fn next(&mut self, left: f32, right: f32) -> (f32, f32) {
+    pub fn next(&mut self, left: f32, right: f32) -> (f32, f32) {
         let delayed_left = self.left_delay[self.write_index];
         let delayed_right = self.right_delay[self.write_index];
         self.left_delay[self.write_index] = left;
