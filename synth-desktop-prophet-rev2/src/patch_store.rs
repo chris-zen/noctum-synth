@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use synth_prophet::rev2::{PATCH_SCHEMA_VERSION, Patch, PatchFile};
 
-use synth_desktop_core::config::config_root;
+use crate::config::app_dir;
 
 const MODIFIED_SUFFIX: &str = " *";
 const FACTORY_BANK_MIN: u8 = 1;
@@ -21,7 +21,7 @@ pub struct PatchManager {
 
 impl PatchManager {
     pub fn new() -> Self {
-        let config_dir = config_root().unwrap_or_default();
+        let config_dir = app_dir().unwrap_or_default();
         let patches_dir = config_dir.join("patches");
         let _ = std::fs::create_dir_all(&patches_dir);
         let patch_names = list_patch_files(&patches_dir);
@@ -198,7 +198,7 @@ fn sanitize_filename(name: &str) -> String {
 }
 
 pub(crate) fn load_factory_slot(bank: u8, program: u8) -> Option<Patch> {
-    let dir = config_root()
+    let dir = app_dir()
         .map(|dir| dir.join("patches"))
         .unwrap_or_else(|| PathBuf::from("patches"));
     load_factory_slot_from_dir(&dir, bank, program)

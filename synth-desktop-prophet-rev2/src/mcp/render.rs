@@ -9,9 +9,9 @@ use std::path::PathBuf;
 use synth_core::VOICE_PACKS;
 use synth_prophet::rev2::{ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory};
 
-use synth_desktop_core::{config::config_root, mcp::analysis::Rendered};
+use synth_desktop_core::mcp::analysis::Rendered;
 
-use crate::mcp::bridge::RenderSnapshot;
+use crate::{config::app_dir, mcp::bridge::RenderSnapshot};
 
 /// Frames per engine call, like a small audio callback.
 const BLOCK_FRAMES: usize = 48;
@@ -129,7 +129,7 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
 
 /// Saves `rendered` as a 32-bit float WAV under the app's captures folder.
 pub fn save_wav(rendered: &Rendered, label: &str) -> Result<PathBuf, String> {
-    let dir = config_root()
+    let dir = app_dir()
         .map(|dir| dir.join("captures"))
         .ok_or("No configuration folder for captures")?;
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;

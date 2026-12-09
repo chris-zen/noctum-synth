@@ -9,6 +9,8 @@ mod midi;
 mod patch_store;
 mod ui;
 
+use synth_desktop_core::config::DesktopSettings;
+
 use crate::{
     audio_render::start_audio, cli::Args, engine::create_synth_engine_bridge, ui::app::APP_TITLE,
 };
@@ -35,21 +37,28 @@ fn main() -> eframe::Result {
 
     let (engine_audio, engine_bridge) = create_synth_engine_bridge(synth_core::VOICE_COUNT);
 
-    let config = match config::Config::try_new() {
+    let config = match config::load() {
         Ok(config) => config,
         Err(err) => {
             eprintln!("Failed to load configuration: {err}");
             std::process::exit(1);
         }
     };
+    let desktop = match DesktopSettings::load() {
+        Ok(desktop) => desktop,
+        Err(err) => {
+            eprintln!("Failed to load configuration: {err}");
+            std::process::exit(1);
+        }
+    };
 
-    let mut audio_config = config.settings.audio_config(config.filter_type);
+    let mut audio_config = desktop.audio_config(config.settings.engine_options(config.filter_type));
     if let Some(device) = audio_device_arg {
-        audio_config.output_pair = config.settings.output_pair_for(Some(&device));
+        audio_config.output_pair = desktop.output_pair_for(Some(&device));
         audio_config.output_device = Some(device);
     }
     if let Some(device) = audio_input_arg {
-        audio_config.input_pair = config.settings.input_pair_for(Some(&device));
+        audio_config.input_pair = desktop.input_pair_for(Some(&device));
         audio_config.input_device = Some(device);
     }
     let audio_manager = start_audio(engine_bridge.clone(), engine_audio, audio_config);
@@ -73,6 +82,7 @@ fn main() -> eframe::Result {
                 audio_manager,
                 midi_port,
                 config,
+                desktop,
             )))
         }),
     )

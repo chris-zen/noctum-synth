@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use eframe::egui;
 use serde::{Deserialize, Serialize};
 
@@ -12,6 +10,7 @@ use synth_prophet::rev2::SourceEngineKind;
 
 use synth_desktop_core::{
     audio::{self, AppliedAudioConfig},
+    config::{DesktopSettings, MidiSettings},
     mcp::{MAX_RENDER_SECONDS_LIMIT, MIN_PORT, McpSettings, McpStatus, generate_token},
     midi::{
         MidiInputEntry, PortConnectionState, list_input_ports, list_output_ports, merged_port_list,
@@ -19,7 +18,7 @@ use synth_desktop_core::{
 };
 
 use crate::{
-    audio_render::{AudioConfig, AudioManager, EngineOptions},
+    audio_render::{AudioManager, EngineOptions},
     engine::SynthEngineControl,
     mcp::McpServerManager,
     midi,
@@ -50,31 +49,13 @@ fn midi_channel_picker(ui: &mut egui::Ui, port: &str, channel: &mut Option<u8>) 
         .on_hover_text("MIDI channel this input listens on");
 }
 
+/// Choices of the Rev2 app, kept in `prophet-rev2/config.json`. The audio
+/// device and theme are shared by every instrument and live in `desktop.json`
+/// (see [`synth_desktop_core::config::DesktopSettings`]).
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
-    pub midi_inputs: Vec<MidiInputEntry>,
-    #[serde(default, skip_serializing)]
-    midi_port: Option<String>,
-    #[serde(default)]
-    pub midi_output_port: Option<String>,
-    #[serde(default)]
-    pub midi_clock_mode: MidiClockMode,
-    #[serde(default)]
-    pub midi_clock_source: Option<String>,
-    #[serde(default)]
-    pub midi_output_clock_mode: MidiClockMode,
-    pub audio_device: Option<String>,
-    /// Stereo pair played on each output device, by device name.
-    #[serde(default)]
-    pub audio_output_pairs: BTreeMap<String, u16>,
-    #[serde(default)]
-    pub audio_input: Option<String>,
-    /// Stereo pair captured from each input device, by device name.
-    #[serde(default)]
-    pub audio_input_pairs: BTreeMap<String, u16>,
-    #[serde(default)]
-    pub sample_rate: Option<u32>,
+    pub midi: MidiSettings,
     #[serde(default)]
     pub filter_oversampling: FilterOversampling,
     /// Lets the 2-pole filter self-oscillate, as the Peak's does.
@@ -85,115 +66,30 @@ pub struct Settings {
     pub filter_output_saturation: bool,
     #[serde(default = "default_control_divisor")]
     pub control_divisor: u32,
-    #[serde(default = "default_source_engine_id", alias = "oscillator_engine_id")]
+    #[serde(default = "default_source_engine_id")]
     pub source_engine_id: String,
-    #[serde(default = "default_measured_bank_id", alias = "wavetable_bank_id")]
+    #[serde(default = "default_measured_bank_id")]
     pub measured_bank_id: String,
     #[serde(default)]
     pub blep_method_id: Option<String>,
-    pub dark_theme: bool,
     #[serde(default)]
     pub mcp: McpSettings,
 }
 
 impl Settings {
-    /// Audio configuration described by these settings.
-    pub fn audio_config(&self, filter_type: FilterType) -> AudioConfig {
-        AudioConfig {
-            output_device: self.audio_device.clone(),
-            output_pair: self.output_pair(),
-            input_device: self.audio_input.clone(),
-            input_pair: self.input_pair(),
-            sample_rate: self.sample_rate,
-            options: EngineOptions {
-                filter_oversampling: self.filter_oversampling,
-                filter_type,
-            },
+    /// What the render closure is built from, next to the device settings.
+    pub fn engine_options(&self, filter_type: FilterType) -> EngineOptions {
+        EngineOptions {
+            filter_oversampling: self.filter_oversampling,
+            filter_type,
         }
     }
-
-    /// Stereo pair of the selected output device; 0 is outputs 1+2.
-    pub fn output_pair(&self) -> u16 {
-        self.output_pair_for(self.audio_device.as_deref())
-    }
-
-    /// Stereo pair last chosen for output `device`.
-    pub fn output_pair_for(&self, device: Option<&str>) -> u16 {
-        saved_pair(&self.audio_output_pairs, device)
-    }
-
-    /// Chooses the stereo pair of the selected output device.
-    pub fn set_output_pair(&mut self, pair: u16) {
-        if let Some(device) = &self.audio_device {
-            self.audio_output_pairs.insert(device.clone(), pair);
-        }
-    }
-
-    /// Stereo pair of the selected input device; 0 is inputs 1+2.
-    pub fn input_pair(&self) -> u16 {
-        self.input_pair_for(self.audio_input.as_deref())
-    }
-
-    /// Stereo pair last chosen for input `device`.
-    pub fn input_pair_for(&self, device: Option<&str>) -> u16 {
-        saved_pair(&self.audio_input_pairs, device)
-    }
-
-    /// Chooses the stereo pair of the selected input device.
-    pub fn set_input_pair(&mut self, pair: u16) {
-        if let Some(device) = &self.audio_input {
-            self.audio_input_pairs.insert(device.clone(), pair);
-        }
-    }
-
-    pub fn migrate_legacy_midi_port(&mut self) {
-        if self.midi_inputs.is_empty() {
-            if let Some(port) = self.midi_port.take() {
-                self.midi_inputs.push(MidiInputEntry::new(port));
-            }
-        } else {
-            self.midi_port = None;
-        }
-        if self
-            .midi_clock_source
-            .as_ref()
-            .is_some_and(|source| !self.midi_inputs.iter().any(|entry| entry.port == *source))
-        {
-            self.midi_clock_source = None;
-        }
-        self.midi_clock_mode = match self.midi_clock_mode {
-            MidiClockMode::Off | MidiClockMode::Slave | MidiClockMode::Master => {
-                self.midi_clock_mode
-            }
-            MidiClockMode::SlaveThru | MidiClockMode::SlaveNoStartStop => MidiClockMode::Slave,
-        };
-        if !self.midi_output_clock_mode.is_supported() {
-            self.midi_output_clock_mode = MidiClockMode::Off;
-        }
-    }
-}
-
-fn saved_pair(pairs: &BTreeMap<String, u16>, device: Option<&str>) -> u16 {
-    device
-        .and_then(|device| pairs.get(device))
-        .copied()
-        .unwrap_or(0)
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            midi_inputs: Vec::new(),
-            midi_port: None,
-            midi_output_port: None,
-            midi_clock_mode: MidiClockMode::Off,
-            midi_clock_source: None,
-            midi_output_clock_mode: MidiClockMode::Off,
-            audio_device: None,
-            audio_output_pairs: BTreeMap::new(),
-            audio_input: None,
-            audio_input_pairs: BTreeMap::new(),
-            sample_rate: None,
+            midi: MidiSettings::default(),
             filter_oversampling: FilterOversampling::Auto,
             two_pole_self_oscillation: false,
             filter_output_saturation: false,
@@ -201,7 +97,6 @@ impl Default for Settings {
             source_engine_id: default_source_engine_id(),
             measured_bank_id: default_measured_bank_id(),
             blep_method_id: None,
-            dark_theme: true,
             mcp: McpSettings::default(),
         }
     }
@@ -235,7 +130,7 @@ pub struct AudioBaseline {
 }
 
 impl AudioBaseline {
-    pub fn from_settings(settings: &Settings) -> Self {
+    pub fn from_settings(settings: &DesktopSettings) -> Self {
         Self {
             audio_device: settings.audio_device.clone(),
             output_pair: settings.output_pair(),
@@ -252,6 +147,7 @@ impl AudioBaseline {
 pub fn show(
     ui: &mut egui::Ui,
     settings: &mut Settings,
+    desktop: &mut DesktopSettings,
     baseline: &AudioBaseline,
     applied: &AppliedAudioConfig,
     audio_manager: &AudioManager,
@@ -261,29 +157,29 @@ pub fn show(
     mcp: &mut McpServerManager,
 ) -> bool {
     let mut save_now = false;
-    let previous_clock_mode = settings.midi_clock_mode;
-    let previous_clock_source = settings.midi_clock_source.clone();
-    let previous_output_clock_mode = settings.midi_output_clock_mode;
+    let previous_clock_mode = settings.midi.clock_mode;
+    let previous_clock_source = settings.midi.clock_source.clone();
+    let previous_output_clock_mode = settings.midi.output_clock_mode;
     let midi_input_ports = list_input_ports();
     let midi_output_ports = list_output_ports();
     midi_inputs.refresh_available_ports();
     control.midi_output().refresh_available_ports();
     let audio_devices = audio::list_output_devices();
     let audio_inputs = audio::list_input_devices();
-    let output_channels = settings
+    let output_channels = desktop
         .audio_device
         .as_deref()
         .and_then(audio::output_channel_count);
-    let input_channels = settings
+    let input_channels = desktop
         .audio_input
         .as_deref()
         .and_then(audio::input_channel_count);
 
-    let output_pending = settings.audio_device != baseline.audio_device
-        || settings.output_pair() != baseline.output_pair;
-    let input_pending = settings.audio_input != baseline.audio_input
-        || settings.input_pair() != baseline.input_pair;
-    let rate_pending = settings.sample_rate != baseline.sample_rate;
+    let output_pending = desktop.audio_device != baseline.audio_device
+        || desktop.output_pair() != baseline.output_pair;
+    let input_pending =
+        desktop.audio_input != baseline.audio_input || desktop.input_pair() != baseline.input_pair;
+    let rate_pending = desktop.sample_rate != baseline.sample_rate;
     let audio_pending = output_pending || input_pending || rate_pending;
 
     let overhead_id = egui::Id::new("settings_page_overhead");
@@ -298,7 +194,7 @@ pub fn show(
             midi_settings_panel(
                 ui,
                 full_width,
-                settings,
+                &mut settings.midi,
                 midi_inputs,
                 control,
                 &midi_input_ports,
@@ -312,9 +208,9 @@ pub fn show(
                 full_width,
                 audio_pending,
                 applied,
-                settings,
+                desktop,
+                settings.engine_options(filter_type),
                 audio_manager,
-                filter_type,
                 &audio_devices,
                 &audio_inputs,
                 output_channels,
@@ -332,7 +228,7 @@ pub fn show(
 
             ui.horizontal_top(|ui| {
                 filter_voicing_panel(ui, half_width, settings, filter_type, control);
-                general_panel(ui, half_width, settings);
+                general_panel(ui, half_width, desktop);
             });
             ui.add_space(PANEL_SPACING);
 
@@ -348,20 +244,20 @@ pub fn show(
     }
 
     midi_inputs.sync(
-        &settings.midi_inputs,
-        settings.midi_clock_source.as_deref(),
-        settings.midi_clock_mode,
+        &settings.midi.inputs,
+        settings.midi.clock_source.as_deref(),
+        settings.midi.clock_mode,
     );
-    if settings.midi_clock_mode != previous_clock_mode {
-        control.set_midi_clock_mode(settings.midi_clock_mode);
-    } else if settings.midi_clock_source != previous_clock_source
-        && settings.midi_clock_mode.receives_clock()
+    if settings.midi.clock_mode != previous_clock_mode {
+        control.set_midi_clock_mode(settings.midi.clock_mode);
+    } else if settings.midi.clock_source != previous_clock_source
+        && settings.midi.clock_mode.receives_clock()
     {
         control.set_midi_clock_mode(MidiClockMode::Off);
-        control.set_midi_clock_mode(settings.midi_clock_mode);
+        control.set_midi_clock_mode(settings.midi.clock_mode);
     }
-    if settings.midi_output_clock_mode != previous_output_clock_mode {
-        control.set_midi_output_clock_mode(settings.midi_output_clock_mode);
+    if settings.midi.output_clock_mode != previous_output_clock_mode {
+        control.set_midi_output_clock_mode(settings.midi.output_clock_mode);
     }
     save_now
 }
@@ -370,7 +266,7 @@ pub fn show(
 fn midi_settings_panel(
     ui: &mut egui::Ui,
     width: f32,
-    settings: &mut Settings,
+    midi: &mut MidiSettings,
     midi_inputs: &mut midi::MidiInputManager,
     control: &SynthEngineControl,
     midi_input_ports: &[String],
@@ -392,11 +288,8 @@ fn midi_settings_panel(
 
             ui.horizontal_top(|ui| {
                 ui.set_height(COLUMN_HEADER_HEIGHT + list_height);
-                let configured_inputs: Vec<String> = settings
-                    .midi_inputs
-                    .iter()
-                    .map(|entry| entry.port.clone())
-                    .collect();
+                let configured_inputs: Vec<String> =
+                    midi.inputs.iter().map(|entry| entry.port.clone()).collect();
                 let merged_inputs = merged_port_list(midi_input_ports, &configured_inputs);
 
                 settings_column(
@@ -410,10 +303,9 @@ fn midi_settings_panel(
                             ui.label("No MIDI input devices detected.");
                         }
                         for port in &merged_inputs {
-                            let selected =
-                                settings.midi_inputs.iter().any(|entry| entry.port == *port);
+                            let selected = midi.inputs.iter().any(|entry| entry.port == *port);
                             let clock_selected =
-                                settings.midi_clock_source.as_deref() == Some(port.as_str());
+                                midi.clock_source.as_deref() == Some(port.as_str());
                             let unavailable = selected
                                 && midi_inputs.connection_state(port)
                                     != PortConnectionState::Connected;
@@ -427,26 +319,20 @@ fn midi_settings_panel(
                                 };
                                 if ui.selectable_label(selected, label).clicked() {
                                     if selected {
-                                        settings.midi_inputs.retain(|entry| entry.port != *port);
-                                        if settings.midi_clock_source.as_deref()
-                                            == Some(port.as_str())
-                                        {
-                                            settings.midi_clock_source = None;
+                                        midi.inputs.retain(|entry| entry.port != *port);
+                                        if midi.clock_source.as_deref() == Some(port.as_str()) {
+                                            midi.clock_source = None;
                                         }
                                     } else {
-                                        settings
-                                            .midi_inputs
-                                            .push(MidiInputEntry::new(port.clone()));
+                                        midi.inputs.push(MidiInputEntry::new(port.clone()));
                                     }
                                 }
 
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if let Some(entry) = settings
-                                            .midi_inputs
-                                            .iter_mut()
-                                            .find(|entry| entry.port == *port)
+                                        if let Some(entry) =
+                                            midi.inputs.iter_mut().find(|entry| entry.port == *port)
                                         {
                                             let enabled = !unavailable;
                                             ui.add_enabled_ui(enabled, |ui| {
@@ -456,7 +342,7 @@ fn midi_settings_panel(
                                                 let mut clock = clock_selected;
                                                 if ui
                                                     .add_enabled(
-                                                        settings.midi_clock_mode.receives_clock(),
+                                                        midi.clock_mode.receives_clock(),
                                                         egui::Button::selectable(clock, "Clock"),
                                                     )
                                                     .clicked()
@@ -472,8 +358,8 @@ fn midi_settings_panel(
                             });
 
                             match clock_change {
-                                Some(true) => settings.midi_clock_source = Some(port.clone()),
-                                Some(false) if clock_selected => settings.midi_clock_source = None,
+                                Some(true) => midi.clock_source = Some(port.clone()),
+                                Some(false) if clock_selected => midi.clock_source = None,
                                 _ => {}
                             }
                         }
@@ -482,11 +368,7 @@ fn midi_settings_panel(
 
                 ui.separator();
 
-                let configured_outputs = settings
-                    .midi_output_port
-                    .iter()
-                    .cloned()
-                    .collect::<Vec<_>>();
+                let configured_outputs = midi.output_port.iter().cloned().collect::<Vec<_>>();
                 let merged_outputs = merged_port_list(midi_output_ports, &configured_outputs);
 
                 settings_column(
@@ -500,8 +382,7 @@ fn midi_settings_panel(
                             ui.label("No MIDI output devices detected.");
                         }
                         for port in &merged_outputs {
-                            let selected =
-                                settings.midi_output_port.as_deref() == Some(port.as_str());
+                            let selected = midi.output_port.as_deref() == Some(port.as_str());
                             let unavailable = selected
                                 && control.midi_output().connection_state()
                                     != PortConnectionState::Connected;
@@ -514,17 +395,17 @@ fn midi_settings_panel(
                             if ui.selectable_label(selected, label).clicked()
                                 && (!selected || !control.midi_output_connected())
                             {
-                                settings.midi_output_port = Some(port.clone());
+                                midi.output_port = Some(port.clone());
                                 control.set_midi_output_port(Some(port));
                             }
                         }
-                        let none_selected = settings.midi_output_port.is_none();
+                        let none_selected = midi.output_port.is_none();
                         if ui
                             .selectable_label(none_selected, "None (disconnect)")
                             .clicked()
                             && !none_selected
                         {
-                            settings.midi_output_port = None;
+                            midi.output_port = None;
                             control.set_midi_output_port(None);
                         }
                     },
@@ -549,24 +430,24 @@ fn midi_settings_panel(
                         ] {
                             if ui
                                 .add(egui::Button::selectable(
-                                    settings.midi_clock_mode == mode,
+                                    midi.clock_mode == mode,
                                     mode.name(),
                                 ))
                                 .clicked()
                             {
-                                settings.midi_clock_mode = mode;
+                                midi.clock_mode = mode;
                             }
                         }
                         ui.separator();
-                        let source_enabled = settings.midi_clock_mode.receives_clock();
-                        let status_text = if settings.midi_clock_mode == MidiClockMode::Off {
+                        let source_enabled = midi.clock_mode.receives_clock();
+                        let status_text = if midi.clock_mode == MidiClockMode::Off {
                             "Using patch BPM".to_owned()
-                        } else if settings.midi_clock_mode == MidiClockMode::Master {
+                        } else if midi.clock_mode == MidiClockMode::Master {
                             "Sending MIDI clock".to_owned()
-                        } else if source_enabled && settings.midi_clock_source.is_none() {
+                        } else if source_enabled && midi.clock_source.is_none() {
                             "Select a clock source".to_owned()
                         } else if let Some(status) = control.clock_status_for_ui() {
-                            if status.live && settings.midi_clock_mode.receives_start_stop() {
+                            if status.live && midi.clock_mode.receives_start_stop() {
                                 let transport = match status.transport {
                                     MidiTransportState::Running => "Running",
                                     MidiTransportState::Stopped => "Stopped",
@@ -601,11 +482,11 @@ fn midi_settings_panel(
                             let supported = mode.is_supported();
                             ui.add_enabled_ui(supported, |ui| {
                                 let response = ui.add(egui::Button::selectable(
-                                    settings.midi_output_clock_mode == mode,
+                                    midi.output_clock_mode == mode,
                                     mode.name(),
                                 ));
                                 if response.clicked() {
-                                    settings.midi_output_clock_mode = mode;
+                                    midi.output_clock_mode = mode;
                                 }
                                 if !supported {
                                     response.on_disabled_hover_text(
@@ -758,9 +639,9 @@ fn audio_settings_panel(
     width: f32,
     pending: bool,
     applied: &AppliedAudioConfig,
-    settings: &mut Settings,
+    desktop: &mut DesktopSettings,
+    options: EngineOptions,
     audio_manager: &AudioManager,
-    filter_type: FilterType,
     output_devices: &[String],
     input_devices: &[String],
     output_channels: Option<u16>,
@@ -782,7 +663,7 @@ fn audio_settings_panel(
                         .add_enabled(reconnect_enabled, egui::Button::new("Reconnect"))
                         .clicked()
                     {
-                        audio_manager.apply(settings.audio_config(filter_type));
+                        audio_manager.apply(desktop.audio_config(options));
                     }
 
                     let enabled = pending && !applied.applying;
@@ -796,7 +677,7 @@ fn audio_settings_panel(
                         button = button.fill(APPLY_BUTTON_FILL);
                     }
                     if ui.add_enabled(enabled, button).clicked() {
-                        audio_manager.apply(settings.audio_config(filter_type));
+                        audio_manager.apply(desktop.audio_config(options));
                     }
                 });
             });
@@ -813,15 +694,15 @@ fn audio_settings_panel(
                     device_width,
                     "Output Device",
                     ["audio_list_scroll", "audio_output_pair_list_scroll"],
-                    settings,
+                    desktop,
                     list_height,
-                    |ui, settings| output_device_list(ui, settings, output_devices),
-                    |ui, settings| {
-                        if settings.audio_device.is_some()
+                    |ui, desktop| output_device_list(ui, desktop, output_devices),
+                    |ui, desktop| {
+                        if desktop.audio_device.is_some()
                             && let Some(pair) =
-                                pair_list(ui, output_channels, settings.output_pair())
+                                pair_list(ui, output_channels, desktop.output_pair())
                         {
-                            settings.set_output_pair(pair);
+                            desktop.set_output_pair(pair);
                         }
                     },
                 );
@@ -831,14 +712,14 @@ fn audio_settings_panel(
                     device_width,
                     "Input Device",
                     ["audio_input_list_scroll", "audio_input_pair_list_scroll"],
-                    settings,
+                    desktop,
                     list_height,
-                    |ui, settings| input_device_list(ui, settings, input_devices),
-                    |ui, settings| {
-                        if settings.audio_input.is_some()
-                            && let Some(pair) = pair_list(ui, input_channels, settings.input_pair())
+                    |ui, desktop| input_device_list(ui, desktop, input_devices),
+                    |ui, desktop| {
+                        if desktop.audio_input.is_some()
+                            && let Some(pair) = pair_list(ui, input_channels, desktop.input_pair())
                         {
-                            settings.set_input_pair(pair);
+                            desktop.set_input_pair(pair);
                         }
                     },
                 );
@@ -850,22 +731,22 @@ fn audio_settings_panel(
                     "sample_rate_list_scroll",
                     list_height,
                     |ui| {
-                        let default_selected = settings.sample_rate.is_none();
+                        let default_selected = desktop.sample_rate.is_none();
                         if ui
                             .selectable_label(default_selected, "Device default")
                             .clicked()
                             && !default_selected
                         {
-                            settings.sample_rate = None;
+                            desktop.sample_rate = None;
                         }
                         for rate in SAMPLE_RATE_OPTIONS {
-                            let selected = settings.sample_rate == Some(rate);
+                            let selected = desktop.sample_rate == Some(rate);
                             if ui
                                 .selectable_label(selected, format!("{rate} Hz"))
                                 .clicked()
                                 && !selected
                             {
-                                settings.sample_rate = Some(rate);
+                                desktop.sample_rate = Some(rate);
                             }
                         }
                     },
@@ -882,10 +763,10 @@ fn device_column(
     width: f32,
     title: &str,
     [device_list_id, pair_list_id]: [&str; 2],
-    settings: &mut Settings,
+    desktop: &mut DesktopSettings,
     list_height: f32,
-    add_devices: impl FnOnce(&mut egui::Ui, &mut Settings),
-    add_pairs: impl FnOnce(&mut egui::Ui, &mut Settings),
+    add_devices: impl FnOnce(&mut egui::Ui, &mut DesktopSettings),
+    add_pairs: impl FnOnce(&mut egui::Ui, &mut DesktopSettings),
 ) {
     ui.vertical(|ui| {
         ui.set_width(width);
@@ -899,28 +780,28 @@ fn device_column(
             ui.vertical(|ui| {
                 ui.set_width(device_width);
                 settings_list(ui, device_list_id, device_width, list_height, |ui| {
-                    add_devices(ui, settings)
+                    add_devices(ui, desktop)
                 });
             });
             ui.separator();
             ui.vertical(|ui| {
                 ui.set_width(CHANNELS_LIST_WIDTH);
                 settings_list(ui, pair_list_id, CHANNELS_LIST_WIDTH, list_height, |ui| {
-                    add_pairs(ui, settings)
+                    add_pairs(ui, desktop)
                 });
             });
         });
     });
 }
 
-fn output_device_list(ui: &mut egui::Ui, settings: &mut Settings, output_devices: &[String]) {
-    let configured_outputs = settings.audio_device.iter().cloned().collect::<Vec<_>>();
+fn output_device_list(ui: &mut egui::Ui, desktop: &mut DesktopSettings, output_devices: &[String]) {
+    let configured_outputs = desktop.audio_device.iter().cloned().collect::<Vec<_>>();
     let merged_outputs = merged_port_list(output_devices, &configured_outputs);
     if merged_outputs.is_empty() {
         ui.label("No audio output devices detected.");
     }
     for device in &merged_outputs {
-        let selected = settings.audio_device.as_deref() == Some(device.as_str());
+        let selected = desktop.audio_device.as_deref() == Some(device.as_str());
         let unavailable = selected && !output_devices.iter().any(|listed| listed == device);
         let label = if unavailable {
             egui::RichText::new(device).color(UNAVAILABLE_PORT_COLOR)
@@ -928,19 +809,19 @@ fn output_device_list(ui: &mut egui::Ui, settings: &mut Settings, output_devices
             egui::RichText::new(device)
         };
         if truncated_selectable(ui, selected, label).clicked() && !selected {
-            settings.audio_device = Some(device.clone());
+            desktop.audio_device = Some(device.clone());
         }
     }
 }
 
-fn input_device_list(ui: &mut egui::Ui, settings: &mut Settings, input_devices: &[String]) {
-    let configured_inputs = settings.audio_input.iter().cloned().collect::<Vec<_>>();
+fn input_device_list(ui: &mut egui::Ui, desktop: &mut DesktopSettings, input_devices: &[String]) {
+    let configured_inputs = desktop.audio_input.iter().cloned().collect::<Vec<_>>();
     let merged_inputs = merged_port_list(input_devices, &configured_inputs);
     if merged_inputs.is_empty() {
         ui.label("No audio input devices detected.");
     }
     for device in &merged_inputs {
-        let selected = settings.audio_input.as_deref() == Some(device.as_str());
+        let selected = desktop.audio_input.as_deref() == Some(device.as_str());
         let unavailable = selected && !input_devices.iter().any(|listed| listed == device);
         let label = if unavailable {
             egui::RichText::new(device).color(UNAVAILABLE_PORT_COLOR)
@@ -948,12 +829,12 @@ fn input_device_list(ui: &mut egui::Ui, settings: &mut Settings, input_devices: 
             egui::RichText::new(device)
         };
         if truncated_selectable(ui, selected, label).clicked() && !selected {
-            settings.audio_input = Some(device.clone());
+            desktop.audio_input = Some(device.clone());
         }
     }
-    let none_selected = settings.audio_input.is_none();
+    let none_selected = desktop.audio_input.is_none();
     if truncated_selectable(ui, none_selected, "None (disabled)").clicked() && !none_selected {
-        settings.audio_input = None;
+        desktop.audio_input = None;
     }
 }
 
@@ -1078,9 +959,9 @@ fn filter_voicing_panel(
     });
 }
 
-fn general_panel(ui: &mut egui::Ui, width: f32, settings: &mut Settings) {
+fn general_panel(ui: &mut egui::Ui, width: f32, desktop: &mut DesktopSettings) {
     settings_panel(ui, width, "General", |ui, _width| {
-        ui.checkbox(&mut settings.dark_theme, "Dark theme");
+        ui.checkbox(&mut desktop.dark_theme, "Dark theme");
         ui.add_space(8.0);
     });
 }
@@ -1215,20 +1096,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn migration_normalizes_modes_not_exposed_by_each_clock_selector() {
-        let mut settings = Settings {
-            midi_clock_mode: MidiClockMode::SlaveNoStartStop,
-            midi_output_clock_mode: MidiClockMode::Master,
-            ..Settings::default()
-        };
-
-        settings.migrate_legacy_midi_port();
-
-        assert_eq!(settings.midi_clock_mode, MidiClockMode::Slave);
-        assert_eq!(settings.midi_output_clock_mode, MidiClockMode::Off);
-    }
-
-    #[test]
     fn window_height_is_shared_by_the_lists() {
         let lists = ListHeights::split(400.0);
         assert_eq!(
@@ -1268,65 +1135,7 @@ mod tests {
     }
 
     #[test]
-    fn input_pair_is_remembered_per_device() {
-        let mut settings = Settings {
-            audio_input: Some("Scarlett".into()),
-            ..Settings::default()
-        };
-        settings.set_input_pair(2);
-        settings.audio_input = Some("Push 3".into());
-        assert_eq!(settings.input_pair(), 0);
-        settings.set_input_pair(1);
-
-        let json = serde_json::to_string(&settings).unwrap();
-        let mut restored: Settings = serde_json::from_str(&json).unwrap();
-        assert_eq!(restored.input_pair(), 1);
-        restored.audio_input = Some("Scarlett".into());
-        assert_eq!(restored.input_pair(), 2);
-    }
-
-    #[test]
-    fn output_and_input_pairs_are_remembered_separately() {
-        let mut settings = Settings {
-            audio_device: Some("Scarlett".into()),
-            audio_input: Some("Scarlett".into()),
-            ..Settings::default()
-        };
-        settings.set_output_pair(3);
-        settings.set_input_pair(1);
-
-        let json = serde_json::to_string(&settings).unwrap();
-        let restored: Settings = serde_json::from_str(&json).unwrap();
-
-        assert_eq!((restored.output_pair(), restored.input_pair()), (3, 1));
-    }
-
-    #[test]
-    fn legacy_settings_play_on_the_first_output_pair() {
-        let mut value = serde_json::to_value(Settings::default()).unwrap();
-        let object = value.as_object_mut().unwrap();
-        object.remove("audio_output_pairs");
-        object.insert("audio_device".into(), "Scarlett".into());
-
-        let settings: Settings = serde_json::from_value(value).unwrap();
-
-        assert_eq!(settings.output_pair(), 0);
-    }
-
-    #[test]
-    fn legacy_settings_capture_the_first_input_pair() {
-        let mut value = serde_json::to_value(Settings::default()).unwrap();
-        let object = value.as_object_mut().unwrap();
-        object.remove("audio_input_pairs");
-        object.insert("audio_input".into(), "Scarlett".into());
-
-        let settings: Settings = serde_json::from_value(value).unwrap();
-
-        assert_eq!(settings.input_pair(), 0);
-    }
-
-    #[test]
-    fn legacy_settings_default_missing_oscillator_ids() {
+    fn missing_oscillator_ids_use_the_defaults() {
         let mut value = serde_json::to_value(Settings::default()).unwrap();
         let object = value.as_object_mut().unwrap();
         object.remove("source_engine_id");
@@ -1344,25 +1153,7 @@ mod tests {
     }
 
     #[test]
-    fn settings_saved_under_the_earlier_field_names_still_load() {
-        let mut value = serde_json::to_value(Settings::default()).unwrap();
-        let object = value.as_object_mut().unwrap();
-        object.remove("source_engine_id");
-        object.remove("measured_bank_id");
-        object.insert("oscillator_engine_id".into(), "wavetable".into());
-        object.insert("wavetable_bank_id".into(), "prophet5".into());
-
-        let settings: Settings = serde_json::from_value(value).unwrap();
-
-        assert_eq!(settings.source_engine_id, "wavetable");
-        assert_eq!(settings.measured_bank_id, "prophet5");
-        let saved = serde_json::to_value(&settings).unwrap();
-        assert!(saved.get("oscillator_engine_id").is_none());
-        assert!(saved.get("wavetable_bank_id").is_none());
-    }
-
-    #[test]
-    fn legacy_settings_keep_the_mcp_server_off() {
+    fn missing_mcp_settings_keep_the_server_off() {
         let mut value = serde_json::to_value(Settings::default()).unwrap();
         value.as_object_mut().unwrap().remove("mcp");
 

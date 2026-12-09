@@ -14,6 +14,7 @@ use synth_core::{
 use synth_prophet::rev2::{LayerId, LayerTarget, Patch, SequencerFeedback, SourceEngineKind};
 
 use synth_desktop_core::{
+    config::{DesktopSettings, SettingsFile},
     midi::MidiInputEntry,
     viewport::{DeferredViewport, RootViewport},
 };
@@ -65,6 +66,8 @@ pub struct App {
     pub patch_mgr: PatchManager,
     filter_type: Arc<Mutex<FilterType>>,
     config: Config,
+    /// Settings shared by every instrument app, saved in `desktop.json`.
+    desktop: SettingsFile<DesktopSettings>,
     audio_manager: AudioManager,
     audio_baseline: AudioBaseline,
     applied_audio_generation: u64,
@@ -82,8 +85,9 @@ impl App {
         audio_manager: AudioManager,
         midi_port: Option<String>,
         mut config: Config,
+        desktop: SettingsFile<DesktopSettings>,
     ) -> Self {
-        let theme_dark = config.settings.dark_theme;
+        let theme_dark = desktop.dark_theme;
 
         cc.egui_ctx.set_visuals(if theme_dark {
             egui::Visuals::dark()
@@ -91,7 +95,7 @@ impl App {
             egui::Visuals::light()
         });
 
-        let audio_baseline = AudioBaseline::from_settings(&config.settings);
+        let audio_baseline = AudioBaseline::from_settings(&desktop);
         let applied_audio_generation = audio_manager.applied().generation;
         let filter_type = Arc::new(Mutex::new(config.filter_type));
 
@@ -100,27 +104,28 @@ impl App {
         if let Some(port) = midi_port
             && !config
                 .settings
-                .midi_inputs
+                .midi
+                .inputs
                 .iter()
                 .any(|entry| entry.port == port)
         {
-            config.settings.midi_inputs.push(MidiInputEntry::new(port));
+            config.settings.midi.inputs.push(MidiInputEntry::new(port));
         }
-        config.settings.migrate_legacy_midi_port();
+        config.settings.midi.normalize();
         midi_inputs.sync(
-            &config.settings.midi_inputs,
-            config.settings.midi_clock_source.as_deref(),
-            config.settings.midi_clock_mode,
+            &config.settings.midi.inputs,
+            config.settings.midi.clock_source.as_deref(),
+            config.settings.midi.clock_mode,
         );
         engine
             .control
-            .set_midi_clock_mode(config.settings.midi_clock_mode);
+            .set_midi_clock_mode(config.settings.midi.clock_mode);
         engine
             .control
-            .set_midi_output_clock_mode(config.settings.midi_output_clock_mode);
+            .set_midi_output_clock_mode(config.settings.midi.output_clock_mode);
         engine
             .control
-            .set_midi_output_port(config.settings.midi_output_port.as_deref());
+            .set_midi_output_port(config.settings.midi.output_port.as_deref());
         engine.control.set_input_enabled(config.input_enabled);
         engine.control.set_analysis_enabled(config.analysis_open);
 
@@ -174,6 +179,7 @@ impl App {
             filter_type,
             midi_inputs,
             config,
+            desktop,
             audio_manager,
             audio_baseline,
             applied_audio_generation,
@@ -220,8 +226,8 @@ impl App {
             self.analysis.lock().real_time.sample_rate = applied.sample_rate as f32;
         }
         if applied.error.is_none() {
-            self.config.settings.sample_rate = applied.sample_rate_setting;
-            self.audio_baseline = AudioBaseline::from_settings(&self.config.settings);
+            self.desktop.sample_rate = applied.sample_rate_setting;
+            self.audio_baseline = AudioBaseline::from_settings(&self.desktop);
             self.engine.control.all_notes_off();
             self.engine.control.reload_program_preserving_edit(
                 &self.patch,
@@ -259,7 +265,7 @@ impl App {
                 .set_measured_bank(self.params_state.measured_bank);
             self.engine
                 .control
-                .set_midi_clock_mode(self.config.settings.midi_clock_mode);
+                .set_midi_clock_mode(self.config.settings.midi.clock_mode);
         }
     }
 
@@ -276,6 +282,7 @@ impl App {
         self.config.settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
         self.config.save();
+        self.desktop.save();
         self.patch_mgr.save_program_autosave(&self.patch);
     }
 
@@ -491,7 +498,7 @@ impl eframe::App for App {
                     &mut self.analysis_viewport.open,
                     &mut self.patch_mgr,
                     &mut filter_type,
-                    self.config.settings.midi_output_port.as_deref(),
+                    self.config.settings.midi.output_port.as_deref(),
                     &mut self.muted,
                 );
             }
@@ -517,6 +524,7 @@ impl eframe::App for App {
                 let save_now = settings_view::show(
                     ui,
                     &mut self.config.settings,
+                    &mut self.desktop,
                     &self.audio_baseline,
                     &applied,
                     &self.audio_manager,
@@ -527,10 +535,11 @@ impl eframe::App for App {
                 );
                 if save_now {
                     self.config.save();
+                    self.desktop.save();
                 }
-                if self.config.settings.dark_theme != self.theme_dark {
-                    self.theme_dark = self.config.settings.dark_theme;
-                    ui.ctx().set_visuals(if self.config.settings.dark_theme {
+                if self.desktop.dark_theme != self.theme_dark {
+                    self.theme_dark = self.desktop.dark_theme;
+                    ui.ctx().set_visuals(if self.desktop.dark_theme {
                         egui::Visuals::dark()
                     } else {
                         egui::Visuals::light()
