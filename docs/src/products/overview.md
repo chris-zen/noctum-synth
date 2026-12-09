@@ -14,7 +14,7 @@ platform configured for a single voice.
 | --- | --- | --- | --- | --- | --- |
 | [Micro 4](micro-4.md) | Daisy Seed 1.1 | 4 | 24 kHz | 48 kHz | Supported |
 | [Micro 1](micro-1.md) | Daisy Seed 1.1 | 1 | 48 kHz | 48 kHz | Supported |
-| [Mini](mini.md) | Raspberry Pi Zero 2 | TBD | TBD | TBD | In development |
+| [Mini](mini.md) | Orange Pi Zero 2W | TBD | TBD | TBD | In development |
 | [Pro Digital](roadmap.md#pro-digital) | Raspberry Pi 4 | TBD | TBD | TBD | In development |
 | [Pro Analog](roadmap.md#pro-analog) | TBD | TBD | TBD | TBD | Far roadmap |
 

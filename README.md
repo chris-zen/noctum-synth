@@ -19,7 +19,7 @@ counts and form factors, one shared engine.
 | --- | --- | --- | --- |
 | [Micro 4](docs/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
 | [Micro 1](docs/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/src/products/mini.md) | Raspberry Pi Zero 2 | TBD | In development |
+| [Mini](docs/src/products/mini.md) | Orange Pi Zero 2W | TBD | In development |
 | [Pro Digital](docs/src/products/roadmap.md#pro-digital) | Raspberry Pi 4 | TBD | In development |
 | [Pro Analog](docs/src/products/roadmap.md#pro-analog) | TBD | TBD | Far roadmap |
 

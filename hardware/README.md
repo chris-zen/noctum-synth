@@ -7,7 +7,7 @@ own firmware toolchain, build configuration, and release process.
 ## Layout
 
 - `daisy/` contains the first supported hardware platform (Micro models).
-- `rpi/` contains the Raspberry Pi Buildroot images and the `synth-rpi` userspace firmware (Mini and Pro Digital).
+- `rpi/` contains the Raspberry Pi Buildroot images and the `synth-rpi` userspace firmware (Pro Digital; the first Mini target, Pi Zero 2 W, was dropped).
 
 Future platforms should be added as siblings of these. The firmware crates build on `synth-prophet` and, through it, `synth-core`.
 
