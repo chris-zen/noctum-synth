@@ -18,7 +18,7 @@ Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules) (do not restate he
 
 `synth-core` and `synth-prophet` stay `no_std`. Host tooling → `synth-tools` only.
 
-`synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/instruments.md`](docs/src/sdk/instruments.md).
+`synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/adding-an-instrument.md`](docs/src/sdk/instruments.md).
 
 ## Commands & docs
 

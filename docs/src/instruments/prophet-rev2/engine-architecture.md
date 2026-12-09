@@ -1,4 +1,4 @@
-# SDK: Engine Architecture
+# Prophet Rev2: Engine Architecture
 
 This page describes implementation ownership and data flow. It is intentionally
 separate from the Synthesizer guide, where the same signal path is explained in
@@ -9,7 +9,7 @@ The engine described here is the Prophet Rev2 in `synth_prophet::rev2`:
 shaper types all live there. The voice-block size (`VOICES_PER_BLOCK`,
 `BLOCK_REGISTERS`), the DSP it runs and `RenderContext` are shared parts
 in `synth-core`, outside the instrument crate; see
-[Instruments and Shared Parts](../../sdk/instruments.md).
+[Shared Parts](../../sdk/shared-parts.md).
 
 `SynthEngine` owns the physical `VoicePool`, effects memory, MIDI clock, rate
 adapter, and output limiter. A `LayerEngine` owns logical allocation, held-note,

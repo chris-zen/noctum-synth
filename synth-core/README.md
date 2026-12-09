@@ -21,8 +21,9 @@ default; four or one with the `voice-block-4` and `voice-block-1` features) per
 sample step. The block size does not depend on the SIMD width: a block holds as
 many registers as it needs (`Vectorised<WideF32, BLOCK_REGISTERS>`).
 
-The mdBook page [Instruments and Shared Parts](../docs/src/sdk/instruments.md)
-lists what is not shared yet and what adding an instrument involves.
+The mdBook page [Shared Parts](../docs/src/sdk/shared-parts.md)
+lists what is not shared yet; [Adding an Instrument](../docs/src/sdk/adding-an-instrument.md)
+says what adding an instrument involves.
 
 ## Parts
 

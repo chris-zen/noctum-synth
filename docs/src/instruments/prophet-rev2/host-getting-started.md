@@ -1,16 +1,13 @@
-# SDK: Getting Started
+# Prophet Rev2: Getting Started
 
-`synth-core` and `synth-prophet` are the portable Rust sound-engine libraries.
-They are `#![no_std]` and keep DSP, patch state, voice allocation, modulation, and rendering independent
-of desktop UI, device enumeration, file storage, or MIDI backends. A host can
-therefore use it in a desktop app, plugin wrapper, embedded runtime, or other
-audio environment.
-
-`synth-core` holds the shared parts (maths, DSP, effects) and no instrument.
-`synth-prophet` holds the Prophet Rev2, in its `rev2` module. Everything a host
-needs to play it is exported from that module; see
-[Instruments and Shared Parts](../../sdk/instruments.md) for the split. A host depends on
-`synth-prophet` and chooses the build shape through its features.
+The Rev2 is the `rev2` module of `synth-prophet`, which is built on
+`synth-core` (see the [Workspace Map](../../sdk/workspace.md)). Both are
+`#![no_std]` and keep DSP, patch state, voice allocation, modulation, and
+rendering independent of desktop UI, device enumeration, file storage, or MIDI
+backends, so a host can be a desktop app, plugin wrapper, embedded runtime, or
+other audio environment. Everything a host needs to play the Rev2 is exported
+from that module. A host depends on `synth-prophet` and chooses the build shape
+through its features.
 
 The host-facing entry point is `synth_prophet::rev2::SynthEngine`. Construct it at the
 audio sample rate, submit control messages, and render into a buffer from the

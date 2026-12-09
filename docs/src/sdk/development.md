@@ -1,10 +1,7 @@
-# SDK: Development Workflow
+# Development Workflow
 
-The workspace is built around `synth-core`, the portable DSP library,
-`synth-prophet`, the Prophet instruments built on it, and `synth-desktop-prophet-rev2`, the
-desktop harness, with host tooling in `synth-tools`,
-`synth-capture` and `synth-research`. Rust API reference material is generated separately from
-this narrative book.
+How the crates fit together is in the [Workspace Map](workspace.md). Rust API
+reference material is generated separately from this narrative book.
 
 ## Requirements
 

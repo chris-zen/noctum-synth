@@ -52,8 +52,9 @@ Firmware for the hardware platforms is under
 
 ## Where things go
 
-- [Instruments and Shared Parts](instruments.md) says what is shared, what is
-  not shared yet, and how to add an instrument or a desktop app.
+- [Shared Parts](shared-parts.md) says what is shared and what is not shared
+  yet. [Adding an Instrument](adding-an-instrument.md) says how to add an
+  instrument or a desktop app.
 - The config folder layout is described once, in the
   [desktop application](../apps/desktop.md#where-files-are-kept).
 - Tests and the stack size they need are in

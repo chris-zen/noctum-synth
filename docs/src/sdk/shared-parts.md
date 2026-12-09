@@ -1,0 +1,57 @@
+# Shared Parts
+
+The parts of `synth-core`: what any instrument can use today, and what is still
+shaped by the Rev2. This page calls them *shared*; the source and its READMEs
+call them *generic*. For how the crates fit together see the
+[Workspace Map](workspace.md); for how to build on them see
+[Adding an Instrument](adding-an-instrument.md).
+
+## What is shared today
+
+| Part | Offers | Needs |
+| --- | --- | --- |
+| `math` | Scalar and SIMD maths, `Vectorised` logical vectors | nothing |
+| `dsp` | Oscillators, filter models, envelopes, LFO, noise, smoothing, limiter | `math`, `profiling`, `tuning` |
+| `effects` | Post-voice effects, one at a time out of thirteen types, and their settings | `dsp`, `math`, `profiling`, `tempo`, `tuning` |
+| `arp` | Arpeggiator and its settings | `pressed_keys`, `step_clock`, `tempo` |
+| `pressed_keys` | Held keys in press order, key-priority modes | nothing |
+| `tempo` | Clock divisions and the default tempo | nothing |
+| `step_clock` | Step clock for the arpeggiator and sequencers, from tempo or MIDI clock pulses | `tempo` |
+| `voice` | `VOICES_PER_BLOCK`, `VoicesVecF32`, per-voice note, gate and fade state | `math`, `dsp` |
+| `midi::clock` | MIDI clock follower and clock modes | nothing |
+| `control_clock`, `profiling` | Control-rate divisor, `RenderContext`, stage profiling hooks | nothing |
+| `tuning`, `fixed_index_list`, `rate_adapter` | Note-to-Hz, a fixed-capacity index list, half-rate rendering | `math`, `dsp` |
+
+`arp`, `pressed_keys`, `step_clock`, `rate_adapter` and `voice::lanes` are
+public so that instrument crates can use them. Their settings types
+(`ArpMode`, `ArpParams`, `KeyMode`) are also exported from the crate root.
+
+## What is not shared yet
+
+Moving files did not make everything clean. These remain:
+
+- **Voice pool and note allocation** live in `synth-prophet/src/rev2/layer.rs`.
+  They are generic in spirit but are written against the Rev2 patch, unison
+  modes and sequencers.
+- **The sequencers** in `rev2/sequencer/` are generic in spirit apart from
+  three ties: a gated track's destination is a Rev2 `ModDestination`, sequence
+  messages carry the Rev2 `LayerId`, and slew time uses a Prophet time curve.
+- **The voice wrappers** in `rev2/voice/` (filter, amplifier, envelopes, LFO)
+  are shared DSP plus a Rev2 parameter mapping.
+- **`dsp/filter` tests** write the Prophet cutoff and key-tracking conversions
+  as constants, since `synth-core` cannot call them; a test in `synth-prophet`
+  keeps those constants equal to `rev2::units`.
+- **`program.rs`** names both Prophets, by design.
+- **Shared code that still carries Rev2 decisions** without depending on the
+  crate: `VOICE_COUNT` is the Rev2's sixteen voices; the effect types,
+  arpeggiator modes, key modes, clock divisions and MIDI clock modes were
+  written for the Rev2 and follow its panel; `REV2_SHAPE_MOD_CENTER` is
+  defined in the oscillator and exported from the crate root; the measured
+  oscillator banks are of Prophet and Monologue oscillators.
+
+## Build features
+
+The build shape (`wide-*`, `voice-block-*`, `filter-*`, `fast-math`,
+`downsampling`, `oscillator-polyblep`) belongs to `synth-core`. `synth-prophet`
+forwards each of those features, so a host depends on `synth-prophet` alone and
+chooses them there.

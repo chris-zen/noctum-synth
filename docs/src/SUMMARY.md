@@ -38,5 +38,6 @@
 # SDK
 
 - [Workspace Map](sdk/workspace.md)
-- [Instruments and Shared Parts](sdk/instruments.md)
+- [Shared Parts](sdk/shared-parts.md)
+- [Adding an Instrument or Desktop App](sdk/adding-an-instrument.md)
 - [Development Workflow](sdk/development.md)

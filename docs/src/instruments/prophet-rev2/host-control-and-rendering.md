@@ -1,4 +1,4 @@
-# SDK: Control and Rendering
+# Prophet Rev2: Control and Rendering
 
 This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
 `ControlMessage`, `ParamId`, `Patch` and the other types named here are in

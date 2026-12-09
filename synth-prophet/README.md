@@ -12,7 +12,7 @@ Rev2 voice, engine, patch format, MIDI mapping and sequencers, and the Prophet
 
 The Prophet code depends on `synth-core`; `synth-core` cannot name it. A second
 instrument would be another crate next to this one (see
-[Instruments and Shared Parts](../docs/src/sdk/instruments.md)).
+[Adding an Instrument](../docs/src/sdk/adding-an-instrument.md)).
 
 ## `rev2`
 
