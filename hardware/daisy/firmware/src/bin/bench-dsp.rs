@@ -84,6 +84,7 @@ fn main() -> ! {
         SCB::dcache_enabled()
     );
 
+    measure_rate_adapter();
     run_scenario(&mut sdram, "idle", |_| {});
     run_scenario(&mut sdram, "four-note-dual-oscillator-glide", |engine| {
         configure_active_glide(engine);
@@ -539,6 +540,43 @@ const fn benchmark_mode() -> &'static str {
     } else {
         "production"
     }
+}
+
+/// The output-rate reconstruction alone: what `process_interleaved` spends on
+/// the build's `RateAdapter` per block, with a stand-in for each rendered frame.
+fn measure_rate_adapter() {
+    use synth_core::rate_adapter::RateAdapter;
+    let mut adapter = RateAdapter::default();
+    let mut output = [0.0_f32; BLOCK_LENGTH * 2];
+    let mut total = 0_u64;
+    let mut max = 0_u32;
+    let mut input = 0.25_f32;
+    for _ in 0..MEASURED_BLOCKS {
+        let started = DWT::cycle_count();
+        for frame in output.chunks_exact_mut(2) {
+            if adapter.needs_render() {
+                input = black_box(-input);
+                adapter.submit((input, 0.5 * input));
+            }
+            let (left, right) = adapter.output();
+            adapter.advance();
+            frame[0] = left;
+            frame[1] = right;
+        }
+        let cycles = DWT::cycle_count().wrapping_sub(started);
+        black_box(&output);
+        total += u64::from(cycles);
+        max = max.max(cycles);
+    }
+    let average = (total / MEASURED_BLOCKS as u64) as u32;
+    defmt::info!(
+        "benchmark rate-adapter dsp_hz={} block_avg={} block_max={} per_output_frame={} budget_permille={}",
+        dsp_rate_hz(),
+        average,
+        max,
+        average / BLOCK_LENGTH as u32,
+        average * 1000 / BLOCK_CYCLE_BUDGET
+    );
 }
 
 fn measure_uninstrumented(

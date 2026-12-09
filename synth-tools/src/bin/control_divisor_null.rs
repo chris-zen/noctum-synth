@@ -8,6 +8,8 @@
 //!
 //! The host build renders at 48 kHz internally. Micro 1 also runs at 48 kHz;
 //! Micro 4 runs at 24 kHz, so its divisor `n` has the control rate of `2n` here.
+//! To render at a Micro's own DSP rate, build with its rate feature, e.g.
+//! `--features synth-prophet/downsampling-3-2` for 32 kHz; `dsp_hz` reports it.
 //!
 //! usage: control_divisor_null [factory.syx] [filter: ota-lite|ladder] [divisor ...]
 
@@ -40,22 +42,38 @@ fn main() {
     };
     let divisors: Vec<u32> = {
         let parsed: Vec<u32> = args.map(|value| value.parse().expect("divisor")).collect();
-        if parsed.is_empty() { vec![2, 4] } else { parsed }
+        if parsed.is_empty() {
+            vec![2, 4]
+        } else {
+            parsed
+        }
     };
 
-    let bytes = std::fs::read(&source).unwrap_or_else(|error| panic!("{}: {error}", source.display()));
+    let bytes =
+        std::fs::read(&source).unwrap_or_else(|error| panic!("{}: {error}", source.display()));
     let programs: Vec<Patch> = bytes
         .as_chunks::<PROGRAM_DATA_SYSEX_LEN>()
         .0
         .iter()
-        .map(|message| decode::program_data(message).expect("factory program decodes").patch)
+        .map(|message| {
+            decode::program_data(message)
+                .expect("factory program decodes")
+                .patch
+        })
         .collect();
 
-    println!("filter={filter:?} programs={} hold_s=1.0 release_s=0.5", programs.len());
+    let dsp_hz = synth_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE);
+    println!(
+        "filter={filter:?} programs={} dsp_hz={dsp_hz} hold_s=1.0 release_s=0.5",
+        programs.len()
+    );
+    let references: Vec<Vec<f32>> = programs
+        .iter()
+        .map(|patch| render(patch, filter, 1))
+        .collect();
     for divisor in divisors {
         let mut residuals: Vec<(f64, String)> = Vec::with_capacity(programs.len());
-        for patch in &programs {
-            let reference = render(patch, filter, 1);
+        for (patch, reference) in programs.iter().zip(&references) {
             let candidate = render(patch, filter, divisor);
             let signal: f64 = reference.iter().map(|s| f64::from(*s).powi(2)).sum();
             let error: f64 = reference
@@ -64,7 +82,10 @@ fn main() {
                 .map(|(r, c)| f64::from(r - c).powi(2))
                 .sum();
             if signal > 1e-9 {
-                residuals.push((10.0 * (error / signal).max(1e-20).log10(), patch.layer_a.name.to_string()));
+                residuals.push((
+                    10.0 * (error / signal).max(1e-20).log10(),
+                    patch.layer_a.name.to_string(),
+                ));
             }
         }
         residuals.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -72,7 +93,8 @@ fn main() {
         let p90 = residuals[residuals.len() * 9 / 10].0;
         let worst = residuals.last().expect("programs");
         println!(
-            "divisor={divisor} programs={} residual_db median={median:.1} p90={p90:.1} worst={:.1} ({})",
+            "divisor={divisor} control_hz={:.0} programs={} residual_db median={median:.1} p90={p90:.1} worst={:.1} ({})",
+            dsp_hz / divisor as f32,
             residuals.len(),
             worst.0,
             worst.1

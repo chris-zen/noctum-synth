@@ -151,12 +151,29 @@ const FOUR_TO_THREE: [[f32; 16]; 4] = [
         -0.0011846724,
     ],
 ];
+/// Reverses each branch so that tap `j` lines up with the `j`th oldest of the
+/// newest `TAPS` input frames.
+const fn oldest_first<const L: usize>(table: &[[f32; TAPS]]) -> [[f32; TAPS]; L] {
+    let mut out = [[0.0; TAPS]; L];
+    let mut phase = 0;
+    while phase < L {
+        let mut tap = 0;
+        while tap < TAPS {
+            out[phase][tap] = table[phase][TAPS - 1 - tap];
+            tap += 1;
+        }
+        phase += 1;
+    }
+    out
+}
+
 /// Stereo `L`:`M` upsampler (`L` output frames for every `M` input frames).
 pub(crate) struct RationalUpsampler<const L: usize, const M: usize> {
-    /// Each input frame is written twice, `TAPS` apart, so the newest `TAPS`
-    /// frames are always one contiguous slice.
-    history: [(f32, f32); 2 * TAPS],
-    /// Index of the oldest of the newest `TAPS` frames.
+    /// Each input sample is written twice, `TAPS` apart, so the newest `TAPS`
+    /// samples are always one contiguous run, oldest first.
+    left: [f32; 2 * TAPS],
+    right: [f32; 2 * TAPS],
+    /// Index of the oldest of the newest `TAPS` samples.
     start: usize,
     /// Position of the current output between input frames, in `1/L` steps.
     phase: usize,
@@ -166,7 +183,8 @@ pub(crate) struct RationalUpsampler<const L: usize, const M: usize> {
 impl<const L: usize, const M: usize> Default for RationalUpsampler<L, M> {
     fn default() -> Self {
         Self {
-            history: [(0.0, 0.0); 2 * TAPS],
+            left: [0.0; 2 * TAPS],
+            right: [0.0; 2 * TAPS],
             start: 0,
             phase: 0,
             needs_input: true,
@@ -175,11 +193,11 @@ impl<const L: usize, const M: usize> Default for RationalUpsampler<L, M> {
 }
 
 impl<const L: usize, const M: usize> RationalUpsampler<L, M> {
-    const COEFFICIENTS: &'static [[f32; TAPS]] = match (L, M) {
+    const WEIGHTS: [[f32; TAPS]; L] = oldest_first::<L>(match (L, M) {
         (3, 2) => &THREE_TO_TWO,
         (4, 3) => &FOUR_TO_THREE,
         _ => panic!("no coefficient table for this ratio"),
-    };
+    });
 
     /// The DSP rate for a given output rate.
     pub(crate) fn input_rate(output_rate: f32) -> f32 {
@@ -191,24 +209,31 @@ impl<const L: usize, const M: usize> RationalUpsampler<L, M> {
     }
 
     pub(crate) fn submit(&mut self, frame: (f32, f32)) {
-        self.history[self.start] = frame;
-        self.history[self.start + TAPS] = frame;
-        self.start = (self.start + 1) % TAPS;
+        let start = self.start % TAPS;
+        self.left[start] = frame.0;
+        self.left[start + TAPS] = frame.0;
+        self.right[start] = frame.1;
+        self.right[start + TAPS] = frame.1;
+        self.start = (start + 1) % TAPS;
         self.needs_input = false;
     }
 
     #[inline]
     pub(crate) fn output(&self) -> (f32, f32) {
-        let coefficients = &Self::COEFFICIENTS[self.phase];
-        let history = &self.history[self.start..self.start + TAPS];
-        let mut left = 0.0;
-        let mut right = 0.0;
-        // Tap `j` weighs the frame `j` inputs older than the newest.
-        for (&coefficient, &(l, r)) in coefficients.iter().zip(history.iter().rev()) {
-            left += l * coefficient;
-            right += r * coefficient;
+        let weights = &Self::WEIGHTS[self.phase % L];
+        let start = self.start % TAPS;
+        let left = &self.left[start..start + TAPS];
+        let right = &self.right[start..start + TAPS];
+        // Two accumulators per channel halve the dependent multiply-add chain.
+        let (mut left_even, mut left_odd, mut right_even, mut right_odd) = (0.0, 0.0, 0.0, 0.0);
+        for pair in 0..TAPS / 2 {
+            let (even, odd) = (2 * pair, 2 * pair + 1);
+            left_even += left[even] * weights[even];
+            left_odd += left[odd] * weights[odd];
+            right_even += right[even] * weights[even];
+            right_odd += right[odd] * weights[odd];
         }
-        (left, right)
+        (left_even + left_odd, right_even + right_odd)
     }
 
     pub(crate) fn advance(&mut self) {
