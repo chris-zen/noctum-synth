@@ -12,7 +12,7 @@ use synth_core::midi::clock::MidiClockMode;
 use noctum_micro::{
     audio::{self, ControlQueue, HardwareSynth, PatchQueue, PerformanceQueue},
     diagnostics, fatal, indicator, midi,
-    model::{FILTER_OVERSAMPLING, FILTER_TYPE},
+    model::{CONTROL_DIVISOR, FILTER_OVERSAMPLING, FILTER_TYPE},
     program, stack, usb_audio,
 };
 
@@ -165,6 +165,7 @@ fn bring_up_engine(
     engine.set_filter_type(FILTER_TYPE);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
     engine.set_midi_clock_mode(FIRMWARE_MIDI_CLOCK_MODE);
+    engine.set_control_divisor(CONTROL_DIVISOR);
     engine.apply_patch(&initial_patch);
     (program_store, last_bank, engine)
 }

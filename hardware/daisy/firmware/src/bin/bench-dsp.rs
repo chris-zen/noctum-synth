@@ -519,10 +519,13 @@ fn measure_profiled(engine: &mut HardwareSynth) -> Snapshot {
 
 /// Compile-time environment input tracked by Cargo; no firmware parameter edits.
 fn control_divisor() -> u32 {
-    let divisor = option_env!("NOCTUM_BENCH_CONTROL_DIVISOR")
-        .unwrap_or("1")
-        .parse::<u32>()
-        .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer");
+    // Unset or empty: the model's production divisor.
+    let divisor = match option_env!("NOCTUM_BENCH_CONTROL_DIVISOR") {
+        None | Some("") => noctum_micro::model::CONTROL_DIVISOR,
+        Some(value) => value
+            .parse::<u32>()
+            .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer"),
+    };
     assert!(
         (1..=synth_core::MAX_CONTROL_DIVISOR).contains(&divisor),
         "NOCTUM_BENCH_CONTROL_DIVISOR is outside 1..=MAX_CONTROL_DIVISOR"

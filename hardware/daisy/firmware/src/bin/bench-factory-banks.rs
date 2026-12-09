@@ -45,10 +45,11 @@ type HardwareSynth<'a> = SynthEngineWithMemory<&'a mut [f32], 1>;
 #[cortex_m_rt::entry]
 fn main() -> ! {
     defmt::info!(
-        "initializing factory-preset benchmark presets={} bytes={} qspi_offset={:#x}",
+        "initializing factory-preset benchmark presets={} bytes={} qspi_offset={:#x} control_divisor={}",
         FACTORY_PRESET_COUNT,
         FACTORY_BANK_SIZE,
-        FACTORY_BANK_QSPI_OFFSET
+        FACTORY_BANK_QSPI_OFFSET,
+        control_divisor()
     );
 
     let mut core = cortex_m::Peripherals::take().expect("Cortex-M peripherals already initialized");
@@ -87,6 +88,7 @@ fn main() -> ! {
                 .expect("benchmark effects-memory layout is valid");
         engine.set_filter_type(FILTER_TYPE);
         engine.set_filter_oversampling(FILTER_OVERSAMPLING);
+        engine.set_control_divisor(control_divisor());
         for note in [60, 64, 67, 72] {
             engine.note_on(note, 1.0);
         }
@@ -644,6 +646,7 @@ impl AdaptiveBudgetSummary {
                 .expect("benchmark effects-memory layout is valid");
         engine.set_filter_type(FILTER_TYPE);
         engine.set_filter_oversampling(FILTER_OVERSAMPLING);
+        engine.set_control_divisor(control_divisor());
         engine.apply_patch(&Patch {
             layer_a: patch.clone(),
             ..Patch::default()
@@ -1092,5 +1095,16 @@ fn report_feature_groups(kind: &str, groups: &[FeatureGroup]) {
             group.over_deadline,
             group.maximum
         );
+    }
+}
+
+/// The model's production divisor unless `NOCTUM_BENCH_CONTROL_DIVISOR` is set
+/// (compile time), as in `bench-dsp`.
+fn control_divisor() -> u32 {
+    match option_env!("NOCTUM_BENCH_CONTROL_DIVISOR") {
+        None | Some("") => noctum_micro::model::CONTROL_DIVISOR,
+        Some(value) => value
+            .parse::<u32>()
+            .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer"),
     }
 }

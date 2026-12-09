@@ -323,7 +323,11 @@ mod enabled {
         loop {
             match receive().await {
                 Event::AudioStarted => {
-                    defmt::info!("running four-voice synth engine at 48 kHz")
+                    defmt::info!(
+                        "running {}-voice synth engine at 48 kHz, control divisor {}",
+                        synth_core::VOICES_PER_BLOCK,
+                        crate::model::CONTROL_DIVISOR
+                    )
                 }
                 Event::AudioUnavailable { reason } => {
                     defmt::error!("DAC audio unavailable: {=str}", reason)

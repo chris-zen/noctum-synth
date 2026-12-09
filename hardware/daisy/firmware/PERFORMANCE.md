@@ -79,8 +79,9 @@ cache disabled and prints `icache=false` in the banner. Use it for the
 layout-independent cost of the code: with the cache on, which cache sets the hot code
 maps to moves averages by about +-3 to 5 % between equivalent images.
 
-The divisor is a compile-time environment input tracked by Cargo; the default is
-1. Invalid values fail at startup. It applies to all scenarios, including stress
+The divisor is a compile-time environment input tracked by Cargo; unset or empty
+means the model's production default, `model::CONTROL_DIVISOR` (2 on both models,
+as the firmware runs). Invalid values fail at startup. It applies to all scenarios, including stress
 cases. It is not a live firmware setting. Model defaults differ: Micro 4 uses
 half-rate DSP; Micro 1 uses full-rate DSP. Control rate is **internal DSP rate /
 divisor**, not necessarily output rate / divisor.

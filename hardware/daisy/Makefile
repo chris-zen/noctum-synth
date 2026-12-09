@@ -1,5 +1,6 @@
 TARGET = thumbv7em-none-eabihf
-BENCH_CONTROL_DIVISOR ?= 1
+# Empty: each model's production divisor (firmware/src/model.rs).
+BENCH_CONTROL_DIVISOR ?=
 HOST_TARGET := $(shell rustc -vV | sed -n 's/^host: //p')
 
 REPO_ROOT := $(abspath ../..)
