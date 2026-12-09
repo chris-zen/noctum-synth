@@ -10,6 +10,10 @@ description = "Host-only MIDI/audio capture and extraction for external synth os
 name = "synth-capture"
 path = "src/main.rs"
 
+[[bin]]
+name = "micro-stress"
+path = "src/bin/micro-stress.rs"
+
 [dependencies]
 clap = { version = "4.6.4", default-features = false, features = [
     "std",
