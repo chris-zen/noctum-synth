@@ -11,7 +11,6 @@ use synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN;
 
 use crate::{
     audio::{ControlQueue, PatchQueue, PerformanceQueue},
-    pending_releases::PendingReleases,
     program::ProgramStorageQueue,
     synth::SynthMidiHandler,
 };
@@ -40,7 +39,6 @@ pub fn spawn(
     resources: embassy_daisy::usb::UsbResources,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     storage: &'static ProgramStorageQueue,
     initial_bank: u8,
@@ -51,7 +49,6 @@ pub fn spawn(
         resources,
         controls,
         performance,
-        pending_releases,
         patches,
         storage,
         initial_bank,
@@ -66,7 +63,6 @@ async fn run_task(
     resources: embassy_daisy::usb::UsbResources,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     storage: &'static ProgramStorageQueue,
     initial_bank: u8,
@@ -76,7 +72,6 @@ async fn run_task(
     let handler = SynthMidiHandler::new(
         controls,
         performance,
-        pending_releases,
         patches.sender(),
         indicator,
         storage,

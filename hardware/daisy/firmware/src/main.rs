@@ -13,7 +13,6 @@ use noctum_micro::{
     audio::{self, ControlQueue, HardwareSynth, PatchQueue, PerformanceQueue},
     diagnostics, fatal, indicator, midi,
     model::{FILTER_OVERSAMPLING, FILTER_TYPE},
-    pending_releases::PendingReleases,
     program, usb_audio,
 };
 
@@ -26,7 +25,6 @@ const FIRMWARE_MIDI_CLOCK_MODE: MidiClockMode = MidiClockMode::Off;
 static ENGINE: StaticCell<HardwareSynth> = StaticCell::new();
 static CONTROLS: ControlQueue = ControlQueue::new();
 static PERFORMANCE: PerformanceQueue = PerformanceQueue::new();
-static PENDING_RELEASES: PendingReleases = PendingReleases::new();
 static PATCHES: PatchQueue = Channel::new();
 static PROGRAM_REQUESTS: program::ProgramStorageQueue = Channel::new();
 static INDICATOR: indicator::Indicator = indicator::Indicator::new();
@@ -109,7 +107,6 @@ async fn main(spawner: embassy_executor::Spawner) {
         engine,
         &CONTROLS,
         &PERFORMANCE,
-        &PENDING_RELEASES,
         &PATCHES,
         indicator_tx,
         &USB_AUDIO,
@@ -123,7 +120,6 @@ async fn main(spawner: embassy_executor::Spawner) {
         parts.usb,
         &CONTROLS,
         &PERFORMANCE,
-        &PENDING_RELEASES,
         &PATCHES,
         &PROGRAM_REQUESTS,
         last_bank,

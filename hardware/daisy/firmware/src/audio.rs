@@ -1,6 +1,5 @@
 //! Real-time audio rendering on the interrupt executor.
 
-use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use cortex_m::peripheral::DWT;
@@ -8,10 +7,8 @@ use embassy_daisy::audio::{Audio, AudioResources, BLOCK_LENGTH, Block, Error as 
 use embassy_executor::InterruptExecutor;
 use embassy_futures::yield_now;
 use embassy_stm32::interrupt;
-use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use heapless::Deque;
 
 #[cfg(feature = "audio-profiling")]
 use synth_core::{RenderProfiler, RenderStage};
@@ -21,12 +18,12 @@ use synth_prophet::rev2::{
 
 #[cfg(feature = "audio-profiling")]
 use crate::profiling;
-use crate::{diagnostics, indicator, pending_releases::PendingReleases, usb_audio::UsbAudioBuffer};
+use crate::{diagnostics, indicator, usb_audio::UsbAudioBuffer};
 
 // Parameter traffic is isolated from performance events and coalesced by key.
 pub use crate::control_queue::{CONTROL_QUEUE_CAPACITY, ControlQueue};
+pub use crate::performance_queue::{PERFORMANCE_QUEUE_CAPACITY, PerformanceQueue};
 
-pub const PERFORMANCE_QUEUE_CAPACITY: usize = 32;
 pub const PATCH_QUEUE_CAPACITY: usize = 2;
 pub const BLOCK_CYCLE_BUDGET: u32 =
     embassy_daisy::clocks::SYSCLK_HZ / embassy_daisy::audio::SAMPLE_RATE_HZ * BLOCK_LENGTH as u32;
@@ -37,47 +34,6 @@ static UNDERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 
 pub type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
 pub type PatchQueue = Channel<CriticalSectionRawMutex, Patch, PATCH_QUEUE_CAPACITY>;
-
-pub struct PerformanceQueue {
-    queue:
-        Mutex<CriticalSectionRawMutex, RefCell<Deque<ControlMessage, PERFORMANCE_QUEUE_CAPACITY>>>,
-}
-
-impl PerformanceQueue {
-    pub const fn new() -> Self {
-        Self {
-            queue: Mutex::new(RefCell::new(Deque::new())),
-        }
-    }
-
-    pub fn try_send(
-        &self,
-        command: ControlMessage,
-    ) -> Result<(), embassy_sync::channel::TrySendError<ControlMessage>> {
-        self.queue.lock(|queue| {
-            let mut queue = queue.borrow_mut();
-            if matches!(&command, ControlMessage::AllNotesOff)
-                && queue
-                    .iter()
-                    .any(|queued| matches!(queued, ControlMessage::AllNotesOff))
-            {
-                return Ok(());
-            }
-            queue
-                .push_back(command)
-                .map_err(embassy_sync::channel::TrySendError::Full)
-        })
-    }
-
-    pub fn try_receive(&self) -> Result<ControlMessage, embassy_sync::channel::TryReceiveError> {
-        self.queue.lock(|queue| {
-            queue
-                .borrow_mut()
-                .pop_front()
-                .ok_or(embassy_sync::channel::TryReceiveError::Empty)
-        })
-    }
-}
 
 pub struct AdaptiveControlBudget {
     adaptive: Option<u32>,
@@ -116,7 +72,6 @@ pub fn spawn(
     engine: &'static mut HardwareSynth,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
@@ -126,7 +81,6 @@ pub fn spawn(
         engine,
         controls,
         performance,
-        pending_releases,
         patches,
         indicator,
         usb_audio,
@@ -140,7 +94,6 @@ pub async fn run_task(
     engine: &'static mut HardwareSynth,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
@@ -223,7 +176,6 @@ pub async fn run_task(
             emit_playback_status(engine);
             adaptive_control_budget.reset();
         }
-        apply_pending_releases(engine, pending_releases);
 
         if let Ok(command) = performance.try_receive() {
             let topology = is_topology_control(&command);
@@ -358,19 +310,6 @@ async fn audio_unavailable(reason: &'static str) -> ! {
     diagnostics::emit(diagnostics::Event::AudioUnavailable { reason });
     loop {
         embassy_time::Timer::after_secs(3_600).await;
-    }
-}
-
-fn apply_pending_releases(engine: &mut HardwareSynth, pending: &PendingReleases) {
-    if pending.take_all_notes_off() {
-        engine.handle_control(ControlMessage::AllNotesOff);
-    }
-    for (word_index, mut word) in pending.take().into_iter().enumerate() {
-        while word != 0 {
-            let note = word_index as u8 * 32 + word.trailing_zeros() as u8;
-            word &= word - 1;
-            engine.handle_control(ControlMessage::NoteOff { note });
-        }
     }
 }
 

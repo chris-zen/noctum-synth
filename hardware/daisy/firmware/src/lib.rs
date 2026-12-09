@@ -16,8 +16,7 @@ pub mod midi_control;
 pub mod model;
 #[cfg(target_arch = "arm")]
 pub mod patch_transition;
-#[cfg(target_arch = "arm")]
-pub mod pending_releases;
+pub mod performance_queue;
 #[cfg(all(target_arch = "arm", feature = "audio-profiling"))]
 pub mod profiling;
 pub mod program;
