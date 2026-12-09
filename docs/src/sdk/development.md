@@ -1,7 +1,7 @@
 # SDK: Development Workflow
 
 The workspace is built around `synth-core`, the portable DSP library,
-`synth-prophet`, the Prophet instruments built on it, and `synth-app`, the
+`synth-prophet`, the Prophet instruments built on it, and `synth-desktop-prophet-rev2`, the
 desktop harness, with host tooling in `synth-tools`,
 `synth-capture` and `synth-research`. Rust API reference material is generated separately from
 this narrative book.
@@ -9,7 +9,7 @@ this narrative book.
 ## Requirements
 
 - Rust 1.93 or newer.
-- An audio output device to run `synth-app`.
+- An audio output device to run `synth-desktop-prophet-rev2`.
 - Optional MIDI keyboard or controller.
 - `mdbook` and `mdbook-mermaid` to author this book.
 
@@ -37,7 +37,7 @@ cargo doc --no-deps -p synth-core -p synth-prophet
 Run the development harness:
 
 ```bash
-cargo run --release -p synth-app
+cargo run --release -p synth-desktop-prophet-rev2
 ```
 
 Run performance tools:

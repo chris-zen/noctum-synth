@@ -28,7 +28,7 @@ voice counts and form factors, one shared engine.
 - `synth-research` — oscillator experiments, ideal reference, and comparison metrics; depends on core
 - `synth-core` — portable `#![no_std]` library of generic parts (DSP, effects, arpeggiator, voice layout); names no instrument
 - `synth-prophet` — the Prophet instruments on top of `synth-core`: the Rev2 (`rev2`: voice engine, patch, MIDI codec, sequencers) and the Prophet '08 program importer
-- `synth-app` — desktop development harness
+- `synth-desktop-prophet-rev2` — desktop development harness
 - `synth-tools` — host-side perf, measurement, and measured-bank tooling
 - `synth-capture` — host-only MIDI/audio capture and cycle extraction for external synth references
 - `hardware/daisy/firmware` — Micro firmware (`noctum-micro`) for Daisy Seed 1.1
@@ -39,7 +39,7 @@ voice counts and form factors, one shared engine.
 
 ```bash
 cargo build --release
-cargo run --release -p synth-app
+cargo run --release -p synth-desktop-prophet-rev2
 ```
 
 Settings, the autosaved patch and saved patches live in the platform config
@@ -47,11 +47,11 @@ folder. To run several copies side by side (for example one per git worktree)
 without them sharing state, give each its own folder:
 
 ```bash
-cargo run --release -p synth-app -- --config /tmp/noctum-feature-a
+cargo run --release -p synth-desktop-prophet-rev2 -- --config /tmp/noctum-feature-a
 ```
 
 `--config` can be combined with the optional MIDI port, audio output and audio
-input arguments: `synth-app [--config <dir>] [midi-port] [audio-output] [audio-input]`.
+input arguments: `synth-desktop-prophet-rev2 [--config <dir>] [midi-port] [audio-output] [audio-input]`.
 
 To design sounds with an AI client, enable **Settings → MCP server** and
 connect, for example, Claude Code:

@@ -11,7 +11,7 @@ Prefer absolute paths. Avoid `super::` / `self::` imports. Exception: private it
 ## Blocks (blank line between each non-empty group)
 
 1. **External crates** — deps from crates.io / explicit `std`
-2. **Project crates** — other workspace packages (`synth_core`, `synth_app`, …)
+2. **Project crates** — other workspace packages (`synth_core`, `synth_desktop_core`, …)
 3. **This crate** — `crate::…` (including `#[cfg]`-gated `crate::` imports; no blank line within the group)
 4. **Private parent** — optional `super::{…}` only for the exception above
 

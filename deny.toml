@@ -5,9 +5,9 @@ no-default-features = false
 [advisories]
 yanked = "deny"
 ignore = [
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained via egui/eframe (synth-app); no safe upgrade yet" },
-    { id = "RUSTSEC-2026-0194", reason = "quick-xml DoS via accesskit/egui stack in synth-app; pinned by eframe until upstream bumps" },
-    { id = "RUSTSEC-2026-0195", reason = "quick-xml DoS via accesskit/egui stack in synth-app; pinned by eframe until upstream bumps" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained via egui/eframe (synth-desktop-prophet-rev2); no safe upgrade yet" },
+    { id = "RUSTSEC-2026-0194", reason = "quick-xml DoS via accesskit/egui stack in synth-desktop-prophet-rev2; pinned by eframe until upstream bumps" },
+    { id = "RUSTSEC-2026-0195", reason = "quick-xml DoS via accesskit/egui stack in synth-desktop-prophet-rev2; pinned by eframe until upstream bumps" },
 ]
 
 [licenses]

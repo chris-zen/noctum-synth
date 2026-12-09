@@ -1,5 +1,5 @@
 [workspace]
-members = ["synth-core", "synth-prophet", "synth-research", "synth-app", "synth-tools", "synth-capture"]
+members = ["synth-core", "synth-prophet", "synth-research", "synth-desktop-core", "synth-desktop-prophet-rev2", "synth-tools", "synth-capture"]
 resolver = "2"
 
 [workspace.package]

@@ -1,6 +1,6 @@
 # Application: Development Harness
 
-`synth-app` is the desktop development harness for the synthesizer. It is for
+`synth-desktop-prophet-rev2` is the desktop development harness for the synthesizer. It is for
 auditioning patches, testing MIDI behavior, selecting devices, and watching
 real-time analysis while the engine evolves. It is deliberately not positioned
 as the end-user product or a reusable host SDK.
@@ -239,7 +239,7 @@ the selected output and retries once.
 ## Running it
 
 ```bash
-cargo run --release -p synth-app
+cargo run --release -p synth-desktop-prophet-rev2
 ```
 
 Pick devices in Settings after launch. Positional CLI filters (MIDI port, then
@@ -248,7 +248,7 @@ path. A saved channel pair applies only when the argument is the full device
 name; otherwise channels 1+2 are used.
 
 ```text
-synth-app [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
+synth-desktop-prophet-rev2 [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
 ```
 
 ## Where files are kept
@@ -268,5 +268,5 @@ copies of the app, such as one per git worktree, keep separate settings,
 patches and captures.
 
 ```bash
-cargo run --release -p synth-app -- --config /tmp/noctum-feature-a
+cargo run --release -p synth-desktop-prophet-rev2 -- --config /tmp/noctum-feature-a
 ```

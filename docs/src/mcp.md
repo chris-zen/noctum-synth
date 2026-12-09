@@ -1,6 +1,6 @@
 # AI Sound Design (MCP)
 
-`synth-app` can run an embedded [Model Context Protocol](https://modelcontextprotocol.io)
+`synth-desktop-prophet-rev2` can run an embedded [Model Context Protocol](https://modelcontextprotocol.io)
 server, so an AI client such as Claude Code can design sounds on the running
 synth. You might ask, for example:
 
@@ -18,7 +18,7 @@ measurements of the result, plus a spectrogram image.
 
 ## Enabling the server
 
-Start `synth-app` (`cargo run --release -p synth-app`) and open
+Start `synth-desktop-prophet-rev2` (`cargo run --release -p synth-desktop-prophet-rev2`) and open
 **Settings → MCP server (AI sound design)**:
 
 | Setting | Default | Meaning |
@@ -169,7 +169,7 @@ They cover:
 - **init patch** values, and how to read a **render**.
 
 The numbers that `synth-core` exports are read from it. The others restate
-private constants of the DSP code and are checked by tests in `synth-app`.
+private constants of the DSP code and are checked by tests in `synth-desktop-prophet-rev2`.
 
 ## Render feedback
 

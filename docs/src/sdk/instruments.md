@@ -146,7 +146,7 @@ instrument is a second crate written by hand:
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and
    a step in `.github/workflows/ci.yml`.
-7. Hosts (`synth-app`, the firmware) are written against
+7. Hosts (`synth-desktop-prophet-rev2`, the firmware) are written against
    `synth_prophet::rev2::SynthEngine` and would need their own way to choose an
    instrument.
 

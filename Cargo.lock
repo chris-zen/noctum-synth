@@ -4111,37 +4111,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "synth-app"
-version = "0.1.0"
-dependencies = [
- "axum",
- "cpal",
- "directories",
- "eframe",
- "egui",
- "egui_knob",
- "fastrand",
- "getrandom 0.3.4",
- "hound",
- "midir",
- "parking_lot",
- "png",
- "rfd",
- "rmcp",
- "rtrb",
- "rustfft",
- "schemars",
- "serde",
- "serde_json",
- "synth-core",
- "synth-prophet",
- "tempfile",
- "tokio",
- "tokio-util",
- "wmidi",
-]
-
-[[package]]
 name = "synth-capture"
 version = "0.1.0"
 dependencies = [
@@ -4177,6 +4146,56 @@ dependencies = [
  "serde",
  "serde_json",
  "wide",
+]
+
+[[package]]
+name = "synth-desktop-core"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "cpal",
+ "directories",
+ "eframe",
+ "egui",
+ "fastrand",
+ "getrandom 0.3.4",
+ "hound",
+ "midir",
+ "parking_lot",
+ "png",
+ "rfd",
+ "rmcp",
+ "rtrb",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "synth-core",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "synth-desktop-prophet-rev2"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_knob",
+ "hound",
+ "parking_lot",
+ "rmcp",
+ "rtrb",
+ "rustfft",
+ "schemars",
+ "serde",
+ "serde_json",
+ "synth-core",
+ "synth-desktop-core",
+ "synth-prophet",
+ "tempfile",
+ "tokio",
+ "wmidi",
 ]
 
 [[package]]

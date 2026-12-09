@@ -190,12 +190,12 @@ Live smoke before production capture: `devices` → `new` (with
 `--midi-input-port`) → `doctor` identity probe and ten probes green →
 capture a few cases → Ctrl-C → resume → `verify` clean.
 
-## Prophet Rev2 and synth-app rehearsal (v1)
+## Prophet Rev2 and synth-desktop-prophet-rev2 rehearsal (v1)
 
 `rev2-v1` is the hardware profile. It requires a MIDI return path and verifies
 the official Rev2 device-inquiry family `0x2F`. `rev2-emulation-v1` emits the
 same fingerprinted NRPN mapping but skips device identity so the real
-`synth-app` can be driven through virtual MIDI/audio routing.
+`synth-desktop-prophet-rev2` can be driven through virtual MIDI/audio routing.
 
 Hardware project creation also requires `--target-metadata <json>`. Start from
 `plans/analog-osc/research/profiles/rev2-target-metadata-example.json`; the
@@ -217,7 +217,7 @@ level) and `voice-variation-v1` (three notes × 32 repetitions). Rev2
 
 `compare` accepts hardware first and emulator second. It requires identical
 mapping fingerprints, protocol revisions, and case matrices, and writes
-`rev2-app-hardware-gap-v1.{json,md}` with `hardware - synth-app` deltas and a
+`rev2-app-hardware-gap-v1.{json,md}` with `hardware - synth-app` deltas (the label the reports carry) and a
 descriptive-only disposition.
 
 ## Dependency policy

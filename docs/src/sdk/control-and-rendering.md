@@ -6,7 +6,7 @@ This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
 
 Keep ownership of `SynthEngine` and all calls that mutate or render it on one
 audio-processing context. Other threads should pass control events to that
-context through the host's queue or lock-free transport. `synth-app`
+context through the host's queue or lock-free transport. `synth-desktop-prophet-rev2`
 demonstrates that pattern with `rtrb`.
 
 ## Control messages
@@ -32,7 +32,7 @@ demonstrates that pattern with `rtrb`.
 | `PitchBend`, `ModWheel`, `Pressure` | Send normalized performance-source values. |
 | `SustainPedal` | Hold released notes while pressed. |
 | `ControlChange` | Forward a normalized MIDI controller value. |
-| `SetMidiClockMode` | Select the device-global Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `synth-app` may implement Master output. Slave Thru remains inactive. |
+| `SetMidiClockMode` | Select the device-global Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `synth-desktop-prophet-rev2` may implement Master output. Slave Thru remains inactive. |
 | `MidiRealtime` | Deliver timestamped Timing Clock, Start, or Stop input. |
 
 Convenience methods on `SynthEngine` exist for applying a complete `Patch`,
@@ -65,7 +65,7 @@ so it remains `no_std` and independent of a platform timer.
   toggles and choices to whole values.
 - Aliases and no-op ids are marked `hidden`.
 
-Text protocols and agents (such as the synth-app MCP server) address
+Text protocols and agents (such as the synth-desktop-prophet-rev2 MCP server) address
 parameters by key. The `LayerPatch` conversion helpers stay the authoritative
 mapping from stored typed values to message values.
 

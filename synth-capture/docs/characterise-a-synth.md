@@ -15,7 +15,7 @@ in [`../README.md`](../README.md) for the NRPN mapping, the device-identity
 probe, and the `--midi-input-port` requirement.
 
 Plan 19 adds two Prophet Rev2 profiles. Rehearse each applicable protocol with
-`rev2-emulation-v1` routed to `synth-app` at 96 kHz, then run the identical
+`rev2-emulation-v1` routed to `synth-desktop-prophet-rev2` at 96 kHz, then run the identical
 case matrix against `rev2-v1`. The emulator project skips device identity but
 is permanently labeled software; the hardware project requires a Rev2 family
 `0x2F` device-inquiry response. Use `synth-capture compare` only after both
@@ -157,7 +157,7 @@ cp plans/analog-osc/research/banks/arturia-prophet5-measured-bank-v1.f32le \
 ```
 
 Keep the existing Monologue bank beside it
-(`korg-monologue-measured-bank-v1.f32le`). `synth-app` loads both and exposes
+(`korg-monologue-measured-bank-v1.f32le`). `synth-desktop-prophet-rev2` loads both and exposes
 two combo entries: **Measured Rev2 (Monologue)** and
 **Measured Rev2 (Prophet-5 V)**. Compile-time profile metadata for each bank lives
 beside the compiled `.f32le` assets in
