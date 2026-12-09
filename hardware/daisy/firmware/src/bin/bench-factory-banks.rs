@@ -543,6 +543,11 @@ fn measure_mode_transitions(
     let mut timing = RawTiming::new();
     let mut transition = PatchTransition::default();
     for mode in [LayerMode::Normal, LayerMode::Stack, LayerMode::Split] {
+        // Earlier scenarios may leave controls queued; apply them untimed so the
+        // timed block is the one that receives the mode change.
+        while let Ok(command) = controls.try_receive() {
+            engine.handle_control(command);
+        }
         assert!(
             controls
                 .try_send(ControlMessage::SetLayerMode(mode))
