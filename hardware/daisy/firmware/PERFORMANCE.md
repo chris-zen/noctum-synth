@@ -147,7 +147,7 @@ engine, the audio callback, or Daisy control draining.
 
 Archive reports, raw observations, configuration, revision identifiers, and any
 nonstandard harness under a dated `bench/` directory. The existing
-[`bench/2026-10-25-18-00`](../../../bench/2026-10-25-18-00/) contains the oscillator
+[`bench/2026-10-25-18-00`](../../../bench/2026-10-25-18-00) contains the oscillator
 control/render comparison; its profiling and production runs are distinguished.
 
 ## Source map for future sessions

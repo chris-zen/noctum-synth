@@ -21,8 +21,8 @@ git submodule update --init hardware/rpi/buildroot
 
 | Platform | Model | Buildroot defconfigs | `synth-rpi` features |
 | --- | --- | --- | --- |
-| Raspberry Pi Zero 2 W | [Mini](../models/mini.md) | `synth_zero2_dev`, `synth_zero2_prod` | `perf-zero2` |
-| Raspberry Pi 4 | [Pro Digital](../models/pro-digital.md) | `synth_rpi4_dev`, `synth_rpi4_prod` | `perf-rpi4` |
+| Raspberry Pi Zero 2 W | [Mini](../products/mini.md) | `synth_zero2_dev`, `synth_zero2_prod` | `perf-zero2` |
+| Raspberry Pi 4 | [Pro Digital](../products/roadmap.md#pro-digital) | `synth_rpi4_dev`, `synth_rpi4_prod` | `perf-rpi4` |
 | Raspberry Pi Zero W | — (legacy) | `synth_zero_dev`, `synth_zero_prod` | `perf-zero` |
 | Raspberry Pi 3 | — (SSH over LAN) | `synth_rpi3_dev`, `synth_rpi3_prod` | `perf-zero2` |
 

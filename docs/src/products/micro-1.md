@@ -33,4 +33,4 @@ make bench-factory-banks-micro-1
 ```
 
 Feature set: `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2`. See the
-[Daisy Seed](../hardware/daisy.md) guide for the full flag list.
+[Daisy Seed](../platforms/daisy.md) guide for the full flag list.

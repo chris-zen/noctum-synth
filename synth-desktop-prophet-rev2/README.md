@@ -10,16 +10,16 @@ cargo run --release -p synth-desktop-prophet-rev2
 ```
 
 Usage, views and threading are in the book:
-[Desktop application](../docs/src/application.md) and
-[AI Sound Design (MCP)](../docs/src/mcp.md).
+[Desktop application](../docs/src/apps/desktop.md) and
+[AI Sound Design (MCP)](../docs/src/apps/mcp.md).
 
 | Path | Contents |
 | --- | --- |
 | [`src/audio_render.rs`](src/audio_render.rs) | The render closure: Rev2 engine, input mix, analysis taps, timing |
 | [`src/engine.rs`](src/engine.rs) | Bridge between the UI and the audio thread |
-| [`src/midi/`](src/midi/) | Rev2 MIDI handling on top of the host's ports |
-| [`src/ui/`](src/ui/) | Panels, Settings page, sequencer view, Rev2 analysis views |
-| [`src/mcp/`](src/mcp/) | MCP tools, rendering and sound-design guides |
+| [`src/midi/`](src/midi) | Rev2 MIDI handling on top of the host's ports |
+| [`src/ui/`](src/ui) | Panels, Settings page, sequencer view, Rev2 analysis views |
+| [`src/mcp/`](src/mcp) | MCP tools, rendering and sound-design guides |
 | [`src/patch_store.rs`](src/patch_store.rs) | Autosaved patch and saved patches |
 | [`src/config.rs`](src/config.rs) | The Rev2 settings file |
 

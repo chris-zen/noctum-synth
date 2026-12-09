@@ -6,8 +6,8 @@ Rev2 voice, engine, patch format, MIDI mapping and sequencers, and the Prophet
 
 | Module | Contents |
 | --- | --- |
-| [`rev2`](src/rev2/) | The Prophet Rev2: a sixteen-voice, two-layer subtractive synthesizer. Hosts use `rev2::{SynthEngine, ControlMessage, ParamId, Patch}`. |
-| [`prophet_08`](src/prophet_08/) | Not an instrument: decodes a Prophet '08 program dump into a Rev2 `Patch`, so it depends on `rev2`. |
+| [`rev2`](src/rev2) | The Prophet Rev2: a sixteen-voice, two-layer subtractive synthesizer. Hosts use `rev2::{SynthEngine, ControlMessage, ParamId, Patch}`. |
+| [`prophet_08`](src/prophet_08) | Not an instrument: decodes a Prophet '08 program dump into a Rev2 `Patch`, so it depends on `rev2`. |
 | [`program`](src/program.rs) | Glue above both: a program dump is a Rev2 or a Prophet '08 program. |
 
 The Prophet code depends on `synth-core`; `synth-core` cannot name it. A second
@@ -22,9 +22,9 @@ instrument would be another crate next to this one (see
 | [`patch.rs`](src/rev2/patch.rs), [`program.rs`](src/rev2/program.rs) | `LayerPatch`, the two-layer `Patch`, modulation sources, destinations and matrix |
 | [`patch_storage.rs`](src/rev2/patch_storage.rs) | Compact, versioned patch records for non-volatile storage |
 | [`units.rs`](src/rev2/units.rs) | Prophet unit conversions (cutoff, envelope times) and SysEx packing |
-| [`midi/`](src/rev2/midi/) | CC and NRPN codec, program SysEx to and from `Patch` |
-| [`sequencer/`](src/rev2/sequencer/) | Polyphonic and gated sequencers |
-| [`voice/`](src/rev2/voice/) | Per-block signal chain: `VoiceDriver`, `VoiceBlock`, modulation, source engines, filter, amplifier, pan, envelopes, LFOs |
+| [`midi/`](src/rev2/midi) | CC and NRPN codec, program SysEx to and from `Patch` |
+| [`sequencer/`](src/rev2/sequencer) | Polyphonic and gated sequencers |
+| [`voice/`](src/rev2/voice) | Per-block signal chain: `VoiceDriver`, `VoiceBlock`, modulation, source engines, filter, amplifier, pan, envelopes, LFOs |
 | [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: voice pool, polyphony, stealing, unison |
 | [`control.rs`](src/rev2/control.rs) | `ControlMessage` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |

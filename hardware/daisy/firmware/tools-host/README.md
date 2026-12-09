@@ -14,5 +14,5 @@ cargo run --release -p tools-host --target "$HOST" --bin <name> -- [args...]
 | --- | --- |
 | `factory-banks-compress` | Validate and zlib-compress the Rev2 factory `.syx` |
 
-Depends on [`tools-micro`](../tools-micro/) for layout/CRC. Invoked
+Depends on [`tools-micro`](../tools-micro) for layout/CRC. Invoked
 automatically by `make factory-banks-flash`.

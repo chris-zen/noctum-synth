@@ -17,11 +17,11 @@ voice counts and form factors, one shared engine.
 
 | Model | Platform | Voices | Status |
 | --- | --- | --- | --- |
-| [Micro 4](docs/src/models/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
-| [Micro 1](docs/src/models/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/src/models/mini.md) | Raspberry Pi Zero 2 | TBD | In development |
-| [Pro Digital](docs/src/models/pro-digital.md) | Raspberry Pi 4 | TBD | In development |
-| [Pro Analog](docs/src/models/pro-analog.md) | TBD | TBD | Far roadmap |
+| [Micro 4](docs/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
+| [Micro 1](docs/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
+| [Mini](docs/src/products/mini.md) | Raspberry Pi Zero 2 | TBD | In development |
+| [Pro Digital](docs/src/products/roadmap.md#pro-digital) | Raspberry Pi 4 | TBD | In development |
+| [Pro Analog](docs/src/products/roadmap.md#pro-analog) | TBD | TBD | Far roadmap |
 
 ## Project structure
 
@@ -60,7 +60,7 @@ connect, for example, Claude Code:
 claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
 ```
 
-See [AI Sound Design (MCP)](docs/src/mcp.md) for the tools and options.
+See [AI Sound Design (MCP)](docs/src/apps/mcp.md) for the tools and options.
 
 ## Documentation
 

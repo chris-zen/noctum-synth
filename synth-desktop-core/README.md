@@ -10,10 +10,10 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | --- | --- |
 | [`audio`](src/audio.rs) | Device lists, the output and input streams on the cpal thread, channel-pair routing, and `AudioManager`, which restarts a session when the device settings change |
 | [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `MidiOutputHandle`, and the MIDI clock worker |
-| [`analysis`](src/analysis/) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
+| [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
-| [`mcp`](src/mcp/) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
+| [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
 | [`note_name`](src/note_name.rs) | Note number to name |
 
 ## What an instrument app supplies

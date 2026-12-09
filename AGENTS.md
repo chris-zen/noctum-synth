@@ -4,17 +4,17 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 
 | Path | Role |
 | --- | --- |
-| [`synth-core/`](synth-core/) | `#![no_std]` DSP library: generic parts only; names no instrument |
-| [`synth-prophet/`](synth-prophet/) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2/), [`prophet_08`](synth-prophet/src/prophet_08/), [`program`](synth-prophet/src/program.rs) |
-| [`synth-desktop-core/`](synth-desktop-core/) | Desktop host shared by every instrument app |
-| [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2/) | Prophet Rev2 desktop app |
-| [`synth-tools/`](synth-tools/) | Host-only binaries |
-| [`synth-capture/`](synth-capture/) | Host MIDI/audio capture + extraction |
-| [`hardware/daisy/firmware/`](hardware/daisy/firmware/) | Micro firmware |
-| [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy/) | Daisy BSP |
-| [`hardware/rpi/`](hardware/rpi/) | Pi Buildroot images + `synth-rpi` firmware |
+| [`synth-core/`](synth-core) | `#![no_std]` DSP library: generic parts only; names no instrument |
+| [`synth-prophet/`](synth-prophet) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2), [`prophet_08`](synth-prophet/src/prophet_08), [`program`](synth-prophet/src/program.rs) |
+| [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
+| [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
+| [`synth-tools/`](synth-tools) | Host-only binaries |
+| [`synth-capture/`](synth-capture) | Host MIDI/audio capture + extraction |
+| [`hardware/daisy/firmware/`](hardware/daisy/firmware) | Micro firmware |
+| [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy) | Daisy BSP |
+| [`hardware/rpi/`](hardware/rpi) | Pi Buildroot images + `synth-rpi` firmware |
 
-Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules/) (do not restate here).
+Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules) (do not restate here).
 
 `synth-core` and `synth-prophet` stay `no_std`. Host tooling → `synth-tools` only.
 
@@ -27,5 +27,5 @@ Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules/) (do not restate h
 - Oscillator characterisation (capture → extract → measured bank): [`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md)
 - Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`synth-prophet/README.md` § Tests](synth-prophet/README.md#tests-and-benchmarks)
 - Tool catalog & per-bin CLI: [`synth-tools/README.md`](synth-tools/README.md)
-- Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts/)
-- mdBook: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs/)
+- Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts)
+- mdBook: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs)

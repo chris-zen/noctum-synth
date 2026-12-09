@@ -12,5 +12,5 @@ This directory contains the Daisy-based implementation of Noctum.
 The local Cargo workspace currently supports Daisy Seed 1.1 audio at 48 kHz
 with 32-frame blocks. Micro model feature sets (`FEATURES_micro-4`,
 `FEATURES_micro-1`) live in the [Makefile](Makefile). See the package READMEs
-and the [Daisy Seed](../../docs/src/hardware/daisy.md) guide for API and
+and the [Daisy Seed](../../docs/src/platforms/daisy.md) guide for API and
 flashing details.

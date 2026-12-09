@@ -9,7 +9,7 @@ audio environment.
 `synth-core` holds the shared parts (maths, DSP, effects) and no instrument.
 `synth-prophet` holds the Prophet Rev2, in its `rev2` module. Everything a host
 needs to play it is exported from that module; see
-[Instruments and Shared Parts](instruments.md) for the split. A host depends on
+[Instruments and Shared Parts](../../sdk/instruments.md) for the split. A host depends on
 `synth-prophet` and chooses the build shape through its features.
 
 The host-facing entry point is `synth_prophet::rev2::SynthEngine`. Construct it at the

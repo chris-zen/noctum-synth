@@ -213,7 +213,7 @@ Imported patches are saved alongside user-saved patches in the `patches` folder
 
 If the MIDI program import queue fills up, a message is printed to the console.
 Send SysEx at a reasonable speed. Hardware program memory accepts both Rev2 and
-Prophet '08 Program Data; see [Factory Presets](appendix/factory-presets.md).
+Prophet '08 Program Data; see [Factory Presets](../instruments/prophet-rev2/factory-presets.md).
 
 Whole patch loads and initial device synchronization use one Rev2 Program Edit
 Buffer SysEx message. The layer bar selects Normal, Stack, or Split playback,

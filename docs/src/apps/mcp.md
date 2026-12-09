@@ -61,7 +61,7 @@ name read with that convention lands an octave high; MIDI numbers are
 unambiguous, and replies that name a note include its number. The app's
 sequencer grid is the exception: it numbers notes as the Rev2 sequencer does, so
 the same note 60 reads C5 there. See
-[Note names](appendix/rev2-calibrations.md#note-names).
+[Note names](../instruments/prophet-rev2/calibrations.md#note-names).
 
 A `layer` argument is `"A"` or `"B"`. When it is omitted, most tools act on the
 layer selected in the app. `get_patch` and `sequencer_transport` then cover
@@ -199,7 +199,7 @@ reports:
 
 With `save_wav: true` the render is also written as a 32-bit float WAV to a
 `captures` folder next to the `patches` folder (see
-[Where files are kept](application.md#where-files-are-kept)). Only the newest
+[Where files are kept](desktop.md#where-files-are-kept)). Only the newest
 20 captures are kept.
 
 ## Limits

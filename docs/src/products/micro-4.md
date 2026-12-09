@@ -45,12 +45,12 @@ make bench-factory-banks-micro-4
 ```
 
 Feature set: `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2`. See the
-[Daisy Seed](../hardware/daisy.md) guide for the full flag list.
+[Daisy Seed](../platforms/daisy.md) guide for the full flag list.
 
 ## MIDI and program storage
 
 USB MIDI in both directions on all channels. Supports the full Prophet Rev2
-CC, NRPN, and SysEx protocol described in the [MIDI Spec](../appendix/midi-spec.md).
+CC, NRPN, and SysEx protocol described in the [MIDI Spec](../instruments/prophet-rev2/midi-spec.md).
 
 Programs are stored in the Daisy's 8 MiB QSPI flash: **8 banks × 128 programs**
 (1,024 total slots) with persistent read-modify-write storage. Bank Select

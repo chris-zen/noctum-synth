@@ -83,7 +83,7 @@ Gated sequencer steps to Osc Freq stay at **half a semitone per raw step**,
 independent of those amount tables.
 
 Related filter calibration (cutoff ticks, key tracking, audio mod) is
-summarized in [Rev2 control calibrations](../appendix/rev2-calibrations.md).
+summarized in [Rev2 control calibrations](calibrations.md).
 
 ## Effects
 

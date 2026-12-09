@@ -1,4 +1,17 @@
-# Pro Analog (Far Roadmap)
+# Roadmap
+
+Models that are not shipping yet. [Micro 4](micro-4.md) and [Micro 1](micro-1.md) are supported and [Mini](mini.md) is in development; the two below are earlier still.
+
+## Pro Digital (in development)
+
+A higher-voice model built around the Raspberry Pi 4. Buildroot scaffolding and
+`synth-rpi` with `perf-rpi4` features (`wide-4`, `filter-all`, `serde`) exist
+under [`hardware/rpi/`](../../../hardware/rpi). See the
+[Raspberry Pi hardware guide](../platforms/rpi.md).
+
+Voice count, internal sample rate, and physical I/O are not yet determined.
+
+## Pro Analog (far roadmap)
 
 A hybrid instrument: digital control and effects on a microcontroller, with the
 core voice path in real analog hardware.
@@ -8,7 +21,7 @@ modulation routing, patch storage, and global effects — while pitch, filter,
 and amplitude are produced by analog components driven over CV. Platform, voice
 count, and physical I/O are not yet determined.
 
-## Single voice
+### Single voice
 
 USB MIDI and audio talk to one MCU. Control voltages leave through DACs into
 the analog voice chain; the analog audio returns through a codec so the MCU can
@@ -27,7 +40,7 @@ USB MIDI/Audio <----> |          |                    |               |
                       +----------+
 ```
 
-## Multiple voices
+### Multiple voices
 
 For polyphony, a main MCU owns the USB host interface, voice allocation, the
 final mix, and global effects. Each voice is its own board: a local MCU that
@@ -70,7 +83,7 @@ filtering stay analog. Effects close the loop in the digital domain after the
 analog path, so delay, reverb, and similar processing do not need an all-analog
 implementation.
 
-## Analog voice
+### Analog voice
 
 The analog section is the subtractive chain — oscillators into a resonant
 filter into a VCA. Pitch comes from digitally controlled oscillators (DCOs):
@@ -90,7 +103,7 @@ A single voice board would typically carry two DCOs, one filter IC, and one
 VCA channel (or a shared multi-VCA package), plus the usual op-amps and a
 codec or ADC path back toward the main mix.
 
-## Open hardware references
+### Open hardware references
 
 None of these are the same architecture as Pro Analog, but they are useful
 prior art for MCU-timed DCOs, voice cards, and CEM3320-class filters:

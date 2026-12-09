@@ -70,7 +70,7 @@ Chord mode stores the intervals of a held chord from its lowest note. A single
 key then transposes that voicing. Press Unison while Chord mode is selected and
 notes are held to replace the stored voicing. Native patches preserve the
 chord, and Rev2 program imports read it from byte positions inferred from the
-factory programs (see the [MIDI Spec](../appendix/midi-spec.md)).
+factory programs (see the [MIDI Spec](midi-spec.md)).
 
 ## Master clock
 

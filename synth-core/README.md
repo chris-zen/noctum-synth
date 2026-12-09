@@ -28,14 +28,14 @@ lists what is not shared yet and what adding an instrument involves.
 
 | Module | Offers | Needs |
 |--------|--------|-------|
-| [`math`](src/math/) | Scalar and SIMD maths. [`math::vector`](src/math/vector/) gives logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width | nothing |
-| [`dsp`](src/dsp/) | Oscillators, filter models, envelopes, LFO, noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter | `math`, `profiling`, `tuning` |
+| [`math`](src/math) | Scalar and SIMD maths. [`math::vector`](src/math/vector) gives logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width | nothing |
+| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter | `math`, `profiling`, `tuning` |
 | [`effects`](src/effects.rs) | Post-voice effects, one at a time; owns `EffectType` and `EffectParams` | `dsp`, `math`, `profiling`, `tempo`, `tuning` |
 | [`arp`](src/arp.rs) | Arpeggiator; owns `ArpMode`, `ArpSustainMode`, `ArpParams` | `pressed_keys`, `step_clock`, `tempo` |
 | [`pressed_keys`](src/pressed_keys.rs) | Held keys in press order; owns `KeyMode` | nothing |
 | [`tempo`](src/tempo.rs) | `ClockDivision`, `DEFAULT_TEMPO_BPM` | nothing |
 | [`step_clock`](src/step_clock.rs) | Step clock for the arpeggiator and sequencers | `tempo` |
-| [`voice`](src/voice/) | Voice-block size (`VOICES_PER_BLOCK`, `VoicesVecF32`) and per-voice note, gate and fade state | `math`, `dsp` |
+| [`voice`](src/voice) | Voice-block size (`VOICES_PER_BLOCK`, `VoicesVecF32`) and per-voice note, gate and fade state | `math`, `dsp` |
 | [`midi::clock`](src/midi/clock.rs) | MIDI clock follower and clock modes | nothing |
 | [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` | nothing |
 | [`profiling`](src/profiling.rs) | `RenderContext`, render stages, profiling hooks | `control_clock` |
@@ -54,7 +54,7 @@ source engines an instrument compiles is that instrument's own choice; see
 
 ## Oscillator implementations
 
-Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator/),
+Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator),
 including analog and sub oscillators, BLEP helpers, and measured-bank playback.
 Common types remain re-exported from `dsp`.
 
@@ -140,7 +140,7 @@ backends, plus Daisy-like smoke configs) via `make -C synth-core test-matrix`.
 The instrument tests, which need `RUST_MIN_STACK` of at least 16 MiB, are in
 [`synth-prophet`](../synth-prophet/README.md#tests-and-benchmarks).
 
-The [`math::vector`](src/math/vector/) tests run in every matrix entry
+The [`math::vector`](src/math/vector) tests run in every matrix entry
 (`cargo test -p synth-core --lib math::vector`). Its `compile_fail` doctests, which
 check that invalid logical sizes are rejected at compile time, run only under
 `cargo test -p synth-core --doc` or `cargo test --workspace`; the matrix uses

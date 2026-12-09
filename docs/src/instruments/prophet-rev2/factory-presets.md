@@ -2,7 +2,7 @@
 
 This page explains how to load Sequential's official Prophet Rev2 and
 Prophet '08 factory sound banks into hardware program memory over MIDI. For the
-desktop development harness, see [Application: Development Harness](../application.md).
+desktop development harness, see [Application: Development Harness](../../apps/desktop.md).
 
 ## Downloading the Presets
 
