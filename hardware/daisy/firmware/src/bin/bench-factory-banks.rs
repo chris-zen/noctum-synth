@@ -16,7 +16,7 @@ use synth_core::profiling::RenderStage;
 use synth_prophet::rev2::{
     ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, ModDestination, OscParam,
     OscSlot, ParamId, Patch, SynthEngineWithMemory,
-    midi::{PROGRAM_DATA_SYSEX_LEN, decode},
+    midi::{PROGRAM_DATA_SYSEX_LEN, ProgramData, decode},
 };
 use tools_micro::{self as factory_banks, Crc32};
 
@@ -80,267 +80,7 @@ fn main() -> ! {
             Err(_) => bank_failure(index, "decode failed after validation"),
         };
 
-        // Reconstructing the engine gives every program identical voice,
-        // envelope, limiter, and delay-history state. The SDRAM slice is
-        // reborrowed and reused; initialization is outside every timed region.
-        let mut engine =
-            HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, &mut *effects_memory)
-                .expect("benchmark effects-memory layout is valid");
-        engine.set_filter_type(FILTER_TYPE);
-        engine.set_filter_oversampling(FILTER_OVERSAMPLING);
-        engine.set_control_divisor(control_divisor());
-        for note in [60, 64, 67, 72] {
-            engine.note_on(note, 1.0);
-        }
-
-        let mut output = [0.0_f32; BLOCK_LENGTH * 2];
-        let mut dma_output = [(0.0_f32, 0.0_f32); BLOCK_LENGTH];
-        let controls = ControlQueue::new();
-        let patches = PatchQueue::new();
-        let mut adaptive_budget = AdaptiveControlBudget::new();
-        let transition = measure_transition(
-            &mut engine,
-            &program.patch,
-            &mut output,
-            &mut dma_output,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::PatchTransition,
-            transition,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::PatchTransition,
-            transition,
-        );
-        let initial_status = engine.playback_status();
-        assert_eq!(initial_status.edit_layer, LayerId::A);
-        assert_eq!(initial_status.rendered_mask, 0b01);
-        assert_eq!(
-            initial_status.degraded,
-            program.patch.mode != LayerMode::Normal
-        );
-
-        engine.all_notes_off();
-        for note in [60, 64, 67, 72] {
-            assert!(
-                controls
-                    .try_send(ControlMessage::NoteOn {
-                        note,
-                        velocity: 1.0,
-                    })
-                    .is_ok()
-            );
-        }
-        let attack_a = measure_raw(
-            &mut engine,
-            &mut output,
-            &mut dma_output,
-            ATTACK_BLOCKS,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::LayerAAttack,
-            attack_a,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::LayerAAttack,
-            attack_a,
-        );
-
-        warm_up(&mut engine, &mut output);
-        let steady_a = measure_raw(
-            &mut engine,
-            &mut output,
-            &mut dma_output,
-            RAW_BLOCKS,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::LayerASteady,
-            steady_a,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::LayerASteady,
-            steady_a,
-        );
-        summary.observe_features(&program.patch.layer_a, steady_a);
-
-        let control_stress_a = measure_control_stress(
-            &mut engine,
-            &program.patch.layer_a,
-            &mut output,
-            &mut dma_output,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::ControlStressA,
-            control_stress_a,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::ControlStressA,
-            control_stress_a,
-        );
-
-        assert!(
-            controls
-                .try_send(ControlMessage::SetEditLayer(LayerId::B))
-                .is_ok()
-        );
-        let edit_transition = measure_raw(
-            &mut engine,
-            &mut output,
-            &mut dma_output,
-            TOPOLOGY_TRANSITION_BLOCKS,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::EditTransition,
-            edit_transition,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::EditTransition,
-            edit_transition,
-        );
-        let selected_status = engine.playback_status();
-        assert_eq!(selected_status.edit_layer, LayerId::B);
-        assert_eq!(selected_status.rendered_mask, 0b10);
-
-        engine.all_notes_off();
-        for note in [60, 64, 67, 72] {
-            assert!(
-                controls
-                    .try_send(ControlMessage::NoteOn {
-                        note,
-                        velocity: 1.0,
-                    })
-                    .is_ok()
-            );
-        }
-        let _ = measure_raw(
-            &mut engine,
-            &mut output,
-            &mut dma_output,
-            WARMUP_BLOCKS,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        let steady_b = measure_raw(
-            &mut engine,
-            &mut output,
-            &mut dma_output,
-            RAW_BLOCKS,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::LayerBSteady,
-            steady_b,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::LayerBSteady,
-            steady_b,
-        );
-        summary.observe_features(&program.patch.layer_b, steady_b);
-
-        let control_stress_b = measure_control_stress(
-            &mut engine,
-            &program.patch.layer_b,
-            &mut output,
-            &mut dma_output,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::ControlStressB,
-            control_stress_b,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::ControlStressB,
-            control_stress_b,
-        );
-
-        let mode_transition = measure_mode_transitions(
-            &mut engine,
-            &mut output,
-            &mut dma_output,
-            &controls,
-            &patches,
-            &mut adaptive_budget,
-        );
-        report_raw(
-            program.bank,
-            program.program,
-            Scenario::ModeTransition,
-            mode_transition,
-        );
-        summary.observe(
-            program.bank,
-            program.program,
-            Scenario::ModeTransition,
-            mode_transition,
-        );
-
-        if [
-            transition,
-            attack_a,
-            steady_a,
-            control_stress_a,
-            edit_transition,
-            steady_b,
-            control_stress_b,
-            mode_transition,
-        ]
-        .iter()
-        .any(|timing| timing.maximum >= PROFILE_TRIGGER_CYCLES)
-        {
-            engine.apply_patch(&program.patch);
-            let snapshot = measure_profiled(&mut engine, &mut output);
-            report_profile(program.bank, program.program, snapshot);
-        }
-
-        drop(engine);
+        bench_program(&program, &mut *effects_memory, &mut summary);
         adaptive_summary.measure(
             &program.patch.layer_a,
             &mut *effects_memory,
@@ -360,6 +100,276 @@ fn main() -> ! {
     defmt::info!("factory-preset benchmark complete");
     loop {
         cortex_m::asm::wfi();
+    }
+}
+
+/// Runs every timed scenario for one program on a fresh engine. Kept out of
+/// line so its engine and buffers leave the stack before the adaptive-budget
+/// pass builds its own engine: together they do not fit in DTCM.
+#[inline(never)]
+fn bench_program(
+    program: &ProgramData,
+    effects_memory: &mut [f32],
+    summary: &mut Summary,
+) {
+    // Reconstructing the engine gives every program identical voice,
+    // envelope, limiter, and delay-history state. The SDRAM slice is
+    // reborrowed and reused; initialization is outside every timed region.
+    let mut engine =
+        HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, &mut *effects_memory)
+            .expect("benchmark effects-memory layout is valid");
+    engine.set_filter_type(FILTER_TYPE);
+    engine.set_filter_oversampling(FILTER_OVERSAMPLING);
+    engine.set_control_divisor(control_divisor());
+    for note in [60, 64, 67, 72] {
+        engine.note_on(note, 1.0);
+    }
+
+    let mut output = [0.0_f32; BLOCK_LENGTH * 2];
+    let mut dma_output = [(0.0_f32, 0.0_f32); BLOCK_LENGTH];
+    let controls = ControlQueue::new();
+    let patches = PatchQueue::new();
+    let mut adaptive_budget = AdaptiveControlBudget::new();
+    let transition = measure_transition(
+        &mut engine,
+        &program.patch,
+        &mut output,
+        &mut dma_output,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::PatchTransition,
+        transition,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::PatchTransition,
+        transition,
+    );
+    let initial_status = engine.playback_status();
+    assert_eq!(initial_status.edit_layer, LayerId::A);
+    assert_eq!(initial_status.rendered_mask, 0b01);
+    assert_eq!(
+        initial_status.degraded,
+        program.patch.mode != LayerMode::Normal
+    );
+
+    engine.all_notes_off();
+    for note in [60, 64, 67, 72] {
+        assert!(
+            controls
+                .try_send(ControlMessage::NoteOn {
+                    note,
+                    velocity: 1.0,
+                })
+                .is_ok()
+        );
+    }
+    let attack_a = measure_raw(
+        &mut engine,
+        &mut output,
+        &mut dma_output,
+        ATTACK_BLOCKS,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::LayerAAttack,
+        attack_a,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::LayerAAttack,
+        attack_a,
+    );
+
+    warm_up(&mut engine, &mut output);
+    let steady_a = measure_raw(
+        &mut engine,
+        &mut output,
+        &mut dma_output,
+        RAW_BLOCKS,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::LayerASteady,
+        steady_a,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::LayerASteady,
+        steady_a,
+    );
+    summary.observe_features(&program.patch.layer_a, steady_a);
+
+    let control_stress_a = measure_control_stress(
+        &mut engine,
+        &program.patch.layer_a,
+        &mut output,
+        &mut dma_output,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::ControlStressA,
+        control_stress_a,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::ControlStressA,
+        control_stress_a,
+    );
+
+    assert!(
+        controls
+            .try_send(ControlMessage::SetEditLayer(LayerId::B))
+            .is_ok()
+    );
+    let edit_transition = measure_raw(
+        &mut engine,
+        &mut output,
+        &mut dma_output,
+        TOPOLOGY_TRANSITION_BLOCKS,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::EditTransition,
+        edit_transition,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::EditTransition,
+        edit_transition,
+    );
+    let selected_status = engine.playback_status();
+    assert_eq!(selected_status.edit_layer, LayerId::B);
+    assert_eq!(selected_status.rendered_mask, 0b10);
+
+    engine.all_notes_off();
+    for note in [60, 64, 67, 72] {
+        assert!(
+            controls
+                .try_send(ControlMessage::NoteOn {
+                    note,
+                    velocity: 1.0,
+                })
+                .is_ok()
+        );
+    }
+    let _ = measure_raw(
+        &mut engine,
+        &mut output,
+        &mut dma_output,
+        WARMUP_BLOCKS,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    let steady_b = measure_raw(
+        &mut engine,
+        &mut output,
+        &mut dma_output,
+        RAW_BLOCKS,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::LayerBSteady,
+        steady_b,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::LayerBSteady,
+        steady_b,
+    );
+    summary.observe_features(&program.patch.layer_b, steady_b);
+
+    let control_stress_b = measure_control_stress(
+        &mut engine,
+        &program.patch.layer_b,
+        &mut output,
+        &mut dma_output,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::ControlStressB,
+        control_stress_b,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::ControlStressB,
+        control_stress_b,
+    );
+
+    let mode_transition = measure_mode_transitions(
+        &mut engine,
+        &mut output,
+        &mut dma_output,
+        &controls,
+        &patches,
+        &mut adaptive_budget,
+    );
+    report_raw(
+        program.bank,
+        program.program,
+        Scenario::ModeTransition,
+        mode_transition,
+    );
+    summary.observe(
+        program.bank,
+        program.program,
+        Scenario::ModeTransition,
+        mode_transition,
+    );
+
+    if [
+        transition,
+        attack_a,
+        steady_a,
+        control_stress_a,
+        edit_transition,
+        steady_b,
+        control_stress_b,
+        mode_transition,
+    ]
+    .iter()
+    .any(|timing| timing.maximum >= PROFILE_TRIGGER_CYCLES)
+    {
+        engine.apply_patch(&program.patch);
+        let snapshot = measure_profiled(&mut engine, &mut output);
+        report_profile(program.bank, program.program, snapshot);
     }
 }
 
