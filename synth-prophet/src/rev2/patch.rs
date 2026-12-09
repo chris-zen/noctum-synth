@@ -999,7 +999,7 @@ impl LayerPatch {
     }
 
     /// Calls `f` once per parameter with the corresponding [`ParamId`] and value
-    /// formatted for [`ControlMessage::SetParam`].
+    /// formatted for [`ControlMessage::SetParam`](crate::rev2::ControlMessage::SetParam).
     /// Brings every field back inside the patch contract.
     ///
     /// Fields are public and deserialised directly, so a patch built or loaded

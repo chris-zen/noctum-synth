@@ -12,8 +12,8 @@ parallel.
 
 ## Models
 
-The same DSP internals will ship across multiple hardware models — different
-voice counts and form factors, one shared engine.
+The same instrument ships across multiple hardware models — different voice
+counts and form factors, one shared engine.
 
 | Model | Platform | Voices | Status |
 | --- | --- | --- | --- |
@@ -23,17 +23,25 @@ voice counts and form factors, one shared engine.
 | [Pro Digital](docs/src/products/roadmap.md#pro-digital) | Raspberry Pi 4 | TBD | In development |
 | [Pro Analog](docs/src/products/roadmap.md#pro-analog) | TBD | TBD | Far roadmap |
 
-## Project structure
+## How it fits together
 
-- `synth-research` — oscillator experiments, ideal reference, and comparison metrics; depends on core
-- `synth-core` — portable `#![no_std]` library of generic parts (DSP, effects, arpeggiator, voice layout); names no instrument
-- `synth-prophet` — the Prophet instruments on top of `synth-core`: the Rev2 (`rev2`: voice engine, patch, MIDI codec, sequencers) and the Prophet '08 program importer
-- `synth-desktop-prophet-rev2` — desktop development harness
-- `synth-tools` — host-side perf, measurement, and measured-bank tooling
-- `synth-capture` — host-only MIDI/audio capture and cycle extraction for external synth references
-- `hardware/daisy/firmware` — Micro firmware (`noctum-micro`) for Daisy Seed 1.1
-- `hardware/daisy/embassy-daisy` — Embassy-based Board Support Package (BSP) for Daisy Seed
-- `hardware/rpi` — Mini / Pro Digital Buildroot images and `synth-rpi` userspace firmware
+Noctum is a platform with three independent parts: **sound parts** (`synth-core`:
+oscillators, filters, effects, arpeggiator), **instruments** built from them
+(`synth-prophet`: the Prophet Rev2 is the first), and **platforms** that run an
+instrument (the desktop app, Daisy Seed, Raspberry Pi). A model is one
+instrument on one platform with a voice count.
+
+| Path | Role |
+| --- | --- |
+| `synth-core` | Sound parts, `#![no_std]`; names no instrument |
+| `synth-prophet` | The Prophet instruments, `#![no_std]`, built on `synth-core` |
+| `synth-desktop-core` | Desktop host shared by every instrument app |
+| `synth-desktop-prophet-rev2` | The Rev2 desktop app |
+| `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |
+| `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi images and firmware |
+
+The [workspace map](docs/src/sdk/workspace.md) has the dependency diagram and
+says which crate to change for what.
 
 ## Running the development harness
 
@@ -43,7 +51,7 @@ cargo run --release -p synth-desktop-prophet-rev2
 ```
 
 Settings, the autosaved patch and saved patches live in the platform config
-folder. To run several copies side by side (for example one per git worktree)
+folder (layout: [Desktop Application](docs/src/apps/desktop.md#where-files-are-kept)). To run several copies side by side (for example one per git worktree)
 without them sharing state, give each its own folder:
 
 ```bash

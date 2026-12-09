@@ -1,21 +1,21 @@
 # synth-core
 
 Portable, `no_std` building blocks for virtual-analog synthesizers in Rust.
+*Layer: sound parts. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ## Overview
 
 `synth-core` holds the parts any synthesizer could use: maths, DSP (oscillators,
 filters, envelopes, LFOs), effects, an arpeggiator, a step clock and the voice
 layout. It names no instrument. Instruments are crates of their own that depend
-on it; [`synth-prophet`](../synth-prophet) holds the Prophet Rev2 (16 voices by
-default) and the Prophet '08 program importer. Because Cargo does not allow a
+on it; [`synth-prophet`](../synth-prophet) holds the Prophet Rev2 and the Prophet '08 program importer. Because Cargo does not allow a
 dependency cycle, `synth-core` cannot name an instrument: the compiler enforces
 the rule.
 
 The underlying algorithms are based on *Designing Software Synthesizer Plugins
 in C++* by Will C. Pirkle (BLEP/polyBLEP oscillators, filters, envelope
-curves, noise generation, and related techniques). They have been adapted to
-match the Prophet Rev2 voice architecture and reimplemented in Rust with
+curves, noise generation, and related techniques). They were first tuned
+against the Prophet Rev2 and are reimplemented in Rust with
 SIMD (`wide`), so a voice block renders `VOICES_PER_BLOCK` notes (eight by
 default; four or one with the `voice-block-4` and `voice-block-1` features) per
 sample step. The block size does not depend on the SIMD width: a block holds as

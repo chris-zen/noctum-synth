@@ -5,6 +5,7 @@ MIDI ports, draws the analysis views, handles the windows and the config
 folder, and carries the MCP transport. It never names an instrument and does
 not depend on [`synth-prophet`](../synth-prophet): Cargo enforces that, the same
 way it keeps [`synth-core`](../synth-core) from naming one.
+*Layer: desktop host. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 | Module | Contents |
 | --- | --- |

@@ -4,6 +4,7 @@ Host-only binaries for performance checks, DSP measurements, and measured-bank
 prototyping against [`synth-core`](../synth-core) and
 [`synth-prophet`](../synth-prophet). Not published; keeps both free of Cargo
 examples and host CLIs.
+*Layer: host tooling. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ```bash
 cargo run --release -p synth-tools --bin <name> [-- args...]

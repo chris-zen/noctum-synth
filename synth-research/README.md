@@ -12,9 +12,6 @@ synth-tools ─► synth-research ────► synth-core
 
 (`synth-research` uses `synth-prophet` in its tests only.)
 
-```text
-```
-
 `synth-core` must never depend on this crate, including optional or development
 dependencies. It owns live BLEP and measured sources and their shared
 DSP primitives. This crate consumes those public APIs to compare experiments

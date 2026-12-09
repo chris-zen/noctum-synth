@@ -10,15 +10,18 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
 | [`synth-tools/`](synth-tools) | Host-only binaries |
 | [`synth-capture/`](synth-capture) | Host MIDI/audio capture + extraction |
+| [`synth-research/`](synth-research) | Oscillator experiments and reference models |
 | [`hardware/daisy/firmware/`](hardware/daisy/firmware) | Micro firmware |
 | [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy) | Daisy BSP |
 | [`hardware/rpi/`](hardware/rpi) | Pi Buildroot images + `synth-rpi` firmware |
 
 Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules) (do not restate here).
 
+Dependency direction and "which crate do I change": [`docs/src/sdk/workspace.md`](docs/src/sdk/workspace.md).
+
 `synth-core` and `synth-prophet` stay `no_std`. Host tooling → `synth-tools` only.
 
-`synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/adding-an-instrument.md`](docs/src/sdk/instruments.md).
+`synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/adding-an-instrument.md`](docs/src/sdk/adding-an-instrument.md).
 
 ## Commands & docs
 

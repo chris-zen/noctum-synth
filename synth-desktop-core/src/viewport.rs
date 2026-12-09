@@ -1,3 +1,5 @@
+//! Main and deferred egui windows, and remembering their position and size.
+
 use std::sync::Arc;
 use std::sync::Mutex;
 

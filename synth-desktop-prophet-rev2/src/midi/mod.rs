@@ -1,6 +1,6 @@
 //! Prophet Rev2 MIDI: what the bytes on the ports mean.
 //!
-//! [`ports`] opens, lists and reconnects the ports and knows nothing about the
+//! `synth_desktop_core::midi` opens, lists and reconnects the ports and knows nothing about the
 //! instrument. This module supplies the inbound handler it connects to each
 //! port (NRPN, CC, SysEx and clock decoding into engine control messages) and
 //! the outbound state for the Rev2 (NRPN encoding and the cached patch).

@@ -9,13 +9,12 @@
 //! crate cannot name them: Cargo enforces the rule. `synth-prophet` holds the
 //! Prophet Rev2 and the Prophet '08 program importer.
 //!
-//! Sixteen voices are rendered in blocks of [`VOICES_PER_BLOCK`] voices (eight,
-//! or four or one on the Micro builds) held in SIMD registers, so each voice
-//! block processes several notes in parallel whatever the register width.
+//! Voices are rendered in blocks of [`VOICES_PER_BLOCK`] voices (eight, or four
+//! or one on the Micro builds) held in SIMD registers, so each voice block
+//! processes several notes in parallel whatever the register width.
 //!
 //! DSP algorithms are based on *Designing Software Synthesizer Plugins in C++*
-//! by Will C. Pirkle, adapted to the Prophet Rev2 architecture and ported to
-//! Rust with SIMD voice rendering.
+//! by Will C. Pirkle, ported to Rust with SIMD voice rendering.
 //!
 //! # Modules
 //!

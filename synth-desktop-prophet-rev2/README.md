@@ -4,6 +4,7 @@ The Prophet Rev2 desktop app: the Rev2 engine on the audio thread, MIDI in and
 out, the parameter panels, the sequencer, patch storage and the MCP tools for
 AI sound design. Everything that does not name the Rev2 lives in
 [`synth-desktop-core`](../synth-desktop-core).
+*Layer: instrument app. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ```bash
 cargo run --release -p synth-desktop-prophet-rev2

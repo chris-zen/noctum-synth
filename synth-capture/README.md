@@ -10,6 +10,9 @@ research. It does not host plugins and does not depend on Python at runtime.
 **Measure the Novation Peak's analog filter (`peak-v1`):**
 [`docs/characterise-a-filter-peak.md`](docs/characterise-a-filter-peak.md)
 
+Older reports and capture folders say `synth-app`; that is today's
+`synth-desktop-prophet-rev2`.
+
 Build and test with a locked lockfile:
 
 ```bash

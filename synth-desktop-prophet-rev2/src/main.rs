@@ -1,4 +1,8 @@
-//! Desktop synthesizer application: real-time audio, MIDI, and egui UI.
+//! Prophet Rev2 desktop application: real-time audio, MIDI, and egui UI.
+//!
+//! The Rev2 engine from `synth-prophet` runs on the audio thread, on top of the
+//! generic host in `synth-desktop-core`. This crate supplies what is specific
+//! to the Rev2: the render closure, MIDI handling, the panels and the MCP tools.
 
 mod audio_render;
 mod cli;

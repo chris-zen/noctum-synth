@@ -1,4 +1,7 @@
 //! Imported program dumps from external MIDI sources.
+//!
+//! This is the one file that names both Prophets: it tells a Rev2 program dump
+//! from a Prophet '08 one, for hosts that import either.
 
 use crate::{
     prophet_08,

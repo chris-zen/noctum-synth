@@ -3,6 +3,7 @@
 The Prophet instruments, built on [`synth-core`](../synth-core): the Prophet
 Rev2 voice, engine, patch format, MIDI mapping and sequencers, and the Prophet
 '08 program importer. `#![no_std]`, like `synth-core`.
+*Layer: instruments. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 | Module | Contents |
 | --- | --- |
