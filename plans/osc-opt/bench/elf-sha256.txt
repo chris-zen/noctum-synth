@@ -9,3 +9,7 @@ ca2bfe16c51ae9c71ba93a2a7d6cec78ca70a09b653f16c4bab2d825919882ef  /Users/chris/d
 c5d85afc3fd87cabc6a33227962e6c81af0fbb2f29ea1c782fe904e11a8a9c85  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-1-fast-prod-dmodel.elf
 9adfc12d035d9a1279c45fb3bfb9c7733fb23d339d7434e0ee4a8781dd74b062  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-4-fast-prof-dmodel.elf
 60a79bea4a392d66d6efb48974a46a696c724b8c700aa68ade9d0904cd9b2a22  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-3-probe-fast-prof-d8.elf
+83936330a68bc6e1aec1fa5ead68031586b60b1c2e05ac2e172497757e9b4f55  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-1-fast-prof-dmodel.elf
+11ba0a1f0c8106a03c28167b6301c3f924b9675c233dc8866bad0ffa093d5fb3  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v2-micro-4-fast-prod-dmodel.elf
+74a166d91a5b0c6298a46dcf5c8f9a0e7a9be0e9e92540da8a2c2258f713ac4e  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v2-micro-3-probe-fast-prod-d8.elf
+9b08ff0664fb3b0d7adc3449ae8af90cc59f46be4223d5a444543e6df702435b  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v2-micro-1-fast-prod-dmodel.elf
