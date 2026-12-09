@@ -216,6 +216,20 @@ fn bench_program(
     );
     summary.observe_features(&program.patch.layer_a, steady_a);
 
+    // Live program change with four notes held: the engine work alone, as
+    // the audio task does it on the owned patch it pops (clone outside).
+    let next_patch = program.patch.clone();
+    let apply_started = DWT::cycle_count();
+    engine.apply_patch_owned(next_patch);
+    let apply_cycles = DWT::cycle_count().wrapping_sub(apply_started);
+    defmt::info!(
+        "FACTORY apply bank={} program={} cycles={} permille={}",
+        program.bank,
+        program.program,
+        apply_cycles,
+        budget_permille(apply_cycles)
+    );
+
     let control_stress_a = measure_control_stress(
         &mut engine,
         &program.patch.layer_a,

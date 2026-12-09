@@ -17,6 +17,8 @@ FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-tra
 FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-variable,engine-analog-rev2
 
 # Micro 1 — 1 voice, full-rate DSP, Transistor Ladder
+# Probe for a 3-voice model at 48 kHz: Micro 4's 4-lane block without downsampling.
+FEATURES_micro-3-probe = fast-math,wide-4,voice-block-4,filter-ota-lite,engine-analog-rev2
 FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2
 
 # Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
