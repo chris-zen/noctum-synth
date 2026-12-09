@@ -10,7 +10,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use synth_prophet::rev2::Patch;
 
-pub const STORAGE_QUEUE_CAPACITY: usize = 8;
+pub const STORAGE_QUEUE_CAPACITY: usize = 2;
 
 #[derive(Clone, Debug)]
 pub enum ProgramStorageRequest {

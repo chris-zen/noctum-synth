@@ -21,6 +21,8 @@ pub mod performance_queue;
 pub mod profiling;
 pub mod program;
 #[cfg(target_arch = "arm")]
+pub mod stack;
+#[cfg(target_arch = "arm")]
 pub mod synth;
 #[cfg(target_arch = "arm")]
 pub mod usb_audio;
