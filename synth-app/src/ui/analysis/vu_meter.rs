@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::engine::AudioBlock;
+use crate::audio::AudioBlock;
 
 const RMS_TAU_S: f32 = 0.300;
 const PEAK_RELEASE_TAU_S: f32 = 0.080;
@@ -326,7 +326,7 @@ pub(crate) fn draw_vu_meter(ui: &mut egui::Ui, state: &mut VuMeterState) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::MAX_AUDIO_BUF;
+    use crate::audio::MAX_AUDIO_BUF;
 
     fn block_with_output(level: f32, len: usize) -> AudioBlock {
         let mut block = AudioBlock::default();

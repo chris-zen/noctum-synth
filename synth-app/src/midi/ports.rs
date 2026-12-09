@@ -1,0 +1,751 @@
+//! MIDI ports: listing, connecting, reconnecting, and the master clock.
+//!
+//! Nothing here knows what the bytes mean. Inbound messages go to a handler
+//! the application supplies for each port, and outbound bytes go through
+//! [`MidiOutputHandle`], which keeps the application's own output state (`X`)
+//! next to the connection so both sit under one lock.
+
+use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+use parking_lot::{Mutex, MutexGuard};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU8, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use synth_core::midi::clock::MidiClockMode;
+
+const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
+pub const MIDI_ECHO_TTL: Duration = Duration::from_secs(1);
+const MIDI_ECHO_CAPACITY: usize = 128;
+
+fn default_true() -> bool {
+    true
+}
+
+/// One MIDI input port and what to do with what it sends.
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct MidiInputEntry {
+    pub port: String,
+    #[serde(default = "default_true")]
+    pub control: bool,
+    #[serde(default = "default_true")]
+    pub patches: bool,
+    #[serde(default)]
+    pub forward: bool,
+    /// MIDI channel to listen on, from 0 for channel 1 to 15 for channel 16.
+    /// `None` listens on all channels.
+    #[serde(default)]
+    pub channel: Option<u8>,
+}
+
+impl MidiInputEntry {
+    pub fn new(port: impl Into<String>) -> Self {
+        Self {
+            port: port.into(),
+            control: true,
+            patches: true,
+            forward: false,
+            channel: None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PortConnectionState {
+    Connected,
+    Unavailable,
+    Failed,
+}
+
+pub fn merged_port_list(available: &[String], configured: &[String]) -> Vec<String> {
+    let mut merged = configured.to_vec();
+    for port in available {
+        if !merged.iter().any(|existing| existing == port) {
+            merged.push(port.clone());
+        }
+    }
+    merged
+}
+
+pub fn list_input_ports() -> Vec<String> {
+    let Ok(midi_in) = MidiInput::new("noctum-list") else {
+        return Vec::new();
+    };
+    midi_in
+        .ports()
+        .iter()
+        .filter_map(|port| midi_in.port_name(port).ok())
+        .collect()
+}
+
+pub fn list_output_ports() -> Vec<String> {
+    let Ok(midi_out) = MidiOutput::new("noctum-output-list") else {
+        return Vec::new();
+    };
+    midi_out
+        .ports()
+        .iter()
+        .filter_map(|port| midi_out.port_name(port).ok())
+        .collect()
+}
+
+// ============================================================================
+// Input
+// ============================================================================
+
+/// What an input handler is told about the port it serves.
+pub struct InputContext {
+    pub port: String,
+    pub flags: Arc<MidiInputFlags>,
+    pub clock_mode: SharedMidiClockMode,
+}
+
+/// Switches the user can change while a port stays connected.
+pub struct MidiInputFlags {
+    control: AtomicBool,
+    patches: AtomicBool,
+    forward: AtomicBool,
+    clock: AtomicBool,
+    /// 0 to 15 for one channel, `ALL_CHANNELS` for every channel.
+    channel: AtomicU8,
+}
+
+impl MidiInputFlags {
+    const ALL_CHANNELS: u8 = 0xff;
+
+    fn channel_value(entry: &MidiInputEntry) -> u8 {
+        entry
+            .channel
+            .filter(|channel| *channel < 16)
+            .unwrap_or(Self::ALL_CHANNELS)
+    }
+
+    pub fn from_entry(entry: &MidiInputEntry, clock: bool) -> Arc<Self> {
+        Arc::new(Self {
+            control: AtomicBool::new(entry.control),
+            patches: AtomicBool::new(entry.patches),
+            forward: AtomicBool::new(entry.forward),
+            clock: AtomicBool::new(clock),
+            channel: AtomicU8::new(Self::channel_value(entry)),
+        })
+    }
+
+    /// Returns whether the channel this input listens on changed.
+    pub fn sync(&self, entry: &MidiInputEntry, clock: bool) -> bool {
+        self.control.store(entry.control, Ordering::Relaxed);
+        self.patches.store(entry.patches, Ordering::Relaxed);
+        self.forward.store(entry.forward, Ordering::Relaxed);
+        self.clock.store(clock, Ordering::Relaxed);
+        self.channel
+            .swap(Self::channel_value(entry), Ordering::Relaxed)
+            != Self::channel_value(entry)
+    }
+
+    /// Whether this input acts on notes, controllers and the like.
+    pub fn control(&self) -> bool {
+        self.control.load(Ordering::Relaxed)
+    }
+
+    /// Whether this input acts on SysEx (patch dumps).
+    pub fn patches(&self) -> bool {
+        self.patches.load(Ordering::Relaxed)
+    }
+
+    /// Whether this input's messages are passed on to the MIDI output.
+    pub fn forward(&self) -> bool {
+        self.forward.load(Ordering::Relaxed)
+    }
+
+    /// Whether this input is the clock source.
+    pub fn clock(&self) -> bool {
+        self.clock.load(Ordering::Relaxed)
+    }
+
+    /// Whether the synth should act on `message`. Only channel messages carry a
+    /// channel; system messages are always accepted.
+    pub fn accepts_channel(&self, message: &[u8]) -> bool {
+        let wanted = self.channel.load(Ordering::Relaxed);
+        match message.first() {
+            Some(status @ 0x80..=0xef) if wanted != Self::ALL_CHANNELS => status & 0x0f == wanted,
+            _ => true,
+        }
+    }
+}
+
+/// The clock mode, readable from every input callback.
+#[derive(Clone)]
+pub struct SharedMidiClockMode(Arc<AtomicU8>);
+
+impl SharedMidiClockMode {
+    pub fn new(mode: MidiClockMode) -> Self {
+        Self(Arc::new(AtomicU8::new(mode.index() as u8)))
+    }
+
+    pub fn set(&self, mode: MidiClockMode) {
+        self.0.store(mode.index() as u8, Ordering::Relaxed);
+    }
+
+    pub fn get(&self) -> MidiClockMode {
+        MidiClockMode::from_index(self.0.load(Ordering::Relaxed) as usize)
+    }
+}
+
+struct ManagedInput {
+    #[allow(dead_code)]
+    connection: MidiInputConnection<()>,
+    flags: Arc<MidiInputFlags>,
+}
+
+/// Keeps the configured input ports connected.
+///
+/// Opening a port needs a handler for what it sends. The methods that can open
+/// ports take a `connect` closure that builds that handler from an
+/// [`InputContext`]; the handler is called with the midir timestamp
+/// (microseconds) and the raw bytes of each message.
+pub struct MidiInputPorts {
+    clock_mode: SharedMidiClockMode,
+    connections: HashMap<String, ManagedInput>,
+    pending: HashMap<String, Arc<MidiInputFlags>>,
+    available_ports: Vec<String>,
+    last_tick: Instant,
+}
+
+impl Default for MidiInputPorts {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MidiInputPorts {
+    pub fn new() -> Self {
+        Self {
+            clock_mode: SharedMidiClockMode::new(MidiClockMode::Off),
+            connections: HashMap::new(),
+            pending: HashMap::new(),
+            available_ports: list_input_ports(),
+            last_tick: Instant::now(),
+        }
+    }
+
+    /// Brings the connections in line with `entries`. Returns whether any
+    /// connected input changed the channel it listens on, since notes held on
+    /// the old channel would never see their note off.
+    pub fn sync<H>(
+        &mut self,
+        entries: &[MidiInputEntry],
+        clock_source: Option<&str>,
+        clock_mode: MidiClockMode,
+        connect: impl Fn(InputContext) -> H,
+    ) -> bool
+    where
+        H: FnMut(u64, &[u8]) + Send + 'static,
+    {
+        self.clock_mode.set(clock_mode);
+        let configured: HashSet<&str> = entries.iter().map(|entry| entry.port.as_str()).collect();
+
+        // Clear the old source first so changing ports never creates a window
+        // where two callback threads both feed the clock follower.
+        for managed in self.connections.values() {
+            managed.flags.clock.store(false, Ordering::Relaxed);
+        }
+        for flags in self.pending.values() {
+            flags.clock.store(false, Ordering::Relaxed);
+        }
+
+        self.connections.retain(|port, managed| {
+            if configured.contains(port.as_str()) {
+                true
+            } else {
+                self.pending.remove(port);
+                let _ = managed;
+                false
+            }
+        });
+
+        let mut channel_changed = false;
+        for entry in entries {
+            let is_clock_source = clock_source == Some(entry.port.as_str());
+            if let Some(managed) = self.connections.get(&entry.port) {
+                channel_changed |= managed.flags.sync(entry, is_clock_source);
+                self.pending
+                    .insert(entry.port.clone(), managed.flags.clone());
+                continue;
+            }
+
+            let flags = self
+                .pending
+                .get(&entry.port)
+                .cloned()
+                .unwrap_or_else(|| MidiInputFlags::from_entry(entry, is_clock_source));
+            flags.sync(entry, is_clock_source);
+            self.pending.insert(entry.port.clone(), flags.clone());
+
+            if let Some(connection) = self.connect_port(&entry.port, flags.clone(), &connect) {
+                eprintln!("MIDI connected: {}", entry.port);
+                self.connections
+                    .insert(entry.port.clone(), ManagedInput { connection, flags });
+            }
+        }
+        channel_changed
+    }
+
+    pub fn tick<H>(&mut self, connect: impl Fn(InputContext) -> H)
+    where
+        H: FnMut(u64, &[u8]) + Send + 'static,
+    {
+        if self.last_tick.elapsed() < RECONNECT_INTERVAL {
+            return;
+        }
+        self.last_tick = Instant::now();
+        self.available_ports = list_input_ports();
+
+        self.connections
+            .retain(|port, _| port_is_available(port, &self.available_ports));
+
+        let entries: Vec<(String, Arc<MidiInputFlags>)> = self
+            .pending
+            .iter()
+            .map(|(port, flags)| (port.clone(), flags.clone()))
+            .collect();
+        for (port, flags) in entries {
+            if self.connections.contains_key(&port) {
+                continue;
+            }
+            if !port_is_available(&port, &self.available_ports) {
+                continue;
+            }
+            if let Some(connection) = self.connect_port(&port, flags.clone(), &connect) {
+                eprintln!("MIDI reconnected: {port}");
+                self.connections
+                    .insert(port, ManagedInput { connection, flags });
+            }
+        }
+    }
+
+    pub fn connection_state(&self, port: &str) -> PortConnectionState {
+        if !port_is_available(port, &self.available_ports) {
+            return PortConnectionState::Unavailable;
+        }
+        if self.connections.contains_key(port) {
+            PortConnectionState::Connected
+        } else if self.pending.contains_key(port) {
+            PortConnectionState::Failed
+        } else {
+            PortConnectionState::Unavailable
+        }
+    }
+
+    pub fn refresh_available_ports(&mut self) {
+        self.available_ports = list_input_ports();
+    }
+
+    fn connect_port<H>(
+        &self,
+        port_name: &str,
+        flags: Arc<MidiInputFlags>,
+        connect: &impl Fn(InputContext) -> H,
+    ) -> Option<MidiInputConnection<()>>
+    where
+        H: FnMut(u64, &[u8]) + Send + 'static,
+    {
+        let mut midi_in = MidiInput::new("noctum").ok()?;
+        midi_in.ignore(Ignore::None);
+        let ports = midi_in.ports();
+        let filter_lower = port_name.to_lowercase();
+        let port = ports.iter().find(|port| {
+            midi_in
+                .port_name(port)
+                .map(|name| name.to_lowercase().contains(&filter_lower))
+                .unwrap_or(false)
+        })?;
+        let mut handler = connect(InputContext {
+            port: port_name.to_owned(),
+            flags,
+            clock_mode: self.clock_mode.clone(),
+        });
+        midi_in
+            .connect(
+                port,
+                &format!("midi-in-{port_name}"),
+                move |timestamp, message, _| handler(timestamp, message),
+                (),
+            )
+            .ok()
+    }
+}
+
+// ============================================================================
+// Output
+// ============================================================================
+
+/// Output connection and everything that has to change with it, plus the
+/// application's own state `ext`.
+pub struct MidiOutputState<X> {
+    pub connection: Option<MidiOutputConnection>,
+    pub configured_port: Option<String>,
+    available_ports: Vec<String>,
+    last_tick: Instant,
+    pub recent_messages: VecDeque<(Instant, Vec<u8>)>,
+    clock_mode: MidiClockMode,
+    pub output_clock_mode: MidiClockMode,
+    pub master_bpm: f32,
+    next_clock_deadline: Option<Instant>,
+    /// Runs once the connection is up, to bring the device up to date. It
+    /// returns whether the connection survived.
+    on_connect: fn(&mut MidiOutputState<X>) -> bool,
+    pub ext: X,
+}
+
+impl<X> MidiOutputState<X> {
+    pub fn new(ext: X, on_connect: fn(&mut MidiOutputState<X>) -> bool) -> Self {
+        Self {
+            connection: None,
+            configured_port: None,
+            available_ports: Vec::new(),
+            last_tick: Instant::now(),
+            recent_messages: VecDeque::new(),
+            clock_mode: MidiClockMode::Off,
+            output_clock_mode: MidiClockMode::Off,
+            master_bpm: 120.0,
+            next_clock_deadline: None,
+            on_connect,
+            ext,
+        }
+    }
+
+    /// Drops the connection and what was remembered about it.
+    pub fn clear(&mut self) {
+        self.connection = None;
+        self.recent_messages.clear();
+    }
+
+    pub fn record_echo(&mut self, message: &[u8]) {
+        let now = Instant::now();
+        self.recent_messages
+            .retain(|(sent_at, _)| now.duration_since(*sent_at) <= MIDI_ECHO_TTL);
+        if self.recent_messages.len() >= MIDI_ECHO_CAPACITY {
+            self.recent_messages.pop_front();
+        }
+        self.recent_messages.push_back((now, message.to_vec()));
+    }
+
+    pub fn consume_echo(&mut self, message: &[u8]) -> bool {
+        let now = Instant::now();
+        self.recent_messages
+            .retain(|(sent_at, _)| now.duration_since(*sent_at) <= MIDI_ECHO_TTL);
+        let Some(index) = self
+            .recent_messages
+            .iter()
+            .position(|(_, sent)| sent == message)
+        else {
+            return false;
+        };
+        self.recent_messages.remove(index);
+        true
+    }
+
+    pub fn master_clock_period(&self) -> Duration {
+        Duration::from_secs_f64(60.0 / (f64::from(self.master_bpm.clamp(30.0, 250.0)) * 24.0))
+    }
+}
+
+/// Cloneable MIDI output connection shared by every UI-facing control handle.
+pub struct MidiOutputHandle<X> {
+    state: Arc<Mutex<MidiOutputState<X>>>,
+}
+
+impl<X> Clone for MidiOutputHandle<X> {
+    fn clone(&self) -> Self {
+        Self {
+            state: self.state.clone(),
+        }
+    }
+}
+
+impl<X: Send + 'static> MidiOutputHandle<X> {
+    pub fn new(ext: X, on_connect: fn(&mut MidiOutputState<X>) -> bool) -> Self {
+        let state = Arc::new(Mutex::new(MidiOutputState::new(ext, on_connect)));
+        spawn_master_clock_worker(&state);
+        Self { state }
+    }
+}
+
+impl<X> MidiOutputHandle<X> {
+    /// Locks the output state, for the application's own sends.
+    pub fn lock(&self) -> MutexGuard<'_, MidiOutputState<X>> {
+        self.state.lock()
+    }
+
+    pub fn connect(&self, port_name: Option<&str>) -> bool {
+        let mut state = self.state.lock();
+        state.configured_port = port_name.map(str::to_owned);
+        Self::connect_locked(&mut state)
+    }
+
+    fn connect_locked(state: &mut MidiOutputState<X>) -> bool {
+        let Some(filter) = state.configured_port.as_deref() else {
+            state.clear();
+            return true;
+        };
+        let Ok(midi_out) = MidiOutput::new("noctum-output") else {
+            state.clear();
+            return false;
+        };
+        let ports = midi_out.ports();
+        let filter_lower = filter.to_lowercase();
+        let Some(port) = ports.iter().find(|port| {
+            midi_out
+                .port_name(port)
+                .map(|name| name.to_lowercase().contains(&filter_lower))
+                .unwrap_or(false)
+        }) else {
+            state.clear();
+            return false;
+        };
+        let Ok(connection) = midi_out.connect(port, "noctum-midi-output") else {
+            state.clear();
+            return false;
+        };
+        state.connection = Some(connection);
+        (state.on_connect)(state)
+    }
+
+    pub fn is_connected(&self) -> bool {
+        self.state.lock().connection.is_some()
+    }
+
+    pub fn connection_state(&self) -> PortConnectionState {
+        let state = self.state.lock();
+        let Some(port) = state.configured_port.as_deref() else {
+            return PortConnectionState::Unavailable;
+        };
+        if !port_is_available(port, &state.available_ports) {
+            return PortConnectionState::Unavailable;
+        }
+        if state.connection.is_some() {
+            PortConnectionState::Connected
+        } else {
+            PortConnectionState::Failed
+        }
+    }
+
+    pub fn tick(&self) {
+        let mut state = self.state.lock();
+        if state.last_tick.elapsed() < RECONNECT_INTERVAL {
+            return;
+        }
+        state.last_tick = Instant::now();
+        state.available_ports = list_output_ports();
+        if let Some(port) = state.configured_port.as_deref() {
+            if !port_is_available(port, &state.available_ports) {
+                state.clear();
+                return;
+            }
+            if state.connection.is_none() {
+                let _ = Self::connect_locked(&mut state);
+            }
+        }
+    }
+
+    pub fn refresh_available_ports(&self) {
+        self.state.lock().available_ports = list_output_ports();
+    }
+
+    pub fn set_clock_mode(&self, mode: MidiClockMode) {
+        let mut state = self.state.lock();
+        if state.clock_mode != mode {
+            state.clock_mode = mode;
+            state.next_clock_deadline = None;
+        }
+    }
+
+    pub fn set_master_bpm(&self, bpm: f32) {
+        self.state.lock().master_bpm = bpm.clamp(30.0, 250.0);
+    }
+
+    pub fn send_raw(&self, message: &[u8]) {
+        let mut state = self.state.lock();
+        let Some(connection) = state.connection.as_mut() else {
+            return;
+        };
+        if connection.send(message).is_err() {
+            state.clear();
+        } else {
+            state.record_echo(message);
+        }
+    }
+
+    /// Whether `message` from input `input_port` is what this output just sent
+    /// to the same device, coming back; if so it is forgotten and should be
+    /// ignored.
+    pub fn consume_echo_from(&self, input_port: &str, message: &[u8]) -> bool {
+        let mut state = self.state.lock();
+        let Some(output_port) = state.configured_port.as_deref() else {
+            return false;
+        };
+        if !midi_port_names_match(input_port, output_port) {
+            return false;
+        }
+        state.consume_echo(message)
+    }
+}
+
+fn port_is_available(port: &str, available_ports: &[String]) -> bool {
+    let port_lower = port.to_lowercase();
+    available_ports.iter().any(|name| {
+        name.to_lowercase().contains(&port_lower) || port_lower.contains(&name.to_lowercase())
+    })
+}
+
+fn spawn_master_clock_worker<X: Send + 'static>(state: &Arc<Mutex<MidiOutputState<X>>>) {
+    let weak = Arc::downgrade(state);
+    let _ = thread::Builder::new()
+        .name("midi-clock-master".to_owned())
+        .spawn(move || {
+            loop {
+                let Some(state) = weak.upgrade() else {
+                    return;
+                };
+                let sleep_for = {
+                    let mut state = state.lock();
+                    if state.clock_mode != MidiClockMode::Master || state.connection.is_none() {
+                        state.next_clock_deadline = None;
+                        Duration::from_millis(10)
+                    } else {
+                        let now = Instant::now();
+                        let deadline = state.next_clock_deadline.unwrap_or(now);
+                        if now >= deadline {
+                            let sent = state
+                                .connection
+                                .as_mut()
+                                .is_some_and(|connection| connection.send(&[0xf8]).is_ok());
+                            if sent {
+                                state.record_echo(&[0xf8]);
+                            } else {
+                                state.clear();
+                            }
+                            let period = state.master_clock_period();
+                            let next = deadline + period;
+                            state.next_clock_deadline =
+                                Some(if next <= now { now + period } else { next });
+                        }
+                        state
+                            .next_clock_deadline
+                            .unwrap_or(now + Duration::from_millis(1))
+                            .saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(5))
+                    }
+                };
+                thread::sleep(sleep_for.max(Duration::from_micros(100)));
+            }
+        });
+}
+
+fn midi_port_names_match(left: &str, right: &str) -> bool {
+    let left = left.to_lowercase();
+    let right = right.to_lowercase();
+    left == right || left.contains(&right) || right.contains(&left)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_output_state() -> MidiOutputState<()> {
+        MidiOutputState::new((), |_| true)
+    }
+
+    #[test]
+    fn master_clock_period_is_24_ppqn() {
+        let mut state = test_output_state();
+        state.master_bpm = 120.0;
+        assert!((state.master_clock_period().as_secs_f64() - 1.0 / 48.0).abs() < 1.0e-9);
+        state.master_bpm = 60.0;
+        assert!((state.master_clock_period().as_secs_f64() - 1.0 / 24.0).abs() < 1.0e-9);
+    }
+
+    #[test]
+    fn midi_echo_cache_consumes_only_matching_recent_output() {
+        let mut state = test_output_state();
+        state.record_echo(&[0xf0, 0x01, 0xf7]);
+
+        assert!(!state.consume_echo(&[0x90, 60, 100]));
+        assert!(state.consume_echo(&[0xf0, 0x01, 0xf7]));
+        assert!(!state.consume_echo(&[0xf0, 0x01, 0xf7]));
+    }
+
+    #[test]
+    fn midi_echo_cache_does_not_consume_expired_output() {
+        let mut state = test_output_state();
+        state.recent_messages.push_back((
+            Instant::now() - MIDI_ECHO_TTL - Duration::from_millis(1),
+            vec![0xb0, 14, 90],
+        ));
+
+        assert!(!state.consume_echo(&[0xb0, 14, 90]));
+        assert!(state.recent_messages.is_empty());
+    }
+
+    fn flags_on_channel(channel: Option<u8>) -> Arc<MidiInputFlags> {
+        let mut entry = MidiInputEntry::new("test input");
+        entry.channel = channel;
+        MidiInputFlags::from_entry(&entry, false)
+    }
+
+    #[test]
+    fn selected_channel_accepts_only_its_own_channel_messages() {
+        let flags = flags_on_channel(Some(2));
+        assert!(flags.accepts_channel(&[0x92, 60, 100]));
+        assert!(!flags.accepts_channel(&[0x90, 60, 100]));
+        assert!(!flags.accepts_channel(&[0x93, 60, 100]));
+        // Every kind of channel message is filtered, not only notes.
+        assert!(flags.accepts_channel(&[0xe2, 0, 64]));
+        assert!(!flags.accepts_channel(&[0xe0, 0, 64]));
+        assert!(flags.accepts_channel(&[0xb2, 1, 64]));
+        assert!(!flags.accepts_channel(&[0xb0, 1, 64]));
+        assert!(flags.accepts_channel(&[0xd2, 90]));
+        assert!(!flags.accepts_channel(&[0xd0, 90]));
+    }
+
+    #[test]
+    fn all_channels_accepts_every_channel() {
+        let flags = flags_on_channel(None);
+        for channel in 0..16u8 {
+            assert!(flags.accepts_channel(&[0x90 | channel, 60, 100]));
+        }
+    }
+
+    #[test]
+    fn channel_filter_leaves_sysex_and_clock_alone() {
+        let flags = flags_on_channel(Some(5));
+        assert!(flags.accepts_channel(&[0xf0, 0x01, 0xf7]));
+        assert!(flags.accepts_channel(&[0xf8]));
+        assert!(flags.accepts_channel(&[0xfa]));
+    }
+
+    #[test]
+    fn changing_channel_is_reported_once() {
+        let mut entry = MidiInputEntry::new("test input");
+        let flags = MidiInputFlags::from_entry(&entry, false);
+        assert!(!flags.sync(&entry, false));
+        entry.channel = Some(9);
+        assert!(flags.sync(&entry, false));
+        assert!(!flags.sync(&entry, false));
+        assert!(!flags.accepts_channel(&[0x90, 60, 100]));
+        assert!(flags.accepts_channel(&[0x99, 60, 100]));
+    }
+
+    #[test]
+    fn merged_port_list_includes_missing_configured_ports() {
+        let available = vec!["Port A".to_string()];
+        let configured = vec!["Port B".to_string()];
+        let merged = merged_port_list(&available, &configured);
+        assert_eq!(merged, vec!["Port B".to_string(), "Port A".to_string()]);
+    }
+}

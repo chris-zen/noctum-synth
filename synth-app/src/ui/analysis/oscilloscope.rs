@@ -7,7 +7,7 @@ use eframe::egui::{self, PointerButton, epaint::PathShape};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    engine::{AudioBlock, MAX_AUDIO_BUF},
+    audio::{AudioBlock, MAX_AUDIO_BUF},
     ui::analysis::{
         real_time::{HoverStatus, SignalSource},
         spectrum_analyzer::{FftState, fill_fft_from_captured, process_fft_trace},
@@ -2103,7 +2103,7 @@ mod tests {
     };
 
     use crate::{
-        engine::{AudioBlock, MAX_AUDIO_BUF},
+        audio::{AudioBlock, MAX_AUDIO_BUF},
         ui::analysis::{real_time::SignalSource, spectrum_analyzer::FftState},
     };
 

@@ -14,7 +14,8 @@ use eframe::egui;
 use synth_core::dsp::FilterType;
 
 use crate::{
-    engine::{AudioBlock, SynthEngineControl},
+    audio::AudioBlock,
+    engine::SynthEngineControl,
     ui::analysis::{
         filter_design::FilterDesignState, osc_design::OscillatorViewState, real_time::RealTimeState,
     },

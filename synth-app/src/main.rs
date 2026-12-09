@@ -1,6 +1,7 @@
 //! Desktop synthesizer application: real-time audio, MIDI, and egui UI.
 
 mod audio;
+mod audio_render;
 mod cli;
 mod config;
 mod engine;
@@ -11,7 +12,7 @@ mod patch_store;
 mod ui;
 
 use crate::{
-    audio::AudioManager, cli::Args, engine::create_synth_engine_bridge, ui::app::APP_TITLE,
+    audio_render::start_audio, cli::Args, engine::create_synth_engine_bridge, ui::app::APP_TITLE,
 };
 
 fn main() -> eframe::Result {
@@ -53,7 +54,7 @@ fn main() -> eframe::Result {
         audio_config.input_pair = config.settings.input_pair_for(Some(&device));
         audio_config.input_device = Some(device);
     }
-    let audio_manager = AudioManager::start(engine_bridge.clone(), engine_audio, audio_config);
+    let audio_manager = start_audio(engine_bridge.clone(), engine_audio, audio_config);
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png"))
         .expect("app icon png is valid");

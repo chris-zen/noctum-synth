@@ -14,7 +14,7 @@ use synth_core::{
 use synth_prophet::rev2::{LayerId, LayerTarget, Patch, SequencerFeedback, SourceEngineKind};
 
 use crate::{
-    audio::AudioManager,
+    audio_render::AudioManager,
     config::Config,
     engine::{AudioMetrics, MidiUiUpdate, SynthEngineBridge},
     mcp::{
@@ -22,13 +22,13 @@ use crate::{
         bridge::McpRequest,
         dispatch::{self, McpContext},
     },
-    midi::{self, MidiInputManager},
+    midi::{self, MidiInputManager, ports::MidiInputEntry},
     patch_store::PatchManager,
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
         params::{self, ParamsState},
         sequencer_view::SequencerViewState,
-        settings_view::{self, AudioBaseline, MidiInputEntry},
+        settings_view::{self, AudioBaseline},
         viewport::{DeferredViewport, RootViewport},
     },
 };

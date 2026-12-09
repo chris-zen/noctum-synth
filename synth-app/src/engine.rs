@@ -20,36 +20,11 @@ use synth_prophet::{
     },
 };
 
-use crate::midi::MidiOutputHandle;
+use crate::{audio::AudioBlock, midi::MidiOutputHandle};
 
-pub const MAX_AUDIO_BUF: usize = 1024;
 /// Analysis callbacks are queued separately so metrics/sequencer traffic cannot
 /// starve scope capture. Sized for several seconds of typical host block rates.
 const ANALYSIS_AUDIO_QUEUE_CAPACITY: usize = 2048;
-
-/// Synchronized stereo input and synth-output samples for real-time analysis.
-pub struct AudioBlock {
-    pub input_left: [f32; MAX_AUDIO_BUF],
-    pub input_right: [f32; MAX_AUDIO_BUF],
-    pub output_left: [f32; MAX_AUDIO_BUF],
-    pub output_right: [f32; MAX_AUDIO_BUF],
-    /// Absolute output-stream frame position of the first sample in this block.
-    pub start_frame: u64,
-    pub len: u16,
-}
-
-impl Default for AudioBlock {
-    fn default() -> Self {
-        Self {
-            input_left: [0.0; MAX_AUDIO_BUF],
-            input_right: [0.0; MAX_AUDIO_BUF],
-            output_left: [0.0; MAX_AUDIO_BUF],
-            output_right: [0.0; MAX_AUDIO_BUF],
-            start_frame: 0,
-            len: 0,
-        }
-    }
-}
 
 const CONTROL_QUEUE_CAPACITY: usize = 256;
 const FEEDBACK_QUEUE_CAPACITY: usize = 1024;

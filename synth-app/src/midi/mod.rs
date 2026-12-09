@@ -1,14 +1,13 @@
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
-use parking_lot::Mutex;
-use std::{
-    collections::{HashMap, HashSet, VecDeque},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
-    },
-    thread,
-    time::{Duration, Instant},
-};
+//! Prophet Rev2 MIDI: what the bytes on the ports mean.
+//!
+//! [`ports`] opens, lists and reconnects the ports and knows nothing about the
+//! instrument. This module supplies the inbound handler it connects to each
+//! port (NRPN, CC, SysEx and clock decoding into engine control messages) and
+//! the outbound state for the Rev2 (NRPN encoding and the cached patch).
+
+pub mod ports;
+
+use std::collections::HashMap;
 use wmidi::MidiMessage;
 
 use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
@@ -21,49 +20,65 @@ use synth_prophet::{
     },
 };
 
-use crate::{engine::SynthEngineControl, patch_store, ui::settings_view::MidiInputEntry};
+use crate::{
+    engine::SynthEngineControl,
+    midi::ports::{
+        InputContext, MidiInputEntry, MidiInputFlags, MidiInputPorts,
+        MidiOutputHandle as PortOutput, MidiOutputState, PortConnectionState, SharedMidiClockMode,
+    },
+    patch_store,
+};
 
-const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
-const MIDI_ECHO_TTL: Duration = Duration::from_secs(1);
-const MIDI_ECHO_CAPACITY: usize = 128;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PortConnectionState {
-    Connected,
-    Unavailable,
-    Failed,
+/// The Rev2's side of the MIDI output: how values are encoded and what the
+/// device was last told.
+pub struct Rev2Output {
+    encoder: rev2::ControllerEncoder,
+    last_nrpn_values: HashMap<u16, u16>,
+    desired_patch: Option<Patch>,
+    selected_layer: LayerId,
 }
 
-pub fn merged_port_list(available: &[String], configured: &[String]) -> Vec<String> {
-    let mut merged = configured.to_vec();
-    for port in available {
-        if !merged.iter().any(|existing| existing == port) {
-            merged.push(port.clone());
+type OutputState = MidiOutputState<Rev2Output>;
+
+/// MIDI output connection shared by every UI-facing control handle.
+#[derive(Clone)]
+pub struct MidiOutputHandle {
+    port: PortOutput<Rev2Output>,
+}
+
+impl Default for MidiOutputHandle {
+    fn default() -> Self {
+        Self {
+            port: PortOutput::new(
+                Rev2Output {
+                    encoder: rev2::ControllerEncoder::default(),
+                    last_nrpn_values: HashMap::new(),
+                    desired_patch: None,
+                    selected_layer: LayerId::A,
+                },
+                bring_device_up_to_date,
+            ),
         }
     }
-    merged
 }
 
-pub fn list_input_ports() -> Vec<String> {
-    let Ok(midi_in) = MidiInput::new("noctum-list") else {
-        return Vec::new();
-    };
-    midi_in
-        .ports()
-        .iter()
-        .filter_map(|port| midi_in.port_name(port).ok())
-        .collect()
+impl std::ops::Deref for MidiOutputHandle {
+    type Target = PortOutput<Rev2Output>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.port
+    }
 }
 
-pub fn list_output_ports() -> Vec<String> {
-    let Ok(midi_out) = MidiOutput::new("noctum-output-list") else {
-        return Vec::new();
-    };
-    midi_out
-        .ports()
-        .iter()
-        .filter_map(|port| midi_out.port_name(port).ok())
-        .collect()
+/// Runs when the output connects. The NRPN cache starts empty on every new
+/// connection (it is not cleared when a connection drops, because nothing is
+/// sent without one).
+fn bring_device_up_to_date(state: &mut OutputState) -> bool {
+    state.ext.last_nrpn_values.clear();
+    if !send_output_clock_mode(state) {
+        return false;
+    }
+    resend_desired_patch(state)
 }
 
 pub(crate) fn midi_program_import_name(program: &ProgramData) -> Option<String> {
@@ -80,457 +95,42 @@ pub(crate) fn midi_program_import_name(program: &ProgramData) -> Option<String> 
     }
 }
 
-pub struct MidiInputFlags {
-    control: AtomicBool,
-    patches: AtomicBool,
-    forward: AtomicBool,
-    clock: AtomicBool,
-    /// 0 to 15 for one channel, `ALL_CHANNELS` for every channel.
-    channel: AtomicU8,
-}
-
-impl MidiInputFlags {
-    const ALL_CHANNELS: u8 = 0xff;
-
-    fn channel_value(entry: &MidiInputEntry) -> u8 {
-        entry
-            .channel
-            .filter(|channel| *channel < 16)
-            .unwrap_or(Self::ALL_CHANNELS)
-    }
-
-    fn from_entry(entry: &MidiInputEntry, clock: bool) -> Arc<Self> {
-        Arc::new(Self {
-            control: AtomicBool::new(entry.control),
-            patches: AtomicBool::new(entry.patches),
-            forward: AtomicBool::new(entry.forward),
-            clock: AtomicBool::new(clock),
-            channel: AtomicU8::new(Self::channel_value(entry)),
-        })
-    }
-
-    /// Returns whether the channel this input listens on changed.
-    fn sync(&self, entry: &MidiInputEntry, clock: bool) -> bool {
-        self.control.store(entry.control, Ordering::Relaxed);
-        self.patches.store(entry.patches, Ordering::Relaxed);
-        self.forward.store(entry.forward, Ordering::Relaxed);
-        self.clock.store(clock, Ordering::Relaxed);
-        self.channel
-            .swap(Self::channel_value(entry), Ordering::Relaxed)
-            != Self::channel_value(entry)
-    }
-
-    /// Whether the synth should act on `message`. Only channel messages carry a
-    /// channel; system messages are always accepted.
-    fn accepts_channel(&self, message: &[u8]) -> bool {
-        let wanted = self.channel.load(Ordering::Relaxed);
-        match message.first() {
-            Some(status @ 0x80..=0xef) if wanted != Self::ALL_CHANNELS => status & 0x0f == wanted,
-            _ => true,
-        }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn handle_message(
-        &self,
-        timestamp_micros: u64,
-        message: &[u8],
-        input_port: &str,
-        control: &SynthEngineControl,
-        decoder: &mut rev2::ControllerDecoder,
-        output: &MidiOutputHandle,
-        clock_mode: &SharedMidiClockMode,
-    ) {
-        if output.consume_echo_from(input_port, message) {
-            return;
-        }
-
-        let is_clock_realtime = matches!(message, [0xf8] | [0xfa] | [0xfb] | [0xfc]);
-        let event = match message {
-            [0xf8] => Some(MidiRealtimeEvent::TimingClock { timestamp_micros }),
-            [0xfa] => Some(MidiRealtimeEvent::Start),
-            [0xfb] => Some(MidiRealtimeEvent::Continue),
-            [0xfc] => Some(MidiRealtimeEvent::Stop),
-            _ => None,
-        };
-        if is_clock_realtime {
-            if !self.clock.load(Ordering::Relaxed) {
-                return;
-            }
-            let mode = clock_mode.get();
-            if self.forward.load(Ordering::Relaxed) && mode != MidiClockMode::Master {
-                output.send_raw(message);
-            }
-            if mode.receives_clock()
-                && let Some(event) = event
-            {
-                control.midi_realtime(event);
-            }
-            return;
-        }
-
-        if self.forward.load(Ordering::Relaxed) {
-            output.send_raw(message);
-        }
-
-        if message.first() == Some(&0xf0) {
-            if self.patches.load(Ordering::Relaxed) {
-                handle_midi_sysex(message, control, decoder);
-            }
-            return;
-        }
-
-        if self.control.load(Ordering::Relaxed) && self.accepts_channel(message) {
-            handle_midi_control(message, control, decoder);
-        }
-    }
-}
-
-#[derive(Clone)]
-struct SharedMidiClockMode(Arc<AtomicU8>);
-
-impl SharedMidiClockMode {
-    fn new(mode: MidiClockMode) -> Self {
-        Self(Arc::new(AtomicU8::new(mode.index() as u8)))
-    }
-
-    fn set(&self, mode: MidiClockMode) {
-        self.0.store(mode.index() as u8, Ordering::Relaxed);
-    }
-
-    fn get(&self) -> MidiClockMode {
-        MidiClockMode::from_index(self.0.load(Ordering::Relaxed) as usize)
-    }
-}
-
-struct ManagedInput {
-    #[allow(dead_code)]
-    connection: MidiInputConnection<()>,
-    flags: Arc<MidiInputFlags>,
-}
-
-struct MidiOutputState {
-    connection: Option<MidiOutputConnection>,
-    encoder: rev2::ControllerEncoder,
-    last_nrpn_values: HashMap<u16, u16>,
-    configured_port: Option<String>,
-    available_ports: Vec<String>,
-    last_tick: Instant,
-    recent_messages: VecDeque<(Instant, Vec<u8>)>,
-    clock_mode: MidiClockMode,
-    output_clock_mode: MidiClockMode,
-    master_bpm: f32,
-    next_clock_deadline: Option<Instant>,
-    desired_patch: Option<Patch>,
-    selected_layer: LayerId,
-}
-
-impl MidiOutputState {
-    fn clear(&mut self) {
-        self.connection = None;
-        self.last_nrpn_values.clear();
-        self.recent_messages.clear();
-    }
-
-    fn record_echo(&mut self, message: &[u8]) {
-        let now = Instant::now();
-        self.recent_messages
-            .retain(|(sent_at, _)| now.duration_since(*sent_at) <= MIDI_ECHO_TTL);
-        if self.recent_messages.len() >= MIDI_ECHO_CAPACITY {
-            self.recent_messages.pop_front();
-        }
-        self.recent_messages.push_back((now, message.to_vec()));
-    }
-
-    fn consume_echo(&mut self, message: &[u8]) -> bool {
-        let now = Instant::now();
-        self.recent_messages
-            .retain(|(sent_at, _)| now.duration_since(*sent_at) <= MIDI_ECHO_TTL);
-        let Some(index) = self
-            .recent_messages
-            .iter()
-            .position(|(_, sent)| sent == message)
-        else {
-            return false;
-        };
-        self.recent_messages.remove(index);
-        true
-    }
-
-    fn resend_desired_patch(&mut self) -> bool {
-        if self.connection.is_none() {
-            return false;
-        }
-        if let Some(patch) = self.desired_patch.as_ref() {
-            let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-            let Ok(length) = rev2::encode::program_edit_buffer(patch, &mut message) else {
-                return false;
-            };
-            if self
-                .connection
-                .as_mut()
-                .is_none_or(|connection| connection.send(&message[..length]).is_err())
-            {
-                self.clear();
-                return false;
-            }
-            self.last_nrpn_values.clear();
-            self.record_echo(&message[..length]);
-        }
-        self.send_selected_layer();
-        self.connection.is_some()
-    }
-
-    fn send_messages(&mut self, messages: &[[u8; 3]]) {
-        let Some(connection) = self.connection.as_mut() else {
-            return;
-        };
-        let mut sent = Vec::new();
-        if !send_changed_nrpn_messages(&mut self.last_nrpn_values, messages, |message| {
-            if connection.send(message).is_ok() {
-                sent.push(message.to_vec());
-                true
-            } else {
-                false
-            }
-        }) {
-            self.clear();
-        } else {
-            for message in sent {
-                self.record_echo(&message);
-            }
-        }
-    }
-
-    fn send_controller_messages(&mut self, messages: &[[u8; 3]]) {
-        let Some(connection) = self.connection.as_mut() else {
-            return;
-        };
-        let mut sent = Vec::new();
-        for message in messages {
-            if connection.send(message).is_err() {
-                self.clear();
-                return;
-            }
-            sent.push(message.to_vec());
-        }
-        for message in sent {
-            self.record_echo(&message);
-        }
-    }
-
-    fn send_selected_layer(&mut self) {
-        let mut messages = [[0_u8; 3]; 4];
-        let mut len = 0;
-        self.encoder.edit_layer(0, self.selected_layer, |message| {
-            messages[len] = message;
-            len += 1;
-        });
-        self.send_messages(&messages[..len]);
-    }
-
-    fn sync_encoder_from_patch(&mut self, patch: &Patch) {
-        for layer in [LayerId::A, LayerId::B] {
-            patch.layer(layer).for_each_param(|param, value| {
-                let _ = self.encoder.param_for_layer(0, layer, param, value, |_| {});
-            });
-        }
-    }
-
-    fn send_output_clock_mode(&mut self) -> bool {
-        let mut messages = [[0_u8; 3]; 4];
-        let mut len = 0;
-        self.encoder
-            .midi_clock_mode(0, self.output_clock_mode, |message| {
-                messages[len] = message;
-                len += 1;
-            });
-        self.send_messages(&messages[..len]);
-        self.connection.is_some()
-    }
-
-    fn master_clock_period(&self) -> Duration {
-        Duration::from_secs_f64(60.0 / (f64::from(self.master_bpm.clamp(30.0, 250.0)) * 24.0))
-    }
-}
-
-/// Cloneable MIDI output connection shared by every UI-facing control handle.
-#[derive(Clone)]
-pub struct MidiOutputHandle {
-    state: Arc<Mutex<MidiOutputState>>,
-}
-
-impl Default for MidiOutputHandle {
-    fn default() -> Self {
-        let state = Arc::new(Mutex::new(MidiOutputState {
-            connection: None,
-            encoder: rev2::ControllerEncoder::default(),
-            last_nrpn_values: HashMap::new(),
-            configured_port: None,
-            available_ports: Vec::new(),
-            last_tick: Instant::now(),
-            recent_messages: VecDeque::new(),
-            clock_mode: MidiClockMode::Off,
-            output_clock_mode: MidiClockMode::Off,
-            master_bpm: 120.0,
-            next_clock_deadline: None,
-            desired_patch: None,
-            selected_layer: LayerId::A,
-        }));
-        spawn_master_clock_worker(&state);
-        Self { state }
-    }
-}
-
 impl MidiOutputHandle {
-    pub fn connect(&self, port_name: Option<&str>) -> bool {
-        let mut state = self.state.lock();
-        state.configured_port = port_name.map(str::to_owned);
-        Self::connect_locked(&mut state)
-    }
-
-    fn connect_locked(state: &mut MidiOutputState) -> bool {
-        let Some(filter) = state.configured_port.as_deref() else {
-            state.clear();
-            return true;
-        };
-        let Ok(midi_out) = MidiOutput::new("noctum-output") else {
-            state.clear();
-            return false;
-        };
-        let ports = midi_out.ports();
-        let filter_lower = filter.to_lowercase();
-        let Some(port) = ports.iter().find(|port| {
-            midi_out
-                .port_name(port)
-                .map(|name| name.to_lowercase().contains(&filter_lower))
-                .unwrap_or(false)
-        }) else {
-            state.clear();
-            return false;
-        };
-        let Ok(connection) = midi_out.connect(port, "noctum-midi-output") else {
-            state.clear();
-            return false;
-        };
-        state.connection = Some(connection);
-        state.last_nrpn_values.clear();
-        if !state.send_output_clock_mode() {
-            return false;
-        }
-        state.resend_desired_patch()
-    }
-
-    pub fn is_connected(&self) -> bool {
-        self.state.lock().connection.is_some()
-    }
-
-    pub fn connection_state(&self) -> PortConnectionState {
-        let state = self.state.lock();
-        let Some(port) = state.configured_port.as_deref() else {
-            return PortConnectionState::Unavailable;
-        };
-        if !port_is_available(port, &state.available_ports) {
-            return PortConnectionState::Unavailable;
-        }
-        if state.connection.is_some() {
-            PortConnectionState::Connected
-        } else {
-            PortConnectionState::Failed
-        }
-    }
-
-    pub fn tick(&self) {
-        let mut state = self.state.lock();
-        if state.last_tick.elapsed() < RECONNECT_INTERVAL {
-            return;
-        }
-        state.last_tick = Instant::now();
-        state.available_ports = list_output_ports();
-        if let Some(port) = state.configured_port.as_deref() {
-            if !port_is_available(port, &state.available_ports) {
-                state.clear();
-                return;
-            }
-            if state.connection.is_none() {
-                let _ = Self::connect_locked(&mut state);
-            }
-        }
-    }
-
-    pub fn refresh_available_ports(&self) {
-        self.state.lock().available_ports = list_output_ports();
-    }
-
-    pub fn set_clock_mode(&self, mode: MidiClockMode) {
-        let mut state = self.state.lock();
-        if state.clock_mode != mode {
-            state.clock_mode = mode;
-            state.next_clock_deadline = None;
-        }
-    }
-
-    pub fn set_master_bpm(&self, bpm: f32) {
-        self.state.lock().master_bpm = bpm.clamp(30.0, 250.0);
-    }
-
     pub fn set_output_clock_mode(&self, mode: MidiClockMode) -> bool {
-        let mut state = self.state.lock();
+        let mut state = self.port.lock();
         state.output_clock_mode = mode;
-        state.connection.is_none() || state.send_output_clock_mode()
+        state.connection.is_none() || send_output_clock_mode(&mut state)
     }
 
     pub fn send_master_volume(&self, volume: f32) {
-        let mut state = self.state.lock();
+        let mut state = self.port.lock();
         let mut message = [0_u8; 3];
-        state.encoder.master_volume(0, volume, |encoded| {
+        state.ext.encoder.master_volume(0, volume, |encoded| {
             message = encoded;
         });
-        state.send_controller_messages(core::slice::from_ref(&message));
-    }
-
-    pub fn send_raw(&self, message: &[u8]) {
-        let mut state = self.state.lock();
-        let Some(connection) = state.connection.as_mut() else {
-            return;
-        };
-        if connection.send(message).is_err() {
-            state.clear();
-        } else {
-            state.record_echo(message);
-        }
+        send_controller_messages(&mut state, core::slice::from_ref(&message));
     }
 
     pub fn cached_patch(&self) -> Option<Patch> {
-        self.state.lock().desired_patch.clone()
-    }
-
-    fn consume_echo_from(&self, input_port: &str, message: &[u8]) -> bool {
-        let mut state = self.state.lock();
-        let Some(output_port) = state.configured_port.as_deref() else {
-            return false;
-        };
-        if !midi_port_names_match(input_port, output_port) {
-            return false;
-        }
-        state.consume_echo(message)
+        self.port.lock().ext.desired_patch.clone()
     }
 
     pub fn send_param(&self, layer: LayerId, param: ParamId, value: f32) {
-        let mut state = self.state.lock();
-        if let Some(patch) = state.desired_patch.as_mut() {
+        let mut state = self.port.lock();
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.layer_mut(layer).set_param(param, value);
         }
         if param == ParamId::Amp(AmpParam::PanModMode) {
-            state.selected_layer = layer;
+            state.ext.selected_layer = layer;
             // CC 10 is edit-targeted on the Rev2, so explicitly select the
             // requested layer even when our cached selection already matches.
-            state.last_nrpn_values.remove(&4190);
-            state.send_selected_layer();
+            state.ext.last_nrpn_values.remove(&4190);
+            send_selected_layer(&mut state);
         }
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
         if !state
+            .ext
             .encoder
             .param_for_layer(0, layer, param, value, |message| {
                 messages[len] = message;
@@ -540,55 +140,57 @@ impl MidiOutputHandle {
             return;
         }
         if param == ParamId::Amp(AmpParam::PanModMode) {
-            state.send_controller_messages(&messages[..len]);
+            send_controller_messages(&mut state, &messages[..len]);
         } else {
-            state.send_messages(&messages[..len]);
+            send_messages(&mut state, &messages[..len]);
         }
     }
 
     pub fn send_sequencer_running(&self, layer: LayerId, running: bool) {
-        let mut state = self.state.lock();
+        let mut state = self.port.lock();
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
         state
+            .ext
             .encoder
             .sequencer_running(0, layer, running, |message| {
                 messages[len] = message;
                 len += 1;
             });
-        state.send_controller_messages(&messages[..len]);
+        send_controller_messages(&mut state, &messages[..len]);
     }
 
     pub fn send_sequencer_recording(&self, layer: LayerId, recording: bool) {
-        let mut state = self.state.lock();
+        let mut state = self.port.lock();
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
         state
+            .ext
             .encoder
             .sequencer_recording(0, layer, recording, |message| {
                 messages[len] = message;
                 len += 1;
             });
-        state.send_controller_messages(&messages[..len]);
+        send_controller_messages(&mut state, &messages[..len]);
     }
 
     pub fn send_sequence(&self, layer: LayerId, update: SequenceUpdate) {
-        let mut state = self.state.lock();
-        if let Some(patch) = state.desired_patch.as_mut() {
+        let mut state = self.port.lock();
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.layer_mut(layer).sequence.apply(update);
         }
         let mut messages = [[0_u8; 3]; 8];
         let mut len = 0;
-        state.encoder.sequence(0, layer, update, |message| {
+        state.ext.encoder.sequence(0, layer, update, |message| {
             messages[len] = message;
             len += 1;
         });
-        state.send_messages(&messages[..len]);
+        send_messages(&mut state, &messages[..len]);
     }
 
     pub fn clear_sequence(&self, layer: LayerId, section: SequenceClear) {
-        let mut state = self.state.lock();
-        if let Some(patch) = state.desired_patch.as_mut() {
+        let mut state = self.port.lock();
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             match section {
                 SequenceClear::Gated => {
                     patch.layer_mut(layer).sequence.gated =
@@ -600,7 +202,7 @@ impl MidiOutputHandle {
                 }
             }
         }
-        let _ = state.resend_desired_patch();
+        let _ = resend_desired_patch(&mut state);
     }
 
     pub fn send_modulation(
@@ -612,8 +214,8 @@ impl MidiOutputHandle {
         destination: ModDestination,
         amount: f32,
     ) {
-        let mut state = self.state.lock();
-        if let Some(patch) = state.desired_patch.as_mut() {
+        let mut state = self.port.lock();
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch
                 .layer_mut(layer)
                 .set_modulation(route, enabled, source, destination, amount);
@@ -623,7 +225,7 @@ impl MidiOutputHandle {
         }
         let mut messages = [[0_u8; 3]; 12];
         let mut len = 0;
-        state.encoder.modulation_for_layer(
+        state.ext.encoder.modulation_for_layer(
             0,
             layer,
             route,
@@ -636,94 +238,95 @@ impl MidiOutputHandle {
                 len += 1;
             },
         );
-        state.send_messages(&messages[..len]);
+        send_messages(&mut state, &messages[..len]);
     }
 
     pub fn send_edit_layer(&self, layer: LayerId) {
-        let mut state = self.state.lock();
-        state.selected_layer = layer;
-        if let Some(patch) = state.desired_patch.as_ref() {
+        let mut state = self.port.lock();
+        state.ext.selected_layer = layer;
+        if let Some(patch) = state.ext.desired_patch.as_ref() {
             state.master_bpm = patch.layer(layer).bpm.clamp(30.0, 250.0);
         }
-        state.send_selected_layer();
+        send_selected_layer(&mut state);
     }
 
     pub fn send_layer_mode(&self, mode: LayerMode) {
-        let mut state = self.state.lock();
-        if let Some(patch) = state.desired_patch.as_mut() {
+        let mut state = self.port.lock();
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.mode = mode;
         }
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
-        state.encoder.layer_mode(0, mode, |message| {
+        state.ext.encoder.layer_mode(0, mode, |message| {
             messages[len] = message;
             len += 1;
         });
-        state.send_messages(&messages[..len]);
+        send_messages(&mut state, &messages[..len]);
     }
 
     pub fn send_split_point(&self, split_point: u8) {
-        let mut state = self.state.lock();
-        if let Some(patch) = state.desired_patch.as_mut() {
+        let mut state = self.port.lock();
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.set_split_point(split_point);
         }
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
-        state.encoder.split_point(0, split_point, |message| {
+        state.ext.encoder.split_point(0, split_point, |message| {
             messages[len] = message;
             len += 1;
         });
-        state.send_messages(&messages[..len]);
+        send_messages(&mut state, &messages[..len]);
     }
 
     pub fn send_patch(&self, patch: &Patch) -> bool {
-        let mut state = self.state.lock();
-        state.sync_encoder_from_patch(patch);
-        state.desired_patch = Some(patch.clone());
-        state.selected_layer = LayerId::A;
-        state.resend_desired_patch()
+        let mut state = self.port.lock();
+        sync_encoder_from_patch(&mut state, patch);
+        state.ext.desired_patch = Some(patch.clone());
+        state.ext.selected_layer = LayerId::A;
+        resend_desired_patch(&mut state)
     }
 
     pub fn cache_patch(&self, patch: &Patch) {
-        let mut state = self.state.lock();
-        state.sync_encoder_from_patch(patch);
-        state.desired_patch = Some(patch.clone());
-        state.selected_layer = LayerId::A;
+        let mut state = self.port.lock();
+        sync_encoder_from_patch(&mut state, patch);
+        state.ext.desired_patch = Some(patch.clone());
+        state.ext.selected_layer = LayerId::A;
     }
 
     pub fn cache_edit_layer(&self, layer: LayerId) {
-        let mut state = self.state.lock();
-        state.selected_layer = layer;
-        if let Some(patch) = state.desired_patch.as_ref() {
+        let mut state = self.port.lock();
+        state.ext.selected_layer = layer;
+        if let Some(patch) = state.ext.desired_patch.as_ref() {
             state.master_bpm = patch.layer(layer).bpm.clamp(30.0, 250.0);
         }
     }
 
     pub fn cache_layer_mode(&self, mode: LayerMode) {
-        if let Some(patch) = self.state.lock().desired_patch.as_mut() {
+        if let Some(patch) = self.port.lock().ext.desired_patch.as_mut() {
             patch.mode = mode;
         }
     }
 
     pub fn cache_split_point(&self, split_point: u8) {
-        if let Some(patch) = self.state.lock().desired_patch.as_mut() {
+        if let Some(patch) = self.port.lock().ext.desired_patch.as_mut() {
             patch.set_split_point(split_point);
         }
     }
 
     pub fn cache_param(&self, target: LayerTarget, param: ParamId, value: f32) {
-        let mut state = self.state.lock();
+        let mut state = self.port.lock();
         let layer = match target {
-            LayerTarget::Edit => state.selected_layer,
+            LayerTarget::Edit => state.ext.selected_layer,
             LayerTarget::Explicit(layer) => layer,
         };
-        if let Some(patch) = state.desired_patch.as_mut() {
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.layer_mut(layer).set_param(param, value);
         }
-        if param == ParamId::Global(GlobalParam::Bpm) && layer == state.selected_layer {
+        if param == ParamId::Global(GlobalParam::Bpm) && layer == state.ext.selected_layer {
             state.master_bpm = value.clamp(30.0, 250.0);
         }
         let _ = state
+            .ext
             .encoder
             .param_for_layer(0, layer, param, value, |_| {});
     }
@@ -734,12 +337,12 @@ impl MidiOutputHandle {
         route: ModRoute,
         parameter: ModulationParam,
     ) {
-        let mut state = self.state.lock();
+        let mut state = self.port.lock();
         let layer = match target {
-            LayerTarget::Edit => state.selected_layer,
+            LayerTarget::Edit => state.ext.selected_layer,
             LayerTarget::Explicit(layer) => layer,
         };
-        if let Some(patch) = state.desired_patch.as_mut() {
+        if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch
                 .layer_mut(layer)
                 .set_modulation_param(route, parameter);
@@ -747,27 +350,20 @@ impl MidiOutputHandle {
     }
 }
 
+/// The Rev2's MIDI inputs: [`MidiInputPorts`] plus what every port's handler
+/// needs to reach the engine.
 pub struct MidiInputManager {
+    ports: MidiInputPorts,
     control: SynthEngineControl,
     output: MidiOutputHandle,
-    clock_mode: SharedMidiClockMode,
-    connections: HashMap<String, ManagedInput>,
-    pending: HashMap<String, Arc<MidiInputFlags>>,
-    available_ports: Vec<String>,
-    last_tick: Instant,
 }
 
 impl MidiInputManager {
     pub fn new(control: SynthEngineControl, output: MidiOutputHandle) -> Self {
-        let available_ports = list_input_ports();
         Self {
+            ports: MidiInputPorts::new(),
             control,
             output,
-            clock_mode: SharedMidiClockMode::new(MidiClockMode::Off),
-            connections: HashMap::new(),
-            pending: HashMap::new(),
-            available_ports,
-            last_tick: Instant::now(),
         }
     }
 
@@ -777,144 +373,208 @@ impl MidiInputManager {
         clock_source: Option<&str>,
         clock_mode: MidiClockMode,
     ) {
-        self.clock_mode.set(clock_mode);
-        let configured: HashSet<&str> = entries.iter().map(|entry| entry.port.as_str()).collect();
-
-        // Clear the old source first so changing ports never creates a window
-        // where two callback threads both feed the clock follower.
-        for managed in self.connections.values() {
-            managed.flags.clock.store(false, Ordering::Relaxed);
-        }
-        for flags in self.pending.values() {
-            flags.clock.store(false, Ordering::Relaxed);
-        }
-
-        self.connections.retain(|port, managed| {
-            if configured.contains(port.as_str()) {
-                true
-            } else {
-                self.pending.remove(port);
-                let _ = managed;
-                false
-            }
-        });
-
-        for entry in entries {
-            let is_clock_source = clock_source == Some(entry.port.as_str());
-            if let Some(managed) = self.connections.get(&entry.port) {
-                // Notes held on the old channel would never see their note off.
-                if managed.flags.sync(entry, is_clock_source) {
-                    self.control.all_notes_off();
-                }
-                self.pending
-                    .insert(entry.port.clone(), managed.flags.clone());
-                continue;
-            }
-
-            let flags = self
-                .pending
-                .get(&entry.port)
-                .cloned()
-                .unwrap_or_else(|| MidiInputFlags::from_entry(entry, is_clock_source));
-            flags.sync(entry, is_clock_source);
-            self.pending.insert(entry.port.clone(), flags.clone());
-
-            if let Some(connection) = self.connect_port(&entry.port, flags.clone()) {
-                eprintln!("MIDI connected: {}", entry.port);
-                self.connections
-                    .insert(entry.port.clone(), ManagedInput { connection, flags });
-            }
+        let (control, output) = (self.control.clone(), self.output.clone());
+        let channel_changed = self
+            .ports
+            .sync(entries, clock_source, clock_mode, |context| {
+                input_handler(context, control.clone(), output.clone())
+            });
+        if channel_changed {
+            // Notes held on the old channel would never see their note off.
+            self.control.all_notes_off();
         }
     }
 
     pub fn tick(&mut self) {
-        if self.last_tick.elapsed() < RECONNECT_INTERVAL {
-            return;
-        }
-        self.last_tick = Instant::now();
-        self.available_ports = list_input_ports();
-
-        self.connections
-            .retain(|port, _| port_is_available(port, &self.available_ports));
-
-        let entries: Vec<(String, Arc<MidiInputFlags>)> = self
-            .pending
-            .iter()
-            .map(|(port, flags)| (port.clone(), flags.clone()))
-            .collect();
-        for (port, flags) in entries {
-            if self.connections.contains_key(&port) {
-                continue;
-            }
-            if !port_is_available(&port, &self.available_ports) {
-                continue;
-            }
-            if let Some(connection) = self.connect_port(&port, flags.clone()) {
-                eprintln!("MIDI reconnected: {port}");
-                self.connections
-                    .insert(port, ManagedInput { connection, flags });
-            }
-        }
+        let (control, output) = (self.control.clone(), self.output.clone());
+        self.ports
+            .tick(|context| input_handler(context, control.clone(), output.clone()));
     }
 
     pub fn connection_state(&self, port: &str) -> PortConnectionState {
-        if !port_is_available(port, &self.available_ports) {
-            return PortConnectionState::Unavailable;
-        }
-        if self.connections.contains_key(port) {
-            PortConnectionState::Connected
-        } else if self.pending.contains_key(port) {
-            PortConnectionState::Failed
-        } else {
-            PortConnectionState::Unavailable
-        }
+        self.ports.connection_state(port)
     }
 
     pub fn refresh_available_ports(&mut self) {
-        self.available_ports = list_input_ports();
-    }
-
-    fn connect_port(
-        &self,
-        port_name: &str,
-        flags: Arc<MidiInputFlags>,
-    ) -> Option<MidiInputConnection<()>> {
-        let mut midi_in = MidiInput::new("noctum").ok()?;
-        midi_in.ignore(Ignore::None);
-        let ports = midi_in.ports();
-        let filter_lower = port_name.to_lowercase();
-        let port = ports.iter().find(|port| {
-            midi_in
-                .port_name(port)
-                .map(|name| name.to_lowercase().contains(&filter_lower))
-                .unwrap_or(false)
-        })?;
-        let mut decoder = rev2::ControllerDecoder::default();
-        let input_port = port_name.to_owned();
-        let control = self.control.clone();
-        let output = self.output.clone();
-        let clock_mode = self.clock_mode.clone();
-        midi_in
-            .connect(
-                port,
-                &format!("midi-in-{port_name}"),
-                move |timestamp, message, _| {
-                    flags.handle_message(
-                        timestamp,
-                        message,
-                        &input_port,
-                        &control,
-                        &mut decoder,
-                        &output,
-                        &clock_mode,
-                    );
-                },
-                (),
-            )
-            .ok()
+        self.ports.refresh_available_ports();
     }
 }
 
+/// The closure that runs on a port's callback thread for every raw message.
+fn input_handler(
+    context: InputContext,
+    control: SynthEngineControl,
+    output: MidiOutputHandle,
+) -> impl FnMut(u64, &[u8]) + Send + 'static {
+    let mut decoder = rev2::ControllerDecoder::default();
+    move |timestamp, message| {
+        handle_message(
+            &context.flags,
+            timestamp,
+            message,
+            &context.port,
+            &control,
+            &mut decoder,
+            &output,
+            &context.clock_mode,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn handle_message(
+    flags: &MidiInputFlags,
+    timestamp_micros: u64,
+    message: &[u8],
+    input_port: &str,
+    control: &SynthEngineControl,
+    decoder: &mut rev2::ControllerDecoder,
+    output: &MidiOutputHandle,
+    clock_mode: &SharedMidiClockMode,
+) {
+    if output.consume_echo_from(input_port, message) {
+        return;
+    }
+
+    let is_clock_realtime = matches!(message, [0xf8] | [0xfa] | [0xfb] | [0xfc]);
+    let event = match message {
+        [0xf8] => Some(MidiRealtimeEvent::TimingClock { timestamp_micros }),
+        [0xfa] => Some(MidiRealtimeEvent::Start),
+        [0xfb] => Some(MidiRealtimeEvent::Continue),
+        [0xfc] => Some(MidiRealtimeEvent::Stop),
+        _ => None,
+    };
+    if is_clock_realtime {
+        if !flags.clock() {
+            return;
+        }
+        let mode = clock_mode.get();
+        if flags.forward() && mode != MidiClockMode::Master {
+            output.send_raw(message);
+        }
+        if mode.receives_clock()
+            && let Some(event) = event
+        {
+            control.midi_realtime(event);
+        }
+        return;
+    }
+
+    if flags.forward() {
+        output.send_raw(message);
+    }
+
+    if message.first() == Some(&0xf0) {
+        if flags.patches() {
+            handle_midi_sysex(message, control, decoder);
+        }
+        return;
+    }
+
+    if flags.control() && flags.accepts_channel(message) {
+        handle_midi_control(message, control, decoder);
+    }
+}
+
+fn resend_desired_patch(state: &mut OutputState) -> bool {
+    if state.connection.is_none() {
+        return false;
+    }
+    if let Some(patch) = state.ext.desired_patch.as_ref() {
+        let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
+        let Ok(length) = rev2::encode::program_edit_buffer(patch, &mut message) else {
+            return false;
+        };
+        if state
+            .connection
+            .as_mut()
+            .is_none_or(|connection| connection.send(&message[..length]).is_err())
+        {
+            state.clear();
+            return false;
+        }
+        state.ext.last_nrpn_values.clear();
+        state.record_echo(&message[..length]);
+    }
+    send_selected_layer(state);
+    state.connection.is_some()
+}
+
+fn send_messages(state: &mut OutputState, messages: &[[u8; 3]]) {
+    let Some(connection) = state.connection.as_mut() else {
+        return;
+    };
+    let mut sent = Vec::new();
+    if !send_changed_nrpn_messages(&mut state.ext.last_nrpn_values, messages, |message| {
+        if connection.send(message).is_ok() {
+            sent.push(message.to_vec());
+            true
+        } else {
+            false
+        }
+    }) {
+        state.clear();
+    } else {
+        for message in sent {
+            state.record_echo(&message);
+        }
+    }
+}
+
+fn send_controller_messages(state: &mut OutputState, messages: &[[u8; 3]]) {
+    let Some(connection) = state.connection.as_mut() else {
+        return;
+    };
+    let mut sent = Vec::new();
+    for message in messages {
+        if connection.send(message).is_err() {
+            state.clear();
+            return;
+        }
+        sent.push(message.to_vec());
+    }
+    for message in sent {
+        state.record_echo(&message);
+    }
+}
+
+fn send_selected_layer(state: &mut OutputState) {
+    let mut messages = [[0_u8; 3]; 4];
+    let mut len = 0;
+    state
+        .ext
+        .encoder
+        .edit_layer(0, state.ext.selected_layer, |message| {
+            messages[len] = message;
+            len += 1;
+        });
+    send_messages(state, &messages[..len]);
+}
+
+fn sync_encoder_from_patch(state: &mut OutputState, patch: &Patch) {
+    for layer in [LayerId::A, LayerId::B] {
+        patch.layer(layer).for_each_param(|param, value| {
+            let _ = state
+                .ext
+                .encoder
+                .param_for_layer(0, layer, param, value, |_| {});
+        });
+    }
+}
+
+fn send_output_clock_mode(state: &mut OutputState) -> bool {
+    let mut messages = [[0_u8; 3]; 4];
+    let mut len = 0;
+    state
+        .ext
+        .encoder
+        .midi_clock_mode(0, state.output_clock_mode, |message| {
+            messages[len] = message;
+            len += 1;
+        });
+    send_messages(state, &messages[..len]);
+    state.connection.is_some()
+}
 fn handle_midi_sysex(
     message: &[u8],
     control: &SynthEngineControl,
@@ -1073,13 +733,6 @@ fn handle_midi_control(
     }
 }
 
-fn port_is_available(port: &str, available_ports: &[String]) -> bool {
-    let port_lower = port.to_lowercase();
-    available_ports.iter().any(|name| {
-        name.to_lowercase().contains(&port_lower) || port_lower.contains(&name.to_lowercase())
-    })
-}
-
 fn dispatch_inbound_update(control: &SynthEngineControl, update: rev2::MidiUpdate) {
     match update {
         rev2::MidiUpdate::Param {
@@ -1111,56 +764,6 @@ fn dispatch_inbound_update(control: &SynthEngineControl, update: rev2::MidiUpdat
     }
 }
 
-fn spawn_master_clock_worker(state: &Arc<Mutex<MidiOutputState>>) {
-    let weak = Arc::downgrade(state);
-    let _ = thread::Builder::new()
-        .name("midi-clock-master".to_owned())
-        .spawn(move || {
-            loop {
-                let Some(state) = weak.upgrade() else {
-                    return;
-                };
-                let sleep_for = {
-                    let mut state = state.lock();
-                    if state.clock_mode != MidiClockMode::Master || state.connection.is_none() {
-                        state.next_clock_deadline = None;
-                        Duration::from_millis(10)
-                    } else {
-                        let now = Instant::now();
-                        let deadline = state.next_clock_deadline.unwrap_or(now);
-                        if now >= deadline {
-                            let sent = state
-                                .connection
-                                .as_mut()
-                                .is_some_and(|connection| connection.send(&[0xf8]).is_ok());
-                            if sent {
-                                state.record_echo(&[0xf8]);
-                            } else {
-                                state.clear();
-                            }
-                            let period = state.master_clock_period();
-                            let next = deadline + period;
-                            state.next_clock_deadline =
-                                Some(if next <= now { now + period } else { next });
-                        }
-                        state
-                            .next_clock_deadline
-                            .unwrap_or(now + Duration::from_millis(1))
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(5))
-                    }
-                };
-                thread::sleep(sleep_for.max(Duration::from_micros(100)));
-            }
-        });
-}
-
-fn midi_port_names_match(left: &str, right: &str) -> bool {
-    let left = left.to_lowercase();
-    let right = right.to_lowercase();
-    left == right || left.contains(&right) || right.contains(&left)
-}
-
 /// Sends only NRPN sequences whose quantized value differs from the last value
 /// successfully sent on this connection.
 fn send_changed_nrpn_messages(
@@ -1190,6 +793,8 @@ fn send_changed_nrpn_messages(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
     use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
     use synth_prophet::rev2::{
@@ -1206,24 +811,6 @@ mod tests {
             return;
         }
         handle_midi_control(message, control, decoder);
-    }
-
-    fn test_output_state() -> MidiOutputState {
-        MidiOutputState {
-            connection: None,
-            encoder: rev2::ControllerEncoder::default(),
-            last_nrpn_values: HashMap::new(),
-            configured_port: None,
-            available_ports: Vec::new(),
-            last_tick: Instant::now(),
-            recent_messages: VecDeque::new(),
-            clock_mode: MidiClockMode::Off,
-            output_clock_mode: MidiClockMode::Off,
-            master_bpm: 120.0,
-            next_clock_deadline: None,
-            desired_patch: None,
-            selected_layer: LayerId::A,
-        }
     }
 
     fn stored_program_message(bank: u8, program: u8) -> [u8; rev2::PROGRAM_DATA_SYSEX_LEN] {
@@ -1246,13 +833,7 @@ mod tests {
     }
 
     fn all_flags() -> Arc<MidiInputFlags> {
-        Arc::new(MidiInputFlags {
-            control: AtomicBool::new(true),
-            patches: AtomicBool::new(true),
-            forward: AtomicBool::new(false),
-            clock: AtomicBool::new(false),
-            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
-        })
+        MidiInputFlags::from_entry(&MidiInputEntry::new("test input"), false)
     }
 
     fn shared_clock_mode(mode: MidiClockMode) -> SharedMidiClockMode {
@@ -1328,11 +909,11 @@ mod tests {
                 .any(|update| matches!(update, MidiUiUpdate::SplitPoint(72)))
         );
 
-        let state = output.state.lock();
-        let cached = state.desired_patch.as_ref().unwrap();
+        let state = output.lock();
+        let cached = state.ext.desired_patch.as_ref().unwrap();
         assert_eq!(cached.mode, LayerMode::Split);
         assert_eq!(cached.split_point, 72);
-        assert!(state.last_nrpn_values.is_empty());
+        assert!(state.ext.last_nrpn_values.is_empty());
     }
 
     #[test]
@@ -1390,8 +971,8 @@ mod tests {
         output.send_param(LayerId::A, ParamId::Global(GlobalParam::Bpm), 137.0);
         assert!(output.set_output_clock_mode(MidiClockMode::SlaveNoStartStop));
 
-        let state = output.state.lock();
-        assert_eq!(state.desired_patch.as_ref().unwrap().layer_a.bpm, 137.0);
+        let state = output.lock();
+        assert_eq!(state.ext.desired_patch.as_ref().unwrap().layer_a.bpm, 137.0);
         assert_eq!(state.output_clock_mode, MidiClockMode::SlaveNoStartStop);
     }
 
@@ -1465,9 +1046,9 @@ mod tests {
         );
         output.send_param(LayerId::B, ParamId::Amp(AmpParam::PanModMode), 1.0);
 
-        let state = output.state.lock();
-        let cached = state.desired_patch.as_ref().unwrap();
-        assert_eq!(state.selected_layer, LayerId::B);
+        let state = output.lock();
+        let cached = state.ext.desired_patch.as_ref().unwrap();
+        assert_eq!(state.ext.selected_layer, LayerId::B);
         assert_eq!(state.master_bpm, 150.0);
         assert_eq!(cached.mode, LayerMode::Split);
         assert_eq!(cached.split_point, 72);
@@ -1493,24 +1074,15 @@ mod tests {
             SequenceUpdate::Type(synth_prophet::rev2::SequencerType::Gated),
         );
 
-        let state = output.state.lock();
-        let cached = state.desired_patch.as_ref().unwrap();
+        let state = output.lock();
+        let cached = state.ext.desired_patch.as_ref().unwrap();
         assert_eq!(cached.mode, LayerMode::Stack);
         assert_eq!(cached.split_point, 72);
-        assert_eq!(state.selected_layer, LayerId::B);
+        assert_eq!(state.ext.selected_layer, LayerId::B);
         assert_eq!(
             cached.layer_b.sequence.sequencer_type,
             synth_prophet::rev2::SequencerType::Gated
         );
-    }
-
-    #[test]
-    fn master_clock_period_is_24_ppqn() {
-        let mut state = test_output_state();
-        state.master_bpm = 120.0;
-        assert!((state.master_clock_period().as_secs_f64() - 1.0 / 48.0).abs() < 1.0e-9);
-        state.master_bpm = 60.0;
-        assert!((state.master_clock_period().as_secs_f64() - 1.0 / 24.0).abs() < 1.0e-9);
     }
 
     #[test]
@@ -1522,10 +1094,10 @@ mod tests {
         ] {
             let (mut audio, bridge) = create_synth_engine_bridge(16);
             let output = MidiOutputHandle::default();
-            let flags = all_flags();
-            flags.clock.store(true, Ordering::Relaxed);
+            let flags = MidiInputFlags::from_entry(&MidiInputEntry::new("test input"), true);
             let mut decoder = rev2::ControllerDecoder::default();
-            flags.as_ref().handle_message(
+            handle_message(
+                flags.as_ref(),
                 42,
                 &[0xf8],
                 "clock source",
@@ -1539,33 +1111,11 @@ mod tests {
     }
 
     #[test]
-    fn midi_echo_cache_consumes_only_matching_recent_output() {
-        let mut state = test_output_state();
-        state.record_echo(&[0xf0, 0x01, 0xf7]);
-
-        assert!(!state.consume_echo(&[0x90, 60, 100]));
-        assert!(state.consume_echo(&[0xf0, 0x01, 0xf7]));
-        assert!(!state.consume_echo(&[0xf0, 0x01, 0xf7]));
-    }
-
-    #[test]
-    fn midi_echo_cache_does_not_consume_expired_output() {
-        let mut state = test_output_state();
-        state.recent_messages.push_back((
-            Instant::now() - MIDI_ECHO_TTL - Duration::from_millis(1),
-            vec![0xb0, 14, 90],
-        ));
-
-        assert!(!state.consume_echo(&[0xb0, 14, 90]));
-        assert!(state.recent_messages.is_empty());
-    }
-
-    #[test]
     fn output_echo_cache_does_not_swallow_note_off_from_another_input_port() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
         let output = MidiOutputHandle::default();
         {
-            let mut state = output.state.lock();
+            let mut state = output.lock();
             state.configured_port = Some("Noctum USB MIDI (development)".to_owned());
             // These model identical NoteOff messages forwarded during the
             // immediately preceding chord, still inside the echo TTL.
@@ -1576,7 +1126,8 @@ mod tests {
         let flags = all_flags();
 
         for message in [[0x80, 64, 0], [0x80, 62, 0]] {
-            flags.as_ref().handle_message(
+            handle_message(
+                flags.as_ref(),
                 0,
                 &message,
                 "Arturia MiniLab mkII",
@@ -1595,7 +1146,7 @@ mod tests {
             audio.control.0.pop(),
             Ok(AudioCommand::Control(ControlMessage::NoteOff { note: 62 }))
         ));
-        assert_eq!(output.state.lock().recent_messages.len(), 2);
+        assert_eq!(output.lock().recent_messages.len(), 2);
     }
 
     #[test]
@@ -1605,13 +1156,14 @@ mod tests {
         let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         rev2::encode::program_edit_buffer(&Patch::default(), &mut message).unwrap();
         {
-            let mut state = output.state.lock();
+            let mut state = output.lock();
             state.configured_port = Some("loopback".to_owned());
             state.record_echo(&message);
         }
         let mut decoder = rev2::ControllerDecoder::default();
 
-        all_flags().as_ref().handle_message(
+        handle_message(
+            all_flags().as_ref(),
             0,
             &message,
             "loopback",
@@ -1739,14 +1291,11 @@ mod tests {
     fn control_flag_gates_note_messages() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
         let mut decoder = rev2::ControllerDecoder::default();
-        let flags = Arc::new(MidiInputFlags {
-            control: AtomicBool::new(false),
-            patches: AtomicBool::new(true),
-            forward: AtomicBool::new(false),
-            clock: AtomicBool::new(false),
-            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
-        });
-        flags.as_ref().handle_message(
+        let mut entry = MidiInputEntry::new("test input");
+        entry.control = false;
+        let flags = MidiInputFlags::from_entry(&entry, false);
+        handle_message(
+            flags.as_ref(),
             0,
             &[0x90, 60, 100],
             "test input",
@@ -1762,15 +1311,16 @@ mod tests {
     fn selected_clock_source_routes_realtime_with_midir_timestamp() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
         let mut decoder = rev2::ControllerDecoder::default();
-        let flags = Arc::new(MidiInputFlags {
-            control: AtomicBool::new(false),
-            patches: AtomicBool::new(false),
-            forward: AtomicBool::new(false),
-            clock: AtomicBool::new(true),
-            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
-        });
+        let flags = {
+            let mut entry = MidiInputEntry::new("test input");
+            entry.control = false;
+            entry.patches = false;
+            entry.forward = false;
+            MidiInputFlags::from_entry(&entry, true)
+        };
         let clock = shared_clock_mode(MidiClockMode::Slave);
-        flags.as_ref().handle_message(
+        handle_message(
+            flags.as_ref(),
             123_456,
             &[0xf8],
             "test input",
@@ -1788,7 +1338,8 @@ mod tests {
             )))
         ));
 
-        flags.as_ref().handle_message(
+        handle_message(
+            flags.as_ref(),
             0,
             &[0xfb],
             "test input",
@@ -1809,15 +1360,16 @@ mod tests {
     fn patches_flag_gates_sysex_messages() {
         let (_audio, bridge) = create_synth_engine_bridge(16);
         let mut decoder = rev2::ControllerDecoder::default();
-        let flags = Arc::new(MidiInputFlags {
-            control: AtomicBool::new(true),
-            patches: AtomicBool::new(false),
-            forward: AtomicBool::new(false),
-            clock: AtomicBool::new(false),
-            channel: AtomicU8::new(MidiInputFlags::ALL_CHANNELS),
-        });
+        let flags = {
+            let mut entry = MidiInputEntry::new("test input");
+            entry.control = true;
+            entry.patches = false;
+            entry.forward = false;
+            MidiInputFlags::from_entry(&entry, false)
+        };
         let message = stored_program_message(4, 0);
-        flags.as_ref().handle_message(
+        handle_message(
+            flags.as_ref(),
             0,
             &message,
             "test input",
@@ -1843,7 +1395,8 @@ mod tests {
     fn pops_control_event(flags: &MidiInputFlags, message: &[u8]) -> bool {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
         let mut decoder = rev2::ControllerDecoder::default();
-        flags.handle_message(
+        handle_message(
+            flags,
             0,
             message,
             "test input",
@@ -1879,39 +1432,12 @@ mod tests {
     }
 
     #[test]
-    fn channel_filter_leaves_sysex_and_clock_alone() {
-        let flags = flags_on_channel(Some(5));
-        assert!(flags.accepts_channel(&[0xf0, 0x01, 0xf7]));
-        assert!(flags.accepts_channel(&[0xf8]));
-        assert!(flags.accepts_channel(&[0xfa]));
-    }
-
-    #[test]
-    fn changing_channel_is_reported_once() {
-        let mut entry = MidiInputEntry::new("test input");
-        let flags = MidiInputFlags::from_entry(&entry, false);
-        assert!(!flags.sync(&entry, false));
-        entry.channel = Some(9);
-        assert!(flags.sync(&entry, false));
-        assert!(!flags.sync(&entry, false));
-        assert!(!flags.accepts_channel(&[0x90, 60, 100]));
-        assert!(flags.accepts_channel(&[0x99, 60, 100]));
-    }
-
-    #[test]
-    fn merged_port_list_includes_missing_configured_ports() {
-        let available = vec!["Port A".to_string()];
-        let configured = vec!["Port B".to_string()];
-        let merged = merged_port_list(&available, &configured);
-        assert_eq!(merged, vec!["Port B".to_string(), "Port A".to_string()]);
-    }
-
-    #[test]
     fn all_flags_process_control_and_sysex() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
         let mut decoder = rev2::ControllerDecoder::default();
         let output = MidiOutputHandle::default();
-        all_flags().as_ref().handle_message(
+        handle_message(
+            all_flags().as_ref(),
             0,
             &[0x90, 60, 100],
             "test input",

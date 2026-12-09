@@ -1,30 +1,34 @@
 //! Real-time audio via `cpal`.
 //!
-//! An output stream renders the synth engine and mixes in an optional input
-//! stream (e.g. for monitoring an external source). Both streams are fully
-//! configured and built before either is started, and they share the same
-//! sample rate so the input can be summed directly into the output.
+//! An output stream calls a render closure supplied by the application and
+//! mixes in an optional input stream (e.g. for monitoring an external source).
+//! Both streams are fully configured and built before either is started, and
+//! they share the same sample rate so the input can be summed directly into
+//! the output.
+//!
+//! The host never names the instrument. It is handed two closures: one that
+//! produces the audio-thread side of the application each time a session is
+//! (re)started, and one that builds the render closure from it once the
+//! device's sample rate is known. The render closure is a concrete type passed
+//! generically, so the audio callback calls it directly.
 //!
 //! The file is organised in two parts:
 //!   1. **Stream setup** — all the `cpal` device/stream plumbing, in flow order.
-//!   2. **Audio-thread processing** — the callback logic, free of `cpal` types.
+//!   2. **Audio-thread processing** — buffer helpers, free of `cpal` types.
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, SupportedStreamConfig, SupportedStreamConfigRange};
 use parking_lot::RwLock;
 use rtrb::RingBuffer;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc;
-use std::thread;
-use std::time::{Duration, Instant};
-
-use synth_core::{
-    VOICE_PACKS,
-    dsp::{FilterOversampling, FilterType},
-    midi::clock::MidiClockStatus,
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc,
+    },
+    thread,
+    time::Duration,
 };
-use synth_prophet::rev2::{ControlMessage, SynthEngineWithMemory};
 
 /// How long to wait for `cpal` to switch the device sample rate and build a
 /// stream. CoreAudio rate changes can take longer than the default, so give
@@ -34,7 +38,7 @@ const STREAM_BUILD_TIMEOUT: Duration = Duration::from_secs(5);
 /// settle before input devices (e.g. BlackHole) are opened or started.
 const DEVICE_SETTLE_DELAY: Duration = Duration::from_millis(200);
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
-fn log_audio(message: impl AsRef<str>) {
+pub fn log_audio(message: impl AsRef<str>) {
     eprintln!("[audio] {}", message.as_ref());
 }
 
@@ -42,7 +46,7 @@ fn wait_for_device_settle() {
     thread::sleep(DEVICE_SETTLE_DELAY);
 }
 
-fn describe_config(config: &AudioConfig) -> String {
+fn describe_config<O>(config: &AudioConfig<O>) -> String {
     let rate = config
         .sample_rate
         .map(|rate| format!("{rate} Hz"))
@@ -59,17 +63,39 @@ fn describe_config(config: &AudioConfig) -> String {
     format!("output={output}, input={input}, rate={rate}")
 }
 
-use crate::engine::{
-    self, AudioBlock, AudioCommand, AudioMetrics, SequencerPlaybackStatus, SynthEngineAudio,
-    SynthEngineBridge, rebind_audio_channels,
-};
+/// Frames in the largest block published for analysis.
+pub const MAX_AUDIO_BUF: usize = 1024;
+
+/// Synchronized stereo input and synth-output samples for real-time analysis.
+pub struct AudioBlock {
+    pub input_left: [f32; MAX_AUDIO_BUF],
+    pub input_right: [f32; MAX_AUDIO_BUF],
+    pub output_left: [f32; MAX_AUDIO_BUF],
+    pub output_right: [f32; MAX_AUDIO_BUF],
+    /// Absolute output-stream frame position of the first sample in this block.
+    pub start_frame: u64,
+    pub len: u16,
+}
+
+impl Default for AudioBlock {
+    fn default() -> Self {
+        Self {
+            input_left: [0.0; MAX_AUDIO_BUF],
+            input_right: [0.0; MAX_AUDIO_BUF],
+            output_left: [0.0; MAX_AUDIO_BUF],
+            output_right: [0.0; MAX_AUDIO_BUF],
+            start_frame: 0,
+            len: 0,
+        }
+    }
+}
 
 // ============================================================================
 // Audio manager
 // ============================================================================
 
 #[derive(Clone)]
-pub struct AudioConfig {
+pub struct AudioConfig<O> {
     pub output_device: Option<String>,
     /// Stereo pair played on the output device; 0 is outputs 1+2.
     pub output_pair: u16,
@@ -77,8 +103,9 @@ pub struct AudioConfig {
     /// Stereo pair captured from the input device; 0 is inputs 1+2.
     pub input_pair: u16,
     pub sample_rate: Option<u32>,
-    pub filter_oversampling: FilterOversampling,
-    pub filter_type: FilterType,
+    /// Choices of the application that the render closure is built from. The
+    /// host keeps them with the device settings and hands them back untouched.
+    pub options: O,
 }
 
 #[derive(Clone, Default)]
@@ -90,23 +117,108 @@ pub struct AppliedAudioConfig {
     pub generation: u64,
 }
 
-#[derive(Clone)]
-pub struct AudioManager {
-    request_tx: mpsc::Sender<AudioConfig>,
+/// What the application needs to know to build its render closure.
+pub struct RenderSetup {
+    pub sample_rate: f32,
+}
+
+/// One output callback's buffers.
+///
+/// `data` holds interleaved device frames. The synth mix is stereo (mono on a
+/// mono device) and lives at the front of the buffer; after rendering it,
+/// [`AudioBuffers::route_output`] spreads it onto the selected output pair.
+pub struct AudioBuffers<'a> {
+    data: &'a mut [f32],
+    channels: usize,
+    output_pair: (usize, usize),
+    input: Option<&'a mut rtrb::Consumer<f32>>,
+}
+
+impl<'a> AudioBuffers<'a> {
+    pub fn new(
+        data: &'a mut [f32],
+        channels: usize,
+        output_pair: (usize, usize),
+        input: Option<&'a mut rtrb::Consumer<f32>>,
+    ) -> Self {
+        Self {
+            data,
+            channels,
+            output_pair,
+            input,
+        }
+    }
+
+    /// Frames in this callback.
+    pub fn frames(&self) -> usize {
+        self.data.len() / self.channels
+    }
+
+    /// Channels of the stereo mix: two, or one on a mono device.
+    pub fn mix_channels(&self) -> usize {
+        mix_channel_count(self.channels)
+    }
+
+    /// The synth mix at the front of the buffer, and the captured input if any.
+    pub fn mix_and_input(&mut self) -> (&mut [f32], Option<&mut rtrb::Consumer<f32>>) {
+        let len = self.frames() * self.mix_channels();
+        (&mut self.data[..len], self.input.as_deref_mut())
+    }
+
+    /// Moves the mix onto the selected output pair when the device has more
+    /// channels than the mix.
+    pub fn route_output(&mut self) {
+        if self.channels > self.mix_channels() {
+            route_output(self.data, self.channels, self.output_pair);
+        }
+    }
+}
+
+pub struct AudioManager<O> {
+    request_tx: mpsc::Sender<AudioConfig<O>>,
     applied: Arc<RwLock<AppliedAudioConfig>>,
 }
 
-impl AudioManager {
-    pub fn start(
-        bridge: SynthEngineBridge,
-        engine_audio: SynthEngineAudio,
-        initial: AudioConfig,
-    ) -> Self {
+impl<O> Clone for AudioManager<O> {
+    fn clone(&self) -> Self {
+        Self {
+            request_tx: self.request_tx.clone(),
+            applied: self.applied.clone(),
+        }
+    }
+}
+
+impl<O: Clone + Send + 'static> AudioManager<O> {
+    /// Starts the audio thread.
+    ///
+    /// `initial_handoff` is the audio-thread side of the application for the
+    /// first session. `rebind` produces a fresh one before each later session,
+    /// and `build` turns it into the render closure once the device's sample
+    /// rate is known. The closure returned by `build` runs on the audio thread.
+    pub fn start<S, R, Rebind, Build>(
+        initial_handoff: S,
+        initial: AudioConfig<O>,
+        rebind: Rebind,
+        build: Build,
+    ) -> Self
+    where
+        S: Send + 'static,
+        R: FnMut(&mut AudioBuffers<'_>) + Send + 'static,
+        Rebind: FnMut() -> S + Send + 'static,
+        Build: FnMut(S, &RenderSetup, &O) -> Result<R, String> + Send + 'static,
+    {
         let (request_tx, request_rx) = mpsc::channel();
         let applied = Arc::new(RwLock::new(AppliedAudioConfig::default()));
         let applied_thread = applied.clone();
         std::thread::spawn(move || {
-            run_audio_thread(bridge, engine_audio, initial, request_rx, applied_thread);
+            run_audio_thread(
+                initial_handoff,
+                rebind,
+                build,
+                initial,
+                request_rx,
+                applied_thread,
+            );
         });
         Self {
             request_tx,
@@ -114,7 +226,7 @@ impl AudioManager {
         }
     }
 
-    pub fn apply(&self, config: AudioConfig) {
+    pub fn apply(&self, config: AudioConfig<O>) {
         {
             let mut applied = self.applied.write();
             applied.applying = true;
@@ -131,13 +243,20 @@ impl AudioManager {
 #[allow(dead_code)]
 struct AudioSession(Option<cpal::Stream>, cpal::Stream);
 
-fn run_audio_thread(
-    bridge: SynthEngineBridge,
-    mut engine_audio: SynthEngineAudio,
-    initial: AudioConfig,
-    request_rx: mpsc::Receiver<AudioConfig>,
+fn run_audio_thread<O, S, R, Rebind, Build>(
+    mut engine_audio: S,
+    mut rebind: Rebind,
+    mut build: Build,
+    initial: AudioConfig<O>,
+    request_rx: mpsc::Receiver<AudioConfig<O>>,
     applied: Arc<RwLock<AppliedAudioConfig>>,
-) {
+) where
+    O: Clone + Send + 'static,
+    S: Send + 'static,
+    R: FnMut(&mut AudioBuffers<'_>) + Send + 'static,
+    Rebind: FnMut() -> S + Send + 'static,
+    Build: FnMut(S, &RenderSetup, &O) -> Result<R, String> + Send + 'static,
+{
     let host = cpal::default_host();
     let mut session: Option<AudioSession> = None;
     let mut generation: u64 = 0;
@@ -157,7 +276,7 @@ fn run_audio_thread(
 
     session_generation.fetch_add(1, Ordering::SeqCst);
     let init_options = options(SessionMode::Initial, true);
-    match start_session(&host, engine_audio, &initial, &init_options) {
+    match start_session(&host, engine_audio, &initial, &init_options, &mut build) {
         Ok((new_session, info)) => {
             generation += 1;
             let mut applied_state = applied_audio_config(&info, None);
@@ -187,14 +306,21 @@ fn run_audio_thread(
                 drop(session.take());
                 log_audio("Stopped previous audio session");
                 wait_for_device_settle();
-                engine_audio = rebind_audio_channels(&bridge);
+                engine_audio = rebind();
                 disconnected.store(false, Ordering::SeqCst);
                 session_generation.fetch_add(1, Ordering::SeqCst);
 
                 match probe_session(&host, &config, true) {
                     Ok(probed) => {
                         let build_opts = options(SessionMode::Restart, true);
-                        match build_session(&host, engine_audio, &config, &probed, &build_opts) {
+                        match build_session(
+                            &host,
+                            engine_audio,
+                            &config,
+                            &probed,
+                            &build_opts,
+                            &mut build,
+                        ) {
                             Ok(new_session) => {
                                 let info = session_info(&config, &probed);
                                 generation += 1;
@@ -206,10 +332,16 @@ fn run_audio_thread(
                             }
                             Err(err) => {
                                 log_audio(format!("Failed to apply audio config: {err}"));
-                                engine_audio = rebind_audio_channels(&bridge);
+                                engine_audio = rebind();
                                 session_generation.fetch_add(1, Ordering::SeqCst);
                                 let rec = options(SessionMode::Recovery, true);
-                                match start_session(&host, engine_audio, &last_good_config, &rec) {
+                                match start_session(
+                                    &host,
+                                    engine_audio,
+                                    &last_good_config,
+                                    &rec,
+                                    &mut build,
+                                ) {
                                     Ok((recovered, info)) => {
                                         generation += 1;
                                         let mut applied_state = applied_audio_config(
@@ -238,7 +370,13 @@ fn run_audio_thread(
                         log_audio(format!("Audio config probe failed: {err}"));
                         session_generation.fetch_add(1, Ordering::SeqCst);
                         let rec = options(SessionMode::Recovery, true);
-                        match start_session(&host, engine_audio, &last_good_config, &rec) {
+                        match start_session(
+                            &host,
+                            engine_audio,
+                            &last_good_config,
+                            &rec,
+                            &mut build,
+                        ) {
                             Ok((recovered, info)) => {
                                 generation += 1;
                                 let mut applied_state = applied_audio_config(
@@ -278,7 +416,7 @@ fn run_audio_thread(
                                 "Reconfiguring while disconnected ({})...",
                                 describe_config(&config)
                             ));
-                            engine_audio = rebind_audio_channels(&bridge);
+                            engine_audio = rebind();
                             disconnected.store(false, Ordering::SeqCst);
                             session_generation.fetch_add(1, Ordering::SeqCst);
 
@@ -291,6 +429,7 @@ fn run_audio_thread(
                                         &config,
                                         &probed,
                                         &build_opts,
+                                        &mut build,
                                     ) {
                                         Ok(new_session) => {
                                             let info = session_info(&config, &probed);
@@ -307,7 +446,7 @@ fn run_audio_thread(
                                             log_audio(format!(
                                                 "Reconfig failed while reconnecting: {err}"
                                             ));
-                                            engine_audio = rebind_audio_channels(&bridge);
+                                            engine_audio = rebind();
                                             session_generation.fetch_add(1, Ordering::SeqCst);
                                             let rec = options(SessionMode::Recovery, true);
                                             match start_session(
@@ -315,6 +454,7 @@ fn run_audio_thread(
                                                 engine_audio,
                                                 &last_good_config,
                                                 &rec,
+                                                &mut build,
                                             ) {
                                                 Ok((recovered, info)) => {
                                                     generation += 1;
@@ -353,6 +493,7 @@ fn run_audio_thread(
                                         engine_audio,
                                         &last_good_config,
                                         &rec,
+                                        &mut build,
                                     ) {
                                         Ok((recovered, info)) => {
                                             generation += 1;
@@ -381,10 +522,16 @@ fn run_audio_thread(
                             }
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            engine_audio = rebind_audio_channels(&bridge);
+                            engine_audio = rebind();
                             session_generation.fetch_add(1, Ordering::SeqCst);
                             let rec = options(SessionMode::Recovery, false);
-                            match start_session(&host, engine_audio, &last_good_config, &rec) {
+                            match start_session(
+                                &host,
+                                engine_audio,
+                                &last_good_config,
+                                &rec,
+                                &mut build,
+                            ) {
                                 Ok((new_session, info)) => {
                                     generation += 1;
                                     let mut applied_state = applied_audio_config(&info, None);
@@ -408,13 +555,12 @@ fn run_audio_thread(
         }
     }
 }
-
 struct SessionInfo {
     sample_rate: u32,
     sample_rate_setting: Option<u32>,
 }
 
-fn session_info(_config: &AudioConfig, probed: &ProbedSession) -> SessionInfo {
+fn session_info<O>(_config: &AudioConfig<O>, probed: &ProbedSession) -> SessionInfo {
     SessionInfo {
         sample_rate: probed.sample_rate,
         sample_rate_setting: probed.output.sample_rate_setting,
@@ -431,15 +577,14 @@ fn applied_audio_config(info: &SessionInfo, error: Option<String>) -> AppliedAud
     }
 }
 
-fn effective_config(config: &AudioConfig, info: &SessionInfo) -> AudioConfig {
+fn effective_config<O: Clone>(config: &AudioConfig<O>, info: &SessionInfo) -> AudioConfig<O> {
     AudioConfig {
         output_device: config.output_device.clone(),
         output_pair: config.output_pair,
         input_device: config.input_device.clone(),
         input_pair: config.input_pair,
         sample_rate: info.sample_rate_setting,
-        filter_oversampling: config.filter_oversampling,
-        filter_type: config.filter_type,
+        options: config.options.clone(),
     }
 }
 
@@ -467,9 +612,9 @@ struct SessionOptions {
     session_generation: Arc<AtomicU64>,
 }
 
-fn probe_session(
+fn probe_session<O>(
     host: &cpal::Host,
-    config: &AudioConfig,
+    config: &AudioConfig<O>,
     fallback_allowed: bool,
 ) -> Result<ProbedSession, String> {
     let ProbedOutput { output } = probe_output(
@@ -509,24 +654,32 @@ fn probe_output(
         .map(|output| ProbedOutput { output })
 }
 
-fn start_session(
+fn start_session<O, S, R>(
     host: &cpal::Host,
-    engine_audio: SynthEngineAudio,
-    config: &AudioConfig,
+    engine_audio: S,
+    config: &AudioConfig<O>,
     options: &SessionOptions,
-) -> Result<(AudioSession, SessionInfo), String> {
+    build: &mut impl FnMut(S, &RenderSetup, &O) -> Result<R, String>,
+) -> Result<(AudioSession, SessionInfo), String>
+where
+    R: FnMut(&mut AudioBuffers<'_>) + Send + 'static,
+{
     let probed = probe_session(host, config, options.fallback_allowed)?;
-    let session = build_session(host, engine_audio, config, &probed, options)?;
+    let session = build_session(host, engine_audio, config, &probed, options, build)?;
     Ok((session, session_info(config, &probed)))
 }
 
-fn build_session(
+fn build_session<O, S, R>(
     host: &cpal::Host,
-    engine_audio: SynthEngineAudio,
-    config: &AudioConfig,
+    engine_audio: S,
+    config: &AudioConfig<O>,
     probed: &ProbedSession,
     options: &SessionOptions,
-) -> Result<AudioSession, String> {
+    build: &mut impl FnMut(S, &RenderSetup, &O) -> Result<R, String>,
+) -> Result<AudioSession, String>
+where
+    R: FnMut(&mut AudioBuffers<'_>) + Send + 'static,
+{
     let output = &probed.output;
     let output_name = device_name(&output.device);
 
@@ -564,19 +717,23 @@ fn build_session(
         (None, None)
     };
 
-    let renderer = Renderer::new(
+    let render = build(
         engine_audio,
-        output.sample_rate,
-        output.channels,
-        output.pair_channels,
-        input_consumer,
-        config.filter_oversampling,
-        config.filter_type,
+        &RenderSetup {
+            sample_rate: output.sample_rate,
+        },
+        &config.options,
     )?;
+    let callback = OutputCallback {
+        render,
+        channels: output.channels,
+        output_pair: output.pair_channels,
+        input: input_consumer,
+    };
     let output_stream = build_output_stream(
         &output.device,
         output.config,
-        renderer,
+        callback,
         options.disconnected.clone(),
         options.session_generation.clone(),
     )
@@ -804,11 +961,28 @@ fn stream_builds(device: &cpal::Device, config: &SupportedStreamConfig) -> bool 
         .is_ok()
 }
 
-/// Builds the output stream, wiring the audio callback to the [`Renderer`].
-fn build_output_stream(
+/// The output stream's callback state: the application's render closure and
+/// the device layout it renders into.
+struct OutputCallback<R> {
+    render: R,
+    channels: usize,
+    output_pair: (usize, usize),
+    input: Option<rtrb::Consumer<f32>>,
+}
+
+impl<R: FnMut(&mut AudioBuffers<'_>)> OutputCallback<R> {
+    fn fill(&mut self, data: &mut [f32]) {
+        let mut buffers =
+            AudioBuffers::new(data, self.channels, self.output_pair, self.input.as_mut());
+        (self.render)(&mut buffers);
+    }
+}
+
+/// Builds the output stream, wiring the audio callback to the render closure.
+fn build_output_stream<R: FnMut(&mut AudioBuffers<'_>) + Send + 'static>(
     device: &cpal::Device,
     config: SupportedStreamConfig,
-    mut renderer: Renderer,
+    mut callback: OutputCallback<R>,
     disconnected: Arc<AtomicBool>,
     session_generation: Arc<AtomicU64>,
 ) -> Option<cpal::Stream> {
@@ -816,7 +990,7 @@ fn build_output_stream(
     device
         .build_output_stream(
             config.into(),
-            move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| renderer.render(data),
+            move |data: &mut [f32], _info: &cpal::OutputCallbackInfo| callback.fill(data),
             move |err| {
                 log_audio(format!("output stream error: {err}"));
                 if session_generation.load(Ordering::SeqCst) == my_gen {
@@ -872,7 +1046,7 @@ fn open_input(
 
     let in_channels = usize::from(config.channels());
     let (left, right) = channel_pair(pair, in_channels)?;
-    let capacity = engine::MAX_AUDIO_BUF * out_channels * 4;
+    let capacity = MAX_AUDIO_BUF * out_channels * 4;
     let (producer, consumer) = RingBuffer::<f32>::new(capacity);
     let capture = InputCapture {
         producer,
@@ -1073,207 +1247,19 @@ fn channel_pair(pair: u16, channels: usize) -> Option<(usize, usize)> {
     let left = usize::from(pair) * 2;
     (left + 1 < channels).then_some((left, left + 1))
 }
-
 // ============================================================================
 // Audio-thread processing (no `cpal` types below this line)
 // ============================================================================
 
-/// Renders the synth on the audio thread, mixes in captured input, and reports
-/// spectrum blocks and timing metrics back to the UI.
-struct Renderer {
-    engine_audio: SynthEngineAudio,
-    engine: SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2>,
-    timing: AudioTiming,
-    input: Option<rtrb::Consumer<f32>>,
-    input_enabled: Arc<AtomicBool>,
-    analysis_enabled: Arc<AtomicBool>,
-    sample_rate: f32,
-    channels: usize,
-    output_pair: (usize, usize),
-    last_midi_clock_status: MidiClockStatus,
-    last_layer_playback_status: synth_prophet::rev2::LayerPlaybackStatus,
-    last_sequencer_playback: [SequencerPlaybackStatus; 2],
-    analysis_frame_position: u64,
-}
-
-impl Renderer {
-    fn new(
-        engine_audio: SynthEngineAudio,
-        sample_rate: f32,
-        channels: usize,
-        output_pair: (usize, usize),
-        input: Option<rtrb::Consumer<f32>>,
-        filter_oversampling: FilterOversampling,
-        filter_type: FilterType,
-    ) -> Result<Self, String> {
-        let input_enabled = engine_audio.input_enabled.clone();
-        let analysis_enabled = engine_audio.analysis_enabled.clone();
-        // Stereo delays need one second of history per channel to match the
-        // Rev2's documented maximum. Heap storage avoids a large audio-thread
-        // stack object at high host sample rates.
-        let effects_memory = vec![0.0; sample_rate.max(1.0) as usize * 4].into_boxed_slice();
-        let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
-            sample_rate,
-            effects_memory,
-        )
-        .map_err(|error| format!("Invalid synth effects-memory layout: {error:?}"))?;
-        engine.set_filter_oversampling(filter_oversampling);
-        engine.set_filter_type(filter_type);
-        log_audio(format!(
-            "Filter oversampling: {:?} ({}x)",
-            filter_oversampling,
-            filter_oversampling.factor(sample_rate)
-        ));
-        let last_midi_clock_status = engine.midi_clock_status();
-        let last_layer_playback_status = engine.playback_status();
-        Ok(Self {
-            engine_audio,
-            engine,
-            timing: AudioTiming::default(),
-            input,
-            input_enabled,
-            analysis_enabled,
-            sample_rate,
-            channels,
-            output_pair,
-            last_midi_clock_status,
-            last_layer_playback_status,
-            last_sequencer_playback: [SequencerPlaybackStatus::default(); 2],
-            analysis_frame_position: 0,
-        })
-    }
-
-    /// Fills one interleaved output buffer: drains control messages, renders the
-    /// synth, mixes in any input, plays the result on the selected output pair,
-    /// and publishes spectrum/timing feedback.
-    fn render(&mut self, data: &mut [f32]) {
-        let callback_start = Instant::now();
-        let frames = data.len() / self.channels;
-        let deadline = Duration::from_secs_f64(frames as f64 / self.sample_rate as f64);
-
-        // Oversampling can be changed from the settings UI in bursts. Apply
-        // only the last requested mode per callback so the audio thread does
-        // not repeatedly clear decimator state while rendering.
-        let mut pending_oversampling = None;
-        let mut pending_filter_type = None;
-
-        self.engine_audio.control.drain(|command| match command {
-            AudioCommand::Program(patch) => self.engine.apply_patch_owned(patch),
-            AudioCommand::Control(ControlMessage::SetFilterOversampling(oversampling)) => {
-                pending_oversampling = Some(oversampling);
-            }
-            AudioCommand::Control(ControlMessage::SetFilterType(filter_type)) => {
-                pending_filter_type = Some(filter_type);
-            }
-            AudioCommand::Control(message) => self.engine.handle_control(message),
-        });
-
-        if let Some(oversampling) = pending_oversampling {
-            self.engine.set_filter_oversampling(oversampling);
-        }
-        if let Some(filter_type) = pending_filter_type {
-            self.engine.set_filter_type(filter_type);
-        }
-
-        let render_start = Instant::now();
-        // The mix is rendered at the front of the buffer, then spread onto the
-        // device's channels.
-        let mix_channels = mix_channel_count(self.channels);
-        let mix = &mut data[..frames * mix_channels];
-        self.engine.process_interleaved(mix, mix_channels);
-        let analysis_enabled = self.analysis_enabled.load(Ordering::Relaxed);
-        if analysis_enabled {
-            capture_analysis_chunks(
-                mix,
-                self.input.as_mut(),
-                mix_channels,
-                frames,
-                self.input_enabled.load(Ordering::Relaxed),
-                self.analysis_frame_position,
-                &mut self.engine_audio.feedback,
-            );
-        } else if let Some(consumer) = self.input.as_mut() {
-            consume_input(
-                mix,
-                consumer,
-                mix_channels,
-                frames,
-                self.input_enabled.load(Ordering::Relaxed),
-                None,
-            );
-        }
-        if self.channels > mix_channels {
-            route_output(data, self.channels, self.output_pair);
-        }
-        self.analysis_frame_position = self.analysis_frame_position.wrapping_add(frames as u64);
-        let render_elapsed = render_start.elapsed();
-
-        self.engine_audio
-            .feedback
-            .set_active_voices(self.engine.active_voice_count());
-
-        while let Some(feedback) = self.engine.pop_sequencer_feedback() {
-            if !self.engine_audio.feedback.push_sequencer_feedback(feedback) {
-                break;
-            }
-        }
-
-        let clock_status = self.engine.midi_clock_status();
-        if clock_status != self.last_midi_clock_status
-            && self.engine_audio.feedback.push_midi_clock(clock_status)
-        {
-            self.last_midi_clock_status = clock_status;
-        }
-
-        let layer_playback_status = self.engine.playback_status();
-        if layer_playback_status != self.last_layer_playback_status
-            && self
-                .engine_audio
-                .feedback
-                .push_layer_playback(layer_playback_status)
-        {
-            self.last_layer_playback_status = layer_playback_status;
-        }
-
-        for (index, layer) in [
-            synth_prophet::rev2::LayerId::A,
-            synth_prophet::rev2::LayerId::B,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let status = SequencerPlaybackStatus {
-                running: self.engine.sequencer_running(layer),
-                active_step: self.engine.sequencer_active_step(layer),
-            };
-            if status != self.last_sequencer_playback[index]
-                && self
-                    .engine_audio
-                    .feedback
-                    .push_sequencer_playback(layer, status)
-            {
-                self.last_sequencer_playback[index] = status;
-            }
-        }
-
-        if let Some(metrics) =
-            self.timing
-                .record(callback_start.elapsed(), render_elapsed, deadline)
-        {
-            self.engine_audio.feedback.push_metrics(metrics);
-        }
-    }
-}
-
 /// Channels of the synth mix: stereo, or mono on a mono device.
-fn mix_channel_count(device_channels: usize) -> usize {
+pub fn mix_channel_count(device_channels: usize) -> usize {
     device_channels.min(2)
 }
 
 /// Moves the stereo mix at the front of `data` onto channels `(left, right)` of
 /// each `channels`-wide device frame and silences the rest. Works backwards so
 /// that no frame is overwritten before it has been read.
-fn route_output(data: &mut [f32], channels: usize, (left, right): (usize, usize)) {
+pub fn route_output(data: &mut [f32], channels: usize, (left, right): (usize, usize)) {
     for index in (0..data.len() / channels).rev() {
         let (mix_left, mix_right) = (data[index * 2], data[index * 2 + 1]);
         let frame = &mut data[index * channels..(index + 1) * channels];
@@ -1295,14 +1281,14 @@ fn capture_synth_channels(data: &[f32], channels: usize, left: &mut [f32], right
 
 /// Captures and publishes the full callback without allocating on the audio thread.
 /// Output samples are copied before the corresponding input is mixed in.
-fn capture_analysis_chunks(
+pub fn capture_analysis_chunks(
     data: &mut [f32],
     mut input: Option<&mut rtrb::Consumer<f32>>,
     channels: usize,
     block_frames: usize,
     mix_enabled: bool,
     callback_start_frame: u64,
-    feedback: &mut crate::engine::SynthEngineFeedback,
+    mut publish: impl FnMut(AudioBlock),
 ) {
     debug_assert_eq!(data.len(), block_frames * channels);
     if let Some(consumer) = input.as_deref_mut() {
@@ -1311,7 +1297,7 @@ fn capture_analysis_chunks(
 
     let mut offset = 0;
     while offset < block_frames {
-        let chunk = (block_frames - offset).min(engine::MAX_AUDIO_BUF);
+        let chunk = (block_frames - offset).min(MAX_AUDIO_BUF);
         let mut block = AudioBlock::default();
         let end = offset + chunk;
         block.start_frame = callback_start_frame.wrapping_add(offset as u64);
@@ -1331,7 +1317,7 @@ fn capture_analysis_chunks(
             }
         }
         block.len = chunk as u16;
-        feedback.push_audio_block(block);
+        publish(block);
         offset = end;
     }
 }
@@ -1343,7 +1329,7 @@ fn capture_synth_block(data: &[f32], channels: usize) -> AudioBlock {
     let mut right = vec![0.0; frames];
     capture_synth_channels(data, channels, &mut left, &mut right);
     let mut block = AudioBlock::default();
-    let chunk = frames.min(engine::MAX_AUDIO_BUF);
+    let chunk = frames.min(MAX_AUDIO_BUF);
     block.output_left[..chunk].copy_from_slice(&left[..chunk]);
     block.output_right[..chunk].copy_from_slice(&right[..chunk]);
     block.len = chunk as u16;
@@ -1385,7 +1371,7 @@ impl InputCapture {
 /// stream starts filling the ring before the output stream begins draining it),
 /// buffered latency can build up and drift. Before consuming we drop the oldest
 /// whole frames beyond a small target so monitoring latency stays low and bounded.
-fn consume_input(
+pub fn consume_input(
     data: &mut [f32],
     consumer: &mut rtrb::Consumer<f32>,
     channels: usize,
@@ -1424,7 +1410,7 @@ fn trim_input(consumer: &mut rtrb::Consumer<f32>, channels: usize, block_frames:
     }
 }
 
-fn consume_input_frame(
+pub fn consume_input_frame(
     frame: &mut [f32],
     consumer: &mut rtrb::Consumer<f32>,
     mix_enabled: bool,
@@ -1447,77 +1433,14 @@ fn consume_input_frame(
     (input_left, input_right.unwrap_or(input_left))
 }
 
-/// Accumulates callback/render timing and emits an [`AudioMetrics`] snapshot
-/// roughly once per second.
-#[derive(Default)]
-struct AudioTiming {
-    callbacks: u64,
-    overruns: u64,
-    render_overruns: u64,
-    callback_total: Duration,
-    render_total: Duration,
-    callback_max: Duration,
-    render_max: Duration,
-    last_report: Option<Instant>,
-}
-
-impl AudioTiming {
-    fn record(
-        &mut self,
-        callback_elapsed: Duration,
-        render_elapsed: Duration,
-        deadline: Duration,
-    ) -> Option<AudioMetrics> {
-        self.callbacks += 1;
-        self.callback_total += callback_elapsed;
-        self.render_total += render_elapsed;
-        self.callback_max = self.callback_max.max(callback_elapsed);
-        self.render_max = self.render_max.max(render_elapsed);
-
-        if callback_elapsed > deadline {
-            self.overruns += 1;
-        }
-        if render_elapsed > deadline {
-            self.render_overruns += 1;
-        }
-
-        let now = Instant::now();
-        let last_report = self.last_report.get_or_insert(now);
-        if now.duration_since(*last_report) < Duration::from_secs(1) {
-            return None;
-        }
-
-        let callbacks = self.callbacks.max(1);
-        let metrics = AudioMetrics {
-            deadline_ms: deadline.as_secs_f64() * 1_000.0,
-            callback_avg_ms: self.callback_total.as_secs_f64() * 1_000.0 / callbacks as f64,
-            callback_max_ms: self.callback_max.as_secs_f64() * 1_000.0,
-            render_avg_ms: self.render_total.as_secs_f64() * 1_000.0 / callbacks as f64,
-            render_max_ms: self.render_max.as_secs_f64() * 1_000.0,
-            overruns: self.overruns,
-            render_overruns: self.render_overruns,
-            callbacks,
-        };
-
-        *self = Self {
-            last_report: Some(now),
-            ..Self::default()
-        };
-
-        Some(metrics)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
-        InputCapture, Renderer, capture_analysis_chunks, capture_synth_block, channel_pair,
+        InputCapture, MAX_AUDIO_BUF, capture_analysis_chunks, capture_synth_block, channel_pair,
         channel_pair_count, channel_pair_label, consume_input, route_output,
     };
-    use crate::engine;
     use rtrb::RingBuffer;
     use std::time::Instant;
-    use synth_core::dsp::{FilterOversampling, FilterType};
 
     #[test]
     #[ignore = "release-mode diagnostic benchmark"]
@@ -1587,29 +1510,6 @@ mod tests {
     }
 
     #[test]
-    fn renderer_plays_only_on_the_selected_output_pair() {
-        let (audio, _bridge) = crate::engine::create_synth_engine_bridge(16);
-        let (mut producer, consumer) = RingBuffer::<f32>::new(4);
-        producer.push(0.25).unwrap();
-        producer.push(-0.5).unwrap();
-        let mut renderer = Renderer::new(
-            audio,
-            48_000.0,
-            8,
-            (4, 5),
-            Some(consumer),
-            FilterOversampling::Off,
-            FilterType::default(),
-        )
-        .unwrap();
-        let mut output = [0.9_f32; 8];
-
-        renderer.render(&mut output);
-
-        assert_eq!(output, [0.0, 0.0, 0.0, 0.0, 0.25, -0.5, 0.0, 0.0]);
-    }
-
-    #[test]
     fn input_monitoring_does_not_require_analysis_capture() {
         let (mut producer, mut consumer) = RingBuffer::<f32>::new(4);
         producer.push(0.25).unwrap();
@@ -1619,31 +1519,6 @@ mod tests {
         consume_input(&mut data, &mut consumer, 2, 1, true, None);
 
         assert_eq!(data, [0.25, -0.5]);
-    }
-
-    #[test]
-    fn renderer_publishes_audio_blocks_only_while_analysis_is_enabled() {
-        let (audio, bridge) = crate::engine::create_synth_engine_bridge(16);
-        let mut renderer = Renderer::new(
-            audio,
-            48_000.0,
-            2,
-            (0, 1),
-            None,
-            FilterOversampling::Off,
-            FilterType::default(),
-        )
-        .unwrap();
-        let mut output = [0.0_f32; 96];
-
-        renderer.render(&mut output);
-        bridge.view.drain_feedback();
-        assert!(bridge.view.drain_audio_blocks().is_empty());
-
-        bridge.control.set_analysis_enabled(true);
-        renderer.render(&mut output);
-        bridge.view.drain_feedback();
-        assert_eq!(bridge.view.drain_audio_blocks().len(), 1);
     }
 
     #[test]
@@ -1777,73 +1652,27 @@ mod tests {
     }
 
     #[test]
-    fn renderer_chunks_callbacks_larger_than_max_audio_buf() {
-        let (audio, bridge) = crate::engine::create_synth_engine_bridge(16);
-        let mut renderer = Renderer::new(
-            audio,
-            48_000.0,
-            2,
-            (0, 1),
-            None,
-            FilterOversampling::Off,
-            FilterType::default(),
-        )
-        .unwrap();
-        bridge.control.set_analysis_enabled(true);
-
-        let frames = engine::MAX_AUDIO_BUF + 200;
-        let mut output = vec![0.0_f32; frames * 2];
-        for (i, frame) in output.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-            let sample = (i as f32) * 0.001;
-            frame[0] = sample;
-            frame[1] = -sample;
-        }
-
-        // Render overwrites with silence/synth; just check block count and total frames.
-        renderer.render(&mut output);
-        bridge.view.drain_feedback();
-        let blocks = bridge.view.drain_audio_blocks();
-        assert_eq!(blocks.len(), 2);
-        let total: usize = blocks.iter().map(|b| b.len as usize).sum();
-        assert_eq!(total, frames);
-        assert_eq!(blocks[0].len as usize, engine::MAX_AUDIO_BUF);
-        assert_eq!(blocks[1].len as usize, 200);
-        assert_eq!(blocks[0].start_frame, 0);
-        assert_eq!(blocks[1].start_frame, engine::MAX_AUDIO_BUF as u64);
-    }
-
-    #[test]
     fn analysis_chunks_preserve_samples_and_positions_across_boundary() {
-        let (mut audio, bridge) = crate::engine::create_synth_engine_bridge(16);
-        let frames = engine::MAX_AUDIO_BUF + 2;
+        let frames = MAX_AUDIO_BUF + 2;
+        let mut blocks = Vec::new();
         let mut output = Vec::with_capacity(frames * 2);
         for frame in 0..frames {
             output.extend_from_slice(&[frame as f32, -(frame as f32)]);
         }
 
-        capture_analysis_chunks(
-            &mut output,
-            None,
-            2,
-            frames,
-            false,
-            50_000,
-            &mut audio.feedback,
-        );
+        capture_analysis_chunks(&mut output, None, 2, frames, false, 50_000, |block| {
+            blocks.push(block)
+        });
 
-        let blocks = bridge.view.drain_audio_blocks();
         assert_eq!(blocks.len(), 2);
         assert_eq!(blocks[0].start_frame, 50_000);
-        assert_eq!(blocks[1].start_frame, 50_000 + engine::MAX_AUDIO_BUF as u64);
+        assert_eq!(blocks[1].start_frame, 50_000 + MAX_AUDIO_BUF as u64);
         assert_eq!(
-            blocks[0].output_left[engine::MAX_AUDIO_BUF - 1],
-            (engine::MAX_AUDIO_BUF - 1) as f32
+            blocks[0].output_left[MAX_AUDIO_BUF - 1],
+            (MAX_AUDIO_BUF - 1) as f32
         );
-        assert_eq!(blocks[1].output_left[0], engine::MAX_AUDIO_BUF as f32);
-        assert_eq!(
-            blocks[1].output_right[1],
-            -((engine::MAX_AUDIO_BUF + 1) as f32)
-        );
+        assert_eq!(blocks[1].output_left[0], MAX_AUDIO_BUF as f32);
+        assert_eq!(blocks[1].output_right[1], -((MAX_AUDIO_BUF + 1) as f32));
     }
 
     fn captured(data: &[f32], in_channels: usize, pair: u16, out_channels: usize) -> Vec<f32> {

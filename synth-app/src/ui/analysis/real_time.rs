@@ -4,7 +4,7 @@ use eframe::egui;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    engine::AudioBlock,
+    audio::AudioBlock,
     ui::analysis::{
         oscilloscope::{self, OscilloscopeState, OscilloscopeViewConfig},
         spectrum_analyzer::{self, FftState, FftViewConfig},

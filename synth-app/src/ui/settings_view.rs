@@ -11,45 +11,18 @@ use synth_core::{
 use synth_prophet::rev2::SourceEngineKind;
 
 use crate::{
-    audio::{self, AppliedAudioConfig, AudioConfig, AudioManager},
+    audio::{self, AppliedAudioConfig},
+    audio_render::{AudioConfig, AudioManager, EngineOptions},
     engine::SynthEngineControl,
     mcp::{
         MAX_RENDER_SECONDS_LIMIT, MIN_PORT, McpServerManager, McpSettings, McpStatus,
         generate_token,
     },
-    midi,
+    midi::{
+        self,
+        ports::{self, MidiInputEntry},
+    },
 };
-
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct MidiInputEntry {
-    pub port: String,
-    #[serde(default = "default_true")]
-    pub control: bool,
-    #[serde(default = "default_true")]
-    pub patches: bool,
-    #[serde(default)]
-    pub forward: bool,
-    /// MIDI channel to listen on, from 0 for channel 1 to 15 for channel 16.
-    /// `None` listens on all channels.
-    #[serde(default)]
-    pub channel: Option<u8>,
-}
-
-impl MidiInputEntry {
-    pub fn new(port: impl Into<String>) -> Self {
-        Self {
-            port: port.into(),
-            control: true,
-            patches: true,
-            forward: false,
-            channel: None,
-        }
-    }
-}
 
 /// Number of MIDI channels.
 const MIDI_CHANNELS: u8 = 16;
@@ -131,8 +104,10 @@ impl Settings {
             input_device: self.audio_input.clone(),
             input_pair: self.input_pair(),
             sample_rate: self.sample_rate,
-            filter_oversampling: self.filter_oversampling,
-            filter_type,
+            options: EngineOptions {
+                filter_oversampling: self.filter_oversampling,
+                filter_type,
+            },
         }
     }
 
@@ -288,8 +263,8 @@ pub fn show(
     let previous_clock_mode = settings.midi_clock_mode;
     let previous_clock_source = settings.midi_clock_source.clone();
     let previous_output_clock_mode = settings.midi_output_clock_mode;
-    let midi_input_ports = midi::list_input_ports();
-    let midi_output_ports = midi::list_output_ports();
+    let midi_input_ports = ports::list_input_ports();
+    let midi_output_ports = ports::list_output_ports();
     midi_inputs.refresh_available_ports();
     control.midi_output().refresh_available_ports();
     let audio_devices = audio::list_output_devices();
@@ -421,7 +396,7 @@ fn midi_settings_panel(
                     .iter()
                     .map(|entry| entry.port.clone())
                     .collect();
-                let merged_inputs = midi::merged_port_list(midi_input_ports, &configured_inputs);
+                let merged_inputs = ports::merged_port_list(midi_input_ports, &configured_inputs);
 
                 settings_column(
                     ui,
@@ -440,7 +415,7 @@ fn midi_settings_panel(
                                 settings.midi_clock_source.as_deref() == Some(port.as_str());
                             let unavailable = selected
                                 && midi_inputs.connection_state(port)
-                                    != midi::PortConnectionState::Connected;
+                                    != ports::PortConnectionState::Connected;
                             let mut clock_change = None;
 
                             ui.horizontal(|ui| {
@@ -511,7 +486,8 @@ fn midi_settings_panel(
                     .iter()
                     .cloned()
                     .collect::<Vec<_>>();
-                let merged_outputs = midi::merged_port_list(midi_output_ports, &configured_outputs);
+                let merged_outputs =
+                    ports::merged_port_list(midi_output_ports, &configured_outputs);
 
                 settings_column(
                     ui,
@@ -528,7 +504,7 @@ fn midi_settings_panel(
                                 settings.midi_output_port.as_deref() == Some(port.as_str());
                             let unavailable = selected
                                 && control.midi_output().connection_state()
-                                    != midi::PortConnectionState::Connected;
+                                    != ports::PortConnectionState::Connected;
 
                             let label = if unavailable {
                                 egui::RichText::new(port).color(UNAVAILABLE_PORT_COLOR)
@@ -939,7 +915,7 @@ fn device_column(
 
 fn output_device_list(ui: &mut egui::Ui, settings: &mut Settings, output_devices: &[String]) {
     let configured_outputs = settings.audio_device.iter().cloned().collect::<Vec<_>>();
-    let merged_outputs = midi::merged_port_list(output_devices, &configured_outputs);
+    let merged_outputs = ports::merged_port_list(output_devices, &configured_outputs);
     if merged_outputs.is_empty() {
         ui.label("No audio output devices detected.");
     }
@@ -959,7 +935,7 @@ fn output_device_list(ui: &mut egui::Ui, settings: &mut Settings, output_devices
 
 fn input_device_list(ui: &mut egui::Ui, settings: &mut Settings, input_devices: &[String]) {
     let configured_inputs = settings.audio_input.iter().cloned().collect::<Vec<_>>();
-    let merged_inputs = midi::merged_port_list(input_devices, &configured_inputs);
+    let merged_inputs = ports::merged_port_list(input_devices, &configured_inputs);
     if merged_inputs.is_empty() {
         ui.label("No audio input devices detected.");
     }
