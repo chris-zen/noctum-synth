@@ -32,16 +32,29 @@ pub const FILTER_TYPE: FilterType = FilterType::StateVariable;
 #[cfg(feature = "filter-pass-through")]
 pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
-#[cfg(all(feature = "voice-packs-2", feature = "voice-packs-3"))]
-compile_error!("enable at most one voice-packs feature: voice-packs-2 or voice-packs-3");
+#[cfg(any(
+    all(feature = "voice-packs-2", feature = "voice-packs-3"),
+    all(feature = "voice-packs-2", feature = "voice-packs-6"),
+    all(feature = "voice-packs-3", feature = "voice-packs-6")
+))]
+compile_error!(
+    "enable at most one voice-packs feature: voice-packs-2, voice-packs-3 or voice-packs-6"
+);
 
 /// Voice blocks in the engine (`SynthEngineWithMemory`'s `PACKS`). With
 /// `voice-block-1` each block is one voice, so this is the polyphony.
+/// `voice-packs-6` is the Micro 6 study (plans/micro-6/RESULTS.md).
+#[cfg(feature = "voice-packs-6")]
+pub const VOICE_PACKS: usize = 6;
 #[cfg(feature = "voice-packs-3")]
 pub const VOICE_PACKS: usize = 3;
 #[cfg(feature = "voice-packs-2")]
 pub const VOICE_PACKS: usize = 2;
-#[cfg(not(any(feature = "voice-packs-2", feature = "voice-packs-3")))]
+#[cfg(not(any(
+    feature = "voice-packs-2",
+    feature = "voice-packs-3",
+    feature = "voice-packs-6"
+)))]
 pub const VOICE_PACKS: usize = 1;
 
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
@@ -77,3 +90,9 @@ pub const CONTROL_DIVISOR: u32 = 32;
     feature = "downsampling-4-3"
 )))]
 pub const CONTROL_DIVISOR: u32 = 2;
+
+/// Notes the benches hold: the chord of the model's voice count.
+#[cfg(feature = "bench-six-notes")]
+pub const BENCH_NOTES: [u8; 6] = [60, 64, 67, 72, 76, 79];
+#[cfg(not(feature = "bench-six-notes"))]
+pub const BENCH_NOTES: [u8; 4] = [60, 64, 67, 72];

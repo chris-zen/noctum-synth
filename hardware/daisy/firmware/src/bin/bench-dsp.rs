@@ -62,6 +62,7 @@ fn main() -> ! {
         BLOCK_CYCLE_BUDGET,
         !icache_off
     );
+    defmt::info!("engine_bytes={} packs={}", core::mem::size_of::<HardwareSynth>(), noctum_micro::model::VOICE_PACKS);
     defmt::info!("initializing Daisy DSP benchmark");
 
     let mut core = cortex_m::Peripherals::take().expect("Cortex-M peripherals already initialized");
@@ -596,7 +597,7 @@ fn measure_uninstrumented(
 }
 
 fn configure_four_notes(engine: &mut HardwareSynth) {
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 }
@@ -677,7 +678,7 @@ fn configure_active_glide(engine: &mut HardwareSynth) {
 
     engine.note_on(48, 1.0);
     engine.all_notes_off();
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 }

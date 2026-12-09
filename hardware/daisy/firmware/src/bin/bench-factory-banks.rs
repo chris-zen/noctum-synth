@@ -118,7 +118,7 @@ fn bench_program(
     engine.set_filter_type(FILTER_TYPE);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
     engine.set_control_divisor(control_divisor());
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 
@@ -157,7 +157,7 @@ fn bench_program(
     );
 
     engine.all_notes_off();
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         assert!(
             controls
                 .try_send(ControlMessage::NoteOn {
@@ -280,7 +280,7 @@ fn bench_program(
     assert_eq!(selected_status.rendered_mask, 0b10);
 
     engine.all_notes_off();
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         assert!(
             controls
                 .try_send(ControlMessage::NoteOn {
@@ -674,7 +674,7 @@ impl AdaptiveBudgetSummary {
         });
 
         let controls = ControlQueue::new();
-        for note in [60, 64, 67, 72] {
+        for note in noctum_micro::model::BENCH_NOTES {
             assert!(
                 controls
                     .try_send(ControlMessage::NoteOn {
