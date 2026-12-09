@@ -7,8 +7,8 @@ and an effect per layer. It is an original implementation, not a clone.
 
 Noctum is available in different hardware [models](products/overview.md), each
 running the same sound engine and sharing the same patch format and MIDI
-protocol. Currently shipping: **Micro 4**, a four-voice instrument on the Daisy
-Seed 1.1.
+protocol. Currently shipping: **Micro 4** (four voices) and **Micro 1** (one voice),
+both on the Daisy Seed 1.1.
 
 ## What it sounds like
 
