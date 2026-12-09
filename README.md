@@ -26,7 +26,8 @@ voice counts and form factors, one shared engine.
 ## Project structure
 
 - `synth-research` — oscillator experiments, ideal reference, and comparison metrics; depends on core
-- `synth-core` — portable `#![no_std]` DSP & Synth library: generic parts (DSP, effects, arpeggiator) and the Prophet Rev2 instrument (`prophet_rev2`: voice engine, patch, MIDI codec)
+- `synth-core` — portable `#![no_std]` library of generic parts (DSP, effects, arpeggiator, voice layout); names no instrument
+- `synth-prophet` — the Prophet instruments on top of `synth-core`: the Rev2 (`rev2`: voice engine, patch, MIDI codec, sequencers) and the Prophet '08 program importer
 - `synth-app` — desktop development harness
 - `synth-tools` — host-side perf, measurement, and measured-bank tooling
 - `synth-capture` — host-only MIDI/audio capture and cycle extraction for external synth references
@@ -81,7 +82,7 @@ mdbook serve docs
 
 ```bash
 RUST_MIN_STACK=16777216 cargo test --workspace
-cargo doc --no-deps --open -p synth-core
+cargo doc --no-deps --open -p synth-core -p synth-prophet
 cargo run --release -p synth-tools --bin voice_block_perf
 cargo run --release -p synth-tools --bin filter_perf
 cargo deny check advisories bans licenses sources
@@ -92,11 +93,11 @@ External synth reference capture (`synth-capture`) docs and CLI:
 End-to-end oscillator characterisation (capture → extract → measured bank):
 [`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md).
 
-Some `synth-core` integration tests build large `SynthEngine` values on the
+Some `synth-prophet` integration tests build large `SynthEngine` values on the
 stack. Set `RUST_MIN_STACK` to at least **16 MiB** (`16777216`):
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test -p synth-core --tests
+RUST_MIN_STACK=16777216 cargo test -p synth-prophet --tests
 ```
 
 ## License

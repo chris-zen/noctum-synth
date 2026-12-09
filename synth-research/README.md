@@ -6,8 +6,13 @@ The library remains `no_std`; host CLIs stay in `synth-tools`.
 Dependency direction:
 
 ```text
-synth-app ───────────────────────► synth-core
+synth-app ───────────────────────► synth-prophet ─► synth-core
 synth-tools ─► synth-research ────► synth-core
+```
+
+(`synth-research` uses `synth-prophet` in its tests only.)
+
+```text
 ```
 
 `synth-core` must never depend on this crate, including optional or development

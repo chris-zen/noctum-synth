@@ -4,7 +4,8 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 
 | Path | Role |
 | --- | --- |
-| [`synth-core/`](synth-core/) | `#![no_std]` DSP library: generic parts plus one module per instrument ([`prophet_rev2`](synth-core/src/prophet_rev2/)) |
+| [`synth-core/`](synth-core/) | `#![no_std]` DSP library: generic parts only; names no instrument |
+| [`synth-prophet/`](synth-prophet/) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2/), [`prophet_08`](synth-prophet/src/prophet_08/), [`program`](synth-prophet/src/program.rs) |
 | [`synth-app/`](synth-app/) | Desktop harness |
 | [`synth-tools/`](synth-tools/) | Host-only binaries |
 | [`synth-capture/`](synth-capture/) | Host MIDI/audio capture + extraction |
@@ -14,16 +15,16 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 
 Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules/) (do not restate here).
 
-`synth-core` stays `no_std`. Host tooling → `synth-tools` only.
+`synth-core` and `synth-prophet` stay `no_std`. Host tooling → `synth-tools` only.
 
-In `synth-core`, generic code never names an instrument module; instrument code goes under the module named after its front panel. See [`synth-core/README.md`](synth-core/README.md#overview).
+`synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/instruments.md`](docs/src/sdk/instruments.md).
 
 ## Commands & docs
 
 - Before measuring or comparing DSP performance, read [the performance measurement guide](hardware/daisy/firmware/PERFORMANCE.md): timing scopes, feature flags, counter ownership, and production versus profiling builds.
 - Harness, workspace tests (`RUST_MIN_STACK`), tooling entrypoints: [`README.md` § Development](README.md#development), [`README.md` § Running](README.md#running-the-development-harness)
 - Oscillator characterisation (capture → extract → measured bank): [`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md)
-- Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks)
+- Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`synth-prophet/README.md` § Tests](synth-prophet/README.md#tests-and-benchmarks)
 - Tool catalog & per-bin CLI: [`synth-tools/README.md`](synth-tools/README.md)
 - Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts/)
 - mdBook: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs/)

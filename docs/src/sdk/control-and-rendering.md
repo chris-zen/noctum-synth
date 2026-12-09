@@ -2,7 +2,7 @@
 
 This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
 `ControlMessage`, `ParamId`, `Patch` and the other types named here are in
-`synth_core::prophet_rev2` unless a module is given.
+`synth_prophet::rev2` unless a module is given.
 
 Keep ownership of `SynthEngine` and all calls that mutate or render it on one
 audio-processing context. Other threads should pass control events to that
@@ -50,7 +50,7 @@ so it remains `no_std` and independent of a platform timer.
 ## Parameter values
 
 `ParamId` is a compact host address space. Its metadata lives in the
-`prophet_rev2::param_spec` module so hosts don't have to restate it:
+`rev2::param_spec` module so hosts don't have to restate it:
 
 - `ParamId::ALL` lists every parameter in declaration order.
 - `ParamId::spec()` returns a `ParamSpec` with:
@@ -69,7 +69,7 @@ Text protocols and agents (such as the synth-app MCP server) address
 parameters by key. The `LayerPatch` conversion helpers stay the authoritative
 mapping from stored typed values to message values.
 
-The shared `prophet_rev2::midi` module translates Sequential Rev2 CC and NRPN messages
+The `rev2::midi` module translates Sequential Rev2 CC and NRPN messages
 to this host address space, encodes parameter changes back to NRPN sequences,
 maps global clock mode NRPN 4099, and converts Program Edit Buffer SysEx
 messages to and from `Patch`. SysEx packing and layer-address conversion remain
@@ -93,8 +93,8 @@ so Layer B, mode, and split point are not lost.
 
 ```rust,ignore
 fn render_callback(
-    engine: &mut synth_core::prophet_rev2::SynthEngine,
-    pending: impl Iterator<Item = synth_core::prophet_rev2::ControlMessage>,
+    engine: &mut synth_prophet::rev2::SynthEngine,
+    pending: impl Iterator<Item = synth_prophet::rev2::ControlMessage>,
     output: &mut [f32],
     channels: usize,
 ) {

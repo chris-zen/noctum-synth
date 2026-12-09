@@ -1,24 +1,25 @@
 # SDK: Getting Started
 
-`synth-core` is the portable Rust sound-engine library. It is `#![no_std]` and
-keeps DSP, patch state, voice allocation, modulation, and rendering independent
+`synth-core` and `synth-prophet` are the portable Rust sound-engine libraries.
+They are `#![no_std]` and keep DSP, patch state, voice allocation, modulation, and rendering independent
 of desktop UI, device enumeration, file storage, or MIDI backends. A host can
 therefore use it in a desktop app, plugin wrapper, embedded runtime, or other
 audio environment.
 
-The crate holds shared parts (maths, DSP, effects) and one instrument, the
-Prophet Rev2, in the `prophet_rev2` module. Everything a host needs to play it
-is exported from that module; see
-[Instruments and Shared Parts](instruments.md) for the split.
+`synth-core` holds the shared parts (maths, DSP, effects) and no instrument.
+`synth-prophet` holds the Prophet Rev2, in its `rev2` module. Everything a host
+needs to play it is exported from that module; see
+[Instruments and Shared Parts](instruments.md) for the split. A host depends on
+`synth-prophet` and chooses the build shape through its features.
 
-The host-facing entry point is `prophet_rev2::SynthEngine`. Construct it at the
+The host-facing entry point is `synth_prophet::rev2::SynthEngine`. Construct it at the
 audio sample rate, submit control messages, and render into a buffer from the
 audio thread.
 
 ## Minimal host
 
 ```rust,ignore
-use synth_core::prophet_rev2::{FilterParam, ParamId, SynthEngine};
+use synth_prophet::rev2::{FilterParam, ParamId, SynthEngine};
 
 let mut engine = SynthEngine::new(48_000.0);
 engine.set_param(ParamId::Filter(FilterParam::Cutoff), 4_000.0);
@@ -35,7 +36,7 @@ whose length is a whole number of frames; any incomplete tail is ignored.
 
 ## Main SDK types
 
-All of these are in `synth_core::prophet_rev2`, except `FilterOversampling`,
+All of these are in `synth_prophet::rev2`, except `FilterOversampling`,
 which is in `synth_core::dsp`.
 
 | Type | Role |
@@ -54,7 +55,7 @@ which is in `synth_core::dsp`.
 use targeted control messages for live edits:
 
 ```rust,ignore
-use synth_core::prophet_rev2::{
+use synth_prophet::rev2::{
     ControlMessage, FilterParam, LayerId, LayerTarget, ParamId, Patch, SynthEngine,
 };
 

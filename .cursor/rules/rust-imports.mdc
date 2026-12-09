@@ -26,9 +26,10 @@ use heapless::Vec;
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
-use synth_core::{
+use synth_core::dsp::MIN_LFO_RATE_HZ;
+use synth_prophet::{
     prophet_08::midi::{PROGRAM_DATA_SYSEX_LEN, decode},
-    prophet_rev2::{
+    rev2::{
         LayerPatch,
         patch_storage::{PATCH_RECORD_SIZE, PatchRecord},
         units::unpack_program_data,
@@ -36,13 +37,12 @@ use synth_core::{
 };
 
 use crate::{
-    dsp::MIN_LFO_RATE_HZ,
     prophet_08::midi::{
         decode,
         layer::{Layer, LayerA},
         map::{MidiUpdate, map_nrpn},
     },
-    prophet_rev2::{ControlMessage, ParamId, midi::SysexError},
+    rev2::{ControlMessage, ParamId, midi::SysexError},
 };
 ```
 

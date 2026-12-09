@@ -4,11 +4,11 @@ This page describes implementation ownership and data flow. It is intentionally
 separate from the Synthesizer guide, where the same signal path is explained in
 musical terms.
 
-The engine described here is the Prophet Rev2 in `synth_core::prophet_rev2`:
+The engine described here is the Prophet Rev2 in `synth_prophet::rev2`:
 `SynthEngine`, `LayerEngine`, `VoicePool`, `VoiceBlock`, `VoiceDriver` and the
 shaper types all live there. The voice-block size (`VOICES_PER_BLOCK`,
 `BLOCK_REGISTERS`), the DSP it runs and `RenderContext` are shared parts
-outside the instrument module; see
+in `synth-core`, outside the instrument crate; see
 [Instruments and Shared Parts](instruments.md).
 
 `SynthEngine` owns the physical `VoicePool`, effects memory, MIDI clock, rate

@@ -1,6 +1,6 @@
 # synth-rpi
 
-Userspace Noctum Mini frontend: `synth-core` over ALSA (USB UAC2 gadget playback +
+Userspace Noctum Mini frontend: `synth-prophet` (on `synth-core`) over ALSA (USB UAC2 gadget playback +
 raw MIDI).
 
 Built into Buildroot images via `external/package/synth`. Cross-compilation uses
@@ -25,7 +25,7 @@ cd hardware/rpi
 
 ## Build features
 
-| Cargo feature | Used for | `synth-core` flags / voices |
+| Cargo feature | Used for | `synth-prophet` flags / voices |
 | --- | --- | --- |
 | `perf-zero2` (default) | Pi Zero 2 W | same as `perf-zero`; 16 voices / 2 layers |
 | `perf-rpi3` | Pi 3 | as `perf-zero2` with `filter-ota-cascade`, the full Analog OTA Cascade |
@@ -36,14 +36,14 @@ Buildroot takes the feature set from `BR2_PACKAGE_SYNTH_FEATURES`, which default
 
 ## Fast iteration
 
-1. Edit firmware / `synth-core`.
+1. Edit firmware / `synth-core` / `synth-prophet`.
 2. One-time: `make -C hardware/rpi sdk-extract PLATFORM=zero2-dev`
 3. `make -C hardware/rpi deploy PLATFORM=zero2-dev HOST=192.168.42.1`
 4. Service restarts; no full image rebuild.
 
 ## On-device DSP benches
 
-Offline (no ALSA) timing of `synth-core` against the ALSA period budget
+Offline (no ALSA) timing of the engine against the ALSA period budget
 (`SYNTH_PERIOD_FRAMES`, default 512 → ~10.67 ms). Uses the same
 `RenderProfiler` instrumentation as Daisy; RPi measures wall-clock nanoseconds.
 

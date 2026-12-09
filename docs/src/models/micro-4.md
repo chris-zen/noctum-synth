@@ -83,5 +83,5 @@ An onboard user LED indicates MIDI activity (dim pulse) and audio overruns
 ## Compatibility
 
 Complete programs are interchangeable with the desktop application and all
-other Noctum models. The Micro 4 uses the same `synth-core` program model and
+other Noctum models. The Micro 4 uses the same `synth-prophet` program model and
 Rev2/P08 codecs while constraining playback to one selected layer.

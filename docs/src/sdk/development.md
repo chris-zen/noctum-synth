@@ -1,7 +1,8 @@
 # SDK: Development Workflow
 
-The workspace is built around `synth-core`, the portable DSP library, and
-`synth-app`, the desktop harness, with host tooling in `synth-tools`,
+The workspace is built around `synth-core`, the portable DSP library,
+`synth-prophet`, the Prophet instruments built on it, and `synth-app`, the
+desktop harness, with host tooling in `synth-tools`,
 `synth-capture` and `synth-research`. Rust API reference material is generated separately from
 this narrative book.
 
@@ -30,7 +31,7 @@ RUST_MIN_STACK=16777216 cargo test --workspace
 Generate Rust API documentation:
 
 ```bash
-cargo doc --no-deps -p synth-core
+cargo doc --no-deps -p synth-core -p synth-prophet
 ```
 
 Run the development harness:
