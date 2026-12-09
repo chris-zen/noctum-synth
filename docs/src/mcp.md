@@ -168,7 +168,7 @@ They cover:
   notes, and the gated sequencer's values, pitch scale, Slew and modes;
 - **init patch** values, and how to read a **render**.
 
-The numbers that `synth-core` exports are read from it. The others restate
+The numbers that the engine crates (`synth-core`, `synth-prophet`) export are read from them. The others restate
 private constants of the DSP code and are checked by tests in `synth-desktop-prophet-rev2`.
 
 ## Render feedback

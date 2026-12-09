@@ -42,6 +42,9 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 | Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2` |
 | Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2` |
 
+The `engine-*` features are `synth-prophet` features; the firmware forwards
+them (`engine-analog-rev2` is `synth-prophet/engine-analog-rev2`).
+
 | Feature | Effect |
 | --- | --- |
 | `fast-math` | Uses scalar `micromath` operations for the Cortex-M7 (default) |

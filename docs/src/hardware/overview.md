@@ -15,9 +15,10 @@ each model — voice count, sample rate, physical I/O — are documented in the
 
 ## Shared architecture
 
-Every platform runs `synth-core` through the same control protocol — `ControlMessage`
-events fed to `SynthEngine` from an audio interrupt or callback. The library
-is `#![no_std]` and does not depend on platform timers, USB stacks, or audio
+Every platform runs the same instrument crate, `synth-prophet` (built on `synth-core`),
+through the same control protocol — `ControlMessage`
+events fed to `SynthEngine` from an audio interrupt or callback. The libraries
+are `#![no_std]` and does not depend on platform timers, USB stacks, or audio
 drivers. See the [SDK](../sdk/getting-started.md) for the host contract.
 
 Platform-specific build and flashing guides:

@@ -39,5 +39,5 @@ protocol](appendix/midi-spec.md).
 | [Synthesizer](synthesizer/overview.md) | Learning the instrument's capabilities and sound |
 | [Hardware](hardware/overview.md) | Building, flashing, and debugging firmware |
 | [Application](application.md) | Running the desktop development harness |
-| [SDK](sdk/getting-started.md) | Embedding `synth-core` in a host or working on the DSP |
+| [SDK](sdk/getting-started.md) | Embedding `synth-prophet` (built on `synth-core`) in a host or working on the DSP |
 | [Appendix](appendix/midi-spec.md) | MIDI protocol, SysEx, and factory-presset import |

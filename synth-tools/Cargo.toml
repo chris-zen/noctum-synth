@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Host-side perf, measurement, and measured-bank tooling for synth-core"
+description = "Host-side perf, measurement, and measured-bank tooling for synth-core and synth-prophet"
 
 [features]
 sequencer-benchmark = ["synth-prophet/sequencer-benchmark"]
