@@ -195,12 +195,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-prophet"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "serde",
+ "synth-core",
+]
+
+[[package]]
 name = "synth-rpi"
 version = "0.1.0"
 dependencies = [
  "alsa",
  "libc",
  "synth-core",
+ "synth-prophet",
  "wmidi",
 ]
 

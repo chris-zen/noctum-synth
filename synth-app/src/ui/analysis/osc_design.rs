@@ -6,8 +6,8 @@ use std::f32::consts::TAU;
 use synth_core::{
     MeasuredBankId, MeasuredSupportStatus,
     dsp::{BandlimitingMethod, Waveform},
-    prophet_rev2::{OscillatorPreview, SourceEngineKind},
 };
+use synth_prophet::rev2::{OscillatorPreview, SourceEngineKind};
 
 use crate::{
     note_name::NoteNaming,

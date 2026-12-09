@@ -2,7 +2,7 @@
 //!
 //! `describe_synth` returns [`semantics`]; the long form is
 //! [`SEMANTICS_GUIDE`], served as the `synth://guide/semantics` resource.
-//! Numbers come from `synth-core` where it exports them. The rest restate
+//! Numbers come from `synth-prophet` where it exports them. The rest restate
 //! private constants of the DSP code and name the file they come from, so a
 //! change there has one place to update here.
 
@@ -11,13 +11,13 @@ use serde_json::{Value, json};
 use synth_core::{
     EffectType,
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, filter::SELF_OSC_RESONANCE_START},
-    prophet_rev2::{
-        EffectParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam, LfoParam,
-        LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
-        SequencerParam,
-        sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
-        units::{LFO_OSC_FREQ_SEMITONES_AT_FULL, MATRIX_OSC_FREQ_SEMITONES_AT_FULL},
-    },
+};
+use synth_prophet::rev2::{
+    EffectParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam, LfoParam, LfoSlot,
+    LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
+    SequencerParam,
+    sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
+    units::{LFO_OSC_FREQ_SEMITONES_AT_FULL, MATRIX_OSC_FREQ_SEMITONES_AT_FULL},
 };
 
 use crate::mcp::{notes::note_name, params::display_value};
@@ -29,16 +29,16 @@ pub const SEMANTICS_GUIDE: &str = include_str!("semantics_guide.md");
 pub const SEMANTICS_URI: &str = "synth://guide/semantics";
 
 /// Filter-cutoff modulation at full depth, in semitones
-/// (`LFO_CUTOFF_DEPTH_SEMITONES` in `synth-core/src/voice/mod.rs`).
+/// (`LFO_CUTOFF_DEPTH_SEMITONES` in `synth-prophet/src/rev2/voice/mod.rs`).
 const CUTOFF_SEMITONES_AT_FULL: f32 = 127.0;
 /// Envelope-time modulation at full depth, in Rev2 raw steps
-/// (`PARAM_ENVELOPE_TIME_RAW_DEPTH` in `synth-core/src/voice/param_mod.rs`).
+/// (`PARAM_ENVELOPE_TIME_RAW_DEPTH` in `synth-prophet/src/rev2/voice/param_mod.rs`).
 const ENVELOPE_TIME_RAW_STEPS_AT_FULL: u8 = 127;
 /// LFO-rate modulation at full depth, in octaves
-/// (`LFO_RATE_MOD_OCTAVES` in `synth-core/src/voice/mod.rs`).
+/// (`LFO_RATE_MOD_OCTAVES` in `synth-prophet/src/rev2/voice/mod.rs`).
 const LFO_RATE_OCTAVES_AT_FULL: u8 = 4;
 /// Semitones one gated step adds to a pitch destination
-/// (`GatedDirect` in `synth-core/src/voice/modulation.rs`).
+/// (`GatedDirect` in `synth-prophet/src/rev2/voice/modulation.rs`).
 const GATED_PITCH_SEMITONES_PER_STEP: f32 = 0.5;
 /// Largest gated step value.
 const GATED_VALUE_MAX: u8 = 125;
@@ -648,7 +648,7 @@ fn round3(value: f32) -> f64 {
 mod tests {
     use serde_json::Value;
 
-    use synth_core::prophet_rev2::{ModDestination, ModSource};
+    use synth_prophet::rev2::{ModDestination, ModSource};
 
     use crate::mcp::semantics::{SEMANTICS_GUIDE, SEMANTICS_VERSION, semantics};
 

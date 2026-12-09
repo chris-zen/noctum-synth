@@ -13,10 +13,10 @@ use tokio::sync::oneshot;
 use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-    prophet_rev2::{
-        LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamGroup, ParamId, Patch,
-        SourceEngineKind,
-    },
+};
+use synth_prophet::rev2::{
+    LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamGroup, ParamId, Patch,
+    SourceEngineKind,
 };
 
 use crate::mcp::sequence::SequenceEdit;

@@ -9,11 +9,11 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-    midi::{
-        clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
-        program::ProgramData,
-    },
-    prophet_rev2::{
+    midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+};
+use synth_prophet::{
+    program::ProgramData,
+    rev2::{
         ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerPlaybackStatus,
         LayerTarget, ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch,
         SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SourceEngineKind,
@@ -971,7 +971,7 @@ pub fn rebind_audio_channels(bridge: &SynthEngineBridge) -> SynthEngineAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use synth_core::prophet_rev2::{FilterParam, LayerPatch};
+    use synth_prophet::rev2::{FilterParam, LayerPatch};
 
     #[test]
     fn analysis_capture_flag_survives_audio_channel_rebind() {
@@ -1222,9 +1222,9 @@ mod tests {
     #[test]
     fn semantic_poly_event_is_one_atomic_audio_command() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let value = synth_core::prophet_rev2::PolyLaneStep {
-            note: synth_core::prophet_rev2::PolyNote::Tie,
-            velocity: synth_core::prophet_rev2::PolyVelocity::Velocity(127),
+        let value = synth_prophet::rev2::PolyLaneStep {
+            note: synth_prophet::rev2::PolyNote::Tie,
+            velocity: synth_prophet::rev2::PolyVelocity::Velocity(127),
         };
         bridge.control.set_sequence(
             LayerTarget::Explicit(LayerId::A),

@@ -3,8 +3,8 @@ use std::hint::black_box;
 use std::io::{self, Write};
 use std::time::Instant;
 
-use synth_core::profiling::RenderStage;
-use synth_core::{VOICE_PACKS, prophet_rev2::SynthEngineWithMemory};
+use synth_core::{VOICE_PACKS, profiling::RenderStage};
+use synth_prophet::rev2::SynthEngineWithMemory;
 
 use crate::profiling::{AudioProfiler, Snapshot};
 

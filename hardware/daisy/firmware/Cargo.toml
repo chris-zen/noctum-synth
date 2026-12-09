@@ -9,23 +9,23 @@ rust-version.workspace = true
 
 [features]
 default = ["fast-math", "wide-4", "voice-block-4", "downsampling", "filter-ota-lite", "engine-analog-rev2"]
-audio-profiling = ["diagnostics", "synth-core/profiling"]
+audio-profiling = ["diagnostics", "synth-prophet/profiling"]
 diagnostics = []
-fast-math = ["synth-core/fast-math"]
-wide-4 = ["synth-core/wide-4"]
-wide-1 = ["synth-core/wide-1"]
-voice-block-4 = ["synth-core/voice-block-4"]
-voice-block-1 = ["synth-core/voice-block-1"]
-downsampling = ["synth-core/downsampling"]
-filter-cascaded-svf = ["synth-core/filter-cascaded-svf"]
-filter-ota-cascade = ["synth-core/filter-ota-cascade"]
-filter-ota-lite = ["synth-core/filter-ota-lite"]
-filter-transistor-ladder = ["synth-core/filter-transistor-ladder"]
-filter-state-variable = ["synth-core/filter-state-variable"]
-filter-pass-through = ["synth-core/filter-pass-through"]
+fast-math = ["synth-prophet/fast-math"]
+wide-4 = ["synth-prophet/wide-4"]
+wide-1 = ["synth-prophet/wide-1"]
+voice-block-4 = ["synth-prophet/voice-block-4"]
+voice-block-1 = ["synth-prophet/voice-block-1"]
+downsampling = ["synth-prophet/downsampling"]
+filter-cascaded-svf = ["synth-prophet/filter-cascaded-svf"]
+filter-ota-cascade = ["synth-prophet/filter-ota-cascade"]
+filter-ota-lite = ["synth-prophet/filter-ota-lite"]
+filter-transistor-ladder = ["synth-prophet/filter-transistor-ladder"]
+filter-state-variable = ["synth-prophet/filter-state-variable"]
+filter-pass-through = ["synth-prophet/filter-pass-through"]
 voice-packs-2 = []
-oscillator-polyblep = ["synth-core/oscillator-polyblep"]
-engine-analog-rev2 = ["synth-core/engine-analog-rev2"]
+oscillator-polyblep = ["synth-prophet/oscillator-polyblep"]
+engine-analog-rev2 = ["synth-prophet/engine-analog-rev2"]
 usb-audio-test-tone = []
 usb-audio-raw-test = []
 bench-factory-banks = ["dep:tools-micro"]
@@ -34,6 +34,7 @@ bench-factory-banks = ["dep:tools-micro"]
 embassy-sync.workspace = true
 heapless = "0.9"
 synth-core.workspace = true
+synth-prophet.workspace = true
 wmidi.workspace = true
 tools-micro = { path = "tools-micro", optional = true }
 

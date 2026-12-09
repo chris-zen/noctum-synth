@@ -1,14 +1,12 @@
 use eframe::egui;
 
-use synth_core::{
-    dsp::envelope::{
-        DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS,
-        DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
-    },
-    prophet_rev2::{
-        AuxEnvParam, EnvId, EnvParam, LayerPatch, ModDestination, ParamId,
-        units::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
-    },
+use synth_core::dsp::envelope::{
+    DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS, DEFAULT_SUSTAIN_LEVEL,
+    MIN_TIME_SECONDS,
+};
+use synth_prophet::rev2::{
+    AuxEnvParam, EnvId, EnvParam, LayerPatch, ModDestination, ParamId,
+    units::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
 };
 
 use crate::{

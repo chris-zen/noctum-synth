@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use synth_core::prophet_rev2::{PATCH_SCHEMA_VERSION, Patch, PatchFile};
+use synth_prophet::rev2::{PATCH_SCHEMA_VERSION, Patch, PatchFile};
 
 use crate::config::config_dir;
 
@@ -250,7 +250,7 @@ fn list_patch_files(dir: &Path) -> Vec<String> {
 mod tests {
     use std::path::PathBuf;
 
-    use synth_core::prophet_rev2::{LayerMode, Patch};
+    use synth_prophet::rev2::{LayerMode, Patch};
 
     use crate::patch_store::{
         PatchManager, factory_patch_name, load_factory_slot_from_dir, patch_filename, patches_equal,

@@ -3,7 +3,7 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use synth_core::prophet_rev2::sequencer::benchmark::{
+use synth_prophet::rev2::sequencer::benchmark::{
     run_clock_samples, run_gated_samples, run_poly_samples, sequencer_runtime_sizes,
 };
 

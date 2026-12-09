@@ -4,32 +4,24 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Portable no_std synth engine: voices, DSP (oscillators, filters, envelopes, LFOs), and patch params — SIMD via wide"
+description = "Portable no_std synthesizer parts: DSP (oscillators, filters, envelopes, LFOs), effects, arpeggiator and voice layout — SIMD via wide"
 
 [features]
-default = ["wide-4", "filter-all", "serde", "engine-analog-rev2"]
+default = ["wide-4", "filter-all", "serde"]
 serde = ["dep:serde"]
 profiling = []
-sequencer-benchmark = []
 fast-math = ["dep:micromath"]
 downsampling = []
 oscillator-polyblep = []
 # Measured-oscillator banks and their lookup tables in `dsp`. Instrument
 # features turn it on; it names no instrument.
 measured-oscillator = []
-# Source engines (the oscillator section) compiled into the `prophet_rev2`
-# voice. They do not select an instrument: no feature does, and the instrument
-# modules are always compiled.
-engine-analog-rev2 = []
-engine-measured-rev2 = ["measured-oscillator"]
-engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
 wide-8 = []
 wide-4 = []
 wide-1 = []
 # Voices per block, independent of the SIMD width: 8 by default.
 voice-block-4 = []
 voice-block-1 = []
-official-sysex-fixtures = []
 
 # Per-filter model features
 filter-cascaded-svf = []
@@ -62,10 +54,5 @@ heapless = { version = "0.9", features = ["serde"] }
 serde = { version = "1", features = ["derive"], optional = true, default-features = false }
 
 [dev-dependencies]
-rustfft = "6"
 serde_json = "1"
 
-[[test]]
-name = "official_sysex_fixtures"
-path = "tests/official_sysex_fixtures/main.rs"
-required-features = ["official-sysex-fixtures"]

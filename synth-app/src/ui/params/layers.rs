@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::prophet_rev2::{LayerId, LayerMode, LayerPlaybackStatus, MAX_SPLIT_POINT, Patch};
+use synth_prophet::rev2::{LayerId, LayerMode, LayerPlaybackStatus, MAX_SPLIT_POINT, Patch};
 
 use crate::{engine::SynthEngineControl, note_name::NoteNaming};
 

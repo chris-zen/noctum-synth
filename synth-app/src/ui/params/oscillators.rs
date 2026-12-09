@@ -2,13 +2,10 @@ use std::ops::RangeInclusive;
 
 use eframe::egui;
 
-use synth_core::{
-    KeyMode, MeasuredBankId,
-    dsp::BandlimitingMethod,
-    prophet_rev2::{
-        GlideMode, LayerPatch, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
-        UNISON_DETUNE_MAX_CENTS, UnisonMode, VoiceParam, glide_seconds,
-    },
+use synth_core::{KeyMode, MeasuredBankId, dsp::BandlimitingMethod};
+use synth_prophet::rev2::{
+    GlideMode, LayerPatch, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
+    UNISON_DETUNE_MAX_CENTS, UnisonMode, VoiceParam, glide_seconds,
 };
 
 use crate::{
@@ -615,7 +612,7 @@ fn format_cents_display(cents: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::prophet_rev2::{midi::ControllerEncoder, units::NRPN_RADIX};
+    use synth_prophet::rev2::{midi::ControllerEncoder, units::NRPN_RADIX};
 
     use super::*;
 

@@ -1,15 +1,13 @@
 //! Offline renders for MCP feedback.
 //!
-//! A render runs a private `synth-core` engine configured like the live app,
+//! A render runs a private `synth-prophet` engine configured like the live app,
 //! plays timed notes (and optionally the sequencers), and returns the stereo
 //! output. It never touches the live audio engine or the audio device.
 
 use std::path::PathBuf;
 
-use synth_core::{
-    VOICE_PACKS,
-    prophet_rev2::{ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory},
-};
+use synth_core::VOICE_PACKS;
+use synth_prophet::rev2::{ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory};
 
 use crate::{config::config_dir, mcp::bridge::RenderSnapshot};
 
@@ -250,8 +248,8 @@ mod tests {
     use synth_core::{
         MeasuredBankId,
         dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-        prophet_rev2::{EnvId, EnvParam, LayerId, ParamId, Patch, SourceEngineKind},
     };
+    use synth_prophet::rev2::{EnvId, EnvParam, LayerId, ParamId, Patch, SourceEngineKind};
 
     use crate::mcp::{
         bridge::RenderSnapshot,

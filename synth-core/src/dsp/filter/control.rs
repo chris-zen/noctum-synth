@@ -207,7 +207,7 @@ impl<const N: usize> FilterBankModulation<N> {
 impl FilterSettings {
     /// Resolves the controls of every register of a vector.
     ///
-    /// The same arithmetic as [`Self::resolve`], written once over the whole vector
+    /// The same arithmetic as `Self::resolve`, written once over the whole vector
     /// (the registers' operations sit next to each other in the generated code); only
     /// the decisions that depend on the lanes of one register stay per register.
     pub fn resolve_bank<const N: usize>(

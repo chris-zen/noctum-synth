@@ -775,7 +775,7 @@ mod tests {
 
     #[test]
     fn classic_waveforms_select_the_intended_synth_app_waveforms() {
-        use synth_core::prophet_rev2::{OscParam, OscSlot, ParamId, midi::MidiUpdate};
+        use synth_prophet::rev2::{OscParam, OscSlot, ParamId, midi::MidiUpdate};
 
         for (oscillator, parameter, enabled, waveform_param) in [
             (
@@ -809,7 +809,7 @@ mod tests {
                     .unwrap();
                 assert!(contains_nrpn(&midi.sent, parameter, raw));
 
-                let mut decoder = synth_core::prophet_rev2::midi::ControllerDecoder::default();
+                let mut decoder = synth_prophet::rev2::midi::ControllerDecoder::default();
                 let mut updates = Vec::new();
                 for message in midi.sent {
                     decoder
@@ -831,7 +831,7 @@ mod tests {
 
     #[test]
     fn pulse_width_sweeps_both_sides_of_square_in_synth_app_decoder() {
-        use synth_core::prophet_rev2::{OscParam, OscSlot, ParamId, midi::MidiUpdate};
+        use synth_prophet::rev2::{OscParam, OscSlot, ParamId, midi::MidiUpdate};
 
         for (oscillator, number, param) in [
             (
@@ -859,7 +859,7 @@ mod tests {
                     .unwrap();
                 let raw = (duty * 99.0).round() as u16;
                 assert!(contains_nrpn(&midi.sent, number, raw));
-                let mut decoder = synth_core::prophet_rev2::midi::ControllerDecoder::default();
+                let mut decoder = synth_prophet::rev2::midi::ControllerDecoder::default();
                 let mut decoded = None;
                 for message in midi.sent {
                     decoder.control_change(0, message[1], message[2], |update| {
@@ -909,7 +909,7 @@ mod tests {
 
     #[test]
     fn every_fingerprinted_nrpn_is_consumed_by_the_synth_app_decoder() {
-        let mut decoder = synth_core::prophet_rev2::midi::ControllerDecoder::default();
+        let mut decoder = synth_prophet::rev2::midi::ControllerDecoder::default();
         for &(parameter, semantic, maximum, neutral) in mapping_rows() {
             for value in [neutral, maximum] {
                 let mut midi = FakeMidiTransport::default();
@@ -930,8 +930,8 @@ mod tests {
                 if semantic == "osc1_frequency" && value == neutral {
                     assert!(updates.iter().any(|update| matches!(
                         update,
-                        synth_core::prophet_rev2::midi::MidiUpdate::Param {
-                            param: synth_core::prophet_rev2::ParamId::Source(synth_core::prophet_rev2::SourceParam::Rev2(synth_core::prophet_rev2::Rev2Param::Osc(synth_core::prophet_rev2::OscSlot::Osc1, synth_core::prophet_rev2::OscParam::Pitch))),
+                        synth_prophet::rev2::midi::MidiUpdate::Param {
+                            param: synth_prophet::rev2::ParamId::Source(synth_prophet::rev2::SourceParam::Rev2(synth_prophet::rev2::Rev2Param::Osc(synth_prophet::rev2::OscSlot::Osc1, synth_prophet::rev2::OscParam::Pitch))),
                             value,
                             ..
                         } if *value == 24.0

@@ -23,8 +23,8 @@ use synth_core::{
     VOICE_PACKS,
     dsp::{FilterOversampling, FilterType},
     midi::clock::MidiClockStatus,
-    prophet_rev2::{ControlMessage, SynthEngineWithMemory},
 };
+use synth_prophet::rev2::{ControlMessage, SynthEngineWithMemory};
 
 /// How long to wait for `cpal` to switch the device sample rate and build a
 /// stream. CoreAudio rate changes can take longer than the default, so give
@@ -1091,7 +1091,7 @@ struct Renderer {
     channels: usize,
     output_pair: (usize, usize),
     last_midi_clock_status: MidiClockStatus,
-    last_layer_playback_status: synth_core::prophet_rev2::LayerPlaybackStatus,
+    last_layer_playback_status: synth_prophet::rev2::LayerPlaybackStatus,
     last_sequencer_playback: [SequencerPlaybackStatus; 2],
     analysis_frame_position: u64,
 }
@@ -1236,8 +1236,8 @@ impl Renderer {
         }
 
         for (index, layer) in [
-            synth_core::prophet_rev2::LayerId::A,
-            synth_core::prophet_rev2::LayerId::B,
+            synth_prophet::rev2::LayerId::A,
+            synth_prophet::rev2::LayerId::B,
         ]
         .into_iter()
         .enumerate()

@@ -883,6 +883,7 @@ dependencies = [
  "panic-probe",
  "static_cell",
  "synth-core",
+ "synth-prophet",
  "tools-micro",
  "wmidi",
 ]
@@ -1222,6 +1223,15 @@ dependencies = [
  "rand_core 0.10.1",
  "rand_pcg",
  "wide",
+]
+
+[[package]]
+name = "synth-prophet"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "synth-core",
 ]
 
 [[package]]

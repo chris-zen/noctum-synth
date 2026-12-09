@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use synth_core::prophet_rev2::midi::{
+use synth_prophet::rev2::midi::{
     PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN, REQUEST_PROGRAM_SYSEX_LEN, decode,
     program::{
         EDIT_BUFFER_COMMAND, PROGRAM_DATA_COMMAND, SYSEX_END, SYSEX_MANUFACTURER, SYSEX_MODEL,
@@ -162,7 +162,7 @@ pub enum BankRetrieveError {
     Request {
         bank: u8,
         program: u8,
-        error: synth_core::prophet_rev2::midi::SysexError,
+        error: synth_prophet::rev2::midi::SysexError,
     },
     #[error("midi send failed: {0}")]
     Send(#[from] MidiError),
@@ -264,7 +264,7 @@ mod tests {
     use std::thread;
     use std::time::Duration;
 
-    use synth_core::prophet_rev2::{Patch, midi::encode};
+    use synth_prophet::rev2::{Patch, midi::encode};
 
     use super::{
         BankRetrieveOptions, RetrieveError, RetrieveOptions, retrieve_banks, wait_for_program_data,
@@ -284,7 +284,7 @@ mod tests {
     #[test]
     fn wait_accepts_matching_program_data_response() {
         let patch = Patch::default();
-        let mut response = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+        let mut response = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
         encode::program_data(2, 17, &patch, &mut response).unwrap();
 
         let (sender, receiver) = mpsc::channel();
@@ -309,8 +309,7 @@ mod tests {
     #[test]
     fn wait_accepts_matching_edit_buffer_response() {
         let patch = Patch::default();
-        let mut response =
-            vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
+        let mut response = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         encode::program_edit_buffer(&patch, &mut response).unwrap();
 
         let (sender, receiver) = mpsc::channel();
@@ -331,9 +330,9 @@ mod tests {
     #[test]
     fn wait_skips_bank_program_mismatch_unless_strict() {
         let patch = Patch::default();
-        let mut wrong = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+        let mut wrong = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
         encode::program_data(0, 0, &patch, &mut wrong).unwrap();
-        let mut right = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+        let mut right = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
         encode::program_data(1, 0, &patch, &mut right).unwrap();
 
         let (sender, receiver) = mpsc::channel();
@@ -355,7 +354,7 @@ mod tests {
     #[test]
     fn wait_rejects_bank_program_mismatch_in_strict_mode() {
         let patch = Patch::default();
-        let mut response = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+        let mut response = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
         encode::program_data(0, 0, &patch, &mut response).unwrap();
 
         let (sender, receiver) = mpsc::channel();
@@ -384,7 +383,7 @@ mod tests {
     #[test]
     fn wait_skips_corrupt_frames_until_timeout() {
         let patch = Patch::default();
-        let mut response = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+        let mut response = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
         encode::program_data(0, 0, &patch, &mut response).unwrap();
         response[10] = 0x80;
 
@@ -439,7 +438,7 @@ mod tests {
         let slots = [(0_u8, 0_u8), (1_u8, 0_u8)];
         let mut responses = Vec::new();
         for &(bank, program) in &slots {
-            let mut message = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+            let mut message = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
             encode::program_data(bank, program, &patch, &mut message).unwrap();
             responses.push(message);
         }
@@ -480,7 +479,7 @@ mod tests {
         let patch = Patch::default();
         let mut responses = Vec::new();
         for program in [0_u8, 1, 2] {
-            let mut message = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+            let mut message = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
             encode::program_data(0, program, &patch, &mut message).unwrap();
             responses.push(message);
         }

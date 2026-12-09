@@ -1,6 +1,6 @@
 //! Bounded patch changes for the real-time audio task.
 
-use synth_core::prophet_rev2::Patch;
+use synth_prophet::rev2::Patch;
 
 const FADE_BLOCKS: u8 = 3;
 
@@ -124,7 +124,7 @@ impl PatchTransition {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::prophet_rev2::{LayerMode, Patch};
+    use synth_prophet::rev2::{LayerMode, Patch};
 
     use super::PatchTransition;
 

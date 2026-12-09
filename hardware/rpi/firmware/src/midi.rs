@@ -4,8 +4,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use synth_core::prophet_rev2::ControlMessage;
-use synth_core::prophet_rev2::midi as rev2;
+use synth_prophet::rev2::{ControlMessage, midi as rev2};
 use wmidi::MidiMessage;
 
 use crate::RUNNING;
@@ -147,9 +146,9 @@ fn message_to_controls(
 					emit(ControlMessage::SequencerRecord {
 						target,
 						command: if recording {
-							synth_core::prophet_rev2::SequencerRecordCommand::Start
+							synth_prophet::rev2::SequencerRecordCommand::Start
 						} else {
-							synth_core::prophet_rev2::SequencerRecordCommand::Stop
+							synth_prophet::rev2::SequencerRecordCommand::Stop
 						},
 					})
 				}

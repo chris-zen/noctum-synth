@@ -1,12 +1,10 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use synth_core::{
-    ControlClock,
-    prophet_rev2::{
-        LayerPatch, ModDestination, OscParam, OscSlot, ParamId, PerformanceModulation, Rev2Param,
-        SourceEngineKind, VoiceBlock, voice::PatchModulation,
-    },
+use synth_core::ControlClock;
+use synth_prophet::rev2::{
+    LayerPatch, ModDestination, OscParam, OscSlot, ParamId, PerformanceModulation, Rev2Param,
+    SourceEngineKind, VoiceBlock, voice::PatchModulation,
 };
 
 const SAMPLE_RATE: f32 = 44_100.0;

@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_core::prophet_rev2::{LayerPatch, ParamId};
+use synth_prophet::rev2::{LayerPatch, ParamId};
 
 use crate::{engine::SynthEngineControl, ui::widgets::KNOB_SIZE};
 

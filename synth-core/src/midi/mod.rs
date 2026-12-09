@@ -1,4 +1,3 @@
-//! MIDI clock and import of instrument program dumps.
+//! MIDI clock.
 
 pub mod clock;
-pub mod program;

@@ -1,6 +1,6 @@
 //! Byte-for-byte comparison of Rev2 Program Data `.syx` files.
 
-use synth_core::prophet_rev2::midi::{
+use synth_prophet::rev2::midi::{
     PROGRAM_DATA_SYSEX_LEN,
     program::{BANK_OFFSET, PROGRAM_OFFSET},
 };
@@ -168,12 +168,12 @@ fn format_mismatch_line(mismatch: &SyxMismatch) -> String {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::prophet_rev2::{Patch, midi::encode};
+    use synth_prophet::rev2::{Patch, midi::encode};
 
     use super::{SyxCompareError, compare_rev2_syx};
 
     fn encode_slot(bank: u8, program: u8) -> Vec<u8> {
-        let mut message = vec![0_u8; synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+        let mut message = vec![0_u8; synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
         encode::program_data(bank, program, &Patch::default(), &mut message).unwrap();
         message
     }
@@ -216,7 +216,7 @@ mod tests {
         for program in 0..3 {
             left.extend_from_slice(&encode_slot(0, program));
         }
-        let right = &left[..left.len() - synth_core::prophet_rev2::midi::PROGRAM_DATA_SYSEX_LEN];
+        let right = &left[..left.len() - synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN];
         let report = compare_rev2_syx(&left, right, 32).unwrap();
         assert!(report.length_mismatch);
         assert_eq!(report.left_programs, 3);

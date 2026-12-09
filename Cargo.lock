@@ -4134,6 +4134,7 @@ dependencies = [
  "serde",
  "serde_json",
  "synth-core",
+ "synth-prophet",
  "tempfile",
  "tokio",
  "tokio-util",
@@ -4159,6 +4160,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "synth-core",
+ "synth-prophet",
  "tempfile",
  "thiserror 2.0.18",
 ]
@@ -4172,10 +4174,23 @@ dependencies = [
  "micromath",
  "rand_core",
  "rand_pcg",
- "rustfft",
  "serde",
  "serde_json",
  "wide",
+]
+
+[[package]]
+name = "synth-prophet"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "rand_core",
+ "rand_pcg",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "synth-core",
 ]
 
 [[package]]
@@ -4184,6 +4199,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "synth-core",
+ "synth-prophet",
 ]
 
 [[package]]
@@ -4201,6 +4217,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "synth-core",
+ "synth-prophet",
  "synth-research",
  "tempfile",
  "thiserror 2.0.18",

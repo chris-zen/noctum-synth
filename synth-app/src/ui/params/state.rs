@@ -1,8 +1,5 @@
-use synth_core::{
-    EffectParams, EffectType, MeasuredBankId,
-    dsp::BandlimitingMethod,
-    prophet_rev2::{EffectParam, LayerPatch, ParamId, SourceEngineKind},
-};
+use synth_core::{EffectParams, EffectType, MeasuredBankId, dsp::BandlimitingMethod};
+use synth_prophet::rev2::{EffectParam, LayerPatch, ParamId, SourceEngineKind};
 
 use crate::{engine::SynthEngineControl, ui::params::layout::apply_param};
 

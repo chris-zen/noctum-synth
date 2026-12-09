@@ -1,6 +1,6 @@
 //! Power-loss-safe indexed program storage for Daisy QSPI NOR flash.
 
-use synth_core::prophet_rev2::{PATCH_RECORD_SIZE, Patch, PatchRecord, PatchRecordError};
+use synth_prophet::rev2::{PATCH_RECORD_SIZE, Patch, PatchRecord, PatchRecordError};
 
 pub trait ProgramFlash {
     type Error;
@@ -207,7 +207,7 @@ impl<F: ProgramFlash> ProgramStore<F> {
                 logical_slot: logical as u16,
                 generation,
                 payload_len: PATCH_RECORD_SIZE as u16,
-                payload_crc: synth_core::prophet_rev2::patch_storage::crc32(record),
+                payload_crc: synth_prophet::rev2::patch_storage::crc32(record),
             };
             sector[..BLOCK_HEADER_LEN].copy_from_slice(&header.encode_uncommitted());
 
@@ -315,7 +315,7 @@ impl BlockHeader {
         bytes[8..12].copy_from_slice(&self.generation.to_le_bytes());
         bytes[12..14].copy_from_slice(&self.payload_len.to_le_bytes());
         bytes[16..20].copy_from_slice(&self.payload_crc.to_le_bytes());
-        let checksum = synth_core::prophet_rev2::patch_storage::crc32(&bytes[..20]);
+        let checksum = synth_prophet::rev2::patch_storage::crc32(&bytes[..20]);
         bytes[20..24].copy_from_slice(&checksum.to_le_bytes());
         bytes
     }
@@ -324,7 +324,7 @@ impl BlockHeader {
         if bytes[..4] != BLOCK_MAGIC
             || bytes[4] != BLOCK_VERSION
             || bytes[BLOCK_COMMIT_OFFSET] != COMMITTED
-            || synth_core::prophet_rev2::patch_storage::crc32(&bytes[..20])
+            || synth_prophet::rev2::patch_storage::crc32(&bytes[..20])
                 != u32::from_le_bytes(bytes[20..24].try_into().ok()?)
         {
             return None;
@@ -384,14 +384,14 @@ impl IndexEntry {
         bytes[1] = self.first;
         bytes[2..4].copy_from_slice(&self.second.to_le_bytes());
         bytes[4..6].copy_from_slice(&self.third.to_le_bytes());
-        let checksum = synth_core::prophet_rev2::patch_storage::crc32(&bytes[..6]);
+        let checksum = synth_prophet::rev2::patch_storage::crc32(&bytes[..6]);
         bytes[6..10].copy_from_slice(&checksum.to_le_bytes());
         bytes
     }
 
     fn decode(bytes: &[u8; INDEX_ENTRY_LEN]) -> Option<Self> {
         if bytes[INDEX_ENTRY_COMMIT_OFFSET] != COMMITTED
-            || synth_core::prophet_rev2::patch_storage::crc32(&bytes[..6])
+            || synth_prophet::rev2::patch_storage::crc32(&bytes[..6])
                 != u32::from_le_bytes(bytes[6..10].try_into().ok()?)
         {
             return None;
@@ -432,9 +432,9 @@ fn read_index<F: ProgramFlash>(
             || sector[INDEX_COMMIT_OFFSET] != COMMITTED
             || u16::from_le_bytes([sector[12], sector[13]]) != SLOT_COUNT as u16
             || u16::from_le_bytes([sector[14], sector[15]]) != PATCH_BLOCK_COUNT as u16
-            || synth_core::prophet_rev2::patch_storage::crc32(&sector[..20])
+            || synth_prophet::rev2::patch_storage::crc32(&sector[..20])
                 != u32::from_le_bytes(sector[20..24].try_into().unwrap())
-            || synth_core::prophet_rev2::patch_storage::crc32(
+            || synth_prophet::rev2::patch_storage::crc32(
                 &sector[INDEX_TABLE_OFFSET..INDEX_TABLE_OFFSET + INDEX_TABLE_LEN],
             ) != u32::from_le_bytes(sector[16..20].try_into().unwrap())
         {
@@ -508,11 +508,11 @@ fn write_index<F: ProgramFlash>(
             let offset = INDEX_TABLE_OFFSET + logical * 2;
             sector[offset..offset + 2].copy_from_slice(&block.to_le_bytes());
         }
-        let table_crc = synth_core::prophet_rev2::patch_storage::crc32(
+        let table_crc = synth_prophet::rev2::patch_storage::crc32(
             &sector[INDEX_TABLE_OFFSET..INDEX_TABLE_OFFSET + INDEX_TABLE_LEN],
         );
         sector[16..20].copy_from_slice(&table_crc.to_le_bytes());
-        let header_crc = synth_core::prophet_rev2::patch_storage::crc32(&sector[..20]);
+        let header_crc = synth_prophet::rev2::patch_storage::crc32(&sector[..20]);
         sector[20..24].copy_from_slice(&header_crc.to_le_bytes());
 
         flash
@@ -638,7 +638,7 @@ fn write_default_block<F: ProgramFlash>(
         logical_slot: logical,
         generation,
         payload_len: 0,
-        payload_crc: synth_core::prophet_rev2::patch_storage::crc32(&[]),
+        payload_crc: synth_prophet::rev2::patch_storage::crc32(&[]),
     }
     .encode_uncommitted();
     let address = block_address(block);
@@ -668,7 +668,7 @@ fn read_patch<F: ProgramFlash>(
         flash
             .read(block_address(block) + BLOCK_HEADER_LEN as u32, record)
             .map_err(ProgramStoreError::Flash)?;
-        if synth_core::prophet_rev2::patch_storage::crc32(record) != header.payload_crc {
+        if synth_prophet::rev2::patch_storage::crc32(record) != header.payload_crc {
             return Err(ProgramStoreError::Record(
                 PatchRecordError::ChecksumMismatch,
             ));
@@ -690,7 +690,7 @@ fn read_valid_block<F: ProgramFlash>(
     }
     if header.payload_len == 0 {
         return Ok(
-            (header.payload_crc == synth_core::prophet_rev2::patch_storage::crc32(&[]))
+            (header.payload_crc == synth_prophet::rev2::patch_storage::crc32(&[]))
                 .then_some(header),
         );
     }
@@ -699,7 +699,7 @@ fn read_valid_block<F: ProgramFlash>(
         flash
             .read(block_address(block) + BLOCK_HEADER_LEN as u32, record)
             .map_err(ProgramStoreError::Flash)?;
-        if synth_core::prophet_rev2::patch_storage::crc32(record) != header.payload_crc {
+        if synth_prophet::rev2::patch_storage::crc32(record) != header.payload_crc {
             return Ok(false);
         }
         let record: &[u8; PATCH_RECORD_SIZE] = (&*record).try_into().unwrap();
@@ -948,10 +948,10 @@ mod tests {
         let mut patch = Patch::default();
         patch.layer_a.name.push_str(name).unwrap();
         patch.layer_a.filter.cutoff = cutoff;
-        patch.layer_a.sequence.sequencer_type = synth_core::prophet_rev2::SequencerType::Polyphonic;
-        patch.layer_a.sequence.poly.steps[63].lanes[5] = synth_core::prophet_rev2::PolyLaneStep {
-            note: synth_core::prophet_rev2::PolyNote::Tie,
-            velocity: synth_core::prophet_rev2::PolyVelocity::Velocity(127),
+        patch.layer_a.sequence.sequencer_type = synth_prophet::rev2::SequencerType::Polyphonic;
+        patch.layer_a.sequence.poly.steps[63].lanes[5] = synth_prophet::rev2::PolyLaneStep {
+            note: synth_prophet::rev2::PolyNote::Tie,
+            velocity: synth_prophet::rev2::PolyVelocity::Velocity(127),
         };
         patch
     }
@@ -1005,7 +1005,7 @@ mod tests {
         assert_eq!(store.load(0, 1).unwrap().layer_a.name.as_str(), "second");
         assert_eq!(
             store.load(0, 0).unwrap().layer_a.sequence.poly.steps[63].lanes[5].note,
-            synth_core::prophet_rev2::PolyNote::Tie
+            synth_prophet::rev2::PolyNote::Tie
         );
     }
 

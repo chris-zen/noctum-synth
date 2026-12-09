@@ -38,4 +38,5 @@ thiserror = "2.0.18"
 
 [dev-dependencies]
 synth-core = { path = "../synth-core" }
+synth-prophet = { path = "../synth-prophet" }
 tempfile = "3.27.0"

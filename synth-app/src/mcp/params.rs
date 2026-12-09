@@ -2,11 +2,11 @@
 //!
 //! Tools address parameters by [`ParamSpec::key`]. Values may be numbers,
 //! booleans (toggles), or choice labels; every value is validated and clamped
-//! through the synth-core registry before it reaches the UI thread.
+//! through the synth-prophet registry before it reaches the UI thread.
 
 use serde_json::{Map, Value, json};
 
-use synth_core::prophet_rev2::{
+use synth_prophet::rev2::{
     DedicatedModSource, LayerPatch, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModRoute,
     ModSource, ParamGroup, ParamId, ParamKind, ParamSpec,
 };
@@ -339,7 +339,7 @@ fn unknown_param_message(key: &str) -> String {
 mod tests {
     use serde_json::{Map, Value, json};
 
-    use synth_core::prophet_rev2::{
+    use synth_prophet::rev2::{
         ArpParam, DedicatedModSource, FilterParam, LayerPatch, ModDestination, ModRoute, ModSource,
         ParamGroup, ParamId,
     };

@@ -1,9 +1,7 @@
 use eframe::egui;
 
-use synth_core::{
-    ArpMode, ArpSustainMode,
-    prophet_rev2::{ArpParam, LayerPatch, ParamId},
-};
+use synth_core::{ArpMode, ArpSustainMode};
+use synth_prophet::rev2::{ArpParam, LayerPatch, ParamId};
 
 use crate::{
     engine::SynthEngineControl,

@@ -7,8 +7,8 @@ use synth_core::{
     MeasuredBankId,
     dsp::{FilterOversampling, FilterType},
     midi::clock::{MidiClockMode, MidiTransportState},
-    prophet_rev2::SourceEngineKind,
 };
+use synth_prophet::rev2::SourceEngineKind;
 
 use crate::{
     audio::{self, AppliedAudioConfig, AudioConfig, AudioManager},

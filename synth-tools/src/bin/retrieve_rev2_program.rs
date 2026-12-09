@@ -5,8 +5,10 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::Parser;
-use synth_core::prophet_rev2::PatchFile;
-use synth_core::prophet_rev2::midi::{self as rev2, REQUEST_PROGRAM_SYSEX_LEN};
+use synth_prophet::{
+    rev2::PatchFile,
+    rev2::midi::{self as rev2, REQUEST_PROGRAM_SYSEX_LEN},
+};
 use synth_tools::{
     midi_io::{MidiInputHandle, MidiOutputHandle, list_input_names, list_output_names},
     rev2_banks::{all_banks, parse_banks_spec},

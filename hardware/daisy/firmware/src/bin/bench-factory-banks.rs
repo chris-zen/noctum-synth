@@ -12,13 +12,11 @@ use noctum_micro::{
     patch_transition::PatchTransition,
     profiling::{AudioProfiler, Snapshot},
 };
-use synth_core::{
-    profiling::RenderStage,
-    prophet_rev2::{
-        ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, ModDestination, OscParam,
-        OscSlot, ParamId, Patch, SynthEngineWithMemory,
-        midi::{PROGRAM_DATA_SYSEX_LEN, decode},
-    },
+use synth_core::profiling::RenderStage;
+use synth_prophet::rev2::{
+    ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, ModDestination, OscParam,
+    OscSlot, ParamId, Patch, SynthEngineWithMemory,
+    midi::{PROGRAM_DATA_SYSEX_LEN, decode},
 };
 use tools_micro::{self as factory_banks, Crc32};
 
@@ -483,7 +481,7 @@ fn measure_transition(
 
 fn measure_control_stress(
     engine: &mut HardwareSynth<'_>,
-    patch: &synth_core::prophet_rev2::LayerPatch,
+    patch: &synth_prophet::rev2::LayerPatch,
     output: &mut [f32; BLOCK_LENGTH * 2],
     dma_output: &mut [(f32, f32); BLOCK_LENGTH],
     controls: &ControlQueue,
@@ -631,7 +629,7 @@ impl AdaptiveBudgetSummary {
 
     fn measure(
         &mut self,
-        patch: &synth_core::prophet_rev2::LayerPatch,
+        patch: &synth_prophet::rev2::LayerPatch,
         effects_memory: &mut [f32],
         bank: u8,
         program: u8,
@@ -1004,7 +1002,7 @@ impl Summary {
         };
     }
 
-    fn observe_features(&mut self, patch: &synth_core::prophet_rev2::LayerPatch, raw: RawTiming) {
+    fn observe_features(&mut self, patch: &synth_prophet::rev2::LayerPatch, raw: RawTiming) {
         self.waveform_groups[usize::from(patch.osc1.waveform.min(3))].observe(raw);
         self.dual_oscillator_groups[usize::from(patch.osc2.enabled)].observe(raw);
         self.pole_groups[usize::from(patch.filter.poles > 2)].observe(raw);

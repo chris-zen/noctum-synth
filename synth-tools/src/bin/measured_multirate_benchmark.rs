@@ -8,13 +8,12 @@ use std::{
 
 use serde_json::json;
 
-use synth_core::dsp::{FilterType, Waveform};
 use synth_core::{
     MeasuredBankId,
-    prophet_rev2::{
-        EnvId, EnvParam, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
-        SynthEngineWithMemory,
-    },
+    dsp::{FilterType, Waveform},
+};
+use synth_prophet::rev2::{
+    EnvId, EnvParam, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind, SynthEngineWithMemory,
 };
 
 const PACKS: usize = 4;

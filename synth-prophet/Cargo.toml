@@ -1,0 +1,54 @@
+[package]
+name = "synth-prophet"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Prophet Rev2 voice, patch format, MIDI mapping and sequencers, and Prophet '08 program import, built on synth-core"
+
+[features]
+default = ["wide-4", "filter-all", "serde", "engine-analog-rev2"]
+serde = ["dep:serde", "synth-core/serde"]
+profiling = ["synth-core/profiling"]
+sequencer-benchmark = []
+# Source engines (the oscillator section) compiled into the Rev2 voice. They
+# do not select an instrument: the instrument modules are always compiled.
+engine-analog-rev2 = []
+engine-measured-rev2 = ["synth-core/measured-oscillator"]
+engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
+official-sysex-fixtures = []
+
+# Build shapes of synth-core, chosen through this crate.
+wide-8 = ["synth-core/wide-8"]
+wide-4 = ["synth-core/wide-4"]
+wide-1 = ["synth-core/wide-1"]
+voice-block-4 = ["synth-core/voice-block-4"]
+voice-block-1 = ["synth-core/voice-block-1"]
+fast-math = ["synth-core/fast-math"]
+downsampling = ["synth-core/downsampling"]
+oscillator-polyblep = ["synth-core/oscillator-polyblep"]
+filter-cascaded-svf = ["synth-core/filter-cascaded-svf"]
+filter-ota-cascade = ["synth-core/filter-ota-cascade"]
+filter-ota-lite = ["synth-core/filter-ota-lite"]
+filter-transistor-ladder = ["synth-core/filter-transistor-ladder"]
+filter-state-variable = ["synth-core/filter-state-variable"]
+filter-pass-through = ["synth-core/filter-pass-through"]
+filter-oversampling = ["synth-core/filter-oversampling"]
+filter-all = ["synth-core/filter-all"]
+
+[dependencies]
+synth-core = { path = "../synth-core", version = "0.1.0", default-features = false }
+libm = "0.2"
+heapless = { version = "0.9", features = ["serde"] }
+serde = { version = "1", features = ["derive"], optional = true, default-features = false }
+
+[dev-dependencies]
+rand_core = { version = "0.10", default-features = false }
+rand_pcg = { version = "0.10", default-features = false }
+rustfft = "6"
+serde_json = "1"
+
+[[test]]
+name = "official_sysex_fixtures"
+path = "tests/official_sysex_fixtures/main.rs"
+required-features = ["official-sysex-fixtures"]

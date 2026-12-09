@@ -10,8 +10,8 @@ use parking_lot::Mutex;
 use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterType},
-    prophet_rev2::{LayerId, LayerTarget, Patch, SequencerFeedback, SourceEngineKind},
 };
+use synth_prophet::rev2::{LayerId, LayerTarget, Patch, SequencerFeedback, SourceEngineKind};
 
 use crate::{
     audio::AudioManager,

@@ -1,14 +1,11 @@
 use eframe::egui;
 use std::ops::Range;
 
-use synth_core::{
-    ClockDivision,
-    midi::clock::MidiClockMode,
-    prophet_rev2::{
-        GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerId, LayerPlaybackStatus,
-        LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity,
-        SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SequencerType,
-    },
+use synth_core::{ClockDivision, midi::clock::MidiClockMode};
+use synth_prophet::rev2::{
+    GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerId, LayerPlaybackStatus,
+    LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity,
+    SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SequencerType,
 };
 
 use crate::{
@@ -359,7 +356,7 @@ fn gated_editor(
             ui.colored_label(ui.visuals().warn_fg_color, "Clear all four tracks?");
             if ui.button("Confirm clear").clicked() {
                 patch.layer_mut(layer).sequence.gated =
-                    synth_core::prophet_rev2::GatedSequence::default();
+                    synth_prophet::rev2::GatedSequence::default();
                 engine.clear_sequence(LayerTarget::Explicit(layer), SequenceClear::Gated);
                 state.confirm_clear_gated = false;
             }
@@ -507,8 +504,7 @@ fn poly_editor(
         } else {
             ui.colored_label(ui.visuals().warn_fg_color, "Clear all 64 steps?");
             if ui.button("Confirm clear").clicked() {
-                patch.layer_mut(layer).sequence.poly =
-                    synth_core::prophet_rev2::PolySequence::default();
+                patch.layer_mut(layer).sequence.poly = synth_prophet::rev2::PolySequence::default();
                 engine.clear_sequence(LayerTarget::Explicit(layer), SequenceClear::Polyphonic);
                 state.confirm_clear_poly = false;
             }
@@ -1141,7 +1137,7 @@ mod tests {
         };
         let mut edit_layer = LayerId::A;
         let layer_playback = LayerPlaybackStatus {
-            mode: synth_core::prophet_rev2::LayerMode::Normal,
+            mode: synth_prophet::rev2::LayerMode::Normal,
             edit_layer,
             rendered_mask: 0b01,
             degraded: false,
