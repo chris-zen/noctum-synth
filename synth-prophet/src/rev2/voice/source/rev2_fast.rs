@@ -236,6 +236,8 @@ impl SourceEngine for Rev2FastEngine {
                 sub_level,
                 noise_level,
                 sync_enabled: self.requested.sync && self.requested.osc2.enabled,
+                sub_active: sub_level != VoicesVecF32::ZERO,
+                noise_active: noise_level != VoicesVecF32::ZERO,
                 audio_source_active: (self.requested.osc1.enabled
                     && osc1_gain != VoicesVecF32::ZERO)
                     || (self.requested.osc2.enabled && osc2_gain != VoicesVecF32::ZERO)
@@ -249,27 +251,31 @@ impl SourceEngine for Rev2FastEngine {
         synth_core::profiler_end!(ctx, RenderStage::OscillatorControl);
         self.osc1.update_control(ctx);
         self.osc2.update_control(ctx);
+        // The sub follows oscillator 1's drifting pitch; the analog engine
+        // reads it every sample, here it changes only on a tick.
+        self.sub_osc
+            .set_phase_increment(self.osc1.phase_increment());
     }
 
     /// Renders using only applied controls and audio-rate source state.
     fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> SourceOutput {
         let osc2_step = self.osc2.render_audio(ctx);
         if self.applied.sync_enabled {
-            self.osc1
-                .hard_sync_reset(osc2_step.wrapped, osc2_step.subsample_offset);
+            let offset = self.osc2.wrap_subsample_offset(osc2_step.wrapped);
+            self.osc1.hard_sync_reset(osc2_step.wrapped, offset);
         }
         let osc1 = self.osc1.render_audio(ctx).output;
         synth_core::profiler_begin!(ctx, RenderStage::OscillatorMix);
         let osc2 = osc2_step.output;
-        let sub = if self.applied.sub_level == VoicesVecF32::ZERO {
-            VoicesVecF32::ZERO
+        let sub = if self.applied.sub_active {
+            self.sub_osc.render_audio() * self.applied.sub_level
         } else {
-            self.sub_osc.render_audio(self.osc1.phase_increment()) * self.applied.sub_level
+            VoicesVecF32::ZERO
         };
-        let noise = if self.applied.noise_level == VoicesVecF32::ZERO {
-            VoicesVecF32::ZERO
-        } else {
+        let noise = if self.applied.noise_active {
             self.noise.render_audio() * self.applied.noise_level
+        } else {
+            VoicesVecF32::ZERO
         };
         let audio = osc1 * self.applied.osc1_gain + osc2 * self.applied.osc2_gain + sub + noise;
 
@@ -585,6 +591,8 @@ struct AppliedParams {
     sub_level: VoicesVecF32,
     noise_level: VoicesVecF32,
     sync_enabled: bool,
+    sub_active: bool,
+    noise_active: bool,
     audio_source_active: bool,
     note_reset: [bool; 2],
 }
@@ -614,7 +622,12 @@ mod tests {
     use super::*;
     use crate::rev2::voice::source::rev2::Rev2Engine;
 
-    fn configure<E: SourceEngine<ParamId = Rev2Param>>(engine: &mut E, waveform: [f32; 2]) {
+    fn configure<E: SourceEngine<ParamId = Rev2Param>>(
+        engine: &mut E,
+        waveform: [f32; 2],
+        sync: f32,
+        slop: f32,
+    ) {
         engine.set_param(
             Rev2Param::Osc(OscSlot::Osc1, OscParam::Waveform),
             waveform[0],
@@ -630,44 +643,70 @@ mod tests {
         engine.set_param(Rev2Param::Mix, 0.4);
         engine.set_param(Rev2Param::SubLevel, 0.3);
         engine.set_param(Rev2Param::NoiseLevel, 0.1);
-        engine.set_param(Rev2Param::Slop, 0.5);
+        engine.set_param(Rev2Param::HardSync, sync);
+        engine.set_param(Rev2Param::Slop, slop);
     }
 
-    #[test]
-    fn copy_matches_the_analog_engine() {
-        for waveform in [[0.0, 3.0], [1.0, 2.0], [2.0, 0.0], [3.0, 1.0]] {
-            for sync in [0.0, 1.0] {
-                let mut reference = Rev2Engine::new_seeded(48_000.0, 0);
-                let mut fast = Rev2FastEngine::new_seeded(48_000.0, 0);
-                configure(&mut reference, waveform);
-                configure(&mut fast, waveform);
-                reference.set_param(Rev2Param::HardSync, sync);
-                fast.set_param(Rev2Param::HardSync, sync);
-                let pitch =
-                    VoicesVecF32::from_array::<VOICES_PER_BLOCK>(core::array::from_fn(|lane| {
-                        110.0 * (lane + 1) as f32
-                    }));
-                reference.note_on(0, pitch);
-                fast.note_on(0, pitch);
-                let mut worst = 0.0f32;
-                for sample in 0..48_000 {
-                    let mut ctx = synth_core::create_render_context!();
-                    if sample % 8 == 0 {
-                        let modulation = OscillatorModulation::default();
-                        reference.update_control(None, &modulation, &mut ctx);
-                        fast.update_control(None, &modulation, &mut ctx);
-                    }
-                    let a = reference.render_audio(&mut ctx).audio;
-                    let b = fast.render_audio(&mut ctx).audio;
-                    for lane in 0..VOICES_PER_BLOCK {
-                        worst = worst.max((a.lane(lane) - b.lane(lane)).abs());
-                    }
-                }
-                assert!(
-                    worst <= 0.0,
-                    "waveform {waveform:?} sync {sync}: worst {worst}"
-                );
+    /// Renders one second from both engines with a control tick every
+    /// `divisor` samples and a pitch sweep, and returns the residual energy
+    /// relative to the analog engine's, in dB.
+    fn residual_db(waveform: [f32; 2], sync: f32, slop: f32, divisor: usize) -> f32 {
+        let mut reference = Rev2Engine::new_seeded(48_000.0, 0);
+        let mut fast = Rev2FastEngine::new_seeded(48_000.0, 0);
+        configure(&mut reference, waveform, sync, slop);
+        configure(&mut fast, waveform, sync, slop);
+        let pitch = VoicesVecF32::from_array::<VOICES_PER_BLOCK>(core::array::from_fn(|lane| {
+            55.0 * (lane + 1) as f32
+        }));
+        for lane in 0..VOICES_PER_BLOCK {
+            reference.note_on(lane, pitch);
+            fast.note_on(lane, pitch);
+        }
+        let (mut error, mut signal) = (0.0f64, 0.0f64);
+        for sample in 0..48_000 {
+            let mut ctx = synth_core::create_render_context!();
+            if sample % divisor == 0 {
+                let mut modulation = OscillatorModulation::default();
+                let sweep = VoicesVecF32::splat(36.0 * sample as f32 / 48_000.0);
+                modulation.osc1_frequency_semitones = sweep;
+                modulation.osc2_frequency_semitones = sweep;
+                reference.update_control(None, &modulation, &mut ctx);
+                fast.update_control(None, &modulation, &mut ctx);
             }
+            let a = reference.render_audio(&mut ctx).audio;
+            let b = fast.render_audio(&mut ctx).audio;
+            for lane in 0..VOICES_PER_BLOCK {
+                error += f64::from(a.lane(lane) - b.lane(lane)).powi(2);
+                signal += f64::from(a.lane(lane)).powi(2);
+            }
+        }
+        (10.0 * (error / signal).max(1e-30).log10()) as f32
+    }
+
+    const WAVEFORMS: [[f32; 2]; 4] = [[0.0, 3.0], [1.0, 2.0], [2.0, 0.0], [3.0, 1.0]];
+
+    #[test]
+    fn without_slop_it_renders_what_the_analog_engine_renders() {
+        for waveform in WAVEFORMS {
+            for sync in [0.0, 1.0] {
+                for divisor in [1, 8] {
+                    let db = residual_db(waveform, sync, 0.0, divisor);
+                    assert!(
+                        db < -90.0,
+                        "waveform {waveform:?} sync {sync} divisor {divisor}: {db} dB"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Slop advances on the control tick, so the pitch trails the analog
+    /// engine's by up to a tick and the phases part slowly.
+    #[test]
+    fn with_full_slop_it_stays_close_to_the_analog_engine() {
+        for waveform in WAVEFORMS {
+            let db = residual_db(waveform, 0.0, 1.0, 8);
+            assert!(db < -40.0, "waveform {waveform:?}: {db} dB");
         }
     }
 }

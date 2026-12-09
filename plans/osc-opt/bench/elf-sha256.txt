@@ -1,0 +1,11 @@
+66b5bab2cd2044491f195487c1936cd4ebda9374065ac944f648b07604348ca7  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/base-micro-4-prod-dmodel.elf
+bec2898bdf2a1be5fe3fe1263ae6787c9d5944653e6021a72ec578142eee2e69  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/base-micro-3-probe-prod-d8.elf
+99c6067e51b81b53a9620f3e6a90859430ca45041cf0ef505fefebdcb4de6eff  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/base-micro-1-prod-dmodel.elf
+c584e5f621d0ce414d6177c852896157ab3127ec30573ac7e7514e8a887f8edf  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/base-micro-4-prof-dmodel.elf
+f8bed4e50c7190d151f8234e331423a19a89900c34d7cb453e0cf2831d7c5dc3  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/base-micro-3-probe-prof-d8.elf
+c5eee2568bcadf6b6311d506d4fcaf85c1ebfa543691fe78cae2051ff753c182  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/base-micro-1-prof-dmodel.elf
+ca2bfe16c51ae9c71ba93a2a7d6cec78ca70a09b653f16c4bab2d825919882ef  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-4-fast-prod-dmodel.elf
+47b350aa20f395381a31848b693377c61361073560bc2081705599151203cdfd  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-3-probe-fast-prod-d8.elf
+c5d85afc3fd87cabc6a33227962e6c81af0fbb2f29ea1c782fe904e11a8a9c85  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-1-fast-prod-dmodel.elf
+9adfc12d035d9a1279c45fb3bfb9c7733fb23d339d7434e0ee4a8781dd74b062  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-4-fast-prof-dmodel.elf
+60a79bea4a392d66d6efb48974a46a696c724b8c700aa68ade9d0904cd9b2a22  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v1-micro-3-probe-fast-prof-d8.elf

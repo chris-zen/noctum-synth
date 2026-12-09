@@ -7,13 +7,19 @@
 //! its release, plus the largest sample difference. Both engines draw their
 //! drift from the same seeds, so a bit-exact copy nulls completely.
 //!
+//! Slop (random pitch drift) advances on the control tick in the fast
+//! engine, so its pitch trails the analog engine's by up to one tick and the
+//! phases part slowly. `OSC_NULL_NO_SLOP=1` turns slop and every route to it
+//! off in both renders, to compare the waveforms alone. `OSC_NULL_ONLY=<name>`
+//! renders one program; `OSC_NULL_SHOW=<name>` prints its oscillator settings.
+//!
 //! usage: osc_engine_null [factory.syx] [sample_rate] [control_divisor] [filter: ota-lite|ladder]
 
 use std::path::PathBuf;
 
 use synth_core::{VOICE_PACKS, dsp::FilterType};
 use synth_prophet::rev2::{
-    Patch, SynthEngineWithMemory,
+    ModDestination, Patch, SynthEngineWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
     voice::SourceEngineKind,
 };
@@ -50,6 +56,16 @@ fn main() {
                 .expect("factory program decodes")
                 .patch
         })
+        .map(|patch| {
+            if std::env::var_os("OSC_NULL_NO_SLOP").is_some() {
+                without_slop(patch)
+            } else {
+                patch
+            }
+        })
+        .filter(|patch| {
+            std::env::var("OSC_NULL_ONLY").map_or(true, |only| patch.layer_a.name.as_str() == only)
+        })
         .collect();
 
     let hold = sample_rate as usize;
@@ -60,7 +76,16 @@ fn main() {
     );
     let mut residuals: Vec<(f64, f32, String)> = Vec::with_capacity(programs.len());
     let mut exact = 0;
+    let show = std::env::var("OSC_NULL_SHOW").ok();
     for patch in &programs {
+        if show.as_deref() == Some(patch.layer_a.name.as_str()) {
+            let layer = &patch.layer_a;
+            println!(
+                "{}: osc1 {:?}\nosc2 {:?}\nsync={} slop={} sub={} noise={} mix={}",
+                layer.name, layer.osc1, layer.osc2, layer.hard_sync, layer.osc_slop,
+                layer.sub_osc_level, layer.noise_level, layer.osc_mix
+            );
+        }
         let reference = render(
             patch,
             filter,
@@ -117,6 +142,32 @@ fn main() {
     for (db, peak, name) in residuals.iter().rev().take(8) {
         println!("  worst: {db:.1} dB  peak {peak:.2e}  {name}");
     }
+}
+
+/// The patch with slop and every modulation of it turned off.
+fn without_slop(mut patch: Patch) -> Patch {
+    for layer in [&mut patch.layer_a, &mut patch.layer_b] {
+        layer.osc_slop = 0.0;
+        for lfo in &mut layer.lfos {
+            if lfo.destination == ModDestination::OscSlop {
+                lfo.depth = 0.0;
+            }
+        }
+        if layer.aux_envelope.destination == ModDestination::OscSlop {
+            layer.aux_envelope.amount = 0.0;
+        }
+        for slot in &mut layer.mod_matrix.free_slots {
+            if slot.destination == ModDestination::OscSlop {
+                slot.enabled = false;
+            }
+        }
+        for slot in &mut layer.mod_matrix.dedicated {
+            if slot.destination == ModDestination::OscSlop {
+                slot.enabled = false;
+            }
+        }
+    }
+    patch
 }
 
 fn render(
