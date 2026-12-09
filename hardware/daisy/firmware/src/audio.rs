@@ -19,9 +19,12 @@ use synth_prophet::rev2::{
 
 #[cfg(feature = "audio-profiling")]
 use crate::profiling;
-use crate::{diagnostics, indicator, usb_audio::UsbAudioBuffer};
+use crate::{
+    diagnostics, indicator, patch_transition::PatchTransition, usb_audio::UsbAudioBuffer,
+};
 
 // Parameter traffic is isolated from performance events and coalesced by key.
+pub use crate::control_budget::AdaptiveControlBudget;
 pub use crate::control_queue::{CONTROL_QUEUE_CAPACITY, ControlQueue};
 pub use crate::performance_queue::{PERFORMANCE_QUEUE_CAPACITY, PerformanceQueue};
 
@@ -39,38 +42,6 @@ static UNDERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 
 pub type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
 pub type PatchQueue = Channel<CriticalSectionRawMutex, Patch, PATCH_QUEUE_CAPACITY>;
-
-pub struct AdaptiveControlBudget {
-    adaptive: Option<u32>,
-}
-
-impl AdaptiveControlBudget {
-    pub const fn new() -> Self {
-        Self { adaptive: None }
-    }
-
-    pub fn reset(&mut self) {
-        self.adaptive = None;
-    }
-
-    pub fn effective_budget(&self) -> u32 {
-        self.adaptive.map_or(0, |budget| budget * 9 / 10)
-    }
-
-    pub fn observe_rendered_block(
-        &mut self,
-        work_cycles: u32,
-        adaptive_spent: u32,
-        block_budget: u32,
-    ) {
-        let observed_headroom =
-            block_budget.saturating_sub(work_cycles.saturating_sub(adaptive_spent));
-        self.adaptive = Some(match self.adaptive {
-            Some(previous) => previous.min(observed_headroom),
-            None => observed_headroom,
-        });
-    }
-}
 
 pub fn spawn(
     resources: AudioResources,
@@ -115,6 +86,7 @@ pub async fn run_task(
     let mut profiler = profiling::AudioProfiler::new(BLOCK_CYCLE_BUDGET);
     let mut perf_monitor = diagnostics::PerfMonitor::new(BLOCK_CYCLE_BUDGET);
     let mut adaptive_control_budget = AdaptiveControlBudget::new();
+    let mut patch_transition = PatchTransition::default();
 
     // Render before starting the receive clock. The SAI input ring cannot
     // overrun while the first, comparatively expensive DSP block is prepared.
@@ -179,7 +151,13 @@ pub async fn run_task(
         let mut consumed = false;
         if let Ok(patch) = patches.try_receive() {
             consumed = true;
-            engine.apply_patch(&patch);
+            patch_transition.enqueue(patch);
+        }
+        // A new program fades the output out, is applied in a silent block of
+        // its own, and fades back in.
+        let action = patch_transition.begin_block();
+        if let Some(patch) = action.patch {
+            engine.apply_patch_owned(patch);
             emit_playback_status(engine);
             adaptive_control_budget.reset();
         }
@@ -201,7 +179,8 @@ pub async fn run_task(
             }
         }
         let extras_started = DWT::cycle_count();
-        let effective_budget = adaptive_control_budget.effective_budget();
+        let effective_budget = adaptive_control_budget
+            .effective_budget(extras_started.wrapping_sub(work_started), BLOCK_CYCLE_BUDGET);
         while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
             if let Ok(command) = performance.try_receive() {
                 consumed = true;
@@ -224,17 +203,20 @@ pub async fn run_task(
             }
             break;
         }
-        let adaptive_spent = DWT::cycle_count().wrapping_sub(extras_started);
+        let render_started = DWT::cycle_count();
         if consumed {
             QUEUE_SPACE.signal(());
         }
         #[cfg(feature = "audio-profiling")]
         profiler.end(RenderStage::ControlDrain);
 
-        #[cfg(feature = "audio-profiling")]
-        engine.process_interleaved_profiled(&mut interleaved, 2, &mut profiler);
-        #[cfg(not(feature = "audio-profiling"))]
-        engine.process_interleaved(&mut interleaved, 2);
+        if action.render {
+            #[cfg(feature = "audio-profiling")]
+            engine.process_interleaved_profiled(&mut interleaved, 2, &mut profiler);
+            #[cfg(not(feature = "audio-profiling"))]
+            engine.process_interleaved(&mut interleaved, 2);
+        }
+        patch_transition.finish_block(&mut interleaved, action.render);
 
         while let Some(feedback) = engine.pop_sequencer_feedback() {
             match feedback {
@@ -272,12 +254,11 @@ pub async fn run_task(
             profiler.end_block();
         }
 
-        let work_cycles = DWT::cycle_count().wrapping_sub(work_started);
-        adaptive_control_budget.observe_rendered_block(
-            work_cycles,
-            adaptive_spent,
-            BLOCK_CYCLE_BUDGET,
-        );
+        let work_finished = DWT::cycle_count();
+        let work_cycles = work_finished.wrapping_sub(work_started);
+        if action.render {
+            adaptive_control_budget.observe_render(work_finished.wrapping_sub(render_started));
+        }
         if let Some(event) = perf_monitor.observe(work_cycles) {
             diagnostics::emit(event);
         }

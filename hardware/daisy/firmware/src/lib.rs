@@ -5,6 +5,7 @@ extern crate std;
 
 #[cfg(target_arch = "arm")]
 pub mod audio;
+pub mod control_budget;
 pub mod control_queue;
 #[cfg(target_arch = "arm")]
 pub mod diagnostics;

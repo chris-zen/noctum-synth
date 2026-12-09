@@ -901,18 +901,19 @@ fn run_adaptive_block(
         engine.handle_control(command);
     }
     let extras_started = DWT::cycle_count();
-    let effective_budget = adaptive_budget.effective_budget();
+    let effective_budget = adaptive_budget
+        .effective_budget(extras_started.wrapping_sub(work_started), BLOCK_CYCLE_BUDGET);
     while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
         let Ok(command) = controls.try_receive() else {
             break;
         };
         engine.handle_control(command);
     }
-    let adaptive_spent = DWT::cycle_count().wrapping_sub(extras_started);
+    let render_started = DWT::cycle_count();
     engine.process_interleaved(output, 2);
-    let work_cycles = DWT::cycle_count().wrapping_sub(work_started);
-    adaptive_budget.observe_rendered_block(work_cycles, adaptive_spent, BLOCK_CYCLE_BUDGET);
-    work_cycles
+    let work_finished = DWT::cycle_count();
+    adaptive_budget.observe_render(work_finished.wrapping_sub(render_started));
+    work_finished.wrapping_sub(work_started)
 }
 
 fn configure_modulation_heavy(engine: &mut HardwareSynth) {
