@@ -84,6 +84,35 @@ The build shape (`wide-*`, `voice-block-*`, `filter-*`, `fast-math`,
 forwards each of those features, so a host depends on `synth-prophet` alone and
 chooses them there.
 
+## Hosts
+
+The desktop app follows the same split. A host is shared; a front end is per
+instrument.
+
+```text
+synth-desktop-core/src/          shared; names no instrument
+├── audio.rs, midi.rs            devices, streams, ports, MIDI clock
+├── analysis/, viewport.rs       oscilloscope, spectrum, VU meter, windows
+├── config.rs                    config root, desktop settings, MIDI settings type
+└── mcp/                         MCP transport, note names, analysis types
+
+synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
+├── audio_render.rs, engine.rs   the Rev2 engine as the render closure
+├── midi/, mcp/                  Rev2 MIDI handling, Rev2 MCP tools
+└── ui/, patch_store.rs          panels, Settings page, patches
+```
+
+`synth-desktop-core` cannot depend on `synth-prophet`, so it cannot name the
+Rev2 either. It runs the instrument's code through closures: a render closure
+for the audio thread, a handler per MIDI input port, and an rmcp service for
+the tools. A second instrument gets its own app crate, `synth-desktop-<name>`,
+which reuses the host as it is and brings its own panels.
+
+Settings follow the same line. Audio devices and theme are the same for every
+instrument and live in `desktop.json`. MIDI choices, window layout and engine
+choices belong to one instrument and live in a folder named after it, such as
+`prophet-rev2/`.
+
 ## What is shared today
 
 | Part | Offers | Needs |
@@ -146,8 +175,9 @@ instrument is a second crate written by hand:
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and
    a step in `.github/workflows/ci.yml`.
-7. Hosts (`synth-desktop-prophet-rev2`, the firmware) are written against
-   `synth_prophet::rev2::SynthEngine` and would need their own way to choose an
+7. Give it a desktop app, `synth-desktop-<name>`, on top of
+   `synth-desktop-core` (see [Hosts](#hosts)). The firmware is written against
+   `synth_prophet::rev2::SynthEngine` and would need its own way to choose an
    instrument.
 
 Steps 2 to 4 are where most of the work is. The next planned step toward

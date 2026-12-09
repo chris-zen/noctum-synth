@@ -253,9 +253,13 @@ synth-desktop-prophet-rev2 [--config <dir>] [midi-port] [audio-output-device] [a
 
 ## Where files are kept
 
-Settings (`config.json`), the autosaved patch (`patch.json`), saved patches
-(`patches/`) and WAV captures from the MCP server (`captures/`) live in the
-platform config folder:
+Settings shared by every instrument app (audio devices, stereo pairs, sample
+rate, theme) are kept in `desktop.json` in the platform config folder. The
+Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
+(MIDI, MCP server, window layout, engine choices), the autosaved patch
+(`patch.json`), saved patches (`patches/`) and WAV captures from the MCP
+server (`captures/`). Settings written by earlier versions are not read; old
+patches can be moved into `prophet-rev2/` by hand.
 
 | OS | Config folder |
 |---|---|

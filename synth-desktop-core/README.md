@@ -1,0 +1,51 @@
+# synth-desktop-core
+
+The desktop host shared by every instrument app. It opens audio devices and
+MIDI ports, draws the analysis views, handles the windows and the config
+folder, and carries the MCP transport. It never names an instrument and does
+not depend on [`synth-prophet`](../synth-prophet): Cargo enforces that, the same
+way it keeps [`synth-core`](../synth-core) from naming one.
+
+| Module | Contents |
+| --- | --- |
+| [`audio`](src/audio.rs) | Device lists, the output and input streams on the cpal thread, channel-pair routing, and `AudioManager`, which restarts a session when the device settings change |
+| [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `MidiOutputHandle`, and the MIDI clock worker |
+| [`analysis`](src/analysis/) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
+| [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
+| [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
+| [`mcp`](src/mcp/) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
+| [`note_name`](src/note_name.rs) | Note number to name |
+
+## What an instrument app supplies
+
+The host runs code it does not know through closures, passed as generic
+parameters so the audio thread pays for no `dyn` call:
+
+- **Audio.** `AudioManager::start` takes a `rebind` closure, which creates what
+  the audio thread needs before each session, and a `build` closure, which turns
+  that plus the device's sample rate and the app's own `options` into the render
+  closure `FnMut(&mut AudioBuffers)`. The host keeps `options` with the device
+  settings and hands it back untouched.
+- **MIDI.** `MidiInputPorts::sync` takes a factory that makes one handler per
+  port. A handler receives raw bytes. `MidiOutputState<X>` keeps the app's own
+  state in `X`.
+- **MCP.** `mcp::start` serves any rmcp service on the configured port; the
+  app writes the tools.
+- **Panels.** The app draws its own parameter panels and Settings page with
+  egui, using the views above.
+
+## Config folder
+
+`config_root()` is the `--config` folder if one was given, else the platform's
+config folder for Noctum. `instrument_dir("name")` is the folder inside it for
+one instrument. `DesktopSettings` (audio device, stereo pairs, sample rate,
+theme) is saved in `desktop.json` at the root. `MidiSettings` is a type for each
+app to keep in its own file, because each instrument listens to its own
+controllers. `SettingsFile<T>` reads and writes a JSON file; entries this build
+cannot read stay in the file as they were.
+
+## Tests
+
+```bash
+RUST_MIN_STACK=16777216 cargo test -p synth-desktop-core
+```
