@@ -82,7 +82,9 @@ fn renders_are_repeatable() {
     feature = "engine-analog-rev2",
     not(feature = "engine-measured-rev2"),
     not(feature = "oscillator-polyblep"),
-    not(feature = "downsampling")
+    not(feature = "downsampling"),
+    not(feature = "downsampling-3-2"),
+    not(feature = "downsampling-4-3")
 ))]
 #[test]
 fn renders_match_the_recorded_summaries() {

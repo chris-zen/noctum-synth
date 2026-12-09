@@ -52,8 +52,8 @@ fn main() -> ! {
         PROFILING_ENABLED,
         divisor,
         SAMPLE_RATE_HZ as u32,
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }),
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }) / divisor,
+        dsp_rate_hz(),
+        dsp_rate_hz() / divisor,
         synth_core::VOICES_PER_BLOCK,
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
@@ -904,8 +904,10 @@ fn run_adaptive_block(
         engine.handle_control(command);
     }
     let extras_started = DWT::cycle_count();
-    let effective_budget = adaptive_budget
-        .effective_budget(extras_started.wrapping_sub(work_started), BLOCK_CYCLE_BUDGET);
+    let effective_budget = adaptive_budget.effective_budget(
+        extras_started.wrapping_sub(work_started),
+        BLOCK_CYCLE_BUDGET,
+    );
     while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
         let Ok(command) = controls.try_receive() else {
             break;
@@ -1109,4 +1111,9 @@ fn report_raw_case(name: &str, raw: RawTiming, scope: &str, voices: usize) {
         control_divisor(),
         voices
     );
+}
+
+/// The rate the engine renders at for this build's rate feature.
+fn dsp_rate_hz() -> u32 {
+    synth_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ) as u32
 }

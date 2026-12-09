@@ -43,6 +43,16 @@ pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 /// Micro 4: 24 kHz DSP, so a 3 kHz control rate.
 #[cfg(feature = "downsampling")]
 pub const CONTROL_DIVISOR: u32 = 8;
+/// Micro 4 at 32 kHz DSP (3:2 to 48 kHz): see `bench/2026-12-09-micro-4-32k/RESULTS.md`.
+#[cfg(feature = "downsampling-3-2")]
+pub const CONTROL_DIVISOR: u32 = 16;
+/// Micro 4 at 36 kHz DSP (4:3 to 48 kHz): see `bench/2026-12-09-micro-4-32k/RESULTS.md`.
+#[cfg(feature = "downsampling-4-3")]
+pub const CONTROL_DIVISOR: u32 = 16;
 /// Micro 1: 48 kHz DSP, so a 24 kHz control rate.
-#[cfg(not(feature = "downsampling"))]
+#[cfg(not(any(
+    feature = "downsampling",
+    feature = "downsampling-3-2",
+    feature = "downsampling-4-3"
+)))]
 pub const CONTROL_DIVISOR: u32 = 2;
