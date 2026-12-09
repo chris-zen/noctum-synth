@@ -18,6 +18,7 @@
   - [Modulation and Effects](instruments/prophet-rev2/modulation-effects.md)
   - [Sequencers](instruments/prophet-rev2/sequencers.md)
   - [MIDI Spec](instruments/prophet-rev2/midi-spec.md)
+  - [MIDI Handling and Preset Import](instruments/prophet-rev2/midi-handling.md)
   - [Control Calibrations](instruments/prophet-rev2/calibrations.md)
   - [Factory Presets](instruments/prophet-rev2/factory-presets.md)
   - [Host: Getting Started](instruments/prophet-rev2/host-getting-started.md)
