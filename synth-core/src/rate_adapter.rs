@@ -1,16 +1,37 @@
 //! Engine-local internal-rate adaptation.
 //!
-//! Chooses full-rate passthrough or half-rate DSP plus [`crate::dsp::upsampler`]
-//! reconstruction. The `downsampling` feature is a quality tradeoff — when
-//! enabled, DSP renders at half the internal sample rate and upsampler
-//! reconstructs the output. Feature selection is the Makefile's responsibility.
+//! Chooses full-rate passthrough or a reduced DSP rate plus reconstruction.
+//! Reduced rates are a quality tradeoff, one feature each: `downsampling`
+//! renders at 1/2 of the external rate ([`crate::dsp::upsampler`]),
+//! `downsampling-3-2` at 2/3 and `downsampling-4-3` at 3/4
+//! ([`crate::dsp::rational_upsampler`]). Feature selection is the Makefile's
+//! responsibility.
 
-#[cfg(not(feature = "downsampling"))]
+#[cfg(any(
+    all(feature = "downsampling", feature = "downsampling-3-2"),
+    all(feature = "downsampling", feature = "downsampling-4-3"),
+    all(feature = "downsampling-3-2", feature = "downsampling-4-3"),
+))]
+compile_error!("enable at most one of downsampling, downsampling-3-2 and downsampling-4-3");
+
+#[cfg(not(any(
+    feature = "downsampling",
+    feature = "downsampling-3-2",
+    feature = "downsampling-4-3"
+)))]
 pub use full_rate::RateAdapter;
 #[cfg(feature = "downsampling")]
 pub use half_rate::RateAdapter;
+#[cfg(feature = "downsampling-4-3")]
+pub use rational::FourToThreeAdapter as RateAdapter;
+#[cfg(feature = "downsampling-3-2")]
+pub use rational::ThreeToTwoAdapter as RateAdapter;
 
-#[cfg(not(feature = "downsampling"))]
+#[cfg(not(any(
+    feature = "downsampling",
+    feature = "downsampling-3-2",
+    feature = "downsampling-4-3"
+)))]
 mod full_rate {
     /// Passes frames through at the external rate (no `downsampling` feature).
     #[derive(Default)]
@@ -82,6 +103,51 @@ mod half_rate {
     }
 }
 
+#[cfg(any(test, feature = "downsampling-3-2", feature = "downsampling-4-3"))]
+mod rational {
+    use crate::dsp::rational_upsampler::RationalUpsampler;
+
+    /// Renders at `M/L` of the external rate and reconstructs the output.
+    #[derive(Default)]
+    pub struct RationalRateAdapter<const L: usize, const M: usize> {
+        upsampler: RationalUpsampler<L, M>,
+    }
+
+    /// 2/3 of the external rate (`downsampling-3-2`): 32 kHz for 48 kHz out.
+    #[allow(dead_code)]
+    pub type ThreeToTwoAdapter = RationalRateAdapter<3, 2>;
+    /// 3/4 of the external rate (`downsampling-4-3`): 36 kHz for 48 kHz out.
+    #[allow(dead_code)]
+    pub type FourToThreeAdapter = RationalRateAdapter<4, 3>;
+
+    impl<const L: usize, const M: usize> RationalRateAdapter<L, M> {
+        /// The rate the DSP runs at for a given external rate.
+        pub fn internal_sample_rate(external_sample_rate: f32) -> f32 {
+            RationalUpsampler::<L, M>::input_rate(external_sample_rate).max(1.0)
+        }
+
+        /// Whether the DSP must render a frame before the next output.
+        pub const fn needs_render(&self) -> bool {
+            self.upsampler.needs_input()
+        }
+
+        /// Hands over a rendered frame.
+        pub fn submit(&mut self, frame: (f32, f32)) {
+            self.upsampler.submit(frame);
+        }
+
+        /// The frame to output now.
+        pub fn output(&self) -> (f32, f32) {
+            self.upsampler.output()
+        }
+
+        /// Moves on to the next output frame.
+        pub fn advance(&mut self) {
+            self.upsampler.advance();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::half_rate::RateAdapter;
@@ -105,5 +171,13 @@ mod tests {
         adapter.advance();
 
         assert!(adapter.needs_render());
+    }
+
+    #[test]
+    fn three_to_two_internal_sample_rate_is_two_thirds_of_the_external_rate() {
+        assert_eq!(
+            super::rational::ThreeToTwoAdapter::internal_sample_rate(48_000.0),
+            32_000.0
+        );
     }
 }

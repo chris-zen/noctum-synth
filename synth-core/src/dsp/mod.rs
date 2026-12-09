@@ -11,6 +11,8 @@ pub mod lookahead_limiter;
 pub mod noise;
 pub mod oscillator;
 pub mod parameter_smoother;
+#[cfg(any(test, feature = "downsampling-3-2", feature = "downsampling-4-3"))]
+pub(crate) mod rational_upsampler;
 pub(crate) mod rng;
 #[cfg(any(test, feature = "downsampling"))]
 pub(crate) mod upsampler;
