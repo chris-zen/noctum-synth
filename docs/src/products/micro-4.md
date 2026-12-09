@@ -1,5 +1,7 @@
 # Micro 4
 
+**Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** [Daisy Seed 1.1](../platforms/daisy.md) · **Voices:** 4
+
 The current shipping model. A four-voice polyphonic virtual-analog synthesizer
 built on the Daisy Seed 1.1 (STM32H750 Cortex-M7 at 480 MHz).
 

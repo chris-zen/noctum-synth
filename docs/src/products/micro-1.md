@@ -1,5 +1,7 @@
 # Micro 1
 
+**Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** [Daisy Seed 1.1](../platforms/daisy.md) · **Voices:** 1
+
 A monophonic variant of the Micro platform built on the same Daisy Seed 1.1.
 
 With one voice, the internal engine runs at the full **48 kHz** rate without

@@ -37,5 +37,6 @@
 
 # SDK
 
+- [Workspace Map](sdk/workspace.md)
 - [Instruments and Shared Parts](sdk/instruments.md)
 - [Development Workflow](sdk/development.md)

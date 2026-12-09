@@ -1,0 +1,61 @@
+# Workspace Map
+
+The Rust workspace has four layers. Each layer depends only on the ones above
+it in this list, and Cargo enforces that: a crate cannot name what it cannot
+depend on.
+
+| Layer | Crates | Runs on |
+| --- | --- | --- |
+| Sound parts | [`synth-core`](../../../synth-core) | everywhere (`#![no_std]`) |
+| Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`) | everywhere (`#![no_std]`) |
+| Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
+| Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2) | desktop only |
+
+```mermaid
+flowchart TD
+    Core["synth-core<br/>sound parts"]
+    Prophet["synth-prophet<br/>instruments"]
+    DCore["synth-desktop-core<br/>desktop host"]
+    App["synth-desktop-prophet-rev2<br/>Rev2 app"]
+    FW["hardware firmware<br/>noctum-micro, synth-rpi"]
+    Prophet --> Core
+    App --> Prophet
+    App --> DCore
+    FW --> Prophet
+```
+
+`synth-desktop-core` does not depend on `synth-prophet`. The instrument app
+joins the two.
+
+Beside these are the host-only tools. They depend on the sound parts and the
+instruments, and nothing depends on them:
+
+| Crate | Purpose |
+| --- | --- |
+| [`synth-tools`](../../../synth-tools) | Performance and measurement binaries |
+| [`synth-capture`](../../../synth-capture) | Drives an external synth over MIDI, records it, and extracts oscillator cycles. See [`characterise-a-synth.md`](../../../synth-capture/docs/characterise-a-synth.md) |
+| [`synth-research`](../../../synth-research) | Oscillator experiments and reference models |
+
+Firmware for the hardware platforms is under
+[`hardware/`](../../../hardware), outside the workspace.
+
+## Which crate do I change?
+
+| I want to change… | Crate |
+| --- | --- |
+| An oscillator, a filter, an effect, the arpeggiator | `synth-core` |
+| A Rev2 parameter, patch, MIDI mapping, sequencer or voice | `synth-prophet` |
+| Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
+| A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
+| Timing or measurement tools | `synth-tools` |
+| Firmware for Daisy or Pi | `hardware/` |
+
+## Where things go
+
+- [Instruments and Shared Parts](instruments.md) says what is shared, what is
+  not shared yet, and how to add an instrument or a desktop app.
+- The config folder layout is described once, in the
+  [desktop application](../apps/desktop.md#where-files-are-kept).
+- Tests and the stack size they need are in
+  [`synth-prophet`'s README](../../../synth-prophet/README.md#tests-and-benchmarks);
+  commands are in [Development Workflow](development.md).

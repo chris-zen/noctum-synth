@@ -1,4 +1,8 @@
-# Synthesizer Capabilities
+# Prophet Rev2
+
+The first complete instrument on the Noctum platform. This section covers its
+sound and parameters, its MIDI and presets, and the engine API a host uses.
+The code is the `rev2` module of the `synth-prophet` crate.
 
 Noctum is a 16-voice subtractive polysynth. Each played note has its own
 oscillator phase, filter and envelope movement, while the instrument shares a

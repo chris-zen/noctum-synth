@@ -1,7 +1,8 @@
-# Models
+# Products
 
-Noctum is available in different hardware models. Every model runs the same sound
-engine and shares the same patch format, MIDI protocol, and factory-presset
+A product is an [instrument](../instruments/prophet-rev2/overview.md) on a
+[platform](../platforms/overview.md) with a voice count. Today every model runs
+the Prophet Rev2 and shares its patch format, MIDI protocol, and factory-preset
 compatibility. They differ in platform, voice count, internal sample rate, and
 physical I/O.
 
