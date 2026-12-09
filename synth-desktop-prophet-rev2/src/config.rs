@@ -101,4 +101,19 @@ mod tests {
         assert_eq!(config.filter_type, synth_core::dsp::FilterType::PassThrough);
         assert_eq!(config.unreadable_keys().count(), 0);
     }
+
+    #[test]
+    fn rev2_config_holds_no_device_or_theme_settings() {
+        let saved = serde_json::to_string(&Rev2Config::default()).unwrap();
+
+        for key in [
+            "audio_device",
+            "audio_input",
+            "audio_output_pairs",
+            "dark_theme",
+        ] {
+            assert!(!saved.contains(key), "{key} belongs in desktop.json");
+        }
+        assert!(saved.contains("\"midi\""));
+    }
 }

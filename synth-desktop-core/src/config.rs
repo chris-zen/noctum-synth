@@ -78,6 +78,9 @@ pub struct SettingsFile<T> {
     /// and are saved back untouched.
     unreadable: serde_json::Map<String, serde_json::Value>,
     value: T,
+    /// What the file holds after the last successful save, so an unchanged
+    /// file is not written again.
+    saved: Option<String>,
 }
 
 impl<T> Deref for SettingsFile<T> {
@@ -108,6 +111,7 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
             path,
             unreadable,
             value,
+            saved: None,
         })
     }
 
@@ -117,6 +121,7 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
             path,
             unreadable: serde_json::Map::new(),
             value,
+            saved: None,
         }
     }
 
@@ -170,12 +175,27 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
         serde_json::to_string_pretty(&value).ok()
     }
 
-    pub fn save(&self) {
+    /// Writes the file if anything changed since the last save. The new
+    /// contents are written beside the file and renamed over it, so a crash
+    /// halfway never leaves a truncated settings file that stops the app from
+    /// starting.
+    pub fn save(&mut self) {
+        let Some(serialized) = self.to_json() else {
+            return;
+        };
+        if self.saved.as_deref() == Some(serialized.as_str()) {
+            return;
+        }
         if let Some(parent) = self.path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Some(serialized) = self.to_json() {
-            let _ = std::fs::write(&self.path, serialized);
+        let mut temporary = self.path.clone().into_os_string();
+        temporary.push(".tmp");
+        let temporary = PathBuf::from(temporary);
+        if std::fs::write(&temporary, &serialized).is_ok()
+            && std::fs::rename(&temporary, &self.path).is_ok()
+        {
+            self.saved = Some(serialized);
         }
     }
 }
@@ -331,6 +351,7 @@ mod tests {
             path: PathBuf::new(),
             unreadable,
             value,
+            saved: None,
         }
     }
 
@@ -384,6 +405,33 @@ mod tests {
 
         let reloaded = SettingsFile::<DesktopSettings>::load(path).unwrap();
         assert_eq!(reloaded.sample_rate, Some(96_000));
+    }
+
+    #[test]
+    fn an_unchanged_file_is_not_written_again_and_no_temporary_file_is_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop.json");
+        let mut settings = SettingsFile::<DesktopSettings>::load(path.clone()).unwrap();
+        settings.save();
+        std::fs::write(&path, "edited by hand").unwrap();
+
+        settings.save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "edited by hand");
+
+        settings.sample_rate = Some(48_000);
+        settings.save();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("48000"));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn desktop_and_midi_settings_share_no_keys() {
+        let desktop = serde_json::to_value(DesktopSettings::default()).unwrap();
+        let midi = serde_json::to_value(MidiSettings::default()).unwrap();
+
+        for key in desktop.as_object().unwrap().keys() {
+            assert!(midi.get(key).is_none(), "{key} is in both");
+        }
     }
 
     #[test]
