@@ -281,16 +281,20 @@ impl<const L: usize, const M: usize> RationalUpsampler<L, M> {
         let start = self.start % TAPS;
         let left = &self.left[start..start + TAPS];
         let right = &self.right[start..start + TAPS];
-        // Two accumulators per channel halve the dependent multiply-add chain.
-        let (mut left_even, mut left_odd, mut right_even, mut right_odd) = (0.0, 0.0, 0.0, 0.0);
-        for pair in 0..TAPS / 2 {
-            let (even, odd) = (2 * pair, 2 * pair + 1);
-            left_even += left[even] * weights[even];
-            left_odd += left[odd] * weights[odd];
-            right_even += right[even] * weights[even];
-            right_odd += right[odd] * weights[odd];
+        // Four accumulators per channel keep the multiply-add latency hidden.
+        let mut left_sums = [0.0_f32; 4];
+        let mut right_sums = [0.0_f32; 4];
+        for group in 0..TAPS / 4 {
+            for lane in 0..4 {
+                let tap = 4 * group + lane;
+                left_sums[lane] += left[tap] * weights[tap];
+                right_sums[lane] += right[tap] * weights[tap];
+            }
         }
-        (left_even + left_odd, right_even + right_odd)
+        (
+            (left_sums[0] + left_sums[1]) + (left_sums[2] + left_sums[3]),
+            (right_sums[0] + right_sums[1]) + (right_sums[2] + right_sums[3]),
+        )
     }
 
     pub(crate) fn advance(&mut self) {
