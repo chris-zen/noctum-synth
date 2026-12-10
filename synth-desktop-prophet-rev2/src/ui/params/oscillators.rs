@@ -547,7 +547,7 @@ fn wave_selector_cell(
         egui::vec2(WAVE_CELL_W, CONTROL_CELL_H),
         egui::Layout::top_down(egui::Align::LEFT),
         |ui| {
-            egui::Grid::new(ui.id().with("wave_selector"))
+            egui::Grid::new(ui.unique_id().with("wave_selector"))
                 .num_columns(2)
                 .spacing(egui::vec2(4.0, 4.0))
                 .show(ui, |ui| {
