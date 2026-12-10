@@ -1,0 +1,13 @@
+filter=OtaLite programs=512 dsp_hz=24000 hold_s=1.0 release_s=0.5
+divisor=8 control_hz=3000 programs=512 residual_db median=-29.9 p90=-7.6 worst=4.7 (RillyTrilly)
+  worst: 4.7 dB  RillyTrilly
+  worst: 4.1 dB  Modem Attack Pad
+  worst: 3.7 dB  Feedback Machine
+  worst: 3.5 dB  Space Invaders
+  worst: 3.1 dB  Rip It Down
+divisor=16 control_hz=1500 programs=512 residual_db median=-23.8 p90=-0.9 worst=5.8 (Funkz Bass)
+  worst: 5.8 dB  Funkz Bass
+  worst: 4.8 dB  Pound4Pound
+  worst: 4.6 dB  RillyTrilly
+  worst: 4.0 dB  Feedback Machine
+  worst: 3.7 dB  Modem Attack Pad
