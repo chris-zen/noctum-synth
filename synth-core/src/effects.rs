@@ -2053,3 +2053,186 @@ mod tests {
         assert!(maximum_error <= 2e-6, "maximum error was {maximum_error}");
     }
 }
+
+/// Failing probes from the effects review (`EFFECTS_REVIEW.md`). Each one
+/// documents a known defect and is ignored until that defect is fixed.
+#[cfg(test)]
+mod review_probes {
+    use crate::{
+        DEFAULT_SAMPLE_RATE, EffectParams, EffectType, Effects, effects::EffectModulation,
+    };
+
+    extern crate std;
+
+    const SAMPLE_RATE: f32 = DEFAULT_SAMPLE_RATE;
+    const STATEFUL_TYPES: [EffectType; 11] = [
+        EffectType::DelayMono,
+        EffectType::DdlStereo,
+        EffectType::BucketBrigadeDelay,
+        EffectType::Chorus,
+        EffectType::PhaserHigh,
+        EffectType::PhaserLow,
+        EffectType::PhaserMst,
+        EffectType::Flanger1,
+        EffectType::Reverb,
+        EffectType::Distortion,
+        EffectType::HighPassFilter,
+    ];
+
+    #[test]
+    #[ignore = "review finding: one NaN input sample poisons effect state until the effect is reset"]
+    fn one_nan_input_does_not_latch_in_effect_state() {
+        let mut latched = [""; STATEFUL_TYPES.len()];
+        for (slot, effect_type) in latched.iter_mut().zip(STATEFUL_TYPES) {
+            let mut effects = configured(effect_type, 1.0, 0.5, 0.8);
+            run(&mut effects, f32::NAN, 1);
+            run(&mut effects, 0.0, SAMPLE_RATE as usize * 2);
+            if non_finite_samples(&mut effects, SAMPLE_RATE as usize * 2) > 0 {
+                *slot = effect_type.name();
+            }
+        }
+        assert!(
+            latched.iter().all(|name| name.is_empty()),
+            "NaN output two to four seconds after one NaN input: {latched:?}"
+        );
+    }
+
+    #[test]
+    #[ignore = "review finding: Phaser High has 15 dB of DC/low-frequency gain at full mix"]
+    fn phaser_feedback_does_not_boost_low_frequencies_beyond_6_db() {
+        let mut effects = configured(EffectType::PhaserHigh, 1.0, 0.0, 0.0);
+        let input = 0.1;
+        let (left, _) = run(&mut effects, input, SAMPLE_RATE as usize);
+        assert!(
+            left.abs() < 2.0 * input,
+            "DC gain is {} (expected under 2.0)",
+            left / input
+        );
+    }
+
+    #[test]
+    #[ignore = "review finding: Flanger 1 sums dry into its wet path, giving 13 dB of DC gain at full mix"]
+    fn flanger_full_mix_does_not_boost_beyond_6_db() {
+        let mut effects = configured(EffectType::Flanger1, 1.0, 0.0, 0.5);
+        let input = 0.1;
+        let (left, _) = run(&mut effects, input, SAMPLE_RATE as usize);
+        assert!(
+            left.abs() < 2.0 * input,
+            "DC gain is {} (expected under 2.0)",
+            left / input
+        );
+    }
+
+    #[test]
+    #[ignore = "review finding: enabling the effect switches from dry to wet in one sample"]
+    fn enabling_an_effect_does_not_step_the_output() {
+        let mut effects = configured(EffectType::RingMod, 1.0, 0.5, 0.0);
+        effects.set_enabled(false);
+        let before = run(&mut effects, 0.5, 64);
+        effects.set_enabled(true);
+        let after = run(&mut effects, 0.5, 1);
+        assert!(
+            (after.0 - before.0).abs() < 0.05,
+            "output stepped from {} to {} in one sample",
+            before.0,
+            after.0
+        );
+    }
+
+    #[test]
+    #[ignore = "review finding: the mix knob is not smoothed, so a mix change steps the output"]
+    fn mix_change_does_not_step_the_output() {
+        let mut effects = configured(EffectType::RingMod, 0.0, 0.5, 0.0);
+        let before = run(&mut effects, 0.5, 64);
+        effects.set_mix(1.0);
+        let after = run(&mut effects, 0.5, 1);
+        assert!(
+            (after.0 - before.0).abs() < 0.05,
+            "output stepped from {} to {} in one sample",
+            before.0,
+            after.0
+        );
+    }
+
+    #[test]
+    #[ignore = "review finding: Flanger depth above about 0.6 pushes the swept delay below zero and it sticks at one sample"]
+    fn flanger_sweep_never_reaches_the_minimum_delay() {
+        // The flanger sweeps 3 ms +- (0.2 + 4.8 * depth) ms; see `Flanger::next`.
+        let centre_ms = 3.0;
+        let max_depth_ms = 0.2 + 4.8;
+        let one_sample_ms = 1000.0 / SAMPLE_RATE;
+        assert!(
+            centre_ms - max_depth_ms > one_sample_ms,
+            "the sweep bottom is {} ms",
+            centre_ms - max_depth_ms
+        );
+    }
+
+    #[test]
+    #[ignore = "review finding: tone, damping and phaser coefficients are per-sample constants, so the sound changes with the DSP rate (Daisy runs effects at 24 kHz)"]
+    fn distortion_tone_time_constant_does_not_depend_on_sample_rate() {
+        let at_48k = distortion_rise_seconds(48_000.0);
+        let at_24k = distortion_rise_seconds(24_000.0);
+        assert!(
+            (at_24k / at_48k - 1.0).abs() < 0.1,
+            "63% rise takes {at_48k} s at 48 kHz but {at_24k} s at 24 kHz"
+        );
+    }
+
+    fn configured(effect_type: EffectType, mix: f32, param1: f32, param2: f32) -> Effects<48_000> {
+        let mut effects = Effects::<48_000>::new(SAMPLE_RATE);
+        effects.set_params(EffectParams {
+            enabled: true,
+            effect_type,
+            mix,
+            clock_sync: false,
+            param1,
+            param2,
+        });
+        effects
+    }
+
+    fn run(effects: &mut Effects<48_000>, input: f32, samples: usize) -> (f32, f32) {
+        let mut ctx = crate::create_render_context!();
+        let mut last = (0.0, 0.0);
+        for _ in 0..samples {
+            last = effects.next(input, input, EffectModulation::default(), None, &mut ctx);
+        }
+        last
+    }
+
+    fn distortion_rise_seconds(sample_rate: f32) -> f32 {
+        let mut effects = Effects::<48_000>::new(sample_rate);
+        effects.set_params(EffectParams {
+            enabled: true,
+            effect_type: EffectType::Distortion,
+            mix: 1.0,
+            clock_sync: false,
+            param1: 0.0,
+            param2: 0.0,
+        });
+        let mut ctx = crate::create_render_context!();
+        let target = 0.63 * crate::math::F32(0.1).tanh().as_f32();
+        let mut samples = 0;
+        while effects
+            .next(0.1, 0.1, EffectModulation::default(), None, &mut ctx)
+            .0
+            < target
+        {
+            samples += 1;
+        }
+        samples as f32 / sample_rate
+    }
+
+    fn non_finite_samples(effects: &mut Effects<48_000>, samples: usize) -> usize {
+        let mut ctx = crate::create_render_context!();
+        let mut count = 0;
+        for _ in 0..samples {
+            let (left, right) = effects.next(0.0, 0.0, EffectModulation::default(), None, &mut ctx);
+            if !(left.is_finite() && right.is_finite()) {
+                count += 1;
+            }
+        }
+        count
+    }
+}
