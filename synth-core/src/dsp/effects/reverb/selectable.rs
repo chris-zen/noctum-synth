@@ -2,7 +2,11 @@
 
 use crate::profiling::RenderContext;
 
-#[cfg(feature = "reverb-fdn")]
+#[cfg(any(
+    feature = "reverb-fdn4",
+    feature = "reverb-fdn8",
+    feature = "reverb-fdn16"
+))]
 use super::FdnReverb;
 #[cfg(feature = "reverb-hall")]
 use super::HallReverb;
@@ -52,7 +56,9 @@ impl ReverbAlgorithm {
     pub fn or_available(self) -> Self {
         let available = match self {
             Self::Schroeder => true,
-            Self::Fdn4 | Self::Fdn8 | Self::Fdn16 => cfg!(feature = "reverb-fdn"),
+            Self::Fdn4 => cfg!(feature = "reverb-fdn4"),
+            Self::Fdn8 => cfg!(feature = "reverb-fdn8"),
+            Self::Fdn16 => cfg!(feature = "reverb-fdn16"),
             Self::Plate => cfg!(feature = "reverb-plate"),
             Self::Hall => cfg!(feature = "reverb-hall"),
             Self::Spring => cfg!(feature = "reverb-spring"),
@@ -83,11 +89,11 @@ impl ReverbAlgorithm {
 #[allow(clippy::large_enum_variant, reason = "no heap to box it in")]
 pub enum SelectableReverb {
     Schroeder(SchroederReverb),
-    #[cfg(feature = "reverb-fdn")]
+    #[cfg(feature = "reverb-fdn4")]
     Fdn4(FdnReverb<4>),
-    #[cfg(feature = "reverb-fdn")]
+    #[cfg(feature = "reverb-fdn8")]
     Fdn8(FdnReverb<8>),
-    #[cfg(feature = "reverb-fdn")]
+    #[cfg(feature = "reverb-fdn16")]
     Fdn16(FdnReverb<16>),
     #[cfg(feature = "reverb-plate")]
     Plate(PlateReverb),
@@ -110,11 +116,11 @@ impl SelectableReverb {
     pub fn new(algorithm: ReverbAlgorithm) -> Self {
         match algorithm {
             ReverbAlgorithm::Schroeder => Self::Schroeder(SchroederReverb::default()),
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn4")]
             ReverbAlgorithm::Fdn4 => Self::Fdn4(FdnReverb::default()),
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn8")]
             ReverbAlgorithm::Fdn8 => Self::Fdn8(FdnReverb::default()),
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn16")]
             ReverbAlgorithm::Fdn16 => Self::Fdn16(FdnReverb::default()),
             #[cfg(feature = "reverb-plate")]
             ReverbAlgorithm::Plate => Self::Plate(PlateReverb::default()),
@@ -133,11 +139,11 @@ impl SelectableReverb {
     pub fn algorithm(&self) -> ReverbAlgorithm {
         match self {
             Self::Schroeder(_) => ReverbAlgorithm::Schroeder,
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn4")]
             Self::Fdn4(_) => ReverbAlgorithm::Fdn4,
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn8")]
             Self::Fdn8(_) => ReverbAlgorithm::Fdn8,
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn16")]
             Self::Fdn16(_) => ReverbAlgorithm::Fdn16,
             #[cfg(feature = "reverb-plate")]
             Self::Plate(_) => ReverbAlgorithm::Plate,
@@ -176,11 +182,11 @@ impl SelectableReverb {
                 };
                 reverb.next(left, right, buffer, settings, sample_rate, ctx)
             }
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn4")]
             Self::Fdn4(reverb) => reverb.next(left, right, buffer, settings, sample_rate),
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn8")]
             Self::Fdn8(reverb) => reverb.next(left, right, buffer, settings, sample_rate),
-            #[cfg(feature = "reverb-fdn")]
+            #[cfg(feature = "reverb-fdn16")]
             Self::Fdn16(reverb) => reverb.next(left, right, buffer, settings, sample_rate),
             #[cfg(feature = "reverb-plate")]
             Self::Plate(reverb) => reverb.next(left, right, buffer, settings, sample_rate),

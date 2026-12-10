@@ -32,7 +32,11 @@ voice-block-1 = []
 # Reverbs a `SelectableReverb` can run besides the Schroeder, which is always
 # there. Each one linked in costs code space; the blocks themselves are always
 # public.
-reverb-fdn = []
+# One feature per FDN size, so a firmware links only the one it plays.
+reverb-fdn4 = []
+reverb-fdn8 = []
+reverb-fdn16 = []
+reverb-fdn = ["reverb-fdn4", "reverb-fdn8", "reverb-fdn16"]
 reverb-plate = []
 reverb-hall = []
 reverb-spring = []
