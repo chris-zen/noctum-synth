@@ -142,8 +142,16 @@ now no longer ignored, or a new test.
   instructions (validity checks, clamps, smoothers, the wet ramp), with no single
   culprit.
 
-Still open: L1, L3, L4 and L6. D5 (one `RuntimeParams` per algorithm) is kept as it
-was.
+- **D5:** fixed, and it was a bug, not just dead weight. The engine sends a type
+  change alone, so after choosing another algorithm the effect ran on that
+  algorithm's last knobs while the patch, and the panel, showed its own. The effect
+  section now holds one set of knobs, as the patch does, and only the selected
+  algorithm's state, built afresh when it becomes active. That state is 544 bytes
+  per layer instead of 1,544; per-sample cost is unchanged within noise. The
+  algorithm fading out after a type change keeps its last settings, so the new
+  knobs don't bend it during its last 10 ms.
+
+Still open: L1, L3, L4 and L6.
 
 ## Findings, by severity
 

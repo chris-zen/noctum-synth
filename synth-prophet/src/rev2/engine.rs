@@ -4421,6 +4421,26 @@ mod tests {
     }
 
     #[test]
+    fn changing_only_the_effect_type_keeps_the_patch_knobs() {
+        let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        for (param, value) in [
+            (EffectParam::Param1, 0.7),
+            (EffectParam::Param2, 0.2),
+            (EffectParam::ClockSync, 1.0),
+            (EffectParam::Type, EffectType::Chorus.index() as f32),
+            (EffectParam::Type, EffectType::Distortion.index() as f32),
+        ] {
+            engine.handle_control(ControlMessage::edit_param(ParamId::Effect(param), value));
+        }
+
+        let applied = engine.layers[0].effects_mut().params();
+        assert_eq!(applied.effect_type, EffectType::Distortion);
+        assert_eq!(applied.param1, 0.7);
+        assert_eq!(applied.param2, 0.2);
+        assert!(applied.clock_sync);
+    }
+
+    #[test]
     fn disabled_effects_preserve_dry_output() {
         fn render(enabled: bool) -> Vec<f32> {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);

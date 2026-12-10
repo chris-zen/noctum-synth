@@ -253,19 +253,12 @@ pub struct EffectsState {
     /// What the active algorithm's settings were last prepared from; `None`
     /// forces the next tick to prepare them.
     prepared_from: Option<PreparedFrom>,
-    delay_mono: MonoDelay,
-    ddl_stereo: StereoDelay,
-    bucket_brigade_delay: StereoDelay,
-    chorus: Chorus,
-    phaser_high: Phaser,
-    phaser_low: Phaser,
-    phaser_mst: Phaser,
-    flanger1: Flanger,
-    flanger2: Flanger,
-    reverb: ReverbEffect,
-    ring_mod: RingMod,
-    distortion: Distortion,
-    high_pass: HighPass,
+    /// The knobs and clock sync, as the patch holds them: one set, whichever
+    /// algorithm is selected.
+    params: RuntimeParams,
+    /// The state of the algorithm being heard. Only one exists at a time;
+    /// choosing another builds it afresh while the wet signal is silent.
+    algorithm: Algorithm,
 }
 
 /// Owning convenience wrapper around [`EffectsState`] and its delay memory.
@@ -357,22 +350,8 @@ impl EffectsState {
             param2_smoother: ParameterSmoother::with_coefficient(0.0, per_sample),
             smoothing_divisor: 1,
             prepared_from: None,
-            delay_mono: MonoDelay::default(),
-            ddl_stereo: StereoDelay::new(DDL_STEREO_FEEDBACK_SCALE, None),
-            bucket_brigade_delay: StereoDelay::new(
-                BUCKET_BRIGADE_FEEDBACK_SCALE,
-                Some(BUCKET_BRIGADE_DAMPING_HZ),
-            ),
-            chorus: Chorus::default(),
-            phaser_high: Phaser::new(PHASER_HIGH_FEEDBACK),
-            phaser_low: Phaser::new(PHASER_LOW_FEEDBACK),
-            phaser_mst: Phaser::new(PHASER_MST_FEEDBACK),
-            flanger1: Flanger::new(FLANGER_1_FEEDBACK),
-            flanger2: Flanger::new(FLANGER_2_FEEDBACK),
-            reverb: ReverbEffect::default(),
-            ring_mod: RingMod::default(),
-            distortion: Distortion::default(),
-            high_pass: HighPass::default(),
+            params: RuntimeParams::default(),
+            algorithm: Algorithm::new(EffectType::DelayMono),
         }
     }
 
@@ -380,11 +359,11 @@ impl EffectsState {
         self.mix = params.mix.clamp(0.0, 1.0);
         self.enabled = params.enabled;
         self.selected = params.effect_type;
-        *self.params_mut(self.selected) = RuntimeParams::from_patch(params);
+        self.params = RuntimeParams::from_patch(params);
     }
 
     pub fn params(&self) -> EffectParams {
-        let params = self.params_of(self.selected);
+        let params = self.params;
         EffectParams {
             enabled: self.enabled,
             effect_type: self.selected,
@@ -416,15 +395,15 @@ impl EffectsState {
     }
 
     pub fn set_clock_sync(&mut self, clock_sync: bool) {
-        self.params_mut(self.selected).clock_sync = clock_sync;
+        self.params.clock_sync = clock_sync;
     }
 
     pub fn set_param1(&mut self, value: f32) {
-        self.params_mut(self.selected).param1 = value.clamp(0.0, 1.0);
+        self.params.param1 = value.clamp(0.0, 1.0);
     }
 
     pub fn set_param2(&mut self, value: f32) {
-        self.params_mut(self.selected).param2 = value.clamp(0.0, 1.0);
+        self.params.param2 = value.clamp(0.0, 1.0);
     }
 
     pub fn next(
@@ -445,7 +424,9 @@ impl EffectsState {
             self.update_param_smoothing(ctx.control_divisor());
             self.activate(modulation);
             self.prepare(modulation, lowest_note);
-        } else if ctx.control_tick() {
+        } else if ctx.control_tick() && self.active == self.selected {
+            // While another algorithm is selected, the one fading out keeps
+            // its settings: the knobs now belong to its successor.
             self.update_param_smoothing(ctx.control_divisor());
             self.prepare(modulation, lowest_note);
         }
@@ -470,27 +451,9 @@ impl EffectsState {
             .next_toward((self.mix + modulation.mix).clamp(0.0, 1.0));
         synth_core::profiler_end!(ctx, RenderStage::EffectsPreparation);
 
-        let sample_rate = self.sample_rate;
-        // Each algorithm's `next` is out of line: inlined, the largest of them
-        // made every call save every floating-point register.
-        let wet = match self.active {
-            EffectType::DelayMono => self.delay_mono.next(left, right, buffer, sample_rate),
-            EffectType::DdlStereo => self.ddl_stereo.next(left, right, buffer, sample_rate),
-            EffectType::BucketBrigadeDelay => {
-                self.bucket_brigade_delay
-                    .next(left, right, buffer, sample_rate)
-            }
-            EffectType::Chorus => self.chorus.next(left, right, buffer, sample_rate),
-            EffectType::PhaserHigh => Some(self.phaser_high.next(left, right, sample_rate)),
-            EffectType::PhaserLow => Some(self.phaser_low.next(left, right, sample_rate)),
-            EffectType::PhaserMst => Some(self.phaser_mst.next(left, right, sample_rate)),
-            EffectType::Flanger1 => self.flanger1.next(left, right, buffer, sample_rate),
-            EffectType::Flanger2 => self.flanger2.next(left, right, buffer, sample_rate),
-            EffectType::Reverb => self.reverb.next(left, right, buffer, sample_rate, ctx),
-            EffectType::RingMod => Some(self.ring_mod.next(left, right, sample_rate)),
-            EffectType::Distortion => Some(self.distortion.next(left, right, sample_rate)),
-            EffectType::HighPassFilter => Some(self.high_pass.next(left, right, sample_rate)),
-        };
+        let wet = self
+            .algorithm
+            .next(left, right, buffer, self.sample_rate, ctx);
 
         let Some((wet_left, wet_right)) = wet else {
             return (left, right);
@@ -512,8 +475,8 @@ impl EffectsState {
     fn activate(&mut self, modulation: EffectModulation) {
         self.active = self.selected;
         self.prepared_from = None;
-        self.reset_active_effect();
-        let params = self.params_of(self.active);
+        self.algorithm = Algorithm::new(self.active);
+        let params = self.params;
         self.mix_smoother
             .snap((self.mix + modulation.mix).clamp(0.0, 1.0));
         self.param1_smoother
@@ -541,7 +504,7 @@ impl EffectsState {
     /// settings are already right and it returns at once.
     #[inline(never)]
     fn prepare(&mut self, modulation: EffectModulation, lowest_note: Option<u8>) {
-        let params = self.params_of(self.active);
+        let params = self.params;
         let param1 = (params.param1 + modulation.param1).clamp(0.0, 1.0);
         let param2 = (params.param2 + modulation.param2).clamp(0.0, 1.0);
         let inputs = PreparedFrom {
@@ -566,77 +529,88 @@ impl EffectsState {
             clock_sync: params.clock_sync,
             lowest_note,
         };
-        match self.active {
-            EffectType::DelayMono => self.delay_mono.prepare(context),
-            EffectType::DdlStereo => self.ddl_stereo.prepare(context),
-            EffectType::BucketBrigadeDelay => self.bucket_brigade_delay.prepare(context),
-            EffectType::Chorus => self.chorus.prepare(context),
-            EffectType::PhaserHigh => self.phaser_high.prepare(context),
-            EffectType::PhaserLow => self.phaser_low.prepare(context),
-            EffectType::PhaserMst => self.phaser_mst.prepare(context),
-            EffectType::Flanger1 => self.flanger1.prepare(context),
-            EffectType::Flanger2 => self.flanger2.prepare(context),
-            EffectType::Reverb => self.reverb.prepare(context),
-            EffectType::RingMod => self.ring_mod.prepare(context),
-            EffectType::Distortion => self.distortion.prepare(context),
-            EffectType::HighPassFilter => self.high_pass.prepare(context),
-        }
+        self.algorithm.prepare(context);
     }
+}
 
-    /// Reset only compact algorithm state. Delay-line validity tracking makes
-    /// old samples in the shared buffer unreachable without an O(buffer)
-    /// memory clear on the real-time thread.
-    fn reset_active_effect(&mut self) {
-        match self.active {
-            EffectType::DelayMono => self.delay_mono.delay.clear(),
-            EffectType::DdlStereo => self.ddl_stereo.delay.clear(),
-            EffectType::BucketBrigadeDelay => self.bucket_brigade_delay.delay.clear(),
-            EffectType::Chorus => self.chorus.delay.clear(),
-            EffectType::PhaserHigh => self.phaser_high.phaser.clear(),
-            EffectType::PhaserLow => self.phaser_low.phaser.clear(),
-            EffectType::PhaserMst => self.phaser_mst.phaser.clear(),
-            EffectType::Flanger1 => self.flanger1.delay.clear(),
-            EffectType::Flanger2 => self.flanger2.delay.clear(),
-            EffectType::Reverb => self.reverb.reverb.clear(),
-            EffectType::RingMod => self.ring_mod.modulator.clear(),
-            EffectType::Distortion => self.distortion.saturator.clear(),
-            EffectType::HighPassFilter => self.high_pass.filter.clear(),
-        }
-    }
+/// One algorithm's state. Building it afresh on activation is its reset:
+/// delay-line validity tracking makes old samples in the shared memory
+/// unreachable without clearing that memory on the real-time thread.
+///
+/// Sized by the Reverb. There is no heap to box it in, and one Reverb's worth
+/// is still far less than holding every algorithm at once.
+#[allow(clippy::large_enum_variant)]
+enum Algorithm {
+    DelayMono(MonoDelay),
+    StereoDelay(StereoDelay),
+    Chorus(Chorus),
+    Phaser(Phaser),
+    Flanger(Flanger),
+    Reverb(ReverbEffect),
+    RingMod(RingMod),
+    Distortion(Distortion),
+    HighPass(HighPass),
+}
 
-    fn params_of(&self, effect_type: EffectType) -> RuntimeParams {
+impl Algorithm {
+    fn new(effect_type: EffectType) -> Self {
         match effect_type {
-            EffectType::DelayMono => self.delay_mono.params,
-            EffectType::DdlStereo => self.ddl_stereo.params,
-            EffectType::BucketBrigadeDelay => self.bucket_brigade_delay.params,
-            EffectType::Chorus => self.chorus.params,
-            EffectType::PhaserHigh => self.phaser_high.params,
-            EffectType::PhaserLow => self.phaser_low.params,
-            EffectType::PhaserMst => self.phaser_mst.params,
-            EffectType::Flanger1 => self.flanger1.params,
-            EffectType::Flanger2 => self.flanger2.params,
-            EffectType::Reverb => self.reverb.params,
-            EffectType::RingMod => self.ring_mod.params,
-            EffectType::Distortion => self.distortion.params,
-            EffectType::HighPassFilter => self.high_pass.params,
+            EffectType::DelayMono => Self::DelayMono(MonoDelay::default()),
+            EffectType::DdlStereo => {
+                Self::StereoDelay(StereoDelay::new(DDL_STEREO_FEEDBACK_SCALE, None))
+            }
+            EffectType::BucketBrigadeDelay => Self::StereoDelay(StereoDelay::new(
+                BUCKET_BRIGADE_FEEDBACK_SCALE,
+                Some(BUCKET_BRIGADE_DAMPING_HZ),
+            )),
+            EffectType::Chorus => Self::Chorus(Chorus::default()),
+            EffectType::PhaserHigh => Self::Phaser(Phaser::new(PHASER_HIGH_FEEDBACK)),
+            EffectType::PhaserLow => Self::Phaser(Phaser::new(PHASER_LOW_FEEDBACK)),
+            EffectType::PhaserMst => Self::Phaser(Phaser::new(PHASER_MST_FEEDBACK)),
+            EffectType::Flanger1 => Self::Flanger(Flanger::new(FLANGER_1_FEEDBACK)),
+            EffectType::Flanger2 => Self::Flanger(Flanger::new(FLANGER_2_FEEDBACK)),
+            EffectType::Reverb => Self::Reverb(ReverbEffect::default()),
+            EffectType::RingMod => Self::RingMod(RingMod::default()),
+            EffectType::Distortion => Self::Distortion(Distortion::default()),
+            EffectType::HighPassFilter => Self::HighPass(HighPass::default()),
         }
     }
 
-    fn params_mut(&mut self, effect_type: EffectType) -> &mut RuntimeParams {
-        match effect_type {
-            EffectType::DelayMono => &mut self.delay_mono.params,
-            EffectType::DdlStereo => &mut self.ddl_stereo.params,
-            EffectType::BucketBrigadeDelay => &mut self.bucket_brigade_delay.params,
-            EffectType::Chorus => &mut self.chorus.params,
-            EffectType::PhaserHigh => &mut self.phaser_high.params,
-            EffectType::PhaserLow => &mut self.phaser_low.params,
-            EffectType::PhaserMst => &mut self.phaser_mst.params,
-            EffectType::Flanger1 => &mut self.flanger1.params,
-            EffectType::Flanger2 => &mut self.flanger2.params,
-            EffectType::Reverb => &mut self.reverb.params,
-            EffectType::RingMod => &mut self.ring_mod.params,
-            EffectType::Distortion => &mut self.distortion.params,
-            EffectType::HighPassFilter => &mut self.high_pass.params,
+    fn prepare(&mut self, context: ProcessContext) {
+        match self {
+            Self::DelayMono(effect) => effect.prepare(context),
+            Self::StereoDelay(effect) => effect.prepare(context),
+            Self::Chorus(effect) => effect.prepare(context),
+            Self::Phaser(effect) => effect.prepare(context),
+            Self::Flanger(effect) => effect.prepare(context),
+            Self::Reverb(effect) => effect.prepare(context),
+            Self::RingMod(effect) => effect.prepare(context),
+            Self::Distortion(effect) => effect.prepare(context),
+            Self::HighPass(effect) => effect.prepare(context),
+        }
+    }
+
+    /// Each variant's `next` is out of line: inlined, the largest of them made
+    /// every call save every floating-point register.
+    #[inline(always)]
+    fn next(
+        &mut self,
+        left: f32,
+        right: f32,
+        buffer: &mut [f32],
+        sample_rate: f32,
+        ctx: &mut RenderContext<'_>,
+    ) -> Option<(f32, f32)> {
+        match self {
+            Self::DelayMono(effect) => effect.next(left, right, buffer, sample_rate),
+            Self::StereoDelay(effect) => effect.next(left, right, buffer, sample_rate),
+            Self::Chorus(effect) => effect.next(left, right, buffer, sample_rate),
+            Self::Phaser(effect) => Some(effect.next(left, right, sample_rate)),
+            Self::Flanger(effect) => effect.next(left, right, buffer, sample_rate),
+            Self::Reverb(effect) => effect.next(left, right, buffer, sample_rate, ctx),
+            Self::RingMod(effect) => Some(effect.next(left, right, sample_rate)),
+            Self::Distortion(effect) => Some(effect.next(left, right, sample_rate)),
+            Self::HighPass(effect) => Some(effect.next(left, right, sample_rate)),
         }
     }
 }
@@ -645,7 +619,6 @@ impl EffectsState {
 /// sync is on; parameter 2 is the feedback.
 #[derive(Default)]
 struct MonoDelay {
-    params: RuntimeParams,
     delay: MonoFeedbackDelay,
     delay_samples: f32,
     feedback: f32,
@@ -681,7 +654,6 @@ impl MonoDelay {
 /// feedback. The bucket-brigade variant darkens each repeat, approximating
 /// the bandwidth loss of an analogue bucket-brigade circuit.
 struct StereoDelay {
-    params: RuntimeParams,
     delay: StereoFeedbackDelay,
     feedback_scale: f32,
     damping_hz: Option<f32>,
@@ -691,7 +663,6 @@ struct StereoDelay {
 impl StereoDelay {
     fn new(feedback_scale: f32, damping_hz: Option<f32>) -> Self {
         Self {
-            params: RuntimeParams::default(),
             delay: StereoFeedbackDelay::default(),
             feedback_scale,
             damping_hz,
@@ -725,7 +696,6 @@ impl StereoDelay {
 /// right channel's sweep is a quarter cycle behind the left's.
 #[derive(Default)]
 struct Chorus {
-    params: RuntimeParams,
     delay: SweptDelay,
     settings: SweptDelaySettings,
 }
@@ -759,7 +729,6 @@ impl Chorus {
 /// is half a cycle behind the left's. The wet signal is the swept delay
 /// alone, so the comb is deepest at mix 0.5.
 struct Flanger {
-    params: RuntimeParams,
     delay: SweptDelay,
     feedback: f32,
     settings: SweptDelaySettings,
@@ -768,7 +737,6 @@ struct Flanger {
 impl Flanger {
     fn new(feedback: f32) -> Self {
         Self {
-            params: RuntimeParams::default(),
             delay: SweptDelay::default(),
             feedback,
             settings: SweptDelaySettings::default(),
@@ -802,7 +770,6 @@ impl Flanger {
 /// the sweep depth; the three differ in their fixed feedback. The notches are
 /// deepest at mix 0.5.
 struct Phaser {
-    params: RuntimeParams,
     phaser: StereoPhaser,
     feedback: f32,
     settings: StereoPhaserSettings,
@@ -811,7 +778,6 @@ struct Phaser {
 impl Phaser {
     fn new(feedback: f32) -> Self {
         Self {
-            params: RuntimeParams::default(),
             phaser: StereoPhaser::default(),
             feedback,
             settings: StereoPhaserSettings::default(),
@@ -838,7 +804,6 @@ impl Phaser {
 /// low-pass in the tail (higher is brighter).
 #[derive(Default)]
 struct ReverbEffect {
-    params: RuntimeParams,
     reverb: Reverb,
     settings: ReverbSettings,
 }
@@ -870,7 +835,6 @@ impl ReverbEffect {
 /// carrier tracks the layer's lowest note at 0.25 to 4.25 times its pitch.
 #[derive(Default)]
 struct RingMod {
-    params: RuntimeParams,
     modulator: RingModulator,
     frequency_hz: f32,
 }
@@ -897,7 +861,6 @@ impl RingMod {
 /// Distortion: parameter 1 is the drive and parameter 2 the tone.
 #[derive(Default)]
 struct Distortion {
-    params: RuntimeParams,
     saturator: Saturator,
     drive: f32,
     tone_hz: f32,
@@ -920,7 +883,6 @@ impl Distortion {
 /// curve, and parameter 2 an output gain of 1 to 1.75.
 #[derive(Default)]
 struct HighPass {
-    params: RuntimeParams,
     filter: StereoHighPass,
     cutoff_hz: f32,
     output_gain: f32,
@@ -1259,7 +1221,8 @@ mod tests {
     }
 
     #[test]
-    fn switching_effects_restores_runtime_params_without_changing_patch_shape() {
+    fn switching_effects_keeps_the_knobs_as_the_patch_does() {
+        // The patch holds one set of knobs for whichever algorithm is chosen.
         let mut effects = Effects::<64>::new(DEFAULT_SAMPLE_RATE);
         effects.set_type(EffectType::DelayMono);
         effects.set_mix(0.2);
@@ -1268,16 +1231,16 @@ mod tests {
         effects.set_param2(0.4);
 
         effects.set_type(EffectType::Distortion);
-        effects.set_param1(0.9);
-        effects.set_param2(0.7);
-        effects.set_type(EffectType::DelayMono);
-
         let params = effects.params();
-        assert_eq!(params.effect_type, EffectType::DelayMono);
+        assert_eq!(params.effect_type, EffectType::Distortion);
         assert_eq!(params.mix, 0.2);
         assert!(params.clock_sync);
         assert_eq!(params.param1, 0.3);
         assert_eq!(params.param2, 0.4);
+
+        effects.set_param1(0.9);
+        effects.set_type(EffectType::DelayMono);
+        assert_eq!(effects.params().param1, 0.9);
     }
 
     #[test]
