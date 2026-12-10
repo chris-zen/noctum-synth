@@ -13,9 +13,10 @@ use serde::{Deserialize, Serialize};
 use synth_core::{
     dsp::{
         effects::{
-            MonoFeedbackDelay, Reverb, ReverbSettings, RingModulator, Saturator,
-            StereoFeedbackDelay, StereoFeedbackDelaySettings, StereoHighPass, StereoPhaser,
-            StereoPhaserSettings, SweptDelay, SweptDelaySettings, crossfade,
+            MonoFeedbackDelay, ReverbAlgorithm, ReverbSettings, RingModulator, Saturator,
+            SchroederSettings, SelectableReverb, StereoFeedbackDelay, StereoFeedbackDelaySettings,
+            StereoHighPass, StereoPhaser, StereoPhaserSettings, SweptDelay, SweptDelaySettings,
+            crossfade,
         },
         parameter_smoother::{ParameterSmoother, smoothing_coefficient_euler_approx},
     },
@@ -56,6 +57,13 @@ const BUCKET_BRIGADE_TIME_GLIDE_HZ: f32 = 8.0;
 /// Fastest the chorus's delay may change, in milliseconds per millisecond:
 /// its pitch then swings at most about half a semitone either way.
 const CHORUS_MAX_DELAY_SLOPE: f32 = 0.03;
+/// Decay times of the reverbs other than Schroeder at the ends of parameter 1,
+/// close to the Schroeder's.
+const REVERB_DECAY_RANGE_SECONDS: (f32, f32) = (0.7, 4.2);
+/// Delay memory each effect may use, in seconds of samples: one second per
+/// stereo channel for the delays. A host may supply more, which only the
+/// reverbs other than Schroeder use (the convolution's response needs it).
+const EFFECT_MEMORY_SECONDS: usize = 2;
 const CHORUS_RATE_RANGE_HZ: (f32, f32) = (0.05, 7.55);
 const CHORUS_DEPTH_RANGE_MS: (f32, f32) = (1.0, 13.0);
 /// The phaser stages' analogue corners that give the coefficients 0.12 and
@@ -247,6 +255,15 @@ pub struct EffectsState {
     enabled: bool,
     /// The algorithm chosen on the panel.
     selected: EffectType,
+    /// Which reverb the Reverb type runs. A device setting, not part of the
+    /// patch.
+    reverb_algorithm: ReverbAlgorithm,
+    /// The reverb being heard; it differs from `reverb_algorithm` while the
+    /// old one fades out.
+    active_reverb: ReverbAlgorithm,
+    /// Samples of delay memory the effects other than the reverbs added to the
+    /// Schroeder may use: [`EFFECT_MEMORY_SECONDS`].
+    memory_window: usize,
     /// The algorithm being heard; it differs from `selected` while the old one
     /// fades out.
     active: EffectType,
@@ -350,6 +367,9 @@ impl EffectsState {
             mix: 0.0,
             enabled: false,
             selected: EffectType::DelayMono,
+            reverb_algorithm: ReverbAlgorithm::default(),
+            active_reverb: ReverbAlgorithm::default(),
+            memory_window: sample_rate as usize * EFFECT_MEMORY_SECONDS,
             active: EffectType::DelayMono,
             wet_level: 0.0,
             wet_level_step: 1.0 / (sample_rate * EFFECT_SWITCH_SECONDS).max(1.0),
@@ -359,7 +379,7 @@ impl EffectsState {
             smoothing_divisor: 1,
             prepared_from: None,
             params: RuntimeParams::default(),
-            algorithm: Algorithm::new(EffectType::DelayMono),
+            algorithm: Algorithm::new(EffectType::DelayMono, ReverbAlgorithm::default()),
         }
     }
 
@@ -398,6 +418,21 @@ impl EffectsState {
         self.selected = effect_type;
     }
 
+    /// Chooses the reverb the Reverb type runs. A running reverb fades out and
+    /// the new one starts with an empty tail. One this build leaves out (see
+    /// the `reverb-*` features) selects the Schroeder.
+    pub fn set_reverb_algorithm(&mut self, algorithm: ReverbAlgorithm) {
+        self.reverb_algorithm = algorithm.or_available();
+        // Another effect keeps playing: the choice waits for the next Reverb.
+        if !matches!(self.algorithm, Algorithm::Reverb(_)) {
+            self.active_reverb = self.reverb_algorithm;
+        }
+    }
+
+    pub fn reverb_algorithm(&self) -> ReverbAlgorithm {
+        self.reverb_algorithm
+    }
+
     pub fn set_mix(&mut self, mix: f32) {
         self.mix = mix.clamp(0.0, 1.0);
     }
@@ -432,13 +467,13 @@ impl EffectsState {
             self.update_param_smoothing(ctx.control_divisor());
             self.activate(modulation);
             self.prepare(modulation, lowest_note);
-        } else if ctx.control_tick() && self.active == self.selected {
+        } else if ctx.control_tick() && self.is_current() {
             // While another algorithm is selected, the one fading out keeps
             // its settings: the knobs now belong to its successor.
             self.update_param_smoothing(ctx.control_divisor());
             self.prepare(modulation, lowest_note);
         }
-        let target_level = if self.enabled && self.active == self.selected {
+        let target_level = if self.enabled && self.is_current() {
             1.0
         } else {
             0.0
@@ -459,9 +494,10 @@ impl EffectsState {
             .next_toward((self.mix + modulation.mix).clamp(0.0, 1.0));
         synth_core::profiler_end!(ctx, RenderStage::EffectsPreparation);
 
+        let window = self.memory_window.min(buffer.len());
         let wet = self
             .algorithm
-            .next(left, right, buffer, self.sample_rate, ctx);
+            .next(left, right, buffer, window, self.sample_rate, ctx);
 
         let Some((wet_left, wet_right)) = wet else {
             return (left, right);
@@ -476,6 +512,12 @@ impl EffectsState {
         output
     }
 
+    /// Whether the algorithm being heard is the one chosen.
+    #[inline(always)]
+    fn is_current(&self) -> bool {
+        self.active == self.selected && self.active_reverb == self.reverb_algorithm
+    }
+
     /// Makes the selected algorithm the one heard, from a clean state, with
     /// every smoother at its target. Only called while the wet signal is
     /// silent.
@@ -483,7 +525,8 @@ impl EffectsState {
     fn activate(&mut self, modulation: EffectModulation) {
         self.active = self.selected;
         self.prepared_from = None;
-        self.algorithm = Algorithm::new(self.active);
+        self.active_reverb = self.reverb_algorithm;
+        self.algorithm = Algorithm::new(self.active, self.reverb_algorithm);
         let params = self.params;
         self.mix_smoother
             .snap((self.mix + modulation.mix).clamp(0.0, 1.0));
@@ -561,7 +604,7 @@ enum Algorithm {
 }
 
 impl Algorithm {
-    fn new(effect_type: EffectType) -> Self {
+    fn new(effect_type: EffectType, reverb_algorithm: ReverbAlgorithm) -> Self {
         match effect_type {
             EffectType::DelayMono => Self::DelayMono(MonoDelay::default()),
             EffectType::DdlStereo => {
@@ -578,7 +621,7 @@ impl Algorithm {
             EffectType::PhaserMst => Self::Phaser(Phaser::new(PHASER_MST_FEEDBACK)),
             EffectType::Flanger1 => Self::Flanger(Flanger::new(FLANGER_1_FEEDBACK)),
             EffectType::Flanger2 => Self::Flanger(Flanger::new(FLANGER_2_FEEDBACK)),
-            EffectType::Reverb => Self::Reverb(ReverbEffect::default()),
+            EffectType::Reverb => Self::Reverb(ReverbEffect::new(reverb_algorithm)),
             EffectType::RingMod => Self::RingMod(RingMod::default()),
             EffectType::Distortion => Self::Distortion(Distortion::default()),
             EffectType::HighPassFilter => Self::HighPass(HighPass::default()),
@@ -607,16 +650,19 @@ impl Algorithm {
         left: f32,
         right: f32,
         buffer: &mut [f32],
+        window: usize,
         sample_rate: f32,
         ctx: &mut RenderContext<'_>,
     ) -> Option<(f32, f32)> {
         match self {
-            Self::DelayMono(effect) => effect.next(left, right, buffer, sample_rate),
-            Self::StereoDelay(effect) => effect.next(left, right, buffer, sample_rate),
-            Self::Chorus(effect) => effect.next(left, right, buffer, sample_rate),
+            Self::DelayMono(effect) => effect.next(left, right, &mut buffer[..window], sample_rate),
+            Self::StereoDelay(effect) => {
+                effect.next(left, right, &mut buffer[..window], sample_rate)
+            }
+            Self::Chorus(effect) => effect.next(left, right, &mut buffer[..window], sample_rate),
             Self::Phaser(effect) => Some(effect.next(left, right, sample_rate)),
-            Self::Flanger(effect) => effect.next(left, right, buffer, sample_rate),
-            Self::Reverb(effect) => effect.next(left, right, buffer, sample_rate, ctx),
+            Self::Flanger(effect) => effect.next(left, right, &mut buffer[..window], sample_rate),
+            Self::Reverb(effect) => effect.next(left, right, buffer, window, sample_rate, ctx),
             Self::RingMod(effect) => Some(effect.next(left, right, sample_rate)),
             Self::Distortion(effect) => Some(effect.next(left, right, sample_rate)),
             Self::HighPass(effect) => Some(effect.next(left, right, sample_rate)),
@@ -824,17 +870,33 @@ impl Phaser {
 
 /// Reverb: parameter 1 is the decay, and parameter 2 the corner of the
 /// low-pass in the tail (higher is brighter).
-#[derive(Default)]
 struct ReverbEffect {
-    reverb: Reverb,
+    reverb: SelectableReverb,
+    /// The Schroeder takes its feedback, the other reverbs a decay time.
+    schroeder: SchroederSettings,
     settings: ReverbSettings,
 }
 
 impl ReverbEffect {
+    fn new(algorithm: ReverbAlgorithm) -> Self {
+        Self {
+            reverb: SelectableReverb::new(algorithm),
+            schroeder: SchroederSettings::default(),
+            settings: ReverbSettings::default(),
+        }
+    }
+
     fn prepare(&mut self, context: ProcessContext) {
-        self.settings = ReverbSettings {
+        let damping_hz = one_pole_corner_hz(0.08 + context.param2 * 0.34);
+        self.schroeder = SchroederSettings {
             feedback: 0.70 + context.param1 * 0.24,
-            damping_hz: one_pole_corner_hz(0.08 + context.param2 * 0.34),
+            damping_hz,
+        };
+        let (shortest, longest) = REVERB_DECAY_RANGE_SECONDS;
+        let range = F32(longest / shortest).ln().as_f32();
+        self.settings = ReverbSettings {
+            decay_seconds: shortest * F32(context.param1 * range).exp().as_f32(),
+            damping_hz,
         };
     }
 
@@ -844,11 +906,23 @@ impl ReverbEffect {
         left: f32,
         right: f32,
         buffer: &mut [f32],
+        window: usize,
         sample_rate: f32,
         ctx: &mut RenderContext<'_>,
     ) -> Option<(f32, f32)> {
-        self.reverb
-            .next(left, right, buffer, self.settings, sample_rate, ctx)
+        // Only the Schroeder exists without the `reverb-*` features.
+        #[allow(unreachable_patterns)]
+        match &mut self.reverb {
+            SelectableReverb::Schroeder(reverb) => reverb.next(
+                left,
+                right,
+                &mut buffer[..window],
+                self.schroeder,
+                sample_rate,
+                ctx,
+            ),
+            reverb => reverb.next(left, right, buffer, self.settings, sample_rate, ctx),
+        }
     }
 }
 
@@ -1482,9 +1556,11 @@ mod tests {
 /// the probe stays as a regression test.
 #[cfg(test)]
 mod review_probes {
-    use synth_core::DEFAULT_SAMPLE_RATE;
+    use synth_core::{DEFAULT_SAMPLE_RATE, dsp::effects::ReverbAlgorithm};
 
-    use crate::rev2::effects::{EffectModulation, EffectParams, EffectType, Effects};
+    use crate::rev2::effects::{
+        EffectModulation, EffectParams, EffectType, Effects, EffectsWithMemory,
+    };
 
     extern crate std;
 
@@ -1573,6 +1649,64 @@ mod review_probes {
         }
         // A hard switch would step from about 0 to tanh(0.5), about 0.46.
         assert!(largest_step < 0.01, "largest step {largest_step}");
+    }
+
+    #[test]
+    fn choosing_another_reverb_fades_over_to_it() {
+        let mut effects = configured(EffectType::Reverb, 1.0, 0.5, 0.5);
+        for algorithm in ReverbAlgorithm::ALL
+            .into_iter()
+            .skip(1)
+            .chain([ReverbAlgorithm::Schroeder])
+        {
+            let mut previous = run(&mut effects, 0.2, 24_000);
+            effects.set_reverb_algorithm(algorithm);
+            let mut largest_step = 0.0f32;
+            // Long enough for the fade out, not for the new tank to echo.
+            for _ in 0..480 {
+                let output = run(&mut effects, 0.2, 1);
+                largest_step = largest_step.max((output.0 - previous.0).abs());
+                previous = output;
+            }
+            assert!(
+                largest_step < 0.05,
+                "{}: largest step {largest_step}",
+                algorithm.name()
+            );
+            run(&mut effects, 0.0, 480);
+            let mut energy = 0.0;
+            run(&mut effects, 0.5, 4_800);
+            for _ in 0..4_800 {
+                energy += run(&mut effects, 0.0, 1).0.abs();
+            }
+            assert!(energy > 0.1, "{} has no tail", algorithm.name());
+        }
+    }
+
+    #[test]
+    fn extra_memory_does_not_lengthen_the_delays() {
+        let rate = 8_000.0;
+        let render = |memory: usize| {
+            let mut effects = EffectsWithMemory::new_with_memory(rate, std::vec![0.0f32; memory]);
+            effects.set_tempo_bpm(30.0);
+            // Four beats at 30 bpm is eight seconds, far past the two held.
+            effects.set_params(EffectParams {
+                enabled: true,
+                effect_type: EffectType::DdlStereo,
+                mix: 1.0,
+                clock_sync: true,
+                param1: 0.0,
+                param2: 0.5,
+            });
+            let mut ctx = synth_core::create_render_context!();
+            (0..24_000)
+                .map(|n| {
+                    let input = if n < 100 { 0.5 } else { 0.0 };
+                    effects.next(input, input, EffectModulation::default(), None, &mut ctx)
+                })
+                .collect::<std::vec::Vec<_>>()
+        };
+        assert_eq!(render(16_000), render(96_000));
     }
 
     #[test]

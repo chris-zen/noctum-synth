@@ -27,7 +27,11 @@ pub use delay_line::{
 };
 pub use high_pass::StereoHighPass;
 pub use phaser::{StereoPhaser, StereoPhaserSettings};
-pub use reverb::{Reverb, ReverbSettings};
+pub use reverb::{
+    ConvolutionReverb, FdnReverb, HallReverb, ImpulseResponse, NoiseImpulse, PlateReverb,
+    ReverbAlgorithm, ReverbSettings, SchroederReverb, SchroederSettings, SelectableReverb,
+    SpringReverb,
+};
 pub use ring_mod::RingModulator;
 pub use saturator::Saturator;
 pub use swept_delay::{SweptDelay, SweptDelaySettings};

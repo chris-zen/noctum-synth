@@ -16,7 +16,7 @@ use crate::{config::app_dir, mcp::bridge::RenderSnapshot};
 /// Frames per engine call, like a small audio callback.
 const BLOCK_FRAMES: usize = 48;
 /// Effects delay memory per layer, in seconds of stereo audio.
-const EFFECT_SECONDS_PER_LAYER: usize = 1;
+const EFFECT_SECONDS_PER_LAYER: usize = 6;
 /// The engine needs a deep stack; tokio workers do not have one.
 const RENDER_STACK_BYTES: usize = 32 * 1024 * 1024;
 /// WAV captures kept on disk; older ones are deleted.
@@ -68,6 +68,9 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
     let effects = vec![0.0; 2 * 2 * EFFECT_SECONDS_PER_LAYER * sample_rate as usize];
     let mut engine = RenderEngine::new_with_effects_memory(rate, effects)
         .map_err(|error| format!("Could not build the render engine: {error:?}"))?;
+    engine.handle_control(ControlMessage::SetReverbAlgorithm(
+        snapshot.reverb_algorithm,
+    ));
     engine.set_filter_type(snapshot.filter_type);
     engine.set_filter_oversampling(snapshot.filter_oversampling);
     engine.set_source_engine(snapshot.source_engine);
@@ -229,7 +232,9 @@ mod tests {
         MeasuredBankId,
         dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     };
-    use synth_prophet::rev2::{EnvId, EnvParam, LayerId, ParamId, Patch, SourceEngineKind};
+    use synth_prophet::rev2::{
+        EnvId, EnvParam, LayerId, ParamId, Patch, ReverbAlgorithm, SourceEngineKind,
+    };
 
     use crate::mcp::{
         bridge::RenderSnapshot,
@@ -292,6 +297,7 @@ mod tests {
 
     fn snapshot() -> RenderSnapshot {
         RenderSnapshot {
+            reverb_algorithm: ReverbAlgorithm::default(),
             patch: Patch::default(),
             name: "test".into(),
             edit_layer: LayerId::A,

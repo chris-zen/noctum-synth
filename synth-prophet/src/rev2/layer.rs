@@ -405,6 +405,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             ControlMessage::SetFilterType(filter_type) => self.set_filter_type(pool, filter_type),
             ControlMessage::SetMidiClockMode(_)
             | ControlMessage::SetMasterVolume(_)
+            | ControlMessage::SetReverbAlgorithm(_)
             | ControlMessage::MidiRealtime(_) => {}
             ControlMessage::SetSourceEngine(_)
             | ControlMessage::SetBlepMethod(_)

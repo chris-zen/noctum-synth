@@ -30,6 +30,19 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`sequencer_runtime_perf`](src/bin/sequencer_runtime_perf.rs) | Isolated timing of the sequencer playback runtimes |
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
+| [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
+
+### `reverb_lab`
+
+```bash
+cargo run --release -p synth-tools --bin reverb_lab -- <output-dir> [--decay 1.8] [--damping 4000] [--rate 48000] [--impulse response.wav]
+```
+
+Writes `dry.wav` (a click, two plucked chords and a noise hit) and the same
+phrase through each algorithm, then prints each impulse response's level
+relative to the Schroeder, RT60, time to a dense echo pattern, left/right
+correlation and host cost. `--impulse` gives the convolution a recorded
+response (a PCM or float WAV at `--rate`) in place of its built-in noise.
 
 ### `filter_perf`
 

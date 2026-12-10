@@ -55,6 +55,8 @@ pub mod units;
 pub mod voice;
 
 pub use control::{ControlMessage, ModulationParam};
+pub use synth_core::dsp::effects::ReverbAlgorithm;
+
 pub use effects::{
     EffectModulation, EffectParams, EffectType, Effects, EffectsState, EffectsWithMemory,
 };

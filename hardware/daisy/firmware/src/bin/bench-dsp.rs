@@ -28,8 +28,8 @@ use synth_prophet::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectModulation, EffectParam,
     EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, GlobalParam,
     LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource,
-    ModulationParam, OscParam, OscSlot, ParamId, Patch, Rev2Param, SynthEngineWithMemory,
-    VoiceParam,
+    ModulationParam, OscParam, OscSlot, ParamId, Patch, Rev2Param, ReverbAlgorithm,
+    SynthEngineWithMemory, VoiceParam,
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
@@ -424,7 +424,16 @@ fn run_effects_alone(sdram: &mut Sdram, divisor: u32) {
     let memory = sdram
         .allocate_f32(sample_rate as usize * 2)
         .expect("SDRAM effects allocation failed");
-    measure_effect_alone("fx-alone-off", memory, sample_rate, divisor, None, false);
+    let reverb = ReverbAlgorithm::default();
+    measure_effect_alone(
+        "fx-alone-off",
+        memory,
+        sample_rate,
+        divisor,
+        None,
+        reverb,
+        false,
+    );
     for effect in EffectType::ALL {
         measure_effect_alone(
             effect.name(),
@@ -432,8 +441,23 @@ fn run_effects_alone(sdram: &mut Sdram, divisor: u32) {
             sample_rate,
             divisor,
             Some(effect),
+            reverb,
             false,
         );
+    }
+    // Build with `reverb-all` to time every reverb.
+    for reverb in ReverbAlgorithm::ALL {
+        if reverb.or_available() == reverb {
+            measure_effect_alone(
+                reverb.name(),
+                memory,
+                sample_rate,
+                divisor,
+                Some(EffectType::Reverb),
+                reverb,
+                false,
+            );
+        }
     }
     for (name, effect) in [
         ("fx-alone-modulated-ddl-stereo", EffectType::DdlStereo),
@@ -442,7 +466,38 @@ fn run_effects_alone(sdram: &mut Sdram, divisor: u32) {
         ("fx-alone-modulated-distortion", EffectType::Distortion),
         ("fx-alone-modulated-hp-filter", EffectType::HighPassFilter),
     ] {
-        measure_effect_alone(name, memory, sample_rate, divisor, Some(effect), true);
+        measure_effect_alone(
+            name,
+            memory,
+            sample_rate,
+            divisor,
+            Some(effect),
+            reverb,
+            true,
+        );
+    }
+    // The convolution's cost grows with its response, which the memory
+    // bounds: time it with more than a layer is given.
+    let convolution = ReverbAlgorithm::Convolution;
+    if convolution.or_available() == convolution {
+        let large = sdram
+            .allocate_f32(sample_rate as usize * 14)
+            .expect("SDRAM convolution allocation failed");
+        for (name, seconds) in [
+            ("convolution-memory-4s", 4),
+            ("convolution-memory-8s", 8),
+            ("convolution-memory-14s", 14),
+        ] {
+            measure_effect_alone(
+                name,
+                &mut large[..sample_rate as usize * seconds],
+                sample_rate,
+                divisor,
+                Some(EffectType::Reverb),
+                convolution,
+                false,
+            );
+        }
     }
 }
 
@@ -455,10 +510,12 @@ fn measure_effect_alone(
     sample_rate: f32,
     divisor: u32,
     effect: Option<EffectType>,
+    reverb: ReverbAlgorithm,
     modulated: bool,
 ) {
     const SAMPLES_PER_BLOCK: usize = BLOCK_LENGTH / 2;
     let mut effects = EffectsState::new(sample_rate);
+    effects.set_reverb_algorithm(reverb);
     effects.set_params(EffectParams {
         enabled: effect.is_some(),
         effect_type: effect.unwrap_or(EffectType::DelayMono),
@@ -496,7 +553,9 @@ fn measure_effect_alone(
         frame += 1;
         black_box(output);
     };
-    for _ in 0..(sample_rate as usize / 4) {
+    // Past the time a convolution takes to load its response: one 128-frame
+    // partition per 128 frames, and a partition takes 770 floats.
+    for _ in 0..(sample_rate as usize / 4 + memory.len() / 6) {
         render(&mut effects, memory);
     }
     let mut total: u64 = 0;

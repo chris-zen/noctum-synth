@@ -1,14 +1,15 @@
-//! Stereo Schroeder-style reverb: parallel damped combs into serial all-passes.
+//! Stereo Schroeder-Moorer reverb: parallel damped combs into serial all-passes.
 
 use core::marker::PhantomData;
 
 use crate::{
-    dsp::effects::{DelayLineState, MIN_BUFFER_SAMPLES, MIN_DELAY_SAMPLES},
+    dsp::effects::{
+        CachedOnePole, DelayLineState, MIN_BUFFER_SAMPLES, MIN_DELAY_SAMPLES,
+        delay_line::clamp_stored_sample,
+    },
     math::F32,
     profiling::{RenderContext, RenderStage},
 };
-
-use super::{CachedOnePole, delay_line::clamp_stored_sample};
 
 const REVERB_SEGMENTS: usize = 14;
 const REVERB_COMB_LEFT_SECONDS: [f32; 4] = [0.0297, 0.0371, 0.0411, 0.0437];
@@ -30,11 +31,11 @@ type EngineKernel = ExactReverbKernel;
 /// interpolation weights prepared once per layout, which stay within 2e-6 of
 /// the exact interpolation used elsewhere.
 #[derive(Default)]
-pub struct Reverb {
+pub struct SchroederReverb {
     inner: ReverbWithKernel<EngineKernel>,
 }
 
-impl Reverb {
+impl SchroederReverb {
     /// Processes one frame. Returns `None`, so the caller bypasses the
     /// effect, when `buffer` is too short for fourteen delay lines.
     #[inline]
@@ -43,7 +44,7 @@ impl Reverb {
         left: f32,
         right: f32,
         buffer: &mut [f32],
-        settings: ReverbSettings,
+        settings: SchroederSettings,
         sample_rate: f32,
         ctx: &mut RenderContext<'_>,
     ) -> Option<(f32, f32)> {
@@ -57,9 +58,9 @@ impl Reverb {
     }
 }
 
-/// Settings of a [`Reverb`] for one frame.
+/// Settings of a [`SchroederReverb`] for one frame.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct ReverbSettings {
+pub struct SchroederSettings {
     /// Gain of each comb's feedback; sets the decay time.
     pub feedback: f32,
     /// Corner of the one-pole low-pass inside each comb loop, in hertz; lower
@@ -210,7 +211,7 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
         left: f32,
         right: f32,
         buffer: &mut [f32],
-        settings: ReverbSettings,
+        settings: SchroederSettings,
         sample_rate: f32,
         ctx: &mut RenderContext<'_>,
     ) -> Option<(f32, f32)> {
@@ -403,7 +404,7 @@ fn reverb_write(samples: &mut [f32], state: &DelayLineState, sample: f32) {
 
 #[cfg(test)]
 mod tests {
-    use crate::dsp::effects::{DelayLine, DelayLineState, ReverbSettings};
+    use crate::dsp::effects::{DelayLine, DelayLineState, SchroederSettings};
 
     use super::{
         ExactReverbKernel, PreparedDelay, PreparedReverbKernel, REVERB_ALLPASS_LEFT_SECONDS,
@@ -470,7 +471,7 @@ mod tests {
         let mut prepared = ReverbWithKernel::<PreparedReverbKernel>::default();
         let mut exact_buffer = std::vec![0.0; 48_000];
         let mut prepared_buffer = std::vec![0.0; 48_000];
-        let settings = ReverbSettings {
+        let settings = SchroederSettings {
             feedback: 0.70 + 0.55 * 0.24,
             damping_hz: 2_500.0,
         };

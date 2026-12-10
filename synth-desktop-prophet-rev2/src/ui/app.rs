@@ -162,6 +162,9 @@ impl App {
         engine
             .control
             .load_program_respecting_mute(&patch, monitor.synth_muted());
+        engine
+            .control
+            .set_reverb_algorithm(config.settings.reverb_algorithm);
         engine.control.set_blep_method(blep_method);
         engine.control.set_measured_bank(measured_bank);
         engine.control.set_source_engine(source_engine);
@@ -223,6 +226,7 @@ impl App {
             filter_type: &mut filter_type,
             muted: self.monitor.synth_muted(),
             filter_oversampling: self.config.settings.filter_oversampling,
+            reverb_algorithm: self.config.settings.reverb_algorithm,
             sample_rate,
             allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
             created_patches: &mut self.mcp_created_patches,
@@ -261,6 +265,9 @@ impl App {
             self.engine
                 .control
                 .set_control_divisor(self.config.settings.control_divisor);
+            self.engine
+                .control
+                .set_reverb_algorithm(self.config.settings.reverb_algorithm);
             self.engine
                 .control
                 .set_two_pole_self_oscillation(self.config.settings.two_pole_self_oscillation);

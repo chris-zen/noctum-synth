@@ -6,7 +6,7 @@ use synth_core::{
     dsp::{FilterOversampling, FilterType},
     midi::clock::{MidiClockMode, MidiTransportState},
 };
-use synth_prophet::rev2::SourceEngineKind;
+use synth_prophet::rev2::{ReverbAlgorithm, SourceEngineKind};
 
 use synth_desktop_core::{
     audio::{self, AppliedAudioConfig},
@@ -66,6 +66,9 @@ pub struct Settings {
     pub filter_output_saturation: bool,
     #[serde(default = "default_control_divisor")]
     pub control_divisor: u32,
+    /// Which reverb the Reverb effect runs.
+    #[serde(default)]
+    pub reverb_algorithm: ReverbAlgorithm,
     #[serde(default = "default_source_engine_id")]
     pub source_engine_id: String,
     #[serde(default = "default_measured_bank_id")]
@@ -94,6 +97,7 @@ impl Default for Settings {
             two_pole_self_oscillation: false,
             filter_output_saturation: false,
             control_divisor: default_control_divisor(),
+            reverb_algorithm: ReverbAlgorithm::default(),
             source_engine_id: default_source_engine_id(),
             measured_bank_id: default_measured_bank_id(),
             blep_method_id: None,
@@ -230,6 +234,9 @@ pub fn show(
                 filter_voicing_panel(ui, half_width, settings, filter_type, control);
                 general_panel(ui, half_width, desktop);
             });
+            ui.add_space(PANEL_SPACING);
+
+            reverb_panel(ui, full_width, settings, control);
             ui.add_space(PANEL_SPACING);
 
             mcp_panel(ui, full_width, &mut settings.mcp, mcp, &mut save_now);
@@ -882,6 +889,27 @@ fn oversampling_panel(
                 }
             }
         });
+    });
+}
+
+fn reverb_panel(
+    ui: &mut egui::Ui,
+    width: f32,
+    settings: &mut Settings,
+    control: &SynthEngineControl,
+) {
+    settings_panel(ui, width, "Reverb Algorithm", |ui, _width| {
+        ui.horizontal_wrapped(|ui| {
+            for algorithm in ReverbAlgorithm::ALL {
+                if ui
+                    .selectable_value(&mut settings.reverb_algorithm, algorithm, algorithm.name())
+                    .changed()
+                {
+                    control.set_reverb_algorithm(settings.reverb_algorithm);
+                }
+            }
+        });
+        ui.add_space(8.0);
     });
 }
 

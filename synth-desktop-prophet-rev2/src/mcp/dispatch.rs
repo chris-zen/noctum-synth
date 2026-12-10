@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 use synth_core::dsp::{FilterOversampling, FilterType};
 use synth_prophet::rev2::{
     LayerId, LayerMode, LayerPatch, LayerTarget, ModDestination, ModRoute, ModSource, Patch,
-    PatchName, SequenceClear,
+    PatchName, ReverbAlgorithm, SequenceClear,
 };
 
 use synth_desktop_core::mcp::notes::note_name;
@@ -47,6 +47,7 @@ pub struct McpContext<'a> {
     pub filter_type: &'a mut FilterType,
     pub muted: bool,
     pub filter_oversampling: FilterOversampling,
+    pub reverb_algorithm: ReverbAlgorithm,
     pub sample_rate: u32,
     pub allow_overwrite: bool,
     /// Patch files written over MCP this session; they may be saved again freely.
@@ -410,6 +411,7 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
         edit_layer: *ctx.edit_layer,
         filter_type: *ctx.filter_type,
         filter_oversampling: ctx.filter_oversampling,
+        reverb_algorithm: ctx.reverb_algorithm,
         source_engine: ctx.params_state.source_engine,
         blep_method: ctx.params_state.blep_method,
         measured_bank: ctx.params_state.measured_bank,
@@ -793,6 +795,7 @@ mod tests {
                 filter_type: &mut self.filter_type,
                 muted: false,
                 filter_oversampling: FilterOversampling::Auto,
+                reverb_algorithm: Default::default(),
                 sample_rate: 0,
                 allow_overwrite: self.allow_overwrite,
                 created_patches: &mut self.created,

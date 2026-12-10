@@ -82,7 +82,9 @@ same patch, and three cases with LFO 1 on FX Param 1. An effect's cost is its
 `NOCTUM_BENCH_ONLY=effects-alone` times one layer's effect section without voices:
 a fixed test signal through `EffectsState` at the DSP rate and the build's control
 divisor, with its memory in SDRAM as in the firmware. It prints `cycles_per_sample`
-for each effect, for `fx-alone-off` (effect disabled, the loop's own cost) and for
+for each effect, for each reverb algorithm the build has (add the `reverb-all`
+feature to the model's list to time them all, with the convolution at several
+memory sizes), for `fx-alone-off` (effect disabled, the loop's own cost) and for
 five cases whose FX Param 1 is modulated. Differences of a few cycles per sample
 show up here; in the full-engine sweep the voices' layout noise (about +-250 cycles
 per DSP sample) hides them.

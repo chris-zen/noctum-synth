@@ -464,3 +464,37 @@ in `hardware/daisy/firmware/PERFORMANCE.md`.
 
 When fixing each item, remove `#[ignore]` from its probe so the probe becomes a
 regression test.
+
+## Reverb algorithms
+
+`synth-core::dsp::effects` holds six reverbs. The Rev2's Reverb type runs the
+Schroeder by default, unchanged; `ControlMessage::SetReverbAlgorithm` (the desktop
+settings) picks another.
+
+Daisy cycles per DSP sample for one layer's effect section
+(`NOCTUM_BENCH_ONLY=effects-alone`, `reverb-all`, instruction and data caches on,
+delay memory in SDRAM; the budget is 20,000 on Micro 4 and 10,000 on Micro 1):
+
+| Reverb | Micro 4 (24 kHz) | Micro 1 (48 kHz) |
+|---|---|---|
+| Effect disabled | 54 | 54 |
+| FDN 4 | 704 | 795 |
+| Spring | 1,059 | 1,094 |
+| Plate | 1,287 | 1,378 |
+| FDN 8 | 1,299 | 1,376 |
+| Schroeder | 1,373 | 1,375 |
+| Hall | 1,573 | 1,663 |
+| FDN 16 | 2,590 | 2,661 |
+| Convolution, 0.3 s response | 7,984 | 15,140 |
+
+The convolution does not suit the Daisy. On Micro 4 it costs 15,058 cycles with a
+0.65 s response, 29,381 with 1.3 s and 44,060 with 2 s, and its worst 16-sample
+block at 0.3 s took 179,894 of 320,000 cycles.
+
+With the original harness and the firmware's features (no `reverb-*`), the other
+effects measure within about 1 % of the previous commit and the Schroeder 3 % higher
+(1,349 against 1,309), which is inside the layout noise `PERFORMANCE.md` describes.
+
+All the reverbs together do not fit the firmware: the image exceeds the 480 KB
+`BOOT_SRAM` window by about 2 KB. Each is therefore behind a `reverb-*` feature, off
+in the firmware.

@@ -436,6 +436,11 @@ where
             ControlMessage::SetMasterVolume(volume) => {
                 self.master_volume.set_target(volume.clamp(0.0, 1.0));
             }
+            ControlMessage::SetReverbAlgorithm(algorithm) => {
+                for layer in &mut self.layers {
+                    layer.effects_mut().set_reverb_algorithm(algorithm);
+                }
+            }
             ControlMessage::SetSourceEngine(engine) => self.set_source_engine(engine),
             ControlMessage::SetBlepMethod(method) => self.set_blep_method(method),
             ControlMessage::SetMeasuredBank(bank) => self.set_measured_bank(bank),

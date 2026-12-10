@@ -30,7 +30,7 @@ says what adding an instrument involves.
 | Module | Offers | Needs |
 |--------|--------|-------|
 | [`math`](src/math) | Scalar and SIMD maths. [`math::vector`](src/math/vector) gives logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width | nothing |
-| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter, and effect blocks ([`dsp::effects`](src/dsp/effects): feedback and swept delays, phaser, reverb, ring modulator, saturator, high-pass) that take their settings in samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
+| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter, and effect blocks ([`dsp::effects`](src/dsp/effects): feedback and swept delays, phaser, [reverbs](src/dsp/effects/reverb/mod.rs) (Schroeder, feedback delay network, plate, hall, spring, convolution), ring modulator, saturator, high-pass) that take their settings in samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
 | [`arp`](src/arp.rs) | Arpeggiator; owns `ArpMode`, `ArpSustainMode`, `ArpParams` | `pressed_keys`, `step_clock`, `tempo` |
 | [`pressed_keys`](src/pressed_keys.rs) | Held keys in press order; owns `KeyMode` | nothing |
 | [`tempo`](src/tempo.rs) | `ClockDivision`, `DEFAULT_TEMPO_BPM` | nothing |
@@ -47,7 +47,7 @@ says what adding an instrument involves.
 
 The build shapes are chosen through features: `wide-1`, `wide-4` or `wide-8`
 (exactly one), `voice-block-4` and `voice-block-1`, the `filter-*` models,
-`fast-math`, `downsampling`, `oscillator-polyblep`, `serde` and `profiling`.
+the `reverb-*` algorithms of `SelectableReverb`, `fast-math`, `downsampling`, `oscillator-polyblep`, `serde` and `profiling`.
 `measured-oscillator` compiles the measured oscillator banks in `dsp`. Which
 source engines an instrument compiles is that instrument's own choice; see
 [`synth-prophet`](../synth-prophet/README.md#cargo-features).

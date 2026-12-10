@@ -2,7 +2,7 @@
 
 use synth_core::{
     MeasuredBankId,
-    dsp::{BandlimitingMethod, FilterOversampling, FilterType},
+    dsp::{BandlimitingMethod, FilterOversampling, FilterType, effects::ReverbAlgorithm},
     midi::clock::{MidiClockMode, MidiRealtimeEvent},
 };
 
@@ -43,6 +43,9 @@ pub enum ControlMessage {
     SetMidiClockMode(MidiClockMode),
     /// Sets the device-global master output level (not stored in the patch).
     SetMasterVolume(f32),
+    /// Chooses which reverb the Reverb effect runs on both layers. Device
+    /// global, like the master volume: not stored in the patch.
+    SetReverbAlgorithm(ReverbAlgorithm),
     MidiRealtime(MidiRealtimeEvent),
     SetModulation {
         target: LayerTarget,

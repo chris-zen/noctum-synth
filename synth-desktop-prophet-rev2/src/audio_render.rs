@@ -30,6 +30,9 @@ use crate::engine::{
 };
 
 /// Engine choices the render closure is built from at every (re)start.
+/// Effect memory of each layer, in seconds of samples.
+const EFFECT_SECONDS_PER_LAYER: usize = 12;
+
 #[derive(Clone, Copy)]
 pub struct EngineOptions {
     pub filter_oversampling: FilterOversampling,
@@ -83,10 +86,12 @@ impl Renderer {
         let (filter_oversampling, filter_type) = (*filter_oversampling, *filter_type);
         let input_enabled = engine_audio.input_enabled.clone();
         let analysis_enabled = engine_audio.analysis_enabled.clone();
-        // Stereo delays need one second of history per channel to match the
-        // Rev2's documented maximum. Heap storage avoids a large audio-thread
-        // stack object at high host sample rates.
-        let effects_memory = vec![0.0; sample_rate.max(1.0) as usize * 4].into_boxed_slice();
+        // The effects use two seconds per layer; the rest is room for the
+        // convolution reverb's response. Heap storage avoids a large
+        // audio-thread stack object at high host sample rates.
+        let effects_memory =
+            vec![0.0; sample_rate.max(1.0) as usize * 2 * EFFECT_SECONDS_PER_LAYER]
+                .into_boxed_slice();
         let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
             sample_rate,
             effects_memory,

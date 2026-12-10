@@ -16,7 +16,7 @@ use synth_core::{
 };
 use synth_prophet::rev2::{
     LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamGroup, ParamId, Patch,
-    SourceEngineKind,
+    ReverbAlgorithm, SourceEngineKind,
 };
 
 use crate::mcp::sequence::SequenceEdit;
@@ -190,6 +190,7 @@ pub struct RenderSnapshot {
     pub edit_layer: LayerId,
     pub filter_type: FilterType,
     pub filter_oversampling: FilterOversampling,
+    pub reverb_algorithm: ReverbAlgorithm,
     pub source_engine: SourceEngineKind,
     pub blep_method: BandlimitingMethod,
     pub measured_bank: MeasuredBankId,

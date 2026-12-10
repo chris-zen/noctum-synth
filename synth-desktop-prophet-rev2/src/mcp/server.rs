@@ -1566,6 +1566,7 @@ mod tests {
                 filter_type: &mut filter_type,
                 muted: false,
                 filter_oversampling: FilterOversampling::Auto,
+                reverb_algorithm: Default::default(),
                 sample_rate: 48_000,
                 allow_overwrite: false,
                 created_patches: &mut created,

@@ -54,7 +54,7 @@ engine.process_interleaved(&mut interleaved, 2);
 
 Most features only forward to the `synth-core` feature of the same name, so a
 host chooses its build shape here: `wide-1`, `wide-4`, `wide-8`,
-`voice-block-1`, `voice-block-4`, `filter-*`, `fast-math`, `downsampling` and
+`voice-block-1`, `voice-block-4`, `filter-*`, `reverb-*`, `fast-math`, `downsampling` and
 `oscillator-polyblep`. `synth-core` needs exactly one `wide-*`.
 
 | Feature | Effect |
@@ -62,6 +62,7 @@ host chooses its build shape here: `wide-1`, `wide-4`, `wide-8`,
 | `engine-analog-rev2` (default) | Compiles the analog oscillator as a source engine of the Rev2 voice |
 | `engine-measured-rev2` | Compiles the measured oscillator (turns on `synth-core/measured-oscillator`) |
 | `engine-all` | Both engines |
+| `reverb-all` (default) | Every reverb the Reverb effect can run (`ControlMessage::SetReverbAlgorithm`); without a `reverb-*` feature only the Schroeder is built |
 | `serde` (default) | Serialisation of patches and parameters (also turns on `synth-core/serde`) |
 | `profiling` | Render-stage profiling hooks (`synth-core/profiling`); gates `process_interleaved_profiled` |
 | `sequencer-benchmark` | Hooks used by `sequencer_runtime_perf` |

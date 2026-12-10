@@ -7,7 +7,7 @@ publish = false
 description = "Portable no_std synthesizer parts: DSP (oscillators, filters, envelopes, LFOs), effects, arpeggiator and voice layout — SIMD via wide"
 
 [features]
-default = ["wide-4", "filter-all", "serde"]
+default = ["wide-4", "filter-all", "reverb-all", "serde"]
 serde = ["dep:serde"]
 profiling = []
 fast-math = ["dep:micromath"]
@@ -28,6 +28,22 @@ wide-1 = []
 # Voices per block, independent of the SIMD width: 8 by default.
 voice-block-4 = []
 voice-block-1 = []
+
+# Reverbs a `SelectableReverb` can run besides the Schroeder, which is always
+# there. Each one linked in costs code space; the blocks themselves are always
+# public.
+reverb-fdn = []
+reverb-plate = []
+reverb-hall = []
+reverb-spring = []
+reverb-convolution = []
+reverb-all = [
+    "reverb-fdn",
+    "reverb-plate",
+    "reverb-hall",
+    "reverb-spring",
+    "reverb-convolution",
+]
 
 # Per-filter model features
 filter-cascaded-svf = []

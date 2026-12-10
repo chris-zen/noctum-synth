@@ -16,7 +16,8 @@ use synth_prophet::{
     rev2::{
         ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerPlaybackStatus,
         LayerTarget, ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch,
-        SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SourceEngineKind,
+        ReverbAlgorithm, SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand,
+        SourceEngineKind,
     },
 };
 
@@ -528,6 +529,10 @@ impl SynthEngineControl {
 
     pub fn set_filter_oversampling(&self, oversampling: FilterOversampling) {
         self.send(ControlMessage::SetFilterOversampling(oversampling));
+    }
+
+    pub fn set_reverb_algorithm(&self, algorithm: ReverbAlgorithm) {
+        self.send(ControlMessage::SetReverbAlgorithm(algorithm));
     }
 
     pub fn set_control_divisor(&self, divisor: u32) {
