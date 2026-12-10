@@ -6,5 +6,7 @@
 
 pub mod audio;
 pub mod image;
+pub mod pitch;
 pub mod preview;
 pub mod spectrum;
+pub mod stats;

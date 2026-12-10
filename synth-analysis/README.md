@@ -8,6 +8,8 @@ typed values come out.
 | --- | --- |
 | `audio` | Levels of sample buffers |
 | `spectrum` | Windows and spectra |
+| `stats` | Small statistics |
+| `pitch` | Pitch over time |
 | `preview` | Whole-file measurements of a short render |
 | `image` | Spectrogram pictures |
 
