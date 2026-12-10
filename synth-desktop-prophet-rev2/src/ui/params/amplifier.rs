@@ -13,7 +13,9 @@ use crate::{
     engine::SynthEngineControl,
     ui::{
         params::layout::{CONTROL_CELL_H, apply_param, control_cell, fixed_panel_scroll},
-        widgets::{format_seconds_display, param_knob_f32, param_knob_f32_custom},
+        widgets::{
+            format_seconds_display, param_knob_f32, param_knob_f32_custom, parse_seconds_text,
+        },
     },
 };
 
@@ -67,6 +69,7 @@ pub(crate) fn amplifier_module(
                         ui,
                         || "Delay".into(),
                         format_seconds_display,
+                        parse_seconds_text,
                         &mut layer.amplifier.eg_delay,
                         0.0..=5.0,
                         0.0,
@@ -92,6 +95,7 @@ pub(crate) fn amplifier_module(
                         ui,
                         || "Attack".into(),
                         format_seconds_display,
+                        parse_seconds_text,
                         &mut layer.amplifier.eg_attack,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_ATTACK_SECONDS,
@@ -104,6 +108,7 @@ pub(crate) fn amplifier_module(
                         ui,
                         || "Decay".into(),
                         format_seconds_display,
+                        parse_seconds_text,
                         &mut layer.amplifier.eg_decay,
                         MIN_TIME_SECONDS..=ENVELOPE_ATTACK_DECAY_MAX_SECONDS,
                         DEFAULT_DECAY_SECONDS,
@@ -127,6 +132,7 @@ pub(crate) fn amplifier_module(
                         ui,
                         || "Release".into(),
                         format_seconds_display,
+                        parse_seconds_text,
                         &mut layer.amplifier.eg_release,
                         MIN_TIME_SECONDS..=ENVELOPE_RELEASE_MAX_SECONDS,
                         DEFAULT_RELEASE_SECONDS,

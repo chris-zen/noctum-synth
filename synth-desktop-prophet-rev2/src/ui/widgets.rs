@@ -24,6 +24,8 @@ const KNOB_FONT_SIZE: f32 = 11.0;
 const KNOB_SWEEP_START: f32 = 1.0 / 12.0;
 const KNOB_SWEEP_RANGE: f32 = 10.0 / 12.0;
 const KNOB_LABEL_OVERLAP: f32 = -6.0;
+const KNOB_EDIT_WIDTH: f32 = 64.0;
+const KNOB_EDIT_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 
 pub fn param_knob_f32(
     ui: &mut egui::Ui,
@@ -124,13 +126,23 @@ pub fn param_knob_f32_custom(
     ui: &mut egui::Ui,
     label: impl Fn() -> String,
     display: impl Fn(f32) -> String,
+    parse: impl Fn(&str, f32) -> Option<f32>,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     param: ParamId,
     engine: &SynthEngineControl,
 ) {
-    let changed = param_knob_f32_custom_inner(ui, &label, &display, value, range, reset_value, 0.0);
+    let changed = param_knob_f32_custom_inner(
+        ui,
+        &label,
+        &display,
+        &parse,
+        value,
+        range,
+        reset_value,
+        knob_edit_id(param),
+    );
     if changed {
         engine.set_param(param, *value);
     }
@@ -213,13 +225,25 @@ pub(crate) fn linked_param_knob_f32_custom(
     ui: &mut egui::Ui,
     label: impl Fn() -> String,
     display: impl Fn(f32) -> String,
+    parse: impl Fn(&str, f32) -> Option<f32>,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     params: [ParamId; 2],
     engine: &SynthEngineControl,
 ) -> bool {
-    let changed = param_knob_f32_custom_inner(ui, &label, &display, value, range, reset_value, 0.0);
+    // Not `knob_edit_id`: each of these params also has a knob of its own.
+    let edit_id = egui::Id::new(format!("knob_txt_linked_{params:?}"));
+    let changed = param_knob_f32_custom_inner(
+        ui,
+        &label,
+        &display,
+        &parse,
+        value,
+        range,
+        reset_value,
+        edit_id,
+    );
     if changed {
         for param in params {
             engine.set_param(param, *value);
@@ -228,14 +252,16 @@ pub(crate) fn linked_param_knob_f32_custom(
     changed
 }
 
+#[allow(clippy::too_many_arguments)]
 fn param_knob_f32_custom_inner(
     ui: &mut egui::Ui,
     label: &impl Fn() -> String,
     display: &impl Fn(f32) -> String,
+    parse: &impl Fn(&str, f32) -> Option<f32>,
     value: &mut f32,
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
-    _display_offset: f32,
+    edit_id: egui::Id,
 ) -> bool {
     let min = *range.start();
     let max = *range.end();
@@ -268,13 +294,22 @@ fn param_knob_f32_custom_inner(
             .color(text_color),
     );
 
-    ui.label(
-        egui::RichText::new(display(*value))
-            .font(egui::FontId::proportional(KNOB_FONT_SIZE))
-            .color(text_color),
+    let current = *value;
+    let edited = knob_text_edit(
+        ui,
+        edit_id,
+        value,
+        min,
+        max,
+        display,
+        |text| parse(text, current),
+        egui::FontId::proportional(KNOB_FONT_SIZE),
+        text_color,
+        KNOB_EDIT_WIDTH,
+        KNOB_EDIT_MARGIN,
     );
 
-    response.changed()
+    edited || response.changed()
 }
 
 pub fn param_knob_bipolar(
@@ -389,8 +424,19 @@ pub fn param_knob_filter_cutoff(
 
     let edit_id = knob_edit_id(param);
     let font_id = egui::FontId::proportional(KNOB_FONT_SIZE);
-    let edited =
-        knob_filter_cutoff_hz_edit(ui, edit_id, value_hz, min_hz, max_hz, font_id, text_color);
+    let edited = knob_text_edit(
+        ui,
+        edit_id,
+        value_hz,
+        min_hz,
+        max_hz,
+        format_filter_cutoff_hz,
+        parse_hz_text,
+        font_id,
+        text_color,
+        KNOB_EDIT_WIDTH,
+        KNOB_EDIT_MARGIN,
+    );
     if edited {
         *value_hz = cutoff_raw_to_hz(cutoff_hz_to_raw(*value_hz, FILTER_CUTOFF_RAW_MAX));
     }
@@ -626,49 +672,22 @@ pub fn master_volume(
                 }
             }
 
-            let edit_id = egui::Id::new("knob_txt_master_volume");
-
-            let mut edit_text = ui
-                .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
-                .unwrap_or_default();
-
-            let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
-            if !edit_has_focus {
-                edit_text = format_master_volume(*value);
+            if knob_text_edit(
+                ui,
+                egui::Id::new("knob_txt_master_volume"),
+                value,
+                0.0,
+                1.0,
+                format_master_volume,
+                parse_master_volume,
+                font_id,
+                text_color,
+                56.0,
+                egui::Margin::ZERO,
+            ) && echo_midi
+            {
+                engine.set_master_volume(*value);
             }
-
-            if edit_text.is_empty() {
-                edit_text = format_master_volume(*value);
-            }
-
-            let edit_response = ui.add(
-                egui::TextEdit::singleline(&mut edit_text)
-                    .id(edit_id)
-                    .font(font_id)
-                    .desired_width(56.0)
-                    .margin(egui::Margin::ZERO)
-                    .horizontal_align(egui::Align::Center)
-                    .vertical_align(egui::Align::Center)
-                    .frame(egui::Frame::NONE)
-                    .text_color(text_color),
-            );
-
-            let apply = edit_response.lost_focus() && !edit_text.trim().is_empty();
-            if apply {
-                if let Some(new_linear) = parse_master_volume(&edit_text) {
-                    if (*value - new_linear).abs() > f32::EPSILON {
-                        *value = new_linear;
-                        if echo_midi {
-                            engine.set_master_volume(*value);
-                        }
-                    }
-                    edit_text = format_master_volume(*value);
-                } else {
-                    edit_text = format_master_volume(*value);
-                }
-            }
-
-            ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
         },
     );
 }
@@ -809,50 +828,63 @@ fn parse_hz_text(text: &str) -> Option<f32> {
     Some(number.parse::<f32>().ok()? * scale)
 }
 
-fn knob_filter_cutoff_hz_edit(
+/// A value readout that can be typed into. The typed text is applied once the
+/// field no longer has focus, and only if it differs from the readout, so a
+/// click alone does not round the value.
+///
+/// `Response::lost_focus` is not enough: egui does not report it to a field
+/// when the click goes to one drawn after it.
+#[allow(clippy::too_many_arguments)]
+fn knob_text_edit(
     ui: &mut egui::Ui,
     edit_id: egui::Id,
-    value_hz: &mut f32,
-    min_hz: f32,
-    max_hz: f32,
+    value: &mut f32,
+    min: f32,
+    max: f32,
+    format: impl Fn(f32) -> String,
+    parse: impl Fn(&str) -> Option<f32>,
     font_id: egui::FontId,
     text_color: egui::Color32,
+    width: f32,
+    margin: egui::Margin,
 ) -> bool {
-    let mut edit_text = ui
-        .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
-        .unwrap_or_default();
-
-    let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
-    if !edit_has_focus {
-        edit_text = format_filter_cutoff_hz(*value_hz);
-    }
-    if edit_text.is_empty() {
-        edit_text = format_filter_cutoff_hz(*value_hz);
-    }
+    // The text typed so far, with the pass that kept it. An older one belongs
+    // to a field that was closed while it had focus, and is dropped.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let typed = ui
+        .data(|data| data.get_temp::<(u64, String)>(edit_id))
+        .filter(|(kept, _)| kept + 1 >= pass);
+    let mut edit_text = typed.map_or_else(|| format(*value), |(_, text)| text);
 
     let edit_response = ui.add(
         egui::TextEdit::singleline(&mut edit_text)
             .id(edit_id)
             .font(font_id)
-            .desired_width(64.0)
+            .desired_width(width)
+            .margin(margin)
             .horizontal_align(egui::Align::Center)
+            .vertical_align(egui::Align::Center)
             .frame(egui::Frame::NONE)
             .text_color(text_color),
     );
 
-    let mut changed = false;
-    if edit_response.lost_focus() && !edit_text.trim().is_empty() {
-        if let Some(parsed) = parse_hz_text(&edit_text) {
-            let clamped = parsed.clamp(min_hz, max_hz);
-            if (*value_hz - clamped).abs() > f32::EPSILON {
-                *value_hz = clamped;
-                changed = true;
-            }
-        }
-        edit_text = format_filter_cutoff_hz(*value_hz);
+    if edit_response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(edit_id, (pass, edit_text)));
+        return false;
     }
+    ui.data_mut(|data| data.remove::<(u64, String)>(edit_id));
 
-    ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
+    if edit_text == format(*value) {
+        return false;
+    }
+    let Some(parsed) = parse(&edit_text).filter(|parsed| parsed.is_finite()) else {
+        return false;
+    };
+    let clamped = parsed.clamp(min, max);
+    let changed = (*value - clamped).abs() > f32::EPSILON;
+    if changed {
+        *value = clamped;
+    }
     changed
 }
 
@@ -874,6 +906,22 @@ pub(crate) fn format_seconds_display(seconds: f32) -> String {
     } else {
         format!("{:.2}\u{a0}s", seconds)
     }
+}
+
+/// Seconds from `2 s`, `250 ms`, or a bare number in the unit that
+/// [`format_seconds_display`] shows for `shown_seconds`.
+pub(crate) fn parse_seconds_text(text: &str, shown_seconds: f32) -> Option<f32> {
+    let trimmed = text.trim().to_ascii_lowercase();
+    let (number, scale) = if let Some(rest) = trimmed.strip_suffix("ms") {
+        (rest, 0.001)
+    } else if let Some(rest) = trimmed.strip_suffix('s') {
+        (rest, 1.0)
+    } else if shown_seconds < 1.0 {
+        (trimmed.as_str(), 0.001)
+    } else {
+        (trimmed.as_str(), 1.0)
+    };
+    Some(number.trim().parse::<f32>().ok()? * scale)
 }
 
 fn value_to_note_name(value: f32) -> String {
@@ -901,45 +949,19 @@ fn knob_note_edit(
     font_id: egui::FontId,
     text_color: egui::Color32,
 ) -> bool {
-    let mut edit_text = ui
-        .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
-        .unwrap_or_default();
-
-    let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
-
-    if !edit_has_focus {
-        edit_text = value_to_note_name(*value);
-    }
-
-    if edit_text.is_empty() {
-        edit_text = value_to_note_name(*value);
-    }
-
-    let edit_response = ui.add(
-        egui::TextEdit::singleline(&mut edit_text)
-            .id(edit_id)
-            .font(font_id)
-            .horizontal_align(egui::Align::Center)
-            .frame(egui::Frame::NONE)
-            .text_color(text_color),
-    );
-
-    let mut changed = false;
-    if edit_response.lost_focus() && !edit_text.trim().is_empty() {
-        let new_val = parse_note_name(&edit_text)
-            .or_else(|| edit_text.trim().parse::<f32>().ok())
-            .unwrap_or(*value)
-            .clamp(min, max);
-
-        if (*value - new_val).abs() > f32::EPSILON {
-            *value = new_val;
-            changed = true;
-        }
-        edit_text = value_to_note_name(*value);
-    }
-
-    ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
-    changed
+    knob_text_edit(
+        ui,
+        edit_id,
+        value,
+        min,
+        max,
+        value_to_note_name,
+        |text| parse_note_name(text).or_else(|| text.trim().parse().ok()),
+        font_id,
+        text_color,
+        KNOB_EDIT_WIDTH,
+        KNOB_EDIT_MARGIN,
+    )
 }
 
 fn linear_gain_to_db(linear: f32) -> f32 {
@@ -998,46 +1020,19 @@ fn knob_value_edit(
     font_id: egui::FontId,
     text_color: egui::Color32,
 ) -> bool {
-    let display = *value - display_offset;
-    let mut edit_text = ui
-        .memory_mut(|mem| mem.data.get_temp::<String>(edit_id))
-        .unwrap_or_default();
-
-    let edit_has_focus = ui.memory(|mem| mem.has_focus(edit_id));
-
-    if !edit_has_focus {
-        edit_text = format(display);
-    }
-
-    if edit_text.is_empty() {
-        edit_text = format(display);
-    }
-
-    let edit_response = ui.add(
-        egui::TextEdit::singleline(&mut edit_text)
-            .id(edit_id)
-            .font(font_id)
-            .horizontal_align(egui::Align::Center)
-            .frame(egui::Frame::NONE)
-            .text_color(text_color),
-    );
-
-    let mut changed = false;
-    if edit_response.lost_focus() && !edit_text.trim().is_empty() {
-        if let Ok(new_val) = edit_text.trim().parse::<f32>() {
-            let clamped = (new_val + display_offset).clamp(min, max);
-            if (*value - clamped).abs() > f32::EPSILON {
-                *value = clamped;
-                changed = true;
-            }
-            edit_text = format(*value - display_offset);
-        } else {
-            edit_text = format(*value - display_offset);
-        }
-    }
-
-    ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
-    changed
+    knob_text_edit(
+        ui,
+        edit_id,
+        value,
+        min,
+        max,
+        |value| format(value - display_offset),
+        |text| Some(text.trim().parse::<f32>().ok()? + display_offset),
+        font_id,
+        text_color,
+        KNOB_EDIT_WIDTH,
+        KNOB_EDIT_MARGIN,
+    )
 }
 
 #[cfg(test)]
@@ -1063,6 +1058,15 @@ mod tests {
         assert_eq!(format_seconds_display(0.999), "999\u{a0}ms");
         assert_eq!(format_seconds_display(1.0), "1.00\u{a0}s");
         assert_eq!(format_seconds_display(24.66), "24.66\u{a0}s");
+    }
+
+    #[test]
+    fn parse_seconds_text_takes_the_shown_unit_without_a_suffix() {
+        assert_eq!(parse_seconds_text("250 ms", 2.0), Some(0.25));
+        assert_eq!(parse_seconds_text("2\u{a0}s", 0.1), Some(2.0));
+        assert_eq!(parse_seconds_text("250", 0.1), Some(0.25));
+        assert_eq!(parse_seconds_text("2.5", 1.5), Some(2.5));
+        assert_eq!(parse_seconds_text("slow", 0.1), None);
     }
 
     #[test]

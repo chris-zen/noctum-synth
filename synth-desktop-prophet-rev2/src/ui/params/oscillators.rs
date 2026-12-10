@@ -17,7 +17,7 @@ use crate::{
         widgets::{
             format_seconds_display, framed_selectable_sized, linked_param_knob_f32_custom,
             param_knob_f32, param_knob_f32_custom, param_knob_f32_offset, param_knob_note,
-            param_knob_shape_mod, param_toggle_sized,
+            param_knob_shape_mod, param_toggle_sized, parse_seconds_text,
         },
     },
 };
@@ -105,6 +105,7 @@ pub(crate) fn oscillators_module(
                             }
                         },
                         format_glide_display,
+                        parse_glide_text,
                         &mut layer.osc1.glide,
                         0.0..=1.0,
                         0.0,
@@ -378,6 +379,7 @@ pub(crate) fn oscillators_module(
                             }
                         },
                         format_glide_display,
+                        parse_glide_text,
                         &mut layer.osc2.glide,
                         0.0..=1.0,
                         0.0,
@@ -455,6 +457,7 @@ pub(crate) fn oscillators_module(
                             ui,
                             || "Detune".into(),
                             format_cents_display,
+                            parse_cents_text,
                             &mut layer.unison_detune,
                             UNISON_DETUNE_RANGE,
                             0.0,
@@ -588,6 +591,7 @@ fn linked_glide_knob(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEn
             }
         },
         format_glide_display,
+        parse_glide_text,
         &mut glide,
         0.0..=1.0,
         0.0,
@@ -604,6 +608,26 @@ fn linked_glide_knob(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEn
 
 fn format_glide_display(amount: f32) -> String {
     format_seconds_display(glide_seconds(amount))
+}
+
+/// The glide amount whose time is the typed one. `glide_seconds` only rises, so
+/// bisection finds it.
+fn parse_glide_text(text: &str, amount: f32) -> Option<f32> {
+    let seconds = parse_seconds_text(text, glide_seconds(amount))?;
+    let (mut low, mut high) = (0.0_f32, 1.0_f32);
+    for _ in 0..32 {
+        let middle = (low + high) * 0.5;
+        if glide_seconds(middle) < seconds {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    Some(high)
+}
+
+fn parse_cents_text(text: &str, _cents: f32) -> Option<f32> {
+    text.trim().trim_end_matches("cents").trim().parse().ok()
 }
 
 fn format_cents_display(cents: f32) -> String {
@@ -640,6 +664,19 @@ mod tests {
         assert_eq!(format_cents_display(0.0), "0.0\u{a0}cents");
         assert_eq!(format_cents_display(5.25), "5.2\u{a0}cents");
         assert_eq!(format_cents_display(16.0), "16.0\u{a0}cents");
+    }
+
+    #[test]
+    fn typed_glide_and_detune_readouts_are_understood() {
+        for seconds in [0.05, 0.5, 2.0] {
+            let amount = parse_glide_text(&format!("{seconds} s"), 0.0).unwrap();
+            let heard = glide_seconds(amount);
+            assert!(
+                (heard - seconds).abs() < 0.001,
+                "{seconds} s gave {heard} s"
+            );
+        }
+        assert_eq!(parse_cents_text("5.5\u{a0}cents", 0.0), Some(5.5));
     }
 
     /// Data-entry value of the NRPN the Rev2 encoder sends for a detune in cents.

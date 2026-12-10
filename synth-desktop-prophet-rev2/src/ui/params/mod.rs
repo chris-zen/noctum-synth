@@ -18,3 +18,6 @@ pub(crate) use layers::layer_control_bar;
 pub use monitor::Monitor;
 pub use state::ParamsState;
 pub use view::show;
+
+#[cfg(test)]
+mod value_edit_tests;
