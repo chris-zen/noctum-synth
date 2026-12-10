@@ -7,7 +7,9 @@ use synth_desktop_core::{
     viewport::WindowGeometry,
 };
 
-use crate::ui::{analysis::config::AnalysisConfig, app::Tab, settings_view::Settings};
+use crate::ui::{
+    analysis::config::AnalysisConfig, app::Tab, params::Monitor, settings_view::Settings,
+};
 
 /// Folder under the config root that holds everything of this app.
 pub const INSTRUMENT: &str = "prophet-rev2";
@@ -27,8 +29,7 @@ pub struct Rev2Config {
     pub analysis_open: bool,
     pub analysis_viewport: Option<WindowGeometry>,
     pub analysis: AnalysisConfig,
-    pub muted: bool,
-    pub input_enabled: bool,
+    pub monitor: Monitor,
 }
 
 pub type Config = SettingsFile<Rev2Config>;
@@ -56,7 +57,7 @@ mod tests {
             "settings": { "control_divisor": 8 },
             "filter_type": "a_filter_from_a_newer_build",
             "analysis_open": true,
-            "muted": true,
+            "monitor": "both",
         })
         .to_string()
     }
@@ -75,7 +76,7 @@ mod tests {
         assert_eq!(config.filter_type, synth_core::dsp::FilterType::default());
         assert_eq!(config.settings.control_divisor, 8);
         assert!(config.analysis_open);
-        assert!(config.muted);
+        assert_eq!(config.monitor, Monitor::Both);
         assert_eq!(
             config.unreadable_keys().collect::<Vec<_>>(),
             ["filter_type"]
@@ -85,12 +86,12 @@ mod tests {
     #[test]
     fn unreadable_entries_are_saved_back_unchanged() {
         let mut config = write_and_load(&newer_filter_config());
-        config.muted = false;
+        config.monitor = Monitor::External;
 
         let saved: serde_json::Value = serde_json::from_str(&config.to_json().unwrap()).unwrap();
 
         assert_eq!(saved["filter_type"], "a_filter_from_a_newer_build");
-        assert_eq!(saved["muted"], false);
+        assert_eq!(saved["monitor"], "external");
         assert_eq!(saved["settings"]["control_divisor"], 8);
     }
 

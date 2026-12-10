@@ -7,11 +7,13 @@ mod layers;
 mod layout;
 mod lfo;
 mod modulation;
+mod monitor;
 mod oscillators;
 mod patches;
 mod state;
 mod view;
 
 pub(crate) use layers::layer_control_bar;
+pub use monitor::Monitor;
 pub use state::ParamsState;
 pub use view::show;

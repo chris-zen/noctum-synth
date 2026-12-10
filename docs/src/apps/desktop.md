@@ -128,8 +128,8 @@ Use this to compare hardware against the software reference: route the
 hardware's audio into the selected input device, play the same patch (or MIDI)
 on both, and switch **I** / **O** / **I+O** to inspect each signal alone or
 together in time and frequency. Input capture for analysis does not require
-**Audio In** mixing into the speakers; that toggle only sums input into the
-audible output.
+hearing the input: the **Off / Synth / Ext / Both** selector next to **Master**
+only chooses what the speakers play.
 
 Oscilloscope controls cover trigger mode (Free / Auto / Normal / Single),
 level-crossing or rest-to-activity triggering, acquisition length, timebase,

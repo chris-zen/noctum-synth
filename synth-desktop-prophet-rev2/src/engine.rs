@@ -749,11 +749,6 @@ impl SynthEngineControl {
             .is_ok()
     }
 
-    /// Whether audio input is currently mixed into the output.
-    pub fn input_enabled(&self) -> bool {
-        self.input_enabled.load(Ordering::Relaxed)
-    }
-
     fn send(&self, message: ControlMessage) {
         let reliable = matches!(
             &message,

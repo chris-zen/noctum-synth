@@ -32,7 +32,7 @@ use crate::{
     patch_store::PatchManager,
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
-        params::{self, ParamsState},
+        params::{self, Monitor, ParamsState},
         sequencer_view::SequencerViewState,
         settings_view::{self, AudioBaseline},
     },
@@ -72,7 +72,7 @@ pub struct App {
     audio_baseline: AudioBaseline,
     applied_audio_generation: u64,
     last_autosave: Instant,
-    muted: bool,
+    monitor: Monitor,
     mcp: McpServerManager,
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
@@ -126,7 +126,9 @@ impl App {
         engine
             .control
             .set_midi_output_port(config.settings.midi.output_port.as_deref());
-        engine.control.set_input_enabled(config.input_enabled);
+        engine
+            .control
+            .set_input_enabled(config.monitor.input_enabled());
         engine.control.set_analysis_enabled(config.analysis_open);
 
         let mut analysis = AnalysisState::default();
@@ -147,8 +149,10 @@ impl App {
             patch_mgr.restore_autosave_metadata(loaded_name, baseline, save_name);
             patch = restored;
         }
-        let muted = config.muted;
-        engine.control.load_program_respecting_mute(&patch, muted);
+        let monitor = config.monitor;
+        engine
+            .control
+            .load_program_respecting_mute(&patch, monitor.synth_muted());
         engine.control.set_blep_method(blep_method);
         engine.control.set_measured_bank(measured_bank);
         engine.control.set_source_engine(source_engine);
@@ -184,7 +188,7 @@ impl App {
             audio_baseline,
             applied_audio_generation,
             last_autosave: Instant::now(),
-            muted,
+            monitor,
             mcp,
             mcp_created_patches: BTreeSet::new(),
         }
@@ -205,7 +209,7 @@ impl App {
             engine: &self.engine.control,
             params_state: &mut self.params_state,
             filter_type: &mut filter_type,
-            muted: self.muted,
+            muted: self.monitor.synth_muted(),
             filter_oversampling: self.config.settings.filter_oversampling,
             sample_rate,
             allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
@@ -232,9 +236,9 @@ impl App {
             self.engine.control.reload_program_preserving_edit(
                 &self.patch,
                 self.edit_layer,
-                self.muted,
+                self.monitor.synth_muted(),
             );
-            if !self.muted {
+            if !self.monitor.synth_muted() {
                 self.engine
                     .control
                     .set_master_volume_audio_only(self.params_state.master_volume);
@@ -276,8 +280,7 @@ impl App {
         self.config.analysis_viewport = self.analysis_viewport.geometry();
         self.config.analysis = AnalysisConfig::from_state(&self.analysis.lock());
         self.config.filter_type = *self.filter_type.lock();
-        self.config.muted = self.muted;
-        self.config.input_enabled = self.engine.control.input_enabled();
+        self.config.monitor = self.monitor;
         self.config.settings.source_engine_id = self.params_state.source_engine.id().to_owned();
         self.config.settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
@@ -296,7 +299,7 @@ impl App {
             MidiUiUpdate::LayerMode(mode) => self.patch.mode = mode,
             MidiUiUpdate::SplitPoint(split_point) => self.patch.set_split_point(split_point),
             MidiUiUpdate::MasterVolume(volume) => {
-                if !self.muted {
+                if !self.monitor.synth_muted() {
                     self.params_state.master_volume = volume.clamp(0.0, 1.0);
                 }
             }
@@ -428,7 +431,7 @@ impl eframe::App for App {
         self.midi_inputs.tick();
         self.engine.control.midi_output().tick();
 
-        if self.muted {
+        if self.monitor.synth_muted() {
             self.engine.control.mute_all_layers();
         }
 
@@ -499,7 +502,7 @@ impl eframe::App for App {
                     &mut self.patch_mgr,
                     &mut filter_type,
                     self.config.settings.midi.output_port.as_deref(),
-                    &mut self.muted,
+                    &mut self.monitor,
                 );
             }
             Tab::Sequencer => {

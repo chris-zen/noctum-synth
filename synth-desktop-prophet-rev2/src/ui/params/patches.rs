@@ -8,8 +8,11 @@ use crate::{
     engine::SynthEngineControl,
     patch_store::PatchManager,
     ui::{
-        params::state::ParamsState,
-        widgets::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE, framed_selectable, master_volume},
+        params::{
+            monitor::{Monitor, monitor_selector},
+            state::ParamsState,
+        },
+        widgets::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE, master_volume},
     },
 };
 
@@ -37,14 +40,14 @@ pub(crate) fn command_row(
     engine: &SynthEngineControl,
     analysis_open: &mut bool,
     state: &mut ParamsState,
-    muted: &mut bool,
+    monitor: &mut Monitor,
 ) {
     let row_height = ui
         .spacing()
         .interact_size
         .y
         .max(MASTER_KNOB_SIZE + MASTER_KNOB_STROKE * 2.0);
-    const MASTER_CLUSTER_WIDTH: f32 = 220.0;
+    const MASTER_CLUSTER_WIDTH: f32 = 265.0;
 
     ui.allocate_ui_with_layout(
         egui::vec2(ui.available_width(), row_height),
@@ -52,16 +55,6 @@ pub(crate) fn command_row(
         |ui| {
             if ui.button("Analysis").clicked() {
                 *analysis_open = !*analysis_open;
-            }
-
-            ui.separator();
-
-            let input_enabled = engine.input_enabled();
-            if framed_selectable(ui, input_enabled, "Audio In")
-                .on_hover_text("Toggle mixing the audio input into the output")
-                .clicked()
-            {
-                engine.set_input_enabled(!input_enabled);
             }
 
             ui.separator();
@@ -115,8 +108,9 @@ pub(crate) fn command_row(
 
                     let mut displayed_volume = state.master_volume;
                     let volume_before_edit = displayed_volume;
-                    master_volume(ui, &mut displayed_volume, engine, !*muted);
-                    if *muted {
+                    let muted = monitor.synth_muted();
+                    master_volume(ui, &mut displayed_volume, engine, !muted);
+                    if muted {
                         if (displayed_volume - volume_before_edit).abs() > f32::EPSILON {
                             state.master_volume = displayed_volume;
                             engine.set_master_volume_audio_only(0.0);
@@ -125,15 +119,7 @@ pub(crate) fn command_row(
                         state.master_volume = displayed_volume;
                     }
 
-                    if framed_selectable(ui, *muted, "Mute").clicked() {
-                        *muted = !*muted;
-                        if *muted {
-                            engine.mute_all_layers();
-                        } else {
-                            engine.set_output_muted(false);
-                            engine.set_master_volume_audio_only(state.master_volume);
-                        }
-                    }
+                    monitor_selector(ui, engine, monitor, state.master_volume);
                 },
             );
         },
