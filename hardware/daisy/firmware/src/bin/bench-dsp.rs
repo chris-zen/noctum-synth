@@ -62,7 +62,11 @@ fn main() -> ! {
         BLOCK_CYCLE_BUDGET,
         !icache_off
     );
-    defmt::info!("engine_bytes={} packs={}", core::mem::size_of::<HardwareSynth>(), noctum_micro::model::VOICE_PACKS);
+    defmt::info!(
+        "engine_bytes={} packs={}",
+        core::mem::size_of::<HardwareSynth>(),
+        noctum_micro::model::VOICE_PACKS
+    );
     defmt::info!("initializing Daisy DSP benchmark");
 
     let mut core = cortex_m::Peripherals::take().expect("Cortex-M peripherals already initialized");
@@ -338,6 +342,9 @@ fn main() -> ! {
     }
 }
 
+// Out of line so `main` never holds an engine under the next scenario's frame:
+// two copies plus the constructor overflow DTCM with more than one voice pack.
+#[inline(never)]
 fn run_scenario(sdram: &mut Sdram, name: &str, configure: impl FnOnce(&mut HardwareSynth)) {
     let effects_memory = sdram
         .allocate_f32(EFFECTS_SAMPLES)
@@ -816,6 +823,7 @@ fn configure_route_saturation(engine: &mut HardwareSynth) {
     }
 }
 
+#[inline(never)]
 fn run_effect_transition_scenario(sdram: &mut Sdram) {
     let effects_memory = sdram
         .allocate_f32(EFFECTS_SAMPLES)
@@ -859,6 +867,7 @@ fn run_effect_transition_scenario(sdram: &mut Sdram) {
     );
 }
 
+#[inline(never)]
 fn run_control_burst_scenario(
     sdram: &mut Sdram,
     name: &'static str,

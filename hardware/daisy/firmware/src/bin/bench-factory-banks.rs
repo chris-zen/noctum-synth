@@ -118,6 +118,13 @@ fn bench_program(
     engine.set_filter_type(FILTER_TYPE);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
     engine.set_control_divisor(control_divisor());
+    run_program(&mut engine, program, summary);
+}
+
+/// The timed scenarios, in their own frame: the constructor then runs under
+/// the engine alone, which is what fits DTCM with more than one voice pack.
+#[inline(never)]
+fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &mut Summary) {
     for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
@@ -128,7 +135,7 @@ fn bench_program(
     let patches = PatchQueue::new();
     let mut adaptive_budget = AdaptiveControlBudget::new();
     let transition = measure_transition(
-        &mut engine,
+        engine,
         &program.patch,
         &mut output,
         &mut dma_output,
@@ -168,7 +175,7 @@ fn bench_program(
         );
     }
     let attack_a = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         ATTACK_BLOCKS,
@@ -189,9 +196,9 @@ fn bench_program(
         attack_a,
     );
 
-    warm_up(&mut engine, &mut output);
+    warm_up(engine, &mut output);
     let steady_a = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         RAW_BLOCKS,
@@ -228,7 +235,7 @@ fn bench_program(
     );
 
     let control_stress_a = measure_control_stress(
-        &mut engine,
+        engine,
         &program.patch.layer_a,
         &mut output,
         &mut dma_output,
@@ -255,7 +262,7 @@ fn bench_program(
             .is_ok()
     );
     let edit_transition = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         TOPOLOGY_TRANSITION_BLOCKS,
@@ -291,7 +298,7 @@ fn bench_program(
         );
     }
     let _ = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         WARMUP_BLOCKS,
@@ -300,7 +307,7 @@ fn bench_program(
         &mut adaptive_budget,
     );
     let steady_b = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         RAW_BLOCKS,
@@ -323,7 +330,7 @@ fn bench_program(
     summary.observe_features(&program.patch.layer_b, steady_b);
 
     let control_stress_b = measure_control_stress(
-        &mut engine,
+        engine,
         &program.patch.layer_b,
         &mut output,
         &mut dma_output,
@@ -345,7 +352,7 @@ fn bench_program(
     );
 
     let mode_transition = measure_mode_transitions(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         &controls,
@@ -379,7 +386,7 @@ fn bench_program(
     .any(|timing| timing.maximum >= PROFILE_TRIGGER_CYCLES)
     {
         engine.apply_patch(&program.patch);
-        let snapshot = measure_profiled(&mut engine, &mut output);
+        let snapshot = measure_profiled(engine, &mut output);
         report_profile(program.bank, program.program, snapshot);
     }
 }
