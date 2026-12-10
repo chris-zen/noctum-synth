@@ -2,7 +2,7 @@ use eframe::egui;
 
 use synth_core::dsp::FilterType;
 use synth_desktop_core::computer_keyboard::ComputerKeyboard;
-use synth_prophet::rev2::{LayerId, LayerPlaybackStatus, ParamId, Patch, VoiceParam};
+use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, Patch, VoiceParam};
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
@@ -16,8 +16,8 @@ use crate::{
             filter::{filter_model_combo, filter_module},
             layers::{layer_control_bar, layer_index},
             layout::{
-                ModulePanelPart, control_cell, equal_height_columns, module_panel,
-                module_panel_with_header,
+                ModulePanelPart, control_cell, equal_height_columns, equal_height_row,
+                module_panel, module_panel_with_header, module_panel_with_width,
             },
             lfo::lfo_module,
             modulation::modulation_matrix_panel,
@@ -32,7 +32,10 @@ use crate::{
 };
 
 const WIDE_LAYOUT_MIN_WIDTH: f32 = 860.0;
+const ARP_PANEL_WIDTH: f32 = 260.0;
 const MISC_PANEL_WIDTH: f32 = 100.0;
+/// Room for Arpeggiator, Effects (as wide as Arpeggiator) and Misc on one row.
+const ARP_EFFECTS_MISC_MIN_WIDTH: f32 = 2.0 * ARP_PANEL_WIDTH + MISC_PANEL_WIDTH + 16.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -176,78 +179,57 @@ pub fn show(
 
             ui.add_space(8.0);
 
-            {
-                let row_id = ui.id().with(("equal_height_row", "effects_misc_row"));
-                let min_height = ui
-                    .ctx()
-                    .memory(|mem| mem.data.get_temp::<f32>(row_id))
-                    .unwrap_or(0.0);
-                let mut measured_height = 0.0_f32;
-
-                ui.horizontal_top(|ui| {
+            if ui.available_width() >= ARP_EFFECTS_MISC_MIN_WIDTH {
+                equal_height_row(ui, "arp_effects_misc_row", |ui, min_height| {
                     let spacing = ui.spacing().item_spacing.x;
                     let effects_width =
-                        (ui.available_width() - MISC_PANEL_WIDTH - spacing).max(0.0);
+                        ui.available_width() - ARP_PANEL_WIDTH - MISC_PANEL_WIDTH - 2.0 * spacing;
 
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(effects_width, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_min_width(effects_width);
-                            measured_height = measured_height.max(module_panel_with_header(
-                                ui,
-                                "Effects",
-                                min_height,
-                                |part, ui| {
-                                    if matches!(part, ModulePanelPart::Contents) {
-                                        effects_module(ui, state, layer, engine);
-                                    }
-                                },
-                            ));
-                        },
+                    let arp_h = module_panel_with_width(
+                        ui,
+                        ARP_PANEL_WIDTH,
+                        "Arpeggiator",
+                        min_height,
+                        |ui| arpeggiator_module(ui, layer, engine, false),
                     );
-
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(MISC_PANEL_WIDTH, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            ui.set_min_width(MISC_PANEL_WIDTH);
-                            measured_height = measured_height.max(module_panel_with_header(
-                                ui,
-                                "Misc",
-                                min_height,
-                                |part, ui| {
-                                    if matches!(part, ModulePanelPart::Contents) {
-                                        ui.horizontal(|ui| {
-                                            control_cell(ui, |ui| {
-                                                param_knob_f32(
-                                                    ui,
-                                                    "Bend Range",
-                                                    &mut layer.pitch_bend_range,
-                                                    0.0..=12.0,
-                                                    2.0,
-                                                    ParamId::Voice(VoiceParam::PitchBendRange),
-                                                    engine,
-                                                );
-                                            });
-                                        });
-                                    }
-                                },
-                            ));
-                        },
-                    );
+                    let effects_h =
+                        module_panel_with_width(ui, effects_width, "Effects", min_height, |ui| {
+                            effects_module(ui, state, layer, engine, false);
+                        });
+                    let misc_h =
+                        module_panel_with_width(ui, MISC_PANEL_WIDTH, "Misc", min_height, |ui| {
+                            misc_module(ui, layer, engine)
+                        });
+                    arp_h.max(effects_h).max(misc_h)
                 });
-
-                ui.ctx()
-                    .memory_mut(|mem| mem.data.insert_temp(row_id, measured_height.ceil()));
+            } else {
+                module_panel(ui, "Arpeggiator", |ui| {
+                    arpeggiator_module(ui, layer, engine, true);
+                });
+                ui.add_space(8.0);
+                module_panel(ui, "Effects", |ui| {
+                    effects_module(ui, state, layer, engine, true);
+                });
+                ui.add_space(8.0);
+                module_panel(ui, "Misc", |ui| misc_module(ui, layer, engine));
             }
 
             ui.add_space(8.0);
-
-            module_panel(ui, "Arpeggiator", |ui| {
-                arpeggiator_module(ui, layer, engine);
-            });
-
-            ui.add_space(8.0);
         });
+}
+
+fn misc_module(ui: &mut egui::Ui, layer: &mut LayerPatch, engine: &SynthEngineControl) {
+    ui.horizontal(|ui| {
+        control_cell(ui, |ui| {
+            param_knob_f32(
+                ui,
+                "Bend Range",
+                &mut layer.pitch_bend_range,
+                0.0..=12.0,
+                2.0,
+                ParamId::Voice(VoiceParam::PitchBendRange),
+                engine,
+            );
+        });
+    });
 }
