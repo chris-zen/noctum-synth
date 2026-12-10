@@ -4114,8 +4114,10 @@ dependencies = [
 name = "synth-analysis"
 version = "0.1.0"
 dependencies = [
+ "hound",
  "png",
  "rustfft",
+ "tempfile",
 ]
 
 [[package]]

@@ -5,8 +5,12 @@
 //! name and present them.
 
 pub mod audio;
+pub mod error;
 pub mod image;
+pub mod load;
 pub mod pitch;
 pub mod preview;
+pub mod resample;
 pub mod spectrum;
 pub mod stats;
+pub mod time;

@@ -6,7 +6,10 @@ typed values come out.
 
 | Module | Contents |
 | --- | --- |
-| `audio` | Levels of sample buffers |
+| `audio` | Sample buffers and their levels |
+| `load` | Reading part of a recording (WAV so far) |
+| `time` | Player-style times such as `1:23` |
+| `resample` | Offline sample-rate conversion |
 | `spectrum` | Windows and spectra |
 | `stats` | Small statistics |
 | `pitch` | Pitch over time |
