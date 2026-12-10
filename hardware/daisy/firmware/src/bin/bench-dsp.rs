@@ -96,6 +96,16 @@ fn main() -> ! {
     );
 
     measure_rate_adapter();
+    // Compile-time input: NOCTUM_BENCH_ONLY=effects runs only the effect sweep,
+    // whose cases share one patch so each effect's cost is its difference from
+    // the `fx-sweep-off` case.
+    if matches!(option_env!("NOCTUM_BENCH_ONLY"), Some("effects")) {
+        run_effect_sweep(&mut sdram);
+        defmt::info!("Daisy DSP benchmark complete");
+        loop {
+            cortex_m::asm::wfi();
+        }
+    }
     run_scenario(&mut sdram, "idle", |_| {});
     run_scenario(&mut sdram, "four-note-dual-oscillator-glide", |engine| {
         configure_active_glide(engine);
@@ -365,6 +375,41 @@ fn main() -> ! {
     loop {
         cortex_m::asm::wfi();
     }
+}
+
+fn run_effect_sweep(sdram: &mut Sdram) {
+    run_scenario(sdram, "fx-sweep-off", configure_effect_sweep_base);
+    for effect in EffectType::ALL {
+        run_scenario(sdram, effect.name(), |engine| {
+            configure_effect_sweep_base(engine);
+            configure_effect(engine, effect);
+        });
+    }
+    for (name, effect) in [
+        ("fx-sweep-lfo-param1-ddl-stereo", EffectType::DdlStereo),
+        ("fx-sweep-lfo-param1-chorus", EffectType::Chorus),
+        ("fx-sweep-lfo-param1-hp-filter", EffectType::HighPassFilter),
+    ] {
+        run_scenario(sdram, name, |engine| {
+            configure_effect_sweep_base(engine);
+            configure_effect(engine, effect);
+            engine.handle_control(ControlMessage::SetModulation {
+                target: LayerTarget::Edit,
+                route: ModRoute::Free(0),
+                enabled: true,
+                source: ModSource::Lfo1,
+                destination: ModDestination::FxParam1,
+                amount: 0.5,
+            });
+        });
+    }
+}
+
+/// Four saw notes with LFO 1 running, effects off: the effect sweep's baseline.
+fn configure_effect_sweep_base(engine: &mut HardwareSynth) {
+    configure_single_oscillator_waveform(engine, Waveform::Saw);
+    configure_cutoff_lfo(engine);
+    engine.set_filter_oversampling(FilterOversampling::Off);
 }
 
 // Out of line so `main` never holds an engine under the next scenario's frame:

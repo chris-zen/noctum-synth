@@ -74,6 +74,11 @@ NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-d
 NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-dsp --features audio-profiling
 ```
 
+`NOCTUM_BENCH_ONLY=effects` (compile-time) runs only the effect sweep: a
+four-saw-note baseline with effects off (`fx-sweep-off`), each effect type on the
+same patch, and three cases with LFO 1 on FX Param 1. An effect's cost is its
+`raw_avg` minus the baseline's.
+
 `NOCTUM_BENCH_ICACHE=off` (compile-time as well, default on) leaves the instruction
 cache disabled and prints `icache=false` in the banner. Use it for the
 layout-independent cost of the code: with the cache on, which cache sets the hot code

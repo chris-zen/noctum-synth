@@ -15,8 +15,7 @@ Evidence comes from three places:
   Apple M1 Max. It is not committed.
 - **Code reading:** where neither of the above was practical; each such finding says so.
 
-I could not run `bench-dsp` on a Daisy board from this session. Daisy cost claims are
-therefore reasoned, and the last section says what to measure.
+- **Daisy timing:** a production `bench-dsp` effect sweep on a Micro 4 board (below).
 
 ## Findings, by severity
 
@@ -111,7 +110,8 @@ per layer from layer-level sources: on the Rev2 the effect is per layer, not per
 `effects.rs:1213` caches the coefficient by `param1` bits. With any FX Param 1 modulation
 the smoother changes those bits every sample.
 *Evidence (host timing):* HP Filter costs 8.2 ns/sample static and 65 ns/sample modulated,
-an 8× increase, making it the most expensive effect.
+an 8× increase, making it the most expensive effect on desktop. On the Daisy, which
+uses the cheaper `exp2` path, it is 2.5× (172 → 424 cycles per DSP sample).
 *Fix:* update coefficients at control rate (the engine already has a control clock), or
 use the `exp2` path everywhere.
 
@@ -237,15 +237,53 @@ Observations:
   plus two `tanh`. Hoisting the crossfade (read both taps only while `fade < 1`) halves the
   reads in the steady state. Masking (D6) removes the divides.
 - HP Filter's 8× jump under modulation is M5.
-- On the Daisy (24 kHz, two layers) the effects budget per block is small compared with
-  voices: `plans/osc-opt` shows four-note reverb scenarios at about 125–140 k
-  cycles/block. But reverb and delay reads hit SDRAM at 14 or more scattered addresses per
-  sample per layer, so D-cache misses, not arithmetic, will dominate.
 
-**To measure next (needs the board):** run `make -C hardware/daisy
-bench-dsp-profile-micro-4 BENCH_CONTROL_DIVISOR=2`. Read `Effects`, `ReverbCombs` and
-`ReverbAllpasses` for `four-note-saw-reverb`, and add DDL Stereo and HP-Filter-with-LFO
-scenarios to `bench-dsp.rs`, which today benchmarks only Reverb.
+### Daisy (Micro 4)
+
+Production build: `NOCTUM_BENCH_ONLY=effects make -C hardware/daisy bench-dsp-micro-4`,
+with the default divisor 8, the DSP at 24 kHz and caches on. This was one run, and
+averages move by about 3–5 % between equivalent images. Each cost is the case's
+`raw_avg` minus the `fx-sweep-off` baseline (four saw notes, 77,985 cycles/block).
+A block is 16 DSP samples, and the budget is 320,000 cycles. The raw log is kept
+locally in `bench/2026-12-10-effects/`, which is gitignored.
+
+| Case | Cycles/block | Cycles/DSP sample | % of budget |
+| --- | ---: | ---: | ---: |
+| Reverb | 32,207 | 2,013 | 10.1 |
+| DDL Stereo | 21,029 | 1,314 | 6.6 |
+| DDL Stereo, LFO on Param 1 | 22,015 | 1,376 | 6.9 |
+| Bucket Brigade Delay | 20,614 | 1,288 | 6.4 |
+| Chorus | 15,521 | 970 | 4.9 |
+| Chorus, LFO on Param 1 | 16,250 | 1,016 | 5.1 |
+| Flanger 1 / 2 | 15,147 / 15,242 | about 950 | 4.7 |
+| Delay Mono | 12,901 | 806 | 4.0 |
+| Phaser High / Low / Mst | about 9,420 | 589 | 2.9 |
+| Ring Mod | 5,886 | 368 | 1.8 |
+| Distortion | 4,914 | 307 | 1.5 |
+| HP Filter | 2,755 | 172 | 0.9 |
+| HP Filter, LFO on Param 1 | 6,779 | 424 | 2.1 |
+
+What this shows:
+
+- **The Daisy ranking differs from desktop.** Reverb is the most expensive effect,
+  at about 10 % of the block budget: 2,000 cycles for 14 delay reads and writes per
+  sample. That points at SDRAM access, not arithmetic. The plain stereo delays are
+  next, at about 6.5 %.
+- **The effects fit the budget comfortably.** The worst case (reverb) leaves 208,000
+  cycles of headroom with four voices. Effects cost is real but not the bottleneck;
+  voices are.
+- **M5 is smaller on the Daisy.** The `exp2` path makes modulated HP Filter 2.5× its
+  static cost (+4,000 cycles, 1.3 % of budget), not 8× as on desktop. It is still
+  worth moving to control rate.
+- **Ring Mod costs 368 cycles/sample for one sine carrier.** `F32::sin` of
+  `TAU·phase` is the cost; a quadrature oscillator (a rotating complex phasor) would
+  be a few multiplies.
+- **Prioritise optimisation by cost.** Reverb (keep its read and write addresses in
+  SRAM or D-cache-friendly blocks, or move the shorter all-pass lines to internal
+  RAM), then the delay `% len` reads (D6).
+
+`bench-dsp.rs` gained the `NOCTUM_BENCH_ONLY=effects` sweep used here. It is documented
+in `hardware/daisy/firmware/PERFORMANCE.md`.
 
 ## Prioritised fix list
 
@@ -259,7 +297,8 @@ scenarios to `bench-dsp.rs`, which today benchmarks only Reverb.
 5. **M3, M4:** fix the flanger sweep range and the FX-modulation averaging.
 6. **D1/D2:** move `EffectType`, the curves and the selector into `synth-prophet`; keep the
    generic delay, all-pass, reverb and waveshaper blocks in `synth-core::dsp`.
-7. Low items as they come up. L6 (distortion ADAA) is worth doing during step 4.
+7. Reverb memory layout on the Daisy (10 % of the block budget), then the delay reads.
+8. Low items as they come up. L6 (distortion ADAA) is worth doing during step 4.
 
 When fixing each item, remove `#[ignore]` from its probe so the probe becomes a
 regression test.
