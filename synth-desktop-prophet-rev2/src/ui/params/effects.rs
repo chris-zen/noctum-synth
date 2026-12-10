@@ -158,9 +158,7 @@ fn effect_type_selector(
 
 fn effect_param_labels(effect: EffectType) -> (&'static str, &'static str) {
     match effect {
-        EffectType::DelayMono | EffectType::DdlStereo | EffectType::BucketBrigadeDelay => {
-            ("Delay", "Feedback")
-        }
+        EffectType::DelayMono | EffectType::DdlStereo | EffectType::Bbd => ("Delay", "Feedback"),
         EffectType::Chorus
         | EffectType::PhaserHigh
         | EffectType::PhaserLow

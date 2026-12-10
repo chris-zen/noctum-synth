@@ -562,7 +562,7 @@ LFO waveform order, mod destination count, and so on) are called out inline.
 | 109 | MIDI Foot Amount | 0–254 (−127 to +127) |
 | 110 | MIDI Foot Destination | 0–52 |
 | 111–114 | Gated Sequencer 1–4 Destination | 0–52 |
-| 115 | Effect Type | 0 = delay mono, 1 = DDL stereo, 2 = BBD delay, 3 = chorus, 4 = phaser high, 5 = phaser low, 6 = phaser mst, 7 = flanger 1, 8 = flanger 2, 9 = reverb, 10 = ring mod, 11 = distortion, 12 = high-pass filter (use byte 116 to enable/disable) |
+| 115 | Effect Type | 0 = delay mono, 1 = DDL stereo, 2 = BBD, 3 = chorus, 4 = phaser high, 5 = phaser low, 6 = phaser mst, 7 = flanger 1, 8 = flanger 2, 9 = reverb, 10 = ring mod, 11 = distortion, 12 = high-pass filter (use byte 116 to enable/disable) |
 | 116 | Effect Enabled | 0 = off, 1 = on |
 | 117 | Effect Mix | 0–127 |
 | 118 | Effect Parameter 1 | 0–255 |

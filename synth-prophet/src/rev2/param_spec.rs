@@ -562,7 +562,7 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         choice(P::Lfo(LfoSlot::Lfo4, LfoParam::SyncDivision), "lfo4_sync_division", G::Lfo4, 16, lfo_sync_division_label, LFO_SYNC_DIVISION),
         toggle(P::Lfo(LfoSlot::Lfo4, LfoParam::KeySync), "lfo4_key_sync", G::Lfo4, LFO_KEY_SYNC),
         toggle(P::Effect(EffectParam::Enabled), "effect_enabled", G::Effects, "Turns the layer effect on."),
-        choice(P::Effect(EffectParam::Type), "effect_type", G::Effects, 13, effect_type_label, "Effect algorithm; effect_param1 and effect_param2 change meaning per algorithm. Delay Mono is clean but mono; DDL Stereo and Bucket Brigade Delay are stereo with saturating feedback."),
+        choice(P::Effect(EffectParam::Type), "effect_type", G::Effects, 13, effect_type_label, "Effect algorithm; effect_param1 and effect_param2 change meaning per algorithm. Delay Mono is clean but mono; DDL Stereo and BBD are stereo with saturating feedback."),
         amount(P::Effect(EffectParam::Mix), "effect_mix", G::Effects, "Dry/wet crossfade, not a send level: 0 is dry only, 1 is wet only."),
         toggle(P::Effect(EffectParam::ClockSync), "effect_clock_sync", G::Effects, "Syncs the three delays to the layer bpm; no effect on the other algorithms. effect_param1 then picks one of 11 beat divisions; a division longer than 1 s is halved until it fits, so it keeps its straight, dotted or triplet feel."),
         amount(P::Effect(EffectParam::Param1), "effect_param1", G::Effects, "First effect control: delay time (1-1000 ms, or a beat division per tenth when synced), modulation rate, drive, or cutoff, depending on the algorithm."),

@@ -488,7 +488,7 @@ fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static 
              build up until the clipper holds them. A new delay time crossfades in over \
              35 ms without changing pitch; changes under 8 samples are ignored.",
         ),
-        EffectType::BucketBrigadeDelay => (
+        EffectType::Bbd => (
             DELAY_TIME,
             "Feedback 0-0.78, soft-clipped.",
             "True stereo with the same tanh feedback clipper, plus a fixed one-pole low-pass \
@@ -782,7 +782,7 @@ mod tests {
         };
         assert!(about("Delay Mono").contains("sums left and right to mono"));
         assert!(about("DDL Stereo").contains("tanh"));
-        assert!(about("Bucket Brigade Delay").contains("low-pass"));
+        assert!(about("BBD").contains("low-pass"));
         assert!(text(&effects["clock_sync"]).contains("only the three delays"));
     }
 

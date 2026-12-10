@@ -735,7 +735,7 @@ fn u1_001_patch() -> LayerPatch {
     route.amount = 0.007_874_012;
 
     patch.effects.enabled = true;
-    patch.effects.effect_type = EffectType::BucketBrigadeDelay;
+    patch.effects.effect_type = EffectType::Bbd;
     patch.effects.mix = 0.0;
     patch.effects.clock_sync = false;
     patch.effects.param1 = 0.333_333_34;

@@ -95,7 +95,7 @@ effect-specific parameters.
 | --- | --- |
 | Delay Mono | A centered echo made from the summed stereo input. |
 | DDL Stereo | Stereo digital delay whose feedback saturates, so repeats distort. A new delay time crossfades in without a pitch change. |
-| Bucket-Brigade Delay | Darker, smoothed delay character. A new delay time glides in and bends the repeats' pitch, so an LFO on the time sweeps it like an analogue delay. |
+| BBD | Darker, smoothed delay character. A new delay time glides in and bends the repeats' pitch, so an LFO on the time sweeps it like an analogue delay. |
 | Chorus | Stereo pitch and time movement. Faster rates get a shallower sweep, so the pitch swing stays within about half a semitone. |
 | Phaser High / Low / Mst | Three phaser characters. |
 | Flanger 1 / 2 | Two flanger variants. |

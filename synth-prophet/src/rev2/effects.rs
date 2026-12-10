@@ -51,7 +51,7 @@ const DDL_STEREO_FEEDBACK_SCALE: f32 = 0.85;
 const BUCKET_BRIGADE_FEEDBACK_SCALE: f32 = 0.78;
 /// The corner of the coefficient 0.12 at [`CURVES_TUNED_AT_HZ`].
 const BUCKET_BRIGADE_DAMPING_HZ: f32 = 976.575;
-/// Corner of the Bucket Brigade Delay's delay-time glide: LFOs up to about
+/// Corner of the BBD's delay-time glide: LFOs up to about
 /// this rate sweep the time and bend the repeats' pitch.
 const BUCKET_BRIGADE_TIME_GLIDE_HZ: f32 = 8.0;
 /// Fastest the chorus's delay may change, in milliseconds per millisecond:
@@ -76,8 +76,11 @@ const PHASER_BOTTOM_HZ: f32 = 1_328.598;
 pub enum EffectType {
     DelayMono,
     DdlStereo,
-    #[cfg_attr(feature = "serde", serde(alias = "BbdDelay"))]
-    BucketBrigadeDelay,
+    #[cfg_attr(
+        feature = "serde",
+        serde(alias = "BucketBrigadeDelay", alias = "BbdDelay")
+    )]
+    Bbd,
     Chorus,
     PhaserHigh,
     PhaserLow,
@@ -94,7 +97,7 @@ impl EffectType {
     pub const ALL: [Self; 13] = [
         Self::DelayMono,
         Self::DdlStereo,
-        Self::BucketBrigadeDelay,
+        Self::Bbd,
         Self::Chorus,
         Self::PhaserHigh,
         Self::PhaserLow,
@@ -122,7 +125,7 @@ impl EffectType {
         match self {
             Self::DelayMono => "Delay Mono",
             Self::DdlStereo => "DDL Stereo",
-            Self::BucketBrigadeDelay => "Bucket Brigade Delay",
+            Self::Bbd => "BBD",
             Self::Chorus => "Chorus",
             Self::PhaserHigh => "Phaser High",
             Self::PhaserLow => "Phaser Low",
@@ -137,10 +140,7 @@ impl EffectType {
     }
 
     pub fn is_delay(self) -> bool {
-        matches!(
-            self,
-            Self::DelayMono | Self::DdlStereo | Self::BucketBrigadeDelay
-        )
+        matches!(self, Self::DelayMono | Self::DdlStereo | Self::Bbd)
     }
 }
 
@@ -610,7 +610,7 @@ impl Algorithm {
             EffectType::DdlStereo => {
                 Self::StereoDelay(StereoDelay::new(DDL_STEREO_FEEDBACK_SCALE, None, None))
             }
-            EffectType::BucketBrigadeDelay => Self::StereoDelay(StereoDelay::new(
+            EffectType::Bbd => Self::StereoDelay(StereoDelay::new(
                 BUCKET_BRIGADE_FEEDBACK_SCALE,
                 Some(BUCKET_BRIGADE_DAMPING_HZ),
                 Some(BUCKET_BRIGADE_TIME_GLIDE_HZ),
@@ -704,7 +704,7 @@ impl MonoDelay {
     }
 }
 
-/// DDL Stereo, and with damping and glide the Bucket Brigade Delay:
+/// DDL Stereo, and with damping and glide the BBD:
 /// parameter 1 is the delay time, or a beat division when clock sync is on;
 /// parameter 2 is the feedback. The bucket-brigade variant darkens each
 /// repeat, approximating the bandwidth loss of an analogue bucket-brigade
@@ -1144,7 +1144,7 @@ mod tests {
         let mut effects = Effects::<64>::new(DEFAULT_SAMPLE_RATE);
         let params = EffectParams {
             enabled: true,
-            effect_type: EffectType::BucketBrigadeDelay,
+            effect_type: EffectType::Bbd,
             mix: 0.6,
             clock_sync: true,
             param1: 0.25,
@@ -1422,7 +1422,7 @@ mod tests {
     const DELAY_EFFECTS: [EffectType; 7] = [
         EffectType::DelayMono,
         EffectType::DdlStereo,
-        EffectType::BucketBrigadeDelay,
+        EffectType::Bbd,
         EffectType::Chorus,
         EffectType::Flanger1,
         EffectType::Flanger2,
@@ -1568,7 +1568,7 @@ mod review_probes {
     const STATEFUL_TYPES: [EffectType; 11] = [
         EffectType::DelayMono,
         EffectType::DdlStereo,
-        EffectType::BucketBrigadeDelay,
+        EffectType::Bbd,
         EffectType::Chorus,
         EffectType::PhaserHigh,
         EffectType::PhaserLow,
