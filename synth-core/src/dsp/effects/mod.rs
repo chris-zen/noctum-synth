@@ -22,8 +22,8 @@ mod swept_delay;
 
 pub use delay::{MonoFeedbackDelay, StereoFeedbackDelay, StereoFeedbackDelaySettings};
 pub use delay_line::{
-    DelayLine, DelayLineState, DelayTimeCrossfade, MIN_BUFFER_SAMPLES, MIN_DELAY_SAMPLES,
-    split_stereo,
+    DelayLine, DelayLineState, DelayTimeCrossfade, DelayTimeGlide, MIN_BUFFER_SAMPLES,
+    MIN_DELAY_SAMPLES, split_stereo,
 };
 pub use high_pass::StereoHighPass;
 pub use phaser::{StereoPhaser, StereoPhaserSettings};

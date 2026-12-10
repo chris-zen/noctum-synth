@@ -131,8 +131,8 @@ deepest at 0.5.
 | --- | --- | --- | --- |
 | Delay Mono | delay time | feedback | Clean repeats, but left and right are summed to mono |
 | DDL Stereo | delay time | feedback | True stereo; the feedback is soft-clipped, so repeats distort |
-| Bucket Brigade Delay | delay time | feedback | True stereo; soft-clipped and darker on every repeat |
-| Chorus | rate 0.05-7.55 Hz | depth 1-13 ms | Stereo, right channel a quarter cycle behind |
+| Bucket Brigade Delay | delay time | feedback | True stereo; soft-clipped and darker on every repeat; time changes bend the pitch |
+| Chorus | rate 0.05-7.55 Hz | depth 1-13 ms, less at fast rates | Stereo, right channel a quarter cycle behind |
 | Phaser High, Low, Mst | sweep rate 0.03-5.53 Hz | sweep depth | Fixed feedback 0.82, 0.35, 0.58 |
 | Flanger 1, 2 | rate 0.03-4.03 Hz | depth 0.2-2.9 ms | Flanger 1 has feedback, Flanger 2 none |
 | Reverb | decay | brightness of the tail | Mono-summed input, stereo tail |

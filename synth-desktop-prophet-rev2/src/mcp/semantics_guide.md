@@ -186,14 +186,14 @@ Sources:
 | Effect | effect_param1 | effect_param2 | Character |
 | --- | --- | --- | --- |
 | Delay Mono | delay time | feedback 0–0.85 | Clean feedback with no saturation, but it sums left and right to mono and puts the same echo on both channels, so it narrows a wide sound |
-| DDL Stereo | delay time | feedback 0–0.85 | True stereo. The feedback goes through tanh at gain 1.4, so repeats distort; above about 0.84 they build up until the clipper holds them |
-| Bucket Brigade Delay | delay time | feedback 0–0.78 | True stereo, the same tanh feedback clipper, plus a fixed low-pass that darkens every repeat |
-| Chorus | rate 0.05–7.55 Hz | depth 1–13 ms around an 18 ms delay | Right channel a quarter cycle behind. Wet is the delayed signal only; use mix about 0.5 |
+| DDL Stereo | delay time | feedback 0–0.85 | True stereo. The feedback goes through tanh at gain 1.4, so repeats distort; above about 0.84 they build up until the clipper holds them. A new delay time crossfades in over 35 ms with no pitch change |
+| Bucket Brigade Delay | delay time | feedback 0–0.78 | True stereo, the same tanh feedback clipper, plus a fixed low-pass that darkens every repeat. A new delay time glides in and bends the repeats' pitch; an LFO up to about 8 Hz sweeps it smoothly |
+| Chorus | rate 0.05–7.55 Hz | depth 1–13 ms around an 18 ms delay, scaled down above about 0.37 Hz | Right channel a quarter cycle behind. The pitch swing stays within half a semitone. Wet is the delayed signal only; use mix about 0.5 |
 | Phaser High, Low, Mst | sweep rate 0.03–5.53 Hz | sweep depth | Six all-pass stages; fixed feedback 0.82, 0.35 and 0.58. Wet is the all-pass output only; use mix about 0.5 |
 | Flanger 1, 2 | rate 0.03–4.03 Hz | depth 0.2–2.9 ms either side of a 3 ms delay | Right channel half a cycle apart. Flanger 1 has feedback 0.72, Flanger 2 none. Wet is the delayed signal only; use mix about 0.5 |
 | Reverb | decay: comb feedback 0.70–0.94 | tail low-pass 640–4160 Hz, higher is brighter | Input summed to mono; the tail is stereo |
 | Ring Mod | carrier 20–2000 Hz, or 0.25–4.25× the lowest held note when tracking | 0.5 or more tracks the lowest held note | Multiplies the signal by a sine carrier |
-| Distortion | drive: gain 1–41 into tanh | tone: low-pass 230–6630 Hz, higher is brighter | Soft clipping, then a one-pole low-pass |
+| Distortion | drive: gain 1–41 into tanh | tone: low-pass 230–6630 Hz, higher is brighter | Antialiased soft clipping, then a one-pole low-pass |
 | HP Filter | cutoff 20–12000 Hz, logarithmic | output gain 1–1.75× (not resonance) | One-pole high-pass |
 
 Choosing a delay: Delay Mono for clean echoes when mono repeats are fine; DDL

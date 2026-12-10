@@ -23,7 +23,7 @@ use synth_prophet::rev2::{
 use crate::mcp::params::display_value;
 
 /// Bumped when a rule below changes meaning, so clients can tell.
-pub const SEMANTICS_VERSION: u32 = 3;
+pub const SEMANTICS_VERSION: u32 = 4;
 /// Long-form reference served as `synth://guide/semantics`.
 pub const SEMANTICS_GUIDE: &str = include_str!("semantics_guide.md");
 pub const SEMANTICS_URI: &str = "synth://guide/semantics";
@@ -485,19 +485,23 @@ fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static 
             "Feedback 0-0.85, soft-clipped.",
             "True stereo: left and right keep their own delay lines. The feedback goes through \
              tanh at gain 1.4, so repeats distort, and above effect_param2 about 0.84 they \
-             build up until the clipper holds them.",
+             build up until the clipper holds them. A new delay time crossfades in over \
+             35 ms without changing pitch; changes under 8 samples are ignored.",
         ),
         EffectType::BucketBrigadeDelay => (
             DELAY_TIME,
             "Feedback 0-0.78, soft-clipped.",
             "True stereo with the same tanh feedback clipper, plus a fixed one-pole low-pass \
-             that makes every repeat darker than the last.",
+             that makes every repeat darker than the last. A new delay time glides in, bending \
+             the repeats' pitch like an analogue delay, so an LFO up to about 8 Hz on \
+             effect_param1 sweeps it smoothly.",
         ),
         EffectType::Chorus => (
             "Rate 0.05-7.55 Hz.",
-            "Depth: 1-13 ms of sweep around an 18 ms delay.",
-            "The right channel runs a quarter cycle behind the left. Wet is the delayed signal \
-             only; use effect_mix about 0.5.",
+            "Depth: 1-13 ms of sweep around an 18 ms delay, scaled down at faster rates.",
+            "The right channel runs a quarter cycle behind the left. Above about 0.37 Hz the \
+             depth range shrinks so the pitch swing stays within half a semitone. Wet is the \
+             delayed signal only; use effect_mix about 0.5.",
         ),
         EffectType::PhaserHigh => (
             "Sweep rate 0.03-5.53 Hz.",
@@ -543,7 +547,8 @@ fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static 
         EffectType::Distortion => (
             "Drive: gain 1-41 into tanh.",
             "Tone: low-pass 230-6630 Hz; higher is brighter.",
-            "Soft clipping followed by a one-pole low-pass.",
+            "Soft clipping, antialiased so high drive folds little below 8 kHz, followed by a \
+             one-pole low-pass.",
         ),
         EffectType::HighPassFilter => (
             "Cutoff 20-12000 Hz on a logarithmic scale.",

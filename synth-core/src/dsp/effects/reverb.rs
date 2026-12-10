@@ -67,6 +67,14 @@ pub struct ReverbSettings {
     pub damping_hz: f32,
 }
 
+/// Feedback and feedforward gain of the series all-pass stages.
+const REVERB_ALLPASS_GAIN: f32 = 0.5;
+/// Gain after the all-pass stages. The stages were once Freeverb's
+/// `delayed - input`, which is not all-pass: on noise each added 7/3 in
+/// power. The true all-passes add none, so this is the old 0.7 times
+/// (7/3)^1.5, keeping the reverb's level.
+const REVERB_OUTPUT_GAIN: f32 = 2.5;
+
 #[derive(Clone, Copy, Default)]
 struct PreparedDelay {
     /// Age of the older interpolation sample relative to the write cursor.
@@ -275,7 +283,10 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
         if lines.written < segment_len {
             self.lines.written = lines.written + 1;
         }
-        Some((wet_left * 0.7, wet_right * 0.7))
+        Some((
+            wet_left * REVERB_OUTPUT_GAIN,
+            wet_right * REVERB_OUTPUT_GAIN,
+        ))
     }
 
     fn clear(&mut self) {
@@ -309,9 +320,9 @@ fn reverb_allpass<K: ReverbKernel>(
     tap: PreparedDelay,
 ) -> f32 {
     let delayed = K::read(buffer, state, tap);
-    let output = delayed - input;
-    reverb_write(buffer, state, input + delayed * 0.5);
-    output
+    let stored = input + delayed * REVERB_ALLPASS_GAIN;
+    reverb_write(buffer, state, stored);
+    delayed - stored * REVERB_ALLPASS_GAIN
 }
 
 #[inline(always)]
@@ -397,10 +408,26 @@ mod tests {
     use super::{
         ExactReverbKernel, PreparedDelay, PreparedReverbKernel, REVERB_ALLPASS_LEFT_SECONDS,
         REVERB_ALLPASS_RIGHT_SECONDS, REVERB_COMB_LEFT_SECONDS, REVERB_COMB_RIGHT_SECONDS,
-        REVERB_SEGMENTS, ReverbWithKernel, reverb_read_exact,
+        REVERB_SEGMENTS, ReverbWithKernel, reverb_allpass, reverb_read_exact,
     };
 
     extern crate std;
+
+    #[test]
+    fn allpass_stage_passes_all_energy_of_an_impulse() {
+        let mut samples = [0.0; 1_000];
+        let mut state = DelayLineState::default();
+        let tap = PreparedDelay::new(100.0, 998.0);
+        let mut energy = 0.0f64;
+        for n in 0..20_000 {
+            let input = if n == 0 { 1.0 } else { 0.0 };
+            let output = reverb_allpass::<ExactReverbKernel>(&mut samples, &state, input, tap);
+            energy += f64::from(output * output);
+            state.index = (state.index + 1) % samples.len();
+            state.written = (state.written + 1).min(samples.len());
+        }
+        assert!((energy - 1.0).abs() < 1.0e-6, "impulse energy {energy}");
+    }
 
     #[test]
     fn prepared_reverb_taps_match_dynamic_interpolation() {

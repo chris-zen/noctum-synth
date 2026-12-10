@@ -1,6 +1,7 @@
-//! Delay memory borrowed per call, and a crossfade for delay-time changes.
+//! Delay memory borrowed per call, and two ways to follow delay-time
+//! changes: a crossfade between read heads, or a glide of one read head.
 
-use super::smoothstep;
+use super::{CachedOnePole, smoothstep};
 
 /// Shortest delay a read may request, in samples.
 pub const MIN_DELAY_SAMPLES: f32 = 1.0;
@@ -9,6 +10,10 @@ pub const MIN_BUFFER_SAMPLES: usize = 4;
 
 const DELAY_TIME_CROSSFADE_SECONDS: f32 = 0.035;
 const DELAY_TIME_CHANGE_THRESHOLD_SAMPLES: f32 = 8.0;
+/// Fastest a gliding read head moves, in samples of delay per sample: the
+/// pitch of the repeats stays between half and one and a half times the
+/// original.
+const MAX_GLIDE_SAMPLES_PER_SAMPLE: f32 = 0.5;
 
 /// Write cursor plus the amount of history that belongs to the current
 /// activation. Shared delay memory is deliberately not cleared on the audio
@@ -179,11 +184,97 @@ impl DelayTimeCrossfade {
     }
 }
 
+/// Moves a delay's single read head smoothly toward each new time, as a
+/// tape or bucket-brigade delay does when its speed or clock changes: the
+/// repeats bend in pitch while the time moves.
+///
+/// The time follows a one-pole low-pass, so modulation passes through up to
+/// about its corner, and moves at most half a sample per sample.
+#[derive(Debug, Default)]
+pub struct DelayTimeGlide {
+    current: f32,
+    smoothing: CachedOnePole,
+    initialized: bool,
+}
+
+impl DelayTimeGlide {
+    /// Moves toward `target` for this sample and returns the delay to read.
+    /// `corner_hz` is the corner of the smoothing.
+    pub fn retarget(
+        &mut self,
+        target: f32,
+        max_delay: f32,
+        corner_hz: f32,
+        sample_rate: f32,
+    ) -> f32 {
+        let target = target.clamp(MIN_DELAY_SAMPLES, max_delay.max(MIN_DELAY_SAMPLES));
+        if !self.initialized {
+            self.initialized = true;
+            self.current = target;
+            return target;
+        }
+        let coefficient = self.smoothing.coefficient(corner_hz, sample_rate);
+        let step = ((target - self.current) * coefficient)
+            .clamp(-MAX_GLIDE_SAMPLES_PER_SAMPLE, MAX_GLIDE_SAMPLES_PER_SAMPLE);
+        self.current = (self.current + step).clamp(MIN_DELAY_SAMPLES, max_delay);
+        self.current
+    }
+
+    /// Forgets the current delay, so the next target is taken at once.
+    pub fn clear(&mut self) {
+        self.current = 0.0;
+        self.initialized = false;
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use crate::dsp::effects::split_stereo;
+    use crate::{
+        dsp::effects::split_stereo,
+        math::{F32, TAU},
+    };
+
+    use super::{DelayTimeGlide, MAX_GLIDE_SAMPLES_PER_SAMPLE};
 
     extern crate std;
+
+    #[test]
+    fn glide_follows_slow_modulation_without_steps() {
+        let sample_rate = 48_000.0;
+        let mut glide = DelayTimeGlide::default();
+        let mut previous = glide.retarget(2_400.0, 48_000.0, 10.0, sample_rate);
+        let mut largest_step: f32 = 0.0;
+        // A 0.5 Hz sweep of ±2 samples, updated every 8 samples as the
+        // control clock does: the crossfade would ignore it entirely.
+        for n in 1..96_000 {
+            let held = (n / 8 * 8) as f32;
+            let target = 2_400.0 + 2.0 * F32(TAU * 0.5 * held / sample_rate).sin().as_f32();
+            let delay = glide.retarget(target, 48_000.0, 10.0, sample_rate);
+            largest_step = largest_step.max((delay - previous).abs());
+            previous = delay;
+        }
+        let mut lowest = f32::MAX;
+        let mut highest = f32::MIN;
+        for n in 96_000..192_000 {
+            let target = 2_400.0 + 2.0 * F32(TAU * 0.5 * n as f32 / sample_rate).sin().as_f32();
+            let delay = glide.retarget(target, 48_000.0, 10.0, sample_rate);
+            lowest = lowest.min(delay);
+            highest = highest.max(delay);
+        }
+        assert!(highest - lowest > 3.5, "sweep {lowest}..{highest}");
+        assert!(largest_step < 0.01, "largest step {largest_step}");
+    }
+
+    #[test]
+    fn glide_limits_the_pitch_bend_of_a_large_jump() {
+        let mut glide = DelayTimeGlide::default();
+        let mut previous = glide.retarget(48_000.0, 48_000.0, 10.0, 48_000.0);
+        for _ in 0..48_000 {
+            let delay = glide.retarget(480.0, 48_000.0, 10.0, 48_000.0);
+            assert!((previous - delay).abs() <= MAX_GLIDE_SAMPLES_PER_SAMPLE);
+            previous = delay;
+        }
+    }
 
     #[test]
     fn daisy_sized_pool_provides_one_second_per_stereo_channel() {

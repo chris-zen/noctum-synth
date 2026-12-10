@@ -136,5 +136,5 @@ fn representative_one_layer_render_is_bit_identical() {
     // Cascade and oversampling moved to the half-band resampler.
     // Re-baselined when the effects began smoothing their knobs, fading in on
     // enable and working out their settings once per control tick.
-    assert_eq!(hash, 0x7077_033b_d39d_357b);
+    assert_eq!(hash, 0x91d6_8203_9743_954f);
 }

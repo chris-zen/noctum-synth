@@ -1,6 +1,8 @@
-//! Feedback delays with a crossfaded delay time.
+//! Feedback delays whose delay time crossfades or glides to new values.
 
-use crate::dsp::effects::{DelayLine, DelayLineState, DelayTimeCrossfade, split_stereo};
+use crate::dsp::effects::{
+    DelayLine, DelayLineState, DelayTimeCrossfade, DelayTimeGlide, split_stereo,
+};
 
 use super::{CachedOnePole, soft_clip};
 
@@ -53,6 +55,12 @@ pub struct StereoFeedbackDelaySettings {
     /// Corner of a one-pole low-pass applied to each repeat, in hertz, or
     /// `None` for no damping. With damping, the output is the damped signal.
     pub damping_hz: Option<f32>,
+    /// How a new delay time is reached. `None` crossfades to it, as a digital
+    /// delay does, so the repeats never change pitch. `Some(corner_hz)`
+    /// glides the read head there, bending the repeats' pitch like a tape or
+    /// bucket-brigade delay, and lets modulation up to about `corner_hz`
+    /// sweep the time.
+    pub time_glide_hz: Option<f32>,
 }
 
 /// Independent left and right feedback delays with saturating repeats and
@@ -62,6 +70,7 @@ pub struct StereoFeedbackDelay {
     left_line: DelayLineState,
     right_line: DelayLineState,
     time: DelayTimeCrossfade,
+    glide: DelayTimeGlide,
     damping: CachedOnePole,
     damped_left: f32,
     damped_right: f32,
@@ -83,11 +92,23 @@ impl StereoFeedbackDelay {
         let mut left_delay = DelayLine::new(left_buffer, &mut self.left_line)?;
         let mut right_delay = DelayLine::new(right_buffer, &mut self.right_line)?;
         let max_delay = left_delay.max_delay().min(right_delay.max_delay());
-        let (old, new, fade) = self
-            .time
-            .retarget(settings.delay_samples, max_delay, sample_rate);
-        let mut delayed_left = left_delay.read_crossfaded(old, new, fade);
-        let mut delayed_right = right_delay.read_crossfaded(old, new, fade);
+        let (mut delayed_left, mut delayed_right) = match settings.time_glide_hz {
+            Some(corner_hz) => {
+                let delay =
+                    self.glide
+                        .retarget(settings.delay_samples, max_delay, corner_hz, sample_rate);
+                (left_delay.read(delay), right_delay.read(delay))
+            }
+            None => {
+                let (old, new, fade) =
+                    self.time
+                        .retarget(settings.delay_samples, max_delay, sample_rate);
+                (
+                    left_delay.read_crossfaded(old, new, fade),
+                    right_delay.read_crossfaded(old, new, fade),
+                )
+            }
+        };
         if let Some(damping_hz) = settings.damping_hz {
             let damping = self.damping.coefficient(damping_hz, sample_rate);
             self.damped_left += (delayed_left - self.damped_left) * damping;
@@ -107,6 +128,7 @@ impl StereoFeedbackDelay {
         self.left_line.clear();
         self.right_line.clear();
         self.time.clear();
+        self.glide.clear();
         self.damped_left = 0.0;
         self.damped_right = 0.0;
     }

@@ -151,7 +151,33 @@ now no longer ignored, or a new test.
   algorithm fading out after a type change keeps its last settings, so the new
   knobs don't bend it during its last 10 ms.
 
-Still open: L1, L3, L4 and L6.
+- **L1:** the chorus caps its delay's rate of change at 0.03, so its pitch swings
+  at most about half a semitone either way. Above about 0.37 Hz the whole depth range
+  shrinks with the rate, so Param 2 keeps its full travel. At the fastest rate and
+  deepest setting the swing used to be about +8/−17 semitones.
+- **L3:** the Bucket Brigade Delay now glides to a new delay time: one read head,
+  smoothed by a one-pole at 8 Hz and limited to half a sample per sample, so the
+  repeats bend in pitch by at most −7/+7 semitones as an analogue delay's do, and an
+  LFO sweeps the time instead of stepping it. The block is
+  `DelayTimeGlide`, chosen with `StereoFeedbackDelaySettings::time_glide_hz`. DDL
+  Stereo and Delay Mono keep the 35 ms crossfade, as digital delays; the docs and
+  the MCP guide now say which does which.
+- **L4:** the reverb's diffusers are true all-passes (store `x + 0.5·d`, output
+  `d − 0.5·stored`); a test checks one stage passes exactly the energy of an
+  impulse. Freeverb's form added 7/3 in power per stage, about 11 dB over three, so
+  the output gain rises from 0.7 to 2.5 and the tail keeps its level to within 3 %.
+- **L6:** the distortion's `tanh` is first-order antiderivative antialiased, with
+  `ln cosh` written as `|x|` plus a small remainder so the difference stays exact in
+  float32. Against plain `tanh` at drive 41 it removes 19–23 dB of the folded
+  harmonics below 8 kHz, where they are most audible; folds close to Nyquist drop
+  only about 5 dB. It costs the Daisy 796 cycles per sample against 331 before, an
+  exponential and a logarithm per channel; that is still under the delays and the
+  Reverb.
+
+The golden hashes of Chorus, Bucket Brigade Delay, Reverb and Distortion, and the
+engine regression hash (its patch uses Chorus), are re-pinned for these changes.
+
+No findings remain open.
 
 ## Findings, by severity
 

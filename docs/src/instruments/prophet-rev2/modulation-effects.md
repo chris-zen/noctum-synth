@@ -94,14 +94,14 @@ effect-specific parameters.
 | Effect | Character |
 | --- | --- |
 | Delay Mono | A centered echo made from the summed stereo input. |
-| DDL Stereo | Stereo digital delay whose feedback saturates, so repeats distort. |
-| Bucket-Brigade Delay | Darker, smoothed delay character. |
-| Chorus | Stereo pitch and time movement. |
+| DDL Stereo | Stereo digital delay whose feedback saturates, so repeats distort. A new delay time crossfades in without a pitch change. |
+| Bucket-Brigade Delay | Darker, smoothed delay character. A new delay time glides in and bends the repeats' pitch, so an LFO on the time sweeps it like an analogue delay. |
+| Chorus | Stereo pitch and time movement. Faster rates get a shallower sweep, so the pitch swing stays within about half a semitone. |
 | Phaser High / Low / Mst | Three phaser characters. |
 | Flanger 1 / 2 | Two flanger variants. |
-| Reverb | Compact multi-delay ambience. |
+| Reverb | Compact multi-delay ambience: parallel combs, then true all-pass diffusers. |
 | Ring Mod | Metallic ring modulation, with optional low-note tracking. |
-| Distortion | Soft clipping with tone filtering. |
+| Distortion | Antialiased soft clipping with tone filtering. |
 | HP Filter | Stereo high-pass post-processing. |
 
 Effect Mix blends dry and processed signal. No algorithm's processed signal

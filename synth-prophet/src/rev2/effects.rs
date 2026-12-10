@@ -50,6 +50,14 @@ const DDL_STEREO_FEEDBACK_SCALE: f32 = 0.85;
 const BUCKET_BRIGADE_FEEDBACK_SCALE: f32 = 0.78;
 /// The corner of the coefficient 0.12 at [`CURVES_TUNED_AT_HZ`].
 const BUCKET_BRIGADE_DAMPING_HZ: f32 = 976.575;
+/// Corner of the Bucket Brigade Delay's delay-time glide: LFOs up to about
+/// this rate sweep the time and bend the repeats' pitch.
+const BUCKET_BRIGADE_TIME_GLIDE_HZ: f32 = 8.0;
+/// Fastest the chorus's delay may change, in milliseconds per millisecond:
+/// its pitch then swings at most about half a semitone either way.
+const CHORUS_MAX_DELAY_SLOPE: f32 = 0.03;
+const CHORUS_RATE_RANGE_HZ: (f32, f32) = (0.05, 7.55);
+const CHORUS_DEPTH_RANGE_MS: (f32, f32) = (1.0, 13.0);
 /// The phaser stages' analogue corners that give the coefficients 0.12 and
 /// 0.84 at [`CURVES_TUNED_AT_HZ`], its former sweep.
 const PHASER_TOP_HZ: f32 = 12_004.83;
@@ -557,11 +565,12 @@ impl Algorithm {
         match effect_type {
             EffectType::DelayMono => Self::DelayMono(MonoDelay::default()),
             EffectType::DdlStereo => {
-                Self::StereoDelay(StereoDelay::new(DDL_STEREO_FEEDBACK_SCALE, None))
+                Self::StereoDelay(StereoDelay::new(DDL_STEREO_FEEDBACK_SCALE, None, None))
             }
             EffectType::BucketBrigadeDelay => Self::StereoDelay(StereoDelay::new(
                 BUCKET_BRIGADE_FEEDBACK_SCALE,
                 Some(BUCKET_BRIGADE_DAMPING_HZ),
+                Some(BUCKET_BRIGADE_TIME_GLIDE_HZ),
             )),
             EffectType::Chorus => Self::Chorus(Chorus::default()),
             EffectType::PhaserHigh => Self::Phaser(Phaser::new(PHASER_HIGH_FEEDBACK)),
@@ -649,23 +658,27 @@ impl MonoDelay {
     }
 }
 
-/// DDL Stereo, and with damping the Bucket Brigade Delay: parameter 1 is the
-/// delay time, or a beat division when clock sync is on; parameter 2 is the
-/// feedback. The bucket-brigade variant darkens each repeat, approximating
-/// the bandwidth loss of an analogue bucket-brigade circuit.
+/// DDL Stereo, and with damping and glide the Bucket Brigade Delay:
+/// parameter 1 is the delay time, or a beat division when clock sync is on;
+/// parameter 2 is the feedback. The bucket-brigade variant darkens each
+/// repeat, approximating the bandwidth loss of an analogue bucket-brigade
+/// circuit, and glides to a new delay time, bending the repeats' pitch as
+/// its clock changes. DDL Stereo crossfades to a new time instead.
 struct StereoDelay {
     delay: StereoFeedbackDelay,
     feedback_scale: f32,
     damping_hz: Option<f32>,
+    time_glide_hz: Option<f32>,
     settings: StereoFeedbackDelaySettings,
 }
 
 impl StereoDelay {
-    fn new(feedback_scale: f32, damping_hz: Option<f32>) -> Self {
+    fn new(feedback_scale: f32, damping_hz: Option<f32>, time_glide_hz: Option<f32>) -> Self {
         Self {
             delay: StereoFeedbackDelay::default(),
             feedback_scale,
             damping_hz,
+            time_glide_hz,
             settings: StereoFeedbackDelaySettings::default(),
         }
     }
@@ -676,6 +689,7 @@ impl StereoDelay {
             feedback: context.param2 * self.feedback_scale,
             saturation_drive: STEREO_DELAY_SATURATION_DRIVE,
             damping_hz: self.damping_hz,
+            time_glide_hz: self.time_glide_hz,
         };
     }
 
@@ -693,7 +707,9 @@ impl StereoDelay {
 }
 
 /// Chorus: parameter 1 is the sweep rate and parameter 2 the sweep depth. The
-/// right channel's sweep is a quarter cycle behind the left's.
+/// right channel's sweep is a quarter cycle behind the left's. At fast rates
+/// the whole depth range shrinks, so the pitch swing stays a chorus's rather
+/// than a vibrato's.
 #[derive(Default)]
 struct Chorus {
     delay: SweptDelay,
@@ -702,10 +718,16 @@ struct Chorus {
 
 impl Chorus {
     fn prepare(&mut self, context: ProcessContext) {
+        let (slowest, fastest) = CHORUS_RATE_RANGE_HZ;
+        let (shallowest, deepest) = CHORUS_DEPTH_RANGE_MS;
+        let rate_hz = slowest + context.param1 * (fastest - slowest);
+        // A sine sweep of depth d at rate f changes the delay at up to 2πfd.
+        let depth_limit_ms = 1000.0 * CHORUS_MAX_DELAY_SLOPE / (TAU * rate_hz);
+        let depth_scale = (depth_limit_ms / deepest).min(1.0);
         self.settings = SweptDelaySettings {
-            rate_hz: 0.05 + context.param1 * 7.5,
+            rate_hz,
             centre_ms: 18.0,
-            depth_ms: 1.0 + context.param2 * 12.0,
+            depth_ms: (shallowest + context.param2 * (deepest - shallowest)) * depth_scale,
             right_phase_offset: 0.25,
             feedback: None,
         };
@@ -953,11 +975,13 @@ fn delay_seconds(context: ProcessContext) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::{DEFAULT_SAMPLE_RATE, DEFAULT_TEMPO_BPM};
+    use synth_core::{DEFAULT_SAMPLE_RATE, DEFAULT_TEMPO_BPM, math::TAU};
 
     use crate::rev2::effects::{
         EffectModulation, EffectParams, EffectType, Effects, EffectsState, EffectsWithMemory,
     };
+
+    use super::{CHORUS_DEPTH_RANGE_MS, CHORUS_MAX_DELAY_SLOPE, Chorus, ProcessContext};
 
     extern crate std;
 
@@ -1062,6 +1086,40 @@ mod tests {
         assert_eq!(applied.clock_sync, params.clock_sync);
         assert_eq!(applied.param1, params.param1);
         assert_eq!(applied.param2, params.param2);
+    }
+
+    #[test]
+    fn chorus_pitch_swing_stays_within_half_a_semitone() {
+        let mut chorus = Chorus::default();
+        for rate_step in 0..=20 {
+            for depth_step in 0..=20 {
+                chorus.prepare(ProcessContext {
+                    sample_rate: DEFAULT_SAMPLE_RATE,
+                    tempo_bpm: DEFAULT_TEMPO_BPM,
+                    param1: rate_step as f32 / 20.0,
+                    param2: depth_step as f32 / 20.0,
+                    clock_sync: false,
+                    lowest_note: None,
+                });
+                let settings = chorus.settings;
+                let slope = TAU * settings.rate_hz * settings.depth_ms * 0.001;
+                assert!(
+                    slope <= CHORUS_MAX_DELAY_SLOPE * 1.0001,
+                    "rate {} Hz, depth {} ms: slope {slope}",
+                    settings.rate_hz,
+                    settings.depth_ms
+                );
+            }
+        }
+        chorus.prepare(ProcessContext {
+            sample_rate: DEFAULT_SAMPLE_RATE,
+            tempo_bpm: DEFAULT_TEMPO_BPM,
+            param1: 0.0,
+            param2: 1.0,
+            clock_sync: false,
+            lowest_note: None,
+        });
+        assert_eq!(chorus.settings.depth_ms, CHORUS_DEPTH_RANGE_MS.1);
     }
 
     #[test]
