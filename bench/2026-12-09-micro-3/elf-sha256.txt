@@ -26,6 +26,9 @@ e7e13f03c8967f4051e5678556ec44773930b18dbde1e636c71f2ceea98ecbca  fast48/elf/ben
 da81f5c96109faee384f3ca0a1b10c025df1a9ff98fa8616a6139bbb32634177  fast48/elf/bench-dsp-micro-3-48k-fast-d4.elf
 88152719051ff2823a2311033015fdb08486458c2dbb250ed70f3bc0f76a2402  fast48/elf/bench-dsp-micro-3-48k-fast-d64.elf
 b577e48376575639b3abb9e3995fc8a415e9def13b10adebb9f93ecd3c822b61  fast48/elf/bench-dsp-micro-3-48k-fast-d8.elf
+5348fbdba5cda8be85890202b7b84e27b5e0aa13cb3dfb4b0139bcfeb9a2e357  inplace/elf/bench-dsp-micro-3-d12.elf
+1240d3393b8006df6ae0b3514ff6b4b69c7b5441592b4769a19dfff87ba03bd6  inplace/elf/firmware-micro-3-analog-diagnostics.elf
+3a0f57225c67c333aa20c8c2c5f60a6c5962b654b283f1f37a098881be1680bb  inplace/elf/firmware-micro-3-diagnostics.elf
 044eef8dda5501088175ba669beb934adc29d5a32bfb2c46c944064b83a91a17  sweep32/elf/bench-dsp-micro-3-d1.elf
 ab04ea700190b7413ce4fa30d6d28f29c8c6ad67727ecbb701fd1645f0befad8  sweep32/elf/bench-dsp-micro-3-d16.elf
 a2b5705f17c6b2f43dbc4c40651aca7aefc0b5dc95c8067d845b932df069c216  sweep32/elf/bench-dsp-micro-3-d2.elf

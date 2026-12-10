@@ -1,0 +1,12 @@
+     Finished in 1.01s
+[INFO ] initializing Daisy Seed 1.1 (noctum_micro firmware/src/main.rs:36)
+[INFO ] diagnostics enabled (noctum_micro firmware/src/diagnostics.rs:309)
+[INFO ] initialized SDRAM; reserved 96000 effect samples (noctum_micro firmware/src/main.rs:66)
+[INFO ] initialized QSPI JEDEC=9d:60:17 (noctum_micro src/program/mod.rs:39)
+[INFO ] opened existing MIDI program catalog (noctum_micro src/program/mod.rs:61)
+[INFO ] initialized; stack peak=37804 of 64448 bytes (noctum_micro firmware/src/main.rs:123)
+[INFO ] running 1-voice synth engine at 48 kHz, control divisor 12 (noctum_micro firmware/src/diagnostics.rs:326)
+[INFO ] USB MIDI connected (noctum_micro firmware/src/diagnostics.rs:528)
+[INFO ] stack peak=37804 of 64448 bytes (noctum_micro firmware/src/main.rs:131)
+[INFO ] stack peak=37804 of 64448 bytes (noctum_micro firmware/src/main.rs:131)
+

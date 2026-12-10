@@ -22,11 +22,9 @@ highest control rate):
    - From d12 up the worst case is the same note attack (program 4-117) at about 71 %. A
      higher divisor buys no headroom there.
 
-**One condition is open: stack headroom.** With the fast oscillator, the boot stack peak is
-55.9 of 64.4 KB, 13 % headroom, below the 25 % rule. The analog engine leaves 30 %. The extra
-10.5 KB is not engine memory: it is the inlined construction temporaries in `bring_up_engine`'s
-frame (osc-opt session's analysis, below). Before Micro 3 ships, the engine must be built in
-place in its static (see [Follow-ups](#follow-ups)).
+**Stack headroom: 41 %.** The firmware now builds the engine in place in its static. Before
+that, the fast oscillator took the boot stack peak to 55.9 of 64.4 KB (13 % headroom, below the
+25 % rule); now it is 37.8 KB on either oscillator (see [Stack](#stack)).
 
 ## What there is
 
@@ -40,6 +38,14 @@ place in its static (see [Follow-ups](#follow-ups)).
   - This branch's first upsampler (`Upsampler3To2`, kept on branch `micro-3-own-resampler`)
     set the band edges.
   - Its design script, [scripts/design_3_2.py](scripts/design_3_2.py), stays here.
+- **In-place construction.** `SynthEngineWithMemory::init_in_place` builds the engine in a
+  `MaybeUninit` slot. The firmware's `bring_up_engine` uses it on `ENGINE.try_uninit()`.
+  - The engine, its voice pool (block by block) and each layer are written in place, so no
+    engine-sized or pool-sized temporary exists.
+  - `new` and `new_with_effects_memory` use the same field writer, so all three build the same
+    engine. A host test checks in-place against by-value, bit for bit.
+  - These are synth-prophet's first `unsafe` blocks: `write_fields` and
+    `VoicePool::write_new`. A destructuring guard stops compiling when a field is added.
 - **Control divisor.** `model::CONTROL_DIVISOR` is 12 for `downsampling-3-2` with
   `voice-packs-3`.
 - **Makefile models:**
@@ -134,28 +140,46 @@ branch (`null/`).
 - The residual is a waveform difference, not a listening test. Audition the worst programs
   before shipping.
 
-### Stack (boot, `diagnostics` firmware, peak over the boot log)
+### Stack
 
-| Firmware | Peak | Stack | Use | Headroom |
-|---|--:|--:|--:|--:|
-| Micro 3, 48 kHz, analog, own upsampler | 44,332 | 65,024 | 68 % | 32 % |
-| Micro 3, 32 kHz, analog, shared upsampler | 45,548 | 64,640 | 70 % | 30 % |
-| **Micro 3, 32 kHz, fast (the model)** | **55,852** | **64,448** | **87 %** | **13 %** |
+Boot, `diagnostics` firmware, peak over the boot log, in bytes:
 
-The engine static grows only 192 bytes with three blocks of the fast engine. The osc-opt
-session traced the rest from the ELF's prologue frame sizes:
-- `bring_up_engine`'s frame is 35.4 KB with the analog engine and 45.9 KB with the fast one.
-- That is LLVM keeping more of the inlined `new_with_effects_memory` / `apply_patch`
-  temporaries alive at once.
-- Splitting construction out of line made it worse (65–72 KB in total), because the engine
-  then returns by value.
+| Firmware | Engine built | Peak | Stack | Use | Headroom |
+|---|---|--:|--:|--:|--:|
+| 48 kHz, analog, own upsampler | by value | 44,332 | 65,024 | 68 % | 32 % |
+| 32 kHz, analog, shared upsampler | by value | 45,548 | 64,640 | 70 % | 30 % |
+| 32 kHz, fast | by value | 55,852 | 64,448 | 87 % | 13 % |
+| 32 kHz, fast | engine in place, pool by value | 47,788 | 64,448 | 74 % | 26 % |
+| **32 kHz, fast (`micro-3`)** | **engine and pool in place** | **37,804** | **64,448** | **59 %** | **41 %** |
+| 32 kHz, analog (`micro-3-analog`) | engine and pool in place | 37,868 | 64,640 | 59 % | 41 % |
+
+**Why the fast engine was bigger.** Its engine static grows only 192 bytes over the analog one.
+The osc-opt session traced the rest from the ELF's prologue frame sizes (`frames.py`):
+- `bring_up_engine`'s frame was 35.4 KB with the analog engine and 45.9 KB with the fast one.
+- LLVM kept more of the inlined `new_with_effects_memory` / `apply_patch` temporaries alive
+  at once.
+
+**After building in place:**
+
+| Frame | Size |
+|---|--:|
+| `bring_up_engine` (the program's `Patch` and the inlined `apply_patch`) | 20.3 KB |
+| `write_layer` | 7.6 KB |
+| `write_default_patch` | 4.2 KB |
+| `VoicePool::write_block` | 3.9 KB |
+| `write_voice_pool` | 3.6 KB |
+
+`write_voice_pool` was 17.6 KB while the pool was still built by value.
+
+**Render cost is unchanged:** `bench-dsp` d12 gives U1-001 125.5k (39 %), between d8 (138k)
+and d16 (118k) (`inplace/logs`).
 
 ## Follow-ups
 
-1. **Build the engine in place** (`MaybeUninit` plus an in-place constructor in synth-prophet),
-   so that no engine-sized temporary is on the boot stack.
-   - This is required before Micro 3 ships on the fast oscillator.
-   - It also helps every other model.
+1. **Other models.** The in-place bring-up applies to every model, but the stack peak was
+   measured on Micro 3 only.
+   - The benches (`bench-dsp`, `bench-factory-banks`) still build engines by value on their
+     own stacks.
 2. **Live stress run** of `micro-3` (`micro-stress` scenarios, as in the review). Only the
    benches ran here.
 3. **Listening:** d12 at 32 kHz against Micro 4 today, on the worst null programs (Feedback
@@ -173,7 +197,8 @@ each one.
 | `sweep32/` | `bench-dsp`, 32 kHz, analog, first upsampler | `micro-3-analog` (`micro-3`), at c4026cb8 |
 | `fast48/`, `fast32/` | `bench-dsp` on the fast oscillator | `micro-3-48k`, `micro-3` (`micro-3-48k-fast`, `micro-3-fast`) |
 | `factory/` | Factory bench, profiling build | Same labels as `fast48/` and `fast32/` |
-| `boot/` | Boot logs with the stack peak | |
+| `boot/` | Boot logs with the stack peak, engine built by value | |
+| `inplace/` | Boot logs and `bench-dsp` d12 after in-place construction | `micro-3`, `micro-3-analog` |
 | `null/` | Host null at 32 kHz | |
 
 ```sh

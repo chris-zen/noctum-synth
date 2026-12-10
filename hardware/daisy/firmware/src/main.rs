@@ -142,8 +142,9 @@ async fn main(spawner: embassy_executor::Spawner) {
 ///
 /// A plain function, not part of the async `main`: the async body keeps every
 /// local in its statically allocated future, and the engine and a whole `Patch`
-/// would then occupy DTCM for good. Here they are stack temporaries, and the
-/// engine is configured where it lives instead of being copied there.
+/// would then occupy DTCM for good. Here the patch is a stack temporary, and
+/// the engine is built and configured where it lives instead of being copied
+/// there.
 #[inline(never)]
 fn bring_up_engine(
     qspi: embassy_daisy::qspi::QspiFlashResources,
@@ -154,13 +155,13 @@ fn bring_up_engine(
     &'static mut HardwareSynth,
 ) {
     let (program_store, initial_patch, last_bank) = program::init(qspi);
-    let Some(engine) = ENGINE.try_init_with(|| {
-        match HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, effects_memory) {
-            Ok(engine) => engine,
-            Err(_) => fatal("invalid synth effects-memory layout"),
-        }
-    }) else {
+    let Some(slot) = ENGINE.try_uninit() else {
         fatal("synth engine already initialized");
+    };
+    // Built in place: an engine-sized temporary here would add its size to
+    // the boot stack peak.
+    let Ok(engine) = HardwareSynth::init_in_place(slot, SAMPLE_RATE_HZ, effects_memory) else {
+        fatal("invalid synth effects-memory layout");
     };
     engine.set_filter_type(FILTER_TYPE);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);

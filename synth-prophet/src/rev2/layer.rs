@@ -1,5 +1,7 @@
 //! Polyphonic voice allocation and mixing.
 
+use core::ptr::addr_of_mut;
+
 #[cfg(test)]
 use synth_core::dsp::filter::MAX_CUTOFF_HZ;
 use synth_core::{
@@ -67,27 +69,60 @@ impl<const PACKS: usize> VoicePool<PACKS> {
     /// ```
     pub fn new(sample_rate: f32) -> Self {
         let () = Self::VALID_PACK_COUNT;
-        let mut blocks = Self::new_blocks(sample_rate);
-        for block in &mut blocks {
-            block.refresh_lfo_engines();
-        }
+        let patch = LayerPatch::default();
         Self {
-            blocks,
+            blocks: core::array::from_fn(|block_index| {
+                Self::new_block(sample_rate, block_index, &patch)
+            }),
             sample_rate,
             control_divisor: 1,
         }
     }
 
-    fn new_blocks(sample_rate: f32) -> [VoiceBlock; PACKS] {
+    /// Builds the pool at `dst` one block at a time, as [`Self::new`] does by
+    /// value, so no pool-sized temporary is made (the engine's in-place
+    /// construction).
+    ///
+    /// # Safety
+    ///
+    /// `dst` must be valid for writes and aligned. Every field is written.
+    pub(crate) unsafe fn write_new(dst: *mut Self, sample_rate: f32) {
+        let () = Self::VALID_PACK_COUNT;
         let patch = LayerPatch::default();
-        core::array::from_fn(|block_index| {
-            let mut block = VoiceBlock::new_seeded(sample_rate, block_index);
-            block.apply_voice_patch(&patch);
-            block.set_pan_positions(core::array::from_fn(|lane| {
-                voice_pan_position(voice_index(block_index, lane), PACKS * VOICES_PER_BLOCK)
-            }));
-            block
-        })
+        // SAFETY: the caller's contract; every pointer is to a field of `*dst`
+        // or to an element of its block array.
+        unsafe {
+            let blocks = addr_of_mut!((*dst).blocks).cast::<VoiceBlock>();
+            for block_index in 0..PACKS {
+                Self::write_block(blocks.add(block_index), sample_rate, block_index, &patch);
+            }
+            addr_of_mut!((*dst).sample_rate).write(sample_rate);
+            addr_of_mut!((*dst).control_divisor).write(1);
+        }
+    }
+
+    /// # Safety
+    ///
+    /// `dst` must be valid for writes and aligned.
+    #[inline(never)]
+    unsafe fn write_block(
+        dst: *mut VoiceBlock,
+        sample_rate: f32,
+        block_index: usize,
+        patch: &LayerPatch,
+    ) {
+        // SAFETY: the caller's contract.
+        unsafe { dst.write(Self::new_block(sample_rate, block_index, patch)) }
+    }
+
+    fn new_block(sample_rate: f32, block_index: usize, patch: &LayerPatch) -> VoiceBlock {
+        let mut block = VoiceBlock::new_seeded(sample_rate, block_index);
+        block.apply_voice_patch(patch);
+        block.set_pan_positions(core::array::from_fn(|lane| {
+            voice_pan_position(voice_index(block_index, lane), PACKS * VOICES_PER_BLOCK)
+        }));
+        block.refresh_lfo_engines();
+        block
     }
 
     pub(crate) fn reset(&mut self) {
