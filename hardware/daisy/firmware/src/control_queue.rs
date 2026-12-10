@@ -170,7 +170,9 @@ fn replaceable_same_field(existing: &ControlMessage, incoming: &ControlMessage) 
 fn sequence_same_field(left: SequenceUpdate, right: SequenceUpdate) -> bool {
     match (left, right) {
         (SequenceUpdate::Type(_), SequenceUpdate::Type(_))
-        | (SequenceUpdate::GatedMode(_), SequenceUpdate::GatedMode(_)) => true,
+        | (SequenceUpdate::GatedMode(_), SequenceUpdate::GatedMode(_))
+        | (SequenceUpdate::PolyLength(_), SequenceUpdate::PolyLength(_))
+        | (SequenceUpdate::GatedLength(_), SequenceUpdate::GatedLength(_)) => true,
         (
             SequenceUpdate::GatedDestination { track: left, .. },
             SequenceUpdate::GatedDestination { track: right, .. },

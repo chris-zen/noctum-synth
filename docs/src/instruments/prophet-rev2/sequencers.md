@@ -6,8 +6,8 @@ the patch when the switch changes.
 
 ## Polyphonic sequencer
 
-The polyphonic sequencer has 64 steps and six note/velocity lanes per step.
-Live notes play over a running sequence without changing its pitch. To
+The polyphonic sequencer has up to 64 steps and six note/velocity lanes per
+step. Its **Length** (1–64) sets where playback loops. Live notes play over a running sequence without changing its pitch. To
 transpose the sequence, enable **Record** while it is playing and press a key;
 middle C is the reference pitch. Starting playback again restores the recorded
 pitch. Live-play notes remain separately owned, so stopping or clearing the
@@ -18,8 +18,8 @@ sequence cannot release a live note at the same pitch.
   note, rest, reset, or tie determines what happens next. A leading tie is silent.
   A tie on lane 1 also holds every unused lane, which is how a chord is tied.
 - A rest silences its lane.
-- A step with all six lanes unused (Reset/End) loops playback to step 1. An
-  unused lane on any other step leaves the remaining notes playable.
+- A step with all six lanes empty is silent. It does not end the sequence; the
+  Length does.
 - With unison on, sequencer notes play through the unison stack as keys do, so
   detune and chord memory apply. When a step holds several notes, the patch's
   key priority picks one. This is inferred from the factory programs, such as
@@ -44,15 +44,37 @@ Rest and Tie are written to lane 1 only. Repeated Note On for an already-held pi
 does not create a duplicate lane.
 
 Stopping recording or replacing the program cancels a partially held chord.
-The Rest, Tie, End/Reset, and Clear Cursor Step commands edit the current cursor;
-committing/inserting advances with wrap from step 64 to step 1. Clear Cursor Step
-writes a rest without advancing.
+Each committed chord advances the cursor, which wraps to step 1 after the last
+step of the Length. Recording never changes the Length.
+
+### Length
+
+Shortening a sequence keeps the steps past the end: they are saved in patch
+files and return when the Length is raised.
+
+A Rev2 has no length setting: its sequence ends at the first step whose six
+lanes are all empty. The app translates both ways:
+
+- A Rev2 program, or a patch file saved without a length, ends at its first
+  empty step. A sequence with nothing in it gets 16 steps.
+- A program or live edit sent to a Rev2 carries an empty step right after the
+  last one (when the Length is below 64), and sends an empty step inside the
+  Length as a rest so the sequence does not end early. What the app holds in
+  that end step is therefore not in the hardware copy. A sequence with nothing
+  to play is sent as it is.
+
+Editing a single step on the Rev2 itself does not change the Length in the app.
 
 ## Gated sequencer
 
 The gated sequencer has four independent 16-step modulation tracks. Values
 0–125 are normalized modulation values, 126 resets that track to step 1, and 127
-is a rest. Track 1 controls the shared envelope gate. Tracks 2 and 4 can select
+is a rest. The **Length** (1–16) loops all four tracks, and a reset can still
+loop one track earlier. As with the polyphonic Length, steps past it are kept
+and saved in patch files. A Rev2 has no length setting, so the app sends it a
+reset on every track after the last step, and reads the length of a program or
+older patch file from its first step where all four tracks reset (16 if there is
+nothing in it). Track 1 controls the shared envelope gate. Tracks 2 and 4 can select
 **Slew previous track**, applying the Prophet-style modulation-time curve to
 tracks 1 and 3 respectively.
 
@@ -81,12 +103,12 @@ sequence content without resetting transport phase.
 ## Desktop editor
 
 Open the **Sequencer** tab. Layer A/B selection follows the main edit layer. The
-gated grid scrolls horizontally at narrow window widths. The compact poly grid
-mounts all 64 positions at once and scrolls horizontally without pagination.
-Its dedicated lane-number column spans the normal-weight Note and Velocity rows.
-The selected edit position header is written as `[ 02 ]`. During playback, the
-active header uses the theme selection color and the grid scrolls to keep that
-position visible.
+grids scroll horizontally at narrow window widths. The poly grid shows one
+column per step of the Length, with the lane number spanning its Event and
+Velocity rows. The selected edit position header is written as `[ 02 ]`. During
+playback, the active header uses the theme selection color and the grid scrolls
+to keep that position visible. It holds still while the pointer is pressed on it
+and while a cell is being edited.
 
 The Parameters and Sequencer views render the same full-width **Layers** and
 **Sequencer** bars above their scrolling content. The Parameters view also has a
@@ -95,23 +117,45 @@ bar is the only layer selector. The Sequencer bar contains BPM and Clock Divide,
 a segmented Gated/Polyphonic Type selector, and a one-based
 `Position [<] [value] [>]` edit/record cursor. Polyphonic type shows equal-width
 Play/Stop and Record controls; Gated type replaces them with the Mode selector.
-Position state is independent for each layer and sequencer type.
+Position state is independent for each layer and sequencer type. The Sequencer
+view's **Steps** bar, above the poly grid, has the Length knob, **Clear cursor
+step**, which empties all six lanes at the cursor, and **Clear poly
+sequence...**, which keeps the Length. The gated grid has its own **Steps** bar
+with the Length knob and **Clear gated sequence...**, which keeps the Length.
 
-The editor presents a semantic Event cell over the lossless Rev2 note/velocity
-pair. Event accepts a pitched note, Tie (`=`), Rest (`-`), or Reset (`<`), while
-Velocity is editable only for pitched notes. An unused lane shows `·`, or `<`
-when the whole step is unused and ends the sequence. Choosing a note or Tie from
-a Rest/Reset cell supplies velocity 127 automatically; an existing numeric
-velocity is preserved. Inactive raw note values under Rest/Reset remain intact,
-so loading and saving an untouched program is lossless. All visible labels and
-markers use ASCII characters supported by the egui font. Event accepts MIDI
-note numbers or ASCII note names such as `C5` (MIDI 60), `C#5`, and `Db5`; Velocity accepts
-values `1`-`127` without a `V` prefix.
+### Editing cells
+
+An Event cell takes a note (`C5` is MIDI 60; `C#5`, `Db5` and MIDI numbers work
+too), `=` for a tie or `-` for a rest. A note needs its octave, otherwise the
+cell keeps its old value. A Velocity cell takes `1`-`127` and is enabled only
+under a pitched note. A new note gets velocity 127; replacing a note keeps its
+velocity. Empty cells show nothing. Notes and velocities can also be changed by
+dragging them.
+
+- Enter, or leaving the cell in any other way, applies it. Escape discards it.
+- Up and Down apply the cell and select the one above or below, skipping
+  disabled cells.
+- On a selected cell, Backspace clears the whole step (all six lanes) at once,
+  and Delete clears only that lane, note and velocity.
+  While typing they delete characters; a cell left empty is cleared.
+
+### Keys
+
+| Key | Action | Tabs |
+|---|---|---|
+| Space | Play or stop the polyphonic sequencer | Parameters, Sequencer, Settings |
+| Left, Right | Move Position, wrapping at the end | Parameters, Sequencer |
+| Backspace | Clear the step at Position: poly lanes become empty, gated tracks rest (`-`) unless they already reset there | Sequencer |
+
+While a cell or text field is being edited, these keys act on its text. Space
+does nothing to the gated sequencer, which has no transport. The Analysis window
+has its own Space.
 
 Bulk clears require a second confirmation. They enter the bounded audio queue as
 one command; MIDI output resynchronizes the complete edit buffer. All ordinary
 cell edits use typed sequence updates, participate in native patch dirty/save
-state, and work without a Daisy connected.
+state, and work without a Daisy connected. Loading and saving an untouched
+program is lossless.
 
 ## Current exclusions
 

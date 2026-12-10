@@ -11,7 +11,9 @@ use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterType},
 };
-use synth_prophet::rev2::{LayerId, LayerTarget, Patch, SequencerFeedback, SourceEngineKind};
+use synth_prophet::rev2::{
+    LayerId, LayerTarget, Patch, SequenceUpdate, SequencerFeedback, SequencerType, SourceEngineKind,
+};
 
 use synth_desktop_core::{
     computer_keyboard::{ComputerKeyboard, KeyboardNote},
@@ -34,7 +36,7 @@ use crate::{
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
         params::{self, Monitor, ParamsState},
-        sequencer_view::SequencerViewState,
+        sequencer_view::{self, SequencerKey, SequencerViewState},
         settings_view::{self, AudioBaseline},
     },
 };
@@ -61,6 +63,8 @@ pub struct App {
     pub main_viewport: RootViewport,
     pub params_state: ParamsState,
     pub sequencer_state: SequencerViewState,
+    /// Sequencer keys taken from this frame's input.
+    sequencer_keys: Vec<SequencerKey>,
     pub patch: Patch,
     pub edit_layer: LayerId,
     pub midi_inputs: MidiInputManager,
@@ -182,6 +186,7 @@ impl App {
             main_viewport: RootViewport::from_config(config.main_viewport),
             params_state,
             sequencer_state: SequencerViewState::default(),
+            sequencer_keys: Vec::new(),
             patch,
             edit_layer: LayerId::A,
             patch_mgr,
@@ -359,7 +364,19 @@ impl eframe::App for App {
     }
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
-        let typing = input.viewport_id == egui::ViewportId::ROOT && self.text_field_focused;
+        let main_window = input.viewport_id == egui::ViewportId::ROOT;
+        let typing =
+            main_window && (self.text_field_focused || self.sequencer_state.editing_cell());
+        if main_window && !typing {
+            // The gated sequencer has no transport.
+            let space = self.patch.layer(self.edit_layer).sequence.sequencer_type
+                == SequencerType::Polyphonic;
+            let arrows = self.active_tab != Tab::Settings;
+            // Only where the grid shows what Backspace erases.
+            let backspace = self.active_tab == Tab::Sequencer;
+            self.sequencer_keys =
+                sequencer_view::take_sequencer_keys(input, space, arrows, backspace);
+        }
         for note in self.keyboard.handle(input, typing) {
             match note {
                 KeyboardNote::On { note, velocity } => self.engine.control.note_on(note, velocity),
@@ -389,6 +406,16 @@ impl eframe::App for App {
             match feedback {
                 SequencerFeedback::StepChanged { layer, step, value } => {
                     self.patch.layer_mut(layer).sequence.poly.steps[usize::from(step)] = value;
+                    for (lane, value) in value.lanes.into_iter().enumerate() {
+                        self.engine.control.midi_output().cache_sequence(
+                            LayerTarget::Explicit(layer),
+                            SequenceUpdate::PolyLaneStep {
+                                step,
+                                lane: lane as u8,
+                                value,
+                            },
+                        );
+                    }
                 }
                 SequencerFeedback::RecordOverflow { layer, cursor } => {
                     eprintln!("Layer {layer:?} sequencer record overflow at step {cursor}");
@@ -475,6 +502,19 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.sequencer_state
+            .finish_cell_edit(ui.ctx(), &mut self.patch, &self.engine.control);
+        for key in std::mem::take(&mut self.sequencer_keys) {
+            let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
+            self.sequencer_state.handle_key(
+                key,
+                &mut self.patch,
+                self.edit_layer,
+                &self.engine.control,
+                playback,
+            );
+        }
+
         egui::Panel::top("tab_bar").show_inside(ui, |ui| {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -530,7 +570,7 @@ impl eframe::App for App {
                     self.engine.view.sequencer_playback_status(LayerId::B),
                 ];
                 let layer_playback = self.engine.view.layer_playback_status();
-                crate::ui::sequencer_view::show(
+                sequencer_view::show(
                     ui,
                     &mut self.sequencer_state,
                     &mut self.patch,

@@ -4,29 +4,34 @@ use std::ops::Range;
 use synth_core::{ClockDivision, midi::clock::MidiClockMode};
 use synth_prophet::rev2::{
     GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerId, LayerPlaybackStatus,
-    LayerTarget, ModDestination, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity,
-    SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SequencerType,
+    LayerTarget, ModDestination, ParamId, Patch, SequenceClear, SequenceUpdate, SequencerFeedback,
+    SequencerRecordCommand, SequencerType,
+    sequencer::model::{POLY_LANE_COUNT, POLY_STEP_COUNT},
 };
-
-use synth_desktop_core::note_name::NoteNaming;
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
-    ui::params::layer_control_bar,
+    ui::{
+        params::layer_control_bar,
+        poly_cell::{Cell, CellEdit, CellEditor, Field, clear_step},
+        widgets,
+    },
 };
 
 const TRANSPORT_BUTTON_WIDTH: f32 = 72.0;
 const TYPE_SEGMENT_WIDTH: f32 = 84.0;
+const SECTION_LABEL_WIDTH: f32 = 72.0;
+/// "Position", its value and the two arrows.
+const POSITION_WIDTH: f32 = 120.0;
 const LANE_NUMBER_WIDTH: f32 = 26.0;
 const FIELD_LABEL_WIDTH: f32 = 52.0;
 const POLY_CELL_WIDTH: f32 = 48.0;
 const POLY_CELL_GAP: f32 = 2.0;
-const POLY_STEP_COUNT: usize = 64;
+/// Space above and below the step grids.
+const GRID_MARGIN: f32 = 12.0;
+const GRID_ROW_GAP: f32 = 3.0;
 const POLY_GRID_LEADING_WIDTH: f32 = LANE_NUMBER_WIDTH + FIELD_LABEL_WIDTH + POLY_CELL_GAP * 2.0;
 const POLY_CELL_STRIDE: f32 = POLY_CELL_WIDTH + POLY_CELL_GAP;
-const POLY_GRID_WIDTH: f32 = POLY_GRID_LEADING_WIDTH
-    + POLY_CELL_WIDTH * POLY_STEP_COUNT as f32
-    + POLY_CELL_GAP * (POLY_STEP_COUNT - 1) as f32;
 const POLY_GRID_OVERSCAN: isize = 1;
 
 #[cfg(test)]
@@ -40,7 +45,9 @@ pub struct SequencerViewState {
     cursor: [u8; 2],
     gated_position: [u8; 2],
     overflow: [bool; 2],
-    poly_cell_editing: [bool; 2],
+    cell_edit: Option<CellEdit>,
+    /// Set when Position moves, so the grid scrolls to show it.
+    reveal_position: bool,
     confirm_clear_gated: bool,
     confirm_clear_poly: bool,
 }
@@ -56,6 +63,67 @@ impl SequencerViewState {
             SequencerType::Gated => self.gated_position[index],
             SequencerType::Polyphonic => self.cursor[index],
         }
+    }
+
+    /// Whether a grid cell is being typed into.
+    pub fn editing_cell(&self) -> bool {
+        self.cell_edit.is_some()
+    }
+
+    /// Applies the edit of a cell that was left, also when the grid is no
+    /// longer shown.
+    pub fn finish_cell_edit(
+        &mut self,
+        ctx: &egui::Context,
+        patch: &mut Patch,
+        engine: &SynthEngineControl,
+    ) {
+        CellEditor {
+            edit: &mut self.cell_edit,
+            patch,
+            engine,
+        }
+        .finish_if_left(ctx);
+    }
+
+    pub fn handle_key(
+        &mut self,
+        key: SequencerKey,
+        patch: &mut Patch,
+        layer: LayerId,
+        engine: &SynthEngineControl,
+        playback: SequencerPlaybackStatus,
+    ) {
+        let delta = match key {
+            SequencerKey::PlayStop => {
+                engine.set_patch_sequencers_running(patch.mode, layer, !playback.running);
+                return;
+            }
+            SequencerKey::Previous => -1,
+            SequencerKey::Next => 1,
+            SequencerKey::ClearStep => {
+                let (step, _) = position_and_count(self, patch, layer);
+                match patch.layer(layer).sequence.sequencer_type {
+                    SequencerType::Gated => {
+                        // A rest, since a reset would loop the track early.
+                        // A track already looping here keeps doing so.
+                        let step = usize::from(step);
+                        for track in 0..4 {
+                            let gated = &patch.layer(layer).sequence.gated;
+                            if gated.tracks[track].steps[step] != GatedStep::Reset {
+                                let rest = GatedStep::Rest;
+                                write_gated_step(patch, engine, layer, track, step, rest);
+                            }
+                        }
+                    }
+                    SequencerType::Polyphonic => {
+                        clear_step(patch, engine, layer, usize::from(step));
+                    }
+                }
+                return;
+            }
+        };
+        move_position(self, patch, layer, delta, engine);
     }
 
     pub fn apply_feedback(&mut self, feedback: SequencerFeedback) {
@@ -77,12 +145,63 @@ impl SequencerViewState {
                 self.cursor[index] = cursor;
                 self.overflow[index] = true;
             }
-            SequencerFeedback::StepChanged { layer, step, .. } => {
-                let index = layer_index(layer);
-                self.cursor[index] = (step + 1) % 64;
-            }
+            // The recorder reports the new cursor in a `RecordStatus`.
+            SequencerFeedback::StepChanged { .. } => {}
         }
     }
+}
+
+/// A key the sequencer claims from the rest of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SequencerKey {
+    PlayStop,
+    Previous,
+    Next,
+    ClearStep,
+}
+
+/// Removes the sequencer's keys from `input` before egui sees them, so they do
+/// not also move focus or press the focused button. Space is claimed if
+/// `space`, Left and Right if `arrows`, Backspace if `backspace`.
+pub fn take_sequencer_keys(
+    input: &mut egui::RawInput,
+    space: bool,
+    arrows: bool,
+    backspace: bool,
+) -> Vec<SequencerKey> {
+    let mut keys = Vec::new();
+    input.events.retain(|event| match event {
+        egui::Event::Text(text) => !(space && text == " "),
+        egui::Event::Key {
+            key,
+            pressed: true,
+            repeat,
+            modifiers,
+            ..
+        } if modifiers.is_none() => match key {
+            egui::Key::Space if space => {
+                if !repeat {
+                    keys.push(SequencerKey::PlayStop);
+                }
+                false
+            }
+            egui::Key::ArrowLeft if arrows => {
+                keys.push(SequencerKey::Previous);
+                false
+            }
+            egui::Key::ArrowRight if arrows => {
+                keys.push(SequencerKey::Next);
+                false
+            }
+            egui::Key::Backspace if backspace => {
+                keys.push(SequencerKey::ClearStep);
+                false
+            }
+            _ => true,
+        },
+        _ => true,
+    });
+    keys
 }
 
 pub fn show(
@@ -94,6 +213,7 @@ pub fn show(
     layer_playback: LayerPlaybackStatus,
     playback: [SequencerPlaybackStatus; 2],
 ) -> bool {
+    state.finish_cell_edit(ui.ctx(), patch, engine);
     let layer_changed = layer_control_bar(ui, patch, edit_layer, layer_playback, engine);
     if layer_changed {
         state.confirm_clear_gated = false;
@@ -127,16 +247,10 @@ pub(crate) fn sequencer_control_bar(
     egui::Frame::group(ui.style())
         .inner_margin(egui::Margin::symmetric(10, 8))
         .show(ui, |ui| {
-            ui.set_min_width((available_width - 20.0).max(0.0));
+            // Both margins and both borders, so the bars line up on the right.
+            ui.set_min_width((available_width - 22.0).max(0.0));
             ui.horizontal_wrapped(|ui| {
-                let row_height = ui.spacing().interact_size.y;
-                ui.allocate_ui_with_layout(
-                    egui::vec2(72.0, row_height),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        ui.strong("Sequencer");
-                    },
-                );
+                section_label(ui, "Sequencer", ui.spacing().interact_size.y);
                 ui.separator();
                 ui.label("BPM");
                 let clock_status = engine.clock_status_for_ui();
@@ -193,7 +307,10 @@ pub(crate) fn sequencer_control_bar(
                 ui.separator();
                 let sequence = &mut patch.layer_mut(layer).sequence;
                 let previous_type = sequence.sequencer_type;
-                ui.horizontal(|ui| {
+                // Sized up front, so a narrow bar wraps the selector as one.
+                let selector = egui::vec2(TYPE_SEGMENT_WIDTH * 2.0, ui.spacing().interact_size.y);
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(selector, layout, |ui| {
                     ui.spacing_mut().item_spacing.x = 0.0;
                     for (sequencer_type, label, corner_radius) in [
                         (
@@ -292,23 +409,20 @@ pub(crate) fn sequencer_control_bar(
                 }
 
                 ui.separator();
-                ui.label("Position");
-                let position_count = match sequence.sequencer_type {
-                    SequencerType::Gated => 16,
-                    SequencerType::Polyphonic => 64,
-                };
-                let position = state
-                    .position(layer, sequence.sequencer_type)
-                    .min(position_count - 1);
-                if ui.button("<").clicked() {
-                    let next = offset_position(position, position_count, -1);
-                    set_position(state, layer, sequence.sequencer_type, next, engine);
-                }
-                ui.monospace(format!("{:02}", position + 1));
-                if ui.button(">").clicked() {
-                    let next = offset_position(position, position_count, 1);
-                    set_position(state, layer, sequence.sequencer_type, next, engine);
-                }
+                // Sized up front like the type selector, to wrap as one.
+                let size = egui::vec2(POSITION_WIDTH, ui.spacing().interact_size.y);
+                let layout = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(size, layout, |ui| {
+                    ui.label("Position");
+                    let (position, _) = position_and_count(state, patch, layer);
+                    if ui.button("<").clicked() {
+                        move_position(state, patch, layer, -1, engine);
+                    }
+                    ui.monospace(format!("{:02}", position + 1));
+                    if ui.button(">").clicked() {
+                        move_position(state, patch, layer, 1, engine);
+                    }
+                });
                 if state.overflow[index] {
                     ui.colored_label(ui.visuals().warn_fg_color, "Chord limited to six notes");
                 }
@@ -316,24 +430,48 @@ pub(crate) fn sequencer_control_bar(
         });
 }
 
-fn set_position(
+fn section_label(ui: &mut egui::Ui, label: &str, height: f32) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(SECTION_LABEL_WIDTH, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.strong(label);
+        },
+    );
+}
+
+/// Position of the selected sequencer, and the number of steps it runs over.
+fn position_and_count(state: &SequencerViewState, patch: &Patch, layer: LayerId) -> (u8, u8) {
+    let sequence = &patch.layer(layer).sequence;
+    let count = match sequence.sequencer_type {
+        SequencerType::Gated => sequence.gated_length,
+        SequencerType::Polyphonic => sequence.poly_length,
+    };
+    let position = state.position(layer, sequence.sequencer_type);
+    (position.min(count - 1), count)
+}
+
+fn move_position(
     state: &mut SequencerViewState,
+    patch: &Patch,
     layer: LayerId,
-    sequencer_type: SequencerType,
-    position: u8,
+    delta: i8,
     engine: &SynthEngineControl,
 ) {
+    let (position, count) = position_and_count(state, patch, layer);
+    let next = offset_position(position, count, delta);
     let index = layer_index(layer);
-    match sequencer_type {
-        SequencerType::Gated => state.gated_position[index] = position.min(15),
+    match patch.layer(layer).sequence.sequencer_type {
+        SequencerType::Gated => state.gated_position[index] = next,
         SequencerType::Polyphonic => {
-            state.cursor[index] = position.min(63);
+            state.cursor[index] = next;
             engine.sequencer_record_command(
                 LayerTarget::Explicit(layer),
-                SequencerRecordCommand::SetCursor(position),
+                SequencerRecordCommand::SetCursor(next),
             );
         }
     }
+    state.reveal_position = true;
 }
 
 fn offset_position(position: u8, position_count: u8, delta: i8) -> u8 {
@@ -348,7 +486,15 @@ fn gated_editor(
     engine: &SynthEngineControl,
     playback: SequencerPlaybackStatus,
 ) {
-    ui.horizontal(|ui| {
+    steps_bar(ui, |ui| {
+        let sequence = &mut patch.layer_mut(layer).sequence;
+        if widgets::length_knob(ui, &mut sequence.gated_length, 16) {
+            engine.set_sequence(
+                LayerTarget::Explicit(layer),
+                SequenceUpdate::GatedLength(sequence.gated_length),
+            );
+        }
+        ui.separator();
         if !state.confirm_clear_gated {
             if ui.button("Clear gated sequence...").clicked() {
                 state.confirm_clear_gated = true;
@@ -367,34 +513,35 @@ fn gated_editor(
         }
     });
 
-    ui.label(
-        "Values 0-125; 126 = < (Reset); 127 = - (Rest). Track 1 supplies the shared envelope gate.",
-    );
+    ui.add_space(GRID_MARGIN);
+    let length = usize::from(patch.layer(layer).sequence.gated_length);
     egui::ScrollArea::horizontal()
         .id_salt("gated_grid_scroll")
         .show(ui, |ui| {
             egui::Grid::new("gated_grid")
                 .striped(true)
-                .spacing([6.0, 5.0])
+                .spacing([POLY_CELL_GAP, GRID_ROW_GAP])
                 .show(ui, |ui| {
                     ui.strong("Track");
                     ui.strong("Destination");
-                    for step in 0..16 {
-                        position_header(
-                            ui,
-                            step,
-                            state.position(layer, SequencerType::Gated) == step as u8,
-                            playback.active_step == Some(step as u8),
-                            true,
-                            POLY_CELL_WIDTH,
-                        );
+                    for step in 0..length {
+                        let selected = state.position(layer, SequencerType::Gated) == step as u8;
+                        let playing = playback.active_step == Some(step as u8);
+                        let response =
+                            position_header(ui, step, selected, playing, POLY_CELL_WIDTH);
+                        if playing {
+                            response.scroll_to_me(Some(egui::Align::Center));
+                        } else if selected && state.reveal_position {
+                            response.scroll_to_me(None);
+                        }
                     }
+                    state.reveal_position = false;
                     ui.end_row();
 
                     for track in 0..4 {
                         ui.strong(format!("{}", track + 1));
                         gated_destination(ui, patch, layer, track, engine);
-                        for step in 0..16 {
+                        for step in 0..length {
                             let current =
                                 patch.layer(layer).sequence.gated.tracks[track].steps[step];
                             let mut raw = i32::from(current.rev2_raw());
@@ -408,22 +555,37 @@ fn gated_editor(
                             );
                             if response.changed() {
                                 let value = GatedStep::from_rev2_raw(raw as u16);
-                                patch.layer_mut(layer).sequence.gated.tracks[track].steps[step] =
-                                    value;
-                                engine.set_sequence(
-                                    LayerTarget::Explicit(layer),
-                                    SequenceUpdate::GatedStep {
-                                        track: track as u8,
-                                        step: step as u8,
-                                        value,
-                                    },
-                                );
+                                write_gated_step(patch, engine, layer, track, step, value);
                             }
                         }
                         ui.end_row();
                     }
                 });
         });
+    ui.add_space(GRID_MARGIN);
+    ui.label(
+        "Left/Right: move · Backspace: clear step · Drag or click a value (0-125) · - rest · \
+         < back to step 1 · Track 1 gates the envelope",
+    );
+}
+
+fn write_gated_step(
+    patch: &mut Patch,
+    engine: &SynthEngineControl,
+    layer: LayerId,
+    track: usize,
+    step: usize,
+    value: GatedStep,
+) {
+    patch.layer_mut(layer).sequence.gated.tracks[track].steps[step] = value;
+    engine.set_sequence(
+        LayerTarget::Explicit(layer),
+        SequenceUpdate::GatedStep {
+            track: track as u8,
+            step: step as u8,
+            value,
+        },
+    );
 }
 
 fn gated_destination(
@@ -473,30 +635,85 @@ fn poly_editor(
     engine: &SynthEngineControl,
     playback: SequencerPlaybackStatus,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        if ui.button("Rest").clicked() {
-            engine.sequencer_record_command(
+    poly_steps_bar(ui, state, patch, layer, engine);
+    let length = usize::from(patch.layer(layer).sequence.poly_length);
+    let grid_width = poly_grid_width(length);
+    let viewport_width = ui.available_width();
+    let mut scroll =
+        egui::ScrollArea::horizontal().id_salt(("poly_grid_scroll", layer_index(layer)));
+    // The grid must hold still under the pointer and under a cell being typed
+    // into: scrolling would move the target of a click or hide the cell.
+    let frozen = state.editing_cell() || pointer_holds(ui, ui.available_rect_before_wrap());
+    if playback.running
+        && !frozen
+        && let Some(step) = playback.active_step
+    {
+        scroll = scroll.horizontal_scroll_offset(poly_follow_offset(step, viewport_width, length));
+    }
+    let (position, _) = position_and_count(state, patch, layer);
+    let reveal = std::mem::take(&mut state.reveal_position);
+    ui.add_space(GRID_MARGIN);
+    scroll.show_viewport(ui, |ui, viewport| {
+        ui.set_min_width(grid_width);
+        ui.spacing_mut().item_spacing = egui::vec2(POLY_CELL_GAP, GRID_ROW_GAP);
+        if reveal {
+            let column = poly_column(ui.max_rect(), usize::from(position));
+            ui.scroll_to_rect(column, None);
+        }
+        let visible_steps = poly_visible_step_range(viewport, length);
+        poly_position_headers(ui, state, patch, layer, playback, visible_steps.clone());
+        let mut cells = CellEditor {
+            edit: &mut state.cell_edit,
+            patch,
+            engine,
+        };
+        for lane in 0..POLY_LANE_COUNT {
+            poly_lane_rows(ui, &mut cells, layer, lane, visible_steps.clone());
+        }
+    });
+    ui.add_space(GRID_MARGIN);
+    ui.label(
+        "Left/Right: move · Backspace: clear step · Space: play/stop · \
+         Click a cell to type a note (C5) or = (tie)",
+    );
+}
+
+/// The framed "Steps" section above a step grid.
+fn steps_bar(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    let available_width = ui.available_width();
+    egui::Frame::group(ui.style())
+        .inner_margin(egui::Margin::symmetric(10, 8))
+        .show(ui, |ui| {
+            // Both margins and both borders, so the bars line up on the right.
+            ui.set_min_width((available_width - 22.0).max(0.0));
+            ui.horizontal_wrapped(|ui| {
+                ui.set_row_height(widgets::INLINE_KNOB_HEIGHT);
+                section_label(ui, "Steps", widgets::INLINE_KNOB_HEIGHT);
+                ui.separator();
+                add_contents(ui);
+            });
+        });
+}
+
+fn poly_steps_bar(
+    ui: &mut egui::Ui,
+    state: &mut SequencerViewState,
+    patch: &mut Patch,
+    layer: LayerId,
+    engine: &SynthEngineControl,
+) {
+    steps_bar(ui, |ui| {
+        let sequence = &mut patch.layer_mut(layer).sequence;
+        if widgets::length_knob(ui, &mut sequence.poly_length, POLY_STEP_COUNT as u8) {
+            engine.set_sequence(
                 LayerTarget::Explicit(layer),
-                SequencerRecordCommand::InsertRest,
+                SequenceUpdate::PolyLength(sequence.poly_length),
             );
         }
-        if ui.button("Tie").clicked() {
-            engine.sequencer_record_command(
-                LayerTarget::Explicit(layer),
-                SequencerRecordCommand::InsertTie,
-            );
-        }
-        if ui.button("End / Reset").clicked() {
-            engine.sequencer_record_command(
-                LayerTarget::Explicit(layer),
-                SequencerRecordCommand::InsertReset,
-            );
-        }
+        ui.separator();
         if ui.button("Clear cursor step").clicked() {
-            engine.sequencer_record_command(
-                LayerTarget::Explicit(layer),
-                SequencerRecordCommand::ClearStep,
-            );
+            let (step, _) = position_and_count(state, patch, layer);
+            clear_step(patch, engine, layer, usize::from(step));
         }
         if !state.confirm_clear_poly {
             if ui.button("Clear poly sequence...").clicked() {
@@ -514,60 +731,36 @@ fn poly_editor(
             }
         }
     });
-    ui.label(
-        "Event: note, = (Tie), - (Rest), \u{b7} (empty), or < (end of sequence). A tie on track 1 holds the whole chord.",
-    );
+}
 
-    let viewport_width = ui.available_width();
-    let mut scroll =
-        egui::ScrollArea::horizontal().id_salt(("poly_grid_scroll", layer_index(layer)));
-    let index = layer_index(layer);
-    let cell_has_focus = state.poly_cell_editing[index];
-    if playback.running
-        && !cell_has_focus
-        && let Some(step) = playback.active_step
-    {
-        scroll = scroll.horizontal_scroll_offset(poly_follow_offset(step, viewport_width));
-    }
-    let mut cell_editing = false;
-    scroll.show_viewport(ui, |ui, viewport| {
-        ui.set_min_width(POLY_GRID_WIDTH);
-        ui.spacing_mut().item_spacing = egui::vec2(POLY_CELL_GAP, 3.0);
-        let visible_steps = poly_visible_step_range(viewport);
-        poly_position_headers(ui, state, layer, playback, visible_steps.clone());
-        for lane in 0..6 {
-            poly_lane_rows(
-                ui,
-                patch,
-                layer,
-                lane,
-                engine,
-                visible_steps.clone(),
-                &mut cell_editing,
-            );
-        }
-    });
-    state.poly_cell_editing[index] = cell_editing;
+/// Whether the pointer is pressed, or was just released, over `area`.
+fn pointer_holds(ui: &egui::Ui, area: egui::Rect) -> bool {
+    ui.input(|input| {
+        let pointer = &input.pointer;
+        (pointer.any_down() && pointer.press_origin().is_some_and(|pos| area.contains(pos)))
+            || (pointer.any_released()
+                && pointer.interact_pos().is_some_and(|pos| area.contains(pos)))
+    })
 }
 
 fn poly_position_headers(
     ui: &mut egui::Ui,
     state: &SequencerViewState,
+    patch: &Patch,
     layer: LayerId,
     playback: SequencerPlaybackStatus,
     visible_steps: Range<usize>,
 ) {
     ui.horizontal(|ui| {
         ui.add_space(POLY_GRID_LEADING_WIDTH);
-        let selected = state.position(layer, SequencerType::Polyphonic);
+        let (selected, _) = position_and_count(state, patch, layer);
         ui.add_space(visible_steps.start as f32 * POLY_CELL_STRIDE);
         for step in visible_steps {
             position_header(
                 ui,
                 step,
-                selected == step as u8,
+                usize::from(selected) == step,
                 playback.running && playback.active_step == Some(step as u8),
-                false,
                 POLY_CELL_WIDTH,
             );
         }
@@ -576,12 +769,10 @@ fn poly_position_headers(
 
 fn poly_lane_rows(
     ui: &mut egui::Ui,
-    patch: &mut Patch,
+    cells: &mut CellEditor<'_>,
     layer: LayerId,
     lane: usize,
-    engine: &SynthEngineControl,
     visible_steps: Range<usize>,
-    cell_editing: &mut bool,
 ) {
     let row_height = ui.spacing().interact_size.y;
     let rows_height = row_height * 2.0 + ui.spacing().item_spacing.y;
@@ -595,12 +786,20 @@ fn poly_lane_rows(
             },
         );
         ui.vertical(|ui| {
-            poly_editor_row(ui, "Event", visible_steps.clone(), |ui, step| {
-                poly_event_cell(ui, patch, layer, step, lane, engine, cell_editing);
-            });
-            poly_editor_row(ui, "Velocity", visible_steps, |ui, step| {
-                poly_velocity_cell(ui, patch, layer, step, lane, engine, cell_editing);
-            });
+            for (label, field) in [("Event", Field::Event), ("Velocity", Field::Velocity)] {
+                poly_editor_row(ui, label, visible_steps.clone(), |ui, step| {
+                    #[cfg(test)]
+                    POLY_CELL_RENDER_COUNT.with(|count| count.set(count.get() + 1));
+                    let cell = Cell {
+                        layer,
+                        lane,
+                        step,
+                        field,
+                    };
+                    let size = egui::vec2(POLY_CELL_WIDTH, ui.spacing().interact_size.y);
+                    cells.show(ui, cell, size);
+                });
+            }
         });
     });
 }
@@ -623,21 +822,36 @@ fn poly_editor_row(
     });
 }
 
-fn poly_visible_step_range(viewport: egui::Rect) -> Range<usize> {
+fn poly_grid_width(length: usize) -> f32 {
+    POLY_GRID_LEADING_WIDTH + POLY_CELL_STRIDE * length as f32 - POLY_CELL_GAP
+}
+
+/// The part of the grid's `content` to bring into view for `step`, with half a
+/// cell to either side. The first step brings the row labels with it.
+fn poly_column(content: egui::Rect, step: usize) -> egui::Rect {
+    let left = content.left() + POLY_GRID_LEADING_WIDTH + step as f32 * POLY_CELL_STRIDE;
+    let start = if step == 0 { content.left() } else { left };
+    egui::Rect::from_x_y_ranges(
+        start..=left + POLY_CELL_WIDTH * 1.5,
+        content.top()..=content.top(),
+    )
+}
+
+fn poly_visible_step_range(viewport: egui::Rect, length: usize) -> Range<usize> {
     let relative_min = (viewport.min.x - POLY_GRID_LEADING_WIDTH) / POLY_CELL_STRIDE;
     let relative_max = (viewport.max.x - POLY_GRID_LEADING_WIDTH) / POLY_CELL_STRIDE;
-    let start = (relative_min.floor() as isize - POLY_GRID_OVERSCAN)
-        .clamp(0, POLY_STEP_COUNT as isize) as usize;
-    let end = (relative_max.ceil() as isize + POLY_GRID_OVERSCAN)
-        .clamp(start as isize, POLY_STEP_COUNT as isize) as usize;
+    let length = length.min(POLY_STEP_COUNT) as isize;
+    let start = (relative_min.floor() as isize - POLY_GRID_OVERSCAN).clamp(0, length) as usize;
+    let end =
+        (relative_max.ceil() as isize + POLY_GRID_OVERSCAN).clamp(start as isize, length) as usize;
     start..end
 }
 
-fn poly_follow_offset(step: u8, viewport_width: f32) -> f32 {
+fn poly_follow_offset(step: u8, viewport_width: f32, length: usize) -> f32 {
     let center = POLY_GRID_LEADING_WIDTH
-        + f32::from(step.min((POLY_STEP_COUNT - 1) as u8)) * POLY_CELL_STRIDE
+        + f32::from(step).min((length - 1) as f32) * POLY_CELL_STRIDE
         + POLY_CELL_WIDTH * 0.5;
-    (center - viewport_width * 0.5).clamp(0.0, (POLY_GRID_WIDTH - viewport_width).max(0.0))
+    (center - viewport_width * 0.5).clamp(0.0, (poly_grid_width(length) - viewport_width).max(0.0))
 }
 
 fn position_header(
@@ -645,11 +859,10 @@ fn position_header(
     step: usize,
     selected: bool,
     playing: bool,
-    follow_playback: bool,
     column_width: f32,
-) {
+) -> egui::Response {
     let text = position_header_label(step, selected);
-    let response = ui.allocate_ui_with_layout(
+    ui.allocate_ui_with_layout(
         egui::vec2(column_width, ui.spacing().interact_size.y),
         egui::Layout::top_down(egui::Align::Center),
         |ui| {
@@ -659,10 +872,8 @@ fn position_header(
             }
             ui.label(text);
         },
-    );
-    if playing && follow_playback {
-        response.response.scroll_to_me(Some(egui::Align::Center));
-    }
+    )
+    .response
 }
 
 fn position_header_label(step: usize, selected: bool) -> String {
@@ -671,110 +882,6 @@ fn position_header_label(step: usize, selected: bool) -> String {
     } else {
         format!("  {:02}  ", step + 1)
     }
-}
-
-fn poly_event_cell(
-    ui: &mut egui::Ui,
-    patch: &mut Patch,
-    layer: LayerId,
-    step: usize,
-    lane: usize,
-    engine: &SynthEngineControl,
-    cell_editing: &mut bool,
-) {
-    #[cfg(test)]
-    POLY_CELL_RENDER_COUNT.with(|count| count.set(count.get() + 1));
-    let poly_step = patch.layer(layer).sequence.poly.steps[step];
-    let lane_step = poly_step.lanes[lane];
-    let ends_sequence = poly_step.is_reset();
-    let mut raw = i32::from(poly_event_raw(lane_step));
-    let response = ui
-        .push_id(("poly_event", layer_index(layer), lane, step), |ui| {
-            ui.add_sized(
-                [POLY_CELL_WIDTH, ui.spacing().interact_size.y],
-                egui::DragValue::new(&mut raw)
-                    .range(0..=130)
-                    .speed(0.2)
-                    .custom_formatter(move |value, _| poly_event_label(value as u16, ends_sequence))
-                    .custom_parser(parse_poly_event),
-            )
-        })
-        .inner;
-    *cell_editing |= response.has_focus() || response.dragged();
-    if response.changed() {
-        let value = poly_lane_for_event(lane_step, raw as u16);
-        patch.layer_mut(layer).sequence.poly.steps[step].lanes[lane] = value;
-        engine.set_sequence(
-            LayerTarget::Explicit(layer),
-            SequenceUpdate::PolyLaneStep {
-                step: step as u8,
-                lane: lane as u8,
-                value,
-            },
-        );
-    }
-}
-
-fn poly_velocity_cell(
-    ui: &mut egui::Ui,
-    patch: &mut Patch,
-    layer: LayerId,
-    step: usize,
-    lane: usize,
-    engine: &SynthEngineControl,
-    cell_editing: &mut bool,
-) {
-    #[cfg(test)]
-    POLY_CELL_RENDER_COUNT.with(|count| count.set(count.get() + 1));
-    let lane_step = patch.layer(layer).sequence.poly.steps[step].lanes[lane];
-    let current = lane_step.velocity;
-    let mut raw = i32::from(current.rev2_raw());
-    if !poly_velocity_enabled(lane_step) {
-        ui.push_id(("poly_velocity", layer_index(layer), lane, step), |ui| {
-            ui.add_enabled_ui(false, |ui| {
-                ui.add_sized(
-                    [POLY_CELL_WIDTH, ui.spacing().interact_size.y],
-                    egui::DragValue::new(&mut raw).custom_formatter(|_, _| String::new()),
-                );
-            });
-        });
-        return;
-    }
-    let response = ui
-        .push_id(("poly_velocity", layer_index(layer), lane, step), |ui| {
-            ui.add_sized(
-                [POLY_CELL_WIDTH, ui.spacing().interact_size.y],
-                egui::DragValue::new(&mut raw)
-                    .range(129..=255)
-                    .speed(0.5)
-                    .custom_formatter(|value, _| poly_velocity_label(value as u16))
-                    .custom_parser(parse_poly_velocity),
-            )
-        })
-        .inner;
-    *cell_editing |= response.has_focus() || response.dragged();
-    if response.changed() {
-        let value = PolyVelocity::from_rev2_raw(raw as u16);
-        patch.layer_mut(layer).sequence.poly.steps[step].lanes[lane].velocity = value;
-        engine.set_sequence(
-            LayerTarget::Explicit(layer),
-            SequenceUpdate::PolyVelocity {
-                step: step as u8,
-                lane: lane as u8,
-                value,
-            },
-        );
-    }
-}
-
-fn poly_velocity_enabled(step: PolyLaneStep) -> bool {
-    matches!(
-        step,
-        PolyLaneStep {
-            note: PolyNote::Note(_),
-            velocity: PolyVelocity::Velocity(_),
-        }
-    )
 }
 
 fn layer_index(layer: LayerId) -> usize {
@@ -824,176 +931,27 @@ fn parse_gated_value(text: &str) -> Option<f64> {
         .map(f64::from)
 }
 
-fn poly_note_label(raw: u16) -> String {
-    if raw >= 128 {
-        return "=".to_owned();
-    }
-    NoteNaming::Panel.name(i32::from(raw))
-}
-
-fn poly_event_raw(step: PolyLaneStep) -> u16 {
-    match (step.note, step.velocity) {
-        (_, PolyVelocity::Reset) => 130,
-        // Factory programs store a tie with the same velocity byte as a rest.
-        (PolyNote::Tie, _) => 128,
-        (_, PolyVelocity::Rest) => 129,
-        (PolyNote::Note(_), PolyVelocity::Velocity(_)) => step.note.rev2_raw(),
-    }
-}
-
-/// An unused track only marks the end of the sequence when every track of the
-/// step is unused.
-fn poly_event_label(raw: u16, ends_sequence: bool) -> String {
-    match raw {
-        128 => "=".to_owned(),
-        129 => "-".to_owned(),
-        130 if ends_sequence => "<".to_owned(),
-        130 => "·".to_owned(),
-        value => poly_note_label(value.min(127)),
-    }
-}
-
-fn parse_poly_event(text: &str) -> Option<f64> {
-    let text = text.trim();
-    if text == "-" || text.eq_ignore_ascii_case("rest") {
-        return Some(129.0);
-    }
-    if text == "<" || text.eq_ignore_ascii_case("reset") {
-        return Some(130.0);
-    }
-    parse_poly_note(text)
-}
-
-fn poly_lane_for_event(current: PolyLaneStep, raw: u16) -> PolyLaneStep {
-    match raw {
-        0..=127 => PolyLaneStep {
-            note: PolyNote::Note(raw as u8),
-            velocity: numeric_velocity_or_default(current.velocity),
-        },
-        128 => PolyLaneStep {
-            note: PolyNote::Tie,
-            velocity: numeric_velocity_or_default(current.velocity),
-        },
-        129 => PolyLaneStep {
-            velocity: PolyVelocity::Rest,
-            ..current
-        },
-        _ => PolyLaneStep {
-            velocity: PolyVelocity::Reset,
-            ..current
-        },
-    }
-}
-
-fn numeric_velocity_or_default(velocity: PolyVelocity) -> PolyVelocity {
-    match velocity {
-        PolyVelocity::Velocity(_) => velocity,
-        PolyVelocity::Reset | PolyVelocity::Rest => PolyVelocity::Velocity(127),
-    }
-}
-
-fn parse_poly_note(text: &str) -> Option<f64> {
-    let text = text.trim();
-    if text == "=" || text.eq_ignore_ascii_case("tie") {
-        return Some(128.0);
-    }
-    if let Ok(raw) = text.parse::<u8>() {
-        return (raw <= 127).then_some(f64::from(raw));
-    }
-
-    NoteNaming::Panel.parse(text).map(f64::from)
-}
-
-fn poly_velocity_label(raw: u16) -> String {
-    match raw {
-        0..=127 => "<".to_owned(),
-        128 => "-".to_owned(),
-        value => format!("{}", value.min(255) - 128),
-    }
-}
-
-fn parse_poly_velocity(text: &str) -> Option<f64> {
-    let text = text.trim();
-    text.parse::<u16>()
-        .ok()
-        .filter(|velocity| (1..=127).contains(velocity))
-        .map(|velocity| f64::from(velocity + 128))
-}
-
 #[cfg(test)]
 mod tests {
+    use synth_prophet::rev2::{ControlMessage, PolyLaneStep, PolyNote, PolyVelocity};
+
+    use crate::engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge};
+
     use super::*;
 
+    const SCREEN: egui::Vec2 = egui::vec2(1_000.0, 800.0);
+
     #[test]
-    fn dense_grid_labels_cover_minimum_maximum_and_special_values() {
+    fn gated_labels_and_parser_cover_the_special_values() {
         assert_eq!(gated_value_label(0), "0");
         assert_eq!(gated_value_label(125), "125");
         assert_eq!(gated_value_label(126), "<");
         assert_eq!(gated_value_label(127), "-");
-        assert_eq!(poly_note_label(0), "C0");
-        assert_eq!(poly_note_label(60), "C5");
-        assert_eq!(poly_note_label(127), "G10");
-        assert_eq!(poly_note_label(128), "=");
-        assert_eq!(poly_event_label(128, true), "=");
-        assert_eq!(poly_event_label(129, true), "-");
-        assert_eq!(poly_event_label(130, true), "<");
-        assert_eq!(poly_event_label(130, false), "·");
-        assert_eq!(poly_velocity_label(0), "<");
-        assert_eq!(poly_velocity_label(128), "-");
-        assert_eq!(poly_velocity_label(255), "127");
-        for label in [
-            gated_value_label(126),
-            gated_value_label(127),
-            poly_note_label(61),
-            poly_event_label(128, true),
-            poly_event_label(129, true),
-            poly_event_label(130, true),
-            poly_velocity_label(0),
-            poly_velocity_label(128),
-            poly_velocity_label(255),
-        ] {
-            assert!(label.is_ascii(), "non-ASCII sequencer label: {label:?}");
-        }
-    }
-
-    #[test]
-    fn text_parsers_accept_notes_velocities_and_ascii_special_events() {
         assert_eq!(parse_gated_value("0"), Some(0.0));
         assert_eq!(parse_gated_value("125"), Some(125.0));
         assert_eq!(parse_gated_value("<"), Some(126.0));
         assert_eq!(parse_gated_value("-"), Some(127.0));
         assert_eq!(parse_gated_value("128"), None);
-
-        assert_eq!(parse_poly_note("C0"), Some(0.0));
-        assert_eq!(parse_poly_note("C5"), Some(60.0));
-        assert_eq!(parse_poly_note("c#5"), Some(61.0));
-        assert_eq!(parse_poly_note("Db5"), Some(61.0));
-        assert_eq!(parse_poly_note("G10"), Some(127.0));
-        assert_eq!(parse_poly_note("127"), Some(127.0));
-        assert_eq!(parse_poly_note("128"), None);
-        assert_eq!(parse_poly_note("="), Some(128.0));
-        assert_eq!(parse_poly_note("tie"), Some(128.0));
-        assert_eq!(parse_poly_note("-"), None);
-        assert_eq!(parse_poly_note("G#10"), None);
-        assert_eq!(parse_poly_note("C-1"), None);
-
-        assert_eq!(parse_poly_event("C5"), Some(60.0));
-        assert_eq!(parse_poly_event("="), Some(128.0));
-        assert_eq!(parse_poly_event("-"), Some(129.0));
-        assert_eq!(parse_poly_event("rest"), Some(129.0));
-        assert_eq!(parse_poly_event("<"), Some(130.0));
-        assert_eq!(parse_poly_event("reset"), Some(130.0));
-        assert_eq!(parse_poly_event("129"), None);
-
-        assert_eq!(parse_poly_velocity("<"), None);
-        assert_eq!(parse_poly_velocity("reset"), None);
-        assert_eq!(parse_poly_velocity("-"), None);
-        assert_eq!(parse_poly_velocity("rest"), None);
-        assert_eq!(parse_poly_velocity("1"), Some(129.0));
-        assert_eq!(parse_poly_velocity("127"), Some(255.0));
-        assert_eq!(parse_poly_velocity("0"), None);
-        assert_eq!(parse_poly_velocity("128"), None);
-        assert_eq!(parse_poly_velocity("="), None);
     }
 
     #[test]
@@ -1025,31 +983,33 @@ mod tests {
     #[test]
     fn poly_grid_constructs_only_visible_columns_with_overscan() {
         let viewport = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(640.0, 400.0));
-        assert_eq!(poly_visible_step_range(viewport), 0..13);
+        assert_eq!(poly_visible_step_range(viewport, 64), 0..13);
+        assert_eq!(poly_visible_step_range(viewport, 5), 0..5);
 
         let viewport =
             egui::Rect::from_min_max(egui::pos2(1_000.0, 0.0), egui::pos2(1_640.0, 400.0));
-        assert_eq!(poly_visible_step_range(viewport), 17..33);
+        assert_eq!(poly_visible_step_range(viewport, 64), 17..33);
 
         let viewport =
             egui::Rect::from_min_max(egui::pos2(3_000.0, 0.0), egui::pos2(3_640.0, 400.0));
-        assert_eq!(poly_visible_step_range(viewport), 57..64);
+        assert_eq!(poly_visible_step_range(viewport, 64), 57..64);
     }
 
     #[test]
     fn playback_follow_keeps_every_position_in_the_virtualized_range() {
         for viewport_width in [320.0, 640.0, 1_200.0] {
             for step in 0..POLY_STEP_COUNT as u8 {
-                let offset = poly_follow_offset(step, viewport_width);
+                let offset = poly_follow_offset(step, viewport_width, 64);
                 let viewport = egui::Rect::from_min_max(
                     egui::pos2(offset, 0.0),
                     egui::pos2(offset + viewport_width, 400.0),
                 );
-                assert!(poly_visible_step_range(viewport).contains(&usize::from(step)));
+                assert!(poly_visible_step_range(viewport, 64).contains(&usize::from(step)));
             }
         }
-        assert_eq!(poly_follow_offset(0, 640.0), 0.0);
-        assert_eq!(poly_follow_offset(63, POLY_GRID_WIDTH * 2.0), 0.0);
+        assert_eq!(poly_follow_offset(0, 640.0, 64), 0.0);
+        assert_eq!(poly_follow_offset(63, poly_grid_width(64) * 2.0, 64), 0.0);
+        assert_eq!(poly_follow_offset(7, 640.0, 8), 0.0);
     }
 
     #[test]
@@ -1066,61 +1026,297 @@ mod tests {
     }
 
     #[test]
-    fn semantic_events_preserve_inactive_raw_fields_and_remove_edit_dependencies() {
+    fn selected_position_is_bracketed() {
         assert_eq!(position_header_label(0, false), "  01  ");
         assert_eq!(position_header_label(1, true), "[ 02 ]");
+    }
 
-        let note = PolyLaneStep {
-            note: PolyNote::Note(60),
-            velocity: PolyVelocity::Velocity(100),
-        };
-        assert_eq!(poly_event_raw(note), 60);
-        assert!(poly_velocity_enabled(note));
+    #[test]
+    fn typed_note_applies_on_enter() {
+        let mut editor = Editor::new();
+        editor.click_cell(0, 2, Field::Event);
+        editor.type_text("D5");
+        assert_eq!(editor.lane(0, 2), PolyLaneStep::default(), "not yet left");
+        editor.key(egui::Key::Enter);
 
-        let tie = PolyLaneStep {
-            note: PolyNote::Tie,
-            ..note
-        };
-        assert_eq!(poly_event_raw(tie), 128);
-        assert!(!poly_velocity_enabled(tie));
+        assert_eq!(editor.lane(0, 2), note(62, 127));
+        assert!(!editor.state.editing_cell());
+        assert_eq!(editor.sent_lanes(), [(2, 0, note(62, 127))]);
+    }
 
-        let rest = PolyLaneStep {
-            velocity: PolyVelocity::Rest,
-            ..note
-        };
-        assert_eq!(poly_event_raw(rest), 129);
-        assert!(!poly_velocity_enabled(rest));
-        assert_eq!(poly_lane_for_event(rest, 129), rest);
+    #[test]
+    fn leaving_a_cell_applies_it_and_a_note_without_octave_is_rejected() {
+        let mut editor = Editor::new();
+        editor.set_lane(0, 1, note(60, 90));
+        editor.click_cell(0, 0, Field::Event);
+        editor.type_text("E5");
+        editor.click_cell(0, 1, Field::Event);
+        assert_eq!(editor.lane(0, 0), note(64, 127));
 
-        let tie_reset = PolyLaneStep {
-            note: PolyNote::Tie,
-            velocity: PolyVelocity::Reset,
-        };
-        assert_eq!(poly_event_raw(tie_reset), 130);
-        assert!(!poly_velocity_enabled(tie_reset));
-        assert_eq!(poly_lane_for_event(tie_reset, 130), tie_reset);
+        editor.type_text("F");
+        editor.click_cell(0, 2, Field::Event);
+        assert_eq!(editor.lane(0, 1), note(60, 90));
+    }
 
+    #[test]
+    fn escape_discards_what_was_typed() {
+        let mut editor = Editor::new();
+        editor.click_cell(0, 0, Field::Event);
+        editor.type_text("E5");
+        editor.key(egui::Key::Escape);
+        editor.frame(Vec::new());
+
+        assert_eq!(editor.lane(0, 0), PolyLaneStep::default());
+        assert!(!editor.state.editing_cell());
+    }
+
+    #[test]
+    fn a_value_stays_with_its_cell_when_the_grid_scrolls_during_the_edit() {
+        let mut editor = Editor::new();
+        editor.click_cell(0, 8, Field::Event);
+        editor.type_text("D5");
+        editor.scroll(-3.0 * POLY_CELL_STRIDE);
+        assert!(editor.state.editing_cell(), "the cell is still in view");
+        editor.key(egui::Key::Enter);
+
+        assert_eq!(editor.lane(0, 8), note(62, 127));
+        assert_eq!(editor.sent_lanes(), [(8, 0, note(62, 127))]);
+    }
+
+    #[test]
+    fn a_value_is_applied_when_its_cell_scrolls_out_of_view() {
+        let mut editor = Editor::new();
+        editor.click_cell(0, 1, Field::Event);
+        editor.type_text("D5");
+        editor.scroll(-40.0 * POLY_CELL_STRIDE);
+
+        assert_eq!(editor.lane(0, 1), note(62, 127));
+        assert!(!editor.state.editing_cell());
+    }
+
+    #[test]
+    fn the_grid_holds_still_for_a_click_and_an_edit_while_playing() {
+        let mut editor = Editor::new();
+        editor.playing(0);
+        editor.frame(Vec::new());
+        let before = editor.rect(0, 3, Field::Event);
+
+        editor.pointer(before.center(), true);
+        editor.playing(40);
+        editor.frame(Vec::new());
+        editor.pointer(before.center(), false);
+        editor.frame(Vec::new());
+        assert!(editor.state.editing_cell(), "the click was lost");
+
+        editor.playing(50);
+        editor.frame(Vec::new());
+        editor.frame(Vec::new());
+        assert_eq!(editor.rect(0, 3, Field::Event), before);
+
+        editor.type_text("D5");
+        editor.key(egui::Key::Enter);
+        assert_eq!(editor.lane(0, 3), note(62, 127));
+    }
+
+    #[test]
+    fn up_and_down_apply_and_move_skipping_disabled_cells() {
+        let mut editor = Editor::new();
+        editor.click_cell(0, 0, Field::Event);
+        editor.type_text("D5");
+        editor.key(egui::Key::ArrowDown);
+        assert_eq!(editor.lane(0, 0), note(62, 127));
+
+        // The note enabled the velocity below it, which is now selected.
+        editor.type_text("80");
+        editor.key(egui::Key::ArrowDown);
+        assert_eq!(editor.lane(0, 0), note(62, 80));
+
+        // Lane 2 has no note, so its velocity is skipped.
+        editor.key(egui::Key::ArrowDown);
+        editor.type_text("E5");
+        editor.key(egui::Key::ArrowUp);
+        assert_eq!(editor.lane(2, 0), note(64, 127));
+        assert_eq!(editor.lane(1, 0), PolyLaneStep::default());
+
+        editor.type_text("F5");
+        editor.key(egui::Key::ArrowUp);
+        assert_eq!(editor.lane(1, 0), note(65, 127));
+    }
+
+    #[test]
+    fn up_from_the_top_cell_applies_it_and_keeps_it_selected() {
+        let mut editor = Editor::new();
+        editor.click_cell(0, 0, Field::Event);
+        editor.type_text("D5");
+        editor.key(egui::Key::ArrowUp);
+        assert_eq!(editor.lane(0, 0), note(62, 127));
+
+        editor.type_text("E5");
+        editor.key(egui::Key::Enter);
+        assert_eq!(editor.lane(0, 0), note(64, 127));
+    }
+
+    #[test]
+    fn delete_clears_the_selected_lane_at_once() {
+        for field in [Field::Event, Field::Velocity] {
+            let mut editor = Editor::new();
+            editor.set_lane(0, 0, note(62, 80));
+            editor.set_lane(1, 0, note(65, 80));
+            editor.click_cell(0, 0, field);
+            editor.key(egui::Key::Delete);
+
+            assert_eq!(editor.lane(0, 0), PolyLaneStep::default());
+            assert_eq!(editor.lane(1, 0), note(65, 80));
+            assert_eq!(editor.sent_lanes(), [(0, 0, PolyLaneStep::default())]);
+        }
+    }
+
+    #[test]
+    fn backspace_clears_every_lane_of_the_selected_step() {
+        for field in [Field::Event, Field::Velocity] {
+            let mut editor = Editor::new();
+            editor.set_lane(0, 0, note(62, 80));
+            editor.set_lane(1, 0, note(65, 80));
+            editor.set_lane(0, 1, note(67, 80));
+            editor.click_cell(1, 0, field);
+            editor.key(egui::Key::Backspace);
+
+            assert_eq!(editor.lane(0, 0), PolyLaneStep::default());
+            assert_eq!(editor.lane(1, 0), PolyLaneStep::default());
+            assert_eq!(editor.lane(0, 1), note(67, 80), "other steps stay");
+        }
+    }
+
+    #[test]
+    fn erase_keys_edit_the_text_while_typing_and_an_emptied_cell_clears() {
+        let mut editor = Editor::new();
+        editor.set_lane(0, 0, note(62, 80));
+        editor.click_cell(0, 0, Field::Event);
+        editor.type_text("E55");
+        editor.key(egui::Key::Backspace);
+        editor.key(egui::Key::Enter);
+        assert_eq!(editor.lane(0, 0), note(64, 80));
+
+        editor.click_cell(0, 0, Field::Event);
+        editor.type_text("F");
+        editor.key(egui::Key::Backspace);
+        editor.key(egui::Key::Backspace);
+        assert_eq!(editor.lane(0, 0), note(64, 80), "still being typed");
+        editor.click_cell(0, 1, Field::Event);
+        assert_eq!(editor.lane(0, 0), PolyLaneStep::default());
+    }
+
+    #[test]
+    fn only_the_steps_within_the_length_are_drawn() {
+        let mut editor = Editor::new();
+        editor.patch.layer_a.sequence.poly_length = 4;
+        POLY_CELL_RENDER_COUNT.with(|count| count.set(0));
+        editor.frame(Vec::new());
         assert_eq!(
-            poly_lane_for_event(tie_reset, 128),
-            PolyLaneStep {
-                note: PolyNote::Tie,
-                velocity: PolyVelocity::Velocity(127),
-            }
+            POLY_CELL_RENDER_COUNT.with(std::cell::Cell::get),
+            4 * POLY_LANE_COUNT * 2
         );
+    }
+
+    #[test]
+    fn sequencer_keys_are_removed_from_the_input() {
+        let events = vec![
+            key_event(egui::Key::Space),
+            egui::Event::Text(" ".into()),
+            key_event(egui::Key::ArrowLeft),
+            key_event(egui::Key::ArrowRight),
+            key_event(egui::Key::Backspace),
+            key_event(egui::Key::Enter),
+        ];
+        let mut input = egui::RawInput {
+            events: events.clone(),
+            ..Default::default()
+        };
         assert_eq!(
-            poly_lane_for_event(rest, 64),
-            PolyLaneStep {
-                note: PolyNote::Note(64),
-                velocity: PolyVelocity::Velocity(127),
-            }
+            take_sequencer_keys(&mut input, true, true, true),
+            [
+                SequencerKey::PlayStop,
+                SequencerKey::Previous,
+                SequencerKey::Next,
+                SequencerKey::ClearStep
+            ]
         );
+        assert_eq!(input.events, [key_event(egui::Key::Enter)]);
+
+        let mut input = egui::RawInput {
+            events: events.clone(),
+            ..Default::default()
+        };
+        assert!(take_sequencer_keys(&mut input, false, false, false).is_empty());
+        assert_eq!(input.events, events);
+    }
+
+    #[test]
+    fn backspace_without_a_cell_clears_the_step_at_position() {
+        let mut editor = Editor::new();
+        editor.set_lane(0, 0, note(62, 80));
+        editor.set_lane(0, 1, note(65, 80));
+        editor.set_lane(1, 1, note(67, 80));
+        editor.handle(SequencerKey::Next);
+        editor.handle(SequencerKey::ClearStep);
+
+        assert_eq!(editor.lane(0, 1), PolyLaneStep::default());
+        assert_eq!(editor.lane(1, 1), PolyLaneStep::default());
+        assert_eq!(editor.lane(0, 0), note(62, 80), "other steps stay");
+    }
+
+    #[test]
+    fn backspace_rests_the_gated_step_without_adding_a_loop_point() {
+        let mut editor = Editor::new();
+        let sequence = &mut editor.patch.layer_a.sequence;
+        sequence.sequencer_type = SequencerType::Gated;
+        for track in &mut sequence.gated.tracks {
+            track.steps[..2].fill(GatedStep::Value(9));
+        }
+        sequence.gated.tracks[3].steps[1] = GatedStep::Reset;
+        editor.handle(SequencerKey::Next);
+        editor.handle(SequencerKey::ClearStep);
+
+        let tracks = &editor.patch.layer_a.sequence.gated.tracks;
+        let steps = [0, 1, 2, 3].map(|track| tracks[track].steps[1]);
+        let rest = GatedStep::Rest;
+        assert_eq!(steps, [rest, rest, rest, GatedStep::Reset]);
+        assert_eq!(tracks[0].steps[0], GatedStep::Value(9));
+    }
+
+    #[test]
+    fn arrow_keys_move_position_within_the_length_and_space_toggles_playback() {
+        let mut editor = Editor::new();
+        editor.patch.layer_a.sequence.poly_length = 4;
+        editor.handle(SequencerKey::Previous);
         assert_eq!(
-            poly_lane_for_event(note, 129),
-            PolyLaneStep {
-                velocity: PolyVelocity::Rest,
-                ..note
-            }
+            position_and_count(&editor.state, &editor.patch, LayerId::A),
+            (3, 4)
         );
+        editor.handle(SequencerKey::Next);
+        assert_eq!(
+            position_and_count(&editor.state, &editor.patch, LayerId::A),
+            (0, 4)
+        );
+        editor.commands();
+
+        editor.handle(SequencerKey::PlayStop);
+        assert!(matches!(
+            editor.commands().as_slice(),
+            [ControlMessage::SetSequencerRunning { running: true, .. }]
+        ));
+    }
+
+    #[test]
+    fn moving_position_scrolls_the_grid_to_show_it() {
+        let mut editor = Editor::new();
+        editor.patch.layer_a.sequence.poly_length = 64;
+        editor.handle(SequencerKey::Previous);
+        for _ in 0..60 {
+            editor.frame(Vec::new());
+        }
+        let last = editor.rect(0, 63, Field::Event);
+        assert!(last.left() >= 0.0 && last.right() <= SCREEN.x, "{last:?}");
     }
 
     #[test]
@@ -1187,5 +1383,191 @@ mod tests {
         assert_eq!(patch.layer_a.sequence, expected);
         audio.control.drain(|_| commands += 1);
         assert_eq!(commands, 0, "drawing the grid must not emit edits");
+    }
+
+    /// The polyphonic editor of layer A, driven frame by frame.
+    struct Editor {
+        ctx: egui::Context,
+        state: SequencerViewState,
+        patch: Patch,
+        audio: SynthEngineAudio,
+        bridge: SynthEngineBridge,
+        playback: SequencerPlaybackStatus,
+        time: f64,
+    }
+
+    impl Editor {
+        fn new() -> Self {
+            let (audio, bridge) = crate::engine::create_synth_engine_bridge(1);
+            let mut patch = Patch::default();
+            patch.layer_a.sequence.poly_length = 64;
+            let mut editor = Self {
+                ctx: egui::Context::default(),
+                state: SequencerViewState::default(),
+                patch,
+                audio,
+                bridge,
+                playback: SequencerPlaybackStatus::default(),
+                time: 0.0,
+            };
+            editor.frame(Vec::new());
+            editor
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            // Far enough apart that two clicks never make a double click, and
+            // close enough that a press held over a frame is still a click.
+            self.time += 0.35;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let mut edit_layer = LayerId::A;
+            let layer_playback = LayerPlaybackStatus {
+                mode: synth_prophet::rev2::LayerMode::Normal,
+                edit_layer,
+                rendered_mask: 0b01,
+                degraded: false,
+            };
+            let _ = self.ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    show(
+                        ui,
+                        &mut self.state,
+                        &mut self.patch,
+                        &mut edit_layer,
+                        &self.bridge.control,
+                        layer_playback,
+                        [self.playback; 2],
+                    );
+                });
+            });
+        }
+
+        fn rect(&self, lane: usize, step: usize, field: Field) -> egui::Rect {
+            let cell = Cell {
+                layer: LayerId::A,
+                lane,
+                step,
+                field,
+            };
+            self.ctx.read_response(cell.id()).expect("cell drawn").rect
+        }
+
+        fn pointer(&mut self, pos: egui::Pos2, pressed: bool) {
+            self.frame(vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+        }
+
+        fn click_cell(&mut self, lane: usize, step: usize, field: Field) {
+            let center = self.rect(lane, step, field).center();
+            self.pointer(center, true);
+            self.pointer(center, false);
+            self.frame(Vec::new());
+        }
+
+        fn type_text(&mut self, text: &str) {
+            for character in text.chars() {
+                self.frame(vec![egui::Event::Text(character.to_string())]);
+            }
+        }
+
+        fn key(&mut self, key: egui::Key) {
+            self.frame(vec![key_event(key)]);
+            self.frame(Vec::new());
+        }
+
+        /// Scrolls the grid sideways with the pointer over it.
+        fn scroll(&mut self, points: f32) {
+            let over_grid = self.rect(5, 12, Field::Velocity).center();
+            self.frame(vec![
+                egui::Event::PointerMoved(over_grid),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(points, 0.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]);
+            for _ in 0..10 {
+                self.frame(Vec::new());
+            }
+        }
+
+        fn playing(&mut self, step: u8) {
+            self.playback = SequencerPlaybackStatus {
+                running: true,
+                active_step: Some(step),
+            };
+        }
+
+        fn handle(&mut self, key: SequencerKey) {
+            self.state.handle_key(
+                key,
+                &mut self.patch,
+                LayerId::A,
+                &self.bridge.control,
+                self.playback,
+            );
+        }
+
+        fn lane(&self, lane: usize, step: usize) -> PolyLaneStep {
+            self.patch.layer_a.sequence.poly.steps[step].lanes[lane]
+        }
+
+        fn set_lane(&mut self, lane: usize, step: usize, value: PolyLaneStep) {
+            self.patch.layer_a.sequence.poly.steps[step].lanes[lane] = value;
+            self.frame(Vec::new());
+        }
+
+        fn commands(&mut self) -> Vec<ControlMessage> {
+            let mut commands = Vec::new();
+            self.audio.control.drain(|command| {
+                if let AudioCommand::Control(message) = command {
+                    commands.push(message);
+                }
+            });
+            commands
+        }
+
+        /// Lane steps sent to the engine since the last call.
+        fn sent_lanes(&mut self) -> Vec<(u8, u8, PolyLaneStep)> {
+            self.commands()
+                .into_iter()
+                .filter_map(|message| match message {
+                    ControlMessage::SetSequence {
+                        update: SequenceUpdate::PolyLaneStep { step, lane, value },
+                        ..
+                    } => Some((step, lane, value)),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    fn key_event(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn note(note: u8, velocity: u8) -> PolyLaneStep {
+        PolyLaneStep {
+            note: PolyNote::Note(note),
+            velocity: PolyVelocity::Velocity(velocity),
+        }
     }
 }

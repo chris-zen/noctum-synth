@@ -159,6 +159,7 @@ fn configure_gated_payload(layer: &mut synth_prophet::rev2::LayerPatch, slew: bo
 
 fn configure_poly(layer: &mut synth_prophet::rev2::LayerPatch, lanes: usize) {
     layer.sequence.sequencer_type = SequencerType::Polyphonic;
+    layer.sequence.poly_length = 64;
     for step in 0..64 {
         for lane in 0..lanes {
             layer.sequence.poly.steps[step].lanes[lane] = PolyLaneStep {

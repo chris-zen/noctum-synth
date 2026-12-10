@@ -5,7 +5,8 @@ use heapless::{Deque, Vec};
 use synth_core::math::F32;
 
 use crate::rev2::sequencer::model::{
-    PolyLaneStep, PolyNote, PolyStep, PolyVelocity, SequencerRecordCommand,
+    DEFAULT_POLY_LENGTH, POLY_STEP_COUNT, PolyLaneStep, PolyNote, PolyStep, PolyVelocity,
+    SequencerRecordCommand,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,6 +25,8 @@ pub(crate) enum RecorderEvent {
 pub(crate) struct StepRecorder {
     recording: bool,
     cursor: u8,
+    /// The sequence length the cursor wraps within.
+    length: u8,
     physical_held: [u64; 2],
     chord: Vec<RecordedNote, 6>,
     overflow_latched: bool,
@@ -35,6 +38,7 @@ impl Default for StepRecorder {
         Self {
             recording: false,
             cursor: 0,
+            length: DEFAULT_POLY_LENGTH,
             physical_held: [0; 2],
             chord: Vec::new(),
             overflow_latched: false,
@@ -46,6 +50,14 @@ impl Default for StepRecorder {
 impl StepRecorder {
     pub(crate) const fn is_recording(&self) -> bool {
         self.recording
+    }
+
+    pub(crate) fn set_length(&mut self, length: u8) {
+        self.length = length.clamp(1, POLY_STEP_COUNT as u8);
+        if self.cursor >= self.length {
+            self.cursor = self.length - 1;
+            self.status();
+        }
     }
 
     pub(crate) fn command(&mut self, command: SequencerRecordCommand) {
@@ -67,26 +79,15 @@ impl StepRecorder {
                 });
             }
             SequencerRecordCommand::SetCursor(cursor) => {
-                self.cursor = cursor.min(63);
+                self.cursor = cursor.min(self.length - 1);
                 self.cancel_pending();
                 self.status();
             }
             SequencerRecordCommand::MoveCursor(delta) => {
-                self.cursor = (i16::from(self.cursor) + i16::from(delta)).rem_euclid(64) as u8;
+                let next = i16::from(self.cursor) + i16::from(delta);
+                self.cursor = next.rem_euclid(i16::from(self.length)) as u8;
                 self.cancel_pending();
                 self.status();
-            }
-            SequencerRecordCommand::InsertRest => {
-                self.write_step(rest_step(), true);
-            }
-            SequencerRecordCommand::InsertTie => {
-                self.write_step(tie_step(), true);
-            }
-            SequencerRecordCommand::InsertReset => {
-                self.write_step(PolyStep::default(), true);
-            }
-            SequencerRecordCommand::ClearStep => {
-                self.write_step(rest_step(), false);
             }
         }
     }
@@ -125,7 +126,7 @@ impl StepRecorder {
                     velocity: PolyVelocity::Velocity(recorded.velocity),
                 };
             }
-            self.write_step(step, true);
+            self.write_step(step);
             self.cancel_pending();
         }
     }
@@ -140,12 +141,10 @@ impl StepRecorder {
         self.events.pop_front()
     }
 
-    fn write_step(&mut self, value: PolyStep, advance: bool) {
+    fn write_step(&mut self, value: PolyStep) {
         let step = self.cursor;
         self.push(RecorderEvent::StepChanged { step, value });
-        if advance {
-            self.cursor = (self.cursor + 1) % 64;
-        }
+        self.cursor = (self.cursor + 1) % self.length;
         self.status();
     }
 
@@ -179,19 +178,11 @@ impl StepRecorder {
     }
 }
 
+/// A step whose only event is a rest on track 1, as the Rev2 stores one.
 fn rest_step() -> PolyStep {
-    track_one_step(PolyNote::Note(60))
-}
-
-fn tie_step() -> PolyStep {
-    track_one_step(PolyNote::Tie)
-}
-
-/// A step whose only event is on track 1, as the Rev2 stores rests and ties.
-fn track_one_step(note: PolyNote) -> PolyStep {
     let mut step = PolyStep::default();
     step.lanes[0] = PolyLaneStep {
-        note,
+        note: PolyNote::Note(60),
         velocity: PolyVelocity::Rest,
     };
     step
@@ -265,6 +256,7 @@ mod tests {
                 .iter()
                 .any(|event| matches!(event, RecorderEvent::StepChanged { .. }))
         );
+        recorder.set_length(64);
         recorder.command(SequencerRecordCommand::SetCursor(63));
         recorder.command(SequencerRecordCommand::MoveCursor(1));
         assert!(
@@ -275,25 +267,32 @@ mod tests {
     }
 
     #[test]
-    fn deliberate_edits_have_distinct_reset_tie_and_clear_encodings() {
+    fn recording_wraps_within_the_length() {
         let mut recorder = StepRecorder::default();
-        recorder.command(SequencerRecordCommand::InsertTie);
-        recorder.command(SequencerRecordCommand::InsertReset);
-        recorder.command(SequencerRecordCommand::ClearStep);
+        recorder.set_length(3);
+        recorder.command(SequencerRecordCommand::Start);
+        recorder.command(SequencerRecordCommand::SetCursor(9));
+        drain(&mut recorder);
+        recorder.note_on(60, 1.0);
+        recorder.note_off(60);
         let events = drain(&mut recorder);
-        let changed: heapless::Vec<_, 3> = events
-            .iter()
-            .filter_map(|event| match event {
-                RecorderEvent::StepChanged { step, value } => Some((*step, *value)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(changed[0].1.lanes[0].note, PolyNote::Tie);
-        assert_eq!(changed[0].1.lanes[0].velocity, PolyVelocity::Rest);
-        assert_eq!(changed[0].1.lanes[1].velocity, PolyVelocity::Reset);
-        assert_eq!(changed[1].1.lanes[0].velocity, PolyVelocity::Reset);
-        assert_eq!(changed[2].0, 2);
-        assert_eq!(changed[2].1.lanes[0].velocity, PolyVelocity::Rest);
+        assert!(matches!(
+            events[0],
+            RecorderEvent::StepChanged { step: 2, .. }
+        ));
+        assert!(matches!(events[1], RecorderEvent::Status { cursor: 0, .. }));
+    }
+
+    #[test]
+    fn shortening_the_length_pulls_the_cursor_inside_it() {
+        let mut recorder = StepRecorder::default();
+        recorder.command(SequencerRecordCommand::SetCursor(9));
+        drain(&mut recorder);
+        recorder.set_length(4);
+        assert!(matches!(
+            drain(&mut recorder).as_slice(),
+            [RecorderEvent::Status { cursor: 3, .. }]
+        ));
     }
 
     #[test]
@@ -331,7 +330,7 @@ mod tests {
                 }),
             }
             assert!(recorder.chord.len() <= 6);
-            assert!(recorder.cursor < 64);
+            assert!(recorder.cursor < recorder.length);
             while recorder.pop_event().is_some() {}
         }
     }

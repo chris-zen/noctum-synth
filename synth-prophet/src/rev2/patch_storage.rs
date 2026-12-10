@@ -15,18 +15,19 @@ use crate::rev2::{
 pub const PATCH_RECORD_SIZE: usize = 3072;
 
 const MAGIC: [u8; 4] = *b"ASPG";
-const VERSION: u8 = 3;
+const VERSION: u8 = 4;
 const HEADER_LEN: usize = 12;
 /// Parameter order written by this build.
 const PARAM_IDS: &[ParamId] = &PARAM_IDS_V3;
 const PARAM_COUNT: usize = PARAM_IDS.len();
 const SEQUENCE_PAYLOAD_LEN: usize =
     GATED_TRACK_COUNT * (1 + GATED_STEP_COUNT) + POLY_STEP_COUNT * POLY_LANE_COUNT * 2;
-const LAYER_PAYLOAD_LEN: usize = layer_payload_len(PARAM_COUNT);
-const PAYLOAD_LEN: usize = payload_len(PARAM_COUNT);
+const LAYER_PAYLOAD_LEN: usize = layer_payload_len(VERSION, PARAM_COUNT);
+const PAYLOAD_LEN: usize = payload_len(VERSION, PARAM_COUNT);
 
-/// Bytes one layer takes in a record that stores `param_count` parameters.
-const fn layer_payload_len(param_count: usize) -> usize {
+/// Bytes one layer takes in a record of `version` that stores `param_count`
+/// parameters. Version 4 added the polyphonic sequence length.
+const fn layer_payload_len(version: u8, param_count: usize) -> usize {
     param_count * 2
         + MOD_MATRIX_FREE_SLOT_COUNT * 5
         + DedicatedModSource::COUNT * 4
@@ -35,10 +36,11 @@ const fn layer_payload_len(param_count: usize) -> usize {
         + 1
         + CHORD_MEMORY_CAPACITY
         + SEQUENCE_PAYLOAD_LEN
+        + if version >= 4 { 2 } else { 0 }
 }
 
-const fn payload_len(param_count: usize) -> usize {
-    2 + layer_payload_len(param_count) * 2
+const fn payload_len(version: u8, param_count: usize) -> usize {
+    2 + layer_payload_len(version, param_count) * 2
 }
 
 /// Parameter order of a record version, or `None` for a version this build
@@ -51,7 +53,7 @@ const fn payload_len(param_count: usize) -> usize {
 /// lack keep their defaults.
 const fn param_ids(version: u8) -> Option<&'static [ParamId]> {
     match version {
-        2 | 3 => Some(&PARAM_IDS_V3),
+        2..=4 => Some(&PARAM_IDS_V3),
         _ => None,
     }
 }
@@ -119,7 +121,7 @@ impl PatchRecord {
         if usize::from(input[5]) != ids.len() {
             return Err(PatchRecordError::CodecDrift);
         }
-        let expected_len = payload_len(ids.len());
+        let expected_len = payload_len(version, ids.len());
         let payload_len = usize::from(u16::from_le_bytes([input[6], input[7]]));
         if payload_len != expected_len || HEADER_LEN + payload_len > PATCH_RECORD_SIZE {
             return Err(PatchRecordError::InvalidLength);
@@ -232,6 +234,8 @@ fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), Patch
             cursor.u8(lane.velocity.rev2_raw() as u8);
         }
     }
+    cursor.u8(patch.sequence.poly_length);
+    cursor.u8(patch.sequence.gated_length);
     if cursor.position() - start != LAYER_PAYLOAD_LEN {
         return Err(PatchRecordError::CodecDrift);
     }
@@ -310,7 +314,25 @@ fn decode_layer(
             lane.velocity = PolyVelocity::from_rev2_raw(u16::from(cursor.u8()?));
         }
     }
-    if cursor.position() - start != layer_payload_len(ids.len()) {
+    patch.sequence.poly_length = if version >= 4 {
+        let length = cursor.u8()?;
+        if length == 0 || usize::from(length) > POLY_STEP_COUNT {
+            return Err(PatchRecordError::InvalidPayload);
+        }
+        length
+    } else {
+        patch.sequence.poly.implied_length()
+    };
+    patch.sequence.gated_length = if version >= 4 {
+        let length = cursor.u8()?;
+        if length == 0 || usize::from(length) > GATED_STEP_COUNT {
+            return Err(PatchRecordError::InvalidPayload);
+        }
+        length
+    } else {
+        patch.sequence.gated.implied_length()
+    };
+    if cursor.position() - start != layer_payload_len(version, ids.len()) {
         return Err(PatchRecordError::InvalidLength);
     }
     Ok(patch)
@@ -661,11 +683,30 @@ mod tests {
         old_patch.layer_a.osc2.shape_mod = 1.0;
         let mut record = [0; PATCH_RECORD_SIZE];
         PatchRecord::encode(&old_patch, &mut record).unwrap();
-        record[4] = 2;
+        downgrade(&mut record, 2);
 
         let decoded = PatchRecord::decode(&record).unwrap();
         assert_close(0.5, decoded.layer_a.osc1.shape_mod);
         assert_close(0.99, decoded.layer_a.osc2.shape_mod);
+    }
+
+    #[test]
+    fn version_3_record_takes_the_sequence_length_from_its_steps() {
+        let mut old_patch = Patch::default();
+        for step in &mut old_patch.layer_b.sequence.poly.steps[..5] {
+            step.lanes[0].velocity = PolyVelocity::Rest;
+        }
+        let mut record = [0; PATCH_RECORD_SIZE];
+        PatchRecord::encode(&old_patch, &mut record).unwrap();
+        downgrade(&mut record, 3);
+
+        let decoded = PatchRecord::decode(&record).unwrap();
+        assert_eq!(decoded.layer_a.sequence.poly_length, 16);
+        assert_eq!(decoded.layer_b.sequence.poly_length, 5);
+        assert_eq!(
+            decoded.layer_b.sequence.poly,
+            old_patch.layer_b.sequence.poly
+        );
     }
 
     #[test]
@@ -686,6 +727,9 @@ mod tests {
         patch.layer_a.sequence.gated_mode = crate::rev2::GatedSequencerMode::KeyStep;
         patch.layer_a.sequence.gated.tracks[1].destination = crate::rev2::GatedDestination::Slew;
         patch.layer_a.sequence.gated.tracks[0].steps[15] = crate::rev2::GatedStep::Rest;
+        patch.layer_a.sequence.poly_length = 12;
+        patch.layer_b.sequence.poly_length = 64;
+        patch.layer_a.sequence.gated_length = 5;
         patch.layer_a.sequence.poly.steps[63].lanes[5] = crate::rev2::PolyLaneStep {
             note: crate::rev2::PolyNote::Tie,
             velocity: crate::rev2::PolyVelocity::Velocity(127),
@@ -822,5 +866,22 @@ mod tests {
     #[test]
     fn crc32_matches_standard_vector() {
         assert_eq!(crc32(b"123456789"), 0xcbf4_3926);
+    }
+
+    /// Rewrites a current record as an older `version`, which stored no
+    /// sequence length.
+    fn downgrade(record: &mut [u8; PATCH_RECORD_SIZE], version: u8) {
+        let layer_len = layer_payload_len(version, PARAM_COUNT);
+        let first = HEADER_LEN + 2;
+        record.copy_within(
+            first + LAYER_PAYLOAD_LEN..first + LAYER_PAYLOAD_LEN + layer_len,
+            first + layer_len,
+        );
+        let len = payload_len(version, PARAM_COUNT);
+        record[HEADER_LEN + len..HEADER_LEN + PAYLOAD_LEN].fill(0xff);
+        record[4] = version;
+        record[6..8].copy_from_slice(&(len as u16).to_le_bytes());
+        let checksum = crc32(&record[HEADER_LEN..HEADER_LEN + len]);
+        record[8..12].copy_from_slice(&checksum.to_le_bytes());
     }
 }

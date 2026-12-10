@@ -60,7 +60,9 @@ impl GatedPlaybackData {
             | SequenceUpdate::GatedMode(_)
             | SequenceUpdate::PolyNote { .. }
             | SequenceUpdate::PolyVelocity { .. }
-            | SequenceUpdate::PolyLaneStep { .. } => false,
+            | SequenceUpdate::PolyLaneStep { .. }
+            | SequenceUpdate::PolyLength(_)
+            | SequenceUpdate::GatedLength(_) => false,
         }
     }
 
@@ -94,6 +96,7 @@ pub(crate) struct GatedSequencer {
     selected: bool,
     clock: StepClock,
     positions: [u8; 4],
+    length: u8,
     raw_values: [u8; 4],
     targets: [f32; 4],
     outputs: [f32; 4],
@@ -112,6 +115,7 @@ impl GatedSequencer {
             selected: false,
             clock: StepClock::new(sample_rate),
             positions: [0; 4],
+            length: GATED_STEP_COUNT as u8,
             raw_values: [0; 4],
             targets: [0.0; 4],
             outputs: [0.0; 4],
@@ -126,6 +130,7 @@ impl GatedSequencer {
     pub(crate) fn apply_sequence(&mut self, sequence: &LayerSequence) {
         self.playback = GatedPlaybackData::compile(&sequence.gated);
         self.gated_mode = sequence.gated_mode;
+        self.length = sequence.gated_length.clamp(1, GATED_STEP_COUNT as u8);
         self.selected = sequence.sequencer_type == SequencerType::Gated;
         self.last_step = None;
         self.refresh_slew_coefficients();
@@ -150,9 +155,13 @@ impl GatedSequencer {
                     self.snap_unslewed_outputs();
                 }
             }
+            SequenceUpdate::GatedLength(value) => {
+                self.length = value.clamp(1, GATED_STEP_COUNT as u8);
+            }
             SequenceUpdate::PolyNote { .. }
             | SequenceUpdate::PolyVelocity { .. }
-            | SequenceUpdate::PolyLaneStep { .. } => {}
+            | SequenceUpdate::PolyLaneStep { .. }
+            | SequenceUpdate::PolyLength(_) => {}
         }
         if !self.selected {
             self.deactivate();
@@ -247,7 +256,10 @@ impl GatedSequencer {
     fn advance_tracks(&mut self) -> bool {
         let mut track_one_gate = true;
         for track_index in 0..4 {
-            let mut position = usize::from(self.positions[track_index]).min(15);
+            let mut position = usize::from(self.positions[track_index]);
+            if position >= usize::from(self.length) {
+                position = 0;
+            }
             let mut step = self.playback.steps[track_index][position];
             if step == GATED_RESET {
                 position = 0;
@@ -279,7 +291,7 @@ impl GatedSequencer {
             if track_index == 0 {
                 self.last_step = Some(position as u8);
             }
-            self.positions[track_index] = ((position + 1) % 16) as u8;
+            self.positions[track_index] = ((position + 1) % usize::from(self.length)) as u8;
         }
         self.refresh_slew_coefficients();
         track_one_gate
@@ -350,6 +362,32 @@ impl GatedSequencer {
 mod tests {
     use super::*;
     use crate::rev2::{patch::ModDestination, sequencer::model::GatedStep};
+
+    #[test]
+    fn tracks_loop_at_the_length_also_when_it_shortens_while_running() {
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            gated_mode: GatedSequencerMode::KeyStep,
+            gated_length: 3,
+            ..Default::default()
+        };
+        for (step, value) in sequence.gated.tracks[0].steps.iter_mut().enumerate() {
+            *value = GatedStep::Value(step as u8);
+        }
+        let mut engine = GatedSequencer::new(48_000.0);
+        engine.apply_sequence(&sequence);
+        let play = |engine: &mut GatedSequencer| {
+            engine.note_on(false);
+            engine.last_step()
+        };
+
+        let steps = [(); 4].map(|()| play(&mut engine));
+        assert_eq!(steps, [Some(0), Some(1), Some(2), Some(0)]);
+
+        engine.apply_update(SequenceUpdate::GatedLength(1));
+        assert_eq!(play(&mut engine), Some(0));
+        assert_eq!(play(&mut engine), Some(0));
+    }
 
     #[test]
     fn compiled_runtime_has_bounded_footprint() {

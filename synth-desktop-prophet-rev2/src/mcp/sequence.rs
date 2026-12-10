@@ -104,6 +104,8 @@ impl SequenceEdit {
         match self {
             Self::Poly(poly) => {
                 next.poly = **poly;
+                // Every step given holds something, a rest included.
+                next.poly_length = next.poly.implied_length();
                 next.sequencer_type = SequencerType::Polyphonic;
             }
             Self::Gated { mode, tracks } => {
@@ -113,6 +115,7 @@ impl SequenceEdit {
                 if let Some(mode) = mode {
                     next.gated_mode = *mode;
                 }
+                next.gated_length = next.gated.implied_length();
                 next.sequencer_type = SequencerType::Gated;
             }
             Self::ClearPoly => next.poly = PolySequence::default(),
@@ -157,7 +160,7 @@ pub fn parse_gated_mode(text: &str) -> Result<GatedSequencerMode, String> {
 
 /// Musical JSON view of both sequencers of a layer.
 pub fn sequence_json(sequence: &LayerSequence) -> Value {
-    let poly_length = poly_length(&sequence.poly);
+    let poly_length = usize::from(sequence.poly_length);
     let poly_steps: Vec<Value> = sequence.poly.steps[..poly_length]
         .iter()
         .map(poly_step_json)
@@ -167,7 +170,7 @@ pub fn sequence_json(sequence: &LayerSequence) -> Value {
         .tracks
         .iter()
         .enumerate()
-        .map(|(index, track)| gated_track_json(index, track))
+        .map(|(index, track)| gated_track_json(index, track, sequence.gated_length))
         .collect();
     json!({
         "active": match sequence.sequencer_type {
@@ -176,6 +179,7 @@ pub fn sequence_json(sequence: &LayerSequence) -> Value {
         },
         "polyphonic": { "length": poly_length, "steps": poly_steps },
         "gated": {
+            "length": sequence.gated_length,
             "mode": ParamId::Sequencer(SequencerParam::GatedMode)
                 .spec()
                 .choice_label(sequence.gated_mode.index()),
@@ -223,6 +227,12 @@ pub fn sequence_updates(old: &LayerSequence, new: &LayerSequence) -> Vec<Sequenc
                 });
             }
         }
+    }
+    if old.poly_length != new.poly_length {
+        updates.push(SequenceUpdate::PolyLength(new.poly_length));
+    }
+    if old.gated_length != new.gated_length {
+        updates.push(SequenceUpdate::GatedLength(new.gated_length));
     }
     updates
 }
@@ -325,13 +335,6 @@ fn parse_gated_destination(text: &str) -> Result<GatedDestination, String> {
     }
 }
 
-fn poly_length(poly: &PolySequence) -> usize {
-    poly.steps
-        .iter()
-        .position(|step| step.is_reset())
-        .unwrap_or(POLY_STEP_COUNT)
-}
-
 fn poly_step_json(step: &PolyStep) -> Value {
     let notes: Vec<Value> = step
         .lanes
@@ -356,12 +359,13 @@ fn poly_step_json(step: &PolyStep) -> Value {
     }
 }
 
-fn gated_track_json(index: usize, track: &GatedTrack) -> Value {
+fn gated_track_json(index: usize, track: &GatedTrack, sequence_length: u8) -> Value {
     let length = track
         .steps
         .iter()
         .position(|step| *step == GatedStep::Reset)
-        .unwrap_or(GATED_STEP_COUNT);
+        .unwrap_or(GATED_STEP_COUNT)
+        .min(usize::from(sequence_length));
     let steps: Vec<Value> = track.steps[..length]
         .iter()
         .map(|step| match step {
@@ -480,7 +484,12 @@ mod tests {
 
         let updates = sequence_updates(&old, &new);
         assert_eq!(updates[0], SequenceUpdate::Type(SequencerType::Polyphonic));
-        assert_eq!(updates.len(), 3, "type plus two changed lanes: {updates:?}");
+        assert_eq!(
+            updates.len(),
+            4,
+            "type, two changed lanes and the length: {updates:?}"
+        );
+        assert_eq!(updates[3], SequenceUpdate::PolyLength(1));
         let mut replayed = old;
         for update in updates {
             replayed.apply(update);
@@ -491,18 +500,16 @@ mod tests {
 
     #[test]
     fn json_view_reads_back_what_was_written() {
-        let sequence = LayerSequence {
-            poly: build_poly(&[
-                step(&["E2"], Some(80)),
-                PolyStepInput {
-                    tie: true,
-                    ..Default::default()
-                },
-                PolyStepInput::default(),
-            ])
-            .unwrap(),
-            ..LayerSequence::default()
-        };
+        let poly = build_poly(&[
+            step(&["E2"], Some(80)),
+            PolyStepInput {
+                tie: true,
+                ..Default::default()
+            },
+            PolyStepInput::default(),
+        ])
+        .unwrap();
+        let sequence = SequenceEdit::Poly(Box::new(poly)).apply(&LayerSequence::default());
         let view = sequence_json(&sequence);
         assert_eq!(view["active"], "polyphonic");
         assert_eq!(view["polyphonic"]["length"], 3);

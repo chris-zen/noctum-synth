@@ -17,8 +17,9 @@ use synth_prophet::{
     program::ProgramData,
     prophet_08::midi as p08,
     rev2::{
-        AmpParam, GlobalParam, LayerId, LayerMode, LayerTarget, ModDestination, ModRoute,
-        ModSource, ModulationParam, ParamId, Patch, SequenceClear, SequenceUpdate, midi as rev2,
+        AmpParam, GlobalParam, LayerId, LayerMode, LayerSequence, LayerTarget, ModDestination,
+        ModRoute, ModSource, ModulationParam, ParamId, Patch, SequenceClear, SequenceUpdate,
+        midi as rev2,
     },
 };
 
@@ -171,16 +172,31 @@ impl MidiOutputHandle {
 
     pub fn send_sequence(&self, layer: LayerId, update: SequenceUpdate) {
         let mut state = self.port.lock();
+        let updates = match state.ext.desired_patch.as_mut() {
+            Some(patch) => apply_for_device(&mut patch.layer_mut(layer).sequence, update),
+            None => vec![update],
+        };
+        for update in updates {
+            let mut messages = [[0_u8; 3]; 8];
+            let mut len = 0;
+            state.ext.encoder.sequence(0, layer, update, |message| {
+                messages[len] = message;
+                len += 1;
+            });
+            send_messages(&mut state, &messages[..len]);
+        }
+    }
+
+    /// Records a sequencer edit the device already has.
+    pub fn cache_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
+        let mut state = self.port.lock();
+        let layer = match target {
+            LayerTarget::Edit => state.ext.selected_layer,
+            LayerTarget::Explicit(layer) => layer,
+        };
         if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.layer_mut(layer).sequence.apply(update);
         }
-        let mut messages = [[0_u8; 3]; 8];
-        let mut len = 0;
-        state.ext.encoder.sequence(0, layer, update, |message| {
-            messages[len] = message;
-            len += 1;
-        });
-        send_messages(&mut state, &messages[..len]);
     }
 
     pub fn clear_sequence(&self, layer: LayerId, section: SequenceClear) {
@@ -469,6 +485,57 @@ fn handle_message(
     if flags.control() && flags.accepts_channel(message) {
         handle_midi_control(message, control, decoder);
     }
+}
+
+/// Applies `update` to the cached sequence and returns what to tell the device.
+/// A step or length edit can move the end of a sequence as the Rev2 stores it,
+/// so it becomes every step whose Rev2 form changed.
+fn apply_for_device(sequence: &mut LayerSequence, update: SequenceUpdate) -> Vec<SequenceUpdate> {
+    let before = sequence.rev2_poly();
+    let gated_before = sequence.rev2_gated();
+    sequence.apply(update);
+    if matches!(
+        update,
+        SequenceUpdate::GatedStep { .. } | SequenceUpdate::GatedLength(_)
+    ) {
+        let gated = sequence.rev2_gated();
+        let mut changes = Vec::new();
+        for (track, (old, new)) in gated_before.tracks.iter().zip(&gated.tracks).enumerate() {
+            for (step, (old, new)) in old.steps.iter().zip(&new.steps).enumerate() {
+                if old != new {
+                    changes.push(SequenceUpdate::GatedStep {
+                        track: track as u8,
+                        step: step as u8,
+                        value: *new,
+                    });
+                }
+            }
+        }
+        return changes;
+    }
+    if !matches!(
+        update,
+        SequenceUpdate::PolyNote { .. }
+            | SequenceUpdate::PolyVelocity { .. }
+            | SequenceUpdate::PolyLaneStep { .. }
+            | SequenceUpdate::PolyLength(_)
+    ) {
+        return vec![update];
+    }
+    let after = sequence.rev2_poly();
+    let mut changes = Vec::new();
+    for (step, (old, new)) in before.steps.iter().zip(&after.steps).enumerate() {
+        for (lane, (old, new)) in old.lanes.iter().zip(&new.lanes).enumerate() {
+            if old != new {
+                changes.push(SequenceUpdate::PolyLaneStep {
+                    step: step as u8,
+                    lane: lane as u8,
+                    value: *new,
+                });
+            }
+        }
+    }
+    changes
 }
 
 fn resend_desired_patch(state: &mut OutputState) -> bool {
@@ -793,8 +860,72 @@ mod tests {
     use super::*;
     use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
     use synth_prophet::rev2::{
-        ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, SequenceUpdate,
+        ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, PolyLaneStep, PolyNote,
+        PolyVelocity, SequenceUpdate,
     };
+
+    #[test]
+    fn gated_length_reaches_the_device_as_reset_steps() {
+        let mut sequence = LayerSequence::default();
+        for track in &mut sequence.gated.tracks {
+            track.steps.fill(synth_prophet::rev2::GatedStep::Rest);
+        }
+        let step = |track, step, value| SequenceUpdate::GatedStep { track, step, value };
+
+        let sent = apply_for_device(&mut sequence, SequenceUpdate::GatedLength(8));
+        let resets =
+            [0, 1, 2, 3].map(|track| step(track, 8, synth_prophet::rev2::GatedStep::Reset));
+        assert_eq!(sent, resets);
+
+        let value = synth_prophet::rev2::GatedStep::Value(5);
+        assert!(apply_for_device(&mut sequence, step(0, 8, value)).is_empty());
+        let sent = apply_for_device(&mut sequence, SequenceUpdate::GatedLength(16));
+        assert_eq!(sent[0], step(0, 8, value));
+        assert_eq!(sent.len(), 4);
+    }
+
+    #[test]
+    fn live_edits_keep_the_device_sequence_ending_at_the_length() {
+        let rest = PolyLaneStep {
+            note: PolyNote::Note(60),
+            velocity: PolyVelocity::Rest,
+        };
+        let note = PolyLaneStep {
+            note: PolyNote::Note(64),
+            velocity: PolyVelocity::Velocity(100),
+        };
+        let mut sequence = LayerSequence {
+            poly_length: 3,
+            ..LayerSequence::default()
+        };
+        sequence.poly.steps[3].lanes[0] = note;
+        let changed = |step, lane, value| SequenceUpdate::PolyLaneStep { step, lane, value };
+
+        // The first note: the empty steps around it become rests and step 4,
+        // past the length, is sent empty.
+        let sent = apply_for_device(&mut sequence, changed(1, 0, note));
+        let end = PolyLaneStep {
+            velocity: PolyVelocity::Reset,
+            ..note
+        };
+        assert_eq!(
+            sent,
+            [
+                changed(0, 0, rest),
+                changed(1, 0, note),
+                changed(2, 0, rest),
+                changed(3, 0, end)
+            ]
+        );
+
+        // A longer sequence brings step 4 back and ends one step later.
+        let sent = apply_for_device(&mut sequence, SequenceUpdate::PolyLength(4));
+        assert_eq!(sent, [changed(3, 0, note)]);
+
+        // A cleared step inside the length goes out as a rest.
+        let sent = apply_for_device(&mut sequence, changed(1, 0, PolyLaneStep::default()));
+        assert_eq!(sent, [changed(1, 0, rest)]);
+    }
 
     fn handle_midi(
         message: &[u8],

@@ -430,6 +430,7 @@ impl SynthEngineControl {
     /// Sends one MIDI-originated sequencer field to the cached patch and UI.
     pub fn set_midi_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
         self.send(ControlMessage::SetSequence { target, update });
+        self.midi_output.cache_sequence(target, update);
         self.send_midi_ui(MidiUiUpdate::Sequence { target, update });
     }
 
