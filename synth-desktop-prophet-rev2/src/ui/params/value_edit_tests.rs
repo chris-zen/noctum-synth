@@ -46,7 +46,6 @@ fn envelope_times_can_be_typed() {
             panel.frame(Vec::new());
 
             panel.click_text(shown[index]);
-            panel.key(egui::Key::A, egui::Modifiers::COMMAND);
             panel.frame(vec![egui::Event::Text("2 s".into())]);
             panel.key(egui::Key::Enter, egui::Modifiers::NONE);
 
@@ -83,7 +82,6 @@ fn clicking_another_value_applies_the_typed_one() {
         panel.frame(Vec::new());
 
         panel.click_text(from);
-        panel.key(egui::Key::A, egui::Modifiers::COMMAND);
         panel.frame(vec![egui::Event::Text("0.9".into())]);
         panel.click_text(to);
 
@@ -103,7 +101,6 @@ fn text_left_in_a_closed_panel_is_not_applied_later() {
     panel.set_times([0.11, 0.12, 0.13, 0.14]);
     panel.frame(Vec::new());
     panel.click_text(ATTACK);
-    panel.key(egui::Key::A, egui::Modifiers::COMMAND);
     panel.frame(vec![egui::Event::Text("2 s".into())]);
 
     panel.module = filter_module;
@@ -113,6 +110,21 @@ fn text_left_in_a_closed_panel_is_not_applied_later() {
     panel.frame(Vec::new());
 
     assert_eq!(panel.layer.amplifier.eg_attack, 0.12);
+}
+
+#[test]
+fn a_second_click_places_the_cursor_instead_of_selecting_again() {
+    let mut panel = Panel::new(amplifier_module);
+    panel.set_times([0.11, 0.12, 0.13, 0.14]);
+    panel.frame(Vec::new());
+
+    panel.click_text(ATTACK);
+    panel.click_text(ATTACK);
+    panel.frame(vec![egui::Event::Text("0".into())]);
+    panel.key(egui::Key::Enter, egui::Modifiers::NONE);
+
+    // The digit went into `120 ms`, so it is not 0 ms.
+    assert!(panel.layer.amplifier.eg_attack > 0.12);
 }
 
 /// One envelope module, driven frame by frame.

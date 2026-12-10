@@ -1,4 +1,7 @@
-use eframe::egui;
+use eframe::egui::{
+    self,
+    text::{CCursor, CCursorRange},
+};
 use egui_knob::{Knob, KnobStyle};
 
 use synth_core::REV2_SHAPE_MOD_CENTER;
@@ -424,6 +427,7 @@ pub fn param_knob_filter_cutoff(
 
     let edit_id = knob_edit_id(param);
     let font_id = egui::FontId::proportional(KNOB_FONT_SIZE);
+    let current_hz = *value_hz;
     let edited = knob_text_edit(
         ui,
         edit_id,
@@ -431,7 +435,7 @@ pub fn param_knob_filter_cutoff(
         min_hz,
         max_hz,
         format_filter_cutoff_hz,
-        parse_hz_text,
+        |text| parse_hz_text(text, current_hz),
         font_id,
         text_color,
         KNOB_EDIT_WIDTH,
@@ -816,20 +820,25 @@ fn format_filter_cutoff_hz(value: f32) -> String {
     }
 }
 
-fn parse_hz_text(text: &str) -> Option<f32> {
+/// Hertz from `3 kHz`, `250 Hz`, or a bare number in the unit that
+/// [`format_filter_cutoff_hz`] shows for `shown_hz`.
+fn parse_hz_text(text: &str, shown_hz: f32) -> Option<f32> {
     let trimmed = text.trim().to_ascii_lowercase();
     let (number, scale) = if let Some(rest) = trimmed.strip_suffix("khz") {
         (rest.trim(), 1000.0)
     } else if let Some(rest) = trimmed.strip_suffix("hz") {
         (rest.trim(), 1.0)
+    } else if shown_hz >= 1000.0 {
+        (trimmed.as_str(), 1000.0)
     } else {
         (trimmed.as_str(), 1.0)
     };
     Some(number.parse::<f32>().ok()? * scale)
 }
 
-/// A value readout that can be typed into. The typed text is applied once the
-/// field no longer has focus, and only if it differs from the readout, so a
+/// A value readout that can be typed into. Entering it selects the whole value,
+/// so typing replaces it. The typed text is applied once the field no longer has
+/// focus, and only if it differs from the readout, so a
 /// click alone does not round the value.
 ///
 /// `Response::lost_focus` is not enough: egui does not report it to a field
@@ -848,13 +857,15 @@ fn knob_text_edit(
     width: f32,
     margin: egui::Margin,
 ) -> bool {
-    // The text typed so far, with the pass that kept it. An older one belongs
-    // to a field that was closed while it had focus, and is dropped.
+    // The text typed so far, with the pass that kept it, and whether the value
+    // is still to be selected. An older pass belongs to a field that was closed
+    // while it had focus, and is dropped.
     let pass = ui.ctx().cumulative_pass_nr();
     let typed = ui
-        .data(|data| data.get_temp::<(u64, String)>(edit_id))
-        .filter(|(kept, _)| kept + 1 >= pass);
-    let mut edit_text = typed.map_or_else(|| format(*value), |(_, text)| text);
+        .data(|data| data.get_temp::<(u64, String, bool)>(edit_id))
+        .filter(|(kept, ..)| kept + 1 >= pass);
+    let select_pending = typed.as_ref().is_none_or(|(.., pending)| *pending);
+    let mut edit_text = typed.map_or_else(|| format(*value), |(_, text, _)| text);
 
     let edit_response = ui.add(
         egui::TextEdit::singleline(&mut edit_text)
@@ -869,10 +880,17 @@ fn knob_text_edit(
     );
 
     if edit_response.has_focus() {
-        ui.data_mut(|data| data.insert_temp(edit_id, (pass, edit_text)));
+        // Only on release: while the button is down, egui moves the cursor to
+        // the pointer.
+        let select_now = select_pending && !ui.input(|input| input.pointer.any_down());
+        if select_now {
+            select_all_unless_dragged(ui.ctx(), edit_id, &edit_text);
+        }
+        let pending = select_pending && !select_now;
+        ui.data_mut(|data| data.insert_temp(edit_id, (pass, edit_text, pending)));
         return false;
     }
-    ui.data_mut(|data| data.remove::<(u64, String)>(edit_id));
+    ui.data_mut(|data| data.remove::<(u64, String, bool)>(edit_id));
 
     if edit_text == format(*value) {
         return false;
@@ -886,6 +904,24 @@ fn knob_text_edit(
         *value = clamped;
     }
     changed
+}
+
+/// Selects the whole text, unless a drag already selected part of it.
+fn select_all_unless_dragged(ctx: &egui::Context, edit_id: egui::Id, text: &str) {
+    let Some(mut state) = egui::TextEdit::load_state(ctx, edit_id) else {
+        return;
+    };
+    if state
+        .cursor
+        .char_range()
+        .is_none_or(|range| range.is_empty())
+    {
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(0),
+            CCursor::new(text.chars().count()),
+        )));
+        state.store(ctx, edit_id);
+    }
 }
 
 fn format_knob_value(min: f32, max: f32) -> impl Fn(f32) -> String + 'static {
@@ -1067,6 +1103,14 @@ mod tests {
         assert_eq!(parse_seconds_text("250", 0.1), Some(0.25));
         assert_eq!(parse_seconds_text("2.5", 1.5), Some(2.5));
         assert_eq!(parse_seconds_text("slow", 0.1), None);
+    }
+
+    #[test]
+    fn parse_hz_text_takes_the_shown_unit_without_a_suffix() {
+        assert_eq!(parse_hz_text("3", 2500.0), Some(3000.0));
+        assert_eq!(parse_hz_text("300", 250.0), Some(300.0));
+        assert_eq!(parse_hz_text("300 Hz", 2500.0), Some(300.0));
+        assert_eq!(parse_hz_text("3 kHz", 250.0), Some(3000.0));
     }
 
     #[test]
