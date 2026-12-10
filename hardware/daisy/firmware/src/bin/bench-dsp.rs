@@ -17,16 +17,19 @@ use noctum_micro::{
 #[cfg(feature = "audio-profiling")]
 use synth_core::profiling::RenderStage;
 use synth_core::{
+    control_clock::ControlClock,
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
+    rate_adapter::RateAdapter,
 };
 #[cfg(feature = "layers-2")]
 use synth_prophet::rev2::LayerMode;
 use synth_prophet::rev2::{
-    AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
-    EnvParam, FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
-    ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
-    Rev2Param, SynthEngineWithMemory, VoiceParam,
+    AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectModulation, EffectParam,
+    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, GlobalParam,
+    LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource,
+    ModulationParam, OscParam, OscSlot, ParamId, Patch, Rev2Param, SynthEngineWithMemory,
+    VoiceParam,
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
@@ -100,6 +103,15 @@ fn main() -> ! {
     // the `fx-sweep-off` case.
     if matches!(option_env!("NOCTUM_BENCH_ONLY"), Some("effects")) {
         run_effect_sweep(&mut sdram);
+        defmt::info!("Daisy DSP benchmark complete");
+        loop {
+            cortex_m::asm::wfi();
+        }
+    }
+    // NOCTUM_BENCH_ONLY=effects-alone times each effect without voices, so
+    // its cost is not lost in the voices' layout noise.
+    if matches!(option_env!("NOCTUM_BENCH_ONLY"), Some("effects-alone")) {
+        run_effects_alone(&mut sdram, divisor);
         defmt::info!("Daisy DSP benchmark complete");
         loop {
             cortex_m::asm::wfi();
@@ -402,6 +414,112 @@ fn run_effect_sweep(sdram: &mut Sdram) {
             });
         });
     }
+}
+
+/// Times one layer's effect section alone at the DSP rate: no voices, a fixed
+/// test signal, and the build's control divisor. `fx-alone-off` (effect
+/// disabled) is the loop's own cost; subtract it for an effect's cost.
+fn run_effects_alone(sdram: &mut Sdram, divisor: u32) {
+    let sample_rate = RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ);
+    let memory = sdram
+        .allocate_f32(sample_rate as usize * 2)
+        .expect("SDRAM effects allocation failed");
+    measure_effect_alone("fx-alone-off", memory, sample_rate, divisor, None, false);
+    for effect in EffectType::ALL {
+        measure_effect_alone(
+            effect.name(),
+            memory,
+            sample_rate,
+            divisor,
+            Some(effect),
+            false,
+        );
+    }
+    for (name, effect) in [
+        ("fx-alone-modulated-ddl-stereo", EffectType::DdlStereo),
+        ("fx-alone-modulated-chorus", EffectType::Chorus),
+        ("fx-alone-modulated-phaser-high", EffectType::PhaserHigh),
+        ("fx-alone-modulated-distortion", EffectType::Distortion),
+        ("fx-alone-modulated-hp-filter", EffectType::HighPassFilter),
+    ] {
+        measure_effect_alone(name, memory, sample_rate, divisor, Some(effect), true);
+    }
+}
+
+/// With `modulated`, FX Param 1 follows a 0.5 Hz triangle updated on every
+/// control tick, as the layer's modulation would.
+#[inline(never)]
+fn measure_effect_alone(
+    name: &str,
+    memory: &mut [f32],
+    sample_rate: f32,
+    divisor: u32,
+    effect: Option<EffectType>,
+    modulated: bool,
+) {
+    const SAMPLES_PER_BLOCK: usize = BLOCK_LENGTH / 2;
+    let mut effects = EffectsState::new(sample_rate);
+    effects.set_params(EffectParams {
+        enabled: effect.is_some(),
+        effect_type: effect.unwrap_or(EffectType::DelayMono),
+        mix: 0.5,
+        clock_sync: false,
+        param1: 0.4,
+        param2: 0.5,
+    });
+    // A band-limited-enough test signal from a table, so the input costs a
+    // load, not a sine.
+    let input: [f32; 64] = core::array::from_fn(|index| (index as f32 / 32.0 - 1.0) * 0.4);
+    let mut ctx = synth_core::create_render_context!();
+    let mut clock = ControlClock::new(divisor);
+    let mut modulation = EffectModulation::default();
+    let triangle_step = 2.0 * 0.5 * divisor as f32 / sample_rate;
+    let mut triangle = 0.0f32;
+    let mut rising = true;
+    let mut frame = 0usize;
+    let mut render = |effects: &mut EffectsState, memory: &mut [f32]| {
+        if modulated && clock.is_tick() {
+            triangle += if rising {
+                triangle_step
+            } else {
+                -triangle_step
+            };
+            if triangle >= 1.0 || triangle <= 0.0 {
+                rising = !rising;
+            }
+            modulation.param1 = 0.4 * triangle - 0.2;
+        }
+        ctx.set_control_clock(clock);
+        let sample = input[frame % input.len()];
+        let output = effects.next(sample, -sample, memory, modulation, Some(48), &mut ctx);
+        clock.advance();
+        frame += 1;
+        black_box(output);
+    };
+    for _ in 0..(sample_rate as usize / 4) {
+        render(&mut effects, memory);
+    }
+    let mut total: u64 = 0;
+    let mut block_max: u32 = 0;
+    for _ in 0..MEASURED_BLOCKS {
+        let started = DWT::cycle_count();
+        for _ in 0..SAMPLES_PER_BLOCK {
+            render(&mut effects, memory);
+        }
+        let cycles = DWT::cycle_count().wrapping_sub(started);
+        total += u64::from(cycles);
+        block_max = block_max.max(cycles);
+    }
+    let per_sample = total / (MEASURED_BLOCKS * SAMPLES_PER_BLOCK) as u64;
+    defmt::info!(
+        "effect-alone {} cycles_per_sample={} block_avg={} block_max={} samples_per_block={} control_divisor={}",
+        name,
+        per_sample,
+        total / MEASURED_BLOCKS as u64,
+        block_max,
+        SAMPLES_PER_BLOCK,
+        divisor
+    );
 }
 
 /// Four saw notes with LFO 1 running, effects off: the effect sweep's baseline.

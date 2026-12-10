@@ -1,6 +1,6 @@
 //! Feedback delays with a crossfaded delay time.
 
-use crate::dsp::effects::{DelayLine, DelayLineState, DelayTimeCrossfade, crossfade, split_stereo};
+use crate::dsp::effects::{DelayLine, DelayLineState, DelayTimeCrossfade, split_stereo};
 
 use super::{CachedOnePole, soft_clip};
 
@@ -29,7 +29,7 @@ impl MonoFeedbackDelay {
         let (old, new, fade) = self
             .time
             .retarget(delay_samples, delay.max_delay(), sample_rate);
-        let delayed = crossfade(delay.read(old), delay.read(new), fade);
+        let delayed = delay.read_crossfaded(old, new, fade);
         delay.write((left + right) * 0.5 + delayed * feedback);
         Some((delayed, delayed))
     }
@@ -86,8 +86,8 @@ impl StereoFeedbackDelay {
         let (old, new, fade) = self
             .time
             .retarget(settings.delay_samples, max_delay, sample_rate);
-        let mut delayed_left = crossfade(left_delay.read(old), left_delay.read(new), fade);
-        let mut delayed_right = crossfade(right_delay.read(old), right_delay.read(new), fade);
+        let mut delayed_left = left_delay.read_crossfaded(old, new, fade);
+        let mut delayed_right = right_delay.read_crossfaded(old, new, fade);
         if let Some(damping_hz) = settings.damping_hz {
             let damping = self.damping.coefficient(damping_hz, sample_rate);
             self.damped_left += (delayed_left - self.damped_left) * damping;

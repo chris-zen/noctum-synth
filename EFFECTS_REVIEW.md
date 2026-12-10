@@ -99,6 +99,49 @@ now no longer ignored, or a new test.
   belongs to the performance work. With the cache on, the same comparison moved by
   +2,000 to +7,000 cycles per block, which is within the 3–5 % layout noise.
 
+- **Daisy performance:** every change below is bit-exact; the golden test is
+  unchanged.
+
+  - Delay reads no longer divide: the read position is within one length of the
+    memory, so one compare wraps it, and truncation is the floor.
+  - A delay reads once, not twice, when no delay-time crossfade is running.
+  - The Reverb's fourteen lines share one write cursor, since they always agree.
+  - `prepare` returns at once when the knobs have settled and nothing it reads has
+    moved.
+  - Each algorithm's per-sample code is out of line. Inlined, `EffectsState::next`
+    was 8.6 KB and saved every floating-point register on every call.
+
+  Measured with `NOCTUM_BENCH_ONLY=effects-alone`, a new bench mode that times the
+  effect section without voices (Micro 4, caches on, divisor 8). Cycles per DSP
+  sample, loop included:
+
+  | Effect | Before | After |
+  | --- | ---: | ---: |
+  | Effect off (loop only) | 74 | 60 |
+  | Delay Mono | 648 | 502 |
+  | DDL Stereo | 1,032 | 745 |
+  | Bucket Brigade Delay | 1,060 | 767 |
+  | DDL Stereo, Param 1 modulated | 1,065 | 991 |
+  | Chorus | 688 | 640 |
+  | Flanger 1 / 2 | 722 / 720 | 672 / 672 |
+  | Reverb | 1,391 | 1,328 |
+  | Phasers | about 596 | about 583 |
+  | HP Filter | 243 | 210 |
+  | Ring Mod, Distortion | 320, 348 | 312, 353 |
+
+  The full-engine sweep with the instruction cache off agrees for the delays (−17
+  to −27 %) and the Reverb (−14 %). It shows the phasers 14 % slower: with the cache
+  off, the new out-of-line call costs uncached fetches.
+
+  *Where the rest of the time goes:* computation, not memory. Effects memory in D2
+  SRAM (internal but uncached) changed nothing against cached SDRAM. A 64 KB buffer
+  in DTCM saved 20 % on the Reverb and about 10 % on the delays, but the 192 KB pool
+  does not fit there, and AXI SRAM has about that much free beside the code. The
+  Reverb still costs about 70 cycles per line in DTCM, mostly index arithmetic and
+  bounds checks. The fixed path through `EffectsState::next` is about 100 short
+  instructions (validity checks, clamps, smoothers, the wet ramp), with no single
+  culprit.
+
 Still open: L1, L3, L4 and L6. D5 (one `RuntimeParams` per algorithm) is kept as it
 was.
 

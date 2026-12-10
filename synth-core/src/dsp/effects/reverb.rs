@@ -173,10 +173,10 @@ impl ReverbKernel for PreparedReverbKernel {
 
 struct ReverbWithKernel<K: ReverbKernel> {
     layout: ReverbLayout,
-    comb_left_delays: [DelayLineState; 4],
-    comb_right_delays: [DelayLineState; 4],
-    allpass_left_delays: [DelayLineState; 3],
-    allpass_right_delays: [DelayLineState; 3],
+    /// One write cursor for all fourteen lines: they have the same length,
+    /// are cleared together and are each written once per frame, so their
+    /// cursors and histories always agree.
+    lines: DelayLineState,
     tone_left: [f32; 4],
     tone_right: [f32; 4],
     damping: CachedOnePole,
@@ -187,10 +187,7 @@ impl<K: ReverbKernel> Default for ReverbWithKernel<K> {
     fn default() -> Self {
         Self {
             layout: ReverbLayout::default(),
-            comb_left_delays: [DelayLineState::default(); 4],
-            comb_right_delays: [DelayLineState::default(); 4],
-            allpass_left_delays: [DelayLineState::default(); 3],
-            allpass_right_delays: [DelayLineState::default(); 3],
+            lines: DelayLineState::default(),
             tone_left: [0.0; 4],
             tone_right: [0.0; 4],
             damping: CachedOnePole::default(),
@@ -211,8 +208,13 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
     ) -> Option<(f32, f32)> {
         if !self.layout.matches(buffer.len(), sample_rate) {
             self.layout = ReverbLayout::prepare(buffer.len(), sample_rate)?;
+            // A cursor from another layout may lie past the new segments.
+            if self.lines.index >= self.layout.segment_len {
+                self.lines.clear();
+            }
         }
         let layout = self.layout;
+        let lines = self.lines;
         let segment_len = layout.segment_len;
         let input = (left + right) * 0.5;
         let feedback = settings.feedback;
@@ -225,7 +227,7 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
             let segment = &mut buffer[offset..offset + segment_len];
             sum_left += reverb_comb::<K>(
                 segment,
-                &mut self.comb_left_delays[index],
+                &lines,
                 &mut self.tone_left[index],
                 input,
                 layout.comb_left[index],
@@ -239,7 +241,7 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
             let segment = &mut buffer[offset..offset + segment_len];
             sum_right += reverb_comb::<K>(
                 segment,
-                &mut self.comb_right_delays[index],
+                &lines,
                 &mut self.tone_right[index],
                 input,
                 layout.comb_right[index],
@@ -255,33 +257,29 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
             let segment_index = 8 + index;
             let offset = layout.segment_offsets[segment_index];
             let segment = &mut buffer[offset..offset + segment_len];
-            wet_left = reverb_allpass::<K>(
-                segment,
-                &mut self.allpass_left_delays[index],
-                wet_left,
-                layout.allpass_left[index],
-            );
+            wet_left = reverb_allpass::<K>(segment, &lines, wet_left, layout.allpass_left[index]);
         }
         for index in 0..3 {
             let segment_index = 11 + index;
             let offset = layout.segment_offsets[segment_index];
             let segment = &mut buffer[offset..offset + segment_len];
-            wet_right = reverb_allpass::<K>(
-                segment,
-                &mut self.allpass_right_delays[index],
-                wet_right,
-                layout.allpass_right[index],
-            );
+            wet_right =
+                reverb_allpass::<K>(segment, &lines, wet_right, layout.allpass_right[index]);
         }
         crate::profiler_end!(ctx, RenderStage::ReverbAllpasses);
+        self.lines.index = if lines.index + 1 == segment_len {
+            0
+        } else {
+            lines.index + 1
+        };
+        if lines.written < segment_len {
+            self.lines.written = lines.written + 1;
+        }
         Some((wet_left * 0.7, wet_right * 0.7))
     }
 
     fn clear(&mut self) {
-        self.comb_left_delays = [DelayLineState::default(); 4];
-        self.comb_right_delays = [DelayLineState::default(); 4];
-        self.allpass_left_delays = [DelayLineState::default(); 3];
-        self.allpass_right_delays = [DelayLineState::default(); 3];
+        self.lines.clear();
         self.tone_left = [0.0; 4];
         self.tone_right = [0.0; 4];
     }
@@ -290,7 +288,7 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
 #[inline(always)]
 fn reverb_comb<K: ReverbKernel>(
     buffer: &mut [f32],
-    state: &mut DelayLineState,
+    state: &DelayLineState,
     tone_state: &mut f32,
     input: f32,
     tap: PreparedDelay,
@@ -306,7 +304,7 @@ fn reverb_comb<K: ReverbKernel>(
 #[inline(always)]
 fn reverb_allpass<K: ReverbKernel>(
     buffer: &mut [f32],
-    state: &mut DelayLineState,
+    state: &DelayLineState,
     input: f32,
     tap: PreparedDelay,
 ) -> f32 {
@@ -385,16 +383,11 @@ fn reverb_read_fast(samples: &[f32], state: &DelayLineState, delay: PreparedDela
     older * (1.0 - delay.newer_weight) + newer * delay.newer_weight
 }
 
+/// Stores a line's input at the shared cursor; `next` advances the cursor
+/// once all lines are written.
 #[inline(always)]
-fn reverb_write(samples: &mut [f32], state: &mut DelayLineState, sample: f32) {
+fn reverb_write(samples: &mut [f32], state: &DelayLineState, sample: f32) {
     samples[state.index] = clamp_stored_sample(sample);
-    state.index += 1;
-    if state.index == samples.len() {
-        state.index = 0;
-    }
-    if state.written < samples.len() {
-        state.written += 1;
-    }
 }
 
 #[cfg(test)]

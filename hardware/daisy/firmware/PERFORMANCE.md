@@ -79,6 +79,14 @@ four-saw-note baseline with effects off (`fx-sweep-off`), each effect type on th
 same patch, and three cases with LFO 1 on FX Param 1. An effect's cost is its
 `raw_avg` minus the baseline's.
 
+`NOCTUM_BENCH_ONLY=effects-alone` times one layer's effect section without voices:
+a fixed test signal through `EffectsState` at the DSP rate and the build's control
+divisor, with its memory in SDRAM as in the firmware. It prints `cycles_per_sample`
+for each effect, for `fx-alone-off` (effect disabled, the loop's own cost) and for
+five cases whose FX Param 1 is modulated. Differences of a few cycles per sample
+show up here; in the full-engine sweep the voices' layout noise (about +-250 cycles
+per DSP sample) hides them.
+
 `NOCTUM_BENCH_ICACHE=off` (compile-time as well, default on) leaves the instruction
 cache disabled and prints `icache=false` in the banner. Use it for the
 layout-independent cost of the code: with the cache on, which cache sets the hot code

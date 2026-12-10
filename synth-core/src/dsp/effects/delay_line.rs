@@ -1,7 +1,5 @@
 //! Delay memory borrowed per call, and a crossfade for delay-time changes.
 
-use crate::math::F32;
-
 use super::smoothstep;
 
 /// Shortest delay a read may request, in samples.
@@ -58,12 +56,32 @@ impl<'a> DelayLine<'a> {
     pub fn read(&self, delay_samples: f32) -> f32 {
         let len = self.samples.len();
         let delay = delay_samples.clamp(MIN_DELAY_SAMPLES, self.max_delay());
+        // The position lies in `index + 2 ..= index + len - 1`: positive, so
+        // truncation is the floor, and below `2 * len`, so one subtraction
+        // wraps it. Both are exact for any memory under 2^23 samples.
         let read_position = self.state.index as f32 + len as f32 - delay;
-        let read_floor = F32(read_position).floor().as_f32();
-        let base = read_floor as usize % len;
-        let fraction = read_position - read_floor;
-        let next = (base + 1) % len;
+        let read_floor = read_position as usize;
+        let fraction = read_position - read_floor as f32;
+        let base = if read_floor >= len {
+            read_floor - len
+        } else {
+            read_floor
+        };
+        let next = if base + 1 == len { 0 } else { base + 1 };
         self.valid_sample(base) * (1.0 - fraction) + self.valid_sample(next) * fraction
+    }
+
+    /// Reads between two delays, `fade` of the way from `old` to `new`:
+    /// [`crossfade`](super::crossfade) of the two reads. When both delays are
+    /// equal, as they are outside a delay-time change, it reads once.
+    #[inline]
+    pub fn read_crossfaded(&self, old: f32, new: f32, fade: f32) -> f32 {
+        if old.to_bits() == new.to_bits() {
+            // `crossfade(x, x, fade)` is `x + 0.0`, which turns -0 into +0.
+            self.read(new) + 0.0
+        } else {
+            super::crossfade(self.read(old), self.read(new), fade)
+        }
     }
 
     /// Writes one sample, bounded to ±2 (NaN is stored as −2), and advances.

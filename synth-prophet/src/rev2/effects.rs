@@ -214,6 +214,16 @@ struct ProcessContext {
     lowest_note: Option<u8>,
 }
 
+/// The inputs of [`EffectsState::prepare`] besides the smoothers' state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PreparedFrom {
+    param1_bits: u32,
+    param2_bits: u32,
+    tempo_bits: u32,
+    clock_sync: bool,
+    lowest_note: Option<u8>,
+}
+
 /// Allocation-free effects processor state.
 ///
 /// Delay memory is supplied temporarily to [`EffectsState::next`], so this
@@ -240,6 +250,9 @@ pub struct EffectsState {
     param2_smoother: ParameterSmoother,
     /// Control divisor the param smoothers' coefficient was computed for.
     smoothing_divisor: u32,
+    /// What the active algorithm's settings were last prepared from; `None`
+    /// forces the next tick to prepare them.
+    prepared_from: Option<PreparedFrom>,
     delay_mono: MonoDelay,
     ddl_stereo: StereoDelay,
     bucket_brigade_delay: StereoDelay,
@@ -343,6 +356,7 @@ impl EffectsState {
             param1_smoother: ParameterSmoother::with_coefficient(0.0, per_sample),
             param2_smoother: ParameterSmoother::with_coefficient(0.0, per_sample),
             smoothing_divisor: 1,
+            prepared_from: None,
             delay_mono: MonoDelay::default(),
             ddl_stereo: StereoDelay::new(DDL_STEREO_FEEDBACK_SCALE, None),
             bucket_brigade_delay: StereoDelay::new(
@@ -457,6 +471,8 @@ impl EffectsState {
         synth_core::profiler_end!(ctx, RenderStage::EffectsPreparation);
 
         let sample_rate = self.sample_rate;
+        // Each algorithm's `next` is out of line: inlined, the largest of them
+        // made every call save every floating-point register.
         let wet = match self.active {
             EffectType::DelayMono => self.delay_mono.next(left, right, buffer, sample_rate),
             EffectType::DdlStereo => self.ddl_stereo.next(left, right, buffer, sample_rate),
@@ -492,8 +508,10 @@ impl EffectsState {
     /// Makes the selected algorithm the one heard, from a clean state, with
     /// every smoother at its target. Only called while the wet signal is
     /// silent.
+    #[inline(never)]
     fn activate(&mut self, modulation: EffectModulation) {
         self.active = self.selected;
+        self.prepared_from = None;
         self.reset_active_effect();
         let params = self.params_of(self.active);
         self.mix_smoother
@@ -518,18 +536,33 @@ impl EffectsState {
         }
     }
 
-    /// Turns the smoothed knobs into the active algorithm's settings.
+    /// Turns the smoothed knobs into the active algorithm's settings. When
+    /// the knobs have settled and nothing else it reads has changed, the
+    /// settings are already right and it returns at once.
+    #[inline(never)]
     fn prepare(&mut self, modulation: EffectModulation, lowest_note: Option<u8>) {
         let params = self.params_of(self.active);
+        let param1 = (params.param1 + modulation.param1).clamp(0.0, 1.0);
+        let param2 = (params.param2 + modulation.param2).clamp(0.0, 1.0);
+        let inputs = PreparedFrom {
+            param1_bits: param1.to_bits(),
+            param2_bits: param2.to_bits(),
+            tempo_bits: self.tempo_bpm.to_bits(),
+            clock_sync: params.clock_sync,
+            lowest_note,
+        };
+        if self.prepared_from == Some(inputs)
+            && self.param1_smoother.value().to_bits() == inputs.param1_bits
+            && self.param2_smoother.value().to_bits() == inputs.param2_bits
+        {
+            return;
+        }
+        self.prepared_from = Some(inputs);
         let context = ProcessContext {
             sample_rate: self.sample_rate,
             tempo_bpm: self.tempo_bpm,
-            param1: self
-                .param1_smoother
-                .next_toward((params.param1 + modulation.param1).clamp(0.0, 1.0)),
-            param2: self
-                .param2_smoother
-                .next_toward((params.param2 + modulation.param2).clamp(0.0, 1.0)),
+            param1: self.param1_smoother.next_toward(param1),
+            param2: self.param2_smoother.next_toward(param2),
             clock_sync: params.clock_sync,
             lowest_note,
         };
@@ -624,6 +657,7 @@ impl MonoDelay {
         self.feedback = context.param2 * 0.85;
     }
 
+    #[inline(never)]
     fn next(
         &mut self,
         left: f32,
@@ -674,6 +708,7 @@ impl StereoDelay {
         };
     }
 
+    #[inline(never)]
     fn next(
         &mut self,
         left: f32,
@@ -706,6 +741,7 @@ impl Chorus {
         };
     }
 
+    #[inline(never)]
     fn next(
         &mut self,
         left: f32,
@@ -749,6 +785,7 @@ impl Flanger {
         };
     }
 
+    #[inline(never)]
     fn next(
         &mut self,
         left: f32,
@@ -791,6 +828,7 @@ impl Phaser {
         };
     }
 
+    #[inline(never)]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.phaser.next(left, right, self.settings, sample_rate)
     }
@@ -813,6 +851,7 @@ impl ReverbEffect {
         };
     }
 
+    #[inline(never)]
     fn next(
         &mut self,
         left: f32,
@@ -848,6 +887,7 @@ impl RingMod {
         };
     }
 
+    #[inline(never)]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.modulator
             .next(left, right, self.frequency_hz, sample_rate)
@@ -869,6 +909,7 @@ impl Distortion {
         self.tone_hz = one_pole_corner_hz(0.03 + context.param2 * 0.55);
     }
 
+    #[inline(never)]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.saturator
             .next(left, right, self.drive, self.tone_hz, sample_rate)
@@ -891,6 +932,7 @@ impl HighPass {
         self.output_gain = 1.0 + context.param2 * 0.75;
     }
 
+    #[inline(never)]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.filter
             .next(left, right, self.cutoff_hz, self.output_gain, sample_rate)
