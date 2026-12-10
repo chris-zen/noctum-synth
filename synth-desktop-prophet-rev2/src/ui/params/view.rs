@@ -1,6 +1,7 @@
 use eframe::egui;
 
 use synth_core::dsp::FilterType;
+use synth_desktop_core::computer_keyboard::ComputerKeyboard;
 use synth_prophet::rev2::{LayerId, LayerPlaybackStatus, ParamId, Patch, VoiceParam};
 
 use crate::{
@@ -48,8 +49,9 @@ pub fn show(
     filter_type: &mut FilterType,
     midi_output_port: Option<&str>,
     monitor: &mut Monitor,
+    keyboard: &mut ComputerKeyboard,
 ) {
-    command_row(ui, engine, analysis_open, state, monitor);
+    command_row(ui, engine, analysis_open, state, monitor, keyboard);
 
     ui.add_space(6.0);
 

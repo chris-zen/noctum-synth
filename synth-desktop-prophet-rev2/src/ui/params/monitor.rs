@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{engine::SynthEngineControl, ui::widgets::framed_selectable};
 
-const SEGMENT_GAP: f32 = 1.0;
+pub(crate) const SEGMENT_GAP: f32 = 1.0;
 
 /// What the speakers play: the synth, the audio input, both or neither.
 #[derive(Debug, Default, PartialEq, Eq, Clone, Copy, Serialize, Deserialize)]

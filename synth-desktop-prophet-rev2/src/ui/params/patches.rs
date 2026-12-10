@@ -2,13 +2,14 @@ use eframe::egui;
 
 use synth_prophet::rev2::{LayerId, Patch};
 
-use synth_desktop_core::note_name::NoteNaming;
+use synth_desktop_core::computer_keyboard::ComputerKeyboard;
 
 use crate::{
     engine::SynthEngineControl,
     patch_store::PatchManager,
     ui::{
         params::{
+            keyboard::keyboard_selector,
             monitor::{Monitor, monitor_selector},
             state::ParamsState,
         },
@@ -29,18 +30,13 @@ const PATCH_NAME_FIELD_WIDTH: f32 = 200.0;
 const PATCH_TITLE_WIDTH: f32 = 58.0;
 const PATCH_RESET_LABEL: &str = "Reset";
 
-const PLAY_PITCH_CLASSES: &[&str] = &[
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
-const PLAY_OCTAVE_MIN: i8 = -1;
-const PLAY_OCTAVE_MAX: i8 = 7;
-
 pub(crate) fn command_row(
     ui: &mut egui::Ui,
     engine: &SynthEngineControl,
     analysis_open: &mut bool,
     state: &mut ParamsState,
     monitor: &mut Monitor,
+    keyboard: &mut ComputerKeyboard,
 ) {
     let row_height = ui
         .spacing()
@@ -59,44 +55,13 @@ pub(crate) fn command_row(
 
             ui.separator();
 
-            egui::ComboBox::from_id_salt("play_pitch_class")
-                .selected_text(PLAY_PITCH_CLASSES[state.play_pitch_class as usize])
-                .width(40.0)
-                .show_ui(ui, |ui| {
-                    for (index, label) in PLAY_PITCH_CLASSES.iter().enumerate() {
-                        if ui
-                            .selectable_label(state.play_pitch_class as usize == index, *label)
-                            .clicked()
-                        {
-                            state.play_pitch_class = index as u8;
-                            ui.close();
-                        }
-                    }
-                });
-            egui::ComboBox::from_id_salt("play_octave")
-                .selected_text(state.play_octave.to_string())
-                .width(36.0)
-                .show_ui(ui, |ui| {
-                    for octave in PLAY_OCTAVE_MIN..=PLAY_OCTAVE_MAX {
-                        if ui
-                            .selectable_label(state.play_octave == octave, octave.to_string())
-                            .clicked()
-                        {
-                            state.play_octave = octave;
-                            ui.close();
-                        }
-                    }
-                });
-            if ui.button("Play").clicked() {
-                engine.note_on(
-                    play_midi_note(state.play_pitch_class, state.play_octave),
-                    0.8,
-                );
-            }
-
             if ui.button("Stop All").clicked() {
                 engine.all_notes_off();
             }
+
+            ui.separator();
+
+            keyboard_selector(ui, keyboard);
 
             ui.spacing_mut().item_spacing.x = 4.0;
             ui.add_space((ui.available_width() - MASTER_CLUSTER_WIDTH).max(0.0));
@@ -427,25 +392,4 @@ fn patch_factory_bank(name: &str) -> Option<usize> {
         return None;
     }
     Some((bytes[1] - b'1') as usize)
-}
-
-fn play_midi_note(pitch_class: u8, octave: i8) -> u8 {
-    let note =
-        (i32::from(octave) - NoteNaming::Keyboard.first_octave()) * 12 + i32::from(pitch_class);
-    note.clamp(0, 127) as u8
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::ui::params::{patches::play_midi_note, state::ParamsState};
-
-    #[test]
-    fn play_control_starts_on_middle_c() {
-        let state = ParamsState::default();
-        assert_eq!(state.play_octave, 3);
-        assert_eq!(
-            play_midi_note(state.play_pitch_class, state.play_octave),
-            60
-        );
-    }
 }
