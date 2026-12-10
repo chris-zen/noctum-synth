@@ -4111,6 +4111,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-analysis"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "rustfft",
+]
+
+[[package]]
 name = "synth-capture"
 version = "0.1.0"
 dependencies = [
@@ -4169,6 +4177,7 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "synth-analysis",
  "synth-core",
  "tempfile",
  "tokio",
