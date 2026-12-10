@@ -23,7 +23,7 @@ use synth_prophet::rev2::{
 use crate::mcp::params::display_value;
 
 /// Bumped when a rule below changes meaning, so clients can tell.
-pub const SEMANTICS_VERSION: u32 = 2;
+pub const SEMANTICS_VERSION: u32 = 3;
 /// Long-form reference served as `synth://guide/semantics`.
 pub const SEMANTICS_GUIDE: &str = include_str!("semantics_guide.md");
 pub const SEMANTICS_URI: &str = "synth://guide/semantics";
@@ -422,10 +422,12 @@ fn filter_and_oscillators() -> Value {
 fn effects() -> Value {
     json!({
         "per_layer": "One effect per layer, chosen by effect_type and switched by \
-            effect_enabled.",
+            effect_enabled. Turning it on or off, or changing effect_type, fades the wet \
+            signal over 10 ms; effect_mix and both params move smoothly (5 ms).",
         "mix": "effect_mix is a dry/wet crossfade, not a send level: 0 is dry only and 1 is wet \
-            only. The wet signal of the delays, chorus and reverb has no dry sound in it, so \
-            values above 0.5 thin the direct sound.",
+            only. No algorithm's wet signal has the dry sound in it, so values above 0.5 thin \
+            the direct sound. The phasers and flangers need the dry sound to make their \
+            notches, which are deepest at 0.5.",
         "clock_sync": "effect_clock_sync changes only the three delays. It does nothing for \
             the chorus, phasers, flangers, reverb, ring mod, distortion or HP filter.",
         "synced_delay": {
@@ -500,33 +502,37 @@ fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static 
         EffectType::PhaserHigh => (
             "Sweep rate 0.03-5.53 Hz.",
             "Sweep depth.",
-            "Six all-pass stages with fixed feedback 0.82.",
+            "Six all-pass stages with fixed feedback 0.82. Wet is the all-pass output \
+             only; use effect_mix about 0.5.",
         ),
         EffectType::PhaserLow => (
             "Sweep rate 0.03-5.53 Hz.",
             "Sweep depth.",
-            "Six all-pass stages with fixed feedback 0.35.",
+            "Six all-pass stages with fixed feedback 0.35. Wet is the all-pass output \
+             only; use effect_mix about 0.5.",
         ),
         EffectType::PhaserMst => (
             "Sweep rate 0.03-5.53 Hz.",
             "Sweep depth.",
-            "Six all-pass stages with fixed feedback 0.58.",
+            "Six all-pass stages with fixed feedback 0.58. Wet is the all-pass output \
+             only; use effect_mix about 0.5.",
         ),
         EffectType::Flanger1 => (
             "Rate 0.03-4.03 Hz.",
-            "Depth: 0.2-5.0 ms of sweep around a 3 ms delay.",
-            "Fixed feedback 0.72. The right channel runs half a cycle apart. Wet already \
-             contains the dry signal.",
+            "Depth: 0.2-2.9 ms of sweep either side of a 3 ms delay.",
+            "Fixed feedback 0.72, with the input scaled down so it never gets louder. The \
+             right channel runs half a cycle apart. Wet is the delayed signal only; use \
+             effect_mix about 0.5.",
         ),
         EffectType::Flanger2 => (
             "Rate 0.03-4.03 Hz.",
-            "Depth: 0.2-5.0 ms of sweep around a 3 ms delay.",
+            "Depth: 0.2-2.9 ms of sweep either side of a 3 ms delay.",
             "No feedback, so it is gentler than Flanger 1. The right channel runs half a cycle \
-             apart. Wet already contains the dry signal.",
+             apart. Wet is the delayed signal only; use effect_mix about 0.5.",
         ),
         EffectType::Reverb => (
             "Decay: comb feedback 0.70-0.94.",
-            "Damping 0.08-0.42.",
+            "Tail low-pass 640-4160 Hz; higher is brighter.",
             "The input is summed to mono; the tail is stereo.",
         ),
         EffectType::RingMod => (
@@ -536,7 +542,7 @@ fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static 
         ),
         EffectType::Distortion => (
             "Drive: gain 1-41 into tanh.",
-            "Tone: low-pass coefficient 0.03-0.58; higher is brighter.",
+            "Tone: low-pass 230-6630 Hz; higher is brighter.",
             "Soft clipping followed by a one-pole low-pass.",
         ),
         EffectType::HighPassFilter => (

@@ -5,7 +5,7 @@ use crate::dsp::effects::{DelayLine, DelayLineState, split_stereo};
 use super::{advance_phase, sine, wrap01};
 
 /// Settings of a [`SweptDelay`] for one frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SweptDelaySettings {
     /// Sweep rate in hertz.
     pub rate_hz: f32,
@@ -15,8 +15,9 @@ pub struct SweptDelaySettings {
     pub depth_ms: f32,
     /// Phase of the right channel's sweep relative to the left, in cycles.
     pub right_phase_offset: f32,
-    /// Gain of the delayed signal fed back into the line, or `None` for no
-    /// feedback path.
+    /// Gain of the delayed signal fed back into the line, below 1, or `None`
+    /// for no feedback path. The input is scaled by `1 - feedback`, so the
+    /// comb's peaks have unity gain.
     pub feedback: Option<f32>,
 }
 
@@ -55,8 +56,10 @@ impl SweptDelay {
         let wet_right = right_delay.read(delay_right);
         match settings.feedback {
             Some(feedback) => {
-                left_delay.write(left + wet_left * feedback);
-                right_delay.write(right + wet_right * feedback);
+                let feedback = feedback.clamp(0.0, 0.95);
+                let input_gain = 1.0 - feedback;
+                left_delay.write(left * input_gain + wet_left * feedback);
+                right_delay.write(right * input_gain + wet_right * feedback);
             }
             None => {
                 left_delay.write(left);

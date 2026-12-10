@@ -58,9 +58,49 @@ now no longer ignored, or a new test.
   mono delay's feedback was reordered beforehand (one rounding step), so the blocks
   share one form.
 
-Still open: H2, M1, M2 and M5, which are now changes to one block or to the Rev2
-mapping (D3, D4). L1, L3, L4 and L6 are also still open. D5 (one `RuntimeParams` per
-algorithm) is kept as it was.
+- **H2, D4:** every algorithm's wet signal is now the processed signal only; the
+  flanger no longer adds dry. The phaser and the flanger scale their input by
+  `1 - feedback`, so their feedback loops have unity gain at DC and at the comb peaks.
+  Their notches are deepest at mix 0.5. Tests: `phaser_feedback_does_not_boost_low_frequencies_beyond_6_db`
+  and `flanger_full_mix_does_not_boost_beyond_6_db`.
+- **M1:** mix is smoothed per sample, and the two knobs once per control tick, each
+  with its modulation (5 ms). Turning the effect on or off, or changing its type,
+  fades the wet signal out over 10 ms, switches and resets the algorithm while it is
+  silent, and fades it back in. Tests: `enabling_an_effect_does_not_step_the_output`,
+  `mix_change_does_not_step_the_output`, `knob_change_does_not_step_the_output` and
+  `changing_the_effect_type_does_not_step_the_output`.
+- **M2:** the blocks take corners in hertz: the Distortion tone, the Reverb tail
+  low-pass, the bucket-brigade repeats and the phaser sweep. The Rev2 curves are the
+  hertz equivalents of the former 48 kHz coefficients, so desktop sound is close to
+  before. The phaser's stages are bilinear transforms of an analogue all-pass
+  (`c = (1 - t)/(1 + t)`, `t = π·f/fs`). Matching only each stage's quarter-cycle
+  frequency moved the notches at 24 kHz, because 10 kHz sits near Nyquist there.
+  Tests: `distortion_tone_time_constant_does_not_depend_on_sample_rate` and
+  `phaser_response_does_not_depend_on_sample_rate`.
+- **D3, M5:** each algorithm turns the smoothed knobs into its settings once per
+  control tick (`prepare`); the per-sample path uses them as given. The HP Filter's
+  power function, the delay-time and sync arithmetic and the tone conversions run at
+  control rate. The golden test's 24 kHz case uses the Daisy's control divisor of 8,
+  so that path is pinned too. The hashes were re-pinned for this change.
+
+  *Cost on the Daisy* (Micro 4, divisor 8, instruction cache off so image layout
+  does not move the numbers; cycles per DSP sample over the effects-off baseline):
+
+  | Effect | Before | After |
+  | --- | ---: | ---: |
+  | HP Filter, LFO on Param 1 | 564 | 367 |
+  | Phasers, Ring Mod, Delay Mono, Flanger 2 | | +27 to +34 |
+  | Chorus, Flanger 1, HP Filter (static) | | +57 to +58 |
+  | DDL Stereo, Bucket Brigade Delay | | +84 to +102 |
+  | Reverb, Distortion | | +117 |
+
+  The added cost is the per-sample mix smoother and wet ramp, plus `prepare` on
+  every tick even when nothing moved. Skipping `prepare` when its inputs are unchanged
+  belongs to the performance work. With the cache on, the same comparison moved by
+  +2,000 to +7,000 cycles per block, which is within the 3–5 % layout noise.
+
+Still open: L1, L3, L4 and L6. D5 (one `RuntimeParams` per algorithm) is kept as it
+was.
 
 ## Findings, by severity
 

@@ -134,5 +134,7 @@ fn representative_one_layer_render_is_bit_identical() {
     // their per-block parameter smoothers with the sounding voices.
     // Re-baselined again when the desktop default filter became the Analog OTA
     // Cascade and oversampling moved to the half-band resampler.
-    assert_eq!(hash, 0xcd1b_ecff_5bc7_0462);
+    // Re-baselined when the effects began smoothing their knobs, fading in on
+    // enable and working out their settings once per control tick.
+    assert_eq!(hash, 0x7077_033b_d39d_357b);
 }

@@ -19,14 +19,22 @@ use synth_core::{
         },
         parameter_smoother::{ParameterSmoother, smoothing_coefficient_euler_approx},
     },
-    math::F32,
+    math::{F32, TAU},
     profiling::{RenderContext, RenderStage},
     tempo::DEFAULT_TEMPO_BPM,
     tuning::midi_to_hz,
 };
 
-/// One-pole time constant that prevents LFO/key-sync steps from splicing effect output.
-const EFFECT_MODULATION_SMOOTHING_SECONDS: f32 = 0.005;
+/// One-pole time constant of the mix and the two knobs, with their
+/// modulation, so knob moves and LFO or key-sync steps do not click.
+const PARAMETER_SMOOTHING_SECONDS: f32 = 0.005;
+/// How long the wet signal takes to fade in or out when the effect is turned
+/// on or off or another algorithm is chosen.
+const EFFECT_SWITCH_SECONDS: f32 = 0.01;
+/// The rate at which the tone curves (Distortion tone, Reverb damping, the
+/// bucket-brigade repeats and the phaser sweep) were tuned as per-sample
+/// coefficients. They are now given in hertz, so they hold at any rate.
+const CURVES_TUNED_AT_HZ: f32 = 48_000.0;
 const PHASER_HIGH_FEEDBACK: f32 = 0.82;
 const PHASER_LOW_FEEDBACK: f32 = 0.35;
 const PHASER_MST_FEEDBACK: f32 = 0.58;
@@ -40,7 +48,12 @@ const FLANGER_DEPTH_RANGE_MS: f32 = 2.7;
 const STEREO_DELAY_SATURATION_DRIVE: f32 = 1.4;
 const DDL_STEREO_FEEDBACK_SCALE: f32 = 0.85;
 const BUCKET_BRIGADE_FEEDBACK_SCALE: f32 = 0.78;
-const BUCKET_BRIGADE_DAMPING: f32 = 0.12;
+/// The corner of the coefficient 0.12 at [`CURVES_TUNED_AT_HZ`].
+const BUCKET_BRIGADE_DAMPING_HZ: f32 = 976.575;
+/// The phaser stages' analogue corners that give the coefficients 0.12 and
+/// 0.84 at [`CURVES_TUNED_AT_HZ`], its former sweep.
+const PHASER_TOP_HZ: f32 = 12_004.83;
+const PHASER_BOTTOM_HZ: f32 = 1_328.598;
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -166,33 +179,6 @@ impl EffectModulation {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct EffectModulationSmoother {
-    mix: ParameterSmoother,
-    param1: ParameterSmoother,
-    param2: ParameterSmoother,
-}
-
-impl EffectModulationSmoother {
-    fn new(sample_rate: f32) -> Self {
-        let coefficient =
-            smoothing_coefficient_euler_approx(sample_rate, EFFECT_MODULATION_SMOOTHING_SECONDS);
-        Self {
-            mix: ParameterSmoother::with_coefficient(0.0, coefficient),
-            param1: ParameterSmoother::with_coefficient(0.0, coefficient),
-            param2: ParameterSmoother::with_coefficient(0.0, coefficient),
-        }
-    }
-
-    fn next(&mut self, target: EffectModulation) -> EffectModulation {
-        EffectModulation {
-            mix: self.mix.next_toward(target.mix),
-            param1: self.param1.next_toward(target.param1),
-            param2: self.param2.next_toward(target.param2),
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug)]
 struct RuntimeParams {
     clock_sync: bool,
     param1: f32,
@@ -216,7 +202,8 @@ impl RuntimeParams {
     }
 }
 
-/// The selected algorithm's settings for one frame, after modulation.
+/// The panel values the selected algorithm runs on, after smoothing and
+/// modulation, captured on a control tick.
 #[derive(Clone, Copy)]
 struct ProcessContext {
     sample_rate: f32,
@@ -231,13 +218,28 @@ struct ProcessContext {
 ///
 /// Delay memory is supplied temporarily to [`EffectsState::next`], so this
 /// state can live in an engine that owns and partitions the backing storage.
+///
+/// The two knobs are turned into each algorithm's settings once per control
+/// tick. Mix is smoothed per sample. Turning the effect on or off, or choosing
+/// another algorithm, fades the wet signal out and back in, so neither clicks.
 pub struct EffectsState {
     sample_rate: f32,
     tempo_bpm: f32,
     mix: f32,
     enabled: bool,
+    /// The algorithm chosen on the panel.
     selected: EffectType,
-    modulation_smoother: EffectModulationSmoother,
+    /// The algorithm being heard; it differs from `selected` while the old one
+    /// fades out.
+    active: EffectType,
+    /// Gain of the wet signal, ramped on enable and algorithm changes.
+    wet_level: f32,
+    wet_level_step: f32,
+    mix_smoother: ParameterSmoother,
+    param1_smoother: ParameterSmoother,
+    param2_smoother: ParameterSmoother,
+    /// Control divisor the param smoothers' coefficient was computed for.
+    smoothing_divisor: u32,
     delay_mono: MonoDelay,
     ddl_stereo: StereoDelay,
     bucket_brigade_delay: StereoDelay,
@@ -325,18 +327,27 @@ impl<Memory> DerefMut for EffectsWithMemory<Memory> {
 
 impl EffectsState {
     pub fn new(sample_rate: f32) -> Self {
+        let sample_rate = sample_rate.max(1.0);
+        let per_sample =
+            smoothing_coefficient_euler_approx(sample_rate, PARAMETER_SMOOTHING_SECONDS);
         Self {
-            sample_rate: sample_rate.max(1.0),
+            sample_rate,
             tempo_bpm: DEFAULT_TEMPO_BPM,
             mix: 0.0,
             enabled: false,
             selected: EffectType::DelayMono,
-            modulation_smoother: EffectModulationSmoother::new(sample_rate),
+            active: EffectType::DelayMono,
+            wet_level: 0.0,
+            wet_level_step: 1.0 / (sample_rate * EFFECT_SWITCH_SECONDS).max(1.0),
+            mix_smoother: ParameterSmoother::with_coefficient(0.0, per_sample),
+            param1_smoother: ParameterSmoother::with_coefficient(0.0, per_sample),
+            param2_smoother: ParameterSmoother::with_coefficient(0.0, per_sample),
+            smoothing_divisor: 1,
             delay_mono: MonoDelay::default(),
             ddl_stereo: StereoDelay::new(DDL_STEREO_FEEDBACK_SCALE, None),
             bucket_brigade_delay: StereoDelay::new(
                 BUCKET_BRIGADE_FEEDBACK_SCALE,
-                Some(BUCKET_BRIGADE_DAMPING),
+                Some(BUCKET_BRIGADE_DAMPING_HZ),
             ),
             chorus: Chorus::default(),
             phaser_high: Phaser::new(PHASER_HIGH_FEEDBACK),
@@ -352,18 +363,14 @@ impl EffectsState {
     }
 
     pub fn set_params(&mut self, params: EffectParams) {
-        let changed = self.enabled != params.enabled || self.selected != params.effect_type;
         self.mix = params.mix.clamp(0.0, 1.0);
         self.enabled = params.enabled;
         self.selected = params.effect_type;
-        *self.selected_params_mut() = RuntimeParams::from_patch(params);
-        if changed {
-            self.reset_selected_effect();
-        }
+        *self.params_mut(self.selected) = RuntimeParams::from_patch(params);
     }
 
     pub fn params(&self) -> EffectParams {
-        let params = self.selected_params();
+        let params = self.params_of(self.selected);
         EffectParams {
             enabled: self.enabled,
             effect_type: self.selected,
@@ -383,17 +390,11 @@ impl EffectsState {
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
-        if self.enabled != enabled {
-            self.enabled = enabled;
-            self.reset_selected_effect();
-        }
+        self.enabled = enabled;
     }
 
     pub fn set_type(&mut self, effect_type: EffectType) {
-        if self.selected != effect_type {
-            self.selected = effect_type;
-            self.reset_selected_effect();
-        }
+        self.selected = effect_type;
     }
 
     pub fn set_mix(&mut self, mix: f32) {
@@ -401,15 +402,15 @@ impl EffectsState {
     }
 
     pub fn set_clock_sync(&mut self, clock_sync: bool) {
-        self.selected_params_mut().clock_sync = clock_sync;
+        self.params_mut(self.selected).clock_sync = clock_sync;
     }
 
     pub fn set_param1(&mut self, value: f32) {
-        self.selected_params_mut().param1 = value.clamp(0.0, 1.0);
+        self.params_mut(self.selected).param1 = value.clamp(0.0, 1.0);
     }
 
     pub fn set_param2(&mut self, value: f32) {
-        self.selected_params_mut().param2 = value.clamp(0.0, 1.0);
+        self.params_mut(self.selected).param2 = value.clamp(0.0, 1.0);
     }
 
     pub fn next(
@@ -421,63 +422,139 @@ impl EffectsState {
         lowest_note: Option<u8>,
         ctx: &mut RenderContext<'_>,
     ) -> (f32, f32) {
-        let modulation = self.modulation_smoother.next(modulation);
-        if !self.enabled {
-            return (left, right);
+        if self.wet_level == 0.0 {
+            if !self.enabled {
+                return (left, right);
+            }
+            // Silent: the change of algorithm, or the reset on enable, is
+            // inaudible here.
+            self.update_param_smoothing(ctx.control_divisor());
+            self.activate(modulation);
+            self.prepare(modulation, lowest_note);
+        } else if ctx.control_tick() {
+            self.update_param_smoothing(ctx.control_divisor());
+            self.prepare(modulation, lowest_note);
         }
+        let target_level = if self.enabled && self.active == self.selected {
+            1.0
+        } else {
+            0.0
+        };
+        self.wet_level = if target_level > self.wet_level {
+            (self.wet_level + self.wet_level_step).min(target_level)
+        } else {
+            (self.wet_level - self.wet_level_step).max(target_level)
+        };
         // Recursive effect state would keep a NaN or infinity forever, so a
         // single bad input sample is replaced with silence instead.
         let left = if left.is_finite() { left } else { 0.0 };
         let right = if right.is_finite() { right } else { 0.0 };
 
         synth_core::profiler_begin!(ctx, RenderStage::EffectsPreparation);
-        let params = self.selected_params();
-        let mix = (self.mix + modulation.mix).clamp(0.0, 1.0);
-        let context = ProcessContext {
-            sample_rate: self.sample_rate,
-            tempo_bpm: self.tempo_bpm,
-            param1: (params.param1 + modulation.param1).clamp(0.0, 1.0),
-            param2: (params.param2 + modulation.param2).clamp(0.0, 1.0),
-            clock_sync: params.clock_sync,
-            lowest_note,
-        };
+        let mix = self
+            .mix_smoother
+            .next_toward((self.mix + modulation.mix).clamp(0.0, 1.0));
         synth_core::profiler_end!(ctx, RenderStage::EffectsPreparation);
 
-        let wet = match self.selected {
-            EffectType::DelayMono => self.delay_mono.next(left, right, buffer, context),
-            EffectType::DdlStereo => self.ddl_stereo.next(left, right, buffer, context),
+        let sample_rate = self.sample_rate;
+        let wet = match self.active {
+            EffectType::DelayMono => self.delay_mono.next(left, right, buffer, sample_rate),
+            EffectType::DdlStereo => self.ddl_stereo.next(left, right, buffer, sample_rate),
             EffectType::BucketBrigadeDelay => {
-                self.bucket_brigade_delay.next(left, right, buffer, context)
+                self.bucket_brigade_delay
+                    .next(left, right, buffer, sample_rate)
             }
-            EffectType::Chorus => self.chorus.next(left, right, buffer, context),
-            EffectType::PhaserHigh => Some(self.phaser_high.next(left, right, context)),
-            EffectType::PhaserLow => Some(self.phaser_low.next(left, right, context)),
-            EffectType::PhaserMst => Some(self.phaser_mst.next(left, right, context)),
-            EffectType::Flanger1 => self.flanger1.next(left, right, buffer, context),
-            EffectType::Flanger2 => self.flanger2.next(left, right, buffer, context),
-            EffectType::Reverb => self.reverb.next(left, right, buffer, context, ctx),
-            EffectType::RingMod => Some(self.ring_mod.next(left, right, context)),
-            EffectType::Distortion => Some(self.distortion.next(left, right, context)),
-            EffectType::HighPassFilter => Some(self.high_pass.next(left, right, context)),
+            EffectType::Chorus => self.chorus.next(left, right, buffer, sample_rate),
+            EffectType::PhaserHigh => Some(self.phaser_high.next(left, right, sample_rate)),
+            EffectType::PhaserLow => Some(self.phaser_low.next(left, right, sample_rate)),
+            EffectType::PhaserMst => Some(self.phaser_mst.next(left, right, sample_rate)),
+            EffectType::Flanger1 => self.flanger1.next(left, right, buffer, sample_rate),
+            EffectType::Flanger2 => self.flanger2.next(left, right, buffer, sample_rate),
+            EffectType::Reverb => self.reverb.next(left, right, buffer, sample_rate, ctx),
+            EffectType::RingMod => Some(self.ring_mod.next(left, right, sample_rate)),
+            EffectType::Distortion => Some(self.distortion.next(left, right, sample_rate)),
+            EffectType::HighPassFilter => Some(self.high_pass.next(left, right, sample_rate)),
         };
 
         let Some((wet_left, wet_right)) = wet else {
             return (left, right);
         };
         synth_core::profiler_begin!(ctx, RenderStage::EffectsMix);
+        let amount = mix * self.wet_level;
         let output = (
-            crossfade(left, wet_left, mix),
-            crossfade(right, wet_right, mix),
+            crossfade(left, wet_left, amount),
+            crossfade(right, wet_right, amount),
         );
         synth_core::profiler_end!(ctx, RenderStage::EffectsMix);
         output
     }
 
+    /// Makes the selected algorithm the one heard, from a clean state, with
+    /// every smoother at its target. Only called while the wet signal is
+    /// silent.
+    fn activate(&mut self, modulation: EffectModulation) {
+        self.active = self.selected;
+        self.reset_active_effect();
+        let params = self.params_of(self.active);
+        self.mix_smoother
+            .snap((self.mix + modulation.mix).clamp(0.0, 1.0));
+        self.param1_smoother
+            .snap((params.param1 + modulation.param1).clamp(0.0, 1.0));
+        self.param2_smoother
+            .snap((params.param2 + modulation.param2).clamp(0.0, 1.0));
+    }
+
+    /// Recomputes the param smoothers' coefficient for the control rate; they
+    /// advance once per tick.
+    fn update_param_smoothing(&mut self, divisor: u32) {
+        if self.smoothing_divisor != divisor {
+            self.smoothing_divisor = divisor;
+            let coefficient = smoothing_coefficient_euler_approx(
+                self.sample_rate / divisor.max(1) as f32,
+                PARAMETER_SMOOTHING_SECONDS,
+            );
+            self.param1_smoother.set_coefficient(coefficient);
+            self.param2_smoother.set_coefficient(coefficient);
+        }
+    }
+
+    /// Turns the smoothed knobs into the active algorithm's settings.
+    fn prepare(&mut self, modulation: EffectModulation, lowest_note: Option<u8>) {
+        let params = self.params_of(self.active);
+        let context = ProcessContext {
+            sample_rate: self.sample_rate,
+            tempo_bpm: self.tempo_bpm,
+            param1: self
+                .param1_smoother
+                .next_toward((params.param1 + modulation.param1).clamp(0.0, 1.0)),
+            param2: self
+                .param2_smoother
+                .next_toward((params.param2 + modulation.param2).clamp(0.0, 1.0)),
+            clock_sync: params.clock_sync,
+            lowest_note,
+        };
+        match self.active {
+            EffectType::DelayMono => self.delay_mono.prepare(context),
+            EffectType::DdlStereo => self.ddl_stereo.prepare(context),
+            EffectType::BucketBrigadeDelay => self.bucket_brigade_delay.prepare(context),
+            EffectType::Chorus => self.chorus.prepare(context),
+            EffectType::PhaserHigh => self.phaser_high.prepare(context),
+            EffectType::PhaserLow => self.phaser_low.prepare(context),
+            EffectType::PhaserMst => self.phaser_mst.prepare(context),
+            EffectType::Flanger1 => self.flanger1.prepare(context),
+            EffectType::Flanger2 => self.flanger2.prepare(context),
+            EffectType::Reverb => self.reverb.prepare(context),
+            EffectType::RingMod => self.ring_mod.prepare(context),
+            EffectType::Distortion => self.distortion.prepare(context),
+            EffectType::HighPassFilter => self.high_pass.prepare(context),
+        }
+    }
+
     /// Reset only compact algorithm state. Delay-line validity tracking makes
     /// old samples in the shared buffer unreachable without an O(buffer)
     /// memory clear on the real-time thread.
-    fn reset_selected_effect(&mut self) {
-        match self.selected {
+    fn reset_active_effect(&mut self) {
+        match self.active {
             EffectType::DelayMono => self.delay_mono.delay.clear(),
             EffectType::DdlStereo => self.ddl_stereo.delay.clear(),
             EffectType::BucketBrigadeDelay => self.bucket_brigade_delay.delay.clear(),
@@ -494,8 +571,8 @@ impl EffectsState {
         }
     }
 
-    fn selected_params(&self) -> RuntimeParams {
-        match self.selected {
+    fn params_of(&self, effect_type: EffectType) -> RuntimeParams {
+        match effect_type {
             EffectType::DelayMono => self.delay_mono.params,
             EffectType::DdlStereo => self.ddl_stereo.params,
             EffectType::BucketBrigadeDelay => self.bucket_brigade_delay.params,
@@ -512,8 +589,8 @@ impl EffectsState {
         }
     }
 
-    fn selected_params_mut(&mut self) -> &mut RuntimeParams {
-        match self.selected {
+    fn params_mut(&mut self, effect_type: EffectType) -> &mut RuntimeParams {
+        match effect_type {
             EffectType::DelayMono => &mut self.delay_mono.params,
             EffectType::DdlStereo => &mut self.ddl_stereo.params,
             EffectType::BucketBrigadeDelay => &mut self.bucket_brigade_delay.params,
@@ -537,25 +614,30 @@ impl EffectsState {
 struct MonoDelay {
     params: RuntimeParams,
     delay: MonoFeedbackDelay,
+    delay_samples: f32,
+    feedback: f32,
 }
 
 impl MonoDelay {
+    fn prepare(&mut self, context: ProcessContext) {
+        self.delay_samples = delay_seconds(context) * context.sample_rate;
+        self.feedback = context.param2 * 0.85;
+    }
+
     fn next(
         &mut self,
         left: f32,
         right: f32,
         buffer: &mut [f32],
-        context: ProcessContext,
+        sample_rate: f32,
     ) -> Option<(f32, f32)> {
-        let delay_samples = delay_seconds(context) * context.sample_rate;
-        let feedback = context.param2 * 0.85;
         self.delay.next(
             left,
             right,
             buffer,
-            delay_samples,
-            feedback,
-            context.sample_rate,
+            self.delay_samples,
+            self.feedback,
+            sample_rate,
         )
     }
 }
@@ -568,17 +650,28 @@ struct StereoDelay {
     params: RuntimeParams,
     delay: StereoFeedbackDelay,
     feedback_scale: f32,
-    damping: Option<f32>,
+    damping_hz: Option<f32>,
+    settings: StereoFeedbackDelaySettings,
 }
 
 impl StereoDelay {
-    fn new(feedback_scale: f32, damping: Option<f32>) -> Self {
+    fn new(feedback_scale: f32, damping_hz: Option<f32>) -> Self {
         Self {
             params: RuntimeParams::default(),
             delay: StereoFeedbackDelay::default(),
             feedback_scale,
-            damping,
+            damping_hz,
+            settings: StereoFeedbackDelaySettings::default(),
         }
+    }
+
+    fn prepare(&mut self, context: ProcessContext) {
+        self.settings = StereoFeedbackDelaySettings {
+            delay_samples: delay_seconds(context) * context.sample_rate,
+            feedback: context.param2 * self.feedback_scale,
+            saturation_drive: STEREO_DELAY_SATURATION_DRIVE,
+            damping_hz: self.damping_hz,
+        };
     }
 
     fn next(
@@ -586,16 +679,10 @@ impl StereoDelay {
         left: f32,
         right: f32,
         buffer: &mut [f32],
-        context: ProcessContext,
+        sample_rate: f32,
     ) -> Option<(f32, f32)> {
-        let settings = StereoFeedbackDelaySettings {
-            delay_samples: delay_seconds(context) * context.sample_rate,
-            feedback: context.param2 * self.feedback_scale,
-            saturation_drive: STEREO_DELAY_SATURATION_DRIVE,
-            damping: self.damping,
-        };
         self.delay
-            .next(left, right, buffer, settings, context.sample_rate)
+            .next(left, right, buffer, self.settings, sample_rate)
     }
 }
 
@@ -605,35 +692,41 @@ impl StereoDelay {
 struct Chorus {
     params: RuntimeParams,
     delay: SweptDelay,
+    settings: SweptDelaySettings,
 }
 
 impl Chorus {
-    fn next(
-        &mut self,
-        left: f32,
-        right: f32,
-        buffer: &mut [f32],
-        context: ProcessContext,
-    ) -> Option<(f32, f32)> {
-        let settings = SweptDelaySettings {
+    fn prepare(&mut self, context: ProcessContext) {
+        self.settings = SweptDelaySettings {
             rate_hz: 0.05 + context.param1 * 7.5,
             centre_ms: 18.0,
             depth_ms: 1.0 + context.param2 * 12.0,
             right_phase_offset: 0.25,
             feedback: None,
         };
+    }
+
+    fn next(
+        &mut self,
+        left: f32,
+        right: f32,
+        buffer: &mut [f32],
+        sample_rate: f32,
+    ) -> Option<(f32, f32)> {
         self.delay
-            .next(left, right, buffer, settings, context.sample_rate)
+            .next(left, right, buffer, self.settings, sample_rate)
     }
 }
 
 /// Flanger 1 and 2: parameter 1 is the sweep rate and parameter 2 the sweep
 /// depth; the two differ in their fixed feedback. The right channel's sweep
-/// is half a cycle behind the left's.
+/// is half a cycle behind the left's. The wet signal is the swept delay
+/// alone, so the comb is deepest at mix 0.5.
 struct Flanger {
     params: RuntimeParams,
     delay: SweptDelay,
     feedback: f32,
+    settings: SweptDelaySettings,
 }
 
 impl Flanger {
@@ -642,7 +735,18 @@ impl Flanger {
             params: RuntimeParams::default(),
             delay: SweptDelay::default(),
             feedback,
+            settings: SweptDelaySettings::default(),
         }
+    }
+
+    fn prepare(&mut self, context: ProcessContext) {
+        self.settings = SweptDelaySettings {
+            rate_hz: 0.03 + context.param1 * 4.0,
+            centre_ms: FLANGER_CENTRE_MS,
+            depth_ms: FLANGER_MIN_DEPTH_MS + context.param2 * FLANGER_DEPTH_RANGE_MS,
+            right_phase_offset: 0.5,
+            feedback: Some(self.feedback),
+        };
     }
 
     fn next(
@@ -650,28 +754,21 @@ impl Flanger {
         left: f32,
         right: f32,
         buffer: &mut [f32],
-        context: ProcessContext,
+        sample_rate: f32,
     ) -> Option<(f32, f32)> {
-        let settings = SweptDelaySettings {
-            rate_hz: 0.03 + context.param1 * 4.0,
-            centre_ms: FLANGER_CENTRE_MS,
-            depth_ms: FLANGER_MIN_DEPTH_MS + context.param2 * FLANGER_DEPTH_RANGE_MS,
-            right_phase_offset: 0.5,
-            feedback: Some(self.feedback),
-        };
-        let (wet_left, wet_right) =
-            self.delay
-                .next(left, right, buffer, settings, context.sample_rate)?;
-        Some((left + wet_left, right + wet_right))
+        self.delay
+            .next(left, right, buffer, self.settings, sample_rate)
     }
 }
 
 /// Phaser High, Low and Mst: parameter 1 is the sweep rate and parameter 2
-/// the sweep depth; the three differ in their fixed feedback.
+/// the sweep depth; the three differ in their fixed feedback. The notches are
+/// deepest at mix 0.5.
 struct Phaser {
     params: RuntimeParams,
     phaser: StereoPhaser,
     feedback: f32,
+    settings: StereoPhaserSettings,
 }
 
 impl Phaser {
@@ -680,43 +777,52 @@ impl Phaser {
             params: RuntimeParams::default(),
             phaser: StereoPhaser::default(),
             feedback,
+            settings: StereoPhaserSettings::default(),
         }
     }
 
-    fn next(&mut self, left: f32, right: f32, context: ProcessContext) -> (f32, f32) {
-        let settings = StereoPhaserSettings {
+    fn prepare(&mut self, context: ProcessContext) {
+        self.settings = StereoPhaserSettings {
             rate_hz: 0.03 + context.param1 * 5.5,
             depth: context.param2,
-            min_coefficient: 0.12,
-            coefficient_range: 0.72,
+            top_hz: PHASER_TOP_HZ,
+            bottom_hz: PHASER_BOTTOM_HZ,
             feedback: self.feedback,
         };
-        self.phaser.next(left, right, settings, context.sample_rate)
+    }
+
+    fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
+        self.phaser.next(left, right, self.settings, sample_rate)
     }
 }
 
-/// Reverb: parameter 1 is the decay and parameter 2 the damping.
+/// Reverb: parameter 1 is the decay, and parameter 2 the corner of the
+/// low-pass in the tail (higher is brighter).
 #[derive(Default)]
 struct ReverbEffect {
     params: RuntimeParams,
     reverb: Reverb,
+    settings: ReverbSettings,
 }
 
 impl ReverbEffect {
+    fn prepare(&mut self, context: ProcessContext) {
+        self.settings = ReverbSettings {
+            feedback: 0.70 + context.param1 * 0.24,
+            damping_hz: one_pole_corner_hz(0.08 + context.param2 * 0.34),
+        };
+    }
+
     fn next(
         &mut self,
         left: f32,
         right: f32,
         buffer: &mut [f32],
-        context: ProcessContext,
+        sample_rate: f32,
         ctx: &mut RenderContext<'_>,
     ) -> Option<(f32, f32)> {
-        let settings = ReverbSettings {
-            feedback: 0.70 + context.param1 * 0.24,
-            damping: 0.08 + context.param2 * 0.34,
-        };
         self.reverb
-            .next(left, right, buffer, settings, context.sample_rate, ctx)
+            .next(left, right, buffer, self.settings, sample_rate, ctx)
     }
 }
 
@@ -727,26 +833,24 @@ impl ReverbEffect {
 struct RingMod {
     params: RuntimeParams,
     modulator: RingModulator,
-    tracked_note: Option<u8>,
-    tracked_frequency_hz: f32,
+    frequency_hz: f32,
 }
 
 impl RingMod {
-    fn next(&mut self, left: f32, right: f32, context: ProcessContext) -> (f32, f32) {
-        let frequency = if context.param2 >= 0.5 {
-            if self.tracked_note != context.lowest_note || self.tracked_frequency_hz == 0.0 {
-                self.tracked_note = context.lowest_note;
-                self.tracked_frequency_hz = context.lowest_note.map(midi_to_hz).unwrap_or(110.0);
-            }
+    fn prepare(&mut self, context: ProcessContext) {
+        self.frequency_hz = if context.param2 >= 0.5 {
+            let note_hz = context.lowest_note.map(midi_to_hz).unwrap_or(110.0);
             // High notes times the ratio can pass Nyquist, where the carrier
             // would fold back to an unrelated frequency.
-            (self.tracked_frequency_hz * (0.25 + context.param1 * 4.0))
-                .min(context.sample_rate * 0.45)
+            (note_hz * (0.25 + context.param1 * 4.0)).min(context.sample_rate * 0.45)
         } else {
             20.0 + context.param1 * 1980.0
         };
+    }
+
+    fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.modulator
-            .next(left, right, frequency, context.sample_rate)
+            .next(left, right, self.frequency_hz, sample_rate)
     }
 }
 
@@ -755,13 +859,19 @@ impl RingMod {
 struct Distortion {
     params: RuntimeParams,
     saturator: Saturator,
+    drive: f32,
+    tone_hz: f32,
 }
 
 impl Distortion {
-    fn next(&mut self, left: f32, right: f32, context: ProcessContext) -> (f32, f32) {
-        let drive = 1.0 + context.param1 * 40.0;
-        let tone = 0.03 + context.param2 * 0.55;
-        self.saturator.next(left, right, drive, tone)
+    fn prepare(&mut self, context: ProcessContext) {
+        self.drive = 1.0 + context.param1 * 40.0;
+        self.tone_hz = one_pole_corner_hz(0.03 + context.param2 * 0.55);
+    }
+
+    fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
+        self.saturator
+            .next(left, right, self.drive, self.tone_hz, sample_rate)
     }
 }
 
@@ -771,26 +881,19 @@ impl Distortion {
 struct HighPass {
     params: RuntimeParams,
     filter: StereoHighPass,
-    cutoff_param_bits: u32,
     cutoff_hz: f32,
+    output_gain: f32,
 }
 
 impl HighPass {
-    fn next(&mut self, left: f32, right: f32, context: ProcessContext) -> (f32, f32) {
-        // The curve needs a power function, so it is evaluated only when the
-        // knob moves.
-        if self.cutoff_hz == 0.0 || self.cutoff_param_bits != context.param1.to_bits() {
-            self.cutoff_param_bits = context.param1.to_bits();
-            self.cutoff_hz = high_pass_cutoff(context.param1);
-        }
-        let output_gain = 1.0 + context.param2 * 0.75;
-        self.filter.next(
-            left,
-            right,
-            self.cutoff_hz,
-            output_gain,
-            context.sample_rate,
-        )
+    fn prepare(&mut self, context: ProcessContext) {
+        self.cutoff_hz = high_pass_cutoff(context.param1);
+        self.output_gain = 1.0 + context.param2 * 0.75;
+    }
+
+    fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
+        self.filter
+            .next(left, right, self.cutoff_hz, self.output_gain, sample_rate)
     }
 }
 
@@ -805,6 +908,13 @@ fn high_pass_cutoff(param: f32) -> f32 {
 #[inline(always)]
 fn high_pass_cutoff(param: f32) -> f32 {
     20.0 * F32(600.0).powf(F32(param)).as_f32()
+}
+
+/// The corner, in hertz, of the one-pole low-pass that has `coefficient` at
+/// [`CURVES_TUNED_AT_HZ`]. The tone curves were tuned as coefficients at that
+/// rate; converting them to hertz keeps them at any other rate.
+fn one_pole_corner_hz(coefficient: f32) -> f32 {
+    -F32(1.0 - coefficient).ln().as_f32() * CURVES_TUNED_AT_HZ / TAU
 }
 
 /// The delay time in seconds: 1 ms to 1 s, or with clock sync one of eleven
@@ -844,8 +954,6 @@ mod tests {
     use crate::rev2::effects::{
         EffectModulation, EffectParams, EffectType, Effects, EffectsState, EffectsWithMemory,
     };
-
-    use super::EffectModulationSmoother;
 
     extern crate std;
 
@@ -1064,7 +1172,9 @@ mod tests {
             "test setup should leave an audible delay tail, peak {tail_peak}"
         );
 
+        // Each change fades the old algorithm out before the new one starts.
         effect.set_type(EffectType::Distortion);
+        render_silence_peak(&mut effect, 1024);
         effect.set_type(EffectType::DelayMono);
 
         let stale_peak = render_silence_peak(&mut effect, 4096);
@@ -1208,25 +1318,29 @@ mod tests {
 
     #[test]
     fn effect_modulation_steps_are_smoothed() {
-        let mut smoother = EffectModulationSmoother::new(48_000.0);
-        let target = EffectModulation {
+        // The high-pass removes a constant input, so the dry signal and the
+        // wet signal differ by the whole input.
+        let mut effects = configured(EffectType::HighPassFilter);
+        effects.set_mix(0.0);
+        effects.set_param1(1.0);
+        let mut previous = (0.0, 0.0);
+        for _ in 0..4_800 {
+            previous = next_effect(&mut effects, 0.5, 0.5, EffectModulation::default(), None);
+        }
+        assert!((previous.0 - 0.5).abs() < 1e-3);
+        let step = EffectModulation {
             mix: 1.0,
-            param1: -1.0,
-            param2: 0.5,
+            ..EffectModulation::default()
         };
 
-        let first = smoother.next(target);
-        assert!(first.mix > 0.0 && first.mix < 0.005);
-        assert!(first.param1 < 0.0 && first.param1 > -0.005);
-        assert!(first.param2 > 0.0 && first.param2 < 0.005);
-
+        let first = next_effect(&mut effects, 0.5, 0.5, step, None);
+        assert!((previous.0 - first.0).abs() < 0.005);
         let mut after_five_ms = first;
         for _ in 1..240 {
-            after_five_ms = smoother.next(target);
+            after_five_ms = next_effect(&mut effects, 0.5, 0.5, step, None);
         }
-        assert!((0.62..0.64).contains(&after_five_ms.mix));
-        assert!((-0.64..-0.62).contains(&after_five_ms.param1));
-        assert!((0.31..0.32).contains(&after_five_ms.param2));
+        // One time constant: about 63 % of the way from dry to wet.
+        assert!((0.17..0.20).contains(&after_five_ms.0), "{after_five_ms:?}");
     }
 
     #[test]
@@ -1248,23 +1362,31 @@ mod tests {
     #[test]
     fn logical_delay_reset_matches_zero_filled_memory() {
         for effect_type in DELAY_EFFECTS {
+            // Both run the same history: an impulse, a switch to Distortion
+            // and back. Only the logical one finds stale samples in memory
+            // when it returns.
             let mut logical = configured(effect_type);
-            for index in 0..512 {
-                let input = if index == 0 { 0.8 } else { 0.0 };
-                next_effect(
-                    &mut logical,
-                    input,
-                    -input,
-                    EffectModulation::default(),
-                    Some(60),
-                );
-            }
-            logical.set_type(EffectType::Distortion);
-            logical.buffer.as_mut().fill(0.375);
-            logical.set_type(effect_type);
-
             let mut physical = configured(effect_type);
+            for effects in [&mut logical, &mut physical] {
+                for index in 0..512 {
+                    let input = if index == 0 { 0.8 } else { 0.0 };
+                    next_effect(
+                        effects,
+                        input,
+                        -input,
+                        EffectModulation::default(),
+                        Some(60),
+                    );
+                }
+                effects.set_type(EffectType::Distortion);
+                for _ in 0..1024 {
+                    next_effect(effects, 0.0, 0.0, EffectModulation::default(), Some(60));
+                }
+            }
+            logical.buffer.as_mut().fill(0.375);
             physical.buffer.as_mut().fill(0.0);
+            logical.set_type(effect_type);
+            physical.set_type(effect_type);
 
             for index in 0..4096 {
                 let input = if index == 0 { 0.8 } else { 0.0 };
@@ -1336,7 +1458,6 @@ mod review_probes {
     }
 
     #[test]
-    #[ignore = "review finding: Phaser High has 15 dB of DC/low-frequency gain at full mix"]
     fn phaser_feedback_does_not_boost_low_frequencies_beyond_6_db() {
         let mut effects = configured(EffectType::PhaserHigh, 1.0, 0.0, 0.0);
         let input = 0.1;
@@ -1349,7 +1470,6 @@ mod review_probes {
     }
 
     #[test]
-    #[ignore = "review finding: Flanger 1 sums dry into its wet path, giving 13 dB of DC gain at full mix"]
     fn flanger_full_mix_does_not_boost_beyond_6_db() {
         let mut effects = configured(EffectType::Flanger1, 1.0, 0.0, 0.5);
         let input = 0.1;
@@ -1362,7 +1482,6 @@ mod review_probes {
     }
 
     #[test]
-    #[ignore = "review finding: enabling the effect switches from dry to wet in one sample"]
     fn enabling_an_effect_does_not_step_the_output() {
         let mut effects = configured(EffectType::RingMod, 1.0, 0.5, 0.0);
         effects.set_enabled(false);
@@ -1378,7 +1497,36 @@ mod review_probes {
     }
 
     #[test]
-    #[ignore = "review finding: the mix knob is not smoothed, so a mix change steps the output"]
+    fn changing_the_effect_type_does_not_step_the_output() {
+        // A 20 Hz carrier, so the ring modulator itself moves slowly.
+        let mut effects = configured(EffectType::RingMod, 1.0, 0.0, 0.0);
+        let mut previous = run(&mut effects, 0.5, 4_800);
+        effects.set_type(EffectType::Distortion);
+        let mut largest_step = 0.0f32;
+        for _ in 0..4_800 {
+            let output = run(&mut effects, 0.5, 1);
+            largest_step = largest_step.max((output.0 - previous.0).abs());
+            previous = output;
+        }
+        // A hard switch would step from about 0 to tanh(0.5), about 0.46.
+        assert!(largest_step < 0.01, "largest step {largest_step}");
+    }
+
+    #[test]
+    fn knob_change_does_not_step_the_output() {
+        let mut effects = configured(EffectType::Distortion, 1.0, 0.0, 1.0);
+        let before = run(&mut effects, 0.05, 4_800);
+        effects.set_param1(1.0);
+        let after = run(&mut effects, 0.05, 1);
+        assert!(
+            (after.0 - before.0).abs() < 0.05,
+            "output stepped from {} to {} in one sample",
+            before.0,
+            after.0
+        );
+    }
+
+    #[test]
     fn mix_change_does_not_step_the_output() {
         let mut effects = configured(EffectType::RingMod, 0.0, 0.5, 0.0);
         let before = run(&mut effects, 0.5, 64);
@@ -1405,13 +1553,22 @@ mod review_probes {
     }
 
     #[test]
-    #[ignore = "review finding: tone, damping and phaser coefficients are per-sample constants, so the sound changes with the DSP rate (Daisy runs effects at 24 kHz)"]
     fn distortion_tone_time_constant_does_not_depend_on_sample_rate() {
         let at_48k = distortion_rise_seconds(48_000.0);
         let at_24k = distortion_rise_seconds(24_000.0);
         assert!(
             (at_24k / at_48k - 1.0).abs() < 0.1,
             "63% rise takes {at_48k} s at 48 kHz but {at_24k} s at 24 kHz"
+        );
+    }
+
+    #[test]
+    fn phaser_response_does_not_depend_on_sample_rate() {
+        let at_48k = phaser_tone_level(48_000.0);
+        let at_24k = phaser_tone_level(24_000.0);
+        assert!(
+            (at_24k / at_48k - 1.0).abs() < 0.06,
+            "1 kHz level at mix 0.5 is {at_48k} at 48 kHz but {at_24k} at 24 kHz"
         );
     }
 
@@ -1448,6 +1605,10 @@ mod review_probes {
             param2: 0.0,
         });
         let mut ctx = synth_core::create_render_context!();
+        // Let the wet signal fade in on silence first.
+        for _ in 0..(sample_rate * 0.05) as usize {
+            effects.next(0.0, 0.0, EffectModulation::default(), None, &mut ctx);
+        }
         let target = 0.63 * synth_core::math::F32(0.1).tanh().as_f32();
         let mut samples = 0;
         while effects
@@ -1458,6 +1619,34 @@ mod review_probes {
             samples += 1;
         }
         samples as f32 / sample_rate
+    }
+
+    /// RMS of a 1 kHz sine through a still phaser (depth 0) at mix 0.5, where
+    /// the dry and all-pass signals interfere.
+    fn phaser_tone_level(sample_rate: f32) -> f32 {
+        let mut effects = Effects::<48_000>::new(sample_rate);
+        effects.set_params(EffectParams {
+            enabled: true,
+            effect_type: EffectType::PhaserLow,
+            mix: 0.5,
+            clock_sync: false,
+            param1: 0.0,
+            param2: 0.0,
+        });
+        let mut ctx = synth_core::create_render_context!();
+        let samples = sample_rate as usize;
+        let mut sum = 0.0;
+        for index in 0..samples {
+            let input =
+                synth_core::math::F32(synth_core::math::TAU * 1_000.0 * index as f32 / sample_rate)
+                    .sin()
+                    .as_f32();
+            let (left, _) = effects.next(input, input, EffectModulation::default(), None, &mut ctx);
+            if index >= samples / 2 {
+                sum += left * left;
+            }
+        }
+        (sum / (samples / 2) as f32).sqrt()
     }
 
     fn non_finite_samples(effects: &mut Effects<48_000>, samples: usize) -> usize {

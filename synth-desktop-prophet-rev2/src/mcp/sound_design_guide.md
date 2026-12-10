@@ -123,8 +123,9 @@ Things to get right:
 ## Effects
 
 Each layer has one effect. `effect_mix` crossfades dry to wet: at 1 only the
-effect is heard. For delays, chorus and reverb the wet signal has no dry sound
-in it, so stay at or below 0.5.
+effect is heard. No effect's wet signal has the dry sound in it, so stay at or
+below 0.5. Phasers and flangers need the dry sound for their notches and are
+deepest at 0.5.
 
 | Effect | effect_param1 | effect_param2 | Character |
 | --- | --- | --- | --- |
@@ -133,8 +134,8 @@ in it, so stay at or below 0.5.
 | Bucket Brigade Delay | delay time | feedback | True stereo; soft-clipped and darker on every repeat |
 | Chorus | rate 0.05-7.55 Hz | depth 1-13 ms | Stereo, right channel a quarter cycle behind |
 | Phaser High, Low, Mst | sweep rate 0.03-5.53 Hz | sweep depth | Fixed feedback 0.82, 0.35, 0.58 |
-| Flanger 1, 2 | rate 0.03-4.03 Hz | depth 0.2-5.0 ms | Flanger 1 has feedback, Flanger 2 none |
-| Reverb | decay | damping | Mono-summed input, stereo tail |
+| Flanger 1, 2 | rate 0.03-4.03 Hz | depth 0.2-2.9 ms | Flanger 1 has feedback, Flanger 2 none |
+| Reverb | decay | brightness of the tail | Mono-summed input, stereo tail |
 | Ring Mod | carrier pitch | 0.5 or more tracks the lowest held note | Sine carrier, 20-2000 Hz when not tracking |
 | Distortion | drive | tone | Soft clipping, then a low-pass |
 | HP Filter | cutoff 20-12000 Hz | output gain 1-1.75× | Not resonance |

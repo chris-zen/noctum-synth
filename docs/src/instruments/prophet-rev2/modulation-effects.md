@@ -104,7 +104,14 @@ effect-specific parameters.
 | Distortion | Soft clipping with tone filtering. |
 | HP Filter | Stereo high-pass post-processing. |
 
-Effect Mix blends dry and processed signal. The two generic effect parameters
+Effect Mix blends dry and processed signal. No algorithm's processed signal
+contains the dry sound, so the phasers and flangers, which make their notches
+by interfering with it, are deepest at a mix of about 0.5. Mix and both effect
+parameters move smoothly (5 ms), and turning the effect on or off or changing
+its type fades the processed signal out and in over 10 ms, so none of them
+click. Every filter, tone and sweep setting is defined in hertz, so an effect
+sounds the same at the Daisy's 24 kHz DSP rate as on the desktop at 48 kHz.
+The two generic effect parameters
 have a different meaning for each algorithm. Delay-style effects can use clock
 sync; a synced time longer than one second (slow tempos, long divisions) is
 halved until it fits the delay memory, which keeps it on the beat grid. Other

@@ -40,6 +40,34 @@ pub fn crossfade(dry: f32, wet: f32, amount: f32) -> f32 {
     dry + (wet - dry) * amount.clamp(0.0, 1.0)
 }
 
+/// Coefficient of the one-pole low-pass `y += (x - y) * coefficient` whose
+/// corner is `cutoff_hz`. The cutoff is clamped to 0.45 × the sample rate.
+pub fn one_pole_coefficient(cutoff_hz: f32, sample_rate: f32) -> f32 {
+    let sample_rate = sample_rate.max(1.0);
+    let cutoff_hz = cutoff_hz.clamp(0.0, sample_rate * 0.45);
+    1.0 - F32(-TAU * cutoff_hz / sample_rate).exp().as_f32()
+}
+
+/// A [`one_pole_coefficient`] recomputed only when its cutoff or the sample
+/// rate changes, so a block can take hertz on every call without an
+/// exponential per sample.
+#[derive(Clone, Copy, Debug, Default)]
+struct CachedOnePole {
+    key: [u32; 2],
+    coefficient: f32,
+}
+
+impl CachedOnePole {
+    fn coefficient(&mut self, cutoff_hz: f32, sample_rate: f32) -> f32 {
+        let key = [cutoff_hz.to_bits(), sample_rate.to_bits()];
+        if self.key != key {
+            self.key = key;
+            self.coefficient = one_pole_coefficient(cutoff_hz, sample_rate);
+        }
+        self.coefficient
+    }
+}
+
 fn advance_phase(phase: f32, frequency: f32, sample_rate: f32) -> f32 {
     wrap01(phase + frequency.max(0.0) / sample_rate.max(1.0))
 }

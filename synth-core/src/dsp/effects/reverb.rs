@@ -8,7 +8,7 @@ use crate::{
     profiling::{RenderContext, RenderStage},
 };
 
-use super::delay_line::clamp_stored_sample;
+use super::{CachedOnePole, delay_line::clamp_stored_sample};
 
 const REVERB_SEGMENTS: usize = 14;
 const REVERB_COMB_LEFT_SECONDS: [f32; 4] = [0.0297, 0.0371, 0.0411, 0.0437];
@@ -58,13 +58,13 @@ impl Reverb {
 }
 
 /// Settings of a [`Reverb`] for one frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ReverbSettings {
     /// Gain of each comb's feedback; sets the decay time.
     pub feedback: f32,
-    /// One-pole low-pass coefficient (0 to 1) inside each comb loop; lower
+    /// Corner of the one-pole low-pass inside each comb loop, in hertz; lower
     /// values darken the tail faster.
-    pub damping: f32,
+    pub damping_hz: f32,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -179,6 +179,7 @@ struct ReverbWithKernel<K: ReverbKernel> {
     allpass_right_delays: [DelayLineState; 3],
     tone_left: [f32; 4],
     tone_right: [f32; 4],
+    damping: CachedOnePole,
     kernel: PhantomData<K>,
 }
 
@@ -192,6 +193,7 @@ impl<K: ReverbKernel> Default for ReverbWithKernel<K> {
             allpass_right_delays: [DelayLineState::default(); 3],
             tone_left: [0.0; 4],
             tone_right: [0.0; 4],
+            damping: CachedOnePole::default(),
             kernel: PhantomData,
         }
     }
@@ -214,7 +216,7 @@ impl<K: ReverbKernel> ReverbWithKernel<K> {
         let segment_len = layout.segment_len;
         let input = (left + right) * 0.5;
         let feedback = settings.feedback;
-        let tone = settings.damping;
+        let tone = self.damping.coefficient(settings.damping_hz, sample_rate);
         let mut sum_left = 0.0;
         let mut sum_right = 0.0;
         crate::profiler_begin!(ctx, RenderStage::ReverbCombs);
@@ -450,7 +452,7 @@ mod tests {
         let mut prepared_buffer = std::vec![0.0; 48_000];
         let settings = ReverbSettings {
             feedback: 0.70 + 0.55 * 0.24,
-            damping: 0.08 + 0.65 * 0.34,
+            damping_hz: 2_500.0,
         };
         let mut maximum_error = 0.0f32;
 

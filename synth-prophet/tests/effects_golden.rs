@@ -3,86 +3,102 @@
 //! A deliberate change to an effect's sound updates the hashes below.
 #![cfg(all(not(feature = "fast-math"), not(target_arch = "arm")))]
 
+use synth_core::control_clock::ControlClock;
 use synth_prophet::rev2::{EffectModulation, EffectParams, EffectType, EffectsWithMemory};
 
 const SECONDS: f32 = 1.5;
 
-/// One FNV-1a hash of every output sample, per effect type, for each case.
-const EXPECTED: [(&str, f32, usize, bool, [u64; 13]); 3] = [
-    (
-        "48k-full-memory",
-        48_000.0,
-        96_000,
-        false,
-        [
-            0x579a79ea9306fb2d,
-            0xe2d88d5ddc1db686,
-            0x4c7b58c5b1d0e44b,
-            0x9848325946419875,
-            0x73116ab75cf63130,
-            0x1e752947924d96f6,
-            0xa94987eafd88a4a1,
-            0xd34e9a6802d0903a,
-            0xe42f625d9e3dc596,
-            0x3cb147971c9133ab,
-            0x6fa8dd9e8ed7d239,
-            0xf61d268550eb25ad,
-            0x5de3f848b0967bf1,
+/// A rendering setup, and one FNV-1a hash of every output sample per effect
+/// type in `EffectType::ALL` order.
+struct Case {
+    name: &'static str,
+    sample_rate: f32,
+    memory: usize,
+    clock_sync: bool,
+    /// Samples per control tick. The 24 kHz case uses the Daisy's divisor.
+    control_divisor: u32,
+    hashes: [u64; 13],
+}
+
+const CASES: [Case; 3] = [
+    Case {
+        name: "48k-full-memory",
+        sample_rate: 48_000.0,
+        memory: 96_000,
+        clock_sync: false,
+        control_divisor: 1,
+        hashes: [
+            0x6a57cc9f87cc9c11,
+            0xa30ed946a7fe74ae,
+            0x0989347b12272604,
+            0x906ab8657f97b086,
+            0x051cf339e9ec8343,
+            0x9f937dbd36beb878,
+            0x76e243b3647a3fed,
+            0x74e4634069d0bd42,
+            0xc5c1066c3eb657ec,
+            0xccaceaf650fb1e14,
+            0x7447e1097a6756ec,
+            0xab6938c9fd51b5f9,
+            0x7feb3a476290f937,
         ],
-    ),
-    (
-        "48k-clock-sync",
-        48_000.0,
-        96_000,
-        true,
-        [
-            0x66632a8015eb6765,
-            0xd42167adeaf7b0fb,
-            0xc806b3888c986b80,
-            0x9848325946419875,
-            0x73116ab75cf63130,
-            0x1e752947924d96f6,
-            0xa94987eafd88a4a1,
-            0xd34e9a6802d0903a,
-            0xe42f625d9e3dc596,
-            0x3cb147971c9133ab,
-            0x6fa8dd9e8ed7d239,
-            0xf61d268550eb25ad,
-            0x5de3f848b0967bf1,
+    },
+    Case {
+        name: "48k-clock-sync",
+        sample_rate: 48_000.0,
+        memory: 96_000,
+        clock_sync: true,
+        control_divisor: 1,
+        hashes: [
+            0x99426865b149951c,
+            0x6b57d64f20f270fa,
+            0x5cd2e9ee4f1f7160,
+            0x906ab8657f97b086,
+            0x051cf339e9ec8343,
+            0x9f937dbd36beb878,
+            0x76e243b3647a3fed,
+            0x74e4634069d0bd42,
+            0xc5c1066c3eb657ec,
+            0xccaceaf650fb1e14,
+            0x7447e1097a6756ec,
+            0xab6938c9fd51b5f9,
+            0x7feb3a476290f937,
         ],
-    ),
-    (
-        "24k-small-memory",
-        24_000.0,
-        9_600,
-        false,
-        [
-            0xd6f43964eef5ee63,
-            0x9eac780621b77d8f,
-            0x670fa0cc73357a82,
-            0x90b1e537efc4d7e4,
-            0x60d625d73e521440,
-            0x328f00792e187e5f,
-            0x86248950b4627686,
-            0x107e231bfe7c7838,
-            0x9f06c1c9a6fe0a20,
-            0x82988b5814dbab9d,
-            0x805f073142be3f1b,
-            0x6b54f55749d2034f,
-            0xd8828affbe2f44b4,
+    },
+    Case {
+        name: "24k-small-memory",
+        sample_rate: 24_000.0,
+        memory: 9_600,
+        clock_sync: false,
+        control_divisor: 8,
+        hashes: [
+            0xa5696bbabedc1dc3,
+            0x9b3232016030b483,
+            0xd18bd8e4c6b699de,
+            0x5fa70b187b9d59c4,
+            0x20360c44bcd6dc72,
+            0x823c2fb656a64d3e,
+            0x2962b543b71b7901,
+            0xf8dfa4a3d82a29d1,
+            0xb24fe518fd6f78a8,
+            0xdc05230f945653e1,
+            0x7482607f949d0932,
+            0xc9a188995d1ab09b,
+            0x7eb39645141208a6,
         ],
-    ),
+    },
 ];
 
 #[test]
 fn every_effect_renders_exactly_as_pinned() {
     let mut mismatches = Vec::new();
-    for (case, sample_rate, memory, clock_sync, expected) in EXPECTED {
-        for (effect_type, expected) in EffectType::ALL.into_iter().zip(expected) {
-            let actual = render_hash(effect_type, sample_rate, memory, clock_sync);
+    for case in CASES {
+        for (effect_type, expected) in EffectType::ALL.into_iter().zip(case.hashes) {
+            let actual = render_hash(effect_type, &case);
             if actual != expected {
                 mismatches.push(format!(
-                    "{case} {}: expected {expected:#018x}, got {actual:#018x}",
+                    "{} {}: expected {expected:#018x}, got {actual:#018x}",
+                    case.name,
                     effect_type.name()
                 ));
             }
@@ -93,18 +109,20 @@ fn every_effect_renders_exactly_as_pinned() {
 
 /// Renders a deterministic signal through one effect while its parameters,
 /// modulation, tempo and tracked note move, and hashes the output bits.
-fn render_hash(effect_type: EffectType, sample_rate: f32, memory: usize, clock_sync: bool) -> u64 {
-    let mut effects = EffectsWithMemory::new_with_memory(sample_rate, vec![0.0f32; memory]);
+fn render_hash(effect_type: EffectType, case: &Case) -> u64 {
+    let sample_rate = case.sample_rate;
+    let mut effects = EffectsWithMemory::new_with_memory(sample_rate, vec![0.0f32; case.memory]);
     effects.set_tempo_bpm(97.0);
     effects.set_params(EffectParams {
         enabled: true,
         effect_type,
         mix: 0.73,
-        clock_sync,
+        clock_sync: case.clock_sync,
         param1: 0.37,
         param2: 0.61,
     });
     let mut ctx = synth_core::create_render_context!();
+    let mut clock = ControlClock::new(case.control_divisor);
     let frames = (sample_rate * SECONDS) as usize;
     let mut noise = 0x1234_5678_u32;
     let mut hash = 0xcbf2_9ce4_8422_2325_u64;
@@ -129,7 +147,9 @@ fn render_hash(effect_type: EffectType, sample_rate: f32, memory: usize, clock_s
             param2: -0.15 * progress,
         };
         let lowest_note = if progress < 0.6 { Some(45) } else { Some(81) };
+        ctx.set_control_clock(clock);
         let (out_left, out_right) = effects.next(left, right, modulation, lowest_note, &mut ctx);
+        clock.advance();
         for value in [out_left, out_right] {
             for byte in value.to_bits().to_le_bytes() {
                 hash ^= u64::from(byte);

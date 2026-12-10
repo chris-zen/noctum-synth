@@ -2,7 +2,7 @@
 
 use crate::dsp::effects::{DelayLine, DelayLineState, DelayTimeCrossfade, crossfade, split_stereo};
 
-use super::soft_clip;
+use super::{CachedOnePole, soft_clip};
 
 /// Mono feedback delay: the input is the mean of left and right, and the
 /// repeats are returned on both channels.
@@ -42,7 +42,7 @@ impl MonoFeedbackDelay {
 }
 
 /// Settings of a [`StereoFeedbackDelay`] for one frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct StereoFeedbackDelaySettings {
     /// Delay time in samples, clamped to the memory.
     pub delay_samples: f32,
@@ -50,9 +50,9 @@ pub struct StereoFeedbackDelaySettings {
     pub feedback: f32,
     /// Gain into the `tanh` that saturates each repeat.
     pub saturation_drive: f32,
-    /// One-pole low-pass coefficient (0 to 1) applied to each repeat, or
+    /// Corner of a one-pole low-pass applied to each repeat, in hertz, or
     /// `None` for no damping. With damping, the output is the damped signal.
-    pub damping: Option<f32>,
+    pub damping_hz: Option<f32>,
 }
 
 /// Independent left and right feedback delays with saturating repeats and
@@ -62,6 +62,7 @@ pub struct StereoFeedbackDelay {
     left_line: DelayLineState,
     right_line: DelayLineState,
     time: DelayTimeCrossfade,
+    damping: CachedOnePole,
     damped_left: f32,
     damped_right: f32,
 }
@@ -87,7 +88,8 @@ impl StereoFeedbackDelay {
             .retarget(settings.delay_samples, max_delay, sample_rate);
         let mut delayed_left = crossfade(left_delay.read(old), left_delay.read(new), fade);
         let mut delayed_right = crossfade(right_delay.read(old), right_delay.read(new), fade);
-        if let Some(damping) = settings.damping {
+        if let Some(damping_hz) = settings.damping_hz {
+            let damping = self.damping.coefficient(damping_hz, sample_rate);
             self.damped_left += (delayed_left - self.damped_left) * damping;
             self.damped_right += (delayed_right - self.damped_right) * damping;
             delayed_left = self.damped_left;

@@ -153,10 +153,12 @@ Sources:
 ## Effects
 
 - Each layer has one effect, chosen by `effect_type` and switched by
-  `effect_enabled`.
+  `effect_enabled`. Switching it on or off, or changing the type, fades the
+  wet signal over 10 ms; mix and both params move smoothly (5 ms).
 - `effect_mix` is a dry/wet crossfade, not a send level: 0 is dry only, 1 is
-  wet only. The wet signal of the delays, chorus and reverb has no dry sound
-  in it, so values above 0.5 thin the direct sound.
+  wet only. No algorithm's wet signal has the dry sound in it, so values
+  above 0.5 thin the direct sound. The phasers and flangers make their
+  notches by interfering with the dry sound, so they are deepest at 0.5.
 - `effect_clock_sync` changes only the three delays. It does nothing for the
   chorus, phasers, flangers, reverb, ring mod, distortion or HP filter.
 - With `effect_clock_sync` off, `effect_param1` 0..1 is a delay time of 1 to
@@ -187,11 +189,11 @@ Sources:
 | DDL Stereo | delay time | feedback 0–0.85 | True stereo. The feedback goes through tanh at gain 1.4, so repeats distort; above about 0.84 they build up until the clipper holds them |
 | Bucket Brigade Delay | delay time | feedback 0–0.78 | True stereo, the same tanh feedback clipper, plus a fixed low-pass that darkens every repeat |
 | Chorus | rate 0.05–7.55 Hz | depth 1–13 ms around an 18 ms delay | Right channel a quarter cycle behind. Wet is the delayed signal only; use mix about 0.5 |
-| Phaser High, Low, Mst | sweep rate 0.03–5.53 Hz | sweep depth | Six all-pass stages; fixed feedback 0.82, 0.35 and 0.58 |
-| Flanger 1, 2 | rate 0.03–4.03 Hz | depth 0.2–5.0 ms around a 3 ms delay | Right channel half a cycle apart. Flanger 1 has feedback 0.72, Flanger 2 none. Wet already contains the dry signal |
-| Reverb | decay: comb feedback 0.70–0.94 | damping 0.08–0.42 | Input summed to mono; the tail is stereo |
+| Phaser High, Low, Mst | sweep rate 0.03–5.53 Hz | sweep depth | Six all-pass stages; fixed feedback 0.82, 0.35 and 0.58. Wet is the all-pass output only; use mix about 0.5 |
+| Flanger 1, 2 | rate 0.03–4.03 Hz | depth 0.2–2.9 ms either side of a 3 ms delay | Right channel half a cycle apart. Flanger 1 has feedback 0.72, Flanger 2 none. Wet is the delayed signal only; use mix about 0.5 |
+| Reverb | decay: comb feedback 0.70–0.94 | tail low-pass 640–4160 Hz, higher is brighter | Input summed to mono; the tail is stereo |
 | Ring Mod | carrier 20–2000 Hz, or 0.25–4.25× the lowest held note when tracking | 0.5 or more tracks the lowest held note | Multiplies the signal by a sine carrier |
-| Distortion | drive: gain 1–41 into tanh | tone 0.03–0.58, higher is brighter | Soft clipping, then a one-pole low-pass |
+| Distortion | drive: gain 1–41 into tanh | tone: low-pass 230–6630 Hz, higher is brighter | Soft clipping, then a one-pole low-pass |
 | HP Filter | cutoff 20–12000 Hz, logarithmic | output gain 1–1.75× (not resonance) | One-pole high-pass |
 
 Choosing a delay: Delay Mono for clean echoes when mono repeats are fine; DDL
