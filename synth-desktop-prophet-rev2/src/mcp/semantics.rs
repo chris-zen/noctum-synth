@@ -8,15 +8,14 @@
 
 use serde_json::{Value, json};
 
-use synth_core::{
-    EffectType,
-    dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, filter::SELF_OSC_RESONANCE_START},
+use synth_core::dsp::{
+    LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, filter::SELF_OSC_RESONANCE_START,
 };
 use synth_desktop_core::mcp::notes::note_name;
 use synth_prophet::rev2::{
-    EffectParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam, LfoParam, LfoSlot,
-    LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
-    SequencerParam,
+    EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam,
+    LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId,
+    Rev2Param, SequencerParam,
     sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
     units::{LFO_OSC_FREQ_SEMITONES_AT_FULL, MATRIX_OSC_FREQ_SEMITONES_AT_FULL},
 };
@@ -44,7 +43,7 @@ const GATED_PITCH_SEMITONES_PER_STEP: f32 = 0.5;
 /// Largest gated step value.
 const GATED_VALUE_MAX: u8 = 125;
 /// Beats a synced delay lasts for `effect_param1` = 0.0, 0.1 … 1.0
-/// (`delay_seconds` in `synth-core/src/effects.rs`).
+/// (`delay_seconds` in `synth-prophet/src/rev2/effects.rs`).
 const SYNCED_DELAY_BEATS: [(&str, f32); 11] = [
     ("4", 4.0),
     ("3", 3.0),
@@ -469,7 +468,7 @@ fn fit_delay_seconds(mut seconds: f32) -> f32 {
 }
 
 /// What `effect_param1` and `effect_param2` do for `effect`, and its character
-/// (the algorithms in `synth-core/src/effects.rs`).
+/// (the algorithms in `synth-prophet/src/rev2/effects.rs`).
 fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static str) {
     const DELAY_TIME: &str = "Delay time: 1-1000 ms, or a beat division when clock-synced.";
     match effect {

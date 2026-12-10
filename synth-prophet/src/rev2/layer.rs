@@ -11,7 +11,6 @@ use synth_core::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
         parameter_smoother::ParameterSmoother,
     },
-    effects::{EffectModulation, EffectsState},
     fixed_index_list::FixedIndexList,
     math::F32,
     pressed_keys::PressedKeys,
@@ -24,10 +23,10 @@ use synth_core::{
 };
 
 use crate::rev2::{
-    ArpParam, AuxEnvParam, ChordMemory, ControlMessage, EnvId, EnvParam, GatedSequencerMode,
-    GlideMode, LayerPatch, LfoParam, ModDestination, ParamId, PolyStep, SequenceUpdate,
-    SequencerParam, SequencerRecordCommand, SequencerType, UNISON_DETUNE_MAX_CENTS, UnisonMode,
-    VoiceParam,
+    ArpParam, AuxEnvParam, ChordMemory, ControlMessage, EffectModulation, EffectsState, EnvId,
+    EnvParam, GatedSequencerMode, GlideMode, LayerPatch, LfoParam, ModDestination, ParamId,
+    PolyStep, SequenceUpdate, SequencerParam, SequencerRecordCommand, SequencerType,
+    UNISON_DETUNE_MAX_CENTS, UnisonMode, VoiceParam,
     sequencer::{
         gated::{GatedEvent, GatedSequencer},
         model::SequencerTransportCommand,

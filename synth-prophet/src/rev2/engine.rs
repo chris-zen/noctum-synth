@@ -5,7 +5,7 @@ use core::{mem::MaybeUninit, ptr::addr_of_mut};
 #[cfg(feature = "profiling")]
 use synth_core::RenderProfiler;
 use synth_core::{
-    ClockDivision, EffectType, MeasuredBankId, VOICE_PACKS,
+    ClockDivision, MeasuredBankId, VOICE_PACKS,
     control_clock::ControlClock,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
@@ -18,8 +18,8 @@ use synth_core::{
 };
 
 use crate::rev2::{
-    ControlMessage, EffectParam, GatedSequence, GlobalParam, LayerId, LayerMode, LayerTarget,
-    ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence, SequenceClear,
+    ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId, LayerMode,
+    LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence, SequenceClear,
     SequencerFeedback,
     layer::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion},
     program::DEFAULT_SPLIT_POINT,
@@ -1528,15 +1528,15 @@ mod tests {
     #[cfg(feature = "filter-all")]
     use synth_core::dsp::FilterType;
     use synth_core::{
-        ClockDivision, DEFAULT_SAMPLE_RATE, DEFAULT_TEMPO_BPM, EffectType, VOICE_PACKS,
+        ClockDivision, DEFAULT_SAMPLE_RATE, DEFAULT_TEMPO_BPM, VOICE_PACKS,
         midi::clock::{MidiClockMode, MidiRealtimeEvent, MidiTransportState},
     };
 
     use crate::rev2::{
-        AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam,
-        FilterParam, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, LfoParam, LfoSlot,
-        ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch, PolyLaneStep,
-        PolyNote, PolyVelocity, Rev2Param, SequencerFeedback, SequencerParam,
+        AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
+        EnvParam, FilterParam, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, LfoParam,
+        LfoSlot, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch,
+        PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequencerFeedback, SequencerParam,
         SequencerRecordCommand, SequencerType, SynthEngine, SynthEngineWithMemory,
         engine::EngineInitError,
     };
@@ -2935,12 +2935,12 @@ mod tests {
     #[cfg(feature = "profiling")]
     #[test]
     fn profiled_render_balances_every_stage_boundary() {
-        use synth_core::{EffectType, RenderProfiler, RenderStage};
+        use synth_core::{RenderProfiler, RenderStage};
 
         use crate::rev2::{
-            AmpParam, AuxEnvParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam,
-            GlobalParam, LfoParam, LfoSlot, ModDestination, OscParam, OscSlot, ParamId, Rev2Param,
-            SequencerParam, SourceParam,
+            AmpParam, AuxEnvParam, ControlMessage, EffectParam, EffectType, EnvId, EnvParam,
+            FilterParam, GlobalParam, LfoParam, LfoSlot, ModDestination, OscParam, OscSlot,
+            ParamId, Rev2Param, SequencerParam, SourceParam,
         };
 
         struct BoundaryCounter {

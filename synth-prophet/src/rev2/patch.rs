@@ -13,15 +13,14 @@ use synth_core::{
         },
         oscillator::analog_oscillator::REV2_SHAPE_MOD_CENTER,
     },
-    effects::{EffectParams, EffectType},
     pressed_keys::KeyMode,
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
 };
 
 use crate::rev2::{
-    AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
-    LayerSequence, LfoParam, LfoSlot, OscParam, OscSlot, ParamId, Rev2Param, SequencerParam,
-    SourceParam, VoiceParam, units,
+    AmpParam, ArpParam, AuxEnvParam, EffectParam, EffectParams, EffectType, EnvId, EnvParam,
+    FilterParam, GlobalParam, LayerSequence, LfoParam, LfoSlot, OscParam, OscSlot, ParamId,
+    Rev2Param, SequencerParam, SourceParam, VoiceParam, units,
 };
 
 pub const PATCH_NAME_CAPACITY: usize = 20;

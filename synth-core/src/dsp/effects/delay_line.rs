@@ -1,0 +1,177 @@
+//! Delay memory borrowed per call, and a crossfade for delay-time changes.
+
+use crate::math::F32;
+
+use super::smoothstep;
+
+/// Shortest delay a read may request, in samples.
+pub const MIN_DELAY_SAMPLES: f32 = 1.0;
+/// Shortest delay memory a block accepts; shorter memory bypasses the block.
+pub const MIN_BUFFER_SAMPLES: usize = 4;
+
+const DELAY_TIME_CROSSFADE_SECONDS: f32 = 0.035;
+const DELAY_TIME_CHANGE_THRESHOLD_SAMPLES: f32 = 8.0;
+
+/// Write cursor plus the amount of history that belongs to the current
+/// activation. Shared delay memory is deliberately not cleared on the audio
+/// thread; samples older than `written` are treated exactly like zero-filled
+/// memory until the line has been primed again.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DelayLineState {
+    pub(super) index: usize,
+    pub(super) written: usize,
+}
+
+impl DelayLineState {
+    /// Forgets the line's history without touching its memory.
+    #[inline]
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// A delay line: borrowed memory plus its [`DelayLineState`].
+pub struct DelayLine<'a> {
+    samples: &'a mut [f32],
+    state: &'a mut DelayLineState,
+}
+
+impl<'a> DelayLine<'a> {
+    /// Returns `None` when `samples` is shorter than [`MIN_BUFFER_SAMPLES`].
+    pub fn new(samples: &'a mut [f32], state: &'a mut DelayLineState) -> Option<Self> {
+        if samples.len() < MIN_BUFFER_SAMPLES {
+            return None;
+        }
+        if state.index >= samples.len() {
+            state.clear();
+        }
+        state.written = state.written.min(samples.len());
+        Some(Self { samples, state })
+    }
+
+    /// Longest delay a read can reach, in samples.
+    pub fn max_delay(&self) -> f32 {
+        (self.samples.len() - 2) as f32
+    }
+
+    /// Reads `delay_samples` behind the write cursor, with linear interpolation.
+    pub fn read(&self, delay_samples: f32) -> f32 {
+        let len = self.samples.len();
+        let delay = delay_samples.clamp(MIN_DELAY_SAMPLES, self.max_delay());
+        let read_position = self.state.index as f32 + len as f32 - delay;
+        let read_floor = F32(read_position).floor().as_f32();
+        let base = read_floor as usize % len;
+        let fraction = read_position - read_floor;
+        let next = (base + 1) % len;
+        self.valid_sample(base) * (1.0 - fraction) + self.valid_sample(next) * fraction
+    }
+
+    /// Writes one sample, bounded to ±2 (NaN is stored as −2), and advances.
+    pub fn write(&mut self, sample: f32) {
+        self.samples[self.state.index] = clamp_stored_sample(sample);
+        self.state.index += 1;
+        if self.state.index == self.samples.len() {
+            self.state.index = 0;
+        }
+        self.state.written = (self.state.written + 1).min(self.samples.len());
+    }
+
+    #[inline]
+    fn valid_sample(&self, index: usize) -> f32 {
+        if self.state.written == self.samples.len() {
+            return self.samples[index];
+        }
+        let age = if self.state.index >= index {
+            self.state.index - index
+        } else {
+            self.state.index + self.samples.len() - index
+        };
+        if age != 0 && age <= self.state.written {
+            self.samples[index]
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Splits delay memory into equal left and right halves, or returns `None`
+/// when either half would be shorter than [`MIN_BUFFER_SAMPLES`].
+pub fn split_stereo(buffer: &mut [f32]) -> Option<(&mut [f32], &mut [f32])> {
+    let midpoint = buffer.len() / 2;
+    let (left, right) = buffer.split_at_mut(midpoint);
+    (left.len() >= MIN_BUFFER_SAMPLES && right.len() >= MIN_BUFFER_SAMPLES).then_some((left, right))
+}
+
+/// Bounds a sample written to delay memory. Unlike `f32::clamp`, `max` and
+/// `min` discard NaN, so delay memory can never hold one.
+#[inline(always)]
+#[allow(clippy::manual_clamp, reason = "clamp keeps NaN; max/min discard it")]
+pub(super) fn clamp_stored_sample(sample: f32) -> f32 {
+    sample.max(-2.0).min(2.0)
+}
+
+/// Moves a delay's read position to a new time by crossfading between the
+/// old and new read heads over 35 ms, instead of jumping or sweeping.
+///
+/// Changes under eight samples are ignored, and a change that arrives during
+/// a crossfade waits for it to finish.
+#[derive(Debug, Default)]
+pub struct DelayTimeCrossfade {
+    active: f32,
+    next: f32,
+    pending: f32,
+    crossfade: f32,
+    initialized: bool,
+}
+
+impl DelayTimeCrossfade {
+    /// Sets the wanted delay for this sample and returns the old delay, the
+    /// new delay and the weight of the new one.
+    pub fn retarget(&mut self, target: f32, max_delay: f32, sample_rate: f32) -> (f32, f32, f32) {
+        let target = target.clamp(MIN_DELAY_SAMPLES, max_delay.max(MIN_DELAY_SAMPLES));
+        if !self.initialized {
+            self.initialized = true;
+            self.active = target;
+            self.next = target;
+            self.pending = target;
+            self.crossfade = 1.0;
+            return (target, target, 1.0);
+        }
+        self.pending = target;
+        if self.crossfade >= 1.0 {
+            self.active = self.next.clamp(MIN_DELAY_SAMPLES, max_delay);
+            if (self.pending - self.active).abs() > DELAY_TIME_CHANGE_THRESHOLD_SAMPLES {
+                self.next = self.pending;
+                self.crossfade = 0.0;
+            }
+        }
+        self.active = self.active.clamp(MIN_DELAY_SAMPLES, max_delay);
+        self.next = self.next.clamp(MIN_DELAY_SAMPLES, max_delay);
+        let fade = smoothstep(self.crossfade);
+        if self.crossfade < 1.0 {
+            let step = (1.0 / (sample_rate * DELAY_TIME_CROSSFADE_SECONDS)).clamp(0.0001, 1.0);
+            self.crossfade = (self.crossfade + step).min(1.0);
+        }
+        (self.active, self.next, fade)
+    }
+
+    /// Forgets the current delay, so the next target is taken at once.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dsp::effects::split_stereo;
+
+    extern crate std;
+
+    #[test]
+    fn daisy_sized_pool_provides_one_second_per_stereo_channel() {
+        let mut buffer = std::vec![0.0; 96_000];
+        let (left, right) = split_stereo(&mut buffer).unwrap();
+        assert_eq!(left.len(), 48_000);
+        assert_eq!(right.len(), 48_000);
+    }
+}

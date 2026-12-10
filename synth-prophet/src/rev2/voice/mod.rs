@@ -30,7 +30,6 @@ use synth_core::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform,
         parameter_smoother::WideParameterSmoother,
     },
-    effects::EffectModulation,
     math::F32,
     profiling::{RenderContext, RenderStage},
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
@@ -41,8 +40,8 @@ use synth_core::{
 };
 
 use crate::rev2::{
-    AmpParam, AuxEnvParam, EnvId, EnvParam, GlideMode, GlobalParam, LfoParam, ModSource, ParamId,
-    VoiceParam,
+    AmpParam, AuxEnvParam, EffectModulation, EnvId, EnvParam, GlideMode, GlobalParam, LfoParam,
+    ModSource, ParamId, VoiceParam,
     patch::{
         LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
         PanModMode,

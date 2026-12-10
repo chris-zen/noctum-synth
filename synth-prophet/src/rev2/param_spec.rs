@@ -12,14 +12,14 @@
 //! [`ControlMessage::SetParam`]: crate::rev2::ControlMessage::SetParam
 
 use synth_core::{
-    ClockDivision, EffectType, KeyMode,
+    ClockDivision, KeyMode,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, envelope::MIN_TIME_SECONDS},
 };
 
 use crate::rev2::{
-    AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlideMode,
-    GlobalParam, LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, OscParam, OscSlot,
-    ParamId, Rev2Param, SequencerParam, UnisonMode, VoiceParam,
+    AmpParam, ArpParam, AuxEnvParam, EffectParam, EffectType, EnvId, EnvParam, FilterParam,
+    GlideMode, GlobalParam, LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination,
+    OscParam, OscSlot, ParamId, Rev2Param, SequencerParam, UnisonMode, VoiceParam,
     units::{
         ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS, FILTER_KEY_TRACK_MAX,
     },

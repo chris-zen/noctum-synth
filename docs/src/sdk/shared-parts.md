@@ -11,8 +11,7 @@ call them *generic*. For how the crates fit together see the
 | Part | Offers | Needs |
 | --- | --- | --- |
 | `math` | Scalar and SIMD maths, `Vectorised` logical vectors | nothing |
-| `dsp` | Oscillators, filter models, envelopes, LFO, noise, smoothing, limiter | `math`, `profiling`, `tuning` |
-| `effects` | Post-voice effects, one at a time out of thirteen types, and their settings | `dsp`, `math`, `profiling`, `tempo`, `tuning` |
+| `dsp` | Oscillators, filter models, envelopes, LFO, noise, smoothing, limiter, and effect blocks (`dsp::effects`) whose settings are samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
 | `arp` | Arpeggiator and its settings | `pressed_keys`, `step_clock`, `tempo` |
 | `pressed_keys` | Held keys in press order, key-priority modes | nothing |
 | `tempo` | Clock divisions and the default tempo | nothing |
@@ -36,6 +35,11 @@ Moving files did not make everything clean. These remain:
 - **The sequencers** in `rev2/sequencer/` are generic in spirit apart from
   three ties: a gated track's destination is a Rev2 `ModDestination`, sequence
   messages carry the Rev2 `LayerId`, and slew time uses a Prophet time curve.
+- **The effect blocks' tuning.** The Rev2's effect list, knob curves and
+  clock sync are in `rev2/effects.rs`, but some blocks still fix values the
+  Rev2 chose: the reverb's delay tunings, the phaser's six stages and
+  coefficient-space sweep, the 35 ms delay-time crossfade, and the stored
+  sample bound of ±2.
 - **The voice wrappers** in `rev2/voice/` (filter, amplifier, envelopes, LFO)
   are shared DSP plus a Rev2 parameter mapping.
 - **`dsp/filter` tests** write the Prophet cutoff and key-tracking conversions
@@ -43,8 +47,7 @@ Moving files did not make everything clean. These remain:
   keeps those constants equal to `rev2::units`.
 - **`program.rs`** names both Prophets, by design.
 - **Shared code that still carries Rev2 decisions** without depending on the
-  crate: `VOICE_COUNT` is the Rev2's sixteen voices; the effect types,
-  arpeggiator modes, key modes, clock divisions and MIDI clock modes were
+  crate: `VOICE_COUNT` is the Rev2's sixteen voices; the arpeggiator modes, key modes, clock divisions and MIDI clock modes were
   written for the Rev2 and follow its panel; `REV2_SHAPE_MOD_CENTER` is
   defined in the oscillator and exported from the crate root; the measured
   oscillator banks are of Prophet and Monologue oscillators.

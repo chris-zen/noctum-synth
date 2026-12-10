@@ -1,7 +1,6 @@
 use eframe::egui;
 
-use synth_core::EffectType;
-use synth_prophet::rev2::{EffectParam, LayerPatch, ParamId};
+use synth_prophet::rev2::{EffectParam, EffectType, LayerPatch, ParamId};
 
 use crate::{
     engine::SynthEngineControl,

@@ -7,10 +7,10 @@
 use rustfft::{FftPlanner, num_complex::Complex32};
 
 use synth_core::{
-    EffectModulation, EffectParams, EffectType, Effects,
     dsp::{AnalogOscillator, BandlimitingMethod, Filter, FilterOversampling, FilterType, Waveform},
     math::{WideF32, vector::Vectorised},
 };
+use synth_prophet::rev2::{EffectModulation, EffectParams, EffectType, Effects};
 use synth_research::{
     IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
     generate_ideal_wavetable_bank,

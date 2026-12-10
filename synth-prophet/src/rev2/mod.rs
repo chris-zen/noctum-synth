@@ -1,7 +1,7 @@
 //! The Prophet Rev2: a sixteen-voice, two-layer subtractive synthesizer.
 //!
 //! Everything specific to this instrument lives here. It is built from the
-//! generic parts in `synth-core` ([`synth_core::dsp`], [`synth_core::effects`],
+//! generic parts in `synth-core` ([`synth_core::dsp`], including its effect blocks,
 //! the arpeggiator, [`synth_core::tempo`], [`synth_core::voice`],
 //! [`synth_core::midi::clock`]) and depends on no other instrument.
 //!
@@ -24,6 +24,8 @@
 //! - `layer` — [`LayerEngine`]: voice pool, note allocation, unison,
 //!   arpeggiator and sequencer hookup for one layer
 //! - `control` — [`ControlMessage`], the host-to-engine protocol
+//! - [`effects`] — the effect section: algorithm choice, mix, the two
+//!   effect knobs and clock sync, mapped onto `synth_core::dsp::effects`
 //! - [`engine`] — [`SynthEngine`]: layers, effects, MIDI clock, rendering
 //!
 //! # Generic in spirit, still here
@@ -39,6 +41,7 @@
 //!   DSP plus a Rev2 parameter mapping.
 
 mod control;
+pub mod effects;
 pub mod engine;
 mod layer;
 pub mod midi;
@@ -52,6 +55,9 @@ pub mod units;
 pub mod voice;
 
 pub use control::{ControlMessage, ModulationParam};
+pub use effects::{
+    EffectModulation, EffectParams, EffectType, Effects, EffectsState, EffectsWithMemory,
+};
 pub use engine::{
     EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
 };

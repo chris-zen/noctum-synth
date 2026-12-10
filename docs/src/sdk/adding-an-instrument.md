@@ -16,7 +16,7 @@ second instrument, so expect it to change when one arrives.
 ```text
 synth-core/src/                  shared; names no instrument
 ├── math/, dsp/                  vectors, oscillators, filters, envelopes, LFOs
-├── effects.rs                   post-voice effects and their settings (EffectType, EffectParams)
+│                                and effect blocks (dsp/effects/)
 ├── arp.rs                       arpeggiator and its settings (ArpMode, ArpParams)
 ├── pressed_keys.rs              held-key order and KeyMode
 ├── tempo.rs                     ClockDivision, DEFAULT_TEMPO_BPM
@@ -64,6 +64,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `voice/` | The voice chain: `VoiceDriver`, `VoiceBlock`, modulation, the source engines, and the filter, amplifier, pan, envelope and LFO wrappers. |
 | `layer.rs` | `LayerEngine`: voice pool, note allocation, unison, arpeggiator and sequencer hookup for one layer. |
 | `control.rs` | `ControlMessage`, the host-to-engine protocol. |
+| `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
 | `engine.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering. |
 
 `prophet_08` contains only `midi/`. It is not an instrument: it decodes a

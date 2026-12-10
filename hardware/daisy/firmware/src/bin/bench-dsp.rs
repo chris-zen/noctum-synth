@@ -17,15 +17,14 @@ use noctum_micro::{
 #[cfg(feature = "audio-profiling")]
 use synth_core::profiling::RenderStage;
 use synth_core::{
-    EffectType,
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
 };
 #[cfg(feature = "layers-2")]
 use synth_prophet::rev2::LayerMode;
 use synth_prophet::rev2::{
-    AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam,
-    FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+    AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
+    EnvParam, FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
     ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
     Rev2Param, SynthEngineWithMemory, VoiceParam,
 };

@@ -43,8 +43,8 @@ Firmware for the hardware platforms is under
 
 | I want to change… | Crate |
 | --- | --- |
-| An oscillator, a filter, an effect, the arpeggiator | `synth-core` |
-| A Rev2 parameter, patch, MIDI mapping, sequencer or voice | `synth-prophet` |
+| An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
+| A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
 | Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
 | Timing or measurement tools | `synth-tools` |

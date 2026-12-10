@@ -2,7 +2,7 @@
 //!
 //! `synth-core` is a `#![no_std]` library of the parts any synthesizer could
 //! use: [`math`], [`dsp`] (band-limited oscillators, filter models, envelopes,
-//! LFOs), [`effects`], the arpeggiator in [`arp`], [`tempo`], the voice-block
+//! LFOs, effect blocks), the arpeggiator in [`arp`], [`tempo`], the voice-block
 //! layout in [`voice`] and the MIDI clock in [`midi::clock`].
 //!
 //! Instruments live in crates of their own that depend on this one, so this
@@ -19,8 +19,8 @@
 //! # Modules
 //!
 //! - [`math`]: scalar and SIMD maths, logical vectors over SIMD registers
-//! - [`dsp`]: signal processing (oscillators, filter, envelopes, LFOs)
-//! - [`effects`]: post-voice effects (one at a time) and their settings
+//! - [`dsp`]: signal processing (oscillators, filter, envelopes, LFOs, effect
+//!   blocks)
 //! - [`arp`], [`pressed_keys`], [`step_clock`]: arpeggiator, held keys and the
 //!   step clock the arpeggiator and instrument sequencers share
 //! - [`tempo`]: clock divisions and the default tempo
@@ -46,7 +46,6 @@ compile_error!("At most one of the `voice-block-1` and `voice-block-4` features 
 pub mod arp;
 pub mod control_clock;
 pub mod dsp;
-pub mod effects;
 pub mod fixed_index_list;
 pub mod math;
 pub mod midi;
@@ -65,7 +64,6 @@ pub use dsp::{MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE};
 pub use dsp::{
     MeasuredBankId, MeasuredSupportStatus, oscillator::analog_oscillator::REV2_SHAPE_MOD_CENTER,
 };
-pub use effects::{EffectModulation, EffectParams, EffectType, Effects};
 pub use pressed_keys::KeyMode;
 pub use profiling::{RenderProfiler, RenderStage};
 pub use tempo::{ClockDivision, DEFAULT_TEMPO_BPM};

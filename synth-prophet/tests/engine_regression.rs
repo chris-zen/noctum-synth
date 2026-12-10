@@ -5,11 +5,11 @@
     not(feature = "oscillator-polyblep")
 ))]
 
-use synth_core::{ArpMode, EffectType, VOICE_PACKS};
+use synth_core::{ArpMode, VOICE_PACKS};
 use synth_prophet::rev2::{
-    ArpParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, GlideMode, GlobalParam,
-    LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource, OscParam,
-    OscSlot, ParamId, Patch, Rev2Param, SynthEngine, UnisonMode, VoiceParam,
+    ArpParam, ControlMessage, EffectParam, EffectType, EnvId, EnvParam, FilterParam, GlideMode,
+    GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource,
+    OscParam, OscSlot, ParamId, Patch, Rev2Param, SynthEngine, UnisonMode, VoiceParam,
 };
 
 #[test]

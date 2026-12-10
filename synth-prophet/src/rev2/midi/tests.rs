@@ -5,11 +5,11 @@ use heapless::Vec;
 use synth_core::midi::clock::MidiClockMode;
 
 use crate::rev2::{
-    AmpParam, ChordMemory, EnvId, EnvParam, FilterParam, GatedDestination, GatedSequencerMode,
-    GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, LfoParam, LfoSlot,
-    LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, PanModMode, ParamId, Patch,
-    PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate, SequencerParam, SequencerType,
-    SourceParam, VoiceParam,
+    AmpParam, ChordMemory, EffectType, EnvId, EnvParam, FilterParam, GatedDestination,
+    GatedSequencerMode, GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget,
+    LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, PanModMode,
+    ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
+    SequencerParam, SequencerType, SourceParam, VoiceParam,
     midi::{
         ControllerDecoder, ControllerEncoder, MidiUpdate, SysexError, decode, encode,
         layer::{Layer, LayerA, LayerB},
@@ -616,7 +616,7 @@ fn program_edit_buffer_round_trips_supported_patch_fields() {
     source.filter.env_amount = -0.5;
     source.lfos[2].destination = ModDestination::FilterCutoff;
     source.effects.enabled = true;
-    source.effects.effect_type = synth_core::EffectType::Reverb;
+    source.effects.effect_type = EffectType::Reverb;
     source.effects.param1 = 0.75;
     source.mod_matrix.free_slots[0] = crate::rev2::ModMatrixSlot {
         enabled: true,
@@ -649,7 +649,7 @@ fn program_edit_buffer_round_trips_supported_patch_fields() {
         assert!((decoded.filter.env_amount - source.filter.env_amount).abs() < 0.01);
         assert_eq!(decoded.lfos[2].destination, ModDestination::FilterCutoff);
         assert!(decoded.effects.enabled, "{layer:?}");
-        assert_eq!(decoded.effects.effect_type, synth_core::EffectType::Reverb);
+        assert_eq!(decoded.effects.effect_type, EffectType::Reverb);
         assert!((decoded.effects.param1 - source.effects.param1).abs() < 0.01);
         let slot = decoded.mod_matrix.free_slots[0];
         assert!(slot.enabled, "{layer:?}");

@@ -1,12 +1,9 @@
 use std::hint::black_box;
 use std::time::Instant;
 
-use synth_core::{
-	EffectType,
-	dsp::{FilterOversampling, FilterType, Waveform},
-};
+use synth_core::dsp::{FilterOversampling, FilterType, Waveform};
 use synth_prophet::rev2::{
-	AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam,
+	AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
 	FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
 	ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
 	Rev2Param, VoiceParam,

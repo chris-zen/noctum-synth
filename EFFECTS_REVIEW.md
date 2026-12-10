@@ -38,8 +38,29 @@ now no longer ignored, or a new test.
 - **L8:** the Daisy firmware sizes effects memory from the internal DSP rate. That
   saves 384 KB of SDRAM on the default Micro 4 build.
 
-Still open: H2, M1, M2 and M5 are part of the planned split between the generic DSP and
-the Rev2 interface (D1–D4). L1, L3, L4 and L6 are also still open.
+- **D1, D2 (structure):** the DSP now lives in `synth-core/src/dsp/effects/` as
+  generic blocks:
+
+  | Block | Used by |
+  | --- | --- |
+  | `MonoFeedbackDelay`, `StereoFeedbackDelay` | the three delays |
+  | `SweptDelay` | chorus and flanger |
+  | `StereoPhaser` | the three phasers |
+  | `Reverb` | Reverb |
+  | `RingModulator` | Ring Mod |
+  | `Saturator` | Distortion |
+  | `StereoHighPass` | HP Filter |
+
+  Each block takes samples, milliseconds, hertz and gains. `EffectType`,
+  `EffectParams`, the two-knob curves, clock sync and the selector moved to
+  `synth-prophet/src/rev2/effects.rs`. The test `synth-prophet/tests/effects_golden.rs`
+  shows the move is bit-for-bit. Its hashes were pinned before the move. Only the
+  mono delay's feedback was reordered beforehand (one rounding step), so the blocks
+  share one form.
+
+Still open: H2, M1, M2 and M5, which are now changes to one block or to the Rev2
+mapping (D3, D4). L1, L3, L4 and L6 are also still open. D5 (one `RuntimeParams` per
+algorithm) is kept as it was.
 
 ## Findings, by severity
 

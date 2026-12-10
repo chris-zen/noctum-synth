@@ -3,7 +3,7 @@
 //! A deliberate change to an effect's sound updates the hashes below.
 #![cfg(all(not(feature = "fast-math"), not(target_arch = "arm")))]
 
-use synth_core::effects::{EffectModulation, EffectParams, EffectType, EffectsWithMemory};
+use synth_prophet::rev2::{EffectModulation, EffectParams, EffectType, EffectsWithMemory};
 
 const SECONDS: f32 = 1.5;
 
