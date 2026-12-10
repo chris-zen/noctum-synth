@@ -28,6 +28,13 @@ FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-
 # Micro 1 — 1 voice, full-rate DSP, Transistor Ladder
 # Probe for a 3-voice model at 48 kHz: Micro 4's 4-lane block without downsampling.
 FEATURES_micro-3-probe = fast-math,wide-4,voice-block-4,filter-ota-lite,engine-analog-rev2
+# Micro 3 — 3 voices (scalar lanes, three voice blocks), 32 kHz DSP (3:2 to
+# 48 kHz), fast oscillator, Analog OTA Lite (plans/micro-3/RESULTS.md).
+FEATURES_micro-3 = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-fast
+# For comparison only: Micro 3 at 48 kHz, and both rates on the analog oscillator
+FEATURES_micro-3-48k = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-fast
+FEATURES_micro-3-analog = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-rev2
+FEATURES_micro-3-48k-analog = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-rev2
 FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2
 
 # The same models on the cost-reduced oscillator copy (plans/osc-opt), for comparison
@@ -45,7 +52,7 @@ FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-throug
 # treats those as empty explicit rules and skips the pattern recipes.
 .PHONY: factory-banks-flash clean
 
-MODELS = micro-4 micro-4-32k micro-4-36k micro-4-32k-analog micro-4-36k-analog micro-4-ota micro-4-ladder micro-4-svf micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast
+MODELS = micro-4 micro-4-32k micro-4-36k micro-4-32k-analog micro-4-36k-analog micro-4-ota micro-4-ladder micro-4-svf micro-3 micro-3-48k micro-3-analog micro-3-48k-analog micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast
 PASS_MODELS = pass-1 pass-2 pass-4
 
 define model_rules

@@ -1,5 +1,7 @@
 //! Top-level synthesis engine and audio render entry point.
 
+use core::{mem::MaybeUninit, ptr::addr_of_mut};
+
 #[cfg(feature = "profiling")]
 use synth_core::RenderProfiler;
 use synth_core::{
@@ -178,6 +180,39 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     measured_bank: MeasuredBankId,
 }
 
+/// Builds a voice pool at `dst` from its own frame (see `write_fields`).
+///
+/// # Safety
+///
+/// `dst` must be valid for writes and aligned.
+#[inline(never)]
+unsafe fn write_voice_pool<const PACKS: usize>(dst: *mut VoicePool<PACKS>, sample_rate: f32) {
+    // SAFETY: the caller's contract.
+    unsafe { VoicePool::write_new(dst, sample_rate) }
+}
+
+/// Builds a layer engine at `dst` from its own frame (see `write_fields`).
+///
+/// # Safety
+///
+/// `dst` must be valid for writes and aligned.
+#[inline(never)]
+unsafe fn write_layer<const PACKS: usize>(dst: *mut LayerEngine<PACKS>, sample_rate: f32) {
+    // SAFETY: the caller's contract.
+    unsafe { dst.write(LayerEngine::new(sample_rate)) }
+}
+
+/// Writes the default patch at `dst` from its own frame (see `write_fields`).
+///
+/// # Safety
+///
+/// `dst` must be valid for writes and aligned.
+#[inline(never)]
+unsafe fn write_default_patch(dst: *mut Patch) {
+    // SAFETY: the caller's contract.
+    unsafe { dst.write(Patch::default()) }
+}
+
 impl<const PACKS: usize, const FX_SAMPLES: usize>
     SynthEngineWithMemory<[f32; FX_SAMPLES], PACKS, 1>
 {
@@ -213,6 +248,32 @@ where
         sample_rate: f32,
         mut effects_memory: Memory,
     ) -> Result<Self, EngineInitError> {
+        Self::validate(sample_rate, &mut effects_memory)?;
+        Ok(Self::build(sample_rate, effects_memory))
+    }
+
+    /// Builds the engine directly in `slot`, as [`Self::new_with_effects_memory`]
+    /// does by value, and returns it.
+    ///
+    /// For a `static` engine on a small stack: no engine-sized temporary is
+    /// made, so the stack peak is the largest single part (a voice pool, a
+    /// layer, a patch) rather than the whole engine. Whatever `slot` held is
+    /// overwritten without being dropped.
+    pub fn init_in_place(
+        slot: &mut MaybeUninit<Self>,
+        sample_rate: f32,
+        mut effects_memory: Memory,
+    ) -> Result<&mut Self, EngineInitError> {
+        Self::validate(sample_rate, &mut effects_memory)?;
+        // SAFETY: `write_fields` initializes every field of `*slot`.
+        unsafe {
+            Self::write_fields(slot.as_mut_ptr(), sample_rate, effects_memory);
+            Ok(slot.assume_init_mut())
+        }
+    }
+
+    /// Checks the sample rate and memory layout, and clears the memory.
+    fn validate(sample_rate: f32, effects_memory: &mut Memory) -> Result<(), EngineInitError> {
         let memory_len = effects_memory.as_ref().len();
         if !is_valid_sample_rate(sample_rate) {
             return Err(EngineInitError::InvalidSampleRate);
@@ -233,44 +294,100 @@ where
             return Err(EngineInitError::UnevenVoiceRegions);
         }
         effects_memory.as_mut().fill(0.0);
-        Ok(Self::build(sample_rate, effects_memory))
+        Ok(())
     }
 
     fn build(sample_rate: f32, effects_memory: Memory) -> Self {
+        let mut slot = MaybeUninit::<Self>::uninit();
+        // SAFETY: `write_fields` initializes every field of `slot`.
+        unsafe {
+            Self::write_fields(slot.as_mut_ptr(), sample_rate, effects_memory);
+            slot.assume_init()
+        }
+    }
+
+    /// Writes every field of the engine at `this`, the large parts each from
+    /// their own out-of-line frame, so their temporaries never coexist.
+    ///
+    /// # Safety
+    ///
+    /// `this` must be valid for writes and aligned. Every field is written;
+    /// [`Self::_every_field_is_written`] fails to compile when a field is
+    /// added, as a reminder to write it here too.
+    unsafe fn write_fields(this: *mut Self, sample_rate: f32, effects_memory: Memory) {
         let internal_sample_rate = RateAdapter::internal_sample_rate(sample_rate);
-        Self {
-            effects_memory,
-            voice_pool: VoicePool::<PACKS>::new(internal_sample_rate),
-            layers: core::array::from_fn(|_| LayerEngine::<PACKS>::new(internal_sample_rate)),
-            patch: Patch::default(),
-            edit_layer: LayerId::A,
-            applied_mode: LayerMode::Normal,
-            applied_split_point: DEFAULT_SPLIT_POINT,
-            applied_edit_layer: LayerId::A,
-            transition: TopologyTransition::default(),
-            route_mask: [0; 128],
-            physical_keys: PressedKeys::default(),
-            sustain_pressed: false,
-            filter_oversampling: FilterOversampling::default(),
-            filter_type: FilterType::default(),
-            two_pole_self_oscillation: false,
-            filter_output_saturation: false,
-            midi_clock: MidiClockFollower::new(sample_rate),
-            output_limiter: LookaheadLimiter::new(internal_sample_rate),
-            master_volume: ParameterSmoother::new(
+        // SAFETY: the caller's contract; every pointer is to a field of `*this`.
+        unsafe {
+            addr_of_mut!((*this).effects_memory).write(effects_memory);
+            write_voice_pool(addr_of_mut!((*this).voice_pool), internal_sample_rate);
+            let layers = addr_of_mut!((*this).layers).cast::<LayerEngine<PACKS>>();
+            for index in 0..LAYERS {
+                write_layer(layers.add(index), internal_sample_rate);
+            }
+            write_default_patch(addr_of_mut!((*this).patch));
+            addr_of_mut!((*this).edit_layer).write(LayerId::A);
+            addr_of_mut!((*this).applied_mode).write(LayerMode::Normal);
+            addr_of_mut!((*this).applied_split_point).write(DEFAULT_SPLIT_POINT);
+            addr_of_mut!((*this).applied_edit_layer).write(LayerId::A);
+            addr_of_mut!((*this).transition).write(TopologyTransition::default());
+            addr_of_mut!((*this).route_mask).write([0; 128]);
+            addr_of_mut!((*this).physical_keys).write(PressedKeys::default());
+            addr_of_mut!((*this).sustain_pressed).write(false);
+            addr_of_mut!((*this).filter_oversampling).write(FilterOversampling::default());
+            addr_of_mut!((*this).filter_type).write(FilterType::default());
+            addr_of_mut!((*this).two_pole_self_oscillation).write(false);
+            addr_of_mut!((*this).filter_output_saturation).write(false);
+            addr_of_mut!((*this).midi_clock).write(MidiClockFollower::new(sample_rate));
+            addr_of_mut!((*this).output_limiter).write(LookaheadLimiter::new(internal_sample_rate));
+            addr_of_mut!((*this).master_volume).write(ParameterSmoother::new(
                 1.0,
                 internal_sample_rate,
                 DEFAULT_PARAMETER_SMOOTHING_SECONDS,
-            ),
-            rate_adapter: RateAdapter::default(),
-            control_clock: ControlClock::every_sample(),
-            has_rendered_audio: false,
-            sequencer_feedback: heapless::Deque::new(),
-            sequencer_feedback_lost: false,
-            source_engine: SourceEngineKind::default_engine(),
-            blep_method: synth_core::dsp::DEFAULT_BANDLIMITING_METHOD,
-            measured_bank: MeasuredBankId::Monologue,
+            ));
+            addr_of_mut!((*this).rate_adapter).write(RateAdapter::default());
+            addr_of_mut!((*this).control_clock).write(ControlClock::every_sample());
+            addr_of_mut!((*this).has_rendered_audio).write(false);
+            addr_of_mut!((*this).sequencer_feedback).write(heapless::Deque::new());
+            addr_of_mut!((*this).sequencer_feedback_lost).write(false);
+            addr_of_mut!((*this).source_engine).write(SourceEngineKind::default_engine());
+            addr_of_mut!((*this).blep_method).write(synth_core::dsp::DEFAULT_BANDLIMITING_METHOD);
+            addr_of_mut!((*this).measured_bank).write(MeasuredBankId::Monologue);
         }
+    }
+
+    /// Lists every field without `..`: adding a field breaks this function
+    /// until it is listed here, and so also written in [`Self::write_fields`].
+    #[allow(dead_code)]
+    fn _every_field_is_written(self) {
+        let Self {
+            effects_memory: _,
+            voice_pool: _,
+            layers: _,
+            patch: _,
+            edit_layer: _,
+            applied_mode: _,
+            applied_split_point: _,
+            applied_edit_layer: _,
+            transition: _,
+            route_mask: _,
+            physical_keys: _,
+            sustain_pressed: _,
+            filter_oversampling: _,
+            filter_type: _,
+            two_pole_self_oscillation: _,
+            filter_output_saturation: _,
+            midi_clock: _,
+            output_limiter: _,
+            master_volume: _,
+            rate_adapter: _,
+            control_clock: _,
+            has_rendered_audio: _,
+            sequencer_feedback: _,
+            sequencer_feedback_lost: _,
+            source_engine: _,
+            blep_method: _,
+            measured_bank: _,
+        } = self;
     }
 
     /// Applies a single control or performance message.
@@ -1405,6 +1522,50 @@ mod tests {
         engine.process(&mut output);
         engine.process(&mut output);
         assert!(output.iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn an_engine_built_in_place_renders_like_one_built_by_value() {
+        type Engine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
+        fn play(engine: &mut Engine) -> Vec<f32> {
+            engine.apply_patch(&Patch::default());
+            for note in [48, 55, 64, 72] {
+                engine.note_on(note, 0.8);
+            }
+            let mut output = std::vec![0.0; 4096];
+            engine.process_interleaved(&mut output, 2);
+            engine.note_off(55);
+            let mut tail = std::vec![0.0; 4096];
+            engine.process_interleaved(&mut tail, 2);
+            output.extend(tail);
+            output
+        }
+
+        let mut by_value = Engine::new_with_effects_memory(48_000.0, std::vec![1.0; 9600]).unwrap();
+        let mut slot = std::boxed::Box::new(core::mem::MaybeUninit::<Engine>::uninit());
+        let in_place = Engine::init_in_place(&mut slot, 48_000.0, std::vec![1.0; 9600]).unwrap();
+
+        let expected = play(&mut by_value);
+        assert!(expected.iter().any(|sample| sample.abs() > 1.0e-3));
+        let actual = play(in_place);
+        assert!(
+            expected
+                .iter()
+                .zip(&actual)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "in-place construction must not change a sample"
+        );
+        // SAFETY: `init_in_place` succeeded, so the slot holds an engine.
+        unsafe { slot.assume_init_drop() };
+    }
+
+    #[test]
+    fn init_in_place_rejects_what_new_with_effects_memory_rejects() {
+        let mut slot = core::mem::MaybeUninit::<SynthEngineWithMemory<[f32; 0], 2, 1>>::uninit();
+        assert_eq!(
+            SynthEngineWithMemory::init_in_place(&mut slot, 48_000.0, []).err(),
+            Some(EngineInitError::EmptyEffectsMemory)
+        );
     }
 
     #[test]

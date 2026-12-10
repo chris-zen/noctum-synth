@@ -32,6 +32,18 @@ pub const FILTER_TYPE: FilterType = FilterType::StateVariable;
 #[cfg(feature = "filter-pass-through")]
 pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
+#[cfg(all(feature = "voice-packs-2", feature = "voice-packs-3"))]
+compile_error!("enable at most one voice-packs feature: voice-packs-2 or voice-packs-3");
+
+/// Voice blocks in the engine (`SynthEngineWithMemory`'s `PACKS`). With
+/// `voice-block-1` each block is one voice, so this is the polyphony.
+#[cfg(feature = "voice-packs-3")]
+pub const VOICE_PACKS: usize = 3;
+#[cfg(feature = "voice-packs-2")]
+pub const VOICE_PACKS: usize = 2;
+#[cfg(not(any(feature = "voice-packs-2", feature = "voice-packs-3")))]
+pub const VOICE_PACKS: usize = 1;
+
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 
 /// Control-rate divisor: envelopes, LFOs, the modulation matrix and resolved
@@ -43,10 +55,16 @@ pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 /// Micro 4: 24 kHz DSP, so a 3 kHz control rate.
 #[cfg(feature = "downsampling")]
 pub const CONTROL_DIVISOR: u32 = 8;
+/// Micro 3: 32 kHz DSP (3:2 to 48 kHz), fast oscillator, so a 2.67 kHz
+/// control rate. The smallest divisor under 75 % on the worst factory program:
+/// 95 % at 4, 79 % at 8, 77 % at 10, 71 % at 12 and 16
+/// (plans/micro-3/RESULTS.md).
+#[cfg(all(feature = "downsampling-3-2", feature = "voice-packs-3"))]
+pub const CONTROL_DIVISOR: u32 = 12;
 /// Micro 4 at 32 kHz DSP (3:2 to 48 kHz), fast oscillator: 1 kHz control.
 /// The smallest divisor under 75 % on the worst factory program: 79 % at 16,
 /// 75.6 % at 24, 74 % at 32 (bench/2026-12-09-micro-4-32k/RESULTS.md).
-#[cfg(feature = "downsampling-3-2")]
+#[cfg(all(feature = "downsampling-3-2", not(feature = "voice-packs-3")))]
 pub const CONTROL_DIVISOR: u32 = 32;
 /// Micro 4 at 36 kHz DSP (4:3 to 48 kHz): no divisor fits the budget (80 % at
 /// 32 and 64 on the fast oscillator); kept for comparison only.

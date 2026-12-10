@@ -33,7 +33,8 @@ const EFFECTS_SAMPLES: usize = 48_000 * 2;
 const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 
-type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
+type HardwareSynth =
+    SynthEngineWithMemory<&'static mut [f32], { noctum_micro::model::VOICE_PACKS }>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
@@ -54,7 +55,7 @@ fn main() -> ! {
         SAMPLE_RATE_HZ as u32,
         dsp_rate_hz(),
         dsp_rate_hz() / divisor,
-        synth_core::VOICES_PER_BLOCK,
+        synth_core::VOICES_PER_BLOCK * noctum_micro::model::VOICE_PACKS,
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
         MEASURED_BLOCKS,
