@@ -11,6 +11,8 @@
 //! To render at a Micro's own DSP rate, build with its rate feature, e.g.
 //! `--features synth-prophet/downsampling-3-2` for 32 kHz; `dsp_hz` reports it.
 //!
+//! Set `NULL_SOURCE=fast` to render with the fast analog source engine.
+//!
 //! usage: control_divisor_null [factory.syx] [filter: ota-lite|ladder] [divisor ...]
 
 use std::path::PathBuf;
@@ -19,6 +21,7 @@ use synth_core::{VOICE_PACKS, dsp::FilterType};
 use synth_prophet::rev2::{
     Patch, SynthEngineWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
+    voice::SourceEngineKind,
 };
 
 type Engine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 1>;
@@ -64,7 +67,8 @@ fn main() {
 
     let dsp_hz = synth_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE);
     println!(
-        "filter={filter:?} programs={} dsp_hz={dsp_hz} hold_s=1.0 release_s=0.5",
+        "filter={filter:?} source={:?} programs={} dsp_hz={dsp_hz} hold_s=1.0 release_s=0.5",
+        source_engine(),
         programs.len()
     );
     let references: Vec<Vec<f32>> = programs
@@ -105,12 +109,22 @@ fn main() {
     }
 }
 
+fn source_engine() -> SourceEngineKind {
+    match std::env::var("NULL_SOURCE").as_deref() {
+        Ok("fast") => SourceEngineKind::AnalogFast,
+        Ok("analog") | Err(_) => SourceEngineKind::AnalogRev2,
+        Ok(other) => panic!("unknown NULL_SOURCE `{other}`"),
+    }
+}
+
 fn render(patch: &Patch, filter: FilterType, divisor: u32) -> Vec<f32> {
     let mut engine = Engine::new_with_effects_memory(SAMPLE_RATE, vec![0.0; 96_000])
         .expect("one-layer effects layout is valid");
     engine.set_filter_type(filter);
     engine.set_control_divisor(divisor);
     engine.apply_patch(patch);
+    // After the patch: a topology change rebuilds the voice pool.
+    engine.set_source_engine_now(source_engine());
     let mut output = Vec::with_capacity((HOLD_FRAMES + RELEASE_FRAMES) * 2);
     let mut block = [0.0f32; BLOCK * 2];
     for note in NOTES {
