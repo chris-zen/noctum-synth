@@ -11,6 +11,8 @@ typed values come out.
 | `time` | Player-style times such as `1:23` |
 | `resample` | Offline sample-rate conversion |
 | `spectrum` | Windows and spectra |
+| `stft` | Short-time transform and its inverse |
+| `separate` | Pulling one part out of a mix |
 | `stats` | Small statistics |
 | `pitch` | Pitch over time |
 | `preview` | Whole-file measurements of a short render |

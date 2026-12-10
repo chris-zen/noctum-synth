@@ -11,6 +11,8 @@ pub mod load;
 pub mod pitch;
 pub mod preview;
 pub mod resample;
+pub mod separate;
 pub mod spectrum;
 pub mod stats;
+pub mod stft;
 pub mod time;
