@@ -16,3 +16,15 @@ c5d85afc3fd87cabc6a33227962e6c81af0fbb2f29ea1c782fe904e11a8a9c85  /Users/chris/d
 70ddbd3d21197da05a95f59a189b8de54f90a0b0ed609883b69c6c65880edc74  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v2nc-micro-4-fast-prod-dmodel.elf
 f52574c4f0cef4b92a9dd146827ca05f3ebc83e33a2b2215011ea00cc29afc3d  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v2nc-micro-3-probe-fast-prod-d8.elf
 22283dda562f6a7cef3d44ff9399cf9a80785097f111695ca8139b230143831c  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/v2nc-micro-1-fast-prod-dmodel.elf
+7794f76ed2004ec044fd88ca41b8f052b921c894143c3c9940f795c3200af308  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact-micro-4-prod-dmodel.elf
+5bebe9614ecf2906eafc82355d27bcb18c38a88b0952e90be0861ea7f321f2d7  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact-micro-3-probe-prod-d8.elf
+7311576aee3a8e27652ec0960b7ad8c9a9316fe311b81f446bb531e732cec7dc  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact-micro-1-prod-dmodel.elf
+38ac442e47ff6ff9960f78940a0bc132feec3a42c4b912d9448e4ccdb1dc44b8  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact2-micro-4-prod-dmodel.elf
+e9e4186f7af466f17c2e00ff80a51cbf6146be976d19c4ced7545c931e9c3d00  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact2-micro-3-probe-prod-d8.elf
+9709664721d3b5d2b0034afc597afdb01c0c4d576be41b320000d154d0681165  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact2-micro-1-prod-dmodel.elf
+5081a414b7b2a3aa83637be50ef2954b4602af4d2509faadb4c883b88a156cea  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact2nc-micro-4-prod-dmodel.elf
+5ead48439590e51bc55677a11e137f1e1adc1862066183bb6c1726954871467d  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact2nc-micro-3-probe-prod-d8.elf
+eee69571a90d7810b2411f70e1849944d2627b6acd07f8926c3932340f7b1e7a  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact2nc-micro-1-prod-dmodel.elf
+14d5d99f19788796c5c4b2d2fe5abb109cf23a42d1d0cee8410fb7ac322b2165  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact3-micro-4-prod-dmodel.elf
+13b6272997c1d6f6f7677976b99d72ded524cb0b6d48337cf636a5fc243d562f  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact3-micro-3-probe-prod-d8.elf
+96446aea1ca7917225143d5b0ce92447a2680904f8df155b335bed418894cb49  /Users/chris/dev/analog-synth/.claude/worktrees/middle-c-naming-a907c3/plans/osc-opt/bench/elf/exact3-micro-1-prod-dmodel.elf

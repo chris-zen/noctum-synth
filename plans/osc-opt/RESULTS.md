@@ -162,6 +162,52 @@ Switching the source engine from `analog-rev2` to `analog-fast` saves, per 32-fr
 - Variance: cache placement moves totals ±3–5 %, so re-measure after unrelated firmware
   changes.
 
+## Sound-identical changes in the analog engine itself
+
+The analog Rev2 engine (`AnalogOscillator`) also takes the subset of the work that does not
+change a single output sample:
+
+- the sync sub-sample offset (a divide on every element) is computed only on a sample where
+  some element wraps; otherwise it is zero, as before;
+- `1 / sample_rate` is kept instead of divided out on every per-sample frequency refresh;
+- a switched-off oscillator skips its waveform when nothing the waveform updates is read
+  later (no correction transition running, no polyBLEP triangle integrator); its output
+  was multiplied by zero.
+
+Excluded on purpose: slop at control rate and reciprocal multiplies (both change the
+output slightly), and a floor-free phase wrap. The wrap was exact but cost more on the M7
+than the floor (hard sync +2 to +3 %), so it was dropped. The bandlimiting stays table BLEP.
+
+**Bit-exactness:** `osc_engine_null` with `OSC_NULL_DUMP` renders every factory program
+with the analog engine before and after. 16 sets were compared sample by sample: 48 kHz
+at divisors 8, 2 and 1, and 24 kHz at divisor 8; slop on and off; host SIMD math and the
+Micro's fast-math. In all 16, 0 samples differ, not even in the sign of a zero.
+
+**Cost** (cycles per block):
+
+| Config | Case | Cache off, 2 runs | Production, 3 runs |
+|---|---|--:|--:|
+| Micro 4 | U1-001 four notes | −1,820 (−0.9 %) | 151,805 → 149,887 (−1.3 %) |
+| | four-note osc1 pulse | −10,746 (−8.9 %) | −7,965 (−9.9 %) |
+| | idle | −6,968 (−6.2 %) | −6,514 (−9.1 %) |
+| 48 kHz probe | U1-001 four notes | −5,030 (−1.3 %) | 291,306 → 289,471 (−0.6 %) |
+| | four-note osc1 pulse | −20,716 (−8.9 %) | −11,212 (−7.4 %) |
+| | idle | −11,291 (−5.3 %) | −9,626 (−7.3 %) |
+| Micro 1 | U1-001 four notes | −2,864 (−1.1 %) | 183,135 → 181,935 (−0.7 %) |
+| | hard sync | −1,174 (−0.9 %) | +2,242 (+2.7 %) |
+
+- The cache-off figures are the change itself.
+- The production column also moves with code placement: Micro 1 dual-oscillator and hard
+  sync read +2 to +3 % with the cache on, but −1 % with it off.
+- Patches with an oscillator switched off gain 6–10 %. U1-001, with both on, gains
+  about 1 %.
+- Most of the analog engine's cost is the per-sample slop refresh. It can only move to the
+  control tick by changing the output, which the fast engine does.
+
+Tables: `bench/summary-base-exact-prod.md` (production) and
+`bench/summary-base-exact-prod-icache-off.md`. The cache-off column comes from the
+`varAnc` build, which has the same arithmetic as the committed code.
+
 ## Possible next steps (not done)
 
 - Slop drift at control rate costs 8–16k cycles of control with U1-001. A cheaper drift

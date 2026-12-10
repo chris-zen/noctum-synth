@@ -12,6 +12,8 @@
 //! phases part slowly. `OSC_NULL_NO_SLOP=1` turns slop and every route to it
 //! off in both renders, to compare the waveforms alone. `OSC_NULL_ONLY=<name>`
 //! renders one program; `OSC_NULL_SHOW=<name>` prints its oscillator settings.
+//! `OSC_NULL_DUMP=<file>` renders only the analog engine and writes its raw
+//! output, to check that a change to it leaves every sample unchanged.
 //!
 //! usage: osc_engine_null [factory.syx] [sample_rate] [control_divisor] [filter: ota-lite|ladder]
 
@@ -77,13 +79,39 @@ fn main() {
     let mut residuals: Vec<(f64, f32, String)> = Vec::with_capacity(programs.len());
     let mut exact = 0;
     let show = std::env::var("OSC_NULL_SHOW").ok();
+    // With OSC_NULL_DUMP=<file>, only the analog engine renders, and its raw
+    // f32 output for every program goes to the file: compare two builds of
+    // the analog engine byte for byte.
+    if let Some(path) = std::env::var_os("OSC_NULL_DUMP") {
+        let mut bytes = Vec::new();
+        for patch in &programs {
+            let reference = render(
+                patch,
+                filter,
+                sample_rate,
+                divisor,
+                hold,
+                release,
+                SourceEngineKind::AnalogRev2,
+            );
+            bytes.extend(reference.iter().flat_map(|sample| sample.to_le_bytes()));
+        }
+        std::fs::write(&path, bytes).expect("dump written");
+        return;
+    }
     for patch in &programs {
         if show.as_deref() == Some(patch.layer_a.name.as_str()) {
             let layer = &patch.layer_a;
             println!(
                 "{}: osc1 {:?}\nosc2 {:?}\nsync={} slop={} sub={} noise={} mix={}",
-                layer.name, layer.osc1, layer.osc2, layer.hard_sync, layer.osc_slop,
-                layer.sub_osc_level, layer.noise_level, layer.osc_mix
+                layer.name,
+                layer.osc1,
+                layer.osc2,
+                layer.hard_sync,
+                layer.osc_slop,
+                layer.sub_osc_level,
+                layer.noise_level,
+                layer.osc_mix
             );
         }
         let reference = render(

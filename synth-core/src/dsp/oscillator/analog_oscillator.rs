@@ -99,6 +99,8 @@ pub struct AnalogOscillator<const N: usize> {
     applied: AppliedParams<N>,
     dirty: DirtyFlags,
     sample_rate: f32,
+    /// `1.0 / sample_rate`, kept so the per-sample refresh does not divide.
+    inverse_sample_rate: f32,
     phase: VecF32<N>,
     phase_inc: VecF32<N>,
     correction_from_phase_inc: VecF32<N>,
@@ -126,6 +128,7 @@ impl<const N: usize> Default for AnalogOscillator<N> {
             requested,
             dirty: DirtyFlags::default(),
             sample_rate: DEFAULT_SAMPLE_RATE,
+            inverse_sample_rate: 1.0 / DEFAULT_SAMPLE_RATE,
             phase: VecF32::ZERO,
             phase_inc: VecF32::ZERO,
             correction_from_phase_inc: VecF32::ZERO,
@@ -145,6 +148,7 @@ impl<const N: usize> AnalogOscillator<N> {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             sample_rate,
+            inverse_sample_rate: 1.0 / sample_rate,
             ..Default::default()
         }
     }
@@ -339,8 +343,23 @@ impl<const N: usize> AnalogOscillator<N> {
         let phi = self.phase;
         let next_phase = self.phase + self.phase_inc;
         let wrapped = phase_wrapped_mask(phi, self.phase_inc, next_phase);
-        let subsample_offset = wrap_subsample_offset(phi, self.phase_inc, wrapped);
+        // Zero unless an element wrapped, which is once a cycle: skip the divide.
+        let subsample_offset = if wrapped.any() {
+            wrap_subsample_offset(phi, self.phase_inc, wrapped)
+        } else {
+            VecF32::ZERO
+        };
         self.phase = next_phase.wrap01();
+
+        if self.silent_without_state() {
+            // The output is multiplied by zero; nothing the waveform would
+            // update is read later, so skip it.
+            return OscillatorStep {
+                output: VecF32::ZERO,
+                wrapped,
+                subsample_offset,
+            };
+        }
 
         crate::profiler_begin!(ctx, RenderStage::OscillatorWaveform);
         let raw = self.sample_waveform(phi);
@@ -360,6 +379,18 @@ impl<const N: usize> AnalogOscillator<N> {
             wrapped,
             subsample_offset,
         }
+    }
+
+    /// Whether the oscillator is switched off and its waveform keeps no state
+    /// this sample: no correction transition counting down and no polyBLEP
+    /// triangle integrator. (`last_output` is only read for waveforms that
+    /// never reach it.)
+    #[inline(always)]
+    fn silent_without_state(&self) -> bool {
+        self.applied.enabled_mask == VecF32::ZERO
+            && self.correction_transition_mask == 0
+            && !(self.applied.method == BandlimitingMethod::PolyBlep
+                && matches!(self.applied.waveform, Waveform::Triangle | Waveform::SawTri))
     }
 
     /// Evaluates the band-limited base waveform at phase `phi`.
@@ -528,7 +559,7 @@ impl<const N: usize> AnalogOscillator<N> {
         let freq = self.applied.intended_frequency_hz * self.slop.frequency_ratio();
         let freq = clamp_frequency(freq, self.sample_rate);
         self.effective_frequency_hz = freq;
-        self.phase_inc = freq * (1.0 / self.sample_rate);
+        self.phase_inc = freq * self.inverse_sample_rate;
         self.begin_correction_transition(previous_phase_inc, self.phase_inc);
         if self.applied.waveform == Waveform::Pulse
             && self.applied.method == BandlimitingMethod::Blep
