@@ -15,7 +15,7 @@ const EXPECTED: [(&str, f32, usize, bool, [u64; 13]); 3] = [
         96_000,
         false,
         [
-            0x6c146502972c7bb4,
+            0x579a79ea9306fb2d,
             0xe2d88d5ddc1db686,
             0x4c7b58c5b1d0e44b,
             0x9848325946419875,
@@ -36,7 +36,7 @@ const EXPECTED: [(&str, f32, usize, bool, [u64; 13]); 3] = [
         96_000,
         true,
         [
-            0x2c91e6a2395c2f37,
+            0x66632a8015eb6765,
             0xd42167adeaf7b0fb,
             0xc806b3888c986b80,
             0x9848325946419875,
@@ -57,7 +57,7 @@ const EXPECTED: [(&str, f32, usize, bool, [u64; 13]); 3] = [
         9_600,
         false,
         [
-            0xe02a0310f683f071,
+            0xd6f43964eef5ee63,
             0x9eac780621b77d8f,
             0x670fa0cc73357a82,
             0x90b1e537efc4d7e4,

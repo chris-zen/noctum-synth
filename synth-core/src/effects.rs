@@ -682,7 +682,8 @@ impl MonoDelay {
             self.transition
                 .retarget(target, delay.max_delay(), context.sample_rate);
         let delayed = crossfade(delay.read(old), delay.read(new), fade);
-        delay.write((left + right) * 0.5 + delayed * context.param2 * 0.85);
+        let feedback = context.param2 * 0.85;
+        delay.write((left + right) * 0.5 + delayed * feedback);
         Some((delayed, delayed))
     }
 
