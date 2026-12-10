@@ -19,7 +19,7 @@ use noctum_micro::{
 const SAMPLE_RATE_HZ: f32 = usb_audio::SAMPLE_RATE_HZ as f32;
 // One second of float delay history per stereo channel. The buffer remains a
 // shared pool because only one global effect is active at a time.
-const EFFECTS_SAMPLES: usize = usb_audio::SAMPLE_RATE_HZ * 2;
+const EFFECTS_SAMPLES: usize = usb_audio::SAMPLE_RATE_HZ * 2 * noctum_micro::model::LAYERS;
 const FIRMWARE_MIDI_CLOCK_MODE: MidiClockMode = MidiClockMode::Off;
 
 static ENGINE: StaticCell<HardwareSynth> = StaticCell::new();

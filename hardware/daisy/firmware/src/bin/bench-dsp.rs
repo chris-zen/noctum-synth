@@ -21,6 +21,8 @@ use synth_core::{
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
 };
+#[cfg(feature = "layers-2")]
+use synth_prophet::rev2::LayerMode;
 use synth_prophet::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam,
     FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
@@ -29,12 +31,15 @@ use synth_prophet::rev2::{
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
-const EFFECTS_SAMPLES: usize = 48_000 * 2;
+const EFFECTS_SAMPLES: usize = 48_000 * 2 * noctum_micro::model::LAYERS;
 const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 
-type HardwareSynth =
-    SynthEngineWithMemory<&'static mut [f32], { noctum_micro::model::VOICE_PACKS }>;
+type HardwareSynth = SynthEngineWithMemory<
+    &'static mut [f32],
+    { noctum_micro::model::VOICE_PACKS },
+    { noctum_micro::model::LAYERS },
+>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
@@ -336,6 +341,24 @@ fn main() -> ! {
         run_control_burst_scenario(&mut sdram, name, count, true);
     }
 
+    #[cfg(feature = "layers-2")]
+    for (name, mode) in [
+        ("layers-stack-U1-001", LayerMode::Stack),
+        ("layers-split-U1-001", LayerMode::Split),
+    ] {
+        run_scenario(&mut sdram, name, |engine| {
+            engine.apply_patch(&Patch {
+                mode,
+                split_point: 68,
+                layer_a: u1_001_patch(),
+                layer_b: u1_001_patch(),
+                ..Patch::default()
+            });
+            configure_four_notes(engine);
+        });
+    }
+    // Its frame does not fit DTCM with two layer engines.
+    #[cfg(not(feature = "layers-2"))]
     measure_bursts(&mut sdram);
 
     defmt::info!("Daisy DSP benchmark complete");
@@ -828,13 +851,14 @@ fn configure_route_saturation(engine: &mut HardwareSynth) {
 
 /// One-off work that lands in a single block: a note-on, and the silent block
 /// that commits an edit-layer switch, with and without keys held.
+#[cfg(not(feature = "layers-2"))]
 #[inline(never)]
 fn measure_bursts(sdram: &mut Sdram) {
     // The two bulk parts of a topology commit, on their own.
     let started = DWT::cycle_count();
-    black_box(synth_prophet::rev2::VoicePool::<{ noctum_micro::model::VOICE_PACKS }>::new(
-        dsp_rate_hz() as f32,
-    ));
+    black_box(synth_prophet::rev2::VoicePool::<
+        { noctum_micro::model::VOICE_PACKS },
+    >::new(dsp_rate_hz() as f32));
     let pool_new = DWT::cycle_count().wrapping_sub(started);
     for held in [0_usize, 1, noctum_micro::model::BENCH_NOTES.len()] {
         let effects_memory = sdram

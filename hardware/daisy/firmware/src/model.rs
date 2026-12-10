@@ -62,6 +62,16 @@ pub const VOICE_PACKS: usize = 1;
 /// (plans/micro-6/RESULTS.md).
 pub const STAGED_TOPOLOGY_COMMIT: bool = cfg!(feature = "voice-packs-6");
 
+#[cfg(all(
+    feature = "layers-2",
+    not(any(feature = "voice-packs-6", feature = "voice-packs-2"))
+))]
+compile_error!("`layers-2` needs an even number of voice packs");
+
+/// Layer engines. Two (`layers-2`) play Stack and Split programs with half the
+/// packs and an effect each, so it needs an even number of packs (Micro 6).
+pub const LAYERS: usize = if cfg!(feature = "layers-2") { 2 } else { 1 };
+
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 
 /// Control-rate divisor: envelopes, LFOs, the modulation matrix and resolved
@@ -101,7 +111,7 @@ pub const CONTROL_DIVISOR: u32 = 32;
 pub const CONTROL_DIVISOR: u32 = 2;
 
 /// Notes the benches hold: the chord of the model's voice count.
-#[cfg(feature = "bench-six-notes")]
+#[cfg(feature = "voice-packs-6")]
 pub const BENCH_NOTES: [u8; 6] = [60, 64, 67, 72, 76, 79];
-#[cfg(not(feature = "bench-six-notes"))]
+#[cfg(not(feature = "voice-packs-6"))]
 pub const BENCH_NOTES: [u8; 4] = [60, 64, 67, 72];

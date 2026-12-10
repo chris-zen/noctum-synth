@@ -86,7 +86,8 @@ List ports with `amidi -l`.
 - Micro 1 and Micro 4 keep the complete program but render one selected layer
   through their single voice/effects pipeline. Recall selects A. NRPN 4190 can
   select B; Stack/Split status is reported as degraded because simultaneous
-  two-layer playback is intentionally not attempted on Micro hardware.
+  two-layer playback is not attempted on these models. The experimental
+  [`micro-6-layers`](../../products/micro-6.md) build plays both layers.
 - There is no factory/user bank split on the device: banks 0–7 are ordinary
   persistent slots. Rev2 factory files typically use banks 0–3 (F1–F4) and
   4–7 (U1–U4). P08 programs map to banks 4 (P08 bank 0) and 5 (P08 bank 1).

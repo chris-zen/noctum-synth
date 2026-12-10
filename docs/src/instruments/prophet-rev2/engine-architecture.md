@@ -46,7 +46,8 @@ flowchart TD
 
 The engine has 16 voices. They are implemented as two `VoiceBlock` instances of
 `VOICES_PER_BLOCK` = 8 voices each (four on the Micro 4 build and one on the
-Micro 1, selected with the `voice-block-4` and `voice-block-1` features). A
+Micro 1, selected with the `voice-block-4` and `voice-block-1` features; Micro 6
+has six one-voice blocks). A
 block holds its voices in `BLOCK_REGISTERS` SIMD registers, so its size does not
 depend on the register width: eight voices are two `f32x4` registers with
 `wide-4`, one `f32x8` with `wide-8` and eight scalar registers with `wide-1`. A

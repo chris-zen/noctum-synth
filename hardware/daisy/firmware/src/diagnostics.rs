@@ -325,7 +325,7 @@ mod enabled {
                 Event::AudioStarted => {
                     defmt::info!(
                         "running {}-voice synth engine at 48 kHz, control divisor {}",
-                        synth_core::VOICES_PER_BLOCK,
+                        synth_core::VOICES_PER_BLOCK * crate::model::VOICE_PACKS,
                         crate::model::CONTROL_DIVISOR
                     )
                 }

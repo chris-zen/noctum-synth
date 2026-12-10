@@ -17,6 +17,7 @@ counts and form factors, one shared engine.
 
 | Model | Platform | Voices | Status |
 | --- | --- | --- | --- |
+| [Micro 6](docs/src/products/micro-6.md) | Daisy Seed 1.1 | 6 | Experimental |
 | [Micro 4](docs/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
 | [Micro 1](docs/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
 | [Mini](docs/src/products/mini.md) | Orange Pi Zero 2W | TBD | In development |

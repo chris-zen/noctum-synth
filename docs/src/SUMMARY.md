@@ -5,6 +5,7 @@
 # Products
 
 - [Model Lineup](products/overview.md)
+- [Micro 6](products/micro-6.md)
 - [Micro 4](products/micro-4.md)
 - [Micro 1](products/micro-1.md)
 - [Mini](products/mini.md)
