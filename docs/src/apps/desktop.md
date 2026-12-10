@@ -22,8 +22,8 @@ back unchanged when the config is saved.
   need live spectrum or scope feedback.
 - **Sequencer** is for writing and playing the four-track gated and six-lane
   polyphonic sequencers. Use it for step entry, recording, transport, and
-  clearing patterns. Musical states such as tie, rest, and reset are editable
-  without losing the underlying Rev2 note and velocity bytes.
+  clearing patterns. [Sequencers](../instruments/prophet-rev2/sequencers.md#desktop-editor)
+  describes cell editing and the Space, Left and Right keys.
 - **Settings** configures how the harness talks to the outside world: MIDI,
   audio devices, sample rate, and host preferences. Start here when wiring
   controllers, a Rev2-compatible device, or comparing hardware audio against

@@ -310,6 +310,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     pub(crate) fn apply_patch(&mut self, pool: &mut VoicePool<PACKS>, patch: &LayerPatch) {
         let was_poly_active = self.poly.is_active();
         self.recorder.cancel_pending();
+        self.recorder.set_length(patch.sequence.poly_length);
         let release = self.poly.apply_sequence(&patch.sequence);
         self.release_sequence_lanes(pool, release);
         self.modulation.apply_patch(patch);
@@ -1041,6 +1042,9 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
         if matches!(update, SequenceUpdate::Type(SequencerType::Gated)) {
             self.recorder.cancel_pending();
+        }
+        if let SequenceUpdate::PolyLength(length) = update {
+            self.recorder.set_length(length);
         }
         if let SequenceUpdate::GatedDestination { track, destination } = update {
             self.modulation
@@ -2045,6 +2049,7 @@ mod tests {
     fn poly_patch(notes: &[u8]) -> LayerPatch {
         let mut patch = LayerPatch::default();
         patch.sequence.sequencer_type = SequencerType::Polyphonic;
+        patch.sequence.poly_length = 1;
         patch.sequence.poly.steps[0].lanes.fill(PolyLaneStep {
             note: PolyNote::Note(60),
             velocity: PolyVelocity::Rest,
@@ -2063,6 +2068,7 @@ mod tests {
         let mut patch = poly_patch(&[60]);
         patch.bpm = 120.0;
         patch.clock_divide = ClockDivision::Quarter;
+        patch.sequence.poly_length = 3;
         patch.sequence.poly.steps[1].lanes.fill(PolyLaneStep {
             note: PolyNote::Note(60),
             velocity: PolyVelocity::Rest,

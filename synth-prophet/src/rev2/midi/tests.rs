@@ -660,6 +660,32 @@ fn program_edit_buffer_round_trips_supported_patch_fields() {
 }
 
 #[test]
+fn program_edit_buffer_carries_the_sequence_length_as_an_empty_step() {
+    let rest = PolyLaneStep {
+        note: PolyNote::Note(60),
+        velocity: PolyVelocity::Rest,
+    };
+    let mut source = Patch::default();
+    for step in [0, 2, 3, 4, 5] {
+        source.layer_a.sequence.poly.steps[step].lanes[0] = rest;
+    }
+    source.layer_a.sequence.poly_length = 4;
+    source.layer_b.sequence.poly_length = 3;
+
+    let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
+    encode::program_edit_buffer(&source, &mut message).unwrap();
+    let decoded = decode::program_edit_buffer(&message).unwrap();
+
+    let sequence = &decoded.layer_a.sequence;
+    assert_eq!(sequence.poly_length, 4);
+    assert_eq!(sequence.poly.steps[1].lanes[0], rest);
+    assert!(sequence.poly.steps[4].is_reset());
+    assert_eq!(sequence.poly.steps[5].lanes[0], rest);
+    assert_eq!(decoded.layer_b.sequence.poly_length, 16, "blank sequence");
+    assert!(decoded.layer_b.sequence.poly.steps[0].is_reset());
+}
+
+#[test]
 fn program_edit_buffer_round_trips_sequencer_wire_fields() {
     let mut source = Patch::default();
     for layer in [&mut source.layer_a, &mut source.layer_b] {

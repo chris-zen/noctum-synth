@@ -18,6 +18,8 @@ pub const KNOB_SIZE: f32 = 32.0;
 pub const MASTER_KNOB_SIZE: f32 = 22.0;
 pub const MASTER_KNOB_STROKE: f32 = 1.5;
 pub const MASTER_FONT_SIZE: f32 = 12.0;
+/// Height of a row that holds a small knob beside other controls.
+pub const INLINE_KNOB_HEIGHT: f32 = MASTER_KNOB_SIZE + MASTER_KNOB_STROKE * 2.0;
 const KNOB_FONT_SIZE: f32 = 11.0;
 const KNOB_SWEEP_START: f32 = 1.0 / 12.0;
 const KNOB_SWEEP_RANGE: f32 = 10.0 / 12.0;
@@ -582,7 +584,7 @@ pub fn master_volume(
     let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
     let accent = ui.visuals().selection.bg_fill;
     let font_id = egui::FontId::proportional(MASTER_FONT_SIZE);
-    let knob_visual = MASTER_KNOB_SIZE + MASTER_KNOB_STROKE * 2.0;
+    let knob_visual = INLINE_KNOB_HEIGHT;
     let row_width = 160.0;
 
     ui.allocate_ui_with_layout(
@@ -669,6 +671,56 @@ pub fn master_volume(
             ui.memory_mut(|mem| mem.data.insert_temp(edit_id, edit_text));
         },
     );
+}
+
+/// The sequence length as a small knob with its value beside it. Returns
+/// whether it changed.
+pub fn length_knob(ui: &mut egui::Ui, length: &mut u8, max: u8) -> bool {
+    let previous = *length;
+    let text_color = ui.visuals().text_color();
+    let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
+    let accent = ui.visuals().selection.bg_fill;
+    ui.label("Length");
+
+    let (rect, _) =
+        ui.allocate_exact_size(egui::Vec2::splat(INLINE_KNOB_HEIGHT), egui::Sense::hover());
+    // As in `master_volume`: the knob allocates more height than it paints.
+    let mut knob_ui = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.translate(egui::vec2(0.0, MASTER_KNOB_STROKE)))
+            .layout(egui::Layout::top_down(egui::Align::Min)),
+    );
+    // The knob moves in fractions, so a drag keeps its own value.
+    let drag_id = egui::Id::new(("knob_drag_sequence_length", max));
+    let mut value = match ui.data(|data| data.get_temp::<(f32, u8)>(drag_id)) {
+        Some((value, snapped)) if snapped == previous => value,
+        _ => f32::from(previous),
+    };
+    let response = knob_ui.add(
+        Knob::new(&mut value, 1.0, f32::from(max), KnobStyle::Wiper)
+            .with_size(MASTER_KNOB_SIZE)
+            .with_stroke_width(MASTER_KNOB_STROKE)
+            .with_colors(knob_color, accent, text_color)
+            .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
+            .with_double_click_reset(16.0)
+            .with_background_arc(false)
+            .with_show_filled_segments(false),
+    );
+    if response.changed() {
+        *length = value.round().clamp(1.0, f32::from(max)) as u8;
+    }
+    let retained = if response.dragged() {
+        value
+    } else {
+        f32::from(*length)
+    };
+    ui.data_mut(|data| data.insert_temp(drag_id, (retained, *length)));
+
+    ui.add(egui::DragValue::new(length).range(1..=max).speed(0.2))
+        .on_hover_text(format!(
+            "Steps the sequence plays before it loops (1-{max})"
+        ));
+    *length != previous
 }
 
 pub fn param_knob_note(

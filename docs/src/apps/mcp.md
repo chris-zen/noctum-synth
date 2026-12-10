@@ -104,8 +104,8 @@ saved over MCP since the app started.
 | Tool | Arguments | Purpose |
 |---|---|---|
 | `set_arpeggiator` | `enabled?`, `mode?`, `octaves?` (1–3), `repeats?` (1–3), `hold?`, `bpm?`, `clock_divide?`, `layer?` | Configures the arpeggiator in one call. |
-| `set_sequence` | `steps`, `bpm?`, `clock_divide?`, `layer?` | Replaces the polyphonic sequence with 1–64 steps. A step is `notes` (up to 6) with `velocity?` or per-note `velocities?`, `{"tie": true}`, or `{}` for a rest. |
-| `set_gated_sequence` | `tracks`, `mode?`, `layer?` | Replaces the listed gated tracks. Each has `track` (1–4), `destination` and `steps` (up to 16 values 0–125 or `"rest"`). |
+| `set_sequence` | `steps`, `bpm?`, `clock_divide?`, `layer?` | Replaces the polyphonic sequence with 1–64 steps, which becomes its length. A step is `notes` (up to 6) with `velocity?` or per-note `velocities?`, `{"tie": true}`, or `{}` for a rest. |
+| `set_gated_sequence` | `tracks`, `mode?`, `layer?` | Replaces the listed gated tracks. Each has `track` (1–4), `destination` and `steps` (up to 16 values 0–125 or `"rest"`). The sequence length becomes that of the longest track. |
 | `get_sequence` | `layer?` | Both sequencers of a layer and its tempo. |
 | `clear_sequence` | `sequencer`, `layer?` | Empties the `"polyphonic"` or `"gated"` sequence. |
 | `sequencer_transport` | `action`, `layer?` | `"start"` or `"stop"` playback in the app. |

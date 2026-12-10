@@ -6,8 +6,8 @@ use synth_core::{
 };
 
 use crate::rev2::sequencer::model::{
-    LayerSequence, POLY_LANE_COUNT, POLY_STEP_COUNT, PolyLaneStep, PolySequence, PolyStep,
-    SequenceUpdate, SequencerType,
+    DEFAULT_POLY_LENGTH, LayerSequence, POLY_LANE_COUNT, POLY_STEP_COUNT, PolyLaneStep,
+    PolySequence, PolyStep, SequenceUpdate, SequencerType,
 };
 
 const PACKED_NOTE_MASK: u16 = 0x00ff;
@@ -15,11 +15,10 @@ const PACKED_VELOCITY_SHIFT: u32 = 8;
 const TIE_NOTE_BIT: u8 = 0x80;
 
 /// Audio-thread representation of the lossless patch data. Each lane is the
-/// Rev2 note byte and velocity byte packed into one word; the masks compile
-/// the two playback-wide queries that would otherwise scan typed storage.
+/// Rev2 note byte and velocity byte packed into one word; the tie masks compile
+/// the playback-wide query that would otherwise scan typed storage.
 struct PolyPlaybackData {
     lanes: [[u16; POLY_LANE_COUNT]; POLY_STEP_COUNT],
-    reset_mask: u64,
     tie_masks: [u8; POLY_STEP_COUNT],
 }
 
@@ -27,7 +26,6 @@ impl PolyPlaybackData {
     fn compile(poly: &PolySequence) -> Self {
         let mut data = Self {
             lanes: [[0; POLY_LANE_COUNT]; POLY_STEP_COUNT],
-            reset_mask: 0,
             tie_masks: [0; POLY_STEP_COUNT],
         };
         for (step, value) in poly.steps.iter().enumerate() {
@@ -62,7 +60,9 @@ impl PolyPlaybackData {
             SequenceUpdate::Type(_)
             | SequenceUpdate::GatedMode(_)
             | SequenceUpdate::GatedDestination { .. }
-            | SequenceUpdate::GatedStep { .. } => return None,
+            | SequenceUpdate::GatedStep { .. }
+            | SequenceUpdate::PolyLength(_)
+            | SequenceUpdate::GatedLength(_) => return None,
         };
         self.refresh_masks(step);
         Some(step)
@@ -80,7 +80,6 @@ impl PolyPlaybackData {
     }
 
     fn refresh_masks(&mut self, step: usize) {
-        let mut reset = true;
         let mut ties = 0_u8;
         let mut empty = 0_u8;
         for (lane, packed) in self.lanes[step].iter().copied().enumerate() {
@@ -88,7 +87,6 @@ impl PolyPlaybackData {
                 empty |= 1 << lane;
                 continue;
             }
-            reset = false;
             if packed_note(packed) & TIE_NOTE_BIT != 0 {
                 ties |= 1 << lane;
             }
@@ -97,11 +95,6 @@ impl PolyPlaybackData {
         // holds empty.
         if ties & 1 != 0 {
             ties |= empty;
-        }
-        if reset {
-            self.reset_mask |= 1 << step;
-        } else {
-            self.reset_mask &= !(1 << step);
         }
         self.tie_masks[step] = ties;
     }
@@ -147,6 +140,7 @@ pub(crate) enum PolyEvent {
 
 pub(crate) struct PolySequencer {
     playback: PolyPlaybackData,
+    length: u8,
     selected: bool,
     clock: StepClock,
     transport_running: bool,
@@ -162,6 +156,7 @@ impl PolySequencer {
         let poly = PolySequence::default();
         Self {
             playback: PolyPlaybackData::compile(&poly),
+            length: DEFAULT_POLY_LENGTH,
             selected: false,
             clock: StepClock::new(sample_rate),
             transport_running: false,
@@ -180,6 +175,7 @@ impl PolySequencer {
         self.active = [false; 6];
         self.release_at_half = [false; 6];
         self.playback = PolyPlaybackData::compile(&sequence.poly);
+        self.length = sequence.poly_length.clamp(1, POLY_STEP_COUNT as u8);
         self.selected = sequence.sequencer_type == SequencerType::Polyphonic;
         if !self.selected {
             self.transport_running = false;
@@ -199,9 +195,13 @@ impl PolySequencer {
             | SequenceUpdate::PolyLaneStep { .. } => {
                 self.playback.apply(update);
             }
+            SequenceUpdate::PolyLength(value) => {
+                self.length = value.clamp(1, POLY_STEP_COUNT as u8);
+            }
             SequenceUpdate::GatedMode(_)
             | SequenceUpdate::GatedDestination { .. }
-            | SequenceUpdate::GatedStep { .. } => {}
+            | SequenceUpdate::GatedStep { .. }
+            | SequenceUpdate::GatedLength(_) => {}
         }
         if !self.selected {
             self.transport_running = false;
@@ -317,24 +317,12 @@ impl PolySequencer {
 
     fn advance_step(&mut self) -> PolyStepEvent {
         let mut event = PolyStepEvent::EMPTY;
-        let mut step_index = usize::from(self.step).min(63);
-        if self.is_step_reset(step_index) {
-            for lane in 0..6 {
-                event.note_off[lane] = self.active[lane];
-                self.active[lane] = false;
-            }
-            step_index = 0;
-            if self.is_step_reset(0) {
-                self.step = 0;
-                self.release_at_half = [false; 6];
-                return event;
-            }
-        }
+        let step_index = self.looped(usize::from(self.step));
 
         let step = self.playback.lanes[step_index];
         self.last_step = Some(step_index as u8);
         let ties = self.playback.tie_masks[step_index];
-        let next_index = self.next_effective_step(step_index);
+        let next_index = self.looped(step_index + 1);
         let next_ties = self.playback.tie_masks[next_index];
         #[allow(clippy::needless_range_loop)]
         for lane in 0..6 {
@@ -364,22 +352,12 @@ impl PolySequencer {
             self.active[lane] = true;
             self.release_at_half[lane] = next_ties & (1 << lane) == 0;
         }
-        self.step = ((step_index + 1) % 64) as u8;
+        self.step = (step_index + 1) as u8;
         event
     }
 
-    fn next_effective_step(&self, current: usize) -> usize {
-        let next = (current + 1) % 64;
-        if self.is_step_reset(next) { 0 } else { next }
-    }
-
     fn refresh_active_release(&mut self) {
-        let candidate = usize::from(self.step).min(63);
-        let next = if self.is_step_reset(candidate) {
-            0
-        } else {
-            candidate
-        };
+        let next = self.looped(usize::from(self.step));
         let next_ties = self.playback.tie_masks[next];
         for lane in 0..POLY_LANE_COUNT {
             if !self.active[lane] {
@@ -392,8 +370,13 @@ impl PolySequencer {
         }
     }
 
-    const fn is_step_reset(&self, step: usize) -> bool {
-        self.playback.reset_mask & (1 << step) != 0
+    /// `step`, or the first step once `step` is past the length.
+    fn looped(&self, step: usize) -> usize {
+        if step < usize::from(self.length) {
+            step
+        } else {
+            0
+        }
     }
 }
 
@@ -440,7 +423,6 @@ mod tests {
         let packed = engine.playback.lanes[0][0];
         assert_eq!(packed_note(packed), 42);
         assert_eq!(packed_velocity(packed), 228);
-        assert!(!engine.is_step_reset(0));
 
         assert!(engine.start());
         let PolyEvent::Step(event) = engine.advance().unwrap() else {
@@ -781,23 +763,44 @@ mod tests {
     }
 
     #[test]
-    fn reset_loops_correctly_from_every_nonzero_position() {
-        for reset_at in 1..64 {
+    fn playback_loops_at_every_length() {
+        for length in 1..=64 {
             let mut sequence = patch(&[lane_step(note(60, 127))]);
-            for step in &mut sequence.poly.steps[1..reset_at] {
-                *step = lane_step(PolyLaneStep {
-                    note: PolyNote::Note(60),
-                    velocity: PolyVelocity::Rest,
-                });
-            }
+            sequence.poly_length = length;
             let mut engine = started(&sequence);
             let _ = engine.advance();
-            for _ in 1..reset_at {
-                let _ = engine.advance_step();
+            for _ in 1..length {
+                assert!(engine.advance_step().note_on[0].is_none());
             }
             let looped = engine.advance_step();
-            assert!(looped.note_on[0].is_some(), "reset at {reset_at}");
+            assert!(looped.note_on[0].is_some(), "length {length}");
         }
+    }
+
+    #[test]
+    fn an_empty_step_inside_the_length_is_silent_and_does_not_end_the_sequence() {
+        let first = lane_step(note(60, 127));
+        let third = lane_step(note(64, 127));
+        let mut engine = started(&patch(&[first, PolyStep::default(), third]));
+        let _ = engine.advance();
+
+        let silent = engine.advance_step();
+        assert!(silent.note_on.iter().all(Option::is_none));
+        assert_eq!(engine.advance_step().note_on[0].unwrap().note, 64);
+        assert_eq!(engine.advance_step().note_on[0].unwrap().note, 60);
+    }
+
+    #[test]
+    fn shortening_the_length_while_running_loops_to_the_start() {
+        let first = lane_step(note(60, 127));
+        let other = lane_step(note(64, 127));
+        let mut engine = started(&patch(&[first, other, other, other]));
+        let _ = engine.advance();
+        let _ = engine.advance_step();
+
+        engine.apply_update(SequenceUpdate::PolyLength(2));
+
+        assert_eq!(engine.advance_step().note_on[0].unwrap().note, 60);
     }
 
     #[test]
@@ -849,6 +852,7 @@ mod tests {
         for (index, step) in steps.iter().copied().enumerate() {
             patch.poly.steps[index] = step;
         }
+        patch.poly_length = steps.len() as u8;
         patch
     }
 

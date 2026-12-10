@@ -111,6 +111,8 @@ impl<L: Layer> LayerDecoder<L> {
                 });
             }
         }
+        patch.sequence.poly_length = patch.sequence.poly.implied_length();
+        patch.sequence.gated_length = patch.sequence.gated.implied_length();
         patch.sequence.sequencer_type = SequencerType::from_index(usize::from(
             raw[L::DATA_OFFSET + SEQUENCER_TYPE_IMAGE_OFFSET].min(1),
         ));
@@ -199,7 +201,7 @@ impl<L: Layer> LayerDecoder<L> {
             patch.sequence.sequencer_type.index() as u16,
             L::DATA_OFFSET,
         );
-        for (track_index, track) in patch.sequence.gated.tracks.iter().enumerate() {
+        for (track_index, track) in patch.sequence.rev2_gated().tracks.iter().enumerate() {
             store_program_nrpn(
                 raw,
                 NRPN_GATED_DESTINATION_START + track_index as u16,
@@ -215,7 +217,7 @@ impl<L: Layer> LayerDecoder<L> {
                 );
             }
         }
-        for (step_index, step) in patch.sequence.poly.steps.iter().enumerate() {
+        for (step_index, step) in patch.sequence.rev2_poly().steps.iter().enumerate() {
             for (lane_index, lane) in step.lanes.iter().copied().enumerate() {
                 let base = NRPN_POLY_NOTE_START + lane_index as u16 * POLY_LANE_NRPN_STRIDE;
                 store_program_nrpn(

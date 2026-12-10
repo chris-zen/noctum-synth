@@ -73,6 +73,7 @@ pub fn run_gated_samples(samples: usize, slew: bool) -> u64 {
 pub fn run_poly_samples(samples: usize) -> u64 {
     let mut sequence = LayerSequence::default();
     sequence.sequencer_type = SequencerType::Polyphonic;
+    sequence.poly_length = 64;
     for step in 0..64 {
         for lane in 0..6 {
             sequence.poly.steps[step].lanes[lane] = PolyLaneStep {

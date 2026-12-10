@@ -10,6 +10,8 @@ pub const GATED_TRACK_COUNT: usize = 4;
 pub const GATED_STEP_COUNT: usize = 16;
 pub const POLY_LANE_COUNT: usize = 6;
 pub const POLY_STEP_COUNT: usize = 64;
+/// Length of a polyphonic sequence in which no step holds anything.
+pub const DEFAULT_POLY_LENGTH: u8 = 16;
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
@@ -175,6 +177,22 @@ impl Default for GatedSequence {
 }
 
 impl GatedSequence {
+    /// Length of a sequence stored without one, as a Rev2 program is: it ends
+    /// at the first step where every track resets. A sequence with nothing in
+    /// it gets all its steps.
+    pub fn implied_length(&self) -> u8 {
+        let resets = |step| {
+            self.tracks
+                .iter()
+                .all(|track| track.steps[step] == GatedStep::Reset)
+        };
+        if (0..GATED_STEP_COUNT).all(resets) {
+            return GATED_STEP_COUNT as u8;
+        }
+        let end = (0..GATED_STEP_COUNT).find(|step| resets(*step));
+        end.unwrap_or(GATED_STEP_COUNT).max(1) as u8
+    }
+
     pub fn apply(&mut self, update: SequenceUpdate) {
         match update {
             SequenceUpdate::GatedDestination { track, destination } => {
@@ -195,7 +213,9 @@ impl GatedSequence {
             | SequenceUpdate::GatedMode(_)
             | SequenceUpdate::PolyNote { .. }
             | SequenceUpdate::PolyVelocity { .. }
-            | SequenceUpdate::PolyLaneStep { .. } => {}
+            | SequenceUpdate::PolyLaneStep { .. }
+            | SequenceUpdate::PolyLength(_)
+            | SequenceUpdate::GatedLength(_) => {}
         }
     }
 }
@@ -334,18 +354,20 @@ impl PolySequence {
             SequenceUpdate::Type(_)
             | SequenceUpdate::GatedMode(_)
             | SequenceUpdate::GatedDestination { .. }
-            | SequenceUpdate::GatedStep { .. } => {}
+            | SequenceUpdate::GatedStep { .. }
+            | SequenceUpdate::PolyLength(_)
+            | SequenceUpdate::GatedLength(_) => {}
         }
     }
 
-    pub fn reset_mask(&self) -> u64 {
-        let mut mask = 0u64;
-        for (index, step) in self.steps.iter().enumerate() {
-            if step.is_reset() {
-                mask |= 1 << index;
-            }
+    /// Length of a sequence stored without one, as a Rev2 program is: it ends
+    /// at the first step with nothing on any lane.
+    pub fn implied_length(&self) -> u8 {
+        if self.steps.iter().all(|step| step.is_reset()) {
+            return DEFAULT_POLY_LENGTH;
         }
-        mask
+        let end = self.steps.iter().position(|step| step.is_reset());
+        end.unwrap_or(POLY_STEP_COUNT).max(1) as u8
     }
 }
 
@@ -404,12 +426,32 @@ impl Default for PolySequence {
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", serde(from = "StoredLayerSequence"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LayerSequence {
     pub sequencer_type: SequencerType,
     pub gated_mode: GatedSequencerMode,
     pub gated: GatedSequence,
     pub poly: PolySequence,
+    /// Steps the polyphonic sequence plays before it loops, `1..=64`. Steps
+    /// past it are kept.
+    pub poly_length: u8,
+    /// Steps the gated sequence plays before it loops, `1..=16`. A track can
+    /// still loop earlier with a reset step.
+    pub gated_length: u8,
+}
+
+impl Default for LayerSequence {
+    fn default() -> Self {
+        Self {
+            sequencer_type: SequencerType::default(),
+            gated_mode: GatedSequencerMode::default(),
+            gated: GatedSequence::default(),
+            poly: PolySequence::default(),
+            poly_length: DEFAULT_POLY_LENGTH,
+            gated_length: GATED_STEP_COUNT as u8,
+        }
+    }
 }
 
 impl LayerSequence {
@@ -426,6 +468,8 @@ impl LayerSequence {
                 }
             }
         }
+        self.poly_length = self.poly_length.clamp(1, POLY_STEP_COUNT as u8);
+        self.gated_length = self.gated_length.clamp(1, GATED_STEP_COUNT as u8);
         for step in &mut self.poly.steps {
             for lane in &mut step.lanes {
                 if let PolyNote::Note(note) = &mut lane.note {
@@ -451,6 +495,92 @@ impl LayerSequence {
             | SequenceUpdate::PolyLaneStep { .. } => {
                 self.poly.apply(update);
             }
+            SequenceUpdate::PolyLength(value) => {
+                self.poly_length = value.clamp(1, POLY_STEP_COUNT as u8);
+            }
+            SequenceUpdate::GatedLength(value) => {
+                self.gated_length = value.clamp(1, GATED_STEP_COUNT as u8);
+            }
+        }
+    }
+
+    /// The gated tracks as a Rev2 must store them: with no length setting,
+    /// every track resets on the step after the last one. A sequence that
+    /// resets on its first step plays nothing and is sent as it is.
+    pub fn rev2_gated(&self) -> GatedSequence {
+        let mut gated = self.gated;
+        let length = usize::from(self.gated_length);
+        if gated
+            .tracks
+            .iter()
+            .all(|track| track.steps[0] == GatedStep::Reset)
+        {
+            return gated;
+        }
+        for track in &mut gated.tracks {
+            if let Some(end) = track.steps.get_mut(length) {
+                *end = GatedStep::Reset;
+            }
+        }
+        gated
+    }
+
+    /// The polyphonic steps as a Rev2 must store them. The Rev2 has no length:
+    /// an empty step ends its sequence. So the step after the last one is sent
+    /// empty, and an empty step inside the length is sent as a rest. A sequence
+    /// with nothing to play is sent as it is.
+    pub fn rev2_poly(&self) -> PolySequence {
+        let mut poly = self.poly;
+        let length = usize::from(self.poly_length).min(POLY_STEP_COUNT);
+        if poly.steps[..length].iter().all(|step| step.is_reset()) {
+            return poly;
+        }
+        for step in &mut poly.steps[..length] {
+            if step.is_reset() {
+                step.lanes[0] = PolyLaneStep {
+                    note: PolyNote::default(),
+                    velocity: PolyVelocity::Rest,
+                };
+            }
+        }
+        if let Some(end) = poly.steps.get_mut(length) {
+            for lane in &mut end.lanes {
+                lane.velocity = PolyVelocity::Reset;
+            }
+        }
+        poly
+    }
+}
+
+/// [`LayerSequence`] as a patch file holds it. Files written before the length
+/// existed have none.
+#[cfg(feature = "serde")]
+#[derive(serde::Deserialize)]
+struct StoredLayerSequence {
+    sequencer_type: SequencerType,
+    gated_mode: GatedSequencerMode,
+    gated: GatedSequence,
+    poly: PolySequence,
+    #[serde(default)]
+    poly_length: Option<u8>,
+    #[serde(default)]
+    gated_length: Option<u8>,
+}
+
+#[cfg(feature = "serde")]
+impl From<StoredLayerSequence> for LayerSequence {
+    fn from(stored: StoredLayerSequence) -> Self {
+        Self {
+            sequencer_type: stored.sequencer_type,
+            gated_mode: stored.gated_mode,
+            gated_length: stored
+                .gated_length
+                .unwrap_or_else(|| stored.gated.implied_length()),
+            gated: stored.gated,
+            poly_length: stored
+                .poly_length
+                .unwrap_or_else(|| stored.poly.implied_length()),
+            poly: stored.poly,
         }
     }
 }
@@ -483,6 +613,8 @@ pub enum SequenceUpdate {
         lane: u8,
         value: PolyLaneStep,
     },
+    PolyLength(u8),
+    GatedLength(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -491,10 +623,6 @@ pub enum SequencerRecordCommand {
     Stop,
     SetCursor(u8),
     MoveCursor(i8),
-    InsertRest,
-    InsertTie,
-    InsertReset,
-    ClearStep,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -610,6 +738,88 @@ mod tests {
         );
     }
 
+    #[test]
+    fn gated_length_translates_to_a_rev2_reset_and_back() {
+        let mut sequence = LayerSequence::default();
+        assert_eq!(sequence.gated.implied_length(), 16, "blank");
+        sequence.gated.tracks[0].steps = [GatedStep::Value(10); GATED_STEP_COUNT];
+        assert_eq!(sequence.gated.implied_length(), 16);
+
+        sequence.gated_length = 4;
+        let rev2 = sequence.rev2_gated();
+
+        assert_eq!(rev2.implied_length(), 4);
+        assert_eq!(rev2.tracks[0].steps[4], GatedStep::Reset);
+        assert_eq!(rev2.tracks[0].steps[5], GatedStep::Value(10), "kept");
+        assert_eq!(sequence.gated.tracks[0].steps[4], GatedStep::Value(10));
+    }
+
+    #[test]
+    fn implied_length_ends_at_the_first_empty_step() {
+        let mut poly = PolySequence::default();
+        assert_eq!(poly.implied_length(), DEFAULT_POLY_LENGTH);
+        poly.steps[..3].fill(rest_step());
+        poly.steps[5] = rest_step();
+        assert_eq!(poly.implied_length(), 3);
+        poly.steps.fill(rest_step());
+        assert_eq!(poly.implied_length(), 64);
+        poly.steps[0] = PolyStep::default();
+        assert_eq!(poly.implied_length(), 1);
+    }
+
+    #[test]
+    fn rev2_steps_end_after_the_length_and_not_before() {
+        let mut sequence = LayerSequence::default();
+        sequence.poly.steps[0] = rest_step();
+        sequence.poly.steps[2] = rest_step();
+        sequence.poly.steps[4] = rest_step();
+        sequence.poly.steps[5] = rest_step();
+        sequence.poly_length = 4;
+
+        let rev2 = sequence.rev2_poly();
+
+        assert_eq!(rev2.implied_length(), 4);
+        assert_eq!(rev2.steps[1], rest_step(), "empty step inside the length");
+        assert_eq!(rev2.steps[3], rest_step(), "empty last step");
+        assert!(rev2.steps[4].is_reset(), "end of sequence");
+        assert_eq!(rev2.steps[5], sequence.poly.steps[5]);
+    }
+
+    #[test]
+    fn rev2_steps_of_a_silent_or_full_sequence_are_unchanged() {
+        let mut silent = LayerSequence {
+            poly_length: 4,
+            ..LayerSequence::default()
+        };
+        silent.poly.steps[4] = rest_step();
+        assert_eq!(silent.rev2_poly(), silent.poly);
+
+        let mut full = LayerSequence {
+            poly_length: 64,
+            ..LayerSequence::default()
+        };
+        full.poly.steps.fill(rest_step());
+        assert_eq!(full.rev2_poly(), full.poly);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn patch_files_without_a_length_take_it_from_the_steps() {
+        let mut sequence = LayerSequence::default();
+        sequence.poly.steps[..7].fill(rest_step());
+        let mut old = serde_json::to_value(sequence).unwrap();
+        old.as_object_mut().unwrap().remove("poly_length");
+        let loaded: LayerSequence = serde_json::from_value(old).unwrap();
+        assert_eq!(loaded.poly_length, 7);
+
+        sequence.poly_length = 3;
+        let json = serde_json::to_string(&sequence).unwrap();
+        assert_eq!(
+            serde_json::from_str::<LayerSequence>(&json).unwrap(),
+            sequence
+        );
+    }
+
     #[cfg(feature = "serde")]
     #[test]
     fn serde_requires_exactly_sixty_four_poly_steps() {
@@ -622,5 +832,11 @@ mod tests {
         let mut short = serde_json::to_value(sequence).unwrap();
         short.as_array_mut().unwrap().pop();
         assert!(serde_json::from_value::<PolySequence>(short).is_err());
+    }
+
+    fn rest_step() -> PolyStep {
+        let mut step = PolyStep::default();
+        step.lanes[0].velocity = PolyVelocity::Rest;
+        step
     }
 }
