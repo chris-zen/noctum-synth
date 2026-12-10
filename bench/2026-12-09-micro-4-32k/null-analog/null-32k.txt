@@ -1,0 +1,25 @@
+filter=OtaLite programs=512 dsp_hz=32000 hold_s=1.0 release_s=0.5
+divisor=8 control_hz=4000 programs=512 residual_db median=-32.8 p90=-7.8 worst=5.4 (FM Bass)
+  worst: 5.4 dB  FM Bass
+  worst: 4.8 dB  Feedback Machine
+  worst: 3.3 dB  Modem Attack Pad
+  worst: 3.2 dB  Space Invaders
+  worst: 3.2 dB  Rip It Down
+divisor=16 control_hz=2000 programs=512 residual_db median=-26.2 p90=-3.9 worst=5.4 (FM Bass)
+  worst: 5.4 dB  FM Bass
+  worst: 5.3 dB  RillyTrilly
+  worst: 5.1 dB  Cylliptical
+  worst: 4.1 dB  Modem Attack Pad
+  worst: 3.6 dB  Tribute Solo 1
+divisor=32 control_hz=1000 programs=512 residual_db median=-21.3 p90=-0.9 worst=4.6 (Sparkeys)
+  worst: 4.6 dB  Sparkeys
+  worst: 4.5 dB  MeeDevil
+  worst: 4.2 dB  RillyTrilly
+  worst: 3.9 dB  1 Finger Rave
+  worst: 3.9 dB  Toy Mallet
+divisor=64 control_hz=500 programs=512 residual_db median=-17.5 p90=2.1 worst=5.7 (DeepSyncBass)
+  worst: 5.7 dB  DeepSyncBass
+  worst: 5.5 dB  HorribleLead
+  worst: 5.4 dB  Funkz Bass
+  worst: 5.4 dB  1 Finger Rave
+  worst: 5.3 dB  Moove Along Sir

@@ -52,8 +52,8 @@ fn main() -> ! {
         PROFILING_ENABLED,
         divisor,
         SAMPLE_RATE_HZ as u32,
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }),
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }) / divisor,
+        dsp_rate_hz(),
+        dsp_rate_hz() / divisor,
         synth_core::VOICES_PER_BLOCK,
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
@@ -84,6 +84,7 @@ fn main() -> ! {
         SCB::dcache_enabled()
     );
 
+    measure_rate_adapter();
     run_scenario(&mut sdram, "idle", |_| {});
     run_scenario(&mut sdram, "four-note-dual-oscillator-glide", |engine| {
         configure_active_glide(engine);
@@ -541,6 +542,43 @@ const fn benchmark_mode() -> &'static str {
     }
 }
 
+/// The output-rate reconstruction alone: what `process_interleaved` spends on
+/// the build's `RateAdapter` per block, with a stand-in for each rendered frame.
+fn measure_rate_adapter() {
+    use synth_core::rate_adapter::RateAdapter;
+    let mut adapter = RateAdapter::default();
+    let mut output = [0.0_f32; BLOCK_LENGTH * 2];
+    let mut total = 0_u64;
+    let mut max = 0_u32;
+    let mut input = 0.25_f32;
+    for _ in 0..MEASURED_BLOCKS {
+        let started = DWT::cycle_count();
+        for frame in output.chunks_exact_mut(2) {
+            if adapter.needs_render() {
+                input = black_box(-input);
+                adapter.submit((input, 0.5 * input));
+            }
+            let (left, right) = adapter.output();
+            adapter.advance();
+            frame[0] = left;
+            frame[1] = right;
+        }
+        let cycles = DWT::cycle_count().wrapping_sub(started);
+        black_box(&output);
+        total += u64::from(cycles);
+        max = max.max(cycles);
+    }
+    let average = (total / MEASURED_BLOCKS as u64) as u32;
+    defmt::info!(
+        "benchmark rate-adapter dsp_hz={} block_avg={} block_max={} per_output_frame={} budget_permille={}",
+        dsp_rate_hz(),
+        average,
+        max,
+        average / BLOCK_LENGTH as u32,
+        average * 1000 / BLOCK_CYCLE_BUDGET
+    );
+}
+
 fn measure_uninstrumented(
     engine: &mut HardwareSynth,
     output: &mut [f32; BLOCK_LENGTH * 2],
@@ -904,8 +942,10 @@ fn run_adaptive_block(
         engine.handle_control(command);
     }
     let extras_started = DWT::cycle_count();
-    let effective_budget = adaptive_budget
-        .effective_budget(extras_started.wrapping_sub(work_started), BLOCK_CYCLE_BUDGET);
+    let effective_budget = adaptive_budget.effective_budget(
+        extras_started.wrapping_sub(work_started),
+        BLOCK_CYCLE_BUDGET,
+    );
     while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
         let Ok(command) = controls.try_receive() else {
             break;
@@ -1109,4 +1149,9 @@ fn report_raw_case(name: &str, raw: RawTiming, scope: &str, voices: usize) {
         control_divisor(),
         voices
     );
+}
+
+/// The rate the engine renders at for this build's rate feature.
+fn dsp_rate_hz() -> u32 {
+    synth_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ) as u32
 }

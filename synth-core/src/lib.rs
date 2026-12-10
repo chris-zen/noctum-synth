@@ -26,7 +26,7 @@
 //! - [`tempo`]: clock divisions and the default tempo
 //! - [`voice`]: voice-block layout and per-lane note state
 //! - [`midi`]: MIDI clock follower
-//! - [`rate_adapter`]: full-rate or half-rate rendering
+//! - [`rate_adapter`]: full-rate or reduced-rate (1/2, 2/3, 3/4) rendering
 //! - [`control_clock`], [`profiling`]: control-rate clock and render context
 //! - [`tuning`], [`fixed_index_list`]: small helpers
 

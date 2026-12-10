@@ -11,7 +11,11 @@ default = ["wide-4", "filter-all", "serde"]
 serde = ["dep:serde"]
 profiling = []
 fast-math = ["dep:micromath"]
+# Reduced DSP rate with reconstruction to the external rate; at most one:
+# 1/2 (half-band), 2/3 and 3/4 (polyphase FIR). See `rate_adapter`.
 downsampling = []
+downsampling-3-2 = []
+downsampling-4-3 = []
 oscillator-polyblep = []
 # Experimental cost-reduced copy of the analog oscillator (plans/osc-opt).
 fast-analog-oscillator = []

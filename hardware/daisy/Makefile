@@ -11,6 +11,15 @@ FACTORY_ZLIB := target/factory-bank.zlib
 # Micro 4 — 4 voices, half-rate DSP, Analog OTA Lite
 FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2
 
+# Micro 4 rendering at 32 kHz (3:2 to 48 kHz) and 36 kHz (4:3) on the fast
+# oscillator, to trade control rate for bandwidth
+# (bench/2026-12-09-micro-4-32k/RESULTS.md). -analog: the same on the analog
+# Rev2 oscillator.
+FEATURES_micro-4-32k = fast-math,wide-4,voice-block-4,downsampling-3-2,filter-ota-lite,engine-analog-fast
+FEATURES_micro-4-36k = fast-math,wide-4,voice-block-4,downsampling-4-3,filter-ota-lite,engine-analog-fast
+FEATURES_micro-4-32k-analog = fast-math,wide-4,voice-block-4,downsampling-3-2,filter-ota-lite,engine-analog-rev2
+FEATURES_micro-4-36k-analog = fast-math,wide-4,voice-block-4,downsampling-4-3,filter-ota-lite,engine-analog-rev2
+
 # Micro 4 with the other filter models, for cost comparison only
 FEATURES_micro-4-ota = fast-math,wide-4,voice-block-4,downsampling,filter-ota-cascade,engine-analog-rev2
 FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-transistor-ladder,engine-analog-rev2
@@ -36,7 +45,7 @@ FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-throug
 # treats those as empty explicit rules and skips the pattern recipes.
 .PHONY: factory-banks-flash clean
 
-MODELS = micro-4 micro-4-ota micro-4-ladder micro-4-svf micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast
+MODELS = micro-4 micro-4-32k micro-4-36k micro-4-32k-analog micro-4-36k-analog micro-4-ota micro-4-ladder micro-4-svf micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast
 PASS_MODELS = pass-1 pass-2 pass-4
 
 define model_rules
