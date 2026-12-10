@@ -37,10 +37,7 @@ const TOPOLOGY_TRANSITION_BLOCKS: usize = 24;
 const PROFILE_THRESHOLD_CYCLES: u32 = 272_000;
 const PROFILE_TRIGGER_CYCLES: u32 = PROFILE_THRESHOLD_CYCLES;
 
-#[cfg(feature = "voice-packs-2")]
-type HardwareSynth<'a> = SynthEngineWithMemory<&'a mut [f32], 2>;
-#[cfg(not(feature = "voice-packs-2"))]
-type HardwareSynth<'a> = SynthEngineWithMemory<&'a mut [f32], 1>;
+type HardwareSynth<'a> = SynthEngineWithMemory<&'a mut [f32], { noctum_micro::model::VOICE_PACKS }>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {

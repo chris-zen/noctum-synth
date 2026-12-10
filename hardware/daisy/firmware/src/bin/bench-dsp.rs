@@ -33,7 +33,8 @@ const EFFECTS_SAMPLES: usize = 48_000 * 2;
 const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 
-type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
+type HardwareSynth =
+    SynthEngineWithMemory<&'static mut [f32], { noctum_micro::model::VOICE_PACKS }>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
@@ -52,9 +53,9 @@ fn main() -> ! {
         PROFILING_ENABLED,
         divisor,
         SAMPLE_RATE_HZ as u32,
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }),
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }) / divisor,
-        synth_core::VOICES_PER_BLOCK,
+        dsp_rate_hz(),
+        dsp_rate_hz() / divisor,
+        synth_core::VOICES_PER_BLOCK * noctum_micro::model::VOICE_PACKS,
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
         MEASURED_BLOCKS,
@@ -519,6 +520,11 @@ fn measure_profiled(engine: &mut HardwareSynth) -> Snapshot {
 }
 
 /// Compile-time environment input tracked by Cargo; no firmware parameter edits.
+/// The rate the engine's DSP runs at for the 48 kHz output.
+fn dsp_rate_hz() -> u32 {
+    synth_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ) as u32
+}
+
 fn control_divisor() -> u32 {
     // Unset or empty: the model's production divisor.
     let divisor = match option_env!("NOCTUM_BENCH_CONTROL_DIVISOR") {

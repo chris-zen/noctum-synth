@@ -40,7 +40,8 @@ pub static QUEUE_SPACE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static OVERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 static UNDERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 
-pub type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
+pub type HardwareSynth =
+    SynthEngineWithMemory<&'static mut [f32], { crate::model::VOICE_PACKS }>;
 pub type PatchQueue = Channel<CriticalSectionRawMutex, Patch, PATCH_QUEUE_CAPACITY>;
 
 pub fn spawn(
