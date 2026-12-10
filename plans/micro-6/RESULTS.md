@@ -1,19 +1,24 @@
 # Micro 6 study: six voices at 24 kHz DSP
 
 2026-12-09/10, Daisy Seed (STM32H750, 480 MHz), 320,000 cycles per 32-frame block.
-Branch `claude/micro-6-1cbf77`, on `claude/osc-opt-658f02` at 0daf19df. Not pushed.
+Branch `claude/micro-6-1cbf77`, rebased on `main` at 98574f1f. Not pushed.
 
 ## Answer
 
-**No, not yet.** Two things miss the goal:
+**It runs, but misses the 75 % goal.** Six scalar voice packs, the fast
+oscillator and **control divisor 16**:
 
-1. **The firmware does not boot.** Building the engine overflows the DTCM stack.
-2. **The worst factory block is 93 %**, against a goal of 75 % (Micro 4: 72 %).
+| | Micro 6 | Goal / Micro 4 |
+|---|--:|--:|
+| Worst factory block (profiling build) | **86 %** | goal 75 %; Micro 4: 72 % |
+| Factory programs with a block over 75 % | 61 of 512 | 0 |
+| Deadline misses: factory bench and live stress | 0 | 0 |
+| Boot stack headroom | 36 % | goal 25 % |
+| Stack headroom after live stress | 32 % | goal 25 % |
 
-The best candidate is six scalar voice packs, the fast oscillator and **divisor
-16**. It never misses the deadline over the 512 factory programs, and held chords
-are mostly within the goal (median program 46 %). What breaks the goal is
-one-block bursts: six note-ons at once, and the edit-layer switch.
+Heavy patches alone reach 81-82 % with six notes held, so no burst fix can meet
+75 %. That needs cheaper DSP, or one voice less (about 70 % for those patches by
+a linear estimate, not measured).
 
 ## Voice layouts
 
@@ -54,85 +59,116 @@ Average / max, % of the block budget. "four-notes" cases hold **six** notes here
   tick per block. Above it the average keeps falling, but the worst block rises.
   The cause of that rise was not investigated.
 
-## Memory (DTCM, 128 KB): Micro 6 firmware does not boot
+## bench-dsp after the rebase
 
-`micro-6-scalar-fast` firmware hard-faults at boot, right after SDRAM init
-(stack overflow, caught by flip-link).
+The table above was taken before the rebase. Rerun on `main` for the candidate
+(d16): six-note U1-001 47 %, route saturation 63 %, control-burst-routes-8 75 %.
+Code placement moves these by a few points.
 
-| | Micro 4 | Micro 6 B |
+## Memory (DTCM, 128 KB)
+
+Before `main`, the firmware hard-faulted at boot: the engine was built by value,
+needing about 94 KB of a 59 KB stack. `main` now builds it in place (593880d2,
+from the Micro 3 work), and Micro 6 boots:
+
+| | Stack | Peak | Headroom |
+|---|--:|--:|--:|
+| Diagnostics build, boot | 58,944 B | 37,804 B | 36 % |
+| Profiling build, after live stress | 56,768 B | 38,712 B | 32 % |
+
+The benches still needed two changes for more than one pack: `bench-dsp`'s
+scenario runners are out of line, and `bench-factory-banks` runs its scenarios in
+their own frame.
+
+## One-block bursts
+
+`bench-dsp` now times these (d16, six packs, before the fixes):
+
+| | Cycles | % of block |
 |---|--:|--:|
-| Statics (`.data` + `.bss` + `.uninit`) | 65.9 KB | 72.1 KB |
-| Stack left | 65.2 KB | 59.0 KB |
-| `bring_up_engine` frame | 28.5 KB | 54.5 KB |
-| Engine constructor frame, nested in it | 19.0 KB | 39.3 KB |
+| One note-on | 2.9k | 1 % |
+| Program applied to the live voices | 106k | 33 % |
+| `VoicePool::new` | 209k | 65 % |
+| Topology commit block, 0 / 6 keys held | 261k / 272k | 82 % / 85 % |
 
-- Sizes are in decimal KB, from the ELF prologues.
-- The engine is built by value through several temporaries: an engine 5.8 KB
-  larger made these two frames 26 KB and 20 KB larger.
-- The constructor and its caller need about 94 KB. Keeping 25 % headroom in
-  59 KB means a peak of at most 44 KB.
-- Moving the non-audio statics out of DTCM (patch and program-request queues,
-  MIDI task pool, sector buffer: about 30 KB) would not be enough on its own.
-- The fix is to construct the engine in place in `synth-prophet`
-  (a `MaybeUninit` constructor, which brings the first `unsafe` into that code).
-  Not done: it is a library design change.
-- Layout A was not booted. Its constructor frame is larger (49.6 KB).
+For comparison, the commit block is 133k on Micro 4 and 146k on Micro 3.
+Note-ons were never the problem; the voice-pool rebuild was.
 
-The runtime stack peak is therefore **not measured**.
+Two fixes in `synth-prophet` (c4cd53ce):
 
-## Bench changes needed for more than one pack
+1. **No rebuild for mode or split point on a one-layer engine.** Such an engine
+   routes every note to the edit layer, and the control messages already knew
+   that, but `apply_patch_owned` rebuilt the pool when a program's mode or split
+   point differed. This changes every single-layer engine, so every Micro: held
+   notes now continue through such a program change instead of restarting.
+2. **Optional two-block commit** (`set_staged_topology_commit`, on for Micro 6
+   only): reset the pool in one silent block, apply the program and the held keys
+   in the next. The commit block drops to 205k (64 %). One extra silent block is
+   0.67 ms.
 
-- `bench-dsp` overflowed at `control-burst-params-1`: `main` held an engine under
-  the next scenario's frames. Its three scenario runners are now out of line.
-- `bench-factory-banks`: the scenarios now run in their own frame, so the
-  constructor sits under the engine alone.
+`synth-prophet` tests pass, with two new ones for these.
 
 ## Factory bench
 
-`micro-6-scalar-fast` at d16, six notes, profiling build, all 512 programs.
-Summarised from the per-case lines with `factory-summary.py`; the last program's
-three layer-B and mode cases and the on-board summary did not reach the log (the
-Micro 4 log from the review also lost two).
+`micro-6-scalar-fast` at d16, six notes, profiling build, all 512 programs,
+summarised with `factory-summary.py`. A few lines at the end of each log are
+lost over RTT, sometimes including "complete".
+
+### After the fixes
 
 4093 cases, 512 programs, overrun blocks: 0
 
 | Scenario | worst max | worst p99 | programs max > 75 % | max > 80 % | p99 > 75 % |
 |---|--:|--:|--:|--:|--:|
-| transition | 85 % | 86 % | 7 | 2 | 7 |
-| layer-a-attack | 93 % | 85 % | 358 | 351 | 26 |
-| layer-a-steady | 82 % | 76 % | 2 | 1 | 1 |
-| layer-a-controls | 83 % | 81 % | 10 | 2 | 5 |
-| edit-transition | 92 % | 93 % | 512 | 512 | 512 |
-| layer-b-steady | 81 % | 81 % | 1 | 1 | 1 |
-| layer-b-controls | 73 % | 72 % | 0 | 0 | 0 |
+| transition | 85 % | 85 % | 26 | 9 | 26 |
+| layer-a-attack | 84 % | 78 % | 20 | 6 | 5 |
+| layer-a-steady | 82 % | 75 % | 1 | 1 | 0 |
+| layer-a-controls | 82 % | 80 % | 10 | 2 | 5 |
+| edit-transition | 86 % | 87 % | 34 | 12 | 34 |
+| layer-b-steady | 81 % | 80 % | 1 | 1 | 1 |
+| layer-b-controls | 72 % | 72 % | 0 | 0 | 0 |
 | mode-transition | 70 % | 70 % | 0 | 0 | 0 |
-| **any** | 93 % | 93 % | 512 | 512 | 512 |
+| **any** | 86 % | 87 % | 61 | 23 | 54 |
 
-Slowest: bank 4 program 38 layer-a-attack 93 %, bank 2 program 22 edit-transition 92 %, bank 1 program 18 edit-transition 92 %, bank 4 program 47 layer-a-attack 92 %, bank 3 program 81 edit-transition 92 %
+Slowest: bank 3 program 64 edit-transition 86 %, bank 2 program 16 transition 85 %, bank 3 program 15 transition 85 %, bank 2 program 86 transition 84 %, bank 4 program 117 layer-a-attack 84 %
 
-- Held chords (`*-steady`): 3 cases go over 75 %, worst 82 %. The worst program
-  *average* is 75 %.
-- `edit-transition`: one block per program near 85 % (median), on every program.
-- `layer-a-attack`: six note-ons reach the queue together. The adaptive control
-  budget lets queued messages take up to 90 % of the headroom left after
-  rendering, which probably explains these peaks (not profiled). Its p99 is over
-  75 % on only 26 programs.
-- Only d16 was run. d8 costs about 10 points more on held chords in `bench-dsp`.
+### Before the fixes
 
-Reference, same script: Micro 4 at d8, analog oscillator, four notes
-(`bench/2026-12-09-micro-review/`): worst 72 %, no program over 75 %.
+On the pre-rebase base: worst 93 %, all 512 programs over 75 % (the edit-layer
+switch alone: 92 %). Log: `factory/micro-6-scalar-fast-d16.log`.
 
-## What it would take
+### What is still over 75 %
 
-- Boot: construct the engine in place (see Memory).
-- Bursts to 75 %: lower the adaptive budget's 90 % target for this model, so
-  note-ons spread over more blocks, and make the layer switch cheaper or split it
-  across blocks. Neither was tried.
+From a second run that logged each slow block (temporary instrumentation):
+
+- **The first rendered block after a program is applied**, after a program change
+  (25 programs) or a layer switch (33 programs), up to 86 %. No single effect type
+  explains it; hard sync is over-represented. Cause not found.
+- **Heavy patches themselves.** Held chords reach 81-82 % on "Amato's Elektro"
+  (F1-097) and "Kraut Funk" (F4-102). Some attack-window blocks are the same.
+- **Control stress**: up to 82 % on 10 programs. Probably the adaptive control
+  budget, which lets queued messages use 90 % of the headroom left after
+  rendering (not verified).
+
+Micro 4 for reference (d8, analog oscillator, four notes): worst 72 %.
+
+## Live firmware
+
+Profiling build, `micro-stress` over USB: release, sustain and bend floods, an
+NRPN dump, 32 edit-buffer programs under a chord (RAM only), then silence.
+
+- 52 profile windows: no over-budget block, no xrun, no fault, no full queue.
+- Worst block 256,899 cycles (80 %).
+- Output silent after every scenario, so no stuck notes.
 
 ## Not checked
 
-- Listening. Divisor 16 at 24 kHz is a 1.5 kHz control rate, twice as coarse as
-  Micro 4's. The review's null test at 1.5 kHz: median -23.4 dB against d1.
-- The fast oscillator's sound (see `plans/osc-opt/RESULTS.md`: median -134 dB
-  against the analog engine).
-- Live MIDI/USB-audio stress in firmware (it does not boot).
+- Listening: divisor 16 at 24 kHz is a 1.5 kHz control rate, half of Micro 4's
+  (the review's null test at that rate: median -23.4 dB against d1); the fast
+  oscillator (`plans/osc-opt/RESULTS.md`); and the two program-change fixes.
+- Live play with six voices held on the heavy patches above.
+
+## Follow-up noticed
+
+The boot diagnostics print "1-voice synth engine" for any scalar-pack model
+(Micro 3 too): they report voices per block, not times the pack count.
