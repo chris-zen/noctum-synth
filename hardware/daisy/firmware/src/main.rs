@@ -7,7 +7,7 @@ use embassy_sync::channel::Channel;
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
-use synth_core::midi::clock::MidiClockMode;
+use synth_core::{midi::clock::MidiClockMode, rate_adapter::RateAdapter};
 
 use noctum_micro::{
     audio::{self, ControlQueue, HardwareSynth, PatchQueue, PerformanceQueue},
@@ -17,9 +17,6 @@ use noctum_micro::{
 };
 
 const SAMPLE_RATE_HZ: f32 = usb_audio::SAMPLE_RATE_HZ as f32;
-// One second of float delay history per stereo channel. The buffer remains a
-// shared pool because only one global effect is active at a time.
-const EFFECTS_SAMPLES: usize = usb_audio::SAMPLE_RATE_HZ * 2 * noctum_micro::model::LAYERS;
 const FIRMWARE_MIDI_CLOCK_MODE: MidiClockMode = MidiClockMode::Off;
 
 static ENGINE: StaticCell<HardwareSynth> = StaticCell::new();
@@ -59,13 +56,19 @@ async fn main(spawner: embassy_executor::Spawner) {
         Ok(sdram) => sdram,
         Err(_) => fatal("SDRAM data/address-line test failed"),
     };
-    let effects_memory = match sdram.allocate_f32(EFFECTS_SAMPLES) {
+    // One second of float delay history per stereo channel at the internal DSP
+    // rate, which is below the output rate in the downsampling builds. The
+    // buffer remains a shared pool because only one effect is active per layer.
+    let effects_samples = RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ) as usize
+        * 2
+        * noctum_micro::model::LAYERS;
+    let effects_memory = match sdram.allocate_f32(effects_samples) {
         Ok(memory) => memory,
         Err(_) => fatal("SDRAM effects allocation failed"),
     };
     defmt::info!(
         "initialized SDRAM; reserved {} effect samples",
-        EFFECTS_SAMPLES
+        effects_samples
     );
     let (program_store, last_bank, engine) = bring_up_engine(parts.qspi, effects_memory);
 

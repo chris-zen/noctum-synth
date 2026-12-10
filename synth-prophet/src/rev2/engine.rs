@@ -4664,6 +4664,41 @@ mod tests {
     }
 
     #[test]
+    fn fx_modulation_depth_does_not_depend_on_voice_count() {
+        fn fx_mix_modulation(notes: &[u8]) -> f32 {
+            let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+            engine.handle_control(ControlMessage::SetModulation {
+                target: LayerTarget::Edit,
+                route: ModRoute::Free(0),
+                enabled: true,
+                source: ModSource::Dc,
+                destination: ModDestination::FxMix,
+                amount: 0.5,
+            });
+            for &note in notes {
+                engine.handle_control(ControlMessage::NoteOn {
+                    note,
+                    velocity: 1.0,
+                });
+            }
+            let mut buffer = std::vec![0.0; 512 * 2];
+            engine.process(&mut buffer);
+            engine.layers[0].effect_modulation().mix
+        }
+
+        let all_voices: std::vec::Vec<u8> = (0..VOICE_PACKS * synth_core::VOICES_PER_BLOCK)
+            .map(|index| 48 + index as u8)
+            .collect();
+        let one = fx_mix_modulation(&[60]);
+        let all = fx_mix_modulation(&all_voices);
+        assert!(one > 0.0, "DC -> FX Mix should modulate, got {one}");
+        assert!(
+            (one - all).abs() < 1e-6,
+            "one voice gives {one}, every voice gives {all}"
+        );
+    }
+
+    #[test]
     fn apply_patch_updates_engine_owned_parameters() {
         let mut engine = SynthEngine::<1, 64>::new(48_000.0);
         let mut patch = LayerPatch {

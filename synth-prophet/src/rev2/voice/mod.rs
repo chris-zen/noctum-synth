@@ -299,6 +299,7 @@ pub struct VoiceDriver {
     aux_amount: WideParameterSmoother<BLOCK_REGISTERS>,
     lfos: [Lfo; LFO_COUNT],
     last_effect_modulation: EffectModulation,
+    last_effect_lanes: usize,
     pitch_bend_range: f32,
     tempo_bpm: f32,
     clock_division: ClockDivision,
@@ -343,6 +344,7 @@ impl VoiceDriver {
                 )
             }),
             last_effect_modulation: EffectModulation::default(),
+            last_effect_lanes: 0,
             pitch_bend_range: 0.0,
             tempo_bpm: DEFAULT_TEMPO_BPM,
             clock_division: ClockDivision::default(),
@@ -733,7 +735,8 @@ impl VoiceDriver {
             }
             synth_core::profiler_end!(ctx, RenderStage::AudioModulationRouting);
         }
-        self.last_effect_modulation = audio_modulation.effects;
+        (self.last_effect_modulation, self.last_effect_lanes) =
+            self.sounding_lane_effect_modulation(audio_modulation.effects);
         synth_core::profiler_end!(ctx, RenderStage::EnvelopesAndModulation);
 
         let keyboard = self.pitch.advance().then(|| self.pitch.semitones());
@@ -1341,9 +1344,32 @@ impl VoiceDriver {
         });
     }
 
-    /// Effect-bus modulation captured on the last control update.
-    pub(crate) fn effect_modulation(&self) -> EffectModulation {
-        self.last_effect_modulation
+    /// Effect-bus modulation captured on the last control update: the sum
+    /// over sounding lanes, and how many lanes that is. The layer averages
+    /// over all its sounding lanes, so the depth does not depend on how many
+    /// voices play.
+    pub(crate) fn effect_modulation(&self) -> (EffectModulation, usize) {
+        (self.last_effect_modulation, self.last_effect_lanes)
+    }
+
+    fn sounding_lane_effect_modulation(
+        &self,
+        lanes: LaneEffectModulation,
+    ) -> (EffectModulation, usize) {
+        let mut sum = EffectModulation::default();
+        let mut count = 0;
+        for lane in 0..VOICES_PER_BLOCK {
+            if self.is_lane_silent(lane) {
+                continue;
+            }
+            sum.add(EffectModulation {
+                mix: lanes.mix.lane(lane),
+                param1: lanes.param1.lane(lane),
+                param2: lanes.param2.lane(lane),
+            });
+            count += 1;
+        }
+        (sum, count)
     }
 
     fn set_modulatable_param(&mut self, id: ParamId, value: f32) -> bool {
@@ -1593,7 +1619,16 @@ struct AudioModulation {
     filter_audio_mod: VoicesVecF32,
     amp_gain: VoicesVecF32,
     pan: VoicesVecF32,
-    effects: EffectModulation,
+    effects: LaneEffectModulation,
+}
+
+/// Effect-bus modulation per lane. Idle lanes still run their LFOs, so only
+/// sounding lanes may contribute to the layer's effect modulation.
+#[derive(Clone, Copy, Default)]
+struct LaneEffectModulation {
+    mix: VoicesVecF32,
+    param1: VoicesVecF32,
+    param2: VoicesVecF32,
 }
 
 impl AudioModulation {
@@ -1635,9 +1670,9 @@ impl AudioModulation {
             ModDestination::FilterAudioMod => self.filter_audio_mod += signal,
             ModDestination::Vca => self.amp_gain += signal,
             ModDestination::Pan => self.pan += signal,
-            ModDestination::FxMix => self.effects.mix += signal.reduce_mean(),
-            ModDestination::FxParam1 => self.effects.param1 += signal.reduce_mean(),
-            ModDestination::FxParam2 => self.effects.param2 += signal.reduce_mean(),
+            ModDestination::FxMix => self.effects.mix += signal,
+            ModDestination::FxParam1 => self.effects.param1 += signal,
+            ModDestination::FxParam2 => self.effects.param2 += signal,
             _ => {}
         }
     }
@@ -1946,7 +1981,7 @@ mod tests {
         );
         assert_lanes_equal(actual.filter_cutoff.lanes, expected.filter_cutoff.lanes);
         assert_lanes_equal(actual.amp_gain, expected.amp_gain);
-        assert_eq!(actual.effects.mix.to_bits(), expected.effects.mix.to_bits());
+        assert_lanes_equal(actual.effects.mix, expected.effects.mix);
     }
 
     fn configure_compiled_reference_case(

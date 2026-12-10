@@ -1231,6 +1231,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         let mut left = 0.0f32;
         let mut right = 0.0f32;
         let mut effects = EffectModulation::default();
+        let mut effect_lanes = 0;
         let next_poly_block = if self.unison.enabled {
             None
         } else {
@@ -1264,10 +1265,16 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             let (block_left, block_right) = block.next(self.performance, &self.modulation, ctx);
             left += block_left;
             right += block_right;
-            effects.add(block.effect_modulation());
+            let (block_effects, block_lanes) = block.effect_modulation();
+            effects.add(block_effects);
+            effect_lanes += block_lanes;
         }
 
-        self.last_effect_modulation = effects.scale(1.0 / self.region.pack_count() as f32);
+        self.last_effect_modulation = if effect_lanes == 0 {
+            EffectModulation::default()
+        } else {
+            effects.scale(1.0 / effect_lanes as f32)
+        };
         (left, right)
     }
 

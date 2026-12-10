@@ -17,6 +17,30 @@ Evidence comes from three places:
 
 - **Daisy timing:** a production `bench-dsp` effect sweep on a Micro 4 board (below).
 
+## Status
+
+Fixed since the review was written. Each fix has a regression test: the former probe,
+now no longer ignored, or a new test.
+
+- **H1:** non-finite input samples are replaced with silence before any effect state,
+  and delay memory writes discard NaN. Test: `one_nan_input_does_not_latch_in_effect_state`.
+- **M3:** the flanger depth range is now 0.2–2.9 ms around the 3 ms centre, so the
+  sweep bottom stays at 0.1 ms. The deepest sweep is shallower than before (it was
+  5 ms, partly stuck at the minimum). Test: `flanger_sweep_never_reaches_the_minimum_delay`.
+- **M4:** effect modulation is averaged over the layer's sounding lanes only. Test:
+  `fx_modulation_depth_does_not_depend_on_voice_count` in `synth-prophet`. It gives
+  0.25 for one voice and 0.5 for all voices on the old code.
+- **L2:** the behaviour is kept and documented: halving keeps a straight, dotted or
+  triplet division on the beat grid. See `param_spec.rs` and
+  `modulation-effects.md`.
+- **L5:** the tracked Ring Mod carrier is capped at 0.45·fs.
+- **L7:** the HP Filter's `resonance_gain` is renamed `output_gain`.
+- **L8:** the Daisy firmware sizes effects memory from the internal DSP rate. That
+  saves 384 KB of SDRAM on the default Micro 4 build.
+
+Still open: H2, M1, M2 and M5 are part of the planned split between the generic DSP and
+the Rev2 interface (D1–D4). L1, L3, L4 and L6 are also still open.
+
 ## Findings, by severity
 
 ### High

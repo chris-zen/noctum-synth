@@ -32,6 +32,11 @@ const PHASER_LOW_FEEDBACK: f32 = 0.35;
 const PHASER_MST_FEEDBACK: f32 = 0.58;
 const FLANGER_1_FEEDBACK: f32 = 0.72;
 const FLANGER_2_FEEDBACK: f32 = 0.0;
+const FLANGER_CENTRE_MS: f32 = 3.0;
+const FLANGER_MIN_DEPTH_MS: f32 = 0.2;
+/// Keeps the sweep bottom at 0.1 ms: a deeper sweep would cross zero delay and
+/// sit at the one-sample minimum for part of every cycle.
+const FLANGER_DEPTH_RANGE_MS: f32 = 2.7;
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -471,6 +476,10 @@ impl EffectsState {
         if !self.enabled {
             return (left, right);
         }
+        // Recursive effect state would keep a NaN or infinity forever, so a
+        // single bad input sample is replaced with silence instead.
+        let left = if left.is_finite() { left } else { 0.0 };
+        let right = if right.is_finite() { right } else { 0.0 };
 
         crate::profiler_begin!(ctx, RenderStage::EffectsPreparation);
         let params = self.selected_params();
@@ -854,12 +863,14 @@ impl Flanger {
         let mut left_delay = DelayBuffer::new(left_buffer, &mut self.left_delay)?;
         let mut right_delay = DelayBuffer::new(right_buffer, &mut self.right_delay)?;
         let rate = 0.03 + context.param1 * 4.0;
-        let depth_ms = 0.2 + context.param2 * 4.8;
+        let depth_ms = FLANGER_MIN_DEPTH_MS + context.param2 * FLANGER_DEPTH_RANGE_MS;
         let phase_left = self.phase;
         let phase_right = wrap01(self.phase + 0.5);
         self.phase = advance_phase(self.phase, rate, context.sample_rate);
-        let delay_left = (3.0 + sine(phase_left) * depth_ms) * 0.001 * context.sample_rate;
-        let delay_right = (3.0 + sine(phase_right) * depth_ms) * 0.001 * context.sample_rate;
+        let delay_left =
+            (FLANGER_CENTRE_MS + sine(phase_left) * depth_ms) * 0.001 * context.sample_rate;
+        let delay_right =
+            (FLANGER_CENTRE_MS + sine(phase_right) * depth_ms) * 0.001 * context.sample_rate;
         let wet_left = left_delay.read(delay_left);
         let wet_right = right_delay.read(delay_right);
         left_delay.write(left + wet_left * self.feedback);
@@ -1156,7 +1167,10 @@ impl RingMod {
                 self.tracked_note = context.lowest_note;
                 self.tracked_frequency_hz = context.lowest_note.map(midi_to_hz).unwrap_or(110.0);
             }
-            self.tracked_frequency_hz * (0.25 + context.param1 * 4.0)
+            // High notes times the ratio can pass Nyquist, where the carrier
+            // would fold back to an unrelated frequency.
+            (self.tracked_frequency_hz * (0.25 + context.param1 * 4.0))
+                .min(context.sample_rate * 0.45)
         } else {
             20.0 + context.param1 * 1980.0
         };
@@ -1218,10 +1232,10 @@ impl HighPass {
             self.coefficient = rc / (rc + dt);
             self.coefficient_key = key;
         }
-        let resonance_gain = 1.0 + context.param2 * 0.75;
+        let output_gain = 1.0 + context.param2 * 0.75;
         (
-            self.left.process(left, self.coefficient) * resonance_gain,
-            self.right.process(right, self.coefficient) * resonance_gain,
+            self.left.process(left, self.coefficient) * output_gain,
+            self.right.process(right, self.coefficient) * output_gain,
         )
     }
 
@@ -1264,7 +1278,7 @@ impl<'a> DelayBuffer<'a> {
     }
 
     fn write(&mut self, sample: f32) {
-        self.samples[self.state.index] = sample.clamp(-2.0, 2.0);
+        self.samples[self.state.index] = clamp_stored_sample(sample);
         self.state.index += 1;
         if self.state.index == self.samples.len() {
             self.state.index = 0;
@@ -1376,6 +1390,8 @@ fn delay_seconds(context: ProcessContext) -> f32 {
             0.25,
         ][index.min(10)];
         let mut seconds = beats * 60.0 / context.tempo_bpm.max(1.0);
+        // Delay memory holds about one second. Halving keeps the division's
+        // character (straight, dotted or triplet) and stays on the beat grid.
         while seconds > 1.0 {
             seconds *= 0.5;
         }
@@ -1485,7 +1501,7 @@ fn reverb_read_fast(samples: &[f32], state: &DelayLineState, delay: PreparedDela
 
 #[inline(always)]
 fn reverb_write(samples: &mut [f32], state: &mut DelayLineState, sample: f32) {
-    samples[state.index] = sample.clamp(-2.0, 2.0);
+    samples[state.index] = clamp_stored_sample(sample);
     state.index += 1;
     if state.index == samples.len() {
         state.index = 0;
@@ -1493,6 +1509,14 @@ fn reverb_write(samples: &mut [f32], state: &mut DelayLineState, sample: f32) {
     if state.written < samples.len() {
         state.written += 1;
     }
+}
+
+/// Bounds a sample written to delay memory. Unlike `f32::clamp`, `max` and
+/// `min` discard NaN, so delay memory can never hold one.
+#[inline(always)]
+#[allow(clippy::manual_clamp, reason = "clamp keeps NaN; max/min discard it")]
+fn clamp_stored_sample(sample: f32) -> f32 {
+    sample.max(-2.0).min(2.0)
 }
 
 fn advance_phase(phase: f32, frequency: f32, sample_rate: f32) -> f32 {
@@ -2054,8 +2078,9 @@ mod tests {
     }
 }
 
-/// Failing probes from the effects review (`EFFECTS_REVIEW.md`). Each one
-/// documents a known defect and is ignored until that defect is fixed.
+/// Probes from the effects review (`EFFECTS_REVIEW.md`). An ignored probe
+/// documents a defect that is still open; fixing it removes the ignore, and
+/// the probe stays as a regression test.
 #[cfg(test)]
 mod review_probes {
     use crate::{
@@ -2080,7 +2105,6 @@ mod review_probes {
     ];
 
     #[test]
-    #[ignore = "review finding: one NaN input sample poisons effect state until the effect is reset"]
     fn one_nan_input_does_not_latch_in_effect_state() {
         let mut latched = [""; STATEFUL_TYPES.len()];
         for (slot, effect_type) in latched.iter_mut().zip(STATEFUL_TYPES) {
@@ -2155,16 +2179,13 @@ mod review_probes {
     }
 
     #[test]
-    #[ignore = "review finding: Flanger depth above about 0.6 pushes the swept delay below zero and it sticks at one sample"]
     fn flanger_sweep_never_reaches_the_minimum_delay() {
-        // The flanger sweeps 3 ms +- (0.2 + 4.8 * depth) ms; see `Flanger::next`.
-        let centre_ms = 3.0;
-        let max_depth_ms = 0.2 + 4.8;
+        let bottom_ms = super::FLANGER_CENTRE_MS
+            - (super::FLANGER_MIN_DEPTH_MS + super::FLANGER_DEPTH_RANGE_MS);
         let one_sample_ms = 1000.0 / SAMPLE_RATE;
         assert!(
-            centre_ms - max_depth_ms > one_sample_ms,
-            "the sweep bottom is {} ms",
-            centre_ms - max_depth_ms
+            bottom_ms > one_sample_ms,
+            "the sweep bottom is {bottom_ms} ms"
         );
     }
 

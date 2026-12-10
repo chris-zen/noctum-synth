@@ -106,5 +106,7 @@ effect-specific parameters.
 
 Effect Mix blends dry and processed signal. The two generic effect parameters
 have a different meaning for each algorithm. Delay-style effects can use clock
-sync; other algorithms interpret their two parameters directly. Modulation
+sync; a synced time longer than one second (slow tempos, long divisions) is
+halved until it fits the delay memory, which keeps it on the beat grid. Other
+algorithms interpret their two parameters directly. Modulation
 routes can also move effect mix and both effect parameters.
