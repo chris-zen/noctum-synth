@@ -1,0 +1,13 @@
+filter=OtaLite programs=512 dsp_hz=32000 hold_s=1.0 release_s=0.5
+divisor=2 control_hz=16000 programs=512 residual_db median=-47.6 p90=-21.8 worst=3.3 (Rip It Down)
+  worst: 3.3 dB  Rip It Down
+  worst: 3.2 dB  Space Invaders
+  worst: 3.1 dB  Ruff Bass
+  worst: 0.8 dB  ActionOnWheels
+  worst: 0.4 dB  Modem Attack Pad
+divisor=4 control_hz=8000 programs=512 residual_db median=-39.2 p90=-13.8 worst=4.4 (Atonal Bells)
+  worst: 4.4 dB  Atonal Bells
+  worst: 3.3 dB  Rip It Down
+  worst: 3.1 dB  Ruff Bass
+  worst: 3.0 dB  Space Invaders
+  worst: 0.6 dB  Sexican Seq

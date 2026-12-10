@@ -1,0 +1,7 @@
+filter=OtaLite programs=512 dsp_hz=32000 hold_s=1.0 release_s=0.5
+divisor=12 control_hz=2667 programs=512 residual_db median=-27.7 p90=-6.4 worst=4.7 (Feedback Machine)
+  worst: 4.7 dB  Feedback Machine
+  worst: 4.7 dB  RillyTrilly
+  worst: 3.8 dB  Level Up!
+  worst: 3.7 dB  Robert Rock
+  worst: 3.3 dB  Space Invaders
