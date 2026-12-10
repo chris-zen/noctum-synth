@@ -3,6 +3,7 @@ mod arpeggiator;
 mod aux_envelope;
 mod effects;
 mod filter;
+mod keyboard;
 mod layers;
 mod layout;
 mod lfo;

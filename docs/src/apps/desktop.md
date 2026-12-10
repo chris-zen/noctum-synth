@@ -31,6 +31,15 @@ back unchanged when the config is saved.
 - **Analysis** is a detached viewport for spectrum and signal inspection (see
   below). Its open state and geometry are restored between runs.
 
+### Playing from the computer keyboard
+
+Turn on **Keys** in the top row of Parameters. It then plays on every view and
+from the Analysis window. `A S D F G H J K L ;` are white keys starting at C,
+and `W E T Y U O P` are the black keys. `Z`/`X` move down or up an octave and
+`C`/`V` lower or raise the velocity; both can also be picked next to **Keys**.
+Keys are read by position, so other keyboard languages keep the same shape.
+Nothing plays while a text field has focus or while Cmd, Ctrl or Alt is held.
+
 ## Settings
 
 Settings covers MIDI ports, MIDI clock, audio I/O, sample rate, filter

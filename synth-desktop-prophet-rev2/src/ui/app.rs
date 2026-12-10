@@ -14,6 +14,7 @@ use synth_core::{
 use synth_prophet::rev2::{LayerId, LayerTarget, Patch, SequencerFeedback, SourceEngineKind};
 
 use synth_desktop_core::{
+    computer_keyboard::{ComputerKeyboard, KeyboardNote},
     config::{DesktopSettings, SettingsFile},
     midi::MidiInputEntry,
     viewport::{DeferredViewport, RootViewport},
@@ -73,6 +74,9 @@ pub struct App {
     applied_audio_generation: u64,
     last_autosave: Instant,
     monitor: Monitor,
+    keyboard: ComputerKeyboard,
+    /// Whether a text field of the main window has keyboard focus.
+    text_field_focused: bool,
     mcp: McpServerManager,
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
@@ -150,6 +154,7 @@ impl App {
             patch = restored;
         }
         let monitor = config.monitor;
+        let keyboard = ComputerKeyboard::new(config.computer_keyboard);
         engine
             .control
             .load_program_respecting_mute(&patch, monitor.synth_muted());
@@ -189,6 +194,8 @@ impl App {
             applied_audio_generation,
             last_autosave: Instant::now(),
             monitor,
+            keyboard,
+            text_field_focused: false,
             mcp,
             mcp_created_patches: BTreeSet::new(),
         }
@@ -281,6 +288,7 @@ impl App {
         self.config.analysis = AnalysisConfig::from_state(&self.analysis.lock());
         self.config.filter_type = *self.filter_type.lock();
         self.config.monitor = self.monitor;
+        self.config.computer_keyboard = self.keyboard.enabled;
         self.config.settings.source_engine_id = self.params_state.source_engine.id().to_owned();
         self.config.settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
@@ -348,6 +356,16 @@ impl App {
 impl eframe::App for App {
     fn on_exit(&mut self) {
         self.persist();
+    }
+
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        let typing = input.viewport_id == egui::ViewportId::ROOT && self.text_field_focused;
+        for note in self.keyboard.handle(input, typing) {
+            match note {
+                KeyboardNote::On { note, velocity } => self.engine.control.note_on(note, velocity),
+                KeyboardNote::Off { note } => self.engine.control.note_off(note),
+            }
+        }
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -503,6 +521,7 @@ impl eframe::App for App {
                     &mut filter_type,
                     self.config.settings.midi.output_port.as_deref(),
                     &mut self.monitor,
+                    &mut self.keyboard,
                 );
             }
             Tab::Sequencer => {
@@ -550,6 +569,7 @@ impl eframe::App for App {
                 }
             }
         });
+        self.text_field_focused = ui.ctx().text_edit_focused();
     }
 }
 

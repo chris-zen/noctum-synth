@@ -32,8 +32,6 @@ pub struct ParamsState {
     pub selected_mod_route: usize,
     effect_runtime_params: [EffectRuntimeParams; EFFECT_TYPE_COUNT],
     pub master_volume: f32,
-    pub play_pitch_class: u8,
-    pub play_octave: i8,
 }
 
 impl Default for ParamsState {
@@ -46,8 +44,6 @@ impl Default for ParamsState {
             selected_mod_route: 0,
             effect_runtime_params: [EffectRuntimeParams::default(); EFFECT_TYPE_COUNT],
             master_volume: 1.0,
-            play_pitch_class: 0,
-            play_octave: 3,
         }
     }
 }

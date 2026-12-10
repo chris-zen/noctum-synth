@@ -30,6 +30,8 @@ pub struct Rev2Config {
     pub analysis_viewport: Option<WindowGeometry>,
     pub analysis: AnalysisConfig,
     pub monitor: Monitor,
+    /// Whether the computer keyboard plays notes.
+    pub computer_keyboard: bool,
 }
 
 pub type Config = SettingsFile<Rev2Config>;
