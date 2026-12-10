@@ -19,9 +19,7 @@ use synth_prophet::rev2::{
 
 #[cfg(feature = "audio-profiling")]
 use crate::profiling;
-use crate::{
-    diagnostics, indicator, patch_transition::PatchTransition, usb_audio::UsbAudioBuffer,
-};
+use crate::{diagnostics, indicator, patch_transition::PatchTransition, usb_audio::UsbAudioBuffer};
 
 // Parameter traffic is isolated from performance events and coalesced by key.
 pub use crate::control_budget::AdaptiveControlBudget;
@@ -40,8 +38,11 @@ pub static QUEUE_SPACE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static OVERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 static UNDERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 
-pub type HardwareSynth =
-    SynthEngineWithMemory<&'static mut [f32], { crate::model::VOICE_PACKS }>;
+pub type HardwareSynth = SynthEngineWithMemory<
+    &'static mut [f32],
+    { crate::model::VOICE_PACKS },
+    { crate::model::LAYERS },
+>;
 pub type PatchQueue = Channel<CriticalSectionRawMutex, Patch, PATCH_QUEUE_CAPACITY>;
 
 pub fn spawn(
@@ -180,8 +181,10 @@ pub async fn run_task(
             }
         }
         let extras_started = DWT::cycle_count();
-        let effective_budget = adaptive_control_budget
-            .effective_budget(extras_started.wrapping_sub(work_started), BLOCK_CYCLE_BUDGET);
+        let effective_budget = adaptive_control_budget.effective_budget(
+            extras_started.wrapping_sub(work_started),
+            BLOCK_CYCLE_BUDGET,
+        );
         while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
             if let Ok(command) = performance.try_receive() {
                 consumed = true;

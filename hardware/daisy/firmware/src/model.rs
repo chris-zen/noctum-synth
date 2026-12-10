@@ -32,17 +32,45 @@ pub const FILTER_TYPE: FilterType = FilterType::StateVariable;
 #[cfg(feature = "filter-pass-through")]
 pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
-#[cfg(all(feature = "voice-packs-2", feature = "voice-packs-3"))]
-compile_error!("enable at most one voice-packs feature: voice-packs-2 or voice-packs-3");
+#[cfg(any(
+    all(feature = "voice-packs-2", feature = "voice-packs-3"),
+    all(feature = "voice-packs-2", feature = "voice-packs-6"),
+    all(feature = "voice-packs-3", feature = "voice-packs-6")
+))]
+compile_error!(
+    "enable at most one voice-packs feature: voice-packs-2, voice-packs-3 or voice-packs-6"
+);
 
 /// Voice blocks in the engine (`SynthEngineWithMemory`'s `PACKS`). With
 /// `voice-block-1` each block is one voice, so this is the polyphony.
+/// `voice-packs-6` is the Micro 6 study (plans/micro-6/RESULTS.md).
+#[cfg(feature = "voice-packs-6")]
+pub const VOICE_PACKS: usize = 6;
 #[cfg(feature = "voice-packs-3")]
 pub const VOICE_PACKS: usize = 3;
 #[cfg(feature = "voice-packs-2")]
 pub const VOICE_PACKS: usize = 2;
-#[cfg(not(any(feature = "voice-packs-2", feature = "voice-packs-3")))]
+#[cfg(not(any(
+    feature = "voice-packs-2",
+    feature = "voice-packs-3",
+    feature = "voice-packs-6"
+)))]
 pub const VOICE_PACKS: usize = 1;
+
+/// Whether a live topology change takes two silent blocks. With six packs the
+/// pool reset and the program no longer fit one block together
+/// (plans/micro-6/RESULTS.md).
+pub const STAGED_TOPOLOGY_COMMIT: bool = cfg!(feature = "voice-packs-6");
+
+#[cfg(all(
+    feature = "layers-2",
+    not(any(feature = "voice-packs-6", feature = "voice-packs-2"))
+))]
+compile_error!("`layers-2` needs an even number of voice packs");
+
+/// Layer engines. Two (`layers-2`) play Stack and Split programs with half the
+/// packs and an effect each, so it needs an even number of packs (Micro 6).
+pub const LAYERS: usize = if cfg!(feature = "layers-2") { 2 } else { 1 };
 
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 
@@ -53,8 +81,12 @@ pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 /// bench/2026-12-09-micro-review): Micro 4 peaks at 105 % at 2, 83 % at 4 and
 /// 72 % at 8; Micro 1 at 81 % at 2.
 /// Micro 4: 24 kHz DSP, so a 3 kHz control rate.
-#[cfg(feature = "downsampling")]
+#[cfg(all(feature = "downsampling", not(feature = "voice-packs-6")))]
 pub const CONTROL_DIVISOR: u32 = 8;
+/// Micro 6 study: six scalar voices at 24 kHz DSP on the fast oscillator, a
+/// 1.5 kHz control rate (plans/micro-6/RESULTS.md).
+#[cfg(all(feature = "downsampling", feature = "voice-packs-6"))]
+pub const CONTROL_DIVISOR: u32 = 16;
 /// Micro 3: 32 kHz DSP (3:2 to 48 kHz), fast oscillator, so a 2.67 kHz
 /// control rate. The smallest divisor under 75 % on the worst factory program:
 /// 95 % at 4, 79 % at 8, 77 % at 10, 71 % at 12 and 16
@@ -77,3 +109,9 @@ pub const CONTROL_DIVISOR: u32 = 32;
     feature = "downsampling-4-3"
 )))]
 pub const CONTROL_DIVISOR: u32 = 2;
+
+/// Notes the benches hold: the chord of the model's voice count.
+#[cfg(feature = "voice-packs-6")]
+pub const BENCH_NOTES: [u8; 6] = [60, 64, 67, 72, 76, 79];
+#[cfg(not(feature = "voice-packs-6"))]
+pub const BENCH_NOTES: [u8; 4] = [60, 64, 67, 72];

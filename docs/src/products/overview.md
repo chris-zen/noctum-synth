@@ -12,6 +12,7 @@ platform configured for a single voice.
 
 | Model | Platform | Voices | Internal Rate | Output Rate | Status |
 | --- | --- | --- | --- | --- | --- |
+| [Micro 6](micro-6.md) | Daisy Seed 1.1 | 6 | 24 kHz | 48 kHz | Experimental |
 | [Micro 4](micro-4.md) | Daisy Seed 1.1 | 4 | 24 kHz | 48 kHz | Supported |
 | [Micro 1](micro-1.md) | Daisy Seed 1.1 | 1 | 48 kHz | 48 kHz | Supported |
 | [Mini](mini.md) | Orange Pi Zero 2W | TBD | TBD | TBD | In development |

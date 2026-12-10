@@ -2,6 +2,7 @@
 #![no_main]
 
 use core::hint::black_box;
+use core::mem::MaybeUninit;
 use cortex_m::peripheral::DWT;
 use {defmt_rtt as _, panic_probe as _};
 
@@ -21,7 +22,7 @@ use synth_prophet::rev2::{
 use tools_micro::{self as factory_banks, Crc32};
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
-const EFFECTS_SAMPLES: usize = 48_000 * 2;
+const EFFECTS_SAMPLES: usize = 48_000 * 2 * noctum_micro::model::LAYERS;
 const PRESETS_PER_BANK: usize = 128;
 const FACTORY_PRESET_COUNT: usize = factory_banks::PRESET_COUNT;
 const FACTORY_BANK_QSPI_OFFSET: u32 = factory_banks::BANK_ADDRESS;
@@ -37,7 +38,13 @@ const TOPOLOGY_TRANSITION_BLOCKS: usize = 24;
 const PROFILE_THRESHOLD_CYCLES: u32 = 272_000;
 const PROFILE_TRIGGER_CYCLES: u32 = PROFILE_THRESHOLD_CYCLES;
 
-type HardwareSynth<'a> = SynthEngineWithMemory<&'a mut [f32], { noctum_micro::model::VOICE_PACKS }>;
+use noctum_micro::model::LAYERS;
+
+type HardwareSynth<'a> = SynthEngineWithMemory<
+    &'a mut [f32],
+    { noctum_micro::model::VOICE_PACKS },
+    { noctum_micro::model::LAYERS },
+>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
@@ -100,25 +107,38 @@ fn main() -> ! {
     }
 }
 
+/// The layers that sound with `edit_layer` selected in `mode`.
+fn rendered_mask(mode: LayerMode, edit_layer: u8) -> u8 {
+    if LAYERS == 2 && mode != LayerMode::Normal {
+        0b11
+    } else {
+        edit_layer
+    }
+}
+
 /// Runs every timed scenario for one program on a fresh engine. Kept out of
 /// line so its engine and buffers leave the stack before the adaptive-budget
 /// pass builds its own engine: together they do not fit in DTCM.
 #[inline(never)]
-fn bench_program(
-    program: &ProgramData,
-    effects_memory: &mut [f32],
-    summary: &mut Summary,
-) {
+fn bench_program(program: &ProgramData, effects_memory: &mut [f32], summary: &mut Summary) {
     // Reconstructing the engine gives every program identical voice,
     // envelope, limiter, and delay-history state. The SDRAM slice is
     // reborrowed and reused; initialization is outside every timed region.
-    let mut engine =
-        HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, &mut *effects_memory)
-            .expect("benchmark effects-memory layout is valid");
+    let mut slot = MaybeUninit::uninit();
+    let engine = HardwareSynth::init_in_place(&mut slot, SAMPLE_RATE_HZ, &mut *effects_memory)
+        .expect("benchmark effects-memory layout is valid");
     engine.set_filter_type(FILTER_TYPE);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
     engine.set_control_divisor(control_divisor());
-    for note in [60, 64, 67, 72] {
+    engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
+    run_program(engine, program, summary);
+}
+
+/// The timed scenarios, in their own frame: the constructor then runs under
+/// the engine alone, which is what fits DTCM with more than one voice pack.
+#[inline(never)]
+fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &mut Summary) {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 
@@ -128,7 +148,7 @@ fn bench_program(
     let patches = PatchQueue::new();
     let mut adaptive_budget = AdaptiveControlBudget::new();
     let transition = measure_transition(
-        &mut engine,
+        engine,
         &program.patch,
         &mut output,
         &mut dma_output,
@@ -150,14 +170,17 @@ fn bench_program(
     );
     let initial_status = engine.playback_status();
     assert_eq!(initial_status.edit_layer, LayerId::A);
-    assert_eq!(initial_status.rendered_mask, 0b01);
+    assert_eq!(
+        initial_status.rendered_mask,
+        rendered_mask(program.patch.mode, 0b01)
+    );
     assert_eq!(
         initial_status.degraded,
-        program.patch.mode != LayerMode::Normal
+        LAYERS == 1 && program.patch.mode != LayerMode::Normal
     );
 
     engine.all_notes_off();
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         assert!(
             controls
                 .try_send(ControlMessage::NoteOn {
@@ -168,7 +191,7 @@ fn bench_program(
         );
     }
     let attack_a = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         ATTACK_BLOCKS,
@@ -189,9 +212,9 @@ fn bench_program(
         attack_a,
     );
 
-    warm_up(&mut engine, &mut output);
+    warm_up(engine, &mut output);
     let steady_a = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         RAW_BLOCKS,
@@ -228,7 +251,7 @@ fn bench_program(
     );
 
     let control_stress_a = measure_control_stress(
-        &mut engine,
+        engine,
         &program.patch.layer_a,
         &mut output,
         &mut dma_output,
@@ -255,7 +278,7 @@ fn bench_program(
             .is_ok()
     );
     let edit_transition = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         TOPOLOGY_TRANSITION_BLOCKS,
@@ -277,10 +300,13 @@ fn bench_program(
     );
     let selected_status = engine.playback_status();
     assert_eq!(selected_status.edit_layer, LayerId::B);
-    assert_eq!(selected_status.rendered_mask, 0b10);
+    assert_eq!(
+        selected_status.rendered_mask,
+        rendered_mask(program.patch.mode, 0b10)
+    );
 
     engine.all_notes_off();
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         assert!(
             controls
                 .try_send(ControlMessage::NoteOn {
@@ -291,7 +317,7 @@ fn bench_program(
         );
     }
     let _ = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         WARMUP_BLOCKS,
@@ -300,7 +326,7 @@ fn bench_program(
         &mut adaptive_budget,
     );
     let steady_b = measure_raw(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         RAW_BLOCKS,
@@ -323,7 +349,7 @@ fn bench_program(
     summary.observe_features(&program.patch.layer_b, steady_b);
 
     let control_stress_b = measure_control_stress(
-        &mut engine,
+        engine,
         &program.patch.layer_b,
         &mut output,
         &mut dma_output,
@@ -345,7 +371,7 @@ fn bench_program(
     );
 
     let mode_transition = measure_mode_transitions(
-        &mut engine,
+        engine,
         &mut output,
         &mut dma_output,
         &controls,
@@ -379,7 +405,7 @@ fn bench_program(
     .any(|timing| timing.maximum >= PROFILE_TRIGGER_CYCLES)
     {
         engine.apply_patch(&program.patch);
-        let snapshot = measure_profiled(&mut engine, &mut output);
+        let snapshot = measure_profiled(engine, &mut output);
         report_profile(program.bank, program.program, snapshot);
     }
 }
@@ -484,7 +510,15 @@ fn measure_transition(
     let mut transition = PatchTransition::default();
     assert!(patches.try_send(patch.clone()).is_ok());
     let mut queued = true;
-    while queued || !transition.is_idle() {
+    // A two-layer engine changing between one layer and two fades for longer
+    // than the firmware's patch transition.
+    let mut settling = if LAYERS == 1 {
+        0
+    } else {
+        2 * TOPOLOGY_TRANSITION_BLOCKS
+    };
+    while queued || !transition.is_idle() || settling > 0 {
+        settling = settling.saturating_sub(1);
         let started = DWT::cycle_count();
         run_callback(
             engine,
@@ -576,20 +610,30 @@ fn measure_mode_transitions(
                 .try_send(ControlMessage::SetLayerMode(mode))
                 .is_ok()
         );
-        let started = DWT::cycle_count();
-        run_callback(
-            engine,
-            output,
-            dma_output,
-            controls,
-            patches,
-            &mut transition,
-            adaptive_budget,
-        );
-        timing.observe(DWT::cycle_count().wrapping_sub(started));
-        black_box(dma_output[0]);
+        let blocks = if LAYERS == 1 {
+            1
+        } else {
+            TOPOLOGY_TRANSITION_BLOCKS
+        };
+        for _ in 0..blocks {
+            let started = DWT::cycle_count();
+            run_callback(
+                engine,
+                output,
+                dma_output,
+                controls,
+                patches,
+                &mut transition,
+                adaptive_budget,
+            );
+            timing.observe(DWT::cycle_count().wrapping_sub(started));
+            black_box(dma_output[0]);
+        }
         assert_eq!(engine.playback_status().mode, mode);
-        assert_eq!(engine.playback_status().rendered_mask, 0b10);
+        assert_eq!(
+            engine.playback_status().rendered_mask,
+            rendered_mask(mode, 0b10)
+        );
     }
     timing
 }
@@ -619,8 +663,10 @@ fn run_callback(
         engine.handle_control(command);
     }
     let extras_started = DWT::cycle_count();
-    let effective_budget = adaptive_budget
-        .effective_budget(extras_started.wrapping_sub(work_started), BLOCK_CYCLE_BUDGET);
+    let effective_budget = adaptive_budget.effective_budget(
+        extras_started.wrapping_sub(work_started),
+        BLOCK_CYCLE_BUDGET,
+    );
     while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
         let Ok(command) = controls.try_receive() else {
             break;
@@ -662,19 +708,20 @@ impl AdaptiveBudgetSummary {
         bank: u8,
         program: u8,
     ) {
-        let mut engine =
-            HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, &mut *effects_memory)
-                .expect("benchmark effects-memory layout is valid");
+        let mut slot = MaybeUninit::uninit();
+        let engine = HardwareSynth::init_in_place(&mut slot, SAMPLE_RATE_HZ, &mut *effects_memory)
+            .expect("benchmark effects-memory layout is valid");
         engine.set_filter_type(FILTER_TYPE);
         engine.set_filter_oversampling(FILTER_OVERSAMPLING);
         engine.set_control_divisor(control_divisor());
+        engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
         engine.apply_patch(&Patch {
             layer_a: patch.clone(),
             ..Patch::default()
         });
 
         let controls = ControlQueue::new();
-        for note in [60, 64, 67, 72] {
+        for note in noctum_micro::model::BENCH_NOTES {
             assert!(
                 controls
                     .try_send(ControlMessage::NoteOn {
@@ -711,7 +758,7 @@ impl AdaptiveBudgetSummary {
         for _ in 0..16 {
             let started = DWT::cycle_count();
             run_callback(
-                &mut engine,
+                engine,
                 &mut output,
                 &mut dma_output,
                 &controls,

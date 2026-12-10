@@ -21,6 +21,8 @@ use synth_core::{
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
 };
+#[cfg(feature = "layers-2")]
+use synth_prophet::rev2::LayerMode;
 use synth_prophet::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam,
     FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
@@ -29,12 +31,15 @@ use synth_prophet::rev2::{
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
-const EFFECTS_SAMPLES: usize = 48_000 * 2;
+const EFFECTS_SAMPLES: usize = 48_000 * 2 * noctum_micro::model::LAYERS;
 const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 
-type HardwareSynth =
-    SynthEngineWithMemory<&'static mut [f32], { noctum_micro::model::VOICE_PACKS }>;
+type HardwareSynth = SynthEngineWithMemory<
+    &'static mut [f32],
+    { noctum_micro::model::VOICE_PACKS },
+    { noctum_micro::model::LAYERS },
+>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
@@ -61,6 +66,11 @@ fn main() -> ! {
         MEASURED_BLOCKS,
         BLOCK_CYCLE_BUDGET,
         !icache_off
+    );
+    defmt::info!(
+        "engine_bytes={} packs={}",
+        core::mem::size_of::<HardwareSynth>(),
+        noctum_micro::model::VOICE_PACKS
     );
     defmt::info!("initializing Daisy DSP benchmark");
 
@@ -331,12 +341,35 @@ fn main() -> ! {
         run_control_burst_scenario(&mut sdram, name, count, true);
     }
 
+    #[cfg(feature = "layers-2")]
+    for (name, mode) in [
+        ("layers-stack-U1-001", LayerMode::Stack),
+        ("layers-split-U1-001", LayerMode::Split),
+    ] {
+        run_scenario(&mut sdram, name, |engine| {
+            engine.apply_patch(&Patch {
+                mode,
+                split_point: 68,
+                layer_a: u1_001_patch(),
+                layer_b: u1_001_patch(),
+                ..Patch::default()
+            });
+            configure_four_notes(engine);
+        });
+    }
+    // Its frame does not fit DTCM with two layer engines.
+    #[cfg(not(feature = "layers-2"))]
+    measure_bursts(&mut sdram);
+
     defmt::info!("Daisy DSP benchmark complete");
     loop {
         cortex_m::asm::wfi();
     }
 }
 
+// Out of line so `main` never holds an engine under the next scenario's frame:
+// two copies plus the constructor overflow DTCM with more than one voice pack.
+#[inline(never)]
 fn run_scenario(sdram: &mut Sdram, name: &str, configure: impl FnOnce(&mut HardwareSynth)) {
     let effects_memory = sdram
         .allocate_f32(EFFECTS_SAMPLES)
@@ -350,6 +383,7 @@ fn run_scenario(sdram: &mut Sdram, name: &str, configure: impl FnOnce(&mut Hardw
 
 fn configure_benchmark_defaults(engine: &mut HardwareSynth) {
     engine.set_control_divisor(control_divisor());
+    engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
     // Match production firmware unless a filter-comparison scenario
     // explicitly selects another model or oversampling mode.
     engine.set_filter_type(FILTER_TYPE);
@@ -596,7 +630,7 @@ fn measure_uninstrumented(
 }
 
 fn configure_four_notes(engine: &mut HardwareSynth) {
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 }
@@ -677,7 +711,7 @@ fn configure_active_glide(engine: &mut HardwareSynth) {
 
     engine.note_on(48, 1.0);
     engine.all_notes_off();
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 }
@@ -815,6 +849,73 @@ fn configure_route_saturation(engine: &mut HardwareSynth) {
     }
 }
 
+/// One-off work that lands in a single block: a note-on, and the silent block
+/// that commits an edit-layer switch, with and without keys held.
+#[cfg(not(feature = "layers-2"))]
+#[inline(never)]
+fn measure_bursts(sdram: &mut Sdram) {
+    // The two bulk parts of a topology commit, on their own.
+    let started = DWT::cycle_count();
+    black_box(synth_prophet::rev2::VoicePool::<
+        { noctum_micro::model::VOICE_PACKS },
+    >::new(dsp_rate_hz() as f32));
+    let pool_new = DWT::cycle_count().wrapping_sub(started);
+    for held in [0_usize, 1, noctum_micro::model::BENCH_NOTES.len()] {
+        let effects_memory = sdram
+            .allocate_f32(EFFECTS_SAMPLES)
+            .expect("SDRAM effects allocation failed");
+        let mut engine = HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, effects_memory)
+            .expect("benchmark effects-memory layout is valid");
+        configure_benchmark_defaults(&mut engine);
+        apply_layer_patch(&mut engine, u1_001_patch());
+        let mut output = [0.0f32; BLOCK_LENGTH * 2];
+        engine.process_interleaved(&mut output, 2);
+        let mut note_max = 0_u32;
+        let mut note_total = 0_u32;
+        for &note in &noctum_micro::model::BENCH_NOTES[..held] {
+            let started = DWT::cycle_count();
+            engine.handle_control(ControlMessage::NoteOn {
+                note,
+                velocity: 1.0,
+            });
+            let cycles = DWT::cycle_count().wrapping_sub(started);
+            note_total += cycles;
+            note_max = note_max.max(cycles);
+        }
+        for _ in 0..WARMUP_BLOCKS {
+            engine.process_interleaved(&mut output, 2);
+        }
+        // Same mode and split point: the patch is applied to the live voices.
+        let patch = Patch {
+            layer_a: u1_001_patch(),
+            ..Patch::default()
+        };
+        let started = DWT::cycle_count();
+        engine.apply_patch_owned(patch);
+        let apply_in_place = DWT::cycle_count().wrapping_sub(started);
+        engine.handle_control(ControlMessage::SetEditLayer(
+            synth_prophet::rev2::LayerId::B,
+        ));
+        let mut commit = 0_u32;
+        for _ in 0..24 {
+            let started = DWT::cycle_count();
+            engine.process_interleaved(&mut output, 2);
+            commit = commit.max(DWT::cycle_count().wrapping_sub(started));
+            black_box(output[0]);
+        }
+        defmt::info!(
+            "benchmark bursts held={} note_on_total={} note_on_max={} apply_in_place={} pool_new={} commit_block={}",
+            held,
+            note_total,
+            note_max,
+            apply_in_place,
+            pool_new,
+            commit
+        );
+    }
+}
+
+#[inline(never)]
 fn run_effect_transition_scenario(sdram: &mut Sdram) {
     let effects_memory = sdram
         .allocate_f32(EFFECTS_SAMPLES)
@@ -858,6 +959,7 @@ fn run_effect_transition_scenario(sdram: &mut Sdram) {
     );
 }
 
+#[inline(never)]
 fn run_control_burst_scenario(
     sdram: &mut Sdram,
     name: &'static str,
