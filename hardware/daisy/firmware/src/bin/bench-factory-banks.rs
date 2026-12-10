@@ -118,6 +118,7 @@ fn bench_program(
     engine.set_filter_type(FILTER_TYPE);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
     engine.set_control_divisor(control_divisor());
+    engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
     run_program(&mut engine, program, summary);
 }
 
@@ -675,6 +676,7 @@ impl AdaptiveBudgetSummary {
         engine.set_filter_type(FILTER_TYPE);
         engine.set_filter_oversampling(FILTER_OVERSAMPLING);
         engine.set_control_divisor(control_divisor());
+        engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
         engine.apply_patch(&Patch {
             layer_a: patch.clone(),
             ..Patch::default()

@@ -75,6 +75,9 @@ enum TransitionState {
     Idle,
     FadeOut,
     Apply,
+    /// Second silent block of a staged commit: the pool is reset and waits for
+    /// the program and the held keys.
+    Configure,
     FadeIn,
 }
 
@@ -94,12 +97,16 @@ impl Default for TopologyTransition {
 
 impl TopologyTransition {
     fn request(&mut self) {
-        if self.state != TransitionState::Apply {
+        if !self.needs_apply() {
             self.state = TransitionState::FadeOut;
         }
     }
 
     fn cancel(&mut self) {
+        // A reset pool must still be configured.
+        if self.state == TransitionState::Configure {
+            return;
+        }
         self.state = if self.gain >= 1.0 {
             TransitionState::Idle
         } else {
@@ -108,7 +115,10 @@ impl TopologyTransition {
     }
 
     const fn needs_apply(&self) -> bool {
-        matches!(self.state, TransitionState::Apply)
+        matches!(
+            self.state,
+            TransitionState::Apply | TransitionState::Configure
+        )
     }
 
     const fn is_idle(&self) -> bool {
@@ -125,7 +135,7 @@ impl TopologyTransition {
                     self.state = TransitionState::Apply;
                 }
             }
-            TransitionState::Apply => {}
+            TransitionState::Apply | TransitionState::Configure => {}
             TransitionState::FadeIn => {
                 self.gain = (self.gain + step).min(1.0);
                 if self.gain == 1.0 {
@@ -160,6 +170,7 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     applied_split_point: u8,
     applied_edit_layer: LayerId,
     transition: TopologyTransition,
+    staged_topology_commit: bool,
     route_mask: [u8; 128],
     physical_keys: PressedKeys,
     sustain_pressed: bool,
@@ -330,6 +341,7 @@ where
             addr_of_mut!((*this).applied_split_point).write(DEFAULT_SPLIT_POINT);
             addr_of_mut!((*this).applied_edit_layer).write(LayerId::A);
             addr_of_mut!((*this).transition).write(TopologyTransition::default());
+            addr_of_mut!((*this).staged_topology_commit).write(false);
             addr_of_mut!((*this).route_mask).write([0; 128]);
             addr_of_mut!((*this).physical_keys).write(PressedKeys::default());
             addr_of_mut!((*this).sustain_pressed).write(false);
@@ -369,6 +381,7 @@ where
             applied_split_point: _,
             applied_edit_layer: _,
             transition: _,
+            staged_topology_commit: _,
             route_mask: _,
             physical_keys: _,
             sustain_pressed: _,
@@ -628,10 +641,16 @@ where
                 self.drain_recorder_events(layer_id, index);
             }
         }
-        let topology_unchanged = next_patch.mode == self.applied_mode
-            && next_patch.split_point == self.applied_split_point
-            && (LAYERS > 1 && next_patch.mode != LayerMode::Normal
-                || self.applied_edit_layer == LayerId::A);
+        // A single-layer engine sends every note to the edit layer whatever
+        // the program's mode and split point say, as in
+        // `request_topology_change`.
+        let topology_unchanged = if LAYERS == 1 {
+            self.applied_edit_layer == LayerId::A
+        } else {
+            next_patch.mode == self.applied_mode
+                && next_patch.split_point == self.applied_split_point
+                && (next_patch.mode != LayerMode::Normal || self.applied_edit_layer == LayerId::A)
+        };
         self.patch = next_patch;
         self.edit_layer = LayerId::A;
         if topology_unchanged && LAYERS > 1 && self.applied_mode != LayerMode::Normal {
@@ -997,7 +1016,19 @@ where
         }
     }
 
+    /// Splits a live topology change over two silent blocks instead of one:
+    /// the first resets the voice pool, the second applies the program and
+    /// restores the held keys. For hosts whose block cannot hold both.
+    pub fn set_staged_topology_commit(&mut self, staged: bool) {
+        self.staged_topology_commit = staged;
+    }
+
     fn commit_topology(&mut self) {
+        self.reset_for_topology();
+        self.configure_topology();
+    }
+
+    fn reset_for_topology(&mut self) {
         for layer in &mut self.layers {
             layer.clear_note_state();
         }
@@ -1008,6 +1039,9 @@ where
         self.output_limiter.reset();
         self.rate_adapter = RateAdapter::default();
         self.control_clock.reset();
+    }
+
+    fn configure_topology(&mut self) {
         self.applied_mode = self.patch.mode;
         self.applied_split_point = self.patch.split_point;
         self.applied_edit_layer = self.edit_layer;
@@ -1125,6 +1159,11 @@ where
             return;
         }
         self.physical_keys.press(note, velocity);
+        // Between the two blocks of a staged commit the key is only recorded:
+        // the second block starts every held key.
+        if self.transition.state == TransitionState::Configure {
+            return;
+        }
         let mask = self.route_for_note(note);
         self.route_mask[note as usize] = mask;
         self.send_note_on(mask, note, velocity.clamp(0.0, 1.0));
@@ -1331,8 +1370,20 @@ where
         self.midi_clock.advance(buffer.len() / channels);
 
         if self.transition.needs_apply() {
-            self.commit_topology();
-            self.transition.begin_fade_in();
+            match self.transition.state {
+                TransitionState::Apply if self.staged_topology_commit => {
+                    self.reset_for_topology();
+                    self.transition.state = TransitionState::Configure;
+                }
+                TransitionState::Configure => {
+                    self.configure_topology();
+                    self.transition.begin_fade_in();
+                }
+                _ => {
+                    self.commit_topology();
+                    self.transition.begin_fade_in();
+                }
+            }
             buffer.fill(0.0);
             return;
         }
@@ -2120,6 +2171,80 @@ mod tests {
         engine.all_notes_off();
         assert_eq!(engine.route_mask, [0; 128]);
         assert!(engine.physical_keys.is_empty());
+    }
+
+    #[test]
+    fn single_layer_engine_applies_another_split_point_without_a_rebuild() {
+        let render = |patch: &Patch| {
+            let mut engine =
+                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
+                    48_000.0, [0.0; 64],
+                )
+                .unwrap();
+            engine.note_on(60, 1.0);
+            engine.process(&mut [0.0; 2]);
+            engine.apply_patch(patch);
+            assert!(engine.transition.is_idle());
+            let mut output = [0.0; 512];
+            engine.process(&mut output);
+            output
+        };
+        let mut split = Patch {
+            mode: LayerMode::Split,
+            ..Default::default()
+        };
+        split.set_split_point(48);
+
+        let output = render(&split);
+
+        assert!(output.iter().any(|sample| *sample != 0.0));
+        assert_eq!(output, render(&Patch::default()));
+    }
+
+    #[test]
+    fn staged_commit_takes_two_silent_blocks_and_ends_like_one() {
+        let engine = || {
+            let mut engine =
+                SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 1>::new_with_effects_memory(
+                    48_000.0, [0.0; 64],
+                )
+                .unwrap();
+            engine.note_on(60, 1.0);
+            engine.process(&mut [0.0; 2]);
+            engine
+        };
+        let mut single = engine();
+        let mut staged = engine();
+        staged.set_staged_topology_commit(true);
+        let mut fade = [0.0; super::TOPOLOGY_FADE_SAMPLES * 4];
+        for engine in [&mut single, &mut staged] {
+            engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+            engine.process(&mut fade);
+            assert!(engine.transition.needs_apply());
+        }
+
+        let mut block = [1.0; 64];
+        single.process(&mut block);
+        staged.process(&mut block);
+        // A key pressed between the two blocks is started once, by the second.
+        single.note_on(64, 1.0);
+        staged.note_on(64, 1.0);
+        // Restoring the previous selection can no longer cancel the commit.
+        assert!(staged.transition.needs_apply());
+        assert_eq!(staged.layer_active_voice_count(LayerId::B), 0);
+        block = [1.0; 64];
+        staged.process(&mut block);
+        assert!(block.iter().all(|sample| *sample == 0.0));
+
+        assert_eq!(staged.playback_status(), single.playback_status());
+        assert_eq!(staged.layer_active_voice_count(LayerId::B), 2);
+        assert_eq!(single.layer_active_voice_count(LayerId::B), 2);
+        let mut expected = [0.0; 512];
+        let mut actual = [0.0; 512];
+        single.process(&mut expected);
+        staged.process(&mut actual);
+        assert!(expected.iter().any(|sample| *sample != 0.0));
+        assert_eq!(expected, actual);
     }
 
     #[test]

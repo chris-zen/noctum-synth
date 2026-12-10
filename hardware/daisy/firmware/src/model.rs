@@ -57,6 +57,11 @@ pub const VOICE_PACKS: usize = 2;
 )))]
 pub const VOICE_PACKS: usize = 1;
 
+/// Whether a live topology change takes two silent blocks. With six packs the
+/// pool reset and the program no longer fit one block together
+/// (plans/micro-6/RESULTS.md).
+pub const STAGED_TOPOLOGY_COMMIT: bool = cfg!(feature = "voice-packs-6");
+
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 
 /// Control-rate divisor: envelopes, LFOs, the modulation matrix and resolved
@@ -66,8 +71,12 @@ pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 /// bench/2026-12-09-micro-review): Micro 4 peaks at 105 % at 2, 83 % at 4 and
 /// 72 % at 8; Micro 1 at 81 % at 2.
 /// Micro 4: 24 kHz DSP, so a 3 kHz control rate.
-#[cfg(feature = "downsampling")]
+#[cfg(all(feature = "downsampling", not(feature = "voice-packs-6")))]
 pub const CONTROL_DIVISOR: u32 = 8;
+/// Micro 6 study: six scalar voices at 24 kHz DSP on the fast oscillator, a
+/// 1.5 kHz control rate (plans/micro-6/RESULTS.md).
+#[cfg(all(feature = "downsampling", feature = "voice-packs-6"))]
+pub const CONTROL_DIVISOR: u32 = 16;
 /// Micro 3: 32 kHz DSP (3:2 to 48 kHz), fast oscillator, so a 2.67 kHz
 /// control rate. The smallest divisor under 75 % on the worst factory program:
 /// 95 % at 4, 79 % at 8, 77 % at 10, 71 % at 12 and 16
