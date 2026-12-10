@@ -8,7 +8,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["fast-math", "wide-4", "voice-block-4", "downsampling", "filter-ota-lite", "engine-analog-rev2"]
+default = ["fast-math", "wide-4", "voice-block-4", "downsampling", "filter-ota-lite", "engine-analog-rev2", "reverb-fdn8"]
 audio-profiling = ["diagnostics", "synth-prophet/profiling"]
 diagnostics = []
 fast-math = ["synth-prophet/fast-math"]
@@ -19,11 +19,15 @@ voice-block-1 = ["synth-prophet/voice-block-1"]
 downsampling = ["synth-prophet/downsampling"]
 downsampling-3-2 = ["synth-prophet/downsampling-3-2"]
 downsampling-4-3 = ["synth-prophet/downsampling-4-3"]
-reverb-fdn = ["synth-prophet/reverb-fdn"]
+# The reverb of the Reverb effect: at most one, none is the Schroeder.
+reverb-fdn4 = ["synth-prophet/reverb-fdn"]
+reverb-fdn8 = ["synth-prophet/reverb-fdn"]
+reverb-fdn16 = ["synth-prophet/reverb-fdn"]
 reverb-plate = ["synth-prophet/reverb-plate"]
 reverb-hall = ["synth-prophet/reverb-hall"]
 reverb-spring = ["synth-prophet/reverb-spring"]
 reverb-convolution = ["synth-prophet/reverb-convolution"]
+# Compiles every reverb for the benchmarks; it picks none.
 reverb-all = ["synth-prophet/reverb-all"]
 filter-cascaded-svf = ["synth-prophet/filter-cascaded-svf"]
 filter-ota-cascade = ["synth-prophet/filter-ota-cascade"]

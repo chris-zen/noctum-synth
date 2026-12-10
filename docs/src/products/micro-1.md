@@ -34,5 +34,5 @@ make bench-dsp-micro-1
 make bench-factory-banks-micro-1
 ```
 
-Feature set: `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2`. See the
+Feature set: `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8`. See the
 [Daisy Seed](../platforms/daisy.md) guide for the full flag list.

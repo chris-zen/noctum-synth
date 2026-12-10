@@ -19,8 +19,8 @@ use synth_core::{
 
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId, LayerMode,
-    LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence, SequenceClear,
-    SequencerFeedback,
+    LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
+    ReverbAlgorithm, SequenceClear, SequencerFeedback,
     layer::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion},
     program::DEFAULT_SPLIT_POINT,
     sequencer::{model::SequencerTransportCommand, recorder::RecorderEvent},
@@ -436,11 +436,7 @@ where
             ControlMessage::SetMasterVolume(volume) => {
                 self.master_volume.set_target(volume.clamp(0.0, 1.0));
             }
-            ControlMessage::SetReverbAlgorithm(algorithm) => {
-                for layer in &mut self.layers {
-                    layer.effects_mut().set_reverb_algorithm(algorithm);
-                }
-            }
+            ControlMessage::SetReverbAlgorithm(algorithm) => self.set_reverb_algorithm(algorithm),
             ControlMessage::SetSourceEngine(engine) => self.set_source_engine(engine),
             ControlMessage::SetBlepMethod(method) => self.set_blep_method(method),
             ControlMessage::SetMeasuredBank(bank) => self.set_measured_bank(bank),
@@ -826,6 +822,14 @@ where
     }
 
     /// Applies a filter model to all voices, resetting their filter state.
+    /// Chooses the reverb that every layer's Reverb effect runs. See
+    /// [`ControlMessage::SetReverbAlgorithm`].
+    pub fn set_reverb_algorithm(&mut self, algorithm: ReverbAlgorithm) {
+        for layer in &mut self.layers {
+            layer.effects_mut().set_reverb_algorithm(algorithm);
+        }
+    }
+
     pub fn set_filter_type(&mut self, filter_type: FilterType) {
         self.filter_type = filter_type;
         self.for_each_active_layer(|layer, pool| layer.set_filter_type(pool, filter_type));

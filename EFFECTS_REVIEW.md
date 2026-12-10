@@ -497,4 +497,5 @@ effects measure within about 1 % of the previous commit and the Schroeder 3 % hi
 
 All the reverbs together do not fit the firmware: the image exceeds the 480 KB
 `BOOT_SRAM` window by about 2 KB. Each is therefore behind a `reverb-*` feature, off
-in the firmware.
+in the firmware. Each model's feature set in `hardware/daisy/Makefile` then picks one:
+FDN 8, or FDN 4 on Micro 6 (see `docs/src/platforms/daisy.md`).

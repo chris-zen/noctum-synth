@@ -128,6 +128,7 @@ fn bench_program(program: &ProgramData, effects_memory: &mut [f32], summary: &mu
     let engine = HardwareSynth::init_in_place(&mut slot, SAMPLE_RATE_HZ, &mut *effects_memory)
         .expect("benchmark effects-memory layout is valid");
     engine.set_filter_type(FILTER_TYPE);
+    engine.set_reverb_algorithm(noctum_micro::model::REVERB);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
     engine.set_control_divisor(control_divisor());
     engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
@@ -712,6 +713,7 @@ impl AdaptiveBudgetSummary {
         let engine = HardwareSynth::init_in_place(&mut slot, SAMPLE_RATE_HZ, &mut *effects_memory)
             .expect("benchmark effects-memory layout is valid");
         engine.set_filter_type(FILTER_TYPE);
+        engine.set_reverb_algorithm(noctum_micro::model::REVERB);
         engine.set_filter_oversampling(FILTER_OVERSAMPLING);
         engine.set_control_divisor(control_divisor());
         engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);

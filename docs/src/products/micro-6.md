@@ -61,7 +61,7 @@ make bench-factory-banks-micro-6
 ```
 
 Feature set:
-`fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast`.
+`fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4`.
 `micro-6-single` leaves out `layers-2`. `micro-6-analog` is `micro-6-single`
 with the Rev2 analog oscillator, which costs more; it is there for comparison.
 

@@ -4,6 +4,7 @@
 //! Call sites should read these constants only.
 
 use synth_core::dsp::{FilterOversampling, FilterType};
+use synth_prophet::rev2::ReverbAlgorithm;
 
 #[cfg(not(any(
     feature = "filter-cascaded-svf",
@@ -73,6 +74,38 @@ compile_error!("`layers-2` needs an even number of voice packs");
 pub const LAYERS: usize = if cfg!(feature = "layers-2") { 2 } else { 1 };
 
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
+
+const _: () = assert!(
+    cfg!(feature = "reverb-fdn4") as u8
+        + cfg!(feature = "reverb-fdn8") as u8
+        + cfg!(feature = "reverb-fdn16") as u8
+        + cfg!(feature = "reverb-plate") as u8
+        + cfg!(feature = "reverb-hall") as u8
+        + cfg!(feature = "reverb-spring") as u8
+        + cfg!(feature = "reverb-convolution") as u8
+        <= 1,
+    "enable at most one reverb feature: reverb-fdn4, reverb-fdn8, reverb-fdn16, reverb-plate, \
+     reverb-hall, reverb-spring or reverb-convolution"
+);
+
+/// The reverb a program's Reverb effect runs.
+pub const REVERB: ReverbAlgorithm = if cfg!(feature = "reverb-fdn4") {
+    ReverbAlgorithm::Fdn4
+} else if cfg!(feature = "reverb-fdn8") {
+    ReverbAlgorithm::Fdn8
+} else if cfg!(feature = "reverb-fdn16") {
+    ReverbAlgorithm::Fdn16
+} else if cfg!(feature = "reverb-plate") {
+    ReverbAlgorithm::Plate
+} else if cfg!(feature = "reverb-hall") {
+    ReverbAlgorithm::Hall
+} else if cfg!(feature = "reverb-spring") {
+    ReverbAlgorithm::Spring
+} else if cfg!(feature = "reverb-convolution") {
+    ReverbAlgorithm::Convolution
+} else {
+    ReverbAlgorithm::Schroeder
+};
 
 /// Control-rate divisor: envelopes, LFOs, the modulation matrix and resolved
 /// filter/VCA controls update on every `CONTROL_DIVISOR`th internal DSP sample

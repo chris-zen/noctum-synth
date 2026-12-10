@@ -608,6 +608,7 @@ fn configure_benchmark_defaults(engine: &mut HardwareSynth) {
     // Match production firmware unless a filter-comparison scenario
     // explicitly selects another model or oversampling mode.
     engine.set_filter_type(FILTER_TYPE);
+    engine.set_reverb_algorithm(noctum_micro::model::REVERB);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
 }
 

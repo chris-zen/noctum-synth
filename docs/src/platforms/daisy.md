@@ -40,14 +40,14 @@ arm-none-eabi-objcopy -O binary \
 ## Feature flags
 
 Features are additive. The default set is `fast-math`, `wide-4`,
-`downsampling`, and `filter-ota-lite` (Micro 4). Use
+`downsampling`, `filter-ota-lite`, and `reverb-fdn8` (Micro 4). Use
 `--no-default-features` when selecting a different model:
 
 | Model | Features |
 | --- | --- |
-| Micro 6 | `fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast` |
-| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2` |
-| Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2` |
+| Micro 6 | `fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4` |
+| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8` |
+| Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8` |
 
 The `engine-*` features are `synth-prophet` features; the firmware forwards
 them (`engine-analog-rev2` is `synth-prophet/engine-analog-rev2`).
@@ -68,6 +68,7 @@ them (`engine-analog-rev2` is `synth-prophet/engine-analog-rev2`).
 | `voice-packs-2` | Two `VoiceBlock` packs (2 voices with `wide-1` and `voice-block-1`) |
 | `voice-packs-6` | Six `VoiceBlock` packs (Micro 6); sets control divisor 16 and a two-block layer switch |
 | `layers-2` | Two layer engines for Stack and Split, half the packs each (Micro 6) |
+| `reverb-fdn8` (default), `-fdn4`, `-fdn16`, `-plate`, `-hall`, `-spring`, `-convolution` | See [Choosing the reverb](#choosing-the-reverb) |
 | `oscillator-polyblep` | Uses PolyBLEP anti-aliasing instead of the default BLEP |
 | `diagnostics` | Enables RTT logging, MIDI debug output, and overrun warnings |
 | `audio-profiling` | Enables DWT cycle-count profiling per DSP stage |
@@ -86,8 +87,30 @@ Examples:
 ```sh
 cargo build --release -p noctum-micro --features diagnostics
 cargo build --release -p noctum-micro --no-default-features \
-  --features fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,diagnostics
+  --features fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,diagnostics
 ```
+
+### Choosing the reverb
+
+A program's Reverb effect runs the reverb the build's features name:
+`reverb-fdn4`, `reverb-fdn8`, `reverb-fdn16`, `reverb-plate`, `reverb-hall`,
+`reverb-spring` or `reverb-convolution`, at most one, and the Schroeder with
+none. Each model's `FEATURES_*` set in `hardware/daisy/Makefile` names its own:
+FDN 8, or FDN 4 on Micro 6. To compare them on Micro 4:
+
+```sh
+cd hardware/daisy
+make run-micro-4-schroeder
+make run-micro-4-fdn4
+make run-micro-4
+```
+
+Only one is linked in, as all of them together overflow the image window. The
+costs are in [`EFFECTS_REVIEW.md`](../../../EFFECTS_REVIEW.md#reverb-algorithms).
+
+`reverb-convolution` is for listening only: its tail is cut to 0.3 s by the
+effect memory, it takes about 40 % of the block on Micro 4 on top of the voices,
+so busy programs glitch, and it does not run in real time on Micro 1.
 
 ## Flashing
 
