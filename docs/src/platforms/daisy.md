@@ -45,7 +45,7 @@ Features are additive. The default set is `fast-math`, `wide-4`,
 
 | Model | Features |
 | --- | --- |
-| Micro 6 | `fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-fast` |
+| Micro 6 | `fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast` |
 | Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2` |
 | Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2` |
 
@@ -67,7 +67,7 @@ them (`engine-analog-rev2` is `synth-prophet/engine-analog-rev2`).
 | `filter-pass-through` | Compiles Pass Through (Raw) for oscillator-floor / voice-budget benches |
 | `voice-packs-2` | Two `VoiceBlock` packs (2 voices with `wide-1` and `voice-block-1`) |
 | `voice-packs-6` | Six `VoiceBlock` packs (Micro 6); sets control divisor 16 and a two-block layer switch |
-| `layers-2` | Two layer engines for Stack and Split, half the packs each (`micro-6-layers`) |
+| `layers-2` | Two layer engines for Stack and Split, half the packs each (Micro 6) |
 | `oscillator-polyblep` | Uses PolyBLEP anti-aliasing instead of the default BLEP |
 | `diagnostics` | Enables RTT logging, MIDI debug output, and overrun warnings |
 | `audio-profiling` | Enables DWT cycle-count profiling per DSP stage |

@@ -2248,6 +2248,54 @@ mod tests {
     }
 
     #[test]
+    fn staged_commit_with_two_layers_ends_like_one() {
+        for (from, to) in [
+            (LayerMode::Normal, LayerMode::Stack),
+            (LayerMode::Stack, LayerMode::Split),
+            (LayerMode::Split, LayerMode::Normal),
+        ] {
+            let engine = |staged| {
+                let mut engine =
+                    SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                        48_000.0, [0.0; 64],
+                    )
+                    .unwrap();
+                engine.apply_patch(&Patch {
+                    mode: from,
+                    ..Patch::default()
+                });
+                engine.set_staged_topology_commit(staged);
+                engine.note_on(48, 1.0);
+                engine.process(&mut [0.0; 2]);
+                engine.handle_control(ControlMessage::SetLayerMode(to));
+                engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
+                assert!(engine.transition.needs_apply());
+                // The first silent block, then a key pressed before the second.
+                engine.process(&mut [0.0; 64]);
+                // Only the staged engine still has its second block to run.
+                assert_eq!(engine.transition.needs_apply(), staged);
+                engine.note_on(72, 1.0);
+                engine
+            };
+            let mut single = engine(false);
+            let mut staged = engine(true);
+            staged.process(&mut [0.0; 64]);
+            single.process(&mut [0.0; 64]);
+
+            assert_eq!(staged.playback_status(), single.playback_status());
+            assert_eq!(staged.playback_status().mode, to);
+            assert!(staged.layer_active_voice_count(LayerId::A) > 0);
+            for layer in [LayerId::A, LayerId::B] {
+                assert_eq!(
+                    staged.layer_active_voice_count(layer),
+                    single.layer_active_voice_count(layer),
+                    "{from:?} to {to:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn live_patch_topology_change_uses_a_silent_apply_block() {
         let mut engine =
             SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(

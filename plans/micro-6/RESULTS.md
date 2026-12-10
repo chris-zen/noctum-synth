@@ -209,3 +209,14 @@ target.
 Bench-only changes for two layers: the factory bench builds its engine in place
 (by value it overflowed the stack), and `bench-dsp` skips the burst timing.
 
+## Two layers are the default (2026-12-10)
+
+By the user's choice, `micro-6` now builds with `layers-2` (what was
+`micro-6-layers` above), and the one-layer build is `micro-6-single`. The
+answer table at the top and the 86 % figures describe `micro-6-single`.
+
+The shipping `micro-6` build has a 53,888 B stack: 28 % headroom at the 38,712 B
+peak measured on the instrumented builds (the shipping build cannot log its
+own). Added a `synth-prophet` test for the two-block layer switch with two
+layers.
+

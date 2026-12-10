@@ -26,13 +26,13 @@ FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-tra
 FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-variable,engine-analog-rev2
 
 # Micro 6 — 6 voices (scalar lanes, six voice blocks), half-rate DSP, OTA Lite,
-# cost-reduced oscillator, control divisor 16. Six scalar blocks are cheaper
-# than two 4-lane ones, and split 3 + 3 between two layers.
-FEATURES_micro-6 = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-fast
-# Two layers of three voices for Stack and Split programs, each with its own
-# effect. Peaks at 97 % of the block budget against 86 % for micro-6.
-FEATURES_micro-6-layers = fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast
-# The same as micro-6 with the Rev2 analog oscillator, for comparison.
+# cost-reduced oscillator, control divisor 16. Stack and Split programs play as
+# two layers of three voices, each with its own effect. Six scalar blocks are
+# cheaper than two 4-lane ones. Peaks at 97 % of the block budget.
+FEATURES_micro-6 = fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast
+# One selected layer with all six voices, like the other Micros. Peaks at 86 %.
+FEATURES_micro-6-single = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-fast
+# micro-6-single with the Rev2 analog oscillator, for comparison.
 FEATURES_micro-6-analog = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-rev2
 
 # Micro 1 — 1 voice, full-rate DSP, Transistor Ladder
@@ -62,7 +62,7 @@ FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-throug
 # treats those as empty explicit rules and skips the pattern recipes.
 .PHONY: factory-banks-flash clean
 
-MODELS = micro-4 micro-4-32k micro-4-36k micro-4-32k-analog micro-4-36k-analog micro-4-ota micro-4-ladder micro-4-svf micro-3 micro-3-48k micro-3-analog micro-3-48k-analog micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast micro-6 micro-6-layers micro-6-analog
+MODELS = micro-4 micro-4-32k micro-4-36k micro-4-32k-analog micro-4-36k-analog micro-4-ota micro-4-ladder micro-4-svf micro-3 micro-3-48k micro-3-analog micro-3-48k-analog micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast micro-6 micro-6-single micro-6-analog
 PASS_MODELS = pass-1 pass-2 pass-4
 
 define model_rules
