@@ -612,8 +612,15 @@ pub fn master_volume(
 
             let (knob_rect, _) =
                 ui.allocate_exact_size(egui::vec2(knob_visual, knob_visual), egui::Sense::hover());
-            let knob_response = ui.put(
-                knob_rect,
+            // The knob allocates more height than it paints, so it gets a child
+            // that cannot push the rest of the row down. The offset centres the
+            // painted dial in `knob_rect`.
+            let mut knob_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(knob_rect.translate(egui::vec2(0.0, MASTER_KNOB_STROKE)))
+                    .layout(egui::Layout::top_down(egui::Align::Min)),
+            );
+            let knob_response = knob_ui.add(
                 Knob::new(&mut knob_value, 0.0, 1.0, KnobStyle::Wiper)
                     .with_size(MASTER_KNOB_SIZE)
                     .with_stroke_width(MASTER_KNOB_STROKE)

@@ -20,6 +20,7 @@ use crate::{
             },
             lfo::lfo_module,
             modulation::modulation_matrix_panel,
+            monitor::Monitor,
             oscillators::{oscillators_module, source_engine_combo},
             patches::{command_row, patch_control_bar},
             state::ParamsState,
@@ -46,9 +47,9 @@ pub fn show(
     patch_mgr: &mut PatchManager,
     filter_type: &mut FilterType,
     midi_output_port: Option<&str>,
-    muted: &mut bool,
+    monitor: &mut Monitor,
 ) {
-    command_row(ui, engine, analysis_open, state, muted);
+    command_row(ui, engine, analysis_open, state, monitor);
 
     ui.add_space(6.0);
 
@@ -59,7 +60,7 @@ pub fn show(
         edit_layer,
         patch_mgr,
         midi_output_port,
-        *muted,
+        monitor.synth_muted(),
     );
 
     ui.add_space(8.0);
