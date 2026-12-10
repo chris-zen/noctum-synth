@@ -168,7 +168,44 @@ NRPN dump, 32 edit-buffer programs under a chord (RAM only), then silence.
   oscillator (`plans/osc-opt/RESULTS.md`); and the two program-change fixes.
 - Live play with six voices held on the heavy patches above.
 
-## Follow-up noticed
+## Second round (2026-12-10): product, divisor 32, two layers
 
-The boot diagnostics print "1-voice synth engine" for any scalar-pack model
-(Micro 3 too): they report voices per block, not times the pack count.
+`micro-6` is now a Makefile product (the former `micro-6-scalar-fast`), with
+`micro-6-layers` and `micro-6-analog`. The study models are gone; their numbers
+above keep the old names.
+
+**Divisor 32 does not help.** Factory worst block 86 % at d32 as at d16, with 64
+programs over 75 % against 61 (`main/factory-micro-6-scalar-fast-d32.log`).
+
+**Two layers (`layers-2`), 3 + 3 voices, d16.** Six-note U1-001 in `bench-dsp`:
+one layer 45 %, Stack 54 %, Split 54 %. Held-chord average over the factory
+programs: median 51 % (one layer 46 %), heaviest 81 % (74 %).
+
+4094 cases, 512 programs, overrun blocks: 0
+
+| Scenario | worst max | worst p99 | programs max > 75 % | max > 80 % | p99 > 75 % |
+|---|--:|--:|--:|--:|--:|
+| transition | 96 % | 96 % | 72 | 33 | 72 |
+| layer-a-attack | 97 % | 85 % | 33 | 15 | 16 |
+| layer-a-steady | 82 % | 82 % | 9 | 2 | 8 |
+| layer-a-controls | 87 % | 85 % | 24 | 10 | 17 |
+| edit-transition | 83 % | 83 % | 19 | 4 | 19 |
+| layer-b-steady | 82 % | 82 % | 8 | 2 | 8 |
+| layer-b-controls | 84 % | 84 % | 10 | 3 | 9 |
+| mode-transition | 97 % | 98 % | 112 | 61 | 112 |
+| **any** | 97 % | 98 % | 126 | 68 | 118 |
+
+Slowest: bank 4 program 117 mode-transition 97 %, bank 4 program 117 layer-a-attack 97 %, bank 4 program 117 transition 96 %, bank 2 program 56 mode-transition 93 %, bank 2 program 37 mode-transition 92 %
+
+The slowest program, F4-117 "Fat Batch", is a Stack with a reverb on each layer.
+338 of the 512 factory programs are Stack or Split. This factory run holds extra
+settling blocks after each program change so the two-layer topology finishes.
+
+Live stress (profiling build): no over-budget block, xrun, fault or stuck note;
+worst block 284,786 cycles (89 %). Stack: boot 27 % headroom (diagnostics
+build); profiling build 38,584 of 49,920 B after stress, 23 %, under the 25 %
+target.
+
+Bench-only changes for two layers: the factory bench builds its engine in place
+(by value it overflowed the stack), and `bench-dsp` skips the burst timing.
+
