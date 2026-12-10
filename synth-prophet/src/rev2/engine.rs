@@ -1117,6 +1117,14 @@ where
         self.voice_pool.set_source_engine(engine);
     }
 
+    /// Selects the source engine of every voice and builds it at once, not on
+    /// each voice block's next control tick. Use it before notes are played,
+    /// for offline renders that compare engines from the same start.
+    pub fn set_source_engine_now(&mut self, engine: SourceEngineKind) {
+        self.source_engine = engine;
+        self.voice_pool.set_source_engine_now(engine);
+    }
+
     pub fn set_blep_method(&mut self, method: synth_core::dsp::BandlimitingMethod) {
         if self.blep_method == method {
             return;

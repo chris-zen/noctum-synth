@@ -33,3 +33,16 @@ pub const FILTER_TYPE: FilterType = FilterType::StateVariable;
 pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
+
+/// Control-rate divisor: envelopes, LFOs, the modulation matrix and resolved
+/// filter/VCA controls update on every `CONTROL_DIVISOR`th internal DSP sample
+/// and hold in between. Chosen as the smallest divisor that leaves at least
+/// 25 % of the block budget on the worst factory program (profiling build,
+/// bench/2026-12-09-micro-review): Micro 4 peaks at 105 % at 2, 83 % at 4 and
+/// 72 % at 8; Micro 1 at 81 % at 2.
+/// Micro 4: 24 kHz DSP, so a 3 kHz control rate.
+#[cfg(feature = "downsampling")]
+pub const CONTROL_DIVISOR: u32 = 8;
+/// Micro 1: 48 kHz DSP, so a 24 kHz control rate.
+#[cfg(not(feature = "downsampling"))]
+pub const CONTROL_DIVISOR: u32 = 2;

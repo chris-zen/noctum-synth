@@ -5,6 +5,7 @@ extern crate std;
 
 #[cfg(target_arch = "arm")]
 pub mod audio;
+pub mod control_budget;
 pub mod control_queue;
 #[cfg(target_arch = "arm")]
 pub mod diagnostics;
@@ -16,11 +17,12 @@ pub mod midi_control;
 pub mod model;
 #[cfg(target_arch = "arm")]
 pub mod patch_transition;
-#[cfg(target_arch = "arm")]
-pub mod pending_releases;
+pub mod performance_queue;
 #[cfg(all(target_arch = "arm", feature = "audio-profiling"))]
 pub mod profiling;
 pub mod program;
+#[cfg(target_arch = "arm")]
+pub mod stack;
 #[cfg(target_arch = "arm")]
 pub mod synth;
 #[cfg(target_arch = "arm")]

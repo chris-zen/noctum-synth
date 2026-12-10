@@ -21,6 +21,8 @@
 //! feature.
 
 pub(crate) mod rev2;
+#[cfg(feature = "engine-analog-fast")]
+pub(crate) mod rev2_fast;
 
 use synth_core::{
     dsp::{
@@ -133,6 +135,10 @@ pub enum OscParam {
 pub type AnalogRev2Engine = Rev2Engine;
 
 /// The Rev2 architecture with measured oscillators.
+/// The cost-reduced copy of the analog Rev2 engine (`plans/osc-opt`).
+#[cfg(feature = "engine-analog-fast")]
+pub type AnalogFastEngine = rev2_fast::Rev2FastEngine;
+
 #[cfg(feature = "engine-measured-rev2")]
 pub type MeasuredRev2Engine = Rev2Engine<
     synth_core::dsp::MeasuredOscillator<{ synth_core::voice::block_layout::BLOCK_REGISTERS }>,
@@ -147,6 +153,8 @@ pub enum SourceEngineKind {
     AnalogRev2,
     #[cfg(feature = "engine-measured-rev2")]
     MeasuredRev2,
+    #[cfg(feature = "engine-analog-fast")]
+    AnalogFast,
 }
 
 impl SourceEngineKind {
@@ -155,6 +163,8 @@ impl SourceEngineKind {
         ("analog-rev2", Self::AnalogRev2),
         #[cfg(feature = "engine-measured-rev2")]
         ("measured-rev2", Self::MeasuredRev2),
+        #[cfg(feature = "engine-analog-fast")]
+        ("analog-fast", Self::AnalogFast),
     ];
 
     /// Ids written by earlier versions; read by [`Self::from_id`], never written.
@@ -171,6 +181,8 @@ impl SourceEngineKind {
             Self::AnalogRev2 => "analog-rev2",
             #[cfg(feature = "engine-measured-rev2")]
             Self::MeasuredRev2 => "measured-rev2",
+            #[cfg(feature = "engine-analog-fast")]
+            Self::AnalogFast => "analog-fast",
         }
     }
 
@@ -188,13 +200,21 @@ impl SourceEngineKind {
             Self::AnalogRev2 => "Analog Rev2",
             #[cfg(feature = "engine-measured-rev2")]
             Self::MeasuredRev2 => "Measured Rev2",
+            #[cfg(feature = "engine-analog-fast")]
+            Self::AnalogFast => "Analog Fast",
         }
     }
 
     pub const fn default_engine() -> Self {
         #[cfg(feature = "engine-analog-rev2")]
         return Self::AnalogRev2;
-        #[cfg(all(not(feature = "engine-analog-rev2"), feature = "engine-measured-rev2"))]
+        #[cfg(all(not(feature = "engine-analog-rev2"), feature = "engine-analog-fast"))]
+        return Self::AnalogFast;
+        #[cfg(all(
+            not(feature = "engine-analog-rev2"),
+            not(feature = "engine-analog-fast"),
+            feature = "engine-measured-rev2"
+        ))]
         Self::MeasuredRev2
     }
 
@@ -204,6 +224,8 @@ impl SourceEngineKind {
             Self::AnalogRev2 => BandlimitingMethod::ALL,
             #[cfg(feature = "engine-measured-rev2")]
             Self::MeasuredRev2 => &[],
+            #[cfg(feature = "engine-analog-fast")]
+            Self::AnalogFast => BandlimitingMethod::ALL,
         }
     }
 
@@ -213,6 +235,8 @@ impl SourceEngineKind {
             Self::AnalogRev2 => &[],
             #[cfg(feature = "engine-measured-rev2")]
             Self::MeasuredRev2 => MeasuredBankId::ALL,
+            #[cfg(feature = "engine-analog-fast")]
+            Self::AnalogFast => &[],
         }
     }
 
@@ -233,6 +257,11 @@ impl SourceEngineKind {
                 MeasuredBankId::Monologue => "Measured Rev2 (Monologue)",
                 MeasuredBankId::Prophet5 => "Measured Rev2 (Prophet-5 V)",
             },
+            #[cfg(feature = "engine-analog-fast")]
+            Self::AnalogFast => match _blep_method {
+                BandlimitingMethod::Blep => "Analog Fast (Table BLEP)",
+                BandlimitingMethod::PolyBlep => "Analog Fast (PolyBLEP / PolyBLAMP)",
+            },
         }
     }
 }
@@ -248,7 +277,7 @@ pub struct SourceEngineSlot {
     requested: SourceEngineKind,
     sample_rate: f32,
     block_index: usize,
-    #[cfg(feature = "engine-analog-rev2")]
+    #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
     blep_method: BandlimitingMethod,
     #[cfg(feature = "engine-measured-rev2")]
     measured_bank: MeasuredBankId,
@@ -265,6 +294,8 @@ enum Engine {
     AnalogRev2(AnalogRev2Engine),
     #[cfg(feature = "engine-measured-rev2")]
     MeasuredRev2(MeasuredRev2Engine),
+    #[cfg(feature = "engine-analog-fast")]
+    AnalogFast(AnalogFastEngine),
 }
 
 /// Runs `$body` on the engine in the slot, whichever kind it is.
@@ -275,6 +306,8 @@ macro_rules! with_engine {
             Engine::AnalogRev2($engine) => $body,
             #[cfg(feature = "engine-measured-rev2")]
             Engine::MeasuredRev2($engine) => $body,
+            #[cfg(feature = "engine-analog-fast")]
+            Engine::AnalogFast($engine) => $body,
         }
     };
 }
@@ -286,7 +319,7 @@ impl SourceEngineSlot {
 
     pub fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         let kind = SourceEngineKind::default_engine();
-        #[cfg(feature = "engine-analog-rev2")]
+        #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
         let blep_method = DEFAULT_BANDLIMITING_METHOD;
         #[cfg(feature = "engine-measured-rev2")]
         let measured_bank = MeasuredBankId::Monologue;
@@ -295,7 +328,7 @@ impl SourceEngineSlot {
                 kind,
                 sample_rate,
                 block_index,
-                #[cfg(feature = "engine-analog-rev2")]
+                #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
                 blep_method,
                 #[cfg(feature = "engine-measured-rev2")]
                 measured_bank,
@@ -303,7 +336,7 @@ impl SourceEngineSlot {
             requested: kind,
             sample_rate,
             block_index,
-            #[cfg(feature = "engine-analog-rev2")]
+            #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
             blep_method,
             #[cfg(feature = "engine-measured-rev2")]
             measured_bank,
@@ -319,25 +352,36 @@ impl SourceEngineSlot {
         self.requested = next;
     }
 
+    /// Selects `next` and builds it at once instead of on the next control
+    /// tick. For offline renders that compare engines from a clean start.
+    pub fn select_now(&mut self, next: SourceEngineKind) {
+        self.requested = next;
+        self.apply_selection();
+    }
+
     pub const fn blep_method(&self) -> BandlimitingMethod {
-        #[cfg(feature = "engine-analog-rev2")]
+        #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
         return self.blep_method;
-        #[cfg(not(feature = "engine-analog-rev2"))]
+        #[cfg(not(any(feature = "engine-analog-rev2", feature = "engine-analog-fast")))]
         DEFAULT_BANDLIMITING_METHOD
     }
 
     /// Sets the band-limiting method of the analog engine. It is remembered
     /// while another engine is in the slot.
     pub fn set_blep_method(&mut self, method: BandlimitingMethod) {
-        #[cfg(feature = "engine-analog-rev2")]
+        #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
         if self.blep_method != method {
             self.blep_method = method;
-            #[allow(irrefutable_let_patterns)]
-            if let Engine::AnalogRev2(engine) = &mut self.engine {
-                engine.set_bandlimiting_method(method);
+            match &mut self.engine {
+                #[cfg(feature = "engine-analog-rev2")]
+                Engine::AnalogRev2(engine) => engine.set_bandlimiting_method(method),
+                #[cfg(feature = "engine-analog-fast")]
+                Engine::AnalogFast(engine) => engine.set_bandlimiting_method(method),
+                #[allow(unreachable_patterns)]
+                _ => {}
             }
         }
-        #[cfg(not(feature = "engine-analog-rev2"))]
+        #[cfg(not(any(feature = "engine-analog-rev2", feature = "engine-analog-fast")))]
         let _ = method;
     }
 
@@ -369,6 +413,8 @@ impl SourceEngineSlot {
             Engine::AnalogRev2(_) => MeasuredSupportStatus::Measured,
             #[cfg(feature = "engine-measured-rev2")]
             Engine::MeasuredRev2(engine) => engine.measured_support_status(),
+            #[cfg(feature = "engine-analog-fast")]
+            Engine::AnalogFast(_) => MeasuredSupportStatus::Measured,
         }
     }
 
@@ -432,7 +478,7 @@ impl SourceEngineSlot {
             self.requested,
             self.sample_rate,
             self.block_index,
-            #[cfg(feature = "engine-analog-rev2")]
+            #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
             self.blep_method,
             #[cfg(feature = "engine-measured-rev2")]
             self.measured_bank,
@@ -447,7 +493,8 @@ impl Engine {
         kind: SourceEngineKind,
         sample_rate: f32,
         block_index: usize,
-        #[cfg(feature = "engine-analog-rev2")] blep_method: BandlimitingMethod,
+        #[cfg(any(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
+        blep_method: BandlimitingMethod,
         #[cfg(feature = "engine-measured-rev2")] measured_bank: MeasuredBankId,
     ) -> Self {
         match kind {
@@ -465,6 +512,12 @@ impl Engine {
                     block_index,
                 ))
             }
+            #[cfg(feature = "engine-analog-fast")]
+            SourceEngineKind::AnalogFast => {
+                let mut engine = AnalogFastEngine::new_seeded(sample_rate, block_index);
+                engine.set_bandlimiting_method(blep_method);
+                Self::AnalogFast(engine)
+            }
         }
     }
 
@@ -474,6 +527,8 @@ impl Engine {
             Self::AnalogRev2(_) => SourceEngineKind::AnalogRev2,
             #[cfg(feature = "engine-measured-rev2")]
             Self::MeasuredRev2(_) => SourceEngineKind::MeasuredRev2,
+            #[cfg(feature = "engine-analog-fast")]
+            Self::AnalogFast(_) => SourceEngineKind::AnalogFast,
         }
     }
 
@@ -481,12 +536,23 @@ impl Engine {
     /// architecture hand over their settings and pitch directly.
     fn continue_from(&mut self, previous: &Self) {
         #[cfg(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"))]
-        match (self, previous) {
+        match (&mut *self, previous) {
             (Self::AnalogRev2(next), Self::MeasuredRev2(previous)) => next.continue_from(previous),
             (Self::MeasuredRev2(next), Self::AnalogRev2(previous)) => next.continue_from(previous),
             _ => {}
         }
-        #[cfg(not(all(feature = "engine-analog-rev2", feature = "engine-measured-rev2")))]
+        #[cfg(all(feature = "engine-analog-rev2", feature = "engine-analog-fast"))]
+        match (&mut *self, previous) {
+            (Self::AnalogFast(next), Self::AnalogRev2(previous)) => next.continue_from(previous),
+            (Self::AnalogRev2(next), Self::AnalogFast(previous)) => {
+                next.continue_from_fast(previous)
+            }
+            _ => {}
+        }
+        #[cfg(not(any(
+            all(feature = "engine-analog-rev2", feature = "engine-measured-rev2"),
+            all(feature = "engine-analog-rev2", feature = "engine-analog-fast")
+        )))]
         let _ = previous;
     }
 }

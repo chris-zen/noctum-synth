@@ -15,7 +15,9 @@ sequencer-benchmark = []
 # do not select an instrument: the instrument modules are always compiled.
 engine-analog-rev2 = []
 engine-measured-rev2 = ["synth-core/measured-oscillator"]
-engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
+# Cost-reduced copy of the analog engine for the Micro (plans/osc-opt).
+engine-analog-fast = ["synth-core/fast-analog-oscillator"]
+engine-all = ["engine-analog-rev2", "engine-measured-rev2", "engine-analog-fast"]
 official-sysex-fixtures = []
 
 # Build shapes of synth-core, chosen through this crate.

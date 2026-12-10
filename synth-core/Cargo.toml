@@ -13,6 +13,8 @@ profiling = []
 fast-math = ["dep:micromath"]
 downsampling = []
 oscillator-polyblep = []
+# Experimental cost-reduced copy of the analog oscillator (plans/osc-opt).
+fast-analog-oscillator = []
 # Measured-oscillator banks and their lookup tables in `dsp`. Instrument
 # features turn it on; it names no instrument.
 measured-oscillator = []

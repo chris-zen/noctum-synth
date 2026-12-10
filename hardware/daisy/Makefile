@@ -1,5 +1,6 @@
 TARGET = thumbv7em-none-eabihf
-BENCH_CONTROL_DIVISOR ?= 1
+# Empty: each model's production divisor (firmware/src/model.rs).
+BENCH_CONTROL_DIVISOR ?=
 HOST_TARGET := $(shell rustc -vV | sed -n 's/^host: //p')
 
 REPO_ROOT := $(abspath ../..)
@@ -16,7 +17,14 @@ FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-tra
 FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-variable,engine-analog-rev2
 
 # Micro 1 — 1 voice, full-rate DSP, Transistor Ladder
+# Probe for a 3-voice model at 48 kHz: Micro 4's 4-lane block without downsampling.
+FEATURES_micro-3-probe = fast-math,wide-4,voice-block-4,filter-ota-lite,engine-analog-rev2
 FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2
+
+# The same models on the cost-reduced oscillator copy (plans/osc-opt), for comparison
+FEATURES_micro-4-fast = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-fast
+FEATURES_micro-3-probe-fast = fast-math,wide-4,voice-block-4,filter-ota-lite,engine-analog-fast
+FEATURES_micro-1-fast = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-fast
 
 # Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
 FEATURES_pass-1 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,engine-analog-rev2
@@ -28,7 +36,7 @@ FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-throug
 # treats those as empty explicit rules and skips the pattern recipes.
 .PHONY: factory-banks-flash clean
 
-MODELS = micro-4 micro-4-ota micro-4-ladder micro-4-svf micro-1
+MODELS = micro-4 micro-4-ota micro-4-ladder micro-4-svf micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast
 PASS_MODELS = pass-1 pass-2 pass-4
 
 define model_rules

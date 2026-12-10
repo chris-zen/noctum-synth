@@ -17,7 +17,6 @@ use crate::{
 pub struct SynthMidiHandler<'a, const PATCH_CAPACITY: usize> {
     controls: &'a crate::audio::ControlQueue,
     performance: &'a crate::audio::PerformanceQueue,
-    pending_releases: &'a crate::pending_releases::PendingReleases,
     patches: embassy_sync::channel::Sender<
         'a,
         embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
@@ -36,8 +35,7 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
     pub fn new(
         controls: &'a crate::audio::ControlQueue,
         performance: &'a crate::audio::PerformanceQueue,
-        pending_releases: &'a crate::pending_releases::PendingReleases,
-        patches: embassy_sync::channel::Sender<
+            patches: embassy_sync::channel::Sender<
             'a,
             embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
             Patch,
@@ -50,7 +48,6 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         Self {
             controls,
             performance,
-            pending_releases,
             patches,
             indicator,
             storage,
@@ -69,7 +66,6 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         enqueue_command(
             self.controls,
             self.performance,
-            self.pending_releases,
             command,
         );
     }
@@ -137,9 +133,8 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
 
         let controls = self.controls;
         let performance = self.performance;
-        let pending_releases = self.pending_releases;
         message_to_controls(message, &mut self.decoder, |command| {
-            enqueue_command(controls, performance, pending_releases, command);
+            enqueue_command(controls, performance, command);
         });
 
         #[cfg(feature = "diagnostics")]
@@ -257,7 +252,6 @@ fn emit_sysex_error(cable: u8, length: usize, error: rev2::SysexError) {
 fn enqueue_command(
     controls: &crate::audio::ControlQueue,
     performance: &crate::audio::PerformanceQueue,
-    pending_releases: &crate::pending_releases::PendingReleases,
     command: ControlMessage,
 ) {
     let is_replaceable = matches!(
@@ -269,25 +263,17 @@ fn enqueue_command(
             | ControlMessage::SetSplitPoint(_)
             | ControlMessage::SetEditLayer(_)
     );
-    let result = if is_replaceable {
-        controls.try_send(command)
+    let accepted = if is_replaceable {
+        controls.try_send(command).is_ok()
     } else {
-        performance.try_send(command)
+        // A deferred release or pedal change still reaches the engine in order.
+        matches!(
+            performance.try_send(command),
+            Ok(crate::performance_queue::Admission::Queued)
+        )
     };
-
-    match result {
-        Ok(()) => {}
-        Err(embassy_sync::channel::TrySendError::Full(command)) => {
-            match command {
-                ControlMessage::NoteOn { note, velocity } if velocity <= 0.0 => {
-                    pending_releases.note_off(note)
-                }
-                ControlMessage::NoteOff { note } => pending_releases.note_off(note),
-                ControlMessage::AllNotesOff => pending_releases.all_notes_off(),
-                _ => {}
-            }
-            crate::diagnostics::emit(crate::diagnostics::Event::ControlQueueFull);
-        }
+    if !accepted {
+        crate::diagnostics::emit(crate::diagnostics::Event::ControlQueueFull);
     }
 }
 

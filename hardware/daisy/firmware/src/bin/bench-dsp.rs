@@ -4,7 +4,7 @@
 #![no_main]
 
 use core::hint::black_box;
-use cortex_m::peripheral::DWT;
+use cortex_m::peripheral::{DWT, SCB};
 use embassy_daisy::{Board, audio::BLOCK_LENGTH, sdram::Sdram};
 use {defmt_rtt as _, panic_probe as _};
 
@@ -47,7 +47,7 @@ fn main() -> ! {
     // instruction-cache effects (the layout-independent cost).
     let icache_off = matches!(option_env!("NOCTUM_BENCH_ICACHE"), Some("off"));
     defmt::info!(
-        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache={} dcache=false",
+        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache={}",
         benchmark_mode(),
         PROFILING_ENABLED,
         divisor,
@@ -76,6 +76,13 @@ fn main() -> ! {
         .sdram
         .init(&mut core.MPU, &mut core.SCB, &mut core.CPUID)
         .expect("SDRAM data/address-line test failed");
+    // The SDRAM bring-up installs the MPU regions and re-enables the D-cache,
+    // exactly as the firmware does, so report the state that is measured.
+    defmt::info!(
+        "DSP benchmark caches icache={} dcache={}",
+        SCB::icache_enabled(),
+        SCB::dcache_enabled()
+    );
 
     run_scenario(&mut sdram, "idle", |_| {});
     run_scenario(&mut sdram, "four-note-dual-oscillator-glide", |engine| {
@@ -512,10 +519,13 @@ fn measure_profiled(engine: &mut HardwareSynth) -> Snapshot {
 
 /// Compile-time environment input tracked by Cargo; no firmware parameter edits.
 fn control_divisor() -> u32 {
-    let divisor = option_env!("NOCTUM_BENCH_CONTROL_DIVISOR")
-        .unwrap_or("1")
-        .parse::<u32>()
-        .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer");
+    // Unset or empty: the model's production divisor.
+    let divisor = match option_env!("NOCTUM_BENCH_CONTROL_DIVISOR") {
+        None | Some("") => noctum_micro::model::CONTROL_DIVISOR,
+        Some(value) => value
+            .parse::<u32>()
+            .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer"),
+    };
     assert!(
         (1..=synth_core::MAX_CONTROL_DIVISOR).contains(&divisor),
         "NOCTUM_BENCH_CONTROL_DIVISOR is outside 1..=MAX_CONTROL_DIVISOR"
@@ -894,18 +904,19 @@ fn run_adaptive_block(
         engine.handle_control(command);
     }
     let extras_started = DWT::cycle_count();
-    let effective_budget = adaptive_budget.effective_budget();
+    let effective_budget = adaptive_budget
+        .effective_budget(extras_started.wrapping_sub(work_started), BLOCK_CYCLE_BUDGET);
     while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
         let Ok(command) = controls.try_receive() else {
             break;
         };
         engine.handle_control(command);
     }
-    let adaptive_spent = DWT::cycle_count().wrapping_sub(extras_started);
+    let render_started = DWT::cycle_count();
     engine.process_interleaved(output, 2);
-    let work_cycles = DWT::cycle_count().wrapping_sub(work_started);
-    adaptive_budget.observe_rendered_block(work_cycles, adaptive_spent, BLOCK_CYCLE_BUDGET);
-    work_cycles
+    let work_finished = DWT::cycle_count();
+    adaptive_budget.observe_render(work_finished.wrapping_sub(render_started));
+    work_finished.wrapping_sub(work_started)
 }
 
 fn configure_modulation_heavy(engine: &mut HardwareSynth) {

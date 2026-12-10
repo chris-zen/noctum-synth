@@ -79,15 +79,19 @@ cache disabled and prints `icache=false` in the banner. Use it for the
 layout-independent cost of the code: with the cache on, which cache sets the hot code
 maps to moves averages by about +-3 to 5 % between equivalent images.
 
-The divisor is a compile-time environment input tracked by Cargo; the default is
-1. Invalid values fail at startup. It applies to all scenarios, including stress
+The divisor is a compile-time environment input tracked by Cargo; unset or empty
+means the model's production default, `model::CONTROL_DIVISOR` (8 on Micro 4, 2 on
+Micro 1, as the firmware runs). Invalid values fail at startup. It applies to all scenarios, including stress
 cases. It is not a live firmware setting. Model defaults differ: Micro 4 uses
 half-rate DSP; Micro 1 uses full-rate DSP. Control rate is **internal DSP rate /
 divisor**, not necessarily output rate / divisor.
 
 The startup banner records build mode, actual compiled profiling state, output/DSP/
 control rates, voice capacity, frames, warmup/measured block counts, cycle budget,
-and cache configuration. Each raw result also records mode, divisor, voices, and
+and cache configuration. The cache state is printed after SDRAM bring-up
+(`DSP benchmark caches icache=… dcache=…`), because `sdram.init` installs the
+MPU regions and re-enables the D-cache just as the firmware does: both run with
+the D-cache on. Each raw result also records mode, divisor, voices, and
 scope. Normal cases use `scope=engine`; stress cases use
 `scope=controls_and_engine`. Voice count is a snapshot, not a guarantee that every
 voice remains active throughout a release tail.

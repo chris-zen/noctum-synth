@@ -125,6 +125,12 @@ impl<const PACKS: usize> VoicePool<PACKS> {
         }
     }
 
+    pub fn set_source_engine_now(&mut self, engine: crate::rev2::SourceEngineKind) {
+        for block in &mut self.blocks {
+            block.set_source_engine_now(engine);
+        }
+    }
+
     pub fn set_blep_method(&mut self, method: synth_core::dsp::BandlimitingMethod) {
         for block in &mut self.blocks {
             block.set_blep_method(method);

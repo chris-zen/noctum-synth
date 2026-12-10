@@ -55,6 +55,11 @@ impl ControlQueue {
                 .ok_or(embassy_sync::channel::TryReceiveError::Empty)
         })
     }
+    /// Free queue slots, for producers that wait instead of overflowing.
+    pub fn free(&self) -> usize {
+        self.queue
+            .lock(|queue| CONTROL_QUEUE_CAPACITY - queue.borrow().len())
+    }
 }
 
 fn uses_edit_target(command: &ControlMessage) -> bool {

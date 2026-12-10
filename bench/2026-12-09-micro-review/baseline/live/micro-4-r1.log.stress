@@ -1,0 +1,15 @@
+FAILED thread 'main' (51541675) panicked at synth-capture/src/bin/micro-stress.rs:75:28:
+no MIDI output containing `Noctum`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED thread 'main' (51541840) panicked at synth-capture/src/bin/micro-stress.rs:75:28:
+no MIDI output containing `Noctum`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED thread 'main' (51541955) panicked at synth-capture/src/bin/micro-stress.rs:75:28:
+no MIDI output containing `Noctum`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED thread 'main' (51542087) panicked at synth-capture/src/bin/micro-stress.rs:75:28:
+no MIDI output containing `Noctum`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+FAILED thread 'main' (51542199) panicked at synth-capture/src/bin/micro-stress.rs:75:28:
+no MIDI output containing `Noctum`
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace

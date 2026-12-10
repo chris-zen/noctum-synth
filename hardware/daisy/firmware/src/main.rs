@@ -12,9 +12,8 @@ use synth_core::midi::clock::MidiClockMode;
 use noctum_micro::{
     audio::{self, ControlQueue, HardwareSynth, PatchQueue, PerformanceQueue},
     diagnostics, fatal, indicator, midi,
-    model::{FILTER_OVERSAMPLING, FILTER_TYPE},
-    pending_releases::PendingReleases,
-    program, usb_audio,
+    model::{CONTROL_DIVISOR, FILTER_OVERSAMPLING, FILTER_TYPE},
+    program, stack, usb_audio,
 };
 
 const SAMPLE_RATE_HZ: f32 = usb_audio::SAMPLE_RATE_HZ as f32;
@@ -26,7 +25,6 @@ const FIRMWARE_MIDI_CLOCK_MODE: MidiClockMode = MidiClockMode::Off;
 static ENGINE: StaticCell<HardwareSynth> = StaticCell::new();
 static CONTROLS: ControlQueue = ControlQueue::new();
 static PERFORMANCE: PerformanceQueue = PerformanceQueue::new();
-static PENDING_RELEASES: PendingReleases = PendingReleases::new();
 static PATCHES: PatchQueue = Channel::new();
 static PROGRAM_REQUESTS: program::ProgramStorageQueue = Channel::new();
 static INDICATOR: indicator::Indicator = indicator::Indicator::new();
@@ -34,6 +32,7 @@ static USB_AUDIO: usb_audio::UsbAudioBuffer = usb_audio::UsbAudioBuffer::new();
 
 #[embassy_executor::main]
 async fn main(spawner: embassy_executor::Spawner) {
+    stack::paint();
     defmt::info!("initializing Daisy Seed 1.1");
 
     diagnostics::init();
@@ -53,7 +52,6 @@ async fn main(spawner: embassy_executor::Spawner) {
         Ok(parts) => parts,
         Err(_) => fatal("Daisy board already initialized"),
     };
-    let (program_store, initial_patch, last_bank) = program::init(parts.qspi);
     let mut sdram = match parts
         .sdram
         .init(&mut core.MPU, &mut core.SCB, &mut core.CPUID)
@@ -69,18 +67,7 @@ async fn main(spawner: embassy_executor::Spawner) {
         "initialized SDRAM; reserved {} effect samples",
         EFFECTS_SAMPLES
     );
-
-    let mut engine = match HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, effects_memory) {
-        Ok(engine) => engine,
-        Err(_) => fatal("invalid synth effects-memory layout"),
-    };
-    engine.set_filter_type(FILTER_TYPE);
-    engine.set_filter_oversampling(FILTER_OVERSAMPLING);
-    engine.set_midi_clock_mode(FIRMWARE_MIDI_CLOCK_MODE);
-    engine.apply_patch(&initial_patch);
-    let Some(engine) = ENGINE.try_init_with(|| engine) else {
-        fatal("synth engine already initialized");
-    };
+    let (program_store, last_bank, engine) = bring_up_engine(parts.qspi, effects_memory);
 
     let pwm_channels = PwmChannels::new(parts.tim3, PwmFrequency::khz(1));
     let status_led = parts.user_led_pin.into_pwm_led(pwm_channels.ch2);
@@ -109,7 +96,6 @@ async fn main(spawner: embassy_executor::Spawner) {
         engine,
         &CONTROLS,
         &PERFORMANCE,
-        &PENDING_RELEASES,
         &PATCHES,
         indicator_tx,
         &USB_AUDIO,
@@ -123,7 +109,6 @@ async fn main(spawner: embassy_executor::Spawner) {
         parts.usb,
         &CONTROLS,
         &PERFORMANCE,
-        &PENDING_RELEASES,
         &PATCHES,
         &PROGRAM_REQUESTS,
         last_bank,
@@ -135,5 +120,52 @@ async fn main(spawner: embassy_executor::Spawner) {
         defmt::error!("USB MIDI/audio task unavailable; DAC remains active");
     }
 
+    defmt::info!(
+        "initialized; stack peak={} of {} bytes",
+        stack::peak_bytes(),
+        stack::size_bytes()
+    );
+    #[cfg(feature = "diagnostics")]
+    loop {
+        embassy_time::Timer::after_secs(10).await;
+        defmt::info!(
+            "stack peak={} of {} bytes",
+            stack::peak_bytes(),
+            stack::size_bytes()
+        );
+    }
+    #[cfg(not(feature = "diagnostics"))]
     core::future::pending().await
+}
+
+/// Opens program storage and builds the engine in its static.
+///
+/// A plain function, not part of the async `main`: the async body keeps every
+/// local in its statically allocated future, and the engine and a whole `Patch`
+/// would then occupy DTCM for good. Here they are stack temporaries, and the
+/// engine is configured where it lives instead of being copied there.
+#[inline(never)]
+fn bring_up_engine(
+    qspi: embassy_daisy::qspi::QspiFlashResources,
+    effects_memory: &'static mut [f32],
+) -> (
+    program::store::ProgramStore<embassy_daisy::qspi::QspiFlash>,
+    u8,
+    &'static mut HardwareSynth,
+) {
+    let (program_store, initial_patch, last_bank) = program::init(qspi);
+    let Some(engine) = ENGINE.try_init_with(|| {
+        match HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, effects_memory) {
+            Ok(engine) => engine,
+            Err(_) => fatal("invalid synth effects-memory layout"),
+        }
+    }) else {
+        fatal("synth engine already initialized");
+    };
+    engine.set_filter_type(FILTER_TYPE);
+    engine.set_filter_oversampling(FILTER_OVERSAMPLING);
+    engine.set_midi_clock_mode(FIRMWARE_MIDI_CLOCK_MODE);
+    engine.set_control_divisor(CONTROL_DIVISOR);
+    engine.apply_patch(&initial_patch);
+    (program_store, last_bank, engine)
 }
