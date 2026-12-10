@@ -537,19 +537,6 @@ fn round_to_usize(value: f32) -> usize {
     value.round().max(0.0) as usize
 }
 
-pub fn param_toggle(
-    ui: &mut egui::Ui,
-    label: &str,
-    value: &mut bool,
-    param: ParamId,
-    engine: &SynthEngineControl,
-) {
-    if framed_selectable(ui, *value, label).clicked() {
-        *value = !*value;
-        engine.set_param(param, if *value { 1.0 } else { 0.0 });
-    }
-}
-
 pub fn param_toggle_sized(
     ui: &mut egui::Ui,
     size: egui::Vec2,

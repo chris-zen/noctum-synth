@@ -6,6 +6,7 @@ use crate::{engine::SynthEngineControl, ui::widgets::KNOB_SIZE};
 
 pub(crate) const CONTROL_CELL_W: f32 = 46.0;
 pub(crate) const CONTROL_CELL_H: f32 = 64.0;
+pub(crate) const CONTROL_GAP: f32 = 12.0;
 
 #[derive(Clone, Copy)]
 pub(crate) enum ModulePanelPart {
@@ -65,15 +66,9 @@ pub(crate) fn module_panel_with_header(
             add(ModulePanelPart::Contents, ui);
 
             if min_height > 0.0 {
-                let used = ui.cursor().top() - y0;
-                let pad = (min_height - used - top_margin - bottom_margin - stroke).max(0.0);
-                if pad > 0.0 {
-                    ui.allocate_exact_size(
-                        egui::vec2(ui.available_width().max(0.0), pad),
-                        egui::Sense::hover(),
-                    );
-                    pad_added = pad;
-                }
+                let bottom = y0 + min_height - top_margin - bottom_margin - stroke;
+                pad_added = (bottom - ui.min_rect().bottom()).max(0.0);
+                ui.expand_to_include_y(bottom);
             }
         })
         .response;
@@ -87,19 +82,63 @@ pub(crate) fn equal_height_columns(
     n: usize,
     add_contents: impl FnOnce(&mut [egui::Ui], f32) -> f32,
 ) {
+    equal_height(ui, id, |ui, min_height| {
+        ui.columns(n, |columns| add_contents(columns, min_height))
+    });
+}
+
+/// Like [`equal_height_columns`], for panels that set their own widths.
+pub(crate) fn equal_height_row(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash,
+    add_contents: impl FnOnce(&mut egui::Ui, f32) -> f32,
+) {
+    equal_height(ui, id, |ui, min_height| {
+        ui.horizontal_top(|ui| add_contents(ui, min_height)).inner
+    });
+}
+
+/// Gives the panels the height the tallest one needed in the previous frame.
+fn equal_height(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash,
+    add_contents: impl FnOnce(&mut egui::Ui, f32) -> f32,
+) {
     let row_id = ui.id().with(("equal_height_row", id));
     let target_height = ui
         .ctx()
         .memory(|mem| mem.data.get_temp::<f32>(row_id))
         .unwrap_or(0.0);
 
-    let mut measured_height = 0.0_f32;
-    ui.columns(n, |columns| {
-        measured_height = add_contents(columns, target_height);
-    });
+    let measured_height = add_contents(ui, target_height);
 
     ui.ctx()
         .memory_mut(|mem| mem.data.insert_temp(row_id, measured_height.ceil()));
+}
+
+pub(crate) fn module_panel_with_width(
+    ui: &mut egui::Ui,
+    width: f32,
+    title: &str,
+    min_height: f32,
+    add_contents: impl FnOnce(&mut egui::Ui),
+) -> f32 {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, 0.0),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_min_width(width);
+            let mut add_contents = Some(add_contents);
+            module_panel_with_header(ui, title, min_height, |part, ui| {
+                if matches!(part, ModulePanelPart::Contents)
+                    && let Some(add) = add_contents.take()
+                {
+                    add(ui);
+                }
+            })
+        },
+    )
+    .inner
 }
 
 pub(crate) fn fixed_panel_scroll(
@@ -121,6 +160,27 @@ pub(crate) fn fixed_panel_scroll(
             ui.set_min_width(min_width);
             add_contents(ui);
         });
+}
+
+/// Two rows of controls, or the same two side by side when `single_row`.
+pub(crate) fn control_rows(
+    ui: &mut egui::Ui,
+    single_row: bool,
+    mut add_row: impl FnMut(&mut egui::Ui, usize),
+) {
+    let layout = if single_row {
+        egui::Layout::left_to_right(egui::Align::Min)
+    } else {
+        egui::Layout::top_down(egui::Align::Min)
+    };
+    ui.with_layout(layout, |ui| {
+        ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+        ui.horizontal(|ui| add_row(ui, 0));
+        if !single_row {
+            ui.add_space(6.0);
+        }
+        ui.horizontal(|ui| add_row(ui, 1));
+    });
 }
 
 pub(crate) fn control_cell(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
