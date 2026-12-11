@@ -315,3 +315,11 @@ Choosing a delay:
   judging the width of the patch.
 - **Spectrogram.** Bright horizontal lines are partials. Vertical edges are
   onsets, and a sweeping band is filter movement.
+
+## Matching a recording
+
+- Check the notes first (`transcribe`); a wrong note costs more score than any parameter. A slow-attack sound can look like two notes.
+- Work in a buffer and `compare` with `source` set to it. Scores compare only against the same reference and only over the notes compared: read `transcription.left_out`.
+- Change a few related parameters per attempt, then `list_attempts` with `between` to see whether attack, centroid, upper harmonics and crest moved toward the reference.
+- Fix timing and envelope shape before brightness, and brightness before small harmonic differences.
+- Ask the user to listen (`apply_buffer`, or `list_attempts` with `listen`) before the last tweaks; the numbers do not hear.

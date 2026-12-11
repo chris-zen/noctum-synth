@@ -178,6 +178,31 @@ saved over MCP since the app started.
 | `all_notes_off` | none | Silences every note. |
 | `render_preview` | `source?`, `notes?`, `use_sequencer?`, `duration_s?`, `spectrogram?`, `save_wav?` | Offline render with measurements and a spectrogram (see below). |
 
+### Matching a recording
+
+These tools reproduce a recorded sound. The sound must play alone: one note, a
+stem or a solo line. Chords and full mixes give unreliable notes. Nothing here
+changes the live synth.
+
+| Tool | Arguments | Purpose |
+|---|---|---|
+| `load_reference` | `path`, `start?`, `end?` | Loads part of a WAV file (at most 30 s) and listens to it. A bare name is looked up in the app's `references` folder. Returns its notes, tempo and tuning. |
+| `transcribe` | `reference?`, `notes?` | The reference's notes: pitch, start, held length, level, confidence. Notes the transcription doubts carry a `doubtful` reason. Pass `notes` to correct them; later comparisons play the corrected notes. |
+| `describe_audio` | `reference?`, `note?`, `sections?`, `spectrogram?` | One note in numbers: envelope, pitch, harmonics over time, spectrum, brightness. |
+| `compare` | `reference?`, `source?`, `label?`, `velocity?`, `spectrogram?`, `include_notes?`, `leave_out_notes?`, `min_confidence?`, `all_notes?` | Plays the reference's notes on a patch or [buffer](#buffers) offline and compares. Returns a score 0-100, a distance per aspect and up to five differences with controls to try. |
+| `list_attempts` | `reference?`, `between?`, `listen?` | The attempts and their scores. With `between: [a, b]`: the parameters that differ, and how attack time, spectral centroid, upper-harmonic share and crest factor moved, each marked toward or away from the reference. With `listen`, also writes the reference and both attempts as WAV files in `references/compare/`, at the reference's loudness, with the raw peak and RMS of each. Only the newest eight attempts keep their audio. |
+| `apply_attempt` | `attempt` | Loads an attempt's patch into the live synth. |
+
+`compare` leaves out notes the transcription doubts: more than 19 semitones
+from the line's median, pitch confidence below 0.7, or shorter than 60 ms. The
+note before a left-out one keeps sounding through its time. The reply's
+`transcription` block lists what was left out and why, so the score is read as
+covering the notes compared. `include_notes` and `leave_out_notes` take indices
+or ranges such as `"3-5"`, `min_confidence` replaces the 0.7 limit and
+`all_notes` compares everything. Notes you pass to `transcribe` are never doubted.
+
+The `match_sound` prompt walks a client through this.
+
 ## Resources and prompts
 
 | Resource | Content |
@@ -192,6 +217,7 @@ saved over MCP since the app started.
 | `design_sound` | `brief`, `patch_name?` | Design a sound from a description, checking it with renders. |
 | `design_sequence` | `description`, `patch_name?` | Write a polyphonic sequence. |
 | `design_arpeggio` | `description?` | Create an arpeggio for the current patch. |
+| `match_sound` | `file`, `start?`, `end?` | Reproduce a recorded sound, comparing renders with it. |
 
 The server also sends instructions at connection time with the suggested
 workflow and the points that are easiest to get wrong.

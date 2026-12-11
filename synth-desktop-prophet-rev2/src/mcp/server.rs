@@ -84,10 +84,11 @@ new_patch write to disk.
 Workflow: describe_synth once (parameters plus `semantics`: units, depth scales, effects, \
 sequencers; read it before setting values). For each round of work new_buffer, then edit it with \
 the buffer argument (set_params in batches) and check it with render_preview (source = the buffer \
-id); apply_buffer when it is ready, save_patch when the user is happy.
+id); apply_buffer when it is ready, save_patch when the user is happy. To match a recording: \
+load_reference, transcribe, compare.
 
-Notes are MIDI numbers or names with C3 = middle C = MIDI 60 (one octave below the C4 = 60 \
-convention; pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer \
+Notes are MIDI numbers or names with C3 = middle C = MIDI 60 (an octave below C4 = 60; \
+pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer \
 selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design.";
 
 /// Binds the port now (so errors reach Settings) and serves the tools on a
@@ -1265,6 +1266,32 @@ const PROMPTS: &[PromptTemplate] = &[
             Set parameters in batches, then call render_preview with notes that suit the role and compare the \
             measurements with the brief; iterate until they match. Finally play_note so I can hear it, and save it \
             if a patch name was given.",
+    },
+    PromptTemplate {
+        name: "match_sound",
+        description: "Reproduce a recorded sound on the synth, comparing renders with the recording",
+        arguments: &[
+            (
+                "file",
+                "WAV file of a sound playing alone (a note, a stem or a solo line)",
+                true,
+            ),
+            (
+                "start",
+                "Where the part begins, seconds or 1:23 (optional)",
+                false,
+            ),
+            ("end", "Where it ends (optional)", false),
+        ],
+        template: "Reproduce the sound in {file} on the Noctum synth (part from {start} to {end}, if given).\n\n\
+            Read synth://guide/semantics and synth://guide/sound-design first. load_reference the part, then read its \
+            notes with transcribe: correct any that are wrong by passing notes, and ask me if the line is not clear. \
+            Work in a buffer: new_buffer (scope tone), set_params in batches, then compare with source set to the \
+            buffer, and follow the differences it lists. The score only means something against the same reference, \
+            and covers only the notes compared; read transcription.left_out. Use list_attempts with between to see \
+            which way a change moved the sound, and describe_audio when a number needs a closer look. \
+            When the score stops improving, apply_buffer so I can play it, and list_attempts with listen: true if I \
+            want to hear the reference beside the attempt. save_patch only when I am happy.",
     },
     PromptTemplate {
         name: "design_sequence",

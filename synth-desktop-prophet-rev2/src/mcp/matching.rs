@@ -252,7 +252,7 @@ impl NoctumTools {
 
     #[tool(
         name = "compare",
-        description = "Plays the reference's notes on a patch, offline, and compares the result with the reference: a score 0-100 (only meaningful against the same reference), a distance per aspect (1 = clearly audible), and up to five differences, each with controls to try. Records the attempt. The live synth and what the user hears do not change."
+        description = "Plays the reference's notes on a patch, offline, and compares the result with the reference: a score 0-100 (only meaningful against the same reference), a distance per aspect (1 = clearly audible), and up to five differences, each with controls to try. Notes the transcription doubts (too short, far from the rest of the line, unclear pitch) are left out and listed under transcription; include_notes or all_notes brings them back. Records the attempt. The live synth and what the user hears do not change."
     )]
     async fn compare_patch(
         &self,
@@ -273,7 +273,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "The attempts made at a reference with their scores, or with between: [a, b], which parameters and distances differ between two of them."
+        description = "The attempts made at a reference with their scores, or with between: [a, b], which parameters and distances differ between two of them and how attack, centroid, upper harmonics and crest factor moved, toward the reference or away; with listen: true it also writes the reference and both attempts as WAV files at one loudness for the user to open."
     )]
     async fn list_attempts(
         &self,
@@ -1037,6 +1037,98 @@ mod tests {
 
     fn choice(args: CompareArgs, reference: &Reference) -> NoteChoice {
         NoteChoice::new(&args, reference).unwrap()
+    }
+
+    /// A patch compared with the transcription of its own render should score high.
+    #[test]
+    fn a_render_matches_the_render_of_its_own_transcription() {
+        use synth_core::{
+            MeasuredBankId,
+            dsp::{BandlimitingMethod, FilterOversampling, FilterType},
+        };
+        use synth_prophet::rev2::{
+            EnvId, EnvParam, LayerId, ParamId, Patch, ReverbAlgorithm, SourceEngineKind,
+        };
+
+        use crate::mcp::{
+            bridge::RenderSnapshot,
+            render::{RenderNote, RenderRequest, render},
+        };
+
+        let (score, heard, wanted) = std::thread::Builder::new()
+            .stack_size(32 << 20)
+            .spawn(|| {
+                let mut patch = Patch::default();
+                patch
+                    .layer_a
+                    .set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 0.15);
+                let snapshot = RenderSnapshot {
+                    reverb_algorithm: ReverbAlgorithm::default(),
+                    patch,
+                    name: "own".into(),
+                    edit_layer: LayerId::A,
+                    filter_type: FilterType::default(),
+                    filter_oversampling: FilterOversampling::Auto,
+                    source_engine: SourceEngineKind::default_engine(),
+                    blep_method: BandlimitingMethod::ALL[0],
+                    measured_bank: MeasuredBankId::ALL[0].1,
+                    sample_rate: 48_000,
+                };
+                let played = [
+                    (36u8, 0.0f32, 0.4f32),
+                    (38, 0.6, 0.4),
+                    (41, 1.2, 0.4),
+                    (36, 1.8, 0.2),
+                ];
+                let request = RenderRequest {
+                    notes: played
+                        .iter()
+                        .map(|&(note, start_s, length_s)| RenderNote {
+                            note,
+                            velocity: 0.8,
+                            start_s,
+                            length_s,
+                        })
+                        .collect(),
+                    duration_s: 2.6,
+                    run_sequencer: false,
+                };
+                let rendered = render(&snapshot, &request).unwrap();
+                let audio = Audio::stereo_from(48_000, rendered.left, rendered.right);
+                let heard = synth_analysis::transcribe::transcribe(&audio);
+                let reference = Reference {
+                    id: "ref1".into(),
+                    path: PathBuf::from("own.wav"),
+                    region: Region {
+                        start_s: 0.0,
+                        end_s: 2.6,
+                    },
+                    audio: Arc::new(audio.clone()),
+                    notes: heard.notes.clone(),
+                    heard: Arc::new(heard.clone()),
+                    corrected: false,
+                };
+                let plan = Playback::new(
+                    &reference,
+                    10.0,
+                    100,
+                    &choice(CompareArgs::default(), &reference),
+                )
+                .unwrap();
+                let again = render(&snapshot, &plan.request).unwrap();
+                let judged =
+                    super::judge(&audio, &plan, again, reference.heard.tuning_cents, false);
+                (judged.comparison.score, heard.notes, plan.wanted)
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        // A slow swell into each note is one note, not two.
+        let pitches: Vec<u8> = heard.iter().map(|note| note.midi.round() as u8).collect();
+        assert_eq!(pitches, [36, 38, 41, 36], "{heard:?}");
+        assert_eq!(wanted.len(), 4);
+        // The last, short note is still held a little too long (its release is read as sustain).
+        assert!(score >= 93.0, "{score}");
     }
 
     #[test]

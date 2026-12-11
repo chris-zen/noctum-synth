@@ -25,6 +25,11 @@ const MIN_SILENCE_S: f32 = 0.02;
 const MIN_NOTE_S: f32 = 0.04;
 /// A re-attack rises this much over the level just before it.
 const REATTACK_DB: f32 = 4.0;
+/// ...and follows a dip: an attack that is still swelling in is one note. Levels are
+/// smoothed over `DIP_SMOOTH_S` first, so the ripple of a low pitch is not a dip.
+const REATTACK_DIP_DB: f32 = 1.5;
+const DIP_SMOOTH_S: f32 = 0.03;
+const DIP_LOOKBACK_S: f32 = 0.25;
 /// A new pitch must last this long to be a new note.
 const MIN_PITCH_RUN_S: f32 = 0.07;
 /// Window and hop of the pitch track used to find legato note changes.
@@ -216,8 +221,29 @@ fn splits(
     let margin = index(MIN_NOTE_S);
     let before = index(0.03);
     let after = index(0.025);
+    let smooth = smoothed(levels, index(DIP_SMOOTH_S));
+    let lookback = index(DIP_LOOKBACK_S);
     let reattacks = onsets.iter().map(|onset| index(*onset)).filter(|&at| {
         if at <= first + margin || at + margin >= last {
+            return false;
+        }
+        // The deepest point just before the onset, and how far the level fell to get there.
+        let from = at - before.min(at);
+        let (trough, dip_low) = smooth[from..=at].iter().copied().enumerate().fold(
+            (0, f32::MAX),
+            |best, (offset, level)| {
+                if level < best.1 {
+                    (offset, level)
+                } else {
+                    best
+                }
+            },
+        );
+        let recent_high = smooth[first.max(at.saturating_sub(lookback))..=from + trough]
+            .iter()
+            .copied()
+            .fold(f32::MIN, f32::max);
+        if recent_high - dip_low < REATTACK_DIP_DB {
             return false;
         }
         let low = levels[at - before.min(at)..=at]
@@ -247,6 +273,17 @@ fn splits(
     splits.sort_unstable();
     splits.dedup_by(|next, kept| *next - *kept < margin);
     splits
+}
+
+/// `levels` averaged over `width` points around each.
+fn smoothed(levels: &[f32], width: usize) -> Vec<f32> {
+    let half = width / 2;
+    (0..levels.len())
+        .map(|at| {
+            let span = &levels[at.saturating_sub(half)..(at + half + 1).min(levels.len())];
+            span.iter().sum::<f32>() / span.len() as f32
+        })
+        .collect()
 }
 
 /// Where the sound of a region that starts at level index `first` begins.
