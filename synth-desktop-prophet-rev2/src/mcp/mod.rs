@@ -12,6 +12,7 @@ pub mod hints;
 pub mod matching;
 pub mod params;
 pub mod render;
+pub mod schema;
 pub mod semantics;
 pub mod sequence;
 pub mod server;

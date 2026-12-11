@@ -34,6 +34,7 @@ use synth_desktop_core::mcp::{
 use crate::mcp::{
     bridge::{LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand},
     matching::Matching,
+    schema::{NoteSchema, ParamValueSchema, SlotSchema},
     params::{
         catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params, parse_route,
     },
@@ -66,39 +67,20 @@ const START_HERE: &str = "Read `semantics` before setting values: it gives the u
     groups to get it. The same rules as text are in synth://guide/semantics; recipes are in \
     synth://guide/sound-design.";
 
-/// Server instructions sent to clients at initialization.
+/// Server instructions sent to clients at initialization. Some clients repeat
+/// them in every tool entry, so they stay short; the rules live in
+/// `describe_synth` (`semantics`) and `synth://guide/semantics`.
 const INSTRUCTIONS: &str = "\
 Noctum is a Prophet Rev2-style two-layer virtual analog synth running live on the user's computer. \
-These tools edit the patch the user hears; the app's knobs move as you change them, and nothing is \
-saved until you call save_patch (new_patch also writes a file at once).
+These tools edit the patch the user hears. Only save_patch and new_patch write to disk.
 
-Workflow for a sound-design request:
-1. describe_synth once: parameter keys, ranges and choices, plus `semantics`, the rules for units, \
-depth scales, LFOs, effects and sequencers. Read semantics before setting values.
-2. get_patch to see the starting point; init_patch or new_patch for a design from scratch.
-3. set_params in batches; values may be numbers, booleans, or choice labels. Replies show the values \
-actually stored (clamped to range).
-4. render_preview to hear the result as numbers and a spectrogram, adjust, repeat.
-5. save_patch when the user is happy (or when they named the patch).
-Resources: synth://guide/semantics has the rules as text; synth://guide/sound-design has recipes and \
-how to read renders.
+Workflow: describe_synth once (parameters plus `semantics`: units, depth scales, effects, \
+sequencers; read it before setting values), get_patch, set_params in batches, render_preview to \
+check the result as numbers and a spectrogram, save_patch when the user is happy.
 
-Easy to get wrong:
-- lfoN_depth is not a percentage. Filter-cutoff modulation is in semitones, 127 at full depth, so \
-0.1 moves the cutoff 12.7 semitones.
-- effect_clock_sync only affects the three delays.
-- Sequencer notes do not glide.
-- The init patch has oscillator 2 off and osc_mix at 0.
-- hard_sync resets oscillator 1 from oscillator 2 and needs osc2_enabled.
-
-Conventions: notes are MIDI numbers or names with C3 = middle C = MIDI 60, as on the Prophet keyboard. \
-This is one octave below the C4 = 60 convention, so pass numbers if unsure. Only the app's sequencer \
-grid shows that note as C5, because it numbers octaves from C0 = MIDI 0 like the Rev2 sequencer; still \
-call middle C C3 when talking to the user. Layer arguments are \"A\", \"B\", or omitted for the layer \
-selected in the app; without one, init_patch resets the whole program and get_patch and \
-sequencer_transport cover every audible layer. \
-The arpeggiator is bypassed while the polyphonic sequencer runs. Sequence pitches are relative to \
-key 60: holding C3 plays them as written. The gated sequencer only advances while a key is held.";
+Notes are MIDI numbers or names with C3 = middle C = MIDI 60 (one octave below the C4 = 60 \
+convention; pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer \
+selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design.";
 
 /// Binds the port now (so errors reach Settings) and serves the tools on a
 /// background thread.
@@ -160,6 +142,7 @@ pub struct SetParamsArgs {
     #[serde(default)]
     pub layer: Option<String>,
     /// Parameter key to value, e.g. {"filter_cutoff": 900, "osc1_waveform": "Saw", "glide_enabled": true}.
+    #[schemars(with = "std::collections::BTreeMap<String, ParamValueSchema>")]
     pub params: Map<String, Value>,
 }
 
@@ -170,6 +153,7 @@ pub struct LayerSetupArgs {
     pub mode: Option<String>,
     /// Split point note (name or MIDI number); layer A plays below it, B from it up.
     #[serde(default)]
+    #[schemars(with = "Option<NoteSchema>")]
     pub split_point: Option<Value>,
     /// Layer selected for editing in the app: "A" or "B".
     #[serde(default)]
@@ -239,6 +223,7 @@ pub struct SetModulationArgs {
     #[serde(default)]
     pub layer: Option<String>,
     /// Free slot 1-8, or a dedicated source: "mod_wheel", "pressure", "breath", "velocity", "footswitch".
+    #[schemars(with = "SlotSchema")]
     pub slot: Value,
     /// Source name as listed by describe_synth (ignored for dedicated slots). "Noise" and
     /// "Audio Out" always produce zero.
@@ -257,6 +242,7 @@ pub struct ClearModulationArgs {
     #[serde(default)]
     pub layer: Option<String>,
     /// Slot 1-8 or a dedicated source name.
+    #[schemars(with = "SlotSchema")]
     pub slot: Value,
 }
 
@@ -337,7 +323,8 @@ pub struct TransportArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct PlayNoteArgs {
-    /// Notes to play together: names (C3 = middle C) or MIDI numbers.
+    /// Notes to play together: MIDI numbers (60 = middle C) or names (C3 = middle C).
+    #[schemars(with = "Vec<NoteSchema>")]
     pub notes: Vec<Value>,
     /// Velocity 1-127 (default 100).
     #[serde(default)]
@@ -349,7 +336,8 @@ pub struct PlayNoteArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct RenderNoteArgs {
-    /// Note name (C3 = middle C) or MIDI number.
+    /// MIDI number (60 = middle C) or note name (C3 = middle C).
+    #[schemars(with = "NoteSchema")]
     pub note: Value,
     /// Velocity 1-127 (default 100).
     #[serde(default)]
@@ -445,12 +433,13 @@ impl NoctumTools {
                 .collect::<Vec<_>>()
         );
         report["sequencer_running"] = json!(request.run_sequencer);
-        let text = serde_json::to_string_pretty(&report).unwrap_or_else(|_| report.to_string());
-        let mut content = vec![ContentBlock::text(text)];
+        let mut result = json_result(&report);
         if let Some(png) = image {
-            content.push(ContentBlock::image(base64(&png), "image/png"));
+            result
+                .content
+                .push(ContentBlock::image(base64(&png), "image/png"));
         }
-        Ok(CallToolResult::success(content))
+        Ok(result)
     }
 
     #[tool(
@@ -1247,8 +1236,12 @@ fn reply(result: Result<Value, String>) -> CallToolResult {
 }
 
 pub(crate) fn json_result(value: &Value) -> CallToolResult {
-    let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
-    CallToolResult::success(vec![ContentBlock::text(text)])
+    if value.is_object() {
+        // Clients that read structuredContent get the object; the others get the same as text.
+        CallToolResult::structured(value.clone())
+    } else {
+        CallToolResult::success(vec![ContentBlock::text(value.to_string())])
+    }
 }
 
 pub(crate) fn error_result(message: impl Into<String>) -> CallToolResult {
@@ -1356,6 +1349,31 @@ mod tests {
                 "{expected} missing from {names:?}"
             );
         }
+
+        // No argument may be left without a type: clients guess one (a note list
+        // was once declared as strings).
+        for tool in tools["result"]["tools"].as_array().unwrap() {
+            let schema = tool["inputSchema"].to_string();
+            let untyped = schema.contains("\":true") || schema.contains("\"items\":{}");
+            assert!(!untyped, "{} has an untyped argument: {schema}", tool["name"]);
+        }
+        let play = tools["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "play_note")
+            .unwrap();
+        let notes = play["inputSchema"]["$defs"]["NoteSchema"].to_string();
+        assert!(
+            play["inputSchema"]["properties"]["notes"]["items"]["$ref"]
+                .as_str()
+                .unwrap()
+                .ends_with("NoteSchema")
+        );
+        assert!(
+            notes.contains("integer") && notes.contains("string"),
+            "play_note notes: {notes}"
+        );
 
         let (_, guide) = post(
             port,
@@ -1602,22 +1620,23 @@ mod tests {
     }
 
     #[test]
-    fn the_instructions_point_at_semantics_and_the_common_traps() {
+    fn the_instructions_are_short_and_point_at_semantics() {
         for phrase in [
             "semantics",
             "synth://guide/semantics",
-            "not a percentage",
-            "only affects the three delays",
-            "Sequencer notes do not glide",
-            "oscillator 2 off",
             "C3 = middle C = MIDI 60",
-            "shows that note as C5",
+            "new_patch",
         ] {
             assert!(
                 INSTRUCTIONS.contains(phrase),
                 "instructions lack {phrase:?}"
             );
         }
+        assert!(
+            INSTRUCTIONS.len() < 900,
+            "{} characters: clients may repeat them in every tool entry",
+            INSTRUCTIONS.len()
+        );
     }
 
     #[test]

@@ -35,6 +35,7 @@ use synth_prophet::rev2::LayerId;
 use crate::mcp::{
     bridge::{McpOp, PatchSource, RenderSnapshot},
     hints::hints,
+    schema::{NoteSchema, TimeSchema},
     params::{layer_params, modulation_routes},
     render::{RenderNote, RenderRequest, render_async},
     server::{NoctumTools, error_result, json_result},
@@ -94,15 +95,18 @@ pub struct LoadReferenceArgs {
     pub path: String,
     /// Where the part starts: seconds (83.5) or "1:23". Omit for the beginning.
     #[serde(default)]
+    #[schemars(with = "Option<TimeSchema>")]
     pub start: Option<Value>,
     /// Where it ends. Omit for 8 seconds after the start; at most 30 seconds.
     #[serde(default)]
+    #[schemars(with = "Option<TimeSchema>")]
     pub end: Option<Value>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct NoteInput {
-    /// Note name (C3 = middle C) or MIDI number.
+    /// MIDI number (60 = middle C) or note name (C3 = middle C).
+    #[schemars(with = "NoteSchema")]
     pub note: Value,
     /// Seconds from the start of the reference; omit to follow the previous note.
     #[serde(default)]
