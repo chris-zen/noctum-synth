@@ -8,6 +8,7 @@
 
 pub mod bridge;
 pub mod dispatch;
+pub mod hints;
 pub mod matching;
 pub mod params;
 pub mod render;

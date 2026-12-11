@@ -63,6 +63,11 @@ pub fn handle(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String> {
         McpOp::InitPatch { layer } => init_patch(ctx, layer),
         McpOp::ListPatches { filter } => list_patches(ctx, filter.as_deref()),
         McpOp::LoadPatch { name } => load_patch(ctx, &name)?,
+        McpOp::ApplyPatch {
+            patch,
+            edit_layer,
+            filter_type,
+        } => apply_patch(ctx, *patch, edit_layer, filter_type),
         McpOp::NewPatch { name, from_current } => new_patch(ctx, &name, from_current)?,
         McpOp::SavePatch { name, overwrite } => save_patch(ctx, name.as_deref(), overwrite)?,
         McpOp::SetModulation {
@@ -236,6 +241,22 @@ fn load_patch(ctx: &mut McpContext<'_>, name: &str) -> Result<Value, String> {
         .load_program_respecting_mute(ctx.patch, ctx.muted);
     ctx.patch_mgr.set_loaded_patch(&file_name, ctx.patch);
     Ok(patch_summary(ctx))
+}
+
+/// The patch stays unsaved, under whatever name was loaded before.
+fn apply_patch(
+    ctx: &mut McpContext<'_>,
+    patch: Patch,
+    edit_layer: LayerId,
+    filter_type: FilterType,
+) -> Value {
+    *ctx.patch = patch;
+    *ctx.edit_layer = edit_layer;
+    *ctx.filter_type = filter_type;
+    ctx.engine.set_filter_type(filter_type);
+    ctx.engine
+        .reload_program_preserving_edit(ctx.patch, edit_layer, ctx.muted);
+    patch_summary(ctx)
 }
 
 fn new_patch(ctx: &mut McpContext<'_>, name: &str, from_current: bool) -> Result<Value, String> {

@@ -1253,6 +1253,7 @@ mod tests {
     use eframe::egui;
     use serde_json::{Value, json};
 
+    use synth_analysis::{audio::Audio, load::wav::write_wav};
     use synth_core::dsp::{FilterOversampling, FilterType};
     use synth_desktop_core::mcp::McpSettings;
     use synth_prophet::rev2::{LayerId, Patch};
@@ -1260,9 +1261,11 @@ mod tests {
     use crate::{
         engine::create_synth_engine_bridge,
         mcp::{
-            bridge::{LayerChoice, McpBridge, McpRequest},
+            bridge::{LayerChoice, McpBridge, McpRequest, RenderSnapshot},
             dispatch::{McpContext, handle},
             matching::Matching,
+            params::parse_params,
+            render::{RenderNote, RenderRequest, render},
             semantics::SEMANTICS_VERSION,
             server::{
                 INSTRUCTIONS, LayerSetupArgs, RenderNoteArgs, RenderPreviewArgs,
@@ -1497,6 +1500,72 @@ mod tests {
     }
 
     #[test]
+    fn a_rendered_patch_is_matched_over_http() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("example.wav");
+        write_example(&path, &[("filter_cutoff", json!(1500))]);
+        let (sender, requests) = mpsc::channel::<McpRequest>();
+        let _ui = std::thread::spawn(move || fake_ui_thread(requests));
+        let settings = McpSettings {
+            enabled: true,
+            port: free_port(),
+            ..McpSettings::default()
+        };
+        let server = start(
+            &settings,
+            McpBridge::new(sender, egui::Context::default()),
+            Matching::new(Default::default(), Some(folder.path().to_path_buf()), true),
+        )
+        .unwrap();
+        let client = Client::connect(server.address().port());
+
+        let loaded = client.call("load_reference", json!({"path": "example.wav"}));
+        assert_eq!(loaded["reference"], "ref1", "{loaded}");
+        assert_eq!(loaded["notes"].as_array().unwrap().len(), 1, "{loaded}");
+        assert_eq!(loaded["notes"][0]["note"], "C2", "{loaded}");
+        let described = client.call("describe_audio", json!({"reference": "ref1"}));
+        assert!(
+            described["note"]["envelope"]["attack_s"].is_number(),
+            "{described}"
+        );
+
+        client.call("set_params", json!({"params": {"filter_cutoff": 1500}}));
+        let same = client.call("compare", json!({"label": "same"}));
+        // Not yet 100: the note-off heard in the reference is a little off, which
+        // reads as a different sustain.
+        assert!(same["score"].as_f64().unwrap() >= 90.0, "{same}");
+
+        client.call("set_params", json!({"params": {"filter_cutoff": 250}}));
+        let dark = client.call("compare", json!({"label": "closed", "spectrogram": false}));
+        assert!(dark["score"].as_f64().unwrap() < 80.0, "{dark}");
+        let words: Vec<&str> = dark["differences"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|difference| difference["candidate_is"].as_str().unwrap())
+            .collect();
+        assert!(
+            words
+                .iter()
+                .take(2)
+                .any(|word| ["darker", "less_high", "less_mid"].contains(word)),
+            "{dark}"
+        );
+        assert!(dark.to_string().contains("raise filter_cutoff"), "{dark}");
+        assert_eq!(dark["best_before"]["attempt"], "try1");
+
+        let between = client.call("list_attempts", json!({"between": ["try1", "try2"]}));
+        assert_eq!(between["changed"][0]["param"], "filter_cutoff", "{between}");
+
+        client.call("apply_attempt", json!({"attempt": "try1"}));
+        let patch = client.call("get_patch", json!({"layer": "A", "groups": ["filter"]}));
+        let cutoff = patch["layers"]["A"]["params"]["filter_cutoff"]
+            .as_f64()
+            .unwrap();
+        assert!((cutoff - 1500.0).abs() < 1.0, "{patch}");
+    }
+
+    #[test]
     fn the_guide_states_the_rules_agents_got_wrong() {
         for phrase in [
             "0.08 is about 10 semitones",
@@ -1558,6 +1627,104 @@ mod tests {
     }
 
     /// Answers bridge requests with real dispatch against a private patch.
+    /// A client that has completed the handshake.
+    struct Client {
+        port: u16,
+        session: String,
+        next_id: std::cell::Cell<u32>,
+    }
+
+    impl Client {
+        fn connect(port: u16) -> Self {
+            let (headers, _) = post(
+                port,
+                None,
+                &json!({
+                    "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2025-06-18",
+                        "capabilities": {},
+                        "clientInfo": {"name": "test", "version": "1"}
+                    }
+                }),
+            );
+            let session = header(&headers, "mcp-session-id").expect("session id");
+            post_notification(
+                port,
+                &session,
+                &json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+            );
+            Self {
+                port,
+                session,
+                next_id: std::cell::Cell::new(2),
+            }
+        }
+
+        /// Calls a tool that is expected to succeed and returns its JSON.
+        fn call(&self, tool: &str, arguments: Value) -> Value {
+            let id = self.next_id.replace(self.next_id.get() + 1);
+            let (_, body) = post(
+                self.port,
+                Some(&self.session),
+                &json!({
+                    "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": {"name": tool, "arguments": arguments}
+                }),
+            );
+            let result = &body["result"];
+            assert_ne!(result["isError"], json!(true), "{tool}: {body}");
+            let text = result["content"][0]["text"].as_str().expect("text content");
+            serde_json::from_str(text).expect("JSON content")
+        }
+    }
+
+    /// Renders a low C on the patch `fake_ui_thread` starts with, changed by
+    /// `params`, and writes it to `path`.
+    fn write_example(path: &std::path::Path, params: &[(&str, Value)]) {
+        let mut patch = Patch::default();
+        let params = params
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), value.clone()))
+            .collect();
+        for parsed in parse_params(&params).unwrap() {
+            patch
+                .layer_mut(LayerId::A)
+                .set_param(parsed.id, parsed.value);
+        }
+        let params_state = ParamsState::default();
+        let snapshot = RenderSnapshot {
+            patch,
+            name: "example".into(),
+            edit_layer: LayerId::A,
+            filter_type: FilterType::default(),
+            filter_oversampling: FilterOversampling::Auto,
+            reverb_algorithm: Default::default(),
+            source_engine: params_state.source_engine,
+            blep_method: params_state.blep_method,
+            measured_bank: params_state.measured_bank,
+            sample_rate: 48_000,
+        };
+        let request = RenderRequest {
+            notes: vec![RenderNote {
+                note: 48,
+                velocity: 100.0 / 127.0,
+                start_s: 0.2,
+                length_s: 1.0,
+            }],
+            duration_s: 2.0,
+            run_sequencer: false,
+        };
+        let rendered = std::thread::Builder::new()
+            .stack_size(32 * 1024 * 1024)
+            .spawn(move || render(&snapshot, &request).unwrap())
+            .unwrap()
+            .join()
+            .unwrap();
+        let audio = Audio::stereo_from(rendered.sample_rate, rendered.left, rendered.right);
+        write_wav(path, &audio).unwrap();
+    }
+
     fn fake_ui_thread(requests: mpsc::Receiver<McpRequest>) {
         let (_audio, bridge) = create_synth_engine_bridge(8);
         let dir = tempfile::tempdir().unwrap();

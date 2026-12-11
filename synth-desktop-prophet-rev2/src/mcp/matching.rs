@@ -1,5 +1,5 @@
-//! Tools for reproducing a sound: load an example of it and read what it is
-//! made of.
+//! Tools for reproducing a sound: load an example of it, read what it is made
+//! of, and compare patches with it.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -15,23 +15,28 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use synth_analysis::{
-    audio::db,
+    audio::{Audio, db},
+    compare::{Comparison, Options, compare},
     features::extract,
-    image::spectrogram_png,
+    image::{comparison_png, spectrogram_png},
     load::{Clip, ClipRequest, load_clip},
     tempo::Tempo,
     time::{format_time, parse_time},
     transcribe::{NoteEvent, Transcription, transcribe},
 };
 use synth_desktop_core::mcp::{
-    analysis::base64,
+    analysis::{Rendered, base64},
     notes::parse_note,
-    references::{Reference, ReferenceStore, resolve_audio_path},
-    report::{Section, note_features_json, notes_json, overall_json, short},
+    references::{Attempt, Reference, ReferenceStore, resolve_audio_path},
+    report::{Section, comparison_json, note_features_json, notes_json, overall_json, short},
 };
+use synth_prophet::rev2::LayerId;
 
 use crate::mcp::{
-    bridge::RenderSnapshot,
+    bridge::{McpOp, PatchSource, RenderSnapshot},
+    hints::hints,
+    params::{layer_params, modulation_routes},
+    render::{RenderNote, RenderRequest, render_async},
     server::{NoctumTools, error_result, json_result},
 };
 
@@ -42,6 +47,8 @@ pub const ANALYSIS_RATE: u32 = 48_000;
 const MAX_NOTES: usize = 128;
 /// Steps a polyphonic sequence holds.
 const MAX_STEPS: usize = 64;
+/// Velocity candidates are played at.
+const DEFAULT_VELOCITY: u8 = 100;
 
 /// References and attempts, kept while the app runs.
 pub type SharedStore = Arc<Mutex<ReferenceStore<RenderSnapshot>>>;
@@ -131,6 +138,41 @@ pub struct DescribeAudioArgs {
     pub spectrogram: bool,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct CompareArgs {
+    /// Reference id; omit for the last one loaded.
+    #[serde(default)]
+    pub reference: Option<String>,
+    /// "current" (default) for the sound being edited, or the name of a saved patch.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// What this attempt tries, to recognise it in list_attempts.
+    #[serde(default)]
+    pub label: Option<String>,
+    /// Velocity 1-127 the notes are played with (default 100).
+    #[serde(default)]
+    pub velocity: Option<u8>,
+    /// Include an image: reference, candidate and difference spectrograms (default false).
+    #[serde(default)]
+    pub spectrogram: bool,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ListAttemptsArgs {
+    /// Reference id; omit for the last one loaded.
+    #[serde(default)]
+    pub reference: Option<String>,
+    /// Two attempt ids, to see what changed between them.
+    #[serde(default)]
+    pub between: Option<Vec<String>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApplyAttemptArgs {
+    /// Attempt id such as "try3".
+    pub attempt: String,
+}
+
 #[tool_router(router = matching_router, vis = "pub(crate)")]
 impl NoctumTools {
     #[tool(
@@ -179,9 +221,148 @@ impl NoctumTools {
             Err(error) => Ok(error_result(error)),
         }
     }
+
+    #[tool(
+        name = "compare",
+        description = "Plays the reference's notes on a patch, offline, and compares the result with the reference: a score 0-100 (only meaningful against the same reference), a distance per aspect (1 = clearly audible), and up to five differences, each with controls to try. Records the attempt. The live synth and what the user hears do not change."
+    )]
+    async fn compare_patch(
+        &self,
+        Parameters(args): Parameters<CompareArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.attempt(args).await {
+            Ok((report, image)) => {
+                let mut result = json_result(&report);
+                if let Some(png) = image {
+                    result
+                        .content
+                        .push(ContentBlock::image(base64(&png), "image/png"));
+                }
+                Ok(result)
+            }
+            Err(error) => Ok(error_result(error)),
+        }
+    }
+
+    #[tool(
+        description = "The attempts made at a reference with their scores, or with between: [a, b], which parameters and distances differ between two of them."
+    )]
+    async fn list_attempts(
+        &self,
+        Parameters(args): Parameters<ListAttemptsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match self.attempts(args) {
+            Ok(report) => Ok(json_result(&report)),
+            Err(error) => Ok(error_result(error)),
+        }
+    }
+
+    #[tool(
+        description = "Loads the patch of an attempt into the live synth, replacing the sound being edited; unsaved changes are lost, so ask the user first if they may have some. Nothing is saved until save_patch."
+    )]
+    async fn apply_attempt(
+        &self,
+        Parameters(args): Parameters<ApplyAttemptArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let found = self
+            .matching
+            .store
+            .lock()
+            .attempt(args.attempt.trim())
+            .map(|attempt| McpOp::ApplyPatch {
+                patch: Box::new(attempt.patch.patch.clone()),
+                edit_layer: attempt.patch.edit_layer,
+                filter_type: attempt.patch.filter_type,
+            });
+        match found {
+            Ok(op) => match self.bridge.call_json(op).await {
+                Ok(summary) => Ok(json_result(&summary)),
+                Err(error) => Ok(error_result(error)),
+            },
+            Err(error) => Ok(error_result(error)),
+        }
+    }
 }
 
 impl NoctumTools {
+    async fn attempt(&self, args: CompareArgs) -> Result<(Value, Option<Vec<u8>>), String> {
+        let reference = self.matching.store.lock().get(args.reference.as_deref())?;
+        let source = match args.source.as_deref().map(str::trim) {
+            None | Some("") | Some("current") => PatchSource::Current,
+            Some(name) => PatchSource::Named(name.to_owned()),
+        };
+        let mut snapshot = self.bridge.snapshot(source).await?;
+        snapshot.sample_rate = ANALYSIS_RATE;
+        let plan = Playback::new(
+            &reference,
+            self.max_render_seconds,
+            args.velocity.unwrap_or(DEFAULT_VELOCITY),
+        )?;
+        let rendered = render_async(snapshot.clone(), plan.request.clone()).await?;
+        let tuning_cents = reference.heard.tuning_cents;
+        let audio = Arc::clone(&reference.audio);
+        let want_image = args.spectrogram;
+        let warnings = plan.warnings.clone();
+        let (comparison, image) = self
+            .matching
+            .run(move || judge(&audio, &plan, rendered, tuning_cents, want_image))
+            .await?;
+
+        let label = args
+            .label
+            .filter(|label| !label.trim().is_empty())
+            .unwrap_or_else(|| snapshot.name.clone());
+        let (mut report, differences) = comparison_json(&comparison);
+        let differences: Vec<Value> = differences
+            .into_iter()
+            .zip(&comparison.differences)
+            .map(|(mut entry, difference)| {
+                entry.insert("try".into(), json!(hints(difference, &snapshot)));
+                Value::Object(entry)
+            })
+            .collect();
+        report.insert("differences".into(), Value::Array(differences));
+        report.insert("reference".into(), json!(reference.id));
+        report.insert("patch".into(), json!(snapshot.name));
+        if tuning_cents.abs() > 5.0 {
+            report.insert(
+                "reference_tuning_cents_not_matched".into(),
+                short(tuning_cents),
+            );
+        }
+        if !warnings.is_empty() {
+            report.insert("warnings".into(), json!(warnings));
+        }
+        let mut store = self.matching.store.lock();
+        report.insert(
+            "best_before".into(),
+            store.best(&reference.id).map_or(Value::Null, summary_json),
+        );
+        let id = store.record(&reference.id, label, comparison, snapshot);
+        report.insert("attempt".into(), json!(id));
+        Ok((Value::Object(report), image))
+    }
+
+    fn attempts(&self, args: ListAttemptsArgs) -> Result<Value, String> {
+        let store = self.matching.store.lock();
+        if let Some(between) = &args.between {
+            let [first, second] = between.as_slice() else {
+                return Err("between takes two attempt ids".to_owned());
+            };
+            return Ok(changes_json(
+                store.attempt(first.trim())?,
+                store.attempt(second.trim())?,
+            ));
+        }
+        let reference = store.get(args.reference.as_deref())?;
+        let attempts: Vec<Value> = store.attempts(&reference.id).map(summary_json).collect();
+        Ok(json!({
+            "reference": reference.id,
+            "attempts": attempts,
+            "best": store.best(&reference.id).map(|attempt| attempt.id.clone()),
+        }))
+    }
+
     async fn load(&self, args: LoadReferenceArgs) -> Result<Value, String> {
         let folder = self.matching.folder.clone();
         if let Some(folder) = &folder
@@ -324,6 +505,140 @@ impl NoctumTools {
         report["note"] = note_features_json(note, &sections);
         Ok((report, image))
     }
+}
+
+/// What a candidate is asked to play, and the notes both sides are measured by.
+struct Playback {
+    request: RenderRequest,
+    wanted: Vec<NoteEvent>,
+    played: Vec<NoteEvent>,
+    warnings: Vec<String>,
+}
+
+impl Playback {
+    fn new(reference: &Reference, max_seconds: f32, velocity: u8) -> Result<Self, String> {
+        if reference.notes.is_empty() {
+            return Err("The reference has no notes; give them with transcribe".to_owned());
+        }
+        let full_s = reference.audio.duration_s() as f32;
+        let duration_s = full_s.min(max_seconds);
+        let mut warnings = Vec::new();
+        if duration_s < full_s {
+            warnings.push(format!(
+                "Only the first {duration_s} s were compared: the app's render limit"
+            ));
+        }
+        let tuning = reference.heard.tuning_cents / 100.0;
+        let wanted: Vec<NoteEvent> = reference
+            .notes
+            .iter()
+            .filter(|note| note.start_s < duration_s)
+            .copied()
+            .collect();
+        let played: Vec<NoteEvent> = wanted
+            .iter()
+            .map(|note| NoteEvent {
+                midi: (note.midi - tuning).round().clamp(0.0, 127.0),
+                ..*note
+            })
+            .collect();
+        let notes = played
+            .iter()
+            .map(|note| RenderNote {
+                note: note.midi as u8,
+                velocity: f32::from(velocity.clamp(1, 127)) / 127.0,
+                start_s: note.start_s,
+                length_s: note.length_s,
+            })
+            .collect();
+        Ok(Self {
+            request: RenderRequest {
+                notes,
+                duration_s,
+                run_sequencer: false,
+            },
+            wanted,
+            played,
+            warnings,
+        })
+    }
+}
+
+fn judge(
+    reference: &Audio,
+    plan: &Playback,
+    rendered: Rendered,
+    tuning_cents: f32,
+    want_image: bool,
+) -> (Comparison, Option<Vec<u8>>) {
+    let candidate = Audio::stereo_from(rendered.sample_rate, rendered.left, rendered.right);
+    let comparison = compare(
+        &extract(reference, &plan.wanted),
+        &extract(&candidate, &plan.played),
+        Options { tuning_cents },
+    );
+    let image = want_image
+        .then(|| {
+            comparison_png(
+                &reference.mono(),
+                &candidate.mono(),
+                reference.sample_rate as f32,
+            )
+        })
+        .flatten();
+    (comparison, image)
+}
+
+fn summary_json(attempt: &Attempt<RenderSnapshot>) -> Value {
+    json!({
+        "attempt": attempt.id,
+        "label": attempt.label,
+        "score": short(attempt.comparison.score),
+        "differences": attempt
+            .comparison
+            .differences
+            .iter()
+            .map(|difference| difference.word())
+            .collect::<Vec<_>>(),
+    })
+}
+
+/// What differs between two attempts, in the patch and in the result.
+fn changes_json(first: &Attempt<RenderSnapshot>, second: &Attempt<RenderSnapshot>) -> Value {
+    let mut changed = Vec::new();
+    for (id, name) in [(LayerId::A, "A"), (LayerId::B, "B")] {
+        let before = first.patch.patch.layer(id);
+        let after = second.patch.patch.layer(id);
+        let new = layer_params(after, None);
+        for (key, old) in layer_params(before, None) {
+            if new.get(&key) != Some(&old) {
+                changed.push(json!({
+                    "layer": name, "param": key, "from": old, "to": new.get(&key),
+                }));
+            }
+        }
+        let routes = (modulation_routes(before), modulation_routes(after));
+        if routes.0 != routes.1 {
+            changed.push(json!({
+                "layer": name, "param": "modulation", "from": routes.0, "to": routes.1,
+            }));
+        }
+    }
+    let side = |attempt: &Attempt<RenderSnapshot>| {
+        let (mut report, _) = comparison_json(&attempt.comparison);
+        report.insert("attempt".into(), json!(attempt.id));
+        report.insert("label".into(), json!(attempt.label));
+        report.insert(
+            "filter_model".into(),
+            json!(attempt.patch.filter_type.name()),
+        );
+        Value::Object(report)
+    };
+    json!({
+        "from": side(first),
+        "to": side(second),
+        "changed": changed,
+    })
 }
 
 fn reference_json(reference: &Reference) -> Value {
