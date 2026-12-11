@@ -35,8 +35,8 @@ back unchanged when the config is saved.
 
 The **History** button in the Patches bar opens a list of the states the
 program has been in, newest first, with who made each change (you, or the AI
-through a named MCP tool). Click an entry to go back to it; **Undo** and
-**Redo**, or Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z, step one entry at a time. Going
+through a named MCP tool). Click an entry to go back to it; Cmd/Ctrl+Z and
+Cmd/Ctrl+Shift+Z step one entry back or forward. The list shows four entries and scrolls. Going
 back deletes nothing: the next change is added at the end, and the entries
 after the one you went back to stay in the list.
 
@@ -44,7 +44,7 @@ Changes that continue the previous one merge into it: the same values moved
 again by the same side within ten seconds, such as a knob drag. A change of
 other values, a change by the other side, a pause or a loaded patch starts a
 new entry. The label of a merged entry shows the first and the latest value.
-A star keeps an entry for good; a right-click names it. The list keeps the
+Right-click an entry to keep it for good or to name it. The list keeps the
 latest 200 unstarred entries and is saved between runs in `history.json`.
 
 A patch that the AI created has a **Delete** button in the bar when it is the

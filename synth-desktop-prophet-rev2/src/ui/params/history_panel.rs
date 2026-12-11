@@ -11,7 +11,6 @@ use crate::{
     history::{Entry, History, Source},
 };
 
-const LIST_HEIGHT: f32 = 190.0;
 const AGE_WIDTH: f32 = 64.0;
 const SOURCE_WIDTH: f32 = 120.0;
 
@@ -48,6 +47,9 @@ pub(crate) fn step(
     }
 }
 
+/// Rows the list shows before it scrolls.
+const VISIBLE_ROWS: f32 = 4.0;
+
 pub(crate) fn history_panel(
     ui: &mut egui::Ui,
     history: &mut History,
@@ -58,72 +60,90 @@ pub(crate) fn history_panel(
 ) {
     ui.separator();
     let current = history.current();
-    let count = history.entries().len();
-    ui.horizontal(|ui| {
-        ui.strong("History");
-        let can_undo = current.is_some_and(|index| index > 0);
-        let can_redo = current.is_some_and(|index| index + 1 < count);
-        if ui
-            .add_enabled(can_undo, egui::Button::new("Undo"))
-            .on_hover_text("One change back (Cmd/Ctrl+Z)")
-            .clicked()
-        {
-            step(history, false, patch, edit_layer, engine, muted);
-        }
-        if ui
-            .add_enabled(can_redo, egui::Button::new("Redo"))
-            .on_hover_text("One change forward (Cmd/Ctrl+Shift+Z)")
-            .clicked()
-        {
-            step(history, true, patch, edit_layer, engine, muted);
-        }
-        ui.weak(format!(
-            "{count} changes. Going back deletes nothing; star one to keep it for good."
-        ));
-    });
-
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
+    let row_height = ui.spacing().interact_size.y;
+    let list_height = VISIBLE_ROWS * (row_height + ui.spacing().item_spacing.y);
     let mut go_to = None;
     let mut pin = None;
     let mut name = None;
     egui::ScrollArea::vertical()
-        .max_height(LIST_HEIGHT)
-        .auto_shrink([false, true])
+        .min_scrolled_height(list_height)
+        .max_height(list_height)
+        .auto_shrink([false, false])
         .show(ui, |ui| {
             let entries = history.entries();
             for (index, entry) in entries.iter().enumerate().rev() {
                 let here = current == Some(index);
-                ui.horizontal(|ui| {
-                    let star = if entry.pinned { "★" } else { "☆" };
-                    if ui
-                        .small_button(star)
-                        .on_hover_text("Keep this entry for good")
-                        .clicked()
-                    {
-                        pin = Some((entry.id, !entry.pinned));
-                    }
-                    ui.add_sized(
-                        [AGE_WIDTH, 0.0],
-                        egui::Label::new(egui::RichText::new(age(now, entry.at)).weak()),
+                let (rect, response) = ui.allocate_exact_size(
+                    egui::vec2(ui.available_width(), row_height),
+                    egui::Sense::click(),
+                );
+                if here || response.hovered() {
+                    let visuals = ui.visuals();
+                    let fill = if here {
+                        visuals.selection.bg_fill
+                    } else {
+                        visuals.widgets.hovered.weak_bg_fill
+                    };
+                    ui.painter().rect_filled(rect, 2.0, fill);
+                }
+                let text_color = if here {
+                    ui.visuals().selection.stroke.color
+                } else {
+                    ui.visuals().text_color()
+                };
+                let weak = ui.visuals().weak_text_color();
+                let font = egui::TextStyle::Body.resolve(ui.style());
+                let paint = |text: String, left: f32, width: f32, color: egui::Color32| {
+                    let clip = egui::Rect::from_min_size(
+                        egui::pos2(rect.left() + left, rect.top()),
+                        egui::vec2(width, row_height),
                     );
-                    ui.add_sized(
-                        [SOURCE_WIDTH, 0.0],
-                        egui::Label::new(source_text(&entry.source)).truncate(),
+                    ui.painter().with_clip_rect(clip).text(
+                        egui::pos2(clip.left(), rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        text,
+                        font.clone(),
+                        color,
                     );
-                    let response = ui.selectable_label(here, entry_text(entry));
-                    if response.clicked() && !here {
-                        go_to = Some(entry.id);
-                    }
-                    response.context_menu(|ui| {
-                        ui.label("Name this entry");
+                };
+                paint(age(now, entry.at), 6.0, AGE_WIDTH, weak);
+                paint(
+                    source_text(&entry.source),
+                    6.0 + AGE_WIDTH,
+                    SOURCE_WIDTH,
+                    weak,
+                );
+                let left = 6.0 + AGE_WIDTH + SOURCE_WIDTH;
+                paint(
+                    entry_text(entry),
+                    left,
+                    (rect.width() - left).max(0.0),
+                    text_color,
+                );
+                if response.clicked() && !here {
+                    go_to = Some(entry.id);
+                }
+                response
+                    .on_hover_text("Go back to this state (right-click to keep or name it)")
+                    .context_menu(|ui| {
+                        let keep = if entry.pinned {
+                            "Do not keep"
+                        } else {
+                            "Keep for good"
+                        };
+                        if ui.button(keep).clicked() {
+                            pin = Some((entry.id, !entry.pinned));
+                            ui.close();
+                        }
+                        ui.label("Name:");
                         let mut text = entry.name.clone().unwrap_or_default();
                         if ui.text_edit_singleline(&mut text).changed() {
                             name = Some((entry.id, text));
                         }
                     });
-                });
             }
         });
     if let Some((id, pinned)) = pin {
@@ -141,16 +161,21 @@ pub(crate) fn history_panel(
 }
 
 fn entry_text(entry: &Entry) -> String {
-    match &entry.name {
+    let text = match &entry.name {
         Some(name) => format!("{name}  ({})", entry.label),
         None => entry.label.clone(),
+    };
+    if entry.pinned {
+        format!("{text}  [kept]")
+    } else {
+        text
     }
 }
 
 fn source_text(source: &Source) -> String {
     match source {
         Source::User => "You".to_owned(),
-        Source::Ai(tool) => format!("AI · {tool}"),
+        Source::Ai(tool) => format!("AI: {tool}"),
     }
 }
 

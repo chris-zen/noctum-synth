@@ -43,7 +43,7 @@ pub struct Entry {
     /// Seconds since the Unix epoch of the latest change merged into this entry.
     pub at: u64,
     pub source: Source,
-    /// What changed, e.g. `A filter.cutoff: 900 → 2400`.
+    /// What changed, e.g. `A filter.cutoff: 900 -> 2400`.
     pub label: String,
     /// A name the user gave it.
     #[serde(default)]
@@ -373,7 +373,8 @@ fn collect_changes(before: &Value, after: &Value, path: &mut String, out: &mut V
     }
 }
 
-/// A value for a label: short numbers and words, `…` for anything bigger.
+/// A value for a label: short numbers and words, `...` for anything bigger. Plain
+/// ASCII, since the app font lacks arrows and the like.
 fn show(value: &Value) -> String {
     match value {
         Value::Number(number) => number.as_f64().map_or_else(
@@ -385,8 +386,8 @@ fn show(value: &Value) -> String {
         ),
         Value::String(text) => text.clone(),
         Value::Bool(value) => value.to_string(),
-        Value::Null => "–".into(),
-        _ => "…".into(),
+        Value::Null => "-".into(),
+        _ => "...".into(),
     }
 }
 
@@ -405,7 +406,7 @@ fn label_of(changes: &[Change], first_from: Option<&str>) -> String {
     match changes {
         [] => "Changed".into(),
         [one] => format!(
-            "{}: {} → {}",
+            "{}: {} -> {}",
             readable(&one.path),
             first_from.unwrap_or(&one.from),
             one.to
@@ -480,7 +481,7 @@ mod tests {
         let label = &history.entries()[1].label;
         assert!(label.starts_with("A filter.cutoff: "), "{label}");
         assert!(label.contains(&format!("{first_cutoff}")), "{label}");
-        assert!(label.ends_with("→ 1000"), "{label}");
+        assert!(label.ends_with("-> 1000"), "{label}");
     }
 
     #[test]
