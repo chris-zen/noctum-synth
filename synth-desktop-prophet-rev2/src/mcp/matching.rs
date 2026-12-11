@@ -147,7 +147,7 @@ pub struct CompareArgs {
     /// Reference id; omit for the last one loaded.
     #[serde(default)]
     pub reference: Option<String>,
-    /// "current" (default) for the sound being edited, or the name of a saved patch.
+    /// "current" (default) for the sound being edited, a buffer id, or the name of a saved patch.
     #[serde(default)]
     pub source: Option<String>,
     /// What this attempt tries, to recognise it in list_attempts.

@@ -183,7 +183,25 @@ impl History {
 
     /// Records the program if it differs from the last look.
     pub fn observe(&mut self, patch: &Patch, loaded_name: &str, source: Source) -> bool {
-        self.observe_at(patch, loaded_name, source, Instant::now(), unix_now())
+        self.observe_labelled(patch, loaded_name, source, None)
+    }
+
+    /// As [`Self::observe`], with a label the client gave; such an entry never merges.
+    pub fn observe_labelled(
+        &mut self,
+        patch: &Patch,
+        loaded_name: &str,
+        source: Source,
+        label: Option<&str>,
+    ) -> bool {
+        self.observe_at(
+            patch,
+            loaded_name,
+            source,
+            label,
+            Instant::now(),
+            unix_now(),
+        )
     }
 
     fn observe_at(
@@ -191,6 +209,7 @@ impl History {
         patch: &Patch,
         loaded_name: &str,
         source: Source,
+        label_given: Option<&str>,
         now: Instant,
         unix: u64,
     ) -> bool {
@@ -239,6 +258,7 @@ impl History {
             .last_change
             .is_some_and(|at| now.duration_since(at) < MERGE_WINDOW);
         let merge = was_at_end
+            && label_given.is_none()
             && recent
             && !bulk
             && self.entries.last().is_some_and(|last| {
@@ -257,10 +277,10 @@ impl History {
             let first_from = changes
                 .first()
                 .map_or_else(String::new, |change| change.from.clone());
-            let label = if bulk {
-                bulk_label(&before, &value)
-            } else {
-                label_of(&changes, None)
+            let label = match label_given {
+                Some(given) => given.to_owned(),
+                None if bulk => bulk_label(&before, &value),
+                None => label_of(&changes, None),
             };
             let run = (!bulk).then_some(Run { paths, first_from });
             self.push(source, label, json.clone(), loaded_name, unix, run);
@@ -497,7 +517,7 @@ mod tests {
     }
 
     fn observe(history: &mut History, patch: &Patch, source: Source, at: Instant, unix: u64) {
-        history.observe_at(patch, "", source, at, unix);
+        history.observe_at(patch, "", source, None, at, unix);
     }
 
     #[test]
@@ -672,10 +692,24 @@ mod tests {
         let start = Instant::now();
         let base = Patch::default();
         let mut history = History::default();
-        history.observe_at(&base, "Deep", Source::User, start, 1);
-        history.observe_at(&with_cutoff(&base, 800.0), "Deep", Source::User, start, 1);
+        history.observe_at(&base, "Deep", Source::User, None, start, 1);
+        history.observe_at(
+            &with_cutoff(&base, 800.0),
+            "Deep",
+            Source::User,
+            None,
+            start,
+            1,
+        );
         // Saved under another name: no value changes, the name does.
-        history.observe_at(&with_cutoff(&base, 800.0), "Deep2", Source::User, start, 1);
+        history.observe_at(
+            &with_cutoff(&base, 800.0),
+            "Deep2",
+            Source::User,
+            None,
+            start,
+            1,
+        );
         assert_eq!(history.entries().len(), 2);
         assert_eq!(history.entries()[1].loaded_name, "Deep2");
         let back = history.undo().unwrap();

@@ -30,6 +30,7 @@ use crate::{
     mcp::{
         McpServerManager,
         bridge::McpRequest,
+        buffers::Buffers,
         dispatch::{self, McpContext},
     },
     midi::{self, MidiInputManager},
@@ -85,6 +86,8 @@ pub struct App {
     mcp: McpServerManager,
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
+    /// Working copies the AI edits and compares before applying one.
+    mcp_buffers: Buffers,
     /// What the program went through, for going back.
     pub history: History,
     pub history_open: bool,
@@ -210,6 +213,7 @@ impl App {
             text_field_focused: false,
             mcp,
             mcp_created_patches: BTreeSet::new(),
+            mcp_buffers: Buffers::default(),
             history: History::load(&crate::config::app_dir().unwrap_or_default()),
             history_open: false,
         }
@@ -236,14 +240,18 @@ impl App {
             sample_rate,
             allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
             created_patches: &mut self.mcp_created_patches,
+            buffers: &mut self.mcp_buffers,
+            live: true,
         };
         for McpRequest { op, reply } in requests {
             let tool = op.tool();
+            let label = op.label().map(str::to_owned);
             let _ = reply.send(dispatch::handle(&mut ctx, op));
-            self.history.observe(
+            self.history.observe_labelled(
                 ctx.patch,
                 &ctx.patch_mgr.loaded_name,
                 Source::Ai(tool.to_owned()),
+                label.as_deref(),
             );
         }
     }

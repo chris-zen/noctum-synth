@@ -7,6 +7,7 @@
 //! audio engine.
 
 pub mod bridge;
+pub mod buffers;
 pub mod dispatch;
 pub mod hints;
 pub mod matching;

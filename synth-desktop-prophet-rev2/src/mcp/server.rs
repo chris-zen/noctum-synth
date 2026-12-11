@@ -32,7 +32,9 @@ use synth_desktop_core::mcp::{
 };
 
 use crate::mcp::{
-    bridge::{LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand},
+    bridge::{
+        BufferFrom, LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand,
+    },
     matching::Matching,
     params::{
         catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params, parse_route,
@@ -76,11 +78,13 @@ const START_HERE: &str = "Read `semantics` before setting values: it gives the u
 /// `describe_synth` (`semantics`) and `synth://guide/semantics`.
 const INSTRUCTIONS: &str = "\
 Noctum is a Prophet Rev2-style two-layer virtual analog synth running live on the user's computer. \
-These tools edit the patch the user hears. Only save_patch and new_patch write to disk.
+These tools edit the patch the user hears, unless you pass a buffer. Only save_patch and \
+new_patch write to disk.
 
 Workflow: describe_synth once (parameters plus `semantics`: units, depth scales, effects, \
-sequencers; read it before setting values), get_patch, set_params in batches, render_preview to \
-check the result as numbers and a spectrogram, save_patch when the user is happy.
+sequencers; read it before setting values). For each round of work new_buffer, then edit it with \
+the buffer argument (set_params in batches) and check it with render_preview (source = the buffer \
+id); apply_buffer when it is ready, save_patch when the user is happy.
 
 Notes are MIDI numbers or names with C3 = middle C = MIDI 60 (one octave below the C4 = 60 \
 convention; pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer \
@@ -108,6 +112,17 @@ pub struct NoctumTools {
     tool_router: ToolRouter<Self>,
 }
 
+/// Routes an operation to a buffer when the client names one.
+fn for_buffer(buffer: &Option<String>, op: McpOp) -> McpOp {
+    match buffer.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+        Some(id) => McpOp::InBuffer {
+            buffer: id.to_owned(),
+            op: Box::new(op),
+        },
+        None => op,
+    }
+}
+
 impl NoctumTools {
     fn new(bridge: McpBridge, max_render_seconds: f32, matching: Matching) -> Self {
         Self {
@@ -132,6 +147,9 @@ pub struct DescribeArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct GetPatchArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for every audible layer.
     #[serde(default)]
     pub layer: Option<String>,
@@ -142,6 +160,9 @@ pub struct GetPatchArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetParamsArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -152,6 +173,9 @@ pub struct SetParamsArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct LayerSetupArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "normal" (one layer), "stack" (both layers on every key) or "split".
     #[serde(default)]
     pub mode: Option<String>,
@@ -173,6 +197,9 @@ pub struct LayerSetupArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct LayerArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -180,6 +207,9 @@ pub struct LayerArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct InitArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B" to reset one layer; omit to reset the whole program to a single init layer.
     #[serde(default)]
     pub layer: Option<String>,
@@ -213,6 +243,9 @@ pub struct NewPatchArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct SavePatchArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// Name to save under; omit to save under the loaded patch's name.
     #[serde(default)]
     pub name: Option<String>,
@@ -221,8 +254,30 @@ pub struct SavePatchArgs {
     pub overwrite: bool,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct NewBufferArgs {
+    /// "current" (default), "init" or the name of a saved patch.
+    #[serde(default)]
+    pub from: Option<String>,
+    /// "program" (default) or "tone" (empty sequencers, arpeggiators off).
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ApplyBufferArgs {
+    /// Buffer id such as "buf1".
+    pub buffer: String,
+    /// What this round did, shown in the history.
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetModulationArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -242,6 +297,9 @@ pub struct SetModulationArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ClearModulationArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -252,6 +310,9 @@ pub struct ClearModulationArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ArpeggiatorArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -280,6 +341,9 @@ pub struct ArpeggiatorArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetSequenceArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -296,6 +360,9 @@ pub struct SetSequenceArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SetGatedSequenceArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -309,6 +376,9 @@ pub struct SetGatedSequenceArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ClearSequenceArgs {
+    /// Edit this buffer (from new_buffer) instead of the live sound.
+    #[serde(default)]
+    pub buffer: Option<String>,
     /// "A" or "B"; omit for the layer selected in the app.
     #[serde(default)]
     pub layer: Option<String>,
@@ -356,7 +426,7 @@ pub struct RenderNoteArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct RenderPreviewArgs {
-    /// Stored patch name to render instead of the live sound.
+    /// Stored patch name or buffer id to render instead of the live sound.
     #[serde(default)]
     pub source: Option<String>,
     /// Keys to play. Default: C3 (MIDI 60) held for 1 s (none when use_sequencer is true).
@@ -509,7 +579,8 @@ impl NoctumTools {
             Ok(groups) => groups,
             Err(error) => return Ok(error_result(error)),
         };
-        self.run(McpOp::GetPatch { layer, groups }).await
+        self.run(for_buffer(&args.buffer, McpOp::GetPatch { layer, groups }))
+            .await
     }
 
     #[tool(
@@ -535,7 +606,7 @@ impl NoctumTools {
         let values = parsed.iter().map(|value| (value.id, value.value)).collect();
         let mut result = match self
             .bridge
-            .call_json(McpOp::SetParams { layer, values })
+            .call_json(for_buffer(&args.buffer, McpOp::SetParams { layer, values }))
             .await
         {
             Ok(value) => value,
@@ -555,7 +626,10 @@ impl NoctumTools {
         Parameters(args): Parameters<LayerSetupArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         match layer_setup(&args) {
-            Ok(setup) => self.run(McpOp::SetLayerSetup(setup)).await,
+            Ok(setup) => {
+                self.run(for_buffer(&args.buffer, McpOp::SetLayerSetup(setup)))
+                    .await
+            }
             Err(error) => Ok(error_result(error)),
         }
     }
@@ -568,7 +642,10 @@ impl NoctumTools {
         Parameters(args): Parameters<InitArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         match args.layer.as_deref().map(parse_layer).transpose() {
-            Ok(layer) => self.run(McpOp::InitPatch { layer }).await,
+            Ok(layer) => {
+                self.run(for_buffer(&args.buffer, McpOp::InitPatch { layer }))
+                    .await
+            }
             Err(error) => Ok(error_result(error)),
         }
     }
@@ -636,10 +713,13 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<SavePatchArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        self.run(McpOp::SavePatch {
-            name: args.name,
-            overwrite: args.overwrite,
-        })
+        self.run(for_buffer(
+            &args.buffer,
+            McpOp::SavePatch {
+                name: args.name,
+                overwrite: args.overwrite,
+            },
+        ))
         .await
     }
 
@@ -656,10 +736,13 @@ impl NoctumTools {
         };
         let patch = match self
             .bridge
-            .call_json(McpOp::GetPatch {
-                layer: Some(layer),
-                groups: None,
-            })
+            .call_json(for_buffer(
+                &args.buffer,
+                McpOp::GetPatch {
+                    layer: Some(layer),
+                    groups: None,
+                },
+            ))
             .await
         {
             Ok(patch) => patch,
@@ -693,7 +776,7 @@ impl NoctumTools {
             })
         })();
         match op {
-            Ok(op) => self.run(op).await,
+            Ok(op) => self.run(for_buffer(&args.buffer, op)).await,
             Err(error) => Ok(error_result(error)),
         }
     }
@@ -713,7 +796,7 @@ impl NoctumTools {
             })
         })();
         match op {
-            Ok(op) => self.run(op).await,
+            Ok(op) => self.run(for_buffer(&args.buffer, op)).await,
             Err(error) => Ok(error_result(error)),
         }
     }
@@ -746,7 +829,7 @@ impl NoctumTools {
             params.insert("arp_hold".into(), json!(hold));
         }
         insert_tempo(&mut params, args.bpm, args.clock_divide);
-        self.set_layer_params(layer, &params).await
+        self.set_layer_params(layer, &args.buffer, &params).await
     }
 
     #[tool(
@@ -774,16 +857,19 @@ impl NoctumTools {
             let values = parsed.iter().map(|value| (value.id, value.value)).collect();
             if let Err(error) = self
                 .bridge
-                .call_json(McpOp::SetParams { layer, values })
+                .call_json(for_buffer(&args.buffer, McpOp::SetParams { layer, values }))
                 .await
             {
                 return Ok(error_result(error));
             }
         }
-        self.run(McpOp::EditSequence {
-            layer,
-            edit: SequenceEdit::Poly(Box::new(poly)),
-        })
+        self.run(for_buffer(
+            &args.buffer,
+            McpOp::EditSequence {
+                layer,
+                edit: SequenceEdit::Poly(Box::new(poly)),
+            },
+        ))
         .await
     }
 
@@ -804,7 +890,13 @@ impl NoctumTools {
             ))
         })();
         match edit {
-            Ok((layer, edit)) => self.run(McpOp::EditSequence { layer, edit }).await,
+            Ok((layer, edit)) => {
+                self.run(for_buffer(
+                    &args.buffer,
+                    McpOp::EditSequence { layer, edit },
+                ))
+                .await
+            }
             Err(error) => Ok(error_result(error)),
         }
     }
@@ -817,7 +909,10 @@ impl NoctumTools {
         Parameters(args): Parameters<LayerArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         match layer_or_edit(args.layer.as_deref()) {
-            Ok(layer) => self.run(McpOp::GetSequence { layer }).await,
+            Ok(layer) => {
+                self.run(for_buffer(&args.buffer, McpOp::GetSequence { layer }))
+                    .await
+            }
             Err(error) => Ok(error_result(error)),
         }
     }
@@ -840,7 +935,11 @@ impl NoctumTools {
                 )));
             }
         };
-        self.run(McpOp::EditSequence { layer, edit }).await
+        self.run(for_buffer(
+            &args.buffer,
+            McpOp::EditSequence { layer, edit },
+        ))
+        .await
     }
 
     #[tool(
@@ -902,6 +1001,44 @@ impl NoctumTools {
     }
 
     #[tool(
+        description = "Opens a working copy of a sound that the live synth does not hear, and returns its id. from: \"current\" (default), \"init\" or a saved patch name. scope: \"program\" (default) keeps everything; \"tone\" starts with empty sequencers and the arpeggiators off. Edit it by passing the id as buffer to set_params, set_modulation, set_layer_setup, init_patch, the arpeggiator and sequence tools and get_patch; render_preview and compare take it as source. When it sounds right, apply_buffer replaces the live sound in one step, or save_patch with the buffer saves it as a preset without touching the live sound. Start a new buffer for each round; they are lost after 30 minutes unused or when the app closes."
+    )]
+    async fn new_buffer(
+        &self,
+        Parameters(args): Parameters<NewBufferArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let from = match args.from.as_deref().map(str::trim) {
+            None | Some("") | Some("current") => BufferFrom::Current,
+            Some("init") => BufferFrom::Init,
+            Some(name) => BufferFrom::Named(name.to_owned()),
+        };
+        let tone_only = match args.scope.as_deref().map(str::trim) {
+            None | Some("") | Some("program") => false,
+            Some("tone") => true,
+            Some(other) => {
+                return Ok(error_result(format!(
+                    "scope must be \"program\" or \"tone\", got {other:?}"
+                )));
+            }
+        };
+        self.run(McpOp::NewBuffer { from, tone_only }).await
+    }
+
+    #[tool(
+        description = "Replaces the live sound with a buffer, the way load_patch would: unsaved edits of the live sound stay in the app's history, which the user can go back through. label says what this round did (for example \"darker bass, more drive\") and is shown in that history. The buffer stays open as the base for another round. Nothing is saved until save_patch."
+    )]
+    async fn apply_buffer(
+        &self,
+        Parameters(args): Parameters<ApplyBufferArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::ApplyBuffer {
+            buffer: args.buffer.trim().to_owned(),
+            label: args.label,
+        })
+        .await
+    }
+
+    #[tool(
         description = "Which build of the app answers: revision, interface version, the tools it has and the program being edited. Call it first after a reconnect or restart; a tool the client lists but this does not (for example load_reference) belongs to another build, so refresh the client's tool list."
     )]
     async fn get_status(&self) -> Result<CallToolResult, ErrorData> {
@@ -948,6 +1085,7 @@ impl NoctumTools {
     async fn set_layer_params(
         &self,
         layer: LayerChoice,
+        buffer: &Option<String>,
         params: &Map<String, Value>,
     ) -> Result<CallToolResult, ErrorData> {
         if params.is_empty() {
@@ -956,7 +1094,8 @@ impl NoctumTools {
         match parse_params(params) {
             Ok(parsed) => {
                 let values = parsed.iter().map(|value| (value.id, value.value)).collect();
-                self.run(McpOp::SetParams { layer, values }).await
+                self.run(for_buffer(buffer, McpOp::SetParams { layer, values }))
+                    .await
             }
             Err(error) => Ok(error_result(error)),
         }
@@ -1888,6 +2027,7 @@ mod tests {
         let mut params_state = ParamsState::default();
         let mut filter_type = FilterType::default();
         let mut created = BTreeSet::new();
+        let mut buffers = crate::mcp::buffers::Buffers::default();
         for McpRequest { op, reply } in requests {
             let mut ctx = McpContext {
                 patch: &mut patch,
@@ -1902,6 +2042,8 @@ mod tests {
                 sample_rate: 48_000,
                 allow_overwrite: false,
                 created_patches: &mut created,
+                buffers: &mut buffers,
+                live: true,
             };
             let _ = reply.send(handle(&mut ctx, op));
         }

@@ -166,6 +166,31 @@ pub enum McpOp {
     Snapshot {
         source: PatchSource,
     },
+    /// Opens a working copy that the live synth does not hear.
+    NewBuffer {
+        from: BufferFrom,
+        /// Empties both sequencers and turns the arpeggiators off first.
+        tone_only: bool,
+    },
+    /// Replaces the live program with a buffer.
+    ApplyBuffer {
+        buffer: String,
+        /// What the round did, for the history.
+        label: Option<String>,
+    },
+    /// Runs an editing operation on a buffer instead of the live program.
+    InBuffer {
+        buffer: String,
+        op: Box<McpOp>,
+    },
+}
+
+/// What a buffer starts from.
+#[derive(Debug, Clone)]
+pub enum BufferFrom {
+    Current,
+    Init,
+    Named(String),
 }
 
 impl McpOp {
@@ -188,6 +213,19 @@ impl McpOp {
             Self::NoteOn { .. } | Self::NoteOff { .. } => "play_note",
             Self::AllNotesOff => "all_notes_off",
             Self::Snapshot { .. } => "render_preview",
+            Self::NewBuffer { .. } => "new_buffer",
+            Self::ApplyBuffer { .. } => "apply_buffer",
+            Self::InBuffer { op, .. } => op.tool(),
+        }
+    }
+}
+
+impl McpOp {
+    /// What the history should call the change, when the client says.
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Self::ApplyBuffer { label, .. } => label.as_deref().filter(|label| !label.is_empty()),
+            _ => None,
         }
     }
 }

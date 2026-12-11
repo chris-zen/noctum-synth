@@ -124,6 +124,28 @@ The parameter groups are `oscillator_1`, `oscillator_2`, `mixer`, `voicing`,
 `filter`, `filter_envelope`, `amplifier`, `amp_envelope`, `aux_envelope`,
 `lfo_1` to `lfo_4`, `effects`, `clock`, `arpeggiator` and `sequencer`.
 
+### Buffers
+
+A buffer is a working copy of a sound that the live synth does not hear. The
+AI opens one for a round of work, edits and renders it, and applies it when it
+is ready, so the user's sound changes once and not on every edit.
+
+| Tool | Arguments | Purpose |
+|---|---|---|
+| `new_buffer` | `from?`, `scope?` | Opens a buffer and returns its id (`buf1`, ...). `from` is `"current"` (default), `"init"` or a saved patch name. `scope` is `"program"` (default) or `"tone"`, which starts with empty sequencers and the arpeggiators off. |
+| `apply_buffer` | `buffer`, `label?` | Replaces the live sound with the buffer. The app's [history](desktop.md#history) records one entry with `label` and keeps the sound it replaced. The buffer stays open. |
+
+`set_params`, `set_modulation`, `clear_modulation`, `set_layer_setup`,
+`init_patch`, `get_patch`, `get_modulation`, `set_arpeggiator`, `set_sequence`,
+`set_gated_sequence`, `clear_sequence` and `get_sequence` take an optional
+`buffer`. `render_preview` and `compare` take a buffer id as `source`.
+`save_patch` with a `buffer` and a `name` writes it as a preset without
+touching the live sound or the loaded patch name. Playing notes and the
+transport work on the live synth only.
+
+At most 8 buffers are open; opening another drops the one unused the longest.
+A buffer is lost after 30 minutes unused or when the app closes.
+
 ### Patches
 
 | Tool | Arguments | Purpose |

@@ -20,8 +20,10 @@ use crate::{
     engine::SynthEngineControl,
     mcp::{
         bridge::{
-            LayerChoice, LayerSetup, McpOp, McpReply, PatchSource, RenderSnapshot, TransportCommand,
+            BufferFrom, LayerChoice, LayerSetup, McpOp, McpReply, PatchSource, RenderSnapshot,
+            TransportCommand,
         },
+        buffers::{Buffer, Buffers},
         params::{display_value, layer_params, modulation_routes, route_name},
         sequence::{SequenceEdit, sequence_json, sequence_updates},
     },
@@ -52,6 +54,17 @@ pub struct McpContext<'a> {
     pub allow_overwrite: bool,
     /// Patch files written over MCP this session; they may be saved again freely.
     pub created_patches: &'a mut BTreeSet<String>,
+    /// Working copies the AI edits without the live synth hearing them.
+    pub buffers: &'a mut Buffers,
+    /// False while a buffer is edited: nothing is sent to the audio engine.
+    pub live: bool,
+}
+
+impl McpContext<'_> {
+    /// The audio engine, unless the operation is on a buffer.
+    fn engine(&self) -> Option<&SynthEngineControl> {
+        self.live.then_some(self.engine)
+    }
 }
 
 /// Runs `op` against the live app state.
@@ -99,6 +112,9 @@ pub fn handle(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String> {
         McpOp::Snapshot { source } => {
             return snapshot(ctx, source).map(|snapshot| McpReply::Snapshot(Box::new(snapshot)));
         }
+        McpOp::NewBuffer { from, tone_only } => new_buffer(ctx, from, tone_only)?,
+        McpOp::ApplyBuffer { buffer, .. } => apply_buffer(ctx, &buffer)?,
+        McpOp::InBuffer { buffer, op } => in_buffer(ctx, &buffer, *op)?,
     };
     Ok(McpReply::Json(json))
 }
@@ -137,13 +153,12 @@ fn set_params(
     let bulk = values.len() >= BULK_EDIT_THRESHOLD;
     for &(param, value) in values {
         ctx.patch.layer_mut(layer).set_param(param, value);
-        if !bulk {
-            ctx.engine.set_layer_param(layer, param, value);
+        if !bulk && let Some(engine) = ctx.engine() {
+            engine.set_layer_param(layer, param, value);
         }
     }
-    if bulk {
-        ctx.engine
-            .reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
+    if bulk && let Some(engine) = ctx.engine() {
+        engine.reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
     }
     let mut applied = Map::new();
     ctx.patch.layer(layer).for_each_param(|param, value| {
@@ -164,24 +179,34 @@ fn set_layer_setup(ctx: &mut McpContext<'_>, setup: &LayerSetup) -> Result<Value
             ));
         }
         *ctx.filter_type = filter_type;
-        ctx.engine.set_filter_type(filter_type);
+        if let Some(engine) = ctx.engine() {
+            engine.set_filter_type(filter_type);
+        }
     }
     if let Some(mode) = setup.mode {
         ctx.patch.mode = mode;
-        ctx.engine.set_layer_mode(mode);
+        if let Some(engine) = ctx.engine() {
+            engine.set_layer_mode(mode);
+        }
     }
     if let Some(split_point) = setup.split_point {
         ctx.patch.set_split_point(split_point);
-        ctx.engine.set_split_point(ctx.patch.split_point);
+        if let Some(engine) = ctx.engine() {
+            engine.set_split_point(ctx.patch.split_point);
+        }
     }
     if let Some(layer) = setup.edit_layer {
         *ctx.edit_layer = layer;
-        ctx.engine.set_edit_layer(layer);
+        if let Some(engine) = ctx.engine() {
+            engine.set_edit_layer(layer);
+        }
     }
     if let Some(volume) = setup.master_volume {
         ctx.params_state.master_volume = volume.clamp(0.0, 1.0);
-        if !ctx.muted {
-            ctx.engine.set_master_volume(ctx.params_state.master_volume);
+        if !ctx.muted
+            && let Some(engine) = ctx.engine()
+        {
+            engine.set_master_volume(ctx.params_state.master_volume);
         }
     }
     Ok(patch_summary(ctx))
@@ -192,8 +217,9 @@ fn init_patch(ctx: &mut McpContext<'_>, layer: Option<LayerChoice>) -> Value {
         None => {
             *ctx.patch = Patch::default();
             *ctx.edit_layer = LayerId::A;
-            ctx.engine
-                .load_program_respecting_mute(ctx.patch, ctx.muted);
+            if let Some(engine) = ctx.engine() {
+                engine.load_program_respecting_mute(ctx.patch, ctx.muted);
+            }
         }
         Some(choice) => {
             let layer = choice.resolve(*ctx.edit_layer);
@@ -202,8 +228,9 @@ fn init_patch(ctx: &mut McpContext<'_>, layer: Option<LayerChoice>) -> Value {
                 name,
                 ..LayerPatch::default()
             };
-            ctx.engine
-                .reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
+            if let Some(engine) = ctx.engine() {
+                engine.reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
+            }
         }
     }
     patch_summary(ctx)
@@ -276,11 +303,7 @@ fn new_patch(
         ctx.engine
             .load_program_respecting_mute(ctx.patch, ctx.muted);
     } else if tone_only {
-        for layer in [LayerId::A, LayerId::B] {
-            let patch_layer = ctx.patch.layer_mut(layer);
-            patch_layer.sequence = Default::default();
-            patch_layer.arp.enabled = false;
-        }
+        strip_to_tone(ctx.patch);
         ctx.engine
             .reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
     }
@@ -376,8 +399,9 @@ fn set_modulation(
     ctx.patch
         .layer_mut(layer)
         .set_modulation(route, enabled, source, destination, amount);
-    ctx.engine
-        .set_layer_modulation(layer, route, enabled, source, destination, amount);
+    if let Some(engine) = ctx.engine() {
+        engine.set_layer_modulation(layer, route, enabled, source, destination, amount);
+    }
     json!({
         "layer": layer_label(layer),
         "slot": route_name(route),
@@ -407,14 +431,18 @@ fn edit_sequence(ctx: &mut McpContext<'_>, layer: LayerChoice, edit: &SequenceEd
             };
             let cleared = edit.apply(&ctx.patch.layer(layer).sequence);
             ctx.patch.layer_mut(layer).sequence = cleared;
-            ctx.engine.clear_sequence(target, section);
+            if let Some(engine) = ctx.engine() {
+                engine.clear_sequence(target, section);
+            }
         }
         _ => {
             let current = ctx.patch.layer(layer).sequence;
             let next = edit.apply(&current);
             for update in sequence_updates(&current, &next) {
                 ctx.patch.layer_mut(layer).sequence.apply(update);
-                ctx.engine.set_sequence(target, update);
+                if let Some(engine) = ctx.engine() {
+                    engine.set_sequence(target, update);
+                }
             }
         }
     }
@@ -436,8 +464,16 @@ fn transport(ctx: &McpContext<'_>, layer: Option<LayerChoice>, command: Transpor
 }
 
 fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnapshot, String> {
+    let mut edit_layer = *ctx.edit_layer;
+    let mut filter_type = *ctx.filter_type;
     let (patch, name) = match source {
         PatchSource::Current => (ctx.patch.clone(), current_name(ctx)),
+        PatchSource::Named(name) if ctx.buffers.peek(name.trim()).is_some() => {
+            let buffer = ctx.buffers.peek(name.trim()).expect("checked above");
+            edit_layer = buffer.edit_layer;
+            filter_type = buffer.filter_type;
+            (buffer.patch, format!("{} ({})", buffer.name, name.trim()))
+        }
         PatchSource::Named(name) => {
             ctx.patch_mgr.refresh();
             let file_name = resolve_patch_name(ctx.patch_mgr, &name)?;
@@ -451,8 +487,8 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
     Ok(RenderSnapshot {
         patch,
         name,
-        edit_layer: *ctx.edit_layer,
-        filter_type: *ctx.filter_type,
+        edit_layer,
+        filter_type,
         filter_oversampling: ctx.filter_oversampling,
         reverb_algorithm: ctx.reverb_algorithm,
         source_engine: ctx.params_state.source_engine,
@@ -464,6 +500,151 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
             FALLBACK_SAMPLE_RATE
         },
     })
+}
+
+/// Empties both sequencers and turns the arpeggiators off: what is left is the tone.
+fn strip_to_tone(patch: &mut Patch) {
+    for layer in [LayerId::A, LayerId::B] {
+        let patch_layer = patch.layer_mut(layer);
+        patch_layer.sequence = Default::default();
+        patch_layer.arp.enabled = false;
+    }
+}
+
+fn new_buffer(
+    ctx: &mut McpContext<'_>,
+    from: BufferFrom,
+    tone_only: bool,
+) -> Result<Value, String> {
+    let (mut patch, edit_layer, name) = match from {
+        BufferFrom::Current => (ctx.patch.clone(), *ctx.edit_layer, current_name(ctx)),
+        BufferFrom::Init => (Patch::default(), LayerId::A, "init".to_owned()),
+        BufferFrom::Named(name) => {
+            ctx.patch_mgr.refresh();
+            let file_name = resolve_patch_name(ctx.patch_mgr, &name)?;
+            let patch = ctx
+                .patch_mgr
+                .load_patch(&file_name)
+                .ok_or_else(|| format!("Patch {file_name:?} could not be read"))?;
+            (patch, LayerId::A, file_name)
+        }
+    };
+    if tone_only {
+        strip_to_tone(&mut patch);
+    }
+    let mode = layer_mode_label(patch.mode);
+    let id = ctx.buffers.create(Buffer::new(
+        patch,
+        edit_layer,
+        *ctx.filter_type,
+        name.clone(),
+    ));
+    Ok(json!({
+        "buffer": id,
+        "from": name,
+        "scope": if tone_only { "tone" } else { "program" },
+        "layer_mode": mode,
+        "note": "Edit it with the buffer argument of the editing tools, render_preview and compare it with source set to this id, and apply_buffer when it is ready. The live synth does not change until then.",
+    }))
+}
+
+fn apply_buffer(ctx: &mut McpContext<'_>, id: &str) -> Result<Value, String> {
+    let buffer = ctx.buffers.take(id)?;
+    let copy = buffer.clone();
+    ctx.buffers.put(id, buffer);
+    let mut summary = apply_patch(ctx, copy.patch, copy.edit_layer, copy.filter_type);
+    summary["applied_buffer"] = json!(id);
+    Ok(summary)
+}
+
+/// Runs an editing operation on a buffer.
+fn in_buffer(ctx: &mut McpContext<'_>, id: &str, op: McpOp) -> Result<Value, String> {
+    let mut buffer = ctx.buffers.take(id)?;
+    let result = run_on_buffer(ctx, id, &mut buffer, op);
+    ctx.buffers.put(id, buffer);
+    result
+}
+
+fn run_on_buffer(
+    ctx: &mut McpContext<'_>,
+    id: &str,
+    buffer: &mut Buffer,
+    op: McpOp,
+) -> Result<Value, String> {
+    if let McpOp::SavePatch { name, overwrite } = op {
+        return save_buffer(ctx, id, buffer, name.as_deref(), overwrite);
+    }
+    if !matches!(
+        op,
+        McpOp::GetPatch { .. }
+            | McpOp::SetParams { .. }
+            | McpOp::SetLayerSetup(_)
+            | McpOp::InitPatch { .. }
+            | McpOp::SetModulation { .. }
+            | McpOp::GetSequence { .. }
+            | McpOp::EditSequence { .. }
+    ) {
+        return Err("That tool works on the live synth only".to_owned());
+    }
+    let mut params_state = ctx.params_state.clone();
+    let mut no_buffers = Buffers::default();
+    let mut inner = McpContext {
+        patch: &mut buffer.patch,
+        edit_layer: &mut buffer.edit_layer,
+        patch_mgr: &mut *ctx.patch_mgr,
+        engine: ctx.engine,
+        params_state: &mut params_state,
+        filter_type: &mut buffer.filter_type,
+        muted: ctx.muted,
+        filter_oversampling: ctx.filter_oversampling,
+        reverb_algorithm: ctx.reverb_algorithm,
+        sample_rate: ctx.sample_rate,
+        allow_overwrite: ctx.allow_overwrite,
+        created_patches: &mut *ctx.created_patches,
+        buffers: &mut no_buffers,
+        live: false,
+    };
+    let McpReply::Json(mut value) = handle(&mut inner, op)? else {
+        return Err("That tool works on the live synth only".to_owned());
+    };
+    if let Some(object) = value.as_object_mut() {
+        object.insert("buffer".into(), json!(id));
+        if object.remove("modified").is_some() {
+            object.insert("name".into(), json!(buffer.name));
+        }
+    }
+    Ok(value)
+}
+
+/// Writes a buffer to the patch folder without touching the live program.
+fn save_buffer(
+    ctx: &mut McpContext<'_>,
+    id: &str,
+    buffer: &mut Buffer,
+    name: Option<&str>,
+    overwrite: bool,
+) -> Result<Value, String> {
+    let name = name
+        .map(str::to_owned)
+        .filter(|name| !name.trim().is_empty())
+        .ok_or("Give a name to save the buffer under")?;
+    let target = save_target(ctx, &name, overwrite)?;
+    let existed = ctx.patch_mgr.patch_names.contains(&target.file_name);
+    buffer.patch.layer_a.name = target.display_name.clone();
+    ctx.patch_mgr
+        .write_patch(&target.file_name, &buffer.patch)
+        .map_err(|error| format!("Could not save {:?}: {error}", target.file_name))?;
+    ctx.patch_mgr.refresh();
+    ctx.created_patches.insert(target.file_name.clone());
+    if !existed {
+        ctx.patch_mgr.mark_ai_created(&target.file_name);
+    }
+    buffer.name = target.file_name.clone();
+    Ok(json!({
+        "saved": target.file_name,
+        "buffer": id,
+        "note": "The live synth was not changed; apply_buffer to hear it.",
+    }))
 }
 
 /// Names, topology, and save state of the live program.
@@ -593,7 +774,8 @@ mod tests {
     use crate::{
         engine::{AudioCommand, SynthEngineAudio, create_synth_engine_bridge},
         mcp::{
-            bridge::{LayerChoice, LayerSetup, McpOp, McpReply, PatchSource},
+            bridge::{BufferFrom, LayerChoice, LayerSetup, McpOp, McpReply, PatchSource},
+            buffers::Buffers,
             dispatch::{McpContext, display_name, handle},
             sequence::{NoteInput, PolyStepInput, SequenceEdit, build_poly},
         },
@@ -726,6 +908,125 @@ mod tests {
         assert!(fixture.patch.layer_a.sequence.poly.steps[0].is_reset());
     }
 
+    fn buffer_id(reply: &serde_json::Value) -> String {
+        reply["buffer"].as_str().expect("a buffer id").to_owned()
+    }
+
+    #[test]
+    fn a_buffer_is_edited_and_rendered_while_the_live_sound_stays_and_apply_replaces_it() {
+        let mut fixture = Fixture::new();
+        fixture.patch.layer_a.filter.cutoff = 1234.0;
+        let opened = fixture.run(McpOp::NewBuffer {
+            from: BufferFrom::Current,
+            tone_only: false,
+        });
+        let id = buffer_id(&opened);
+        fixture.drain_commands();
+
+        let reply = fixture.run(McpOp::InBuffer {
+            buffer: id.clone(),
+            op: Box::new(McpOp::SetParams {
+                layer: LayerChoice::Edit,
+                values: vec![(ParamId::Filter(FilterParam::Cutoff), 400.0)],
+            }),
+        });
+        assert_eq!(reply["buffer"], json!(id));
+        assert_eq!(
+            fixture.patch.layer_a.filter.cutoff, 1234.0,
+            "live is untouched"
+        );
+        assert_eq!(fixture.drain_commands(), 0, "nothing reaches the engine");
+
+        // A render of the buffer sees the edit, one of the live sound does not.
+        let rendered = match fixture
+            .try_run_reply(McpOp::Snapshot {
+                source: PatchSource::Named(id.clone()),
+            })
+            .unwrap()
+        {
+            McpReply::Snapshot(snapshot) => snapshot,
+            McpReply::Json(_) => panic!("expected a snapshot"),
+        };
+        assert_eq!(rendered.patch.layer_a.filter.cutoff, 400.0);
+
+        fixture.run(McpOp::ApplyBuffer {
+            buffer: id.clone(),
+            label: Some("darker".into()),
+        });
+        assert_eq!(fixture.patch.layer_a.filter.cutoff, 400.0);
+        // The buffer stays open as the base of the next round.
+        let again = fixture.run(McpOp::InBuffer {
+            buffer: id,
+            op: Box::new(McpOp::GetPatch {
+                layer: None,
+                groups: Some(Vec::new()),
+            }),
+        });
+        assert!(again["buffer"].is_string());
+    }
+
+    #[test]
+    fn a_tone_buffer_has_no_sequences_and_saving_it_leaves_the_live_sound_and_library_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fixture = Fixture::with_patch_dir(dir.path());
+        fixture.patch.layer_a.filter.cutoff = 777.0;
+        fixture.patch.layer_a.arp.enabled = true;
+        let poly = build_poly(&[PolyStepInput {
+            notes: vec![NoteInput::Name("E2".into())],
+            ..PolyStepInput::default()
+        }])
+        .unwrap();
+        fixture.run(McpOp::EditSequence {
+            layer: LayerChoice::Edit,
+            edit: SequenceEdit::Poly(Box::new(poly)),
+        });
+        let id = buffer_id(&fixture.run(McpOp::NewBuffer {
+            from: BufferFrom::Current,
+            tone_only: true,
+        }));
+        let saved = fixture.run(McpOp::InBuffer {
+            buffer: id,
+            op: Box::new(McpOp::SavePatch {
+                name: Some("U10-Tone".into()),
+                overwrite: false,
+            }),
+        });
+        assert_eq!(saved["saved"], "U10-Tone");
+        assert!(dir.path().join("U10-Tone.json").exists());
+        assert!(fixture.patch_mgr.is_ai_created("U10-Tone"));
+        // The live program keeps its sequence, arpeggiator and loaded name.
+        assert!(fixture.patch.layer_a.arp.enabled);
+        assert!(!fixture.patch.layer_a.sequence.poly.steps[0].is_reset());
+        assert_eq!(fixture.patch_mgr.loaded_name, "");
+        // The preset on disk has none of them.
+        let stored = fixture.patch_mgr.load_patch("U10-Tone").unwrap();
+        assert!(!stored.layer_a.arp.enabled);
+        assert!(stored.layer_a.sequence.poly.steps[0].is_reset());
+        assert_eq!(stored.layer_a.filter.cutoff, 777.0);
+    }
+
+    #[test]
+    fn buffers_refuse_live_only_operations_and_unknown_ids() {
+        let mut fixture = Fixture::new();
+        let id = buffer_id(&fixture.run(McpOp::NewBuffer {
+            from: BufferFrom::Init,
+            tone_only: false,
+        }));
+        let live_only = fixture.try_run(McpOp::InBuffer {
+            buffer: id,
+            op: Box::new(McpOp::AllNotesOff),
+        });
+        assert!(live_only.unwrap_err().contains("live synth only"));
+        let missing = fixture.try_run(McpOp::InBuffer {
+            buffer: "buf99".into(),
+            op: Box::new(McpOp::GetPatch {
+                layer: None,
+                groups: None,
+            }),
+        });
+        assert!(missing.unwrap_err().contains("new_buffer"));
+    }
+
     #[test]
     fn only_new_files_are_marked_as_made_by_the_ai() {
         let dir = tempfile::tempdir().unwrap();
@@ -850,6 +1151,7 @@ mod tests {
         filter_type: FilterType,
         allow_overwrite: bool,
         created: BTreeSet<String>,
+        buffers: Buffers,
     }
 
     impl Fixture {
@@ -877,6 +1179,7 @@ mod tests {
                 filter_type: FilterType::default(),
                 allow_overwrite: false,
                 created: BTreeSet::new(),
+                buffers: Buffers::default(),
             }
         }
 
@@ -894,6 +1197,8 @@ mod tests {
                 sample_rate: 0,
                 allow_overwrite: self.allow_overwrite,
                 created_patches: &mut self.created,
+                buffers: &mut self.buffers,
+                live: true,
             }
         }
 
@@ -903,6 +1208,11 @@ mod tests {
                 McpReply::Json(value) => Ok(value),
                 McpReply::Snapshot(_) => panic!("unexpected snapshot"),
             }
+        }
+
+        fn try_run_reply(&mut self, op: McpOp) -> Result<McpReply, String> {
+            let mut ctx = self.context();
+            handle(&mut ctx, op)
         }
 
         fn run(&mut self, op: McpOp) -> serde_json::Value {
