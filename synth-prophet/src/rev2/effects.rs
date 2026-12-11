@@ -16,7 +16,7 @@ use synth_core::{
             MonoFeedbackDelay, ReverbAlgorithm, ReverbSettings, RingModulator, Saturator,
             SchroederSettings, SelectableReverb, StereoFeedbackDelay, StereoFeedbackDelaySettings,
             StereoHighPass, StereoPhaser, StereoPhaserSettings, SweptDelay, SweptDelaySettings,
-            crossfade,
+            crossfade, equal_power_gains,
         },
         parameter_smoother::{ParameterSmoother, smoothing_coefficient_euler_approx},
     },
@@ -504,10 +504,17 @@ impl EffectsState {
         };
         synth_core::profiler_begin!(ctx, RenderStage::EffectsMix);
         let amount = mix * self.wet_level;
-        let output = (
-            crossfade(left, wet_left, amount),
-            crossfade(right, wet_right, amount),
-        );
+        // A delay's wet signal is a late copy of the dry one, which a linear
+        // crossfade makes noticeably quieter where both are heard.
+        let output = if self.active.is_delay() {
+            let (dry, wet) = equal_power_gains(amount);
+            (left * dry + wet_left * wet, right * dry + wet_right * wet)
+        } else {
+            (
+                crossfade(left, wet_left, amount),
+                crossfade(right, wet_right, amount),
+            )
+        };
         synth_core::profiler_end!(ctx, RenderStage::EffectsMix);
         output
     }
@@ -1789,6 +1796,24 @@ mod review_probes {
             last = effects.next(input, input, EffectModulation::default(), None, &mut ctx);
         }
         last
+    }
+
+    #[test]
+    fn delay_mix_is_equal_power() {
+        for effect_type in [
+            EffectType::DelayMono,
+            EffectType::DdlStereo,
+            EffectType::Bbd,
+        ] {
+            let mut effects = configured(effect_type, 0.5, 0.4, 0.25);
+            // Past the fade-in, and before the first echo: only the dry signal.
+            let (left, right) = run(&mut effects, 0.5, 2_400);
+            let expected = 0.5 * core::f32::consts::FRAC_1_SQRT_2;
+            assert!(
+                (left - expected).abs() < 0.002 && (right - expected).abs() < 0.002,
+                "{effect_type:?}: {left} {right}, expected {expected}"
+            );
+        }
     }
 
     fn distortion_rise_seconds(sample_rate: f32) -> f32 {

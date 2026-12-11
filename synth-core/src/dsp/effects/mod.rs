@@ -44,6 +44,22 @@ pub fn crossfade(dry: f32, wet: f32, amount: f32) -> f32 {
     dry + (wet - dry) * amount.clamp(0.0, 1.0)
 }
 
+/// Gains `(dry, wet)` of an equal-power crossfade: 0 is dry only, 1 is wet
+/// only. The two follow a quarter circle, so their squares sum to one and a
+/// pair of unrelated signals keeps its level all the way across.
+#[inline]
+pub fn equal_power_gains(amount: f32) -> (f32, f32) {
+    // The ends are exact whichever sine approximation is built in.
+    if amount <= 0.0 {
+        return (1.0, 0.0);
+    }
+    if amount >= 1.0 {
+        return (0.0, 1.0);
+    }
+    let (wet, dry) = F32(amount * TAU * 0.25).sin_cos();
+    (dry.as_f32(), wet.as_f32())
+}
+
 /// Coefficient of the one-pole low-pass `y += (x - y) * coefficient` whose
 /// corner is `cutoff_hz`. The cutoff is clamped to 0.45 × the sample rate.
 pub fn one_pole_coefficient(cutoff_hz: f32, sample_rate: f32) -> f32 {
@@ -91,4 +107,20 @@ fn smoothstep(value: f32) -> f32 {
 
 fn soft_clip(input: f32, gain: f32) -> f32 {
     F32(input * gain).tanh().as_f32()
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dsp::effects::equal_power_gains;
+
+    #[test]
+    fn equal_power_gains_keep_the_power_and_end_exactly() {
+        assert_eq!(equal_power_gains(0.0), (1.0, 0.0));
+        assert_eq!(equal_power_gains(1.0), (0.0, 1.0));
+        for step in 1..20 {
+            let (dry, wet) = equal_power_gains(step as f32 / 20.0);
+            let power = dry * dry + wet * wet;
+            assert!((power - 1.0).abs() < 0.01, "step {step}: power {power}");
+        }
+    }
 }
