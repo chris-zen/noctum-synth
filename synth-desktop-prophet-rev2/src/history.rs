@@ -266,7 +266,12 @@ impl History {
                     && last.source == source
                     && last.run.as_ref().is_some_and(|run| run.paths == paths)
             });
-        if merge {
+        // A knob moved and brought back to where it started changed nothing.
+        let undone =
+            merge && self.entries.len() >= 2 && self.entries[self.entries.len() - 2].patch == json;
+        if undone {
+            self.entries.pop();
+        } else if merge {
             let last = self.entries.last_mut().expect("checked above");
             let run = last.run.as_ref().expect("checked above");
             last.label = label_of(&changes, Some(&run.first_from));
@@ -548,6 +553,36 @@ mod tests {
         assert!(label.starts_with("A filter.cutoff: "), "{label}");
         assert!(label.contains(&format!("{first_cutoff}")), "{label}");
         assert!(label.ends_with("-> 1000"), "{label}");
+    }
+
+    #[test]
+    fn a_knob_brought_back_to_where_it_started_leaves_no_entry() {
+        let mut history = History::default();
+        let start = Instant::now();
+        let base = Patch::default();
+        observe(&mut history, &base, Source::User, start, 100);
+        observe(
+            &mut history,
+            &with_cutoff(&base, 900.0),
+            Source::User,
+            start,
+            101,
+        );
+        assert_eq!(history.entries().len(), 2);
+        let later = start + Duration::from_millis(30);
+        observe(&mut history, &base, Source::User, later, 101);
+        assert_eq!(history.entries().len(), 1);
+        // The next change starts a fresh entry from the program as it is.
+        let again = start + Duration::from_millis(60);
+        observe(
+            &mut history,
+            &with_cutoff(&base, 700.0),
+            Source::User,
+            again,
+            102,
+        );
+        assert_eq!(history.entries().len(), 2);
+        assert!(history.entries()[1].label.ends_with("-> 700"));
     }
 
     #[test]
