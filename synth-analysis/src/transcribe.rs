@@ -337,6 +337,56 @@ fn measure_pitch(mono: &[f32], rate: u32, start_s: f32, end_s: f32) -> Option<(f
     found.get(found.len() / 2).copied()
 }
 
+/// Pitch is only reported above 0.5; below this it is a guess worth a second look.
+pub const DOUBT_CONFIDENCE: f32 = 0.7;
+/// A note this far from the line's median pitch is probably a harmonic or a click.
+const DOUBT_REGISTER_SEMITONES: f32 = 19.0;
+/// Shorter than a played note of any ordinary tempo: a transient, not a note.
+const DOUBT_SHORT_S: f32 = 0.06;
+
+/// Why a transcribed note may not be a note.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Doubt {
+    /// Far from the rest of the line, as an overtone or a click is.
+    OutOfRegister,
+    /// The pitch was not clear.
+    LowConfidence,
+    /// Too short to be a played note.
+    VeryShort,
+}
+
+impl Doubt {
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::OutOfRegister => "far outside the register of the rest of the line",
+            Self::LowConfidence => "pitch not clear",
+            Self::VeryShort => "too short to be a played note",
+        }
+    }
+}
+
+/// For each note, why it is doubtful, if it is. Notes below `min_confidence`
+/// count as unclear; pass [`DOUBT_CONFIDENCE`] for the usual limit.
+pub fn doubts(notes: &[NoteEvent], min_confidence: f32) -> Vec<Option<Doubt>> {
+    let mut pitches: Vec<f32> = notes.iter().map(|note| note.midi).collect();
+    pitches.sort_by(f32::total_cmp);
+    let median = pitches.get(pitches.len() / 2).copied().unwrap_or(0.0);
+    notes
+        .iter()
+        .map(|note| {
+            if (note.midi - median).abs() > DOUBT_REGISTER_SEMITONES {
+                Some(Doubt::OutOfRegister)
+            } else if note.confidence < min_confidence {
+                Some(Doubt::LowConfidence)
+            } else if note.length_s < DOUBT_SHORT_S {
+                Some(Doubt::VeryShort)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 /// How far the notes sit from equal temperament, averaged around the semitone.
 pub fn tuning_cents(notes: &[NoteEvent]) -> f32 {
     let (mut sine, mut cosine) = (0.0, 0.0);
@@ -349,4 +399,47 @@ pub fn tuning_cents(notes: &[NoteEvent]) -> f32 {
         return 0.0;
     }
     sine.atan2(cosine) / std::f32::consts::TAU * 100.0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn note(midi: f32, length_s: f32, confidence: f32) -> NoteEvent {
+        NoteEvent {
+            midi,
+            start_s: 0.0,
+            length_s,
+            level_db: -6.0,
+            confidence,
+        }
+    }
+
+    #[test]
+    fn a_click_high_above_a_bass_line_is_doubtful_and_the_line_is_not() {
+        let notes = [
+            note(36.0, 0.4, 0.95),
+            note(95.0, 0.05, 0.55),
+            note(38.0, 0.4, 0.95),
+            note(41.0, 0.4, 0.9),
+        ];
+        let found = doubts(&notes, DOUBT_CONFIDENCE);
+        assert_eq!(found[1], Some(Doubt::OutOfRegister));
+        assert_eq!([found[0], found[2], found[3]], [None; 3]);
+    }
+
+    #[test]
+    fn unclear_and_very_short_notes_are_doubtful_for_their_own_reason() {
+        let notes = [
+            note(40.0, 0.4, 0.95),
+            note(41.0, 0.4, 0.6),
+            note(42.0, 0.03, 0.95),
+        ];
+        let found = doubts(&notes, DOUBT_CONFIDENCE);
+        assert_eq!(
+            found,
+            [None, Some(Doubt::LowConfidence), Some(Doubt::VeryShort)]
+        );
+        assert_eq!(doubts(&notes, 0.0)[1], None);
+    }
 }

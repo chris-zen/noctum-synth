@@ -22,11 +22,11 @@ use synth_analysis::{
     load::{Clip, ClipRequest, load_clip},
     tempo::Tempo,
     time::{format_time, parse_time},
-    transcribe::{NoteEvent, Transcription, transcribe},
+    transcribe::{DOUBT_CONFIDENCE, Doubt, NoteEvent, Transcription, doubts, transcribe},
 };
 use synth_desktop_core::mcp::{
     analysis::{Rendered, base64},
-    notes::parse_note,
+    notes::{note_name, parse_note},
     references::{Attempt, Reference, ReferenceStore, resolve_audio_path},
     report::{Section, comparison_json, note_features_json, notes_json, overall_json, short},
 };
@@ -37,7 +37,7 @@ use crate::mcp::{
     hints::hints,
     params::{layer_params, modulation_routes},
     render::{RenderNote, RenderRequest, render_async},
-    schema::{NoteSchema, TimeSchema},
+    schema::{NoteRangeSchema, NoteSchema, TimeSchema},
     server::{NoctumTools, error_result, json_result},
 };
 
@@ -50,6 +50,8 @@ const MAX_NOTES: usize = 128;
 const MAX_STEPS: usize = 64;
 /// Velocity candidates are played at.
 const DEFAULT_VELOCITY: u8 = 100;
+/// A left-out note this close after the one before it is part of that note's time.
+const JOIN_GAP_S: f32 = 0.05;
 
 /// References and attempts, kept while the app runs.
 pub type SharedStore = Arc<Mutex<ReferenceStore<RenderSnapshot>>>;
@@ -159,6 +161,21 @@ pub struct CompareArgs {
     /// Include an image: reference, candidate and difference spectrograms (default false).
     #[serde(default)]
     pub spectrogram: bool,
+    /// Notes the transcription doubts (listed in the report) are left out of the comparison.
+    /// Notes to compare anyway: indices as transcribe lists them, or ranges such as "3-5".
+    #[serde(default)]
+    #[schemars(with = "Option<Vec<NoteRangeSchema>>")]
+    pub include_notes: Option<Vec<Value>>,
+    /// More notes to leave out, as indices or ranges such as "3-5".
+    #[serde(default)]
+    #[schemars(with = "Option<Vec<NoteRangeSchema>>")]
+    pub leave_out_notes: Option<Vec<Value>>,
+    /// Notes whose pitch confidence is below this are doubted (default 0.7; 0 trusts them all).
+    #[serde(default)]
+    pub min_confidence: Option<f32>,
+    /// Compare every note as transcribed, doubted or not (default false).
+    #[serde(default)]
+    pub all_notes: bool,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -297,16 +314,19 @@ impl NoctumTools {
         };
         let mut snapshot = self.bridge.snapshot(source).await?;
         snapshot.sample_rate = ANALYSIS_RATE;
+        let choice = NoteChoice::new(&args, &reference)?;
         let plan = Playback::new(
             &reference,
             self.max_render_seconds,
             args.velocity.unwrap_or(DEFAULT_VELOCITY),
+            &choice,
         )?;
         let rendered = render_async(snapshot.clone(), plan.request.clone()).await?;
         let tuning_cents = reference.heard.tuning_cents;
         let audio = Arc::clone(&reference.audio);
         let want_image = args.spectrogram;
         let warnings = plan.warnings.clone();
+        let transcription = plan.transcription_json(&reference);
         let (comparison, image) = self
             .matching
             .run(move || judge(&audio, &plan, rendered, tuning_cents, want_image))
@@ -328,6 +348,7 @@ impl NoctumTools {
         report.insert("differences".into(), Value::Array(differences));
         report.insert("reference".into(), json!(reference.id));
         report.insert("patch".into(), json!(snapshot.name));
+        report.insert("transcription".into(), transcription);
         if tuning_cents.abs() > 5.0 {
             report.insert(
                 "reference_tuning_cents_not_matched".into(),
@@ -419,7 +440,7 @@ impl NoctumTools {
         report["peak_db"] = short(peak_db);
         report["tempo_bpm"] = tempo_json(reference.heard.tempo);
         report["tuning_cents"] = short(reference.heard.tuning_cents);
-        report["notes"] = notes_json(&reference.notes);
+        report["notes"] = flagged_notes_json(&reference);
         report["warnings"] = json!(warnings);
         Ok(report)
     }
@@ -441,7 +462,7 @@ impl NoctumTools {
         let mut report = reference_json(&reference);
         report["tempo_bpm"] = tempo_json(tempo);
         report["tuning_cents"] = short(tuning_cents);
-        report["notes"] = notes_json(&reference.notes);
+        report["notes"] = flagged_notes_json(&reference);
         report["set_sequence"] =
             sequence_arguments(&reference.notes, tempo, tuning_cents).unwrap_or(Value::Null);
         Ok(report)
@@ -517,10 +538,114 @@ struct Playback {
     wanted: Vec<NoteEvent>,
     played: Vec<NoteEvent>,
     warnings: Vec<String>,
+    left_out: Vec<LeftOut>,
+}
+
+/// A note of the reference that a comparison does not play.
+struct LeftOut {
+    index: usize,
+    reason: &'static str,
+}
+
+/// Which notes of a reference a comparison plays.
+struct NoteChoice {
+    /// Per note: why it is doubted, if it is.
+    doubts: Vec<Option<Doubt>>,
+    include: Vec<usize>,
+    leave_out: Vec<usize>,
+    all: bool,
+}
+
+impl NoteChoice {
+    fn new(args: &CompareArgs, reference: &Reference) -> Result<Self, String> {
+        let count = reference.notes.len();
+        let min_confidence = args.min_confidence.unwrap_or(DOUBT_CONFIDENCE);
+        Ok(Self {
+            doubts: doubted(reference, min_confidence),
+            include: note_indices(args.include_notes.as_deref(), count)?,
+            leave_out: note_indices(args.leave_out_notes.as_deref(), count)?,
+            all: args.all_notes,
+        })
+    }
+
+    /// Why note `index` is not played, or `None` if it is.
+    fn left_out(&self, index: usize) -> Option<&'static str> {
+        if self.all {
+            return None;
+        }
+        if self.leave_out.contains(&index) {
+            return Some("left out as asked");
+        }
+        match self.doubts[index] {
+            Some(doubt) if !self.include.contains(&index) => Some(doubt.reason()),
+            _ => None,
+        }
+    }
+}
+
+/// Why each note of the reference is doubted. Notes a client gave are not.
+fn doubted(reference: &Reference, min_confidence: f32) -> Vec<Option<Doubt>> {
+    if reference.corrected {
+        vec![None; reference.notes.len()]
+    } else {
+        doubts(&reference.notes, min_confidence)
+    }
+}
+
+/// Indices such as 4, or ranges such as "3-5" (both ends included), in a note list of `count`.
+fn note_indices(values: Option<&[Value]>, count: usize) -> Result<Vec<usize>, String> {
+    let mut found = Vec::new();
+    for value in values.unwrap_or_default() {
+        let (first, last) = match value {
+            Value::Number(number) => {
+                let index = number.as_u64().ok_or("Notes are numbered from 0")? as usize;
+                (index, index)
+            }
+            Value::String(text) => {
+                let (first, last) = text.split_once('-').unwrap_or((text, text));
+                let parse = |part: &str| {
+                    part.trim()
+                        .parse::<usize>()
+                        .map_err(|_| format!("\"{text}\" is not a note index or a range like 3-5"))
+                };
+                (parse(first)?, parse(last)?)
+            }
+            other => return Err(format!("Expected a note index or range, got {other}")),
+        };
+        if first > last || last >= count {
+            return Err(format!(
+                "Notes {first}-{last} are not in the reference, which has {count} notes (0-{})",
+                count.saturating_sub(1)
+            ));
+        }
+        found.extend(first..=last);
+    }
+    Ok(found)
+}
+
+/// The listed notes, with the reason beside each one the transcription doubts.
+fn flagged_notes_json(reference: &Reference) -> Value {
+    let mut notes = notes_json(&reference.notes);
+    for (entry, doubt) in notes
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .zip(doubted(reference, DOUBT_CONFIDENCE))
+    {
+        if let Some(doubt) = doubt {
+            entry["doubtful"] = json!(doubt.reason());
+        }
+    }
+    notes
 }
 
 impl Playback {
-    fn new(reference: &Reference, max_seconds: f32, velocity: u8) -> Result<Self, String> {
+    fn new(
+        reference: &Reference,
+        max_seconds: f32,
+        velocity: u8,
+        choice: &NoteChoice,
+    ) -> Result<Self, String> {
         if reference.notes.is_empty() {
             return Err("The reference has no notes; give them with transcribe".to_owned());
         }
@@ -533,12 +658,32 @@ impl Playback {
             ));
         }
         let tuning = reference.heard.tuning_cents / 100.0;
-        let wanted: Vec<NoteEvent> = reference
-            .notes
-            .iter()
-            .filter(|note| note.start_s < duration_s)
-            .copied()
-            .collect();
+        let mut wanted: Vec<NoteEvent> = Vec::new();
+        let mut left_out = Vec::new();
+        for (index, note) in reference.notes.iter().enumerate() {
+            if note.start_s >= duration_s {
+                continue;
+            }
+            let Some(reason) = choice.left_out(index) else {
+                wanted.push(*note);
+                continue;
+            };
+            left_out.push(LeftOut { index, reason });
+            // The note before it goes on sounding through the gap.
+            if let Some(before) = wanted.last_mut()
+                && before.start_s + before.length_s >= note.start_s - JOIN_GAP_S
+            {
+                let end_s = (note.start_s + note.length_s).max(before.start_s + before.length_s);
+                before.length_s = end_s - before.start_s;
+            }
+        }
+        if wanted.is_empty() {
+            return Err(
+                "Every note is doubted or left out; pass all_notes: true, or include_notes, to \
+                 compare them anyway"
+                    .to_owned(),
+            );
+        }
         let played: Vec<NoteEvent> = wanted
             .iter()
             .map(|note| NoteEvent {
@@ -564,7 +709,40 @@ impl Playback {
             wanted,
             played,
             warnings,
+            left_out,
         })
+    }
+
+    /// How much of the transcription the score rests on.
+    fn transcription_json(&self, reference: &Reference) -> Value {
+        let mean_confidence =
+            self.wanted.iter().map(|note| note.confidence).sum::<f32>() / self.wanted.len() as f32;
+        let mut report = json!({
+            "notes_compared": self.wanted.len(),
+            "notes_in_reference": reference.notes.len(),
+            "mean_confidence": short(mean_confidence),
+        });
+        if !self.left_out.is_empty() {
+            report["left_out"] = self
+                .left_out
+                .iter()
+                .map(|left| {
+                    let note = &reference.notes[left.index];
+                    json!({
+                        "note": left.index,
+                        "name": note_name(note.midi.round().clamp(0.0, 127.0) as u8),
+                        "start_s": short(note.start_s),
+                        "confidence": short(note.confidence),
+                        "reason": left.reason,
+                    })
+                })
+                .collect();
+            report["about"] = json!(
+                "The score covers the notes compared only. Left-out notes can be compared with \
+                 include_notes or all_notes, or corrected with transcribe"
+            );
+        }
+        report
     }
 }
 
@@ -755,12 +933,137 @@ fn sequence_arguments(
 
 #[cfg(test)]
 mod tests {
-    use synth_analysis::{tempo::Tempo, transcribe::NoteEvent};
+    use std::{path::PathBuf, sync::Arc};
+
+    use serde_json::json;
+    use synth_analysis::{
+        audio::Audio,
+        tempo::Tempo,
+        time::Region,
+        transcribe::{NoteEvent, Transcription},
+    };
+    use synth_desktop_core::mcp::references::Reference;
 
     use crate::mcp::{
-        matching::sequence_arguments,
+        matching::{CompareArgs, NoteChoice, Playback, flagged_notes_json, sequence_arguments},
         sequence::{PolyStepInput, build_poly},
     };
+
+    fn reference_with(notes: Vec<NoteEvent>, corrected: bool) -> Reference {
+        Reference {
+            id: "ref1".into(),
+            path: PathBuf::from("bass.wav"),
+            region: Region {
+                start_s: 0.0,
+                end_s: 2.0,
+            },
+            audio: Arc::new(Audio::stereo_from(
+                48_000,
+                vec![0.0; 96_000],
+                vec![0.0; 96_000],
+            )),
+            heard: Arc::new(Transcription::default()),
+            notes,
+            corrected,
+        }
+    }
+
+    /// A bass line, with a short high click between its second and third notes.
+    fn bass_with_click() -> Vec<NoteEvent> {
+        vec![
+            note(36.0, 0.0, 0.5),
+            note(38.0, 0.5, 0.5),
+            NoteEvent {
+                confidence: 0.55,
+                ..note(95.0, 0.98, 0.04)
+            },
+            note(41.0, 1.0, 0.5),
+        ]
+    }
+
+    fn choice(args: CompareArgs, reference: &Reference) -> NoteChoice {
+        NoteChoice::new(&args, reference).unwrap()
+    }
+
+    #[test]
+    fn a_high_click_is_left_out_and_its_time_goes_to_the_note_before() {
+        let reference = reference_with(bass_with_click(), false);
+        let plan = Playback::new(
+            &reference,
+            10.0,
+            100,
+            &choice(CompareArgs::default(), &reference),
+        )
+        .unwrap();
+        assert_eq!(plan.wanted.len(), 3);
+        assert_eq!(plan.left_out.len(), 1);
+        assert_eq!(plan.left_out[0].index, 2);
+        // The second note now runs to where the click ended.
+        assert!((plan.wanted[1].length_s - 0.52).abs() < 1e-4);
+        let report = plan.transcription_json(&reference);
+        assert_eq!(report["notes_compared"], 3);
+        assert_eq!(report["left_out"][0]["name"], "B5");
+        assert!(
+            report["left_out"][0]["reason"]
+                .as_str()
+                .unwrap()
+                .contains("register")
+        );
+    }
+
+    #[test]
+    fn a_doubted_note_can_be_brought_back_by_index_range_or_all_notes() {
+        let reference = reference_with(bass_with_click(), false);
+        for args in [
+            CompareArgs {
+                include_notes: Some(vec![json!(2)]),
+                ..Default::default()
+            },
+            CompareArgs {
+                include_notes: Some(vec![json!("1-2")]),
+                ..Default::default()
+            },
+            CompareArgs {
+                all_notes: true,
+                ..Default::default()
+            },
+        ] {
+            let plan = Playback::new(&reference, 10.0, 100, &choice(args, &reference)).unwrap();
+            assert_eq!(plan.wanted.len(), 4);
+        }
+        let more = CompareArgs {
+            leave_out_notes: Some(vec![json!(0)]),
+            ..Default::default()
+        };
+        let plan = Playback::new(&reference, 10.0, 100, &choice(more, &reference)).unwrap();
+        assert_eq!(plan.wanted.len(), 2);
+        let outside = CompareArgs {
+            include_notes: Some(vec![json!("3-9")]),
+            ..Default::default()
+        };
+        assert!(NoteChoice::new(&outside, &reference).is_err());
+    }
+
+    #[test]
+    fn notes_a_client_gave_are_not_doubted() {
+        let reference = reference_with(bass_with_click(), true);
+        let plan = Playback::new(
+            &reference,
+            10.0,
+            100,
+            &choice(CompareArgs::default(), &reference),
+        )
+        .unwrap();
+        assert_eq!(plan.wanted.len(), 4);
+        assert!(
+            plan.transcription_json(&reference)
+                .get("left_out")
+                .is_none()
+        );
+        assert!(flagged_notes_json(&reference)[2].get("doubtful").is_none());
+        let heard = reference_with(bass_with_click(), false);
+        assert!(flagged_notes_json(&heard)[2].get("doubtful").is_some());
+    }
 
     #[test]
     fn notes_become_steps_the_sequencer_accepts() {

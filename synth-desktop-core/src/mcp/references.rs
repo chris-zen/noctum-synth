@@ -34,6 +34,8 @@ pub struct Reference {
     pub heard: Arc<Transcription>,
     /// The notes comparisons play: as heard, or as corrected since.
     pub notes: Vec<NoteEvent>,
+    /// Whether a client gave the notes, so they are not second-guessed.
+    pub corrected: bool,
 }
 
 impl Reference {
@@ -86,6 +88,7 @@ impl<P> ReferenceStore<P> {
             region,
             audio: Arc::new(audio),
             notes: heard.notes.clone(),
+            corrected: false,
             heard: Arc::new(heard),
         };
         self.references.push_back(reference.clone());
@@ -122,6 +125,7 @@ impl<P> ReferenceStore<P> {
     pub fn set_notes(&mut self, id: &str, notes: Vec<NoteEvent>) {
         if let Some(reference) = self.references.iter_mut().find(|r| r.id == id) {
             reference.notes = notes;
+            reference.corrected = true;
         }
     }
 

@@ -43,3 +43,12 @@ pub enum ParamValueSchema {
     Toggle(bool),
     Choice(String),
 }
+
+/// A note of the reference as `transcribe` lists them: an index, or a range such as "3-5".
+#[derive(JsonSchema)]
+#[serde(untagged)]
+#[allow(dead_code)]
+pub enum NoteRangeSchema {
+    Index(u32),
+    Range(String),
+}
