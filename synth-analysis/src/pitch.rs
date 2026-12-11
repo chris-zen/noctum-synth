@@ -181,18 +181,29 @@ fn salience(frame: &[f32], bin: f32) -> f32 {
     let mut sum = 0.0;
     let mut weight = 1.0;
     for harmonic in 1..=SALIENCE_HARMONICS {
-        let at = (bin * harmonic as f32).round() as usize;
-        if at + 1 >= frame.len() {
+        let at = bin * harmonic as f32;
+        if at as usize + 2 >= frame.len() {
             break;
         }
-        let peak = frame[at.saturating_sub(1)]
-            .max(frame[at])
-            .max(frame[at + 1]);
+        // Read at the harmonic itself, with only as much slack as the grid of
+        // candidates needs: a wider reach would score the midpoint between two
+        // notes as well as either of them.
+        let peak = [-0.25, 0.0, 0.25]
+            .map(|offset| interpolate(frame, at + offset))
+            .into_iter()
+            .fold(0.0, f32::max);
         let between = frame[(bin * (harmonic as f32 - 0.5)).round() as usize];
         sum += weight * (peak - 0.5 * between);
         weight *= SALIENCE_DECAY;
     }
     sum.max(0.0)
+}
+
+/// Value of `frame` at a fractional bin.
+fn interpolate(frame: &[f32], at: f32) -> f32 {
+    let at = at.max(0.0);
+    let below = at as usize;
+    frame[below] + (frame[below + 1] - frame[below]) * (at - below as f32)
 }
 
 /// What a clearly pitched frame scores in this material.

@@ -1,6 +1,9 @@
 //! A small synthetic track with a known bass line, so that separation can be
 //! scored against the truth.
 
+// Each test file uses its own part of this.
+#![allow(dead_code)]
+
 use std::f32::consts::TAU;
 
 use synth_analysis::audio::Audio;

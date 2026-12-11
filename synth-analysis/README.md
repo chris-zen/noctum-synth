@@ -15,6 +15,9 @@ typed values come out.
 | `separate` | Pulling one part out of a mix (experimental, see below) |
 | `stats` | Small statistics |
 | `pitch` | Pitch over time |
+| `onset` | Level over time and where notes begin |
+| `transcribe` | The notes of a single line |
+| `tempo` | Tempo from note starts |
 | `preview` | Whole-file measurements of a short render |
 | `image` | Spectrogram pictures |
 
