@@ -6,6 +6,7 @@
 
 pub mod audio;
 pub mod error;
+pub mod features;
 pub mod image;
 pub mod load;
 pub mod onset;

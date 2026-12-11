@@ -55,6 +55,42 @@ pub fn frequency_trajectory<E>(
     points
 }
 
+/// The frequency within `reach` semitones of `expected` at which `window`
+/// repeats best. The window should hold several periods.
+pub fn pitch_near(window: &[f32], sample_rate: f32, expected: f32, reach: f32) -> Option<f32> {
+    let ratio = (reach / 12.0).exp2();
+    let period = sample_rate / expected;
+    let shortest = ((period / ratio) as usize).max(2);
+    let longest = (period * ratio).ceil() as usize + 1;
+    if longest * 2 > window.len() {
+        return None;
+    }
+    let length = window.len() - longest;
+    let difference = |lag: usize| {
+        let (mut difference, mut power) = (0.0f64, 0.0f64);
+        for (a, b) in window[..length].iter().zip(&window[lag..lag + length]) {
+            let (a, b) = (f64::from(*a), f64::from(*b));
+            difference += (a - b) * (a - b);
+            power += a * a + b * b;
+        }
+        difference / power.max(1e-20)
+    };
+    let values: Vec<f64> = (shortest - 1..=longest).map(difference).collect();
+    let best = (1..values.len() - 1).min_by(|a, b| values[*a].total_cmp(&values[*b]))?;
+    let (below, here, above) = (values[best - 1], values[best], values[best + 1]);
+    // A minimum at the edge of the range, or a poor one, is not a period.
+    if here > below || here > above || here > 0.3 {
+        return None;
+    }
+    let curve = below - 2.0 * here + above;
+    let offset = if curve > 0.0 {
+        0.5 * (below - above) / curve
+    } else {
+        0.0
+    };
+    Some(sample_rate / ((shortest - 1 + best) as f64 + offset) as f32)
+}
+
 /// MIDI note number, with fraction, of a frequency.
 pub fn hz_to_midi(hz: f32) -> f32 {
     69.0 + 12.0 * (hz / 440.0).log2()

@@ -18,6 +18,7 @@ typed values come out.
 | `onset` | Level over time and where notes begin |
 | `transcribe` | The notes of a single line |
 | `tempo` | Tempo from note starts |
+| `features` | Envelope, pitch, harmonics and timbre of each note |
 | `preview` | Whole-file measurements of a short render |
 | `image` | Spectrogram pictures |
 

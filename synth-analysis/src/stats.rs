@@ -71,3 +71,47 @@ pub fn linear_fit(xs: &[f64], ys: &[f64]) -> Option<(f64, f64, f64)> {
     };
     Some((slope, intercept, residual_rms))
 }
+
+/// A steady oscillation in a series.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Modulation {
+    pub rate_hz: f32,
+    /// Peak deviation from the middle, in the units of the series.
+    pub depth: f32,
+}
+
+/// The oscillation between 1 and 15 Hz in `values`, sampled every `step_s`, if
+/// one of at least `least_depth` explains much of how they move around their
+/// trend.
+pub fn modulation(values: &[f32], step_s: f32, least_depth: f32) -> Option<Modulation> {
+    let duration = values.len() as f32 * step_s;
+    if values.len() < 8 {
+        return None;
+    }
+    let times: Vec<f64> = (0..values.len()).map(|index| index as f64).collect();
+    let series: Vec<f64> = values.iter().map(|value| f64::from(*value)).collect();
+    let (slope, intercept, _) = linear_fit(&times, &series)?;
+    let rest: Vec<f64> = series
+        .iter()
+        .zip(&times)
+        .map(|(value, time)| value - slope * time - intercept)
+        .collect();
+    let variance = rest.iter().map(|value| value * value).sum::<f64>() / rest.len() as f64;
+    let (rate_hz, depth) = (10..=150)
+        .map(|step| step as f32 * 0.1)
+        // Fewer than two cycles could as well be a bend.
+        .filter(|hz| hz * duration >= 2.0)
+        .map(|hz| {
+            let (mut sine, mut cosine) = (0.0f64, 0.0f64);
+            for (index, value) in rest.iter().enumerate() {
+                let phase = std::f64::consts::TAU * f64::from(hz * step_s) * index as f64;
+                sine += value * phase.sin();
+                cosine += value * phase.cos();
+            }
+            let depth = 2.0 * sine.hypot(cosine) / rest.len() as f64;
+            (hz, depth as f32)
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let explained = f64::from(depth).powi(2) / 2.0 / variance.max(1e-20);
+    (depth >= least_depth && explained >= 0.4).then_some(Modulation { rate_hz, depth })
+}

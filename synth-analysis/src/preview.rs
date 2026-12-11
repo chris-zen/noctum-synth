@@ -526,7 +526,8 @@ fn partials(power: &[f32], bin_hz: f32) -> Vec<Partial> {
         .collect()
 }
 
-fn stereo(left: &[f32], right: &[f32]) -> StereoSummary {
+/// How alike the two channels are.
+pub fn stereo(left: &[f32], right: &[f32]) -> StereoSummary {
     let (mut left_power, mut right_power, mut cross, mut mid, mut side) =
         (0.0f64, 0.0, 0.0, 0.0, 0.0);
     for (left, right) in left.iter().zip(right) {
