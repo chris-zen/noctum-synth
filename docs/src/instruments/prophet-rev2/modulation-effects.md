@@ -106,16 +106,17 @@ effect-specific parameters.
 
 Effect Mix blends dry and processed signal. No algorithm's processed signal
 contains the dry sound, so the phasers and flangers, which make their notches
-by interfering with it, are deepest at a mix of about 0.5. The three delays
-and the reverb cross with equal power: dry and processed follow a quarter
-circle, both at 0.71 halfway, so the level holds up where both are heard. The
-other effects cross linearly. Mix and both effect parameters move smoothly (5
-ms), and turning the effect on or off or changing its type fades the processed
-signal out and in over 10 ms, so none of them click. Every filter, tone and
-sweep setting is defined in hertz, so an effect sounds the same at the Daisy's
-24 kHz DSP rate as on the desktop at 48 kHz. The two generic effect parameters
-have a different meaning for each algorithm. Delay-style effects can use clock
-sync; a synced time longer than one second (slow tempos, long divisions) is
-halved until it fits the delay memory, which keeps it on the beat grid. Other
+by interfering with it, are deepest at a mix of about 0.5. The crossfade has
+equal power: dry and processed follow a quarter circle, both at 0.71 halfway,
+so the level holds up where both are heard. Distortion and HP Filter cross
+linearly instead, because their processed signal stays in step with the dry
+one. Mix and both effect parameters move smoothly (5 ms), and turning the
+effect on or off or changing its type fades the processed signal out and in
+over 10 ms, so none of them click. Every filter, tone and sweep setting is
+defined in hertz, so an effect sounds the same at the Daisy's 24 kHz DSP rate
+as on the desktop at 48 kHz. The two generic effect parameters have a
+different meaning for each algorithm. Delay-style effects can use clock sync;
+a synced time longer than one second (slow tempos, long divisions) is halved
+until it fits the delay memory, which keeps it on the beat grid. Other
 algorithms interpret their two parameters directly. Modulation routes can also
 move effect mix and both effect parameters.

@@ -504,16 +504,21 @@ impl EffectsState {
         };
         synth_core::profiler_begin!(ctx, RenderStage::EffectsMix);
         let amount = mix * self.wet_level;
-        // Echoes and reverberation arrive apart from the dry signal, so a
-        // linear crossfade is noticeably quieter where both are heard.
-        let output = if self.active.is_delay() || self.active == EffectType::Reverb {
-            let (dry, wet) = equal_power_gains(amount);
-            (left * dry + wet_left * wet, right * dry + wet_right * wet)
-        } else {
+        // Most wet signals differ enough from the dry one that a linear
+        // crossfade is noticeably quieter where both are heard. Distortion
+        // and the high-pass stay in step with it, and equal power would swell
+        // them there instead.
+        let output = if matches!(
+            self.active,
+            EffectType::Distortion | EffectType::HighPassFilter
+        ) {
             (
                 crossfade(left, wet_left, amount),
                 crossfade(right, wet_right, amount),
             )
+        } else {
+            let (dry, wet) = equal_power_gains(amount);
+            (left * dry + wet_left * wet, right * dry + wet_right * wet)
         };
         synth_core::profiler_end!(ctx, RenderStage::EffectsMix);
         output
@@ -1838,6 +1843,23 @@ mod review_probes {
             EffectType::PhaserMst,
         ] {
             let mut effects = configured(effect_type, 1.0, 0.5, 0.5);
+            let level = chord_level_db(&mut effects);
+            assert!(level.abs() < 3.0, "{effect_type:?}: {level} dB");
+        }
+    }
+
+    #[test]
+    fn modulation_effects_keep_about_the_level_halfway() {
+        for effect_type in [
+            EffectType::Chorus,
+            EffectType::Flanger1,
+            EffectType::Flanger2,
+            EffectType::PhaserHigh,
+            EffectType::PhaserLow,
+            EffectType::PhaserMst,
+            EffectType::RingMod,
+        ] {
+            let mut effects = configured(effect_type, 0.5, 0.5, 0.5);
             let level = chord_level_db(&mut effects);
             assert!(level.abs() < 3.0, "{effect_type:?}: {level} dB");
         }

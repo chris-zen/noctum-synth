@@ -136,6 +136,7 @@ fn representative_one_layer_render_is_bit_identical() {
     // Cascade and oversampling moved to the half-band resampler.
     // Re-baselined when the effects began smoothing their knobs, fading in on
     // enable and working out their settings once per control tick.
-    // Re-baselined when the delays' mix became an equal-power crossfade.
-    assert_eq!(hash, 0x93be_9f19_6082_564c);
+    // Re-baselined when the delays' mix, and later the chorus's, became an
+    // equal-power crossfade.
+    assert_eq!(hash, 0x8675_d596_766f_b185);
 }

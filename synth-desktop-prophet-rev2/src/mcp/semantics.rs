@@ -427,8 +427,9 @@ fn effects() -> Value {
         "mix": "effect_mix is a dry/wet crossfade, not a send level: 0 is dry only and 1 is wet \
             only. No algorithm's wet signal has the dry sound in it, so values above 0.5 thin \
             the direct sound. The phasers and flangers need the dry sound to make their \
-            notches, which are deepest at 0.5. The three delays and the reverb cross with equal \
-            power (at 0.5 dry and wet are both at 0.71); the other effects cross linearly.",
+            notches, which are deepest at 0.5. The crossfade has equal power (at 0.5 dry and \
+            wet are both at 0.71), except for Distortion and HP Filter, which cross linearly \
+            (both at 0.5).",
         "clock_sync": "effect_clock_sync changes only the three delays. It does nothing for \
             the chorus, phasers, flangers, reverb, ring mod, distortion or HP filter.",
         "synced_delay": {
