@@ -346,6 +346,44 @@ impl History {
         self.go_to_index(current + 1)
     }
 
+    /// Removes one entry. The newest stays: it is the program as it is now.
+    pub fn remove(&mut self, id: u64) {
+        let Some(index) = self.entries.iter().position(|entry| entry.id == id) else {
+            return;
+        };
+        if index + 1 == self.entries.len() {
+            return;
+        }
+        self.entries.remove(index);
+        self.cursor = match self.cursor {
+            Some(cursor) if cursor == index => None,
+            Some(cursor) if cursor > index => Some(cursor - 1),
+            other => other,
+        };
+        self.dirty = true;
+    }
+
+    /// Removes the entries before `id`, except the kept ones.
+    pub fn remove_before(&mut self, id: u64) {
+        let Some(index) = self.entries.iter().position(|entry| entry.id == id) else {
+            return;
+        };
+        let mut position = 0;
+        let mut removed_before_cursor = 0;
+        self.entries.retain(|entry| {
+            let keep = position >= index || entry.pinned;
+            if !keep && self.cursor.is_some_and(|cursor| position < cursor) {
+                removed_before_cursor += 1;
+            }
+            position += 1;
+            keep
+        });
+        self.cursor = self
+            .cursor
+            .map(|cursor| cursor.saturating_sub(removed_before_cursor));
+        self.dirty = true;
+    }
+
     pub fn set_pinned(&mut self, id: u64, pinned: bool) {
         if let Some(entry) = self.entries.iter_mut().find(|entry| entry.id == id) {
             entry.pinned = pinned;
@@ -698,6 +736,36 @@ mod tests {
         history.save();
         let again = History::load(dir.path());
         assert_eq!(again.entries()[0].label, "A filter.cutoff: 1 -> 2");
+    }
+
+    #[test]
+    fn entries_can_be_removed_one_by_one_or_everything_before_one() {
+        let start = Instant::now();
+        let base = Patch::default();
+        let mut history = History::default();
+        for step in 0..6 {
+            let at = start + Duration::from_secs(20 * step);
+            observe(
+                &mut history,
+                &with_cutoff(&base, 100.0 + step as f32),
+                Source::User,
+                at,
+                1,
+            );
+        }
+        let ids: Vec<u64> = history.entries().iter().map(|entry| entry.id).collect();
+        assert_eq!(ids.len(), 6);
+        history.set_pinned(ids[1], true);
+
+        history.remove(ids[2]);
+        assert_eq!(history.entries().len(), 5);
+        history.remove(*ids.last().unwrap());
+        assert_eq!(history.entries().len(), 5, "the newest entry stays");
+
+        history.remove_before(ids[4]);
+        let left: Vec<u64> = history.entries().iter().map(|entry| entry.id).collect();
+        assert_eq!(left, vec![ids[1], ids[4], ids[5]], "the kept one stays");
+        assert_eq!(history.current(), Some(2));
     }
 
     #[test]
