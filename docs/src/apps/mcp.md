@@ -12,7 +12,7 @@ synth. You might ask, for example:
 - "Create an interesting arpeggio for my current patch."
 
 The client edits the live patch: the knobs move as it works, you can play the
-result, and nothing is saved until the client calls `save_patch`. The AI
+result, and nothing is written to disk until the client calls `save_patch` (or `new_patch`, which saves at once). The AI
 cannot hear the audio. Instead, it renders the patch offline and reads
 measurements of the result, plus a spectrogram image.
 
@@ -130,7 +130,7 @@ The parameter groups are `oscillator_1`, `oscillator_2`, `mixer`, `voicing`,
 |---|---|---|
 | `list_patches` | `filter?` | Stored patch names containing `filter`, ignoring case; at most 200 per reply. |
 | `load_patch` | `name` | Loads a stored patch, discarding unsaved edits. |
-| `new_patch` | `name`, `from?` | Creates and saves a named patch from the init sound (`"init"`, default) or the current one (`"current"`). |
+| `new_patch` | `name`, `from?`, `scope?` | Writes a named patch file at once, from the init sound (`"init"`, default) or the current one (`"current"`). `scope: "tone"` first empties both sequencers and turns the arpeggiators off, so the preset holds the sound only; the live sound changes too. |
 | `save_patch` | `name?`, `overwrite?` | Saves the current sound, by default under the loaded name. |
 
 Factory names (banks `F1`–`F6`) are always refused. Replacing any other existing

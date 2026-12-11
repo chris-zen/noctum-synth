@@ -258,7 +258,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Loads the patch of an attempt into the live synth, replacing the sound being edited; unsaved changes are lost, so ask the user first if they may have some. Nothing is saved until save_patch."
+        description = "Loads the patch of an attempt into the live synth, replacing the sound being edited; unsaved changes are lost, so ask the user first if they may have some. Nothing is written to disk until save_patch."
     )]
     async fn apply_attempt(
         &self,

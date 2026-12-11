@@ -130,6 +130,8 @@ pub enum McpOp {
     NewPatch {
         name: String,
         from_current: bool,
+        /// Empties both sequencers and turns the arpeggiators off first.
+        tone_only: bool,
     },
     SavePatch {
         name: Option<String>,

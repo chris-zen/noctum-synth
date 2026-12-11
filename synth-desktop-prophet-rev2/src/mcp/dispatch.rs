@@ -68,7 +68,11 @@ pub fn handle(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String> {
             edit_layer,
             filter_type,
         } => apply_patch(ctx, *patch, edit_layer, filter_type),
-        McpOp::NewPatch { name, from_current } => new_patch(ctx, &name, from_current)?,
+        McpOp::NewPatch {
+            name,
+            from_current,
+            tone_only,
+        } => new_patch(ctx, &name, from_current, tone_only)?,
         McpOp::SavePatch { name, overwrite } => save_patch(ctx, name.as_deref(), overwrite)?,
         McpOp::SetModulation {
             layer,
@@ -259,13 +263,26 @@ fn apply_patch(
     patch_summary(ctx)
 }
 
-fn new_patch(ctx: &mut McpContext<'_>, name: &str, from_current: bool) -> Result<Value, String> {
+fn new_patch(
+    ctx: &mut McpContext<'_>,
+    name: &str,
+    from_current: bool,
+    tone_only: bool,
+) -> Result<Value, String> {
     let target = save_target(ctx, name, false)?;
     if !from_current {
         *ctx.patch = Patch::default();
         *ctx.edit_layer = LayerId::A;
         ctx.engine
             .load_program_respecting_mute(ctx.patch, ctx.muted);
+    } else if tone_only {
+        for layer in [LayerId::A, LayerId::B] {
+            let patch_layer = ctx.patch.layer_mut(layer);
+            patch_layer.sequence = Default::default();
+            patch_layer.arp.enabled = false;
+        }
+        ctx.engine
+            .reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
     }
     write_named_patch(ctx, &target)?;
     Ok(patch_summary(ctx))
@@ -679,18 +696,46 @@ mod tests {
     }
 
     #[test]
+    fn a_tone_scope_saves_the_sound_without_sequences_or_arpeggio() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fixture = Fixture::with_patch_dir(dir.path());
+        fixture.patch.layer_a.filter.cutoff = 777.0;
+        fixture.patch.layer_a.arp.enabled = true;
+        let poly = build_poly(&[PolyStepInput {
+            notes: vec![NoteInput::Name("E2".into())],
+            ..PolyStepInput::default()
+        }])
+        .unwrap();
+        fixture.run(McpOp::EditSequence {
+            layer: LayerChoice::Edit,
+            edit: SequenceEdit::Poly(Box::new(poly)),
+        });
+        fixture.run(McpOp::NewPatch {
+            name: "U10-Tone".into(),
+            from_current: true,
+            tone_only: true,
+        });
+        assert!(dir.path().join("U10-Tone.json").exists());
+        assert_eq!(fixture.patch.layer_a.filter.cutoff, 777.0);
+        assert!(!fixture.patch.layer_a.arp.enabled);
+        assert!(fixture.patch.layer_a.sequence.poly.steps[0].is_reset());
+    }
+
+    #[test]
     fn saving_refuses_factory_names_and_existing_patches() {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
         let factory = fixture.try_run(McpOp::NewPatch {
             name: "F1-001-Anything".into(),
             from_current: false,
+            tone_only: false,
         });
         assert!(factory.unwrap_err().contains("factory"));
 
         fixture.run(McpOp::NewPatch {
             name: "U10-Test1".into(),
             from_current: false,
+            tone_only: false,
         });
         assert!(dir.path().join("U10-Test1.json").exists());
         assert_eq!(fixture.patch.layer_a.name.as_str(), "U10-Test1");

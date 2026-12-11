@@ -70,7 +70,7 @@ const START_HERE: &str = "Read `semantics` before setting values: it gives the u
 const INSTRUCTIONS: &str = "\
 Noctum is a Prophet Rev2-style two-layer virtual analog synth running live on the user's computer. \
 These tools edit the patch the user hears; the app's knobs move as you change them, and nothing is \
-saved until you call save_patch.
+saved until you call save_patch (new_patch also writes a file at once).
 
 Workflow for a sound-design request:
 1. describe_synth once: parameter keys, ranges and choices, plus `semantics`, the rules for units, \
@@ -217,6 +217,10 @@ pub struct NewPatchArgs {
     /// "init" (default) starts from the init patch; "current" keeps the sound being edited.
     #[serde(default)]
     pub from: Option<String>,
+    /// "program" (default) keeps everything, sequences included; "tone" empties both
+    /// sequencers and turns the arpeggiators off first (only with from "current").
+    #[serde(default)]
+    pub scope: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -600,7 +604,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Creates and saves a new named patch, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. Factory names (banks F1 to F6) are refused, and so is the name of an existing patch unless that patch was created over MCP in this session."
+        description = "Writes a new named patch file to disk at once, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. from current copies the sequences and arpeggiator too; scope \"tone\" empties both sequencers and turns the arpeggiators off first (this changes the live sound as well). Factory names (banks F1 to F6) are refused, and so is the name of an existing patch unless that patch was created over MCP in this session."
     )]
     async fn new_patch(
         &self,
@@ -615,9 +619,19 @@ impl NoctumTools {
                 )));
             }
         };
+        let tone_only = match args.scope.as_deref().map(str::trim) {
+            None | Some("") | Some("program") => false,
+            Some("tone") => true,
+            Some(other) => {
+                return Ok(error_result(format!(
+                    "scope must be \"program\" or \"tone\", got {other:?}"
+                )));
+            }
+        };
         self.run(McpOp::NewPatch {
             name: args.name,
             from_current,
+            tone_only,
         })
         .await
     }
