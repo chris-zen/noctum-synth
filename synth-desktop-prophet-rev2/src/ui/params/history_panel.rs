@@ -73,9 +73,6 @@ pub(crate) fn history_panel(
     let mut go_to = None;
     let mut pin = None;
     let mut name = None;
-    let mut remove = None;
-    let mut remove_before = None;
-    let last_index = history.entries().len().saturating_sub(1);
     egui::ScrollArea::vertical()
         .min_scrolled_height(list_height)
         .max_height(list_height)
@@ -131,36 +128,7 @@ pub(crate) fn history_panel(
                     (rect.width() - left).max(0.0),
                     text_color,
                 );
-                let hovered = ui.rect_contains_pointer(rect);
-                let mut on_button = false;
-                if hovered {
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(rect.shrink2(egui::vec2(2.0, 0.0)))
-                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                        |ui| {
-                            if index != last_index {
-                                let button = ui
-                                    .small_button("Remove")
-                                    .on_hover_text("Delete this entry from the list");
-                                on_button |= button.contains_pointer();
-                                if button.clicked() {
-                                    remove = Some(entry.id);
-                                }
-                            }
-                            if index > 0 {
-                                let button = ui.small_button("Remove older").on_hover_text(
-                                    "Delete the entries before this one (kept ones stay)",
-                                );
-                                on_button |= button.contains_pointer();
-                                if button.clicked() {
-                                    remove_before = Some(entry.id);
-                                }
-                            }
-                        },
-                    );
-                }
-                if response.clicked() && !here && !on_button {
+                if response.clicked() && !here {
                     go_to = Some(entry.id);
                 }
                 response
@@ -183,12 +151,6 @@ pub(crate) fn history_panel(
                     });
             }
         });
-    if let Some(id) = remove_before {
-        history.remove_before(id);
-    }
-    if let Some(id) = remove {
-        history.remove(id);
-    }
     if let Some((id, pinned)) = pin {
         history.set_pinned(id, pinned);
     }
