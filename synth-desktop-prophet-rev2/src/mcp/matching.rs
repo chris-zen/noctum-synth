@@ -27,6 +27,7 @@ use synth_analysis::{
 use synth_desktop_core::mcp::{
     analysis::{Rendered, base64},
     notes::{note_name, parse_note},
+    profile::{Sound, changes as profile_changes, profile, write_level_matched},
     references::{Attempt, Reference, ReferenceStore, resolve_audio_path},
     report::{Section, comparison_json, note_features_json, notes_json, overall_json, short},
 };
@@ -183,9 +184,15 @@ pub struct ListAttemptsArgs {
     /// Reference id; omit for the last one loaded.
     #[serde(default)]
     pub reference: Option<String>,
-    /// Two attempt ids, to see what changed between them.
+    /// Two attempt ids, to see what changed between them: the parameters, and how attack,
+    /// centroid, upper harmonics and crest factor moved, toward the reference or away.
     #[serde(default)]
     pub between: Option<Vec<String>>,
+    /// With between: also write the reference and both attempts as WAV files at the
+    /// reference's loudness, for the user to open (default false). Only the newest attempts
+    /// keep their audio.
+    #[serde(default)]
+    pub listen: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -327,7 +334,11 @@ impl NoctumTools {
         let want_image = args.spectrogram;
         let warnings = plan.warnings.clone();
         let transcription = plan.transcription_json(&reference);
-        let (comparison, image) = self
+        let Judged {
+            comparison,
+            image,
+            sound,
+        } = self
             .matching
             .run(move || judge(&audio, &plan, rendered, tuning_cents, want_image))
             .await?;
@@ -364,6 +375,7 @@ impl NoctumTools {
             store.best(&reference.id).map_or(Value::Null, summary_json),
         );
         let id = store.record(&reference.id, label, comparison, snapshot);
+        store.set_sound(&id, sound);
         report.insert("attempt".into(), json!(id));
         Ok((Value::Object(report), image))
     }
@@ -374,10 +386,38 @@ impl NoctumTools {
             let [first, second] = between.as_slice() else {
                 return Err("between takes two attempt ids".to_owned());
             };
-            return Ok(changes_json(
-                store.attempt(first.trim())?,
-                store.attempt(second.trim())?,
-            ));
+            let (first, second) = (store.attempt(first.trim())?, store.attempt(second.trim())?);
+            let mut report = changes_json(first, second);
+            if let (Some(a), Some(b)) = (&first.sound, &second.sound) {
+                report["sound_changes"] = profile_changes(&a.profile, &b.profile, &b.reference);
+                report["sound_changes_about"] = json!(
+                    "Measured relative within each note, so loudness does not matter: attack \
+                     in s, centroid in Hz, upper_harmonics = harmonics above the 4th in dB \
+                     of the whole, crest = peak over RMS in dB"
+                );
+            }
+            if args.listen {
+                let reference = store.get(Some(&first.reference_id))?;
+                let folder =
+                    self.matching.folder.clone().ok_or(
+                        "There is no references folder to write the WAV files in".to_owned(),
+                    )?;
+                let (Some(a), Some(b)) = (
+                    first.sound.as_ref().and_then(|s| s.audio.clone()),
+                    second.sound.as_ref().and_then(|s| s.audio.clone()),
+                ) else {
+                    return Err("Only the newest attempts keep their audio; \
+                        make the attempts again to listen"
+                        .to_owned());
+                };
+                report["files"] = json!(write_level_matched(
+                    &folder.join("compare"),
+                    &reference.id,
+                    &reference.audio,
+                    &[(&first.id, &a), (&second.id, &b)],
+                )?);
+            }
+            return Ok(report);
         }
         let reference = store.get(args.reference.as_deref())?;
         let attempts: Vec<Value> = store.attempts(&reference.id).map(summary_json).collect();
@@ -746,19 +786,24 @@ impl Playback {
     }
 }
 
+/// What judging a render found.
+struct Judged {
+    comparison: Comparison,
+    image: Option<Vec<u8>>,
+    sound: Sound,
+}
+
 fn judge(
     reference: &Audio,
     plan: &Playback,
     rendered: Rendered,
     tuning_cents: f32,
     want_image: bool,
-) -> (Comparison, Option<Vec<u8>>) {
+) -> Judged {
     let candidate = Audio::stereo_from(rendered.sample_rate, rendered.left, rendered.right);
-    let comparison = compare(
-        &extract(reference, &plan.wanted),
-        &extract(&candidate, &plan.played),
-        Options { tuning_cents },
-    );
+    let heard = extract(reference, &plan.wanted);
+    let made = extract(&candidate, &plan.played);
+    let comparison = compare(&heard, &made, Options { tuning_cents });
     let image = want_image
         .then(|| {
             comparison_png(
@@ -768,7 +813,16 @@ fn judge(
             )
         })
         .flatten();
-    (comparison, image)
+    let sound = Sound {
+        profile: profile(&made, &candidate),
+        reference: profile(&heard, reference),
+        audio: Some(Arc::new(candidate)),
+    };
+    Judged {
+        comparison,
+        image,
+        sound,
+    }
 }
 
 fn summary_json(attempt: &Attempt<RenderSnapshot>) -> Value {

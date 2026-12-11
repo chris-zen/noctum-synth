@@ -9,6 +9,7 @@ use std::{
     sync::Arc,
 };
 
+use crate::mcp::profile::{MAX_KEPT_AUDIO, Sound};
 use synth_analysis::{
     audio::Audio,
     compare::Comparison,
@@ -51,6 +52,8 @@ pub struct Attempt<P> {
     pub label: String,
     pub comparison: Comparison,
     pub patch: P,
+    /// What it measured and sounded like, when that was kept.
+    pub sound: Option<Sound>,
 }
 
 #[derive(Debug)]
@@ -145,11 +148,34 @@ impl<P> ReferenceStore<P> {
             label,
             comparison,
             patch,
+            sound: None,
         });
         while self.attempts.len() > MAX_ATTEMPTS {
             self.attempts.pop_front();
         }
         id
+    }
+
+    /// Keeps what attempt `id` sounded like; only the newest attempts keep their audio.
+    pub fn set_sound(&mut self, id: &str, sound: Sound) {
+        if let Some(attempt) = self.attempts.iter_mut().find(|attempt| attempt.id == id) {
+            attempt.sound = Some(sound);
+        }
+        let kept = self
+            .attempts
+            .iter()
+            .filter(|attempt| attempt.sound.as_ref().is_some_and(|s| s.audio.is_some()))
+            .count();
+        for attempt in self
+            .attempts
+            .iter_mut()
+            .filter(|attempt| attempt.sound.as_ref().is_some_and(|s| s.audio.is_some()))
+            .take(kept.saturating_sub(MAX_KEPT_AUDIO))
+        {
+            if let Some(sound) = &mut attempt.sound {
+                sound.audio = None;
+            }
+        }
     }
 
     /// Attempts at a reference, oldest first.
@@ -250,6 +276,48 @@ mod tests {
         assert!(store.get(Some(&first)).is_err());
         assert!(store.attempt("try1").is_err());
         assert_eq!(store.get(None).unwrap().id, "ref17");
+    }
+
+    #[test]
+    fn only_the_newest_attempts_keep_their_audio() {
+        use crate::mcp::profile::{MAX_KEPT_AUDIO, Profile, Sound};
+        let profile = Profile {
+            attack_s: None,
+            centroid_hz: 0.0,
+            upper_harmonics_db: None,
+            crest_db: 0.0,
+            rms_db: 0.0,
+            peak_db: 0.0,
+        };
+        let mut store = ReferenceStore::<u32>::default();
+        let reference = add(&mut store);
+        let total = MAX_KEPT_AUDIO + 3;
+        for index in 0..total {
+            let id = store.record(&reference, String::new(), comparison(1.0), index as u32);
+            let audio = Some(std::sync::Arc::new(Audio::mono_from(48_000, vec![0.0; 4])));
+            store.set_sound(
+                &id,
+                Sound {
+                    profile,
+                    reference: profile,
+                    audio,
+                },
+            );
+        }
+        let kept: Vec<bool> = (1..=total)
+            .map(|n| {
+                store
+                    .attempt(&format!("try{n}"))
+                    .unwrap()
+                    .sound
+                    .as_ref()
+                    .unwrap()
+                    .audio
+                    .is_some()
+            })
+            .collect();
+        assert_eq!(kept.iter().filter(|kept| **kept).count(), MAX_KEPT_AUDIO);
+        assert!(!kept[0] && kept[total - 1]);
     }
 
     #[test]
