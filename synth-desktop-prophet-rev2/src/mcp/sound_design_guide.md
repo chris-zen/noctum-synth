@@ -125,8 +125,8 @@ Things to get right:
 Each layer has one effect. `effect_mix` crossfades dry to wet: at 1 only the
 effect is heard. No effect's wet signal has the dry sound in it, so stay at or
 below 0.5. Phasers and flangers need the dry sound for their notches and are
-deepest at 0.5. The delays cross with equal power, so they keep their level in
-the middle of the range.
+deepest at 0.5. The delays and the reverb cross with equal power, so they keep
+their level in the middle of the range.
 
 | Effect | effect_param1 | effect_param2 | Character |
 | --- | --- | --- | --- |

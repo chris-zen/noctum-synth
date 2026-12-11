@@ -16,8 +16,9 @@ pub struct SweptDelaySettings {
     /// Phase of the right channel's sweep relative to the left, in cycles.
     pub right_phase_offset: f32,
     /// Gain of the delayed signal fed back into the line, below 1, or `None`
-    /// for no feedback path. The input is scaled by `1 - feedback`, so the
-    /// comb's peaks have unity gain.
+    /// for no feedback path. The input is scaled by `sqrt(1 - feedback²)`,
+    /// so the comb keeps the signal's power on average: its peaks are louder
+    /// than the input and its troughs quieter.
     pub feedback: Option<f32>,
 }
 
@@ -28,6 +29,8 @@ pub struct SweptDelay {
     left_line: DelayLineState,
     right_line: DelayLineState,
     phase: f32,
+    /// The last feedback and the input gain worked out for it.
+    input_gain: Option<(f32, f32)>,
 }
 
 impl SweptDelay {
@@ -57,7 +60,14 @@ impl SweptDelay {
         match settings.feedback {
             Some(feedback) => {
                 let feedback = feedback.clamp(0.0, 0.95);
-                let input_gain = 1.0 - feedback;
+                let input_gain = match self.input_gain {
+                    Some((cached, gain)) if cached == feedback => gain,
+                    _ => {
+                        let gain = libm::sqrtf(1.0 - feedback * feedback);
+                        self.input_gain = Some((feedback, gain));
+                        gain
+                    }
+                };
                 left_delay.write(left * input_gain + wet_left * feedback);
                 right_delay.write(right * input_gain + wet_right * feedback);
             }

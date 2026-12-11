@@ -504,9 +504,9 @@ impl EffectsState {
         };
         synth_core::profiler_begin!(ctx, RenderStage::EffectsMix);
         let amount = mix * self.wet_level;
-        // A delay's wet signal is a late copy of the dry one, which a linear
-        // crossfade makes noticeably quieter where both are heard.
-        let output = if self.active.is_delay() {
+        // Echoes and reverberation arrive apart from the dry signal, so a
+        // linear crossfade is noticeably quieter where both are heard.
+        let output = if self.active.is_delay() || self.active == EffectType::Reverb {
             let (dry, wet) = equal_power_gains(amount);
             (left * dry + wet_left * wet, right * dry + wet_right * wet)
         } else {
@@ -882,12 +882,16 @@ struct ReverbEffect {
     /// The Schroeder takes its feedback, the other reverbs a decay time.
     schroeder: SchroederSettings,
     settings: ReverbSettings,
+    /// Wet gain from [`reverb_level`].
+    level: f32,
 }
 
 impl ReverbEffect {
     fn new(algorithm: ReverbAlgorithm) -> Self {
+        let reverb = SelectableReverb::new(algorithm);
         Self {
-            reverb: SelectableReverb::new(algorithm),
+            level: reverb_level(reverb.algorithm()),
+            reverb,
             schroeder: SchroederSettings::default(),
             settings: ReverbSettings::default(),
         }
@@ -919,7 +923,7 @@ impl ReverbEffect {
     ) -> Option<(f32, f32)> {
         // Only the Schroeder exists without the `reverb-*` features.
         #[allow(unreachable_patterns)]
-        match &mut self.reverb {
+        let wet = match &mut self.reverb {
             SelectableReverb::Schroeder(reverb) => reverb.next(
                 left,
                 right,
@@ -929,7 +933,23 @@ impl ReverbEffect {
                 ctx,
             ),
             reverb => reverb.next(left, right, buffer, self.settings, sample_rate, ctx),
-        }
+        };
+        wet.map(|(left, right)| (left * self.level, right * self.level))
+    }
+}
+
+/// Wet gain that brings each reverb to about the level of the dry signal on
+/// sustained chords; on their own they are 2 to 8 dB quieter.
+fn reverb_level(algorithm: ReverbAlgorithm) -> f32 {
+    match algorithm {
+        ReverbAlgorithm::Schroeder => 1.5,
+        ReverbAlgorithm::Fdn4 => 1.48,
+        ReverbAlgorithm::Fdn8 => 1.41,
+        ReverbAlgorithm::Fdn16 => 1.22,
+        ReverbAlgorithm::Plate => 2.43,
+        ReverbAlgorithm::Hall => 2.19,
+        ReverbAlgorithm::Spring => 1.43,
+        ReverbAlgorithm::Convolution => 1.74,
     }
 }
 
@@ -1616,13 +1636,13 @@ mod review_probes {
     }
 
     #[test]
-    fn flanger_full_mix_does_not_boost_beyond_6_db() {
+    fn flanger_full_mix_does_not_boost_beyond_8_db() {
         let mut effects = configured(EffectType::Flanger1, 1.0, 0.0, 0.5);
         let input = 0.1;
         let (left, _) = run(&mut effects, input, SAMPLE_RATE as usize);
         assert!(
-            left.abs() < 2.0 * input,
-            "DC gain is {} (expected under 2.0)",
+            left.abs() < 2.5 * input,
+            "DC gain is {} (expected under 2.5)",
             left / input
         );
     }
@@ -1796,6 +1816,49 @@ mod review_probes {
             last = effects.next(input, input, EffectModulation::default(), None, &mut ctx);
         }
         last
+    }
+
+    #[test]
+    fn every_reverb_is_about_as_loud_as_the_dry_signal() {
+        for algorithm in ReverbAlgorithm::ALL {
+            let mut effects = configured(EffectType::Reverb, 1.0, 0.5, 0.6);
+            effects.set_reverb_algorithm(algorithm);
+            let level = chord_level_db(&mut effects);
+            assert!(level.abs() < 2.5, "{algorithm:?}: {level} dB");
+        }
+    }
+
+    #[test]
+    fn flangers_keep_about_the_level_of_the_dry_signal() {
+        for effect_type in [EffectType::Flanger1, EffectType::Flanger2] {
+            let mut effects = configured(effect_type, 1.0, 0.5, 0.5);
+            let level = chord_level_db(&mut effects);
+            assert!(level.abs() < 3.0, "{effect_type:?}: {level} dB");
+        }
+    }
+
+    /// Output level in decibels, relative to the input, of a saw triad that
+    /// moves to a new root every quarter second.
+    fn chord_level_db(effects: &mut Effects<48_000>) -> f32 {
+        let mut ctx = synth_core::create_render_context!();
+        let mut phases = [0.0_f32; 3];
+        let (mut output_power, mut input_power) = (0.0_f32, 0.0_f32);
+        for sample in 0..192_000_usize {
+            let root = 36 + (sample / 12_000 * 7) % 36;
+            let mut input = 0.0;
+            for (phase, interval) in phases.iter_mut().zip([0, 4, 7]) {
+                let hz = 440.0 * 2.0_f32.powf(((root + interval) as f32 - 69.0) / 12.0);
+                *phase = (*phase + hz / SAMPLE_RATE).fract();
+                input += 0.07 * (2.0 * *phase - 1.0);
+            }
+            let (left, right) =
+                effects.next(input, input, EffectModulation::default(), None, &mut ctx);
+            if sample >= 48_000 {
+                output_power += (left * left + right * right) * 0.5;
+                input_power += input * input;
+            }
+        }
+        10.0 * (output_power / input_power).log10()
     }
 
     #[test]

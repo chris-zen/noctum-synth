@@ -427,8 +427,8 @@ fn effects() -> Value {
         "mix": "effect_mix is a dry/wet crossfade, not a send level: 0 is dry only and 1 is wet \
             only. No algorithm's wet signal has the dry sound in it, so values above 0.5 thin \
             the direct sound. The phasers and flangers need the dry sound to make their \
-            notches, which are deepest at 0.5. The three delays cross with equal power (at 0.5 \
-            dry and echoes are both at 0.71); the other effects cross linearly.",
+            notches, which are deepest at 0.5. The three delays and the reverb cross with equal \
+            power (at 0.5 dry and wet are both at 0.71); the other effects cross linearly.",
         "clock_sync": "effect_clock_sync changes only the three delays. It does nothing for \
             the chorus, phasers, flangers, reverb, ring mod, distortion or HP filter.",
         "synced_delay": {
@@ -525,8 +525,8 @@ fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static 
         EffectType::Flanger1 => (
             "Rate 0.03-4.03 Hz.",
             "Depth: 0.2-2.9 ms of sweep either side of a 3 ms delay.",
-            "Fixed feedback 0.72, with the input scaled down so it never gets louder. The \
-             right channel runs half a cycle apart. Wet is the delayed signal only; use \
+            "Fixed feedback 0.72. As loud as the dry signal on average, with resonances up \
+             to 8 dB above it. The right channel runs half a cycle apart. Wet is the delayed signal only; use \
              effect_mix about 0.5.",
         ),
         EffectType::Flanger2 => (
