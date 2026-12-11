@@ -3,6 +3,7 @@ mod arpeggiator;
 mod aux_envelope;
 mod effects;
 mod filter;
+mod history_panel;
 mod keyboard;
 mod layers;
 mod layout;
@@ -14,6 +15,7 @@ mod patches;
 mod state;
 mod view;
 
+pub(crate) use history_panel::step as history_step;
 pub(crate) use layers::layer_control_bar;
 pub use monitor::Monitor;
 pub use state::ParamsState;

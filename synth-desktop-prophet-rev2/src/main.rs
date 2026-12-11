@@ -8,6 +8,7 @@ mod audio_render;
 mod cli;
 mod config;
 mod engine;
+mod history;
 mod mcp;
 mod midi;
 mod patch_store;

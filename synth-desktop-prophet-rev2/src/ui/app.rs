@@ -26,6 +26,7 @@ use crate::{
     audio_render::AudioManager,
     config::Config,
     engine::{AudioMetrics, MidiUiUpdate, SynthEngineBridge},
+    history::{History, Source},
     mcp::{
         McpServerManager,
         bridge::McpRequest,
@@ -84,6 +85,9 @@ pub struct App {
     mcp: McpServerManager,
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
+    /// What the program went through, for going back.
+    pub history: History,
+    pub history_open: bool,
 }
 
 impl App {
@@ -206,6 +210,8 @@ impl App {
             text_field_focused: false,
             mcp,
             mcp_created_patches: BTreeSet::new(),
+            history: History::load(&crate::config::app_dir().unwrap_or_default()),
+            history_open: false,
         }
     }
 
@@ -232,7 +238,9 @@ impl App {
             created_patches: &mut self.mcp_created_patches,
         };
         for McpRequest { op, reply } in requests {
+            let tool = op.tool();
             let _ = reply.send(dispatch::handle(&mut ctx, op));
+            self.history.observe(ctx.patch, Source::Ai(tool.to_owned()));
         }
     }
 
@@ -307,6 +315,7 @@ impl App {
         self.config.save();
         self.desktop.save();
         self.patch_mgr.save_program_autosave(&self.patch);
+        self.history.save();
     }
 
     fn apply_midi_ui_update(&mut self, update: MidiUiUpdate) {
@@ -439,6 +448,7 @@ impl eframe::App for App {
         for update in midi_updates {
             self.apply_midi_ui_update(update);
         }
+        self.history.observe(&self.patch, Source::User);
         self.handle_mcp_requests();
 
         let mut imports = Vec::new();
@@ -509,6 +519,24 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        if !self.text_field_focused && !self.sequencer_state.editing_cell() {
+            let redo = egui::KeyboardShortcut::new(
+                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+                egui::Key::Z,
+            );
+            let undo = egui::KeyboardShortcut::new(egui::Modifiers::COMMAND, egui::Key::Z);
+            let forward = ui.input_mut(|input| input.consume_shortcut(&redo));
+            if forward || ui.input_mut(|input| input.consume_shortcut(&undo)) {
+                params::history_step(
+                    &mut self.history,
+                    forward,
+                    &mut self.patch,
+                    self.edit_layer,
+                    &self.engine.control,
+                    self.monitor.synth_muted(),
+                );
+            }
+        }
         self.sequencer_state
             .finish_cell_edit(ui.ctx(), &mut self.patch, &self.engine.control);
         for key in std::mem::take(&mut self.sequencer_keys) {
@@ -569,6 +597,8 @@ impl eframe::App for App {
                     self.config.settings.midi.output_port.as_deref(),
                     &mut self.monitor,
                     &mut self.keyboard,
+                    &mut self.history,
+                    &mut self.history_open,
                 );
             }
             Tab::Sequencer => {

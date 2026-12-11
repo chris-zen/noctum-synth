@@ -168,6 +168,30 @@ pub enum McpOp {
     },
 }
 
+impl McpOp {
+    /// The tool this operation answers, as clients name it.
+    pub fn tool(&self) -> &'static str {
+        match self {
+            Self::GetPatch { .. } => "get_patch",
+            Self::SetParams { .. } => "set_params",
+            Self::SetLayerSetup(_) => "set_layer_setup",
+            Self::InitPatch { .. } => "init_patch",
+            Self::ListPatches { .. } => "list_patches",
+            Self::LoadPatch { .. } => "load_patch",
+            Self::ApplyPatch { .. } => "apply_attempt",
+            Self::NewPatch { .. } => "new_patch",
+            Self::SavePatch { .. } => "save_patch",
+            Self::SetModulation { .. } => "set_modulation",
+            Self::GetSequence { .. } => "get_sequence",
+            Self::EditSequence { .. } => "set_sequence",
+            Self::Transport { .. } => "sequencer_transport",
+            Self::NoteOn { .. } | Self::NoteOff { .. } => "play_note",
+            Self::AllNotesOff => "all_notes_off",
+            Self::Snapshot { .. } => "render_preview",
+        }
+    }
+}
+
 /// Layer topology and engine-wide choices.
 #[derive(Debug, Clone, Default)]
 pub struct LayerSetup {

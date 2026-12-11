@@ -6,6 +6,7 @@ use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, Pat
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
+    history::History,
     patch_store::PatchManager,
     ui::{
         params::{
@@ -53,6 +54,8 @@ pub fn show(
     midi_output_port: Option<&str>,
     monitor: &mut Monitor,
     keyboard: &mut ComputerKeyboard,
+    history: &mut History,
+    history_open: &mut bool,
 ) {
     command_row(ui, engine, analysis_open, state, monitor, keyboard);
 
@@ -66,6 +69,8 @@ pub fn show(
         patch_mgr,
         midi_output_port,
         monitor.synth_muted(),
+        history,
+        history_open,
     );
 
     ui.add_space(8.0);

@@ -6,9 +6,11 @@ use synth_desktop_core::computer_keyboard::ComputerKeyboard;
 
 use crate::{
     engine::SynthEngineControl,
+    history::History,
     patch_store::PatchManager,
     ui::{
         params::{
+            history_panel::history_panel,
             keyboard::keyboard_selector,
             monitor::{Monitor, monitor_selector},
             state::ParamsState,
@@ -91,6 +93,7 @@ pub(crate) fn command_row(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn patch_control_bar(
     ui: &mut egui::Ui,
     engine: &SynthEngineControl,
@@ -99,6 +102,8 @@ pub(crate) fn patch_control_bar(
     patch_mgr: &mut PatchManager,
     midi_output_port: Option<&str>,
     muted: bool,
+    history: &mut History,
+    history_open: &mut bool,
 ) {
     let available_width = ui.available_width();
     egui::Frame::group(ui.style())
@@ -340,12 +345,21 @@ pub(crate) fn patch_control_bar(
                         eprintln!("Failed to send Rev2 Program Edit Buffer");
                     }
                 }
+                let history_button = ui
+                    .add(egui::Button::new("History").selected(*history_open))
+                    .on_hover_text("Earlier states of the program, yours and the AI's");
+                if history_button.clicked() {
+                    *history_open = !*history_open;
+                }
                 send.on_hover_text(if midi_output_port.is_some() {
                     "Send the current program to the MIDI output as a Rev2 Program Edit Buffer"
                 } else {
                     "Select a MIDI output device in Settings"
                 });
             });
+            if *history_open {
+                history_panel(ui, history, patch, *edit_layer, engine, muted);
+            }
         });
 }
 
