@@ -347,12 +347,17 @@ fn save_target(
 }
 
 fn write_named_patch(ctx: &mut McpContext<'_>, target: &SaveTarget) -> Result<(), String> {
+    let existed = ctx.patch_mgr.patch_names.contains(&target.file_name);
     ctx.patch.layer_a.name = target.display_name.clone();
     ctx.patch_mgr
         .save_program(&target.file_name, ctx.patch)
         .map_err(|error| format!("Could not save {:?}: {error}", target.file_name))?;
     ctx.patch_mgr.refresh();
     ctx.created_patches.insert(target.file_name.clone());
+    if !existed {
+        // Only what the AI made is for the app to delete, not what it replaced.
+        ctx.patch_mgr.mark_ai_created(&target.file_name);
+    }
     Ok(())
 }
 
@@ -722,6 +727,29 @@ mod tests {
     }
 
     #[test]
+    fn only_new_files_are_marked_as_made_by_the_ai() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut fixture = Fixture::with_patch_dir(dir.path());
+        fixture.run(McpOp::NewPatch {
+            name: "U10-Idea".into(),
+            from_current: false,
+            tone_only: false,
+        });
+        assert!(fixture.patch_mgr.is_ai_created("U10-Idea"));
+
+        std::fs::write(dir.path().join("Mine.json"), "{}").unwrap();
+        fixture.allow_overwrite = true;
+        fixture.run(McpOp::SavePatch {
+            name: Some("Mine".into()),
+            overwrite: true,
+        });
+        assert!(
+            !fixture.patch_mgr.is_ai_created("Mine"),
+            "a replaced patch of the user's stays theirs"
+        );
+    }
+
+    #[test]
     fn saving_refuses_factory_names_and_existing_patches() {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
@@ -841,6 +869,7 @@ mod tests {
                     patch_names: Vec::new(),
                     config_dir: dir.to_path_buf(),
                     patches_dir: dir.to_path_buf(),
+                    ai_created: Default::default(),
                 },
                 audio,
                 control: bridge.control,

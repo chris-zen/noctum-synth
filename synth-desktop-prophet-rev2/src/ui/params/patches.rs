@@ -333,6 +333,31 @@ pub(crate) fn patch_control_bar(
                         }
                     }
                 }
+                let loaded_name = patch_mgr.loaded_name.clone();
+                if patch_mgr.is_ai_created(&loaded_name) {
+                    let delete = ui
+                        .add(egui::Button::new("Delete").min_size(egui::vec2(0.0, row_height)))
+                        .on_hover_text("Move this patch, made by the AI, to the trash folder");
+                    egui::Popup::menu(&delete)
+                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                        .show(|ui| {
+                            ui.label(format!("Move \"{loaded_name}\" to the trash?"));
+                            ui.horizontal(|ui| {
+                                if ui.button("Move to trash").clicked() {
+                                    match patch_mgr.trash_patch(&loaded_name) {
+                                        Ok(_) => patch_mgr.set_loaded_patch("", patch),
+                                        Err(err) => {
+                                            eprintln!("Failed to delete {loaded_name}: {err}")
+                                        }
+                                    }
+                                    ui.close();
+                                }
+                                if ui.button("Cancel").clicked() {
+                                    ui.close();
+                                }
+                            });
+                        });
+                }
                 let send = ui.add_enabled(
                     midi_output_port.is_some(),
                     egui::Button::new("Send").min_size(egui::vec2(0.0, row_height)),

@@ -31,6 +31,26 @@ back unchanged when the config is saved.
 - **Analysis** is a detached viewport for spectrum and signal inspection (see
   below). Its open state and geometry are restored between runs.
 
+### History
+
+The **History** button in the Patches bar opens a list of the states the
+program has been in, newest first, with who made each change (you, or the AI
+through a named MCP tool). Click an entry to go back to it; **Undo** and
+**Redo**, or Cmd/Ctrl+Z and Cmd/Ctrl+Shift+Z, step one entry at a time. Going
+back deletes nothing: the next change is added at the end, and the entries
+after the one you went back to stay in the list.
+
+Changes that continue the previous one merge into it: the same values moved
+again by the same side within ten seconds, such as a knob drag. A change of
+other values, a change by the other side, a pause or a loaded patch starts a
+new entry. The label of a merged entry shows the first and the latest value.
+A star keeps an entry for good; a right-click names it. The list keeps the
+latest 200 unstarred entries and is saved between runs in `history.json`.
+
+A patch that the AI created has a **Delete** button in the bar when it is the
+loaded patch. It moves the file to `trash/` after asking, and the program stays
+loaded, unsaved. Your own and the factory patches have no such button.
+
 ### Playing from the computer keyboard
 
 Turn on **Keys** in the top row of Parameters. It then plays on every view and
@@ -194,8 +214,9 @@ Settings shared by every instrument app (audio devices, stereo pairs, sample
 rate, theme) are kept in `desktop.json` in the platform config folder. The
 Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
 (MIDI, MCP server, window layout, engine choices), the autosaved patch
-(`patch.json`), saved patches (`patches/`) and WAV captures from the MCP
-server (`captures/`). Settings written by earlier versions are not read; old
+(`patch.json`), saved patches (`patches/`), the history (`history.json`),
+which patches the AI created (`ai_patches.json`), deleted patches (`trash/`)
+and WAV captures from the MCP server (`captures/`). Settings written by earlier versions are not read; old
 patches can be moved into `prophet-rev2/` by hand.
 
 | OS | Config folder |

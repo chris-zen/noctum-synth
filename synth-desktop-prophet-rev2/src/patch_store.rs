@@ -1,4 +1,8 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use synth_prophet::rev2::{PATCH_SCHEMA_VERSION, Patch, PatchFile};
 
@@ -9,6 +13,10 @@ const FACTORY_BANK_MIN: u8 = 1;
 const FACTORY_BANK_MAX: u8 = 6;
 const FACTORY_PROGRAM_MIN: u8 = 1;
 const FACTORY_PROGRAM_MAX: u8 = 128;
+/// Names of the patches an AI created, kept beside the patches.
+const AI_PATCHES_FILE: &str = "ai_patches.json";
+/// Where deleted patches go, under the config folder.
+const TRASH_DIR: &str = "trash";
 
 pub struct PatchManager {
     pub save_name: String,
@@ -17,6 +25,8 @@ pub struct PatchManager {
     pub patch_names: Vec<String>,
     pub(crate) config_dir: PathBuf,
     pub(crate) patches_dir: PathBuf,
+    /// Patches an AI wrote; only these can be deleted from the app.
+    pub(crate) ai_created: BTreeSet<String>,
 }
 
 impl PatchManager {
@@ -25,6 +35,10 @@ impl PatchManager {
         let patches_dir = config_dir.join("patches");
         let _ = std::fs::create_dir_all(&patches_dir);
         let patch_names = list_patch_files(&patches_dir);
+        let ai_created = std::fs::read_to_string(config_dir.join(AI_PATCHES_FILE))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default();
         Self {
             save_name: String::new(),
             loaded_name: String::new(),
@@ -32,6 +46,7 @@ impl PatchManager {
             patch_names,
             config_dir,
             patches_dir,
+            ai_created,
         }
     }
 
@@ -108,6 +123,44 @@ impl PatchManager {
             file.baseline.and_then(PatchFile::into_patch),
             file.save_name,
         ))
+    }
+
+    /// Remembers that an AI wrote the patch file `name`.
+    pub fn mark_ai_created(&mut self, name: &str) {
+        if self.ai_created.insert(name.to_owned()) {
+            self.write_ai_created();
+        }
+    }
+
+    pub fn is_ai_created(&self, name: &str) -> bool {
+        self.ai_created.contains(name)
+    }
+
+    fn write_ai_created(&self) {
+        if let Ok(json) = serde_json::to_string_pretty(&self.ai_created) {
+            let _ = std::fs::write(self.config_dir.join(AI_PATCHES_FILE), json);
+        }
+    }
+
+    /// Moves a patch an AI created into the trash folder instead of erasing it.
+    /// Factory patches and the user's own patches are refused.
+    pub fn trash_patch(&mut self, name: &str) -> std::io::Result<PathBuf> {
+        if is_factory_patch_name(name) || !self.is_ai_created(name) {
+            return Err(std::io::Error::other(
+                "Only patches an AI created can be deleted here",
+            ));
+        }
+        let trash = self.config_dir.join(TRASH_DIR);
+        std::fs::create_dir_all(&trash)?;
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.as_secs());
+        let target = trash.join(format!("{name}-{stamp}.json"));
+        std::fs::rename(self.patches_dir.join(format!("{name}.json")), &target)?;
+        self.ai_created.remove(name);
+        self.write_ai_created();
+        self.refresh();
+        Ok(target)
     }
 
     pub fn load_patch(&self, name: &str) -> Option<Patch> {
@@ -265,12 +318,49 @@ mod tests {
             patch_names: vec!["preset".into()],
             config_dir: PathBuf::new(),
             patches_dir: PathBuf::new(),
+            ai_created: Default::default(),
         };
         let baseline = Patch::default();
         manager.set_loaded_patch("preset", &baseline);
         let mut changed = baseline.clone();
         changed.layer_b.filter.resonance = 0.75;
         assert!(manager.is_program_modified(&changed));
+    }
+
+    #[test]
+    fn only_patches_an_ai_created_go_to_the_trash() {
+        let root = tempfile::tempdir().unwrap();
+        let patches = root.path().join("patches");
+        std::fs::create_dir_all(&patches).unwrap();
+        let mut manager = PatchManager {
+            save_name: String::new(),
+            loaded_name: String::new(),
+            baseline: None,
+            patch_names: Vec::new(),
+            config_dir: root.path().to_path_buf(),
+            patches_dir: patches.clone(),
+            ai_created: Default::default(),
+        };
+        let patch = Patch::default();
+        manager.write_patch("Mine", &patch).unwrap();
+        manager.write_patch("U10-Idea", &patch).unwrap();
+        manager.mark_ai_created("U10-Idea");
+
+        assert!(manager.trash_patch("Mine").is_err());
+        assert!(patches.join("Mine.json").exists());
+        let moved = manager.trash_patch("U10-Idea").unwrap();
+        assert!(moved.exists());
+        assert!(!patches.join("U10-Idea.json").exists());
+        assert!(!manager.is_ai_created("U10-Idea"));
+        assert_eq!(manager.patch_names, vec!["Mine".to_owned()]);
+        // The marks are kept in a file, so they survive a restart.
+        manager.write_patch("U11-Again", &patch).unwrap();
+        manager.mark_ai_created("U11-Again");
+        let saved: std::collections::BTreeSet<String> = serde_json::from_str(
+            &std::fs::read_to_string(root.path().join("ai_patches.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(saved.contains("U11-Again"));
     }
 
     #[test]
@@ -282,6 +372,7 @@ mod tests {
             patch_names: vec!["a".into(), "b".into(), "c".into()],
             config_dir: PathBuf::new(),
             patches_dir: PathBuf::new(),
+            ai_created: Default::default(),
         };
         assert_eq!(manager.adjacent_patch_name(-1), Some("c"));
         assert_eq!(manager.adjacent_patch_name(1), Some("b"));
@@ -300,6 +391,7 @@ mod tests {
             patch_names: Vec::new(),
             config_dir: root.clone(),
             patches_dir: patches,
+            ai_created: Default::default(),
         };
         let mut patch = Patch {
             mode: LayerMode::Split,
@@ -333,6 +425,7 @@ mod tests {
             patch_names: Vec::new(),
             config_dir: root.clone(),
             patches_dir: root.clone(),
+            ai_created: Default::default(),
         };
         let patch = Patch {
             mode: LayerMode::Stack,

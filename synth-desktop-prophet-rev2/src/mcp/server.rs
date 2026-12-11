@@ -1883,6 +1883,7 @@ mod tests {
             patch_names: Vec::new(),
             config_dir: dir.path().to_path_buf(),
             patches_dir: dir.path().to_path_buf(),
+            ai_created: Default::default(),
         };
         let mut params_state = ParamsState::default();
         let mut filter_type = FilterType::default();
