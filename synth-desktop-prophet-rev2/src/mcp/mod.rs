@@ -69,10 +69,17 @@ impl McpServerManager {
         self.status = McpStatus::Stopped;
     }
 
-    /// True when `settings` differ from what the server last applied.
+    /// True when `settings` differ from what the server last applied. The
+    /// overwrite permission is read on every request, so it never needs that.
     pub fn is_pending(&self, settings: &McpSettings) -> bool {
         match &self.applied {
-            Some(applied) => applied != settings,
+            Some(applied) => {
+                let settings = McpSettings {
+                    allow_overwrite_patches: applied.allow_overwrite_patches,
+                    ..settings.clone()
+                };
+                *applied != settings
+            }
             None => settings.enabled,
         }
     }
@@ -111,6 +118,14 @@ mod tests {
         manager.apply(&settings, &ctx);
         assert!(matches!(manager.status(), McpStatus::Running(addr) if addr.port() == port));
         assert!(!manager.is_pending(&settings));
+        assert!(!manager.is_pending(&McpSettings {
+            allow_overwrite_patches: true,
+            ..settings.clone()
+        }));
+        assert!(manager.is_pending(&McpSettings {
+            max_render_seconds: 1,
+            ..settings.clone()
+        }));
 
         let mut second = McpServerManager::new();
         second.apply(&settings, &ctx);

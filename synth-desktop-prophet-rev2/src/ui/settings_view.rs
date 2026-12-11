@@ -121,6 +121,8 @@ const CHANNELS_LIST_WIDTH: f32 = 60.0;
 const SEPARATOR_WIDTH: f32 = 8.0;
 const APPLY_BUTTON_FILL: egui::Color32 = egui::Color32::from_rgb(40, 100, 180);
 const UNAVAILABLE_PORT_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 80, 80);
+/// Stands in for the access token while it is hidden.
+const TOKEN_MASK: &str = "********";
 const MCP_RUNNING_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 180, 100);
 
 /// Snapshot of the audio settings currently in use by the live audio session.
@@ -223,23 +225,23 @@ pub fn show(
             );
             ui.add_space(PANEL_SPACING);
 
-            let half_width = ((full_width - PANEL_SPACING) / 2.0).max(0.0);
+            // Subtracting the gaps the row adds keeps its right edge on the
+            // other panels'.
+            let gap = ui.spacing().item_spacing.x;
+            let column_width = ((full_width - 3.0 * gap) / 4.0).max(0.0);
+            let height = list_heights.engine;
             ui.horizontal_top(|ui| {
-                oversampling_panel(ui, half_width, settings, control, list_heights.rates);
-                control_rate_panel(ui, half_width, settings, control, list_heights.rates);
+                oversampling_panel(ui, column_width, settings, control, height);
+                filter_voicing_panel(ui, column_width, settings, filter_type, control, height);
+                reverb_panel(ui, column_width, settings, control, height);
+                control_rate_panel(ui, column_width, settings, control, height);
             });
-            ui.add_space(PANEL_SPACING);
-
-            ui.horizontal_top(|ui| {
-                filter_voicing_panel(ui, half_width, settings, filter_type, control);
-                general_panel(ui, half_width, desktop);
-            });
-            ui.add_space(PANEL_SPACING);
-
-            reverb_panel(ui, full_width, settings, control);
             ui.add_space(PANEL_SPACING);
 
             mcp_panel(ui, full_width, &mut settings.mcp, mcp, &mut save_now);
+            ui.add_space(PANEL_SPACING);
+
+            general_panel(ui, full_width, desktop);
         });
 
     // Everything on the page except the lists, as laid out this frame. The next
@@ -513,7 +515,7 @@ fn midi_settings_panel(
 struct ListHeights {
     midi: f32,
     audio: f32,
-    rates: f32,
+    engine: f32,
 }
 
 impl ListHeights {
@@ -528,9 +530,9 @@ impl ListHeights {
         Self::split(ui.available_height() - overhead)
     }
 
-    /// The height the lists take on the page; the two bottom lists sit side by side.
+    /// The height the lists take on the page; the engine lists sit side by side.
     fn total(&self) -> f32 {
-        self.midi + self.audio + self.rates
+        self.midi + self.audio + self.engine
     }
 
     /// Shares the height left for lists out between the panels.
@@ -540,7 +542,7 @@ impl ListHeights {
         Self {
             midi: list(1.0),
             audio: list(Self::AUDIO_WEIGHT),
-            rates: list(1.0),
+            engine: list(1.0),
         }
     }
 }
@@ -554,12 +556,27 @@ fn settings_panel(
     title: &str,
     add_contents: impl FnOnce(&mut egui::Ui, f32),
 ) {
+    settings_panel_with_header(ui, width, title, |_| {}, add_contents);
+}
+
+/// A [`settings_panel`] with widgets at the right of its title, added right to
+/// left.
+fn settings_panel_with_header(
+    ui: &mut egui::Ui,
+    width: f32,
+    title: &str,
+    add_header: impl FnOnce(&mut egui::Ui),
+    add_contents: impl FnOnce(&mut egui::Ui, f32),
+) {
     let frame = egui::Frame::group(ui.style());
     let content_width = (width - frame.total_margin().sum().x).max(0.0);
     frame.show(ui, |ui| {
         ui.vertical(|ui| {
             ui.set_width(content_width);
-            ui.strong(title);
+            ui.horizontal(|ui| {
+                ui.strong(title);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), add_header);
+            });
             ui.separator();
             add_contents(ui, content_width);
         });
@@ -897,9 +914,10 @@ fn reverb_panel(
     width: f32,
     settings: &mut Settings,
     control: &SynthEngineControl,
+    list_height: f32,
 ) {
-    settings_panel(ui, width, "Reverb Algorithm", |ui, _width| {
-        ui.horizontal_wrapped(|ui| {
+    settings_panel(ui, width, "Reverb Algorithm", |ui, width| {
+        settings_list(ui, "reverb_algorithm_scroll", width, list_height, |ui| {
             for algorithm in ReverbAlgorithm::ALL {
                 if ui
                     .selectable_value(&mut settings.reverb_algorithm, algorithm, algorithm.name())
@@ -909,7 +927,6 @@ fn reverb_panel(
                 }
             }
         });
-        ui.add_space(8.0);
     });
 }
 
@@ -945,8 +962,9 @@ fn filter_voicing_panel(
     settings: &mut Settings,
     filter_type: FilterType,
     control: &SynthEngineControl,
+    list_height: f32,
 ) {
-    settings_panel(ui, width, "Filter Voicing", |ui, _width| {
+    settings_panel(ui, width, "Filter Voicing", |ui, width| {
         // Only the OTA models have these; the other models ignore them.
         let applies = matches!(filter_type, FilterType::OtaCascade | FilterType::OtaLite);
         let unavailable = format!(
@@ -954,8 +972,7 @@ fn filter_voicing_panel(
             filter_type.name(),
             FilterType::OtaCascade.name(),
         );
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 16.0;
+        settings_list(ui, "filter_voicing_scroll", width, list_height, |ui| {
             let self_oscillation = ui
                 .add_enabled(
                     applies,
@@ -983,7 +1000,6 @@ fn filter_voicing_panel(
                 control.set_filter_output_saturation(settings.filter_output_saturation);
             }
         });
-        ui.add_space(8.0);
     });
 }
 
@@ -994,6 +1010,44 @@ fn general_panel(ui: &mut egui::Ui, width: f32, desktop: &mut DesktopSettings) {
     });
 }
 
+/// AI clients the MCP panel shows how to connect.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum McpClient {
+    #[default]
+    ClaudeCode,
+    Codex,
+    GeminiCli,
+    OpenCode,
+}
+
+impl McpClient {
+    const ALL: [Self; 4] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::GeminiCli,
+        Self::OpenCode,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Claude Code",
+            Self::Codex => "Codex",
+            Self::GeminiCli => "Gemini CLI",
+            Self::OpenCode => "OpenCode",
+        }
+    }
+
+    /// What to do with the client's snippet.
+    fn instruction(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "Run in a terminal:",
+            Self::Codex => "Add to ~/.codex/config.toml:",
+            Self::GeminiCli => "Add to ~/.gemini/settings.json:",
+            Self::OpenCode => "Add to opencode.jsonc:",
+        }
+    }
+}
+
 /// Lets an AI client edit sounds through the embedded MCP server.
 fn mcp_panel(
     ui: &mut egui::Ui,
@@ -1002,109 +1056,203 @@ fn mcp_panel(
     manager: &mut McpServerManager,
     save_now: &mut bool,
 ) {
-    settings_panel(ui, width, "MCP server (AI sound design)", |ui, _| {
-        let was_enabled = settings.enabled;
-        ui.checkbox(&mut settings.enabled, "Enable MCP server")
-            .on_hover_text("Lets an AI client such as Claude read and edit the live patch");
-        if settings.enabled != was_enabled {
-            manager.apply(settings, ui.ctx());
-            *save_now = true;
-        }
-        ui.add_space(4.0);
+    let status = manager.status().clone();
+    let pending = settings.enabled && manager.is_pending(settings);
+    let invalid = settings.validation_error();
+    let mut button_clicked = false;
+    let mut toggled = false;
 
-        egui::Grid::new("mcp_settings_grid")
-            .num_columns(2)
-            .spacing([12.0, 6.0])
-            .show(ui, |ui| {
-                ui.label("Port");
-                ui.add(egui::DragValue::new(&mut settings.port).range(MIN_PORT..=u16::MAX));
-                ui.end_row();
-
-                ui.label("Access token");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::TextEdit::singleline(&mut settings.auth_token)
-                            .hint_text("none (this computer only)")
-                            .desired_width(280.0),
-                    );
-                    if ui.button("Generate").clicked() {
-                        settings.auth_token = generate_token();
-                    }
-                    if !settings.auth_token.is_empty() && ui.button("Clear").clicked() {
-                        settings.auth_token.clear();
-                    }
-                });
-                ui.end_row();
-
-                ui.label("Longest render");
-                ui.add(
-                    egui::DragValue::new(&mut settings.max_render_seconds)
-                        .range(1..=MAX_RENDER_SECONDS_LIMIT)
-                        .suffix(" s"),
-                );
-                ui.end_row();
+    settings_panel_with_header(
+        ui,
+        width,
+        "MCP server (AI sound design)",
+        |ui| {
+            let retry = !pending && matches!(status, McpStatus::Error(_));
+            if pending || retry {
+                let label = if retry { "Retry" } else { "Apply changes" };
+                let mut button = egui::Button::new(label);
+                if invalid.is_none() {
+                    button = button.fill(APPLY_BUTTON_FILL);
+                }
+                button_clicked = ui.add_enabled(invalid.is_none(), button).clicked();
+            }
+            mcp_status(ui, &status);
+        },
+        |ui, _| {
+            let was_enabled = settings.enabled;
+            ui.horizontal_top(|ui| {
+                ui.vertical(|ui| mcp_server_fields(ui, settings));
+                ui.add_space(32.0);
+                ui.vertical(|ui| mcp_permissions(ui, settings));
             });
-        ui.checkbox(
-            &mut settings.allow_lan,
-            "Allow other computers on the network",
-        );
-        if settings.allow_lan {
-            ui.colored_label(
-                UNAVAILABLE_PORT_COLOR,
-                "Anyone on the network who has the token can change and save your patches.",
-            );
-        }
-        ui.checkbox(
-            &mut settings.allow_overwrite_patches,
-            "Allow the AI to overwrite existing patches",
-        )
-        .on_hover_text("Off: the AI can only create new patches and update ones it created");
+            toggled = settings.enabled != was_enabled;
 
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            match manager.status() {
-                McpStatus::Running(address) => {
-                    ui.colored_label(MCP_RUNNING_COLOR, format!("Running on {address}"));
-                }
-                McpStatus::Stopped => {
-                    ui.label("Stopped");
-                }
-                McpStatus::Error(error) => {
-                    ui.colored_label(UNAVAILABLE_PORT_COLOR, format!("Error: {error}"));
-                }
+            // What stops these settings from working, or what stopped the server.
+            let problem = match (&invalid, &status) {
+                (Some(invalid), _) if settings.enabled => Some(invalid.as_str()),
+                (_, McpStatus::Error(error)) => Some(error.as_str()),
+                _ => None,
+            };
+            if let Some(problem) = problem {
+                ui.colored_label(UNAVAILABLE_PORT_COLOR, problem);
             }
-            if settings.enabled && manager.is_pending(settings) {
-                let button = egui::Button::new("Apply changes").fill(APPLY_BUTTON_FILL);
-                if ui.add(button).clicked() {
-                    manager.apply(settings, ui.ctx());
-                    *save_now = true;
-                }
-            }
-        });
 
-        ui.add_space(4.0);
-        let command = mcp_connect_command(settings);
-        ui.horizontal(|ui| {
-            ui.label("Connect Claude Code:");
-            if ui.button("Copy").clicked() {
-                ui.ctx().copy_text(command.clone());
-            }
-        });
-        ui.add(egui::Label::new(egui::RichText::new(command).monospace()).wrap());
-    });
+            ui.add_space(4.0);
+            egui::CollapsingHeader::new("Connect an AI client")
+                .id_salt("mcp_connect")
+                .show(ui, |ui| mcp_connect(ui, settings));
+        },
+    );
+
+    if button_clicked || toggled {
+        manager.apply(settings, ui.ctx());
+        *save_now = true;
+    }
 }
 
-/// `claude mcp add` command that connects Claude Code to this server.
-fn mcp_connect_command(settings: &McpSettings) -> String {
-    let mut command = format!(
-        "claude mcp add --transport http noctum {}",
-        settings.local_url()
+/// Colored dot and text for the server's state, laid out right to left.
+fn mcp_status(ui: &mut egui::Ui, status: &McpStatus) {
+    let (color, text) = match status {
+        McpStatus::Running(address) => (MCP_RUNNING_COLOR, format!("Running on {address}")),
+        McpStatus::Stopped => (ui.visuals().weak_text_color(), "Stopped".to_owned()),
+        McpStatus::Error(_) => (UNAVAILABLE_PORT_COLOR, "Not running".to_owned()),
+    };
+    ui.label(text);
+    let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
+    ui.painter().circle_filled(dot.center(), 4.0, color);
+}
+
+fn mcp_server_fields(ui: &mut egui::Ui, settings: &mut McpSettings) {
+    ui.checkbox(&mut settings.enabled, "Enable MCP server")
+        .on_hover_text("Lets an AI client such as Claude read and edit the live patch");
+    egui::Grid::new("mcp_settings_grid")
+        .num_columns(2)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            ui.label("Port");
+            ui.add(egui::DragValue::new(&mut settings.port).range(MIN_PORT..=u16::MAX));
+            ui.end_row();
+
+            ui.label("Access token");
+            ui.horizontal(|ui| {
+                let show_id = show_token_id();
+                let mut show = ui.data(|data| data.get_temp(show_id).unwrap_or(false));
+                ui.add(
+                    egui::TextEdit::singleline(&mut settings.auth_token)
+                        .password(!show)
+                        .hint_text("none (this computer only)")
+                        .desired_width(220.0),
+                );
+                if ui.toggle_value(&mut show, "Show").changed() {
+                    ui.data_mut(|data| data.insert_temp(show_id, show));
+                }
+                if ui.button("Generate").clicked() {
+                    settings.auth_token = generate_token();
+                }
+                if !settings.auth_token.is_empty() && ui.button("Clear").clicked() {
+                    settings.auth_token.clear();
+                }
+            });
+            ui.end_row();
+
+            ui.label("Longest render");
+            ui.add(
+                egui::DragValue::new(&mut settings.max_render_seconds)
+                    .range(1..=MAX_RENDER_SECONDS_LIMIT)
+                    .suffix(" s"),
+            );
+            ui.end_row();
+        });
+}
+
+fn mcp_permissions(ui: &mut egui::Ui, settings: &mut McpSettings) {
+    ui.checkbox(
+        &mut settings.allow_lan,
+        "Allow other computers on the network",
     );
-    let token = settings.auth_token.trim();
-    if !token.is_empty() {
-        command.push_str(&format!(" --header \"Authorization: Bearer {token}\""));
+    if settings.allow_lan {
+        ui.colored_label(
+            UNAVAILABLE_PORT_COLOR,
+            "Anyone on the network who has the token can change and save your patches.",
+        );
     }
-    command
+    ui.checkbox(
+        &mut settings.allow_overwrite_patches,
+        "Allow the AI to overwrite existing patches",
+    )
+    .on_hover_text("Off: the AI can only create new patches and update ones it created");
+}
+
+/// Whether the access token is shown in clear.
+fn show_token_id() -> egui::Id {
+    egui::Id::new("mcp_show_token")
+}
+
+/// How to connect each client. Copy gives the real token even while it is hidden.
+fn mcp_connect(ui: &mut egui::Ui, settings: &McpSettings) {
+    let client_id = egui::Id::new("mcp_client");
+    let mut client: McpClient = ui.data(|data| data.get_temp(client_id).unwrap_or_default());
+    ui.horizontal(|ui| {
+        for option in McpClient::ALL {
+            ui.selectable_value(&mut client, option, option.name());
+        }
+    });
+    ui.data_mut(|data| data.insert_temp(client_id, client));
+
+    ui.horizontal(|ui| {
+        ui.label(client.instruction());
+        if ui.button("Copy").clicked() {
+            ui.ctx().copy_text(connect_snippet(client, settings));
+        }
+    });
+    let mut shown = settings.clone();
+    let show = ui.data(|data| data.get_temp(show_token_id()).unwrap_or(false));
+    if !show && !shown.auth_token.trim().is_empty() {
+        shown.auth_token = TOKEN_MASK.to_owned();
+    }
+    let snippet = egui::RichText::new(connect_snippet(client, &shown)).monospace();
+    ui.add(egui::Label::new(snippet).wrap());
+}
+
+/// Command or configuration that connects `client` to this server.
+fn connect_snippet(client: McpClient, settings: &McpSettings) -> String {
+    let url = settings.local_url();
+    let token = settings.auth_token.trim();
+    let bearer = (!token.is_empty()).then(|| format!("Bearer {token}"));
+    match client {
+        McpClient::ClaudeCode => {
+            let header = bearer
+                .map(|bearer| format!(" --header \"Authorization: {bearer}\""))
+                .unwrap_or_default();
+            format!("claude mcp add --transport http noctum {url}{header}")
+        }
+        McpClient::Codex => {
+            let header = bearer
+                .map(|bearer| format!("\nhttp_headers = {{ \"Authorization\" = \"{bearer}\" }}"))
+                .unwrap_or_default();
+            format!("[mcp_servers.noctum]\nurl = \"{url}\"{header}")
+        }
+        McpClient::GeminiCli => {
+            let header = bearer
+                .map(|bearer| {
+                    format!(",\n      \"headers\": {{ \"Authorization\": \"{bearer}\" }}")
+                })
+                .unwrap_or_default();
+            format!(
+                "{{\n  \"mcpServers\": {{\n    \"noctum\": {{\n      \"httpUrl\": \"{url}\"{header}\n    }}\n  }}\n}}"
+            )
+        }
+        McpClient::OpenCode => {
+            let header = bearer
+                .map(|bearer| {
+                    format!(",\n        \"headers\": {{ \"Authorization\": \"{bearer}\" }}")
+                })
+                .unwrap_or_default();
+            format!(
+                "{{\n  \"mcp\": {{\n    \"servers\": {{\n      \"noctum\": {{\n        \"type\": \"remote\",\n        \"url\": \"{url}\",\n        \"oauth\": false{header}\n      }}\n    }}\n  }}\n}}"
+            )
+        }
+    }
 }
 
 fn default_control_divisor() -> u32 {
@@ -1127,13 +1275,13 @@ mod tests {
     fn window_height_is_shared_by_the_lists() {
         let lists = ListHeights::split(400.0);
         assert_eq!(
-            (lists.midi, lists.audio, lists.rates),
+            (lists.midi, lists.audio, lists.engine),
             (100.0, 200.0, 100.0)
         );
 
         let small = ListHeights::split(-30.0);
         assert_eq!(
-            (small.midi, small.audio, small.rates),
+            (small.midi, small.audio, small.engine),
             (MIN_LIST_HEIGHT, MIN_LIST_HEIGHT, MIN_LIST_HEIGHT)
         );
     }
@@ -1192,13 +1340,32 @@ mod tests {
     }
 
     #[test]
-    fn connect_command_includes_the_token_when_set() {
+    fn connect_snippets_include_the_token_only_when_set() {
         let mut settings = McpSettings::default();
         assert_eq!(
-            mcp_connect_command(&settings),
+            connect_snippet(McpClient::ClaudeCode, &settings),
             "claude mcp add --transport http noctum http://127.0.0.1:7411/mcp"
         );
+        for client in McpClient::ALL {
+            let snippet = connect_snippet(client, &settings);
+            assert!(snippet.contains("http://127.0.0.1:7411/mcp"));
+            assert!(!snippet.contains("Authorization"));
+        }
         settings.auth_token = "abc".into();
-        assert!(mcp_connect_command(&settings).ends_with("--header \"Authorization: Bearer abc\""));
+        for client in McpClient::ALL {
+            assert!(connect_snippet(client, &settings).contains("Bearer abc"));
+        }
+    }
+
+    #[test]
+    fn json_connect_snippets_parse() {
+        let mut settings = McpSettings::default();
+        for token in ["", "abc"] {
+            settings.auth_token = token.into();
+            for client in [McpClient::GeminiCli, McpClient::OpenCode] {
+                let snippet = connect_snippet(client, &settings);
+                serde_json::from_str::<serde_json::Value>(&snippet).unwrap();
+            }
+        }
     }
 }
