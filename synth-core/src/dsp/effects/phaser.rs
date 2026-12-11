@@ -2,7 +2,7 @@
 
 use crate::math::PI;
 
-use super::{advance_phase, sine, wrap01};
+use super::{CachedSqrt, advance_phase, sine, wrap01};
 
 const RIGHT_PHASE_OFFSET: f32 = 0.33;
 
@@ -23,7 +23,9 @@ pub struct StereoPhaserSettings {
     /// Analogue corner at the bottom of a full-depth sweep, in hertz.
     pub bottom_hz: f32,
     /// Gain of the chain's output fed back to its input, below 1. The input
-    /// is scaled by `1 - feedback`, so the loop never boosts.
+    /// is scaled by `sqrt(1 - feedback)`, a compromise that keeps both chords
+    /// and noise near their own level: the loop boosts low frequencies by up
+    /// to `1 / sqrt(1 - feedback)` and cuts others.
     pub feedback: f32,
 }
 
@@ -37,6 +39,7 @@ pub struct StereoPhaser {
     coefficient_key: [u32; 3],
     top_coefficient: f32,
     coefficient_span: f32,
+    input_gain: CachedSqrt,
 }
 
 impl StereoPhaser {
@@ -67,9 +70,11 @@ impl StereoPhaser {
         let coeff_left = self.top_coefficient + span * (0.5 + 0.5 * sine(phase_left));
         let coeff_right = self.top_coefficient + span * (0.5 + 0.5 * sine(phase_right));
         let feedback = settings.feedback.clamp(0.0, 0.95);
+        let input_gain = self.input_gain.sqrt(1.0 - feedback);
         (
-            self.left.process(left, coeff_left, feedback),
-            self.right.process(right, coeff_right, feedback),
+            self.left.process(left * input_gain, coeff_left, feedback),
+            self.right
+                .process(right * input_gain, coeff_right, feedback),
         )
     }
 
@@ -98,7 +103,7 @@ struct AllpassChain {
 
 impl AllpassChain {
     fn process(&mut self, input: f32, coefficient: f32, feedback: f32) -> f32 {
-        let mut value = input * (1.0 - feedback) + self.feedback_state * feedback;
+        let mut value = input + self.feedback_state * feedback;
         for stage in &mut self.stages {
             let output = -coefficient * value + *stage;
             *stage = value + coefficient * output;

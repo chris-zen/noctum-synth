@@ -2,7 +2,7 @@
 
 use crate::dsp::effects::{DelayLine, DelayLineState, split_stereo};
 
-use super::{advance_phase, sine, wrap01};
+use super::{CachedSqrt, advance_phase, sine, wrap01};
 
 /// Settings of a [`SweptDelay`] for one frame.
 #[derive(Clone, Copy, Debug, Default)]
@@ -29,8 +29,7 @@ pub struct SweptDelay {
     left_line: DelayLineState,
     right_line: DelayLineState,
     phase: f32,
-    /// The last feedback and the input gain worked out for it.
-    input_gain: Option<(f32, f32)>,
+    input_gain: CachedSqrt,
 }
 
 impl SweptDelay {
@@ -60,14 +59,7 @@ impl SweptDelay {
         match settings.feedback {
             Some(feedback) => {
                 let feedback = feedback.clamp(0.0, 0.95);
-                let input_gain = match self.input_gain {
-                    Some((cached, gain)) if cached == feedback => gain,
-                    _ => {
-                        let gain = libm::sqrtf(1.0 - feedback * feedback);
-                        self.input_gain = Some((feedback, gain));
-                        gain
-                    }
-                };
+                let input_gain = self.input_gain.sqrt(1.0 - feedback * feedback);
                 left_delay.write(left * input_gain + wet_left * feedback);
                 right_delay.write(right * input_gain + wet_right * feedback);
             }

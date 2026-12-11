@@ -88,6 +88,26 @@ impl CachedOnePole {
     }
 }
 
+/// A square root recomputed only when its argument changes, for the gains
+/// derived from a feedback amount that rarely moves.
+#[derive(Clone, Copy, Debug, Default)]
+struct CachedSqrt {
+    cached: Option<(f32, f32)>,
+}
+
+impl CachedSqrt {
+    fn sqrt(&mut self, value: f32) -> f32 {
+        match self.cached {
+            Some((argument, root)) if argument == value => root,
+            _ => {
+                let root = libm::sqrtf(value);
+                self.cached = Some((value, root));
+                root
+            }
+        }
+    }
+}
+
 fn advance_phase(phase: f32, frequency: f32, sample_rate: f32) -> f32 {
     wrap01(phase + frequency.max(0.0) / sample_rate.max(1.0))
 }

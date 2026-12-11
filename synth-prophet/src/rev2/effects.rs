@@ -1624,13 +1624,13 @@ mod review_probes {
     }
 
     #[test]
-    fn phaser_feedback_does_not_boost_low_frequencies_beyond_6_db() {
+    fn phaser_feedback_does_not_boost_low_frequencies_beyond_8_db() {
         let mut effects = configured(EffectType::PhaserHigh, 1.0, 0.0, 0.0);
         let input = 0.1;
         let (left, _) = run(&mut effects, input, SAMPLE_RATE as usize);
         assert!(
-            left.abs() < 2.0 * input,
-            "DC gain is {} (expected under 2.0)",
+            left.abs() < 2.5 * input,
+            "DC gain is {} (expected under 2.5)",
             left / input
         );
     }
@@ -1829,8 +1829,14 @@ mod review_probes {
     }
 
     #[test]
-    fn flangers_keep_about_the_level_of_the_dry_signal() {
-        for effect_type in [EffectType::Flanger1, EffectType::Flanger2] {
+    fn flangers_and_phasers_keep_about_the_level_of_the_dry_signal() {
+        for effect_type in [
+            EffectType::Flanger1,
+            EffectType::Flanger2,
+            EffectType::PhaserHigh,
+            EffectType::PhaserLow,
+            EffectType::PhaserMst,
+        ] {
             let mut effects = configured(effect_type, 1.0, 0.5, 0.5);
             let level = chord_level_db(&mut effects);
             assert!(level.abs() < 3.0, "{effect_type:?}: {level} dB");
