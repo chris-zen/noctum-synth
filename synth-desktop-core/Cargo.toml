@@ -7,7 +7,7 @@ publish = false
 description = "Desktop host shared by every instrument app: audio devices, MIDI ports, analysis views, window handling, config folder, and the MCP transport"
 
 [dependencies]
-synth-analysis = { path = "../synth-analysis" }
+synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
 
 eframe = "0.34"
