@@ -5,6 +5,7 @@
 //! name and present them.
 
 pub mod audio;
+pub mod compare;
 pub mod error;
 pub mod features;
 pub mod image;

@@ -2,7 +2,10 @@
 
 use rustfft::{FftPlanner, num_complex::Complex32};
 
-use crate::{audio::db, spectrum::hann_periodic};
+use crate::{
+    audio::{db, rms},
+    spectrum::hann_periodic,
+};
 
 /// Spectrogram image size.
 const SPECTROGRAM_WIDTH: usize = 480;
@@ -11,8 +14,62 @@ const SPECTROGRAM_FFT: usize = 2048;
 const SPECTROGRAM_MIN_HZ: f32 = 30.0;
 const SPECTROGRAM_FLOOR_DB: f32 = -90.0;
 
+/// Brightness of the difference panel reaches full at this many dB.
+const DIFFERENCE_RANGE_DB: f32 = 30.0;
+/// Cells quieter than this in both sounds are left dark in the difference.
+const DIFFERENCE_FLOOR_DB: f32 = -70.0;
+/// Rows of grey between the panels of a comparison.
+const PANEL_GAP: usize = 4;
+
 /// Log-frequency spectrogram as an RGB PNG.
 pub fn spectrogram_png(mono: &[f32], rate: f32) -> Option<Vec<u8>> {
+    let (columns, levels) = spectrogram_levels(mono, rate)?;
+    let pixels: Vec<u8> = levels.into_iter().flat_map(level_colour).collect();
+    encode(&pixels, columns, SPECTROGRAM_HEIGHT)
+}
+
+/// Three spectrograms stacked: the reference, the candidate at the same loudness,
+/// and where they differ (red where the candidate has more, blue where it has
+/// less). Both are cut to the shorter length.
+pub fn comparison_png(reference: &[f32], candidate: &[f32], rate: f32) -> Option<Vec<u8>> {
+    let length = reference.len().min(candidate.len());
+    let (reference, candidate) = (&reference[..length], &candidate[..length]);
+    let level = rms(candidate);
+    let gain = if level > 0.0 {
+        rms(reference) / level
+    } else {
+        1.0
+    };
+    let matched: Vec<f32> = candidate.iter().map(|sample| sample * gain).collect();
+    let (columns, first) = spectrogram_levels(reference, rate)?;
+    let (_, second) = spectrogram_levels(&matched, rate)?;
+    let gap = [90u8; 3].repeat(columns * PANEL_GAP);
+    let mut pixels: Vec<u8> = first.iter().copied().flat_map(level_colour).collect();
+    pixels.extend_from_slice(&gap);
+    pixels.extend(second.iter().copied().flat_map(level_colour));
+    pixels.extend_from_slice(&gap);
+    pixels.extend(
+        first
+            .iter()
+            .zip(&second)
+            .flat_map(|(reference, candidate)| {
+                if reference.max(*candidate) < DIFFERENCE_FLOOR_DB {
+                    return [0; 3];
+                }
+                let difference = (candidate - reference) / DIFFERENCE_RANGE_DB;
+                let strength = (difference.abs().min(1.0) * 255.0) as u8;
+                if difference > 0.0 {
+                    [strength, 0, 0]
+                } else {
+                    [0, strength / 3, strength]
+                }
+            }),
+    );
+    encode(&pixels, columns, 3 * SPECTROGRAM_HEIGHT + 2 * PANEL_GAP)
+}
+
+/// Level in dB of each cell, top row first, and the number of columns.
+fn spectrogram_levels(mono: &[f32], rate: f32) -> Option<(usize, Vec<f32>)> {
     if mono.len() < SPECTROGRAM_FFT {
         return None;
     }
@@ -56,18 +113,21 @@ pub fn spectrogram_png(mono: &[f32], rate: f32) -> Option<Vec<u8>> {
             levels[image_row * columns + column] = db(magnitude).max(SPECTROGRAM_FLOOR_DB);
         }
     }
-    let mut pixels = Vec::with_capacity(levels.len() * 3);
-    for level in levels {
-        pixels.extend_from_slice(&heat(1.0 - level / SPECTROGRAM_FLOOR_DB));
-    }
+    Some((columns, levels))
+}
+
+fn level_colour(level: f32) -> [u8; 3] {
+    heat(1.0 - level / SPECTROGRAM_FLOOR_DB)
+}
+
+fn encode(pixels: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
     let mut png_bytes = Vec::new();
     {
-        let mut encoder =
-            png::Encoder::new(&mut png_bytes, columns as u32, SPECTROGRAM_HEIGHT as u32);
+        let mut encoder = png::Encoder::new(&mut png_bytes, width as u32, height as u32);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
         let mut writer = encoder.write_header().ok()?;
-        writer.write_image_data(&pixels).ok()?;
+        writer.write_image_data(pixels).ok()?;
     }
     Some(png_bytes)
 }
@@ -95,7 +155,7 @@ fn heat(value: f32) -> [u8; 3] {
 
 #[cfg(test)]
 mod tests {
-    use crate::image::spectrogram_png;
+    use crate::image::{comparison_png, spectrogram_png};
 
     #[test]
     fn spectrogram_is_a_png() {
@@ -105,5 +165,15 @@ mod tests {
         let png = spectrogram_png(&tone, 48_000.0).unwrap();
         assert_eq!(&png[1..4], b"PNG");
         assert!(spectrogram_png(&tone[..100], 48_000.0).is_none());
+    }
+
+    #[test]
+    fn a_comparison_stacks_three_panels() {
+        let tone: Vec<f32> = (0..48_000)
+            .map(|index| (index as f32 * 0.1).sin())
+            .collect();
+        let png = comparison_png(&tone, &tone, 48_000.0).unwrap();
+        // Height is bytes 20..24 of a PNG.
+        assert_eq!(u32::from_be_bytes(png[20..24].try_into().unwrap()), 728);
     }
 }

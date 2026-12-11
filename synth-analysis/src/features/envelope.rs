@@ -35,6 +35,8 @@ pub struct Envelope {
     /// Time to fall 30 dB after the key is let go; `None` if the next note or the
     /// end of the audio comes first.
     pub release_s: Option<f32>,
+    /// How much audio after the note-off was there to measure the release in.
+    pub tail_s: f32,
     /// Times shorter than this cannot be told apart.
     pub resolution_s: f32,
     /// Depth in dB while held.
@@ -92,6 +94,7 @@ pub fn envelope(span: &NoteSpan<'_>, hz: f32) -> Envelope {
         decay_s,
         sustain_db,
         release_s,
+        tail_s: curve.len().saturating_sub(held_points) as f32 * CURVE_STEP_S,
         resolution_s: window_s.max(CURVE_STEP_S),
         tremolo: modulation(steady, CURVE_STEP_S, LEAST_TREMOLO_DB),
         held_points,

@@ -19,6 +19,7 @@ typed values come out.
 | `transcribe` | The notes of a single line |
 | `tempo` | Tempo from note starts |
 | `features` | Envelope, pitch, harmonics and timbre of each note |
+| `compare` | Distances, score and named differences between two sounds |
 | `preview` | Whole-file measurements of a short render |
 | `image` | Spectrogram pictures |
 

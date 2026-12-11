@@ -15,8 +15,8 @@ use crate::{
         harmonics::{HarmonicSlices, harmonic_slices},
         timbre::{Timbre, timbre},
     },
-    pitch::{midi_to_hz, pitch_near},
-    preview::{StereoSummary, stereo},
+    pitch::{hz_to_midi, midi_to_hz, pitch_near},
+    preview::{StereoSummary, estimate_pitch, stereo},
     stats::{Modulation, modulation},
     transcribe::NoteEvent,
 };
@@ -27,6 +27,8 @@ const MAX_TAIL_S: f32 = 2.0;
 const PITCH_HOP_S: f32 = 0.01;
 /// How far from the nominal note the pitch is looked for, in semitones.
 const PITCH_REACH: f32 = 1.5;
+/// Longest window of the open pitch search.
+const HEARD_WINDOW: usize = 8_192;
 /// Smallest vibrato worth reporting, in cents.
 const LEAST_VIBRATO_CENTS: f32 = 5.0;
 /// A note starting out of silence is aligned to its first audible sample.
@@ -65,6 +67,9 @@ pub struct PitchShape {
     pub start_cents: f32,
     /// Depth in cents.
     pub vibrato: Option<Modulation>,
+    /// Semitones from the nearest semitone of the note to the pitch actually
+    /// heard, which can be an octave or more away from the note played.
+    pub heard_semitones: Option<f32>,
 }
 
 /// Measures every note of `notes` in `audio`.
@@ -184,9 +189,11 @@ fn pitch_shape(span: &NoteSpan<'_>) -> PitchShape {
         })
         .map(|hz| 1200.0 * (hz / nominal).log2())
         .collect();
+    let heard_semitones = heard_semitones(span);
     if cents.is_empty() {
         return PitchShape {
             cents: 100.0 * (span.midi - span.midi.round()),
+            heard_semitones,
             ..PitchShape::default()
         };
     }
@@ -203,5 +210,15 @@ fn pitch_shape(span: &NoteSpan<'_>) -> PitchShape {
             PITCH_HOP_S,
             LEAST_VIBRATO_CENTS,
         ),
+        heard_semitones,
     }
+}
+
+fn heard_semitones(span: &NoteSpan<'_>) -> Option<f32> {
+    let held = &span.samples[..span.held.min(span.samples.len())];
+    let window = HEARD_WINDOW.min(held.len() * 9 / 10);
+    // Past the attack where there is room for it.
+    let start = (held.len() / 10).min(held.len() - window);
+    let pitch = estimate_pitch(&held[start..start + window], span.rate as f32)?;
+    Some(hz_to_midi(pitch.hz) - span.midi.round())
 }
