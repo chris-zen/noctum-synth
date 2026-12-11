@@ -254,7 +254,10 @@ pub(crate) fn patch_control_bar(
                                 .flatten()
                             });
                             let mut selected_name = None;
+                            // The popup's room is last frame's size, so without a floor the
+                            // list can only shrink; a click in the filter was enough to do it.
                             egui::ScrollArea::vertical()
+                                .min_scrolled_height(PATCH_LOAD_POPUP_HEIGHT)
                                 .max_height(PATCH_LOAD_POPUP_HEIGHT)
                                 .show(ui, |ui| {
                                     if selected_bank.is_none()
