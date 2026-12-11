@@ -240,7 +240,11 @@ impl App {
         for McpRequest { op, reply } in requests {
             let tool = op.tool();
             let _ = reply.send(dispatch::handle(&mut ctx, op));
-            self.history.observe(ctx.patch, Source::Ai(tool.to_owned()));
+            self.history.observe(
+                ctx.patch,
+                &ctx.patch_mgr.loaded_name,
+                Source::Ai(tool.to_owned()),
+            );
         }
     }
 
@@ -448,7 +452,8 @@ impl eframe::App for App {
         for update in midi_updates {
             self.apply_midi_ui_update(update);
         }
-        self.history.observe(&self.patch, Source::User);
+        self.history
+            .observe(&self.patch, &self.patch_mgr.loaded_name, Source::User);
         self.handle_mcp_requests();
 
         let mut imports = Vec::new();
@@ -531,6 +536,7 @@ impl eframe::App for App {
                     &mut self.history,
                     forward,
                     &mut self.patch,
+                    &mut self.patch_mgr,
                     self.edit_layer,
                     &self.engine.control,
                     self.monitor.synth_muted(),

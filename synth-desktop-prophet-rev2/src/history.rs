@@ -53,6 +53,9 @@ pub struct Entry {
     pub pinned: bool,
     /// The program after the change, as compact patch-file JSON.
     patch: String,
+    /// Name of the loaded preset at that moment, as the name field showed it.
+    #[serde(default)]
+    pub loaded_name: String,
     /// Merging needs the values this entry changed; entries from an earlier run have none.
     #[serde(skip)]
     run: Option<Run>,
@@ -64,6 +67,12 @@ struct Run {
     paths: Vec<String>,
     /// Value of the first path before the run started.
     first_from: String,
+}
+
+/// A state to go back to: the program and the preset name that went with it.
+pub struct Restored {
+    pub patch: Patch,
+    pub loaded_name: String,
 }
 
 impl Entry {
@@ -126,6 +135,14 @@ impl History {
         if let Some(file) = file {
             history.next_id = file.next_id.max(1);
             history.entries = file.entries;
+            // Labels written before the app font's gaps were known used arrows and dots it cannot draw.
+            for entry in &mut history.entries {
+                entry.label = entry
+                    .label
+                    .replace('\u{2192}', "->")
+                    .replace('\u{2026}', "...")
+                    .replace('\u{2013}', "-");
+            }
             if let Some(last) = history.entries.last() {
                 history.head = last.patch.clone();
             }
@@ -165,15 +182,30 @@ impl History {
     }
 
     /// Records the program if it differs from the last look.
-    pub fn observe(&mut self, patch: &Patch, source: Source) -> bool {
-        self.observe_at(patch, source, Instant::now(), unix_now())
+    pub fn observe(&mut self, patch: &Patch, loaded_name: &str, source: Source) -> bool {
+        self.observe_at(patch, loaded_name, source, Instant::now(), unix_now())
     }
 
-    fn observe_at(&mut self, patch: &Patch, source: Source, now: Instant, unix: u64) -> bool {
+    fn observe_at(
+        &mut self,
+        patch: &Patch,
+        loaded_name: &str,
+        source: Source,
+        now: Instant,
+        unix: u64,
+    ) -> bool {
         let Ok(json) = serde_json::to_string(&PatchFile::from(patch)) else {
             return false;
         };
         if json == self.head {
+            // Saving or loading under another name changes no value.
+            if self.cursor.is_none()
+                && let Some(last) = self.entries.last_mut()
+                && last.loaded_name != loaded_name
+            {
+                last.loaded_name = loaded_name.to_owned();
+                self.dirty = true;
+            }
             return false;
         }
         let Ok(value) = serde_json::from_str::<Value>(&json) else {
@@ -186,6 +218,7 @@ impl History {
                 source_for_start(),
                 "Program at start".into(),
                 json,
+                loaded_name,
                 unix,
                 None,
             );
@@ -219,6 +252,7 @@ impl History {
             last.label = label_of(&changes, Some(&run.first_from));
             last.at = unix;
             last.patch = json.clone();
+            last.loaded_name = loaded_name.to_owned();
         } else {
             let first_from = changes
                 .first()
@@ -229,7 +263,7 @@ impl History {
                 label_of(&changes, None)
             };
             let run = (!bulk).then_some(Run { paths, first_from });
-            self.push(source, label, json.clone(), unix, run);
+            self.push(source, label, json.clone(), loaded_name, unix, run);
         }
         self.head = json;
         self.head_value = Some(value);
@@ -238,7 +272,15 @@ impl History {
         true
     }
 
-    fn push(&mut self, source: Source, label: String, patch: String, at: u64, run: Option<Run>) {
+    fn push(
+        &mut self,
+        source: Source,
+        label: String,
+        patch: String,
+        loaded_name: &str,
+        at: u64,
+        run: Option<Run>,
+    ) {
         let id = self.next_id;
         self.next_id += 1;
         self.entries.push(Entry {
@@ -249,6 +291,7 @@ impl History {
             name: None,
             pinned: false,
             patch,
+            loaded_name: loaded_name.to_owned(),
             run,
         });
         self.trim();
@@ -273,29 +316,32 @@ impl History {
     }
 
     /// Moves back (or forward) to the entry `id` and returns its program to load.
-    pub fn go_to(&mut self, id: u64) -> Option<Patch> {
+    pub fn go_to(&mut self, id: u64) -> Option<Restored> {
         let index = self.entries.iter().position(|entry| entry.id == id)?;
         self.go_to_index(index)
     }
 
-    fn go_to_index(&mut self, index: usize) -> Option<Patch> {
+    fn go_to_index(&mut self, index: usize) -> Option<Restored> {
         let entry = self.entries.get(index)?;
         let patch = entry.patch()?;
         self.head = entry.patch.clone();
         self.head_value = None;
         self.cursor = (index + 1 != self.entries.len()).then_some(index);
         self.last_change = None;
-        Some(patch)
+        Some(Restored {
+            patch,
+            loaded_name: entry.loaded_name.clone(),
+        })
     }
 
     /// The program one entry before the current one.
-    pub fn undo(&mut self) -> Option<Patch> {
+    pub fn undo(&mut self) -> Option<Restored> {
         let current = self.current()?;
         self.go_to_index(current.checked_sub(1)?)
     }
 
     /// The program one entry after the current one.
-    pub fn redo(&mut self) -> Option<Patch> {
+    pub fn redo(&mut self) -> Option<Restored> {
         let current = self.current()?;
         self.go_to_index(current + 1)
     }
@@ -451,15 +497,15 @@ mod tests {
     }
 
     fn observe(history: &mut History, patch: &Patch, source: Source, at: Instant, unix: u64) {
-        history.observe_at(patch, source, at, unix);
+        history.observe_at(patch, "", source, at, unix);
     }
 
     #[test]
     fn the_first_look_records_the_program_at_start() {
         let mut history = History::default();
         let patch = Patch::default();
-        assert!(history.observe(&patch, Source::User));
-        assert!(!history.observe(&patch, Source::User));
+        assert!(history.observe(&patch, "", Source::User));
+        assert!(!history.observe(&patch, "", Source::User));
         assert_eq!(history.entries().len(), 1);
         assert_eq!(history.entries()[0].label, "Program at start");
     }
@@ -537,24 +583,30 @@ mod tests {
         observe(&mut history, &two, Source::User, start, 1);
 
         let back = history.undo().expect("an earlier entry");
-        assert_eq!(back.layer_a.filter.cutoff, 800.0);
-        assert_eq!(back.layer_a.filter.resonance, base.layer_a.filter.resonance);
+        let back_patch = back.patch.clone();
+        assert_eq!(back_patch.layer_a.filter.cutoff, 800.0);
+        assert_eq!(
+            back_patch.layer_a.filter.resonance,
+            base.layer_a.filter.resonance
+        );
         assert_eq!(history.entries().len(), 3);
         assert!(
-            !history.observe(&back, Source::User),
+            !history.observe(&back.patch, "", Source::User),
             "going back is not a change"
         );
         assert_eq!(history.current(), Some(1));
 
         let redone = history.redo().expect("a later entry");
-        assert_eq!(redone.layer_a.filter.resonance, 0.8);
+        assert_eq!(redone.patch.layer_a.filter.resonance, 0.8);
         assert_eq!(history.current(), Some(2));
 
         history.undo();
         history.undo();
-        let mut edited = history.undo().unwrap_or_else(|| base.clone());
+        let mut edited = history
+            .undo()
+            .map_or_else(|| base.clone(), |restored| restored.patch);
         edited.layer_a.filter.cutoff = 333.0;
-        assert!(history.observe(&edited, Source::User));
+        assert!(history.observe(&edited, "", Source::User));
         assert_eq!(history.entries().len(), 4);
         assert_eq!(history.current(), Some(3));
     }
@@ -616,6 +668,39 @@ mod tests {
     }
 
     #[test]
+    fn an_entry_keeps_the_preset_name_that_was_loaded_with_it() {
+        let start = Instant::now();
+        let base = Patch::default();
+        let mut history = History::default();
+        history.observe_at(&base, "Deep", Source::User, start, 1);
+        history.observe_at(&with_cutoff(&base, 800.0), "Deep", Source::User, start, 1);
+        // Saved under another name: no value changes, the name does.
+        history.observe_at(&with_cutoff(&base, 800.0), "Deep2", Source::User, start, 1);
+        assert_eq!(history.entries().len(), 2);
+        assert_eq!(history.entries()[1].loaded_name, "Deep2");
+        let back = history.undo().unwrap();
+        assert_eq!(back.loaded_name, "Deep");
+    }
+
+    #[test]
+    fn labels_from_older_files_lose_the_glyphs_the_font_lacks() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut history = History::load(dir.path());
+        observe(
+            &mut history,
+            &Patch::default(),
+            Source::User,
+            Instant::now(),
+            1,
+        );
+        history.entries[0].label = "A filter.cutoff: 1 \u{2192} 2".into();
+        history.dirty = true;
+        history.save();
+        let again = History::load(dir.path());
+        assert_eq!(again.entries()[0].label, "A filter.cutoff: 1 -> 2");
+    }
+
+    #[test]
     fn the_history_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let start = Instant::now();
@@ -637,7 +722,7 @@ mod tests {
         assert_eq!(again.entries().len(), 2);
         assert_eq!(again.entries()[1].name.as_deref(), Some("darker"));
         assert_eq!(again.entries()[1].source, Source::Ai("set_params".into()));
-        let patch = again.go_to(id).expect("entry loads");
-        assert_eq!(patch.layer_a.filter.cutoff, 700.0);
+        let restored = again.go_to(id).expect("entry loads");
+        assert_eq!(restored.patch.layer_a.filter.cutoff, 700.0);
     }
 }

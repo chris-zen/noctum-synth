@@ -383,7 +383,7 @@ pub(crate) fn patch_control_bar(
                 });
             });
             if *history_open {
-                history_panel(ui, history, patch, *edit_layer, engine, muted);
+                history_panel(ui, history, patch, patch_mgr, *edit_layer, engine, muted);
             }
         });
 }

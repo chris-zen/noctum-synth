@@ -8,21 +8,24 @@ use synth_prophet::rev2::{LayerId, Patch};
 
 use crate::{
     engine::SynthEngineControl,
-    history::{Entry, History, Source},
+    history::{Entry, History, Restored, Source},
+    patch_store::PatchManager,
 };
 
 const AGE_WIDTH: f32 = 64.0;
 const SOURCE_WIDTH: f32 = 120.0;
 
-/// Loads `patch` into the live synth, as when a patch is loaded.
-pub(crate) fn load_program(
+/// Loads a state from the history into the live synth, with the preset name it had.
+fn load_program(
     patch: &mut Patch,
+    patch_mgr: &mut PatchManager,
     edit_layer: LayerId,
     engine: &SynthEngineControl,
     muted: bool,
-    program: Patch,
+    restored: Restored,
 ) {
-    *patch = program;
+    *patch = restored.patch;
+    patch_mgr.restore_loaded_name(&restored.loaded_name, patch);
     engine.reload_program_preserving_edit(patch, edit_layer, muted);
 }
 
@@ -31,19 +34,20 @@ pub(crate) fn step(
     history: &mut History,
     forward: bool,
     patch: &mut Patch,
+    patch_mgr: &mut PatchManager,
     edit_layer: LayerId,
     engine: &SynthEngineControl,
     muted: bool,
 ) {
     // What was changed since the last look belongs in the history first.
-    history.observe(patch, Source::User);
+    history.observe(patch, &patch_mgr.loaded_name, Source::User);
     let program = if forward {
         history.redo()
     } else {
         history.undo()
     };
     if let Some(program) = program {
-        load_program(patch, edit_layer, engine, muted, program);
+        load_program(patch, patch_mgr, edit_layer, engine, muted, program);
     }
 }
 
@@ -54,6 +58,7 @@ pub(crate) fn history_panel(
     ui: &mut egui::Ui,
     history: &mut History,
     patch: &mut Patch,
+    patch_mgr: &mut PatchManager,
     edit_layer: LayerId,
     engine: &SynthEngineControl,
     muted: bool,
@@ -153,9 +158,9 @@ pub(crate) fn history_panel(
         history.set_name(id, &text);
     }
     if let Some(id) = go_to {
-        history.observe(patch, Source::User);
+        history.observe(patch, &patch_mgr.loaded_name, Source::User);
         if let Some(program) = history.go_to(id) {
-            load_program(patch, edit_layer, engine, muted, program);
+            load_program(patch, patch_mgr, edit_layer, engine, muted, program);
         }
     }
 }

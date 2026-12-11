@@ -66,6 +66,19 @@ impl PatchManager {
         .to_string();
     }
 
+    /// Puts back the preset name that went with a program from the history. The
+    /// baseline is what the file holds now, so the modified mark stays true.
+    pub fn restore_loaded_name(&mut self, name: &str, patch: &Patch) {
+        match self.load_patch(name).filter(|_| !name.is_empty()) {
+            Some(stored) => {
+                self.loaded_name = name.to_owned();
+                self.save_name = name.to_owned();
+                self.baseline = Some(stored);
+            }
+            None => self.set_loaded_patch("", patch),
+        }
+    }
+
     pub fn set_loaded_patch(&mut self, name: &str, patch: &Patch) {
         self.loaded_name = name.to_string();
         self.save_name = name.to_string();
