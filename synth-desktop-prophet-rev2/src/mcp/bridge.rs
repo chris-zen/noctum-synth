@@ -121,6 +121,12 @@ pub enum McpOp {
     LoadPatch {
         name: String,
     },
+    /// Replaces the live program with one compared earlier.
+    ApplyPatch {
+        patch: Box<Patch>,
+        edit_layer: LayerId,
+        filter_type: FilterType,
+    },
     NewPatch {
         name: String,
         from_current: bool,

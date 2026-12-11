@@ -233,7 +233,8 @@ mod tests {
         dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     };
     use synth_prophet::rev2::{
-        EnvId, EnvParam, LayerId, ParamId, Patch, ReverbAlgorithm, SourceEngineKind,
+        EnvId, EnvParam, LayerId, ParamId, Patch, Rev2Param, ReverbAlgorithm, SourceEngineKind,
+        VoiceParam,
     };
 
     use crate::mcp::{
@@ -271,6 +272,35 @@ mod tests {
         assert!(early > 0.01, "note is audible: {early}");
         assert!(late < early * 0.1, "release decays: {late} vs {early}");
         assert!(rendered.max_voices >= 1);
+    }
+
+    #[test]
+    fn the_same_request_renders_the_same_samples() {
+        let render_once = || {
+            run_on_big_stack(|| {
+                let mut noisy = snapshot();
+                let layer = &mut noisy.patch.layer_a;
+                layer.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.5);
+                layer.set_param(ParamId::Voice(VoiceParam::UnisonEnabled), 1.0);
+                render(
+                    &noisy,
+                    &RenderRequest {
+                        notes: vec![RenderNote {
+                            note: 48,
+                            velocity: 0.8,
+                            start_s: 0.0,
+                            length_s: 0.4,
+                        }],
+                        duration_s: 0.6,
+                        run_sequencer: false,
+                    },
+                )
+                .unwrap()
+            })
+        };
+        let (first, second) = (render_once(), render_once());
+        assert_eq!(first.left, second.left);
+        assert_eq!(first.right, second.right);
     }
 
     #[test]

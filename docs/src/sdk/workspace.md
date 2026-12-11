@@ -27,6 +27,10 @@ flowchart TD
 `synth-desktop-core` does not depend on `synth-prophet`. The instrument app
 joins the two.
 
+[`synth-analysis`](../../../synth-analysis) is a host-only library beside the
+layers: it depends on no other crate here, and the desktop host and the tools
+use it to measure audio.
+
 Beside these are the host-only tools. They depend on the sound parts and the
 instruments, and nothing depends on them:
 
@@ -47,6 +51,7 @@ Firmware for the hardware platforms is under
 | A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
 | Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
+| How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | Timing or measurement tools | `synth-tools` |
 | Firmware for Daisy or Pi | `hardware/` |
 

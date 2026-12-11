@@ -31,6 +31,21 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
+| [`separate`](src/bin/separate.rs) | Extract a bass, lead or other part from a stretch of a WAV file with [`synth-analysis`](../synth-analysis) |
+
+### `separate`
+
+```bash
+cargo run --release -p synth-tools --bin separate -- <track.wav> --start 1:23 [--end 1:31] [--target bass] [--low 28 --high 52] [--out target/separated]
+```
+
+Experimental: the extraction is not good enough on real tracks yet, and the apps
+do not use it.
+
+Writes the region, the extracted part and the region without it, then prints a
+quality verdict and the notes heard. Targets are `bass`, `lead`, `harmonic`,
+`percussive`, `centre` and `side`. `--low` and `--high` bound the fundamental of
+a bass or lead (MIDI numbers), which helps when the octave is wrong.
 
 ### `reverb_lab`
 

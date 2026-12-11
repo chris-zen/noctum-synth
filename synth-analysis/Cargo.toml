@@ -1,0 +1,15 @@
+[package]
+name = "synth-analysis"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Host-only audio analysis shared by the desktop apps and tools: loading, spectra, pitch, source separation, features and comparison"
+
+[dependencies]
+hound = "3.5.1"
+png = "0.18.1"
+rustfft = "6.4.1"
+
+[dev-dependencies]
+tempfile = "3.27.0"

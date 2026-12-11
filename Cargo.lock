@@ -4111,6 +4111,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-analysis"
+version = "0.1.0"
+dependencies = [
+ "hound",
+ "png",
+ "rustfft",
+ "tempfile",
+]
+
+[[package]]
 name = "synth-capture"
 version = "0.1.0"
 dependencies = [
@@ -4128,6 +4138,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "synth-analysis",
  "synth-core",
  "synth-prophet",
  "tempfile",
@@ -4169,6 +4180,7 @@ dependencies = [
  "rustfft",
  "serde",
  "serde_json",
+ "synth-analysis",
  "synth-core",
  "tempfile",
  "tokio",
@@ -4190,6 +4202,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "synth-analysis",
  "synth-core",
  "synth-desktop-core",
  "synth-prophet",
@@ -4235,6 +4248,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "synth-analysis",
  "synth-core",
  "synth-prophet",
  "synth-research",
