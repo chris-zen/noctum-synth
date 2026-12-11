@@ -21,7 +21,8 @@ pub struct Mix {
 }
 
 /// Four seconds of bass, hats, a wide chord pad and, if asked, a kick on every
-/// beat.
+/// beat. The rest of the track is about as loud as the bass, and the pad is a C
+/// chord over a C bass, so many of their partials coincide.
 pub fn mix(with_kick: bool) -> Mix {
     let frames = (BASS_LINE.len() as f32 * STEP_S * RATE as f32) as usize;
     let bass = bass_line(frames);
@@ -76,7 +77,7 @@ fn kick(frames: usize) -> Vec<f32> {
         .map(|index| {
             let time = (index % beat) as f32 / RATE as f32;
             let phase = TAU * (45.0 * time + 75.0 * 0.03 * (1.0 - (-time / 0.03).exp()));
-            0.35 * (-time / 0.07).exp() * (time / 0.002).min(1.0) * phase.sin()
+            0.5 * (-time / 0.07).exp() * (time / 0.002).min(1.0) * phase.sin()
         })
         .collect()
 }
@@ -95,7 +96,7 @@ fn hats(frames: usize) -> Vec<f32> {
             let bright = white - previous;
             previous = white;
             let time = ((index + beat / 2) % beat) as f32 / RATE as f32;
-            0.15 * (-time / 0.02).exp() * bright
+            0.4 * (-time / 0.02).exp() * bright
         })
         .collect()
 }
@@ -117,7 +118,7 @@ fn pad(frames: usize) -> (Vec<f32>, Vec<f32>) {
                             .sum::<f32>()
                     })
                     .sum::<f32>()
-                    * 0.025
+                    * 0.07
             })
             .collect()
     };
