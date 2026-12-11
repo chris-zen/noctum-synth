@@ -39,6 +39,9 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 cargo run --release -p synth-tools --bin separate -- <track.wav> --start 1:23 [--end 1:31] [--target bass] [--low 28 --high 52] [--out target/separated]
 ```
 
+Experimental: the extraction is not good enough on real tracks yet, and the apps
+do not use it.
+
 Writes the region, the extracted part and the region without it, then prints a
 quality verdict and the notes heard. Targets are `bass`, `lead`, `harmonic`,
 `percussive`, `centre` and `side`. `--low` and `--high` bound the fundamental of

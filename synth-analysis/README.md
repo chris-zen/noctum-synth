@@ -12,7 +12,7 @@ typed values come out.
 | `resample` | Offline sample-rate conversion |
 | `spectrum` | Windows and spectra |
 | `stft` | Short-time transform and its inverse |
-| `separate` | Pulling one part out of a mix |
+| `separate` | Pulling one part out of a mix (experimental, see below) |
 | `stats` | Small statistics |
 | `pitch` | Pitch over time |
 | `preview` | Whole-file measurements of a short render |
@@ -21,3 +21,10 @@ typed values come out.
 ```bash
 cargo test --quiet -p synth-analysis
 ```
+
+## Separation is experimental
+
+The signal-processing separator in `separate` was not good enough on real
+tracks. Nothing in the apps uses it; sound matching expects audio in which the
+sound already plays alone. A proper stem separator is a later piece of work,
+behind the `Separator` trait.
