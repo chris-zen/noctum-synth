@@ -25,29 +25,67 @@ Start `synth-desktop-prophet-rev2` (`cargo run --release -p synth-desktop-prophe
 |---|---|---|
 | Enable MCP server | off | Starts or stops the server immediately; it also starts at launch while enabled. |
 | Port | 7411 | TCP port of the endpoint `http://127.0.0.1:<port>/mcp`; 1024 or higher. |
-| Access token | empty | When set, clients must send `Authorization: Bearer <token>`. **Generate** creates a random 32-character one and **Clear** removes it. |
+| Access token | empty | When set, clients must send `Authorization: Bearer <token>`. It is hidden unless **Show** is on. **Generate** creates a random 32-character one and **Clear** removes it. |
 | Longest render | 20 s | Upper bound for one `render_preview` (1 to 60 s). Longer requests are shortened. |
 | Allow other computers on the network | off | Listens on all interfaces instead of loopback. Requires a token. |
 | Allow the AI to overwrite existing patches | off | Off: the AI can create new patches and update the ones it has saved since the app started, but not replace others. |
 
 While the server is enabled, a change to the port, token, render length or
 network access takes effect when you press **Apply changes**, which restarts
-the server. The overwrite permission takes effect at once. The status line shows
-**Running on** with the listening address, **Stopped**, or an error such as a
-port already in use or network access without a token.
+the server. The overwrite permission takes effect at once. The top of the panel
+shows **Running on** with the listening address, **Stopped**, or **Not running**
+with the reason below, such as a port already in use. **Retry** starts the server
+again after such an error. Network access without a token cannot be applied.
 
 ## Connecting a client
 
-The panel shows a ready-made command, with a **Copy** button, to connect Claude
-Code:
+Open **Connect an AI client** in the panel, pick the client and press **Copy**.
+A hidden token is still copied in full. The snippets below are without a token.
+
+Claude Code, run in a terminal:
 
 ```bash
 claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
 ```
 
-With a token, the command adds `--header "Authorization: Bearer <token>"`.
-Another client needs to support MCP Streamable HTTP; give it the same URL and,
-with a token, the same header. The server identifies itself as `noctum-synth`.
+Codex, in `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.noctum]
+url = "http://127.0.0.1:7411/mcp"
+```
+
+Gemini CLI, in `~/.gemini/settings.json`:
+
+```json
+{
+  "mcpServers": {
+    "noctum": {
+      "httpUrl": "http://127.0.0.1:7411/mcp"
+    }
+  }
+}
+```
+
+OpenCode, in `opencode.jsonc`:
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "noctum": {
+        "type": "remote",
+        "url": "http://127.0.0.1:7411/mcp",
+        "oauth": false
+      }
+    }
+  }
+}
+```
+
+With a token, each snippet adds the `Authorization: Bearer <token>` header.
+Another client needs to support MCP Streamable HTTP; give it the same URL and
+header. The server identifies itself as `noctum-synth`.
 
 By default the server only listens on `127.0.0.1` and accepts only local
 `Host` headers, which protects against DNS rebinding. Allowing network access
