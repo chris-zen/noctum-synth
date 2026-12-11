@@ -13,6 +13,7 @@ engine-measured-rev2 = ["synth-prophet/engine-measured-rev2"]
 engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
 
 [dependencies]
+synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
 synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0" }
 synth-prophet = { path = "../synth-prophet", version = "0.1.0" }

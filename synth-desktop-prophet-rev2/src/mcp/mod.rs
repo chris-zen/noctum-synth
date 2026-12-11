@@ -8,6 +8,7 @@
 
 pub mod bridge;
 pub mod dispatch;
+pub mod matching;
 pub mod params;
 pub mod render;
 pub mod semantics;
@@ -20,7 +21,13 @@ use eframe::egui;
 
 use synth_desktop_core::mcp::{McpSettings, McpStatus, RunningServer};
 
-use crate::mcp::bridge::{McpBridge, McpRequest};
+use crate::{
+    config::app_dir,
+    mcp::{
+        bridge::{McpBridge, McpRequest},
+        matching::{Matching, SharedStore},
+    },
+};
 
 /// Owns the server thread and the UI-side end of the request queue.
 pub struct McpServerManager {
@@ -29,6 +36,8 @@ pub struct McpServerManager {
     running: Option<RunningServer>,
     applied: Option<McpSettings>,
     status: McpStatus,
+    /// Outlives the server, so that applying settings keeps loaded references.
+    references: SharedStore,
 }
 
 impl McpServerManager {
@@ -40,6 +49,7 @@ impl McpServerManager {
             running: None,
             applied: None,
             status: McpStatus::Stopped,
+            references: Default::default(),
         }
     }
 
@@ -55,7 +65,12 @@ impl McpServerManager {
             return;
         }
         let bridge = McpBridge::new(self.sender.clone(), ctx.clone());
-        match server::start(settings, bridge) {
+        let matching = Matching::new(
+            self.references.clone(),
+            app_dir().map(|dir| dir.join("references")),
+            settings.allow_lan,
+        );
+        match server::start(settings, bridge, matching) {
             Ok(running) => {
                 self.status = McpStatus::Running(running.address());
                 self.running = Some(running);

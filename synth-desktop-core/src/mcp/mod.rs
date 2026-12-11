@@ -6,6 +6,8 @@
 
 pub mod analysis;
 pub mod notes;
+pub mod references;
+pub mod report;
 
 use std::{
     io,

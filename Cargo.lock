@@ -4202,6 +4202,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "synth-analysis",
  "synth-core",
  "synth-desktop-core",
  "synth-prophet",

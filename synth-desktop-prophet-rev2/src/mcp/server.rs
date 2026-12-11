@@ -33,6 +33,7 @@ use synth_desktop_core::mcp::{
 
 use crate::mcp::{
     bridge::{LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand},
+    matching::Matching,
     params::{
         catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params, parse_route,
     },
@@ -101,27 +102,33 @@ key 60: holding C3 plays them as written. The gated sequencer only advances whil
 
 /// Binds the port now (so errors reach Settings) and serves the tools on a
 /// background thread.
-pub fn start(settings: &McpSettings, bridge: McpBridge) -> io::Result<RunningServer> {
+pub fn start(
+    settings: &McpSettings,
+    bridge: McpBridge,
+    matching: Matching,
+) -> io::Result<RunningServer> {
     synth_desktop_core::mcp::start(
         settings,
-        NoctumTools::new(bridge, settings.render_limit_seconds()),
+        NoctumTools::new(bridge, settings.render_limit_seconds(), matching),
     )
 }
 
 /// The MCP tool surface.
 #[derive(Clone)]
 pub struct NoctumTools {
-    bridge: McpBridge,
-    max_render_seconds: f32,
+    pub(crate) bridge: McpBridge,
+    pub(crate) max_render_seconds: f32,
+    pub(crate) matching: Matching,
     tool_router: ToolRouter<Self>,
 }
 
 impl NoctumTools {
-    fn new(bridge: McpBridge, max_render_seconds: f32) -> Self {
+    fn new(bridge: McpBridge, max_render_seconds: f32, matching: Matching) -> Self {
         Self {
             bridge,
             max_render_seconds,
-            tool_router: Self::tool_router(),
+            matching,
+            tool_router: Self::tool_router() + Self::matching_router(),
         }
     }
 
@@ -1225,12 +1232,12 @@ fn reply(result: Result<Value, String>) -> CallToolResult {
     }
 }
 
-fn json_result(value: &Value) -> CallToolResult {
+pub(crate) fn json_result(value: &Value) -> CallToolResult {
     let text = serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string());
     CallToolResult::success(vec![ContentBlock::text(text)])
 }
 
-fn error_result(message: impl Into<String>) -> CallToolResult {
+pub(crate) fn error_result(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
 
@@ -1255,6 +1262,7 @@ mod tests {
         mcp::{
             bridge::{LayerChoice, McpBridge, McpRequest},
             dispatch::{McpContext, handle},
+            matching::Matching,
             semantics::SEMANTICS_VERSION,
             server::{
                 INSTRUCTIONS, LayerSetupArgs, RenderNoteArgs, RenderPreviewArgs,
@@ -1274,7 +1282,12 @@ mod tests {
             port: free_port(),
             ..McpSettings::default()
         };
-        let server = start(&settings, McpBridge::new(sender, egui::Context::default())).unwrap();
+        let server = start(
+            &settings,
+            McpBridge::new(sender, egui::Context::default()),
+            Matching::new(Default::default(), None, false),
+        )
+        .unwrap();
         let port = server.address().port();
 
         let (headers, body) = post(
@@ -1533,7 +1546,12 @@ mod tests {
             auth_token: "secret-token".into(),
             ..McpSettings::default()
         };
-        let server = start(&settings, McpBridge::new(sender, egui::Context::default())).unwrap();
+        let server = start(
+            &settings,
+            McpBridge::new(sender, egui::Context::default()),
+            Matching::new(Default::default(), None, false),
+        )
+        .unwrap();
         let request = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});
         let (status, _) = raw_post(server.address().port(), &[], &request);
         assert!(status.starts_with("HTTP/1.1 401"), "{status}");
