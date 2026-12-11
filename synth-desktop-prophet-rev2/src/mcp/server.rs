@@ -34,11 +34,11 @@ use synth_desktop_core::mcp::{
 use crate::mcp::{
     bridge::{LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand},
     matching::Matching,
-    schema::{NoteSchema, ParamValueSchema, SlotSchema},
     params::{
         catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params, parse_route,
     },
     render::{RenderNote, RenderRequest, render_async, save_wav},
+    schema::{NoteSchema, ParamValueSchema, SlotSchema},
     semantics::{SEMANTICS_GUIDE, SEMANTICS_URI, semantics},
     sequence::{
         GatedTrackInput, PolyStepInput, SequenceEdit, build_gated_tracks, build_poly,
@@ -46,6 +46,10 @@ use crate::mcp::{
     },
 };
 
+/// Git revision this app was built from (with `-dirty` for uncommitted changes).
+pub const BUILD_REVISION: &str = env!("NOCTUM_REVISION");
+/// Changes when a tool is removed or an argument changes meaning.
+pub const INTERFACE_VERSION: u32 = 1;
 /// Longest note `play_note` holds.
 const MAX_NOTE_MS: u64 = 10_000;
 /// Default `play_note` length.
@@ -897,6 +901,43 @@ impl NoctumTools {
         })))
     }
 
+    #[tool(
+        description = "Which build of the app answers: revision, interface version, the tools it has and the program being edited. Call it first after a reconnect or restart; a tool the client lists but this does not (for example load_reference) belongs to another build, so refresh the client's tool list."
+    )]
+    async fn get_status(&self) -> Result<CallToolResult, ErrorData> {
+        let program = match self
+            .bridge
+            .call_json(McpOp::GetPatch {
+                layer: None,
+                groups: Some(Vec::new()),
+            })
+            .await
+        {
+            Ok(patch) => json!({
+                "name": patch["name"],
+                "modified": patch["modified"],
+                "layer_mode": patch["layer_mode"],
+            }),
+            Err(error) => json!({ "unavailable": error }),
+        };
+        let mut tools: Vec<String> = self
+            .tool_router
+            .list_all()
+            .iter()
+            .map(|tool| tool.name.to_string())
+            .collect();
+        tools.sort();
+        Ok(json_result(&json!({
+            "app": "noctum-synth",
+            "version": env!("CARGO_PKG_VERSION"),
+            "revision": BUILD_REVISION,
+            "interface_version": INTERFACE_VERSION,
+            "reference_matching": tools.iter().any(|tool| tool == "load_reference"),
+            "tools": tools,
+            "program": program,
+        })))
+    }
+
     #[tool(description = "Silences every playing note on the live synth.")]
     async fn all_notes_off(&self) -> Result<CallToolResult, ErrorData> {
         self.run(McpOp::AllNotesOff).await
@@ -934,7 +975,7 @@ impl ServerHandler for NoctumTools {
         )
         .with_server_info(Implementation::new(
             "noctum-synth",
-            env!("CARGO_PKG_VERSION"),
+            format!("{}+{BUILD_REVISION}", env!("CARGO_PKG_VERSION")),
         ))
         .with_instructions(INSTRUCTIONS)
     }
@@ -1275,8 +1316,9 @@ mod tests {
             render::{RenderNote, RenderRequest, render},
             semantics::SEMANTICS_VERSION,
             server::{
-                INSTRUCTIONS, LayerSetupArgs, RenderNoteArgs, RenderPreviewArgs,
-                SOUND_DESIGN_GUIDE, layer_setup, parse_layer, render_request, start,
+                BUILD_REVISION, INSTRUCTIONS, INTERFACE_VERSION, LayerSetupArgs, RenderNoteArgs,
+                RenderPreviewArgs, SOUND_DESIGN_GUIDE, layer_setup, parse_layer, render_request,
+                start,
             },
         },
         patch_store::PatchManager,
@@ -1355,7 +1397,11 @@ mod tests {
         for tool in tools["result"]["tools"].as_array().unwrap() {
             let schema = tool["inputSchema"].to_string();
             let untyped = schema.contains("\":true") || schema.contains("\"items\":{}");
-            assert!(!untyped, "{} has an untyped argument: {schema}", tool["name"]);
+            assert!(
+                !untyped,
+                "{} has an untyped argument: {schema}",
+                tool["name"]
+            );
         }
         let play = tools["result"]["tools"]
             .as_array()
@@ -1430,6 +1476,31 @@ mod tests {
         ] {
             assert!(!described[kept].is_null(), "{kept} missing");
         }
+        let (_, status) = post(
+            port,
+            Some(&session),
+            &json!({
+                "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                "params": {"name": "get_status", "arguments": {}}
+            }),
+        );
+        let status = &status["result"]["structuredContent"];
+        assert_eq!(status["revision"], BUILD_REVISION, "{status}");
+        assert_eq!(status["interface_version"], INTERFACE_VERSION);
+        assert_eq!(status["reference_matching"], json!(true));
+        assert!(
+            status["tools"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("get_status"))
+        );
+        assert!(status["program"]["name"].is_string(), "{status}");
+        assert!(
+            body["result"]["serverInfo"]["version"]
+                .as_str()
+                .unwrap()
+                .ends_with(BUILD_REVISION)
+        );
         let descriptions: Vec<(&str, &str)> = tools["result"]["tools"]
             .as_array()
             .unwrap()
@@ -1637,6 +1708,48 @@ mod tests {
             "{} characters: clients may repeat them in every tool entry",
             INSTRUCTIONS.len()
         );
+    }
+
+    #[test]
+    fn a_session_from_before_a_restart_is_refused_so_clients_start_again() {
+        let (sender, _requests) = mpsc::channel::<McpRequest>();
+        let settings = McpSettings {
+            enabled: true,
+            port: free_port(),
+            ..McpSettings::default()
+        };
+        let launch = || {
+            start(
+                &settings,
+                McpBridge::new(sender.clone(), egui::Context::default()),
+                Matching::new(Default::default(), None, false),
+            )
+            .unwrap()
+        };
+        let first = launch();
+        let (headers, _) = post(
+            settings.port,
+            None,
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize",
+                "params": {
+                    "protocolVersion": "2025-06-18",
+                    "capabilities": {},
+                    "clientInfo": {"name": "test", "version": "1"}
+                }
+            }),
+        );
+        let session = header(&headers, "mcp-session-id").expect("session id");
+        drop(first);
+        let _second = launch();
+        let session_header = format!("Mcp-Session-Id: {session}");
+        let (head, _) = raw_post(
+            settings.port,
+            &[&session_header],
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+        );
+        // The MCP rules: an unknown session is 404, and the client then initialises again.
+        assert!(head.starts_with("HTTP/1.1 404"), "{head}");
     }
 
     #[test]

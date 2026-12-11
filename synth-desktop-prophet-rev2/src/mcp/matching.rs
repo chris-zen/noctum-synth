@@ -35,9 +35,9 @@ use synth_prophet::rev2::LayerId;
 use crate::mcp::{
     bridge::{McpOp, PatchSource, RenderSnapshot},
     hints::hints,
-    schema::{NoteSchema, TimeSchema},
     params::{layer_params, modulation_routes},
     render::{RenderNote, RenderRequest, render_async},
+    schema::{NoteSchema, TimeSchema},
     server::{NoctumTools, error_result, json_result},
 };
 
