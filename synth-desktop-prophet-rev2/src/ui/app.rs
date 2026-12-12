@@ -388,6 +388,7 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
+        self.engine.control.midi_output().release_notes();
         self.persist();
     }
 

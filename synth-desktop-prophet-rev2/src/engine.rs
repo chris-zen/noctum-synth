@@ -609,7 +609,26 @@ impl SynthEngineControl {
         *self.midi_clock_status.read()
     }
 
+    /// Plays a note from the application (computer keyboard, MCP) on the
+    /// engine and on the MIDI output.
     pub fn note_on(&self, note: u8, velocity: f32) {
+        self.midi_note_on(note, velocity);
+        if velocity > 0.0 {
+            self.midi_output
+                .send_note_on(note, (velocity * 127.0).round() as u8);
+        } else {
+            self.midi_output.send_note_off(note);
+        }
+    }
+
+    pub fn note_off(&self, note: u8) {
+        self.midi_note_off(note);
+        self.midi_output.send_note_off(note);
+    }
+
+    /// Plays a MIDI-originated note on the engine only; MIDI forwarding is what
+    /// decides whether the output gets it.
+    pub fn midi_note_on(&self, note: u8, velocity: f32) {
         if note < 128 && velocity > 0.0 {
             self.held_notes.lock()[usize::from(note)] = true;
         } else if note < 128 {
@@ -618,7 +637,7 @@ impl SynthEngineControl {
         self.send(ControlMessage::NoteOn { note, velocity });
     }
 
-    pub fn note_off(&self, note: u8) {
+    pub fn midi_note_off(&self, note: u8) {
         if note < 128 {
             self.held_notes.lock()[usize::from(note)] = false;
         }
@@ -628,6 +647,8 @@ impl SynthEngineControl {
     pub fn all_notes_off(&self) {
         *self.held_notes.lock() = [false; 128];
         self.send(ControlMessage::AllNotesOff);
+        // Not every device honours "all notes off".
+        self.midi_output.release_notes();
         for channel in 0..16 {
             self.midi_output.send_raw(&[0xB0 | channel, 123, 0]);
             self.midi_output.send_raw(&[0xB0 | channel, 120, 0]);
