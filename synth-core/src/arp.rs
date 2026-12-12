@@ -335,8 +335,11 @@ impl ArpEngine {
         }
 
         match self.params.mode {
-            ArpMode::Up | ArpMode::UpDown => held.sort_unstable_by_key(|(n, _)| *n),
-            ArpMode::Down => held.sort_unstable_by_key(|(n, _)| core::cmp::Reverse(*n)),
+            ArpMode::Up | ArpMode::UpDown => sort_by_note(&mut held),
+            ArpMode::Down => {
+                sort_by_note(&mut held);
+                held.reverse();
+            }
             ArpMode::Random => {
                 let seed = (self.cycle_count as u64)
                     .wrapping_mul(6_364_136_223_846_793_005)
@@ -398,6 +401,20 @@ impl ArpEngine {
         self.clock.reset();
         self.cycle_count = 0;
         self.needs_rebuild = false;
+    }
+}
+
+/// Sorts held notes from low to high.
+///
+/// An insertion sort: there are at most [`MAX_ARP_NOTES`], and `slice::sort`
+/// adds several kilobytes to the firmware image.
+fn sort_by_note(notes: &mut [(u8, f32)]) {
+    for end in 1..notes.len() {
+        let mut index = end;
+        while index > 0 && notes[index - 1].0 > notes[index].0 {
+            notes.swap(index - 1, index);
+            index -= 1;
+        }
     }
 }
 

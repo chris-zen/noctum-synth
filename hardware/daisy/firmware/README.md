@@ -26,8 +26,10 @@ a program on the computer is recording the USB audio, whether it has set up USB
 MIDI (the dot flashes on messages), and how many voices are running. Without a
 panel connected the firmware runs the same.
 
-The screen is built with the `screen` feature, which `make run-micro-1` turns on.
-It adds about 30 KB, more than Micro 4 has left of the 480 KB boot window.
+The screen is built with the `screen` feature, which the Micro 1, 3, 4 and 6
+targets turn on. It adds about 30 KB, and Micro 4 has only a few KB of the
+480 KB boot window left with it, too few to add `diagnostics`. A plain
+`cargo build` leaves the screen out.
 
 | Screen | Daisy | Physical pin |
 | --- | --- | --- |

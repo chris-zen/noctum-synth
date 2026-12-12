@@ -42,8 +42,8 @@ layers-2 = []
 oscillator-polyblep = ["synth-prophet/oscillator-polyblep"]
 engine-analog-rev2 = ["synth-prophet/engine-analog-rev2"]
 engine-analog-fast = ["synth-prophet/engine-analog-fast"]
-# The 320x240 front panel screen. It adds about 30 KB: the image only has room
-# for it in the builds that leave that much of the 480 KB boot window free.
+# The 320x240 front panel screen. It adds about 30 KB to an image that must fit
+# in the 480 KB boot window.
 screen = ["dep:embedded-graphics", "dep:embedded-hal-async", "dep:embedded-hal-bus", "dep:lcd-async", "dep:u8g2-fonts"]
 usb-audio-test-tone = []
 usb-audio-raw-test = []
