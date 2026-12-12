@@ -89,6 +89,31 @@ impl F32 {
         Self(self.0.abs())
     }
 
+    /// The IEEE square root, exact on every target and so not gated by
+    /// `fast-math`. 32-bit ARM uses `VSQRT.F32`, keeping the software routine
+    /// out of the firmware.
+    #[inline(always)]
+    pub fn sqrt(self) -> Self {
+        #[cfg(target_arch = "arm")]
+        {
+            let mut value = self.0;
+            // SAFETY: VSQRT.F32 has no memory effects, and the ARM targets this
+            // crate is built for have the single-precision register file.
+            unsafe {
+                core::arch::asm!(
+                    "vsqrt.f32 {value}, {value}",
+                    value = inout(sreg) value,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(not(target_arch = "arm"))]
+        {
+            Self(libm::sqrtf(self.0))
+        }
+    }
+
     #[inline]
     pub fn floor(self) -> Self {
         #[cfg(feature = "fast-math")]
@@ -313,6 +338,14 @@ mod tests {
         assert_eq!(F32(core::f32::consts::PI).floor().0, 3.0);
         assert_eq!(F32(3.7).round().0, 4.0);
         assert_eq!(F32(-3.7).round().0, -4.0);
+    }
+
+    #[test]
+    fn sqrt_is_exact() {
+        assert_eq!(F32(0.0).sqrt().0, 0.0);
+        assert_eq!(F32(9.0).sqrt().0, 3.0);
+        assert_eq!(F32(2.0).sqrt().0, core::f32::consts::SQRT_2);
+        assert!(F32(-1.0).sqrt().0.is_nan());
     }
 
     #[test]

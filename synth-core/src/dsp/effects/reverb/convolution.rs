@@ -1,6 +1,9 @@
 //! Convolution reverb by uniformly partitioned overlap-save.
 
-use crate::dsp::effects::{CachedOnePole, delay_line::clamp_stored_sample};
+use crate::{
+    dsp::effects::{CachedOnePole, delay_line::clamp_stored_sample},
+    math::F32,
+};
 
 use super::{
     LayoutKey, ReverbSettings, decay_gain,
@@ -60,7 +63,7 @@ impl NoiseImpulse {
             len: (seconds * sample_rate) as usize,
             fade_in: ((0.004 * sample_rate) as usize).max(1),
             // Keeps the energy of the first second the same at any rate.
-            amplitude: 3.06 / libm::sqrtf(sample_rate.max(1.0)),
+            amplitude: 3.06 / F32(sample_rate.max(1.0)).sqrt().as_f32(),
         }
     }
 }

@@ -176,8 +176,8 @@ impl<const LINES: usize> Layout<LINES> {
             size: placement.size,
             depth: MODULATION_SECONDS * rate,
             lfo_step: QuadratureLfo::step(MODULATION_HZ, sample_rate),
-            matrix_scale: 1.0 / libm::sqrtf(LINES as f32),
-            output_scale: 1.0 / libm::sqrtf(LINES as f32),
+            matrix_scale: 1.0 / F32(LINES as f32).sqrt().as_f32(),
+            output_scale: 1.0 / F32(LINES as f32).sqrt().as_f32(),
             ..Self::default()
         };
         for (index, time) in times.into_iter().enumerate() {

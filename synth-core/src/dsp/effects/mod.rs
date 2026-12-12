@@ -100,7 +100,7 @@ impl CachedSqrt {
         match self.cached {
             Some((argument, root)) if argument == value => root,
             _ => {
-                let root = libm::sqrtf(value);
+                let root = F32(value).sqrt().as_f32();
                 self.cached = Some((value, root));
                 root
             }
