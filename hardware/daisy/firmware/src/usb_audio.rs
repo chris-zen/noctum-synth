@@ -8,6 +8,7 @@ use embassy_time::{Duration, with_timeout};
 
 use crate::{
     diagnostics,
+    ui::UiStatus,
     usb_audio_core::{
         MAX_PACKET_FRAMES, PRIME_FRAMES, STARTUP_FADE_FRAMES, encode_frames, packet_frames,
         pad_to_silence,
@@ -21,6 +22,7 @@ pub use crate::usb_audio_core::{MAX_PACKET_BYTES, SAMPLE_RATE_HZ, UsbAudioBuffer
 pub async fn run<'d, D: UsbDriver<'d>>(
     stream: &mut Stream<'d, D>,
     buffer: &'static UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> ! {
     let mut packet = [0u8; MAX_PACKET_BYTES];
     let mut frames = [(0.0, 0.0); MAX_PACKET_FRAMES];
@@ -39,6 +41,7 @@ pub async fn run<'d, D: UsbDriver<'d>>(
             });
         }
         buffer.activate();
+        ui.set_audio_streaming(true);
         diagnostics::emit(diagnostics::Event::UsbAudioStarted);
 
         let mut primed = false;
@@ -47,7 +50,7 @@ pub async fn run<'d, D: UsbDriver<'d>>(
 
         loop {
             if stream.is_suspended() {
-                stop_for_suspend(stream, buffer).await;
+                stop_for_suspend(stream, buffer, ui).await;
                 break;
             }
 
@@ -113,12 +116,12 @@ pub async fn run<'d, D: UsbDriver<'d>>(
                 Ok(()) => {
                     let current_epoch = stream.suspension_epoch();
                     if current_epoch != suspension_epoch {
-                        stop_for_suspend(stream, buffer).await;
+                        stop_for_suspend(stream, buffer, ui).await;
                         break;
                     }
                 }
                 Err(EndpointError::Disabled) => {
-                    finish_stream(recovery_endpoint, buffer);
+                    finish_stream(recovery_endpoint, buffer, ui);
                     break;
                 }
                 Err(EndpointError::BufferOverflow) => {}
@@ -127,15 +130,20 @@ pub async fn run<'d, D: UsbDriver<'d>>(
     }
 }
 
-fn finish_stream(endpoint: Option<RecoveryEndpoint>, buffer: &UsbAudioBuffer) {
+fn finish_stream(endpoint: Option<RecoveryEndpoint>, buffer: &UsbAudioBuffer, ui: &UiStatus) {
     if let Some(endpoint) = endpoint {
         embassy_daisy::usb::audio::set_isochronous_in_recovery(endpoint, false);
     }
     buffer.deactivate();
+    ui.set_audio_streaming(false);
     diagnostics::emit(diagnostics::Event::UsbAudioStopped);
 }
 
-async fn stop_for_suspend<'d, D: UsbDriver<'d>>(stream: &Stream<'d, D>, buffer: &UsbAudioBuffer) {
-    finish_stream(stream.recovery_endpoint(), buffer);
+async fn stop_for_suspend<'d, D: UsbDriver<'d>>(
+    stream: &Stream<'d, D>,
+    buffer: &UsbAudioBuffer,
+    ui: &UiStatus,
+) {
+    finish_stream(stream.recovery_endpoint(), buffer, ui);
     stream.wait_resumed().await;
 }

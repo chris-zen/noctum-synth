@@ -12,6 +12,7 @@ sequencer-benchmark = ["synth-prophet/sequencer-benchmark"]
 [dependencies]
 synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
+synth-micro-ui = { path = "../synth-micro-ui", version = "0.1.0" }
 synth-prophet = { path = "../synth-prophet", version = "0.1.0", features = ["engine-all"] }
 synth-research = { path = "../synth-research" }
 clap = { version = "4.6.4", default-features = false, features = [
@@ -22,6 +23,8 @@ clap = { version = "4.6.4", default-features = false, features = [
     "error-context",
 ] }
 directories = "6"
+embedded-graphics = "0.8"
+embedded-graphics-simulator = { version = "0.8", default-features = false }
 midir = "0.11.0"
 ndarray = { version = "0.17.2", default-features = false, features = ["std"] }
 ndarray-npy = { version = "0.10.0", default-features = false, features = ["compressed_npz"] }

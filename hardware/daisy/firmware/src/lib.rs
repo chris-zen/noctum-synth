@@ -25,6 +25,7 @@ pub mod program;
 pub mod stack;
 #[cfg(target_arch = "arm")]
 pub mod synth;
+pub mod ui;
 #[cfg(target_arch = "arm")]
 pub mod usb_audio;
 mod usb_audio_core;

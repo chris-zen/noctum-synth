@@ -31,7 +31,16 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
+| [`micro_ui_preview`](src/bin/micro_ui_preview.rs) | Render [`synth-micro-ui`](../synth-micro-ui) screens to PNG, without the hardware |
 | [`separate`](src/bin/separate.rs) | Extract a bass, lead or other part from a stretch of a WAV file with [`synth-analysis`](../synth-analysis) |
+
+### `micro_ui_preview`
+
+```bash
+cargo run --release -p synth-tools --bin micro_ui_preview -- [out-dir] [--scale 3]
+```
+
+Writes one PNG per status bar state (default folder `target/micro-ui`).
 
 ### `separate`
 

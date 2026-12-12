@@ -53,7 +53,7 @@ FEATURES_micro-3 = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2
 FEATURES_micro-3-48k = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-fast,reverb-fdn8
 FEATURES_micro-3-analog = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-rev2,reverb-fdn8
 FEATURES_micro-3-48k-analog = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-rev2,reverb-fdn8
-FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8,screen
 
 # The same models on the cost-reduced oscillator copy (plans/osc-opt), for comparison
 FEATURES_micro-4-fast = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn8

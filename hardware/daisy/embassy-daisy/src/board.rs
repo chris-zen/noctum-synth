@@ -22,6 +22,12 @@ pub enum TakeError {
     AlreadyTaken,
 }
 
+#[non_exhaustive]
+pub struct Dma2Streams {
+    pub ch0: Peri<'static, peripherals::DMA2_CH0>,
+    pub ch1: Peri<'static, peripherals::DMA2_CH1>,
+}
+
 pub struct Board;
 
 #[non_exhaustive]
@@ -29,6 +35,9 @@ pub struct BoardParts {
     pub pins: Pins,
     pub user_led_pin: UserLedPin,
     pub tim3: Peri<'static, peripherals::TIM3>,
+    pub spi1: Peri<'static, peripherals::SPI1>,
+    /// DMA2 streams the BSP does not use itself.
+    pub dma2: Dma2Streams,
     pub audio: AudioResources,
     pub usb: UsbResources,
     pub sdram: SdramResources,
@@ -85,6 +94,11 @@ impl Board {
             },
             user_led_pin: UserLedPin::new(p.PC7),
             tim3: p.TIM3,
+            spi1: p.SPI1,
+            dma2: Dma2Streams {
+                ch0: p.DMA2_CH0,
+                ch1: p.DMA2_CH1,
+            },
             audio: AudioResources {
                 sai: p.SAI1,
                 mclk: p.PE2,
