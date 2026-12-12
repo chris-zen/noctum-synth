@@ -5,7 +5,25 @@ const HARMONIC_LIMITS: [u16; 33] = [
     29, 24, 20, 16, 13, 10, 8, 6, 5, 4, 3, 2, 1,
 ];
 
+/// Sets `fpv5_round` when the build targets a 32-bit ARM core known to have
+/// the `VRINT` instructions. Older FPUs lack them (the Pi Zero's, the
+/// Cortex-M4's), and stable Rust exposes no FPU `target_feature` on ARM, so
+/// this goes by the `target-cpu` flag.
+fn detect_fpv5_round() {
+    println!("cargo::rustc-check-cfg=cfg(fpv5_round)");
+    let arm = env::var("CARGO_CFG_TARGET_ARCH").is_ok_and(|arch| arch == "arm");
+    let cortex_m7 = env::var("CARGO_ENCODED_RUSTFLAGS").is_ok_and(|flags| {
+        flags
+            .split('\x1f')
+            .any(|flag| flag.ends_with("target-cpu=cortex-m7"))
+    });
+    if arm && cortex_m7 {
+        println!("cargo::rustc-cfg=fpv5_round");
+    }
+}
+
 fn main() {
+    detect_fpv5_round();
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR is set by Cargo"))
         .join("measured_mip_lookup.rs");
     let mut source = String::from(

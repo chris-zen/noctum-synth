@@ -114,9 +114,25 @@ impl F32 {
         }
     }
 
+    /// Rounds toward minus infinity. A Cortex-M7 build uses `VRINTM.F32`.
     #[inline]
     pub fn floor(self) -> Self {
-        #[cfg(feature = "fast-math")]
+        #[cfg(fpv5_round)]
+        {
+            let value: f32;
+            // SAFETY: `fpv5_round` is set only for cores that have VRINT, which
+            // reads and writes FPU registers only.
+            unsafe {
+                core::arch::asm!(
+                    "vrintm.f32 {value}, {input}",
+                    value = lateout(sreg) value,
+                    input = in(sreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(all(not(fpv5_round), feature = "fast-math"))]
         {
             Self(if self.0 == 0.0 || !self.0.is_finite() {
                 self.0
@@ -124,19 +140,35 @@ impl F32 {
                 ::micromath::F32Ext::floor(self.0)
             })
         }
-        #[cfg(not(feature = "fast-math"))]
+        #[cfg(all(not(fpv5_round), not(feature = "fast-math")))]
         {
             Self(libm::floorf(self.0))
         }
     }
 
+    /// Rounds to the nearest integer, halfway cases away from zero. A
+    /// Cortex-M7 build uses `VRINTA.F32`.
     #[inline]
     pub fn round(self) -> Self {
-        #[cfg(feature = "fast-math")]
+        #[cfg(fpv5_round)]
+        {
+            let value: f32;
+            // SAFETY: as in `floor`.
+            unsafe {
+                core::arch::asm!(
+                    "vrinta.f32 {value}, {input}",
+                    value = lateout(sreg) value,
+                    input = in(sreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(all(not(fpv5_round), feature = "fast-math"))]
         {
             Self(::micromath::F32Ext::round(self.0))
         }
-        #[cfg(not(feature = "fast-math"))]
+        #[cfg(all(not(fpv5_round), not(feature = "fast-math")))]
         {
             Self(libm::roundf(self.0))
         }

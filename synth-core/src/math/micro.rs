@@ -341,7 +341,7 @@ fn accurate_tan(value: f32) -> f32 {
     }
 
     let absolute = value.abs();
-    let quadrant = ::micromath::F32Ext::round(absolute * TWO_OVER_PI) as i32;
+    let quadrant = F32(absolute * TWO_OVER_PI).round().0 as i32;
     if quadrant > 0x0200_0000 {
         return 0.0;
     }
@@ -378,7 +378,7 @@ fn accurate_exp2(value: f32) -> f32 {
         return 0.0;
     }
 
-    let rounded = ::micromath::F32Ext::round(value).min(127.0);
+    let rounded = F32(value).round().0.min(127.0);
     let exponent = rounded as i32;
     let fraction = (value - rounded) * core::f32::consts::LN_2;
     let mut polynomial = 1.0 / 5040.0;
