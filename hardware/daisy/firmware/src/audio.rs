@@ -19,7 +19,10 @@ use synth_prophet::rev2::{
 
 #[cfg(feature = "audio-profiling")]
 use crate::profiling;
-use crate::{diagnostics, indicator, patch_transition::PatchTransition, usb_audio::UsbAudioBuffer};
+use crate::{
+    diagnostics, indicator, patch_transition::PatchTransition, ui::UiStatus,
+    usb_audio::UsbAudioBuffer,
+};
 
 // Parameter traffic is isolated from performance events and coalesced by key.
 pub use crate::control_budget::AdaptiveControlBudget;
@@ -53,6 +56,7 @@ pub fn spawn(
     patches: &'static PatchQueue,
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> Result<(), embassy_executor::SpawnError> {
     EXECUTOR.start(interrupt::I2C4_EV).spawn(run_task(
         resources,
@@ -62,6 +66,7 @@ pub fn spawn(
         patches,
         indicator,
         usb_audio,
+        ui,
     )?);
     Ok(())
 }
@@ -75,6 +80,7 @@ pub async fn run_task(
     patches: &'static PatchQueue,
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> ! {
     let mut audio = match Audio::output(resources) {
         Ok(audio) => audio,
@@ -252,6 +258,7 @@ pub async fn run_task(
         profiler.begin(RenderStage::OutputCopy);
         copy_output(&interleaved, &mut output);
         usb_audio.push_block(&output);
+        ui.set_voices(engine.active_voice_count());
         #[cfg(feature = "audio-profiling")]
         {
             profiler.end(RenderStage::OutputCopy);

@@ -13,7 +13,9 @@ use noctum_micro::{
     audio::{self, ControlQueue, HardwareSynth, PatchQueue, PerformanceQueue},
     diagnostics, fatal, indicator, midi,
     model::{CONTROL_DIVISOR, FILTER_OVERSAMPLING, FILTER_TYPE, REVERB, STAGED_TOPOLOGY_COMMIT},
-    program, stack, usb_audio,
+    program, stack,
+    ui::UiStatus,
+    usb_audio,
 };
 
 const SAMPLE_RATE_HZ: f32 = usb_audio::SAMPLE_RATE_HZ as f32;
@@ -26,6 +28,7 @@ static PATCHES: PatchQueue = Channel::new();
 static PROGRAM_REQUESTS: program::ProgramStorageQueue = Channel::new();
 static INDICATOR: indicator::Indicator = indicator::Indicator::new();
 static USB_AUDIO: usb_audio::UsbAudioBuffer = usb_audio::UsbAudioBuffer::new();
+static UI_STATUS: UiStatus = UiStatus::new();
 
 #[embassy_executor::main]
 async fn main(spawner: embassy_executor::Spawner) {
@@ -102,6 +105,7 @@ async fn main(spawner: embassy_executor::Spawner) {
         &PATCHES,
         indicator_tx,
         &USB_AUDIO,
+        &UI_STATUS,
     )
     .is_err()
     {
@@ -117,10 +121,22 @@ async fn main(spawner: embassy_executor::Spawner) {
         last_bank,
         indicator_tx,
         &USB_AUDIO,
+        &UI_STATUS,
     )
     .is_err()
     {
         defmt::error!("USB MIDI/audio task unavailable; DAC remains active");
+    }
+
+    #[cfg(feature = "screen")]
+    {
+        use noctum_micro::{model::VOICE_PACKS, ui};
+
+        let screen = ui::Screen::new(parts.spi1, parts.dma2, parts.pins);
+        let voice_capacity = synth_core::VOICES_PER_BLOCK * VOICE_PACKS;
+        if ui::spawn(spawner, screen, &UI_STATUS, voice_capacity).is_err() {
+            defmt::error!("screen task unavailable");
+        }
     }
 
     defmt::info!(

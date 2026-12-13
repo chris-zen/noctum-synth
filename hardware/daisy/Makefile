@@ -13,7 +13,7 @@ FACTORY_ZLIB := target/factory-bank.zlib
 # Schroeder does; Micro 6 runs one per layer and takes FDN 4, at half the cost.
 # The Pass Through sweeps keep the Schroeder.
 # Micro 4 — 4 voices, half-rate DSP, Analog OTA Lite
-FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8
+FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
 
 # Micro 4 rendering at 32 kHz (3:2 to 48 kHz) and 36 kHz (4:3) on the fast
 # oscillator, to trade control rate for bandwidth
@@ -37,9 +37,9 @@ FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-
 # cost-reduced oscillator, control divisor 16. Stack and Split programs play as
 # two layers of three voices, each with its own effect. Six scalar blocks are
 # cheaper than two 4-lane ones. Peaks at 97 % of the block budget.
-FEATURES_micro-6 = fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4
+FEATURES_micro-6 = fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
 # One selected layer with all six voices, like the other Micros. Peaks at 86 %.
-FEATURES_micro-6-single = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4
+FEATURES_micro-6-single = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
 # micro-6-single with the Rev2 analog oscillator, for comparison.
 FEATURES_micro-6-analog = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn4
 
@@ -48,12 +48,12 @@ FEATURES_micro-6-analog = fast-math,wide-1,voice-block-1,voice-packs-6,downsampl
 FEATURES_micro-3-probe = fast-math,wide-4,voice-block-4,filter-ota-lite,engine-analog-rev2,reverb-fdn8
 # Micro 3 — 3 voices (scalar lanes, three voice blocks), 32 kHz DSP (3:2 to
 # 48 kHz), fast oscillator, Analog OTA Lite (plans/micro-3/RESULTS.md).
-FEATURES_micro-3 = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-fast,reverb-fdn8
+FEATURES_micro-3 = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-fast,reverb-fdn8,screen
 # For comparison only: Micro 3 at 48 kHz, and both rates on the analog oscillator
 FEATURES_micro-3-48k = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-fast,reverb-fdn8
 FEATURES_micro-3-analog = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-rev2,reverb-fdn8
 FEATURES_micro-3-48k-analog = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-rev2,reverb-fdn8
-FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8,screen
 
 # The same models on the cost-reduced oscillator copy (plans/osc-opt), for comparison
 FEATURES_micro-4-fast = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn8

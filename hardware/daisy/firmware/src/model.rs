@@ -58,6 +58,15 @@ pub const VOICE_PACKS: usize = 2;
 )))]
 pub const VOICE_PACKS: usize = 1;
 
+/// The instrument this build is, named after its voice count.
+pub const NAME: &str = match synth_core::VOICES_PER_BLOCK * VOICE_PACKS {
+    1 => "Noctum Micro 1",
+    3 => "Noctum Micro 3",
+    4 => "Noctum Micro 4",
+    6 => "Noctum Micro 6",
+    _ => "Noctum Micro",
+};
+
 /// Whether a live topology change takes two silent blocks. With six packs the
 /// pool reset and the program no longer fit one block together
 /// (plans/micro-6/RESULTS.md).

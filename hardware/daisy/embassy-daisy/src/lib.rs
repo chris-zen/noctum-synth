@@ -58,7 +58,7 @@ pub mod qspi;
 pub mod sdram;
 pub mod usb;
 
-pub use board::{Board, BoardParts, TakeError};
+pub use board::{Board, BoardParts, Dma2Streams, TakeError};
 pub use led::{PwmUserLed, UserLed, UserLedPin};
 pub use pwm::{PwmChannel, PwmChannels, PwmFrequency, PwmOutput};
 

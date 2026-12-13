@@ -764,12 +764,12 @@ fn handle_midi_control(
             let note = u8::from(note);
             let velocity = u8::from(velocity);
             if velocity > 0 {
-                control.note_on(note, velocity as f32 / 127.0);
+                control.midi_note_on(note, velocity as f32 / 127.0);
             } else {
-                control.note_off(note);
+                control.midi_note_off(note);
             }
         }
-        MidiMessage::NoteOff(_, note, _) => control.note_off(u8::from(note)),
+        MidiMessage::NoteOff(_, note, _) => control.midi_note_off(u8::from(note)),
         MidiMessage::PitchBendChange(_, bend) => {
             let value = u16::from(bend) as f32 / 16_383.0 * 2.0 - 1.0;
             control.pitch_bend(value);

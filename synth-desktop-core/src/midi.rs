@@ -21,6 +21,8 @@ use std::{
 use synth_core::midi::clock::MidiClockMode;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
+const NOTE_ON: u8 = 0x90;
+const NOTE_OFF: u8 = 0x80;
 pub const MIDI_ECHO_TTL: Duration = Duration::from_secs(1);
 const MIDI_ECHO_CAPACITY: usize = 128;
 
@@ -396,6 +398,7 @@ pub struct MidiOutputState<X> {
     pub output_clock_mode: MidiClockMode,
     pub master_bpm: f32,
     next_clock_deadline: Option<Instant>,
+    sounding_notes: SoundingNotes,
     /// Runs once the connection is up, to bring the device up to date. It
     /// returns whether the connection survived.
     on_connect: fn(&mut MidiOutputState<X>) -> bool,
@@ -414,6 +417,7 @@ impl<X> MidiOutputState<X> {
             output_clock_mode: MidiClockMode::Off,
             master_bpm: 120.0,
             next_clock_deadline: None,
+            sounding_notes: SoundingNotes::default(),
             on_connect,
             ext,
         }
@@ -423,6 +427,29 @@ impl<X> MidiOutputState<X> {
     pub fn clear(&mut self) {
         self.connection = None;
         self.recent_messages.clear();
+        self.sounding_notes = SoundingNotes::default();
+    }
+
+    /// Sends `message` if connected, remembering it so that its echo can be
+    /// ignored. A failed send drops the connection. Returns whether the message
+    /// left.
+    fn send(&mut self, message: &[u8]) -> bool {
+        let Some(connection) = self.connection.as_mut() else {
+            return false;
+        };
+        if connection.send(message).is_err() {
+            self.clear();
+            return false;
+        }
+        self.record_echo(message);
+        true
+    }
+
+    /// Sends a note off for every note the device is still playing for us.
+    fn release_notes(&mut self) {
+        for message in self.sounding_notes.release() {
+            self.send(&message);
+        }
     }
 
     pub fn record_echo(&mut self, message: &[u8]) {
@@ -484,6 +511,8 @@ impl<X> MidiOutputHandle<X> {
 
     pub fn connect(&self, port_name: Option<&str>) -> bool {
         let mut state = self.state.lock();
+        // The old device would never see the note offs of keys still held.
+        state.release_notes();
         state.configured_port = port_name.map(str::to_owned);
         Self::connect_locked(&mut state)
     }
@@ -570,15 +599,33 @@ impl<X> MidiOutputHandle<X> {
     }
 
     pub fn send_raw(&self, message: &[u8]) {
-        let mut state = self.state.lock();
-        let Some(connection) = state.connection.as_mut() else {
+        self.state.lock().send(message);
+    }
+
+    /// Starts a note played by this application, on MIDI channel 1. The handle
+    /// stops it if the port changes before [`Self::send_note_off`].
+    pub fn send_note_on(&self, note: u8, velocity: u8) {
+        if note > 127 {
             return;
-        };
-        if connection.send(message).is_err() {
-            state.clear();
-        } else {
-            state.record_echo(message);
         }
+        let mut state = self.state.lock();
+        if state.send(&[NOTE_ON, note, velocity.clamp(1, 127)]) {
+            state.sounding_notes.start(note);
+        }
+    }
+
+    /// Stops a note [`Self::send_note_on`] started. Does nothing if the device
+    /// is not playing it.
+    pub fn send_note_off(&self, note: u8) {
+        let mut state = self.state.lock();
+        if let Some(message) = state.sounding_notes.stop(note) {
+            state.send(&message);
+        }
+    }
+
+    /// Stops every note [`Self::send_note_on`] started.
+    pub fn release_notes(&self) {
+        self.state.lock().release_notes();
     }
 
     /// Whether `message` from input `input_port` is what this output just sent
@@ -593,6 +640,32 @@ impl<X> MidiOutputHandle<X> {
             return false;
         }
         state.consume_echo(message)
+    }
+}
+
+/// Notes the connected device is playing because this application said so.
+struct SoundingNotes([bool; 128]);
+
+impl Default for SoundingNotes {
+    fn default() -> Self {
+        Self([false; 128])
+    }
+}
+
+impl SoundingNotes {
+    fn start(&mut self, note: u8) {
+        self.0[usize::from(note)] = true;
+    }
+
+    /// The note off to send for `note`, if it is sounding.
+    fn stop(&mut self, note: u8) -> Option<[u8; 3]> {
+        let sounding = self.0.get_mut(usize::from(note))?;
+        std::mem::take(sounding).then_some([NOTE_OFF, note, 0])
+    }
+
+    /// The note offs that silence everything, forgetting the notes.
+    fn release(&mut self) -> Vec<[u8; 3]> {
+        (0..128).filter_map(|note| self.stop(note)).collect()
     }
 }
 
@@ -692,10 +765,23 @@ mod tests {
         assert!(state.recent_messages.is_empty());
     }
 
-    fn flags_on_channel(channel: Option<u8>) -> Arc<MidiInputFlags> {
-        let mut entry = MidiInputEntry::new("test input");
-        entry.channel = channel;
-        MidiInputFlags::from_entry(&entry, false)
+    #[test]
+    fn note_off_is_sent_only_for_a_sounding_note() {
+        let mut notes = SoundingNotes::default();
+        assert_eq!(notes.stop(60), None);
+        notes.start(60);
+        assert_eq!(notes.stop(60), Some([0x80, 60, 0]));
+        assert_eq!(notes.stop(60), None);
+    }
+
+    #[test]
+    fn releasing_stops_each_sounding_note_once() {
+        let mut notes = SoundingNotes::default();
+        notes.start(64);
+        notes.start(60);
+        notes.start(60);
+        assert_eq!(notes.release(), [[0x80, 60, 0], [0x80, 64, 0]]);
+        assert!(notes.release().is_empty());
     }
 
     #[test]
@@ -747,5 +833,11 @@ mod tests {
         let configured = vec!["Port B".to_string()];
         let merged = merged_port_list(&available, &configured);
         assert_eq!(merged, vec!["Port B".to_string(), "Port A".to_string()]);
+    }
+
+    fn flags_on_channel(channel: Option<u8>) -> Arc<MidiInputFlags> {
+        let mut entry = MidiInputEntry::new("test input");
+        entry.channel = channel;
+        MidiInputFlags::from_entry(&entry, false)
     }
 }

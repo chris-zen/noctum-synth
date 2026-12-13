@@ -13,6 +13,7 @@ use crate::{
     audio::{ControlQueue, PatchQueue, PerformanceQueue},
     program::ProgramStorageQueue,
     synth::SynthMidiHandler,
+    ui::UiStatus,
 };
 
 // Use the larger stored-program envelope even though the firmware currently
@@ -51,6 +52,7 @@ pub fn spawn(
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> Result<(), embassy_executor::SpawnError> {
     EXECUTOR.start(interrupt::I2C4_ER).spawn(run_task(
         resources,
@@ -61,6 +63,7 @@ pub fn spawn(
         initial_bank,
         indicator,
         audio_buffer,
+        ui,
     )?);
     Ok(())
 }
@@ -75,6 +78,7 @@ async fn run_task(
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> ! {
     let handler = SynthMidiHandler::new(
         controls,
@@ -90,7 +94,7 @@ async fn run_task(
             && storage.free_capacity() >= 1
             && patches.free_capacity() >= 1
     };
-    run(resources, handler, room, audio_buffer).await
+    run(resources, handler, room, audio_buffer, ui).await
 }
 
 /// Holds the USB OUT endpoint (the host sees NAKs) until every queue has room.
@@ -103,7 +107,8 @@ async fn wait_for_room(room: &impl Fn() -> bool) -> bool {
 
     let deadline = Instant::now() + Duration::from_millis(ROOM_WAIT_LIMIT_MS);
     while !room() {
-        if let Either::Second(()) = select(crate::audio::QUEUE_SPACE.wait(), Timer::at(deadline)).await
+        if let Either::Second(()) =
+            select(crate::audio::QUEUE_SPACE.wait(), Timer::at(deadline)).await
         {
             return false;
         }
@@ -116,6 +121,7 @@ async fn run<H>(
     handler: H,
     room: impl Fn() -> bool,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> !
 where
     H: MessageHandler,
@@ -202,11 +208,13 @@ where
         loop {
             class.wait_connection().await;
             decoder.reset();
+            ui.set_midi_connected(true);
             crate::diagnostics::emit(crate::diagnostics::Event::UsbMidiConnected);
 
             loop {
                 match class.read_packet(&mut packet).await {
                     Ok(length) => {
+                        ui.midi_activity();
                         let complete = length - length % 4;
                         for event in packet[..complete].chunks_exact(4) {
                             if room() {
@@ -229,6 +237,7 @@ where
                     }
                     Err(EndpointError::Disabled) => {
                         decoder.reset();
+                        ui.set_midi_connected(false);
                         crate::diagnostics::emit(crate::diagnostics::Event::UsbMidiDisconnected);
                         break;
                     }
@@ -244,7 +253,7 @@ where
 
     let audio_fut = async {
         match audio_stream.as_mut() {
-            Some(stream) => crate::usb_audio::run(stream, audio_buffer).await,
+            Some(stream) => crate::usb_audio::run(stream, audio_buffer, ui).await,
             None => core::future::pending().await,
         }
     };

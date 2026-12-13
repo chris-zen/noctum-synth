@@ -87,56 +87,7 @@ pub struct LayerDecoder<L: Layer> {
 impl<L: Layer> LayerDecoder<L> {
     /// Decode one layer from an unpacked Rev2 program image.
     pub fn decode(raw: &[u8; PROGRAM_DATA_LEN]) -> LayerPatch {
-        let mut patch = LayerPatch::default();
-        let mut state = LfoPairingState::default();
-        for number in 0..=MAX_LAYER_NRPN {
-            // Program byte 139 is a Type enum (0 Gated, 1 Polyphonic), while
-            // live NRPN 183 is an on/off switch with the opposite polarity.
-            if number == NRPN_SEQUENCER_TYPE {
-                continue;
-            }
-            if let Some(value) = program_nrpn_value(raw, number, L::DATA_OFFSET) {
-                map_nrpn_with_lfo(number, value, &mut state, &mut |update| match update {
-                    MappedUpdate::Param(param, value) => patch.set_param(param, value),
-                    MappedUpdate::MasterVolume(_)
-                    | MappedUpdate::MidiClockMode(_)
-                    | MappedUpdate::LayerMode(_)
-                    | MappedUpdate::SplitPoint(_) => {}
-                    MappedUpdate::Modulation { route, parameter } => {
-                        patch.set_modulation_param(route, parameter)
-                    }
-                    MappedUpdate::Sequence(update) => patch.sequence.apply(update),
-                    MappedUpdate::SequencerRunning(_) => {}
-                    MappedUpdate::SequencerRecording(_) => {}
-                });
-            }
-        }
-        patch.sequence.poly_length = patch.sequence.poly.implied_length();
-        patch.sequence.gated_length = patch.sequence.gated.implied_length();
-        patch.sequence.sequencer_type = SequencerType::from_index(usize::from(
-            raw[L::DATA_OFFSET + SEQUENCER_TYPE_IMAGE_OFFSET].min(1),
-        ));
-        patch.name = decode_patch_name(&raw[L::NAME_RANGE]);
-        patch.set_param(
-            ParamId::Amp(AmpParam::Level),
-            unit(
-                u16::from(raw[L::DATA_OFFSET + VCA_INITIAL_LEVEL_OFFSET]),
-                127,
-            ),
-        );
-        patch.amplifier.pan_mod_mode = PanModMode::from_param(f32::from(
-            raw[L::DATA_OFFSET + PAN_MOD_MODE_IMAGE_OFFSET].min(1),
-        ));
-        // Outside Chord mode these bytes hold filler rather than a chord.
-        if patch.unison_mode == UnisonMode::Chord {
-            patch.unison_chord = ChordMemory::from_notes(
-                raw[L::DATA_OFFSET..][CHORD_NOTES_RANGE]
-                    .iter()
-                    .copied()
-                    .filter(|note| *note < CHORD_UNUSED_NOTE),
-            );
-        }
-        patch
+        decode_layer(raw, L::DATA_OFFSET, L::NAME_RANGE)
     }
 
     /// Encode one layer into an unpacked Rev2 program image.
@@ -253,4 +204,61 @@ impl<L: Layer> LayerDecoder<L> {
         raw[L::NAME_RANGE.start..L::NAME_RANGE.start + patch.name.len()]
             .copy_from_slice(patch.name.as_bytes());
     }
+}
+
+/// The body of [`LayerDecoder::decode`], outside the generic so that both layers
+/// share one copy of it: it is several kilobytes of the firmware image.
+#[inline(never)]
+fn decode_layer(
+    raw: &[u8; PROGRAM_DATA_LEN],
+    data_offset: usize,
+    name_range: core::ops::Range<usize>,
+) -> LayerPatch {
+    let mut patch = LayerPatch::default();
+    let mut state = LfoPairingState::default();
+    for number in 0..=MAX_LAYER_NRPN {
+        // Program byte 139 is a Type enum (0 Gated, 1 Polyphonic), while
+        // live NRPN 183 is an on/off switch with the opposite polarity.
+        if number == NRPN_SEQUENCER_TYPE {
+            continue;
+        }
+        if let Some(value) = program_nrpn_value(raw, number, data_offset) {
+            map_nrpn_with_lfo(number, value, &mut state, &mut |update| match update {
+                MappedUpdate::Param(param, value) => patch.set_param(param, value),
+                MappedUpdate::MasterVolume(_)
+                | MappedUpdate::MidiClockMode(_)
+                | MappedUpdate::LayerMode(_)
+                | MappedUpdate::SplitPoint(_) => {}
+                MappedUpdate::Modulation { route, parameter } => {
+                    patch.set_modulation_param(route, parameter)
+                }
+                MappedUpdate::Sequence(update) => patch.sequence.apply(update),
+                MappedUpdate::SequencerRunning(_) => {}
+                MappedUpdate::SequencerRecording(_) => {}
+            });
+        }
+    }
+    patch.sequence.poly_length = patch.sequence.poly.implied_length();
+    patch.sequence.gated_length = patch.sequence.gated.implied_length();
+    patch.sequence.sequencer_type = SequencerType::from_index(usize::from(
+        raw[data_offset + SEQUENCER_TYPE_IMAGE_OFFSET].min(1),
+    ));
+    patch.name = decode_patch_name(&raw[name_range]);
+    patch.set_param(
+        ParamId::Amp(AmpParam::Level),
+        unit(u16::from(raw[data_offset + VCA_INITIAL_LEVEL_OFFSET]), 127),
+    );
+    patch.amplifier.pan_mod_mode = PanModMode::from_param(f32::from(
+        raw[data_offset + PAN_MOD_MODE_IMAGE_OFFSET].min(1),
+    ));
+    // Outside Chord mode these bytes hold filler rather than a chord.
+    if patch.unison_mode == UnisonMode::Chord {
+        patch.unison_chord = ChordMemory::from_notes(
+            raw[data_offset..][CHORD_NOTES_RANGE]
+                .iter()
+                .copied()
+                .filter(|note| *note < CHORD_UNUSED_NOTE),
+        );
+    }
+    patch
 }
