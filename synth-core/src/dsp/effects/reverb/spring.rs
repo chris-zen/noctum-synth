@@ -5,6 +5,8 @@
 //! loop reproduces that, after J. S. Abel et al., "Spring Reverb Emulation
 //! Using Dispersive Allpass Filters in a Waveguide Structure", AES 2006.
 
+use synth_placement::audio_rate;
+
 use crate::dsp::effects::{CachedOnePole, delay_line::clamp_stored_sample};
 
 use super::{
@@ -49,6 +51,7 @@ impl SpringReverb {
     /// Processes one frame. Returns `None`, so the caller bypasses the
     /// effect, when `buffer` is too short for the springs.
     #[inline]
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

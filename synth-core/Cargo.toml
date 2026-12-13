@@ -84,6 +84,7 @@ filter-all = [
 ]
 
 [dependencies]
+synth-placement = { path = "../synth-placement" }
 wide = { version = "1", default-features = false }
 libm = "0.2"
 micromath = { version = "2.1", optional = true }

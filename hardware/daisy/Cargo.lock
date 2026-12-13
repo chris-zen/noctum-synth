@@ -1289,6 +1289,7 @@ dependencies = [
  "micromath",
  "rand_core 0.10.1",
  "rand_pcg",
+ "synth-placement",
  "wide",
 ]
 
@@ -1301,12 +1302,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-placement"
+version = "0.1.0"
+
+[[package]]
 name = "synth-prophet"
 version = "0.1.0"
 dependencies = [
  "heapless",
  "libm",
  "synth-core",
+ "synth-placement",
 ]
 
 [[package]]

@@ -1,3 +1,5 @@
+use synth_placement::audio_rate;
+
 use crate::math::{F32, WideF32, vector::Vectorised};
 
 pub const DEFAULT_PARAMETER_SMOOTHING_SECONDS: f32 = 0.005;
@@ -81,11 +83,13 @@ impl ParameterSmoother {
         self.target
     }
 
+    #[audio_rate]
     pub fn render_audio(&mut self) -> f32 {
         self.advance_toward(self.target);
         self.current
     }
 
+    #[audio_rate]
     pub fn next_toward(&mut self, target: f32) -> f32 {
         self.set_target(target);
         self.render_audio()
@@ -185,11 +189,13 @@ impl<const N: usize> WideParameterSmoother<N> {
         self.target
     }
 
+    #[audio_rate]
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         self.advance_toward(self.target);
         self.current
     }
 
+    #[audio_rate]
     pub fn next_toward(&mut self, target: Vectorised<WideF32, N>) -> Vectorised<WideF32, N> {
         self.target = target;
         self.render_audio()

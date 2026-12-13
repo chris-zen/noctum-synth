@@ -60,6 +60,7 @@ filter-oversampling = ["synth-core/filter-oversampling"]
 filter-all = ["synth-core/filter-all"]
 
 [dependencies]
+synth-placement = { path = "../synth-placement" }
 synth-core = { path = "../synth-core", version = "0.1.0", default-features = false }
 libm = "0.2"
 heapless = { version = "0.9", features = ["serde"] }

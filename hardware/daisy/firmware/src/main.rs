@@ -73,7 +73,12 @@ async fn main(spawner: embassy_executor::Spawner) {
         "initialized SDRAM; reserved {} effect samples",
         effects_samples
     );
-    let (program_store, last_bank, engine) = bring_up_engine(parts.qspi, effects_memory);
+    // Before program storage and the screen: parts of both run from D2 SRAM.
+    let mut qspi = embassy_daisy::qspi::QspiFlash::new(parts.qspi);
+    if let Err(reason) = noctum_micro::memory::load_d2(&mut qspi, &mut core.SCB) {
+        fatal(reason);
+    }
+    let (program_store, last_bank, engine) = bring_up_engine(qspi, effects_memory);
 
     let pwm_channels = PwmChannels::new(parts.tim3, PwmFrequency::khz(1));
     let status_led = parts.user_led_pin.into_pwm_led(pwm_channels.ch2);
@@ -166,7 +171,7 @@ async fn main(spawner: embassy_executor::Spawner) {
 /// there.
 #[inline(never)]
 fn bring_up_engine(
-    qspi: embassy_daisy::qspi::QspiFlashResources,
+    qspi: embassy_daisy::qspi::QspiFlash,
     effects_memory: &'static mut [f32],
 ) -> (
     program::store::ProgramStore<embassy_daisy::qspi::QspiFlash>,

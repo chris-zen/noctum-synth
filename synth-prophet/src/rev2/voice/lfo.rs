@@ -3,6 +3,7 @@ use synth_core::{
     tempo::ClockDivision,
     voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
+use synth_placement::audio_rate;
 
 use crate::rev2::patch::{LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination};
 
@@ -125,6 +126,7 @@ impl Lfo {
         self.engine.set_depth_lanes(depth);
     }
 
+    #[audio_rate]
     pub fn generate(&mut self) -> VoicesVecF32 {
         self.last_output = self.engine.render_audio();
         self.last_output

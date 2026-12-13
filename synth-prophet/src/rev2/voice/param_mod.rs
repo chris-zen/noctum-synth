@@ -1,4 +1,5 @@
 use synth_core::voice::block_layout::{VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32};
+use synth_placement::audio_rate;
 
 use crate::rev2::{
     EnvId, EnvParam, ParamId, Rev2Param, SourceParam, VoiceParam,
@@ -221,6 +222,7 @@ impl ParamModulation {
         osc_slop: VoicesVecF32::ZERO,
     };
 
+    #[audio_rate]
     pub fn accumulate(&mut self, destination: ModDestination, signal: VoicesVecF32) {
         match param_destination(destination) {
             Some(ParamDestination::FilterEnvAmount) => self.filter_env_amount += signal,

@@ -1,4 +1,5 @@
 use synth_core::voice::block_layout::VoicesVecF32;
+use synth_placement::audio_rate;
 
 use crate::rev2::{
     GatedDestination, ModSource, ModulationParam, SequencerType,
@@ -608,6 +609,7 @@ impl CompiledModRoute {
         matrix_slot: None,
     };
 
+    #[audio_rate]
     pub fn signal(
         self,
         block: &VoiceDriver,

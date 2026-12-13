@@ -1,5 +1,7 @@
 //! Feedback delay network: delay lines fed back through a Hadamard matrix.
 
+use synth_placement::audio_rate;
+
 use crate::{
     dsp::effects::{CachedOnePole, delay_line::clamp_stored_sample},
     math::F32,
@@ -61,6 +63,7 @@ impl<const LINES: usize> FdnReverb<LINES> {
     /// Processes one frame. Returns `None`, so the caller bypasses the
     /// effect, when `buffer` is too short for the delay lines.
     #[inline]
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

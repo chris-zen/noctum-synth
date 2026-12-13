@@ -13,6 +13,7 @@ use synth_core::{
     profiling::{RenderContext, RenderStage},
     voice::block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
 };
+use synth_placement::{audio_rate, control_rate};
 
 use super::rev2::{
     OscillatorModulation, OscillatorParams, RequestedParams, Rev2Param, SourceOutput,
@@ -159,6 +160,7 @@ impl SourceEngine for Rev2FastEngine {
     }
 
     /// Resolves requested settings and external modulation on a control tick.
+    #[control_rate]
     fn update_control(
         &mut self,
         keyboard: Option<KeyboardSemitones>,
@@ -258,6 +260,7 @@ impl SourceEngine for Rev2FastEngine {
     }
 
     /// Renders using only applied controls and audio-rate source state.
+    #[audio_rate]
     fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> SourceOutput {
         let osc2_step = self.osc2.render_audio(ctx);
         if self.applied.sync_enabled {

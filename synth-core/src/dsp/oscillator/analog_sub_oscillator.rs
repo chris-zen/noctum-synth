@@ -1,3 +1,5 @@
+use synth_placement::audio_rate;
+
 use crate::{
     dsp::oscillator::blep::{BandlimitingMethod, PulseBlepState, blep_pulse_prepared},
     math::{WideF32, vector::Vectorised},
@@ -29,6 +31,7 @@ impl<const N: usize> AnalogSubOscillator<N> {
         self.phase = self.phase.replace_lane(lane, 0.0);
     }
 
+    #[audio_rate]
     pub fn render_audio(
         &mut self,
         osc1_phase_increment: Vectorised<WideF32, N>,

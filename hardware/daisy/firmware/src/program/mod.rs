@@ -28,13 +28,12 @@ use store::{InitStatus, ProgramStore};
 
 #[cfg(target_arch = "arm")]
 pub fn init(
-    resources: embassy_daisy::qspi::QspiFlashResources,
+    mut qspi: QspiFlash,
 ) -> (
-    store::ProgramStore<embassy_daisy::qspi::QspiFlash>,
+    store::ProgramStore<QspiFlash>,
     synth_prophet::rev2::Patch,
     u8,
 ) {
-    let mut qspi = QspiFlash::new(resources);
     let jedec_id = qspi.jedec_id();
     defmt::info!(
         "initialized QSPI JEDEC={:02x}:{:02x}:{:02x}",

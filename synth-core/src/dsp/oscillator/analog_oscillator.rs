@@ -1,3 +1,5 @@
+use synth_placement::{audio_rate, control_rate};
+
 use crate::math::vector::unrolled;
 use crate::{
     DEFAULT_SAMPLE_RATE,
@@ -280,6 +282,7 @@ impl<const N: usize> AnalogOscillator<N> {
     }
 
     /// Applies requested controls without advancing phase, drift, or RNG.
+    #[control_rate]
     pub fn update_control(&mut self, ctx: &mut RenderContext<'_>) {
         if !self.dirty.any() {
             return;
@@ -334,6 +337,7 @@ impl<const N: usize> AnalogOscillator<N> {
     }
 
     /// Renders one sample from applied controls, including phase-wrap metadata.
+    #[audio_rate]
     pub fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorStep<N> {
         if self.slop.is_enabled() {
             self.slop.advance(self.sample_rate);
@@ -409,6 +413,7 @@ impl<const N: usize> AnalogOscillator<N> {
         }
     }
 
+    #[audio_rate]
     fn triangle(&mut self, phi: VecF32<N>) -> VecF32<N> {
         if self.applied.method == BandlimitingMethod::PolyBlep {
             let square = blep_pulse(
@@ -554,6 +559,7 @@ impl<const N: usize> AnalogOscillator<N> {
 
     /// Recomputes the effective frequency and phase increment from the
     /// intended frequency plus current slop offset.
+    #[audio_rate]
     fn refresh_effective_frequency(&mut self) {
         let previous_phase_inc = self.phase_inc;
         let freq = self.applied.intended_frequency_hz * self.slop.frequency_ratio();
@@ -766,6 +772,7 @@ fn polyblamp2_triangle_register(phi: WideF32, dt: WideF32) -> WideF32 {
 /// Cortex-M7 has a scalar FPU, so skip corner arithmetic independently for
 /// every inactive lane instead of evaluating and blending four divisions.
 #[cfg(feature = "fast-math")]
+#[audio_rate]
 fn polyblamp2_triangle_scalar_lanes(phi: WideF32, dt: WideF32) -> WideF32 {
     let phases = phi.to_array();
     let phase_increments = dt.to_array();

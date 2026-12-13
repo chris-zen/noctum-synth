@@ -1,6 +1,7 @@
 //! Top-level synthesis engine and audio render entry point.
 
 use core::{mem::MaybeUninit, ptr::addr_of_mut};
+use synth_placement::audio_rate;
 
 #[cfg(feature = "profiling")]
 use synth_core::RenderProfiler;
@@ -1348,6 +1349,7 @@ where
     /// Further channels repeat the stereo pair. Samples that do not make up a
     /// whole frame (a buffer length that is not a multiple of `channels`, or
     /// zero `channels`) are set to silence.
+    #[audio_rate]
     pub fn process_interleaved(&mut self, buffer: &mut [f32], channels: usize) {
         let mut ctx = synth_core::create_render_context!();
         self.process_interleaved_inner(buffer, channels, &mut ctx);
@@ -1355,6 +1357,7 @@ where
 
     /// Renders audio while reporting DSP stage boundaries to `profiler`.
     #[cfg(feature = "profiling")]
+    #[audio_rate]
     pub fn process_interleaved_profiled(
         &mut self,
         buffer: &mut [f32],
@@ -1365,6 +1368,7 @@ where
         self.process_interleaved_inner(buffer, channels, &mut ctx);
     }
 
+    #[audio_rate]
     fn process_interleaved_inner(
         &mut self,
         buffer: &mut [f32],
@@ -1419,6 +1423,7 @@ where
         frames.into_remainder().fill(0.0);
     }
 
+    #[audio_rate]
     fn render_layer(
         layer: &mut LayerEngine<PACKS>,
         voice_pool: &mut VoicePool<PACKS>,

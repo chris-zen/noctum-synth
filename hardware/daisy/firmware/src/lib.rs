@@ -12,6 +12,10 @@ pub mod diagnostics;
 #[cfg(target_arch = "arm")]
 pub mod indicator;
 #[cfg(target_arch = "arm")]
+pub mod memory;
+#[cfg(target_arch = "arm")]
+mod start_up;
+#[cfg(target_arch = "arm")]
 pub mod midi;
 pub mod midi_control;
 pub mod model;

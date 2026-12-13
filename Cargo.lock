@@ -4211,6 +4211,7 @@ dependencies = [
  "rand_pcg",
  "serde",
  "serde_json",
+ "synth-placement",
  "wide",
 ]
 
@@ -4275,6 +4276,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-placement"
+version = "0.1.0"
+
+[[package]]
 name = "synth-prophet"
 version = "0.1.0"
 dependencies = [
@@ -4286,6 +4291,7 @@ dependencies = [
  "serde",
  "serde_json",
  "synth-core",
+ "synth-placement",
 ]
 
 [[package]]

@@ -1,3 +1,5 @@
+use synth_placement::audio_rate;
+
 use crate::math::vector::unrolled;
 use crate::math::{
     F32, WideF32,
@@ -169,6 +171,7 @@ impl<const N: usize> DadsrEnvelope<N> {
     }
 
     /// Advances every lane by one sample and returns the current envelope values.
+    #[audio_rate]
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         let params = &self.params;
         Vectorised::from_registers(unrolled(|register| {
@@ -238,6 +241,7 @@ struct State {
 }
 
 impl State {
+    #[audio_rate]
     fn next(&mut self, params: &Parameters) -> f32 {
         let curve = self.curve;
         match self.stage {

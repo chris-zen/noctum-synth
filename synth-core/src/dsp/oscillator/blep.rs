@@ -1,3 +1,5 @@
+use synth_placement::audio_rate;
+
 use crate::math::vector::unrolled;
 use crate::{
     dsp::oscillator::analog_oscillator::{MAX_PULSE_WIDTH, MIN_PULSE_WIDTH},
@@ -174,6 +176,7 @@ fn clamp_pulse_width(width: WideF32) -> WideF32 {
 /// avoids calculating two ramps that cancel. Callers keep `phi` in `[0, 1)`,
 /// so the width-shifted phase needs at most one subtraction to wrap.
 #[cfg(feature = "fast-math")]
+#[audio_rate]
 fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let phase = phi.to_array();
     let phase_inc = dt.to_array();
@@ -192,6 +195,7 @@ fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepRegister) -> WideF
 }
 
 #[cfg(not(feature = "fast-math"))]
+#[audio_rate]
 fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let before_edge = phi.simd_lt(state.edge);
     let shifted_phase = before_edge.blend(phi + state.width, phi - state.edge);
@@ -211,6 +215,7 @@ fn polyblep_pulse(phi: WideF32, dt: WideF32, state: &PulseBlepRegister) -> WideF
 }
 
 #[cfg(feature = "fast-math")]
+#[audio_rate]
 fn table_blep_pulse(phi: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let phase = phi.to_array();
     let pulse_width = state.width.to_array();
@@ -230,6 +235,7 @@ fn table_blep_pulse(phi: WideF32, state: &PulseBlepRegister) -> WideF32 {
 }
 
 #[cfg(not(feature = "fast-math"))]
+#[audio_rate]
 fn table_blep_pulse(phi: WideF32, state: &PulseBlepRegister) -> WideF32 {
     let before_edge = phi.simd_lt(state.edge);
     let shifted_phase = before_edge.blend(phi + state.width, phi - state.edge);
@@ -289,6 +295,7 @@ fn blep_saw_register(phi: WideF32, dt: WideF32, method: BandlimitingMethod) -> W
 /// Double-sided 4-point polyBLEP correction for the positive-going ramp's
 /// downward step: added on the right of the discontinuity (phase 0) and
 /// subtracted on the left (phase 1).
+#[audio_rate]
 fn polyblep_falling_correction(phi: WideF32, dt: WideF32) -> WideF32 {
     let phase = phi.to_array();
     let phase_inc = dt.to_array();
@@ -391,6 +398,7 @@ pub fn table_blep_post_step_correction_lane(
     falling_correction * (-0.5 * step)
 }
 
+#[audio_rate]
 fn table_blep_falling_correction(
     phi: WideF32,
     dt: WideF32,

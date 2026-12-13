@@ -6,6 +6,7 @@
 //! the panel's controls onto those blocks.
 
 use core::ops::{Deref, DerefMut};
+use synth_placement::audio_rate;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
@@ -323,6 +324,7 @@ where
         }
     }
 
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,
@@ -449,6 +451,7 @@ impl EffectsState {
         self.params.param2 = value.clamp(0.0, 1.0);
     }
 
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,
@@ -698,6 +701,7 @@ impl MonoDelay {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(
         &mut self,
         left: f32,
@@ -752,6 +756,7 @@ impl StereoDelay {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(
         &mut self,
         left: f32,
@@ -792,6 +797,7 @@ impl Chorus {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(
         &mut self,
         left: f32,
@@ -834,6 +840,7 @@ impl Flanger {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(
         &mut self,
         left: f32,
@@ -875,6 +882,7 @@ impl Phaser {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.phaser.next(left, right, self.settings, sample_rate)
     }
@@ -917,6 +925,7 @@ impl ReverbEffect {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(
         &mut self,
         left: f32,
@@ -980,6 +989,7 @@ impl RingMod {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.modulator
             .next(left, right, self.frequency_hz, sample_rate)
@@ -1001,6 +1011,7 @@ impl Distortion {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.saturator
             .next(left, right, self.drive, self.tone_hz, sample_rate)
@@ -1023,6 +1034,7 @@ impl HighPass {
     }
 
     #[inline(never)]
+    #[audio_rate]
     fn next(&mut self, left: f32, right: f32, sample_rate: f32) -> (f32, f32) {
         self.filter
             .next(left, right, self.cutoff_hz, self.output_gain, sample_rate)

@@ -1,5 +1,7 @@
 //! Convolution reverb by uniformly partitioned overlap-save.
 
+use synth_placement::audio_rate;
+
 use crate::{
     dsp::effects::{CachedOnePole, delay_line::clamp_stored_sample},
     math::F32,
@@ -125,6 +127,7 @@ impl ConvolutionReverb {
     /// Processes one frame. Returns `None`, so the caller bypasses the
     /// effect, when `buffer` is too short for one partition or `response` is
     /// empty.
+    #[audio_rate]
     pub fn next<R: ImpulseResponse + ?Sized>(
         &mut self,
         left: f32,

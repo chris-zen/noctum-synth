@@ -7,80 +7,80 @@ REPO_ROOT := $(abspath ../..)
 FACTORY_SYX := $(REPO_ROOT)/Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
 FACTORY_ZLIB := target/factory-bank.zlib
 
-# ── Models ──────────────────────────────────────────
-# Each set names its reverb (reverb-fdn4, -fdn8, -fdn16, -plate, -hall,
-# -spring or -convolution; none is the Schroeder). FDN 8 costs what the
-# Schroeder does; Micro 6 runs one per layer and takes FDN 4, at half the cost.
-# The Pass Through sweeps keep the Schroeder.
-# Micro 4 — 4 voices, half-rate DSP, Analog OTA Lite
-FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+# ── Profiles ────────────────────────────────────────
+# A profile is one FEATURES_<name> line, and `make <name>` builds it and runs it
+# on the board. These four are the instruments. To try another mix of features,
+# pass your own line, without editing this file:
+#
+#   make my-synth FEATURES_my-synth=fast-math,wide-1,...
+#
+# The features and how they combine are in docs/src/platforms/daisy.md.
 
-# Micro 4 rendering at 32 kHz (3:2 to 48 kHz) and 36 kHz (4:3) on the fast
-# oscillator, to trade control rate for bandwidth
-# (bench/2026-12-09-micro-4-32k/RESULTS.md). -analog: the same on the analog
-# Rev2 oscillator.
-FEATURES_micro-4-32k = fast-math,wide-4,voice-block-4,downsampling-3-2,filter-ota-lite,engine-analog-fast,reverb-fdn8
-FEATURES_micro-4-36k = fast-math,wide-4,voice-block-4,downsampling-4-3,filter-ota-lite,engine-analog-fast,reverb-fdn8
-FEATURES_micro-4-32k-analog = fast-math,wide-4,voice-block-4,downsampling-3-2,filter-ota-lite,engine-analog-rev2,reverb-fdn8
-FEATURES_micro-4-36k-analog = fast-math,wide-4,voice-block-4,downsampling-4-3,filter-ota-lite,engine-analog-rev2,reverb-fdn8
+# 1 voice, DSP at 48 kHz.
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+# 3 voices, DSP at 32 kHz.
+FEATURES_micro-3 = fast-math,wide-3,voice-block-3,voice-packs-1,downsampling-3-2,filter-ota-lite,engine-analog-fast,reverb-fdn8,screen
+# 4 voices, DSP at 24 kHz, two layers of 2 voices.
+FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+# 6 voices, DSP at 24 kHz, two layers of 3 voices.
+FEATURES_micro-6 = fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
 
-# Micro 4 with the other reverbs, to compare by ear
-FEATURES_micro-4-schroeder = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2
-FEATURES_micro-4-fdn4 = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn4
-
-# Micro 4 with the other filter models, for cost comparison only
-FEATURES_micro-4-ota = fast-math,wide-4,voice-block-4,downsampling,filter-ota-cascade,engine-analog-rev2,reverb-fdn8
-FEATURES_micro-4-ladder = fast-math,wide-4,voice-block-4,downsampling,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8
-FEATURES_micro-4-svf = fast-math,wide-4,voice-block-4,downsampling,filter-state-variable,engine-analog-rev2,reverb-fdn8
-
-# Micro 6 — 6 voices (scalar lanes, six voice blocks), half-rate DSP, OTA Lite,
-# cost-reduced oscillator, control divisor 16. Stack and Split programs play as
-# two layers of three voices, each with its own effect. Six scalar blocks are
-# cheaper than two 4-lane ones. Peaks at 97 % of the block budget.
-FEATURES_micro-6 = fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
-# One selected layer with all six voices, like the other Micros. Peaks at 86 %.
-FEATURES_micro-6-single = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
-# micro-6-single with the Rev2 analog oscillator, for comparison.
-FEATURES_micro-6-analog = fast-math,wide-1,voice-block-1,voice-packs-6,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn4
-
-# Micro 1 — 1 voice, full-rate DSP, Transistor Ladder
-# Probe for a 3-voice model at 48 kHz: Micro 4's 4-lane block without downsampling.
-FEATURES_micro-3-probe = fast-math,wide-4,voice-block-4,filter-ota-lite,engine-analog-rev2,reverb-fdn8
-# Micro 3 — 3 voices (scalar lanes, three voice blocks), 32 kHz DSP (3:2 to
-# 48 kHz), fast oscillator, Analog OTA Lite (plans/micro-3/RESULTS.md).
-FEATURES_micro-3 = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-fast,reverb-fdn8,screen
-# For comparison only: Micro 3 at 48 kHz, and both rates on the analog oscillator
-FEATURES_micro-3-48k = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-fast,reverb-fdn8
-FEATURES_micro-3-analog = fast-math,wide-1,voice-block-1,voice-packs-3,downsampling-3-2,filter-ota-lite,engine-analog-rev2,reverb-fdn8
-FEATURES_micro-3-48k-analog = fast-math,wide-1,voice-block-1,voice-packs-3,filter-ota-lite,engine-analog-rev2,reverb-fdn8
-FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8,screen
-
-# The same models on the cost-reduced oscillator copy (plans/osc-opt), for comparison
-FEATURES_micro-4-fast = fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn8
-FEATURES_micro-3-probe-fast = fast-math,wide-4,voice-block-4,filter-ota-lite,engine-analog-fast,reverb-fdn8
-FEATURES_micro-1-fast = fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-fast,reverb-fdn8
-
-# Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
-FEATURES_pass-1 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,engine-analog-rev2
-FEATURES_pass-2 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,voice-packs-2,engine-analog-rev2
-FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-through,engine-analog-rev2
+# Every FEATURES_* variable, including one given on the command line.
+PROFILES := $(sort $(patsubst FEATURES_%,%,$(filter FEATURES_%,$(.VARIABLES))))
 
 # ── Targets ─────────────────────────────────────────
 # Do not list pattern-stem targets (build-micro-4, …) in .PHONY: Make 4.4+
 # treats those as empty explicit rules and skips the pattern recipes.
-.PHONY: factory-banks-flash clean
+.PHONY: help factory-banks-flash clean
 
-MODELS = micro-4 micro-4-schroeder micro-4-fdn4 micro-4-32k micro-4-36k micro-4-32k-analog micro-4-36k-analog micro-4-ota micro-4-ladder micro-4-svf micro-3 micro-3-48k micro-3-analog micro-3-48k-analog micro-1 micro-3-probe micro-4-fast micro-3-probe-fast micro-1-fast micro-6 micro-6-single micro-6-analog
-PASS_MODELS = pass-1 pass-2 pass-4
+help:
+	@echo "Profiles: $(PROFILES)"
+	@echo "  make <profile>                      build, flash with a probe and run"
+	@echo "  make build-<profile>                build only"
+	@echo "  make check-<profile>                check only"
+	@echo "  make image-<profile>                files for a DFU upload"
+	@echo "  make layout-<profile>               what is in fast memory"
+	@echo "  make bench-dsp-<profile>            time the DSP test cases"
+	@echo "  make bench-dsp-profile-<profile>    the same, timing each DSP stage"
+	@echo "  make bench-factory-banks-<profile>  time the factory programs"
 
-define model_rules
-.PHONY: build-$(1) check-$(1) run-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-factory-banks-$(1)
+OBJCOPY ?= arm-none-eabi-objcopy
+FIRMWARE_ELF = target/$(TARGET)/release/noctum-micro
+
+# Fails when code landed in the wrong memory
+# (firmware/tools-host/src/bin/check-layout.rs).
+CHECK_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
+	--bin check-layout -- $(FIRMWARE_ELF) firmware/memory-bootloader-sram.x
+screen_flag = $(if $(findstring screen,$(FEATURES_$(1))),--screen)
+
+define profile_rules
+.PHONY: $(1) build-$(1) check-$(1) run-$(1) image-$(1) layout-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-factory-banks-$(1)
+
+$(1): run-$(1)
+
+# The two files of a bootloader install, in target/image/$(1): the image the
+# bootloader runs, and the code that runs from D2 SRAM, which the firmware
+# reads from QSPI flash.
+image-$(1): build-$(1)
+	mkdir -p target/image/$(1)
+	$(OBJCOPY) -O binary --remove-section=.d2 $(FIRMWARE_ELF) target/image/$(1)/noctum-micro.bin
+	$(OBJCOPY) -O binary --only-section=.d2 $(FIRMWARE_ELF) target/image/$(1)/noctum-micro-d2.bin
+	cargo run --release -p tools-host --target $(HOST_TARGET) --bin seal-image -- \
+		target/image/$(1)/noctum-micro.bin target/image/$(1)/noctum-micro-d2.bin
+	@echo "Flash both, in the bootloader's DFU mode:"
+	@echo "  dfu-util -a 0 -s 0x90500000 -D target/image/$(1)/noctum-micro-d2.bin -d ,0483:df11"
+	@echo "  dfu-util -a 0 -s 0x90040000:leave -D target/image/$(1)/noctum-micro.bin -d ,0483:df11"
 
 build-$(1):
 	cargo build --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))" \
 		--target $(TARGET)
+	$$(CHECK_LAYOUT) $(call screen_flag,$(1))
+
+# How full ITCM is, and what the code in it calls outside it.
+layout-$(1): build-$(1)
+	$$(CHECK_LAYOUT) $(call screen_flag,$(1)) --calls
 
 check-$(1):
 	cargo check --release -p noctum-micro \
@@ -88,7 +88,7 @@ check-$(1):
 		--features "$(FEATURES_$(1))" \
 		--target $(TARGET)
 
-run-$(1):
+run-$(1): build-$(1)
 	cargo run --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))"
@@ -114,24 +114,7 @@ bench-factory-banks-$(1):
 		--bin bench-factory-banks
 endef
 
-define pass_model_rules
-.PHONY: check-$(1) bench-factory-banks-$(1)
-
-check-$(1):
-	cargo check --release -p noctum-micro \
-		--no-default-features \
-		--features "$(FEATURES_$(1))" \
-		--target $(TARGET)
-
-bench-factory-banks-$(1):
-	cargo run --release -p noctum-micro \
-		--no-default-features \
-		--features "$(FEATURES_$(1)),audio-profiling,bench-factory-banks" \
-		--bin bench-factory-banks
-endef
-
-$(foreach m,$(MODELS),$(eval $(call model_rules,$(m))))
-$(foreach m,$(PASS_MODELS),$(eval $(call pass_model_rules,$(m))))
+$(foreach p,$(PROFILES),$(eval $(call profile_rules,$(p))))
 
 $(FACTORY_ZLIB): $(FACTORY_SYX)
 	mkdir -p $(dir $@)

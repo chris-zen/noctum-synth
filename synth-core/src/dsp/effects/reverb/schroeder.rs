@@ -1,6 +1,7 @@
 //! Stereo Schroeder-Moorer reverb: parallel damped combs into serial all-passes.
 
 use core::marker::PhantomData;
+use synth_placement::audio_rate;
 
 use crate::{
     dsp::effects::{
@@ -39,6 +40,7 @@ impl SchroederReverb {
     /// Processes one frame. Returns `None`, so the caller bypasses the
     /// effect, when `buffer` is too short for fourteen delay lines.
     #[inline]
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,
@@ -206,6 +208,7 @@ impl<K: ReverbKernel> Default for ReverbWithKernel<K> {
 }
 
 impl<K: ReverbKernel> ReverbWithKernel<K> {
+    #[audio_rate]
     fn next(
         &mut self,
         left: f32,

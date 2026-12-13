@@ -26,6 +26,7 @@ use synth_core::{
     profiling::{RenderContext, RenderStage},
     voice::block_layout::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32},
 };
+use synth_placement::{audio_rate, control_rate};
 
 use crate::rev2::{
     ParamId, VoiceParam,
@@ -100,6 +101,7 @@ macro_rules! impl_engine_oscillator {
                 self.phase_increment()
             }
 
+            #[control_rate]
             fn update_control(&mut self, context: &mut RenderContext<'_>) {
                 self.update_control(context);
             }
@@ -120,6 +122,7 @@ macro_rules! impl_engine_oscillator {
                 self.hard_sync_reset(reset, subsample_offset);
             }
 
+            #[audio_rate]
             fn render_audio(
                 &mut self,
                 context: &mut RenderContext<'_>,
@@ -285,6 +288,7 @@ impl<Osc: EngineOscillator> SourceEngine for Rev2Engine<Osc> {
     }
 
     /// Resolves requested settings and external modulation on a control tick.
+    #[control_rate]
     fn update_control(
         &mut self,
         keyboard: Option<KeyboardSemitones>,
@@ -378,6 +382,7 @@ impl<Osc: EngineOscillator> SourceEngine for Rev2Engine<Osc> {
     }
 
     /// Renders using only applied controls and audio-rate source state.
+    #[audio_rate]
     fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> SourceOutput {
         let osc2_step = self.osc2.render_audio(ctx);
         if self.applied.sync_enabled {

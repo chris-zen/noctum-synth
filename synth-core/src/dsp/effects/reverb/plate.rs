@@ -1,6 +1,8 @@
 //! The plate reverb of J. Dattorro, "Effect Design, Part 1: Reverberator and
 //! Other Filters", J. Audio Eng. Soc. 45(9), 1997.
 
+use synth_placement::audio_rate;
+
 use crate::dsp::effects::{CachedOnePole, delay_line::clamp_stored_sample};
 
 use super::{
@@ -70,6 +72,7 @@ impl PlateReverb {
     /// Processes one frame. Returns `None`, so the caller bypasses the
     /// effect, when `buffer` is too short for the delay lines.
     #[inline]
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

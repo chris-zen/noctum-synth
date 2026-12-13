@@ -5,6 +5,7 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | Path | Role |
 | --- | --- |
 | [`synth-core/`](synth-core) | `#![no_std]` DSP library: generic parts only; names no instrument |
+| [`synth-placement/`](synth-placement) | `#[audio_rate]` / `#[control_rate]`: which code goes in fast memory |
 | [`synth-prophet/`](synth-prophet) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2), [`prophet_08`](synth-prophet/src/prophet_08), [`program`](synth-prophet/src/program.rs) |
 | [`synth-micro-ui/`](synth-micro-ui) | `#![no_std]` screen widgets for the Micro front panel: drawing only |
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |

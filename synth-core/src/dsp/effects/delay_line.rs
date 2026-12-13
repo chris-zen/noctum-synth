@@ -1,6 +1,8 @@
 //! Delay memory borrowed per call, and two ways to follow delay-time
 //! changes: a crossfade between read heads, or a glide of one read head.
 
+use synth_placement::audio_rate;
+
 use super::{CachedOnePole, smoothstep};
 
 /// Shortest delay a read may request, in samples.
@@ -58,6 +60,7 @@ impl<'a> DelayLine<'a> {
     }
 
     /// Reads `delay_samples` behind the write cursor, with linear interpolation.
+    #[audio_rate]
     pub fn read(&self, delay_samples: f32) -> f32 {
         let len = self.samples.len();
         let delay = delay_samples.clamp(MIN_DELAY_SAMPLES, self.max_delay());
@@ -150,6 +153,7 @@ pub struct DelayTimeCrossfade {
 impl DelayTimeCrossfade {
     /// Sets the wanted delay for this sample and returns the old delay, the
     /// new delay and the weight of the new one.
+    #[audio_rate]
     pub fn retarget(&mut self, target: f32, max_delay: f32, sample_rate: f32) -> (f32, f32, f32) {
         let target = target.clamp(MIN_DELAY_SAMPLES, max_delay.max(MIN_DELAY_SAMPLES));
         if !self.initialized {
@@ -200,6 +204,7 @@ pub struct DelayTimeGlide {
 impl DelayTimeGlide {
     /// Moves toward `target` for this sample and returns the delay to read.
     /// `corner_hz` is the corner of the smoothing.
+    #[audio_rate]
     pub fn retarget(
         &mut self,
         target: f32,

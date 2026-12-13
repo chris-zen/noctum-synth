@@ -1,3 +1,5 @@
+use synth_placement::audio_rate;
+
 use crate::math::vector::unrolled;
 use crate::{
     dsp::rng::voice_noise_words,
@@ -42,6 +44,7 @@ impl<const N: usize> WhiteNoise<N> {
     }
 
     /// Advances every element and returns uniform white noise in `[-1, 1)`.
+    #[audio_rate]
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         Vectorised::from_registers(unrolled(|register| {
             white_noise(&mut self.x1[register], &mut self.x2[register])

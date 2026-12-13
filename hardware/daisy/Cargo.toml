@@ -44,9 +44,27 @@ opt-level = 3
 [profile.release.package.synth-prophet]
 opt-level = 3
 
+# The audio code runs from ITCM, where its size matters less than on the cached
+# AXI SRAM: level 2 is as fast there as level 3 and about 45 KB smaller
+# (bench/2026-12-13-memory-layout/RESULTS.md).
+[profile.release.package.noctum-micro]
+opt-level = 2
+
 # Screen drawing and logging run outside the audio deadline, so these crates are
 # built for size to keep room in the boot window. Think twice before adding
 # `noctum-micro`: the engine's generic code is compiled inside it.
+[profile.release.package.embassy-stm32]
+opt-level = "z"
+
+[profile.release.package.embassy-sync]
+opt-level = "z"
+
+[profile.release.package.heapless]
+opt-level = "z"
+
+[profile.release.package.cortex-m]
+opt-level = "z"
+
 [profile.release.package.u8g2-fonts]
 opt-level = "z"
 

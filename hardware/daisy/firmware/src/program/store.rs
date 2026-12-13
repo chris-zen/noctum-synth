@@ -39,6 +39,11 @@ pub const PROGRAMS_ADDRESS: u32 = CATALOG_B_ADDRESS + SECTOR_SIZE as u32;
 pub const SLOT_STRIDE: usize = SECTOR_SIZE;
 pub const STORAGE_END: u32 = PROGRAMS_ADDRESS + (PATCH_BLOCK_COUNT * SECTOR_SIZE) as u32;
 
+/// Where a bootloader install keeps the code that runs from D2 SRAM, between
+/// the program storage and the factory bank.
+pub const D2_IMAGE_ADDRESS: u32 = 0x0050_0000;
+const D2_IMAGE_CAPACITY: u32 = 256 * 1024;
+
 const QSPI_SIZE_BYTES: u32 = 8 * 1024 * 1024;
 const FACTORY_BANK_SIZE: u32 = 512 * 2346;
 const FACTORY_BANK_SECTORS: u32 = FACTORY_BANK_SIZE.div_ceil(SECTOR_SIZE as u32);
@@ -51,6 +56,8 @@ const _: () = {
     assert!(PROGRAMS_ADDRESS % SECTOR_SIZE as u32 == 0);
     assert!(PATCH_RECORD_SIZE + BLOCK_HEADER_LEN <= SECTOR_SIZE);
     assert!(PATCH_BLOCK_COUNT < INVALID_BLOCK as usize);
+    assert!(STORAGE_END <= D2_IMAGE_ADDRESS);
+    assert!(D2_IMAGE_ADDRESS + D2_IMAGE_CAPACITY <= FACTORY_BANK_ADDRESS);
     assert!(STORAGE_END <= FACTORY_BANK_ADDRESS);
     assert!(STORAGE_END <= QSPI_SIZE_BYTES);
 };
