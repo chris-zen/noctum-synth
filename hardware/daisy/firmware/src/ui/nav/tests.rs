@@ -434,6 +434,30 @@ fn a_long_polyphonic_sequence_leaves_the_gated_tracks_in_range() {
 }
 
 #[test]
+fn the_gated_screens_follow_held_notes_without_the_transport() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut layer = LayerPatch::default();
+    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 0.0);
+    nav.sync(&snapshot(layer));
+    open(&mut nav, SEQUENCER);
+    let sounding = |step| Playback {
+        running: false,
+        recording: false,
+        step,
+    };
+
+    // The overview, then the first track.
+    for _ in 0..2 {
+        let stopped = pixels(&nav.frame(&mut Buffers::default()));
+        nav.set_playback(sounding(Some(5)));
+        assert_ne!(pixels(&nav.frame(&mut Buffers::default())), stopped);
+        nav.set_playback(sounding(None));
+        assert_eq!(pixels(&nav.frame(&mut Buffers::default())), stopped);
+        nav.handle(Input::Turn(1));
+    }
+}
+
+#[test]
 fn every_knob_turns_to_both_ends() {
     for tab in 0..PAGE_COUNT {
         for column in 0..COLUMNS {

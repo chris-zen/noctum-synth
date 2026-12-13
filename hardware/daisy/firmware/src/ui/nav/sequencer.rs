@@ -162,6 +162,7 @@ impl SequencerState {
                 columns: self.track_columns(track, [first, second, third, fourth]),
                 steps: self.steps(track),
                 position,
+                playing: self.gated_playing(),
                 length,
             };
         }
@@ -172,9 +173,8 @@ impl SequencerState {
         let division = choice(second, "Division", DIVISION, values);
         let kind = choice(third, "Type", TYPE, values);
         if is_gated(values) {
-            // While it runs, the overview follows the step sounding.
-            let playing = self.playback.step.filter(|_| self.playback.running);
-            let position = playing.map_or(position, usize::from).min(STEP_COUNT - 1);
+            // While notes play, the overview follows the step sounding.
+            let position = self.gated_playing().unwrap_or(position);
             let mode = list(
                 fourth,
                 "Mode",
@@ -212,6 +212,13 @@ impl SequencerState {
                 recording: self.playback.recording,
             }
         }
+    }
+
+    /// The gated step sounding. Held notes drive the gated tracks, so the
+    /// transport does not say whether they play.
+    fn gated_playing(&self) -> Option<usize> {
+        let step = self.playback.step.filter(|_| !self.playback.recording);
+        step.map(|step| usize::from(step).min(STEP_COUNT - 1))
     }
 
     fn turn_track(&mut self, track: usize, column: usize, detents: i8) -> Option<SequenceUpdate> {

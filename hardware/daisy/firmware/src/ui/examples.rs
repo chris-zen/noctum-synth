@@ -598,6 +598,7 @@ const fn track(
         columns,
         steps,
         position,
+        playing: None,
         length: 16,
     })
 }

@@ -42,7 +42,10 @@ pub enum Sequencer<'a> {
         track: usize,
         columns: [Column<'a>; COLUMNS],
         steps: [Step; STEP_COUNT],
+        /// The step being edited.
         position: usize,
+        /// The step sounding.
+        playing: Option<usize>,
         length: usize,
     },
     Polyphonic {
@@ -85,9 +88,10 @@ impl Sequencer<'_> {
                 track,
                 ref steps,
                 position,
+                playing,
                 length,
                 ..
-            } => draw_track(canvas, track, steps, position, length),
+            } => draw_track(canvas, track, steps, position, playing, length),
             Self::Polyphonic {
                 notes,
                 position,
@@ -282,6 +286,7 @@ fn draw_track<D>(
     track: usize,
     steps: &[Step; STEP_COUNT],
     position: usize,
+    playing: Option<usize>,
     length: usize,
 ) where
     D: DrawTarget<Color = Rgb565>,
@@ -290,7 +295,13 @@ fn draw_track<D>(
     for index in 0..STEP_COUNT {
         let x = 8 + index as i32 * 19;
         bars.draw(canvas, index, x);
-        let mark = if index == position { TEXT } else { DIM };
+        let mark = if playing == Some(index) {
+            ACCENT
+        } else if index == position {
+            TEXT
+        } else {
+            DIM
+        };
         canvas.fill(x, 208, 15, 2, mark);
     }
     let current = steps.get(position).copied();
