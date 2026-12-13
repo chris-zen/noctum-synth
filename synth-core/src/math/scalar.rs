@@ -114,7 +114,8 @@ impl F32 {
         }
     }
 
-    /// Rounds toward minus infinity. A Cortex-M7 build uses `VRINTM.F32`.
+    /// Rounds toward minus infinity, in hardware on 64-bit ARM (`FRINTM`) and
+    /// Cortex-M7 (`VRINTM.F32`).
     #[inline]
     pub fn floor(self) -> Self {
         #[cfg(fpv5_round)]
@@ -132,7 +133,22 @@ impl F32 {
             }
             Self(value)
         }
-        #[cfg(all(not(fpv5_round), feature = "fast-math"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            let value: f32;
+            // SAFETY: FRINTM is part of the base AArch64 floating-point set and
+            // reads and writes FPU registers only.
+            unsafe {
+                core::arch::asm!(
+                    "frintm {value:s}, {input:s}",
+                    value = lateout(vreg) value,
+                    input = in(vreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(all(not(any(fpv5_round, target_arch = "aarch64")), feature = "fast-math"))]
         {
             Self(if self.0 == 0.0 || !self.0.is_finite() {
                 self.0
@@ -140,14 +156,17 @@ impl F32 {
                 ::micromath::F32Ext::floor(self.0)
             })
         }
-        #[cfg(all(not(fpv5_round), not(feature = "fast-math")))]
+        #[cfg(all(
+            not(any(fpv5_round, target_arch = "aarch64")),
+            not(feature = "fast-math")
+        ))]
         {
             Self(libm::floorf(self.0))
         }
     }
 
-    /// Rounds to the nearest integer, halfway cases away from zero. A
-    /// Cortex-M7 build uses `VRINTA.F32`.
+    /// Rounds to the nearest integer, halfway cases away from zero, in hardware
+    /// on 64-bit ARM (`FRINTA`) and Cortex-M7 (`VRINTA.F32`).
     #[inline]
     pub fn round(self) -> Self {
         #[cfg(fpv5_round)]
@@ -164,11 +183,29 @@ impl F32 {
             }
             Self(value)
         }
-        #[cfg(all(not(fpv5_round), feature = "fast-math"))]
+        #[cfg(target_arch = "aarch64")]
+        {
+            let value: f32;
+            // SAFETY: FRINTA is part of the base AArch64 floating-point set and
+            // reads and writes FPU registers only.
+            unsafe {
+                core::arch::asm!(
+                    "frinta {value:s}, {input:s}",
+                    value = lateout(vreg) value,
+                    input = in(vreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(all(not(any(fpv5_round, target_arch = "aarch64")), feature = "fast-math"))]
         {
             Self(::micromath::F32Ext::round(self.0))
         }
-        #[cfg(all(not(fpv5_round), not(feature = "fast-math")))]
+        #[cfg(all(
+            not(any(fpv5_round, target_arch = "aarch64")),
+            not(feature = "fast-math")
+        ))]
         {
             Self(libm::roundf(self.0))
         }
@@ -370,6 +407,38 @@ mod tests {
         assert_eq!(F32(core::f32::consts::PI).floor().0, 3.0);
         assert_eq!(F32(3.7).round().0, 4.0);
         assert_eq!(F32(-3.7).round().0, -4.0);
+    }
+
+    #[test]
+    fn floor_and_round_match_libm_at_the_edges() {
+        let edges = [
+            0.0,
+            -0.0,
+            0.5,
+            -0.5,
+            2.5,
+            -2.5,
+            0.499_999_97,
+            -0.499_999_97,
+            8_388_607.5,
+            -3.0e9,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for value in edges {
+            assert_eq!(
+                F32(value).floor().0.to_bits(),
+                libm::floorf(value).to_bits(),
+                "floor({value})"
+            );
+            #[cfg(any(target_arch = "aarch64", not(feature = "fast-math")))]
+            assert_eq!(
+                F32(value).round().0.to_bits(),
+                libm::roundf(value).to_bits(),
+                "round({value})"
+            );
+        }
+        assert!(F32(f32::NAN).floor().0.is_nan());
     }
 
     #[test]
