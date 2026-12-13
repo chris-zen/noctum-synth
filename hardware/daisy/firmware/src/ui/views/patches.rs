@@ -5,10 +5,10 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 use crate::ui::{
     draw::{
         canvas::{Align, Canvas, Font},
-        theme::{ACCENT, BACKGROUND, DIM, LABEL, ON, TEXT},
+        theme::{ACCENT, BACKGROUND, LABEL, ON, TEXT},
     },
     widgets::{
-        chrome::{bottom_rule, header},
+        chrome::{bottom_rule, header, scrollbar},
         switch::chip,
     },
 };
@@ -54,10 +54,7 @@ impl Patches<'_> {
             row.draw(canvas, y, top + n == self.cursor);
         }
 
-        let scrolled = self.total.saturating_sub(VISIBLE_ROWS).max(1);
-        let thumb = (2 * top * 154 + scrolled) / (2 * scrolled);
-        canvas.fill(316, 41, 2, 170, DIM);
-        canvas.fill(316, 41 + thumb as i32, 2, 16, ACCENT);
+        scrollbar(canvas, top, self.total, VISIBLE_ROWS);
 
         bottom_rule(canvas);
         match self.bank {

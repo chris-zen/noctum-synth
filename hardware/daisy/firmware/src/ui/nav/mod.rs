@@ -10,6 +10,7 @@ mod effects;
 mod format;
 mod input;
 mod layers;
+mod modulation;
 pub(crate) mod names;
 mod pages;
 mod parameters;
@@ -30,6 +31,7 @@ use crate::ui::{
     nav::{
         column::Cell,
         layers::LayerSetup,
+        modulation::{Amounts, ModRoutes, NO_ROUTES, RouteRows},
         parameters::{ParameterPages, stepped},
         patches::{NO_ROWS, PatchBrowser, Rows},
         sequencer::SequencerState,
@@ -69,25 +71,26 @@ pub enum ViewId {
     Layers,
     #[default]
     Parameters,
+    Modulation,
     Sequencer,
 }
 
 impl ViewId {
     /// The views of the menu, in order. Layers needs two layers.
     fn all(layers: usize) -> &'static [Self] {
-        use ViewId::{Layers, Parameters, Patches, Sequencer};
+        use ViewId::{Layers, Modulation, Parameters, Patches, Sequencer};
         if layers > 1 {
-            &[Patches, Layers, Parameters, Sequencer]
+            &[Patches, Layers, Parameters, Modulation, Sequencer]
         } else {
-            &[Patches, Parameters, Sequencer]
+            &[Patches, Parameters, Modulation, Sequencer]
         }
     }
 
     fn names(layers: usize) -> &'static [&'static str] {
         if layers > 1 {
-            &["Patches", "Layers", "Parameters", "Sequencer"]
+            &["Patches", "Layers", "Parameters", "Mod Matrix", "Sequencer"]
         } else {
-            &["Patches", "Parameters", "Sequencer"]
+            &["Patches", "Parameters", "Mod Matrix", "Sequencer"]
         }
     }
 }
@@ -96,6 +99,8 @@ impl ViewId {
 pub struct Buffers<'a> {
     cells: [Cell; COLUMNS],
     rows: Rows<'a>,
+    routes: RouteRows<'a>,
+    amounts: Amounts,
 }
 
 impl Default for Buffers<'_> {
@@ -103,6 +108,8 @@ impl Default for Buffers<'_> {
         Self {
             cells: Default::default(),
             rows: NO_ROWS,
+            routes: NO_ROUTES,
+            amounts: Default::default(),
         }
     }
 }
@@ -127,6 +134,7 @@ pub struct Nav {
     patches: PatchBrowser,
     layers: LayerSetup,
     parameters: ParameterPages,
+    modulation: ModRoutes,
     sequencer: SequencerState,
     actions: Deque<Action, ACTIONS>,
 }
@@ -145,6 +153,7 @@ impl Nav {
             patches: PatchBrowser::default(),
             layers: LayerSetup::new(),
             parameters: ParameterPages::default(),
+            modulation: ModRoutes::default(),
             sequencer: SequencerState::new(),
             actions: Deque::new(),
         }
@@ -155,6 +164,7 @@ impl Nav {
         self.values.load(&snapshot.layer);
         self.layers
             .sync(snapshot.mode, snapshot.edit_layer, snapshot.split_point);
+        self.modulation.sync(&snapshot.layer.mod_matrix);
         self.sequencer.sync(&snapshot.layer.sequence);
     }
 
@@ -249,13 +259,18 @@ impl Nav {
         match self.view {
             ViewId::Parameters => self.parameters.tab(),
             ViewId::Sequencer => self.sequencer.tab(&self.values),
-            ViewId::Patches | ViewId::Layers => 0,
+            ViewId::Patches | ViewId::Layers | ViewId::Modulation => 0,
         }
     }
 
     /// The screen below the status bar, with its words in `buffers`.
     pub fn frame<'a>(&'a self, buffers: &'a mut Buffers<'a>) -> Frame<'a> {
-        let Buffers { cells, rows } = buffers;
+        let Buffers {
+            cells,
+            rows,
+            routes,
+            amounts,
+        } = buffers;
         let view = match self.view {
             ViewId::Patches => View::Patches(self.patches.view(rows)),
             ViewId::Layers => View::Layers(self.layers.view()),
@@ -264,6 +279,7 @@ impl Nav {
                 self.voices_per_layer(),
                 cells,
             )),
+            ViewId::Modulation => View::Modulation(self.modulation.view(routes, amounts)),
             ViewId::Sequencer => View::Sequencer(self.sequencer.view(&self.values, cells)),
         };
         let menu = self.menu.map(|selected| Menu {
@@ -291,6 +307,7 @@ impl Nav {
             ViewId::Layers => return false,
             ViewId::Parameters if pushed => self.parameters.turn_section(detents),
             ViewId::Parameters => self.parameters.turn_tab(detents),
+            ViewId::Modulation => self.modulation.turn_cursor(detents),
             ViewId::Sequencer => self.sequencer.turn_tab(detents, &self.values),
         }
         true
@@ -338,6 +355,11 @@ impl Nav {
                 self.parameters
                     .turn(column, detents, &mut self.values, voices);
             }
+            ViewId::Modulation => {
+                if let Some(command) = self.modulation.turn(column, detents) {
+                    self.act(Action::Control(command));
+                }
+            }
             ViewId::Sequencer => {
                 if let Some(command) = self.sequencer.turn(column, detents, &mut self.values) {
                     self.act(Action::Control(command));
@@ -355,6 +377,11 @@ impl Nav {
         match self.view {
             ViewId::Patches | ViewId::Layers => return false,
             ViewId::Parameters => self.parameters.push(column, &mut self.values),
+            ViewId::Modulation => {
+                if let Some(command) = self.modulation.push(column) {
+                    self.act(Action::Control(command));
+                }
+            }
             ViewId::Sequencer => {
                 if let Some(command) = self.sequencer.push(column, &self.values) {
                     self.act(Action::Control(command));

@@ -6,8 +6,8 @@ use crate::ui::{
     SCREEN_HEIGHT, SCREEN_WIDTH,
     draw::{canvas::Canvas, theme::BACKGROUND},
     views::{
-        layers::Layers, menu::Menu, parameters::Parameters, patches::Patches, sequencer::Sequencer,
-        status_bar::STATUS_BAR_HEIGHT,
+        layers::Layers, menu::Menu, modulation::Modulation, parameters::Parameters,
+        patches::Patches, sequencer::Sequencer, status_bar::STATUS_BAR_HEIGHT,
     },
 };
 
@@ -39,6 +39,7 @@ impl Frame<'_> {
             View::Patches(patches) => patches.draw(&mut canvas),
             View::Layers(layers) => layers.draw(&mut canvas),
             View::Parameters(parameters) => parameters.draw(&mut canvas),
+            View::Modulation(modulation) => modulation.draw(&mut canvas),
             View::Sequencer(sequencer) => sequencer.draw(&mut canvas),
         }
         if let Some(menu) = &self.menu {
@@ -53,6 +54,7 @@ pub enum View<'a> {
     Patches(Patches<'a>),
     Layers(Layers),
     Parameters(Parameters<'a>),
+    Modulation(Modulation<'a>),
     Sequencer(Sequencer<'a>),
 }
 

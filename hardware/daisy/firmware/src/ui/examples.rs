@@ -7,6 +7,7 @@ use crate::ui::{
         frame::{Frame, View},
         layers::{LayerMode, LayerSide, Layers},
         menu::Menu,
+        modulation::{Modulation, RouteRow},
         parameters::{Graph, Parameters},
         patches::{PatchRow, Patches},
         sequencer::{Lane, STEP_COUNT, Sequencer, Step},
@@ -23,7 +24,7 @@ pub struct Example {
     pub frame: Frame<'static>,
 }
 
-pub static EXAMPLES: [Example; 20] = [
+pub static EXAMPLES: [Example; 21] = [
     example(
         "patches",
         View::Patches(Patches {
@@ -291,12 +292,21 @@ pub static EXAMPLES: [Example; 20] = [
             recording: false,
         }),
     ),
+    example(
+        "mod-matrix",
+        View::Modulation(Modulation {
+            rows: &ROUTE_ROWS,
+            top: 0,
+            cursor: 1,
+            total: 13,
+        }),
+    ),
     Example {
         name: "view-menu",
         frame: Frame {
             view: page(0, OSC1, OSC1_TOGGLES, Some(OSC1_GRAPH)),
             menu: Some(Menu {
-                items: &["Patches", "Layers", "Parameters", "Sequencer"],
+                items: &["Patches", "Layers", "Parameters", "Mod Matrix", "Sequencer"],
                 selected: 2,
             }),
         },
@@ -348,6 +358,19 @@ const PATCH_ROWS: [PatchRow<'static>; 10] = [
     patch(8, "Slow Strings", false),
     patch(9, "Init Patch", false),
     patch(10, "Wobble", false),
+];
+
+const ROUTE_ROWS: [RouteRow<'static>; 10] = [
+    route(Some(1), "LFO 1", DESTINATIONS[10], 0.64, "+64 %", true),
+    route(Some(2), "Env 3", DESTINATIONS[1], -0.12, "-12 %", true),
+    route(Some(3), "Off", DESTINATIONS[0], 0.0, "0 %", false),
+    route(Some(4), "Exp Pedal", DESTINATIONS[40], 1.0, "+100 %", true),
+    route(Some(5), "Note Num", DESTINATIONS[9], -1.0, "-100 %", false),
+    route(Some(6), "Off", DESTINATIONS[0], 0.0, "0 %", false),
+    route(Some(7), "Off", DESTINATIONS[0], 0.0, "0 %", false),
+    route(Some(8), "Off", DESTINATIONS[0], 0.0, "0 %", false),
+    route(None, "Mod Wheel", DESTINATIONS[20], 0.5, "+50 %", true),
+    route(None, "Pressure", DESTINATIONS[0], 0.0, "0 %", false),
 ];
 
 const VOICES: [&str; 7] = [
@@ -527,6 +550,24 @@ const fn lfo_toggles(synced: bool) -> [Option<Toggle<'static>>; COLUMNS] {
         None,
         None,
     ]
+}
+
+const fn route(
+    number: Option<u8>,
+    source: &'static str,
+    destination: &'static str,
+    amount: f32,
+    text: &'static str,
+    enabled: bool,
+) -> RouteRow<'static> {
+    RouteRow {
+        number,
+        source,
+        destination,
+        amount,
+        text,
+        enabled,
+    }
 }
 
 const fn patch(program: u8, name: &'static str, loaded: bool) -> PatchRow<'static> {

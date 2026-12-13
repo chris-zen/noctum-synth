@@ -68,6 +68,9 @@ fn uses_edit_target(command: &ControlMessage) -> bool {
         ControlMessage::SetParam {
             target: LayerTarget::Edit,
             ..
+        } | ControlMessage::SetModulation {
+            target: LayerTarget::Edit,
+            ..
         } | ControlMessage::SetModulationParam {
             target: LayerTarget::Edit,
             ..
@@ -84,6 +87,15 @@ fn replacement_preserves_edit_order(
     incoming: &ControlMessage,
 ) -> bool {
     let later = queue.iter().skip(existing_index + 1);
+    // A field must not move ahead of a write of its whole route, which would
+    // then undo it.
+    if let ControlMessage::SetModulationParam { route, .. } = incoming
+        && queue.iter().skip(existing_index + 1).any(|command| {
+            matches!(command, ControlMessage::SetModulation { route: whole, .. } if whole == route)
+        })
+    {
+        return false;
+    }
     if uses_edit_target(incoming) {
         !later
             .into_iter()
@@ -369,6 +381,65 @@ mod tests {
             queue.try_receive(),
             Ok(ControlMessage::SetEditLayer(LayerId::A))
         ));
+    }
+
+    #[test]
+    fn a_route_write_keeps_its_place_between_field_updates_and_layer_changes() {
+        let queue = ControlQueue::new();
+        let route = ModRoute::Free(0);
+        let amount = |amount| ControlMessage::SetModulationParam {
+            target: LayerTarget::Edit,
+            route,
+            parameter: ModulationParam::Amount(amount),
+        };
+        let clear = || ControlMessage::SetModulation {
+            target: LayerTarget::Edit,
+            route,
+            enabled: false,
+            source: ModSource::Off,
+            destination: ModDestination::Off,
+            amount: 0.0,
+        };
+        for command in [
+            amount(0.1),
+            clear(),
+            // Must not replace the first: the clear would undo it.
+            amount(0.2),
+            ControlMessage::SetEditLayer(LayerId::B),
+            ControlMessage::SetEditLayer(LayerId::A),
+        ] {
+            assert!(queue.try_send(command).is_ok());
+        }
+
+        let mut received = std::vec::Vec::new();
+        while let Ok(command) = queue.try_receive() {
+            received.push(command);
+        }
+        assert!(matches!(
+            received[..],
+            [
+                ControlMessage::SetModulationParam {
+                    parameter: ModulationParam::Amount(0.1),
+                    ..
+                },
+                ControlMessage::SetModulation { .. },
+                ControlMessage::SetModulationParam {
+                    parameter: ModulationParam::Amount(0.2),
+                    ..
+                },
+                ControlMessage::SetEditLayer(LayerId::A),
+            ]
+        ));
+
+        for command in [
+            ControlMessage::SetEditLayer(LayerId::B),
+            clear(),
+            // Must not replace the first: the clear is for layer B.
+            ControlMessage::SetEditLayer(LayerId::A),
+        ] {
+            assert!(queue.try_send(command).is_ok());
+        }
+        assert_eq!(queue.free(), CONTROL_QUEUE_CAPACITY - 3);
     }
 
     #[test]
