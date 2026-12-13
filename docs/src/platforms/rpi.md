@@ -33,10 +33,10 @@ Pi 3). Prod images run the synth service only.
 From `hardware/rpi/`:
 
 ```sh
-make PLATFORM=zero2-dev
+make zero2-dev
 ```
 
-Output: `images/zero2-dev/sdcard.img` (flash with `make flash PLATFORM=zero2-dev`).
+Output: `images/zero2-dev/sdcard.img` (flash with `make flash PLATFORM=zero2-dev DEVICE=/dev/rdiskN`).
 
 ## Deploy and benches
 
