@@ -4,7 +4,7 @@ use embassy_daisy::usb::{
     Builder, Config, EndpointError,
     midi::{Decoder, MessageHandler, MidiClass, MidiEventHandler, MidiEventPacket},
 };
-use embassy_executor::InterruptExecutor;
+use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_stm32::interrupt;
 
 use synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN;
@@ -53,8 +53,9 @@ pub fn spawn(
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
     ui: &'static UiStatus,
-) -> Result<(), embassy_executor::SpawnError> {
-    EXECUTOR.start(interrupt::I2C4_ER).spawn(run_task(
+) -> Result<SendSpawner, embassy_executor::SpawnError> {
+    let spawner = EXECUTOR.start(interrupt::I2C4_ER);
+    spawner.spawn(run_task(
         resources,
         controls,
         performance,
@@ -65,7 +66,7 @@ pub fn spawn(
         audio_buffer,
         ui,
     )?);
-    Ok(())
+    Ok(spawner)
 }
 
 #[embassy_executor::task]

@@ -127,7 +127,8 @@ mod tests {
         vector::{ArrayReg, FloatRegister, Register, Vectorised},
     };
 
-    const LEN: usize = 16;
+    /// Whole registers at every width: 3 lanes do not divide 16.
+    const LEN: usize = if cfg!(feature = "wide-3") { 12 } else { 16 };
     const REGISTERS: usize = LEN / WideF32::LANES;
 
     type Wide = Vectorised<WideF32, REGISTERS>;
@@ -243,7 +244,7 @@ mod tests {
     #[test]
     fn reduce_add_sums_every_element() {
         let v = Wide::from_fn(|i| i as f32 + 1.0);
-        assert_eq!(v.reduce_add(), 136.0);
+        assert_eq!(v.reduce_add(), (LEN * (LEN + 1) / 2) as f32);
     }
 
     #[test]
@@ -329,7 +330,7 @@ mod tests {
     #[test]
     fn reduce_mean_matches_the_register_mean_for_a_single_register() {
         let v = Wide::from_fn(|i| i as f32 + 1.0);
-        assert_eq!(v.reduce_mean(), 8.5);
+        assert_eq!(v.reduce_mean(), (LEN + 1) as f32 / 2.0);
         let one = Vectorised::<WideF32, 1>::from_fn(|i| i as f32 + 1.0);
         assert_eq!(one.reduce_mean(), one.registers()[0].reduce_mean(),);
     }

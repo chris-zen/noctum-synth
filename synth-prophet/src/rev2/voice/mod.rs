@@ -23,9 +23,9 @@ mod source;
 pub use shaper_stage::{ShaperControls, ShaperStage};
 
 use core::ops::{Deref, DerefMut};
+use synth_placement::{audio_rate, control_rate};
 
 use synth_core::{
-    VOICE_COUNT,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType, LfoWaveform,
         parameter_smoother::WideParameterSmoother,
@@ -99,7 +99,7 @@ fn effective_matrix_amounts(
 /// Sequential documents a deterministic alternating pattern whose voices move
 /// progressively toward center. These coefficients are isolated so measured
 /// hardware values can replace the estimate without changing pan semantics.
-pub const REV2_VOICE_PAN_POSITIONS: [f32; VOICE_COUNT] = [
+pub const REV2_VOICE_PAN_POSITIONS: [f32; 16] = [
     1.0, -1.0, 0.875, -0.875, 0.75, -0.75, 0.625, -0.625, 0.5, -0.5, 0.375, -0.375, 0.25, -0.25,
     0.125, -0.125,
 ];
@@ -260,6 +260,7 @@ impl VoiceBlock {
         self.stage.set_poles(patch.filter.poles);
     }
 
+    #[audio_rate]
     fn process_stage(&mut self, osc: &SourceOutput, ctx: &mut RenderContext<'_>) -> (f32, f32) {
         synth_core::profiler_begin!(ctx, RenderStage::Filter);
         let stereo = self.stage.process(osc, self.driver.shaper_drive());
@@ -621,6 +622,7 @@ impl VoiceDriver {
     /// Evaluates envelopes, LFOs, and modulation routing, then resolves the shaper controls.
     ///
     /// Runs once per control tick; [`VoiceBlock::render`] holds the result between ticks.
+    #[control_rate]
     pub fn update_control(
         &mut self,
         performance: PerformanceModulation,
@@ -769,6 +771,7 @@ impl VoiceDriver {
         osc
     }
 
+    #[audio_rate]
     fn evaluate_lfo_control_routes(
         &self,
         modulation: &PatchModulation,
@@ -828,6 +831,7 @@ impl VoiceDriver {
         (param, matrix_amounts)
     }
 
+    #[audio_rate]
     fn apply_param_modulation(&mut self, param: &ParamModulation) {
         let resolved = param.resolve(&self.param_bases);
         self.apply_resolved_params(&resolved);
@@ -882,6 +886,7 @@ impl VoiceDriver {
         self.applied_params = *resolved;
     }
 
+    #[audio_rate]
     fn advance_lfos(&mut self, lfo_control: LfoControlModulation, modulation: &PatchModulation) {
         let plan = modulation.plan();
         let tempo_bpm = self.tempo_bpm;

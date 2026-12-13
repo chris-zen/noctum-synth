@@ -274,11 +274,17 @@ fn configure_memory_attributes(mpu: &mut MPU, scb: &mut SCB, cpuid: &mut CPUID) 
         mpu.rbar.write(BASE_ADDRESS as u32);
         mpu.rasr
             .write(XN | FULL_ACCESS | CACHEABLE | BUFFERABLE | (25 << 1) | ENABLE);
-        // Region 1: complete D2 window, normal non-cacheable DMA memory.
+        // Region 1: the D2 window, cacheable so that code can run from it.
         mpu.rnr.write(1);
         mpu.rbar.write(0x3000_0000);
         mpu.rasr
-            .write(XN | FULL_ACCESS | SHAREABLE | NORMAL_NON_CACHEABLE | (18 << 1) | ENABLE);
+            .write(FULL_ACCESS | CACHEABLE | BUFFERABLE | (18 << 1) | ENABLE);
+        // Region 2, over region 1: the first 32 KiB of D2, normal non-cacheable
+        // DMA memory.
+        mpu.rnr.write(2);
+        mpu.rbar.write(0x3000_0000);
+        mpu.rasr
+            .write(XN | FULL_ACCESS | SHAREABLE | NORMAL_NON_CACHEABLE | (14 << 1) | ENABLE);
         mpu.ctrl.write(PRIVDEFENA | ENABLE);
         scb.shcsr.modify(|v| v | (1 << 16));
     }

@@ -1,5 +1,7 @@
 //! Feedback delays whose delay time crossfades or glides to new values.
 
+use synth_placement::audio_rate;
+
 use crate::dsp::effects::{
     DelayLine, DelayLineState, DelayTimeCrossfade, DelayTimeGlide, split_stereo,
 };
@@ -18,6 +20,7 @@ impl MonoFeedbackDelay {
     /// Processes one frame. `delay_samples` is clamped to the memory, and
     /// `feedback` is the gain of each repeat. Returns `None`, so the caller
     /// bypasses the effect, when `buffer` is too short.
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,
@@ -80,6 +83,7 @@ impl StereoFeedbackDelay {
     /// Processes one frame, using each half of `buffer` for one channel.
     /// Returns `None`, so the caller bypasses the effect, when `buffer` is
     /// too short.
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

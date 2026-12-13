@@ -1,5 +1,7 @@
 //! Ring modulation by a sine carrier.
 
+use synth_placement::audio_rate;
+
 use super::{advance_phase, sine};
 
 /// Multiplies both channels by a free-running sine carrier.
@@ -10,6 +12,7 @@ pub struct RingModulator {
 
 impl RingModulator {
     /// Processes one frame with the carrier at `frequency_hz`.
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

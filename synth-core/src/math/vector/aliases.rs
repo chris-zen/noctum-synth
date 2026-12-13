@@ -14,7 +14,9 @@ pub type F32Rows<T, const N: usize> = RowsOf<T, { <F32Reg as Register>::LANES },
 /// support changes only this alias.
 pub type I16Reg = ArrayReg<i16, 2>;
 
-/// 16 logical `f32` elements: 16, 4 or 2 registers for 1, 4 or 8 lanes.
+/// 16 logical `f32` elements: 16, 8, 4 or 2 registers for 1, 2, 4 or 8 lanes.
+/// Three lanes do not divide 16.
+#[cfg(not(feature = "wide-3"))]
 pub type F32x16 = Vectorised<F32Reg, { regs_for(16, <F32Reg as Register>::LANES) }>;
 
 /// 16 logical `i16` elements.
@@ -22,10 +24,9 @@ pub type I16x16 = Vectorised<I16Reg, { regs_for(16, <I16Reg as Register>::LANES)
 
 // Evaluated when the crate is built, so a target whose register width cannot
 // hold an alias fails here rather than at some later use.
-const _: () = {
-    assert!(F32x16::LEN == 16);
-    assert!(I16x16::LEN == 16);
-};
+#[cfg(not(feature = "wide-3"))]
+const _: () = assert!(F32x16::LEN == 16);
+const _: () = assert!(I16x16::LEN == 16);
 
 /// Number of registers of `lanes` lanes that hold `logical` elements.
 ///
@@ -66,13 +67,13 @@ pub const fn regs_for(logical: usize, lanes: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(feature = "wide-3"))]
+    use crate::math::vector::F32x16;
     use crate::{
         BLOCK_REGISTERS, VOICE_COUNT, VOICE_PACKS,
         math::{
             WideF32,
-            vector::{
-                ArrayReg, F32Reg, F32x16, I16Reg, I16x16, Register, Vectorised, aliases::regs_for,
-            },
+            vector::{ArrayReg, F32Reg, I16Reg, I16x16, Register, Vectorised, aliases::regs_for},
         },
     };
 
@@ -98,6 +99,7 @@ mod tests {
         regs_for(16, 0);
     }
 
+    #[cfg(not(feature = "wide-3"))]
     #[test]
     fn aliases_hold_the_requested_number_of_elements() {
         assert_eq!(F32x16::LEN, 16);
@@ -106,6 +108,7 @@ mod tests {
         assert_eq!(I16x16::REGISTERS * <I16Reg as Register>::LANES, 16);
     }
 
+    #[cfg(not(feature = "wide-3"))]
     #[test]
     fn f32_alias_follows_the_compiled_simd_width() {
         assert_eq!(<F32Reg as Register>::LANES, WideF32::LANES);
@@ -115,10 +118,10 @@ mod tests {
 
     #[test]
     fn f32_alias_register_count_is_the_voice_pool_register_count() {
-        assert_eq!(VOICE_COUNT, 16);
-        assert_eq!(F32x16::REGISTERS, VOICE_PACKS * BLOCK_REGISTERS);
+        assert_eq!(VOICE_COUNT, VOICE_PACKS * WideF32::LANES * BLOCK_REGISTERS);
     }
 
+    #[cfg(not(feature = "wide-3"))]
     #[test]
     fn aliases_behave_like_vectorised_values() {
         let f = F32x16::from_fn(|i| i as f32);

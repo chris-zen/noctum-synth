@@ -41,6 +41,10 @@ use u8g2_fonts::{
     types::{FontColor, HorizontalAlignment, VerticalPosition},
 };
 use {defmt_rtt as _, panic_probe as _};
+// This program cannot link the library, which binds the same interrupts, and
+// so takes the start-up code from it: parts of what it calls are in ITCM and D2.
+#[path = "../start_up.rs"]
+mod start_up;
 
 use embassy_daisy::Board;
 

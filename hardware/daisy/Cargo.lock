@@ -948,7 +948,6 @@ dependencies = [
  "panic-probe",
  "static_cell",
  "synth-core",
- "synth-micro-ui",
  "synth-prophet",
  "tools-micro",
  "u8g2-fonts",
@@ -1289,16 +1288,13 @@ dependencies = [
  "micromath",
  "rand_core 0.10.1",
  "rand_pcg",
+ "synth-placement",
  "wide",
 ]
 
 [[package]]
-name = "synth-micro-ui"
+name = "synth-placement"
 version = "0.1.0"
-dependencies = [
- "embedded-graphics",
- "u8g2-fonts",
-]
 
 [[package]]
 name = "synth-prophet"
@@ -1307,6 +1303,7 @@ dependencies = [
  "heapless",
  "libm",
  "synth-core",
+ "synth-placement",
 ]
 
 [[package]]

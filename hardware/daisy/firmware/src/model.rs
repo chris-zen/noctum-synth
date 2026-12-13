@@ -33,33 +33,12 @@ pub const FILTER_TYPE: FilterType = FilterType::StateVariable;
 #[cfg(feature = "filter-pass-through")]
 pub const FILTER_TYPE: FilterType = FilterType::PassThrough;
 
-#[cfg(any(
-    all(feature = "voice-packs-2", feature = "voice-packs-3"),
-    all(feature = "voice-packs-2", feature = "voice-packs-6"),
-    all(feature = "voice-packs-3", feature = "voice-packs-6")
-))]
-compile_error!(
-    "enable at most one voice-packs feature: voice-packs-2, voice-packs-3 or voice-packs-6"
-);
-
-/// Voice blocks in the engine (`SynthEngineWithMemory`'s `PACKS`). With
-/// `voice-block-1` each block is one voice, so this is the polyphony.
-/// `voice-packs-6` is the Micro 6 study (plans/micro-6/RESULTS.md).
-#[cfg(feature = "voice-packs-6")]
-pub const VOICE_PACKS: usize = 6;
-#[cfg(feature = "voice-packs-3")]
-pub const VOICE_PACKS: usize = 3;
-#[cfg(feature = "voice-packs-2")]
-pub const VOICE_PACKS: usize = 2;
-#[cfg(not(any(
-    feature = "voice-packs-2",
-    feature = "voice-packs-3",
-    feature = "voice-packs-6"
-)))]
-pub const VOICE_PACKS: usize = 1;
+/// Voice blocks in the engine (`SynthEngineWithMemory`'s `PACKS`) and the
+/// polyphony, both set by the `voice-block-*` and `voice-packs-*` features.
+pub use synth_core::{VOICE_COUNT, VOICE_PACKS};
 
 /// The instrument this build is, named after its voice count.
-pub const NAME: &str = match synth_core::VOICES_PER_BLOCK * VOICE_PACKS {
+pub const NAME: &str = match VOICE_COUNT {
     1 => "Micro 1",
     3 => "Micro 3",
     4 => "Micro 4",
@@ -70,17 +49,15 @@ pub const NAME: &str = match synth_core::VOICES_PER_BLOCK * VOICE_PACKS {
 /// Whether a live topology change takes two silent blocks. With six packs the
 /// pool reset and the program no longer fit one block together
 /// (plans/micro-6/RESULTS.md).
-pub const STAGED_TOPOLOGY_COMMIT: bool = cfg!(feature = "voice-packs-6");
-
-#[cfg(all(
-    feature = "layers-2",
-    not(any(feature = "voice-packs-6", feature = "voice-packs-2"))
-))]
-compile_error!("`layers-2` needs an even number of voice packs");
+pub const STAGED_TOPOLOGY_COMMIT: bool = VOICE_COUNT == 6;
 
 /// Layer engines. Two (`layers-2`) play Stack and Split programs with half the
-/// packs and an effect each, so it needs an even number of packs (Micro 6).
+/// blocks and an effect each, so it needs an even number of blocks.
 pub const LAYERS: usize = if cfg!(feature = "layers-2") { 2 } else { 1 };
+const _: () = assert!(
+    LAYERS == 1 || VOICE_PACKS.is_multiple_of(2),
+    "`layers-2` needs an even number of voice blocks"
+);
 
 pub const FILTER_OVERSAMPLING: FilterOversampling = FilterOversampling::Off;
 
@@ -122,24 +99,18 @@ pub const REVERB: ReverbAlgorithm = if cfg!(feature = "reverb-fdn4") {
 /// 25 % of the block budget on the worst factory program (profiling build,
 /// bench/2026-12-09-micro-review): Micro 4 peaks at 105 % at 2, 83 % at 4 and
 /// 72 % at 8; Micro 1 at 81 % at 2.
-/// Micro 4: 24 kHz DSP, so a 3 kHz control rate.
-#[cfg(all(feature = "downsampling", not(feature = "voice-packs-6")))]
-pub const CONTROL_DIVISOR: u32 = 8;
-/// Micro 6 study: six scalar voices at 24 kHz DSP on the fast oscillator, a
-/// 1.5 kHz control rate (plans/micro-6/RESULTS.md).
-#[cfg(all(feature = "downsampling", feature = "voice-packs-6"))]
-pub const CONTROL_DIVISOR: u32 = 16;
-/// Micro 3: 32 kHz DSP (3:2 to 48 kHz), fast oscillator, so a 2.67 kHz
-/// control rate. The smallest divisor under 75 % on the worst factory program:
-/// 95 % at 4, 79 % at 8, 77 % at 10, 71 % at 12 and 16
-/// (plans/micro-3/RESULTS.md).
-#[cfg(all(feature = "downsampling-3-2", feature = "voice-packs-3"))]
-pub const CONTROL_DIVISOR: u32 = 12;
-/// Micro 4 at 32 kHz DSP (3:2 to 48 kHz), fast oscillator: 1 kHz control.
-/// The smallest divisor under 75 % on the worst factory program: 79 % at 16,
-/// 75.6 % at 24, 74 % at 32 (bench/2026-12-09-micro-4-32k/RESULTS.md).
-#[cfg(all(feature = "downsampling-3-2", not(feature = "voice-packs-3")))]
-pub const CONTROL_DIVISOR: u32 = 32;
+/// Micro 4: 24 kHz DSP, so a 3 kHz control rate. Micro 6 study: six voices at
+/// 24 kHz DSP on the fast oscillator, a 1.5 kHz control rate
+/// (plans/micro-6/RESULTS.md).
+#[cfg(feature = "downsampling")]
+pub const CONTROL_DIVISOR: u32 = if VOICE_COUNT == 6 { 16 } else { 8 };
+/// At 32 kHz DSP (3:2 to 48 kHz) on the fast oscillator, the smallest divisor
+/// under 75 % on the worst factory program. Micro 3: a 2.67 kHz control rate
+/// (95 % at 4, 79 % at 8, 77 % at 10, 71 % at 12 and 16,
+/// plans/micro-3/RESULTS.md). Micro 4: 1 kHz (79 % at 16, 75.6 % at 24, 74 % at
+/// 32, bench/2026-12-09-micro-4-32k/RESULTS.md).
+#[cfg(feature = "downsampling-3-2")]
+pub const CONTROL_DIVISOR: u32 = if VOICE_COUNT == 3 { 12 } else { 32 };
 /// Micro 4 at 36 kHz DSP (4:3 to 48 kHz): no divisor fits the budget (80 % at
 /// 32 and 64 on the fast oscillator); kept for comparison only.
 #[cfg(feature = "downsampling-4-3")]
@@ -152,8 +123,14 @@ pub const CONTROL_DIVISOR: u32 = 32;
 )))]
 pub const CONTROL_DIVISOR: u32 = 2;
 
-/// Notes the benches hold: the chord of the model's voice count.
-#[cfg(feature = "voice-packs-6")]
-pub const BENCH_NOTES: [u8; 6] = [60, 64, 67, 72, 76, 79];
-#[cfg(not(feature = "voice-packs-6"))]
-pub const BENCH_NOTES: [u8; 4] = [60, 64, 67, 72];
+/// Notes the benches hold: six on Micro 6, four on the others.
+pub const BENCH_NOTES: [u8; if VOICE_COUNT == 6 { 6 } else { 4 }] = {
+    let chord = [60, 64, 67, 72, 76, 79];
+    let mut notes = [0; if VOICE_COUNT == 6 { 6 } else { 4 }];
+    let mut index = 0;
+    while index < notes.len() {
+        notes[index] = chord[index];
+        index += 1;
+    }
+    notes
+};

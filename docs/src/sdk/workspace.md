@@ -31,11 +31,6 @@ joins the two.
 layers: it depends on no other crate here, and the desktop host and the tools
 use it to measure audio.
 
-[`synth-micro-ui`](../../../synth-micro-ui) is a `#![no_std]` library beside
-the layers too: the screen widgets of Noctum Micro. It depends on no other crate
-here; the Daisy firmware draws with it, and `synth-tools` renders the same
-screens to PNG.
-
 Beside these are the host-only tools. They depend on the sound parts and the
 instruments, and nothing depends on them:
 
@@ -46,7 +41,9 @@ instruments, and nothing depends on them:
 | [`synth-research`](../../../synth-research) | Oscillator experiments and reference models |
 
 Firmware for the hardware platforms is under
-[`hardware/`](../../../hardware), outside the workspace.
+[`hardware/`](../../../hardware), outside the workspace. The Daisy one has its
+own host helpers in
+[`tools-host`](../../../hardware/daisy/firmware/tools-host).
 
 ## Which crate do I change?
 
@@ -54,12 +51,18 @@ Firmware for the hardware platforms is under
 | --- | --- |
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
 | A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
-| What the Micro screen looks like | `synth-micro-ui` |
+| What the Micro screen shows and its encoders do | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | Timing or measurement tools | `synth-tools` |
 | Firmware for Daisy or Pi | `hardware/` |
+
+`synth-core` and `synth-prophet` also use
+[`synth-placement`](../../../synth-placement), two attributes that mark the code
+with an audio deadline. Mark a new per-sample function with `#[audio_rate]`, and
+a new control-rate one with `#[control_rate]`, so that firmware can put it in
+fast memory.
 
 ## Where things go
 

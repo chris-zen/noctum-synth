@@ -4,6 +4,7 @@ use synth_core::{
     step_clock::{StepClock, StepClockEvent},
     tempo::ClockDivision,
 };
+use synth_placement::audio_rate;
 
 use crate::rev2::{
     sequencer::model::{
@@ -212,6 +213,7 @@ impl GatedSequencer {
         self.last_step = None;
     }
 
+    #[audio_rate]
     pub(crate) fn advance(&mut self, held_note: bool) -> Option<GatedEvent> {
         if !self.is_active(held_note) {
             return None;
@@ -253,6 +255,7 @@ impl GatedSequencer {
         self.selected && self.triggered && held_note
     }
 
+    #[audio_rate]
     fn advance_tracks(&mut self) -> bool {
         let mut track_one_gate = true;
         for track_index in 0..4 {
@@ -336,6 +339,7 @@ impl GatedSequencer {
             (self.targets[target_track] - self.outputs[target_track]) * alpha;
     }
 
+    #[audio_rate]
     fn refresh_slew_coefficients(&mut self) {
         for (pair, slew_track) in [1, 3].into_iter().enumerate() {
             let raw = self.raw_values[slew_track].min(125);

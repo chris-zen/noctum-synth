@@ -1,5 +1,7 @@
 //! Pitch-conditioned measured oscillator with procedural fallback.
 
+use synth_placement::{audio_rate, control_rate};
+
 use crate::{
     dsp::{
         MeasuredSupportStatus, Waveform,
@@ -91,6 +93,7 @@ impl<const N: usize> MeasuredOscillator<N> {
     }
 
     /// Applies requested source controls without advancing audio state.
+    #[control_rate]
     pub fn update_control(&mut self, context: &mut RenderContext<'_>) {
         if !self.dirty.any() {
             return;
@@ -350,6 +353,7 @@ impl<const N: usize> MeasuredOscillator<N> {
         self.measured_lanes.iter().all(|enabled| *enabled)
     }
 
+    #[audio_rate]
     pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> OscillatorStep<N> {
         let mut step = self.baseline.render_audio(context);
         if self.slop_enabled {

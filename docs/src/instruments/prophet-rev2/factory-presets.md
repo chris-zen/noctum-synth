@@ -83,11 +83,12 @@ List ports with `amidi -l`.
 - Both layers, their names and supported parameters, Normal/Stack/Split mode,
   split point, arpeggiator, effects, modulation, and sequences are stored.
   Global settings remain unsupported, as does the Prophet '08 arpeggiator.
-- Micro 1 and Micro 4 keep the complete program but render one selected layer
-  through their single voice/effects pipeline. Recall selects A. NRPN 4190 can
-  select B; Stack/Split status is reported as degraded because simultaneous
-  two-layer playback is not attempted on these models. The experimental
-  [Micro 6](../../products/micro-6.md) plays both layers.
+- [Micro 4](../../products/micro-4.md) and the experimental
+  [Micro 6](../../products/micro-6.md) play both layers.
+- Micro 1 keeps the complete program but renders one selected layer through its
+  single voice/effects pipeline. Recall selects A. NRPN 4190 can select B;
+  Stack/Split status is reported as degraded because simultaneous two-layer
+  playback is not attempted on it.
 - There is no factory/user bank split on the device: banks 0–7 are ordinary
   persistent slots. Rev2 factory files typically use banks 0–3 (F1–F4) and
   4–7 (U1–U4). P08 programs map to banks 4 (P08 bank 0) and 5 (P08 bank 1).

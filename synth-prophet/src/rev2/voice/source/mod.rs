@@ -32,6 +32,7 @@ use synth_core::{
     profiling::RenderContext,
     voice::VoicesVecF32,
 };
+use synth_placement::{audio_rate, control_rate};
 
 use crate::rev2::{ParamId, patch::LayerPatch};
 
@@ -438,6 +439,7 @@ impl SourceEngineSlot {
     }
 
     /// Applies keyboard pitch changes, pitch modulation, and shape modulation; call once per control tick.
+    #[control_rate]
     pub fn update_control(
         &mut self,
         keyboard: Option<KeyboardSemitones>,
@@ -449,6 +451,7 @@ impl SourceEngineSlot {
     }
 
     /// Renders one audio sample from the last applied control state.
+    #[audio_rate]
     pub fn render_audio(&mut self, context: &mut RenderContext<'_>) -> SourceOutput {
         with_engine!(&mut self.engine, engine => engine.render_audio(context))
     }

@@ -84,6 +84,12 @@ fn main() -> ! {
             Err(_) => bank_failure(index, "decode failed after validation"),
         };
 
+        defmt::info!(
+            "FACTORY mode bank={} program={} mode={}",
+            program.bank,
+            program.program,
+            program.patch.mode as u8
+        );
         bench_program(&program, &mut *effects_memory, &mut summary);
         adaptive_summary.measure(
             &program.patch.layer_a,

@@ -20,7 +20,13 @@ use synth_prophet::rev2::{
 #[cfg(feature = "audio-profiling")]
 use crate::profiling;
 use crate::{
-    diagnostics, indicator, patch_transition::PatchTransition, ui::UiStatus,
+    diagnostics, indicator,
+    patch_transition::PatchTransition,
+    ui::{
+        UiStatus,
+        mirror::{Feed, PatchMirror},
+        nav::Playback,
+    },
     usb_audio::UsbAudioBuffer,
 };
 
@@ -57,6 +63,7 @@ pub fn spawn(
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
     ui: &'static UiStatus,
+    mirror: &'static PatchMirror,
 ) -> Result<(), embassy_executor::SpawnError> {
     EXECUTOR.start(interrupt::I2C4_EV).spawn(run_task(
         resources,
@@ -67,6 +74,7 @@ pub fn spawn(
         indicator,
         usb_audio,
         ui,
+        mirror,
     )?);
     Ok(())
 }
@@ -81,6 +89,7 @@ pub async fn run_task(
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
     ui: &'static UiStatus,
+    mirror: &'static PatchMirror,
 ) -> ! {
     let mut audio = match Audio::output(resources) {
         Ok(audio) => audio,
@@ -95,6 +104,9 @@ pub async fn run_task(
     let mut perf_monitor = diagnostics::PerfMonitor::new(BLOCK_CYCLE_BUDGET);
     let mut adaptive_control_budget = AdaptiveControlBudget::new();
     let mut patch_transition = PatchTransition::default();
+    let mut feed = Feed::default();
+    // Recording, and the step it writes next, of each layer.
+    let mut recording = [None; 2];
 
     // Render before starting the receive clock. The SAI input ring cannot
     // overrun while the first, comparatively expensive DSP block is prepared.
@@ -166,6 +178,7 @@ pub async fn run_task(
         let action = patch_transition.begin_block();
         if let Some(patch) = action.patch {
             engine.apply_patch_owned(patch);
+            feed.program_changed();
             emit_playback_status(engine);
             adaptive_control_budget.reset();
         }
@@ -173,6 +186,7 @@ pub async fn run_task(
         if let Ok(command) = performance.try_receive() {
             consumed = true;
             let topology = is_topology_control(&command);
+            feed.observe(&command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
@@ -181,6 +195,7 @@ pub async fn run_task(
             consumed = true;
             emit_control_diagnostics(&command);
             let topology = is_topology_control(&command);
+            feed.observe(&command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
@@ -195,6 +210,7 @@ pub async fn run_task(
             if let Ok(command) = performance.try_receive() {
                 consumed = true;
                 let topology = is_topology_control(&command);
+                feed.observe(&command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -205,6 +221,7 @@ pub async fn run_task(
                 consumed = true;
                 emit_control_diagnostics(&command);
                 let topology = is_topology_control(&command);
+                feed.observe(&command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -232,14 +249,18 @@ pub async fn run_task(
             match feedback {
                 SequencerFeedback::RecordStatus {
                     layer,
-                    recording,
+                    recording: active,
                     cursor,
-                } => diagnostics::emit(diagnostics::Event::SequencerRecordStatus {
-                    layer: u8::from(layer == LayerId::B),
-                    recording,
-                    cursor,
-                }),
+                } => {
+                    recorded(&mut recording, layer, active.then_some(cursor));
+                    diagnostics::emit(diagnostics::Event::SequencerRecordStatus {
+                        layer: u8::from(layer == LayerId::B),
+                        recording: active,
+                        cursor,
+                    });
+                }
                 SequencerFeedback::StepChanged { layer, step, .. } => {
+                    feed.changed();
                     diagnostics::emit(diagnostics::Event::SequencerStepChanged {
                         layer: u8::from(layer == LayerId::B),
                         step,
@@ -261,6 +282,21 @@ pub async fn run_task(
         ui.set_voices(engine.active_voice_count());
         if cfg!(feature = "screen") {
             ui.add_output(&output);
+            let edit = engine.edit_layer();
+            let cursor = recording[usize::from(edit == LayerId::B)];
+            ui.set_playback(Playback {
+                running: engine.sequencer_running(edit),
+                recording: cursor.is_some(),
+                step: cursor.or_else(|| engine.sequencer_active_step(edit)),
+            });
+            let patch = engine.patch();
+            feed.publish(
+                mirror,
+                patch.layer(edit),
+                patch.mode,
+                patch.split_point,
+                edit,
+            );
         }
         #[cfg(feature = "audio-profiling")]
         {
@@ -280,6 +316,10 @@ pub async fn run_task(
             diagnostics::emit(event);
         }
     }
+}
+
+fn recorded(recording: &mut [Option<u8>; 2], layer: LayerId, cursor: Option<u8>) {
+    recording[usize::from(layer == LayerId::B)] = cursor;
 }
 
 fn is_topology_control(command: &ControlMessage) -> bool {

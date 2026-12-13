@@ -8,12 +8,18 @@ use crate::math::F32;
 const WIDE_LANES: usize = 8;
 #[cfg(feature = "wide-4")]
 const WIDE_LANES: usize = 4;
+#[cfg(feature = "wide-3")]
+const WIDE_LANES: usize = 3;
+#[cfg(feature = "wide-2")]
+const WIDE_LANES: usize = 2;
 #[cfg(feature = "wide-1")]
 const WIDE_LANES: usize = 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "wide-8", repr(C, align(32)))]
 #[cfg_attr(feature = "wide-4", repr(C, align(16)))]
+#[cfg_attr(feature = "wide-3", repr(C, align(4)))]
+#[cfg_attr(feature = "wide-2", repr(C, align(8)))]
 #[cfg_attr(feature = "wide-1", repr(C, align(4)))]
 pub struct WideF32([f32; WIDE_LANES]);
 
@@ -253,6 +259,8 @@ impl BitAnd for WideF32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "wide-8", repr(C, align(32)))]
 #[cfg_attr(feature = "wide-4", repr(C, align(16)))]
+#[cfg_attr(feature = "wide-3", repr(C, align(4)))]
+#[cfg_attr(feature = "wide-2", repr(C, align(8)))]
 #[cfg_attr(feature = "wide-1", repr(C, align(4)))]
 pub(crate) struct WideI32([i32; WIDE_LANES]);
 
@@ -459,13 +467,23 @@ mod tests {
 
     #[test]
     fn type_has_size_and_alignment() {
+        // Three lanes are aligned like one: the type has no padding.
+        let lanes = if WideF32::LANES.is_power_of_two() {
+            WideF32::LANES
+        } else {
+            1
+        };
         assert_eq!(
             core::mem::align_of::<WideF32>(),
-            WideF32::LANES * core::mem::size_of::<f32>()
+            lanes * core::mem::size_of::<f32>()
         );
         assert_eq!(
             core::mem::align_of::<WideI32>(),
-            WideF32::LANES * core::mem::size_of::<i32>()
+            lanes * core::mem::size_of::<i32>()
+        );
+        assert_eq!(
+            core::mem::size_of::<WideF32>(),
+            WideF32::LANES * core::mem::size_of::<f32>()
         );
     }
 

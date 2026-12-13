@@ -11,17 +11,19 @@ for fidelity.
 
 ## Low-pass filter
 
-**Transistor Ladder** — a saturating Moog-style ladder whose drive follows the
-signal level. Self-oscillating at the top of the resonance range. Same modulation controls as Micro 4 (keyboard tracking,
-envelope amount, velocity, audio-rate mod from oscillator 1).
+**Analog OTA Lite**, the same filter as on the [Micro 4](micro-4.md): four
+stages with a resonance that saturates, switchable between 2-pole (gentler) and
+4-pole (steeper), and self-oscillating at the top of the resonance range. It has
+keyboard tracking, envelope amount, velocity and audio-rate modulation from
+oscillator 1.
 
 ## Other characteristics
 
 MIDI protocol, program storage, USB audio capture, and physical I/O are shared
 with the [Micro 4](micro-4.md).
 
-Like Micro 4, it preserves complete two-layer programs while compiling exactly
-one physical voice and one effects region. Recall selects Layer A; NRPN 4190
+It preserves complete two-layer programs while compiling exactly one physical
+voice and one effects region. Recall selects Layer A; NRPN 4190
 selects B. Stored Stack/Split programs remain intact and report degraded status
 because only the selected component is rendered.
 
@@ -29,10 +31,11 @@ because only the selected component is rendered.
 
 ```sh
 cd hardware/daisy
-make run-micro-1
+make micro-1
 make bench-dsp-micro-1
 make bench-factory-banks-micro-1
 ```
 
-Feature set: `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8`. See the
-[Daisy Seed](../platforms/daisy.md) guide for the full flag list.
+Feature set:
+`fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen`.
+See the [Daisy Seed](../platforms/daisy.md) guide for the feature flags.

@@ -1,5 +1,7 @@
 //! Six-stage all-pass phaser swept by a sine LFO.
 
+use synth_placement::audio_rate;
+
 use crate::math::PI;
 
 use super::{CachedSqrt, advance_phase, sine, wrap01};
@@ -45,6 +47,7 @@ pub struct StereoPhaser {
 impl StereoPhaser {
     /// Processes one frame. The right channel's sweep is a third of a cycle
     /// behind the left's.
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

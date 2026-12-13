@@ -53,8 +53,8 @@ engine.process_interleaved(&mut interleaved, 2);
 ## Cargo features
 
 Most features only forward to the `synth-core` feature of the same name, so a
-host chooses its build shape here: `wide-1`, `wide-4`, `wide-8`,
-`voice-block-1`, `voice-block-4`, `filter-*`, `reverb-*`, `fast-math`, `downsampling` and
+host chooses its build shape here: `wide-1` to `wide-4`, `wide-8`,
+`voice-block-1` to `voice-block-4`, `voice-packs-*`, `filter-*`, `reverb-*`, `fast-math`, `downsampling` and
 `oscillator-polyblep`. `synth-core` needs exactly one `wide-*`.
 
 | Feature | Effect |

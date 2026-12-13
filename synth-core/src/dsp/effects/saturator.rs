@@ -1,6 +1,7 @@
 //! `tanh` saturation followed by a one-pole tone filter.
 
 use core::f32::consts::{LN_2, LOG2_E};
+use synth_placement::audio_rate;
 
 use crate::math::F32;
 
@@ -33,6 +34,7 @@ pub struct Saturator {
 impl Saturator {
     /// Processes one frame. `drive` is the gain into `tanh`, and `tone_hz` the
     /// corner of the low-pass after it.
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,
@@ -66,6 +68,7 @@ struct AntialiasedTanh {
 
 impl AntialiasedTanh {
     #[inline]
+    #[audio_rate]
     fn next(&mut self, input: f32) -> f32 {
         let remainder = ln_cosh_remainder(input);
         let step = input - self.previous;

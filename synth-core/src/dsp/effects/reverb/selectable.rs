@@ -1,5 +1,7 @@
 //! Any one of the reverbs, chosen at run time.
 
+use synth_placement::audio_rate;
+
 use crate::profiling::RenderContext;
 
 #[cfg(any(
@@ -160,6 +162,7 @@ impl SelectableReverb {
     /// `buffer` is too short for the algorithm. Convolution uses a
     /// [`NoiseImpulse`].
     #[inline]
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

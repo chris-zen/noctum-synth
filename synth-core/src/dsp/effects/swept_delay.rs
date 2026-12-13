@@ -1,5 +1,7 @@
 //! A short delay swept by a sine LFO: the core of chorus and flanger effects.
 
+use synth_placement::audio_rate;
+
 use crate::dsp::effects::{DelayLine, DelayLineState, split_stereo};
 
 use super::{CachedSqrt, advance_phase, sine, wrap01};
@@ -36,6 +38,7 @@ impl SweptDelay {
     /// Processes one frame, using each half of `buffer` for one channel.
     /// Returns `None`, so the caller bypasses the effect, when `buffer` is
     /// too short.
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

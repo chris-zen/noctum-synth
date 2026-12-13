@@ -11,17 +11,21 @@ Hardware firmware for Daisy Seed 1.1. Package name: `noctum-micro`.
 Timing boundaries, profiler counters, benchmark modes, and comparison commands:
 [Performance measurement guide](PERFORMANCE.md). Read this before performance work.
 
-Model feature sets: [Makefile](../Makefile). Filter defaults: [`src/model.rs`](src/model.rs).
+Profiles (`micro-1`, `-3`, `-4`, `-6`): [Makefile](../Makefile). Filter defaults: [`src/model.rs`](src/model.rs).
 
 | Piece | Location |
 | --- | --- |
 | On-target factory-bank layout + flash | [`tools-micro/`](tools-micro) |
-| Host compress | [`tools-host/`](tools-host) |
-| Factory bench | `bench-factory-banks` → `make bench-factory-banks-micro-*` / `bench-factory-banks-pass-*` |
+| Host compress and screen pictures | [`tools-host/`](tools-host) |
+| Factory bench | `bench-factory-banks` → `make bench-factory-banks-<profile>` |
 
-## Screen
+## Front panel
 
-A 3.2" 320×240 ILI9341 SPI panel (LCDWiki MSP3218) shows a status bar:
+A 3.2" 320×240 ILI9341 SPI panel (LCDWiki MSP3218) and five EC11 encoders: four
+in a row under the screen change what is above them, and a control encoder moves
+around.
+
+A status bar always shows:
 
 - the model;
 - left and right output level meters, 3 dB a segment up to full scale;
@@ -31,24 +35,59 @@ A 3.2" 320×240 ILI9341 SPI panel (LCDWiki MSP3218) shows a status bar:
 - `MIDI`, green once the computer has set up USB MIDI, yellow on messages;
 - running voices out of the model's voices.
 
-Without a panel connected the firmware runs the same. The screen is built with
-the `screen` feature, which the Micro 1, 3, 4 and 6 targets turn on. It adds
-about 30 KB to the image. A plain `cargo build` leaves it out.
+Below it are the patches, the layers, the parameter tabs and the sequencer,
+showing the program that is playing, with changes from MIDI and program loads.
 
-| Screen | Daisy | Physical pin |
-| --- | --- | --- |
-| VCC | 3V3 Digital | 38 |
-| GND | DGND | 40 |
-| CS | D7 | 8 |
-| RESET | D5 | 6 |
-| DC | D6 | 7 |
-| SDI (MOSI) | D10 | 11 |
-| SCK | D8 | 9 |
-| LED (backlight) | D4 | 5 |
+Without a panel connected the firmware runs the same. The panel is built with
+the `screen` feature, which all four profiles turn on. Its code
+runs from D2 SRAM, outside the 480 KiB the bootloader copies; see
+[the memory layout](../../../docs/src/platforms/daisy.md#memory-layout). A plain
+`cargo build` leaves it out.
 
-The code is in [`src/ui`](src/ui) and the drawing in
-[`synth-micro-ui`](../../../synth-micro-ui). The screen task runs below audio
-and USB, on its own DMA stream.
+### Wiring
+
+The connections are in [SCREEN.md](SCREEN.md) and [ENCODERS.md](ENCODERS.md).
+
+### Using it
+
+- Holding the control encoder opens the view menu; turn to choose, push to open.
+  Layers is left out on builds with one layer.
+- Turning it moves through the tabs of the parameters and the gated sequencer,
+  and the cursor of the patches, where a push loads the program. Pushed and
+  turned, it jumps between sections of parameter tabs.
+- A value encoder changes what is above it. Its switch flips on release, and only
+  if the encoder was not turned meanwhile.
+
+The encoders change the program that is playing; nothing saves it yet. The MIDI
+channel shows Omni and cannot be changed, and the modulation matrix and
+polyphonic step editing are not on the screen.
+
+### Code
+
+[`src/ui`](src/ui) holds the front panel:
+
+| Module | Contents |
+| --- | --- |
+| `encoders` | Quadrature decoding, push debouncing and the sampling task |
+| `display`, `bus` | The screen task and its SPI bus (ARM, `screen` feature) |
+| `mirror` | Hands the playing program from the audio task to the screen |
+| `status` | What the audio, MIDI, USB and storage tasks report |
+| `nav` | What the encoders change: state machine and page table |
+| `views`, `widgets`, `draw` | What the screen looks like |
+
+The screen task runs below audio and USB, on its own DMA stream. The encoders
+are sampled a thousand times a second beside USB, so drawing loses no steps. The
+audio task copies the program only when it changed and the screen has read the
+last copy.
+
+Decoding, navigation and drawing need no hardware, so they are tested on the
+computer (from `hardware/daisy`):
+
+```bash
+cargo test -p noctum-micro --lib --target aarch64-apple-darwin
+```
+
+### Test card
 
 `cargo run --release -p noctum-micro --features screen --bin display-test` (from `hardware/daisy`)
 shows a test card without the synth. It also reads the controller ID if SDO is

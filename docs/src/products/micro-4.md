@@ -21,8 +21,15 @@ always active.
 Four independently articulated notes. Voice allocation follows a standard
 last-note priority scheme: released voices are reused before held voices are
 stolen. Playing the same note again retriggers its existing voice rather than
-stacking a duplicate. Unison stacks all four voices onto a single pitch with
+stacking a duplicate. Unison stacks a layer's voices onto a single pitch with
 detune spread.
+
+Stack and Split programs play as two layers of **two voices each**, with an
+effect per layer. Normal programs get all four voices. Program recall selects
+Layer A for editing and Rev2 edit-layer NRPN 4190 selects Layer B.
+
+The four voices are computed as two voice blocks of two, each in a 2-lane
+register.
 
 ## Low-pass filter
 
@@ -41,13 +48,14 @@ Analog OTA Lite (`filter-ota-lite`).
 
 ```sh
 cd hardware/daisy
-make run-micro-4
+make micro-4
 make bench-dsp-micro-4
 make bench-factory-banks-micro-4
 ```
 
-Feature set: `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8`. See the
-[Daisy Seed](../platforms/daisy.md) guide for the full flag list.
+Feature set:
+`fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen`.
+See the [Daisy Seed](../platforms/daisy.md) guide for the full flag list.
 
 ## MIDI and program storage
 
@@ -61,11 +69,7 @@ Program Data SysEx messages save patches to their addressed slot. The last
 loaded program is restored on power-up.
 
 Every slot preserves both layers, their names and supported parameters,
-Normal/Stack/Split mode, and split point. Micro 4 deliberately retains one
-four-voice `VoiceBlock` and one effects-memory region: program recall selects
-Layer A, and Rev2 edit-layer NRPN 4190 can select Layer B. In Stack or Split the
-selected component is auditioned alone and diagnostics report degraded playback;
-the stored program is never rewritten to Normal and Layer B is never discarded.
+Normal/Stack/Split mode, and split point.
 
 MIDI clock modes: Off (patch BPM), Slave (follow external Timing Clock), and
 Slave No S/S (follow clock, ignore Start/Stop). Continue, Master, and Slave Thru
@@ -86,4 +90,4 @@ An onboard user LED indicates MIDI activity (dim pulse) and audio overruns
 
 Complete programs are interchangeable with the desktop application and all
 other Noctum models. The Micro 4 uses the same `synth-prophet` program model and
-Rev2/P08 codecs while constraining playback to one selected layer.
+Rev2/P08 codecs.

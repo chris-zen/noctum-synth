@@ -1,5 +1,7 @@
 //! One-pole stereo high-pass filter.
 
+use synth_placement::audio_rate;
+
 use crate::math::TAU;
 
 /// One-pole stereo high-pass filter with an output gain.
@@ -17,6 +19,7 @@ pub struct StereoHighPass {
 impl StereoHighPass {
     /// Processes one frame. `cutoff_hz` is clamped to 20 Hz .. 0.45 × the
     /// sample rate.
+    #[audio_rate]
     pub fn next(
         &mut self,
         left: f32,

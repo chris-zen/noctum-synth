@@ -111,6 +111,11 @@ scope. Normal cases use `scope=engine`; stress cases use
 `scope=controls_and_engine`. Voice count is a snapshot, not a guarantee that every
 voice remains active throughout a release tail.
 
+The engine's per-sample code runs from ITCM (see
+[the memory layout](../../../docs/src/platforms/daisy.md#memory-layout)). A new
+per-sample function needs `#[audio_rate]` to get there: if a result shifts, run
+`make layout-<profile>`.
+
 Normal cases warm up 128 blocks and measure 512 blocks with two outer DWT reads
 per block; statistics and logging occur outside that interval. The optional stage
 pass follows the raw pass on the same evolving engine, rather than resetting its

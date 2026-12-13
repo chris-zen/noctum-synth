@@ -8,14 +8,25 @@ license.workspace = true
 rust-version.workspace = true
 
 [features]
-default = ["fast-math", "wide-4", "voice-block-4", "downsampling", "filter-ota-lite", "engine-analog-rev2", "reverb-fdn8"]
+# The Micro 6, as `FEATURES_micro-6` in ../Makefile.
+default = ["fast-math", "wide-3", "voice-block-3", "voice-packs-2", "layers-2", "downsampling", "filter-ota-lite", "engine-analog-fast", "reverb-fdn4", "screen"]
 audio-profiling = ["diagnostics", "synth-prophet/profiling"]
 diagnostics = []
 fast-math = ["synth-prophet/fast-math"]
 wide-4 = ["synth-prophet/wide-4"]
+wide-3 = ["synth-prophet/wide-3"]
+wide-2 = ["synth-prophet/wide-2"]
 wide-1 = ["synth-prophet/wide-1"]
 voice-block-4 = ["synth-prophet/voice-block-4"]
 voice-block-1 = ["synth-prophet/voice-block-1"]
+voice-block-2 = ["synth-prophet/voice-block-2"]
+voice-block-3 = ["synth-prophet/voice-block-3"]
+voice-packs-1 = ["synth-prophet/voice-packs-1"]
+voice-packs-2 = ["synth-prophet/voice-packs-2"]
+voice-packs-3 = ["synth-prophet/voice-packs-3"]
+voice-packs-4 = ["synth-prophet/voice-packs-4"]
+voice-packs-6 = ["synth-prophet/voice-packs-6"]
+voice-packs-8 = ["synth-prophet/voice-packs-8"]
 downsampling = ["synth-prophet/downsampling"]
 downsampling-3-2 = ["synth-prophet/downsampling-3-2"]
 downsampling-4-3 = ["synth-prophet/downsampling-4-3"]
@@ -35,25 +46,24 @@ filter-ota-lite = ["synth-prophet/filter-ota-lite"]
 filter-transistor-ladder = ["synth-prophet/filter-transistor-ladder"]
 filter-state-variable = ["synth-prophet/filter-state-variable"]
 filter-pass-through = ["synth-prophet/filter-pass-through"]
-voice-packs-2 = []
-voice-packs-3 = []
-voice-packs-6 = []
 layers-2 = []
 oscillator-polyblep = ["synth-prophet/oscillator-polyblep"]
 engine-analog-rev2 = ["synth-prophet/engine-analog-rev2"]
 engine-analog-fast = ["synth-prophet/engine-analog-fast"]
-# The 320x240 front panel screen. It adds about 30 KB to an image that must fit
-# in the 480 KB boot window.
-screen = ["dep:embedded-graphics", "dep:embedded-hal-async", "dep:embedded-hal-bus", "dep:lcd-async", "dep:u8g2-fonts"]
+# The front panel: the 320x240 screen and its five encoders. It adds about
+# 90 KB to an image that must fit in the 480 KB boot window.
+screen = ["dep:embedded-hal-async", "dep:embedded-hal-bus", "dep:lcd-async"]
 usb-audio-test-tone = []
 usb-audio-raw-test = []
 bench-factory-banks = ["dep:tools-micro"]
 
 [dependencies]
 embassy-sync.workspace = true
+# Screen drawing (src/ui) needs no hardware: the host tests use it.
+embedded-graphics = "0.8"
 heapless = "0.9"
+u8g2-fonts = "0.7"
 synth-core.workspace = true
-synth-micro-ui.workspace = true
 synth-prophet.workspace = true
 wmidi.workspace = true
 tools-micro = { path = "tools-micro", optional = true }
@@ -67,12 +77,10 @@ cortex-m-rt.workspace = true
 defmt.workspace = true
 defmt-rtt.workspace = true
 embassy-daisy.workspace = true
-# The screen (src/ui, and the proof of concept in src/bin/display-test.rs).
-embedded-graphics = { version = "0.8", optional = true }
+# The screen's hardware (src/ui/display.rs and src/bin/display-test.rs).
 embedded-hal-async = { version = "1.0", optional = true }
 embedded-hal-bus = { version = "0.3", features = ["async"], optional = true }
 lcd-async = { version = "0.1.3", optional = true }
-u8g2-fonts = { version = "0.7", optional = true }
 embassy-executor.workspace = true
 embassy-futures.workspace = true
 embassy-stm32.workspace = true

@@ -2539,7 +2539,7 @@ mod tests {
             let input = WideF32::splat(0.5);
             let out = process(&mut f, input, WideF32::splat(60.0), sr);
             let arr = out.to_array();
-            for i in 1..4 {
+            for i in 1..WideF32::LANES {
                 assert!(
                     (arr[i] - arr[0]).abs() < 1e-5,
                     "SIMD lane {i} diverged: {} vs {}",

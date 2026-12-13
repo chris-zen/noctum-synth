@@ -1,5 +1,7 @@
 //! Low-frequency oscillators for periodic modulation.
 
+use synth_placement::audio_rate;
+
 use crate::math::vector::unrolled;
 use crate::{
     dsp::{parameter_smoother::WideParameterSmoother, rng::DspRng},
@@ -167,6 +169,7 @@ impl<const N: usize> Lfo<N> {
         }
     }
 
+    #[audio_rate]
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         let raw = self.raw_output() * self.depth;
         let output = self.output.next_toward(raw);
@@ -176,6 +179,7 @@ impl<const N: usize> Lfo<N> {
 
     /// Advances phase without evaluating the waveform. This preserves latent
     /// phase and sample-and-hold RNG state for LFOs whose output is not used.
+    #[audio_rate]
     pub fn advance_silent(&mut self) {
         self.advance();
     }
@@ -223,6 +227,7 @@ impl<const N: usize> Lfo<N> {
         self.phase_uniform && self.phase_inc_uniform
     }
 
+    #[audio_rate]
     fn advance(&mut self) {
         if self.advances_uniformly() {
             let next = self.phase.lane(0) + self.phase_inc.lane(0);
