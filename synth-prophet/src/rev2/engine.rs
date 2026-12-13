@@ -3038,7 +3038,7 @@ mod tests {
         not(feature = "downsampling"),
         not(feature = "downsampling-3-2"),
         not(feature = "downsampling-4-3"),
-        not(feature = "wide-1")
+        any(feature = "wide-4", feature = "wide-8")
     ))]
     fn default_note_on_renders_oscillator_without_noise() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
@@ -3885,7 +3885,7 @@ mod tests {
         not(feature = "downsampling"),
         not(feature = "downsampling-3-2"),
         not(feature = "downsampling-4-3"),
-        not(feature = "wide-1")
+        any(feature = "wide-4", feature = "wide-8")
     ))]
     fn enabling_hard_sync_on_active_note_keeps_osc1_audible() {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);

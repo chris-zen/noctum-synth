@@ -965,7 +965,8 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "wide-1"))]
+    // Uses the third lane.
+    #[cfg(not(any(feature = "wide-1", feature = "wide-2")))]
     #[test]
     fn cascaded_tpt_svf_reset_key_tracking_and_lanes_are_independent() {
         let make = || {

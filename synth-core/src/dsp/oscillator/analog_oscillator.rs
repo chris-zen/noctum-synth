@@ -2155,9 +2155,11 @@ mod tests {
                             let element = register * WideF32::LANES + lane;
                             let label =
                                 format!("{waveform:?} {method:?} step {step} element {element}");
+                            // Adding zero turns -0.0 into 0.0: the two sound
+                            // the same, and grouping may pick either sign.
                             assert_eq!(
-                                output.output.lane(element).to_bits(),
-                                single.output.lane(lane).to_bits(),
+                                (output.output.lane(element) + 0.0).to_bits(),
+                                (single.output.lane(lane) + 0.0).to_bits(),
                                 "output, {label}"
                             );
                             assert_eq!(

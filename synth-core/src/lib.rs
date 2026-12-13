@@ -33,15 +33,30 @@
 #![no_std]
 #![cfg_attr(feature = "measured-oscillator", allow(long_running_const_eval))]
 
-#[cfg(not(any(
-    all(feature = "wide-8", not(feature = "wide-4"), not(feature = "wide-1")),
-    all(feature = "wide-4", not(feature = "wide-8"), not(feature = "wide-1")),
-    all(feature = "wide-1", not(feature = "wide-8"), not(feature = "wide-4")),
-)))]
-compile_error!("Exactly one of the `wide-8`, `wide-4`, or `wide-1` features must be enabled.");
+const _: () = assert!(
+    cfg!(feature = "wide-1") as u8
+        + cfg!(feature = "wide-2") as u8
+        + cfg!(feature = "wide-3") as u8
+        + cfg!(feature = "wide-4") as u8
+        + cfg!(feature = "wide-8") as u8
+        == 1,
+    "exactly one `wide-*` feature must be enabled"
+);
 
-#[cfg(all(feature = "voice-block-1", feature = "voice-block-4"))]
-compile_error!("At most one of the `voice-block-1` and `voice-block-4` features may be enabled.");
+#[cfg(all(
+    any(feature = "wide-2", feature = "wide-3"),
+    not(feature = "fast-math")
+))]
+compile_error!("`wide-2` and `wide-3` need `fast-math`.");
+
+const _: () = assert!(
+    cfg!(feature = "voice-block-1") as u8
+        + cfg!(feature = "voice-block-2") as u8
+        + cfg!(feature = "voice-block-3") as u8
+        + cfg!(feature = "voice-block-4") as u8
+        <= 1,
+    "at most one voice-block feature may be enabled"
+);
 
 pub mod arp;
 pub mod control_clock;
@@ -69,11 +84,37 @@ pub use profiling::{RenderProfiler, RenderStage};
 pub use tempo::{ClockDivision, DEFAULT_TEMPO_BPM};
 pub use voice::{BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32};
 
-/// Total polyphonic voice count.
-pub const VOICE_COUNT: usize = 16;
-/// Number of voice blocks (`VOICE_COUNT / VOICES_PER_BLOCK`).
-pub const VOICE_PACKS: usize = VOICE_COUNT / VOICES_PER_BLOCK;
-const _: () = assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
+/// Number of voice blocks in the engine.
+///
+/// A `voice-packs-N` feature sets it. Without one there are enough blocks for
+/// 16 voices, in an even number so that two layers can split them.
+pub const VOICE_PACKS: usize = if cfg!(feature = "voice-packs-1") {
+    1
+} else if cfg!(feature = "voice-packs-2") {
+    2
+} else if cfg!(feature = "voice-packs-3") {
+    3
+} else if cfg!(feature = "voice-packs-4") {
+    4
+} else if cfg!(feature = "voice-packs-6") {
+    6
+} else if cfg!(feature = "voice-packs-8") {
+    8
+} else {
+    16_usize.div_ceil(VOICES_PER_BLOCK).next_multiple_of(2)
+};
+/// Total polyphony of the build: the voices of all blocks.
+pub const VOICE_COUNT: usize = VOICES_PER_BLOCK * VOICE_PACKS;
+const _: () = assert!(
+    cfg!(feature = "voice-packs-1") as u8
+        + cfg!(feature = "voice-packs-2") as u8
+        + cfg!(feature = "voice-packs-3") as u8
+        + cfg!(feature = "voice-packs-4") as u8
+        + cfg!(feature = "voice-packs-6") as u8
+        + cfg!(feature = "voice-packs-8") as u8
+        <= 1,
+    "at most one voice-packs feature may be enabled"
+);
 
 /// Default sample rate used when constructing DSP objects (44.1 kHz).
 pub const DEFAULT_SAMPLE_RATE: f32 = 44100.0;

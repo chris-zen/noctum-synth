@@ -45,8 +45,9 @@ says what adding an instrument involves.
 
 ## Cargo features
 
-The build shapes are chosen through features: `wide-1`, `wide-4` or `wide-8`
-(exactly one), `voice-block-4` and `voice-block-1`, the `filter-*` models,
+The build shapes are chosen through features: `wide-1` to `wide-4` or `wide-8`
+(exactly one; `wide-2` and `wide-3` need `fast-math`), `voice-block-1` to
+`voice-block-4`, `voice-packs-*`, the `filter-*` models,
 the `reverb-*` algorithms of `SelectableReverb`, `fast-math`, `downsampling`, `oscillator-polyblep`, `serde` and `profiling`.
 `measured-oscillator` compiles the measured oscillator banks in `dsp`. Which
 source engines an instrument compiles is that instrument's own choice; see

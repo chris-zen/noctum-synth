@@ -1,21 +1,23 @@
 //! Size of a voice block and the types that follow from it.
 
-use crate::{
-    VOICE_COUNT,
-    math::{
-        WideF32,
-        vector::{Vectorised, regs_for},
-    },
+use crate::math::{
+    WideF32,
+    vector::{Vectorised, regs_for},
 };
 
 /// Voices processed together by one voice block.
 ///
-/// Eight, or 4 or 1 with the `voice-block-4` or `voice-block-1` feature (the
-/// Daisy builds, whose single block is the whole voice pool). Independent of the
-/// SIMD width, but a block must fill whole registers: `voice-block-4` needs
-/// `wide-4` or `wide-1`, `voice-block-1` needs `wide-1`.
+/// Eight, or fewer with a `voice-block-1` to `voice-block-4` feature (the Daisy
+/// builds). Independent of the SIMD width, but a block must fill whole
+/// registers: `voice-block-4` needs `wide-4`, `wide-2` or `wide-1`,
+/// `voice-block-3` needs `wide-3` or `wide-1`, and `voice-block-2` needs
+/// `wide-2` or `wide-1`.
 pub const VOICES_PER_BLOCK: usize = if cfg!(feature = "voice-block-1") {
     1
+} else if cfg!(feature = "voice-block-2") {
+    2
+} else if cfg!(feature = "voice-block-3") {
+    3
 } else if cfg!(feature = "voice-block-4") {
     4
 } else {
@@ -35,7 +37,6 @@ pub type VoicesArrayOf<T> = [T; VOICES_PER_BLOCK];
 const _: () = {
     assert!(VOICES_PER_BLOCK <= 8);
     assert!(VoicesVecF32::LEN == VOICES_PER_BLOCK);
-    assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
 };
 
 /// Return the deterministic spread coefficient for one physical voice.
@@ -74,11 +75,16 @@ pub const fn voice_location(voice: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{VOICE_COUNT, VOICE_PACKS};
 
     #[test]
     fn voices_per_block_follows_the_feature() {
         let expected = if cfg!(feature = "voice-block-1") {
             1
+        } else if cfg!(feature = "voice-block-2") {
+            2
+        } else if cfg!(feature = "voice-block-3") {
+            3
         } else if cfg!(feature = "voice-block-4") {
             4
         } else {
@@ -106,11 +112,8 @@ mod tests {
     }
 
     #[test]
-    fn the_pool_is_a_whole_number_of_blocks() {
-        assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
-        assert_eq!(
-            voice_location(VOICE_COUNT - 1).0,
-            VOICE_COUNT / VOICES_PER_BLOCK - 1
-        );
+    fn the_last_voice_is_in_the_last_block() {
+        assert_eq!(VOICE_COUNT, VOICE_PACKS * VOICES_PER_BLOCK);
+        assert_eq!(voice_location(VOICE_COUNT - 1).0, VOICE_PACKS - 1);
     }
 }

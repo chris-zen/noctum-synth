@@ -2783,7 +2783,7 @@ mod tests {
         );
     }
 
-    #[cfg(not(feature = "wide-1"))]
+    #[cfg(any(feature = "wide-4", feature = "wide-8"))]
     #[test]
     fn repeated_unison_note_waits_for_click_safe_shutdown_and_keeps_detune() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(44_100.0);
@@ -2842,7 +2842,7 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "wide-1"))]
+    #[cfg(any(feature = "wide-4", feature = "wide-8"))]
     #[test]
     fn live_detune_update_changes_pitch_without_retriggering() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(44_100.0);
@@ -2979,7 +2979,11 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(feature = "voice-block-1"))]
+    #[cfg(not(any(
+        feature = "voice-block-3",
+        feature = "voice-block-2",
+        feature = "voice-block-1"
+    )))]
     fn four_notes_are_rendered_as_distinct_simd_lanes() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(44_100.0);
         for note in [60, 64, 67, 72] {
@@ -3064,11 +3068,17 @@ mod tests {
     #[test]
     fn physical_voices_use_the_rev2_pan_pattern() {
         let voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(44_100.0);
-        for (voice_index, &pan) in REV2_VOICE_PAN_POSITIONS.iter().enumerate() {
+        for voice_index in 0..VOICE_COUNT {
             let VoiceLocation {
                 block_index: block,
                 lane,
             } = AllocatedVoices::<{ synth_core::VOICE_PACKS }>::voice_location(voice_index);
+            // The Rev2's own table at its 16 voices, the same rule elsewhere.
+            let pan = if VOICE_COUNT == REV2_VOICE_PAN_POSITIONS.len() {
+                REV2_VOICE_PAN_POSITIONS[voice_index]
+            } else {
+                synth_core::voice::voice_pan_position(voice_index, VOICE_COUNT)
+            };
             assert_eq!(voices[block].lanes().pan_positions_array()[lane], pan);
         }
     }
@@ -3094,7 +3104,12 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(any(feature = "voice-block-4", feature = "voice-block-1")))]
+    #[cfg(not(any(
+        feature = "voice-block-4",
+        feature = "voice-block-3",
+        feature = "voice-block-2",
+        feature = "voice-block-1"
+    )))]
     fn pan_pattern_scales_with_configured_voice_count() {
         let eight_voices = TestLayerEngine::<1>::new(44_100.0);
         assert_eq!(
@@ -3246,7 +3261,7 @@ mod tests {
             velocity: 1.0,
         });
         process_frames(&mut voices, 200);
-        for note in 61..=75u8 {
+        for note in 61..60 + VOICE_COUNT as u8 {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3256,7 +3271,7 @@ mod tests {
         assert_eq!(voices.active_voice_count(), VOICE_COUNT);
 
         voices.handle_control(ControlMessage::NoteOn {
-            note: 76,
+            note: 60 + VOICE_COUNT as u8,
             velocity: 1.0,
         });
 
@@ -3265,11 +3280,14 @@ mod tests {
             !held.contains(&60),
             "oldest note 60 should be stolen when polyphony is full"
         );
-        assert!(held.contains(&76), "new note 76 should be allocated");
+        assert!(
+            held.contains(&(60 + VOICE_COUNT as u8)),
+            "the new note should be allocated"
+        );
         assert_eq!(
             voices[0].active_note(0),
-            Some(76),
-            "stolen voice should reserve its lane for note 76"
+            Some(60 + VOICE_COUNT as u8),
+            "stolen voice should reserve its lane for the new note"
         );
         assert_eq!(
             voices[0].lanes().note(0),
@@ -3585,7 +3603,7 @@ mod tests {
             ParamId::Env(EnvId::Amp, EnvParam::Release),
             0.0005,
         ));
-        for note in 60..=75u8 {
+        for note in 60..60 + VOICE_COUNT as u8 {
             voices.handle_control(ControlMessage::NoteOn {
                 note,
                 velocity: 1.0,
@@ -3599,17 +3617,17 @@ mod tests {
         assert!(voices[released_location.0].is_lane_silent(released_location.1));
 
         voices.handle_control(ControlMessage::NoteOn {
-            note: 76,
+            note: 60 + VOICE_COUNT as u8,
             velocity: 1.0,
         });
 
         assert_eq!(
-            find_gated_note(&voices, 76),
+            find_gated_note(&voices, 60 + VOICE_COUNT as u8),
             Some(released_location),
             "fully silent lane should be reused"
         );
         assert!(!voices.active_notes().contains(&61));
-        assert!(voices.active_notes().contains(&76));
+        assert!(voices.active_notes().contains(&(60 + VOICE_COUNT as u8)));
     }
 
     #[test]
@@ -4280,7 +4298,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(feature = "wide-1"))]
+    #[cfg(any(feature = "wide-4", feature = "wide-8"))]
     fn unison_glide_matches_pressed_key_model_under_adversarial_ordering() {
         let base_patch = unison_glide_retrigger_patch();
         for key_mode in KeyMode::ALL {
