@@ -70,7 +70,7 @@ pub(crate) fn decimal(text: &mut Text, value: f32, places: u32, unit: &str) {
 }
 
 /// With a plus sign above zero.
-fn signed(text: &mut Text, value: i32, unit: &str) {
+pub(crate) fn signed(text: &mut Text, value: i32, unit: &str) {
     let sign = if value > 0 { "+" } else { "" };
     let _ = write!(text, "{sign}{value}{unit}");
 }

@@ -35,6 +35,18 @@ where
     top_rule(canvas);
 }
 
+/// Where the `visible` rows from `top` sit in a list of `total`, at the right
+/// edge.
+pub(crate) fn scrollbar<D>(canvas: &mut Canvas<'_, D>, top: usize, total: usize, visible: usize)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let scrolled = total.saturating_sub(visible).max(1);
+    let thumb = (2 * top * 154 + scrolled) / (2 * scrolled);
+    canvas.fill(316, 41, 2, 170, DIM);
+    canvas.fill(316, 41 + thumb as i32, 2, 16, ACCENT);
+}
+
 pub(crate) fn top_rule<D>(canvas: &mut Canvas<'_, D>)
 where
     D: DrawTarget<Color = Rgb565>,

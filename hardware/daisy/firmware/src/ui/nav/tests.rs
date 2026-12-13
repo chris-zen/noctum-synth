@@ -3,10 +3,11 @@ extern crate std;
 use std::collections::BTreeSet;
 
 use synth_prophet::rev2::{
-    AuxEnvParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, GatedDestination,
-    GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, LfoParam, LfoSlot,
-    ModDestination, OscParam, OscSlot, ParamId, PatchName, PolyLaneStep, PolyNote, PolyVelocity,
-    Rev2Param, SequenceUpdate, SequencerParam, SequencerTransportCommand, VoiceParam,
+    AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
+    GatedDestination, GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget,
+    LfoParam, LfoSlot, ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot,
+    ParamId, PatchName, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
+    SequencerParam, SequencerTransportCommand, VoiceParam,
 };
 
 use crate::ui::{
@@ -30,7 +31,8 @@ const ONE_LAYER: Instrument = Instrument {
 /// The views in menu order with two layers.
 const PATCHES: usize = 0;
 const LAYERS: usize = 1;
-const SEQUENCER: usize = 3;
+const MOD_MATRIX: usize = 3;
+const SEQUENCER: usize = 4;
 const UNISON_TAB: i8 = 3;
 const LFO1_TAB: i8 = 13;
 const FX_TAB: i8 = 17;
@@ -42,7 +44,7 @@ fn walking_to_an_approved_screen_draws_it() {
     let open = |view| {
         let mut inputs = menu();
         inputs.extend([
-            Input::Turn(-3),
+            Input::Turn(-5),
             Input::Turn(view as i8),
             Input::Press,
             Input::Release,
@@ -126,7 +128,7 @@ fn every_view_and_tab_draws_over_the_whole_screen() {
         check(&mut nav);
         nav.handle(Input::Turn(1));
     }
-    for view in [PATCHES, LAYERS, SEQUENCER] {
+    for view in [PATCHES, LAYERS, MOD_MATRIX, SEQUENCER] {
         open(&mut nav, view);
         for _ in 0..=4 {
             check(&mut nav);
@@ -144,6 +146,7 @@ fn every_view_and_tab_draws_over_the_whole_screen() {
     }
     assert!(seen.contains(&(ViewId::Patches as u8, 0)));
     assert!(seen.contains(&(ViewId::Layers as u8, 0)));
+    assert!(seen.contains(&(ViewId::Modulation as u8, 0)));
 }
 
 #[test]
@@ -184,6 +187,151 @@ fn what_the_synth_plays_replaces_what_is_shown() {
     assert_eq!(knob_text(&nav, 0), "40");
     // Synced values are not sent back.
     nav.handle(Input::Turn(1));
+    assert!(actions(&mut nav).is_empty());
+}
+
+#[test]
+fn the_matrix_shows_the_routes_of_the_program() {
+    let mut layer = LayerPatch::default();
+    layer.set_modulation(
+        ModRoute::Free(1),
+        true,
+        ModSource::ExpressionPedal,
+        ModDestination::FilterCutoff,
+        -0.12,
+    );
+    layer.set_modulation(
+        ModRoute::Dedicated(DedicatedModSource::Footswitch),
+        false,
+        ModSource::Off,
+        ModDestination::Vca,
+        0.5,
+    );
+    let mut nav = on_the_matrix(layer);
+
+    let (top, cursor, rows) = routes(&nav);
+    assert_eq!((top, cursor), (0, 0));
+    assert_eq!(rows[0], "Off > Off 0 % off");
+    assert_eq!(rows[1], "Exp Pedal > Filter Cutoff -12 % on");
+    assert_eq!(rows[8], "Mod Wheel > Off 0 % off");
+
+    nav.handle(Input::Turn(127));
+    let (top, cursor, rows) = routes(&nav);
+    assert_eq!((top, cursor), (3, 12));
+    assert_eq!(rows.last().unwrap(), "Footswitch > VCA +50 % off");
+    nav.handle(Input::Turn(-128));
+    assert_eq!(routes(&nav).1, 0);
+    assert!(actions(&mut nav).is_empty());
+}
+
+#[test]
+fn each_column_sets_one_field_of_the_route_under_the_cursor() {
+    let mut nav = on_the_matrix(LayerPatch::default());
+    nav.handle(Input::Turn(2));
+    nav.handle(Input::ValueTurn(0, 5));
+    nav.handle(Input::ValueTurn(1, 10));
+    nav.handle(Input::ValueTurn(2, -12));
+    nav.handle(Input::ValueTurn(3, 1));
+
+    let sent = actions(&mut nav);
+    assert!(matches!(
+        sent[..],
+        [
+            Action::Control(ControlMessage::SetModulationParam {
+                target: LayerTarget::Edit,
+                route: ModRoute::Free(2),
+                parameter: ModulationParam::Source(ModSource::Lfo1),
+            }),
+            Action::Control(ControlMessage::SetModulationParam {
+                parameter: ModulationParam::Destination(ModDestination::FilterCutoff),
+                ..
+            }),
+            Action::Control(ControlMessage::SetModulationParam {
+                parameter: ModulationParam::Amount(-0.12),
+                ..
+            }),
+        ]
+    ));
+    assert_eq!(routes(&nav).2[2], "LFO 1 > Filter Cutoff -12 % on");
+
+    // At the end of its range a column asks for nothing.
+    nav.handle(Input::ValueTurn(2, -128));
+    actions(&mut nav);
+    nav.handle(Input::ValueTurn(2, -1));
+    assert!(actions(&mut nav).is_empty());
+    assert_eq!(routes(&nav).2[2], "LFO 1 > Filter Cutoff -100 % on");
+}
+
+#[test]
+fn a_fixed_source_cannot_be_changed() {
+    let mut nav = on_the_matrix(LayerPatch::default());
+    nav.handle(Input::Turn(8));
+    nav.handle(Input::ValueTurn(0, 3));
+    assert!(actions(&mut nav).is_empty());
+    nav.handle(Input::ValueTurn(1, 10));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetModulationParam {
+            route: ModRoute::Dedicated(DedicatedModSource::ModWheel),
+            parameter: ModulationParam::Destination(ModDestination::FilterCutoff),
+            ..
+        })]
+    ));
+    // The list has scrolled by 3.
+    assert_eq!(routes(&nav).2[5], "Mod Wheel > Filter Cutoff 0 % on");
+}
+
+#[test]
+fn the_first_push_switches_a_route_and_the_last_clears_it() {
+    let mut layer = LayerPatch::default();
+    let route = ModRoute::Free(0);
+    layer.set_modulation(
+        route,
+        true,
+        ModSource::Lfo1,
+        ModDestination::FilterCutoff,
+        0.5,
+    );
+    let mut nav = on_the_matrix(layer);
+
+    push(&mut nav, 0);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetModulation {
+            target: LayerTarget::Edit,
+            route: ModRoute::Free(0),
+            enabled: false,
+            source: ModSource::Lfo1,
+            destination: ModDestination::FilterCutoff,
+            amount: 0.5,
+        })]
+    ));
+    assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +50 % off");
+    // A new amount leaves it off.
+    nav.handle(Input::ValueTurn(2, 1));
+    assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +51 % off");
+    push(&mut nav, 0);
+    assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +51 % on");
+    actions(&mut nav);
+
+    push(&mut nav, 1);
+    push(&mut nav, 2);
+    assert!(actions(&mut nav).is_empty());
+
+    push(&mut nav, 3);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetModulation {
+            enabled: false,
+            source: ModSource::Off,
+            destination: ModDestination::Off,
+            amount: 0.0,
+            ..
+        })]
+    ));
+    assert_eq!(routes(&nav).2[0], "Off > Off 0 % off");
+    // An empty route has nothing to switch on.
+    push(&mut nav, 0);
     assert!(actions(&mut nav).is_empty());
 }
 
@@ -393,7 +541,7 @@ fn one_layer_leaves_the_layer_view_out() {
     let frame = nav.frame(&mut buffers);
     assert_eq!(
         frame.menu.unwrap().items,
-        ["Patches", "Parameters", "Sequencer"]
+        ["Patches", "Parameters", "Mod Matrix", "Sequencer"]
     );
 }
 
@@ -587,6 +735,36 @@ fn approved_synth() -> Nav {
     nav
 }
 
+/// A Micro 6 on the mod matrix, playing `layer`.
+fn on_the_matrix(layer: LayerPatch) -> Nav {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.sync(&snapshot(layer));
+    open(&mut nav, MOD_MATRIX);
+    nav
+}
+
+/// The list's first row, its cursor, and the rows in view as they read.
+fn routes(nav: &Nav) -> (usize, usize, std::vec::Vec<std::string::String>) {
+    let mut buffers = Buffers::default();
+    let View::Modulation(list) = nav.frame(&mut buffers).view else {
+        panic!("not the mod matrix");
+    };
+    let rows = list
+        .rows
+        .iter()
+        .map(|row| {
+            let state = if row.enabled { "on" } else { "off" };
+            std::format!("{} > {} {} {state}", row.source, row.destination, row.text)
+        })
+        .collect();
+    (list.top, list.cursor, rows)
+}
+
+fn push(nav: &mut Nav, column: usize) {
+    nav.handle(Input::ValuePress(column));
+    nav.handle(Input::ValueRelease(column));
+}
+
 fn snapshot(layer: LayerPatch) -> Snapshot {
     Snapshot {
         layer,
@@ -627,7 +805,7 @@ fn actions(nav: &mut Nav) -> std::vec::Vec<Action> {
 /// Picks a view from the menu.
 fn open(nav: &mut Nav, view: usize) {
     for input in menu().into_iter().chain([
-        Input::Turn(-3),
+        Input::Turn(-5),
         Input::Turn(view as i8),
         Input::Press,
         Input::Release,

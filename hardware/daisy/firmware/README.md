@@ -35,8 +35,9 @@ A status bar always shows:
 - `MIDI`, green once the computer has set up USB MIDI, yellow on messages;
 - running voices out of the model's voices.
 
-Below it are the patches, the layers, the parameter tabs and the sequencer,
-showing the program that is playing, with changes from MIDI and program loads.
+Below it are the patches, the layers, the parameter tabs, the mod matrix and the
+sequencer, showing the program that is playing, with changes from MIDI and
+program loads.
 
 Without a panel connected the firmware runs the same. The panel is built with
 the `screen` feature, which all four profiles turn on. Its code
@@ -55,12 +56,16 @@ The connections are in [SCREEN.md](SCREEN.md) and [ENCODERS.md](ENCODERS.md).
 - Turning it moves through the tabs of the parameters and the gated sequencer,
   and the cursor of the patches, where a push loads the program. Pushed and
   turned, it jumps between sections of parameter tabs.
+- On the mod matrix it moves the cursor over the eight free routes and the five
+  fixed sources. The value encoders set source, destination and amount of the
+  route under it. Pushing the first switches the route on or off; pushing the
+  last clears it, which cannot be undone.
 - A value encoder changes what is above it. Its switch flips on release, and only
   if the encoder was not turned meanwhile.
 
 The encoders change the program that is playing; nothing saves it yet. The MIDI
-channel shows Omni and cannot be changed, and the modulation matrix and
-polyphonic step editing are not on the screen.
+channel shows Omni and cannot be changed, and polyphonic step editing is not on
+the screen.
 
 ### Code
 

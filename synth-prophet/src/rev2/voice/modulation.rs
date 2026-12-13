@@ -82,66 +82,12 @@ impl PatchModulation {
         destination: ModDestination,
         amount: f32,
     ) {
-        match route {
-            ModRoute::Free(index) => {
-                if let Some(slot) = self.matrix.free_slots.get_mut(index) {
-                    *slot = ModMatrixSlot {
-                        enabled,
-                        source,
-                        destination,
-                        amount: amount.clamp(-1.0, 1.0),
-                    };
-                }
-            }
-            ModRoute::Dedicated(source) => {
-                let index = source.index();
-                if let Some(slot) = self.matrix.dedicated.get_mut(index) {
-                    *slot = DedicatedModSlot {
-                        enabled,
-                        destination,
-                        amount: amount.clamp(-1.0, 1.0),
-                    };
-                }
-            }
-        }
+        self.matrix.set(route, enabled, source, destination, amount);
         self.refresh();
     }
 
     pub fn set_mod_route_param(&mut self, route: ModRoute, parameter: ModulationParam) {
-        match route {
-            ModRoute::Free(index) => {
-                if let Some(slot) = self.matrix.free_slots.get_mut(index) {
-                    match parameter {
-                        ModulationParam::Source(source) => slot.source = source,
-                        ModulationParam::Destination(destination) => {
-                            slot.destination = destination;
-                        }
-                        ModulationParam::Amount(amount) => {
-                            slot.amount = amount.clamp(-1.0, 1.0);
-                        }
-                    }
-                    if !matches!(parameter, ModulationParam::Amount(_)) {
-                        slot.enabled = slot.source != ModSource::Off
-                            && slot.destination != ModDestination::Off;
-                    }
-                }
-            }
-            ModRoute::Dedicated(source) => {
-                let index = source.index();
-                if let Some(slot) = self.matrix.dedicated.get_mut(index) {
-                    match parameter {
-                        ModulationParam::Destination(destination) => {
-                            slot.destination = destination;
-                            slot.enabled = destination != ModDestination::Off;
-                        }
-                        ModulationParam::Amount(amount) => {
-                            slot.amount = amount.clamp(-1.0, 1.0);
-                        }
-                        ModulationParam::Source(_) => {}
-                    }
-                }
-            }
-        }
+        self.matrix.set_param(route, parameter);
         self.refresh();
     }
 
@@ -796,6 +742,49 @@ mod tests {
         let modulation = PatchModulation::new(&patch);
         assert!(modulation.plan().audio_routes().is_empty());
         assert!(!modulation.plan().any_modulation);
+    }
+
+    #[test]
+    fn a_new_amount_leaves_a_muted_route_muted_in_patch_and_voices() {
+        let mut patch = LayerPatch::default();
+        for route in [
+            ModRoute::Free(0),
+            ModRoute::Dedicated(DedicatedModSource::ModWheel),
+        ] {
+            patch.set_modulation(
+                route,
+                false,
+                ModSource::Lfo1,
+                ModDestination::FilterCutoff,
+                0.25,
+            );
+        }
+        let mut modulation = PatchModulation::new(&patch);
+        for route in [
+            ModRoute::Free(0),
+            ModRoute::Dedicated(DedicatedModSource::ModWheel),
+        ] {
+            patch.set_modulation_param(route, ModulationParam::Amount(0.5));
+            modulation.set_mod_route_param(route, ModulationParam::Amount(0.5));
+        }
+
+        assert!(!patch.mod_matrix.free_slots[0].enabled);
+        assert!(!patch.mod_matrix.dedicated[0].enabled);
+        assert!(!modulation.plan().any_modulation);
+    }
+
+    #[test]
+    fn a_source_and_a_destination_switch_a_route_on() {
+        let mut patch = LayerPatch::default();
+        let route = ModRoute::Free(0);
+
+        patch.set_modulation_param(route, ModulationParam::Source(ModSource::Lfo1));
+        assert!(!patch.mod_matrix.free_slots[0].enabled);
+        patch.set_modulation_param(
+            route,
+            ModulationParam::Destination(ModDestination::FilterCutoff),
+        );
+        assert!(patch.mod_matrix.free_slots[0].enabled);
     }
 }
 

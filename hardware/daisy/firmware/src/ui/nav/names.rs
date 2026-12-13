@@ -1,6 +1,6 @@
 //! The screen's own names, where those of `synth-prophet` do not fit a column.
 
-use synth_prophet::rev2::ModDestination;
+use synth_prophet::rev2::{DedicatedModSource, ModDestination, ModSource};
 
 /// In the order of [`ModDestination`].
 pub(crate) const DESTINATIONS: [&str; ModDestination::COUNT] = [
@@ -58,6 +58,21 @@ pub(crate) const DESTINATIONS: [&str; ModDestination::COUNT] = [
     "FX Param 1",
     "FX Param 2",
 ];
+
+pub(crate) fn source(source: ModSource) -> &'static str {
+    match source {
+        ModSource::ExpressionPedal => "Exp Pedal",
+        ModSource::NoteNumber => "Note Num",
+        other => other.name(),
+    }
+}
+
+pub(crate) fn dedicated(source: DedicatedModSource) -> &'static str {
+    match source {
+        DedicatedModSource::Footswitch => "Footswitch",
+        other => other.name(),
+    }
+}
 
 pub(crate) const GATED_MODES: [&str; 5] =
     ["Normal", "No Reset", "No Gate", "No Gate/Reset", "Key Step"];

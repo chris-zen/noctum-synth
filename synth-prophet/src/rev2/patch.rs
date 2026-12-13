@@ -19,8 +19,8 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EffectParams, EffectType, EnvId, EnvParam,
-    FilterParam, GlobalParam, LayerSequence, LfoParam, LfoSlot, OscParam, OscSlot, ParamId,
-    Rev2Param, SequencerParam, SourceParam, VoiceParam, units,
+    FilterParam, GlobalParam, LayerSequence, LfoParam, LfoSlot, ModulationParam, OscParam, OscSlot,
+    ParamId, Rev2Param, SequencerParam, SourceParam, VoiceParam, units,
 };
 
 pub const PATCH_NAME_CAPACITY: usize = 20;
@@ -428,6 +428,76 @@ impl Default for DedicatedModSlot {
 pub struct ModMatrix {
     pub free_slots: [ModMatrixSlot; MOD_MATRIX_FREE_SLOT_COUNT],
     pub dedicated: [DedicatedModSlot; DedicatedModSource::COUNT],
+}
+
+impl ModMatrix {
+    /// Sets every field of one route. A dedicated route keeps its own source.
+    pub fn set(
+        &mut self,
+        route: ModRoute,
+        enabled: bool,
+        source: ModSource,
+        destination: ModDestination,
+        amount: f32,
+    ) {
+        match route {
+            ModRoute::Free(index) => {
+                if let Some(slot) = self.free_slots.get_mut(index) {
+                    *slot = ModMatrixSlot {
+                        enabled,
+                        source,
+                        destination,
+                        amount: mod_amount(amount),
+                    };
+                }
+            }
+            ModRoute::Dedicated(dedicated) => {
+                if let Some(slot) = self.dedicated.get_mut(dedicated.index()) {
+                    *slot = DedicatedModSlot {
+                        enabled,
+                        destination,
+                        amount: mod_amount(amount),
+                    };
+                }
+            }
+        }
+    }
+
+    /// Sets one field of one route. A new source or destination switches the
+    /// route on if it then has both, and off if not; a new amount leaves the
+    /// switch alone.
+    pub fn set_param(&mut self, route: ModRoute, parameter: ModulationParam) {
+        match route {
+            ModRoute::Free(index) => {
+                let Some(slot) = self.free_slots.get_mut(index) else {
+                    return;
+                };
+                match parameter {
+                    ModulationParam::Source(source) => slot.source = source,
+                    ModulationParam::Destination(destination) => slot.destination = destination,
+                    ModulationParam::Amount(amount) => {
+                        slot.amount = mod_amount(amount);
+                        return;
+                    }
+                }
+                slot.enabled =
+                    slot.source != ModSource::Off && slot.destination != ModDestination::Off;
+            }
+            ModRoute::Dedicated(source) => {
+                let Some(slot) = self.dedicated.get_mut(source.index()) else {
+                    return;
+                };
+                match parameter {
+                    ModulationParam::Destination(destination) => {
+                        slot.destination = destination;
+                        slot.enabled = destination != ModDestination::Off;
+                    }
+                    ModulationParam::Amount(amount) => slot.amount = mod_amount(amount),
+                    ModulationParam::Source(_) => {}
+                }
+            }
+        }
+    }
 }
 
 impl Default for ModMatrix {
@@ -1435,23 +1505,8 @@ impl LayerPatch {
         destination: ModDestination,
         amount: f32,
     ) {
-        match route {
-            ModRoute::Free(index) => {
-                if let Some(slot) = self.mod_matrix.free_slots.get_mut(index) {
-                    slot.enabled = enabled;
-                    slot.source = source;
-                    slot.destination = destination;
-                    slot.amount = mod_amount(amount);
-                }
-            }
-            ModRoute::Dedicated(dedicated) => {
-                if let Some(slot) = self.mod_matrix.dedicated.get_mut(dedicated.index()) {
-                    slot.enabled = enabled;
-                    slot.destination = destination;
-                    slot.amount = mod_amount(amount);
-                }
-            }
-        }
+        self.mod_matrix
+            .set(route, enabled, source, destination, amount);
     }
 
     pub fn set_modulation_param(
@@ -1459,37 +1514,7 @@ impl LayerPatch {
         route: ModRoute,
         parameter: crate::rev2::ModulationParam,
     ) {
-        match route {
-            ModRoute::Free(index) => {
-                if let Some(slot) = self.mod_matrix.free_slots.get_mut(index) {
-                    match parameter {
-                        crate::rev2::ModulationParam::Source(source) => slot.source = source,
-                        crate::rev2::ModulationParam::Destination(destination) => {
-                            slot.destination = destination
-                        }
-                        crate::rev2::ModulationParam::Amount(amount) => {
-                            slot.amount = mod_amount(amount)
-                        }
-                    }
-                    slot.enabled =
-                        slot.source != ModSource::Off && slot.destination != ModDestination::Off;
-                }
-            }
-            ModRoute::Dedicated(source) => {
-                if let Some(slot) = self.mod_matrix.dedicated.get_mut(source.index()) {
-                    match parameter {
-                        crate::rev2::ModulationParam::Destination(destination) => {
-                            slot.destination = destination
-                        }
-                        crate::rev2::ModulationParam::Amount(amount) => {
-                            slot.amount = mod_amount(amount)
-                        }
-                        crate::rev2::ModulationParam::Source(_) => {}
-                    }
-                    slot.enabled = slot.destination != ModDestination::Off;
-                }
-            }
-        }
+        self.mod_matrix.set_param(route, parameter);
     }
 }
 
