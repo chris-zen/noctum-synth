@@ -1,11 +1,11 @@
 //! The value of every parameter as the screen holds it, in the units of its
-//! spec, and how one encoder detent changes it.
+//! spec, and how turning an encoder changes it.
 
 use heapless::Vec;
 use synth_core::math::F32;
 use synth_prophet::rev2::{LayerPatch, PARAM_COUNT, ParamId, ParamKind, ParamUnit};
 
-use crate::ui::draw::math::round;
+use crate::ui::{draw::math::round, nav::input::Turn};
 
 /// Detents from one end of a continuous knob to the other.
 const DETENTS: f32 = 100.0;
@@ -14,6 +14,12 @@ const BIPOLAR_DETENTS: f32 = 2.0 * DETENTS;
 /// What one detent multiplies a frequency by. A constant, so that the ends of
 /// the range are reached exactly: the fast `exp` is out by a percent or two.
 const FREQUENCY_DETENT: f32 = 1.1;
+/// The same while fine: ten of these make one of those.
+const FINE_FREQUENCY_DETENT: f32 = 1.009_576;
+/// Fine detents to a normal one, on a knob that shows the difference.
+const FINE_DIVISIONS: f32 = 10.0;
+/// A range of whole numbers this long or longer speeds up when spun.
+const WIDE_RANGE: f32 = 48.0;
 
 /// Parameters one input can change at once.
 const CHANGES: usize = 4;
@@ -78,30 +84,43 @@ impl Values {
         Scale::of(id).position(self.get(id))
     }
 
-    pub(crate) fn turn(&mut self, id: ParamId, detents: i8) {
+    pub(crate) fn turn(&mut self, id: ParamId, turn: Turn) {
+        let spec = id.spec();
         let value = self.get(id);
-        let steps = f32::from(detents);
-        let turned = match id.spec().kind {
-            ParamKind::Choice { .. }
-            | ParamKind::Toggle
-            | ParamKind::Continuous(
+        let turned = match spec.kind {
+            ParamKind::Choice { .. } | ParamKind::Toggle => {
+                (round(value) + i32::from(turn.detents)) as f32
+            }
+            ParamKind::Continuous(
                 ParamUnit::NoteIndex | ParamUnit::Cents | ParamUnit::Semitones | ParamUnit::Bpm,
-            ) => round(value) as f32 + steps,
-            ParamKind::Continuous(ParamUnit::Hz) => {
-                let ratio = if detents > 0 {
-                    FREQUENCY_DETENT
+            ) => {
+                let steps = if spec.max - spec.min >= WIDE_RANGE {
+                    turn.wide_steps()
                 } else {
-                    1.0 / FREQUENCY_DETENT
+                    turn.detents
                 };
-                (0..detents.unsigned_abs()).fold(value, |hertz, _| hertz * ratio)
+                (round(value) + i32::from(steps)) as f32
+            }
+            ParamKind::Continuous(ParamUnit::Hz) => {
+                let step = if turn.fine {
+                    FINE_FREQUENCY_DETENT
+                } else {
+                    FREQUENCY_DETENT
+                };
+                let ratio = if turn.detents > 0 { step } else { 1.0 / step };
+                (0..turn.wide_steps().unsigned_abs()).fold(value, |hertz, _| hertz * ratio)
             }
             ParamKind::Continuous(unit) => {
                 let scale = Scale::of(id);
-                let travel = match unit {
+                let mut travel = match unit {
                     ParamUnit::Bipolar => BIPOLAR_DETENTS,
                     _ => DETENTS,
                 };
-                let position = scale.position(value) + steps / travel;
+                // A percentage already moves by the least it can show.
+                if turn.fine && matches!(unit, ParamUnit::Seconds | ParamUnit::Multiplier) {
+                    travel *= FINE_DIVISIONS;
+                }
+                let position = scale.position(value) + f32::from(turn.wide_steps()) / travel;
                 scale.value(position.clamp(0.0, 1.0))
             }
         };

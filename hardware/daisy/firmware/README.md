@@ -62,6 +62,9 @@ The connections are in [SCREEN.md](SCREEN.md) and [ENCODERS.md](ENCODERS.md).
   last clears it, which cannot be undone.
 - A value encoder changes what is above it. Its switch flips on release, and only
   if the encoder was not turned meanwhile.
+- Spinning a value encoder moves a wide range two or five steps a detent; lists
+  and short ranges stay at one. Pushed and turned, it moves one step a detent
+  however fast, and a tenth of one on frequencies and envelope times.
 
 The encoders change the program that is playing; nothing saves it yet. The MIDI
 channel shows Omni and cannot be changed, and polyphonic step editing is not on

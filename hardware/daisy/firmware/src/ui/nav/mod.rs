@@ -30,6 +30,7 @@ use crate::ui::{
     mirror::Snapshot,
     nav::{
         column::Cell,
+        input::Turn,
         layers::LayerSetup,
         modulation::{Amounts, ModRoutes, NO_ROUTES, RouteRows},
         parameters::{ParameterPages, stepped},
@@ -230,7 +231,8 @@ impl Nav {
                 }
                 _ => false,
             },
-            Input::ValueTurn(column, detents) => self.turn_value(column, detents),
+            Input::ValueTurn(column, detents) => self.turn_value(column, detents, 1),
+            Input::ValueSpin(column, detents, gain) => self.turn_value(column, detents, gain),
             Input::ValuePress(column) => {
                 if let Some(push) = self.value_pushes.get_mut(column) {
                     *push = Some(Push::default());
@@ -335,33 +337,41 @@ impl Nav {
         };
     }
 
-    fn turn_value(&mut self, column: usize, detents: i8) -> bool {
-        if let Some(Some(push)) = self.value_pushes.get_mut(column) {
-            push.used = true;
-        }
+    fn turn_value(&mut self, column: usize, detents: i8, gain: u8) -> bool {
+        let fine = match self.value_pushes.get_mut(column) {
+            Some(Some(push)) => {
+                push.used = true;
+                true
+            }
+            _ => false,
+        };
+        let turn = Turn {
+            detents,
+            gain,
+            fine,
+        };
         if self.menu.is_some() {
             return false;
         }
         let voices = self.voices_per_layer();
         match self.view {
-            ViewId::Patches if column == 0 => self.patches.turn_bank(detents),
+            ViewId::Patches if column == 0 => self.patches.turn_bank(turn.detents),
             ViewId::Patches => return false,
             ViewId::Layers => {
-                if let Some(command) = self.layers.turn(column, detents) {
+                if let Some(command) = self.layers.turn(column, turn) {
                     self.act(Action::Control(command));
                 }
             }
             ViewId::Parameters => {
-                self.parameters
-                    .turn(column, detents, &mut self.values, voices);
+                self.parameters.turn(column, turn, &mut self.values, voices);
             }
             ViewId::Modulation => {
-                if let Some(command) = self.modulation.turn(column, detents) {
+                if let Some(command) = self.modulation.turn(column, turn) {
                     self.act(Action::Control(command));
                 }
             }
             ViewId::Sequencer => {
-                if let Some(command) = self.sequencer.turn(column, detents, &mut self.values) {
+                if let Some(command) = self.sequencer.turn(column, turn, &mut self.values) {
                     self.act(Action::Control(command));
                 }
             }
