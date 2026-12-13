@@ -76,25 +76,31 @@ pub struct LayerDecoder<L: Layer> {
 impl<L: Layer> LayerDecoder<L> {
     /// Decode one layer from an unpacked Prophet '08 program image.
     pub fn decode(raw: &[u8; PROGRAM_DATA_LEN]) -> LayerPatch {
-        let mut patch = LayerPatch::default();
-        for number in 0..=MAX_LAYER_NRPN {
-            if let Some(value) = program_nrpn_value(raw, number, L::DATA_OFFSET) {
-                map_nrpn(number, value, &mut |update| match update {
-                    MidiUpdate::Param(param, value) => patch.set_param(param, value),
-                    MidiUpdate::Modulation { route, parameter } => {
-                        patch.set_modulation_param(route, parameter);
-                    }
-                });
-            }
-        }
-        decode_sequence::<L>(raw, &mut patch);
-        patch.glide_enabled = patch.osc1.glide > 0.0 || patch.osc2.glide > 0.0;
-        patch
+        decode_layer(raw, L::DATA_OFFSET)
     }
 }
 
-fn decode_sequence<L: Layer>(raw: &[u8; PROGRAM_DATA_LEN], patch: &mut LayerPatch) {
-    let offset = L::DATA_OFFSET;
+/// The body of [`LayerDecoder::decode`], outside the generic so that both layers
+/// share one copy of it: it is several kilobytes of the firmware image.
+#[inline(never)]
+fn decode_layer(raw: &[u8; PROGRAM_DATA_LEN], data_offset: usize) -> LayerPatch {
+    let mut patch = LayerPatch::default();
+    for number in 0..=MAX_LAYER_NRPN {
+        if let Some(value) = program_nrpn_value(raw, number, data_offset) {
+            map_nrpn(number, value, &mut |update| match update {
+                MidiUpdate::Param(param, value) => patch.set_param(param, value),
+                MidiUpdate::Modulation { route, parameter } => {
+                    patch.set_modulation_param(route, parameter);
+                }
+            });
+        }
+    }
+    decode_sequence(raw, data_offset, &mut patch);
+    patch.glide_enabled = patch.osc1.glide > 0.0 || patch.osc2.glide > 0.0;
+    patch
+}
+
+fn decode_sequence(raw: &[u8; PROGRAM_DATA_LEN], offset: usize, patch: &mut LayerPatch) {
     patch.bpm = f32::from(raw[offset + BPM_OFFSET].clamp(MIN_BPM, MAX_BPM));
     patch.clock_divide = ClockDivision::from_index(usize::from(
         raw[offset + CLOCK_DIVIDE_OFFSET].min(CLOCK_DIVIDE_MAX_INDEX),

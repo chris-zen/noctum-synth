@@ -43,3 +43,30 @@ opt-level = 3
 
 [profile.release.package.synth-prophet]
 opt-level = 3
+
+# Screen drawing and logging run outside the audio deadline, so these crates are
+# built for size to keep room in the boot window. Think twice before adding
+# `noctum-micro`: the engine's generic code is compiled inside it.
+[profile.release.package.u8g2-fonts]
+opt-level = "z"
+
+[profile.release.package.embedded-graphics]
+opt-level = "z"
+
+[profile.release.package.embedded-graphics-core]
+opt-level = "z"
+
+[profile.release.package.lcd-async]
+opt-level = "z"
+
+[profile.release.package.synth-micro-ui]
+opt-level = "z"
+
+[profile.release.package.defmt]
+opt-level = "z"
+
+[profile.release.package.defmt-rtt]
+opt-level = "z"
+
+[profile.release.package.panic-probe]
+opt-level = "z"
