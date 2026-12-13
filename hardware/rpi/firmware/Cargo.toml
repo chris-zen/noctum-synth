@@ -24,15 +24,6 @@ path = "src/bin/bench-factory-banks.rs"
 
 [features]
 default = ["perf-zero2"]
-perf-zero = [
-	"synth-prophet/wide-1",
-	"synth-prophet/voice-block-1",
-	"synth-prophet/filter-ota-lite",
-	"synth-prophet/filter-oversampling",
-	"synth-prophet/profiling",
-	"synth-prophet/fast-math",
-	"synth-prophet/engine-analog-rev2",
-]
 perf-zero2 = [
 	"synth-prophet/wide-1",
 	"synth-prophet/filter-ota-lite",

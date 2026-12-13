@@ -9,7 +9,7 @@ DEVICE="${DEVICE:-}"
 
 usage() {
 	echo "usage: PLATFORM=<cfg> DEVICE=<block-device> $0" >&2
-	echo "  PLATFORM  one of: zero-dev zero-prod zero2-dev zero2-prod rpi3-dev rpi3-prod rpi4-dev rpi4-prod" >&2
+	echo "  PLATFORM  one of: zero2-dev zero2-prod rpi3-dev rpi3-prod rpi4-dev rpi4-prod" >&2
 	echo "  DEVICE    whole-disk device, e.g. /dev/rdisk4 or /dev/sdX" >&2
 	echo "            (partitions like /dev/disk4s1 or /dev/sdX1 are rejected)" >&2
 	exit 1
@@ -35,7 +35,7 @@ is_whole_disk_device() {
 [[ -n "${PLATFORM}" && -n "${DEVICE}" ]] || usage
 
 case "${PLATFORM}" in
-	zero-dev|zero-prod|zero2-dev|zero2-prod|rpi3-dev|rpi3-prod|rpi4-dev|rpi4-prod) ;;
+	zero2-dev|zero2-prod|rpi3-dev|rpi3-prod|rpi4-dev|rpi4-prod) ;;
 	*)
 		echo "error: unknown PLATFORM=${PLATFORM}" >&2
 		usage

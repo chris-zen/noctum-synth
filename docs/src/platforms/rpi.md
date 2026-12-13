@@ -23,10 +23,9 @@ git submodule update --init hardware/rpi/buildroot
 | --- | --- | --- | --- |
 | Raspberry Pi Zero 2 W | — (dropped as the Mini target: hard to source) | `synth_zero2_dev`, `synth_zero2_prod` | `perf-zero2` |
 | Raspberry Pi 4 | [Pro Digital](../products/roadmap.md#pro-digital) | `synth_rpi4_dev`, `synth_rpi4_prod` | `perf-rpi4` |
-| Raspberry Pi Zero W | — (legacy) | `synth_zero_dev`, `synth_zero_prod` | `perf-zero` |
-| Raspberry Pi 3 | — (SSH over LAN) | `synth_rpi3_dev`, `synth_rpi3_prod` | `perf-zero2` |
+| Raspberry Pi 3 | — (SSH over LAN) | `synth_rpi3_dev`, `synth_rpi3_prod` | `perf-rpi3` |
 
-Dev images expose SSH (USB Ethernet gadget on Zero / Zero 2 / Pi 4, or LAN on
+Dev images expose SSH (USB Ethernet gadget on Zero 2 W / Pi 4, or LAN on
 Pi 3). Prod images run the synth service only.
 
 ## Building an image
@@ -34,10 +33,10 @@ Pi 3). Prod images run the synth service only.
 From `hardware/rpi/`:
 
 ```sh
-make PLATFORM=zero2-dev
+make zero2-dev
 ```
 
-Output: `images/zero2-dev/sdcard.img` (flash with `make flash PLATFORM=zero2-dev`).
+Output: `images/zero2-dev/sdcard.img` (flash with `make flash PLATFORM=zero2-dev DEVICE=/dev/rdiskN`).
 
 ## Deploy and benches
 

@@ -1,5 +1,5 @@
 [toolchain]
 channel = "1.93.0"
 components = ["rustfmt"]
-targets = ["arm-unknown-linux-gnueabihf", "aarch64-unknown-linux-gnu"]
+targets = ["aarch64-unknown-linux-gnu"]
 profile = "minimal"
