@@ -89,9 +89,66 @@ impl F32 {
         Self(self.0.abs())
     }
 
+    /// The IEEE square root, exact on every target and so not gated by
+    /// `fast-math`. 32-bit ARM uses `VSQRT.F32`, keeping the software routine
+    /// out of the firmware.
+    #[inline(always)]
+    pub fn sqrt(self) -> Self {
+        #[cfg(target_arch = "arm")]
+        {
+            let mut value = self.0;
+            // SAFETY: VSQRT.F32 has no memory effects, and the ARM targets this
+            // crate is built for have the single-precision register file.
+            unsafe {
+                core::arch::asm!(
+                    "vsqrt.f32 {value}, {value}",
+                    value = inout(sreg) value,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(not(target_arch = "arm"))]
+        {
+            Self(libm::sqrtf(self.0))
+        }
+    }
+
+    /// Rounds toward minus infinity, in hardware on 64-bit ARM (`FRINTM`) and
+    /// Cortex-M7 (`VRINTM.F32`).
     #[inline]
     pub fn floor(self) -> Self {
-        #[cfg(feature = "fast-math")]
+        #[cfg(fpv5_round)]
+        {
+            let value: f32;
+            // SAFETY: `fpv5_round` is set only for cores that have VRINT, which
+            // reads and writes FPU registers only.
+            unsafe {
+                core::arch::asm!(
+                    "vrintm.f32 {value}, {input}",
+                    value = lateout(sreg) value,
+                    input = in(sreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            let value: f32;
+            // SAFETY: FRINTM is part of the base AArch64 floating-point set and
+            // reads and writes FPU registers only.
+            unsafe {
+                core::arch::asm!(
+                    "frintm {value:s}, {input:s}",
+                    value = lateout(vreg) value,
+                    input = in(vreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(all(not(any(fpv5_round, target_arch = "aarch64")), feature = "fast-math"))]
         {
             Self(if self.0 == 0.0 || !self.0.is_finite() {
                 self.0
@@ -99,19 +156,56 @@ impl F32 {
                 ::micromath::F32Ext::floor(self.0)
             })
         }
-        #[cfg(not(feature = "fast-math"))]
+        #[cfg(all(
+            not(any(fpv5_round, target_arch = "aarch64")),
+            not(feature = "fast-math")
+        ))]
         {
             Self(libm::floorf(self.0))
         }
     }
 
+    /// Rounds to the nearest integer, halfway cases away from zero, in hardware
+    /// on 64-bit ARM (`FRINTA`) and Cortex-M7 (`VRINTA.F32`).
     #[inline]
     pub fn round(self) -> Self {
-        #[cfg(feature = "fast-math")]
+        #[cfg(fpv5_round)]
+        {
+            let value: f32;
+            // SAFETY: as in `floor`.
+            unsafe {
+                core::arch::asm!(
+                    "vrinta.f32 {value}, {input}",
+                    value = lateout(sreg) value,
+                    input = in(sreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            let value: f32;
+            // SAFETY: FRINTA is part of the base AArch64 floating-point set and
+            // reads and writes FPU registers only.
+            unsafe {
+                core::arch::asm!(
+                    "frinta {value:s}, {input:s}",
+                    value = lateout(vreg) value,
+                    input = in(vreg) self.0,
+                    options(pure, nomem, nostack)
+                );
+            }
+            Self(value)
+        }
+        #[cfg(all(not(any(fpv5_round, target_arch = "aarch64")), feature = "fast-math"))]
         {
             Self(::micromath::F32Ext::round(self.0))
         }
-        #[cfg(not(feature = "fast-math"))]
+        #[cfg(all(
+            not(any(fpv5_round, target_arch = "aarch64")),
+            not(feature = "fast-math")
+        ))]
         {
             Self(libm::roundf(self.0))
         }
@@ -250,6 +344,21 @@ impl F32 {
         }
     }
 
+    /// [`Self::sin_cos`] to within a few units in the last place under
+    /// `fast-math` too, for tables that are built once and used many times.
+    #[inline]
+    pub fn accurate_sin_cos(self) -> (Self, Self) {
+        #[cfg(feature = "fast-math")]
+        {
+            let (s, c) = super::micro::scalar_sin_cos(self.0);
+            (Self(s), Self(c))
+        }
+        #[cfg(not(feature = "fast-math"))]
+        {
+            (Self(libm::sinf(self.0)), Self(libm::cosf(self.0)))
+        }
+    }
+
     #[inline]
     pub fn clamp(self, min: Self, max: Self) -> Self {
         Self(self.0.clamp(min.0, max.0))
@@ -316,6 +425,46 @@ mod tests {
     }
 
     #[test]
+    fn floor_and_round_match_libm_at_the_edges() {
+        let edges = [
+            0.0,
+            -0.0,
+            0.5,
+            -0.5,
+            2.5,
+            -2.5,
+            0.499_999_97,
+            -0.499_999_97,
+            8_388_607.5,
+            -3.0e9,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for value in edges {
+            assert_eq!(
+                F32(value).floor().0.to_bits(),
+                libm::floorf(value).to_bits(),
+                "floor({value})"
+            );
+            #[cfg(any(target_arch = "aarch64", not(feature = "fast-math")))]
+            assert_eq!(
+                F32(value).round().0.to_bits(),
+                libm::roundf(value).to_bits(),
+                "round({value})"
+            );
+        }
+        assert!(F32(f32::NAN).floor().0.is_nan());
+    }
+
+    #[test]
+    fn sqrt_is_exact() {
+        assert_eq!(F32(0.0).sqrt().0, 0.0);
+        assert_eq!(F32(9.0).sqrt().0, 3.0);
+        assert_eq!(F32(2.0).sqrt().0, core::f32::consts::SQRT_2);
+        assert!(F32(-1.0).sqrt().0.is_nan());
+    }
+
+    #[test]
     fn clamp_min_max() {
         let x = F32(5.0);
         assert_eq!(x.clamp(F32(0.0), F32(3.0)).0, 3.0);
@@ -376,6 +525,16 @@ mod tests {
         let angle = F32(core::f32::consts::PI / 4.0);
         let (s, c) = angle.sin_cos();
         assert!((s.0.powi(2) + c.0.powi(2) - 1.0).abs() < 2e-3);
+    }
+
+    #[test]
+    fn accurate_sin_cos_matches_libm_over_a_turn() {
+        for step in -512..=512 {
+            let angle = core::f32::consts::TAU * step as f32 / 512.0;
+            let (s, c) = F32(angle).accurate_sin_cos();
+            assert!((s.0 - libm::sinf(angle)).abs() < 5.0e-7, "sin({angle})");
+            assert!((c.0 - libm::cosf(angle)).abs() < 5.0e-7, "cos({angle})");
+        }
     }
 
     #[test]

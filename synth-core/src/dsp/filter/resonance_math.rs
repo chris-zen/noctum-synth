@@ -11,19 +11,7 @@ pub(super) fn shape(value: f32) -> f32 {
 
 #[cfg(target_arch = "arm")]
 mod backend {
-    #[inline(always)]
-    fn hardware_sqrt(mut value: f32) -> f32 {
-        // SAFETY: VSQRT.F32 has no memory effects and the selected Daisy target
-        // always has the FPv5 single-precision register file enabled.
-        unsafe {
-            core::arch::asm!(
-                "vsqrt.f32 {value}, {value}",
-                value = inout(sreg) value,
-                options(pure, nomem, nostack)
-            );
-        }
-        value
-    }
+    use crate::math::F32;
 
     /// `x^1.75 == x * sqrt(x) * sqrt(sqrt(x))` on `[0, 1]`.
     ///
@@ -31,8 +19,8 @@ mod backend {
     /// power function.
     #[inline(always)]
     pub(super) fn shape(value: f32) -> f32 {
-        let square_root = hardware_sqrt(value);
-        value * square_root * hardware_sqrt(square_root)
+        let square_root = F32(value).sqrt();
+        value * square_root.as_f32() * square_root.sqrt().as_f32()
     }
 }
 

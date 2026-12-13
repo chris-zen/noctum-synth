@@ -320,11 +320,21 @@ pub(crate) fn scalar_log2(value: f32) -> f32 {
 }
 
 #[inline]
+pub(crate) fn scalar_sin_cos(value: f32) -> (f32, f32) {
+    accurate_sin_cos(value)
+}
+
+#[inline]
 pub(crate) fn scalar_ln(value: f32) -> f32 {
     accurate_ln(value)
 }
 
 fn accurate_tan(value: f32) -> f32 {
+    let (sin, cos) = accurate_sin_cos(value);
+    sin / cos
+}
+
+fn accurate_sin_cos(value: f32) -> (f32, f32) {
     const DP1: f32 = 0.785_156_25 * 2.0;
     const DP2: f32 = 2.418_756_5e-4 * 2.0;
     const DP3: f32 = 3.774_895e-8 * 2.0;
@@ -337,13 +347,14 @@ fn accurate_tan(value: f32) -> f32 {
     const TWO_OVER_PI: f32 = 2.0 / core::f32::consts::PI;
 
     if !value.is_finite() {
-        return f32::NAN;
+        return (f32::NAN, f32::NAN);
     }
 
     let absolute = value.abs();
-    let quadrant = ::micromath::F32Ext::round(absolute * TWO_OVER_PI) as i32;
+    let quadrant = F32(absolute * TWO_OVER_PI).round().0 as i32;
+    // Too large to reduce: report the angle zero.
     if quadrant > 0x0200_0000 {
-        return 0.0;
+        return (0.0, 1.0);
     }
 
     let y = quadrant as f32;
@@ -364,7 +375,7 @@ fn accurate_tan(value: f32) -> f32 {
     if value.is_sign_negative() {
         sin = -sin;
     }
-    sin / cos
+    (sin, cos)
 }
 
 fn accurate_exp2(value: f32) -> f32 {
@@ -378,7 +389,7 @@ fn accurate_exp2(value: f32) -> f32 {
         return 0.0;
     }
 
-    let rounded = ::micromath::F32Ext::round(value).min(127.0);
+    let rounded = F32(value).round().0.min(127.0);
     let exponent = rounded as i32;
     let fraction = (value - rounded) * core::f32::consts::LN_2;
     let mut polynomial = 1.0 / 5040.0;

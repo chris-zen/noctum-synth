@@ -8,8 +8,11 @@ pub(super) fn fill_twiddles(twiddles: &mut [f32]) {
     let points = twiddles.len();
     for index in 0..points / 2 {
         let angle = -TAU * index as f32 / points as f32;
-        twiddles[2 * index] = F32(angle).cos().as_f32();
-        twiddles[2 * index + 1] = F32(angle).sin().as_f32();
+        // The error of each butterfly adds up over the stages, so the roots
+        // have to be exact even under `fast-math`.
+        let (sin, cos) = F32(angle).accurate_sin_cos();
+        twiddles[2 * index] = cos.as_f32();
+        twiddles[2 * index + 1] = sin.as_f32();
     }
 }
 
