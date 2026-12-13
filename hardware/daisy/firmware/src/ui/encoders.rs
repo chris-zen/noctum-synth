@@ -32,6 +32,9 @@ const HOLD_SAMPLES: u16 = 500;
 const DETENT: u8 = 0b11;
 /// Quarter steps that must have been seen for a detent to count.
 const DETENT_TRAVEL: i8 = 2;
+/// A value encoder is spun when a detent follows the last one, the same way,
+/// within this many samples; the faster, the more steps it is worth.
+const SPIN_GAINS: [(u16, u8); 2] = [(25, 5), (60, 2)];
 
 /// What the encoders did and the screen has not read yet.
 pub type InputQueue = Channel<CriticalSectionRawMutex, Input, 32>;
@@ -57,7 +60,10 @@ impl Decoder {
                 emit(if index == CONTROL {
                     Input::Turn(detent)
                 } else {
-                    Input::ValueTurn(index, detent)
+                    match encoder.gain(detent) {
+                        1 => Input::ValueTurn(index, detent),
+                        gain => Input::ValueSpin(index, detent, gain),
+                    }
                 });
             }
             if let Some(down) = encoder.push(!push) {
@@ -99,6 +105,9 @@ struct Encoder {
     contacts: u8,
     /// Quarter steps since the last detent, clockwise positive.
     travel: i8,
+    /// The last detent, and the samples since it.
+    last_detent: i8,
+    since_detent: u16,
     down: bool,
     /// Samples in a row that disagree with `down`.
     changing: u8,
@@ -108,6 +117,7 @@ struct Encoder {
 impl Encoder {
     /// One detent, if these contacts complete it. A leads B clockwise.
     fn turn(&mut self, contacts: u8) -> Option<i8> {
+        self.since_detent = self.since_detent.saturating_add(1);
         let step = match (self.contacts, contacts) {
             (0b11, 0b01) | (0b01, 0b00) | (0b00, 0b10) | (0b10, 0b11) => 1,
             (0b11, 0b10) | (0b10, 0b00) | (0b00, 0b01) | (0b01, 0b11) => -1,
@@ -121,6 +131,18 @@ impl Encoder {
         }
         let travel = core::mem::take(&mut self.travel);
         (travel.abs() >= DETENT_TRAVEL).then(|| travel.signum())
+    }
+
+    /// The steps `detent`, just completed, is worth.
+    fn gain(&mut self, detent: i8) -> u8 {
+        let since = core::mem::take(&mut self.since_detent);
+        if core::mem::replace(&mut self.last_detent, detent) != detent {
+            return 1;
+        }
+        SPIN_GAINS
+            .iter()
+            .find(|&&(within, _)| since <= within)
+            .map_or(1, |&(_, gain)| gain)
     }
 
     /// The new state of the push, once it has settled.
@@ -220,6 +242,29 @@ mod tests {
         levels[0] = false;
         let mut decoder = Decoder::default();
         assert_eq!(run(&mut decoder, levels, 10), []);
+    }
+
+    #[test]
+    fn a_value_encoder_speeds_up_when_spun() {
+        let mut decoder = Decoder::default();
+        run(&mut decoder, REST, 1);
+        let spin = |decoder: &mut Decoder, rest| {
+            run(decoder, REST, rest);
+            turn(decoder, 0, CLOCKWISE)
+        };
+        assert_eq!(spin(&mut decoder, 200), [Input::ValueTurn(0, 1)]);
+        assert_eq!(spin(&mut decoder, 200), [Input::ValueTurn(0, 1)]);
+        assert_eq!(spin(&mut decoder, 40), [Input::ValueSpin(0, 1, 2)]);
+        assert_eq!(spin(&mut decoder, 10), [Input::ValueSpin(0, 1, 5)]);
+        // Turning back starts slow again.
+        let back = core::array::from_fn(|n| {
+            let (a, b) = CLOCKWISE[n];
+            (b, a)
+        });
+        assert_eq!(turn(&mut decoder, 0, back), [Input::ValueTurn(0, -1)]);
+        // The control encoder never speeds up.
+        turn(&mut decoder, 4, CLOCKWISE);
+        assert_eq!(turn(&mut decoder, 4, CLOCKWISE), [Input::Turn(1)]);
     }
 
     fn pushed(encoder: usize) -> [bool; PINS] {

@@ -3,7 +3,7 @@
 use synth_prophet::rev2::{ControlMessage, LayerId, LayerMode as SynthMode, MAX_SPLIT_POINT};
 
 use crate::ui::{
-    nav::parameters::stepped,
+    nav::{input::Turn, parameters::stepped},
     views::layers::{LayerMode, LayerSide, Layers},
 };
 
@@ -37,7 +37,8 @@ impl LayerSetup {
     }
 
     /// Changes what `column` shows, and says what the synth has to do.
-    pub(crate) fn turn(&mut self, column: usize, detents: i8) -> Option<ControlMessage> {
+    pub(crate) fn turn(&mut self, column: usize, turn: Turn) -> Option<ControlMessage> {
+        let detents = turn.detents;
         const MODES: [(LayerMode, SynthMode); 3] = [
             (LayerMode::Normal, SynthMode::Normal),
             (LayerMode::Stack, SynthMode::Stack),
@@ -64,7 +65,7 @@ impl LayerSetup {
             }
             2 => {
                 let notes = usize::from(MAX_SPLIT_POINT) + 1;
-                let split = stepped(self.0.split.into(), detents, notes) as u8;
+                let split = stepped(self.0.split.into(), turn.wide_steps(), notes) as u8;
                 (split != self.0.split).then(|| {
                     self.0.split = split;
                     ControlMessage::SetSplitPoint(split)

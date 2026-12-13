@@ -10,6 +10,7 @@ use crate::ui::{
     nav::{
         column::{Cell, knob, list},
         format,
+        input::Turn,
         names::{DESTINATIONS, GATED_MODES},
         parameters::stepped,
         values::Values,
@@ -87,17 +88,17 @@ impl SequencerState {
     pub(crate) fn turn(
         &mut self,
         column: usize,
-        detents: i8,
+        turn: Turn,
         values: &mut Values,
     ) -> Option<ControlMessage> {
         match self.tab(values).checked_sub(1) {
-            Some(track) => return self.turn_track(track, column, detents).map(update),
+            Some(track) => return self.turn_track(track, column, turn).map(update),
             None => match column {
-                0 => values.turn(BPM, detents),
-                1 => values.turn(DIVISION, detents),
-                2 => values.turn(TYPE, detents),
-                3 if is_gated(values) => values.turn(MODE, detents),
-                3 => return self.turn_poly_step(detents),
+                0 => values.turn(BPM, turn),
+                1 => values.turn(DIVISION, turn),
+                2 => values.turn(TYPE, turn),
+                3 if is_gated(values) => values.turn(MODE, turn),
+                3 => return self.turn_poly_step(turn.detents),
                 _ => {}
             },
         }
@@ -214,7 +215,8 @@ impl SequencerState {
         }
     }
 
-    fn turn_track(&mut self, track: usize, column: usize, detents: i8) -> Option<SequenceUpdate> {
+    fn turn_track(&mut self, track: usize, column: usize, turn: Turn) -> Option<SequenceUpdate> {
+        let detents = turn.detents;
         let stored = self.sequence.gated.tracks[track];
         self.position = self.position.min(STEP_COUNT - 1);
         match column {
@@ -238,7 +240,7 @@ impl SequencerState {
                     GatedStep::Reset | GatedStep::Rest => 0,
                 };
                 let count = usize::from(MAX_STEP_VALUE) + 1;
-                let value = GatedStep::Value(stepped(from.into(), detents, count) as u8);
+                let value = GatedStep::Value(stepped(from.into(), turn.wide_steps(), count) as u8);
                 (value != stored.steps[self.position]).then(|| self.set_step(track, value))
             }
             3 => {

@@ -171,6 +171,29 @@ fn turning_a_knob_asks_the_synth_to_set_the_parameter() {
 }
 
 #[test]
+fn spinning_covers_more_and_pushing_turns_finely() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut pitch = |inputs: &[Input]| {
+        for &input in inputs {
+            nav.handle(input);
+        }
+        match actions(&mut nav)[..] {
+            [Action::Control(ControlMessage::SetParam { value, .. })] => value,
+            _ => panic!("one parameter should have been set"),
+        }
+    };
+    let start = LayerPatch::default().osc1.frequency;
+    assert_eq!(pitch(&[Input::ValueSpin(0, 1, 5)]), start + 5.0);
+    // Pushed, a detent is one step however fast, and the push does nothing else.
+    let fine = [
+        Input::ValuePress(0),
+        Input::ValueSpin(0, -1, 5),
+        Input::ValueRelease(0),
+    ];
+    assert_eq!(pitch(&fine), start + 4.0);
+}
+
+#[test]
 fn both_glides_are_set_by_one_knob() {
     let mut nav = Nav::new(TWO_LAYERS);
     nav.handle(Input::Turn(4));

@@ -8,7 +8,7 @@ use synth_prophet::rev2::{
 
 use crate::ui::{
     draw::math::round,
-    nav::{format, format::Text, names, parameters::stepped},
+    nav::{format, format::Text, input::Turn, names, parameters::stepped},
     views::modulation::{Modulation, RouteRow, VISIBLE_ROUTES},
     widgets::column::list_top,
 };
@@ -45,7 +45,8 @@ impl ModRoutes {
 
     /// Changes what `column` shows of the route under the cursor, and says what
     /// the synth has to do.
-    pub(crate) fn turn(&mut self, column: usize, detents: i8) -> Option<ControlMessage> {
+    pub(crate) fn turn(&mut self, column: usize, turn: Turn) -> Option<ControlMessage> {
+        let detents = turn.detents;
         let route = route(self.cursor);
         let slot = self.slot(self.cursor);
         let parameter = match column {
@@ -62,7 +63,7 @@ impl ModRoutes {
             }
             2 => {
                 let percent = round(slot.amount * 100.0);
-                let turned = (percent + i32::from(detents)).clamp(-100, 100);
+                let turned = (percent + i32::from(turn.wide_steps())).clamp(-100, 100);
                 (turned != percent).then_some(ModulationParam::Amount(turned as f32 / 100.0))
             }
             _ => None,

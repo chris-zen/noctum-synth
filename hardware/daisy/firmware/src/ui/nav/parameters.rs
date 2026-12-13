@@ -11,6 +11,7 @@ use crate::ui::{
         column::{Cell, knob, list},
         effects::{first_knob, knob_name, second_knob},
         format::{self, Text},
+        input::Turn,
         pages::{Control, PAGE_COUNT, PAGES, Picture, TABS},
         values::Values,
     },
@@ -55,18 +56,18 @@ impl ParameterPages {
         }
     }
 
-    pub(crate) fn turn(&mut self, column: usize, detents: i8, values: &mut Values, voices: usize) {
+    pub(crate) fn turn(&mut self, column: usize, turn: Turn, values: &mut Values, voices: usize) {
         let Some(Some(knob)) = PAGES[self.tab].knobs.get(column) else {
             return;
         };
         match knob.control {
             Control::Param(id) | Control::Named(id, _) | Control::Wave(id, _) => {
-                values.turn(id, detents);
+                values.turn(id, turn);
             }
             Control::UnisonVoices => {
                 // The choices are 1 to `voices`, then the stored chord.
                 let shown = unison_choice(values, voices);
-                let chosen = stepped(shown, detents, voices + 1);
+                let chosen = stepped(shown, turn.detents, voices + 1);
                 let mode = if chosen == voices {
                     UnisonMode::Chord.index()
                 } else {
@@ -74,20 +75,20 @@ impl ParameterPages {
                 };
                 values.set(ParamId::Voice(VoiceParam::UnisonMode), mode as f32);
             }
-            Control::Glide(slot) => values.turn(glide(slot), detents),
+            Control::Glide(slot) => values.turn(glide(slot), turn),
             Control::GlideBoth => {
-                values.turn(glide(OscSlot::Osc1), detents);
+                values.turn(glide(OscSlot::Osc1), turn);
                 let both = values.get(glide(OscSlot::Osc1));
                 values.set(glide(OscSlot::Osc2), both);
             }
-            Control::LfoRate(slot) => values.turn(lfo_rate(values, slot), detents),
-            Control::EffectKnob(1) => values.turn(ParamId::Effect(EffectParam::Param1), detents),
+            Control::LfoRate(slot) => values.turn(lfo_rate(values, slot), turn),
+            Control::EffectKnob(1) => values.turn(ParamId::Effect(EffectParam::Param1), turn),
             Control::EffectKnob(_) if effect(values) == EffectType::RingMod => {
                 // A switch on a knob: tracking or not.
-                let tracking = if detents > 0 { 1.0 } else { 0.0 };
+                let tracking = if turn.detents > 0 { 1.0 } else { 0.0 };
                 values.set(ParamId::Effect(EffectParam::Param2), tracking);
             }
-            Control::EffectKnob(_) => values.turn(ParamId::Effect(EffectParam::Param2), detents),
+            Control::EffectKnob(_) => values.turn(ParamId::Effect(EffectParam::Param2), turn),
             // The firmware listens on every channel.
             Control::MidiChannel => {}
         }
