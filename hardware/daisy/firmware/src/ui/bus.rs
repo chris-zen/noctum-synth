@@ -8,8 +8,9 @@ use embedded_hal_async::spi::{ErrorType, SpiBus};
 
 pub(crate) const COMMAND_BYTES: usize = 64;
 
-/// The D2 SRAM window: non-cached and reachable by DMA.
-const D2_SRAM: core::ops::Range<usize> = 0x3000_0000..0x3004_8000;
+/// The start of D2 SRAM: non-cached and reachable by DMA. The rest of D2 holds
+/// cached code.
+const D2_SRAM: core::ops::Range<usize> = 0x3000_0000..0x3000_8000;
 
 /// Writes straight from D2 SRAM, and copies anything else there first.
 ///

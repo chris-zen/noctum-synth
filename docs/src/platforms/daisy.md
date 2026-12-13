@@ -1,191 +1,335 @@
 # Daisy Seed
 
-Build, flash, and debug guide for the Daisy Seed 1.1 (STM32H750IBK6, Cortex-M7
-at 480 MHz). The firmware crate is `noctum-micro` under `hardware/daisy/`.
+How to build, flash and debug Noctum on the Daisy Seed 1.1. The chip is an
+STM32H750IBK6: one Cortex-M7 core at 480 MHz. The firmware is the `noctum-micro`
+crate under `hardware/daisy/`.
 
-## Prerequisites
+## What you need
 
-- Rust 1.93 or newer with the `thumbv7em-none-eabihf` target:
+- Rust 1.93 or newer, with the target for the chip:
   ```sh
   rustup target add thumbv7em-none-eabihf
   ```
-- `arm-none-eabi-objcopy` (arm-none-eabi-binutils) for creating raw binaries
-- [flip-link](https://github.com/knurling-rs/flip-link), the linker set in
-  `hardware/daisy/.cargo/config.toml`. It puts the stack below `.data`/`.bss`,
-  so a stack overflow faults at once instead of corrupting statics:
+- [flip-link](https://github.com/knurling-rs/flip-link). It puts the stack below
+  the program's data, so a stack that grows too far stops the program at once
+  instead of silently overwriting that data:
   ```sh
   cargo install flip-link
   ```
-- A Daisy Seed 1.1 with the official bootloader installed
+- `arm-none-eabi-objcopy` (from arm-none-eabi-binutils), to make upload files.
+- A Daisy Seed 1.1 with the official Daisy bootloader on it.
 
-Optional:
-- [probe-rs](https://probe.rs/) for flashing and RTT logging without DFU
-- `dfu-util` for uploading via the Daisy bootloader
+To get the program onto the board you need one of:
 
-## Building
+- [probe-rs](https://probe.rs/) and a debug probe. This also shows the logs.
+- `dfu-util` and a USB cable.
+
+## Build and run
+
+There is one *profile* for each instrument:
+
+| Profile | Voices | Sound runs at | Stack and Split | Oscillator | Reverb |
+| --- | --: | --- | --- | --- | --- |
+| [`micro-1`](../products/micro-1.md) | 1 | 48 kHz | one layer plays | Rev2 analog | FDN 8 |
+| `micro-3` | 3 | 32 kHz | one layer plays | Fast | FDN 8 |
+| [`micro-4`](../products/micro-4.md) | 4 | 24 kHz | two layers of 2 voices | Rev2 analog | FDN 8 |
+| [`micro-6`](../products/micro-6.md) | 6 | 24 kHz | two layers of 3 voices | Fast | FDN 4 |
+
+All four use the Analog OTA Lite filter, send 48 kHz audio out, and drive the
+front panel screen.
+
+With a debug probe attached, `make` and the profile name builds the firmware,
+flashes it and runs it:
 
 ```sh
 cd hardware/daisy
-cargo build --release -p noctum-micro
+make micro-4
 ```
 
-Create the raw binary for DFU upload:
+Other things you can do with a profile:
+
+| Command | What it does |
+| --- | --- |
+| `make build-micro-4` | Builds only |
+| `make check-micro-4` | Checks that it compiles |
+| `make image-micro-4` | Makes the two files for a USB upload |
+| `make layout-micro-4` | Shows how full the fast memory is, and what its code calls outside it |
+| `make bench-dsp-micro-4` | Times a fixed set of test sounds |
+| `make bench-dsp-profile-micro-4` | The same, and times each part of the sound engine |
+| `make bench-factory-banks-micro-4` | Times all factory programs |
+
+`make` on its own lists the profiles and commands.
+
+### Upload over USB, without a probe
 
 ```sh
-arm-none-eabi-objcopy -O binary \
-  target/thumbv7em-none-eabihf/release/noctum-micro \
-  noctum-micro.bin
+cd hardware/daisy
+make image-micro-4     # writes two files into target/image/micro-4/
 ```
+
+Put the Daisy in bootloader mode: hold BOOT, press and release RESET, then
+release BOOT. Upload both files, in this order:
+
+```sh
+cd target/image/micro-4
+dfu-util -a 0 -s 0x90500000 -D noctum-micro-d2.bin -d ,0483:df11
+dfu-util -a 0 -s 0x90040000:leave -D noctum-micro.bin -d ,0483:df11
+```
+
+The two files belong together. If they come from different builds, the firmware
+stops at start-up and says so in the log.
 
 ## Feature flags
 
-Features are additive. The default set is `fast-math`, `wide-4`,
-`downsampling`, `filter-ota-lite`, and `reverb-fdn8` (Micro 4). Use
-`--no-default-features` when selecting a different model:
+A profile is one line in `hardware/daisy/Makefile`:
 
-| Model | Features |
-| --- | --- |
-| Micro 6 | `fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4` |
-| Micro 4 | `fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8` |
-| Micro 1 | `fast-math,wide-1,voice-block-1,filter-transistor-ladder,engine-analog-rev2,reverb-fdn8` |
+```make
+FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+```
 
-The `engine-*` features are `synth-prophet` features; the firmware forwards
-them (`engine-analog-rev2` is `synth-prophet/engine-analog-rev2`).
-
-| Feature | Effect |
-| --- | --- |
-| `fast-math` | Uses scalar `micromath` operations for the Cortex-M7 (default) |
-| `wide-4` | Uses four-lane SIMD registers (default) |
-| `wide-1` | Uses scalar registers; use instead of `wide-4` |
-| `voice-block-4` | A voice block holds four voices (Micro 4; default); needs `wide-4` or `wide-1` |
-| `voice-block-1` | A voice block holds one voice (Micro 1 and Micro 6); needs `wide-1` |
-| `downsampling` | Runs DSP at 24 kHz and reconstructs 48 kHz output (default for four voices) |
-| `filter-ota-lite` | Compiles Analog OTA Lite (Micro 4 and Micro 6; default) |
-| `filter-transistor-ladder` | Compiles Transistor Ladder (Micro 1) |
-| `filter-ota-cascade` | Compiles the full Analog OTA Cascade (cost comparison: `micro-4-ota`) |
-| `filter-state-variable` | Compiles State Variable (cost comparison: `micro-4-svf`) |
-| `filter-pass-through` | Compiles Pass Through (Raw) for oscillator-floor / voice-budget benches |
-| `voice-packs-2` | Two `VoiceBlock` packs (2 voices with `wide-1` and `voice-block-1`) |
-| `voice-packs-6` | Six `VoiceBlock` packs (Micro 6); sets control divisor 16 and a two-block layer switch |
-| `layers-2` | Two layer engines for Stack and Split, half the packs each (Micro 6) |
-| `reverb-fdn8` (default), `-fdn4`, `-fdn16`, `-plate`, `-hall`, `-spring`, `-convolution` | See [Choosing the reverb](#choosing-the-reverb) |
-| `oscillator-polyblep` | Uses PolyBLEP anti-aliasing instead of the default BLEP |
-| `diagnostics` | Enables RTT logging, MIDI debug output, and overrun warnings |
-| `audio-profiling` | Enables DWT cycle-count profiling per DSP stage |
-| `usb-audio-test-tone` | Substitutes USB audio with a 1 kHz reference tone (DAC unaffected) |
-| `usb-audio-raw-test` | Exposes raw USB interface without UAC1 class claim (diagnostic only) |
-
-Exactly one `filter-*` feature must be enabled (or the build fails). Model
-defaults live in `firmware/src/model.rs` and are driven by these features.
-Makefile targets `run-micro-4` / `run-micro-1` (and the matching
-`bench-*-micro-*` targets) pass the feature sets above. Pass Through
-factory-bank sweeps: `bench-factory-banks-pass-1`,
-`bench-factory-banks-pass-2`, `bench-factory-banks-pass-4`.
-
-Examples:
+Every `FEATURES_<name>` variable is a profile and gets all the commands above.
+To try your own mix, pass the line on the command line. You do not have to edit
+the file:
 
 ```sh
-cargo build --release -p noctum-micro --features diagnostics
-cargo build --release -p noctum-micro --no-default-features \
-  --features fast-math,wide-4,voice-block-4,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,diagnostics
+make my-synth FEATURES_my-synth=fast-math,wide-4,voice-block-4,voice-packs-1,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
 ```
+
+`my-synth` here is a four-voice synth with one layer. To build it without running
+it, use `make build-my-synth` with the same `FEATURES_my-synth=...`.
+
+The list must be complete: the Makefile turns off Cargo's default features.
+Those defaults are Micro 6, so a plain `cargo build --release -p noctum-micro`
+builds the same as `make build-micro-6`.
+
+### Voices
+
+The voices are split into **voice blocks**. A block is a group of voices that the
+processor computes together.
+
+- `voice-block-N` sets how many voices are in one block.
+- `voice-packs-N` sets how many blocks there are.
+- **The number of voices is the two multiplied.** `voice-block-3` with
+  `voice-packs-2` gives 6 voices.
+- `wide-N` sets how many voices of a block go through the code side by side
+  (the number of *lanes*).
+
+The block has to divide evenly into lanes:
+
+| Voices in a block | Allowed lanes |
+| --- | --- |
+| `voice-block-1` | `wide-1` |
+| `voice-block-2` | `wide-1`, `wide-2` |
+| `voice-block-3` | `wide-1`, `wide-3` |
+| `voice-block-4` | `wide-1`, `wide-2`, `wide-4` |
+
+The number of blocks can be `voice-packs-1`, `-2`, `-3`, `-4`, `-6` or `-8`.
+
+This chip cannot do floating-point arithmetic on several voices in one
+instruction, so more lanes do not mean less arithmetic. They save the work that
+is repeated for every block, which turns out to be a lot. The catch: a block
+always computes all its voices, even silent ones. So bigger blocks are cheaper
+with many notes held and dearer when the synth is idle.
+
+`layers-2` gives Stack and Split programs two layers. Each layer takes half of
+the blocks and has its own effect, so the number of blocks must be even. Without
+it, only one layer of such a program plays.
+
+### What to choose
+
+| Group | Rule | Choices |
+| --- | --- | --- |
+| Maths | keep it on | `fast-math`: faster, slightly less exact maths. Required by `wide-2` and `wide-3` |
+| Lanes | exactly one | `wide-1`, `wide-2`, `wide-3`, `wide-4` |
+| Voices per block | exactly one | `voice-block-1` to `voice-block-4` |
+| Blocks | exactly one | `voice-packs-1`, `-2`, `-3`, `-4`, `-6`, `-8` |
+| Layers | optional | `layers-2` |
+| Sound rate | at most one | `downsampling` (24 kHz), `downsampling-3-2` (32 kHz), `downsampling-4-3` (36 kHz). With none, 48 kHz. The output is always 48 kHz |
+| Filter | exactly one | `filter-ota-lite`, `filter-transistor-ladder`, `filter-ota-cascade`, `filter-state-variable`, `filter-cascaded-svf`, `filter-pass-through` (no filter, for measuring) |
+| Oscillator | exactly one | `engine-analog-rev2`, or `engine-analog-fast` which costs less |
+| Reverb | at most one | `reverb-fdn4`, `-fdn8`, `-fdn16`, `-plate`, `-hall`, `-spring`, `-convolution`. With none, a Schroeder reverb |
+| Front panel | optional | `screen` |
+| Debugging | optional | `diagnostics` (logs and overrun warnings), `audio-profiling` (timing of each part of the engine) |
+| Other | optional | `oscillator-polyblep` (another anti-aliasing method), `usb-audio-test-tone` (sends a 1 kHz tone over USB), `usb-audio-raw-test` (raw USB interface, for debugging) |
+
+Not every allowed mix is useful. It may need more processor time than there is,
+and then the sound breaks up. Or it may not fit in memory, and then the build
+fails when linking. Time a new mix with the benchmark commands before trusting
+it.
+
+The number of voices also sets how often envelopes and LFOs are updated
+(`firmware/src/model.rs`).
 
 ### Choosing the reverb
 
-A program's Reverb effect runs the reverb the build's features name:
-`reverb-fdn4`, `reverb-fdn8`, `reverb-fdn16`, `reverb-plate`, `reverb-hall`,
-`reverb-spring` or `reverb-convolution`, at most one, and the Schroeder with
-none. Each model's `FEATURES_*` set in `hardware/daisy/Makefile` names its own:
-FDN 8, or FDN 4 on Micro 6. To compare them on Micro 4:
+A program that uses the Reverb effect gets whichever reverb the profile names.
+Only one can be built in, because all of them together are too big. To compare
+another with the one in Micro 4:
 
 ```sh
-cd hardware/daisy
-make run-micro-4-schroeder
-make run-micro-4-fdn4
-make run-micro-4
+make my-reverb FEATURES_my-reverb=fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-plate,screen
 ```
 
-Only one is linked in, as all of them together overflow the image window. The
-costs are in [`EFFECTS_REVIEW.md`](../../../EFFECTS_REVIEW.md#reverb-algorithms).
+`reverb-convolution` is only for listening: its tail is cut to 0.3 s, it needs
+so much processor time that busy programs glitch, and it does not work at all on
+Micro 1. The costs of the reverbs are in
+[`EFFECTS_REVIEW.md`](../../../EFFECTS_REVIEW.md#reverb-algorithms).
 
-`reverb-convolution` is for listening only: its tail is cut to 0.3 s by the
-effect memory, it takes about 40 % of the block on Micro 4 on top of the voices,
-so busy programs glitch, and it does not run in real time on Micro 1.
+## Memory layout
 
-## Flashing
+### The memories of the board
 
-### Via Daisy bootloader (DFU)
+The closer a memory is to the processor core, the faster and the smaller it is.
 
-Put the Daisy in bootloader mode (press BOOT + RESET, release RESET, release
-BOOT) and upload:
+| Memory | Size | Address | What it is like | What we keep there |
+| --- | --: | --- | --- | --- |
+| ITCM | 64 KiB | `0x00000000` | Wired straight to the core. Full core speed, always the same timing. Meant for code. The DMA controllers we use cannot reach it | The code that computes each audio sample |
+| DTCM | 128 KiB | `0x20000000` | The same, for data | All variables, including the synth engine itself, and the stack |
+| Instruction and data caches | 16 KiB each | none | The core keeps copies of recently used code and data here by itself. Very fast when the copy is there, slow when it is not | Managed by the hardware |
+| AXI SRAM | 512 KiB | `0x24000000` | Large on-chip memory at half the core speed, used through the caches | The rest of the program and its constants |
+| D2 SRAM | 288 KiB | `0x30000000` | On-chip memory next to the peripherals, one bus further from the core | First 32 KiB: buffers for audio, USB and screen transfers, not cached. Remaining 256 KiB: code that has no deadline |
+| D3 SRAM | 64 KiB | `0x38000000` | Stays powered in the chip's low-power modes | Nothing |
+| Backup SRAM | 4 KiB | `0x38800000` | Keeps its contents on a backup battery | Nothing |
+| Internal flash | 128 KiB | `0x08000000` | Keeps its contents without power | The Daisy bootloader |
+| SDRAM | 64 MiB | `0xC0000000` | A separate chip on the Daisy. Very large, much slower than on-chip memory, used through the data cache | Delay and reverb buffers |
+| QSPI flash | 8 MiB | `0x90000000` | A separate chip on the Daisy. Keeps its contents without power. The slowest, and it must be erased before writing | The firmware, your programs, and the factory bank for benchmarks |
+
+A *DMA controller* moves data between memory and a peripheral while the core does
+other work. It does not look at the data cache, so its buffers are in a part of
+D2 SRAM that is never cached.
+
+### What happens at power-up
+
+1. The bootloader, in internal flash, copies the firmware from QSPI flash into
+   AXI SRAM and starts it.
+2. The firmware copies the audio code into ITCM.
+3. The code for D2 SRAM is read from QSPI flash, and checked to be from the same
+   build.
+
+With a debug probe there is no step 1 from QSPI: the probe writes the program,
+including the D2 code, straight into AXI SRAM.
+
+The bootloader copies at most 480 KiB. That is why some code is kept in a second
+file: it does not count towards those 480 KiB.
+
+### What goes where
+
+`firmware/memory-bootloader-sram.x` decides it.
+
+- **ITCM:** the functions marked `#[audio_rate]` or `#[control_rate]` in the
+  source, plus a few maths and memory-copy routines from other libraries.
+- **D2 SRAM:** drawing the screen, storing programs, and reading SysEx. These are
+  chosen by module name. Nothing the audio code calls may be here.
+- **AXI SRAM:** everything else.
+
+With a large filter (`filter-transistor-ladder`, `filter-state-variable`,
+`filter-ota-cascade`, `filter-cascaded-svf`) or three or four voices in a block,
+the audio code does not all fit in ITCM. The `#[control_rate]` functions then
+stay in AXI SRAM.
+
+### Marking new code
+
+The attributes come from the `synth-placement` crate:
+
+```rust
+use synth_placement::audio_rate;
+
+#[audio_rate]
+pub fn next(&mut self, input: f32) -> f32 {
+    // runs for every sample
+}
+```
+
+Mark what runs for every sample or block with `#[audio_rate]`, and envelope, LFO
+and modulation updates with `#[control_rate]`. Renaming or moving a marked
+function changes nothing. A small function that the compiler inlines goes with
+its caller and needs no mark. On a computer the attributes do nothing.
+
+### The layout check
+
+Every `make build-<profile>` ends with a check of the finished firmware. The
+build fails if:
+
+- audio code can call something in D2 SRAM;
+- a module-name rule for D2 SRAM matches nothing, usually after a rename;
+- ITCM is nearly empty.
+
+It cannot know that a new function should have been marked. Look for that with
+`make layout-<profile>`, which lists what ITCM code calls outside ITCM. Note
+on/off and error handling are expected there. Something that runs for every
+sample is not.
+
+A plain `cargo build` skips the check.
+
+### How full it is
+
+Measured in December 2026:
+
+| | Room | `micro-1` | `micro-3` | `micro-4` | `micro-6` |
+| --- | --: | --: | --: | --: | --: |
+| Firmware image | 480 KiB | 320 KiB | 357 KiB | 344 KiB | 364 KiB |
+| ITCM code | 64 KiB | 47 KiB | 51 KiB | 56 KiB | 49 KiB |
+| DTCM variables | 128 KiB | 66 KiB | 68 KiB | 76 KiB | 78 KiB |
+| DTCM left for the stack | | 62 KiB | 60 KiB | 52 KiB | 50 KiB |
+| D2 transfer buffers | 32 KiB | 14 KiB | 14 KiB | 14 KiB | 14 KiB |
+| D2 code | 256 KiB | 96 KiB | 96 KiB | 96 KiB | 96 KiB |
+| SDRAM delay buffers | 64 MiB | 375 KiB | 250 KiB | 375 KiB | 375 KiB |
+
+The stack is the tightest. On Micro 4 and Micro 6, less than a quarter of it is
+free at start-up.
+
+### Inside the QSPI flash
+
+| From | Holds |
+| --- | --- |
+| `0x000000` | Reserved for the bootloader |
+| `0x040000` | The firmware image (`noctum-micro.bin`) |
+| `0x0C0000` | Your programs and their index |
+| `0x500000` | The D2 code (`noctum-micro-d2.bin`), 256 KiB |
+| `0x6DA000` | The factory bank for benchmarks, to the end |
+
+These are positions inside the flash chip. Add `0x90000000` to get the address
+`dfu-util` wants.
+
+## Logs and debugging
+
+Add `diagnostics` to a profile's features to get logs through the debug probe:
 
 ```sh
-dfu-util -a 0 -s 0x90040000:leave \
-  -D noctum-micro.bin -d ,0483:df11
+DEFMT_LOG=debug make my-debug FEATURES_my-debug=fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen,diagnostics
 ```
 
-### Via probe-rs
+The firmware then logs parameter changes (`PARAM:`), full queues and audio
+overruns. It writes a `PERF` warning when the audio work takes 85 % or more of
+the time it has. Normal builds log very little.
 
-With a debug probe attached:
+The board's LED flashes three times at full brightness after an audio overrun.
+The audio then fades out, restarts by itself and fades back in.
+
+## Measuring performance
+
+Read the [performance measurement guide](../../../hardware/daisy/firmware/PERFORMANCE.md)
+first. It says exactly what is timed and how to compare two builds.
+
+The audio code has 320,000 processor cycles to compute each block of sound.
+
+### Test sounds
 
 ```sh
-cd hardware/daisy
-cargo run --release -p noctum-micro
+make bench-dsp-micro-4
 ```
 
-The `.cargo/config.toml` sets the runner to `probe-rs run --chip STM32H750IB`.
+This runs the engine alone, without audio hardware or USB, so results repeat
+well. `make bench-dsp-profile-micro-4` also times each part of the engine; that
+build is slower, so do not compare it with the normal one. To try another update
+rate for envelopes and LFOs, add `BENCH_CONTROL_DIVISOR=2`.
 
-## Diagnostics
+### Factory programs
 
-Build with the `diagnostics` feature to enable RTT logging:
+This plays a chord on all 512 programs of the Prophet Rev2 factory bank (six
+notes on Micro 6, four on the others) and reports how long the blocks take.
 
-```sh
-DEFMT_LOG=debug cargo run --release -p noctum-micro \
-  --features diagnostics
-```
-
-The firmware logs parameter changes (`PARAM:`), queue overflows, and overrun
-events. `PERF` warnings appear when the audio task reaches 85% of the
-320,000-cycle deadline in any 1,500-block window.
-
-Production builds omit diagnostics.
-
-## Profiling
-
-The `audio-profiling` feature measures Cortex-M7 DWT cycle counts per DSP stage
-(envelopes/modulation, oscillators, filter, amplifier/pan, effects, master
-output). The oscillator total is further split into control updates, waveform
-generation, and sub/noise/mix cycles.
-
-```sh
-cargo run --release -p noctum-micro --features audio-profiling
-```
-
-### Standalone DSP benchmark
-
-Runs a fixed set of test cases without SAI, DMA, USB, or executor overhead.
-The default build compiles stage profiling out; use it for performance comparisons:
-
-```sh
-NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-dsp
-```
-
-Add `--features audio-profiling` for a separate diagnostic build that also reports
-stage timings. Even its `raw_*` measurements come from a profiling-enabled binary.
-The startup banner identifies the build, timing configuration, and control divisor.
-
-See the [performance measurement guide](../../../hardware/daisy/firmware/PERFORMANCE.md)
-for exact timing boundaries, counter storage, stage hooks, and comparison rules.
-
-### Factory-preset benchmark
-
-Evaluates all 512 Layer A programs from the Prophet Rev2 v1.0 factory bank.
-Each program receives a four-note chord (C3, E3, G3, C4; MIDI 60, 64, 67, 72) at full velocity and
-measures block time across attack, steady-state, and parameter-change scenarios.
-
-The bank must already live in QSPI at offset `0x006DA000` (end of the 8 MiB
-flash, clear of MIDI program storage). Flash it once via probe-rs (ST-Link),
-then run the benchmark:
+The bank must be in the QSPI flash. Write it once:
 
 ```sh
 cd hardware/daisy
@@ -193,90 +337,61 @@ make factory-banks-flash
 make bench-factory-banks-micro-4
 ```
 
-Pass Through voice-budget sweeps (same corpus and effects; filter forced to
-Pass Through) at 1, 2, and 4 compile-time voices:
+This needs the factory `.syx` file in `Prophet-Rev2-Factory-Programs/`. It does
+not touch your stored programs.
+
+To see what the voices cost without a filter:
 
 ```sh
-make bench-factory-banks-pass-1
-make bench-factory-banks-pass-2
-make bench-factory-banks-pass-4
+make bench-factory-banks-raw FEATURES_raw=fast-math,wide-4,voice-block-4,voice-packs-1,downsampling,filter-pass-through,engine-analog-rev2
 ```
 
-`make factory-banks-flash` compresses the Rev2 factory `.syx` via
-`tools-host` (`factory-banks-compress`) into `target/factory-bank.zlib`, then
-runs the on-target `factory-banks-flash` binary from `tools-micro`. That image
-decompresses into SDRAM, programs the end-of-flash QSPI region, and verifies
-the expected CRC32. It does not erase MIDI program catalogs or slots.
+## USB
 
-The benchmark reports average, p95, p99, maximum cycles, headroom, and
-over-budget block counts per program.
+**Audio.** When a program on the computer records from the Daisy, it gets the
+stereo output, after effects, at 24 bits and 48 kHz. The Daisy's own audio clock
+stays in charge and never waits for USB.
 
-## Audio reliability
+**MIDI.** The firmware uses the temporary USB identity `0xC0DE:0xCAFE`, for
+development only. Before a public release:
 
-SAI receive overruns and transmit underruns are recoverable. Both DMA rings
-resynchronize automatically, and the firmware fades to silence before resuming.
-MIDI control processing is bounded per audio block so a burst cannot
-indefinitely delay DMA servicing.
-
-The user LED shows overruns as three full-brightness flashes (25 ms on/off).
-
-## USB audio capture
-
-When a host opens the USB audio capture interface, post-effects stereo output
-is mirrored as packed 24-bit PCM at 48 kHz. SAI remains the synth clock and
-never waits for USB. A lock-free frame ring bridges 32-frame render blocks to
-1 ms USB packets with 47–49 frames per packet to absorb clock drift.
-
-## USB MIDI identity
-
-Firmware uses temporary VID/PID `0xC0DE:0xCAFE` for local development. Before
-public release:
-1. Request a project PID under pid.codes community VID `0x1209`.
-2. Update `DEVELOPMENT_VID` and `DEVELOPMENT_PID` in the USB MIDI component.
-3. Verify the release identity on every supported host OS.
+1. Ask for a product ID under the [pid.codes](https://pid.codes) vendor ID
+   `0x1209`.
+2. Change `DEVELOPMENT_VID` and `DEVELOPMENT_PID` in the USB MIDI code.
+3. Check the new identity on every supported operating system.
 
 ## Program storage
 
-8 banks × 128 complete two-layer programs are stored as 3072-byte records in
-4 KiB QSPI blocks. Index A is at `0x000C0000`, Index B at `0x000C1000`, and
-1025 patch blocks occupy `0x000C2000..0x004C3000` (exclusive end). Exactly 1024
-blocks are live and one is the copy-on-write spare. The
-bootloader/application reservation below this region and the high-address raw
-factory bank are never erased.
+The flash holds 8 banks of 128 programs, each with both layers.
 
-Each block has a logical slot, wrapping generation, payload CRC, header CRC, and
-commit byte programmed last. A save writes and verifies the spare, commits the
-block, appends and commits one index-journal pointer, then erases the old block
-to become the next spare. An ordinary save performs two 4 KiB erases and 16
-page/commit program operations. Repeated saves of one slot alternate between two
-blocks; saves spread across slots naturally rotate the spare through their old
-blocks.
+Choose a program with Bank Select (CC0 or CC32, values 0 to 7) and then Program
+Change. Prophet Rev2 and Prophet '08 program SysEx messages save to the bank and
+slot they name.
 
-The two index snapshots are recoverable caches. Boot chooses the newest valid
-snapshot and ignores torn journal entries. If one index is lost, the other is
-used. If both are lost, firmware scans committed block headers, selects the
-newest valid generation per logical slot, restores default blocks for missing
-slots, and rebuilds an index. Old pre-indexed storage is intentionally not
-migrated: the region is reformatted and programs must be reimported.
+Saving is safe against a power cut:
 
-One thread-mode task owns QSPI; neither flash erase nor page programming runs in
-the audio path. Diagnostics distinguish invalid records, corrupt stores,
-verification failure, and flash failure, and report sequencer record status,
-step changes, and six-note overflow.
+- A program is first written to a spare 4 KiB block and checked. Only then does
+  the slot point to it, and the old block becomes the new spare.
+- The list of which block holds which program is kept twice. If both copies are
+  damaged, the firmware rebuilds it from the blocks themselves.
+- Writing happens in the background, never in the audio code.
 
-Bank Select (CC0/CC32, values 0–7) followed by Program Change loads a program.
-Rev2 and Prophet '08 Program Data SysEx messages save to their addressed slot.
+For developers: programs are 3072-byte records. The two index copies are at
+`0x0C0000` and `0x0C1000`, and 1025 program blocks fill `0x0C2000` up to
+`0x4C3000`. Each block has its slot number, a generation count, two checksums
+and a commit byte that is written last. Storage from before this format is
+cleared, so those programs must be imported again.
 
 ## Tests
 
-The Daisy workspace defaults to the Cortex-M target. Supply the host target for
-unit tests:
+The Daisy workspace builds for the board by default. For tests on the computer,
+name its target (shown here for Apple silicon):
 
 ```sh
 cargo test -p noctum-micro --lib --target aarch64-apple-darwin
 ```
 
-Board-level tests for `embassy-daisy`:
+Tests of the board support crate run on the board:
 
 ```sh
 cargo test -p embassy-daisy --features seed_1_1

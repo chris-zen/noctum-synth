@@ -116,9 +116,9 @@ saves to the bank encoded in the message (0–7). P08 Program Data saves to
 hardware bank +4 (P08 bank 0 → hardware bank 4, P08 bank 1 → hardware bank 5).
 Sending a Program Edit Buffer only loads the live patch and does not write
 program memory. Program recall selects Layer A. Desktop renders stored
-Normal/Stack/Split topology directly; Micro hardware preserves the same program
-but uses its one render pipeline for the selected layer and reports degraded
-status for Stack/Split.
+Normal/Stack/Split topology directly, as do Micro 4 and Micro 6; Micro 1
+preserves the same program but uses its one render pipeline for the selected
+layer and reports degraded status for Stack/Split.
 
 ## Performance Messages
 

@@ -1,13 +1,22 @@
 //! What the screen reports, written by the real-time tasks.
 
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
 
-use synth_micro_ui::{MidiLink, StatusBar, meter_segments};
+use crate::ui::{
+    nav::Playback,
+    views::status_bar::{MidiLink, StatusBar, meter_segments},
+};
 
 /// Ticks of the display task that one burst of MIDI stays lit.
 const ACTIVITY_TICKS: u8 = 3;
 /// Ticks over which the load shown is the worst block's, so it can be read.
 const LOAD_TICKS: u8 = 15;
+/// No program has been loaded yet.
+const NO_PROGRAM: u16 = u16::MAX;
+const RUNNING: u32 = 1;
+const RECORDING: u32 = 2;
+/// The sounding step, plus one so that zero means none, starts at this bit.
+const STEP_SHIFT: u32 = 8;
 
 /// Lock-free state shared with the display task. Every writer only stores, so
 /// none of them ever waits for the screen.
@@ -21,6 +30,10 @@ pub struct UiStatus {
     peaks: [AtomicU32; 2],
     /// Highest block load since the screen last looked, in percent.
     load: AtomicU8,
+    /// The sequencer of the edit layer.
+    playback: AtomicU32,
+    /// Bank and program playing, a byte each.
+    program: AtomicU16,
 }
 
 impl UiStatus {
@@ -32,6 +45,8 @@ impl UiStatus {
             voices: AtomicU8::new(0),
             peaks: [AtomicU32::new(0), AtomicU32::new(0)],
             load: AtomicU8::new(0),
+            playback: AtomicU32::new(0),
+            program: AtomicU16::new(NO_PROGRAM),
         }
     }
 
@@ -50,6 +65,40 @@ impl UiStatus {
     pub fn set_voices(&self, voices: usize) {
         self.voices
             .store(voices.min(u8::MAX.into()) as u8, Ordering::Relaxed);
+    }
+
+    pub fn set_playback(&self, playback: Playback) {
+        let step = playback.step.map_or(0, |step| u32::from(step) + 1);
+        let mut bits = step << STEP_SHIFT;
+        if playback.running {
+            bits |= RUNNING;
+        }
+        if playback.recording {
+            bits |= RECORDING;
+        }
+        self.playback.store(bits, Ordering::Relaxed);
+    }
+
+    pub fn playback(&self) -> Playback {
+        let bits = self.playback.load(Ordering::Relaxed);
+        let step = bits >> STEP_SHIFT;
+        Playback {
+            running: bits & RUNNING != 0,
+            recording: bits & RECORDING != 0,
+            step: (step > 0).then(|| (step - 1) as u8),
+        }
+    }
+
+    /// The stored program now playing, both from 0.
+    pub fn set_program(&self, bank: u8, program: u8) {
+        self.program
+            .store(u16::from_be_bytes([bank, program]), Ordering::Relaxed);
+    }
+
+    pub fn program(&self) -> Option<(u8, u8)> {
+        let stored = self.program.load(Ordering::Relaxed);
+        let [bank, program] = stored.to_be_bytes();
+        (stored != NO_PROGRAM).then_some((bank, program))
     }
 
     /// Meters one block of stereo output.
@@ -154,9 +203,11 @@ impl StatusReader {
 
 #[cfg(test)]
 mod tests {
-    use synth_micro_ui::MidiLink;
-
-    use crate::ui::status::{ACTIVITY_TICKS, LOAD_TICKS, StatusReader, UiStatus};
+    use crate::ui::{
+        nav::Playback,
+        status::{ACTIVITY_TICKS, LOAD_TICKS, StatusReader, UiStatus},
+        views::status_bar::MidiLink,
+    };
 
     #[test]
     fn midi_activity_lights_for_a_few_ticks() {
@@ -202,6 +253,23 @@ mod tests {
             assert_eq!(reader.read(&status).load, 0);
         }
         assert_eq!(reader.read(&status).load, 84);
+    }
+
+    #[test]
+    fn playback_and_program_come_back_as_stored() {
+        let status = UiStatus::new();
+        assert_eq!(status.playback(), Playback::default());
+        assert_eq!(status.program(), None);
+
+        let playback = Playback {
+            running: true,
+            recording: false,
+            step: Some(63),
+        };
+        status.set_playback(playback);
+        status.set_program(7, 127);
+        assert_eq!(status.playback(), playback);
+        assert_eq!(status.program(), Some((7, 127)));
     }
 
     #[test]

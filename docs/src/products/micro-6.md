@@ -3,8 +3,8 @@
 **Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** [Daisy Seed 1.1](../platforms/daisy.md) · **Voices:** 6
 
 An experimental six-voice variant of the [Micro 4](micro-4.md) with two-layer
-playback. It plays without missing a deadline in testing, but its worst block
-uses far more of the CPU than the supported models allow.
+playback. It plays without missing a deadline in testing, but it has not yet had
+the listening and live MIDI testing of the supported models.
 
 ## Audio
 
@@ -15,7 +15,7 @@ rate: half of Micro 4's.
 
 ## Sound engine
 
-- Six voices, each in its own scalar voice block.
+- Six voices in two voice blocks of three, each computed in a 3-lane register.
 - **Analog Fast** oscillator: the Rev2 analog oscillator with its slowly
   changing terms computed at the control rate (`engine-analog-fast`).
 - **Analog OTA Lite** low-pass filter, as on Micro 4.
@@ -26,44 +26,34 @@ Stack and Split programs play as two layers of **three voices each**, with an
 effect per layer. Normal programs get all six voices. Program recall selects
 Layer A for editing and Rev2 edit-layer NRPN 4190 selects Layer B.
 
-The `micro-6-single` build instead plays one selected layer with all six voices,
-like the other Micro models. It costs less, see below.
-
 ## Performance
 
-Share of the audio block budget, over all 512 factory programs with six notes
-held (profiling build, on the board, December 2026):
+Share of the audio block budget on the factory bank: all 512 programs, held
+notes and the changes around them (profiling build, on the board, December 2026,
+`bench/2026-12-13-lanes/RESULTS.md`):
 
-| | `micro-6` | `micro-6-single` |
-| --- | --: | --: |
-| Held chord, average: median program | 51 % | 46 % |
-| Held chord, average: heaviest program | 81 % | 74 % |
-| Worst single block | 97 % | 86 % |
-| Programs with a block over 75 % | 126 | 61 |
-| Missed deadlines, factory bench and live MIDI stress | 0 | 0 |
-| Stack headroom at boot (diagnostics build) | 27 % | 36 % |
+| | `micro-6` |
+| --- | --: |
+| Held chord, average: median program | 37 % |
+| Held chord, average: heaviest program | 56 % |
+| Worst single block | 65 % |
+| Programs with a block over 75 % | 0 |
+| Missed deadlines | 0 |
 
-The supported models aim for a worst block under 75 %. The peaks above that are
-mostly the blocks right after a program, layer or mode change; some heavy
-programs exceed it while simply holding a chord.
-
-In its profiling build, which has the least free memory, `micro-6` keeps 23 %
-stack headroom after live stress, under the 25 % target.
+At start-up, with one program loaded, 13 % of the stack was still free, under
+the 25 % target. It has not been measured across programs or under live MIDI
+stress.
 
 ## Build
 
 ```sh
 cd hardware/daisy
-make run-micro-6          # two layers for Stack and Split
-make run-micro-6-single   # one layer, six voices
+make micro-6
 make bench-dsp-micro-6
 make bench-factory-banks-micro-6
 ```
 
 Feature set:
-`fast-math,wide-1,voice-block-1,voice-packs-6,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4`.
-`micro-6-single` leaves out `layers-2`. `micro-6-analog` is `micro-6-single`
-with the Rev2 analog oscillator, which costs more; it is there for comparison.
-
+`fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen`.
 MIDI protocol, program storage, USB audio capture, and physical I/O are shared
 with the [Micro 4](micro-4.md).

@@ -14,7 +14,7 @@ use noctum_micro::{
     diagnostics, fatal, indicator, midi,
     model::{CONTROL_DIVISOR, FILTER_OVERSAMPLING, FILTER_TYPE, REVERB, STAGED_TOPOLOGY_COMMIT},
     program, stack,
-    ui::UiStatus,
+    ui::{UiStatus, mirror::PatchMirror},
     usb_audio,
 };
 
@@ -29,6 +29,10 @@ static PROGRAM_REQUESTS: program::ProgramStorageQueue = Channel::new();
 static INDICATOR: indicator::Indicator = indicator::Indicator::new();
 static USB_AUDIO: usb_audio::UsbAudioBuffer = usb_audio::UsbAudioBuffer::new();
 static UI_STATUS: UiStatus = UiStatus::new();
+static PATCH_MIRROR: PatchMirror = PatchMirror::new();
+static PROGRAM_NAMES: program::ProgramNames = program::ProgramNames::new();
+#[cfg(feature = "screen")]
+static ENCODER_INPUTS: noctum_micro::ui::encoders::InputQueue = Channel::new();
 
 #[embassy_executor::main]
 async fn main(spawner: embassy_executor::Spawner) {
@@ -93,7 +97,13 @@ async fn main(spawner: embassy_executor::Spawner) {
         Err(_) => defmt::error!("diagnostics task unavailable"),
     }
 
-    match program::task::run_task(program_store, &PROGRAM_REQUESTS, &PATCHES) {
+    match program::task::run_task(
+        program_store,
+        &PROGRAM_REQUESTS,
+        &PATCHES,
+        &PROGRAM_NAMES,
+        &UI_STATUS,
+    ) {
         Ok(task) => spawner.spawn(task),
         Err(_) => fatal("program storage task unavailable"),
     }
@@ -111,13 +121,15 @@ async fn main(spawner: embassy_executor::Spawner) {
         indicator_tx,
         &USB_AUDIO,
         &UI_STATUS,
+        &PATCH_MIRROR,
     )
     .is_err()
     {
         fatal("failed to spawn audio task");
     }
 
-    if midi::spawn(
+    // Its executor runs the encoders too, above the screen.
+    let usb_spawner = midi::spawn(
         parts.usb,
         &CONTROLS,
         &PERFORMANCE,
@@ -127,9 +139,8 @@ async fn main(spawner: embassy_executor::Spawner) {
         indicator_tx,
         &USB_AUDIO,
         &UI_STATUS,
-    )
-    .is_err()
-    {
+    );
+    if usb_spawner.is_err() {
         defmt::error!("USB MIDI/audio task unavailable; DAC remains active");
     }
 
@@ -137,9 +148,25 @@ async fn main(spawner: embassy_executor::Spawner) {
     {
         use noctum_micro::{model::VOICE_PACKS, ui};
 
-        let screen = ui::Screen::new(parts.spi1, parts.dma2, parts.pins);
+        let (screen, encoder_pins) = ui::wire(parts.spi1, parts.dma2, parts.pins);
+        let encoders = usb_spawner.ok().and_then(|spawner| {
+            let task = ui::encoders::run_task(encoder_pins, &ENCODER_INPUTS).ok()?;
+            spawner.spawn(task);
+            Some(())
+        });
+        if encoders.is_none() {
+            defmt::error!("encoders unavailable");
+        }
+        let links = ui::Links {
+            status: &UI_STATUS,
+            mirror: &PATCH_MIRROR,
+            inputs: &ENCODER_INPUTS,
+            controls: &CONTROLS,
+            programs: &PROGRAM_REQUESTS,
+            names: &PROGRAM_NAMES,
+        };
         let voice_capacity = synth_core::VOICES_PER_BLOCK * VOICE_PACKS;
-        if ui::spawn(spawner, screen, &UI_STATUS, voice_capacity).is_err() {
+        if ui::spawn(spawner, screen, links, voice_capacity).is_err() {
             defmt::error!("screen task unavailable");
         }
     }

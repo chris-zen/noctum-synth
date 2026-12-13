@@ -11,7 +11,7 @@ use u8g2_fonts::{
     types::{FontColor, HorizontalAlignment, VerticalPosition},
 };
 
-use crate::SCREEN_WIDTH;
+use crate::ui::SCREEN_WIDTH;
 
 pub const STATUS_BAR_HEIGHT: u32 = 20;
 /// Segments of each level meter, 3 dB apiece up to full scale.
@@ -170,9 +170,9 @@ mod tests {
 
     use embedded_graphics::{Pixel, pixelcolor::Rgb565, prelude::*};
 
-    use crate::{
+    use crate::ui::{
         SCREEN_WIDTH,
-        status_bar::{
+        views::status_bar::{
             ACTIVITY, AUDIO_RIGHT, METER_SEGMENTS, METER_TOPS, METER_X, MIDI_RIGHT, MidiLink, OFF,
             ON, OVER, SEGMENT_PITCH, STATUS_BAR_HEIGHT, StatusBar, meter_segments,
         },

@@ -37,8 +37,10 @@ use crate::rev2::{
     voice::{IdleAdvance, PatchModulation, PerformanceModulation, VoiceBlock},
 };
 
-const MIDI_CC_FILTER_RESONANCE: u8 = 71;
-const MIDI_CC_FILTER_CUTOFF: u8 = 74;
+/// Controllers that move the filter of the sounding voices without changing
+/// the program.
+pub const MIDI_CC_FILTER_RESONANCE: u8 = 71;
+pub const MIDI_CC_FILTER_CUTOFF: u8 = 74;
 
 /// Provisional guide-level detune curve, isolated for future Rev2 calibration.
 pub fn unison_detune_cents(voice_index: usize, voice_count: usize, amount: f32) -> f32 {
@@ -1942,7 +1944,8 @@ fn key_mode_retriggers(mode: KeyMode) -> bool {
     )
 }
 
-fn midi_filter_cutoff_hz(value: f32) -> f32 {
+/// The cutoff [`MIDI_CC_FILTER_CUTOFF`] asks for, `value` from 0 to 1.
+pub fn midi_filter_cutoff_hz(value: f32) -> f32 {
     let raw = F32(value.clamp(0.0, 1.0) * 127.0).round().as_f32() as u16;
     cutoff_raw_to_hz(raw)
 }

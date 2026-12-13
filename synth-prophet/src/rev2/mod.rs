@@ -63,7 +63,10 @@ pub use effects::{
 pub use engine::{
     EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
 };
-pub use layer::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion};
+pub use layer::{
+    ActiveNotes, LayerEngine, MIDI_CC_FILTER_CUTOFF, MIDI_CC_FILTER_RESONANCE, VoicePool,
+    VoiceRegion, midi_filter_cutoff_hz,
+};
 pub use param_id::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
     LfoParam, LfoSlot, ParamId, SequencerParam, VoiceParam,
@@ -81,8 +84,9 @@ pub use program::{LayerId, LayerMode, LayerTarget, MAX_SPLIT_POINT, Patch};
 pub use program::{PATCH_SCHEMA_VERSION, PatchFile};
 pub use sequencer::model::{
     GatedDestination, GatedSequence, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence,
-    PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity, SequenceClear, SequenceUpdate,
-    SequencerFeedback, SequencerRecordCommand, SequencerType,
+    POLY_STEP_COUNT, PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity, SequenceClear,
+    SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SequencerTransportCommand,
+    SequencerType,
 };
 pub use voice::{
     OscParam, OscSlot, OscillatorPreview, PerformanceModulation, Rev2Param, SourceEngineKind,

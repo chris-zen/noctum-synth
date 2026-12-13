@@ -617,6 +617,16 @@ where
         }
     }
 
+    /// The program as edited so far.
+    pub fn patch(&self) -> &Patch {
+        &self.patch
+    }
+
+    /// The layer [`LayerTarget::Edit`] reaches.
+    pub fn edit_layer(&self) -> LayerId {
+        self.edit_layer
+    }
+
     pub fn set_param(&mut self, param: ParamId, value: f32) {
         self.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Edit,

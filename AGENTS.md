@@ -7,14 +7,13 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-core/`](synth-core) | `#![no_std]` DSP library: generic parts only; names no instrument |
 | [`synth-placement/`](synth-placement) | `#[audio_rate]` / `#[control_rate]`: which code goes in fast memory |
 | [`synth-prophet/`](synth-prophet) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2), [`prophet_08`](synth-prophet/src/prophet_08), [`program`](synth-prophet/src/program.rs) |
-| [`synth-micro-ui/`](synth-micro-ui) | `#![no_std]` screen widgets for the Micro front panel: drawing only |
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
 | [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
 | [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
 | [`synth-tools/`](synth-tools) | Host-only binaries |
 | [`synth-capture/`](synth-capture) | Host MIDI/audio capture + extraction |
 | [`synth-research/`](synth-research) | Oscillator experiments and reference models |
-| [`hardware/daisy/firmware/`](hardware/daisy/firmware) | Micro firmware |
+| [`hardware/daisy/firmware/`](hardware/daisy/firmware) | Micro firmware, including the front panel UI ([`src/ui`](hardware/daisy/firmware/src/ui)) |
 | [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy) | Daisy BSP |
 | [`hardware/rpi/`](hardware/rpi) | Pi Buildroot images + `synth-rpi` firmware |
 
@@ -22,7 +21,7 @@ Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules) (do not restate he
 
 Dependency direction and "which crate do I change": [`docs/src/sdk/workspace.md`](docs/src/sdk/workspace.md).
 
-`synth-core` and `synth-prophet` stay `no_std`. Host tooling → `synth-tools` only.
+`synth-core` and `synth-prophet` stay `no_std`. Host tooling → `synth-tools` only, except helpers that need the Daisy firmware workspace → [`hardware/daisy/firmware/tools-host`](hardware/daisy/firmware/tools-host).
 
 `synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/adding-an-instrument.md`](docs/src/sdk/adding-an-instrument.md).
 

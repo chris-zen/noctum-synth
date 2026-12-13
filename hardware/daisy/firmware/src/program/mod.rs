@@ -8,7 +8,8 @@ pub mod task;
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use synth_prophet::rev2::Patch;
+use embassy_sync::signal::Signal;
+use synth_prophet::rev2::{Patch, PatchName};
 
 pub const STORAGE_QUEUE_CAPACITY: usize = 2;
 
@@ -16,6 +17,29 @@ pub const STORAGE_QUEUE_CAPACITY: usize = 2;
 pub enum ProgramStorageRequest {
     Load { bank: u8, program: u8 },
     Save { bank: u8, program: u8, patch: Patch },
+}
+
+/// The screen's way to read the names of stored programs, one at a time.
+pub struct ProgramNames {
+    /// Bank and program wanted.
+    pub request: Channel<CriticalSectionRawMutex, (u8, u8), 1>,
+    /// Bank, program and name of the last one read.
+    pub reply: Signal<CriticalSectionRawMutex, (u8, u8, PatchName)>,
+}
+
+impl ProgramNames {
+    pub const fn new() -> Self {
+        Self {
+            request: Channel::new(),
+            reply: Signal::new(),
+        }
+    }
+}
+
+impl Default for ProgramNames {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 pub type ProgramStorageQueue =

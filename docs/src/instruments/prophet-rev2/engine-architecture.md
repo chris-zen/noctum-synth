@@ -16,8 +16,9 @@ adapter, and output limiter. A `LayerEngine` owns logical allocation, held-note,
 patch modulation, arpeggiator, effect state, tempo, division, and program-volume
 state. A two-layer desktop engine partitions one physical pool between logical
 layers in Stack/Split and assigns the whole pool to the selected layer in
-Normal. A constrained Micro engine stores both layers but assigns its one pool
-and one effects region to only the selected layer.
+Normal. Micro 4 and Micro 6 do the same with their two voice blocks and two
+effects regions (`layers-2`). A one-layer engine (Micro 1) stores both layers
+but assigns its pool and one effects region to only the selected layer.
 
 ```mermaid
 flowchart TD
@@ -45,9 +46,9 @@ flowchart TD
 ## Voice layout
 
 The engine has 16 voices. They are implemented as two `VoiceBlock` instances of
-`VOICES_PER_BLOCK` = 8 voices each (four on the Micro 4 build and one on the
-Micro 1, selected with the `voice-block-4` and `voice-block-1` features; Micro 6
-has six one-voice blocks). A
+`VOICES_PER_BLOCK` = 8 voices each (the Micro builds have one-voice blocks,
+selected with the `voice-block-1` feature: one on the Micro 1, three, four or six
+on the others). A
 block holds its voices in `BLOCK_REGISTERS` SIMD registers, so its size does not
 depend on the register width: eight voices are two `f32x4` registers with
 `wide-4`, one `f32x8` with `wide-8` and eight scalar registers with `wide-1`. A

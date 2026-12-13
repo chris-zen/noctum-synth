@@ -64,7 +64,11 @@ SECTIONS
         __sd2 = .;
         LONG(0x3244324E) /* "N2D2": the section is present */
         *(.d2 .d2.*)
-        /* Screen. Not `ui::status`: the audio task calls it. */
+        /* Screen. Not `ui::status` or `ui::mirror`: the audio task calls them. */
+        *(.text.*noctum_micro2ui3nav* .text.*noctum_micro..ui..nav*)
+        *(.text.*noctum_micro2ui5views* .text.*noctum_micro..ui..views*)
+        *(.text.*noctum_micro2ui7widgets* .text.*noctum_micro..ui..widgets*)
+        *(.text.*noctum_micro2ui4draw* .text.*noctum_micro..ui..draw*)
         *(.text.*noctum_micro2ui7display* .text.*noctum_micro..ui..display*)
         *(.text.*u8g2_fonts*)
         *(.text.*embedded_graphics*)
