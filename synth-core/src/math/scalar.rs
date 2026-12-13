@@ -344,6 +344,21 @@ impl F32 {
         }
     }
 
+    /// [`Self::sin_cos`] to within a few units in the last place under
+    /// `fast-math` too, for tables that are built once and used many times.
+    #[inline]
+    pub fn accurate_sin_cos(self) -> (Self, Self) {
+        #[cfg(feature = "fast-math")]
+        {
+            let (s, c) = super::micro::scalar_sin_cos(self.0);
+            (Self(s), Self(c))
+        }
+        #[cfg(not(feature = "fast-math"))]
+        {
+            (Self(libm::sinf(self.0)), Self(libm::cosf(self.0)))
+        }
+    }
+
     #[inline]
     pub fn clamp(self, min: Self, max: Self) -> Self {
         Self(self.0.clamp(min.0, max.0))
@@ -510,6 +525,16 @@ mod tests {
         let angle = F32(core::f32::consts::PI / 4.0);
         let (s, c) = angle.sin_cos();
         assert!((s.0.powi(2) + c.0.powi(2) - 1.0).abs() < 2e-3);
+    }
+
+    #[test]
+    fn accurate_sin_cos_matches_libm_over_a_turn() {
+        for step in -512..=512 {
+            let angle = core::f32::consts::TAU * step as f32 / 512.0;
+            let (s, c) = F32(angle).accurate_sin_cos();
+            assert!((s.0 - libm::sinf(angle)).abs() < 5.0e-7, "sin({angle})");
+            assert!((c.0 - libm::cosf(angle)).abs() < 5.0e-7, "cos({angle})");
+        }
     }
 
     #[test]
