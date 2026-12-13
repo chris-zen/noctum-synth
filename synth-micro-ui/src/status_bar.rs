@@ -1,9 +1,10 @@
-//! The bar across the top: USB audio, USB MIDI and running voices.
+//! The bar across the top: output levels, audio load, USB audio, USB MIDI and
+//! running voices.
 
 use embedded_graphics::{
     pixelcolor::Rgb565,
     prelude::*,
-    primitives::{Circle, PrimitiveStyle, Rectangle},
+    primitives::{PrimitiveStyle, Rectangle},
 };
 use u8g2_fonts::{
     FontRenderer, fonts,
@@ -13,6 +14,8 @@ use u8g2_fonts::{
 use crate::SCREEN_WIDTH;
 
 pub const STATUS_BAR_HEIGHT: u32 = 20;
+/// Segments of each level meter, 3 dB apiece up to full scale.
+pub const METER_SEGMENTS: u8 = 16;
 
 const BACKGROUND: Rgb565 = Rgb565::new(4, 8, 4);
 const TITLE: Rgb565 = Rgb565::WHITE;
@@ -20,14 +23,37 @@ const LABEL: Rgb565 = Rgb565::new(21, 42, 21);
 const OFF: Rgb565 = Rgb565::new(8, 16, 8);
 const ON: Rgb565 = Rgb565::new(0, 56, 8);
 const ACTIVITY: Rgb565 = Rgb565::new(31, 52, 0);
+const OVER: Rgb565 = Rgb565::new(31, 12, 4);
 
 const TEXT_CENTER_Y: i32 = STATUS_BAR_HEIGHT as i32 / 2;
-const DOT_DIAMETER: u32 = 8;
 const TITLE_X: i32 = 6;
-const AUDIO_LABEL_RIGHT: i32 = 214;
-const MIDI_LABEL_RIGHT: i32 = 265;
-const LABEL_TO_DOT: i32 = 5;
+const METER_X: i32 = 72;
+const METER_TOPS: [i32; 2] = [3, 11];
+const SEGMENT: Size = Size::new(3, 6);
+const SEGMENT_PITCH: i32 = 4;
+/// Segments from here up are yellow, and the last one red.
+const LOUD_SEGMENT: u8 = 12;
+const LOAD_RIGHT: i32 = 200;
+/// Loads from here up are yellow, and from [`LOAD_OVER`] red.
+const LOAD_HIGH: u8 = 80;
+const LOAD_OVER: u8 = 95;
+const AUDIO_RIGHT: i32 = 250;
+const MIDI_RIGHT: i32 = 283;
 const VOICES_RIGHT: i32 = SCREEN_WIDTH as i32 - 6;
+
+/// The smallest peak that lights each segment: -45 dBFS to 0 dBFS.
+const SEGMENT_PEAKS: [f32; METER_SEGMENTS as usize] = [
+    0.0056, 0.0079, 0.0112, 0.0158, 0.0224, 0.0316, 0.0447, 0.0631, 0.0891, 0.1259, 0.1778, 0.2512,
+    0.3548, 0.5012, 0.7079, 1.0,
+];
+
+/// How many meter segments a linear peak amplitude lights.
+pub fn meter_segments(peak: f32) -> u8 {
+    SEGMENT_PEAKS
+        .iter()
+        .take_while(|&&threshold| peak >= threshold)
+        .count() as u8
+}
 
 /// What the computer is doing with the MIDI port.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -45,6 +71,10 @@ pub enum MidiLink {
 pub struct StatusBar {
     /// The instrument's name, on the left.
     pub title: &'static str,
+    /// Lit segments of the left and right output meters.
+    pub levels: [u8; 2],
+    /// The share of the audio block's time that rendering takes, in percent.
+    pub load: u8,
     /// A program on the computer is recording from the device.
     pub audio: bool,
     pub midi: MidiLink,
@@ -62,8 +92,9 @@ impl StatusBar {
             .into_styled(PrimitiveStyle::with_fill(BACKGROUND))
             .draw(target)?;
 
-        let font = FontRenderer::new::<fonts::u8g2_font_helvB10_tr>();
-        let mut text = |content: core::fmt::Arguments, x, align, color| {
+        let large = FontRenderer::new::<fonts::u8g2_font_helvB10_tr>();
+        let small = FontRenderer::new::<fonts::u8g2_font_helvB08_tr>();
+        let mut text = |font: &FontRenderer, content: core::fmt::Arguments, x, align, color| {
             // The fonts hold every character written here, so the only error
             // is the target's own, which the next shape reports.
             let _ = font.render_aligned(
@@ -76,38 +107,61 @@ impl StatusBar {
             );
         };
         use HorizontalAlignment::{Left, Right};
-        text(format_args!("{}", self.title), TITLE_X, Left, TITLE);
-        text(format_args!("AUDIO"), AUDIO_LABEL_RIGHT, Right, LABEL);
-        text(format_args!("MIDI"), MIDI_LABEL_RIGHT, Right, LABEL);
+        text(&large, format_args!("{}", self.title), TITLE_X, Left, TITLE);
+        let load_color = match self.load {
+            load if load >= LOAD_OVER => OVER,
+            load if load >= LOAD_HIGH => ACTIVITY,
+            _ => LABEL,
+        };
+        text(
+            &small,
+            format_args!("CPU {}%", self.load),
+            LOAD_RIGHT,
+            Right,
+            load_color,
+        );
+        // The words are the indicators: their colour is the state.
+        let audio = if self.audio { ON } else { OFF };
+        text(&small, format_args!("AUDIO"), AUDIO_RIGHT, Right, audio);
+        let midi = match self.midi {
+            MidiLink::Disconnected => OFF,
+            MidiLink::Connected => ON,
+            MidiLink::Activity => ACTIVITY,
+        };
+        text(&small, format_args!("MIDI"), MIDI_RIGHT, Right, midi);
         let voices_color = if self.voices > 0 { TITLE } else { LABEL };
         text(
+            &large,
             format_args!("{}/{}", self.voices, self.voice_capacity),
             VOICES_RIGHT,
             Right,
             voices_color,
         );
 
-        dot(target, AUDIO_LABEL_RIGHT, if self.audio { ON } else { OFF })?;
-        let midi = match self.midi {
-            MidiLink::Disconnected => OFF,
-            MidiLink::Connected => ON,
-            MidiLink::Activity => ACTIVITY,
-        };
-        dot(target, MIDI_LABEL_RIGHT, midi)
+        for (level, top) in self.levels.into_iter().zip(METER_TOPS) {
+            meter(target, level, top)?;
+        }
+        Ok(())
     }
 }
 
-fn dot<D>(target: &mut D, label_right: i32, color: Rgb565) -> Result<(), D::Error>
+fn meter<D>(target: &mut D, level: u8, top: i32) -> Result<(), D::Error>
 where
     D: DrawTarget<Color = Rgb565>,
 {
-    let top_left = Point::new(
-        label_right + LABEL_TO_DOT,
-        TEXT_CENTER_Y - DOT_DIAMETER as i32 / 2,
-    );
-    Circle::new(top_left, DOT_DIAMETER)
-        .into_styled(PrimitiveStyle::with_fill(color))
-        .draw(target)
+    for segment in 0..METER_SEGMENTS {
+        let color = match segment {
+            _ if segment >= level => OFF,
+            _ if segment == METER_SEGMENTS - 1 => OVER,
+            _ if segment >= LOUD_SEGMENT => ACTIVITY,
+            _ => ON,
+        };
+        let top_left = Point::new(METER_X + i32::from(segment) * SEGMENT_PITCH, top);
+        Rectangle::new(top_left, SEGMENT)
+            .into_styled(PrimitiveStyle::with_fill(color))
+            .draw(target)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -119,8 +173,8 @@ mod tests {
     use crate::{
         SCREEN_WIDTH,
         status_bar::{
-            ACTIVITY, AUDIO_LABEL_RIGHT, LABEL_TO_DOT, MIDI_LABEL_RIGHT, MidiLink, OFF, ON,
-            STATUS_BAR_HEIGHT, StatusBar, TEXT_CENTER_Y,
+            ACTIVITY, AUDIO_RIGHT, METER_SEGMENTS, METER_TOPS, METER_X, MIDI_RIGHT, MidiLink, OFF,
+            ON, OVER, SEGMENT_PITCH, STATUS_BAR_HEIGHT, StatusBar, meter_segments,
         },
     };
 
@@ -158,7 +212,7 @@ mod tests {
     }
 
     #[test]
-    fn dots_follow_audio_and_midi() {
+    fn words_follow_audio_and_midi() {
         for (audio, midi, audio_color, midi_color) in [
             (false, MidiLink::Disconnected, OFF, OFF),
             (true, MidiLink::Connected, ON, ON),
@@ -169,8 +223,8 @@ mod tests {
                 midi,
                 ..StatusBar::default()
             });
-            assert_eq!(dot_color(&bar, AUDIO_LABEL_RIGHT), audio_color);
-            assert_eq!(dot_color(&bar, MIDI_LABEL_RIGHT), midi_color);
+            assert_eq!(word_color(&bar, AUDIO_RIGHT), audio_color);
+            assert_eq!(word_color(&bar, MIDI_RIGHT), midi_color);
         }
     }
 
@@ -182,24 +236,47 @@ mod tests {
                 ..StatusBar::default()
             })
         };
-        let (blank, titled) = (title_only(""), title_only("Noctum Micro 16"));
+        let (blank, titled) = (title_only(""), title_only("Micro 16"));
         let title_end = (0..WIDTH)
             .rev()
             .find(|&x| (0..HEIGHT).any(|y| blank.pixels[y][x] != titled.pixels[y][x]));
-        // "AUDIO" is under 60 pixels wide.
-        assert!(title_end.unwrap() < AUDIO_LABEL_RIGHT as usize - 60);
+        assert!(title_end.unwrap() < METER_X as usize);
     }
 
     #[test]
     fn widest_content_stays_inside_the_bar() {
         let bar = draw(StatusBar {
-            title: "Noctum Micro 16",
+            title: "Micro 16",
+            levels: [METER_SEGMENTS; 2],
+            load: u8::MAX,
             audio: true,
             midi: MidiLink::Activity,
             voices: 16,
             voice_capacity: 16,
         });
         assert_eq!(bar.outside, 0);
+    }
+
+    #[test]
+    fn meters_light_up_to_their_level() {
+        let bar = draw(StatusBar {
+            levels: [METER_SEGMENTS, 1],
+            ..StatusBar::default()
+        });
+        let segment = |channel: usize, segment: u8| {
+            let x = METER_X + i32::from(segment) * SEGMENT_PITCH;
+            bar.pixels[METER_TOPS[channel] as usize][x as usize]
+        };
+        assert_eq!(segment(0, METER_SEGMENTS - 1), OVER);
+        assert_eq!(segment(1, 0), ON);
+        assert_eq!(segment(1, 1), OFF);
+    }
+
+    #[test]
+    fn peaks_map_to_segments() {
+        assert_eq!(meter_segments(0.0), 0);
+        assert_eq!(meter_segments(0.5012), 14);
+        assert_eq!(meter_segments(2.0), METER_SEGMENTS);
     }
 
     fn draw(status: StatusBar) -> Bar {
@@ -211,7 +288,13 @@ mod tests {
         bar
     }
 
-    fn dot_color(bar: &Bar, label_right: i32) -> Rgb565 {
-        bar.pixels[TEXT_CENTER_Y as usize][(label_right + LABEL_TO_DOT + 4) as usize]
+    /// The colour of the text that ends at `right`.
+    fn word_color(bar: &Bar, right: i32) -> Rgb565 {
+        let background = bar.pixels[0][0];
+        (right as usize - 16..right as usize)
+            .flat_map(|x| (0..HEIGHT).map(move |y| (x, y)))
+            .map(|(x, y)| bar.pixels[y][x])
+            .find(|&color| color != background)
+            .unwrap_or(background)
     }
 }

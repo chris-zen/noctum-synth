@@ -259,6 +259,9 @@ pub async fn run_task(
         copy_output(&interleaved, &mut output);
         usb_audio.push_block(&output);
         ui.set_voices(engine.active_voice_count());
+        if cfg!(feature = "screen") {
+            ui.add_output(&output);
+        }
         #[cfg(feature = "audio-profiling")]
         {
             profiler.end(RenderStage::OutputCopy);
@@ -269,6 +272,9 @@ pub async fn run_task(
         let work_cycles = work_finished.wrapping_sub(work_started);
         if action.render {
             adaptive_control_budget.observe_render(work_finished.wrapping_sub(render_started));
+        }
+        if cfg!(feature = "screen") {
+            ui.add_load(work_cycles, BLOCK_CYCLE_BUDGET);
         }
         if let Some(event) = perf_monitor.observe(work_cycles) {
             diagnostics::emit(event);

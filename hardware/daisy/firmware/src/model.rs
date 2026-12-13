@@ -60,11 +60,11 @@ pub const VOICE_PACKS: usize = 1;
 
 /// The instrument this build is, named after its voice count.
 pub const NAME: &str = match synth_core::VOICES_PER_BLOCK * VOICE_PACKS {
-    1 => "Noctum Micro 1",
-    3 => "Noctum Micro 3",
-    4 => "Noctum Micro 4",
-    6 => "Noctum Micro 6",
-    _ => "Noctum Micro",
+    1 => "Micro 1",
+    3 => "Micro 3",
+    4 => "Micro 4",
+    6 => "Micro 6",
+    _ => "Micro",
 };
 
 /// Whether a live topology change takes two silent blocks. With six packs the
