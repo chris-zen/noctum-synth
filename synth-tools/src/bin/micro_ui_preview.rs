@@ -23,17 +23,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&args.out)?;
     let settings = OutputSettingsBuilder::new().scale(args.scale).build();
 
-    let status = |audio, midi, voices| StatusBar {
-        title: "Noctum Micro 1",
+    let status = |levels, load, audio, midi, voices| StatusBar {
+        title: "Micro 6",
+        levels,
+        load,
         audio,
         midi,
         voices,
-        voice_capacity: 1,
+        voice_capacity: 6,
     };
     for (name, bar) in [
-        ("status-idle", status(false, MidiLink::Disconnected, 0)),
-        ("status-connected", status(false, MidiLink::Connected, 0)),
-        ("status-playing", status(true, MidiLink::Activity, 1)),
+        (
+            "status-idle",
+            status([0, 0], 18, false, MidiLink::Disconnected, 0),
+        ),
+        (
+            "status-connected",
+            status([0, 0], 24, false, MidiLink::Connected, 0),
+        ),
+        (
+            "status-playing",
+            status([13, 11], 83, true, MidiLink::Activity, 4),
+        ),
+        (
+            "status-over",
+            status([16, 15], 97, true, MidiLink::Connected, 6),
+        ),
     ] {
         let mut display = SimulatorDisplay::<Rgb565>::new(Size::new(SCREEN_WIDTH, SCREEN_HEIGHT));
         bar.draw(&mut display)?;

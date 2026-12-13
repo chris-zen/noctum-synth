@@ -21,15 +21,19 @@ Model feature sets: [Makefile](../Makefile). Filter defaults: [`src/model.rs`](s
 
 ## Screen
 
-A 3.2" 320×240 ILI9341 SPI panel (LCDWiki MSP3218) shows a status bar: whether
-a program on the computer is recording the USB audio, whether it has set up USB
-MIDI (the dot flashes on messages), and how many voices are running. Without a
-panel connected the firmware runs the same.
+A 3.2" 320×240 ILI9341 SPI panel (LCDWiki MSP3218) shows a status bar:
 
-The screen is built with the `screen` feature, which the Micro 1, 3, 4 and 6
-targets turn on. It adds about 30 KB, and Micro 4 has only a few KB of the
-480 KB boot window left with it, too few to add `diagnostics`. A plain
-`cargo build` leaves the screen out.
+- the model;
+- left and right output level meters, 3 dB a segment up to full scale;
+- `CPU`, the share of the audio block's time taken by the worst block of the
+  last half second (yellow from 80 %, red from 95 %);
+- `AUDIO`, green while a program on the computer records the USB audio;
+- `MIDI`, green once the computer has set up USB MIDI, yellow on messages;
+- running voices out of the model's voices.
+
+Without a panel connected the firmware runs the same. The screen is built with
+the `screen` feature, which the Micro 1, 3, 4 and 6 targets turn on. It adds
+about 30 KB to the image. A plain `cargo build` leaves it out.
 
 | Screen | Daisy | Physical pin |
 | --- | --- | --- |
