@@ -17,11 +17,7 @@ SYNTH_CARGO = /opt/rust/cargo/bin/cargo
 SYNTH_MANIFEST = $(BR2_EXTERNAL_SYNTH_PATH)/../firmware/Cargo.toml
 SYNTH_TARGET_DIR = $(@D)/cargo-target
 
-ifeq ($(BR2_aarch64),y)
 SYNTH_RUST_TARGET = aarch64-unknown-linux-gnu
-else
-SYNTH_RUST_TARGET = arm-unknown-linux-gnueabihf
-endif
 SYNTH_CARGO_FEATURES = --no-default-features \
 	--features $(call qstrip,$(BR2_PACKAGE_SYNTH_FEATURES))
 

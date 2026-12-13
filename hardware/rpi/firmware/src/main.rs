@@ -19,14 +19,7 @@ const DEFAULT_PERIOD_FRAMES: u32 = 512;
 const DEFAULT_BUFFER_PERIODS: u32 = 3;
 const ENGINE_STACK_BYTES: usize = 16 * 1024 * 1024;
 
-#[cfg(feature = "perf-zero")]
-const RPI_VOICE_PACKS: usize = 1;
-#[cfg(feature = "perf-zero")]
-const RPI_LAYERS: usize = 1;
-
-#[cfg(not(feature = "perf-zero"))]
 const RPI_VOICE_PACKS: usize = VOICE_PACKS;
-#[cfg(not(feature = "perf-zero"))]
 const RPI_LAYERS: usize = 2;
 
 pub(crate) static RUNNING: AtomicBool = AtomicBool::new(true);

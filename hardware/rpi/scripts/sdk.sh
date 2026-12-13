@@ -13,13 +13,13 @@ SDK_DEST="${RPI_DIR}/local/sdk/${PLATFORM}"
 
 usage() {
 	echo "usage: PLATFORM=<cfg> $0" >&2
-	echo "  PLATFORM     zero2-dev (default), rpi4-dev, rpi3-dev, zero-dev, …" >&2
+	echo "  PLATFORM     zero2-dev (default), rpi4-dev, rpi3-dev, …" >&2
 	echo "  FORCE_BUILD=1  regenerate SDK even if tarball exists" >&2
 	exit 1
 }
 
 case "${PLATFORM}" in
-	zero-dev|zero-prod|zero2-dev|zero2-prod|rpi3-dev|rpi3-prod|rpi4-dev|rpi4-prod) ;;
+	zero2-dev|zero2-prod|rpi3-dev|rpi3-prod|rpi4-dev|rpi4-prod) ;;
 	*)
 		echo "error: unknown PLATFORM=${PLATFORM}" >&2
 		usage

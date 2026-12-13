@@ -2,14 +2,13 @@
 set -eu
 
 TARGET_DIR="${1:?TARGET_DIR required}"
-PLATFORM="${2:-zero}"
+PLATFORM="${2:-zero2}"
 ENV="${3:-dev}"
 
 RPI_DIR="$(CDPATH= cd -- "$(dirname "$0")/../../../.." && pwd)"
 KEY_CACHE="${RPI_DIR}/local/ssh-host-keys"
 
 case "${PLATFORM}" in
-	zero) HOSTNAME="synth-zero" ;;
 	zero2) HOSTNAME="synth-zero2" ;;
 	rpi3) HOSTNAME="synth-rpi3" ;;
 	rpi4) HOSTNAME="synth-rpi4" ;;

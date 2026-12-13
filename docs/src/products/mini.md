@@ -15,5 +15,3 @@ performance evaluation completes.
   is hard to source. The Buildroot images and `synth-rpi` firmware for it remain
   under [`hardware/rpi/`](../../../hardware/rpi) (see the
   [Raspberry Pi guide](../platforms/rpi.md)).
-- **Raspberry Pi Zero** (the original) was dropped because the board could not
-  host even a single voice.

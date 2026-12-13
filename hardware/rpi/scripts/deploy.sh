@@ -20,7 +20,7 @@ CARGO_OUT_DOCKER="/work/hardware/rpi/local/cargo-deploy/${PLATFORM}"
 
 usage() {
 	echo "usage: PLATFORM=<cfg> HOST=<ip> $0" >&2
-	echo "  PLATFORM   zero2-dev (default), rpi4-dev, rpi3-dev, or zero-dev" >&2
+	echo "  PLATFORM   zero2-dev (default), rpi4-dev, or rpi3-dev" >&2
 	echo "  HOST       board address (default 192.168.42.1)" >&2
 	echo "  SSH_USER   ssh user (default root)" >&2
 	echo "  SKIP_BUILD=1  scp existing binaries only" >&2
@@ -30,8 +30,8 @@ usage() {
 }
 
 case "${PLATFORM}" in
-	zero-dev|zero2-dev|rpi3-dev|rpi4-dev) ;;
-	zero-prod|zero2-prod|rpi3-prod|rpi4-prod)
+	zero2-dev|rpi3-dev|rpi4-dev) ;;
+	zero2-prod|rpi3-prod|rpi4-prod)
 		echo "error: deploy is for dev images (SSH); got PLATFORM=${PLATFORM}" >&2
 		exit 1
 		;;
@@ -51,22 +51,16 @@ if [[ -z "${USE_SDK}" && -f "${SDK_HOST}/environment-setup" ]]; then
 fi
 USE_SDK="${USE_SDK:-0}"
 
+RUST_TARGET=aarch64-unknown-linux-gnu
 case "${PLATFORM}" in
 	rpi4-dev|rpi4-prod)
-		RUST_TARGET=aarch64-unknown-linux-gnu
 		CARGO_FEATURES="--no-default-features --features perf-rpi4"
 		;;
 	rpi3-dev|rpi3-prod)
-		RUST_TARGET=aarch64-unknown-linux-gnu
 		CARGO_FEATURES="--no-default-features --features perf-rpi3"
 		;;
 	zero2-dev|zero2-prod)
-		RUST_TARGET=aarch64-unknown-linux-gnu
 		CARGO_FEATURES="--no-default-features --features perf-zero2"
-		;;
-	*)
-		RUST_TARGET=arm-unknown-linux-gnueabihf
-		CARGO_FEATURES="--no-default-features --features perf-zero"
 		;;
 esac
 TRIPLE_ENV="$(printf '%s' "${RUST_TARGET}" | tr 'a-z-' 'A-Z_')"

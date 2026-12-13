@@ -1,6 +1,6 @@
 #!/bin/sh
 # Dev networking:
-#   zero / zero2 — USB ECM gadget (usb0) + udhcpd
+#   zero2 / rpi4 — USB ECM gadget (usb0) + udhcpd
 #   rpi3         — eth0 DHCP; optional Wi-Fi via /data/config/wpa_supplicant.conf
 
 USB_IFACE=usb0
@@ -11,11 +11,11 @@ WPA_CONF=/data/config/wpa_supplicant.conf
 WPA_PID=/var/run/wpa_supplicant.pid
 
 synth_platform() {
-	PLATFORM=zero
+	PLATFORM=zero2
 	if [ -f /etc/synth-env ]; then
 		# shellcheck disable=SC1091
 		. /etc/synth-env
-		PLATFORM="${SYNTH_PLATFORM:-zero}"
+		PLATFORM="${SYNTH_PLATFORM:-zero2}"
 	fi
 	printf '%s' "${PLATFORM}"
 }

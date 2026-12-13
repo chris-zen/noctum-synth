@@ -1,7 +1,7 @@
 auto lo
 iface lo inet loopback
 
-# Zero / Zero 2: USB ECM gadget (managed by S10network + udhcpd)
+# Zero 2 W / Pi 4: USB ECM gadget (managed by S10network + udhcpd)
 auto usb0
 iface usb0 inet static
 	address 192.168.42.1

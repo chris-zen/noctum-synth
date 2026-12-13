@@ -6,7 +6,6 @@ images run the synth service only.
 
 | Board | `make` targets | Noctum model | Dev SSH | `synth-rpi` features | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Pi Zero W | `zero-dev`, `zero-prod` | — | USB gadget | `perf-zero` | ARMv6; buildable but too slow for real-time polyphony |
 | Pi Zero 2 W | `zero2-dev`, `zero2-prod` | — | USB gadget | `perf-zero2` | Dropped as the Mini target (hard to source); [Mini](../../docs/src/products/mini.md) now targets the Orange Pi Zero 2W |
 | Pi 3 (3B / 3B+ / 3A+) | `rpi3-dev`, `rpi3-prod` | — | Ethernet / Wi‑Fi | `perf-rpi3` | No USB OTG gadget; full Analog OTA Cascade |
 | Pi 4 | `rpi4-dev`, `rpi4-prod` | [Pro Digital](../../docs/src/products/roadmap.md#pro-digital) | USB gadget (USB‑C) | `perf-rpi4` | `wide-4`, `filter-all`, `serde`, `engine-analog-rev2` |
@@ -18,12 +17,12 @@ Buildroot’s rust-bin is too old for this tree).
 
 ## Headless SSH (dev images)
 
-### Zero / Zero 2 W / Pi 4 (USB Ethernet gadget)
+### Zero 2 W / Pi 4 (USB Ethernet gadget)
 
-1. Flash `images/zero2-dev/sdcard.img` (or `rpi4-dev` / `zero-dev`).
+1. Flash `images/zero2-dev/sdcard.img` (or `rpi4-dev`).
 2. Power the Pi; for **Pi 4**, connect the host to the **USB‑C** data/OTG port
    (power the board separately via GPIO/header or a Y‑cable — USB‑C is also the
-   power jack). For **Zero / Zero 2**, use the USB **data** port (not power-only).
+   power jack). For **Zero 2 W**, use the USB **data** port (not power-only).
 3. On macOS, a USB Ethernet interface should appear (CDC ECM).
 4. The Pi runs a DHCP server on that link (`192.168.42.2`–`.20`) **without** a
    default gateway, so Wi‑Fi keeps internet while USB Ethernet is only used for
@@ -88,7 +87,7 @@ Dev images reuse a **stable SSH host identity** stored outside git at
 accept, clear a stale known_hosts entry if needed:
 
 ```bash
-ssh-keygen -R 192.168.42.1   # Zero USB
+ssh-keygen -R 192.168.42.1   # USB gadget
 ssh-keygen -R <pi-lan-ip>    # Pi 3
 ```
 
@@ -124,8 +123,6 @@ make rpi4-dev              # AArch64 Pi 4, USB-C gadget + desktop DSP features
 make rpi4-prod
 make rpi3-dev              # AArch64 Raspberry Pi 3 (3B / 3B+ / 3A+)
 make rpi3-prod
-make zero-dev              # ARMv6 Zero W (legacy / too slow for RT)
-make zero-prod
 ```
 
 Outputs are built inside the Docker volume `analog-synth-rpi-buildroot-output`
@@ -135,7 +132,7 @@ Download cache stays in `dl/` on the host.
 Equivalent:
 
 ```bash
-./scripts/build.sh zero-dev
+./scripts/build.sh zero2-dev
 ```
 
 ## Deploy synth binary (no reflash)
@@ -188,10 +185,10 @@ You must type the device path to confirm. Refuses common system disks.
 |-----------|---------|
 | Buildroot | `2024.02.9` (submodule) |
 | Docker image | `analog-synth-rpi-buildroot:2024.02.9-rust1.93` |
-| Rust (cross) | rustup `1.93.0` in Docker (`arm-unknown-linux-gnueabihf`, `aarch64-unknown-linux-gnu`) |
+| Rust (cross) | rustup `1.93.0` in Docker (`aarch64-unknown-linux-gnu`) |
 | Kernel | Raspberry Pi linux `17f135b742c4…` (via Buildroot defconfig) |
 
-Zero 2 W and Raspberry Pi 3/4 images use AArch64. Zero / Zero 2 / Pi 4 enable
+Zero 2 W and Raspberry Pi 3/4 images use AArch64. Zero 2 W and Pi 4 enable
 DWC2 dual-role for USB OTG gadget mode (Pi 4: USB‑C). Pi 3 keeps DWC2 host-only
 (LAN9514 hub) and uses Ethernet/Wi‑Fi for SSH.
 
