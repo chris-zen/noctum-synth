@@ -1,9 +1,11 @@
 //! What the screen reports, written by the real-time tasks.
 
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU16, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+
+use synth_prophet::rev2::ControlMessage;
 
 use crate::ui::{
-    nav::Playback,
+    nav::{Loaded, Playback},
     views::status_bar::{MidiLink, StatusBar, meter_segments},
 };
 
@@ -11,8 +13,10 @@ use crate::ui::{
 const ACTIVITY_TICKS: u8 = 3;
 /// Ticks over which the load shown is the worst block's, so it can be read.
 const LOAD_TICKS: u8 = 15;
-/// No program has been loaded yet.
+/// No stored program is playing.
 const NO_PROGRAM: u16 = u16::MAX;
+/// Set once what plays differs from the stored program.
+const EDITED: u32 = 1 << 31;
 const RUNNING: u32 = 1;
 const RECORDING: u32 = 2;
 /// The sounding step, plus one so that zero means none, starts at this bit.
@@ -32,8 +36,11 @@ pub struct UiStatus {
     load: AtomicU8,
     /// The sequencer of the edit layer.
     playback: AtomicU32,
-    /// Bank and program playing, a byte each.
-    program: AtomicU16,
+    /// The step of each gated track, a byte each, stored as `step` is.
+    gated_steps: AtomicU32,
+    /// [`EDITED`], a count of the programs taken, then the bank and program
+    /// playing, a byte each.
+    program: AtomicU32,
 }
 
 impl UiStatus {
@@ -46,7 +53,8 @@ impl UiStatus {
             peaks: [AtomicU32::new(0), AtomicU32::new(0)],
             load: AtomicU8::new(0),
             playback: AtomicU32::new(0),
-            program: AtomicU16::new(NO_PROGRAM),
+            gated_steps: AtomicU32::new(0),
+            program: AtomicU32::new(NO_PROGRAM as u32),
         }
     }
 
@@ -68,8 +76,7 @@ impl UiStatus {
     }
 
     pub fn set_playback(&self, playback: Playback) {
-        let step = playback.step.map_or(0, |step| u32::from(step) + 1);
-        let mut bits = step << STEP_SHIFT;
+        let mut bits = u32::from(plus_one(playback.step)) << STEP_SHIFT;
         if playback.running {
             bits |= RUNNING;
         }
@@ -77,28 +84,75 @@ impl UiStatus {
             bits |= RECORDING;
         }
         self.playback.store(bits, Ordering::Relaxed);
+        let gated = playback.gated.map(plus_one);
+        self.gated_steps
+            .store(u32::from_le_bytes(gated), Ordering::Relaxed);
     }
 
     pub fn playback(&self) -> Playback {
         let bits = self.playback.load(Ordering::Relaxed);
-        let step = bits >> STEP_SHIFT;
+        let step = (bits >> STEP_SHIFT) as u8;
+        let gated = self.gated_steps.load(Ordering::Relaxed).to_le_bytes();
         Playback {
             running: bits & RUNNING != 0,
             recording: bits & RECORDING != 0,
-            step: (step > 0).then(|| (step - 1) as u8),
+            step: step.checked_sub(1),
+            gated: gated.map(|step| step.checked_sub(1)),
         }
     }
 
-    /// The stored program now playing, both from 0.
+    /// A stored program now plays; `bank` and `program` from 0.
     pub fn set_program(&self, bank: u8, program: u8) {
-        self.program
-            .store(u16::from_be_bytes([bank, program]), Ordering::Relaxed);
+        self.replace_program(u16::from_be_bytes([bank, program]));
     }
 
-    pub fn program(&self) -> Option<(u8, u8)> {
+    /// What plays came from elsewhere, such as a MIDI edit buffer.
+    pub fn clear_program(&self) {
+        self.replace_program(NO_PROGRAM);
+    }
+
+    /// Takes note of a command on its way to the engine.
+    pub fn observe(&self, command: &ControlMessage) {
+        if changes_program(command) {
+            self.mark_edited();
+        }
+    }
+
+    /// What plays no longer matches the stored program.
+    pub fn mark_edited(&self) {
+        self.program.fetch_or(EDITED, Ordering::Relaxed);
+    }
+
+    /// `bank` and `program` were stored over. If that one is playing, it now
+    /// differs from what is stored, and its name must be read again.
+    pub fn stored_over(&self, bank: u8, program: u8) {
+        let id = u16::from_be_bytes([bank, program]);
+        // An error means another program plays, which changes nothing.
+        let _ = self
+            .program
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |stored| {
+                (stored as u16 == id).then(|| EDITED | next_program(stored, id))
+            });
+    }
+
+    pub fn program(&self) -> Loaded {
         let stored = self.program.load(Ordering::Relaxed);
-        let [bank, program] = stored.to_be_bytes();
-        (stored != NO_PROGRAM).then_some((bank, program))
+        let id = stored as u16;
+        let [bank, program] = id.to_be_bytes();
+        Loaded {
+            count: count_of(stored),
+            program: (id != NO_PROGRAM).then_some((bank, program)),
+            edited: stored & EDITED != 0,
+        }
+    }
+
+    fn replace_program(&self, id: u16) {
+        // The closure always returns a value, so the update cannot fail.
+        let _ = self
+            .program
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |stored| {
+                Some(next_program(stored, id))
+            });
     }
 
     /// Meters one block of stereo output.
@@ -117,6 +171,37 @@ impl UiStatus {
         let percent = cycles.div_ceil((budget / 100).max(1));
         self.load
             .fetch_max(percent.min(u8::MAX.into()) as u8, Ordering::Relaxed);
+    }
+}
+
+fn count_of(stored: u32) -> u16 {
+    ((stored & !EDITED) >> 16) as u16
+}
+
+/// A step as stored: plus one, so that zero means none.
+fn plus_one(step: Option<u8>) -> u8 {
+    step.map_or(0, |step| step.saturating_add(1))
+}
+
+/// The word after `stored` for program `id`, as taken and not yet edited.
+fn next_program(stored: u32, id: u16) -> u32 {
+    let count = (count_of(stored) + 1) & count_of(u32::MAX);
+    u32::from(count) << 16 | u32::from(id)
+}
+
+/// Whether `command`, from the front panel or MIDI, leaves what plays different
+/// from the stored program.
+fn changes_program(command: &ControlMessage) -> bool {
+    match command {
+        ControlMessage::SetParam { .. }
+        | ControlMessage::SetUnisonChord { .. }
+        | ControlMessage::SetModulation { .. }
+        | ControlMessage::SetModulationParam { .. }
+        | ControlMessage::SetSequence { .. }
+        | ControlMessage::ClearSequence { .. }
+        | ControlMessage::SetLayerMode(_)
+        | ControlMessage::SetSplitPoint(_) => true,
+        _ => false,
     }
 }
 
@@ -203,8 +288,12 @@ impl StatusReader {
 
 #[cfg(test)]
 mod tests {
+    use synth_prophet::rev2::{ControlMessage, midi::ControllerDecoder};
+    use wmidi::MidiMessage;
+
+    use crate::midi_control::message_to_controls;
     use crate::ui::{
-        nav::Playback,
+        nav::{Loaded, Playback},
         status::{ACTIVITY_TICKS, LOAD_TICKS, StatusReader, UiStatus},
         views::status_bar::MidiLink,
     };
@@ -259,17 +348,67 @@ mod tests {
     fn playback_and_program_come_back_as_stored() {
         let status = UiStatus::new();
         assert_eq!(status.playback(), Playback::default());
-        assert_eq!(status.program(), None);
+        assert_eq!(status.program(), Loaded::default());
 
         let playback = Playback {
             running: true,
             recording: false,
             step: Some(63),
+            gated: [Some(0), None, Some(15), Some(7)],
         };
         status.set_playback(playback);
         status.set_program(7, 127);
         assert_eq!(status.playback(), playback);
-        assert_eq!(status.program(), Some((7, 127)));
+        assert_eq!(status.program().program, Some((7, 127)));
+
+        // Loading the same program again is still news.
+        let first = status.program();
+        status.set_program(7, 127);
+        assert_ne!(status.program(), first);
+        status.clear_program();
+        assert_eq!(status.program().program, None);
+    }
+
+    #[test]
+    fn midi_edits_show_until_a_program_is_taken() {
+        let status = UiStatus::new();
+        status.set_program(0, 0);
+
+        // Playing the synth changes nothing.
+        status.observe(&ControlMessage::ModWheel { value: 0.5 });
+        status.observe(&ControlMessage::NoteOff { note: 60 });
+        assert!(!status.program().edited);
+
+        // A parameter CC and an NRPN, as the MIDI task decodes them.
+        for bytes in [
+            &[[0xb0, 74, 64]][..],
+            &[[0xb0, 99, 0], [0xb0, 98, 15], [0xb0, 6, 0], [0xb0, 38, 90]],
+        ] {
+            status.set_program(0, 0);
+            let mut decoder = ControllerDecoder::default();
+            for message in bytes {
+                let message = MidiMessage::try_from(message.as_slice()).unwrap();
+                message_to_controls(message, &mut decoder, |command| status.observe(&command));
+            }
+            assert!(status.program().edited);
+        }
+        assert_eq!(status.program().program, Some((0, 0)));
+    }
+
+    #[test]
+    fn storing_over_the_program_playing_marks_it() {
+        let status = UiStatus::new();
+        status.set_program(1, 2);
+        let taken = status.program();
+
+        status.stored_over(1, 3);
+        assert_eq!(status.program(), taken);
+
+        status.stored_over(1, 2);
+        assert!(status.program().edited);
+        assert_eq!(status.program().program, Some((1, 2)));
+        // The count moved, so the name is read again.
+        assert_ne!(status.program().count, taken.count);
     }
 
     #[test]

@@ -6,7 +6,7 @@ use synth_prophet::rev2::PatchName;
 
 use crate::ui::{
     nav::parameters::stepped,
-    views::patches::{PatchRow, Patches, VISIBLE_ROWS, first_row},
+    views::patches::{Mark, PatchRow, Patches, VISIBLE_ROWS, first_row},
 };
 
 const BANKS: usize = 8;
@@ -18,8 +18,20 @@ pub(crate) const NO_ROWS: Rows<'static> = [PatchRow {
     bank: 1,
     program: 1,
     name: "",
-    loaded: false,
+    mark: None,
 }; VISIBLE_ROWS];
+
+/// The stored program that plays.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Loaded {
+    /// Goes up every time another program is taken, so that taking the same one
+    /// again counts too.
+    pub count: u16,
+    /// Bank and program, from 0; none when what plays is not a stored one.
+    pub program: Option<(u8, u8)>,
+    /// Whether it was changed since, on the front panel or over MIDI.
+    pub edited: bool,
+}
 
 #[derive(Default)]
 pub(crate) struct PatchBrowser {
@@ -29,6 +41,8 @@ pub(crate) struct PatchBrowser {
     cursor: usize,
     /// The program playing, counted over all banks, once it is known.
     loaded: Option<usize>,
+    /// Whether it was changed since.
+    edited: bool,
     /// Names read so far, by program.
     names: Vec<(usize, PatchName), VISIBLE_ROWS>,
 }
@@ -49,17 +63,21 @@ impl PatchBrowser {
     }
 
     /// The program playing changed. With `follow`, the cursor goes to it.
-    pub(crate) fn set_loaded(&mut self, bank: u8, program: u8, follow: bool) {
-        let id = usize::from(bank) * PROGRAMS + usize::from(program);
-        self.loaded = Some(id);
-        if !follow {
+    pub(crate) fn set_loaded(&mut self, program: Option<(u8, u8)>, follow: bool) {
+        self.loaded =
+            program.map(|(bank, program)| usize::from(bank) * PROGRAMS + usize::from(program));
+        let Some(id) = self.loaded.filter(|_| follow) else {
             return;
-        }
+        };
         match self.bank {
             0 => self.cursor = id,
             bank if bank - 1 == id / PROGRAMS => self.cursor = id % PROGRAMS,
             _ => {}
         }
+    }
+
+    pub(crate) fn set_edited(&mut self, edited: bool) {
+        self.edited = edited;
     }
 
     /// The first program in view whose name has not been read.
@@ -100,7 +118,11 @@ impl PatchBrowser {
                 bank: bank + 1,
                 program: program + 1,
                 name: self.name(id).unwrap_or(""),
-                loaded: self.loaded == Some(id),
+                mark: (self.loaded == Some(id)).then_some(if self.edited {
+                    Mark::Edited
+                } else {
+                    Mark::Loaded
+                }),
             };
             shown += 1;
         }

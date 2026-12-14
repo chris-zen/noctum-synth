@@ -1400,6 +1400,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
     }
 
+    pub(crate) fn gated_active_steps(&self) -> [Option<u8>; 4] {
+        self.gated.last_steps()
+    }
+
     pub(crate) fn pop_recorder_event(&mut self) -> Option<RecorderEvent> {
         self.recorder.pop_event()
     }

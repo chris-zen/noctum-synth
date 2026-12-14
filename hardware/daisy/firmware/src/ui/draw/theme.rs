@@ -10,7 +10,7 @@ pub(crate) const TEXT: Rgb565 = Rgb565::WHITE;
 pub(crate) const ACCENT: Rgb565 = Rgb565::new(10, 53, 20);
 pub(crate) const ON: Rgb565 = Rgb565::new(0, 56, 8);
 pub(crate) const RECORD: Rgb565 = Rgb565::new(31, 12, 4);
-/// Layer B.
+/// Layer B, and a program changed since it was loaded.
 pub(crate) const SECOND: Rgb565 = Rgb565::new(31, 39, 8);
 /// One per sequencer track.
 pub(crate) const TRACKS: [Rgb565; 4] = [

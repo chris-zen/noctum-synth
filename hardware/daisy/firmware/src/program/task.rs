@@ -77,7 +77,10 @@ pub async fn run_task(
                 let program = *program;
                 diagnostics::emit(diagnostics::Event::ProgramDataReceived { bank, program });
                 match store.save(bank, program, patch) {
-                    Ok(()) => diagnostics::emit(diagnostics::Event::ProgramSaved { bank, program }),
+                    Ok(()) => {
+                        ui.stored_over(bank, program);
+                        diagnostics::emit(diagnostics::Event::ProgramSaved { bank, program });
+                    }
                     Err(error) => emit_failure(StorageOperation::Save, bank, program, error),
                 }
             }

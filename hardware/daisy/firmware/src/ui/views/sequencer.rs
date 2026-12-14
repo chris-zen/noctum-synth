@@ -33,7 +33,6 @@ pub enum Sequencer<'a> {
     Overview {
         columns: [Column<'a>; COLUMNS],
         lanes: [Lane<'a>; TRACK_COUNT],
-        position: usize,
         length: usize,
     },
     /// One gated track, one step at a time.
@@ -76,12 +75,11 @@ impl Sequencer<'_> {
         match *self {
             Self::Overview {
                 ref lanes,
-                position,
                 length,
                 ..
             } => {
                 for (track, lane) in lanes.iter().enumerate() {
-                    lane.draw(canvas, track, position, length);
+                    lane.draw(canvas, track, length);
                 }
             }
             Self::Track {
@@ -175,10 +173,12 @@ pub struct Lane<'a> {
     /// Whether the track drives anything.
     pub used: bool,
     pub steps: [Step; STEP_COUNT],
+    /// The step marked: the one sounding, else the one being edited.
+    pub position: usize,
 }
 
 impl Lane<'_> {
-    fn draw<D>(&self, canvas: &mut Canvas<'_, D>, track: usize, position: usize, length: usize)
+    fn draw<D>(&self, canvas: &mut Canvas<'_, D>, track: usize, length: usize)
     where
         D: DrawTarget<Color = Rgb565>,
     {
@@ -200,7 +200,7 @@ impl Lane<'_> {
         for index in 0..STEP_COUNT {
             let x = 88 + index as i32 * 14;
             bars.draw(canvas, index, x);
-            if index == position {
+            if index == self.position {
                 canvas.fill(x, y + 13, 12, 1, TEXT);
             }
         }

@@ -9,7 +9,7 @@ use crate::ui::{
         menu::Menu,
         modulation::{Modulation, RouteRow},
         parameters::{Graph, Parameters},
-        patches::{PatchRow, Patches},
+        patches::{Mark, PatchRow, Patches},
         sequencer::{Lane, STEP_COUNT, Sequencer, Step},
     },
     widgets::{
@@ -228,7 +228,6 @@ pub static EXAMPLES: [Example; 21] = [
                 lane("Filter Reso", true, TRACK_3),
                 lane("Off", false, [Step::Reset; STEP_COUNT]),
             ],
-            position: 4,
             length: 16,
         }),
     ),
@@ -575,7 +574,7 @@ const fn patch(program: u8, name: &'static str, loaded: bool) -> PatchRow<'stati
         bank: 1,
         program,
         name,
-        loaded,
+        mark: if loaded { Some(Mark::Loaded) } else { None },
     }
 }
 
@@ -584,6 +583,7 @@ const fn lane(destination: &'static str, used: bool, steps: [Step; STEP_COUNT]) 
         destination,
         used,
         steps,
+        position: 4,
     }
 }
 
