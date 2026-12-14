@@ -38,6 +38,8 @@ pub struct Playback {
     pub recording: bool,
     /// The step sounding, or the one recording writes next, from 0.
     pub step: Option<u8>,
+    /// The step of each gated track while notes play, from 0.
+    pub gated: [Option<u8>; TRACK_COUNT],
 }
 
 pub(crate) struct SequencerState {
@@ -163,6 +165,7 @@ impl SequencerState {
                 columns: self.track_columns(track, [first, second, third, fourth]),
                 steps: self.steps(track),
                 position,
+                playing: self.gated_playing(track),
                 length,
             };
         }
@@ -173,9 +176,6 @@ impl SequencerState {
         let division = choice(second, "Division", DIVISION, values);
         let kind = choice(third, "Type", TYPE, values);
         if is_gated(values) {
-            // While it runs, the overview follows the step sounding.
-            let playing = self.playback.step.filter(|_| self.playback.running);
-            let position = playing.map_or(position, usize::from).min(STEP_COUNT - 1);
             let mode = list(
                 fourth,
                 "Mode",
@@ -190,12 +190,13 @@ impl SequencerState {
                     destination: destination_name(destination),
                     used: destination != GatedDestination::Off,
                     steps: self.steps(n),
+                    // While notes play, each track is marked where it is.
+                    position: self.gated_playing(n).unwrap_or(position),
                 }
             });
             Sequencer::Overview {
                 columns: [tempo, division, kind, mode],
                 lanes,
-                position,
                 length,
             }
         } else {
@@ -213,6 +214,13 @@ impl SequencerState {
                 recording: self.playback.recording,
             }
         }
+    }
+
+    /// The step `track` sounds. Held notes drive the gated tracks, so neither
+    /// the transport nor the recording cursor says anything about them.
+    fn gated_playing(&self, track: usize) -> Option<usize> {
+        let step = self.playback.gated[track];
+        step.map(|step| usize::from(step).min(STEP_COUNT - 1))
     }
 
     fn turn_track(&mut self, track: usize, column: usize, turn: Turn) -> Option<SequenceUpdate> {

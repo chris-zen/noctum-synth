@@ -187,6 +187,7 @@ pub async fn run_task(
             consumed = true;
             let topology = is_topology_control(&command);
             feed.observe(&command);
+            ui.observe(&command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
@@ -196,6 +197,7 @@ pub async fn run_task(
             emit_control_diagnostics(&command);
             let topology = is_topology_control(&command);
             feed.observe(&command);
+            ui.observe(&command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
@@ -211,6 +213,7 @@ pub async fn run_task(
                 consumed = true;
                 let topology = is_topology_control(&command);
                 feed.observe(&command);
+                ui.observe(&command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -222,6 +225,7 @@ pub async fn run_task(
                 emit_control_diagnostics(&command);
                 let topology = is_topology_control(&command);
                 feed.observe(&command);
+                ui.observe(&command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -261,6 +265,8 @@ pub async fn run_task(
                 }
                 SequencerFeedback::StepChanged { layer, step, .. } => {
                     feed.changed();
+                    // Recorded notes are part of the program.
+                    ui.mark_edited();
                     diagnostics::emit(diagnostics::Event::SequencerStepChanged {
                         layer: u8::from(layer == LayerId::B),
                         step,
@@ -288,6 +294,7 @@ pub async fn run_task(
                 running: engine.sequencer_running(edit),
                 recording: cursor.is_some(),
                 step: cursor.or_else(|| engine.sequencer_active_step(edit)),
+                gated: engine.gated_active_steps(edit),
             });
             let patch = engine.patch();
             feed.publish(

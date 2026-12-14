@@ -105,7 +105,8 @@ pub(crate) struct GatedSequencer {
     gate_high: bool,
     triggered: bool,
     sample_rate: f32,
-    last_step: Option<u8>,
+    /// The step each track played last.
+    last_steps: [Option<u8>; 4],
 }
 
 impl GatedSequencer {
@@ -124,7 +125,7 @@ impl GatedSequencer {
             gate_high: false,
             triggered: false,
             sample_rate: sample_rate.max(1.0),
-            last_step: None,
+            last_steps: [None; 4],
         }
     }
 
@@ -133,7 +134,7 @@ impl GatedSequencer {
         self.gated_mode = sequence.gated_mode;
         self.length = sequence.gated_length.clamp(1, GATED_STEP_COUNT as u8);
         self.selected = sequence.sequencer_type == SequencerType::Gated;
-        self.last_step = None;
+        self.last_steps = [None; 4];
         self.refresh_slew_coefficients();
         self.snap_unslewed_outputs();
         if !self.selected {
@@ -210,7 +211,7 @@ impl GatedSequencer {
     pub(crate) fn note_off_all(&mut self) {
         self.gate_high = false;
         self.triggered = false;
-        self.last_step = None;
+        self.last_steps = [None; 4];
     }
 
     #[audio_rate]
@@ -241,7 +242,12 @@ impl GatedSequencer {
     }
 
     pub(crate) const fn last_step(&self) -> Option<u8> {
-        self.last_step
+        self.last_steps[0]
+    }
+
+    /// Each track's own step: a Reset makes one loop sooner than the others.
+    pub(crate) const fn last_steps(&self) -> [Option<u8>; 4] {
+        self.last_steps
     }
 
     pub(crate) const fn envelope_gating(&self) -> bool {
@@ -269,6 +275,7 @@ impl GatedSequencer {
                 step = self.playback.steps[track_index][0];
                 if step == GATED_RESET {
                     self.positions[track_index] = 0;
+                    self.last_steps[track_index] = None;
                     if track_index == 0 {
                         track_one_gate = false;
                     }
@@ -291,9 +298,7 @@ impl GatedSequencer {
                 GATED_RESET => unreachable!(),
                 _ => unreachable!(),
             }
-            if track_index == 0 {
-                self.last_step = Some(position as u8);
-            }
+            self.last_steps[track_index] = Some(position as u8);
             self.positions[track_index] = ((position + 1) % usize::from(self.length)) as u8;
         }
         self.refresh_slew_coefficients();
@@ -307,7 +312,7 @@ impl GatedSequencer {
         self.outputs = [0.0; 4];
         self.gate_high = false;
         self.triggered = false;
-        self.last_step = None;
+        self.last_steps = [None; 4];
         self.clock.reset();
     }
 
@@ -391,6 +396,35 @@ mod tests {
         engine.apply_update(SequenceUpdate::GatedLength(1));
         assert_eq!(play(&mut engine), Some(0));
         assert_eq!(play(&mut engine), Some(0));
+    }
+
+    #[test]
+    fn each_track_reports_its_own_step() {
+        let mut sequence = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            gated_mode: GatedSequencerMode::KeyStep,
+            ..LayerSequence::default()
+        };
+        for track in &mut sequence.gated.tracks {
+            track.steps = [GatedStep::Value(10); GATED_STEP_COUNT];
+        }
+        sequence.gated.tracks[1].steps[2] = GatedStep::Reset;
+        sequence.gated.tracks[2].steps[0] = GatedStep::Reset;
+        let mut engine = GatedSequencer::new(48_000.0);
+        engine.apply_sequence(&sequence);
+
+        let played = [(); 3].map(|()| {
+            engine.note_on(false);
+            engine.last_steps()
+        });
+        assert_eq!(
+            played,
+            [
+                [Some(0), Some(0), None, Some(0)],
+                [Some(1), Some(1), None, Some(1)],
+                [Some(2), Some(0), None, Some(2)],
+            ]
+        );
     }
 
     #[test]

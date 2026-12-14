@@ -210,9 +210,7 @@ async fn run_task(screen: Screen, links: Links, voice_capacity: usize) {
         // The synth's state first, so that the encoders act on the latest.
         stale |= links.mirror.read(|snapshot| nav.sync(snapshot));
         stale |= nav.set_playback(links.status.playback());
-        if let Some((bank, program)) = links.status.program() {
-            stale |= nav.set_loaded(bank, program);
-        }
+        stale |= nav.set_loaded(links.status.program());
         while let Ok(input) = links.inputs.try_receive() {
             stale |= nav.handle(input);
             while let Some(action) = nav.next_action() {

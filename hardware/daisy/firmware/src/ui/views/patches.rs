@@ -5,7 +5,7 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 use crate::ui::{
     draw::{
         canvas::{Align, Canvas, Font},
-        theme::{ACCENT, BACKGROUND, LABEL, ON, TEXT},
+        theme::{ACCENT, BACKGROUND, LABEL, ON, SECOND, TEXT},
     },
     widgets::{
         chrome::{bottom_rule, header, scrollbar},
@@ -64,6 +64,14 @@ impl Patches<'_> {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Mark {
+    /// As stored.
+    Loaded,
+    /// Changed since it was loaded.
+    Edited,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct PatchRow<'a> {
     /// From 1.
@@ -71,8 +79,8 @@ pub struct PatchRow<'a> {
     /// From 1.
     pub program: u8,
     pub name: &'a str,
-    /// The program playing now.
-    pub loaded: bool,
+    /// Set on the program that plays.
+    pub mark: Option<Mark>,
 }
 
 impl PatchRow<'_> {
@@ -90,9 +98,13 @@ impl PatchRow<'_> {
         canvas.text(Font::Small, program, 28, y, Align::Left, color(LABEL));
         let name = format_args!("{}", self.name);
         canvas.text(Font::Bold, name, 56, y, Align::Left, color(TEXT));
-        if self.loaded {
-            let mark = format_args!("LOADED");
-            canvas.text(Font::Small, mark, 306, y, Align::Right, color(ON));
+        if let Some(mark) = self.mark {
+            let (word, own) = match mark {
+                Mark::Loaded => ("LOADED", ON),
+                Mark::Edited => ("EDITED", SECOND),
+            };
+            let word = format_args!("{word}");
+            canvas.text(Font::Small, word, 306, y, Align::Right, color(own));
         }
     }
 }

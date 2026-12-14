@@ -1273,6 +1273,13 @@ where
             .and_then(|index| self.layers[index].sequencer_active_step())
     }
 
+    /// The step each gated track of `layer` played last, while notes play.
+    pub fn gated_active_steps(&self, layer: LayerId) -> [Option<u8>; 4] {
+        self.active_layer_index(layer)
+            .map(|index| self.layers[index].gated_active_steps())
+            .unwrap_or_default()
+    }
+
     /// Whether the final linked output limiter is currently reducing gain or
     /// holding a recent over-ceiling peak.
     pub fn output_limiter_engaged(&self) -> bool {

@@ -33,7 +33,6 @@ pub enum Sequencer<'a> {
     Overview {
         columns: [Column<'a>; COLUMNS],
         lanes: [Lane<'a>; TRACK_COUNT],
-        position: usize,
         length: usize,
     },
     /// One gated track, one step at a time.
@@ -42,7 +41,10 @@ pub enum Sequencer<'a> {
         track: usize,
         columns: [Column<'a>; COLUMNS],
         steps: [Step; STEP_COUNT],
+        /// The step being edited.
         position: usize,
+        /// The step sounding.
+        playing: Option<usize>,
         length: usize,
     },
     Polyphonic {
@@ -73,21 +75,21 @@ impl Sequencer<'_> {
         match *self {
             Self::Overview {
                 ref lanes,
-                position,
                 length,
                 ..
             } => {
                 for (track, lane) in lanes.iter().enumerate() {
-                    lane.draw(canvas, track, position, length);
+                    lane.draw(canvas, track, length);
                 }
             }
             Self::Track {
                 track,
                 ref steps,
                 position,
+                playing,
                 length,
                 ..
-            } => draw_track(canvas, track, steps, position, length),
+            } => draw_track(canvas, track, steps, position, playing, length),
             Self::Polyphonic {
                 notes,
                 position,
@@ -171,10 +173,12 @@ pub struct Lane<'a> {
     /// Whether the track drives anything.
     pub used: bool,
     pub steps: [Step; STEP_COUNT],
+    /// The step marked: the one sounding, else the one being edited.
+    pub position: usize,
 }
 
 impl Lane<'_> {
-    fn draw<D>(&self, canvas: &mut Canvas<'_, D>, track: usize, position: usize, length: usize)
+    fn draw<D>(&self, canvas: &mut Canvas<'_, D>, track: usize, length: usize)
     where
         D: DrawTarget<Color = Rgb565>,
     {
@@ -196,7 +200,7 @@ impl Lane<'_> {
         for index in 0..STEP_COUNT {
             let x = 88 + index as i32 * 14;
             bars.draw(canvas, index, x);
-            if index == position {
+            if index == self.position {
                 canvas.fill(x, y + 13, 12, 1, TEXT);
             }
         }
@@ -282,6 +286,7 @@ fn draw_track<D>(
     track: usize,
     steps: &[Step; STEP_COUNT],
     position: usize,
+    playing: Option<usize>,
     length: usize,
 ) where
     D: DrawTarget<Color = Rgb565>,
@@ -290,7 +295,13 @@ fn draw_track<D>(
     for index in 0..STEP_COUNT {
         let x = 8 + index as i32 * 19;
         bars.draw(canvas, index, x);
-        let mark = if index == position { TEXT } else { DIM };
+        let mark = if playing == Some(index) {
+            ACCENT
+        } else if index == position {
+            TEXT
+        } else {
+            DIM
+        };
         canvas.fill(x, 208, 15, 2, mark);
     }
     let current = steps.get(position).copied();

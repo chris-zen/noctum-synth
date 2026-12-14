@@ -88,6 +88,7 @@ async fn run_task(
         indicator,
         storage,
         initial_bank,
+        ui,
     );
     let room = || {
         performance.free() >= EVENT_ROOM

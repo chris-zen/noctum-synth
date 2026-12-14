@@ -26,6 +26,7 @@ pub struct SynthMidiHandler<'a, const PATCH_CAPACITY: usize> {
     indicator: crate::indicator::Sender<'a>,
     storage: &'a ProgramStorageQueue,
     program_selection: ProgramSelection,
+    ui: &'a crate::ui::UiStatus,
     decoder: rev2::ControllerDecoder,
     #[cfg(feature = "diagnostics")]
     nrpn_monitor: NrpnMonitor,
@@ -44,6 +45,7 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         indicator: crate::indicator::Sender<'a>,
         storage: &'a crate::program::ProgramStorageQueue,
         initial_bank: u8,
+        ui: &'a crate::ui::UiStatus,
     ) -> Self {
         Self {
             controls,
@@ -52,6 +54,7 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
             indicator,
             storage,
             program_selection: ProgramSelection::new(initial_bank),
+            ui,
             decoder: rev2::ControllerDecoder::default(),
             #[cfg(feature = "diagnostics")]
             nrpn_monitor: NrpnMonitor::default(),
@@ -192,6 +195,8 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                     crate::diagnostics::emit(crate::diagnostics::Event::ProgramEditBufferReceived);
                     if self.patches.try_send(patch).is_err() {
                         crate::diagnostics::emit(crate::diagnostics::Event::PatchQueueFull);
+                    } else {
+                        self.ui.clear_program();
                     }
                 }
                 Err(error) => emit_sysex_error(cable, message.len(), error),
@@ -217,6 +222,8 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                     crate::diagnostics::emit(crate::diagnostics::Event::ProgramEditBufferReceived);
                     if self.patches.try_send(patch).is_err() {
                         crate::diagnostics::emit(crate::diagnostics::Event::PatchQueueFull);
+                    } else {
+                        self.ui.clear_program();
                     }
                 }
                 Err(error) => emit_sysex_error(cable, message.len(), error),

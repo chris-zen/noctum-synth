@@ -13,7 +13,7 @@ use synth_prophet::rev2::{
 use crate::ui::{
     examples::EXAMPLES,
     mirror::Snapshot,
-    nav::{Action, Buffers, Input, Instrument, Nav, Playback, ViewId, pages::PAGE_COUNT},
+    nav::{Action, Buffers, Input, Instrument, Loaded, Nav, Playback, ViewId, pages::PAGE_COUNT},
     testing::{UNTOUCHED, WIDTH, pixels},
     views::{frame::View, status_bar::STATUS_BAR_HEIGHT},
     widgets::{COLUMNS, column::Widget},
@@ -446,6 +446,7 @@ fn a_long_polyphonic_sequence_leaves_the_gated_tracks_in_range() {
         running: true,
         recording: false,
         step: Some(63),
+        gated: [None; 4],
     }));
 
     // Back to the gated tracks, on the last polyphonic step.
@@ -454,6 +455,62 @@ fn a_long_polyphonic_sequence_leaves_the_gated_tracks_in_range() {
     nav.handle(Input::ValueTurn(2, 1));
     let mut buffers = Buffers::default();
     pixels(&nav.frame(&mut buffers));
+}
+
+#[test]
+fn the_gated_screens_follow_each_track_without_the_transport() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut layer = LayerPatch::default();
+    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 0.0);
+    nav.sync(&snapshot(layer));
+    open(&mut nav, SEQUENCER);
+    // Recording left on from the polyphonic sequencer does not hold them.
+    let sounding = |gated| Playback {
+        running: false,
+        recording: true,
+        step: Some(9),
+        gated,
+    };
+    nav.set_playback(sounding([None; 4]));
+
+    // The overview, then the first two tracks, each moved by its own step.
+    for track in [0, 0, 1] {
+        let stopped = pixels(&nav.frame(&mut Buffers::default()));
+        let mut gated = [None; 4];
+        gated[track] = Some(5);
+        nav.set_playback(sounding(gated));
+        assert_ne!(pixels(&nav.frame(&mut Buffers::default())), stopped);
+        nav.set_playback(sounding([None; 4]));
+        assert_eq!(pixels(&nav.frame(&mut Buffers::default())), stopped);
+        nav.handle(Input::Turn(1));
+    }
+}
+
+#[test]
+fn the_browser_says_whether_the_program_playing_was_edited() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let loaded = |count, program, edited| Loaded {
+        count,
+        program,
+        edited,
+    };
+    assert!(nav.set_loaded(loaded(1, Some((0, 0)), false)));
+    open(&mut nav, PATCHES);
+    let as_stored = pixels(&nav.frame(&mut Buffers::default()));
+
+    assert!(nav.set_loaded(loaded(1, Some((0, 0)), true)));
+    let edited = pixels(&nav.frame(&mut Buffers::default()));
+    assert_ne!(edited, as_stored);
+
+    // Loading the same program again forgets the edit.
+    assert!(nav.set_loaded(loaded(2, Some((0, 0)), false)));
+    assert_eq!(pixels(&nav.frame(&mut Buffers::default())), as_stored);
+
+    // A MIDI edit buffer leaves no program marked.
+    assert!(nav.set_loaded(loaded(3, None, false)));
+    let unmarked = pixels(&nav.frame(&mut Buffers::default()));
+    assert_ne!(unmarked, as_stored);
+    assert_ne!(unmarked, edited);
 }
 
 #[test]
@@ -752,7 +809,11 @@ fn approved_synth() -> Nav {
 
     let mut nav = Nav::new(TWO_LAYERS);
     nav.sync(&snapshot(layer));
-    nav.set_loaded(0, 0);
+    nav.set_loaded(Loaded {
+        count: 1,
+        program: Some((0, 0)),
+        edited: false,
+    });
     // The approved sequencer screens edit the fifth step.
     nav.sequencer.position = 4;
     nav

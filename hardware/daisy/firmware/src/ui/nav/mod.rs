@@ -21,6 +21,7 @@ mod tests;
 mod values;
 
 pub use input::Input;
+pub use patches::Loaded;
 pub use sequencer::Playback;
 
 use heapless::Deque;
@@ -130,8 +131,7 @@ pub struct Nav {
     value_pushes: [Option<Push>; COLUMNS],
     values: Values,
     playback: Playback,
-    /// Bank and program playing, from 0.
-    loaded: Option<(u8, u8)>,
+    loaded: Loaded,
     patches: PatchBrowser,
     layers: LayerSetup,
     parameters: ParameterPages,
@@ -150,7 +150,7 @@ impl Nav {
             value_pushes: [None; COLUMNS],
             values: Values::new(),
             playback: Playback::default(),
-            loaded: None,
+            loaded: Loaded::default(),
             patches: PatchBrowser::default(),
             layers: LayerSetup::new(),
             parameters: ParameterPages::default(),
@@ -179,15 +179,19 @@ impl Nav {
         changed
     }
 
-    /// The program playing, both from 0. Returns whether it changed.
-    pub fn set_loaded(&mut self, bank: u8, program: u8) -> bool {
-        let changed = self.loaded != Some((bank, program));
-        if changed {
-            self.loaded = Some((bank, program));
+    /// Where what plays came from. Returns whether it changed.
+    pub fn set_loaded(&mut self, loaded: Loaded) -> bool {
+        let changed = loaded != self.loaded;
+        let taken = (loaded.count, loaded.program) != (self.loaded.count, self.loaded.program);
+        self.loaded = loaded;
+        self.patches.set_edited(loaded.edited);
+        if taken {
             // Browsing is not disturbed.
             let follow = self.view != ViewId::Patches;
-            self.patches.set_loaded(bank, program, follow);
-            self.patches.forget_name(bank, program);
+            self.patches.set_loaded(loaded.program, follow);
+            if let Some((bank, program)) = loaded.program {
+                self.patches.forget_name(bank, program);
+            }
         }
         changed
     }
