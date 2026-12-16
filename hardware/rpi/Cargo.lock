@@ -87,6 +87,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3c8dda44ff03a2f238717214da50f65d5a53b45cd213a7370424ffdb6fae815"
 
 [[package]]
+name = "noctum"
+version = "0.1.0"
+dependencies = [
+ "alsa",
+ "libc",
+ "synth-core",
+ "wmidi",
+]
+
+[[package]]
 name = "pkg-config"
 version = "0.3.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -192,16 +202,6 @@ dependencies = [
  "rand_pcg",
  "serde",
  "wide",
-]
-
-[[package]]
-name = "synth-rpi"
-version = "0.1.0"
-dependencies = [
- "alsa",
- "libc",
- "synth-core",
- "wmidi",
 ]
 
 [[package]]

@@ -1,7 +1,7 @@
 # Raspberry Pi
 
 Build, flash, and bench guide for Mini and Pro Digital appliance images. The
-userspace crate is `synth-rpi` under `hardware/rpi/firmware/`.
+userspace crate is `noctum` under `hardware/rpi/firmware/`.
 
 Images are built with Buildroot inside Docker (required on macOS). Full
 commands, defconfigs, deploy/bench workflows, and USB-gadget SSH notes live in
@@ -19,12 +19,12 @@ git submodule update --init hardware/rpi/buildroot
 
 ## Platforms
 
-| Platform | Model | Buildroot defconfigs | `synth-rpi` features |
+| Platform | Model | Buildroot defconfigs | `noctum` features |
 | --- | --- | --- | --- |
-| Raspberry Pi Zero 2 W | [Mini](../models/mini.md) | `synth_zero2_dev`, `synth_zero2_prod` | `perf-zero2` |
-| Raspberry Pi 4 | [Pro Digital](../models/pro-digital.md) | `synth_rpi4_dev`, `synth_rpi4_prod` | `perf-rpi4` |
-| Raspberry Pi Zero W | — (legacy) | `synth_zero_dev`, `synth_zero_prod` | `perf-zero` |
-| Raspberry Pi 3 | — (SSH over LAN) | `synth_rpi3_dev`, `synth_rpi3_prod` | `perf-zero2` |
+| Raspberry Pi Zero 2 W | [Mini](../models/mini.md) | `noctum_zero2_dev`, `noctum_zero2_prod` | `perf-zero2` |
+| Raspberry Pi 4 | [Pro Digital](../models/pro-digital.md) | `noctum_rpi4_dev`, `noctum_rpi4_prod` | `perf-rpi4` |
+| Raspberry Pi Zero W | — (legacy) | `noctum_zero_dev`, `noctum_zero_prod` | `perf-zero` |
+| Raspberry Pi 3 | — (SSH over LAN) | `noctum_rpi3_dev`, `noctum_rpi3_prod` | `perf-zero2` |
 
 Dev images expose SSH (USB Ethernet gadget on Zero / Zero 2 / Pi 4, or LAN on
 Pi 3). Prod images run the synth service only.

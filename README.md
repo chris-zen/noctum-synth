@@ -32,7 +32,8 @@ voice counts and form factors, one shared engine.
 - `synth-capture` — host-only MIDI/audio capture and cycle extraction for external synth references
 - `hardware/daisy/firmware` — Micro firmware (`noctum-micro`) for Daisy Seed 1.1
 - `hardware/daisy/embassy-daisy` — Embassy-based Board Support Package (BSP) for Daisy Seed
-- `hardware/rpi` — Mini / Pro Digital Buildroot images and `synth-rpi` userspace firmware
+- `hardware/rpi` — Mini / Pro Digital Buildroot images and `noctum` userspace firmware
+- `hardware/orange-pi` — Orange Pi Zero 2W Buildroot images
 
 ## Running the development harness
 

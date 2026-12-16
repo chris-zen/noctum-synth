@@ -6,11 +6,11 @@ case "$1" in
 start)
 	ENV=dev
 	PLATFORM=zero
-	if [ -f /etc/synth-env ]; then
+	if [ -f /etc/noctum-env ]; then
 		# shellcheck disable=SC1091
-		. /etc/synth-env
-		ENV="${SYNTH_ENV:-dev}"
-		PLATFORM="${SYNTH_PLATFORM:-zero}"
+		. /etc/noctum-env
+		ENV="${NOCTUM_ENV:-dev}"
+		PLATFORM="${NOCTUM_PLATFORM:-zero}"
 	fi
 	case "${PLATFORM}" in
 	rpi3)
@@ -26,8 +26,8 @@ start)
 	fi
 	;;
 stop)
-	if [ -d /sys/kernel/config/usb_gadget/synth ]; then
-		echo "" > /sys/kernel/config/usb_gadget/synth/UDC 2>/dev/null || true
+	if [ -d /sys/kernel/config/usb_gadget/noctum ]; then
+		echo "" > /sys/kernel/config/usb_gadget/noctum/UDC 2>/dev/null || true
 	fi
 	;;
 restart|reload)

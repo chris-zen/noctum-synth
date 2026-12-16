@@ -17,11 +17,11 @@ start)
 	fi
 
 	mkdir -p /data/presets /data/config /data/logs
-	if [ -f /etc/synth-env ]; then
+	if [ -f /etc/noctum-env ]; then
 		# shellcheck disable=SC1091
-		. /etc/synth-env
+		. /etc/noctum-env
 	fi
-	if [ "${SYNTH_ENV:-}" = "dev" ]; then
+	if [ "${NOCTUM_ENV:-}" = "dev" ]; then
 		mkdir -p /data/bin
 	fi
 	if [ ! -f /data/config/wpa_supplicant.conf.example ] \

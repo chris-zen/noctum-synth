@@ -2,17 +2,17 @@
 set -eu
 
 ENV="${1:-dev}"
-GADGET_NAME=synth
+GADGET_NAME=noctum
 CFG=/sys/kernel/config/usb_gadget/${GADGET_NAME}
 PRODUCT="Noctum Mini"
 MANUFACTURER="Noctum"
 MIDI_ID="NoctumMini"
 
 PLATFORM=zero
-if [ -f /etc/synth-env ]; then
+if [ -f /etc/noctum-env ]; then
 	# shellcheck disable=SC1091
-	. /etc/synth-env
-	PLATFORM="${SYNTH_PLATFORM:-zero}"
+	. /etc/noctum-env
+	PLATFORM="${NOCTUM_PLATFORM:-zero}"
 fi
 
 case "${PLATFORM}" in
@@ -23,6 +23,10 @@ rpi3)
 esac
 
 SERIAL="$(sed -n 's/^Serial[ \t]*:[[:space:]]*//p' /proc/cpuinfo | head -n1 | tr -cd '0-9a-fA-F')"
+if [ "${#SERIAL}" -lt 6 ] && [ -r /proc/device-tree/serial-number ]; then
+	# Mainline arm64 has no Serial line in cpuinfo; U-Boot puts it in the DT.
+	SERIAL="$(tr -cd '0-9a-fA-F' < /proc/device-tree/serial-number)"
+fi
 if [ "${#SERIAL}" -lt 6 ]; then
 	SERIAL="0000000000000000"
 fi
@@ -101,6 +105,14 @@ echo 0 > functions/uac2.0/c_chmask
 echo 0x3 > functions/uac2.0/p_chmask
 echo 48000 > functions/uac2.0/p_srate
 echo 3 > functions/uac2.0/p_ssize
+case "${PLATFORM}" in
+opizero2w)
+	# H618 MUSB has 4 IN endpoints; MIDI, audio and Ethernet use all of them,
+	# so leave out the UAC2 mute/volume controls and their interrupt endpoint.
+	echo 0 > functions/uac2.0/p_mute_present
+	echo 0 > functions/uac2.0/p_volume_present
+	;;
+esac
 
 ln -s functions/midi.0 configs/c.1/
 ln -s functions/uac2.0 configs/c.1/

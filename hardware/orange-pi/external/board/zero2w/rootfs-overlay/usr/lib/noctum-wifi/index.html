@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Noctum · Wi-Fi setup</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 16px/1.5 system-ui, sans-serif;
+      color: #f0eee9;
+      background: #161819;
+    }
+    main { max-width: 32rem; margin: 0 auto; padding: 3rem 1.25rem; }
+    header { color: #efbd90; font-size: .85rem; font-weight: 650; letter-spacing: .12em; }
+    h1 { font-size: clamp(1.9rem, 7vw, 2.8rem); line-height: 1.12; margin: .65rem 0 1.35rem; }
+    p { color: #c3c4bc; }
+    button, input { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: default; opacity: .65; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #ffc797; outline-offset: 3px; }
+    #networks { list-style: none; margin: 0 0 1.5rem; padding: 0; border-top: 1px solid #505351; }
+    #networks button {
+      display: flex; width: 100%; justify-content: space-between; align-items: center;
+      gap: .75rem; text-align: left; padding: .8rem 1rem; color: inherit;
+      background: #222525; border: 0; border-bottom: 1px solid #505351;
+    }
+    #networks button:hover:not(:disabled) { background: #2c302e; }
+    #networks button[aria-pressed="true"] { background: #35302a; box-shadow: inset 3px 0 #efbd90; }
+    .name { overflow-wrap: anywhere; min-width: 0; }
+    .detail { color: #c3c4bc; font-size: .85rem; flex-shrink: 0; }
+    #password { width: 100%; box-sizing: border-box; margin: .35rem 0 1.15rem; }
+    input { border: 1px solid #727672; border-radius: .45rem; background: #222525; padding: .65rem .8rem; color: inherit; }
+    #connect { border: 0; border-radius: .45rem; background: #efbd90; color: #201911; padding: .65rem 1.15rem; font-weight: 650; }
+    #error { color: #ffb79b; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>Noctum Mini</header>
+    <h1>Connect to Wi-Fi</h1>
+    <p id="status" role="status">Looking for nearby networks…</p>
+    <ul id="networks" aria-label="Nearby Wi-Fi networks"></ul>
+    <form hidden>
+      <div id="password-field" hidden>
+        <label for="password">Wi-Fi password</label>
+        <input id="password" type="password" maxlength="64" autocomplete="off" spellcheck="false">
+      </div>
+      <button id="connect" type="submit">Connect</button>
+      <p id="error" role="alert"></p>
+    </form>
+  </main>
+  <script>
+    const list = document.querySelector('#networks');
+    const status = document.querySelector('#status');
+    const form = document.querySelector('form');
+    const field = document.querySelector('#password-field');
+    const password = document.querySelector('#password');
+    const connect = document.querySelector('#connect');
+    const error = document.querySelector('#error');
+    let selected;
+
+    function select(network, button) {
+      selected = network;
+      list.querySelector('[aria-pressed="true"]')?.setAttribute('aria-pressed', 'false');
+      button.setAttribute('aria-pressed', 'true');
+      form.hidden = false;
+      field.hidden = network.security === 'Open';
+      password.required = !field.hidden;
+      password.value = '';
+      error.textContent = '';
+      (field.hidden ? connect : password).focus();
+    }
+
+    async function showNetworks() {
+      try {
+        const response = await fetch('/api/networks');
+        if (!response.ok) throw new Error();
+        const {networks, message} = await response.json();
+        const available = networks.some(network => network.security !== 'Unsupported');
+        status.textContent = message || (available
+          ? 'Choose the network Noctum should join.'
+          : 'No supported networks found. Move Noctum closer to your router and restart it to scan again.');
+        for (const network of networks) {
+          const item = document.createElement('li');
+          const button = document.createElement('button');
+          const name = document.createElement('span');
+          const detail = document.createElement('span');
+          button.type = 'button';
+          button.disabled = network.security === 'Unsupported';
+          button.setAttribute('aria-pressed', 'false');
+          button.addEventListener('click', () => select(network, button));
+          name.className = 'name';
+          name.textContent = network.name;
+          detail.className = 'detail';
+          detail.textContent = network.security;
+          button.append(name, detail);
+          item.append(button);
+          list.append(item);
+        }
+      } catch {
+        status.textContent = 'Could not load the network list. Reload this page while connected to Noctum Setup.';
+      }
+    }
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (!selected) return;
+      connect.disabled = true;
+      error.textContent = '';
+      try {
+        const response = await fetch('/api/connect', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({id: selected.id, password: field.hidden ? '' : password.value}),
+        });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error);
+        password.value = '';
+        form.hidden = true;
+        list.hidden = true;
+        status.textContent = body.message +
+          ' This setup connection will close. If Noctum Setup reappears within a minute, reconnect and reopen this page to try again.';
+      } catch (problem) {
+        error.textContent = problem.message || 'Could not send the setup request. Try again.';
+        connect.disabled = false;
+      }
+    });
+
+    showNetworks();
+  </script>
+</body>
+</html>

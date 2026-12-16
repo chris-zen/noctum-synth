@@ -1,0 +1,23 @@
+Subject: [PATCH] sunxi: initialize H616 thermal sensor mode before boot
+
+The Orange Pi vendor kernel expects its bootloader to clear bit 16 of
+the H616 SRAM control register. With the reset value, the thermal
+sensors report falsely high temperatures and Linux shuts down.
+
+Clear the bit in U-Boot proper before handing off to Linux, preserving
+the other register bits and the kernel's thermal protection.
+
+--- a/board/sunxi/board.c
++++ b/board/sunxi/board.c
+@@ -191,6 +191,11 @@ int board_init(void)
+ {
+ 	__maybe_unused int id_pfr1, ret;
+ 
++#ifdef CONFIG_MACH_SUN50I_H616
++	/* The vendor kernel expects the bootloader to select THS mode. */
++	clrbits_le32(SUNXI_SRAMC_BASE, BIT(16));
++#endif
++
+ 	gd->bd->bi_boot_params = (PHYS_SDRAM_0 + 0x100);
+ 
+ #if !defined(CONFIG_ARM64) && !defined(CONFIG_MACH_SUNIV)

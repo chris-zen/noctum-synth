@@ -12,5 +12,6 @@ gpu_mem_1024=64
 dtoverlay=miniuart-bt
 dtoverlay=dwc2,dr_mode=peripheral
 dtparam=krnbt=on
+dtparam=audio=on
 
 arm_64bit=1

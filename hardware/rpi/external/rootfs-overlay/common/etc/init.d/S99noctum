@@ -1,0 +1,97 @@
+#!/bin/sh
+# Start the Noctum Mini synthesizer.
+
+NOCTUM_BIN=/usr/bin/noctum
+PIDFILE=/var/run/noctum.pid
+LOG=/data/logs/noctum.log
+
+start_noctum() {
+	if [ ! -x "${NOCTUM_BIN}" ]; then
+		echo "S99noctum: ${NOCTUM_BIN} missing"
+		exit 1
+	fi
+	mkdir -p /data/logs
+	if [ -f /etc/noctum-env ]; then
+		# shellcheck disable=SC1091
+		. /etc/noctum-env
+	fi
+	export NOCTUM_PLATFORM
+	# Output: NOCTUM_AUDIO_OUTPUT=onboard|usb (default onboard) in /etc/noctum-env;
+	# noctum can switch at runtime (SIGUSR1 toggles). NOCTUM_AUDIO_DEVICE picks the
+	# ALSA device for the onboard output.
+	# Defaults: ~11 ms period, ~32 ms buffer @ 48 kHz.
+	export NOCTUM_PERIOD_FRAMES="${NOCTUM_PERIOD_FRAMES:-512}"
+	export NOCTUM_BUFFER_PERIODS="${NOCTUM_BUFFER_PERIODS:-3}"
+
+	printf "Starting noctum: "
+	# BusyBox start-stop-daemon -b does not keep shell redirects for the child.
+	# Launch via sh so stdout/stderr land in the log.
+	if command -v start-stop-daemon >/dev/null 2>&1; then
+		start-stop-daemon -S -b -m -p "${PIDFILE}" -x /bin/sh -- -c \
+			"exec ${NOCTUM_BIN} >>'${LOG}' 2>&1"
+	else
+		/bin/sh -c "exec ${NOCTUM_BIN} >>'${LOG}' 2>&1" &
+		echo $! > "${PIDFILE}"
+	fi
+	sleep 0.2
+	if command -v chrt >/dev/null 2>&1 && [ -f "${PIDFILE}" ]; then
+		chrt -f -p 50 "$(cat "${PIDFILE}")" 2>/dev/null || true
+	fi
+	if [ -f "${PIDFILE}" ] && kill -0 "$(cat "${PIDFILE}")" 2>/dev/null; then
+		echo "OK"
+	else
+		echo "FAIL (see ${LOG})"
+		exit 1
+	fi
+}
+
+stop_noctum() {
+	printf "Stopping noctum: "
+	if command -v start-stop-daemon >/dev/null 2>&1; then
+		start-stop-daemon -K -q -p "${PIDFILE}" 2>/dev/null || true
+	elif [ -f "${PIDFILE}" ]; then
+		kill "$(cat "${PIDFILE}")" 2>/dev/null || true
+	fi
+	rm -f "${PIDFILE}"
+	killall noctum 2>/dev/null || true
+	echo "OK"
+}
+
+case "$1" in
+start)
+	start_noctum
+	;;
+stop)
+	stop_noctum
+	;;
+restart|reload)
+	stop_noctum
+	start_noctum
+	;;
+audio)
+	if [ -f /etc/noctum-env ]; then
+		. /etc/noctum-env
+	fi
+	case "${2:-}" in
+	usb) signal=USR2 ;;
+	onboard) signal=HUP ;;
+	*) echo "Usage: $0 audio {onboard|usb}" >&2; exit 1 ;;
+	esac
+	case "${NOCTUM_PLATFORM:-}:${2}" in
+	zero:onboard|zero2:onboard|rpi3:usb)
+		echo "This image does not support the requested audio output." >&2
+		exit 1
+		;;
+	esac
+	if ! [ -s "${PIDFILE}" ] || ! kill "-${signal}" "$(cat "${PIDFILE}")"; then
+		echo "Noctum is not running." >&2
+		exit 1
+	fi
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart|audio}"
+	exit 1
+	;;
+esac
+
+exit 0

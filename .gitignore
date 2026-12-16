@@ -29,3 +29,7 @@ plans/wavetable-listening/
 !synth-core/src/voice/osc_engine/wavetable_banks/*.f32le
 *.sendmidi
 TODO.md
+wpa_supplicant.conf
+.wpa_supplicant.conf.*
+noctum-setup-passphrase
+.noctum-setup-passphrase.*

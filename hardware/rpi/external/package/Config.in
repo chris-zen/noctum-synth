@@ -1,2 +1,2 @@
-source "$BR2_EXTERNAL_SYNTH_PATH/package/synth/Config.in"
-source "$BR2_EXTERNAL_SYNTH_PATH/package/oh-my-zsh/Config.in"
+source "$BR2_EXTERNAL_NOCTUM_PATH/package/noctum/Config.in"
+source "$BR2_EXTERNAL_NOCTUM_PATH/package/oh-my-zsh/Config.in"

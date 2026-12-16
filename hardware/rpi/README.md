@@ -2,18 +2,24 @@
 
 Buildroot-based appliance images for the Raspberry Pi family. Each board has
 **dev** and **prod** defconfigs; dev images add SSH and developer tooling, prod
-images run the synth service only.
+images run the synth service only. Orange Pi boards live in
+[`../orange-pi/`](../orange-pi/README.md).
 
-| Board | `make` targets | Noctum model | Dev SSH | `synth-rpi` features | Notes |
+| Board | `make` targets | Noctum model | Dev SSH | `noctum` features | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Pi Zero W | `zero-dev`, `zero-prod` | — | USB gadget | `perf-zero` | ARMv6; buildable but too slow for real-time polyphony |
 | Pi Zero 2 W | `zero2-dev`, `zero2-prod` | [Mini](../../docs/src/models/mini.md) | USB gadget | `perf-zero2` | Primary Mini platform |
 | Pi 3 (3B / 3B+ / 3A+) | `rpi3-dev`, `rpi3-prod` | — | Ethernet / Wi‑Fi | `perf-zero2` | No USB OTG gadget |
 | Pi 4 | `rpi4-dev`, `rpi4-prod` | [Pro Digital](../../docs/src/models/pro-digital.md) | USB gadget (USB‑C) | `perf-rpi4` | `wide-4`, `filter-all`, `serde`, `osc-blep` |
 
+The Zero and Zero 2 W images use USB audio. The Pi 3 image uses the onboard
+headphone jack. The Pi 4 image starts on the headphone jack and supports
+switching with `/etc/init.d/S99noctum audio usb` or
+`/etc/init.d/S99noctum audio onboard`.
+
 Image outputs land under `images/<target>/sdcard.img` (e.g. `images/zero2-dev/sdcard.img`).
 
-Docker image: `analog-synth-rpi-buildroot:2024.02.9-rust1.93` (rustup 1.93 —
+Docker image: `noctum-rpi-buildroot:2024.02.9-rust1.93` (rustup 1.93 —
 Buildroot’s rust-bin is too old for this tree).
 
 ## Headless SSH (dev images)
@@ -32,7 +38,7 @@ Buildroot’s rust-bin is too old for this tree).
 
 ```bash
 ssh root@192.168.42.1
-# password: synth
+# password: noctum
 # login shell: zsh + Oh My Zsh (risto theme)
 ```
 
@@ -51,7 +57,7 @@ Pi 3B/B+ has no USB OTG gadget. Use onboard Ethernet and/or Wi‑Fi instead.
 
 ```bash
 ssh root@<pi-lan-ip>
-# password: synth
+# password: noctum
 ```
 
 **Wi‑Fi:** create `/data/config/wpa_supplicant.conf` on the data partition
@@ -128,7 +134,7 @@ make zero-dev              # ARMv6 Zero W (legacy / too slow for RT)
 make zero-prod
 ```
 
-Outputs are built inside the Docker volume `analog-synth-rpi-buildroot-output`
+Outputs are built inside the Docker volume `noctum-rpi-buildroot-output`
 (mounted at `/output`) and exported to `images/<config>/sdcard.img` on the host.
 Download cache stays in `dl/` on the host.
 
@@ -138,10 +144,10 @@ Equivalent:
 ./scripts/build.sh zero-dev
 ```
 
-## Deploy synth binary (no reflash)
+## Deploy noctum binary (no reflash)
 
-Copies `synth-rpi`, `bench-dsp`, and `bench-factory-banks` over SSH and restarts
-`S99synth`.
+Copies `noctum`, `bench-dsp`, and `bench-factory-banks` over SSH and restarts
+`S99noctum`.
 
 **Fast path (SDK):** extract the Buildroot SDK once, then deploy is cargo-only
 (no package `dirclean`):
@@ -152,7 +158,7 @@ make -C hardware/rpi deploy PLATFORM=zero2-dev HOST=192.168.42.1
 ```
 
 When `hardware/rpi/local/sdk/<platform>/` exists, deploy uses it automatically.
-Force with `USE_SDK=1`, or fall back to a full Buildroot synth package rebuild
+Force with `USE_SDK=1`, or fall back to a full Buildroot noctum package rebuild
 with `USE_SDK=0`. Default `PLATFORM` for deploy/bench scripts is `zero2-dev`.
 
 `SKIP_BUILD=1` scp’s the last built binaries only. Requires a running **dev**
@@ -160,7 +166,7 @@ image with SSH.
 
 ## Remote DSP benches
 
-Cross-build, deploy, stop `S99synth`, run a bench on the board, stream stdout
+Cross-build, deploy, stop `S99noctum`, run a bench on the board, stream stdout
 to this terminal (`ssh -t`), then restart the service:
 
 ```bash
@@ -169,7 +175,7 @@ make -C hardware/rpi bench-factory PLATFORM=zero2-dev HOST=192.168.42.1 \
   SYSEX=/path/to/Rev2_Programs_v1.0.syx
 ```
 
-Optional: `SYNTH_PERIOD_FRAMES=512`, `SKIP_BUILD=1`, `RESTART=0`.
+Optional: `NOCTUM_PERIOD_FRAMES=512`, `SKIP_BUILD=1`, `RESTART=0`.
 
 ## Flash
 
@@ -187,7 +193,7 @@ You must type the device path to confirm. Refuses common system disks.
 | Component | Version |
 |-----------|---------|
 | Buildroot | `2024.02.9` (submodule) |
-| Docker image | `analog-synth-rpi-buildroot:2024.02.9-rust1.93` |
+| Docker image | `noctum-rpi-buildroot:2024.02.9-rust1.93` |
 | Rust (cross) | rustup `1.93.0` in Docker (`arm-unknown-linux-gnueabihf`, `aarch64-unknown-linux-gnu`) |
 | Kernel | Raspberry Pi linux `17f135b742c4…` (via Buildroot defconfig) |
 
@@ -203,5 +209,5 @@ SD layout: FAT boot (256M) + ext4 rootfs + ext4 `/data` (512M).
 - Build trees live on a Docker volume (bind-mounted `output/` breaks chmod on macOS).
 If a long build stalls, check `docker ps` for a paused container and run
 `docker unpause <id>` (Docker Desktop may pause after host sleep).
-- `deploy.sh` rebuilds and scp’s `synth-rpi` over SSH (dev images).
-- Host Rust/Cargo for the synth package is deferred to a later phase.
+- `deploy.sh` rebuilds and scp’s `noctum` over SSH (dev images).
+- Host Rust/Cargo for the noctum package is deferred to a later phase.

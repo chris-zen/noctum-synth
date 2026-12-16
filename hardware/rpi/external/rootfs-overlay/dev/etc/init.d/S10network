@@ -2,6 +2,7 @@
 # Dev networking:
 #   zero / zero2 — USB ECM gadget (usb0) + udhcpd
 #   rpi3         — eth0 DHCP; optional Wi-Fi via /data/config/wpa_supplicant.conf
+#   opizero2w    — USB ECM gadget, plus the same optional Wi-Fi
 
 USB_IFACE=usb0
 USB_ADDR=192.168.42.1/24
@@ -10,12 +11,12 @@ UDHCPD_PID=/var/run/udhcpd.pid
 WPA_CONF=/data/config/wpa_supplicant.conf
 WPA_PID=/var/run/wpa_supplicant.pid
 
-synth_platform() {
+noctum_platform() {
 	PLATFORM=zero
-	if [ -f /etc/synth-env ]; then
+	if [ -f /etc/noctum-env ]; then
 		# shellcheck disable=SC1091
-		. /etc/synth-env
-		PLATFORM="${SYNTH_PLATFORM:-zero}"
+		. /etc/noctum-env
+		PLATFORM="${NOCTUM_PLATFORM:-zero}"
 	fi
 	printf '%s' "${PLATFORM}"
 }
@@ -161,11 +162,24 @@ stop_lan() {
 	link_down eth0
 }
 
+load_opi_wifi() {
+	# The vendor UWE5622 modules are not loaded automatically.
+	modprobe uwe5622_bsp_sdio && modprobe sprdwl_ng ||
+		echo "S10network: could not load the Wi-Fi driver"
+}
+
 case "$1" in
 start)
-	case "$(synth_platform)" in
+	case "$(noctum_platform)" in
 	rpi3)
 		start_lan
+		;;
+	opizero2w)
+		start_usb_gadget_net
+		if [ ! -x /etc/init.d/S11wifi-setup ]; then
+			load_opi_wifi
+			start_wifi
+		fi
 		;;
 	*)
 		start_usb_gadget_net
@@ -173,9 +187,15 @@ start)
 	esac
 	;;
 stop)
-	case "$(synth_platform)" in
+	case "$(noctum_platform)" in
 	rpi3)
 		stop_lan
+		;;
+	opizero2w)
+		if [ ! -x /etc/init.d/S11wifi-setup ]; then
+			stop_wifi
+		fi
+		stop_usb_gadget_net
 		;;
 	*)
 		stop_usb_gadget_net

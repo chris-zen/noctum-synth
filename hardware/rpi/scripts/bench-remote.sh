@@ -10,7 +10,7 @@ HOST="${HOST:-192.168.42.1}"
 SSH_USER="${SSH_USER:-root}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 RESTART="${RESTART:-1}"
-SYNTH_PERIOD_FRAMES="${SYNTH_PERIOD_FRAMES:-512}"
+NOCTUM_PERIOD_FRAMES="${NOCTUM_PERIOD_FRAMES:-512}"
 BENCH="${BENCH:?BENCH=dsp|factory required}"
 SYSEX="${SYSEX:-}"
 REMOTE_SYSEX="${REMOTE_SYSEX:-/data/Rev2_Programs_v1.0.syx}"
@@ -39,28 +39,28 @@ if [[ -n "${SYSEX}" ]]; then
 	scp "${SSH_OPTS[@]}" "${SYSEX}" "${SSH_USER}@${HOST}:${REMOTE_SYSEX}"
 fi
 
-echo "Stopping S99synth..."
-ssh "${SSH_OPTS[@]}" "${SSH_USER}@${HOST}" "/etc/init.d/S99synth stop || true"
+echo "Stopping S99noctum..."
+ssh "${SSH_OPTS[@]}" "${SSH_USER}@${HOST}" "/etc/init.d/S99noctum stop || true"
 
 REMOTE_CMD=
 case "${BENCH}" in
 	dsp)
-		REMOTE_CMD="mkdir -p /data/logs; export SYNTH_PERIOD_FRAMES=${SYNTH_PERIOD_FRAMES}; /usr/bin/bench-dsp 2>&1 | tee /data/logs/bench-dsp.txt"
+		REMOTE_CMD="mkdir -p /data/logs; export NOCTUM_PERIOD_FRAMES=${NOCTUM_PERIOD_FRAMES}; /usr/bin/bench-dsp 2>&1 | tee /data/logs/bench-dsp.txt"
 		;;
 	factory)
-		REMOTE_CMD="mkdir -p /data/logs; export SYNTH_PERIOD_FRAMES=${SYNTH_PERIOD_FRAMES}; /usr/bin/bench-factory-banks '${REMOTE_SYSEX}' 2>&1 | tee /data/logs/bench-factory.txt"
+		REMOTE_CMD="mkdir -p /data/logs; export NOCTUM_PERIOD_FRAMES=${NOCTUM_PERIOD_FRAMES}; /usr/bin/bench-factory-banks '${REMOTE_SYSEX}' 2>&1 | tee /data/logs/bench-factory.txt"
 		;;
 esac
 
-echo "Running remote ${BENCH} bench (period=${SYNTH_PERIOD_FRAMES})..."
+echo "Running remote ${BENCH} bench (period=${NOCTUM_PERIOD_FRAMES})..."
 set +e
 ssh -t "${SSH_OPTS[@]}" "${SSH_USER}@${HOST}" "${REMOTE_CMD}"
 status=$?
 set -e
 
 if [[ "${RESTART}" == "1" ]]; then
-	echo "Restarting S99synth..."
-	ssh "${SSH_OPTS[@]}" "${SSH_USER}@${HOST}" "/etc/init.d/S99synth start || true"
+	echo "Restarting S99noctum..."
+	ssh "${SSH_OPTS[@]}" "${SSH_USER}@${HOST}" "/etc/init.d/S99noctum start || true"
 fi
 
 exit "${status}"

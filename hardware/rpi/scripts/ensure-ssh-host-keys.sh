@@ -29,7 +29,8 @@ gen_key() {
 	esac
 
 	echo "Generating ${type} SSH host key in ${KEY_CACHE}"
-	ssh-keygen -t "${type}" "${extra[@]}" -f "${priv}" -N '' -C 'noctum-mini-dev'
+	# macOS bash 3.2 treats an empty array as unbound under set -u.
+	ssh-keygen -t "${type}" ${extra[@]+"${extra[@]}"} -f "${priv}" -N '' -C 'noctum-mini-dev'
 	chmod 600 "${priv}"
 	chmod 644 "${priv}.pub"
 }

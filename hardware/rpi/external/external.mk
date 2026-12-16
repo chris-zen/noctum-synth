@@ -1,1 +1,1 @@
-include $(sort $(wildcard $(BR2_EXTERNAL_SYNTH_PATH)/package/*/*.mk))
+include $(sort $(wildcard $(BR2_EXTERNAL_NOCTUM_PATH)/package/*/*.mk))

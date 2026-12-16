@@ -1,0 +1,2 @@
+# The noctum package comes from the hardware/rpi external tree.
+source "$BR2_EXTERNAL_NOCTUM_OPI_PATH/package/orangepi-firmware/Config.in"

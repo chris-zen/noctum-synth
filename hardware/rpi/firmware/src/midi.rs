@@ -8,18 +8,18 @@ use synth_core::midi::rev2;
 use synth_core::ControlMessage;
 use wmidi::MidiMessage;
 
-use crate::RUNNING;
+use crate::{AudioCommand, RUNNING};
 use std::sync::atomic::Ordering;
 
 pub fn run_midi_loop(
 	device_override: Option<&str>,
-	tx: mpsc::SyncSender<ControlMessage>,
+	tx: mpsc::SyncSender<AudioCommand>,
 ) -> io::Result<()> {
 	let path = match device_override {
 		Some(dev) if !dev.is_empty() => PathBuf::from(dev),
 		_ => wait_for_rawmidi()?,
 	};
-	eprintln!("synth-rpi: opening MIDI {}", path.display());
+	eprintln!("noctum: opening MIDI {}", path.display());
 
 	let mut file = std::fs::File::open(&path)?;
 	let mut decoder = rev2::ControllerDecoder::default();
@@ -75,17 +75,41 @@ fn find_rawmidi() -> Option<PathBuf> {
 fn drain_midi(
 	pending: &mut Vec<u8>,
 	decoder: &mut rev2::ControllerDecoder,
-	tx: &mpsc::SyncSender<ControlMessage>,
+	tx: &mpsc::SyncSender<AudioCommand>,
 ) {
 	loop {
 		if pending.is_empty() {
 			break;
 		}
+		if pending[0] == 0xf0 {
+			// A SysEx frame may span many raw MIDI reads.
+			let end = pending[1..].iter().position(|byte| (0x80..0xf8).contains(byte));
+			let Some(end) = end.map(|i| i + 1) else {
+				if pending.len() > rev2::program::PROGRAM_EDIT_BUFFER_SYSEX_LEN {
+					pending.clear();
+				}
+				break;
+			};
+			if pending[end] == 0xf7 {
+				let frame: Vec<u8> = pending[..=end].iter().copied().filter(|byte| *byte < 0xf8).collect();
+				if let Ok(patch) = rev2::decode::program_edit_buffer(&frame) {
+					if let Err(error) = tx.try_send(AudioCommand::Patch(Box::new(patch))) {
+						eprintln!("noctum: could not queue MIDI edit buffer: {}", error);
+					} else {
+						eprintln!("noctum: received Rev2 edit buffer");
+					}
+				}
+				pending.drain(..=end);
+			} else {
+				pending.drain(..end);
+			}
+			continue;
+		}
 		match MidiMessage::try_from(pending.as_slice()) {
 			Ok(msg) => {
 				let used = msg.bytes_size();
 				message_to_controls(msg, decoder, |control| {
-					let _ = tx.try_send(control);
+					let _ = tx.try_send(AudioCommand::Control(control));
 				});
 				pending.drain(..used);
 			}

@@ -1,5 +1,5 @@
 [package]
-name = "synth-rpi"
+name = "noctum"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
@@ -7,11 +7,11 @@ rust-version.workspace = true
 description = "Noctum Mini — ALSA frontend for synth-core on Raspberry Pi"
 
 [lib]
-name = "synth_rpi"
+name = "noctum"
 path = "src/lib.rs"
 
 [[bin]]
-name = "synth-rpi"
+name = "noctum"
 path = "src/main.rs"
 
 [[bin]]
@@ -37,6 +37,12 @@ perf-zero2 = [
 	"synth-core/filter-gain-limited",
 	"synth-core/profiling",
 	"synth-core/fast-math",
+	"synth-core/osc-blep",
+]
+perf-opizero2w = [
+	"synth-core/wide-4",
+	"synth-core/filter-gain-limited",
+	"synth-core/profiling",
 	"synth-core/osc-blep",
 ]
 perf-rpi4 = [

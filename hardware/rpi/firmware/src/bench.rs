@@ -31,7 +31,7 @@ const REFERENCE_PROFILED_BLOCKS: usize = 256;
 pub type BenchEngine = SynthEngineWithMemory<Vec<f32>, RPI_VOICE_PACKS, RPI_LAYERS>;
 
 pub fn period_frames() -> u32 {
-	env::var("SYNTH_PERIOD_FRAMES")
+	env::var("NOCTUM_PERIOD_FRAMES")
 		.ok()
 		.and_then(|v| v.parse().ok())
 		.unwrap_or(DEFAULT_PERIOD_FRAMES)
@@ -53,21 +53,21 @@ fn scaled_blocks(reference: usize, period_frames: u32, floor: usize) -> usize {
 }
 
 pub fn warmup_blocks(period_frames: u32) -> usize {
-	env::var("SYNTH_BENCH_WARMUP_BLOCKS")
+	env::var("NOCTUM_BENCH_WARMUP_BLOCKS")
 		.ok()
 		.and_then(|v| v.parse().ok())
 		.unwrap_or_else(|| scaled_blocks(REFERENCE_WARMUP_BLOCKS, period_frames, 4))
 }
 
 pub fn measured_blocks(period_frames: u32) -> usize {
-	env::var("SYNTH_BENCH_MEASURED_BLOCKS")
+	env::var("NOCTUM_BENCH_MEASURED_BLOCKS")
 		.ok()
 		.and_then(|v| v.parse().ok())
 		.unwrap_or_else(|| scaled_blocks(REFERENCE_MEASURED_BLOCKS, period_frames, 8))
 }
 
 pub fn profiled_blocks(period_frames: u32) -> usize {
-	env::var("SYNTH_BENCH_PROFILED_BLOCKS")
+	env::var("NOCTUM_BENCH_PROFILED_BLOCKS")
 		.ok()
 		.and_then(|v| v.parse().ok())
 		.unwrap_or_else(|| scaled_blocks(REFERENCE_PROFILED_BLOCKS, period_frames, 8))

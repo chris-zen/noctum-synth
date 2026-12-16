@@ -1,5 +1,5 @@
-config BR2_PACKAGE_SYNTH
-	bool "synth"
+config BR2_PACKAGE_NOCTUM
+	bool "noctum"
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	select BR2_PACKAGE_ALSA_LIB
 	select BR2_PACKAGE_ALSA_LIB_PCM
@@ -7,5 +7,5 @@ config BR2_PACKAGE_SYNTH
 	help
 	  Noctum Mini synthesizer (synth-core over ALSA USB gadget).
 
-comment "synth needs a toolchain w/ threads"
+comment "noctum needs a toolchain w/ threads"
 	depends on !BR2_TOOLCHAIN_HAS_THREADS

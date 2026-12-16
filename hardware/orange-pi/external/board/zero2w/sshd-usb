@@ -1,0 +1,28 @@
+#!/bin/sh
+set -eu
+
+case "$1" in
+start)
+	# Install the ingress rule before starting sshd. Binding the USB address
+	# alone still allows packets routed to that address via another interface.
+	nft -f - <<'RULES'
+add table inet noctum_ssh
+flush table inet noctum_ssh
+add chain inet noctum_ssh input { type filter hook input priority filter; policy accept; }
+add rule inet noctum_ssh input iifname != "usb0" tcp dport 22 drop
+RULES
+	/usr/bin/ssh-keygen -A
+	/usr/sbin/sshd
+	;;
+stop)
+	killall sshd 2>/dev/null || true
+	;;
+restart|reload)
+	"$0" stop
+	"$0" start
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac

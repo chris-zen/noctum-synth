@@ -1,0 +1,15 @@
+#!/bin/sh
+
+case "$1" in
+start|restart|reload)
+	# The vendor driver leaves the left and right DAC mixer paths off.
+	amixer -q -c audiocodec sset 'Left Output Mixer DACL' on &&
+		amixer -q -c audiocodec sset 'Right Output Mixer DACR' on
+	;;
+stop)
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac

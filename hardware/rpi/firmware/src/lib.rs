@@ -1,6 +1,7 @@
 //! Shared helpers for Noctum Mini userspace (profiling + benches).
 
 pub mod bench;
+pub mod output;
 pub mod profiling;
 
 pub use bench::{

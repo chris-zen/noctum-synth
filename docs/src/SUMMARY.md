@@ -36,6 +36,7 @@
 - [Platform Overview](hardware/overview.md)
 - [Daisy Seed](hardware/daisy.md)
 - [Raspberry Pi](hardware/rpi.md)
+- [Orange Pi Zero 2W](hardware/orange-pi.md)
 
 # Appendix
 

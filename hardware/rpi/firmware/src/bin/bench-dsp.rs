@@ -6,12 +6,12 @@ use synth_core::{
 	ControlMessage, DedicatedModSource, EffectType, GlideMode, LayerPatch, LayerTarget,
 	ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch,
 };
-use synth_rpi::bench::{
+use noctum::bench::{
 	budget_ns, flush_stdout, measured_blocks, measure_profiled, measure_uninstrumented,
 	new_engine, output_buffer, period_frames, profiled_blocks, report_case, report_raw_case,
 	warm_up, warmup_blocks, BenchEngine, SAMPLE_RATE_HZ,
 };
-use synth_rpi::profiling::AudioProfiler;
+use noctum::profiling::AudioProfiler;
 
 fn main() {
 	let period = period_frames();
@@ -676,7 +676,7 @@ fn run_effect_transition_scenario(period: u32, budget: u32) {
 	configure_effect(&mut engine, EffectType::Reverb);
 	let mut output = output_buffer(period);
 	warm_up(&mut engine, &mut output, warmup);
-	let mut raw = synth_rpi::RawTiming::new(budget);
+	let mut raw = noctum::RawTiming::new(budget);
 	for block in 0..measured {
 		let started = Instant::now();
 		transition_effect(&mut engine, block);
@@ -693,7 +693,7 @@ fn run_effect_transition_scenario(period: u32, budget: u32) {
 		profiler.end_block();
 		black_box(output[0]);
 	}
-	synth_rpi::report_profile_snapshot(
+	noctum::report_profile_snapshot(
 		"effect-transition-control-stress",
 		&profiler.take_snapshot(),
 		budget,
@@ -730,7 +730,7 @@ fn run_control_burst_scenario(
 	configure_effect(&mut engine, EffectType::Reverb);
 	let mut output = output_buffer(period);
 	warm_up(&mut engine, &mut output, warmup);
-	let mut raw = synth_rpi::RawTiming::new(budget);
+	let mut raw = noctum::RawTiming::new(budget);
 	for block in 0..measured {
 		let started = Instant::now();
 		handle_control_burst(&mut engine, block, count, modulation_routes);
@@ -747,7 +747,7 @@ fn run_control_burst_scenario(
 		profiler.end_block();
 		black_box(output[0]);
 	}
-	synth_rpi::report_profile_snapshot(name, &profiler.take_snapshot(), budget);
+	noctum::report_profile_snapshot(name, &profiler.take_snapshot(), budget);
 	flush_stdout();
 }
 

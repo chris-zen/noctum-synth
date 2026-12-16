@@ -9,12 +9,12 @@ use synth_core::midi::rev2::{PROGRAM_DATA_SYSEX_LEN, decode};
 use synth_core::profiling::RenderStage;
 use synth_core::{ControlMessage, LayerId, LayerMode, ParamId};
 
-use synth_rpi::bench::{
+use noctum::bench::{
 	BenchEngine, RawTiming, SAMPLE_RATE_HZ, budget_ns, budget_permille, elapsed_ns, flush_stdout,
 	measure_profiled, measure_uninstrumented, measured_blocks, new_engine, output_buffer,
 	period_frames, profiled_blocks, warm_up, warmup_blocks,
 };
-use synth_rpi::profiling::Snapshot;
+use noctum::profiling::Snapshot;
 
 const PROGRAMS: usize = 512;
 const SCENARIO_COUNT: usize = 8;

@@ -9,19 +9,29 @@ RPI_DIR="$(CDPATH= cd -- "$(dirname "$0")/../../../.." && pwd)"
 KEY_CACHE="${RPI_DIR}/local/ssh-host-keys"
 
 case "${PLATFORM}" in
-	zero) HOSTNAME="synth-zero" ;;
-	zero2) HOSTNAME="synth-zero2" ;;
-	rpi3) HOSTNAME="synth-rpi3" ;;
-	rpi4) HOSTNAME="synth-rpi4" ;;
-	*) HOSTNAME="synth-${PLATFORM}" ;;
+	zero) HOSTNAME="noctum-zero" ;;
+	zero2) HOSTNAME="noctum-zero2" ;;
+	rpi3) HOSTNAME="noctum-rpi3" ;;
+	rpi4) HOSTNAME="noctum-rpi4" ;;
+	*) HOSTNAME="noctum-${PLATFORM}" ;;
 esac
 
 mkdir -p "${TARGET_DIR}/boot" "${TARGET_DIR}/data"
 
 printf '%s\n' "${HOSTNAME}" > "${TARGET_DIR}/etc/hostname"
-printf 'SYNTH_ENV=%s\nSYNTH_PLATFORM=%s\n' "${ENV}" "${PLATFORM}" \
-	> "${TARGET_DIR}/etc/synth-env"
-printf 'Analog Synth %s (%s)\n' "${PLATFORM}" "${ENV}" > "${TARGET_DIR}/etc/issue"
+printf 'NOCTUM_ENV=%s\nNOCTUM_PLATFORM=%s\n' "${ENV}" "${PLATFORM}" \
+	> "${TARGET_DIR}/etc/noctum-env"
+case "${PLATFORM}" in
+	zero|zero2)
+		printf '%s\n' 'export NOCTUM_AUDIO_OUTPUT=usb' >> "${TARGET_DIR}/etc/noctum-env"
+		;;
+	rpi3|rpi4)
+		printf '%s\n' 'export NOCTUM_AUDIO_OUTPUT=${NOCTUM_AUDIO_OUTPUT:-onboard}' \
+			'export NOCTUM_AUDIO_DEVICE=${NOCTUM_AUDIO_DEVICE:-hw:Headphones,0}' \
+			>> "${TARGET_DIR}/etc/noctum-env"
+		;;
+esac
+printf 'Noctum %s (%s)\n' "${PLATFORM}" "${ENV}" > "${TARGET_DIR}/etc/issue"
 
 cat > "${TARGET_DIR}/etc/fstab" << 'EOF'
 /dev/root       /               ext4    rw,noatime               0 1

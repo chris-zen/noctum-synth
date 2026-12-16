@@ -1,0 +1,7 @@
+config BR2_PACKAGE_ORANGEPI_FIRMWARE
+	bool "orangepi-firmware"
+	help
+	  Firmware for the Orange Pi Zero 2W on-board Wi-Fi (UWE5622),
+	  fetched from Orange Pi's firmware repository.
+
+	  https://github.com/orangepi-xunlong/firmware

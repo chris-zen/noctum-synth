@@ -1,0 +1,69 @@
+#!/bin/sh
+# Grow the data partition (the last one) to the end of the SD card. The image
+# ships a small /data; this runs before S01mount, and does nothing once the partition already fills the card.
+# GROW_DISK / GROW_PART exist so the logic can be tested on a loop device.
+
+DISK="${GROW_DISK:-/dev/mmcblk0}"
+NUM="${GROW_PART:-3}"
+MIN_FREE_SECTORS=4096 # 2 MiB: ignore rounding slack at the end of the card
+
+grow_data() {
+	disk_name="${DISK##*/}"
+	case "${disk_name}" in
+	*[0-9]) part_name="${disk_name}p${NUM}" ;;
+	*) part_name="${disk_name}${NUM}" ;;
+	esac
+	part_dev="${DISK%/*}/${part_name}"
+	sys="/sys/class/block"
+
+	[ -r "${sys}/${part_name}/start" ] || return 0
+	disk_sectors=$(cat "${sys}/${disk_name}/size")
+	start=$(cat "${sys}/${part_name}/start")
+	size=$(cat "${sys}/${part_name}/size")
+	free=$((disk_sectors - start - size))
+	[ "${free}" -ge "${MIN_FREE_SECTORS}" ] || return 0
+
+	# Only grow if nothing sits after this partition.
+	for other in "${sys}/${disk_name}/${disk_name}"*; do
+		[ -r "${other}/start" ] || continue
+		if [ "$(cat "${other}/start")" -gt "${start}" ]; then
+			echo "S01growdata: ${part_name} is not the last partition, not growing"
+			return 0
+		fi
+	done
+	# fstab mounts /data before the init scripts run. Nothing uses it yet, so
+	# unmount it for an offline check and resize; S01mount mounts it again.
+	mounted=0
+	if grep -q "^${part_dev} " /proc/mounts 2>/dev/null; then
+		mounted=1
+		umount "${part_dev}" 2>/dev/null && mounted=0
+	fi
+
+	echo "S01growdata: growing ${part_dev} by $((free / 2048)) MiB"
+	echo ", +" | sfdisk --no-reread -N "${NUM}" "${DISK}" >/dev/null 2>&1 || {
+		echo "S01growdata: sfdisk failed"
+		return 0
+	}
+	partx -u --nr "${NUM}" "${DISK}" 2>/dev/null || partx -u "${DISK}" 2>/dev/null
+	if [ "${mounted}" -eq 0 ]; then
+		# 1 means "errors corrected"; offline resize2fs insists on a clean check.
+		e2fsck -fp "${part_dev}" >/dev/null 2>&1
+		[ "$?" -le 1 ] || {
+			echo "S01growdata: e2fsck failed, leaving the filesystem as is"
+			return 0
+		}
+	fi
+	# Still mounted (umount failed): resize2fs can grow it online.
+	resize2fs "${part_dev}" >/dev/null 2>&1 || echo "S01growdata: resize2fs failed"
+}
+
+case "$1" in
+start) grow_data ;;
+stop | restart | reload) ;;
+*)
+	echo "Usage: $0 {start}"
+	exit 1
+	;;
+esac
+
+exit 0
