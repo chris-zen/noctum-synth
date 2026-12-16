@@ -1,16 +1,23 @@
 export RUST_MIN_STACK ?= 16777216
 
-FEATURES_wide4 = wide-4,filter-all,serde,osc-blep
-FEATURES_wide4-fast = wide-4,filter-all,serde,fast-math,osc-blep
-FEATURES_wide1 = wide-1,filter-all,serde,osc-blep
-FEATURES_wide1-fast = wide-1,filter-all,serde,fast-math,osc-blep
-FEATURES_wide8 = wide-8,filter-all,serde,osc-blep
-FEATURES_wide8-fast = wide-8,filter-all,serde,fast-math,osc-blep
-FEATURES_daisy-micro-4 = wide-4,voice-block-4,downsampling,filter-gain-limited,osc-blep
-FEATURES_daisy-micro-1 = wide-1,voice-block-1,filter-huovilainen,osc-blep
-FEATURES_polyblep = wide-4,filter-all,serde,oscillator-polyblep,osc-blep
+# The generic parts only: the build shapes (SIMD width, voice block, filter
+# models, math, oscillator method). The instruments' own matrix is in
+# synth-prophet/Makefile.
+FEATURES_wide4 = wide-4,filter-all,serde
+FEATURES_wide4-fast = wide-4,filter-all,serde,fast-math
+FEATURES_wide1 = wide-1,filter-all,serde
+FEATURES_wide1-fast = wide-1,filter-all,serde,fast-math
+FEATURES_wide8 = wide-8,filter-all,serde
+FEATURES_wide8-fast = wide-8,filter-all,serde,fast-math
+# The Daisy instruments, as their profiles in hardware/daisy/Makefile, without
+# `voice-packs-*`: the tests need more voices than the small instruments have.
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-ota-lite
+FEATURES_micro-4 = fast-math,wide-2,voice-block-2,downsampling,filter-ota-lite
+FEATURES_micro-6 = fast-math,wide-3,voice-block-3,downsampling,filter-ota-lite
+FEATURES_polyblep = wide-4,filter-all,serde,oscillator-polyblep
+FEATURES_measured-oscillator = wide-4,filter-all,serde,measured-oscillator
 
-MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast daisy-micro-4 daisy-micro-1 polyblep
+MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast micro-1 micro-4 micro-6 polyblep measured-oscillator
 
 .PHONY: test test-matrix $(MATRIX)
 

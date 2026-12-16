@@ -6,12 +6,14 @@ The library remains `no_std`; host CLIs stay in `synth-tools`.
 Dependency direction:
 
 ```text
-synth-app ───────────────────────► synth-core
+synth-desktop-prophet-rev2 ─► synth-prophet ─► synth-core
 synth-tools ─► synth-research ────► synth-core
 ```
 
+(`synth-research` uses `synth-prophet` in its tests only.)
+
 `synth-core` must never depend on this crate, including optional or development
-dependencies. It owns live BLEP and measured wavetable sources and their shared
+dependencies. It owns live BLEP and measured sources and their shared
 DSP primitives. This crate consumes those public APIs to compare experiments
 against the actual production implementations.
 

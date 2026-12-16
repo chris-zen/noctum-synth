@@ -38,7 +38,6 @@ RUN apt-get update \
  && curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
         | sh -s -- -y --default-toolchain 1.93.0 --profile minimal --component rustfmt \
  && /opt/rust/cargo/bin/rustup target add \
-        arm-unknown-linux-gnueabihf \
         aarch64-unknown-linux-gnu \
  && apt-get clean \
  && rm -rf /var/lib/apt/lists/*

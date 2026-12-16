@@ -74,23 +74,47 @@ NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-d
 NOCTUM_BENCH_CONTROL_DIVISOR=2 cargo run --release -p noctum-micro --bin bench-dsp --features audio-profiling
 ```
 
+`NOCTUM_BENCH_ONLY=effects` (compile-time) runs only the effect sweep: a
+four-saw-note baseline with effects off (`fx-sweep-off`), each effect type on the
+same patch, and three cases with LFO 1 on FX Param 1. An effect's cost is its
+`raw_avg` minus the baseline's.
+
+`NOCTUM_BENCH_ONLY=effects-alone` times one layer's effect section without voices:
+a fixed test signal through `EffectsState` at the DSP rate and the build's control
+divisor, with its memory in SDRAM as in the firmware. It prints `cycles_per_sample`
+for each effect, for each reverb algorithm the build has (add the `reverb-all`
+feature to the model's list to time them all, with the convolution at several
+memory sizes), for `fx-alone-off` (effect disabled, the loop's own cost) and for
+five cases whose FX Param 1 is modulated. Differences of a few cycles per sample
+show up here; in the full-engine sweep the voices' layout noise (about +-250 cycles
+per DSP sample) hides them.
+
 `NOCTUM_BENCH_ICACHE=off` (compile-time as well, default on) leaves the instruction
 cache disabled and prints `icache=false` in the banner. Use it for the
 layout-independent cost of the code: with the cache on, which cache sets the hot code
 maps to moves averages by about +-3 to 5 % between equivalent images.
 
-The divisor is a compile-time environment input tracked by Cargo; the default is
-1. Invalid values fail at startup. It applies to all scenarios, including stress
+The divisor is a compile-time environment input tracked by Cargo; unset or empty
+means the model's production default, `model::CONTROL_DIVISOR` (8 on Micro 4, 2 on
+Micro 1, as the firmware runs). Invalid values fail at startup. It applies to all scenarios, including stress
 cases. It is not a live firmware setting. Model defaults differ: Micro 4 uses
 half-rate DSP; Micro 1 uses full-rate DSP. Control rate is **internal DSP rate /
 divisor**, not necessarily output rate / divisor.
 
 The startup banner records build mode, actual compiled profiling state, output/DSP/
 control rates, voice capacity, frames, warmup/measured block counts, cycle budget,
-and cache configuration. Each raw result also records mode, divisor, voices, and
+and cache configuration. The cache state is printed after SDRAM bring-up
+(`DSP benchmark caches icache=… dcache=…`), because `sdram.init` installs the
+MPU regions and re-enables the D-cache just as the firmware does: both run with
+the D-cache on. Each raw result also records mode, divisor, voices, and
 scope. Normal cases use `scope=engine`; stress cases use
 `scope=controls_and_engine`. Voice count is a snapshot, not a guarantee that every
 voice remains active throughout a release tail.
+
+The engine's per-sample code runs from ITCM (see
+[the memory layout](../../../docs/src/platforms/daisy.md#memory-layout)). A new
+per-sample function needs `#[audio_rate]` to get there: if a result shifts, run
+`make layout-<profile>`.
 
 Normal cases warm up 128 blocks and measure 512 blocks with two outer DWT reads
 per block; statistics and logging occur outside that interval. The optional stage
@@ -119,8 +143,8 @@ from the half-rate internal DSP setting.
 Desktop timing is a different scope and platform:
 
 ```sh
-cargo run --release -p synth-tools --bin voice_block_perf -- 2 blep
-cargo run --release -p synth-tools --bin voice_block_perf -- 2 wavetable
+cargo run --release -p synth-tools --bin voice_block_perf -- 2 analog-rev2
+cargo run --release -p synth-tools --bin voice_block_perf -- 2 measured-rev2
 ```
 
 It reports its build/scope and warmup configuration. It does not measure the full
@@ -147,7 +171,7 @@ engine, the audio callback, or Daisy control draining.
 
 Archive reports, raw observations, configuration, revision identifiers, and any
 nonstandard harness under a dated `bench/` directory. The existing
-[`bench/2026-10-25-18-00`](../../../bench/2026-10-25-18-00/) contains the oscillator
+[`bench/2026-10-25-18-00`](../../../bench/2026-10-25-18-00) contains the oscillator
 control/render comparison; its profiling and production runs are distinguished.
 
 ## Source map for future sessions

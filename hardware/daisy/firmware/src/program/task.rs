@@ -1,14 +1,16 @@
 //! Thread-mode owner for all runtime QSPI program operations.
 
 use embassy_daisy::qspi::{FlashError, QspiFlash};
+use embassy_futures::select::{Either, select};
 
 use crate::{
     audio::PatchQueue,
     diagnostics::{self, StorageFailureReason, StorageOperation},
     program::{
-        ProgramStorageQueue, ProgramStorageRequest,
+        ProgramNames, ProgramStorageQueue, ProgramStorageRequest,
         store::{ProgramStore, ProgramStoreError},
     },
+    ui::UiStatus,
 };
 
 #[embassy_executor::task]
@@ -16,9 +18,25 @@ pub async fn run_task(
     mut store: ProgramStore<QspiFlash>,
     requests: &'static ProgramStorageQueue,
     patches: &'static PatchQueue,
+    names: &'static ProgramNames,
+    ui: &'static UiStatus,
 ) -> ! {
+    let (bank, program) = store.last_load();
+    ui.set_program(bank, program);
     loop {
-        let request = requests.receive().await;
+        let request = match select(requests.receive(), names.request.receive()).await {
+            Either::First(request) => request,
+            Either::Second((bank, program)) => {
+                // A program that cannot be read has no name.
+                let name = store
+                    .load(bank, program)
+                    .map(|patch| patch.layer_a.name)
+                    .unwrap_or_default();
+                names.reply.signal((bank, program, name));
+                continue;
+            }
+        };
+        crate::audio::QUEUE_SPACE.signal(());
         match &request {
             ProgramStorageRequest::Load { bank, program } => {
                 let started = embassy_time::Instant::now().as_micros();
@@ -29,6 +47,7 @@ pub async fn run_task(
                         if patches.try_send(patch).is_err() {
                             diagnostics::emit(diagnostics::Event::PatchQueueFull);
                         } else {
+                            ui.set_program(bank, program);
                             diagnostics::emit(diagnostics::Event::ProgramLoaded {
                                 bank,
                                 program,
@@ -58,7 +77,10 @@ pub async fn run_task(
                 let program = *program;
                 diagnostics::emit(diagnostics::Event::ProgramDataReceived { bank, program });
                 match store.save(bank, program, patch) {
-                    Ok(()) => diagnostics::emit(diagnostics::Event::ProgramSaved { bank, program }),
+                    Ok(()) => {
+                        ui.stored_over(bank, program);
+                        diagnostics::emit(diagnostics::Event::ProgramSaved { bank, program });
+                    }
                     Err(error) => emit_failure(StorageOperation::Save, bank, program, error),
                 }
             }

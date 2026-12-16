@@ -1,9 +1,7 @@
 //! Pure MIDI-to-engine control translation shared by firmware and host tests.
 
-use synth_core::{
-    ControlMessage,
-    midi::{clock::MidiRealtimeEvent, rev2},
-};
+use synth_core::midi::clock::MidiRealtimeEvent;
+use synth_prophet::rev2::{ControlMessage, midi as rev2};
 use wmidi::MidiMessage;
 
 pub fn realtime_to_control(
@@ -111,9 +109,9 @@ pub fn message_to_controls(
                     emit(ControlMessage::SequencerRecord {
                         target,
                         command: if recording {
-                            synth_core::SequencerRecordCommand::Start
+                            synth_prophet::rev2::SequencerRecordCommand::Start
                         } else {
-                            synth_core::SequencerRecordCommand::Stop
+                            synth_prophet::rev2::SequencerRecordCommand::Stop
                         },
                     })
                 }
@@ -129,8 +127,10 @@ pub fn message_to_controls(
 
 #[cfg(test)]
 mod tests {
-    use synth_core::midi::rev2;
-    use synth_core::{ControlMessage, LayerId, LayerTarget, ParamId};
+    use synth_prophet::{
+        rev2::midi as rev2,
+        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
+    };
     use wmidi::MidiMessage;
 
     use super::{message_to_control, message_to_controls};
@@ -160,7 +160,7 @@ mod tests {
             command,
             Some(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             })
         ));

@@ -1,0 +1,946 @@
+extern crate std;
+
+use std::collections::BTreeSet;
+
+use synth_prophet::rev2::{
+    AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
+    GatedDestination, GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget,
+    LfoParam, LfoSlot, ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot,
+    ParamId, PatchName, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
+    SequencerParam, SequencerTransportCommand, VoiceParam,
+};
+
+use crate::ui::{
+    examples::EXAMPLES,
+    mirror::Snapshot,
+    nav::{Action, Buffers, Input, Instrument, Loaded, Nav, Playback, ViewId, pages::PAGE_COUNT},
+    testing::{UNTOUCHED, WIDTH, pixels},
+    views::{frame::View, status_bar::STATUS_BAR_HEIGHT},
+    widgets::{COLUMNS, column::Widget},
+};
+
+/// A Micro 6.
+const TWO_LAYERS: Instrument = Instrument {
+    voices: 6,
+    layers: 2,
+};
+const ONE_LAYER: Instrument = Instrument {
+    voices: 4,
+    layers: 1,
+};
+/// The views in menu order with two layers.
+const PATCHES: usize = 0;
+const LAYERS: usize = 1;
+const MOD_MATRIX: usize = 3;
+const SEQUENCER: usize = 4;
+const UNISON_TAB: i8 = 3;
+const LFO1_TAB: i8 = 13;
+const FX_TAB: i8 = 17;
+
+#[test]
+fn walking_to_an_approved_screen_draws_it() {
+    let tab = |tab: i8| std::vec![Input::Turn(tab)];
+    let push = |column| [Input::ValuePress(column), Input::ValueRelease(column)];
+    let open = |view| {
+        let mut inputs = menu();
+        inputs.extend([
+            Input::Turn(-5),
+            Input::Turn(view as i8),
+            Input::Press,
+            Input::Release,
+        ]);
+        inputs
+    };
+    let then = |mut inputs: std::vec::Vec<Input>, more: &[Input]| {
+        inputs.extend_from_slice(more);
+        inputs
+    };
+    // The cutoff, envelope time and free LFO rate knobs follow the synth's
+    // curves, not the mockup's, so their screens are not here.
+    let screens = [
+        ("patches", then(open(PATCHES), &[Input::Turn(2)])),
+        ("layers", then(open(LAYERS), &[Input::ValueTurn(0, 2)])),
+        ("parameters-osc1", tab(0)),
+        ("parameters-osc-all", tab(2)),
+        ("parameters-unison", tab(UNISON_TAB)),
+        ("parameters-glide", tab(4)),
+        ("parameters-amp", tab(8)),
+        ("parameters-env3", tab(11)),
+        (
+            "parameters-lfo1-synced",
+            then(then(tab(LFO1_TAB), &push(0)), &[Input::ValueTurn(2, -2)]),
+        ),
+        ("parameters-fx-reverb", tab(FX_TAB)),
+        (
+            "parameters-fx-delay",
+            then(then(tab(FX_TAB), &[Input::ValueTurn(0, -8)]), &push(1)),
+        ),
+        ("parameters-misc", tab(19)),
+        ("sequencer-gated-overview", open(SEQUENCER)),
+        (
+            "sequencer-track-1",
+            then(open(SEQUENCER), &[Input::Turn(1)]),
+        ),
+        (
+            "sequencer-track-3",
+            then(open(SEQUENCER), &[Input::Turn(3), Input::ValueTurn(1, 4)]),
+        ),
+        (
+            "sequencer-polyphonic",
+            then(then(open(SEQUENCER), &[Input::ValueTurn(2, 1)]), &push(2)),
+        ),
+        ("view-menu", menu()),
+    ];
+    for (name, inputs) in screens {
+        let mut nav = approved_synth();
+        for input in inputs {
+            nav.handle(input);
+            give_names(&mut nav);
+        }
+        let example = EXAMPLES
+            .iter()
+            .find(|example| example.name == name)
+            .unwrap();
+        let mut buffers = Buffers::default();
+        let drawn = pixels(&nav.frame(&mut buffers));
+        let wrong = drawn
+            .iter()
+            .zip(pixels(&example.frame))
+            .position(|(&drawn, approved)| drawn != approved)
+            .map(|at| (at % WIDTH, at / WIDTH));
+        assert_eq!(wrong, None, "{name}: first different pixel");
+    }
+}
+
+#[test]
+fn every_view_and_tab_draws_over_the_whole_screen() {
+    let mut nav = approved_synth();
+    let mut seen = BTreeSet::new();
+    let mut check = |nav: &mut Nav| {
+        give_names(nav);
+        let mut buffers = Buffers::default();
+        let screen = pixels(&nav.frame(&mut buffers));
+        let body = &screen[WIDTH * STATUS_BAR_HEIGHT as usize..];
+        assert!(!body.contains(&UNTOUCHED));
+        seen.insert((nav.view() as u8, nav.tab()));
+    };
+    for _ in 0..PAGE_COUNT {
+        check(&mut nav);
+        nav.handle(Input::Turn(1));
+    }
+    for view in [PATCHES, LAYERS, MOD_MATRIX, SEQUENCER] {
+        open(&mut nav, view);
+        for _ in 0..=4 {
+            check(&mut nav);
+            nav.handle(Input::Turn(1));
+        }
+    }
+    for tab in 0..PAGE_COUNT {
+        assert!(seen.contains(&(ViewId::Parameters as u8, tab)), "tab {tab}");
+    }
+    for tab in 0..=4 {
+        assert!(
+            seen.contains(&(ViewId::Sequencer as u8, tab)),
+            "track {tab}"
+        );
+    }
+    assert!(seen.contains(&(ViewId::Patches as u8, 0)));
+    assert!(seen.contains(&(ViewId::Layers as u8, 0)));
+    assert!(seen.contains(&(ViewId::Modulation as u8, 0)));
+}
+
+#[test]
+fn turning_a_knob_asks_the_synth_to_set_the_parameter() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.handle(Input::ValueTurn(0, 3));
+    let pitch = LayerPatch::default().osc1.frequency + 3.0;
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetParam {
+            target: LayerTarget::Edit,
+            param,
+            value,
+        })] if param == ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch) && value == pitch
+    ));
+
+    // At the end of its range a knob asks for nothing.
+    nav.handle(Input::ValueTurn(0, 127));
+    actions(&mut nav);
+    nav.handle(Input::ValueTurn(0, 1));
+    assert!(actions(&mut nav).is_empty());
+}
+
+#[test]
+fn spinning_covers_more_and_pushing_turns_finely() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut pitch = |inputs: &[Input]| {
+        for &input in inputs {
+            nav.handle(input);
+        }
+        match actions(&mut nav)[..] {
+            [Action::Control(ControlMessage::SetParam { value, .. })] => value,
+            _ => panic!("one parameter should have been set"),
+        }
+    };
+    let start = LayerPatch::default().osc1.frequency;
+    assert_eq!(pitch(&[Input::ValueSpin(0, 1, 5)]), start + 5.0);
+    // Pushed, a detent is one step however fast, and the push does nothing else.
+    let fine = [
+        Input::ValuePress(0),
+        Input::ValueSpin(0, -1, 5),
+        Input::ValueRelease(0),
+    ];
+    assert_eq!(pitch(&fine), start + 4.0);
+}
+
+#[test]
+fn both_glides_are_set_by_one_knob() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.handle(Input::Turn(4));
+    nav.handle(Input::ValueTurn(3, 1));
+    assert_eq!(actions(&mut nav).len(), 2);
+}
+
+#[test]
+fn what_the_synth_plays_replaces_what_is_shown() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut layer = LayerPatch::default();
+    layer.osc1.frequency = 40.0;
+    nav.sync(&snapshot(layer));
+    assert_eq!(knob_text(&nav, 0), "40");
+    // Synced values are not sent back.
+    nav.handle(Input::Turn(1));
+    assert!(actions(&mut nav).is_empty());
+}
+
+#[test]
+fn the_matrix_shows_the_routes_of_the_program() {
+    let mut layer = LayerPatch::default();
+    layer.set_modulation(
+        ModRoute::Free(1),
+        true,
+        ModSource::ExpressionPedal,
+        ModDestination::FilterCutoff,
+        -0.12,
+    );
+    layer.set_modulation(
+        ModRoute::Dedicated(DedicatedModSource::Footswitch),
+        false,
+        ModSource::Off,
+        ModDestination::Vca,
+        0.5,
+    );
+    let mut nav = on_the_matrix(layer);
+
+    let (top, cursor, rows) = routes(&nav);
+    assert_eq!((top, cursor), (0, 0));
+    assert_eq!(rows[0], "Off > Off 0 % off");
+    assert_eq!(rows[1], "Exp Pedal > Filter Cutoff -12 % on");
+    assert_eq!(rows[8], "Mod Wheel > Off 0 % off");
+
+    nav.handle(Input::Turn(127));
+    let (top, cursor, rows) = routes(&nav);
+    assert_eq!((top, cursor), (3, 12));
+    assert_eq!(rows.last().unwrap(), "Footswitch > VCA +50 % off");
+    nav.handle(Input::Turn(-128));
+    assert_eq!(routes(&nav).1, 0);
+    assert!(actions(&mut nav).is_empty());
+}
+
+#[test]
+fn each_column_sets_one_field_of_the_route_under_the_cursor() {
+    let mut nav = on_the_matrix(LayerPatch::default());
+    nav.handle(Input::Turn(2));
+    nav.handle(Input::ValueTurn(0, 5));
+    nav.handle(Input::ValueTurn(1, 10));
+    nav.handle(Input::ValueTurn(2, -12));
+    nav.handle(Input::ValueTurn(3, 1));
+
+    let sent = actions(&mut nav);
+    assert!(matches!(
+        sent[..],
+        [
+            Action::Control(ControlMessage::SetModulationParam {
+                target: LayerTarget::Edit,
+                route: ModRoute::Free(2),
+                parameter: ModulationParam::Source(ModSource::Lfo1),
+            }),
+            Action::Control(ControlMessage::SetModulationParam {
+                parameter: ModulationParam::Destination(ModDestination::FilterCutoff),
+                ..
+            }),
+            Action::Control(ControlMessage::SetModulationParam {
+                parameter: ModulationParam::Amount(-0.12),
+                ..
+            }),
+        ]
+    ));
+    assert_eq!(routes(&nav).2[2], "LFO 1 > Filter Cutoff -12 % on");
+
+    // At the end of its range a column asks for nothing.
+    nav.handle(Input::ValueTurn(2, -128));
+    actions(&mut nav);
+    nav.handle(Input::ValueTurn(2, -1));
+    assert!(actions(&mut nav).is_empty());
+    assert_eq!(routes(&nav).2[2], "LFO 1 > Filter Cutoff -100 % on");
+}
+
+#[test]
+fn a_fixed_source_cannot_be_changed() {
+    let mut nav = on_the_matrix(LayerPatch::default());
+    nav.handle(Input::Turn(8));
+    nav.handle(Input::ValueTurn(0, 3));
+    assert!(actions(&mut nav).is_empty());
+    nav.handle(Input::ValueTurn(1, 10));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetModulationParam {
+            route: ModRoute::Dedicated(DedicatedModSource::ModWheel),
+            parameter: ModulationParam::Destination(ModDestination::FilterCutoff),
+            ..
+        })]
+    ));
+    // The list has scrolled by 3.
+    assert_eq!(routes(&nav).2[5], "Mod Wheel > Filter Cutoff 0 % on");
+}
+
+#[test]
+fn the_first_push_switches_a_route_and_the_last_clears_it() {
+    let mut layer = LayerPatch::default();
+    let route = ModRoute::Free(0);
+    layer.set_modulation(
+        route,
+        true,
+        ModSource::Lfo1,
+        ModDestination::FilterCutoff,
+        0.5,
+    );
+    let mut nav = on_the_matrix(layer);
+
+    push(&mut nav, 0);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetModulation {
+            target: LayerTarget::Edit,
+            route: ModRoute::Free(0),
+            enabled: false,
+            source: ModSource::Lfo1,
+            destination: ModDestination::FilterCutoff,
+            amount: 0.5,
+        })]
+    ));
+    assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +50 % off");
+    // A new amount leaves it off.
+    nav.handle(Input::ValueTurn(2, 1));
+    assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +51 % off");
+    push(&mut nav, 0);
+    assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +51 % on");
+    actions(&mut nav);
+
+    push(&mut nav, 1);
+    push(&mut nav, 2);
+    assert!(actions(&mut nav).is_empty());
+
+    push(&mut nav, 3);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetModulation {
+            enabled: false,
+            source: ModSource::Off,
+            destination: ModDestination::Off,
+            amount: 0.0,
+            ..
+        })]
+    ));
+    assert_eq!(routes(&nav).2[0], "Off > Off 0 % off");
+    // An empty route has nothing to switch on.
+    push(&mut nav, 0);
+    assert!(actions(&mut nav).is_empty());
+}
+
+#[test]
+fn pushing_on_a_patch_loads_it() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    open(&mut nav, PATCHES);
+    nav.handle(Input::ValueTurn(0, 2));
+    nav.handle(Input::Turn(5));
+    nav.handle(Input::Press);
+    nav.handle(Input::Release);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Load {
+            bank: 1,
+            program: 5
+        }]
+    ));
+}
+
+#[test]
+fn names_are_asked_for_until_every_row_has_one() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    assert_eq!(nav.missing_name(), None);
+    open(&mut nav, PATCHES);
+    assert_eq!(nav.missing_name(), Some((0, 0)));
+    give_names(&mut nav);
+    assert_eq!(nav.missing_name(), None);
+    // Scrolling asks for the rows that come into view.
+    for _ in 0..30 {
+        nav.handle(Input::Turn(1));
+        give_names(&mut nav);
+    }
+    assert_eq!(nav.missing_name(), None);
+}
+
+#[test]
+fn layer_and_sequence_edits_reach_the_synth() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    open(&mut nav, LAYERS);
+    nav.handle(Input::ValueTurn(0, 1));
+    nav.handle(Input::ValueTurn(1, 1));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [
+            Action::Control(ControlMessage::SetLayerMode(LayerMode::Stack)),
+            Action::Control(ControlMessage::SetEditLayer(LayerId::B)),
+        ]
+    ));
+
+    let mut layer = LayerPatch::default();
+    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 0.0);
+    nav.sync(&snapshot(layer));
+    open(&mut nav, SEQUENCER);
+    nav.handle(Input::Turn(1));
+    nav.handle(Input::ValueTurn(2, 9));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetSequence {
+            update: SequenceUpdate::GatedStep {
+                track: 0,
+                step: 0,
+                value: GatedStep::Value(9),
+            },
+            ..
+        })]
+    ));
+}
+
+#[test]
+fn a_long_polyphonic_sequence_leaves_the_gated_tracks_in_range() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut layer = LayerPatch::default();
+    layer.sequence.poly_length = 64;
+    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 1.0);
+    nav.sync(&snapshot(layer.clone()));
+    open(&mut nav, SEQUENCER);
+    nav.handle(Input::ValueTurn(3, 40));
+    nav.handle(Input::ValuePress(2));
+    nav.handle(Input::ValueRelease(2));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetSequencerTransport {
+            command: SequencerTransportCommand::Start,
+            ..
+        })]
+    ));
+    assert!(nav.set_playback(Playback {
+        running: true,
+        recording: false,
+        step: Some(63),
+        gated: [None; 4],
+    }));
+
+    // Back to the gated tracks, on the last polyphonic step.
+    nav.handle(Input::ValueTurn(2, -1));
+    nav.handle(Input::Turn(1));
+    nav.handle(Input::ValueTurn(2, 1));
+    let mut buffers = Buffers::default();
+    pixels(&nav.frame(&mut buffers));
+}
+
+#[test]
+fn the_gated_screens_follow_each_track_without_the_transport() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut layer = LayerPatch::default();
+    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 0.0);
+    nav.sync(&snapshot(layer));
+    open(&mut nav, SEQUENCER);
+    // Recording left on from the polyphonic sequencer does not hold them.
+    let sounding = |gated| Playback {
+        running: false,
+        recording: true,
+        step: Some(9),
+        gated,
+    };
+    nav.set_playback(sounding([None; 4]));
+
+    // The overview, then the first two tracks, each moved by its own step.
+    for track in [0, 0, 1] {
+        let stopped = pixels(&nav.frame(&mut Buffers::default()));
+        let mut gated = [None; 4];
+        gated[track] = Some(5);
+        nav.set_playback(sounding(gated));
+        assert_ne!(pixels(&nav.frame(&mut Buffers::default())), stopped);
+        nav.set_playback(sounding([None; 4]));
+        assert_eq!(pixels(&nav.frame(&mut Buffers::default())), stopped);
+        nav.handle(Input::Turn(1));
+    }
+}
+
+#[test]
+fn the_browser_says_whether_the_program_playing_was_edited() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let loaded = |count, program, edited| Loaded {
+        count,
+        program,
+        edited,
+    };
+    assert!(nav.set_loaded(loaded(1, Some((0, 0)), false)));
+    open(&mut nav, PATCHES);
+    let as_stored = pixels(&nav.frame(&mut Buffers::default()));
+
+    assert!(nav.set_loaded(loaded(1, Some((0, 0)), true)));
+    let edited = pixels(&nav.frame(&mut Buffers::default()));
+    assert_ne!(edited, as_stored);
+
+    // Loading the same program again forgets the edit.
+    assert!(nav.set_loaded(loaded(2, Some((0, 0)), false)));
+    assert_eq!(pixels(&nav.frame(&mut Buffers::default())), as_stored);
+
+    // A MIDI edit buffer leaves no program marked.
+    assert!(nav.set_loaded(loaded(3, None, false)));
+    let unmarked = pixels(&nav.frame(&mut Buffers::default()));
+    assert_ne!(unmarked, as_stored);
+    assert_ne!(unmarked, edited);
+}
+
+#[test]
+fn every_knob_turns_to_both_ends() {
+    for tab in 0..PAGE_COUNT {
+        for column in 0..COLUMNS {
+            let mut nav = Nav::new(TWO_LAYERS);
+            nav.handle(Input::Turn(tab as i8));
+            for detents in [-1, 1] {
+                for _ in 0..200 {
+                    nav.handle(Input::ValueTurn(column, detents));
+                }
+                let mut buffers = Buffers::default();
+                pixels(&nav.frame(&mut buffers));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_knob_moves_both_ways_and_stops_at_its_ends() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    // Osc 1 frequency, fine tune and shape mod.
+    for (column, low, high) in [(0, "0", "120"), (1, "-50 ct", "+50 ct"), (3, "0 %", "99 %")] {
+        for _ in 0..200 {
+            nav.handle(Input::ValueTurn(column, -1));
+        }
+        assert_eq!(knob_text(&nav, column), low);
+        for _ in 0..200 {
+            nav.handle(Input::ValueTurn(column, 1));
+        }
+        assert_eq!(knob_text(&nav, column), high);
+    }
+}
+
+#[test]
+fn frequencies_and_times_keep_moving_from_end_to_end() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.handle(Input::Turn(5));
+    for _ in 0..100 {
+        nav.handle(Input::ValueTurn(0, -1));
+    }
+    assert_eq!(knob_text(&nav, 0), "1 Hz");
+    for _ in 0..100 {
+        nav.handle(Input::ValueTurn(0, 1));
+    }
+    assert_eq!(knob_text(&nav, 0), "13.3 kHz");
+
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.handle(Input::Turn(10));
+    for _ in 0..100 {
+        nav.handle(Input::ValueTurn(0, -1));
+    }
+    assert_eq!(knob_text(&nav, 0), "1 ms");
+}
+
+#[test]
+fn a_switch_flips_on_release_only_if_its_encoder_was_not_turned() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    assert!(switch_is_on(&nav, 1));
+
+    nav.handle(Input::ValuePress(1));
+    assert!(switch_is_on(&nav, 1));
+    nav.handle(Input::ValueRelease(1));
+    assert!(!switch_is_on(&nav, 1));
+
+    nav.handle(Input::ValuePress(1));
+    nav.handle(Input::ValueTurn(1, 1));
+    nav.handle(Input::ValueRelease(1));
+    assert!(!switch_is_on(&nav, 1));
+    assert_eq!(knob_text(&nav, 1), "+1 ct");
+}
+
+#[test]
+fn holding_the_control_encoder_opens_the_menu_of_views() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    for input in menu() {
+        nav.handle(input);
+    }
+    assert!(nav.menu_is_open());
+    // The value encoders wait while the menu is open.
+    assert!(!nav.handle(Input::ValueTurn(0, 1)));
+
+    nav.handle(Input::Turn(-9));
+    nav.handle(Input::Press);
+    nav.handle(Input::Release);
+    assert!(!nav.menu_is_open());
+    assert_eq!(nav.view(), ViewId::Patches);
+}
+
+#[test]
+fn holding_again_closes_the_menu_where_it_was() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    for input in menu().into_iter().chain([Input::Turn(-2)]).chain(menu()) {
+        nav.handle(input);
+    }
+    assert!(!nav.menu_is_open());
+    assert_eq!(nav.view(), ViewId::Parameters);
+}
+
+#[test]
+fn one_layer_leaves_the_layer_view_out() {
+    let mut nav = Nav::new(ONE_LAYER);
+    for input in menu() {
+        nav.handle(input);
+    }
+    let mut buffers = Buffers::default();
+    let frame = nav.frame(&mut buffers);
+    assert_eq!(
+        frame.menu.unwrap().items,
+        ["Patches", "Parameters", "Mod Matrix", "Sequencer"]
+    );
+}
+
+#[test]
+fn pushing_and_turning_jumps_between_sections() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    let mut jump = |detents| {
+        nav.handle(Input::Press);
+        nav.handle(Input::Turn(detents));
+        nav.handle(Input::Hold);
+        nav.handle(Input::Release);
+        assert!(!nav.menu_is_open());
+        nav.tab()
+    };
+    assert_eq!([jump(1), jump(1), jump(1)], [3, 4, 5]);
+    assert_eq!(jump(-1), 4);
+    assert_eq!([jump(-1), jump(-1)], [3, 0]);
+    // Past the first section is the last one.
+    assert_eq!(jump(-1), 19);
+    assert_eq!(jump(1), 0);
+}
+
+#[test]
+fn unison_stops_at_the_voices_of_one_layer() {
+    for (mode_detents, voices) in [(0, 6), (1, 3), (2, 3)] {
+        let mut nav = Nav::new(TWO_LAYERS);
+        for input in menu()
+            .into_iter()
+            .chain([Input::Turn(LAYERS as i8 - 2), Input::Press, Input::Release])
+            .chain([Input::ValueTurn(0, mode_detents)])
+            .chain(menu())
+            .chain([Input::Turn(1), Input::Press, Input::Release])
+            .chain([Input::Turn(UNISON_TAB)])
+        {
+            nav.handle(input);
+        }
+        nav.handle(Input::ValueTurn(0, 100));
+        let mut buffers = Buffers::default();
+        let View::Parameters(page) = nav.frame(&mut buffers).view else {
+            panic!("not the parameters");
+        };
+        let Some(Widget::List { options, selected }) = page.columns[0].map(|c| c.widget) else {
+            panic!("not a list");
+        };
+        assert_eq!(options.len(), voices + 1);
+        assert_eq!(options[selected], "Chord");
+        assert_eq!(
+            options[selected - 1].chars().next(),
+            char::from_digit(voices as u32, 10)
+        );
+    }
+}
+
+#[test]
+fn effect_knobs_take_the_effects_names() {
+    let mut nav = approved_synth();
+    nav.handle(Input::Turn(FX_TAB));
+    assert_eq!(column_labels(&nav), ["Type", "Mix", "Time", "Color"]);
+    // Reverb is not a delay: no clock switch.
+    assert_eq!(switch_labels(&nav), ["On"]);
+
+    nav.handle(Input::ValueTurn(0, -20));
+    assert_eq!(column_labels(&nav), ["Type", "Mix", "Delay", "Feedback"]);
+    assert_eq!(switch_labels(&nav), ["On", "Clk Sync"]);
+
+    nav.handle(Input::ValueTurn(0, 100));
+    assert_eq!(column_labels(&nav), ["Type", "Mix", "Cutoff", "Gain"]);
+}
+
+#[test]
+fn a_synced_lfo_rate_is_a_step_list() {
+    let mut nav = approved_synth();
+    nav.handle(Input::Turn(LFO1_TAB));
+    assert_eq!(knob_text(&nav, 2), "0.37 Hz");
+
+    nav.handle(Input::ValuePress(0));
+    nav.handle(Input::ValueRelease(0));
+    let mut buffers = Buffers::default();
+    let View::Parameters(page) = nav.frame(&mut buffers).view else {
+        panic!("not the parameters");
+    };
+    let Some(Widget::List { options, selected }) = page.columns[2].map(|c| c.widget) else {
+        panic!("not a list");
+    };
+    assert_eq!(options[selected], "1 Step");
+}
+
+/// The synth of the approved screens: their values, tracks and notes.
+fn approved_synth() -> Nav {
+    const DUMMY: [(ParamId, f32); 39] = [
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync), 0.0),
+        (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0),
+        (ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset), 0.0),
+        (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), 24.0),
+        // The knob reaches 99, so this shows 50 % half way up.
+        (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.4951),
+        (ParamId::rev2(Rev2Param::SubLevel), 0.25),
+        (ParamId::rev2(Rev2Param::Mix), 0.5),
+        (ParamId::rev2(Rev2Param::Slop), 0.1),
+        (ParamId::Voice(VoiceParam::UnisonMode), 3.0),
+        (ParamId::Voice(VoiceParam::UnisonDetune), 4.8),
+        (ParamId::Voice(VoiceParam::KeyMode), 2.0),
+        (ParamId::Voice(VoiceParam::GlideEnabled), 1.0),
+        (ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide), 0.55),
+        (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 0.55),
+        (ParamId::Filter(FilterParam::Cutoff), 1100.0),
+        (ParamId::Filter(FilterParam::Resonance), 0.3),
+        (ParamId::Filter(FilterParam::Poles), 1.0),
+        (ParamId::Env(EnvId::Filter, EnvParam::Amount), 0.4),
+        (ParamId::Env(EnvId::Amp, EnvParam::Velocity), 0.5),
+        (ParamId::Env(EnvId::Amp, EnvParam::Amount), 1.0),
+        (ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.1),
+        (ParamId::Env(EnvId::Amp, EnvParam::Decay), 1.2),
+        (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.8),
+        (ParamId::Env(EnvId::Amp, EnvParam::Release), 0.9),
+        (ParamId::Global(GlobalParam::ProgramVolume), 0.8),
+        (ParamId::AuxEnv(AuxEnvParam::Destination), 10.0),
+        (ParamId::Env(EnvId::Aux, EnvParam::Amount), 0.4),
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination), 10.0),
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.3),
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 0.37),
+        (ParamId::Effect(EffectParam::Enabled), 1.0),
+        (ParamId::Effect(EffectParam::Type), 9.0),
+        (ParamId::Effect(EffectParam::Mix), 0.35),
+        (ParamId::Effect(EffectParam::Param1), 0.6),
+        (ParamId::Effect(EffectParam::Param2), 0.45),
+        (ParamId::Global(GlobalParam::Bpm), 120.0),
+        (ParamId::Global(GlobalParam::ClockDivide), 6.0),
+        (ParamId::Sequencer(SequencerParam::Type), 0.0),
+        (ParamId::Voice(VoiceParam::PitchBendRange), 2.04),
+    ];
+    const STEPS: [[u8; 16]; 4] = [
+        [
+            40, 70, 30, 55, 100, 127, 80, 20, 60, 90, 35, 75, 110, 50, 65, 25,
+        ],
+        [
+            24, 24, 48, 24, 36, 24, 60, 24, 24, 48, 24, 36, 72, 24, 48, 36,
+        ],
+        [
+            90, 40, 70, 40, 90, 40, 70, 40, 126, 126, 126, 126, 126, 126, 126, 126,
+        ],
+        [126; 16],
+    ];
+    const DESTINATIONS: [usize; 4] = [10, 1, 11, 0];
+    const NOTES: [&[u8]; 16] = [
+        &[54],
+        &[61],
+        &[],
+        &[57],
+        &[70, 46],
+        &[52],
+        &[64, 44],
+        &[],
+        &[58],
+        &[67, 45],
+        &[],
+        &[63, 44],
+        &[73, 47],
+        &[55],
+        &[60],
+        &[],
+    ];
+
+    let mut layer = LayerPatch::default();
+    for (id, value) in DUMMY {
+        layer.set_param(id, value);
+    }
+    for (n, track) in layer.sequence.gated.tracks.iter_mut().enumerate() {
+        if DESTINATIONS[n] > 0 {
+            let destination = ModDestination::from_index(DESTINATIONS[n]);
+            track.destination = GatedDestination::Modulation(destination);
+        }
+        track.steps = STEPS[n].map(|raw| GatedStep::from_rev2_raw(raw.into()));
+    }
+    for (step, notes) in layer.sequence.poly.steps.iter_mut().zip(NOTES) {
+        for (lane, &note) in step.lanes.iter_mut().zip(notes) {
+            *lane = PolyLaneStep {
+                note: PolyNote::Note(note),
+                velocity: PolyVelocity::Velocity(100),
+            };
+        }
+    }
+    layer.sequence.gated_length = 16;
+    layer.sequence.poly_length = 16;
+
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.sync(&snapshot(layer));
+    nav.set_loaded(Loaded {
+        count: 1,
+        program: Some((0, 0)),
+        edited: false,
+    });
+    // The approved sequencer screens edit the fifth step.
+    nav.sequencer.position = 4;
+    nav
+}
+
+/// A Micro 6 on the mod matrix, playing `layer`.
+fn on_the_matrix(layer: LayerPatch) -> Nav {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.sync(&snapshot(layer));
+    open(&mut nav, MOD_MATRIX);
+    nav
+}
+
+/// The list's first row, its cursor, and the rows in view as they read.
+fn routes(nav: &Nav) -> (usize, usize, std::vec::Vec<std::string::String>) {
+    let mut buffers = Buffers::default();
+    let View::Modulation(list) = nav.frame(&mut buffers).view else {
+        panic!("not the mod matrix");
+    };
+    let rows = list
+        .rows
+        .iter()
+        .map(|row| {
+            let state = if row.enabled { "on" } else { "off" };
+            std::format!("{} > {} {} {state}", row.source, row.destination, row.text)
+        })
+        .collect();
+    (list.top, list.cursor, rows)
+}
+
+fn push(nav: &mut Nav, column: usize) {
+    nav.handle(Input::ValuePress(column));
+    nav.handle(Input::ValueRelease(column));
+}
+
+fn snapshot(layer: LayerPatch) -> Snapshot {
+    Snapshot {
+        layer,
+        mode: LayerMode::Normal,
+        split_point: 60,
+        edit_layer: LayerId::A,
+    }
+}
+
+/// Answers for the program store, with the names of the approved screens.
+fn give_names(nav: &mut Nav) {
+    const NAMES: [&str; 12] = [
+        "LosVangelis2041",
+        "Warm Pad",
+        "Brass Stab",
+        "Sync Lead",
+        "Soft Keys",
+        "Sub Bass",
+        "Glass Bells",
+        "Slow Strings",
+        "Init Patch",
+        "Wobble",
+        "Pluck",
+        "Night Choir",
+    ];
+    while let Some((bank, program)) = nav.missing_name() {
+        let index = usize::from(bank) * 5 + usize::from(program);
+        let mut name = PatchName::new();
+        name.push_str(NAMES[index % NAMES.len()]).unwrap();
+        nav.set_name(bank, program, &name);
+    }
+}
+
+fn actions(nav: &mut Nav) -> std::vec::Vec<Action> {
+    core::iter::from_fn(|| nav.next_action()).collect()
+}
+
+/// Picks a view from the menu.
+fn open(nav: &mut Nav, view: usize) {
+    for input in menu().into_iter().chain([
+        Input::Turn(-5),
+        Input::Turn(view as i8),
+        Input::Press,
+        Input::Release,
+    ]) {
+        nav.handle(input);
+    }
+}
+
+fn menu() -> std::vec::Vec<Input> {
+    std::vec![Input::Press, Input::Hold, Input::Release]
+}
+
+fn knob_text(nav: &Nav, column: usize) -> std::string::String {
+    let mut buffers = Buffers::default();
+    let View::Parameters(page) = nav.frame(&mut buffers).view else {
+        panic!("not the parameters");
+    };
+    let Some(Widget::Knob { text, .. }) = page.columns[column].map(|c| c.widget) else {
+        panic!("not a knob");
+    };
+    text.into()
+}
+
+fn switch_is_on(nav: &Nav, column: usize) -> bool {
+    let mut buffers = Buffers::default();
+    let View::Parameters(page) = nav.frame(&mut buffers).view else {
+        panic!("not the parameters");
+    };
+    page.toggles[column].unwrap().on
+}
+
+fn column_labels(nav: &Nav) -> std::vec::Vec<std::string::String> {
+    let mut buffers = Buffers::default();
+    let View::Parameters(page) = nav.frame(&mut buffers).view else {
+        panic!("not the parameters");
+    };
+    page.columns
+        .iter()
+        .flatten()
+        .map(|c| c.label.into())
+        .collect()
+}
+
+fn switch_labels(nav: &Nav) -> std::vec::Vec<std::string::String> {
+    let mut buffers = Buffers::default();
+    let View::Parameters(page) = nav.frame(&mut buffers).view else {
+        panic!("not the parameters");
+    };
+    page.toggles
+        .iter()
+        .flatten()
+        .map(|t| t.label.into())
+        .collect()
+}

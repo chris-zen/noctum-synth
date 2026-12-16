@@ -1,5 +1,6 @@
 config BR2_PACKAGE_NOCTUM
 	bool "noctum"
+	depends on BR2_aarch64
 	depends on BR2_TOOLCHAIN_HAS_THREADS
 	select BR2_PACKAGE_ALSA_LIB
 	select BR2_PACKAGE_ALSA_LIB_PCM
@@ -7,5 +8,15 @@ config BR2_PACKAGE_NOCTUM
 	help
 	  Noctum Mini synthesizer (synth-core over ALSA USB gadget).
 
+config BR2_PACKAGE_NOCTUM_FEATURES
+	string "noctum cargo feature set"
+	depends on BR2_PACKAGE_NOCTUM
+	default "perf-rpi4" if BR2_cortex_a72
+	default "perf-zero2"
+	help
+	  The noctum feature set, which picks the filter model and voice
+	  count for the board. The Pi 3 and Orange Pi configs set their own.
+
 comment "noctum needs a toolchain w/ threads"
+	depends on BR2_aarch64
 	depends on !BR2_TOOLCHAIN_HAS_THREADS

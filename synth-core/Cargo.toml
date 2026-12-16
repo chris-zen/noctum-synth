@@ -4,44 +4,87 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Portable no_std synth engine: voices, DSP (oscillators, filters, envelopes, LFOs), and patch params — SIMD via wide"
+description = "Portable no_std synthesizer parts: DSP (oscillators, filters, envelopes, LFOs), effects, arpeggiator and voice layout — SIMD via wide"
 
 [features]
-default = ["wide-4", "filter-all", "serde", "osc-blep"]
+default = ["wide-4", "filter-all", "reverb-all", "serde"]
 serde = ["dep:serde"]
 profiling = []
-sequencer-benchmark = []
 fast-math = ["dep:micromath"]
+# Reduced DSP rate with reconstruction to the external rate; at most one:
+# 1/2 (half-band), 2/3 and 3/4 (polyphase FIR). See `rate_adapter`.
 downsampling = []
+downsampling-3-2 = []
+downsampling-4-3 = []
 oscillator-polyblep = []
-osc-blep = []
-osc-wavetable = []
-osc-all = ["osc-blep", "osc-wavetable"]
+# Experimental cost-reduced copy of the analog oscillator (plans/osc-opt).
+fast-analog-oscillator = []
+# Measured-oscillator banks and their lookup tables in `dsp`. Instrument
+# features turn it on; it names no instrument.
+measured-oscillator = []
 wide-8 = []
 wide-4 = []
+# Two and three lanes exist in the `fast-math` backend only.
+wide-3 = []
+wide-2 = []
 wide-1 = []
 # Voices per block, independent of the SIMD width: 8 by default.
 voice-block-4 = []
 voice-block-1 = []
-official-sysex-fixtures = []
+voice-block-2 = []
+voice-block-3 = []
+# Voice blocks in the engine; polyphony is block size times block count.
+# Without one: enough blocks for 16 voices, an even number of them.
+voice-packs-1 = []
+voice-packs-2 = []
+voice-packs-3 = []
+voice-packs-4 = []
+voice-packs-6 = []
+voice-packs-8 = []
+
+# Reverbs a `SelectableReverb` can run besides the Schroeder, which is always
+# there. Each one linked in costs code space; the blocks themselves are always
+# public.
+# One feature per FDN size, so a firmware links only the one it plays.
+reverb-fdn4 = []
+reverb-fdn8 = []
+reverb-fdn16 = []
+reverb-fdn = ["reverb-fdn4", "reverb-fdn8", "reverb-fdn16"]
+reverb-plate = []
+reverb-hall = []
+reverb-spring = []
+reverb-convolution = []
+reverb-all = [
+    "reverb-fdn",
+    "reverb-plate",
+    "reverb-hall",
+    "reverb-spring",
+    "reverb-convolution",
+]
 
 # Per-filter model features
-filter-distributed-newton = []
-filter-scalar-feedback = []
-filter-gain-limited = []
-filter-huovilainen = []
 filter-cascaded-svf = []
+filter-ota-cascade = []
+filter-ota-lite = []
+filter-transistor-ladder = []
+filter-state-variable = []
 filter-pass-through = []
+# Optional 2x/4x filter oversampling with its half-band resampler. Without it
+# every filter runs at the base rate and keeps no resampler state (the Daisy
+# builds, which never oversample).
+filter-oversampling = []
 filter-all = [
-    "filter-distributed-newton",
-    "filter-scalar-feedback",
-    "filter-gain-limited",
-    "filter-huovilainen",
+    "filter-oversampling",
     "filter-cascaded-svf",
+    "filter-ota-cascade",
+    "filter-ota-lite",
+    "filter-transistor-ladder",
+    "filter-state-variable",
     "filter-pass-through",
 ]
 
 [dependencies]
+synth-placement = { path = "../synth-placement" }
 wide = { version = "1", default-features = false }
 libm = "0.2"
 micromath = { version = "2.1", optional = true }
@@ -51,10 +94,5 @@ heapless = { version = "0.9", features = ["serde"] }
 serde = { version = "1", features = ["derive"], optional = true, default-features = false }
 
 [dev-dependencies]
-rustfft = "6"
 serde_json = "1"
 
-[[test]]
-name = "official_sysex_fixtures"
-path = "tests/official_sysex_fixtures/main.rs"
-required-features = ["official-sysex-fixtures"]

@@ -2,14 +2,13 @@
 set -eu
 
 TARGET_DIR="${1:?TARGET_DIR required}"
-PLATFORM="${2:-zero}"
+PLATFORM="${2:-zero2}"
 ENV="${3:-dev}"
 
 RPI_DIR="$(CDPATH= cd -- "$(dirname "$0")/../../../.." && pwd)"
 KEY_CACHE="${RPI_DIR}/local/ssh-host-keys"
 
 case "${PLATFORM}" in
-	zero) HOSTNAME="noctum-zero" ;;
 	zero2) HOSTNAME="noctum-zero2" ;;
 	rpi3) HOSTNAME="noctum-rpi3" ;;
 	rpi4) HOSTNAME="noctum-rpi4" ;;
@@ -22,7 +21,7 @@ printf '%s\n' "${HOSTNAME}" > "${TARGET_DIR}/etc/hostname"
 printf 'NOCTUM_ENV=%s\nNOCTUM_PLATFORM=%s\n' "${ENV}" "${PLATFORM}" \
 	> "${TARGET_DIR}/etc/noctum-env"
 case "${PLATFORM}" in
-	zero|zero2)
+	zero2)
 		printf '%s\n' 'export NOCTUM_AUDIO_OUTPUT=usb' >> "${TARGET_DIR}/etc/noctum-env"
 		;;
 	rpi3|rpi4)

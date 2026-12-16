@@ -9,7 +9,7 @@ use super::{
 
 /// Scalar filter controls that do not depend on the note or on modulation.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct FilterSettings {
+pub struct FilterSettings {
     cutoff: f32,
     resonance: f32,
     shaped_resonance: f32,
@@ -17,8 +17,15 @@ pub(crate) struct FilterSettings {
     audio_mod: f32,
 }
 
+impl Default for FilterSettings {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl FilterSettings {
-    pub(crate) const fn new() -> Self {
+    /// Creates settings with the filter fully open and no modulation.
+    pub const fn new() -> Self {
         Self {
             cutoff: MAX_CUTOFF_HZ,
             resonance: 0.0,
@@ -28,7 +35,7 @@ impl FilterSettings {
         }
     }
 
-    pub(crate) fn resolve(&self, modulation: &FilterModulation) -> FilterDrive {
+    pub(crate) fn resolve(&self, modulation: &FilterModulation) -> FilterTerms {
         let resonance_control = (WideF32::splat(self.resonance) + modulation.resonance_mod)
             .clamp(WideF32::ZERO, WideF32::splat(1.0));
         let shaped_resonance = if modulation.resonance_mod == WideF32::ZERO {
@@ -63,7 +70,7 @@ impl FilterSettings {
             && all_lanes_near_zero(modulation.resonance_mod)
             && all_lanes_near_zero(modulation.audio_mod);
 
-        FilterDrive {
+        FilterTerms {
             settings: *self,
             key_env_semitones,
             route_semitones: modulation.cutoff_mod_semitones,
@@ -76,35 +83,41 @@ impl FilterSettings {
         }
     }
 
-    pub(crate) fn set_cutoff(&mut self, cutoff: f32) {
+    /// Sets the base cutoff in hertz.
+    pub fn set_cutoff(&mut self, cutoff: f32) {
         self.cutoff = cutoff.clamp(MIN_BASE_CUTOFF_HZ, MAX_CUTOFF_HZ);
     }
 
-    pub(crate) const fn cutoff(&self) -> f32 {
+    /// The base cutoff in hertz.
+    pub const fn cutoff(&self) -> f32 {
         self.cutoff
     }
 
-    pub(crate) fn set_resonance(&mut self, resonance: f32) {
+    /// Sets the resonance amount.
+    pub fn set_resonance(&mut self, resonance: f32) {
         self.resonance = resonance.clamp(0.0, 1.0);
         self.shaped_resonance = shape_resonance_scalar(self.resonance);
     }
 
-    pub(crate) const fn resonance(&self) -> f32 {
+    /// The resonance amount.
+    pub const fn resonance(&self) -> f32 {
         self.resonance
     }
 
-    pub(crate) fn set_key_track(&mut self, key_track: f32) {
+    /// Sets how much the cutoff follows the played note (1.0 is one octave per octave).
+    pub fn set_key_track(&mut self, key_track: f32) {
         self.key_track = key_track.clamp(0.0, MAX_KEY_TRACK);
     }
 
-    pub(crate) fn set_audio_mod(&mut self, audio_mod: f32) {
+    /// Sets how much the first oscillator's audio signal modulates the cutoff.
+    pub fn set_audio_mod(&mut self, audio_mod: f32) {
         self.audio_mod = audio_mod.clamp(0.0, 1.0);
     }
 }
 
 /// Everything that changes the filter at control rate.
 #[derive(Clone, Copy)]
-pub(crate) struct FilterModulation {
+pub struct FilterModulation {
     pub note: WideF32,
     pub filter_env: WideF32,
     pub velocity: WideF32,
@@ -123,7 +136,7 @@ pub(crate) struct FilterModulation {
 /// `revision` identifies the control values when no such term exists, which lets
 /// filter algorithms reuse coefficients until the controls change.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct FilterDrive {
+pub struct FilterTerms {
     pub settings: FilterSettings,
     pub key_env_semitones: WideF32,
     pub route_semitones: WideF32,
@@ -135,7 +148,7 @@ pub(crate) struct FilterDrive {
     pub revision: Option<u32>,
 }
 
-impl FilterDrive {
+impl FilterTerms {
     #[cfg(test)]
     pub(crate) fn has_audio_rate_terms(&self) -> bool {
         self.audio_mod_amount != WideF32::ZERO
@@ -161,7 +174,7 @@ impl FilterDrive {
 
 /// [`FilterModulation`] for a vector of `N` registers.
 #[derive(Clone, Copy)]
-pub(crate) struct FilterBankModulation<const N: usize> {
+pub struct FilterBankModulation<const N: usize> {
     pub note: Vectorised<WideF32, N>,
     pub filter_env: Vectorised<WideF32, N>,
     pub velocity: Vectorised<WideF32, N>,
@@ -194,13 +207,13 @@ impl<const N: usize> FilterBankModulation<N> {
 impl FilterSettings {
     /// Resolves the controls of every register of a vector.
     ///
-    /// The same arithmetic as [`Self::resolve`], written once over the whole vector
+    /// The same arithmetic as `Self::resolve`, written once over the whole vector
     /// (the registers' operations sit next to each other in the generated code); only
     /// the decisions that depend on the lanes of one register stay per register.
-    pub(crate) fn resolve_bank<const N: usize>(
+    pub fn resolve_bank<const N: usize>(
         &self,
         modulation: &FilterBankModulation<N>,
-    ) -> FilterBankDrive<N> {
+    ) -> FilterBankTerms<N> {
         type V<const N: usize> = Vectorised<WideF32, N>;
         let zero = V::<N>::ZERO;
         let one = V::<N>::splat(1.0);
@@ -245,7 +258,7 @@ impl FilterSettings {
             })
         });
 
-        FilterBankDrive {
+        FilterBankTerms {
             settings: *self,
             key_env_semitones,
             route_semitones: modulation.cutoff_mod_semitones,
@@ -259,15 +272,15 @@ impl FilterSettings {
     }
 }
 
-/// [`FilterDrive`] for a vector of `N` registers.
+/// [`FilterTerms`] for a vector of `N` registers.
 ///
 /// The per-element terms are vectors, so resolving, comparing and copying the
-/// drive costs one pass over the vector; what the registers share (the settings)
+/// terms costs one pass over the vector; what the registers share (the settings)
 /// is stored once. The few decisions that depend on the lanes of one register
 /// (`route_uniform_semitones`, `static_cutoff`, `revision`) stay per register, so a
 /// register without audio-rate terms keeps its coefficient revision.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) struct FilterBankDrive<const N: usize> {
+pub struct FilterBankTerms<const N: usize> {
     pub settings: FilterSettings,
     pub key_env_semitones: Vectorised<WideF32, N>,
     pub route_semitones: Vectorised<WideF32, N>,
@@ -279,8 +292,15 @@ pub(crate) struct FilterBankDrive<const N: usize> {
     pub revision: [Option<u32>; N],
 }
 
-impl<const N: usize> FilterBankDrive<N> {
-    pub(crate) const fn new() -> Self {
+impl<const N: usize> Default for FilterBankTerms<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> FilterBankTerms<N> {
+    /// Creates terms for a bank with no modulation applied.
+    pub const fn new() -> Self {
         Self {
             settings: FilterSettings::new(),
             key_env_semitones: Vectorised::ZERO,
@@ -294,10 +314,10 @@ impl<const N: usize> FilterBankDrive<N> {
         }
     }
 
-    /// The drive of one register.
+    /// The terms of one register.
     #[cfg(test)]
-    pub(crate) fn register(&self, register: usize) -> FilterDrive {
-        FilterDrive {
+    pub(crate) fn register(&self, register: usize) -> FilterTerms {
+        FilterTerms {
             settings: self.settings,
             key_env_semitones: self.key_env_semitones.registers()[register],
             route_semitones: self.route_semitones.registers()[register],
@@ -311,7 +331,7 @@ impl<const N: usize> FilterBankDrive<N> {
     }
 
     /// Marks every register that has no audio-rate term with `revision`.
-    pub(crate) fn set_revision(&mut self, revision: u32) {
+    pub fn set_revision(&mut self, revision: u32) {
         for register in 0..N {
             let audio_rate = self.audio_mod_amount.registers()[register] != WideF32::ZERO;
             self.revision[register] = (!audio_rate).then_some(revision);
@@ -333,7 +353,8 @@ impl<const N: usize> FilterBankDrive<N> {
         key_env + audio_semitones + route
     }
 
-    pub(crate) fn cutoff_hz(&self) -> Vectorised<WideF32, N> {
+    /// The cutoff of every voice, in hertz.
+    pub fn cutoff_hz(&self) -> Vectorised<WideF32, N> {
         let semitones = self.key_env_semitones + self.route_semitones;
         (Vectorised::splat(self.settings.cutoff())
             * (semitones * Vectorised::splat(1.0 / 12.0)).exp2())
@@ -343,7 +364,8 @@ impl<const N: usize> FilterBankDrive<N> {
         )
     }
 
-    pub(crate) fn resonance_control(&self) -> Vectorised<WideF32, N> {
+    /// The resonance control of every voice.
+    pub fn resonance_control(&self) -> Vectorised<WideF32, N> {
         self.resonance_control
     }
 }

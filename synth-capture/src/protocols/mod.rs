@@ -21,6 +21,10 @@ pub mod drift_longform_v1;
 pub mod drive_level_v1;
 pub mod filter_env_shape_v1;
 pub mod filter_frf_v1;
+pub mod filter_resonance_level_v1;
+pub mod filter_resonance_level_v2;
+pub mod filter_self_oscillation_v1;
+pub mod filter_stage_drive_v1;
 pub mod level_nonlinearity_v1;
 pub mod lfo_rate_law_v1;
 pub mod lfo_rate_law_v2;
@@ -174,6 +178,10 @@ pub const ALL_PROTOCOL_IDS: &[&str] = &[
     drift_longform_v1::DRIFT_LONGFORM_V1_ID,
     level_nonlinearity_v1::LEVEL_NONLINEARITY_V1_ID,
     voice_variation_v1::VOICE_VARIATION_V1_ID,
+    filter_resonance_level_v1::FILTER_RESONANCE_LEVEL_V1_ID,
+    filter_resonance_level_v2::FILTER_RESONANCE_LEVEL_V2_ID,
+    filter_self_oscillation_v1::FILTER_SELF_OSCILLATION_V1_ID,
+    filter_stage_drive_v1::FILTER_STAGE_DRIVE_V1_ID,
 ];
 
 pub fn registered_protocol_ids() -> Vec<&'static str> {
@@ -199,6 +207,18 @@ pub fn resolve_protocol(protocol_id: &str) -> Option<Box<dyn CaptureProtocol>> {
             Some(Box::new(oscillator_pwm_static_v1::OscillatorPwmStaticV1))
         }
         filter_frf_v1::FILTER_FRF_V1_ID => Some(Box::new(filter_frf_v1::FilterFrfV1)),
+        filter_resonance_level_v1::FILTER_RESONANCE_LEVEL_V1_ID => {
+            Some(Box::new(filter_resonance_level_v1::FilterResonanceLevelV1))
+        }
+        filter_resonance_level_v2::FILTER_RESONANCE_LEVEL_V2_ID => {
+            Some(Box::new(filter_resonance_level_v2::FilterResonanceLevelV2))
+        }
+        filter_self_oscillation_v1::FILTER_SELF_OSCILLATION_V1_ID => Some(Box::new(
+            filter_self_oscillation_v1::FilterSelfOscillationV1,
+        )),
+        filter_stage_drive_v1::FILTER_STAGE_DRIVE_V1_ID => {
+            Some(Box::new(filter_stage_drive_v1::FilterStageDriveV1))
+        }
         amp_env_shape_v1::AMP_ENV_SHAPE_V1_ID => Some(Box::new(amp_env_shape_v1::AmpEnvShapeV1)),
         filter_env_shape_v1::FILTER_ENV_SHAPE_V1_ID => {
             Some(Box::new(filter_env_shape_v1::FilterEnvShapeV1))
@@ -293,7 +313,7 @@ mod tests {
     #[test]
     fn registry_resolves_every_registered_id() {
         let ids = registered_protocol_ids();
-        assert_eq!(ids.len(), 16);
+        assert_eq!(ids.len(), 20);
         assert!(ids.contains(&OSCILLATOR_STATIC_V1_ID));
         for id in ids {
             let protocol = resolve_protocol(id).unwrap_or_else(|| panic!("unresolved {id}"));

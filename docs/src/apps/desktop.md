@@ -1,0 +1,234 @@
+# Application: Development Harness
+
+`synth-desktop-prophet-rev2` is the desktop development harness for the synthesizer. It is for
+auditioning patches, testing MIDI behavior, selecting devices, and watching
+real-time analysis while the engine evolves. It is deliberately not positioned
+as the end-user product or a reusable host SDK.
+
+The application uses `eframe` and `egui` for its UI, CPAL for real-time audio,
+and `midir` for MIDI input and output. It saves patch and settings state between
+runs and shows live voice and timing status. A setting in the config file that
+this build cannot read, such as a filter model added by a newer build, falls
+back to its default for the run, is reported on the console, and is written
+back unchanged when the config is saved.
+
+## Main views
+
+- **Parameters** is the sound-design view: oscillators, filter, envelopes, LFOs,
+  modulation, effects, and master volume. Use it to audition and shape patches
+  while the engine is running. It also exposes a **Patches** bar for program
+  load/save/send, layer mode (Normal, Stack, or Split), and sequencer transport
+  shared with the Sequencer view. Open **Analysis** from the top row when you
+  need live spectrum or scope feedback.
+- **Sequencer** is for writing and playing the four-track gated and six-lane
+  polyphonic sequencers. Use it for step entry, recording, transport, and
+  clearing patterns. [Sequencers](../instruments/prophet-rev2/sequencers.md#desktop-editor)
+  describes cell editing and the Space, Left and Right keys.
+- **Settings** configures how the harness talks to the outside world: MIDI,
+  audio devices, sample rate, and host preferences. Start here when wiring
+  controllers, a Rev2-compatible device, or comparing hardware audio against
+  the software engine.
+- **Analysis** is a detached viewport for spectrum and signal inspection (see
+  below). Its open state and geometry are restored between runs.
+
+### History
+
+The **History** button in the Patches bar opens a list of the states the
+program has been in, newest first, with who made each change (you, or the AI
+through a named MCP tool). Click an entry to go back to it; Cmd/Ctrl+Z and
+Cmd/Ctrl+Shift+Z step one entry back or forward. The list shows four entries and scrolls. Going
+back deletes nothing: the next change is added at the end, and the entries
+after the one you went back to stay in the list.
+
+Changes that continue the previous one merge into it: the same values moved
+again by the same side within ten seconds, such as a knob drag. A change of
+other values, a change by the other side, a pause or a loaded patch starts a
+new entry. The label of a merged entry shows the first and the latest value.
+Right-click an entry to keep it for good or to name it. The list keeps the
+latest 200 unstarred entries and is saved between runs in `history.json`.
+
+A patch that the AI created has a **Delete** button in the bar when it is the
+loaded patch. It moves the file to `trash/` after asking, and the program stays
+loaded, unsaved. Your own and the factory patches have no such button.
+
+### Playing from the computer keyboard
+
+Turn on **Keys** in the top row of Parameters. It then plays on every view and
+from the Analysis window. `A S D F G H J K L ;` are white keys starting at C,
+and `W E T Y U O P` are the black keys. `Z`/`X` move down or up an octave and
+`C`/`V` lower or raise the velocity; both can also be picked next to **Keys**.
+Keys are read by position, so other keyboard languages keep the same shape.
+Nothing plays while a text field has focus or while Cmd, Ctrl or Alt is held.
+
+## Settings
+
+Settings covers MIDI ports, MIDI clock, audio I/O, sample rate, filter
+oversampling, the modulation rate (sample rate divided by 1 to 16), theme, and
+the optional MCP server that lets an AI client design sounds (see
+[AI Sound Design](mcp.md)).
+Audio device and sample-rate changes apply at runtime with a brief
+interruption; the current patch is reloaded afterward. An optional input can
+be opened at the output sample rate and summed into the synth output, or used
+only for Analysis comparison.
+
+On an interface with more than two channels, the list beside the devices under
+**Output Device** and **Input Device** chooses which stereo pair is played or
+captured (1+2, 3+4, and so on). The synth plays only on the chosen output pair.
+Each choice is saved per device. A mono input feeds both sides.
+
+Each selected MIDI input has a channel picker (**All**, or **1** to **16**). The synth plays notes, pitch bend, pressure, and controllers only
+from the chosen channel; with All it listens on every channel, as before.
+System messages are not channel messages: SysEx patches, clock, and Forward
+are not filtered by channel. Changing the channel releases held notes.
+
+**MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
+selected MIDI output at 24 pulses per quarter note. Slave takes tempo from the
+MIDI input marked as the clock source and shows the live effective BPM in the
+Sequencer bar without overwriting the patch's local BPM; Off or Master restores
+that editable local value.
+
+**MIDI Output Clock** configures a connected Rev2-compatible device through
+global NRPN 4099. Off, Slave, and Slave No S/S are active; Master and Slave
+Thru are future work and disabled for Daisy. Realtime messages can be used
+locally, forwarded, or both. In harness Master mode, incoming realtime clock
+is not forwarded, so a second clock stream cannot compete with the generated
+one. The desired output mode and patch are replayed after output reconnection.
+
+## Threading model
+
+The user interface and MIDI callbacks do not manipulate the sound engine
+directly. They write control events into a bounded `rtrb` ring buffer. The
+CPAL audio callback drains those events, renders audio, and sends lightweight
+feedback to the UI and analysis view. Parameter changes decoded from MIDI are
+also copied into a second bounded queue. The UI drains that queue once per
+frame to mirror the same value in its controls without sending it back to the
+engine a second time.
+
+```mermaid
+flowchart LR
+    UI["egui parameter UI"]
+    MIDI["MIDI input"]
+    MIDIOut["MIDI output"]
+    Queue["Control ring buffer"]
+    UIQueue["MIDI-to-UI update ring buffer"]
+    Audio["CPAL audio callback"]
+    Engine["SynthEngine"]
+    Feedback["Feedback capture"]
+    Analysis["Analysis viewport"]
+
+    UI --> Queue
+    UI --> MIDIOut
+    MIDI --> Queue
+    MIDI --> UIQueue
+    UIQueue --> UI
+    Queue --> Audio
+    Audio --> Engine
+    Engine --> Audio
+    Audio --> Feedback
+    Feedback --> Analysis
+```
+
+## Analysis window
+
+Open the window with the **Analysis** button in the Parameters top row. It is a
+detached egui viewport with three tabs. Only **Real Time** consumes live audio
+from the engine; the design tabs render offline probes used while developing
+DSP.
+
+### Real Time
+
+The audio callback publishes synchronized stereo blocks of synth output and,
+when an input device is open in Settings, the captured input. Host callbacks
+longer than the analysis block size are split into consecutive chunks so no
+frames are truncated. Those blocks travel on a dedicated ring (separate from
+metrics and sequencer feedback) so other UI traffic cannot starve the scope.
+The Real Time tab drains those blocks and shows an oscilloscope and a spectrum
+analyzer.
+
+Both plots share a **Signal** selector:
+
+| Button | Source |
+|---|---|
+| **I** | Audio input only |
+| **O** | Synth output only |
+| **I+O** | Both overlaid (input in warm colors, output in cool colors) |
+
+Use this to compare hardware against the software reference: route the
+hardware's audio into the selected input device, play the same patch (or MIDI)
+on both, and switch **I** / **O** / **I+O** to inspect each signal alone or
+together in time and frequency. Input capture for analysis does not require
+hearing the input: the **Off / Synth / Ext / Both** selector next to **Master**
+only chooses what the speakers play.
+
+Oscilloscope controls cover trigger mode (Free / Auto / Normal / Single),
+level-crossing or rest-to-activity triggering, acquisition length, timebase,
+vertical range, and left / right / stereo traces. A held capture can be exported
+as a 32-bit float WAV containing the currently visible traces. The spectrum
+analyzer offers FFT size, window type, linear or log frequency axis, optional
+peak hold, and left / right / sum channel selection. Hover readouts report
+frequency, level, and nearest note.
+
+### Osc Design
+
+Offline oscillator workbench. It renders a chosen waveform (saw, saw+tri,
+triangle, or pulse) with PolyBLEP or BLEP anti-aliasing, shape amount, MIDI
+note, sample rate, and cycle count. The view shows the time-domain waveform
+(zoom and pan) and its spectrum, with optional harmonic markers. **Live**
+re-renders while controls change; **Render** forces a pass; **Save WAV**
+exports the current buffer. This tab does not play through the main engine.
+
+### Filter Design
+
+Offline filter frequency-response probe. Choose filter model, cutoff,
+resonance, poles, sample rate, and oversampling. The plot shows magnitude in
+dB; optional smoothing and **Overlay all models** compare every model at the
+current settings while only the selected model drives the live synth.
+Selecting a model updates the engine filter type. **Live** refreshes as
+parameters change; **Refresh** forces a new measurement. Self-oscillating
+resonances use a sine-probe measurement instead of a small impulse.
+
+## MIDI
+
+The Rev2 MIDI handling (CC and NRPN input, SysEx program import, output
+synchronisation) is described with the instrument, in
+[MIDI Handling and Preset Import](../instruments/prophet-rev2/midi-handling.md).
+
+## Running it
+
+```bash
+cargo run --release -p synth-desktop-prophet-rev2
+```
+
+Pick devices in Settings after launch. Positional CLI filters (MIDI port, then
+output and input device names) still work for scripting but are not the usual
+path. A saved channel pair applies only when the argument is the full device
+name; otherwise channels 1+2 are used.
+
+```text
+synth-desktop-prophet-rev2 [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
+```
+
+## Where files are kept
+
+Settings shared by every instrument app (audio devices, stereo pairs, sample
+rate, theme) are kept in `desktop.json` in the platform config folder. The
+Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
+(MIDI, MCP server, window layout, engine choices), the autosaved patch
+(`patch.json`), saved patches (`patches/`), the history (`history.json`),
+which patches the AI created (`ai_patches.json`), deleted patches (`trash/`)
+and WAV captures from the MCP server (`captures/`). Settings written by earlier versions are not read; old
+patches can be moved into `prophet-rev2/` by hand.
+
+| OS | Config folder |
+|---|---|
+| macOS | `~/Library/Application Support/Noctum/` |
+| Linux | `~/.config/noctum/` (under `$XDG_CONFIG_HOME` if set) |
+| Windows | `C:\Users\<user>\AppData\Roaming\Noctum\config\` |
+
+`--config <dir>` (or `--config=<dir>`) uses another folder instead, so several
+copies of the app, such as one per git worktree, keep separate settings,
+patches and captures.
+
+```bash
+cargo run --release -p synth-desktop-prophet-rev2 -- --config /tmp/noctum-feature-a
+```

@@ -1,0 +1,76 @@
+# Workspace Map
+
+The Rust workspace has four layers. Each layer depends only on the ones above
+it in this list, and Cargo enforces that: a crate cannot name what it cannot
+depend on.
+
+| Layer | Crates | Runs on |
+| --- | --- | --- |
+| Sound parts | [`synth-core`](../../../synth-core) | everywhere (`#![no_std]`) |
+| Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`) | everywhere (`#![no_std]`) |
+| Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
+| Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2) | desktop only |
+
+```mermaid
+flowchart TD
+    Core["synth-core<br/>sound parts"]
+    Prophet["synth-prophet<br/>instruments"]
+    DCore["synth-desktop-core<br/>desktop host"]
+    App["synth-desktop-prophet-rev2<br/>Rev2 app"]
+    FW["hardware firmware<br/>noctum-micro, noctum"]
+    Prophet --> Core
+    App --> Prophet
+    App --> DCore
+    FW --> Prophet
+```
+
+`synth-desktop-core` does not depend on `synth-prophet`. The instrument app
+joins the two.
+
+[`synth-analysis`](../../../synth-analysis) is a host-only library beside the
+layers: it depends on no other crate here, and the desktop host and the tools
+use it to measure audio.
+
+Beside these are the host-only tools. They depend on the sound parts and the
+instruments, and nothing depends on them:
+
+| Crate | Purpose |
+| --- | --- |
+| [`synth-tools`](../../../synth-tools) | Performance and measurement binaries |
+| [`synth-capture`](../../../synth-capture) | Drives an external synth over MIDI, records it, and extracts oscillator cycles. See [`characterise-a-synth.md`](../../../synth-capture/docs/characterise-a-synth.md) |
+| [`synth-research`](../../../synth-research) | Oscillator experiments and reference models |
+
+Firmware for the hardware platforms is under
+[`hardware/`](../../../hardware), outside the workspace. The Daisy one has its
+own host helpers in
+[`tools-host`](../../../hardware/daisy/firmware/tools-host).
+
+## Which crate do I change?
+
+| I want to change… | Crate |
+| --- | --- |
+| An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
+| A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
+| What the Micro screen shows and its encoders do | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
+| Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
+| A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
+| How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
+| Timing or measurement tools | `synth-tools` |
+| Firmware for Daisy or Pi | `hardware/` |
+
+`synth-core` and `synth-prophet` also use
+[`synth-placement`](../../../synth-placement), two attributes that mark the code
+with an audio deadline. Mark a new per-sample function with `#[audio_rate]`, and
+a new control-rate one with `#[control_rate]`, so that firmware can put it in
+fast memory.
+
+## Where things go
+
+- [Shared Parts](shared-parts.md) says what is shared and what is not shared
+  yet. [Adding an Instrument](adding-an-instrument.md) says how to add an
+  instrument or a desktop app.
+- The config folder layout is described once, in the
+  [desktop application](../apps/desktop.md#where-files-are-kept).
+- Tests and the stack size they need are in
+  [`synth-prophet`'s README](../../../synth-prophet/README.md#tests-and-benchmarks);
+  commands are in [Development Workflow](development.md).

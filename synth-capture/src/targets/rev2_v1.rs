@@ -775,20 +775,20 @@ mod tests {
 
     #[test]
     fn classic_waveforms_select_the_intended_synth_app_waveforms() {
-        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+        use synth_prophet::rev2::{OscParam, OscSlot, ParamId, midi::MidiUpdate};
 
         for (oscillator, parameter, enabled, waveform_param) in [
             (
                 OscillatorId::One,
                 2,
-                ParamId::Osc1Enabled,
-                ParamId::Osc1Waveform,
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
             ),
             (
                 OscillatorId::Two,
                 7,
-                ParamId::Osc2Enabled,
-                ParamId::Osc2Waveform,
+                ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+                ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
             ),
         ] {
             for (waveform, raw, waveform_index) in [
@@ -809,7 +809,7 @@ mod tests {
                     .unwrap();
                 assert!(contains_nrpn(&midi.sent, parameter, raw));
 
-                let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+                let mut decoder = synth_prophet::rev2::midi::ControllerDecoder::default();
                 let mut updates = Vec::new();
                 for message in midi.sent {
                     decoder
@@ -831,11 +831,19 @@ mod tests {
 
     #[test]
     fn pulse_width_sweeps_both_sides_of_square_in_synth_app_decoder() {
-        use synth_core::{ParamId, midi::rev2::MidiUpdate};
+        use synth_prophet::rev2::{OscParam, OscSlot, ParamId, midi::MidiUpdate};
 
         for (oscillator, number, param) in [
-            (OscillatorId::One, 102, ParamId::Osc1ShapeMod),
-            (OscillatorId::Two, 103, ParamId::Osc2ShapeMod),
+            (
+                OscillatorId::One,
+                102,
+                ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+            ),
+            (
+                OscillatorId::Two,
+                103,
+                ParamId::rev2_osc(OscSlot::Osc2, OscParam::Shape),
+            ),
         ] {
             for duty in [0.1_f32, 0.5, 0.9] {
                 let mut target = Rev2V1::new(channel());
@@ -851,7 +859,7 @@ mod tests {
                     .unwrap();
                 let raw = (duty * 99.0).round() as u16;
                 assert!(contains_nrpn(&midi.sent, number, raw));
-                let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+                let mut decoder = synth_prophet::rev2::midi::ControllerDecoder::default();
                 let mut decoded = None;
                 for message in midi.sent {
                     decoder.control_change(0, message[1], message[2], |update| {
@@ -901,7 +909,7 @@ mod tests {
 
     #[test]
     fn every_fingerprinted_nrpn_is_consumed_by_the_synth_app_decoder() {
-        let mut decoder = synth_core::midi::rev2::ControllerDecoder::default();
+        let mut decoder = synth_prophet::rev2::midi::ControllerDecoder::default();
         for &(parameter, semantic, maximum, neutral) in mapping_rows() {
             for value in [neutral, maximum] {
                 let mut midi = FakeMidiTransport::default();
@@ -922,8 +930,8 @@ mod tests {
                 if semantic == "osc1_frequency" && value == neutral {
                     assert!(updates.iter().any(|update| matches!(
                         update,
-                        synth_core::midi::rev2::MidiUpdate::Param {
-                            param: synth_core::ParamId::Osc1Frequency,
+                        synth_prophet::rev2::midi::MidiUpdate::Param {
+                            param: synth_prophet::rev2::ParamId::Source(synth_prophet::rev2::SourceParam::Rev2(synth_prophet::rev2::Rev2Param::Osc(synth_prophet::rev2::OscSlot::Osc1, synth_prophet::rev2::OscParam::Pitch))),
                             value,
                             ..
                         } if *value == 24.0
@@ -940,9 +948,13 @@ mod tests {
         for protocol_id in crate::protocols::registered_protocol_ids() {
             let protocol = crate::protocols::resolve_protocol(protocol_id).unwrap();
             if protocol.validate_target(&capabilities).is_err() {
-                assert_eq!(
-                    protocol_id,
-                    crate::protocols::drive_level_v1::DRIVE_LEVEL_V1_ID
+                assert!(
+                    [
+                        crate::protocols::drive_level_v1::DRIVE_LEVEL_V1_ID,
+                        crate::protocols::filter_stage_drive_v1::FILTER_STAGE_DRIVE_V1_ID,
+                    ]
+                    .contains(&protocol_id),
+                    "{protocol_id}"
                 );
                 continue;
             }
@@ -975,7 +987,7 @@ mod tests {
         }
         assert_eq!(
             supported,
-            crate::protocols::registered_protocol_ids().len() - 1
+            crate::protocols::registered_protocol_ids().len() - 2
         );
     }
 }

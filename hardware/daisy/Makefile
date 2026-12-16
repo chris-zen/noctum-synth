@@ -1,39 +1,86 @@
 TARGET = thumbv7em-none-eabihf
-BENCH_CONTROL_DIVISOR ?= 1
+# Empty: each model's production divisor (firmware/src/model.rs).
+BENCH_CONTROL_DIVISOR ?=
 HOST_TARGET := $(shell rustc -vV | sed -n 's/^host: //p')
 
 REPO_ROOT := $(abspath ../..)
 FACTORY_SYX := $(REPO_ROOT)/Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
 FACTORY_ZLIB := target/factory-bank.zlib
 
-# ── Models ──────────────────────────────────────────
-# Micro 4 — 4 voices, half-rate DSP, Gain-Limited TPT
-FEATURES_micro-4 = fast-math,wide-4,voice-block-4,downsampling,filter-gain-limited,osc-blep
+# ── Profiles ────────────────────────────────────────
+# A profile is one FEATURES_<name> line, and `make <name>` builds it and runs it
+# on the board. These four are the instruments. To try another mix of features,
+# pass your own line, without editing this file:
+#
+#   make my-synth FEATURES_my-synth=fast-math,wide-1,...
+#
+# The features and how they combine are in docs/src/platforms/daisy.md.
 
-# Micro 1 — 1 voice, full-rate DSP, Huovilainen ladder
-FEATURES_micro-1 = fast-math,wide-1,voice-block-1,filter-huovilainen,osc-blep
+# 1 voice, DSP at 48 kHz.
+FEATURES_micro-1 = fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+# 3 voices, DSP at 32 kHz.
+FEATURES_micro-3 = fast-math,wide-3,voice-block-3,voice-packs-1,downsampling-3-2,filter-ota-lite,engine-analog-fast,reverb-fdn8,screen
+# 4 voices, DSP at 24 kHz, two layers of 2 voices.
+FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+# 6 voices, DSP at 24 kHz, two layers of 3 voices.
+FEATURES_micro-6 = fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
 
-# Pass Through factory-bank voice sweep (24 kHz DSP / 48 kHz out)
-FEATURES_pass-1 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,osc-blep
-FEATURES_pass-2 = fast-math,wide-1,voice-block-1,downsampling,filter-pass-through,voice-packs-2,osc-blep
-FEATURES_pass-4 = fast-math,wide-4,voice-block-4,downsampling,filter-pass-through,osc-blep
+# Every FEATURES_* variable, including one given on the command line.
+PROFILES := $(sort $(patsubst FEATURES_%,%,$(filter FEATURES_%,$(.VARIABLES))))
 
 # ── Targets ─────────────────────────────────────────
 # Do not list pattern-stem targets (build-micro-4, …) in .PHONY: Make 4.4+
 # treats those as empty explicit rules and skips the pattern recipes.
-.PHONY: factory-banks-flash clean
+.PHONY: help factory-banks-flash clean
 
-MODELS = micro-4 micro-1
-PASS_MODELS = pass-1 pass-2 pass-4
+help:
+	@echo "Profiles: $(PROFILES)"
+	@echo "  make <profile>                      build, flash with a probe and run"
+	@echo "  make build-<profile>                build only"
+	@echo "  make check-<profile>                check only"
+	@echo "  make image-<profile>                files for a DFU upload"
+	@echo "  make layout-<profile>               what is in fast memory"
+	@echo "  make bench-dsp-<profile>            time the DSP test cases"
+	@echo "  make bench-dsp-profile-<profile>    the same, timing each DSP stage"
+	@echo "  make bench-factory-banks-<profile>  time the factory programs"
 
-define model_rules
-.PHONY: build-$(1) check-$(1) run-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-factory-banks-$(1)
+OBJCOPY ?= arm-none-eabi-objcopy
+FIRMWARE_ELF = target/$(TARGET)/release/noctum-micro
+
+# Fails when code landed in the wrong memory
+# (firmware/tools-host/src/bin/check-layout.rs).
+CHECK_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
+	--bin check-layout -- $(FIRMWARE_ELF) firmware/memory-bootloader-sram.x
+screen_flag = $(if $(findstring screen,$(FEATURES_$(1))),--screen)
+
+define profile_rules
+.PHONY: $(1) build-$(1) check-$(1) run-$(1) image-$(1) layout-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-factory-banks-$(1)
+
+$(1): run-$(1)
+
+# The two files of a bootloader install, in target/image/$(1): the image the
+# bootloader runs, and the code that runs from D2 SRAM, which the firmware
+# reads from QSPI flash.
+image-$(1): build-$(1)
+	mkdir -p target/image/$(1)
+	$(OBJCOPY) -O binary --remove-section=.d2 $(FIRMWARE_ELF) target/image/$(1)/noctum-micro.bin
+	$(OBJCOPY) -O binary --only-section=.d2 $(FIRMWARE_ELF) target/image/$(1)/noctum-micro-d2.bin
+	cargo run --release -p tools-host --target $(HOST_TARGET) --bin seal-image -- \
+		target/image/$(1)/noctum-micro.bin target/image/$(1)/noctum-micro-d2.bin
+	@echo "Flash both, in the bootloader's DFU mode:"
+	@echo "  dfu-util -a 0 -s 0x90500000 -D target/image/$(1)/noctum-micro-d2.bin -d ,0483:df11"
+	@echo "  dfu-util -a 0 -s 0x90040000:leave -D target/image/$(1)/noctum-micro.bin -d ,0483:df11"
 
 build-$(1):
 	cargo build --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))" \
 		--target $(TARGET)
+	$$(CHECK_LAYOUT) $(call screen_flag,$(1))
+
+# How full ITCM is, and what the code in it calls outside it.
+layout-$(1): build-$(1)
+	$$(CHECK_LAYOUT) $(call screen_flag,$(1)) --calls
 
 check-$(1):
 	cargo check --release -p noctum-micro \
@@ -41,7 +88,7 @@ check-$(1):
 		--features "$(FEATURES_$(1))" \
 		--target $(TARGET)
 
-run-$(1):
+run-$(1): build-$(1)
 	cargo run --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))"
@@ -67,24 +114,7 @@ bench-factory-banks-$(1):
 		--bin bench-factory-banks
 endef
 
-define pass_model_rules
-.PHONY: check-$(1) bench-factory-banks-$(1)
-
-check-$(1):
-	cargo check --release -p noctum-micro \
-		--no-default-features \
-		--features "$(FEATURES_$(1))" \
-		--target $(TARGET)
-
-bench-factory-banks-$(1):
-	cargo run --release -p noctum-micro \
-		--no-default-features \
-		--features "$(FEATURES_$(1)),audio-profiling,bench-factory-banks" \
-		--bin bench-factory-banks
-endef
-
-$(foreach m,$(MODELS),$(eval $(call model_rules,$(m))))
-$(foreach m,$(PASS_MODELS),$(eval $(call pass_model_rules,$(m))))
+$(foreach p,$(PROFILES),$(eval $(call profile_rules,$(p))))
 
 $(FACTORY_ZLIB): $(FACTORY_SYX)
 	mkdir -p $(dir $@)

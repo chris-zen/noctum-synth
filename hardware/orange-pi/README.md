@@ -35,6 +35,10 @@ The tuned dev executable ran on the board and produced stereo USB audio
 at 48 kHz from a six-note USB MIDI chord, with zero synth underruns
 logged during a seven-second capture.
 
+The measurements above predate the move to `synth-prophet`. The profile now
+runs the Analog OTA Lite filter with oversampling in place of the removed
+gain-limited model, and its load has not been measured on the board.
+
 ## Build and flash
 
 Buildroot needs Linux, so builds run in Docker, on macOS too. From
@@ -89,11 +93,11 @@ ssh-keygen -R 192.168.42.1
 
 The macOS host should expose **Noctum Mini** as a MIDI device and as a
 two-channel, 48 kHz USB audio input. For audio and MIDI setup, see the
-[Noctum Mini guide](../../docs/src/models/mini.md#first-boot-on-the-orange-pi-zero-2w).
+[Noctum Mini guide](../../docs/src/products/mini.md#first-boot-on-the-orange-pi-zero-2w).
 
 ## Wi-Fi setup and recovery
 
-Follow the [Noctum Mini setup steps](../../docs/src/models/mini.md#set-up-wi-fi)
+Follow the [Noctum Mini setup steps](../../docs/src/products/mini.md#set-up-wi-fi)
 to join the WPA2 hotspot and use the captive portal. Each unit's setup SSID
 ends in the last six hex digits of its Wi-Fi MAC address. The password is
 generated independently and stored with permissions `0600` in

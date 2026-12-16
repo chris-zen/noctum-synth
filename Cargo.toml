@@ -1,8 +1,18 @@
 [workspace]
-members = ["synth-core", "synth-research", "synth-app", "synth-tools", "synth-capture"]
+members = ["synth-analysis", "synth-core", "synth-placement", "synth-prophet", "synth-research", "synth-desktop-core", "synth-desktop-prophet-rev2", "synth-tools", "synth-capture"]
 resolver = "2"
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+
+[profile.release]
+lto = "thin"
+
+# Spectral analysis is far too slow unoptimised, in tests and in debug apps.
+[profile.dev.package.synth-analysis]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3

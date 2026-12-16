@@ -12,46 +12,55 @@ parallel.
 
 ## Models
 
-The same DSP internals will ship across multiple hardware models — different
-voice counts and form factors, one shared engine.
+The same instrument ships across multiple hardware models — different voice
+counts and form factors, one shared engine.
 
 | Model | Platform | Voices | Status |
 | --- | --- | --- | --- |
-| [Micro 4](docs/src/models/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
-| [Micro 1](docs/src/models/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
-| [Mini](docs/src/models/mini.md) | Raspberry Pi Zero 2 | TBD | In development |
-| [Pro Digital](docs/src/models/pro-digital.md) | Raspberry Pi 4 | TBD | In development |
-| [Pro Analog](docs/src/models/pro-analog.md) | TBD | TBD | Far roadmap |
+| [Micro 6](docs/src/products/micro-6.md) | Daisy Seed 1.1 | 6 | Experimental |
+| [Micro 4](docs/src/products/micro-4.md) | Daisy Seed 1.1 | 4 | Supported |
+| [Micro 1](docs/src/products/micro-1.md) | Daisy Seed 1.1 | 1 | Supported |
+| [Mini](docs/src/products/mini.md) | Orange Pi Zero 2W | TBD | In development |
+| [Pro Digital](docs/src/products/roadmap.md#pro-digital) | Raspberry Pi 4 | TBD | In development |
+| [Pro Analog](docs/src/products/roadmap.md#pro-analog) | TBD | TBD | Far roadmap |
 
-## Project structure
+## How it fits together
 
-- `synth-research` — oscillator experiments, ideal reference, and comparison metrics; depends on core
-- `synth-core` — portable `#![no_std]` DSP & Synth library (voice engine, effects, MIDI codec)
-- `synth-app` — desktop development harness
-- `synth-tools` — host-side perf, measurement, and wavetable tooling
-- `synth-capture` — host-only MIDI/audio capture and cycle extraction for external synth references
-- `hardware/daisy/firmware` — Micro firmware (`noctum-micro`) for Daisy Seed 1.1
-- `hardware/daisy/embassy-daisy` — Embassy-based Board Support Package (BSP) for Daisy Seed
-- `hardware/rpi` — Mini / Pro Digital Buildroot images and `noctum` userspace firmware
-- `hardware/orange-pi` — Orange Pi Zero 2W Buildroot images
+Noctum is a platform with three independent parts: **sound parts** (`synth-core`:
+oscillators, filters, effects, arpeggiator), **instruments** built from them
+(`synth-prophet`: the Prophet Rev2 is the first), and **platforms** that run an
+instrument (the desktop app, Daisy Seed, Raspberry Pi). A model is one
+instrument on one platform with a voice count.
+
+| Path | Role |
+| --- | --- |
+| `synth-core` | Sound parts, `#![no_std]`; names no instrument |
+| `synth-prophet` | The Prophet instruments, `#![no_std]`, built on `synth-core` |
+| `synth-desktop-core` | Desktop host shared by every instrument app |
+| `synth-desktop-prophet-rev2` | The Rev2 desktop app |
+| `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |
+| `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi and Orange Pi images and firmware |
+
+The [workspace map](docs/src/sdk/workspace.md) has the dependency diagram and
+says which crate to change for what.
 
 ## Running the development harness
 
 ```bash
 cargo build --release
-cargo run --release -p synth-app
+cargo run --release -p synth-desktop-prophet-rev2
 ```
 
 Settings, the autosaved patch and saved patches live in the platform config
-folder. To run several copies side by side (for example one per git worktree)
+folder (layout: [Desktop Application](docs/src/apps/desktop.md#where-files-are-kept)). To run several copies side by side (for example one per git worktree)
 without them sharing state, give each its own folder:
 
 ```bash
-cargo run --release -p synth-app -- --config /tmp/noctum-feature-a
+cargo run --release -p synth-desktop-prophet-rev2 -- --config /tmp/noctum-feature-a
 ```
 
 `--config` can be combined with the optional MIDI port, audio output and audio
-input arguments: `synth-app [--config <dir>] [midi-port] [audio-output] [audio-input]`.
+input arguments: `synth-desktop-prophet-rev2 [--config <dir>] [midi-port] [audio-output] [audio-input]`.
 
 To design sounds with an AI client, enable **Settings → MCP server** and
 connect, for example, Claude Code:
@@ -60,7 +69,7 @@ connect, for example, Claude Code:
 claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
 ```
 
-See [AI Sound Design (MCP)](docs/src/mcp.md) for the tools and options.
+See [AI Sound Design (MCP)](docs/src/apps/mcp.md) for the tools and options.
 
 ## Documentation
 
@@ -82,7 +91,7 @@ mdbook serve docs
 
 ```bash
 RUST_MIN_STACK=16777216 cargo test --workspace
-cargo doc --no-deps --open -p synth-core
+cargo doc --no-deps --open -p synth-core -p synth-prophet
 cargo run --release -p synth-tools --bin voice_block_perf
 cargo run --release -p synth-tools --bin filter_perf
 cargo deny check advisories bans licenses sources
@@ -93,11 +102,11 @@ External synth reference capture (`synth-capture`) docs and CLI:
 End-to-end oscillator characterisation (capture → extract → measured bank):
 [`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md).
 
-Some `synth-core` integration tests build large `SynthEngine` values on the
+Some `synth-prophet` integration tests build large `SynthEngine` values on the
 stack. Set `RUST_MIN_STACK` to at least **16 MiB** (`16777216`):
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test -p synth-core --tests
+RUST_MIN_STACK=16777216 cargo test -p synth-prophet --tests
 ```
 
 ## License

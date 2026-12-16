@@ -24,37 +24,40 @@ path = "src/bin/bench-factory-banks.rs"
 
 [features]
 default = ["perf-zero2"]
-perf-zero = [
-	"synth-core/wide-1",
-	"synth-core/voice-block-1",
-	"synth-core/filter-gain-limited",
-	"synth-core/profiling",
-	"synth-core/fast-math",
-	"synth-core/osc-blep",
-]
 perf-zero2 = [
-	"synth-core/wide-1",
-	"synth-core/filter-gain-limited",
-	"synth-core/profiling",
-	"synth-core/fast-math",
-	"synth-core/osc-blep",
+	"synth-prophet/wide-1",
+	"synth-prophet/filter-ota-lite",
+	"synth-prophet/filter-oversampling",
+	"synth-prophet/profiling",
+	"synth-prophet/fast-math",
+	"synth-prophet/engine-analog-rev2",
+]
+perf-rpi3 = [
+	"synth-prophet/wide-1",
+	"synth-prophet/filter-ota-cascade",
+	"synth-prophet/filter-oversampling",
+	"synth-prophet/profiling",
+	"synth-prophet/fast-math",
+	"synth-prophet/engine-analog-rev2",
 ]
 perf-opizero2w = [
-	"synth-core/wide-4",
-	"synth-core/filter-gain-limited",
-	"synth-core/profiling",
-	"synth-core/osc-blep",
+	"synth-prophet/wide-4",
+	"synth-prophet/filter-ota-lite",
+	"synth-prophet/filter-oversampling",
+	"synth-prophet/profiling",
+	"synth-prophet/engine-analog-rev2",
 ]
 perf-rpi4 = [
-	"synth-core/wide-4",
-	"synth-core/filter-all",
-	"synth-core/serde",
-	"synth-core/profiling",
-	"synth-core/osc-blep",
+	"synth-prophet/wide-4",
+	"synth-prophet/filter-all",
+	"synth-prophet/serde",
+	"synth-prophet/profiling",
+	"synth-prophet/engine-analog-rev2",
 ]
 
 [dependencies]
 alsa = { workspace = true }
 libc = { workspace = true }
 synth-core = { workspace = true }
+synth-prophet = { workspace = true }
 wmidi = { workspace = true }

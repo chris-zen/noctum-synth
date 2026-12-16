@@ -1,0 +1,4 @@
+[INFO ] benchmark rate-adapter dsp_hz=24000 block_avg=1466 block_max=1604 per_output_frame=45 budget_permille=4
+[INFO ] benchmark rate-adapter dsp_hz=32000 block_avg=5463 block_max=5814 per_output_frame=170 budget_permille=17
+[INFO ] benchmark rate-adapter dsp_hz=36000 block_avg=5504 block_max=5886 per_output_frame=172 budget_permille=17
+[INFO ] benchmark rate-adapter dsp_hz=48000 block_avg=293 block_max=439 per_output_frame=9 budget_permille=0

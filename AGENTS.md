@@ -4,25 +4,34 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 
 | Path | Role |
 | --- | --- |
-| [`synth-core/`](synth-core/) | `#![no_std]` DSP library |
-| [`synth-app/`](synth-app/) | Desktop harness |
-| [`synth-tools/`](synth-tools/) | Host-only binaries |
-| [`synth-capture/`](synth-capture/) | Host MIDI/audio capture + extraction |
-| [`hardware/daisy/firmware/`](hardware/daisy/firmware/) | Micro firmware |
-| [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy/) | Daisy BSP |
-| [`hardware/rpi/`](hardware/rpi/) | Pi Buildroot images + `noctum` firmware |
-| [`hardware/orange-pi/`](hardware/orange-pi/) | Orange Pi Buildroot images (shares `hardware/rpi/` tooling) |
+| [`synth-core/`](synth-core) | `#![no_std]` DSP library: generic parts only; names no instrument |
+| [`synth-placement/`](synth-placement) | `#[audio_rate]` / `#[control_rate]`: which code goes in fast memory |
+| [`synth-prophet/`](synth-prophet) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2), [`prophet_08`](synth-prophet/src/prophet_08), [`program`](synth-prophet/src/program.rs) |
+| [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
+| [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
+| [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
+| [`synth-tools/`](synth-tools) | Host-only binaries |
+| [`synth-capture/`](synth-capture) | Host MIDI/audio capture + extraction |
+| [`synth-research/`](synth-research) | Oscillator experiments and reference models |
+| [`hardware/daisy/firmware/`](hardware/daisy/firmware) | Micro firmware, including the front panel UI ([`src/ui`](hardware/daisy/firmware/src/ui)) |
+| [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy) | Daisy BSP |
+| [`hardware/rpi/`](hardware/rpi) | Pi Buildroot images + `noctum` firmware |
+| [`hardware/orange-pi/`](hardware/orange-pi) | Orange Pi Buildroot images (shares `hardware/rpi/` tooling) |
 
-Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules/) (do not restate here).
+Authoritative Cursor rules: [`.cursor/rules/`](.cursor/rules) (do not restate here).
 
-`synth-core` stays `no_std`. Host tooling → `synth-tools` only.
+Dependency direction and "which crate do I change": [`docs/src/sdk/workspace.md`](docs/src/sdk/workspace.md).
+
+`synth-core` and `synth-prophet` stay `no_std`. Host tooling → `synth-tools` only, except helpers that need the Daisy firmware workspace → [`hardware/daisy/firmware/tools-host`](hardware/daisy/firmware/tools-host).
+
+`synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/adding-an-instrument.md`](docs/src/sdk/adding-an-instrument.md).
 
 ## Commands & docs
 
 - Before measuring or comparing DSP performance, read [the performance measurement guide](hardware/daisy/firmware/PERFORMANCE.md): timing scopes, feature flags, counter ownership, and production versus profiling builds.
 - Harness, workspace tests (`RUST_MIN_STACK`), tooling entrypoints: [`README.md` § Development](README.md#development), [`README.md` § Running](README.md#running-the-development-harness)
 - Oscillator characterisation (capture → extract → measured bank): [`synth-capture/docs/characterise-a-synth.md`](synth-capture/docs/characterise-a-synth.md)
-- Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks)
+- Core tests / `test-matrix`: [`synth-core/README.md` § Tests](synth-core/README.md#tests-and-benchmarks); instrument tests (`RUST_MIN_STACK`) and matrix: [`synth-prophet/README.md` § Tests](synth-prophet/README.md#tests-and-benchmarks)
 - Tool catalog & per-bin CLI: [`synth-tools/README.md`](synth-tools/README.md)
-- Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts/)
-- mdBook: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs/)
+- Analog-osc research Python: [`plans/analog-osc/research/scripts/`](plans/analog-osc/research/scripts)
+- mdBook: [`README.md` § Documentation](README.md#documentation) → [`docs/`](docs)

@@ -6,6 +6,9 @@ DEFMT_LOG = "info"
 
 [target.thumbv7em-none-eabihf]
 runner = "probe-rs run --chip STM32H750IB"
+# flip-link puts the stack below static RAM, so an overflow faults at once
+# instead of overwriting `.bss` (`cargo install flip-link`).
+linker = "flip-link"
 rustflags = [
     # `thumbv7em-none-eabihf` selects the hard-float EABI and FPv5-D16;
     # target-cpu enables Cortex-M7 scheduling and instruction selection.

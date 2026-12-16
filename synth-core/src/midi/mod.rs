@@ -1,7 +1,3 @@
-//! MIDI clock, program import, and instrument SysEx codecs.
+//! MIDI clock follower, shared by instruments that sync to an external clock.
 
 pub mod clock;
-pub mod p08;
-pub mod program;
-pub mod prophet;
-pub mod rev2;

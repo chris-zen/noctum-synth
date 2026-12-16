@@ -2,7 +2,7 @@
 set -euo pipefail
 
 BINARIES_DIR="${1:?BINARIES_DIR required}"
-PLATFORM="${2:-zero}"
+PLATFORM="${2:-zero2}"
 ENV="${3:-dev}"
 
 BOARD_COMMON="$(cd "$(dirname "$0")" && pwd)"

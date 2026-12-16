@@ -3,11 +3,11 @@
 use crate::{
     dsp::filter::{
         BankModel, FilterBankFrame, FilterFrame, MAX_CUTOFF_HZ, MIN_CUTOFF_HZ,
-        SELF_OSC_RESONANCE_START, coefficient_cache::CoefficientCache,
+        SELF_OSC_RESONANCE_START, coefficient_cache::CoefficientCache, resampler::Resampler,
     },
     math::{
         F32, WideF32,
-        vector::{F32Rows, VMask, Vectorised, unrolled},
+        vector::{F32Rows, Vectorised, unrolled},
     },
 };
 
@@ -18,16 +18,18 @@ const FOUR_POLE_FIRST_DAMPING: f32 = 1.847_759_1;
 const FOUR_POLE_SECOND_DAMPING: f32 = 0.765_366_85;
 const TWO_POLE_MAX_FEEDBACK: f32 = 1.5;
 const FOUR_POLE_MAX_LINEAR_FEEDBACK: f32 = 1.25;
-const FOUR_POLE_SELF_OSC_START_FEEDBACK: f32 = 1.42;
-const FOUR_POLE_SELF_OSC_MAX_FEEDBACK: f32 = 2.4;
-const SELF_OSC_LIMITER_DRIVE: f32 = 2.1;
-const SELF_OSC_OUTPUT_MAKEUP: f32 = 0.765;
+/// Feedback of the nonlinear region. These are the ladder models' 4.05 and 5.25
+/// scaled to this loop, which oscillates at a feedback of sqrt(2) instead of 4,
+/// so the oscillation builds up over the same part of the resonance range.
+const FOUR_POLE_SELF_OSC_START_FEEDBACK: f32 = 1.432;
+const FOUR_POLE_SELF_OSC_MAX_FEEDBACK: f32 = 1.856;
+const SELF_OSC_LIMITER_DRIVE: f32 = 1.6;
+const SELF_OSC_OUTPUT_MAKEUP: f32 = 0.92;
 const SELF_OSC_PITCH_TUNING_CENTS: f32 = 51.0;
 const SELF_OSC_EXCITATION: f32 = 1.0e-7;
 const NONLINEAR_STATE_LIMIT: f32 = 8.0;
 const RATIONAL_TANH_INPUT_LIMIT: f32 = 3.2;
 const NONLINEAR_NEWTON_STEPS: usize = 2;
-const OVERSAMPLE_DECIMATOR_POLES: usize = 2;
 
 #[derive(Clone, Copy, Default)]
 struct SectionCoefficients<const N: usize> {
@@ -89,7 +91,7 @@ pub(super) struct CascadedTptSvf<const N: usize> {
     static_coefficient_cache: [StaticCoefficientCache; N],
     coefficient_cache: [CoefficientCache<Coefficients<1>>; N],
     section: [SvfState<N>; 2],
-    oversample_decimator_z: [VecF32<N>; OVERSAMPLE_DECIMATOR_POLES],
+    resampler: Resampler<N>,
     excitation_seed: F32Rows<u32, N>,
 }
 
@@ -100,7 +102,7 @@ impl<const N: usize> Default for CascadedTptSvf<N> {
             static_coefficient_cache: [StaticCoefficientCache::default(); N],
             coefficient_cache: [CoefficientCache::default(); N],
             section: [SvfState::default(); 2],
-            oversample_decimator_z: [VecF32::ZERO; OVERSAMPLE_DECIMATOR_POLES],
+            resampler: Resampler::default(),
             // The seeds follow the lane in its register, as they always did.
             excitation_seed: F32Rows::from_fn(|element| {
                 let lane = element - element / WideF32::LANES * WideF32::LANES;
@@ -121,13 +123,11 @@ impl<const N: usize> CascadedTptSvf<N> {
             state.integrator_1 = state.integrator_1.replace_lane(lane, 0.0);
             state.integrator_2 = state.integrator_2.replace_lane(lane, 0.0);
         }
-        for state in &mut self.oversample_decimator_z {
-            *state = state.replace_lane(lane, 0.0);
-        }
+        self.resampler.reset_lane(lane);
     }
 
     fn clear_oversampling_state(&mut self) {
-        self.oversample_decimator_z = [VecF32::ZERO; OVERSAMPLE_DECIMATOR_POLES];
+        self.resampler.reset();
     }
 
     fn process(&mut self, frame: &FilterBankFrame<N>) -> VecF32<N> {
@@ -141,12 +141,13 @@ impl<const N: usize> CascadedTptSvf<N> {
 
         let oversampled_rate = frame.sample_rate * factor as f32;
         let coefficients = self.coefficients(frame, oversampled_rate);
-        let mut output = VecF32::ZERO;
-        for _ in 0..factor {
-            output = self.process_subsample(frame, coefficients);
-            output = self.decimate(output, frame.sample_rate, oversampled_rate);
+        let inputs = self.resampler.upsample(frame.input, factor);
+        let mut outputs = [VecF32::ZERO; 4];
+        for (output, input) in outputs.iter_mut().zip(inputs).take(factor) {
+            let subsample = FilterBankFrame { input, ..*frame };
+            *output = self.process_subsample(&subsample, coefficients);
         }
-        output
+        self.resampler.downsample(outputs, factor)
     }
 
     fn process_subsample(
@@ -241,32 +242,6 @@ impl<const N: usize> CascadedTptSvf<N> {
             let normalized = ((seed >> 8) as f32) * (1.0 / 16_777_216.0);
             (normalized * 2.0 - 1.0) * gains.lane(element)
         })
-    }
-
-    fn decimate(
-        &mut self,
-        output: VecF32<N>,
-        sample_rate: f32,
-        oversampled_rate: f32,
-    ) -> VecF32<N> {
-        let primed = VMask::<WideF32, N>::from_fn(|element| {
-            self.oversample_decimator_z[0].lane(element) == 0.0
-                && self.oversample_decimator_z[1].lane(element) == 0.0
-        });
-        for state in &mut self.oversample_decimator_z {
-            *state = VecF32::select(primed, output, *state);
-        }
-
-        let cutoff = sample_rate * 0.45;
-        let raw = F32(core::f32::consts::PI * cutoff / oversampled_rate)
-            .tan()
-            .as_f32();
-        let g = VecF32::splat(raw / (1.0 + raw));
-        let mut filtered = output;
-        for state in &mut self.oversample_decimator_z {
-            filtered = tpt_one_pole(filtered, state, g);
-        }
-        filtered
     }
 
     /// The coefficients of every register, each from its own controls and cache.
@@ -452,11 +427,10 @@ fn self_oscillation_amount<const N: usize>(resonance_control: VecF32<N>) -> VecF
 
 fn self_oscillation_feedback<const N: usize>(linear: VecF32<N>, amount: VecF32<N>) -> VecF32<N> {
     let shape = smoothstep(amount);
-    let transition = shape * shape;
     let target = VecF32::splat(FOUR_POLE_SELF_OSC_START_FEEDBACK)
         + shape
             * VecF32::splat(FOUR_POLE_SELF_OSC_MAX_FEEDBACK - FOUR_POLE_SELF_OSC_START_FEEDBACK);
-    linear + (target - linear) * transition
+    linear + (target - linear) * shape
 }
 
 fn self_oscillation_output_makeup<const N: usize>(amount: VecF32<N>) -> VecF32<N> {
@@ -499,17 +473,6 @@ fn clamp_nonlinear_state<const N: usize>(value: VecF32<N>) -> VecF32<N> {
         VecF32::splat(-NONLINEAR_STATE_LIMIT),
         VecF32::splat(NONLINEAR_STATE_LIMIT),
     )
-}
-
-fn tpt_one_pole<const N: usize>(
-    input: VecF32<N>,
-    state: &mut VecF32<N>,
-    g: VecF32<N>,
-) -> VecF32<N> {
-    let v = (input - *state) * g;
-    let output = v + *state;
-    *state = output + v;
-    output
 }
 
 #[cfg(test)]
@@ -800,13 +763,6 @@ mod tests {
     #[test]
     fn cascaded_tpt_svf_self_oscillation_is_tuned_and_harmonically_bounded() {
         for cutoff in [110.0, 220.0, 440.0, 880.0, 1760.0] {
-            let baseline = tail(
-                FilterType::DistributedNewtonTpt,
-                cutoff,
-                1.0,
-                FilterOversampling::Off,
-                true,
-            );
             let candidate = tail(
                 FilterType::CascadedTptSvf,
                 cutoff,
@@ -814,19 +770,18 @@ mod tests {
                 FilterOversampling::Off,
                 true,
             );
-            let baseline = &baseline[24_000..];
             let candidate = &candidate[24_000..];
-            let baseline_rms = rms(baseline);
             let candidate_rms = rms(candidate);
-            let baseline_pitch = pitch(baseline);
             let candidate_pitch = pitch(candidate);
+            // The level and pitch this model was tuned to: its pitch trim
+            // leaves the oscillation 3% above the cutoff.
             assert!(
-                (candidate_rms / baseline_rms - 1.0).abs() < 0.08,
-                "cutoff={cutoff} baseline={baseline_rms} candidate={candidate_rms}"
+                (candidate_rms / 0.478 - 1.0).abs() < 0.08,
+                "cutoff={cutoff} rms={candidate_rms}"
             );
             assert!(
-                (candidate_pitch / baseline_pitch - 1.0).abs() < 0.02,
-                "cutoff={cutoff} baseline={baseline_pitch} candidate={candidate_pitch}"
+                (candidate_pitch / (cutoff * 1.03) - 1.0).abs() < 0.02,
+                "cutoff={cutoff} pitch={candidate_pitch}"
             );
             for harmonic in 2..=5 {
                 let amplitude = projected_amplitude(candidate, candidate_pitch * harmonic as f32);
@@ -893,6 +848,26 @@ mod tests {
                     .all(|sample| sample.is_finite() && sample.abs() < 1.0)
             );
         }
+    }
+
+    #[test]
+    fn loop_gain_crosses_the_oscillation_threshold_at_the_ladder_rate() {
+        // Gain relative to the threshold of this loop, over the resonance knob.
+        let gain = |resonance: f32| {
+            let control = VecF32::<1>::splat(resonance);
+            let linear = VecF32::splat(resonance.powf(1.75) * FOUR_POLE_MAX_LINEAR_FEEDBACK);
+            self_oscillation_feedback(linear, self_oscillation_amount(control)).lane(0)
+                / core::f32::consts::SQRT_2
+        };
+        let onset = (0..1_000)
+            .map(|step| 0.71 + 0.29 * step as f32 / 1_000.0)
+            .find(|&resonance| gain(resonance) >= 1.0)
+            .unwrap();
+        let slope = (gain(onset + 0.005) - gain(onset - 0.005)) / 0.01;
+        assert!((0.86..0.90).contains(&onset), "onset={onset}");
+        // The ladder models cross at about 3.8 per unit of resonance.
+        assert!((3.0..4.5).contains(&slope), "slope={slope}");
+        assert!((1.28..1.34).contains(&gain(1.0)), "gain={}", gain(1.0));
     }
 
     #[test]
@@ -990,7 +965,8 @@ mod tests {
         }
     }
 
-    #[cfg(not(feature = "wide-1"))]
+    // Uses the third lane.
+    #[cfg(not(any(feature = "wide-1", feature = "wide-2")))]
     #[test]
     fn cascaded_tpt_svf_reset_key_tracking_and_lanes_are_independent() {
         let make = || {

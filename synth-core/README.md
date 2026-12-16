@@ -1,55 +1,72 @@
 # synth-core
 
-Portable, `no_std` virtual-analog synthesis library for Rust.
+Portable, `no_std` building blocks for virtual-analog synthesizers in Rust.
+*Layer: sound parts. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ## Overview
 
-`synth-core` contains the full sound engine: band-limited oscillators, ladder
-filter, envelopes, LFOs, and 16-voice voice management.
+`synth-core` holds the parts any synthesizer could use: maths, DSP (oscillators,
+filters, envelopes, LFOs), effects, an arpeggiator, a step clock and the voice
+layout. It names no instrument. Instruments are crates of their own that depend
+on it; [`synth-prophet`](../synth-prophet) holds the Prophet Rev2 and the Prophet '08 program importer. Because Cargo does not allow a
+dependency cycle, `synth-core` cannot name an instrument: the compiler enforces
+the rule.
 
 The underlying algorithms are based on *Designing Software Synthesizer Plugins
-in C++* by Will C. Pirkle (BLEP/polyBLEP oscillators, ladder filter, envelope
-curves, noise generation, and related techniques). They have been adapted to
-match the Prophet Rev2 voice architecture and reimplemented in Rust with
-SIMD (`wide`), so each [`VoiceBlock`](src/voice/) renders `VOICES_PER_BLOCK`
-notes (eight by default; four or one with the `voice-block-4` and
-`voice-block-1` features) per sample step. The block size does not depend on the
-SIMD width: a block holds as many registers as it needs
-(`Vectorised<WideF32, BLOCK_REGISTERS>`).
+in C++* by Will C. Pirkle (BLEP/polyBLEP oscillators, filters, envelope
+curves, noise generation, and related techniques). They were first tuned
+against the Prophet Rev2 and are reimplemented in Rust with
+SIMD (`wide`), so a voice block renders `VOICES_PER_BLOCK` notes (eight by
+default; four or one with the `voice-block-4` and `voice-block-1` features) per
+sample step. The block size does not depend on the SIMD width: a block holds as
+many registers as it needs (`Vectorised<WideF32, BLOCK_REGISTERS>`).
 
-The public entry point for hosts is [`SynthEngine`](src/engine.rs). Parameter
-and performance changes arrive as [`ControlMessage`](src/lib.rs) values; patch
-layout and defaults live under [`patch`](src/patch.rs).
+The mdBook page [Shared Parts](../docs/src/sdk/shared-parts.md)
+lists what is not shared yet; [Adding an Instrument](../docs/src/sdk/adding-an-instrument.md)
+says what adding an instrument involves.
 
-## Modules
+## Parts
 
-| Module | Purpose |
-|--------|---------|
-| [`engine`](src/engine.rs) | Top-level render loop and master volume |
-| [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` |
-| [`voice`](src/voice/) | Layer engine (polyphony, stealing) and per-block signal chain |
-| [`dsp`](src/dsp/) | Generic DSP (oscillators, filter, envelopes, LFOs) |
-| [`math::vector`](src/math/vector/) | Logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width |
-| [`patch`](src/patch.rs) | Parameter structs and LFO destinations |
-| [`param_spec`](src/param_spec.rs) | Parameter registry: key, group, range, unit or choices, description |
-| [`sequencer`](src/sequencer/) | Polyphonic and gated sequencers |
-| [`midi`](src/midi/) | Prophet Rev2 and Prophet '08 MIDI and SysEx codecs |
-| [`noise`](src/dsp/noise.rs) | White (and internal pink) noise |
-| [`tuning`](src/tuning.rs) | MIDI note → Hz conversion |
+| Module | Offers | Needs |
+|--------|--------|-------|
+| [`math`](src/math) | Scalar and SIMD maths. [`math::vector`](src/math/vector) gives logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width | nothing |
+| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter, and effect blocks ([`dsp::effects`](src/dsp/effects): feedback and swept delays, phaser, [reverbs](src/dsp/effects/reverb/mod.rs) (Schroeder, feedback delay network, plate, hall, spring, convolution), ring modulator, saturator, high-pass) that take their settings in samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
+| [`arp`](src/arp.rs) | Arpeggiator; owns `ArpMode`, `ArpSustainMode`, `ArpParams` | `pressed_keys`, `step_clock`, `tempo` |
+| [`pressed_keys`](src/pressed_keys.rs) | Held keys in press order; owns `KeyMode` | nothing |
+| [`tempo`](src/tempo.rs) | `ClockDivision`, `DEFAULT_TEMPO_BPM` | nothing |
+| [`step_clock`](src/step_clock.rs) | Step clock for the arpeggiator and sequencers | `tempo` |
+| [`voice`](src/voice) | Voice-block size (`VOICES_PER_BLOCK`, `VoicesVecF32`) and per-voice note, gate and fade state | `math`, `dsp` |
+| [`midi::clock`](src/midi/clock.rs) | MIDI clock follower and clock modes | nothing |
+| [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` | nothing |
+| [`profiling`](src/profiling.rs) | `RenderContext`, render stages, profiling hooks | `control_clock` |
+| [`tuning`](src/tuning.rs) | MIDI note → Hz conversion | `math` |
+| [`fixed_index_list`](src/fixed_index_list.rs) | Fixed-capacity index list | nothing |
+| [`rate_adapter`](src/rate_adapter.rs) | Full-rate or half-rate rendering | `dsp` |
+
+## Cargo features
+
+The build shapes are chosen through features: `wide-1` to `wide-4` or `wide-8`
+(exactly one; `wide-2` and `wide-3` need `fast-math`), `voice-block-1` to
+`voice-block-4`, `voice-packs-*`, the `filter-*` models,
+the `reverb-*` algorithms of `SelectableReverb`, `fast-math`, `downsampling`, `oscillator-polyblep`, `serde` and `profiling`.
+`measured-oscillator` compiles the measured oscillator banks in `dsp`. Which
+source engines an instrument compiles is that instrument's own choice; see
+[`synth-prophet`](../synth-prophet/README.md#cargo-features).
 
 ## Oscillator implementations
 
-Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator/),
-including analog and sub oscillators, BLEP helpers, and wavetable playback.
+Reusable oscillator DSP lives in [`dsp::oscillator`](src/dsp/oscillator),
+including analog and sub oscillators, BLEP helpers, and measured-bank playback.
 Common types remain re-exported from `dsp`.
 
-The live oscillator section (`voice/oscillators.rs`) shares pitch, glide, sync,
-sub, noise, and mixing between two sources:
-
-- `osc-blep` (default): the concrete `dsp::AnalogOscillator`, with selectable
-  table BLEP and PolyBLEP methods.
-- `osc-wavetable`: measured, pitch-conditioned banks through `wavetable`
-  and `wavetable_bank`. This source retains a procedural fallback.
+The oscillators `dsp::AnalogOscillator` (with selectable table BLEP and
+PolyBLEP methods; `dsp::DEFAULT_BANDLIMITING_METHOD` follows the
+`oscillator-polyblep` feature) and `dsp::MeasuredOscillator` (measured,
+pitch-conditioned banks from `dsp::oscillator::measured`, with a procedural
+fallback; behind `measured-oscillator`) are the production oscillators. A
+source engine is everything that produces a voice's signal before the filter;
+the Rev2's is in
+[`synth-prophet`](../synth-prophet/src/rev2/voice/source/mod.rs).
 
 Oscillator experiments, fitted experimental profiles, the ideal wavetable
 reference, comparison metrics, and the model registry live in
@@ -59,7 +76,7 @@ Core exposes only production DSP and its normal public source APIs.
 
 ### Oscillator control and audio contract
 
-The production waveform sources and oscillator section keep requested settings,
+The production oscillators and the instruments' engines keep requested settings,
 applied settings, and audio state together. Their contract is:
 
 1. Parameter setters modify module-local `RequestedParams` and mark the affected
@@ -69,7 +86,7 @@ applied settings, and audio state together. Their contract is:
 3. `render_audio(...)` advances audio state using applied parameters.
 
 Parameter edits take effect on the next explicit control update. Effective pitch
-and wavetable support diagnostics report applied state. Phase resets and hard
+and measured support diagnostics report applied state. Phase resets and hard
 sync remain immediate events operating on that state.
 
 ```rust
@@ -99,44 +116,32 @@ had maximum differences below `6.79e-6`.
 ## Example
 
 ```rust
-use synth_core::{ParamId, SynthEngine};
+use synth_core::{dsp::AnalogOscillator, math::WideF32};
 
-let sample_rate = 44_100.0;
-let mut engine = SynthEngine::new(sample_rate);
-
-engine.set_param(ParamId::FilterCutoff, 4_000.0); // Hz
-engine.note_on(57, 0.9);
-
-let mut interleaved = [0.0f32; 1024];
-engine.process_interleaved(&mut interleaved, 2);
+let mut oscillator = AnalogOscillator::new(48_000.0);
+let mut context = synth_core::create_render_context!();
+oscillator.set_frequency(WideF32::splat(440.0));
+oscillator.update_control(&mut context);
+let sample = oscillator.render_audio(&mut context).output;
 ```
+
+For a whole instrument see the quick start in
+[`synth-prophet`](../synth-prophet/README.md#quick-start).
 
 ## Tests and benchmarks
 
-Some integration tests (notably `engine_tests`) construct a large
-`SynthEngine` on the stack. Raise the Rust thread stack with
-`RUST_MIN_STACK` (at least 16 MiB) or those tests abort with a stack overflow:
-
 ```bash
-RUST_MIN_STACK=16777216 cargo test -p synth-core
-RUST_MIN_STACK=16777216 cargo test -p synth-core --tests
+cargo test -p synth-core
 make -C synth-core test-matrix
-cargo run --release -p synth-tools --bin voice_block_perf
 cargo run --release -p synth-tools --bin filter_perf
 ```
 
-Official Sequential factory-bank regressions are opt-in integration tests.
-They need the gitignored factory `.syx` archives on disk and:
+The `synth-core` Makefile runs a curated feature matrix (widths × math
+backends, plus Daisy-like smoke configs) via `make -C synth-core test-matrix`.
+The instrument tests, which need `RUST_MIN_STACK` of at least 16 MiB, are in
+[`synth-prophet`](../synth-prophet/README.md#tests-and-benchmarks).
 
-```bash
-RUST_MIN_STACK=16777216 cargo test -p synth-core --features official-sysex-fixtures --test official_sysex_fixtures
-```
-
-The `synth-core` Makefile sets `RUST_MIN_STACK` and runs a curated feature
-matrix (widths × math backends, plus Daisy-like smoke configs) via
-`make -C synth-core test-matrix`.
-
-The [`math::vector`](src/math/vector/) tests run in every matrix entry
+The [`math::vector`](src/math/vector) tests run in every matrix entry
 (`cargo test -p synth-core --lib math::vector`). Its `compile_fail` doctests, which
 check that invalid logical sizes are rejected at compile time, run only under
 `cargo test -p synth-core --doc` or `cargo test --workspace`; the matrix uses

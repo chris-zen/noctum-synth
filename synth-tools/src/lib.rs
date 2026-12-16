@@ -1,6 +1,6 @@
+pub mod measured_bank;
 pub mod midi_io;
 pub mod rev2_banks;
 pub mod rev2_retrieve;
 pub mod rev2_syx_compare;
 pub mod sysex;
-pub mod wavetable_bank;

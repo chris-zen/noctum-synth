@@ -2,7 +2,7 @@
 
 #[cfg(feature = "audio-profiling")]
 use synth_core::RenderStage;
-use synth_core::{ModRoute, ModulationParam, ParamId};
+use synth_prophet::rev2::{ModRoute, ModulationParam, ParamId};
 
 #[derive(Clone, Copy)]
 #[cfg_attr(
@@ -176,7 +176,7 @@ mod enabled {
     use embassy_sync::channel::Channel;
     #[cfg(feature = "audio-profiling")]
     use synth_core::RenderStage;
-    use synth_core::{ModRoute, ModulationParam};
+    use synth_prophet::rev2::{ModRoute, ModulationParam};
 
     use crate::diagnostics::Event;
 
@@ -323,7 +323,11 @@ mod enabled {
         loop {
             match receive().await {
                 Event::AudioStarted => {
-                    defmt::info!("running four-voice synth engine at 48 kHz")
+                    defmt::info!(
+                        "running {}-voice synth engine at 48 kHz, control divisor {}",
+                        synth_core::VOICES_PER_BLOCK * crate::model::VOICE_PACKS,
+                        crate::model::CONTROL_DIVISOR
+                    )
                 }
                 Event::AudioUnavailable { reason } => {
                     defmt::error!("DAC audio unavailable: {=str}", reason)

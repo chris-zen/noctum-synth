@@ -4,7 +4,7 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use heapless::Deque;
 
-use synth_core::{ControlMessage, LayerTarget, SequenceUpdate};
+use synth_prophet::rev2::{ControlMessage, LayerTarget, SequenceUpdate};
 
 // Keep this small so the bounded in-place scan spends negligible time in its
 // critical section even under an NRPN flood.
@@ -55,12 +55,20 @@ impl ControlQueue {
                 .ok_or(embassy_sync::channel::TryReceiveError::Empty)
         })
     }
+    /// Free queue slots, for producers that wait instead of overflowing.
+    pub fn free(&self) -> usize {
+        self.queue
+            .lock(|queue| CONTROL_QUEUE_CAPACITY - queue.borrow().len())
+    }
 }
 
 fn uses_edit_target(command: &ControlMessage) -> bool {
     matches!(
         command,
         ControlMessage::SetParam {
+            target: LayerTarget::Edit,
+            ..
+        } | ControlMessage::SetModulation {
             target: LayerTarget::Edit,
             ..
         } | ControlMessage::SetModulationParam {
@@ -79,6 +87,15 @@ fn replacement_preserves_edit_order(
     incoming: &ControlMessage,
 ) -> bool {
     let later = queue.iter().skip(existing_index + 1);
+    // A field must not move ahead of a write of its whole route, which would
+    // then undo it.
+    if let ControlMessage::SetModulationParam { route, .. } = incoming
+        && queue.iter().skip(existing_index + 1).any(|command| {
+            matches!(command, ControlMessage::SetModulation { route: whole, .. } if whole == route)
+        })
+    {
+        return false;
+    }
     if uses_edit_target(incoming) {
         !later
             .into_iter()
@@ -165,7 +182,9 @@ fn replaceable_same_field(existing: &ControlMessage, incoming: &ControlMessage) 
 fn sequence_same_field(left: SequenceUpdate, right: SequenceUpdate) -> bool {
     match (left, right) {
         (SequenceUpdate::Type(_), SequenceUpdate::Type(_))
-        | (SequenceUpdate::GatedMode(_), SequenceUpdate::GatedMode(_)) => true,
+        | (SequenceUpdate::GatedMode(_), SequenceUpdate::GatedMode(_))
+        | (SequenceUpdate::PolyLength(_), SequenceUpdate::PolyLength(_))
+        | (SequenceUpdate::GatedLength(_), SequenceUpdate::GatedLength(_)) => true,
         (
             SequenceUpdate::GatedDestination { track: left, .. },
             SequenceUpdate::GatedDestination { track: right, .. },
@@ -233,9 +252,9 @@ fn is_topology_control(command: &ControlMessage) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::{
-        ControlMessage, GatedStep, LayerId, LayerMode, LayerTarget, ModDestination, ModRoute,
-        ModSource, ModulationParam, ParamId, SequenceUpdate,
+    use synth_prophet::rev2::{
+        ControlMessage, FilterParam, GatedStep, LayerId, LayerMode, LayerTarget, ModDestination,
+        ModRoute, ModSource, ModulationParam, ParamId, SequenceUpdate,
     };
 
     use super::{CONTROL_QUEUE_CAPACITY, ControlQueue};
@@ -313,7 +332,10 @@ mod tests {
         let queue = ControlQueue::new();
         assert!(
             queue
-                .try_send(ControlMessage::edit_param(ParamId::FilterCutoff, 0.1))
+                .try_send(ControlMessage::edit_param(
+                    ParamId::Filter(FilterParam::Cutoff),
+                    0.1
+                ))
                 .is_ok()
         );
         assert!(
@@ -323,7 +345,10 @@ mod tests {
         );
         assert!(
             queue
-                .try_send(ControlMessage::edit_param(ParamId::FilterCutoff, 0.9))
+                .try_send(ControlMessage::edit_param(
+                    ParamId::Filter(FilterParam::Cutoff),
+                    0.9
+                ))
                 .is_ok()
         );
         assert!(
@@ -356,6 +381,65 @@ mod tests {
             queue.try_receive(),
             Ok(ControlMessage::SetEditLayer(LayerId::A))
         ));
+    }
+
+    #[test]
+    fn a_route_write_keeps_its_place_between_field_updates_and_layer_changes() {
+        let queue = ControlQueue::new();
+        let route = ModRoute::Free(0);
+        let amount = |amount| ControlMessage::SetModulationParam {
+            target: LayerTarget::Edit,
+            route,
+            parameter: ModulationParam::Amount(amount),
+        };
+        let clear = || ControlMessage::SetModulation {
+            target: LayerTarget::Edit,
+            route,
+            enabled: false,
+            source: ModSource::Off,
+            destination: ModDestination::Off,
+            amount: 0.0,
+        };
+        for command in [
+            amount(0.1),
+            clear(),
+            // Must not replace the first: the clear would undo it.
+            amount(0.2),
+            ControlMessage::SetEditLayer(LayerId::B),
+            ControlMessage::SetEditLayer(LayerId::A),
+        ] {
+            assert!(queue.try_send(command).is_ok());
+        }
+
+        let mut received = std::vec::Vec::new();
+        while let Ok(command) = queue.try_receive() {
+            received.push(command);
+        }
+        assert!(matches!(
+            received[..],
+            [
+                ControlMessage::SetModulationParam {
+                    parameter: ModulationParam::Amount(0.1),
+                    ..
+                },
+                ControlMessage::SetModulation { .. },
+                ControlMessage::SetModulationParam {
+                    parameter: ModulationParam::Amount(0.2),
+                    ..
+                },
+                ControlMessage::SetEditLayer(LayerId::A),
+            ]
+        ));
+
+        for command in [
+            ControlMessage::SetEditLayer(LayerId::B),
+            clear(),
+            // Must not replace the first: the clear is for layer B.
+            ControlMessage::SetEditLayer(LayerId::A),
+        ] {
+            assert!(queue.try_send(command).is_ok());
+        }
+        assert_eq!(queue.free(), CONTROL_QUEUE_CAPACITY - 3);
     }
 
     #[test]

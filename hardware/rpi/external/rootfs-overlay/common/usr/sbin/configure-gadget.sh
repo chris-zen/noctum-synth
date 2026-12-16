@@ -8,11 +8,11 @@ PRODUCT="Noctum Mini"
 MANUFACTURER="Noctum"
 MIDI_ID="NoctumMini"
 
-PLATFORM=zero
+PLATFORM=zero2
 if [ -f /etc/noctum-env ]; then
 	# shellcheck disable=SC1091
 	. /etc/noctum-env
-	PLATFORM="${NOCTUM_PLATFORM:-zero}"
+	PLATFORM="${NOCTUM_PLATFORM:-zero2}"
 fi
 
 case "${PLATFORM}" in

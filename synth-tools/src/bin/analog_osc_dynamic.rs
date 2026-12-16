@@ -1,4 +1,4 @@
-//! Compact dynamic characterization for the measured-wavetable candidate.
+//! Compact dynamic characterization for the measured oscillator candidate.
 
 use std::fs::{self, File};
 use std::hint::black_box;
@@ -8,9 +8,12 @@ use std::time::Instant;
 
 use serde::Serialize;
 use synth_core::{
-    BankId, GlideMode, MONOLOGUE_WAVETABLE_BANK_PROFILE, OscillatorEngineType, ParamId,
-    SynthEngineWithMemory, VOICE_PACKS,
-    dsp::{FilterType, Waveform, WavetableBank},
+    MONOLOGUE_MEASURED_PROFILE, MeasuredBankId, VOICE_PACKS,
+    dsp::{FilterType, MeasuredBank, Waveform},
+};
+use synth_prophet::rev2::{
+    EnvId, EnvParam, GlideMode, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
+    SynthEngineWithMemory, VoiceParam,
 };
 use synth_research::{
     OscillatorResearchModel, ResearchEvent, ResearchModelId, ResearchRegistry, ResearchRenderCase,
@@ -111,11 +114,11 @@ struct EngineResult {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output_root = parse_output_root()?;
     fs::create_dir_all(&output_root)?;
-    let bank = wavetable_bank()?;
+    let bank = measured_bank()?;
     let mut source_cases = Vec::new();
     for model in [
         ResearchModelId::Baseline,
-        ResearchModelId::WavetableMonologue,
+        ResearchModelId::MeasuredMonologue,
     ] {
         for scenario in Scenario::ALL {
             for sample_rate_hz in [48_000.0, 192_000.0] {
@@ -132,10 +135,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut engine_cases = Vec::new();
     for (model_id, engine_type) in [
-        ("baseline-v1", OscillatorEngineType::Blep),
+        ("baseline-v1", SourceEngineKind::AnalogRev2),
         (
             "korg-monologue-measured-wavetable-v1",
-            OscillatorEngineType::Wavetable,
+            SourceEngineKind::MeasuredRev2,
         ),
     ] {
         for profile in [
@@ -169,7 +172,7 @@ fn characterize_source(
     model_id: ResearchModelId,
     scenario: Scenario,
     sample_rate_hz: f32,
-    bank: WavetableBank,
+    bank: MeasuredBank,
     output_root: &Path,
 ) -> Result<SourceResult, Box<dyn std::error::Error>> {
     let sample_count = (SOURCE_SECONDS * sample_rate_hz) as usize;
@@ -177,8 +180,8 @@ fn characterize_source(
     let mut hashes = Vec::with_capacity(SOURCE_REPEATS);
     let mut retained = Vec::new();
     for repeat in 0..SOURCE_REPEATS {
-        let mut model = if model_id == ResearchModelId::WavetableMonologue {
-            ResearchRegistry::create_wavetable(sample_rate_hz, bank)
+        let mut model = if model_id == ResearchModelId::MeasuredMonologue {
+            ResearchRegistry::create_measured(sample_rate_hz, bank)
         } else {
             ResearchRegistry::create(model_id, sample_rate_hz, None)
         }
@@ -314,7 +317,7 @@ fn apply_event(
 
 fn characterize_engine(
     model_id: &'static str,
-    engine_type: OscillatorEngineType,
+    engine_type: SourceEngineKind,
     profile: &'static str,
 ) -> EngineResult {
     let sample_rate_hz = 48_000.0;
@@ -322,8 +325,8 @@ fn characterize_engine(
     let mut engine =
         SynthEngineWithMemory::<_, VOICE_PACKS>::new_with_effects_memory(sample_rate_hz, effects)
             .expect("valid effects memory layout");
-    engine.set_wavetable_bank(BankId::Monologue);
-    engine.set_oscillator_engine(engine_type);
+    engine.set_measured_bank(MeasuredBankId::Monologue);
+    engine.set_source_engine(engine_type);
     configure_engine(&mut engine, profile);
     let notes: &[u8] = if profile.starts_with("steady-four") {
         &[48, 55, 60, 64]
@@ -348,7 +351,7 @@ fn characterize_engine(
         if profile == "combined-one" {
             let time = block_index as f32 * ENGINE_BLOCK_FRAMES as f32 / sample_rate_hz;
             let shape = 0.475 + 0.475 * (std::f32::consts::TAU * 3.7 * time).sin();
-            engine.set_param(ParamId::Osc1ShapeMod, shape);
+            engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
             if block_index > 0 && block_index % 200 == 0 {
                 engine.note_off(current_note);
                 current_note = dynamic_notes[(block_index / 200) % dynamic_notes.len()];
@@ -388,29 +391,41 @@ fn characterize_engine(
 
 fn configure_engine(engine: &mut SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS>, profile: &str) {
     engine.set_filter_type(FilterType::PassThrough);
-    engine.set_param(ParamId::AmpEgAttack, 0.0);
-    engine.set_param(ParamId::AmpEgDecay, 0.0);
-    engine.set_param(ParamId::AmpEgSustain, 1.0);
-    engine.set_param(ParamId::AmpEgRelease, 0.0);
-    engine.set_param(ParamId::Osc1Enabled, 1.0);
-    engine.set_param(ParamId::Osc2Enabled, f32::from(profile == "combined-one"));
-    engine.set_param(ParamId::OscMix, 0.0);
-    engine.set_param(ParamId::Osc1Waveform, Waveform::Pulse.index() as f32);
-    engine.set_param(ParamId::Osc2Waveform, Waveform::Saw.index() as f32);
-    engine.set_param(ParamId::Osc1ShapeMod, 0.35);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Attack), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Decay), 0.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Sustain), 1.0);
+    engine.set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled),
+        f32::from(profile == "combined-one"),
+    );
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        Waveform::Pulse.index() as f32,
+    );
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        Waveform::Saw.index() as f32,
+    );
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.35);
     if profile == "steady-four-slop" {
-        engine.set_param(ParamId::OscSlop, 1.0);
+        engine.set_param(ParamId::rev2(Rev2Param::Slop), 1.0);
     }
     if profile == "combined-one" {
-        engine.set_param(ParamId::Osc1FineTune, 17.0);
-        engine.set_param(ParamId::Osc2FineTune, -13.0);
-        engine.set_param(ParamId::Osc2Frequency, 48.0);
-        engine.set_param(ParamId::HardSync, 1.0);
-        engine.set_param(ParamId::OscSlop, 1.0);
-        engine.set_param(ParamId::Osc1Glide, 0.35);
-        engine.set_param(ParamId::Osc2Glide, 0.35);
-        engine.set_param(ParamId::GlideMode, GlideMode::FixedTime.index() as f32);
-        engine.set_param(ParamId::GlideEnabled, 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::FineTune), 17.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::FineTune), -13.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch), 48.0);
+        engine.set_param(ParamId::rev2(Rev2Param::HardSync), 1.0);
+        engine.set_param(ParamId::rev2(Rev2Param::Slop), 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide), 0.35);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 0.35);
+        engine.set_param(
+            ParamId::Voice(VoiceParam::GlideMode),
+            GlideMode::FixedTime.index() as f32,
+        );
+        engine.set_param(ParamId::Voice(VoiceParam::GlideEnabled), 1.0);
     }
 }
 
@@ -459,7 +474,7 @@ fn write_float_wav(path: &Path, sample_rate_hz: u32, samples: &[f32]) -> std::io
     writer.flush()
 }
 
-fn wavetable_bank() -> Result<WavetableBank, Box<dyn std::error::Error>> {
+fn measured_bank() -> Result<MeasuredBank, Box<dyn std::error::Error>> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../target/analog-osc/banks/korg-monologue-measured-wavetable-v2.f32le");
     let bytes = fs::read(&path)?;
@@ -473,7 +488,7 @@ fn wavetable_bank() -> Result<WavetableBank, Box<dyn std::error::Error>> {
         .map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
         .collect::<Vec<_>>()
         .into_boxed_slice();
-    WavetableBank::new(Box::leak(samples), &MONOLOGUE_WAVETABLE_BANK_PROFILE)
+    MeasuredBank::new(Box::leak(samples), &MONOLOGUE_MEASURED_PROFILE)
         .map_err(|error| format!("invalid measured bank: {error:?}").into())
 }
 

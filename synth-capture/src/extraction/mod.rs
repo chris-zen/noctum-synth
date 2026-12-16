@@ -8,6 +8,7 @@ use crate::{
 };
 
 pub mod analysis;
+pub mod oscillation_line;
 pub mod oscillator_static_v1;
 pub mod protocol_suite_v1;
 pub mod tier_a_v1;

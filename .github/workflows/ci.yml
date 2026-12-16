@@ -59,6 +59,11 @@ jobs:
           RUST_MIN_STACK: "16777216"
         run: make -C synth-core test-matrix
 
+      - name: synth-prophet feature matrix
+        env:
+          RUST_MIN_STACK: "16777216"
+        run: make -C synth-prophet test-matrix
+
   deny:
     runs-on: ubuntu-24.04
     steps:

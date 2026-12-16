@@ -8,12 +8,18 @@ use crate::math::F32;
 const WIDE_LANES: usize = 8;
 #[cfg(feature = "wide-4")]
 const WIDE_LANES: usize = 4;
+#[cfg(feature = "wide-3")]
+const WIDE_LANES: usize = 3;
+#[cfg(feature = "wide-2")]
+const WIDE_LANES: usize = 2;
 #[cfg(feature = "wide-1")]
 const WIDE_LANES: usize = 1;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[cfg_attr(feature = "wide-8", repr(C, align(32)))]
 #[cfg_attr(feature = "wide-4", repr(C, align(16)))]
+#[cfg_attr(feature = "wide-3", repr(C, align(4)))]
+#[cfg_attr(feature = "wide-2", repr(C, align(8)))]
 #[cfg_attr(feature = "wide-1", repr(C, align(4)))]
 pub struct WideF32([f32; WIDE_LANES]);
 
@@ -253,6 +259,8 @@ impl BitAnd for WideF32 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "wide-8", repr(C, align(32)))]
 #[cfg_attr(feature = "wide-4", repr(C, align(16)))]
+#[cfg_attr(feature = "wide-3", repr(C, align(4)))]
+#[cfg_attr(feature = "wide-2", repr(C, align(8)))]
 #[cfg_attr(feature = "wide-1", repr(C, align(4)))]
 pub(crate) struct WideI32([i32; WIDE_LANES]);
 
@@ -320,11 +328,21 @@ pub(crate) fn scalar_log2(value: f32) -> f32 {
 }
 
 #[inline]
+pub(crate) fn scalar_sin_cos(value: f32) -> (f32, f32) {
+    accurate_sin_cos(value)
+}
+
+#[inline]
 pub(crate) fn scalar_ln(value: f32) -> f32 {
     accurate_ln(value)
 }
 
 fn accurate_tan(value: f32) -> f32 {
+    let (sin, cos) = accurate_sin_cos(value);
+    sin / cos
+}
+
+fn accurate_sin_cos(value: f32) -> (f32, f32) {
     const DP1: f32 = 0.785_156_25 * 2.0;
     const DP2: f32 = 2.418_756_5e-4 * 2.0;
     const DP3: f32 = 3.774_895e-8 * 2.0;
@@ -337,13 +355,14 @@ fn accurate_tan(value: f32) -> f32 {
     const TWO_OVER_PI: f32 = 2.0 / core::f32::consts::PI;
 
     if !value.is_finite() {
-        return f32::NAN;
+        return (f32::NAN, f32::NAN);
     }
 
     let absolute = value.abs();
-    let quadrant = ::micromath::F32Ext::round(absolute * TWO_OVER_PI) as i32;
+    let quadrant = F32(absolute * TWO_OVER_PI).round().0 as i32;
+    // Too large to reduce: report the angle zero.
     if quadrant > 0x0200_0000 {
-        return 0.0;
+        return (0.0, 1.0);
     }
 
     let y = quadrant as f32;
@@ -364,7 +383,7 @@ fn accurate_tan(value: f32) -> f32 {
     if value.is_sign_negative() {
         sin = -sin;
     }
-    sin / cos
+    (sin, cos)
 }
 
 fn accurate_exp2(value: f32) -> f32 {
@@ -378,7 +397,7 @@ fn accurate_exp2(value: f32) -> f32 {
         return 0.0;
     }
 
-    let rounded = ::micromath::F32Ext::round(value).min(127.0);
+    let rounded = F32(value).round().0.min(127.0);
     let exponent = rounded as i32;
     let fraction = (value - rounded) * core::f32::consts::LN_2;
     let mut polynomial = 1.0 / 5040.0;
@@ -448,13 +467,23 @@ mod tests {
 
     #[test]
     fn type_has_size_and_alignment() {
+        // Three lanes are aligned like one: the type has no padding.
+        let lanes = if WideF32::LANES.is_power_of_two() {
+            WideF32::LANES
+        } else {
+            1
+        };
         assert_eq!(
             core::mem::align_of::<WideF32>(),
-            WideF32::LANES * core::mem::size_of::<f32>()
+            lanes * core::mem::size_of::<f32>()
         );
         assert_eq!(
             core::mem::align_of::<WideI32>(),
-            WideF32::LANES * core::mem::size_of::<i32>()
+            lanes * core::mem::size_of::<i32>()
+        );
+        assert_eq!(
+            core::mem::size_of::<WideF32>(),
+            WideF32::LANES * core::mem::size_of::<f32>()
         );
     }
 

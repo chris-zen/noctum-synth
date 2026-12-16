@@ -11,8 +11,8 @@ use std::time::Instant;
 use rustfft::{FftPlanner, num_complex::Complex32};
 use serde::Serialize;
 use synth_core::{
-    MONOLOGUE_WAVETABLE_BANK_PROFILE, PROPHET5_WAVETABLE_BANK_PROFILE,
-    dsp::{Waveform, WavetableBank, WavetableProfile},
+    MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE,
+    dsp::{MeasuredBank, MeasuredProfile, Waveform},
 };
 use synth_research::{
     IdealWavetableBank, OscillatorResearchModel, ResearchComparisonMetrics, ResearchModelFamily,
@@ -262,9 +262,9 @@ fn render(
 ) -> Result<RenderOutput, Box<dyn std::error::Error>> {
     let mut model = if matches!(
         id,
-        ResearchModelId::WavetableMonologue | ResearchModelId::WavetableProphet5
+        ResearchModelId::MeasuredMonologue | ResearchModelId::MeasuredProphet5
     ) {
-        ResearchRegistry::create_wavetable(case.sample_rate_hz, wavetable_bank(id)?)
+        ResearchRegistry::create_measured(case.sample_rate_hz, measured_bank(id)?)
     } else {
         let bank = (id == ResearchModelId::Wavetable).then(reference_wavetable_bank);
         ResearchRegistry::create(id, case.sample_rate_hz, bank)
@@ -557,15 +557,15 @@ fn reference_wavetable_bank() -> IdealWavetableBank {
     })
 }
 
-fn wavetable_bank(id: ResearchModelId) -> Result<WavetableBank, Box<dyn std::error::Error>> {
-    let (file_name, profile): (&str, &'static WavetableProfile) = match id {
-        ResearchModelId::WavetableMonologue => (
+fn measured_bank(id: ResearchModelId) -> Result<MeasuredBank, Box<dyn std::error::Error>> {
+    let (file_name, profile): (&str, &'static MeasuredProfile) = match id {
+        ResearchModelId::MeasuredMonologue => (
             "korg-monologue-measured-wavetable-v2.f32le",
-            &MONOLOGUE_WAVETABLE_BANK_PROFILE,
+            &MONOLOGUE_MEASURED_PROFILE,
         ),
-        ResearchModelId::WavetableProphet5 => (
+        ResearchModelId::MeasuredProphet5 => (
             "prophet5-wavetable-bank-v2.f32le",
-            &PROPHET5_WAVETABLE_BANK_PROFILE,
+            &PROPHET5_MEASURED_PROFILE,
         ),
         _ => return Err("model does not use a wavetable bank".into()),
     };
@@ -587,7 +587,7 @@ fn wavetable_bank(id: ResearchModelId) -> Result<WavetableBank, Box<dyn std::err
             chunk.try_into().expect("four-byte chunk"),
         ));
     }
-    WavetableBank::new(Box::leak(samples.into_boxed_slice()), profile)
+    MeasuredBank::new(Box::leak(samples.into_boxed_slice()), profile)
         .map_err(|error| format!("invalid measured bank {}: {error:?}", path.display()).into())
 }
 

@@ -1,0 +1,25 @@
+filter=OtaLite source=AnalogFast programs=512 dsp_hz=36000 hold_s=1.0 release_s=0.5
+divisor=8 control_hz=4500 programs=512 residual_db median=-32.1 p90=-7.7 worst=5.7 (Kick 2 U)
+  worst: 5.7 dB  Kick 2 U
+  worst: 4.8 dB  Feedback Machine
+  worst: 4.6 dB  Cylliptical
+  worst: 4.6 dB  FM Bass
+  worst: 3.9 dB  Sparkeys
+divisor=16 control_hz=2250 programs=512 residual_db median=-26.5 p90=-2.6 worst=5.7 (Kick 2 U)
+  worst: 5.7 dB  Kick 2 U
+  worst: 5.3 dB  FM Bass
+  worst: 4.9 dB  RillyTrilly
+  worst: 4.6 dB  Sparkeys
+  worst: 3.7 dB  Toy Mallet
+divisor=32 control_hz=1125 programs=512 residual_db median=-21.6 p90=-0.3 worst=4.2 (Sparkeys)
+  worst: 4.2 dB  Sparkeys
+  worst: 4.2 dB  Whopping Bass
+  worst: 4.1 dB  Funkz Bass
+  worst: 4.0 dB  ClavioMello
+  worst: 3.9 dB  Tribute Solo 1
+divisor=64 control_hz=562 programs=512 residual_db median=-17.2 p90=2.2 worst=5.9 (DeepSyncBass)
+  worst: 5.9 dB  DeepSyncBass
+  worst: 5.8 dB  RaspyBassics
+  worst: 5.7 dB  Elektrobass
+  worst: 5.6 dB  BigUnisonSync
+  worst: 5.2 dB  RippynFlangeLead

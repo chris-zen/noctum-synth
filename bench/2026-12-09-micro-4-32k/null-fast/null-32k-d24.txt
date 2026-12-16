@@ -1,0 +1,7 @@
+filter=OtaLite source=AnalogFast programs=512 dsp_hz=32000 hold_s=1.0 release_s=0.5
+divisor=24 control_hz=1333 programs=512 residual_db median=-22.9 p90=-1.4 worst=5.1 (Tribute Solo 1)
+  worst: 5.1 dB  Tribute Solo 1
+  worst: 4.8 dB  Level Up!
+  worst: 4.3 dB  Sparkeys
+  worst: 4.1 dB  Toy Mallet
+  worst: 4.1 dB  Space Invaders

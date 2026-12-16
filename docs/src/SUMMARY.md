@@ -2,44 +2,45 @@
 
 - [Overview](overview.md)
 
-# Models
+# Products
 
-- [Model Lineup](models/overview.md)
-- [Micro 4](models/micro-4.md)
-- [Micro 1](models/micro-1.md)
-- [Mini](models/mini.md)
-- [Pro Digital](models/pro-digital.md)
-- [Pro Analog](models/pro-analog.md)
+- [Model Lineup](products/overview.md)
+- [Micro 6](products/micro-6.md)
+- [Micro 4](products/micro-4.md)
+- [Micro 1](products/micro-1.md)
+- [Mini](products/mini.md)
+- [Roadmap](products/roadmap.md)
 
-# Synthesizer
+# Instruments
 
-- [Capabilities](synthesizer/overview.md)
-- [Sound Architecture](synthesizer/sound-architecture.md)
-- [Parameter Guide](synthesizer/parameters.md)
-- [Modulation and Effects](synthesizer/modulation-effects.md)
-- [Sequencers](synthesizer/sequencer.md)
+- [Prophet Rev2](instruments/prophet-rev2/overview.md)
+  - [Sound Architecture](instruments/prophet-rev2/sound-architecture.md)
+  - [Parameter Guide](instruments/prophet-rev2/parameters.md)
+  - [Modulation and Effects](instruments/prophet-rev2/modulation-effects.md)
+  - [Sequencers](instruments/prophet-rev2/sequencers.md)
+  - [MIDI Spec](instruments/prophet-rev2/midi-spec.md)
+  - [MIDI Handling and Preset Import](instruments/prophet-rev2/midi-handling.md)
+  - [Control Calibrations](instruments/prophet-rev2/calibrations.md)
+  - [Factory Presets](instruments/prophet-rev2/factory-presets.md)
+  - [Host: Getting Started](instruments/prophet-rev2/host-getting-started.md)
+  - [Host: Control and Rendering](instruments/prophet-rev2/host-control-and-rendering.md)
+  - [Engine Architecture](instruments/prophet-rev2/engine-architecture.md)
 
-# Application
+# Apps
 
-- [Development Harness](application.md)
-- [AI Sound Design (MCP)](mcp.md)
+- [Desktop Application](apps/desktop.md)
+- [AI Sound Design (MCP)](apps/mcp.md)
+
+# Platforms
+
+- [Platform Overview](platforms/overview.md)
+- [Daisy Seed](platforms/daisy.md)
+- [Raspberry Pi](platforms/rpi.md)
+- [Orange Pi Zero 2W](platforms/orange-pi.md)
 
 # SDK
 
-- [Getting Started](sdk/getting-started.md)
-- [Control and Rendering](sdk/control-and-rendering.md)
-- [Engine Architecture](sdk/engine-architecture.md)
+- [Workspace Map](sdk/workspace.md)
+- [Shared Parts](sdk/shared-parts.md)
+- [Adding an Instrument or Desktop App](sdk/adding-an-instrument.md)
 - [Development Workflow](sdk/development.md)
-
-# Hardware
-
-- [Platform Overview](hardware/overview.md)
-- [Daisy Seed](hardware/daisy.md)
-- [Raspberry Pi](hardware/rpi.md)
-- [Orange Pi Zero 2W](hardware/orange-pi.md)
-
-# Appendix
-
-- [MIDI Spec](appendix/midi-spec.md)
-- [Rev2 Control Calibrations](appendix/rev2-calibrations.md)
-- [Factory Presets](appendix/factory-presets.md)

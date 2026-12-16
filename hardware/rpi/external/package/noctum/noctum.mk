@@ -17,19 +17,12 @@ NOCTUM_CARGO = /opt/rust/cargo/bin/cargo
 NOCTUM_MANIFEST = $(BR2_EXTERNAL_NOCTUM_PATH)/../firmware/Cargo.toml
 NOCTUM_TARGET_DIR = $(@D)/cargo-target
 
+NOCTUM_RUST_TARGET = aarch64-unknown-linux-gnu
+NOCTUM_CARGO_FEATURES = --no-default-features \
+	--features $(call qstrip,$(BR2_PACKAGE_NOCTUM_FEATURES))
+
 ifneq ($(BR2_EXTERNAL_NOCTUM_OPI_PATH),)
-NOCTUM_RUST_TARGET = aarch64-unknown-linux-gnu
-NOCTUM_CARGO_FEATURES = --no-default-features --features perf-opizero2w
 NOCTUM_RUST_CPU_FLAGS = -C target-cpu=cortex-a53
-else ifeq ($(BR2_cortex_a72),y)
-NOCTUM_RUST_TARGET = aarch64-unknown-linux-gnu
-NOCTUM_CARGO_FEATURES = --no-default-features --features perf-rpi4
-else ifeq ($(BR2_aarch64),y)
-NOCTUM_RUST_TARGET = aarch64-unknown-linux-gnu
-NOCTUM_CARGO_FEATURES = --no-default-features --features perf-zero2
-else
-NOCTUM_RUST_TARGET = arm-unknown-linux-gnueabihf
-NOCTUM_CARGO_FEATURES = --no-default-features --features perf-zero
 endif
 
 NOCTUM_TRIPLE_ENV = $(call UPPERCASE,$(subst -,_,$(NOCTUM_RUST_TARGET)))

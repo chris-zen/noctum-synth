@@ -1,5 +1,5 @@
 BOARD_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
-CONFIGS := zero-dev zero-prod zero2-dev zero2-prod rpi3-dev rpi3-prod rpi4-dev rpi4-prod
+CONFIGS := zero2-dev zero2-prod rpi3-dev rpi3-prod rpi4-dev rpi4-prod
 
 include $(BOARD_ROOT)/common.mk
 
@@ -12,7 +12,6 @@ help:
 	@echo "  make zero2-dev | zero2-prod   # AArch64 Zero 2 W"
 	@echo "  make rpi4-dev | rpi4-prod     # AArch64 Pi 4 (USB-C gadget + desktop DSP)"
 	@echo "  make rpi3-dev | rpi3-prod     # AArch64 Pi 3 (Ethernet/Wi-Fi SSH)"
-	@echo "  make zero-dev | zero-prod     # legacy Zero W (too slow for RT)"
 	@echo "  make menuconfig PLATFORM=<cfg>"
 	@echo "  make clean PLATFORM=<cfg>"
 	@echo "  make sdk PLATFORM=<cfg>"

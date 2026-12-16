@@ -5,34 +5,47 @@ mod cascaded_tpt_svf;
 mod coefficient_cache;
 mod coefficient_math;
 mod control;
-#[cfg(feature = "filter-distributed-newton")]
-mod distributed_newton_tpt;
-#[cfg(feature = "filter-gain-limited")]
-mod gain_limited_tpt;
-#[cfg(feature = "filter-huovilainen")]
-mod huovilainen_ladder;
+#[cfg(feature = "filter-ota-cascade")]
+mod ota_cascade;
+#[cfg(feature = "filter-ota-lite")]
+mod ota_lite;
 #[cfg(any(test, feature = "fast-math"))]
 mod prewarp_table;
+#[cfg(any(
+    feature = "filter-cascaded-svf",
+    feature = "filter-ota-cascade",
+    feature = "filter-ota-lite",
+    feature = "filter-transistor-ladder",
+    feature = "filter-state-variable",
+))]
+mod resampler;
 mod resonance_math;
-#[cfg(feature = "filter-scalar-feedback")]
-mod scalar_feedback_tpt;
+#[cfg(feature = "filter-state-variable")]
+mod state_variable;
+#[cfg(any(
+    feature = "filter-transistor-ladder",
+    feature = "filter-state-variable"
+))]
+mod tpt_stage;
+#[cfg(feature = "filter-transistor-ladder")]
+mod transistor_ladder;
 
 use crate::math::vector::unrolled;
 use crate::math::{WideF32, vector::Vectorised};
 
 #[cfg(feature = "filter-cascaded-svf")]
 use cascaded_tpt_svf::CascadedTptSvf;
-#[cfg(feature = "filter-distributed-newton")]
-use distributed_newton_tpt::DistributedNewtonTpt;
-#[cfg(feature = "filter-gain-limited")]
-use gain_limited_tpt::GainLimitedTpt;
-#[cfg(feature = "filter-huovilainen")]
-use huovilainen_ladder::HuovilainenLadder;
-#[cfg(feature = "filter-scalar-feedback")]
-use scalar_feedback_tpt::ScalarFeedbackTpt;
+#[cfg(feature = "filter-ota-cascade")]
+use ota_cascade::OtaCascade;
+#[cfg(feature = "filter-ota-lite")]
+use ota_lite::OtaLite;
+#[cfg(feature = "filter-state-variable")]
+use state_variable::StateVariable;
+#[cfg(feature = "filter-transistor-ladder")]
+use transistor_ladder::TransistorLadder;
 
-pub(crate) use control::{
-    FilterBankDrive, FilterBankModulation, FilterDrive, FilterModulation, FilterSettings,
+pub use control::{
+    FilterBankModulation, FilterBankTerms, FilterModulation, FilterSettings, FilterTerms,
 };
 
 /// Lowest cutoff used when applying filter coefficients after modulation.
@@ -42,7 +55,7 @@ pub(crate) const MIN_CUTOFF_HZ: f32 = 20.0;
 /// clamped to [`MIN_CUTOFF_HZ`] for coefficient calculation.
 pub(crate) const MIN_BASE_CUTOFF_HZ: f32 = 1.0;
 /// Highest cutoff accepted by every filter model.
-pub(crate) const MAX_CUTOFF_HZ: f32 = 18_000.0;
+pub const MAX_CUTOFF_HZ: f32 = 18_000.0;
 /// Full filter-envelope modulation depth in semitones (Prophet Env Amount ±127 ticks).
 const ENV_DEPTH_SEMITONES: f32 = 127.0;
 /// Full audio-rate filter modulation depth in semitones (one octave).
@@ -53,11 +66,9 @@ const KEY_TRACK_REFERENCE_NOTE: f32 = -12.0;
 /// Prophet Key Amount max (raw 127) relative to unity at raw 64.
 const MAX_KEY_TRACK: f32 = 127.0 / 64.0;
 
-/// Public resonance value where 4-pole nonlinear self-oscillation begins.
+/// Resonance where the Cascaded TPT SVF reference starts to self-oscillate.
+/// The analog models each have their own onset, near the top of the knob.
 pub const SELF_OSC_RESONANCE_START: f32 = 0.71;
-/// Baseline self-oscillation pitch trim, in cents.
-pub const SELF_OSC_PITCH_TUNING_CENTS: f32 = 133.0;
-
 /// Runtime-selectable filter model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -65,16 +76,27 @@ pub const SELF_OSC_PITCH_TUNING_CENTS: f32 = 133.0;
 pub enum FilterType {
     /// Exact unity-gain path for raw oscillator audition.
     PassThrough,
-    /// Existing Rev2-inspired distributed-Newton TPT model.
-    DistributedNewtonTpt,
-    /// Rev2-inspired scalar-feedback TPT candidate (introduced in Phase 1).
-    ScalarFeedbackTpt,
-    /// Analytic gain-limited TPT candidate (introduced in Phase 2).
-    GainLimitedTpt,
-    /// Huovilainen nonlinear ladder reference (introduced in Phase 3).
-    HuovilainenLadder,
     /// Cascaded trapezoidal SVF reference (introduced in Phase 4).
     CascadedTptSvf,
+    /// Saturating OTA cascade with level-dependent drive. Settings saved
+    /// with the removed Distributed Newton or Scalar Feedback models load as
+    /// this one.
+    #[cfg_attr(
+        feature = "serde",
+        serde(alias = "distributed_newton_tpt", alias = "scalar_feedback_tpt")
+    )]
+    OtaCascade,
+    /// The OTA cascade cut down to one division a sample, for small
+    /// processors. Settings saved with the removed Gain-Limited model load as
+    /// this one.
+    #[cfg_attr(feature = "serde", serde(alias = "gain_limited_tpt"))]
+    OtaLite,
+    /// Saturating transistor ladder in the Moog style. Settings saved with
+    /// the removed Huovilainen ladder load as this one.
+    #[cfg_attr(feature = "serde", serde(alias = "huovilainen_ladder"))]
+    TransistorLadder,
+    /// Saturating state-variable filter in the Oberheim SEM style.
+    StateVariable,
 }
 
 /// The default is the model compiled into this build, so single-filter feature
@@ -82,37 +104,38 @@ pub enum FilterType {
 #[allow(clippy::derivable_impls)]
 impl Default for FilterType {
     fn default() -> Self {
-        #[cfg(any(
-            feature = "filter-all",
-            all(not(feature = "filter-all"), feature = "filter-distributed-newton"),
-        ))]
+        #[cfg(feature = "filter-all")]
         {
-            Self::DistributedNewtonTpt
-        }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-scalar-feedback"))]
-        {
-            Self::ScalarFeedbackTpt
-        }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-gain-limited"))]
-        {
-            Self::GainLimitedTpt
-        }
-        #[cfg(all(not(feature = "filter-all"), feature = "filter-huovilainen"))]
-        {
-            Self::HuovilainenLadder
+            Self::OtaCascade
         }
         #[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
         {
             Self::CascadedTptSvf
         }
+        #[cfg(all(not(feature = "filter-all"), feature = "filter-ota-cascade"))]
+        {
+            Self::OtaCascade
+        }
+        #[cfg(all(not(feature = "filter-all"), feature = "filter-ota-lite"))]
+        {
+            Self::OtaLite
+        }
+        #[cfg(all(not(feature = "filter-all"), feature = "filter-transistor-ladder"))]
+        {
+            Self::TransistorLadder
+        }
+        #[cfg(all(not(feature = "filter-all"), feature = "filter-state-variable"))]
+        {
+            Self::StateVariable
+        }
         #[cfg(all(
             not(feature = "filter-all"),
             feature = "filter-pass-through",
-            not(feature = "filter-distributed-newton"),
-            not(feature = "filter-scalar-feedback"),
-            not(feature = "filter-gain-limited"),
-            not(feature = "filter-huovilainen"),
             not(feature = "filter-cascaded-svf"),
+            not(feature = "filter-ota-cascade"),
+            not(feature = "filter-ota-lite"),
+            not(feature = "filter-transistor-ladder"),
+            not(feature = "filter-state-variable"),
         ))]
         {
             Self::PassThrough
@@ -123,21 +146,21 @@ impl Default for FilterType {
 impl FilterType {
     pub const ALL: [Self; 6] = [
         Self::PassThrough,
-        Self::DistributedNewtonTpt,
-        Self::ScalarFeedbackTpt,
-        Self::GainLimitedTpt,
-        Self::HuovilainenLadder,
+        Self::OtaCascade,
+        Self::OtaLite,
+        Self::TransistorLadder,
+        Self::StateVariable,
         Self::CascadedTptSvf,
     ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::PassThrough => "Pass Through (Raw)",
-            Self::DistributedNewtonTpt => "Distributed Newton TPT",
-            Self::ScalarFeedbackTpt => "Scalar Feedback TPT",
-            Self::GainLimitedTpt => "Gain-Limited TPT",
-            Self::HuovilainenLadder => "Huovilainen Ladder",
             Self::CascadedTptSvf => "Cascaded TPT SVF",
+            Self::OtaCascade => "Analog OTA Cascade",
+            Self::OtaLite => "Analog OTA Lite",
+            Self::TransistorLadder => "Transistor Ladder",
+            Self::StateVariable => "State Variable",
         }
     }
 
@@ -148,11 +171,11 @@ impl FilterType {
         }
         matches!(
             self,
-            Self::DistributedNewtonTpt
-                | Self::ScalarFeedbackTpt
-                | Self::GainLimitedTpt
-                | Self::HuovilainenLadder
-                | Self::CascadedTptSvf
+            Self::CascadedTptSvf
+                | Self::OtaCascade
+                | Self::OtaLite
+                | Self::TransistorLadder
+                | Self::StateVariable
         )
     }
 }
@@ -170,7 +193,12 @@ pub enum FilterOversampling {
 }
 
 impl FilterOversampling {
+    /// Processing rate over the base rate: always 1 in builds without
+    /// `filter-oversampling`.
     pub fn factor(self, sample_rate: f32) -> usize {
+        if !cfg!(feature = "filter-oversampling") {
+            return 1;
+        }
         match self {
             Self::Off => 1,
             Self::Auto if sample_rate >= 176_400.0 => 1,
@@ -197,7 +225,11 @@ pub(crate) struct FilterFrame {
     pub static_cutoff: bool,
     /// Identifies a set of controls that stays fixed across samples, when one exists.
     pub coefficient_revision: Option<u32>,
-    pub self_oscillation_color_enabled: bool,
+    /// Whether two-pole resonance may self-oscillate (the Peak's 2-pole), or
+    /// stops just short of it (the Rev2's).
+    pub two_pole_self_oscillation: bool,
+    /// Whether the output passes through the Peak's post-filter saturation.
+    pub output_saturation: bool,
 }
 
 /// [`FilterFrame`] for a vector of `N` registers.
@@ -217,7 +249,8 @@ pub(crate) struct FilterBankFrame<const N: usize> {
     pub sample_rate: f32,
     pub static_cutoff: [bool; N],
     pub coefficient_revision: [Option<u32>; N],
-    pub self_oscillation_color_enabled: bool,
+    pub two_pole_self_oscillation: bool,
+    pub output_saturation: bool,
 }
 
 impl<const N: usize> FilterBankFrame<N> {
@@ -236,33 +269,9 @@ impl<const N: usize> FilterBankFrame<N> {
             sample_rate: self.sample_rate,
             static_cutoff: self.static_cutoff[register],
             coefficient_revision: self.coefficient_revision[register],
-            self_oscillation_color_enabled: self.self_oscillation_color_enabled,
+            two_pole_self_oscillation: self.two_pole_self_oscillation,
+            output_saturation: self.output_saturation,
         }
-    }
-
-    /// Whether `register` has the controls that decide the coefficient of `other`,
-    /// bit for bit (the input and the revision do not).
-    #[cfg(any(feature = "filter-all", feature = "filter-gain-limited"))]
-    #[inline(always)]
-    pub(crate) fn has_controls_of_register(&self, register: usize, other: usize) -> bool {
-        let same_option =
-            |a: Option<f32>, b: Option<f32>| a.map(f32::to_bits) == b.map(f32::to_bits);
-        let same_register = |a: WideF32, b: WideF32| {
-            a.to_array().map(f32::to_bits) == b.to_array().map(f32::to_bits)
-        };
-        self.static_cutoff[register] == self.static_cutoff[other]
-            && same_option(
-                self.cutoff_mod_uniform_semitones[register],
-                self.cutoff_mod_uniform_semitones[other],
-            )
-            && same_register(
-                self.cutoff_mod_semitones.registers()[register],
-                self.cutoff_mod_semitones.registers()[other],
-            )
-            && same_register(
-                self.resonance_control.registers()[register],
-                self.resonance_control.registers()[other],
-            )
     }
 
     /// The frame of a single register as a vector of one.
@@ -280,7 +289,8 @@ impl<const N: usize> FilterBankFrame<N> {
             sample_rate: frame.sample_rate,
             static_cutoff: [frame.static_cutoff],
             coefficient_revision: [frame.coefficient_revision],
-            self_oscillation_color_enabled: frame.self_oscillation_color_enabled,
+            two_pole_self_oscillation: frame.two_pole_self_oscillation,
+            output_saturation: frame.output_saturation,
         }
     }
 }
@@ -299,27 +309,27 @@ pub(crate) trait BankModel<const N: usize> {
 
 #[cfg(not(any(
     feature = "filter-all",
-    feature = "filter-distributed-newton",
-    feature = "filter-scalar-feedback",
-    feature = "filter-gain-limited",
-    feature = "filter-huovilainen",
     feature = "filter-cascaded-svf",
+    feature = "filter-ota-cascade",
+    feature = "filter-ota-lite",
+    feature = "filter-transistor-ladder",
+    feature = "filter-state-variable",
     feature = "filter-pass-through",
 )))]
 compile_error!(
-    "enable exactly one filter feature: filter-distributed-newton, \
-     filter-scalar-feedback, filter-gain-limited, filter-huovilainen, \
-     filter-cascaded-svf, or filter-pass-through (or use filter-all)"
+    "enable exactly one filter feature: filter-cascaded-svf, filter-ota-cascade, \
+     filter-ota-lite, filter-transistor-ladder, filter-state-variable, or \
+     filter-pass-through (or use filter-all)"
 );
 
 #[cfg(all(
     not(feature = "filter-all"),
     feature = "filter-pass-through",
-    not(feature = "filter-distributed-newton"),
-    not(feature = "filter-scalar-feedback"),
-    not(feature = "filter-gain-limited"),
-    not(feature = "filter-huovilainen"),
     not(feature = "filter-cascaded-svf"),
+    not(feature = "filter-ota-cascade"),
+    not(feature = "filter-ota-lite"),
+    not(feature = "filter-transistor-ladder"),
+    not(feature = "filter-state-variable"),
 ))]
 #[derive(Default)]
 struct PassThroughAlgorithm;
@@ -327,11 +337,11 @@ struct PassThroughAlgorithm;
 #[cfg(all(
     not(feature = "filter-all"),
     feature = "filter-pass-through",
-    not(feature = "filter-distributed-newton"),
-    not(feature = "filter-scalar-feedback"),
-    not(feature = "filter-gain-limited"),
-    not(feature = "filter-huovilainen"),
     not(feature = "filter-cascaded-svf"),
+    not(feature = "filter-ota-cascade"),
+    not(feature = "filter-ota-lite"),
+    not(feature = "filter-transistor-ladder"),
+    not(feature = "filter-state-variable"),
 ))]
 impl<const N: usize> BankModel<N> for PassThroughAlgorithm {
     fn reset(&mut self) {}
@@ -355,22 +365,22 @@ impl<const N: usize> BankModel<N> for PassThroughAlgorithm {
 
 #[cfg(feature = "filter-all")]
 enum BankAlgorithmState<const N: usize> {
-    DistributedNewtonTpt(DistributedNewtonTpt<N>),
-    ScalarFeedbackTpt(ScalarFeedbackTpt<N>),
-    GainLimitedTpt(GainLimitedTpt<N>),
-    HuovilainenLadder(HuovilainenLadder<N>),
     CascadedTptSvf(CascadedTptSvf<N>),
+    OtaCascade(OtaCascade<N>),
+    OtaLite(OtaLite<N>),
+    TransistorLadder(TransistorLadder<N>),
+    StateVariable(StateVariable<N>),
 }
 
 #[cfg(feature = "filter-all")]
 macro_rules! with_bank_model {
     ($state:expr, $model:ident => $body:expr) => {
         match $state {
-            BankAlgorithmState::DistributedNewtonTpt($model) => $body,
-            BankAlgorithmState::ScalarFeedbackTpt($model) => $body,
-            BankAlgorithmState::GainLimitedTpt($model) => $body,
-            BankAlgorithmState::HuovilainenLadder($model) => $body,
             BankAlgorithmState::CascadedTptSvf($model) => $body,
+            BankAlgorithmState::OtaCascade($model) => $body,
+            BankAlgorithmState::OtaLite($model) => $body,
+            BankAlgorithmState::TransistorLadder($model) => $body,
+            BankAlgorithmState::StateVariable($model) => $body,
         }
     };
 }
@@ -379,14 +389,12 @@ macro_rules! with_bank_model {
 impl<const N: usize> BankAlgorithmState<N> {
     fn new(filter_type: FilterType) -> Self {
         match filter_type {
-            FilterType::PassThrough => Self::DistributedNewtonTpt(DistributedNewtonTpt::default()),
-            FilterType::ScalarFeedbackTpt => Self::ScalarFeedbackTpt(ScalarFeedbackTpt::default()),
-            FilterType::GainLimitedTpt => Self::GainLimitedTpt(GainLimitedTpt::default()),
-            FilterType::HuovilainenLadder => Self::HuovilainenLadder(HuovilainenLadder::default()),
+            FilterType::PassThrough => Self::StateVariable(StateVariable::default()),
             FilterType::CascadedTptSvf => Self::CascadedTptSvf(CascadedTptSvf::default()),
-            FilterType::DistributedNewtonTpt => {
-                Self::DistributedNewtonTpt(DistributedNewtonTpt::default())
-            }
+            FilterType::OtaCascade => Self::OtaCascade(OtaCascade::default()),
+            FilterType::OtaLite => Self::OtaLite(OtaLite::default()),
+            FilterType::TransistorLadder => Self::TransistorLadder(TransistorLadder::default()),
+            FilterType::StateVariable => Self::StateVariable(StateVariable::default()),
         }
     }
 
@@ -420,24 +428,24 @@ impl<const N: usize> BankAlgorithmState<N> {
     }
 }
 
-#[cfg(all(not(feature = "filter-all"), feature = "filter-distributed-newton"))]
-struct BankAlgorithmState<const N: usize>(DistributedNewtonTpt<N>);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-scalar-feedback"))]
-struct BankAlgorithmState<const N: usize>(ScalarFeedbackTpt<N>);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-gain-limited"))]
-struct BankAlgorithmState<const N: usize>(GainLimitedTpt<N>);
-#[cfg(all(not(feature = "filter-all"), feature = "filter-huovilainen"))]
-struct BankAlgorithmState<const N: usize>(HuovilainenLadder<N>);
 #[cfg(all(not(feature = "filter-all"), feature = "filter-cascaded-svf"))]
 struct BankAlgorithmState<const N: usize>(CascadedTptSvf<N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-ota-cascade"))]
+struct BankAlgorithmState<const N: usize>(OtaCascade<N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-ota-lite"))]
+struct BankAlgorithmState<const N: usize>(OtaLite<N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-transistor-ladder"))]
+struct BankAlgorithmState<const N: usize>(TransistorLadder<N>);
+#[cfg(all(not(feature = "filter-all"), feature = "filter-state-variable"))]
+struct BankAlgorithmState<const N: usize>(StateVariable<N>);
 #[cfg(all(
     not(feature = "filter-all"),
     feature = "filter-pass-through",
-    not(feature = "filter-distributed-newton"),
-    not(feature = "filter-scalar-feedback"),
-    not(feature = "filter-gain-limited"),
-    not(feature = "filter-huovilainen"),
     not(feature = "filter-cascaded-svf"),
+    not(feature = "filter-ota-cascade"),
+    not(feature = "filter-ota-lite"),
+    not(feature = "filter-transistor-ladder"),
+    not(feature = "filter-state-variable"),
 ))]
 struct BankAlgorithmState<const N: usize>(PassThroughAlgorithm);
 
@@ -445,16 +453,16 @@ struct BankAlgorithmState<const N: usize>(PassThroughAlgorithm);
 impl<const N: usize> BankAlgorithmState<N> {
     fn new(filter_type: FilterType) -> Self {
         match filter_type {
-            #[cfg(feature = "filter-distributed-newton")]
-            FilterType::DistributedNewtonTpt => Self(Default::default()),
-            #[cfg(feature = "filter-scalar-feedback")]
-            FilterType::ScalarFeedbackTpt => Self(Default::default()),
-            #[cfg(feature = "filter-gain-limited")]
-            FilterType::GainLimitedTpt => Self(Default::default()),
-            #[cfg(feature = "filter-huovilainen")]
-            FilterType::HuovilainenLadder => Self(Default::default()),
             #[cfg(feature = "filter-cascaded-svf")]
             FilterType::CascadedTptSvf => Self(Default::default()),
+            #[cfg(feature = "filter-ota-cascade")]
+            FilterType::OtaCascade => Self(Default::default()),
+            #[cfg(feature = "filter-ota-lite")]
+            FilterType::OtaLite => Self(Default::default()),
+            #[cfg(feature = "filter-transistor-ladder")]
+            FilterType::TransistorLadder => Self(Default::default()),
+            #[cfg(feature = "filter-state-variable")]
+            FilterType::StateVariable => Self(Default::default()),
             #[cfg(feature = "filter-pass-through")]
             FilterType::PassThrough => Self(Default::default()),
             _ => panic!("filter model not enabled in this build"),
@@ -499,7 +507,8 @@ pub struct Filter {
     env_amount: WideF32,
     env_velocity_amount: f32,
     oversampling: FilterOversampling,
-    self_oscillation_color_enabled: bool,
+    two_pole_self_oscillation: bool,
+    output_saturation: bool,
     algorithm: BankAlgorithmState<1>,
 }
 
@@ -519,7 +528,8 @@ impl Filter {
             env_amount: WideF32::ZERO,
             env_velocity_amount: 0.0,
             oversampling: FilterOversampling::Auto,
-            self_oscillation_color_enabled: true,
+            two_pole_self_oscillation: false,
+            output_saturation: false,
             algorithm: BankAlgorithmState::new(filter_type),
         }
     }
@@ -602,6 +612,31 @@ impl Filter {
         self.oversampling
     }
 
+    /// Lets the two-pole mode self-oscillate at the top of the resonance
+    /// knob, as the Peak's does; off, it stops just short, as the Rev2's
+    /// does. Only the OTA cascade models the difference.
+    pub fn set_two_pole_self_oscillation(&mut self, enabled: bool) {
+        if self.two_pole_self_oscillation != enabled {
+            self.two_pole_self_oscillation = enabled;
+            self.algorithm.invalidate_coefficients();
+        }
+    }
+
+    pub const fn two_pole_self_oscillation(&self) -> bool {
+        self.two_pole_self_oscillation
+    }
+
+    /// Adds the saturation that follows the Peak's filter: it gives
+    /// self-oscillation its harmonics and distorts loud patches. Only the OTA
+    /// cascade models it.
+    pub fn set_output_saturation(&mut self, enabled: bool) {
+        self.output_saturation = enabled;
+    }
+
+    pub const fn output_saturation(&self) -> bool {
+        self.output_saturation
+    }
+
     pub fn set_self_osc_pitch_tuning_cents(&mut self, cents: f32) {
         self.algorithm.set_self_osc_pitch_tuning_cents(cents);
     }
@@ -663,7 +698,7 @@ impl Filter {
         env_amount: WideF32,
         env_velocity_amount: f32,
     ) -> WideF32 {
-        let drive = self.settings.resolve(&FilterModulation {
+        let terms = self.settings.resolve(&FilterModulation {
             note,
             filter_env,
             velocity,
@@ -674,14 +709,14 @@ impl Filter {
             resonance_mod,
             audio_mod,
         });
-        self.process_drive(input, osc1_audio, &drive, sample_rate)
+        self.process_terms(input, osc1_audio, &terms, sample_rate)
     }
 
-    pub(crate) fn process_drive(
+    pub(crate) fn process_terms(
         &mut self,
         input: WideF32,
         osc1_audio: WideF32,
-        drive: &FilterDrive,
+        terms: &FilterTerms,
         sample_rate: f32,
     ) -> WideF32 {
         #[cfg(feature = "filter-pass-through")]
@@ -689,24 +724,25 @@ impl Filter {
             return input;
         }
 
-        if drive.settings.cutoff() != self.settings.cutoff() {
+        if terms.settings.cutoff() != self.settings.cutoff() {
             self.algorithm.invalidate_coefficients();
         }
-        self.settings = drive.settings;
+        self.settings = terms.settings;
 
         let frame = FilterFrame {
             input,
             cutoff_hz: self.settings.cutoff(),
-            cutoff_mod_semitones: drive.cutoff_mod_semitones(osc1_audio),
-            cutoff_mod_uniform_semitones: drive.route_uniform_semitones,
-            resonance_control: drive.resonance_control,
-            shaped_resonance: drive.shaped_resonance,
+            cutoff_mod_semitones: terms.cutoff_mod_semitones(osc1_audio),
+            cutoff_mod_uniform_semitones: terms.route_uniform_semitones,
+            resonance_control: terms.resonance_control,
+            shaped_resonance: terms.shaped_resonance,
             poles: self.poles,
             oversampling: self.oversampling,
             sample_rate,
-            static_cutoff: drive.static_cutoff,
-            coefficient_revision: drive.revision,
-            self_oscillation_color_enabled: self.self_oscillation_color_enabled,
+            static_cutoff: terms.static_cutoff,
+            coefficient_revision: terms.revision,
+            two_pole_self_oscillation: self.two_pole_self_oscillation,
+            output_saturation: self.output_saturation,
         };
         self.algorithm
             .process_bank(&FilterBankFrame::<1>::from_register(frame))
@@ -719,12 +755,13 @@ impl Filter {
 /// What the registers share (model, settings, poles, oversampling) is stored and
 /// updated once; each register keeps only its own model state, so an element sounds
 /// the same whichever register it sits in. Settings changes are broadcast.
-pub(crate) struct FilterBank<const N: usize> {
+pub struct FilterBank<const N: usize> {
     filter_type: FilterType,
     settings: FilterSettings,
     poles: u8,
     oversampling: FilterOversampling,
-    self_oscillation_color_enabled: bool,
+    two_pole_self_oscillation: bool,
+    output_saturation: bool,
     algorithm: BankAlgorithmState<N>,
 }
 
@@ -736,14 +773,16 @@ impl<const N: usize> Default for FilterBank<N> {
             settings: FilterSettings::new(),
             poles: 4,
             oversampling: FilterOversampling::Auto,
-            self_oscillation_color_enabled: true,
+            two_pole_self_oscillation: false,
+            output_saturation: false,
             algorithm: BankAlgorithmState::new(filter_type),
         }
     }
 }
 
 impl<const N: usize> FilterBank<N> {
-    pub(crate) fn set_filter_type(&mut self, filter_type: FilterType) {
+    /// Selects the filter model.
+    pub fn set_filter_type(&mut self, filter_type: FilterType) {
         let filter_type = available_filter_type(filter_type);
         if self.filter_type == filter_type {
             return;
@@ -752,7 +791,8 @@ impl<const N: usize> FilterBank<N> {
         self.algorithm = BankAlgorithmState::new(filter_type);
     }
 
-    pub(crate) fn set_poles(&mut self, poles: u8) {
+    /// Sets the number of poles (2 or 4).
+    pub fn set_poles(&mut self, poles: u8) {
         let poles = if poles <= 2 { 2 } else { 4 };
         if self.poles != poles {
             self.poles = poles;
@@ -760,15 +800,28 @@ impl<const N: usize> FilterBank<N> {
         }
     }
 
-    pub(crate) fn set_oversampling(&mut self, oversampling: FilterOversampling) {
+    /// Sets the oversampling factor.
+    pub fn set_oversampling(&mut self, oversampling: FilterOversampling) {
         if self.oversampling != oversampling {
             self.oversampling = oversampling;
             self.algorithm.clear_oversampling_state();
         }
     }
 
-    pub(crate) fn set_self_oscillation_color_enabled(&mut self, enabled: bool) {
-        self.self_oscillation_color_enabled = enabled;
+    /// Lets the two-pole mode self-oscillate at the top of the resonance
+    /// knob, as the Peak's does; off, it stops just short, as the Rev2's
+    /// does. Only the OTA cascade models the difference.
+    pub fn set_two_pole_self_oscillation(&mut self, enabled: bool) {
+        if self.two_pole_self_oscillation != enabled {
+            self.two_pole_self_oscillation = enabled;
+            self.algorithm.invalidate_coefficients();
+        }
+    }
+
+    /// Adds the saturation that follows the Peak's filter. Only the OTA
+    /// cascade models it.
+    pub fn set_output_saturation(&mut self, enabled: bool) {
+        self.output_saturation = enabled;
     }
 
     /// Clears the state of one element (`lane` counts across the registers).
@@ -777,11 +830,12 @@ impl<const N: usize> FilterBank<N> {
         self.algorithm.reset_lane(lane);
     }
 
-    pub(crate) fn process_drive(
+    /// Filters one register of voices with already resolved control terms.
+    pub fn process_terms(
         &mut self,
         input: Vectorised<WideF32, N>,
         osc1_audio: Vectorised<WideF32, N>,
-        drive: &FilterBankDrive<N>,
+        terms: &FilterBankTerms<N>,
         sample_rate: f32,
     ) -> Vectorised<WideF32, N> {
         #[cfg(feature = "filter-pass-through")]
@@ -789,26 +843,27 @@ impl<const N: usize> FilterBank<N> {
             return input;
         }
 
-        if drive.settings.cutoff() != self.settings.cutoff() {
+        if terms.settings.cutoff() != self.settings.cutoff() {
             self.algorithm.invalidate_coefficients();
         }
-        self.settings = drive.settings;
+        self.settings = terms.settings;
 
         let frame = FilterBankFrame {
             input,
             cutoff_hz: self.settings.cutoff(),
             cutoff_mod_semitones: Vectorised::from_registers(unrolled(|register| {
-                drive.cutoff_mod_semitones(register, osc1_audio.registers()[register])
+                terms.cutoff_mod_semitones(register, osc1_audio.registers()[register])
             })),
-            cutoff_mod_uniform_semitones: drive.route_uniform_semitones,
-            resonance_control: drive.resonance_control,
-            shaped_resonance: drive.shaped_resonance,
+            cutoff_mod_uniform_semitones: terms.route_uniform_semitones,
+            resonance_control: terms.resonance_control,
+            shaped_resonance: terms.shaped_resonance,
             poles: self.poles,
             oversampling: self.oversampling,
             sample_rate,
-            static_cutoff: drive.static_cutoff,
-            coefficient_revision: drive.revision,
-            self_oscillation_color_enabled: self.self_oscillation_color_enabled,
+            static_cutoff: terms.static_cutoff,
+            coefficient_revision: terms.revision,
+            two_pole_self_oscillation: self.two_pole_self_oscillation,
+            output_saturation: self.output_saturation,
         };
         self.algorithm.process_bank(&frame)
     }
@@ -923,7 +978,7 @@ mod embedded_tests {
     use crate::math::WideF32;
 
     #[test]
-    fn gain_limited_filter_processes_silence() {
+    fn the_compiled_filter_processes_silence() {
         let mut filter = LadderFilter::default();
         let out = filter.process(
             WideF32::ZERO,
@@ -951,17 +1006,13 @@ mod embedded_tests {
 mod tests {
     use super::{
         ENV_DEPTH_SEMITONES, Filter, FilterModulation, FilterOversampling, FilterSettings,
-        FilterType, LadderFilter, MIN_BASE_CUTOFF_HZ, SELF_OSC_PITCH_TUNING_CENTS,
-        SELF_OSC_RESONANCE_START,
+        FilterType, LadderFilter, MIN_BASE_CUTOFF_HZ, SELF_OSC_RESONANCE_START,
     };
     use crate::math::WideF32;
-    use crate::midi::prophet::{cutoff_raw_to_hz, key_track_from_raw};
     use crate::tuning::midi_to_hz;
 
     extern crate std;
-    use super::{
-        CascadedTptSvf, DistributedNewtonTpt, GainLimitedTpt, HuovilainenLadder, ScalarFeedbackTpt,
-    };
+    use super::{CascadedTptSvf, OtaCascade, OtaLite, StateVariable, TransistorLadder, resampler};
     use std::vec::Vec;
 
     fn process(
@@ -982,8 +1033,24 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "serde")]
+    fn settings_naming_a_removed_model_load_as_its_replacement() {
+        for (saved, expected) in [
+            ("distributed_newton_tpt", FilterType::OtaCascade),
+            ("scalar_feedback_tpt", FilterType::OtaCascade),
+            ("gain_limited_tpt", FilterType::OtaLite),
+            ("huovilainen_ladder", FilterType::TransistorLadder),
+            ("ota_cascade", FilterType::OtaCascade),
+            ("state_variable", FilterType::StateVariable),
+        ] {
+            let loaded: FilterType = serde_json::from_str(&std::format!("\"{saved}\"")).unwrap();
+            assert_eq!(loaded, expected, "{saved}");
+        }
+    }
+
+    #[test]
     fn switching_filter_type_resets_state_and_retains_common_controls() {
-        let mut switched = Filter::new(FilterType::DistributedNewtonTpt);
+        let mut switched = Filter::new(FilterType::CascadedTptSvf);
         switched.set_cutoff(930.0);
         switched.set_resonance(0.64);
         switched.set_poles(2);
@@ -1006,9 +1073,9 @@ mod tests {
                 48_000.0,
             );
         }
-        switched.set_filter_type(FilterType::ScalarFeedbackTpt);
+        switched.set_filter_type(FilterType::TransistorLadder);
 
-        let mut fresh = Filter::new(FilterType::ScalarFeedbackTpt);
+        let mut fresh = Filter::new(FilterType::TransistorLadder);
         fresh.set_cutoff(930.0);
         fresh.set_resonance(0.64);
         fresh.set_poles(2);
@@ -1035,7 +1102,7 @@ mod tests {
             args.0, args.1, args.2, args.3, args.4, args.5, args.6, args.7, 48_000.0,
         );
 
-        assert_eq!(switched.filter_type(), FilterType::ScalarFeedbackTpt);
+        assert_eq!(switched.filter_type(), FilterType::TransistorLadder);
         assert_eq!(switched_output, fresh_output);
     }
 
@@ -1059,128 +1126,6 @@ mod tests {
             WideF32::ZERO,
             sample_rate,
         )
-    }
-
-    #[cfg(not(feature = "fast-math"))]
-    fn golden_stream(
-        poles: u8,
-        resonance: f32,
-        oversampling: FilterOversampling,
-        modulation_heavy: bool,
-    ) -> [u32; 32] {
-        let mut filter = LadderFilter::default();
-        filter.set_cutoff(if modulation_heavy { 730.0 } else { 1_250.0 });
-        filter.set_resonance(resonance);
-        filter.set_poles(poles);
-        filter.set_oversampling(oversampling);
-        if modulation_heavy {
-            filter.set_key_track(0.73);
-            filter.set_env_amount(-0.61);
-            filter.set_env_velocity_amount(0.84);
-            filter.set_audio_mod(0.67);
-        }
-
-        let mut output = [0u32; 32];
-        for frame in 0..520 {
-            let phase = frame as f32;
-            let input = WideF32::new(core::array::from_fn(|i| {
-                [
-                    (phase * 0.071).sin() * 0.21,
-                    (phase * 0.047).cos() * 0.17,
-                    if frame % 11 < 5 { 0.13 } else { -0.09 },
-                    ((frame * 37 % 101) as f32 / 50.0 - 1.0) * 0.08,
-                ][i % 4]
-            }));
-            let rendered = filter.process(
-                input,
-                WideF32::new(core::array::from_fn(|i| [36.0, 52.0, 67.0, 83.0][i % 4])),
-                if modulation_heavy {
-                    WideF32::new(core::array::from_fn(|i| [0.05, 0.35, 0.7, 0.95][i % 4]))
-                } else {
-                    WideF32::ZERO
-                },
-                WideF32::new(core::array::from_fn(|i| [0.2, 0.45, 0.75, 1.0][i % 4])),
-                if modulation_heavy {
-                    WideF32::new(core::array::from_fn(|i| {
-                        [
-                            (phase * 0.031).sin(),
-                            (phase * 0.043).cos(),
-                            (phase * 0.059).sin(),
-                            (phase * 0.073).cos(),
-                        ][i % 4]
-                    }))
-                } else {
-                    WideF32::ZERO
-                },
-                if modulation_heavy {
-                    WideF32::new(core::array::from_fn(|i| [-17.0, -3.5, 8.0, 23.0][i % 4]))
-                } else {
-                    WideF32::ZERO
-                },
-                if modulation_heavy {
-                    WideF32::new(core::array::from_fn(|i| [-0.08, 0.02, 0.11, -0.03][i % 4]))
-                } else {
-                    WideF32::ZERO
-                },
-                if modulation_heavy {
-                    WideF32::new(core::array::from_fn(|i| [0.2, -0.15, 0.25, -0.1][i % 4]))
-                } else {
-                    WideF32::ZERO
-                },
-                48_000.0,
-            );
-            if frame >= 512 {
-                let values = rendered.to_array();
-                let offset = (frame - 512) * WideF32::LANES;
-                for lane in 0..WideF32::LANES {
-                    output[offset + lane] = values[lane].to_bits();
-                }
-            }
-        }
-        output
-    }
-
-    #[cfg(not(feature = "fast-math"))]
-    #[test]
-    #[cfg(feature = "wide-4")]
-    fn distributed_newton_tpt_golden_streams_are_bit_identical() {
-        let actual = [
-            golden_stream(2, 0.58, FilterOversampling::Off, false),
-            golden_stream(4, 0.58, FilterOversampling::Off, false),
-            golden_stream(4, 1.0, FilterOversampling::Off, false),
-            golden_stream(4, 1.0, FilterOversampling::X2, true),
-        ];
-        let expected = [
-            [
-                0xbde6c3bb, 0x3c84e4ff, 0x3c82f663, 0xbb8abb93, 0xbdeaf662, 0x3ca9a1b8, 0x3c7bf08b,
-                0xbb7d3b2f, 0xbdedfd64, 0x3ccdfb73, 0x3c49173a, 0xbb34cee2, 0xbdefd55a, 0x3cf1dd07,
-                0x3bf59646, 0xbad9b7d0, 0xbdf07c37, 0x3d0a98d1, 0x3ade778a, 0xba90d6c6, 0xbdeff145,
-                0x3d1bf26c, 0xbb5b96e2, 0xbabebe06, 0xbdee3528, 0x3d2cf158, 0xbba8c0e4, 0xbb041846,
-                0xbdeb49db, 0x3d3d8bd8, 0xbb570d80, 0xbb1522e6,
-            ],
-            [
-                0xbe7c8ef3, 0x3ac4a87c, 0x3c164cab, 0x39fa9d2a, 0xbe83d464, 0x3c3ae181, 0x3c1fa749,
-                0xb910fcba, 0xbe88b5fb, 0x3cae7064, 0x3c2ff6a9, 0xba559dae, 0xbe8ce60a, 0x3cff1a10,
-                0x3c423407, 0xbac17c6d, 0xbe905f50, 0x3d279f29, 0x3c50f1ac, 0xbb0731b0, 0xbe931d84,
-                0x3d4f56e6, 0x3c57816c, 0xbb27ee5b, 0xbe951d58, 0x3d769caf, 0x3c5383e3, 0xbb44ed39,
-                0xbe965c7a, 0x3d8eac90, 0x3c462761, 0xbb608f09,
-            ],
-            [
-                0xbf32dde3, 0xbf219dce, 0x3f0036e7, 0xbf29f572, 0xbf457e36, 0xbf20e2ac, 0x3ed7bffa,
-                0xbf2a5372, 0xbf5488a6, 0xbf1b072a, 0x3ea958b0, 0xbf25a612, 0xbf5f7228, 0xbf10362c,
-                0x3e6d184c, 0xbf1c08c7, 0xbf65bcce, 0xbf00ce26, 0x3e016317, 0xbf0dcb36, 0xbf6704a0,
-                0xbedab23e, 0x3c91df0a, 0xbef6dabb, 0xbf630d04, 0xbead0164, 0xbdbb42c5, 0xbecb2a24,
-                0xbf59cc04, 0xbe74018c, 0xbe4b44ab, 0xbe99fe3a,
-            ],
-            [
-                0xbf3ec35e, 0x3dda5c79, 0x3da5b4d8, 0x3e6e4471, 0xbf3ceae5, 0xbe3f1692, 0xbf0f8d76,
-                0xbed3544d, 0xbf34b62b, 0xbedaec07, 0x3e9fbb71, 0x3eb67069, 0xbf26c3cf, 0xbf1076f0,
-                0xbdef15a8, 0x3dac465d, 0xbf13f640, 0xbf0fdc45, 0xbed4d2f2, 0xbecc6c9b, 0xbefab7f6,
-                0xbed68809, 0x3ec55dda, 0x3eb4b7b2, 0xbec82c67, 0xbe2f2219, 0xbe0b03a3, 0xbe4ef363,
-                0xbe9285e8, 0x3e016d14, 0x3dde6e0a, 0xbe0787ad,
-            ],
-        ];
-        assert_eq!(actual, expected);
     }
 
     #[test]
@@ -1445,11 +1390,17 @@ mod tests {
         let mut energy = 0.0f32;
         let mut zero_crossings = 0usize;
         let mut prev = 0.0f32;
+        // Crossings of a tail 60 dB below the peak are not ringing: the
+        // oversampling decimator's transition band rings near -80 dB.
+        let floor = samples
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()))
+            * 1.0e-3;
 
         for &sample in samples {
             peak_abs = peak_abs.max(sample.abs());
             energy += sample * sample;
-            if prev < 0.0 && sample >= 0.0 {
+            if prev < -floor && sample >= 0.0 {
                 zero_crossings += 1;
             }
             prev = sample;
@@ -1604,7 +1555,7 @@ mod tests {
             cutoff,
             note,
             key_track,
-            SELF_OSC_PITCH_TUNING_CENTS,
+            default_tuning_cents(),
             sample_rate,
             frames,
         )
@@ -1689,6 +1640,11 @@ mod tests {
         (crossings - 1) as f32 * sample_rate / (last - first) as f32
     }
 
+    /// The default model's own self-oscillation trim.
+    fn default_tuning_cents() -> f32 {
+        LadderFilter::default().self_osc_pitch_tuning_cents()
+    }
+
     fn estimate_self_oscillation_pitch_hz(
         cutoff: f32,
         note: f32,
@@ -1712,7 +1668,25 @@ mod tests {
         tuning_cents: f32,
         sample_rate: f32,
     ) -> f32 {
-        let mut filter = LadderFilter::default();
+        estimate_model_self_oscillation_pitch_hz(
+            FilterType::default(),
+            cutoff,
+            note,
+            key_track,
+            tuning_cents,
+            sample_rate,
+        )
+    }
+
+    fn estimate_model_self_oscillation_pitch_hz(
+        filter_type: FilterType,
+        cutoff: f32,
+        note: f32,
+        key_track: f32,
+        tuning_cents: f32,
+        sample_rate: f32,
+    ) -> f32 {
+        let mut filter = LadderFilter::new(filter_type);
         filter.reset();
         filter.set_cutoff(cutoff);
         filter.set_resonance(1.0);
@@ -1841,9 +1815,11 @@ mod tests {
         let resonant = render_impulse_response(&mut resonant_filter, 1000.0, 1.0, 2, sr, 4096);
         let flat_summary = summarize_response(&flat);
         let resonant_summary = summarize_response(&resonant);
+        // A unit impulse rings to about 0.14 at the default model's Q of 25; a
+        // self-oscillating loop would reach full level.
         assert!(
             resonant_summary.zero_crossings > flat_summary.zero_crossings
-                && resonant_summary.peak_abs < 0.1,
+                && resonant_summary.peak_abs < 0.25,
             "2-pole resonance should add ringing without self-oscillation: flat={flat_summary:?} res={resonant_summary:?}"
         );
 
@@ -1938,8 +1914,11 @@ mod tests {
             let ratio = resonant_gain / flat_gain;
             let db = 20.0 * ratio.log10();
 
+            // The default model oscillates at full level here, and its bass
+            // compensation follows the resonance VCA's gain through each cycle.
+            // The Peak's passband read up to +2 dB against its own reference.
             assert!(
-                (-1.0..=1.0).contains(&db),
+                (-1.5..=1.5).contains(&db),
                 "max-resonance open filter passband should stay near unity at amplitude {amplitude}: flat={flat_gain:.4} resonant={resonant_gain:.4} ratio={ratio:.3} db={db:.2}"
             );
         }
@@ -2011,7 +1990,8 @@ mod tests {
     fn test_max_resonance_keeps_cutoff_peak() {
         let sr = 44100.0;
         let cutoff = 1000.0;
-        let max_resonance_freq = cutoff * 2.0f32.powf(SELF_OSC_PITCH_TUNING_CENTS / 1200.0);
+        let max_resonance_freq =
+            estimate_self_oscillation_pitch_hz(cutoff, 60.0, 0.0, default_tuning_cents(), sr);
         let amplitude = 0.02;
         let mut pre_self_osc = LadderFilter::default();
         let mut max_resonance = LadderFilter::default();
@@ -2089,22 +2069,33 @@ mod tests {
         assert_eq!(filter.cutoff(), MIN_BASE_CUTOFF_HZ);
     }
 
+    // Cutoffs and key tracking as the Prophet Rev2 stores them, written as the
+    // values that `synth-core`'s callers get from the Prophet unit conversions:
+    // `cutoff_raw_to_hz(raw)` is `440 * 2^((raw - 105) / 12)` and
+    // `key_track_from_raw(raw)` is `raw / 64`. `synth-prophet` has a test that
+    // keeps these literals equal to the conversions.
+    const CUTOFF_RAW_0_HZ: f32 = 1.021_974_9;
+    const CUTOFF_RAW_24_HZ: f32 = 4.087_899_7;
+    const CUTOFF_RAW_105_HZ: f32 = 440.0;
+    const KEY_TRACK_NONE: f32 = 0.0;
+    const KEY_TRACK_UNITY: f32 = 1.0;
+
     #[test]
     fn stored_cutoff_and_key_amount_resolve_to_the_measured_frequencies() {
-        // (cutoff raw, key amount raw, MIDI note, effective cutoff in Hz)
+        // (cutoff in Hz, key tracking, MIDI note, effective cutoff in Hz)
         let cases = [
-            (105, 0, 36_u8, 440.0),
-            (105, 0, 84, 440.0),
-            (0, 64, 60, midi_to_hz(36)),
-            (24, 64, 60, midi_to_hz(60)),
-            (24, 64, 72, midi_to_hz(72)),
+            (CUTOFF_RAW_105_HZ, KEY_TRACK_NONE, 36_u8, 440.0),
+            (CUTOFF_RAW_105_HZ, KEY_TRACK_NONE, 84, 440.0),
+            (CUTOFF_RAW_0_HZ, KEY_TRACK_UNITY, 60, midi_to_hz(36)),
+            (CUTOFF_RAW_24_HZ, KEY_TRACK_UNITY, 60, midi_to_hz(60)),
+            (CUTOFF_RAW_24_HZ, KEY_TRACK_UNITY, 72, midi_to_hz(72)),
         ];
 
-        for (cutoff, key_amount, note, expected_hz) in cases {
+        for (cutoff, key_track, note, expected_hz) in cases {
             let mut settings = FilterSettings::new();
-            settings.set_cutoff(cutoff_raw_to_hz(cutoff));
-            settings.set_key_track(key_track_from_raw(key_amount));
-            let drive = settings.resolve(&FilterModulation {
+            settings.set_cutoff(cutoff);
+            settings.set_key_track(key_track);
+            let terms = settings.resolve(&FilterModulation {
                 note: WideF32::splat(f32::from(note)),
                 filter_env: WideF32::ZERO,
                 velocity: WideF32::ZERO,
@@ -2115,11 +2106,11 @@ mod tests {
                 resonance_mod: WideF32::ZERO,
                 audio_mod: WideF32::ZERO,
             });
-            let actual_hz = drive.cutoff_hz().to_array()[0];
+            let actual_hz = terms.cutoff_hz().to_array()[0];
 
             assert!(
                 (actual_hz / expected_hz - 1.0).abs() < 1.0e-3,
-                "cutoff {cutoff}, key amount {key_amount}, note {note}: \
+                "cutoff {cutoff} Hz, key tracking {key_track}, note {note}: \
                  expected {expected_hz} Hz, got {actual_hz} Hz"
             );
         }
@@ -2172,72 +2163,6 @@ mod tests {
     }
 
     #[test]
-    fn test_prophet_reference_self_oscillation_pitch_without_key_tracking() {
-        let sr = 44100.0;
-        let pitch_hz =
-            estimate_self_oscillation_pitch_hz(444.0, 69.0, 0.0, SELF_OSC_PITCH_TUNING_CENTS, sr);
-
-        assert!(
-            (440.0..=490.0).contains(&pitch_hz),
-            "max-resonance self-oscillation at cutoff 444 Hz without key tracking should stay in the measured high-400 Hz region: pitch={pitch_hz:.2}Hz tuning={SELF_OSC_PITCH_TUNING_CENTS:.1}c"
-        );
-    }
-
-    #[test]
-    fn test_key_tracked_self_oscillation_is_close_to_c4_seventh_harmonic() {
-        let sr = 44100.0;
-        let c4 = midi_to_hz(60);
-        let target_hz = c4 * 7.0;
-        let base_cutoff_hz = 444.0 / 64.0 * 4.0;
-        let pitch_hz = estimate_self_oscillation_pitch_hz(
-            base_cutoff_hz,
-            60.0,
-            1.0,
-            SELF_OSC_PITCH_TUNING_CENTS,
-            sr,
-        );
-        let beat_hz = (pitch_hz - target_hz).abs();
-
-        assert!(
-            beat_hz <= 8.0,
-            "key-tracked self-oscillation should beat slowly against C4's 7th harmonic near the audible mix point: pitch={pitch_hz:.2}Hz target={target_hz:.2}Hz beat={beat_hz:.2}Hz tuning={SELF_OSC_PITCH_TUNING_CENTS:.1}c"
-        );
-    }
-
-    #[test]
-    #[ignore = "prints the best cents trim for the C4/key-tracked self-oscillation beat-rate target"]
-    fn calibrate_self_oscillation_pitch_tuning_cents_for_key_tracked_c4() {
-        let sr = 44100.0;
-        let c4 = midi_to_hz(60);
-        let target_hz = c4 * 7.0;
-        let base_cutoff_hz = 444.0 / 64.0 * 4.0;
-        let mut best_cents = 0.0;
-        let mut best_pitch_hz = 0.0;
-        let mut best_beat_hz = f32::INFINITY;
-
-        for cents in 110..=150 {
-            let cents = cents as f32;
-            let pitch_hz = estimate_self_oscillation_pitch_hz(base_cutoff_hz, 60.0, 1.0, cents, sr);
-            let beat_hz = (pitch_hz - target_hz).abs();
-
-            if beat_hz < best_beat_hz {
-                best_cents = cents;
-                best_pitch_hz = pitch_hz;
-                best_beat_hz = beat_hz;
-            }
-        }
-
-        std::println!(
-            "best SELF_OSC_PITCH_TUNING_CENTS={best_cents:.1}, key_tracked_c4_pitch={best_pitch_hz:.3}Hz, c4_7th_harmonic={target_hz:.3}Hz, beat={best_beat_hz:.3}Hz"
-        );
-
-        assert!(
-            best_beat_hz <= 3.0,
-            "best self-oscillation tuning should get within the estimator resolution of C4's 7th harmonic"
-        );
-    }
-
-    #[test]
     fn test_prophet_reference_key_tracking_pushes_c4_self_oscillation_high() {
         let sr = 44100.0;
         let mut filter = LadderFilter::default();
@@ -2283,14 +2208,14 @@ mod tests {
         closed.set_resonance(1.0);
         closed.set_poles(4);
         closed.set_env_amount(env_amount);
-        closed.set_self_osc_pitch_tuning_cents(SELF_OSC_PITCH_TUNING_CENTS);
+        closed.set_self_osc_pitch_tuning_cents(default_tuning_cents());
 
         let mut opened = LadderFilter::default();
         opened.set_cutoff(base_hz);
         opened.set_resonance(1.0);
         opened.set_poles(4);
         opened.set_env_amount(env_amount);
-        opened.set_self_osc_pitch_tuning_cents(SELF_OSC_PITCH_TUNING_CENTS);
+        opened.set_self_osc_pitch_tuning_cents(default_tuning_cents());
 
         let closed_samples: Vec<f32> = (0..70_000)
             .map(|_| {
@@ -2343,8 +2268,10 @@ mod tests {
         let amps =
             measure_velocity_lane_response(&mut filter, 3000.0, [0.0, 0.25, 0.5, 1.0], sr, 0.1);
 
+        // The top two lanes both open well past 3 kHz, where the default
+        // model's minimum resonance leaves a passband ripple of about 0.1 dB.
         assert!(
-            amps[0] < amps[1] && amps[1] < amps[2] && amps[2] < amps[3],
+            amps[0] < amps[1] && amps[1] < amps[2] && amps[2] < amps[3] * 1.02,
             "filter velocity should open cutoff monotonically per lane, amps={amps:?}"
         );
         assert!(
@@ -2405,16 +2332,11 @@ mod tests {
     #[test]
     fn unity_key_track_zero_cutoff_maps_c4_to_c2() {
         let sr = 44100.0;
-        let cutoff = crate::midi::prophet::cutoff_raw_to_hz(0);
-        let key_track = crate::midi::prophet::key_track_from_raw(64);
+        let cutoff = CUTOFF_RAW_0_HZ;
+        let key_track = KEY_TRACK_UNITY;
         let c2_hz = midi_to_hz(36);
-        let pitch = estimate_self_oscillation_pitch_hz(
-            cutoff,
-            60.0,
-            key_track,
-            SELF_OSC_PITCH_TUNING_CENTS,
-            sr,
-        );
+        let pitch =
+            estimate_self_oscillation_pitch_hz(cutoff, 60.0, key_track, default_tuning_cents(), sr);
 
         assert!(
             (pitch - c2_hz).abs() / c2_hz < 0.15,
@@ -2425,31 +2347,16 @@ mod tests {
     #[test]
     fn play_the_filter_recipe_tracks_played_intervals() {
         let sr = 44100.0;
-        let cutoff = crate::midi::prophet::cutoff_raw_to_hz(24);
-        let key_track = crate::midi::prophet::key_track_from_raw(64);
+        let cutoff = CUTOFF_RAW_24_HZ;
+        let key_track = KEY_TRACK_UNITY;
         assert!((key_track - 1.0).abs() < f32::EPSILON);
 
-        let c3 = estimate_self_oscillation_pitch_hz(
-            cutoff,
-            48.0,
-            key_track,
-            SELF_OSC_PITCH_TUNING_CENTS,
-            sr,
-        );
-        let c4 = estimate_self_oscillation_pitch_hz(
-            cutoff,
-            60.0,
-            key_track,
-            SELF_OSC_PITCH_TUNING_CENTS,
-            sr,
-        );
-        let g4 = estimate_self_oscillation_pitch_hz(
-            cutoff,
-            67.0,
-            key_track,
-            SELF_OSC_PITCH_TUNING_CENTS,
-            sr,
-        );
+        let c3 =
+            estimate_self_oscillation_pitch_hz(cutoff, 48.0, key_track, default_tuning_cents(), sr);
+        let c4 =
+            estimate_self_oscillation_pitch_hz(cutoff, 60.0, key_track, default_tuning_cents(), sr);
+        let g4 =
+            estimate_self_oscillation_pitch_hz(cutoff, 67.0, key_track, default_tuning_cents(), sr);
         let octave_ratio = c4 / c3.max(1.0e-6);
         let fifth_ratio = g4 / c4.max(1.0e-6);
         let expected_fifth = 2.0_f32.powf(7.0 / 12.0);
@@ -2632,7 +2539,7 @@ mod tests {
             let input = WideF32::splat(0.5);
             let out = process(&mut f, input, WideF32::splat(60.0), sr);
             let arr = out.to_array();
-            for i in 1..4 {
+            for i in 1..WideF32::LANES {
                 assert!(
                     (arr[i] - arr[0]).abs() < 1e-5,
                     "SIMD lane {i} diverged: {} vs {}",
@@ -2706,6 +2613,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "filter-oversampling")]
     fn test_filter_oversampling_auto_resolution() {
         assert_eq!(FilterOversampling::Off.factor(44_100.0), 1);
         assert_eq!(FilterOversampling::Auto.factor(44_100.0), 4);
@@ -2717,61 +2625,30 @@ mod tests {
     }
 
     #[test]
-    fn test_filter_oversampling_does_not_affect_two_pole_mode() {
-        let sr = 44100.0;
-        let mut off = LadderFilter::default();
-        let mut x4 = LadderFilter::default();
-        off.set_oversampling(FilterOversampling::Off);
-        x4.set_oversampling(FilterOversampling::X4);
-        off.set_poles(2);
-        x4.set_poles(2);
-        off.set_cutoff(1800.0);
-        x4.set_cutoff(1800.0);
-        off.set_resonance(1.0);
-        x4.set_resonance(1.0);
-
-        let mut phase = 0.0f32;
-        let mut max_diff = 0.0f32;
-        for _ in 0..5000 {
-            let input = WideF32::splat(phase.sin() * 0.25);
-            let off_out = process(&mut off, input, WideF32::splat(60.0), sr).to_array()[0];
-            let x4_out = process(&mut x4, input, WideF32::splat(60.0), sr).to_array()[0];
-            max_diff = max_diff.max((off_out - x4_out).abs());
-            phase += std::f32::consts::TAU * 330.0 / sr;
+    fn test_filter_oversampling_keeps_the_linear_response() {
+        // The resampler is flat across the audio band, so below the nonlinear
+        // region oversampling must not change the level in the pass band or
+        // at the resonance. (Deep in the stop band the base-rate filter is
+        // bent by the bilinear warp near Nyquist, which oversampling reduces.)
+        let sr = 44_100.0;
+        let cutoff = 1_800.0;
+        for (poles, resonance) in [(2, 1.0), (4, SELF_OSC_RESONANCE_START - 0.02)] {
+            for freq in [330.0, cutoff] {
+                let mut off = LadderFilter::default();
+                let mut x4 = LadderFilter::default();
+                off.set_oversampling(FilterOversampling::Off);
+                x4.set_oversampling(FilterOversampling::X4);
+                let off_gain =
+                    measure_projected_gain(&mut off, freq, cutoff, resonance, poles, sr, 0.01);
+                let x4_gain =
+                    measure_projected_gain(&mut x4, freq, cutoff, resonance, poles, sr, 0.01);
+                let ratio = x4_gain / off_gain;
+                assert!(
+                    (ratio - 1.0).abs() < 0.02,
+                    "poles={poles} freq={freq}: Off gain {off_gain}, X4 gain {x4_gain}"
+                );
+            }
         }
-
-        assert!(
-            max_diff < 1.0e-6,
-            "oversampling should not alter two-pole processing: max_diff={max_diff:.8}"
-        );
-    }
-
-    #[test]
-    fn test_filter_oversampling_does_not_affect_four_pole_below_self_oscillation() {
-        let sr = 44100.0;
-        let mut off = LadderFilter::default();
-        let mut x4 = LadderFilter::default();
-        off.set_oversampling(FilterOversampling::Off);
-        x4.set_oversampling(FilterOversampling::X4);
-        off.set_cutoff(1800.0);
-        x4.set_cutoff(1800.0);
-        off.set_resonance(SELF_OSC_RESONANCE_START - 0.02);
-        x4.set_resonance(SELF_OSC_RESONANCE_START - 0.02);
-
-        let mut phase = 0.0f32;
-        let mut max_diff = 0.0f32;
-        for _ in 0..5000 {
-            let input = WideF32::splat(phase.sin() * 0.25);
-            let off_out = process(&mut off, input, WideF32::splat(60.0), sr).to_array()[0];
-            let x4_out = process(&mut x4, input, WideF32::splat(60.0), sr).to_array()[0];
-            max_diff = max_diff.max((off_out - x4_out).abs());
-            phase += std::f32::consts::TAU * 330.0 / sr;
-        }
-
-        assert!(
-            max_diff < 1.0e-6,
-            "oversampling should not alter four-pole processing below self-oscillation: max_diff={max_diff:.8}"
-        );
     }
 
     #[test]
@@ -2817,14 +2694,81 @@ mod tests {
     }
 
     #[test]
+    fn resonance_step_into_the_self_oscillation_range_does_not_click() {
+        // One 7-bit controller step across SELF_OSC_RESONANCE_START, where the
+        // models change solver, compared with a filter that holds its setting.
+        let sample_rate = 48_000.0;
+        let note = WideF32::splat(60.0);
+        for filter_type in FilterType::ALL {
+            if filter_type == FilterType::PassThrough {
+                continue;
+            }
+            for cutoff in [1_000.0, 6_000.0] {
+                let build = || {
+                    let mut filter = Filter::new(filter_type);
+                    filter.set_cutoff(cutoff);
+                    filter.set_oversampling(FilterOversampling::Auto);
+                    filter.set_resonance(90.0 / 127.0);
+                    filter
+                };
+                let (mut held, mut stepped) = (build(), build());
+                let mut phase = 0.0f32;
+                let mut worst = 0.0f32;
+                for sample in 0..24_096 {
+                    if sample == 24_000 {
+                        stepped.set_resonance(91.0 / 127.0);
+                    }
+                    phase = (phase + 110.0 / sample_rate).fract();
+                    let input = WideF32::splat(phase - 0.5);
+                    let [held_out, stepped_out] = [&mut held, &mut stepped].map(|filter| {
+                        filter
+                            .process(
+                                input,
+                                note,
+                                WideF32::ZERO,
+                                WideF32::splat(1.0),
+                                WideF32::ZERO,
+                                WideF32::ZERO,
+                                WideF32::ZERO,
+                                WideF32::ZERO,
+                                sample_rate,
+                            )
+                            .to_array()[0]
+                    });
+                    worst = worst.max((stepped_out - held_out).abs());
+                }
+                // The OTA models have no solver change here. Their steeper,
+                // Peak-fitted resonance law changes the steady ringing more
+                // per step, and the difference includes that change.
+                let tolerance =
+                    if matches!(filter_type, FilterType::OtaCascade | FilterType::OtaLite) {
+                        0.045
+                    } else {
+                        0.03
+                    };
+                assert!(
+                    worst < tolerance,
+                    "{filter_type:?} cutoff={cutoff} difference={worst}"
+                );
+            }
+        }
+    }
+
+    #[test]
     #[cfg(feature = "wide-4")]
     fn runtime_wrapper_stays_no_larger_than_the_legacy_filter() {
-        assert!(core::mem::size_of::<DistributedNewtonTpt<1>>() <= 160);
-        assert!(core::mem::size_of::<ScalarFeedbackTpt<1>>() <= 160);
-        assert!(core::mem::size_of::<GainLimitedTpt<1>>() <= 160);
-        assert!(core::mem::size_of::<HuovilainenLadder<1>>() <= 208);
-        assert!(core::mem::size_of::<CascadedTptSvf<1>>() <= 320);
-        assert!(core::mem::size_of::<Filter>() <= 384);
+        // The resampler's state exists only in builds that can oversample;
+        // the budgets cover each model's own state.
+        let resampler = core::mem::size_of::<resampler::Resampler<1>>();
+        assert!(core::mem::size_of::<CascadedTptSvf<1>>() <= 320 + resampler);
+        // The OTA cascade keeps two samples of operating point per stage.
+        assert!(core::mem::size_of::<OtaCascade<1>>() <= 352 + resampler);
+        assert!(core::mem::size_of::<OtaLite<1>>() <= 288 + resampler);
+        // The ladder keeps two samples of operating point for five nodes.
+        assert!(core::mem::size_of::<TransistorLadder<1>>() <= 384 + resampler);
+        assert!(core::mem::size_of::<StateVariable<1>>() <= 256 + resampler);
+        // With every model compiled in, the largest model sets the wrapper size.
+        assert!(core::mem::size_of::<Filter>() <= 432 + resampler);
     }
 }
 
@@ -2929,14 +2873,14 @@ mod bank_tests {
                     .reset_lane(last - (last / WideF32::LANES) * WideF32::LANES);
             }
             let modulation = modulation::<N>(0, step);
-            let drive = settings.resolve_bank(&modulation);
+            let terms = settings.resolve_bank(&modulation);
             let signal = input::<N>(0, step);
-            let output = together.process_drive(signal, signal, &drive, 48_000.0);
+            let output = together.process_terms(signal, signal, &terms, 48_000.0);
             for (register, bank) in alone.iter_mut().enumerate() {
                 let register_drive = settings.resolve_bank(&registers_of(&modulation, register));
                 let register_signal = Vec::<1>::from_registers([signal.registers()[register]]);
                 let single =
-                    bank.process_drive(register_signal, register_signal, &register_drive, 48_000.0);
+                    bank.process_terms(register_signal, register_signal, &register_drive, 48_000.0);
                 for lane in 0..WideF32::LANES {
                     let element = register * WideF32::LANES + lane;
                     assert_eq!(
@@ -2959,21 +2903,21 @@ mod bank_tests {
         settings.set_cutoff(900.0);
         settings.set_resonance(0.4);
         let modulation = modulation::<N>(2, 17);
-        let drive = settings.resolve_bank(&modulation);
-        let cutoff = drive.cutoff_hz();
-        let resonance = drive.resonance_control();
+        let terms = settings.resolve_bank(&modulation);
+        let cutoff = terms.cutoff_hz();
+        let resonance = terms.resonance_control();
         for register in 0..N {
             let expected = settings.resolve(&modulation.register(register));
             assert_eq!(cutoff.registers()[register], expected.cutoff_hz());
             assert_eq!(resonance.registers()[register], expected.resonance_control);
         }
         // A register without audio-rate terms gets the revision, the others none.
-        let mut revised = drive;
+        let mut revised = terms;
         revised.set_revision(7);
         for register in 0..N {
-            let drive = revised.register(register);
-            let audio = drive.has_audio_rate_terms();
-            assert_eq!(drive.revision, (!audio).then_some(7), "register {register}");
+            let terms = revised.register(register);
+            let audio = terms.has_audio_rate_terms();
+            assert_eq!(terms.revision, (!audio).then_some(7), "register {register}");
         }
     }
 }

@@ -53,7 +53,7 @@ pub use protocols::{
 pub use targets::{
     AudioRequirements, OperatorConfirmer, OperatorSetupError, OperatorSetupStep, SettlePolicy,
     SkipOperatorConfirmer, StdinOperatorConfirmer, SynthTarget, TargetDescriptor, TargetError,
-    build_target, confirm_target_setup, native_value_for, pro2_v1, prophet5_v1, resolve_target,
-    resolve_target_audio_requirements, resolve_target_capabilities, rev2_v1,
+    build_target, confirm_target_setup, native_value_for, peak_v1, pro2_v1, prophet5_v1,
+    resolve_target, resolve_target_audio_requirements, resolve_target_capabilities, rev2_v1,
 };
 pub use terminal::{ColorChoice, MemoryTerm, ReporterConfig, TerminalReporter};

@@ -4,9 +4,9 @@ use wmidi::MidiMessage;
 
 use embassy_daisy::usb::midi::DecodeError;
 
-use synth_core::{
-    ControlMessage, Patch,
-    midi::{p08, rev2},
+use synth_prophet::{
+    prophet_08::midi as p08,
+    rev2::{ControlMessage, Patch, midi as rev2},
 };
 
 use crate::{
@@ -17,7 +17,6 @@ use crate::{
 pub struct SynthMidiHandler<'a, const PATCH_CAPACITY: usize> {
     controls: &'a crate::audio::ControlQueue,
     performance: &'a crate::audio::PerformanceQueue,
-    pending_releases: &'a crate::pending_releases::PendingReleases,
     patches: embassy_sync::channel::Sender<
         'a,
         embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
@@ -27,6 +26,7 @@ pub struct SynthMidiHandler<'a, const PATCH_CAPACITY: usize> {
     indicator: crate::indicator::Sender<'a>,
     storage: &'a ProgramStorageQueue,
     program_selection: ProgramSelection,
+    ui: &'a crate::ui::UiStatus,
     decoder: rev2::ControllerDecoder,
     #[cfg(feature = "diagnostics")]
     nrpn_monitor: NrpnMonitor,
@@ -36,8 +36,7 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
     pub fn new(
         controls: &'a crate::audio::ControlQueue,
         performance: &'a crate::audio::PerformanceQueue,
-        pending_releases: &'a crate::pending_releases::PendingReleases,
-        patches: embassy_sync::channel::Sender<
+            patches: embassy_sync::channel::Sender<
             'a,
             embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
             Patch,
@@ -46,15 +45,16 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         indicator: crate::indicator::Sender<'a>,
         storage: &'a crate::program::ProgramStorageQueue,
         initial_bank: u8,
+        ui: &'a crate::ui::UiStatus,
     ) -> Self {
         Self {
             controls,
             performance,
-            pending_releases,
             patches,
             indicator,
             storage,
             program_selection: ProgramSelection::new(initial_bank),
+            ui,
             decoder: rev2::ControllerDecoder::default(),
             #[cfg(feature = "diagnostics")]
             nrpn_monitor: NrpnMonitor::default(),
@@ -69,7 +69,6 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         enqueue_command(
             self.controls,
             self.performance,
-            self.pending_releases,
             command,
         );
     }
@@ -137,9 +136,8 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
 
         let controls = self.controls;
         let performance = self.performance;
-        let pending_releases = self.pending_releases;
         message_to_controls(message, &mut self.decoder, |command| {
-            enqueue_command(controls, performance, pending_releases, command);
+            enqueue_command(controls, performance, command);
         });
 
         #[cfg(feature = "diagnostics")]
@@ -197,6 +195,8 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                     crate::diagnostics::emit(crate::diagnostics::Event::ProgramEditBufferReceived);
                     if self.patches.try_send(patch).is_err() {
                         crate::diagnostics::emit(crate::diagnostics::Event::PatchQueueFull);
+                    } else {
+                        self.ui.clear_program();
                     }
                 }
                 Err(error) => emit_sysex_error(cable, message.len(), error),
@@ -222,6 +222,8 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                     crate::diagnostics::emit(crate::diagnostics::Event::ProgramEditBufferReceived);
                     if self.patches.try_send(patch).is_err() {
                         crate::diagnostics::emit(crate::diagnostics::Event::PatchQueueFull);
+                    } else {
+                        self.ui.clear_program();
                     }
                 }
                 Err(error) => emit_sysex_error(cable, message.len(), error),
@@ -257,7 +259,6 @@ fn emit_sysex_error(cable: u8, length: usize, error: rev2::SysexError) {
 fn enqueue_command(
     controls: &crate::audio::ControlQueue,
     performance: &crate::audio::PerformanceQueue,
-    pending_releases: &crate::pending_releases::PendingReleases,
     command: ControlMessage,
 ) {
     let is_replaceable = matches!(
@@ -269,25 +270,17 @@ fn enqueue_command(
             | ControlMessage::SetSplitPoint(_)
             | ControlMessage::SetEditLayer(_)
     );
-    let result = if is_replaceable {
-        controls.try_send(command)
+    let accepted = if is_replaceable {
+        controls.try_send(command).is_ok()
     } else {
-        performance.try_send(command)
+        // A deferred release or pedal change still reaches the engine in order.
+        matches!(
+            performance.try_send(command),
+            Ok(crate::performance_queue::Admission::Queued)
+        )
     };
-
-    match result {
-        Ok(()) => {}
-        Err(embassy_sync::channel::TrySendError::Full(command)) => {
-            match command {
-                ControlMessage::NoteOn { note, velocity } if velocity <= 0.0 => {
-                    pending_releases.note_off(note)
-                }
-                ControlMessage::NoteOff { note } => pending_releases.note_off(note),
-                ControlMessage::AllNotesOff => pending_releases.all_notes_off(),
-                _ => {}
-            }
-            crate::diagnostics::emit(crate::diagnostics::Event::ControlQueueFull);
-        }
+    if !accepted {
+        crate::diagnostics::emit(crate::diagnostics::Event::ControlQueueFull);
     }
 }
 
@@ -307,7 +300,7 @@ struct CompletedNrpn {
 }
 
 /// Firmware-only observer used solely to collapse the four transport CCs into
-/// one diagnostic event. Synth parameter decoding remains in `synth-core`.
+/// one diagnostic event. Synth parameter decoding remains in `synth-prophet`.
 #[cfg(feature = "diagnostics")]
 struct NrpnMonitor {
     channels: [NrpnMonitorChannel; 16],
@@ -355,8 +348,10 @@ mod tests {
     use wmidi::MidiMessage;
 
     use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
-    use synth_core::midi::rev2;
-    use synth_core::{ControlMessage, LayerId, LayerTarget, ParamId};
+    use synth_prophet::{
+        rev2::midi as rev2,
+        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
+    };
 
     use crate::midi_control::{message_to_control, message_to_controls, realtime_to_control};
     #[cfg(feature = "diagnostics")]
@@ -480,7 +475,7 @@ mod tests {
             command,
             Some(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::A),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             })
         ));
@@ -506,7 +501,7 @@ mod tests {
             command,
             Some(ControlMessage::SetParam {
                 target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::FilterResonance,
+                param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             })
         ));

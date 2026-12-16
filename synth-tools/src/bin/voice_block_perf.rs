@@ -1,9 +1,10 @@
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
-use synth_core::{
-    ControlClock, LayerPatch, ModDestination, OscillatorEngineType, PerformanceModulation,
-    VoiceBlock, voice::PatchModulation,
+use synth_core::ControlClock;
+use synth_prophet::rev2::{
+    LayerPatch, ModDestination, OscParam, OscSlot, ParamId, PerformanceModulation, Rev2Param,
+    SourceEngineKind, VoiceBlock, voice::PatchModulation,
 };
 
 const SAMPLE_RATE: f32 = 44_100.0;
@@ -28,7 +29,9 @@ fn main() {
     let divisor = synth_core::ControlClock::new(divisor).divisor();
     eprintln!(
         "VoiceBlock perf: build=production profiling_hooks=false scope=voice_block engine={} voices={} warmup=4096 {ITERATIONS} iterations, {SAMPLE_RATE:.0}Hz, control divisor {divisor}, {BUFFER_FRAMES}-frame estimate",
-        std::env::args().nth(2).unwrap_or_else(|| "blep".to_owned()),
+        std::env::args()
+            .nth(2)
+            .unwrap_or_else(|| "analog-rev2".to_owned()),
         synth_core::VOICES_PER_BLOCK
     );
 
@@ -64,10 +67,12 @@ fn time_case(make_block: fn() -> BenchVoice, divisor: u32) -> Duration {
     bench
         .block
         .set_control_rate(SAMPLE_RATE / clock.divisor() as f32);
-    let engine = std::env::args().nth(2).unwrap_or_else(|| "blep".to_owned());
-    bench
-        .block
-        .set_oscillator_engine(OscillatorEngineType::from_id(&engine).expect("blep or wavetable"));
+    let engine = std::env::args()
+        .nth(2)
+        .unwrap_or_else(|| "analog-rev2".to_owned());
+    bench.block.set_source_engine(
+        SourceEngineKind::from_id(&engine).expect("analog-rev2 or measured-rev2"),
+    );
     let mut warmup = synth_core::create_render_context!();
     for _ in 0..4096 {
         warmup.set_control_clock(clock);
@@ -116,9 +121,15 @@ fn modulation_heavy_block() -> BenchVoice {
     bench.block.set_filter_env_amount(0.5);
     bench.block.set_filter_velocity(0.5);
     bench.block.set_filter_audio_mod(0.35);
-    bench.block.set_osc2_enabled(true);
-    bench.block.set_noise_level(0.15);
-    bench.block.set_sub_osc_level(0.2);
+    bench
+        .block
+        .set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    bench
+        .block
+        .set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.15);
+    bench
+        .block
+        .set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
     bench.block.set_pan_spread(1.0);
     bench.block.set_lfo_rate_hz(0, 0.9);
     bench.block.set_lfo_depth(0, 0.7);

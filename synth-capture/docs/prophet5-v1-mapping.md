@@ -96,7 +96,7 @@ The mapping fingerprint is the SHA-256 of the sorted `cc\\tsemantic\\tneutral` l
 Start from the factory Init preset, import the revision-7 `.promidi`, and use a
 **new capture project**. After `doctor` resets the target, visually verify that
 all three FX slots are bypassed and have Dry/Wet at zero. Revision 5 did not own
-these parameters and its captures are invalid for wavetable generation.
+these parameters and its captures are invalid for measured bank generation.
 
 These continuous controls cannot be centered with 7-bit CC and are **not** in
 the MIDI map. At the start of each `doctor` / `run` session the tool asks once

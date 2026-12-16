@@ -4,10 +4,14 @@ use std::hint::black_box;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use synth_core::dsp::{FilterOversampling, FilterType};
-use synth_core::midi::rev2::{PROGRAM_DATA_SYSEX_LEN, decode};
-use synth_core::profiling::RenderStage;
-use synth_core::{ControlMessage, LayerId, LayerMode, ParamId};
+use synth_core::{
+	dsp::{FilterOversampling, FilterType},
+	profiling::RenderStage,
+};
+use synth_prophet::rev2::{
+	ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, OscParam, OscSlot, ParamId,
+	midi::{PROGRAM_DATA_SYSEX_LEN, decode},
+};
 
 use noctum::bench::{
 	BenchEngine, RawTiming, SAMPLE_RATE_HZ, budget_ns, budget_permille, elapsed_ns, flush_stdout,
@@ -211,7 +215,7 @@ fn parse_source() -> PathBuf {
 
 fn configured_engine() -> BenchEngine {
 	let mut engine = new_engine();
-	engine.set_filter_type(FilterType::GainLimitedTpt);
+	engine.set_filter_type(FilterType::default());
 	engine.set_filter_oversampling(FilterOversampling::Off);
 	engine
 }
@@ -224,7 +228,7 @@ fn note_on_chord(engine: &mut BenchEngine) {
 
 fn measure_patch_transition(
 	engine: &mut BenchEngine,
-	patch: &synth_core::Patch,
+	patch: &synth_prophet::rev2::Patch,
 	output: &mut [f32],
 	block_budget_ns: u32,
 ) -> RawTiming {
@@ -243,7 +247,7 @@ fn measure_patch_transition(
 
 fn measure_control_stress(
 	engine: &mut BenchEngine,
-	patch: &synth_core::LayerPatch,
+	patch: &synth_prophet::rev2::LayerPatch,
 	output: &mut [f32],
 	block_budget_ns: u32,
 	blocks: usize,
@@ -254,19 +258,19 @@ fn measure_control_stress(
 		let started = Instant::now();
 		for (param, value) in [
 			(
-				ParamId::FilterCutoff,
+				ParamId::Filter(FilterParam::Cutoff),
 				patch.filter.cutoff * (1.0 + direction * 0.001),
 			),
 			(
-				ParamId::FilterResonance,
+				ParamId::Filter(FilterParam::Resonance),
 				patch.filter.resonance + direction * 0.001,
 			),
 			(
-				ParamId::Osc1ShapeMod,
+				ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
 				patch.osc1.shape_mod + direction * 0.001,
 			),
 			(
-				ParamId::EffectParam1,
+				ParamId::Effect(EffectParam::Param1),
 				patch.effects.param1 + direction * 0.001,
 			),
 		] {
@@ -314,7 +318,7 @@ fn measure_mode_transitions(
 }
 
 fn profile_patch(
-	patch: &synth_core::Patch,
+	patch: &synth_prophet::rev2::Patch,
 	frames: u32,
 	block_budget_ns: u32,
 	warmup: usize,
@@ -501,7 +505,11 @@ impl Summary {
 		}
 	}
 
-	fn observe_features(&mut self, patch: &synth_core::LayerPatch, timing: &RawTiming) {
+	fn observe_features(
+		&mut self,
+		patch: &synth_prophet::rev2::LayerPatch,
+		timing: &RawTiming,
+	) {
 		self.effects[usize::from(patch.effects.enabled)].observe(timing);
 		self.dual_osc[usize::from(patch.osc2.enabled)].observe(timing);
 	}

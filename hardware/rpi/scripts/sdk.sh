@@ -15,7 +15,7 @@ SDK_DEST="${BOARD_ROOT}/local/sdk/${PLATFORM}"
 
 usage() {
 	echo "usage: PLATFORM=<cfg> $0" >&2
-	echo "  PLATFORM     zero2-dev (default), rpi4-dev, rpi3-dev, zero-dev, …" >&2
+	echo "  PLATFORM     zero2-dev (default), rpi4-dev, rpi3-dev, …" >&2
 	echo "  FORCE_BUILD=1  regenerate SDK even if tarball exists" >&2
 	exit 1
 }

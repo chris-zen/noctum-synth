@@ -3,8 +3,8 @@ use std::hint::black_box;
 use std::io::{self, Write};
 use std::time::Instant;
 
-use synth_core::profiling::RenderStage;
-use synth_core::{SynthEngineWithMemory, VOICE_PACKS};
+use synth_core::{VOICE_PACKS, profiling::RenderStage};
+use synth_prophet::rev2::SynthEngineWithMemory;
 
 use crate::profiling::{AudioProfiler, Snapshot};
 
@@ -12,14 +12,7 @@ pub const SAMPLE_RATE_HZ: f32 = 48_000.0;
 pub const DEFAULT_PERIOD_FRAMES: u32 = 512;
 pub const EFFECTS_SAMPLES: usize = 48_000 * 4;
 
-#[cfg(feature = "perf-zero")]
-pub const RPI_VOICE_PACKS: usize = 1;
-#[cfg(feature = "perf-zero")]
-pub const RPI_LAYERS: usize = 1;
-
-#[cfg(not(feature = "perf-zero"))]
 pub const RPI_VOICE_PACKS: usize = VOICE_PACKS;
-#[cfg(not(feature = "perf-zero"))]
 pub const RPI_LAYERS: usize = 2;
 
 /// Daisy bench uses 32-frame blocks; keep roughly the same rendered-sample budget.

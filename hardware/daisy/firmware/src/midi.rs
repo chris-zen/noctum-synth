@@ -2,18 +2,18 @@
 
 use embassy_daisy::usb::{
     Builder, Config, EndpointError,
-    midi::{Decoder, MessageHandler, MidiClass, dispatch_events},
+    midi::{Decoder, MessageHandler, MidiClass, MidiEventHandler, MidiEventPacket},
 };
-use embassy_executor::InterruptExecutor;
+use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_stm32::interrupt;
 
-use synth_core::midi::rev2::PROGRAM_DATA_SYSEX_LEN;
+use synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN;
 
 use crate::{
     audio::{ControlQueue, PatchQueue, PerformanceQueue},
-    pending_releases::PendingReleases,
     program::ProgramStorageQueue,
     synth::SynthMidiHandler,
+    ui::UiStatus,
 };
 
 // Use the larger stored-program envelope even though the firmware currently
@@ -33,6 +33,13 @@ pub const DEVELOPMENT_PID: u16 = 0xcafe;
 const MANUFACTURER: &str = "chris-zen";
 const PRODUCT: &str = "Noctum (development)";
 const CONTROL_BUFFER_SIZE: usize = 128;
+/// Room every queue keeps before the reader decodes one more USB-MIDI event.
+/// One event yields at most one control or performance command (two for safety),
+/// one storage request, or one patch.
+const EVENT_ROOM: usize = 2;
+/// Longest wait for room before an event is decoded anyway (and may be dropped):
+/// a liveness guard for a consumer that stopped, longer than a flash save.
+const ROOM_WAIT_LIMIT_MS: u64 = 5_000;
 
 static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
 
@@ -40,25 +47,26 @@ pub fn spawn(
     resources: embassy_daisy::usb::UsbResources,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     storage: &'static ProgramStorageQueue,
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
-) -> Result<(), embassy_executor::SpawnError> {
-    EXECUTOR.start(interrupt::I2C4_ER).spawn(run_task(
+    ui: &'static UiStatus,
+) -> Result<SendSpawner, embassy_executor::SpawnError> {
+    let spawner = EXECUTOR.start(interrupt::I2C4_ER);
+    spawner.spawn(run_task(
         resources,
         controls,
         performance,
-        pending_releases,
         patches,
         storage,
         initial_bank,
         indicator,
         audio_buffer,
+        ui,
     )?);
-    Ok(())
+    Ok(spawner)
 }
 
 #[embassy_executor::task]
@@ -66,29 +74,56 @@ async fn run_task(
     resources: embassy_daisy::usb::UsbResources,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     storage: &'static ProgramStorageQueue,
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> ! {
     let handler = SynthMidiHandler::new(
         controls,
         performance,
-        pending_releases,
         patches.sender(),
         indicator,
         storage,
         initial_bank,
+        ui,
     );
-    run(resources, handler, audio_buffer).await
+    let room = || {
+        performance.free() >= EVENT_ROOM
+            && controls.free() >= EVENT_ROOM
+            && storage.free_capacity() >= 1
+            && patches.free_capacity() >= 1
+    };
+    run(resources, handler, room, audio_buffer, ui).await
+}
+
+/// Holds the USB OUT endpoint (the host sees NAKs) until every queue has room.
+///
+/// Returns `false` when the guard expired: the consumer is considered stalled
+/// and later events are decoded without waiting until room appears again.
+async fn wait_for_room(room: &impl Fn() -> bool) -> bool {
+    use embassy_futures::select::{Either, select};
+    use embassy_time::{Duration, Instant, Timer};
+
+    let deadline = Instant::now() + Duration::from_millis(ROOM_WAIT_LIMIT_MS);
+    while !room() {
+        if let Either::Second(()) =
+            select(crate::audio::QUEUE_SPACE.wait(), Timer::at(deadline)).await
+        {
+            return false;
+        }
+    }
+    true
 }
 
 async fn run<H>(
     resources: embassy_daisy::usb::UsbResources,
     handler: H,
+    room: impl Fn() -> bool,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
+    ui: &'static UiStatus,
 ) -> !
 where
     H: MessageHandler,
@@ -171,15 +206,29 @@ where
     let receive_fut = async {
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(handler);
         let mut packet = [0u8; 64];
+        let mut consumer_stalled = false;
         loop {
             class.wait_connection().await;
             decoder.reset();
+            ui.set_midi_connected(true);
             crate::diagnostics::emit(crate::diagnostics::Event::UsbMidiConnected);
 
             loop {
                 match class.read_packet(&mut packet).await {
                     Ok(length) => {
-                        let trailing = dispatch_events(&packet[..length], &mut decoder);
+                        ui.midi_activity();
+                        let complete = length - length % 4;
+                        for event in packet[..complete].chunks_exact(4) {
+                            if room() {
+                                consumer_stalled = false;
+                            } else if !consumer_stalled && !wait_for_room(&room).await {
+                                consumer_stalled = true;
+                            }
+                            decoder.handle(MidiEventPacket::new([
+                                event[0], event[1], event[2], event[3],
+                            ]));
+                        }
+                        let trailing = length - complete;
                         if trailing != 0 {
                             crate::diagnostics::emit(
                                 crate::diagnostics::Event::UsbMidiTrailingBytes {
@@ -190,6 +239,7 @@ where
                     }
                     Err(EndpointError::Disabled) => {
                         decoder.reset();
+                        ui.set_midi_connected(false);
                         crate::diagnostics::emit(crate::diagnostics::Event::UsbMidiDisconnected);
                         break;
                     }
@@ -205,7 +255,7 @@ where
 
     let audio_fut = async {
         match audio_stream.as_mut() {
-            Some(stream) => crate::usb_audio::run(stream, audio_buffer).await,
+            Some(stream) => crate::usb_audio::run(stream, audio_buffer, ui).await,
             None => core::future::pending().await,
         }
     };
@@ -228,7 +278,7 @@ mod tests {
     use embassy_daisy::usb::midi::{
         DecodeError, Decoder, MessageHandler, MidiEventHandler, MidiEventPacket, dispatch_events,
     };
-    use synth_core::midi::rev2::{PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode};
+    use synth_prophet::rev2::midi::{PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode};
 
     #[derive(Default)]
     struct Collector {
@@ -335,7 +385,7 @@ mod tests {
     #[test]
     fn decoder_reassembles_full_rev2_edit_buffer() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_core::Patch::default(), &mut message).unwrap();
+        encode::program_edit_buffer(&synth_prophet::rev2::Patch::default(), &mut message).unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
         let complete = message.len() - 1;
         for chunk in message[..complete].chunks_exact(3) {
@@ -350,7 +400,7 @@ mod tests {
     #[test]
     fn decoder_waits_for_detached_f7_after_usb_end_marker() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_core::Patch::default(), &mut message).unwrap();
+        encode::program_edit_buffer(&synth_prophet::rev2::Patch::default(), &mut message).unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
         let chunks = message[..message.len() - 1].chunks_exact(3);
         let chunk_count = chunks.len();
@@ -372,7 +422,7 @@ mod tests {
     #[test]
     fn decoder_keeps_single_cin_f_data_byte_in_active_sysex() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_core::Patch::default(), &mut message).unwrap();
+        encode::program_edit_buffer(&synth_prophet::rev2::Patch::default(), &mut message).unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
 
         decoder.handle(MidiEventPacket::new([

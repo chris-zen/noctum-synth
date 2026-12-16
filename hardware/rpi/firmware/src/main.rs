@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use alsa::pcm::{Access, Format, HwParams, State, PCM};
 use alsa::{Direction, ValueOr};
 use noctum::output::{AudioOutput, audio_output, set_audio_output};
-use synth_core::{ControlMessage, Patch, SynthEngineWithMemory, VOICE_PACKS};
+use synth_core::VOICE_PACKS;
+use synth_prophet::rev2::{ControlMessage, Patch, SynthEngineWithMemory};
 
 mod midi;
 
@@ -21,14 +22,7 @@ const GADGET_DEVICES: [&str; 2] = ["hw:UAC2Gadget,0", "plughw:UAC2Gadget,0"];
 const OUTPUT_RETRY: Duration = Duration::from_secs(1);
 const ENGINE_STACK_BYTES: usize = 16 * 1024 * 1024;
 
-#[cfg(feature = "perf-zero")]
-const RPI_VOICE_PACKS: usize = 1;
-#[cfg(feature = "perf-zero")]
-const RPI_LAYERS: usize = 1;
-
-#[cfg(not(feature = "perf-zero"))]
 const RPI_VOICE_PACKS: usize = VOICE_PACKS;
-#[cfg(not(feature = "perf-zero"))]
 const RPI_LAYERS: usize = 2;
 
 pub(crate) enum AudioCommand {
@@ -42,7 +36,7 @@ fn main() {
 	// The images with one physical output keep that route even if toggled.
 	let platform = env::var("NOCTUM_PLATFORM").ok();
 	let only_output = match platform.as_deref() {
-		Some("zero" | "zero2") => Some(AudioOutput::Usb),
+		Some("zero2") => Some(AudioOutput::Usb),
 		Some("rpi3") => Some(AudioOutput::Onboard),
 		_ => None,
 	};

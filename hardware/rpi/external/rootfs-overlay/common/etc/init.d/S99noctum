@@ -78,7 +78,7 @@ audio)
 	*) echo "Usage: $0 audio {onboard|usb}" >&2; exit 1 ;;
 	esac
 	case "${NOCTUM_PLATFORM:-}:${2}" in
-	zero:onboard|zero2:onboard|rpi3:usb)
+	zero2:onboard|rpi3:usb)
 		echo "This image does not support the requested audio output." >&2
 		exit 1
 		;;

@@ -1,0 +1,6 @@
+micro-4-wide-4 fast-math,wide-4,voice-block-4,voice-packs-1,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+micro-4-wide-2-single fast-math,wide-2,voice-block-2,voice-packs-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+micro-4-block-2 fast-math,wide-1,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+micro-4-wide-2 fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,screen
+micro-6-block-3 fast-math,wide-1,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
+micro-6-wide-3 fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen

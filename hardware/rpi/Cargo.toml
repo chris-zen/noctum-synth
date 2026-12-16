@@ -9,6 +9,7 @@ rust-version = "1.93"
 
 [workspace.dependencies]
 synth-core = { path = "../../synth-core", default-features = false }
+synth-prophet = { path = "../../synth-prophet", default-features = false }
 alsa = "0.9"
 libc = "0.2"
 wmidi = "4.0.11"

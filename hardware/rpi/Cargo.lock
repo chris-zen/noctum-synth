@@ -93,6 +93,7 @@ dependencies = [
  "alsa",
  "libc",
  "synth-core",
+ "synth-prophet",
  "wmidi",
 ]
 
@@ -201,7 +202,23 @@ dependencies = [
  "rand_core",
  "rand_pcg",
  "serde",
+ "synth-placement",
  "wide",
+]
+
+[[package]]
+name = "synth-placement"
+version = "0.1.0"
+
+[[package]]
+name = "synth-prophet"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "serde",
+ "synth-core",
+ "synth-placement",
 ]
 
 [[package]]

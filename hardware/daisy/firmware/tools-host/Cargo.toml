@@ -11,6 +11,11 @@ description = "Host-side helpers for Daisy firmware workflows"
 name = "factory-banks-compress"
 path = "src/bin/factory-banks-compress.rs"
 
+# Completes a firmware image for a bootloader install (`make image-<model>`).
+[[bin]]
+name = "seal-image"
+path = "src/bin/seal-image.rs"
+
 [dependencies]
 tools-micro = { path = "../tools-micro" }
 flate2 = "1"

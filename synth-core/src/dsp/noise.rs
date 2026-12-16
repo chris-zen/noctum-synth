@@ -1,3 +1,5 @@
+use synth_placement::audio_rate;
+
 use crate::math::vector::unrolled;
 use crate::{
     dsp::rng::voice_noise_words,
@@ -28,7 +30,7 @@ impl<const N: usize> Default for WhiteNoise<N> {
 impl<const N: usize> WhiteNoise<N> {
     /// Seeds element `i` for voice `first_voice + i`; `role` tells the voice's
     /// random streams apart.
-    pub(crate) fn new_seeded(first_voice: usize, role: usize) -> Self {
+    pub fn new_seeded(first_voice: usize, role: usize) -> Self {
         let words = |register: usize, word: fn((i32, i32)) -> i32| {
             WideI32::new(core::array::from_fn(|lane| {
                 let voice = first_voice + register * WideF32::LANES + lane;
@@ -42,6 +44,7 @@ impl<const N: usize> WhiteNoise<N> {
     }
 
     /// Advances every element and returns uniform white noise in `[-1, 1)`.
+    #[audio_rate]
     pub fn render_audio(&mut self) -> Vectorised<WideF32, N> {
         Vectorised::from_registers(unrolled(|register| {
             white_noise(&mut self.x1[register], &mut self.x2[register])

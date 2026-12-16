@@ -1,14 +1,14 @@
 # Noctum
 
-Noctum is a virtual-analog polysynth inspired by the Sequential Prophet Rev2: a
+Noctum is a platform for building virtual-analog synthesizers in Rust. Its first complete instrument is a virtual-analog polysynth inspired by the Sequential Prophet Rev2: a
 subtractive instrument with two oscillators per voice, a resonant low-pass
 filter, three envelopes, four LFOs, flexible modulation routing, stereo spread,
 and an effect per layer. It is an original implementation, not a clone.
 
-Noctum is available in different hardware [models](models/overview.md), each
+Noctum is available in different hardware [models](products/overview.md), each
 running the same sound engine and sharing the same patch format and MIDI
-protocol. Currently shipping: **Micro 4**, a four-voice instrument on the Daisy
-Seed 1.1.
+protocol. Currently shipping: **Micro 4** (four voices) and **Micro 1** (one voice),
+both on the Daisy Seed 1.1. A six-voice [Micro 6](products/micro-6.md) is experimental.
 
 ## What it sounds like
 
@@ -26,18 +26,25 @@ and high-pass filtering — process each layer's mixed voice output.
 16-voice polyphony on the desktop application. Hardware models balance voice
 count against CPU budget to keep a consistent sound character.
 
-## Choosing a model
+## How the project is organised
 
-Start with [Models](models/overview.md) to compare the hardware lineup. Every
-model shares the same [sound architecture](synthesizer/overview.md),
-[parameter set](synthesizer/parameters.md), and [MIDI
-protocol](appendix/midi-spec.md).
+Three things vary independently, and the book follows them:
+
+- **Instruments** are front panels: the parameters, the voice and the modulation
+  layout. The [Prophet Rev2](instruments/prophet-rev2/overview.md) is the first.
+- **Sound parts** (oscillators, filters, effects) are shared by every
+  instrument. They are in the `synth-core` crate.
+- **Platforms** are what it runs on: the [desktop app](apps/desktop.md), the
+  Daisy Seed and the Raspberry Pi.
+
+A [product](products/overview.md) is one instrument on one platform with a
+voice count: Micro 4 is the Rev2 on a Daisy Seed with four voices. The
+[workspace map](sdk/workspace.md) shows how the crates fit together.
 
 | Section | Who it's for |
 | --- | --- |
-| [Models](models/overview.md) | Choosing hardware, understanding voice/rate trade-offs |
-| [Synthesizer](synthesizer/overview.md) | Learning the instrument's capabilities and sound |
-| [Hardware](hardware/overview.md) | Building, flashing, and debugging firmware |
-| [Application](application.md) | Running the desktop development harness |
-| [SDK](sdk/getting-started.md) | Embedding `synth-core` in a host or working on the DSP |
-| [Appendix](appendix/midi-spec.md) | MIDI protocol, SysEx, and factory-presset import |
+| [Products](products/overview.md) | Choosing a model, understanding voice and rate trade-offs |
+| [Instruments](instruments/prophet-rev2/overview.md) | Learning an instrument's sound, parameters and MIDI; embedding its engine in a host |
+| [Apps](apps/desktop.md) | Running the desktop app and the AI sound-design tools |
+| [Platforms](platforms/overview.md) | Building, flashing, and debugging firmware |
+| [SDK](sdk/workspace.md) | Where each crate fits, and how to add an instrument |

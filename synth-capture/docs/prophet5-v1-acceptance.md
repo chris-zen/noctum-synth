@@ -30,7 +30,7 @@ Env Amount `5.0`.
 | Interrupt + resume without rewriting completed | pass |
 | 226 complete + `verify` | pass |
 | `extract` → three NPZs × 75 notes | pass (max \|pitch error\| ≈ 11¢) |
-| Measured bank (`wavetable_bank`) + coherence gate | pass |
+| Measured bank (`measured_bank`) + coherence gate | pass |
 
 ## Prior invalid run (revision 5)
 

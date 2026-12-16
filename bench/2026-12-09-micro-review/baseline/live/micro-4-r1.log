@@ -1,0 +1,14 @@
+     [38;5;10m[1mFinished[0m in 1.07s
+[INFO ] initializing Daisy Seed 1.1 (noctum_micro firmware/src/main.rs:37)
+[INFO ] diagnostics enabled (noctum_micro firmware/src/diagnostics.rs:309)
+[INFO ] initialized QSPI JEDEC=9d:60:17 (noctum_micro src/program/mod.rs:39)
+Firmware exited unexpectedly: Multiple
+Core 0
+    Frame 0: [38;5;14m[1mHardFault_[0m @ [38;5;11m0x24064a70[39m
+        [38;5;7m[2m/Users/chris/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/cortex-m-rt-0.7.5/src/lib.rs:1103:1[0m
+    Frame 1: [38;5;14m[1mHardFault <Cause: Escalated MemManage Fault <Cause: MPU or Execute Never (XN) default memory map access violation on an instruction fetch>>[0m @ [38;5;11m0xfffffffe[39m
+    Frame 2: [38;5;14m[1m__sram1_bss_end__[0m @ [38;5;11m0xfffffffe[39m
+    Frame 3: [38;5;14m[1m{closure#0}<embassy_daisy::qspi::QspiFlash>[0m @ [38;5;11m0x2402dd7c[39m
+        [38;5;7m[2m/private/tmp/claude-501/s/250503910404/scratchpad/baseline-src/hardware/daisy/firmware/src/program/store.rs:462:9[0m
+    Frame 4: [38;5;14m[1m__sram1_bss_end__[0m @ [38;5;11m0x8e5aa3fc[39m
+Error: Multiple

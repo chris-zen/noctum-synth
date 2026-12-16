@@ -39,6 +39,14 @@ fn main() {
             VOICE_PACKS,
         );
         print_one_block(
+            "linear_static_off",
+            time_static_filter_mode(filter_type, 0.65, FilterOversampling::Off),
+        );
+        print_one_block(
+            "linear_modulated_off",
+            time_modulated_filter_mode(filter_type, 0.65, FilterOversampling::Off),
+        );
+        print_one_block(
             "self_osc_off_1_voice_block",
             time_static_filter_mode(filter_type, 1.0, FilterOversampling::Off),
         );
@@ -118,7 +126,15 @@ fn time_static_filter_mode(
 }
 
 fn time_modulated_filter(filter_type: FilterType, resonance: f32) -> Duration {
-    let mut filter = configured_filter(filter_type, resonance, FilterOversampling::Auto);
+    time_modulated_filter_mode(filter_type, resonance, FilterOversampling::Auto)
+}
+
+fn time_modulated_filter_mode(
+    filter_type: FilterType,
+    resonance: f32,
+    oversampling: FilterOversampling,
+) -> Duration {
+    let mut filter = configured_filter(filter_type, resonance, oversampling);
     filter.set_key_track(0.5);
     filter.set_env_amount(0.45);
     filter.set_audio_mod(0.35);

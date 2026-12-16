@@ -11,7 +11,7 @@ Prefer absolute paths. Avoid `super::` / `self::` imports. Exception: private it
 ## Blocks (blank line between each non-empty group)
 
 1. **External crates** — deps from crates.io / explicit `std`
-2. **Project crates** — other workspace packages (`synth_core`, `synth_app`, …)
+2. **Project crates** — other workspace packages (`synth_core`, `synth_desktop_core`, …)
 3. **This crate** — `crate::…` (including `#[cfg]`-gated `crate::` imports; no blank line within the group)
 4. **Private parent** — optional `super::{…}` only for the exception above
 
@@ -26,26 +26,23 @@ use heapless::Vec;
 use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
-use synth_core::{
-    LayerPatch,
-    midi::{
-        p08::{PROGRAM_DATA_SYSEX_LEN, decode},
-        prophet::unpack_program_data,
+use synth_core::dsp::MIN_LFO_RATE_HZ;
+use synth_prophet::{
+    prophet_08::midi::{PROGRAM_DATA_SYSEX_LEN, decode},
+    rev2::{
+        LayerPatch,
+        patch_storage::{PATCH_RECORD_SIZE, PatchRecord},
+        units::unpack_program_data,
     },
-    patch_storage::{LAYER_PATCH_RECORD_SIZE, LayerPatchRecord},
 };
 
 use crate::{
-    ControlMessage, ParamId, VoiceManager,
-    dsp::MIN_LFO_RATE_HZ,
-    midi::{
-        p08::{
-            decode,
-            layer::{Layer, LayerA},
-            map::{MidiUpdate, map_nrpn},
-        },
-        rev2::SysexError,
+    prophet_08::midi::{
+        decode,
+        layer::{Layer, LayerA},
+        map::{MidiUpdate, map_nrpn},
     },
+    rev2::{ControlMessage, ParamId, midi::SysexError},
 };
 ```
 

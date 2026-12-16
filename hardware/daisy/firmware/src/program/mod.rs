@@ -8,14 +8,38 @@ pub mod task;
 
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use synth_core::Patch;
+use embassy_sync::signal::Signal;
+use synth_prophet::rev2::{Patch, PatchName};
 
-pub const STORAGE_QUEUE_CAPACITY: usize = 8;
+pub const STORAGE_QUEUE_CAPACITY: usize = 2;
 
 #[derive(Clone, Debug)]
 pub enum ProgramStorageRequest {
     Load { bank: u8, program: u8 },
     Save { bank: u8, program: u8, patch: Patch },
+}
+
+/// The screen's way to read the names of stored programs, one at a time.
+pub struct ProgramNames {
+    /// Bank and program wanted.
+    pub request: Channel<CriticalSectionRawMutex, (u8, u8), 1>,
+    /// Bank, program and name of the last one read.
+    pub reply: Signal<CriticalSectionRawMutex, (u8, u8, PatchName)>,
+}
+
+impl ProgramNames {
+    pub const fn new() -> Self {
+        Self {
+            request: Channel::new(),
+            reply: Signal::new(),
+        }
+    }
+}
+
+impl Default for ProgramNames {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 pub type ProgramStorageQueue =
@@ -28,13 +52,12 @@ use store::{InitStatus, ProgramStore};
 
 #[cfg(target_arch = "arm")]
 pub fn init(
-    resources: embassy_daisy::qspi::QspiFlashResources,
+    mut qspi: QspiFlash,
 ) -> (
-    store::ProgramStore<embassy_daisy::qspi::QspiFlash>,
-    synth_core::Patch,
+    store::ProgramStore<QspiFlash>,
+    synth_prophet::rev2::Patch,
     u8,
 ) {
-    let mut qspi = QspiFlash::new(resources);
     let jedec_id = qspi.jedec_id();
     defmt::info!(
         "initialized QSPI JEDEC={:02x}:{:02x}:{:02x}",
@@ -75,7 +98,7 @@ pub fn init(
                 last_bank,
                 last_program
             );
-            synth_core::Patch::default()
+            synth_prophet::rev2::Patch::default()
         }
     };
     (program_store, initial_patch, last_bank)

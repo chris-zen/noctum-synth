@@ -1,21 +1,23 @@
 //! Size of a voice block and the types that follow from it.
 
-use crate::{
-    VOICE_COUNT,
-    math::{
-        WideF32,
-        vector::{Vectorised, regs_for},
-    },
+use crate::math::{
+    WideF32,
+    vector::{Vectorised, regs_for},
 };
 
-/// Voices processed together by one [`VoiceBlock`](crate::VoiceBlock).
+/// Voices processed together by one voice block.
 ///
-/// Eight, or 4 or 1 with the `voice-block-4` or `voice-block-1` feature (the
-/// Daisy builds, whose single block is the whole voice pool). Independent of the
-/// SIMD width, but a block must fill whole registers: `voice-block-4` needs
-/// `wide-4` or `wide-1`, `voice-block-1` needs `wide-1`.
+/// Eight, or fewer with a `voice-block-1` to `voice-block-4` feature (the Daisy
+/// builds). Independent of the SIMD width, but a block must fill whole
+/// registers: `voice-block-4` needs `wide-4`, `wide-2` or `wide-1`,
+/// `voice-block-3` needs `wide-3` or `wide-1`, and `voice-block-2` needs
+/// `wide-2` or `wide-1`.
 pub const VOICES_PER_BLOCK: usize = if cfg!(feature = "voice-block-1") {
     1
+} else if cfg!(feature = "voice-block-2") {
+    2
+} else if cfg!(feature = "voice-block-3") {
+    3
 } else if cfg!(feature = "voice-block-4") {
     4
 } else {
@@ -35,16 +37,36 @@ pub type VoicesArrayOf<T> = [T; VOICES_PER_BLOCK];
 const _: () = {
     assert!(VOICES_PER_BLOCK <= 8);
     assert!(VoicesVecF32::LEN == VOICES_PER_BLOCK);
-    assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
 };
 
+/// Return the deterministic spread coefficient for one physical voice.
+///
+/// Voices alternate right/left. Each pair moves one equal step toward center,
+/// with the step size derived from the available polyphony. `voice_count` is
+/// expected to be a non-zero even number, as all engine configurations contain
+/// four-lane voice blocks.
+pub const fn voice_pan_position(voice_index: usize, voice_count: usize) -> f32 {
+    if voice_count == 0 {
+        return 0.0;
+    }
+    let pair_count = voice_count.div_ceil(2);
+    let wrapped_index = voice_index % voice_count;
+    let pair_index = wrapped_index / 2;
+    let magnitude = (pair_count - pair_index) as f32 / pair_count as f32;
+    if wrapped_index.is_multiple_of(2) {
+        magnitude
+    } else {
+        -magnitude
+    }
+}
+
 /// Index of a voice in the whole pool, from its block and its position in it.
-pub(crate) const fn voice_index(block_index: usize, voice_in_block: usize) -> usize {
+pub const fn voice_index(block_index: usize, voice_in_block: usize) -> usize {
     block_index * VOICES_PER_BLOCK + voice_in_block
 }
 
 /// Block and position in the block of a voice of the whole pool.
-pub(crate) const fn voice_location(voice: usize) -> (usize, usize) {
+pub const fn voice_location(voice: usize) -> (usize, usize) {
     let block_index = voice / VOICES_PER_BLOCK;
     // Not `%`: clippy rejects a modulo by a constant that is 1 in some builds.
     (block_index, voice - block_index * VOICES_PER_BLOCK)
@@ -53,11 +75,16 @@ pub(crate) const fn voice_location(voice: usize) -> (usize, usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{VOICE_COUNT, VOICE_PACKS};
 
     #[test]
     fn voices_per_block_follows_the_feature() {
         let expected = if cfg!(feature = "voice-block-1") {
             1
+        } else if cfg!(feature = "voice-block-2") {
+            2
+        } else if cfg!(feature = "voice-block-3") {
+            3
         } else if cfg!(feature = "voice-block-4") {
             4
         } else {
@@ -85,11 +112,8 @@ mod tests {
     }
 
     #[test]
-    fn the_pool_is_a_whole_number_of_blocks() {
-        assert!(VOICE_COUNT.is_multiple_of(VOICES_PER_BLOCK));
-        assert_eq!(
-            voice_location(VOICE_COUNT - 1).0,
-            VOICE_COUNT / VOICES_PER_BLOCK - 1
-        );
+    fn the_last_voice_is_in_the_last_block() {
+        assert_eq!(VOICE_COUNT, VOICE_PACKS * VOICES_PER_BLOCK);
+        assert_eq!(voice_location(VOICE_COUNT - 1).0, VOICE_PACKS - 1);
     }
 }

@@ -7,10 +7,10 @@
 use rustfft::{FftPlanner, num_complex::Complex32};
 
 use synth_core::{
-    EffectModulation, EffectParams, EffectType, Effects,
     dsp::{AnalogOscillator, BandlimitingMethod, Filter, FilterOversampling, FilterType, Waveform},
     math::{WideF32, vector::Vectorised},
 };
+use synth_prophet::rev2::{EffectModulation, EffectParams, EffectType, Effects};
 use synth_research::{
     IdealWavetableBank, IdealWavetableOscillator, WAVETABLE_BANK_SAMPLES,
     generate_ideal_wavetable_bank,
@@ -192,7 +192,7 @@ fn filter_case(rate: usize, frequency_hz: f32) -> Vec<f32> {
     oscillator.set_waveform(Waveform::Saw);
     oscillator.set_frequency(RegF32::splat(frequency_hz));
 
-    let mut filter = Filter::new(FilterType::GainLimitedTpt);
+    let mut filter = Filter::new(FilterType::OtaLite);
     filter.set_cutoff(3_500.0);
     filter.set_resonance(0.82);
     filter.set_oversampling(FilterOversampling::Off);

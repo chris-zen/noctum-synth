@@ -1,6 +1,5 @@
 //! Real-time audio rendering on the interrupt executor.
 
-use core::cell::RefCell;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 use cortex_m::peripheral::DWT;
@@ -8,128 +7,74 @@ use embassy_daisy::audio::{Audio, AudioResources, BLOCK_LENGTH, Block, Error as 
 use embassy_executor::InterruptExecutor;
 use embassy_futures::yield_now;
 use embassy_stm32::interrupt;
-use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
-use heapless::Deque;
+use embassy_sync::signal::Signal;
 
-use synth_core::{
-    ControlMessage, LayerId, LayerMode, Patch, SequencerFeedback, SynthEngineWithMemory,
-};
 #[cfg(feature = "audio-profiling")]
 use synth_core::{RenderProfiler, RenderStage};
+use synth_prophet::rev2::{
+    ControlMessage, LayerId, LayerMode, Patch, SequencerFeedback, SynthEngineWithMemory,
+};
 
 #[cfg(feature = "audio-profiling")]
 use crate::profiling;
-use crate::{diagnostics, indicator, pending_releases::PendingReleases, usb_audio::UsbAudioBuffer};
+use crate::{
+    diagnostics, indicator,
+    patch_transition::PatchTransition,
+    ui::{
+        UiStatus,
+        mirror::{Feed, PatchMirror},
+        nav::Playback,
+    },
+    usb_audio::UsbAudioBuffer,
+};
 
 // Parameter traffic is isolated from performance events and coalesced by key.
+pub use crate::control_budget::AdaptiveControlBudget;
 pub use crate::control_queue::{CONTROL_QUEUE_CAPACITY, ControlQueue};
+pub use crate::performance_queue::{PERFORMANCE_QUEUE_CAPACITY, PerformanceQueue};
 
-pub const PERFORMANCE_QUEUE_CAPACITY: usize = 32;
 pub const PATCH_QUEUE_CAPACITY: usize = 2;
 pub const BLOCK_CYCLE_BUDGET: u32 =
     embassy_daisy::clocks::SYSCLK_HZ / embassy_daisy::audio::SAMPLE_RATE_HZ * BLOCK_LENGTH as u32;
 
 static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+
+/// Raised whenever a consumer frees queue space; the USB-MIDI reader waits on it
+/// instead of dropping events when a queue is full.
+pub static QUEUE_SPACE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 static OVERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 static UNDERRUNS_COUNT: AtomicU32 = AtomicU32::new(0);
 
-pub type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
+pub type HardwareSynth = SynthEngineWithMemory<
+    &'static mut [f32],
+    { crate::model::VOICE_PACKS },
+    { crate::model::LAYERS },
+>;
 pub type PatchQueue = Channel<CriticalSectionRawMutex, Patch, PATCH_QUEUE_CAPACITY>;
-
-pub struct PerformanceQueue {
-    queue:
-        Mutex<CriticalSectionRawMutex, RefCell<Deque<ControlMessage, PERFORMANCE_QUEUE_CAPACITY>>>,
-}
-
-impl PerformanceQueue {
-    pub const fn new() -> Self {
-        Self {
-            queue: Mutex::new(RefCell::new(Deque::new())),
-        }
-    }
-
-    pub fn try_send(
-        &self,
-        command: ControlMessage,
-    ) -> Result<(), embassy_sync::channel::TrySendError<ControlMessage>> {
-        self.queue.lock(|queue| {
-            let mut queue = queue.borrow_mut();
-            if matches!(&command, ControlMessage::AllNotesOff)
-                && queue
-                    .iter()
-                    .any(|queued| matches!(queued, ControlMessage::AllNotesOff))
-            {
-                return Ok(());
-            }
-            queue
-                .push_back(command)
-                .map_err(embassy_sync::channel::TrySendError::Full)
-        })
-    }
-
-    pub fn try_receive(&self) -> Result<ControlMessage, embassy_sync::channel::TryReceiveError> {
-        self.queue.lock(|queue| {
-            queue
-                .borrow_mut()
-                .pop_front()
-                .ok_or(embassy_sync::channel::TryReceiveError::Empty)
-        })
-    }
-}
-
-pub struct AdaptiveControlBudget {
-    adaptive: Option<u32>,
-}
-
-impl AdaptiveControlBudget {
-    pub const fn new() -> Self {
-        Self { adaptive: None }
-    }
-
-    pub fn reset(&mut self) {
-        self.adaptive = None;
-    }
-
-    pub fn effective_budget(&self) -> u32 {
-        self.adaptive.map_or(0, |budget| budget * 9 / 10)
-    }
-
-    pub fn observe_rendered_block(
-        &mut self,
-        work_cycles: u32,
-        adaptive_spent: u32,
-        block_budget: u32,
-    ) {
-        let observed_headroom =
-            block_budget.saturating_sub(work_cycles.saturating_sub(adaptive_spent));
-        self.adaptive = Some(match self.adaptive {
-            Some(previous) => previous.min(observed_headroom),
-            None => observed_headroom,
-        });
-    }
-}
 
 pub fn spawn(
     resources: AudioResources,
     engine: &'static mut HardwareSynth,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
+    ui: &'static UiStatus,
+    mirror: &'static PatchMirror,
 ) -> Result<(), embassy_executor::SpawnError> {
     EXECUTOR.start(interrupt::I2C4_EV).spawn(run_task(
         resources,
         engine,
         controls,
         performance,
-        pending_releases,
         patches,
         indicator,
         usb_audio,
+        ui,
+        mirror,
     )?);
     Ok(())
 }
@@ -140,10 +85,11 @@ pub async fn run_task(
     engine: &'static mut HardwareSynth,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    pending_releases: &'static PendingReleases,
     patches: &'static PatchQueue,
     indicator: indicator::Sender<'static>,
     usb_audio: &'static UsbAudioBuffer,
+    ui: &'static UiStatus,
+    mirror: &'static PatchMirror,
 ) -> ! {
     let mut audio = match Audio::output(resources) {
         Ok(audio) => audio,
@@ -157,6 +103,10 @@ pub async fn run_task(
     let mut profiler = profiling::AudioProfiler::new(BLOCK_CYCLE_BUDGET);
     let mut perf_monitor = diagnostics::PerfMonitor::new(BLOCK_CYCLE_BUDGET);
     let mut adaptive_control_budget = AdaptiveControlBudget::new();
+    let mut patch_transition = PatchTransition::default();
+    let mut feed = Feed::default();
+    // Recording, and the step it writes next, of each layer.
+    let mut recording = [None; 2];
 
     // Render before starting the receive clock. The SAI input ring cannot
     // overrun while the first, comparatively expensive DSP block is prepared.
@@ -218,32 +168,52 @@ pub async fn run_task(
             profiler.begin_block();
             profiler.begin(RenderStage::ControlDrain);
         }
+        let mut consumed = false;
         if let Ok(patch) = patches.try_receive() {
-            engine.apply_patch(&patch);
+            consumed = true;
+            patch_transition.enqueue(patch);
+        }
+        // A new program fades the output out, is applied in a silent block of
+        // its own, and fades back in.
+        let action = patch_transition.begin_block();
+        if let Some(patch) = action.patch {
+            engine.apply_patch_owned(patch);
+            feed.program_changed();
             emit_playback_status(engine);
             adaptive_control_budget.reset();
         }
-        apply_pending_releases(engine, pending_releases);
 
         if let Ok(command) = performance.try_receive() {
+            consumed = true;
             let topology = is_topology_control(&command);
+            feed.observe(&command);
+            ui.observe(&command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
             }
         } else if let Ok(command) = controls.try_receive() {
+            consumed = true;
             emit_control_diagnostics(&command);
             let topology = is_topology_control(&command);
+            feed.observe(&command);
+            ui.observe(&command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
             }
         }
         let extras_started = DWT::cycle_count();
-        let effective_budget = adaptive_control_budget.effective_budget();
+        let effective_budget = adaptive_control_budget.effective_budget(
+            extras_started.wrapping_sub(work_started),
+            BLOCK_CYCLE_BUDGET,
+        );
         while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
             if let Ok(command) = performance.try_receive() {
+                consumed = true;
                 let topology = is_topology_control(&command);
+                feed.observe(&command);
+                ui.observe(&command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -251,8 +221,11 @@ pub async fn run_task(
                 continue;
             }
             if let Ok(command) = controls.try_receive() {
+                consumed = true;
                 emit_control_diagnostics(&command);
                 let topology = is_topology_control(&command);
+                feed.observe(&command);
+                ui.observe(&command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -261,27 +234,39 @@ pub async fn run_task(
             }
             break;
         }
-        let adaptive_spent = DWT::cycle_count().wrapping_sub(extras_started);
+        let render_started = DWT::cycle_count();
+        if consumed {
+            QUEUE_SPACE.signal(());
+        }
         #[cfg(feature = "audio-profiling")]
         profiler.end(RenderStage::ControlDrain);
 
-        #[cfg(feature = "audio-profiling")]
-        engine.process_interleaved_profiled(&mut interleaved, 2, &mut profiler);
-        #[cfg(not(feature = "audio-profiling"))]
-        engine.process_interleaved(&mut interleaved, 2);
+        if action.render {
+            #[cfg(feature = "audio-profiling")]
+            engine.process_interleaved_profiled(&mut interleaved, 2, &mut profiler);
+            #[cfg(not(feature = "audio-profiling"))]
+            engine.process_interleaved(&mut interleaved, 2);
+        }
+        patch_transition.finish_block(&mut interleaved, action.render);
 
         while let Some(feedback) = engine.pop_sequencer_feedback() {
             match feedback {
                 SequencerFeedback::RecordStatus {
                     layer,
-                    recording,
+                    recording: active,
                     cursor,
-                } => diagnostics::emit(diagnostics::Event::SequencerRecordStatus {
-                    layer: u8::from(layer == LayerId::B),
-                    recording,
-                    cursor,
-                }),
+                } => {
+                    recorded(&mut recording, layer, active.then_some(cursor));
+                    diagnostics::emit(diagnostics::Event::SequencerRecordStatus {
+                        layer: u8::from(layer == LayerId::B),
+                        recording: active,
+                        cursor,
+                    });
+                }
                 SequencerFeedback::StepChanged { layer, step, .. } => {
+                    feed.changed();
+                    // Recorded notes are part of the program.
+                    ui.mark_edited();
                     diagnostics::emit(diagnostics::Event::SequencerStepChanged {
                         layer: u8::from(layer == LayerId::B),
                         step,
@@ -300,22 +285,48 @@ pub async fn run_task(
         profiler.begin(RenderStage::OutputCopy);
         copy_output(&interleaved, &mut output);
         usb_audio.push_block(&output);
+        ui.set_voices(engine.active_voice_count());
+        if cfg!(feature = "screen") {
+            ui.add_output(&output);
+            let edit = engine.edit_layer();
+            let cursor = recording[usize::from(edit == LayerId::B)];
+            ui.set_playback(Playback {
+                running: engine.sequencer_running(edit),
+                recording: cursor.is_some(),
+                step: cursor.or_else(|| engine.sequencer_active_step(edit)),
+                gated: engine.gated_active_steps(edit),
+            });
+            let patch = engine.patch();
+            feed.publish(
+                mirror,
+                patch.layer(edit),
+                patch.mode,
+                patch.split_point,
+                edit,
+            );
+        }
         #[cfg(feature = "audio-profiling")]
         {
             profiler.end(RenderStage::OutputCopy);
             profiler.end_block();
         }
 
-        let work_cycles = DWT::cycle_count().wrapping_sub(work_started);
-        adaptive_control_budget.observe_rendered_block(
-            work_cycles,
-            adaptive_spent,
-            BLOCK_CYCLE_BUDGET,
-        );
+        let work_finished = DWT::cycle_count();
+        let work_cycles = work_finished.wrapping_sub(work_started);
+        if action.render {
+            adaptive_control_budget.observe_render(work_finished.wrapping_sub(render_started));
+        }
+        if cfg!(feature = "screen") {
+            ui.add_load(work_cycles, BLOCK_CYCLE_BUDGET);
+        }
         if let Some(event) = perf_monitor.observe(work_cycles) {
             diagnostics::emit(event);
         }
     }
+}
+
+fn recorded(recording: &mut [Option<u8>; 2], layer: LayerId, cursor: Option<u8>) {
+    recording[usize::from(layer == LayerId::B)] = cursor;
 }
 
 fn is_topology_control(command: &ControlMessage) -> bool {
@@ -358,19 +369,6 @@ async fn audio_unavailable(reason: &'static str) -> ! {
     diagnostics::emit(diagnostics::Event::AudioUnavailable { reason });
     loop {
         embassy_time::Timer::after_secs(3_600).await;
-    }
-}
-
-fn apply_pending_releases(engine: &mut HardwareSynth, pending: &PendingReleases) {
-    if pending.take_all_notes_off() {
-        engine.handle_control(ControlMessage::AllNotesOff);
-    }
-    for (word_index, mut word) in pending.take().into_iter().enumerate() {
-        while word != 0 {
-            let note = word_index as u8 * 32 + word.trailing_zeros() as u8;
-            word &= word - 1;
-            engine.handle_control(ControlMessage::NoteOff { note });
-        }
     }
 }
 

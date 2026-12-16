@@ -4,7 +4,7 @@
 #![no_main]
 
 use core::hint::black_box;
-use cortex_m::peripheral::DWT;
+use cortex_m::peripheral::{DWT, SCB};
 use embassy_daisy::{Board, audio::BLOCK_LENGTH, sdram::Sdram};
 use {defmt_rtt as _, panic_probe as _};
 
@@ -17,18 +17,31 @@ use noctum_micro::{
 #[cfg(feature = "audio-profiling")]
 use synth_core::profiling::RenderStage;
 use synth_core::{
-    ControlMessage, DedicatedModSource, EffectType, GlideMode, LayerPatch, LayerTarget,
-    ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch, SynthEngineWithMemory,
+    control_clock::ControlClock,
     dsp::{FilterOversampling, Waveform},
     profiling::PROFILING_ENABLED,
+    rate_adapter::RateAdapter,
+};
+#[cfg(feature = "layers-2")]
+use synth_prophet::rev2::LayerMode;
+use synth_prophet::rev2::{
+    AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectModulation, EffectParam,
+    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, GlobalParam,
+    LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource,
+    ModulationParam, OscParam, OscSlot, ParamId, Patch, Rev2Param, ReverbAlgorithm,
+    SynthEngineWithMemory, VoiceParam,
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
-const EFFECTS_SAMPLES: usize = 48_000 * 2;
+const EFFECTS_SAMPLES: usize = 48_000 * 2 * noctum_micro::model::LAYERS;
 const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 
-type HardwareSynth = SynthEngineWithMemory<&'static mut [f32], 1>;
+type HardwareSynth = SynthEngineWithMemory<
+    &'static mut [f32],
+    { noctum_micro::model::VOICE_PACKS },
+    { noctum_micro::model::LAYERS },
+>;
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
@@ -42,19 +55,24 @@ fn main() -> ! {
     // instruction-cache effects (the layout-independent cost).
     let icache_off = matches!(option_env!("NOCTUM_BENCH_ICACHE"), Some("off"));
     defmt::info!(
-        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache={} dcache=false",
+        "DSP benchmark config build={} profiling_hooks={} control_divisor={} output_hz={} dsp_hz={} control_hz={} voice_capacity={} frames={} warmup_blocks={} measured_blocks={} budget_cycles={} icache={}",
         benchmark_mode(),
         PROFILING_ENABLED,
         divisor,
         SAMPLE_RATE_HZ as u32,
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }),
-        (SAMPLE_RATE_HZ as u32 / if cfg!(feature = "downsampling") { 2 } else { 1 }) / divisor,
-        synth_core::VOICES_PER_BLOCK,
+        dsp_rate_hz(),
+        dsp_rate_hz() / divisor,
+        synth_core::VOICES_PER_BLOCK * noctum_micro::model::VOICE_PACKS,
         BLOCK_LENGTH,
         WARMUP_BLOCKS,
         MEASURED_BLOCKS,
         BLOCK_CYCLE_BUDGET,
         !icache_off
+    );
+    defmt::info!(
+        "engine_bytes={} packs={}",
+        core::mem::size_of::<HardwareSynth>(),
+        noctum_micro::model::VOICE_PACKS
     );
     defmt::info!("initializing Daisy DSP benchmark");
 
@@ -71,7 +89,34 @@ fn main() -> ! {
         .sdram
         .init(&mut core.MPU, &mut core.SCB, &mut core.CPUID)
         .expect("SDRAM data/address-line test failed");
+    // The SDRAM bring-up installs the MPU regions and re-enables the D-cache,
+    // exactly as the firmware does, so report the state that is measured.
+    defmt::info!(
+        "DSP benchmark caches icache={} dcache={}",
+        SCB::icache_enabled(),
+        SCB::dcache_enabled()
+    );
 
+    measure_rate_adapter();
+    // Compile-time input: NOCTUM_BENCH_ONLY=effects runs only the effect sweep,
+    // whose cases share one patch so each effect's cost is its difference from
+    // the `fx-sweep-off` case.
+    if matches!(option_env!("NOCTUM_BENCH_ONLY"), Some("effects")) {
+        run_effect_sweep(&mut sdram);
+        defmt::info!("Daisy DSP benchmark complete");
+        loop {
+            cortex_m::asm::wfi();
+        }
+    }
+    // NOCTUM_BENCH_ONLY=effects-alone times each effect without voices, so
+    // its cost is not lost in the voices' layout noise.
+    if matches!(option_env!("NOCTUM_BENCH_ONLY"), Some("effects-alone")) {
+        run_effects_alone(&mut sdram, divisor);
+        defmt::info!("Daisy DSP benchmark complete");
+        loop {
+            cortex_m::asm::wfi();
+        }
+    }
     run_scenario(&mut sdram, "idle", |_| {});
     run_scenario(&mut sdram, "four-note-dual-oscillator-glide", |engine| {
         configure_active_glide(engine);
@@ -126,7 +171,7 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-osc1-sawtri", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::SawTri);
-        engine.set_param(ParamId::Osc1ShapeMod, 0.5);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.5);
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-square", |engine| {
         configure_single_oscillator_pulse(engine, 0.0);
@@ -139,15 +184,15 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-lfo-unrouted", |engine| {
         configure_single_oscillator_pulse(engine, 0.5);
-        engine.set_param(ParamId::Lfo1Rate, 5.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-direct-pwm", |engine| {
         configure_single_oscillator_pulse(engine, 0.5);
-        engine.set_param(ParamId::Lfo1Rate, 5.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
         engine.set_param(
-            ParamId::Lfo1Destination,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::Osc1ShapeMod.index() as f32,
         );
     });
@@ -164,8 +209,8 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-pwm", |engine| {
         configure_single_oscillator_pulse(engine, 0.5);
-        engine.set_param(ParamId::Lfo1Rate, 5.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
             route: ModRoute::Free(0),
@@ -180,8 +225,8 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-hard-sync", |engine| {
         configure_dual_oscillator(engine);
-        engine.set_param(ParamId::Osc2Frequency, 84.0);
-        engine.set_param(ParamId::HardSync, 1.0);
+        engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Pitch), 84.0);
+        engine.set_param(ParamId::rev2(Rev2Param::HardSync), 1.0);
     });
     run_scenario(&mut sdram, "four-lane-divergent-mips", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::Saw);
@@ -192,10 +237,10 @@ fn main() -> ! {
     });
     run_scenario(&mut sdram, "four-note-pitch-mip-crossing", |engine| {
         configure_single_oscillator_waveform(engine, Waveform::Saw);
-        engine.set_param(ParamId::Lfo1Rate, 997.0);
-        engine.set_param(ParamId::Lfo1Depth, 1.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 997.0);
+        engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
         engine.set_param(
-            ParamId::Lfo1Destination,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::Osc1Frequency.index() as f32,
         );
     });
@@ -221,7 +266,7 @@ fn main() -> ! {
         configure_cutoff_modulation_base(engine);
         configure_cutoff_lfo(engine);
         engine.set_param(
-            ParamId::Lfo1Destination,
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
             ModDestination::FilterCutoff.index() as f32,
         );
     });
@@ -317,12 +362,235 @@ fn main() -> ! {
         run_control_burst_scenario(&mut sdram, name, count, true);
     }
 
+    #[cfg(feature = "layers-2")]
+    for (name, mode) in [
+        ("layers-stack-U1-001", LayerMode::Stack),
+        ("layers-split-U1-001", LayerMode::Split),
+    ] {
+        run_scenario(&mut sdram, name, |engine| {
+            engine.apply_patch(&Patch {
+                mode,
+                split_point: 68,
+                layer_a: u1_001_patch(),
+                layer_b: u1_001_patch(),
+                ..Patch::default()
+            });
+            configure_four_notes(engine);
+        });
+    }
+    // Its frame does not fit DTCM with two layer engines.
+    #[cfg(not(feature = "layers-2"))]
+    measure_bursts(&mut sdram);
+
     defmt::info!("Daisy DSP benchmark complete");
     loop {
         cortex_m::asm::wfi();
     }
 }
 
+fn run_effect_sweep(sdram: &mut Sdram) {
+    run_scenario(sdram, "fx-sweep-off", configure_effect_sweep_base);
+    for effect in EffectType::ALL {
+        run_scenario(sdram, effect.name(), |engine| {
+            configure_effect_sweep_base(engine);
+            configure_effect(engine, effect);
+        });
+    }
+    for (name, effect) in [
+        ("fx-sweep-lfo-param1-ddl-stereo", EffectType::DdlStereo),
+        ("fx-sweep-lfo-param1-chorus", EffectType::Chorus),
+        ("fx-sweep-lfo-param1-hp-filter", EffectType::HighPassFilter),
+    ] {
+        run_scenario(sdram, name, |engine| {
+            configure_effect_sweep_base(engine);
+            configure_effect(engine, effect);
+            engine.handle_control(ControlMessage::SetModulation {
+                target: LayerTarget::Edit,
+                route: ModRoute::Free(0),
+                enabled: true,
+                source: ModSource::Lfo1,
+                destination: ModDestination::FxParam1,
+                amount: 0.5,
+            });
+        });
+    }
+}
+
+/// Times one layer's effect section alone at the DSP rate: no voices, a fixed
+/// test signal, and the build's control divisor. `fx-alone-off` (effect
+/// disabled) is the loop's own cost; subtract it for an effect's cost.
+fn run_effects_alone(sdram: &mut Sdram, divisor: u32) {
+    let sample_rate = RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ);
+    let memory = sdram
+        .allocate_f32(sample_rate as usize * 2)
+        .expect("SDRAM effects allocation failed");
+    let reverb = ReverbAlgorithm::default();
+    measure_effect_alone(
+        "fx-alone-off",
+        memory,
+        sample_rate,
+        divisor,
+        None,
+        reverb,
+        false,
+    );
+    for effect in EffectType::ALL {
+        measure_effect_alone(
+            effect.name(),
+            memory,
+            sample_rate,
+            divisor,
+            Some(effect),
+            reverb,
+            false,
+        );
+    }
+    // Build with `reverb-all` to time every reverb.
+    for reverb in ReverbAlgorithm::ALL {
+        if reverb.or_available() == reverb {
+            measure_effect_alone(
+                reverb.name(),
+                memory,
+                sample_rate,
+                divisor,
+                Some(EffectType::Reverb),
+                reverb,
+                false,
+            );
+        }
+    }
+    for (name, effect) in [
+        ("fx-alone-modulated-ddl-stereo", EffectType::DdlStereo),
+        ("fx-alone-modulated-chorus", EffectType::Chorus),
+        ("fx-alone-modulated-phaser-high", EffectType::PhaserHigh),
+        ("fx-alone-modulated-distortion", EffectType::Distortion),
+        ("fx-alone-modulated-hp-filter", EffectType::HighPassFilter),
+    ] {
+        measure_effect_alone(
+            name,
+            memory,
+            sample_rate,
+            divisor,
+            Some(effect),
+            reverb,
+            true,
+        );
+    }
+    // The convolution's cost grows with its response, which the memory
+    // bounds: time it with more than a layer is given.
+    let convolution = ReverbAlgorithm::Convolution;
+    if convolution.or_available() == convolution {
+        let large = sdram
+            .allocate_f32(sample_rate as usize * 14)
+            .expect("SDRAM convolution allocation failed");
+        for (name, seconds) in [
+            ("convolution-memory-4s", 4),
+            ("convolution-memory-8s", 8),
+            ("convolution-memory-14s", 14),
+        ] {
+            measure_effect_alone(
+                name,
+                &mut large[..sample_rate as usize * seconds],
+                sample_rate,
+                divisor,
+                Some(EffectType::Reverb),
+                convolution,
+                false,
+            );
+        }
+    }
+}
+
+/// With `modulated`, FX Param 1 follows a 0.5 Hz triangle updated on every
+/// control tick, as the layer's modulation would.
+#[inline(never)]
+fn measure_effect_alone(
+    name: &str,
+    memory: &mut [f32],
+    sample_rate: f32,
+    divisor: u32,
+    effect: Option<EffectType>,
+    reverb: ReverbAlgorithm,
+    modulated: bool,
+) {
+    const SAMPLES_PER_BLOCK: usize = BLOCK_LENGTH / 2;
+    let mut effects = EffectsState::new(sample_rate);
+    effects.set_reverb_algorithm(reverb);
+    effects.set_params(EffectParams {
+        enabled: effect.is_some(),
+        effect_type: effect.unwrap_or(EffectType::DelayMono),
+        mix: 0.5,
+        clock_sync: false,
+        param1: 0.4,
+        param2: 0.5,
+    });
+    // A band-limited-enough test signal from a table, so the input costs a
+    // load, not a sine.
+    let input: [f32; 64] = core::array::from_fn(|index| (index as f32 / 32.0 - 1.0) * 0.4);
+    let mut ctx = synth_core::create_render_context!();
+    let mut clock = ControlClock::new(divisor);
+    let mut modulation = EffectModulation::default();
+    let triangle_step = 2.0 * 0.5 * divisor as f32 / sample_rate;
+    let mut triangle = 0.0f32;
+    let mut rising = true;
+    let mut frame = 0usize;
+    let mut render = |effects: &mut EffectsState, memory: &mut [f32]| {
+        if modulated && clock.is_tick() {
+            triangle += if rising {
+                triangle_step
+            } else {
+                -triangle_step
+            };
+            if triangle >= 1.0 || triangle <= 0.0 {
+                rising = !rising;
+            }
+            modulation.param1 = 0.4 * triangle - 0.2;
+        }
+        ctx.set_control_clock(clock);
+        let sample = input[frame % input.len()];
+        let output = effects.next(sample, -sample, memory, modulation, Some(48), &mut ctx);
+        clock.advance();
+        frame += 1;
+        black_box(output);
+    };
+    // Past the time a convolution takes to load its response: one 128-frame
+    // partition per 128 frames, and a partition takes 770 floats.
+    for _ in 0..(sample_rate as usize / 4 + memory.len() / 6) {
+        render(&mut effects, memory);
+    }
+    let mut total: u64 = 0;
+    let mut block_max: u32 = 0;
+    for _ in 0..MEASURED_BLOCKS {
+        let started = DWT::cycle_count();
+        for _ in 0..SAMPLES_PER_BLOCK {
+            render(&mut effects, memory);
+        }
+        let cycles = DWT::cycle_count().wrapping_sub(started);
+        total += u64::from(cycles);
+        block_max = block_max.max(cycles);
+    }
+    let per_sample = total / (MEASURED_BLOCKS * SAMPLES_PER_BLOCK) as u64;
+    defmt::info!(
+        "effect-alone {} cycles_per_sample={} block_avg={} block_max={} samples_per_block={} control_divisor={}",
+        name,
+        per_sample,
+        total / MEASURED_BLOCKS as u64,
+        block_max,
+        SAMPLES_PER_BLOCK,
+        divisor
+    );
+}
+
+/// Four saw notes with LFO 1 running, effects off: the effect sweep's baseline.
+fn configure_effect_sweep_base(engine: &mut HardwareSynth) {
+    configure_single_oscillator_waveform(engine, Waveform::Saw);
+    configure_cutoff_lfo(engine);
+    engine.set_filter_oversampling(FilterOversampling::Off);
+}
+
+// Out of line so `main` never holds an engine under the next scenario's frame:
+// two copies plus the constructor overflow DTCM with more than one voice pack.
+#[inline(never)]
 fn run_scenario(sdram: &mut Sdram, name: &str, configure: impl FnOnce(&mut HardwareSynth)) {
     let effects_memory = sdram
         .allocate_f32(EFFECTS_SAMPLES)
@@ -336,9 +604,11 @@ fn run_scenario(sdram: &mut Sdram, name: &str, configure: impl FnOnce(&mut Hardw
 
 fn configure_benchmark_defaults(engine: &mut HardwareSynth) {
     engine.set_control_divisor(control_divisor());
+    engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
     // Match production firmware unless a filter-comparison scenario
     // explicitly selects another model or oversampling mode.
     engine.set_filter_type(FILTER_TYPE);
+    engine.set_reverb_algorithm(noctum_micro::model::REVERB);
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
 }
 
@@ -465,7 +735,7 @@ fn u1_001_patch() -> LayerPatch {
     route.amount = 0.007_874_012;
 
     patch.effects.enabled = true;
-    patch.effects.effect_type = EffectType::BucketBrigadeDelay;
+    patch.effects.effect_type = EffectType::Bbd;
     patch.effects.mix = 0.0;
     patch.effects.clock_sync = false;
     patch.effects.param1 = 0.333_333_34;
@@ -507,10 +777,13 @@ fn measure_profiled(engine: &mut HardwareSynth) -> Snapshot {
 
 /// Compile-time environment input tracked by Cargo; no firmware parameter edits.
 fn control_divisor() -> u32 {
-    let divisor = option_env!("NOCTUM_BENCH_CONTROL_DIVISOR")
-        .unwrap_or("1")
-        .parse::<u32>()
-        .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer");
+    // Unset or empty: the model's production divisor.
+    let divisor = match option_env!("NOCTUM_BENCH_CONTROL_DIVISOR") {
+        None | Some("") => noctum_micro::model::CONTROL_DIVISOR,
+        Some(value) => value
+            .parse::<u32>()
+            .expect("NOCTUM_BENCH_CONTROL_DIVISOR must be an integer"),
+    };
     assert!(
         (1..=synth_core::MAX_CONTROL_DIVISOR).contains(&divisor),
         "NOCTUM_BENCH_CONTROL_DIVISOR is outside 1..=MAX_CONTROL_DIVISOR"
@@ -524,6 +797,43 @@ const fn benchmark_mode() -> &'static str {
     } else {
         "production"
     }
+}
+
+/// The output-rate reconstruction alone: what `process_interleaved` spends on
+/// the build's `RateAdapter` per block, with a stand-in for each rendered frame.
+fn measure_rate_adapter() {
+    use synth_core::rate_adapter::RateAdapter;
+    let mut adapter = RateAdapter::default();
+    let mut output = [0.0_f32; BLOCK_LENGTH * 2];
+    let mut total = 0_u64;
+    let mut max = 0_u32;
+    let mut input = 0.25_f32;
+    for _ in 0..MEASURED_BLOCKS {
+        let started = DWT::cycle_count();
+        for frame in output.chunks_exact_mut(2) {
+            if adapter.needs_render() {
+                input = black_box(-input);
+                adapter.submit((input, 0.5 * input));
+            }
+            let (left, right) = adapter.output();
+            adapter.advance();
+            frame[0] = left;
+            frame[1] = right;
+        }
+        let cycles = DWT::cycle_count().wrapping_sub(started);
+        black_box(&output);
+        total += u64::from(cycles);
+        max = max.max(cycles);
+    }
+    let average = (total / MEASURED_BLOCKS as u64) as u32;
+    defmt::info!(
+        "benchmark rate-adapter dsp_hz={} block_avg={} block_max={} per_output_frame={} budget_permille={}",
+        dsp_rate_hz(),
+        average,
+        max,
+        average / BLOCK_LENGTH as u32,
+        average * 1000 / BLOCK_CYCLE_BUDGET
+    );
 }
 
 fn measure_uninstrumented(
@@ -542,73 +852,88 @@ fn measure_uninstrumented(
 }
 
 fn configure_four_notes(engine: &mut HardwareSynth) {
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 }
 
 fn configure_single_oscillator_waveform(engine: &mut HardwareSynth, waveform: Waveform) {
     configure_four_notes(engine);
-    engine.set_param(ParamId::Osc1Enabled, 1.0);
-    engine.set_param(ParamId::Osc1Waveform, waveform as u8 as f32);
-    engine.set_param(ParamId::Osc1ShapeMod, 0.0);
-    engine.set_param(ParamId::Osc2Enabled, 0.0);
-    engine.set_param(ParamId::OscMix, 0.0);
-    engine.set_param(ParamId::SubOscLevel, 0.0);
-    engine.set_param(ParamId::NoiseLevel, 0.0);
-    engine.set_param(ParamId::HardSync, 0.0);
-    engine.set_param(ParamId::OscSlop, 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        waveform as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::HardSync), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::Slop), 0.0);
 }
 
 fn configure_single_oscillator_pulse(engine: &mut HardwareSynth, shape: f32) {
     configure_single_oscillator_waveform(engine, Waveform::Pulse);
-    engine.set_param(ParamId::Osc1ShapeMod, shape);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape), shape);
 }
 
 fn configure_self_oscillation(engine: &mut HardwareSynth, oversampling: FilterOversampling) {
     configure_four_notes(engine);
-    engine.set_param(ParamId::Osc1Enabled, 0.0);
-    engine.set_param(ParamId::Osc2Enabled, 0.0);
-    engine.set_param(ParamId::SubOscLevel, 0.0);
-    engine.set_param(ParamId::NoiseLevel, 0.0);
-    engine.set_param(ParamId::FilterCutoff, 440.0);
-    engine.set_param(ParamId::FilterResonance, 1.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.0);
+    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.0);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 440.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 1.0);
     engine.set_filter_oversampling(oversampling);
 }
 
 fn configure_cutoff_modulation_base(engine: &mut HardwareSynth) {
     configure_single_oscillator_waveform(engine, Waveform::Saw);
-    engine.set_param(ParamId::FilterCutoff, 1_200.0);
-    engine.set_param(ParamId::FilterResonance, 0.65);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 1_200.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 0.65);
     engine.set_filter_oversampling(FilterOversampling::Off);
 }
 
 fn configure_cutoff_lfo(engine: &mut HardwareSynth) {
-    engine.set_param(ParamId::Lfo1Rate, 5.0);
-    engine.set_param(ParamId::Lfo1Depth, 0.8);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.8);
 }
 
 fn configure_dual_oscillator(engine: &mut HardwareSynth) {
     configure_single_oscillator_waveform(engine, Waveform::Saw);
-    engine.set_param(ParamId::Osc2Enabled, 1.0);
-    engine.set_param(ParamId::Osc2Waveform, Waveform::Saw as u8 as f32);
-    engine.set_param(ParamId::OscMix, 0.5);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        Waveform::Saw as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
 }
 
 fn configure_active_glide(engine: &mut HardwareSynth) {
-    engine.set_param(ParamId::Osc1Enabled, 1.0);
-    engine.set_param(ParamId::Osc1Waveform, Waveform::Saw as u8 as f32);
-    engine.set_param(ParamId::Osc2Enabled, 1.0);
-    engine.set_param(ParamId::Osc2Waveform, Waveform::Saw as u8 as f32);
-    engine.set_param(ParamId::OscMix, 0.5);
-    engine.set_param(ParamId::Osc1Glide, 1.0);
-    engine.set_param(ParamId::Osc2Glide, 1.0);
-    engine.set_param(ParamId::GlideMode, GlideMode::FixedTime.index() as f32);
-    engine.set_param(ParamId::GlideEnabled, 1.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
+        Waveform::Saw as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::rev2_osc(OscSlot::Osc2, OscParam::Waveform),
+        Waveform::Saw as u8 as f32,
+    );
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Glide), 1.0);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Glide), 1.0);
+    engine.set_param(
+        ParamId::Voice(VoiceParam::GlideMode),
+        GlideMode::FixedTime.index() as f32,
+    );
+    engine.set_param(ParamId::Voice(VoiceParam::GlideEnabled), 1.0);
 
     engine.note_on(48, 1.0);
     engine.all_notes_off();
-    for note in [60, 64, 67, 72] {
+    for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
 }
@@ -653,18 +978,18 @@ fn configure_lfo_route(
 fn configure_eight_free_routes(engine: &mut HardwareSynth) {
     configure_dual_oscillator(engine);
     for (param, rate) in [
-        (ParamId::Lfo1Rate, 2.0),
-        (ParamId::Lfo2Rate, 3.0),
-        (ParamId::Lfo3Rate, 5.0),
-        (ParamId::Lfo4Rate, 7.0),
+        (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 2.0),
+        (ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate), 3.0),
+        (ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Rate), 5.0),
+        (ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Rate), 7.0),
     ] {
         engine.set_param(param, rate);
     }
     for param in [
-        ParamId::Lfo1Depth,
-        ParamId::Lfo2Depth,
-        ParamId::Lfo3Depth,
-        ParamId::Lfo4Depth,
+        ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
+        ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Depth),
+        ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Depth),
+        ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Depth),
     ] {
         engine.set_param(param, 0.8);
     }
@@ -703,18 +1028,30 @@ fn configure_eight_free_routes(engine: &mut HardwareSynth) {
 fn configure_route_saturation(engine: &mut HardwareSynth) {
     configure_eight_free_routes(engine);
     for (destination_param, destination) in [
-        (ParamId::Lfo1Destination, ModDestination::Osc1Frequency),
-        (ParamId::Lfo2Destination, ModDestination::Osc2Frequency),
-        (ParamId::Lfo3Destination, ModDestination::NoiseLevel),
-        (ParamId::Lfo4Destination, ModDestination::SubOscLevel),
+        (
+            ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination),
+            ModDestination::Osc1Frequency,
+        ),
+        (
+            ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Destination),
+            ModDestination::Osc2Frequency,
+        ),
+        (
+            ParamId::Lfo(LfoSlot::Lfo3, LfoParam::Destination),
+            ModDestination::NoiseLevel,
+        ),
+        (
+            ParamId::Lfo(LfoSlot::Lfo4, LfoParam::Destination),
+            ModDestination::SubOscLevel,
+        ),
     ] {
         engine.set_param(destination_param, destination.index() as f32);
     }
     engine.set_param(
-        ParamId::AuxEgDestination,
+        ParamId::AuxEnv(AuxEnvParam::Destination),
         ModDestination::FilterAudioMod.index() as f32,
     );
-    engine.set_param(ParamId::AuxEgAmount, 0.5);
+    engine.set_param(ParamId::Env(EnvId::Aux, EnvParam::Amount), 0.5);
 
     for (source, destination) in [
         (DedicatedModSource::ModWheel, ModDestination::Vca),
@@ -734,6 +1071,73 @@ fn configure_route_saturation(engine: &mut HardwareSynth) {
     }
 }
 
+/// One-off work that lands in a single block: a note-on, and the silent block
+/// that commits an edit-layer switch, with and without keys held.
+#[cfg(not(feature = "layers-2"))]
+#[inline(never)]
+fn measure_bursts(sdram: &mut Sdram) {
+    // The two bulk parts of a topology commit, on their own.
+    let started = DWT::cycle_count();
+    black_box(synth_prophet::rev2::VoicePool::<
+        { noctum_micro::model::VOICE_PACKS },
+    >::new(dsp_rate_hz() as f32));
+    let pool_new = DWT::cycle_count().wrapping_sub(started);
+    for held in [0_usize, 1, noctum_micro::model::BENCH_NOTES.len()] {
+        let effects_memory = sdram
+            .allocate_f32(EFFECTS_SAMPLES)
+            .expect("SDRAM effects allocation failed");
+        let mut engine = HardwareSynth::new_with_effects_memory(SAMPLE_RATE_HZ, effects_memory)
+            .expect("benchmark effects-memory layout is valid");
+        configure_benchmark_defaults(&mut engine);
+        apply_layer_patch(&mut engine, u1_001_patch());
+        let mut output = [0.0f32; BLOCK_LENGTH * 2];
+        engine.process_interleaved(&mut output, 2);
+        let mut note_max = 0_u32;
+        let mut note_total = 0_u32;
+        for &note in &noctum_micro::model::BENCH_NOTES[..held] {
+            let started = DWT::cycle_count();
+            engine.handle_control(ControlMessage::NoteOn {
+                note,
+                velocity: 1.0,
+            });
+            let cycles = DWT::cycle_count().wrapping_sub(started);
+            note_total += cycles;
+            note_max = note_max.max(cycles);
+        }
+        for _ in 0..WARMUP_BLOCKS {
+            engine.process_interleaved(&mut output, 2);
+        }
+        // Same mode and split point: the patch is applied to the live voices.
+        let patch = Patch {
+            layer_a: u1_001_patch(),
+            ..Patch::default()
+        };
+        let started = DWT::cycle_count();
+        engine.apply_patch_owned(patch);
+        let apply_in_place = DWT::cycle_count().wrapping_sub(started);
+        engine.handle_control(ControlMessage::SetEditLayer(
+            synth_prophet::rev2::LayerId::B,
+        ));
+        let mut commit = 0_u32;
+        for _ in 0..24 {
+            let started = DWT::cycle_count();
+            engine.process_interleaved(&mut output, 2);
+            commit = commit.max(DWT::cycle_count().wrapping_sub(started));
+            black_box(output[0]);
+        }
+        defmt::info!(
+            "benchmark bursts held={} note_on_total={} note_on_max={} apply_in_place={} pool_new={} commit_block={}",
+            held,
+            note_total,
+            note_max,
+            apply_in_place,
+            pool_new,
+            commit
+        );
+    }
+}
+
+#[inline(never)]
 fn run_effect_transition_scenario(sdram: &mut Sdram) {
     let effects_memory = sdram
         .allocate_f32(EFFECTS_SAMPLES)
@@ -756,9 +1160,15 @@ fn run_effect_transition_scenario(sdram: &mut Sdram) {
         } else {
             EffectType::Reverb
         };
-        engine.set_param(ParamId::EffectType, effect.index() as f32);
-        engine.set_param(ParamId::EffectParam1, (block & 31) as f32 / 31.0);
-        engine.set_param(ParamId::EffectParam2, ((block + 11) & 31) as f32 / 31.0);
+        engine.set_param(ParamId::Effect(EffectParam::Type), effect.index() as f32);
+        engine.set_param(
+            ParamId::Effect(EffectParam::Param1),
+            (block & 31) as f32 / 31.0,
+        );
+        engine.set_param(
+            ParamId::Effect(EffectParam::Param2),
+            ((block + 11) & 31) as f32 / 31.0,
+        );
         engine.process_interleaved(&mut output, 2);
         timing.observe(DWT::cycle_count().wrapping_sub(started));
         black_box(output[0]);
@@ -771,6 +1181,7 @@ fn run_effect_transition_scenario(sdram: &mut Sdram) {
     );
 }
 
+#[inline(never)]
 fn run_control_burst_scenario(
     sdram: &mut Sdram,
     name: &'static str,
@@ -794,14 +1205,14 @@ fn run_control_burst_scenario(
     }
 
     let params = [
-        ParamId::FilterCutoff,
-        ParamId::FilterResonance,
-        ParamId::Osc1ShapeMod,
-        ParamId::EffectParam1,
-        ParamId::EffectParam2,
-        ParamId::OscMix,
-        ParamId::PanSpread,
-        ParamId::ProgramVolume,
+        ParamId::Filter(FilterParam::Cutoff),
+        ParamId::Filter(FilterParam::Resonance),
+        ParamId::rev2_osc(OscSlot::Osc1, OscParam::Shape),
+        ParamId::Effect(EffectParam::Param1),
+        ParamId::Effect(EffectParam::Param2),
+        ParamId::rev2(Rev2Param::Mix),
+        ParamId::Amp(AmpParam::PanSpread),
+        ParamId::Global(GlobalParam::ProgramVolume),
     ];
     let mut timing = RawTiming::new();
     let mut control_max = 0_u32;
@@ -856,30 +1267,33 @@ fn run_adaptive_block(
         engine.handle_control(command);
     }
     let extras_started = DWT::cycle_count();
-    let effective_budget = adaptive_budget.effective_budget();
+    let effective_budget = adaptive_budget.effective_budget(
+        extras_started.wrapping_sub(work_started),
+        BLOCK_CYCLE_BUDGET,
+    );
     while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
         let Ok(command) = controls.try_receive() else {
             break;
         };
         engine.handle_control(command);
     }
-    let adaptive_spent = DWT::cycle_count().wrapping_sub(extras_started);
+    let render_started = DWT::cycle_count();
     engine.process_interleaved(output, 2);
-    let work_cycles = DWT::cycle_count().wrapping_sub(work_started);
-    adaptive_budget.observe_rendered_block(work_cycles, adaptive_spent, BLOCK_CYCLE_BUDGET);
-    work_cycles
+    let work_finished = DWT::cycle_count();
+    adaptive_budget.observe_render(work_finished.wrapping_sub(render_started));
+    work_finished.wrapping_sub(work_started)
 }
 
 fn configure_modulation_heavy(engine: &mut HardwareSynth) {
-    engine.set_param(ParamId::FilterCutoff, 1_200.0);
-    engine.set_param(ParamId::FilterResonance, 0.65);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 1_200.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 0.65);
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.set_param(ParamId::Osc2Enabled, 1.0);
-    engine.set_param(ParamId::OscMix, 0.5);
-    engine.set_param(ParamId::SubOscLevel, 0.2);
-    engine.set_param(ParamId::NoiseLevel, 0.15);
-    engine.set_param(ParamId::Lfo1Rate, 5.0);
-    engine.set_param(ParamId::Lfo1Depth, 0.8);
+    engine.set_param(ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0);
+    engine.set_param(ParamId::rev2(Rev2Param::Mix), 0.5);
+    engine.set_param(ParamId::rev2(Rev2Param::SubLevel), 0.2);
+    engine.set_param(ParamId::rev2(Rev2Param::NoiseLevel), 0.15);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate), 5.0);
+    engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.8);
     engine.handle_control(ControlMessage::SetModulation {
         target: LayerTarget::Edit,
         route: ModRoute::Free(0),
@@ -892,24 +1306,27 @@ fn configure_modulation_heavy(engine: &mut HardwareSynth) {
 
 fn configure_effect(engine: &mut HardwareSynth, effect: EffectType) {
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.set_param(ParamId::EffectEnabled, 1.0);
-    engine.set_param(ParamId::EffectType, effect.index() as f32);
-    engine.set_param(ParamId::EffectMix, 0.5);
-    engine.set_param(ParamId::EffectClockSync, 0.0);
-    engine.set_param(ParamId::EffectParam1, 0.5);
-    engine.set_param(ParamId::EffectParam2, 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::Enabled), 1.0);
+    engine.set_param(ParamId::Effect(EffectParam::Type), effect.index() as f32);
+    engine.set_param(ParamId::Effect(EffectParam::Mix), 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::ClockSync), 0.0);
+    engine.set_param(ParamId::Effect(EffectParam::Param1), 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::Param2), 0.5);
 }
 
 fn configure_worst_case(engine: &mut HardwareSynth) {
     configure_modulation_heavy(engine);
-    engine.set_param(ParamId::FilterCutoff, 440.0);
-    engine.set_param(ParamId::FilterResonance, 1.0);
+    engine.set_param(ParamId::Filter(FilterParam::Cutoff), 440.0);
+    engine.set_param(ParamId::Filter(FilterParam::Resonance), 1.0);
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.set_param(ParamId::EffectEnabled, 1.0);
-    engine.set_param(ParamId::EffectType, EffectType::Reverb.index() as f32);
-    engine.set_param(ParamId::EffectMix, 0.5);
-    engine.set_param(ParamId::EffectParam1, 0.8);
-    engine.set_param(ParamId::EffectParam2, 0.6);
+    engine.set_param(ParamId::Effect(EffectParam::Enabled), 1.0);
+    engine.set_param(
+        ParamId::Effect(EffectParam::Type),
+        EffectType::Reverb.index() as f32,
+    );
+    engine.set_param(ParamId::Effect(EffectParam::Mix), 0.5);
+    engine.set_param(ParamId::Effect(EffectParam::Param1), 0.8);
+    engine.set_param(ParamId::Effect(EffectParam::Param2), 0.6);
 }
 
 const RAW_HISTOGRAM_BINS: usize = 128;
@@ -1057,4 +1474,9 @@ fn report_raw_case(name: &str, raw: RawTiming, scope: &str, voices: usize) {
         control_divisor(),
         voices
     );
+}
+
+/// The rate the engine renders at for this build's rate feature.
+fn dsp_rate_hz() -> u32 {
+    synth_core::rate_adapter::RateAdapter::internal_sample_rate(SAMPLE_RATE_HZ) as u32
 }

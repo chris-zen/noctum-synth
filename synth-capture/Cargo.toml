@@ -10,6 +10,10 @@ description = "Host-only MIDI/audio capture and extraction for external synth os
 name = "synth-capture"
 path = "src/main.rs"
 
+[[bin]]
+name = "micro-stress"
+path = "src/bin/micro-stress.rs"
+
 [dependencies]
 clap = { version = "4.6.4", default-features = false, features = [
     "std",
@@ -34,8 +38,10 @@ rustfft = "6.4.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["float_roundtrip"] }
 sha2 = "0.11.0"
+synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 thiserror = "2.0.18"
 
 [dev-dependencies]
 synth-core = { path = "../synth-core" }
+synth-prophet = { path = "../synth-prophet" }
 tempfile = "3.27.0"

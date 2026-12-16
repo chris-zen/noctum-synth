@@ -1,6 +1,8 @@
+use synth_placement::{audio_rate, control_rate};
+
 use crate::math::vector::unrolled;
 use crate::{
-    DEFAULT_SAMPLE_RATE, REV2_SHAPE_MOD_CENTER,
+    DEFAULT_SAMPLE_RATE,
     dsp::{
         oscillator::blep::{
             BandlimitingMethod, PulseBlepState, blep_pulse, blep_pulse_prepared, blep_saw,
@@ -15,6 +17,8 @@ use crate::{
     profiling::{RenderContext, RenderStage},
 };
 
+/// Rev2 Shape Mod center: NRPN raw `50` maps to this float (square / neutral morph).
+pub const REV2_SHAPE_MOD_CENTER: f32 = 0.5;
 pub(crate) const MIN_PHASE_INC: f32 = 0.0;
 pub(crate) const MAX_PHASE_INC: f32 = 0.499;
 pub(crate) const MIN_PULSE_WIDTH: f32 = 0.01;
@@ -97,6 +101,8 @@ pub struct AnalogOscillator<const N: usize> {
     applied: AppliedParams<N>,
     dirty: DirtyFlags,
     sample_rate: f32,
+    /// `1.0 / sample_rate`, kept so the per-sample refresh does not divide.
+    inverse_sample_rate: f32,
     phase: VecF32<N>,
     phase_inc: VecF32<N>,
     correction_from_phase_inc: VecF32<N>,
@@ -124,6 +130,7 @@ impl<const N: usize> Default for AnalogOscillator<N> {
             requested,
             dirty: DirtyFlags::default(),
             sample_rate: DEFAULT_SAMPLE_RATE,
+            inverse_sample_rate: 1.0 / DEFAULT_SAMPLE_RATE,
             phase: VecF32::ZERO,
             phase_inc: VecF32::ZERO,
             correction_from_phase_inc: VecF32::ZERO,
@@ -143,6 +150,7 @@ impl<const N: usize> AnalogOscillator<N> {
     pub fn new(sample_rate: f32) -> Self {
         Self {
             sample_rate,
+            inverse_sample_rate: 1.0 / sample_rate,
             ..Default::default()
         }
     }
@@ -274,6 +282,7 @@ impl<const N: usize> AnalogOscillator<N> {
     }
 
     /// Applies requested controls without advancing phase, drift, or RNG.
+    #[control_rate]
     pub fn update_control(&mut self, ctx: &mut RenderContext<'_>) {
         if !self.dirty.any() {
             return;
@@ -328,6 +337,7 @@ impl<const N: usize> AnalogOscillator<N> {
     }
 
     /// Renders one sample from applied controls, including phase-wrap metadata.
+    #[audio_rate]
     pub fn render_audio(&mut self, ctx: &mut RenderContext<'_>) -> OscillatorStep<N> {
         if self.slop.is_enabled() {
             self.slop.advance(self.sample_rate);
@@ -337,8 +347,23 @@ impl<const N: usize> AnalogOscillator<N> {
         let phi = self.phase;
         let next_phase = self.phase + self.phase_inc;
         let wrapped = phase_wrapped_mask(phi, self.phase_inc, next_phase);
-        let subsample_offset = wrap_subsample_offset(phi, self.phase_inc, wrapped);
+        // Zero unless an element wrapped, which is once a cycle: skip the divide.
+        let subsample_offset = if wrapped.any() {
+            wrap_subsample_offset(phi, self.phase_inc, wrapped)
+        } else {
+            VecF32::ZERO
+        };
         self.phase = next_phase.wrap01();
+
+        if self.silent_without_state() {
+            // The output is multiplied by zero; nothing the waveform would
+            // update is read later, so skip it.
+            return OscillatorStep {
+                output: VecF32::ZERO,
+                wrapped,
+                subsample_offset,
+            };
+        }
 
         crate::profiler_begin!(ctx, RenderStage::OscillatorWaveform);
         let raw = self.sample_waveform(phi);
@@ -360,6 +385,18 @@ impl<const N: usize> AnalogOscillator<N> {
         }
     }
 
+    /// Whether the oscillator is switched off and its waveform keeps no state
+    /// this sample: no correction transition counting down and no polyBLEP
+    /// triangle integrator. (`last_output` is only read for waveforms that
+    /// never reach it.)
+    #[inline(always)]
+    fn silent_without_state(&self) -> bool {
+        self.applied.enabled_mask == VecF32::ZERO
+            && self.correction_transition_mask == 0
+            && !(self.applied.method == BandlimitingMethod::PolyBlep
+                && matches!(self.applied.waveform, Waveform::Triangle | Waveform::SawTri))
+    }
+
     /// Evaluates the band-limited base waveform at phase `phi`.
     fn sample_waveform(&mut self, phi: VecF32<N>) -> VecF32<N> {
         match self.applied.waveform {
@@ -376,6 +413,7 @@ impl<const N: usize> AnalogOscillator<N> {
         }
     }
 
+    #[audio_rate]
     fn triangle(&mut self, phi: VecF32<N>) -> VecF32<N> {
         if self.applied.method == BandlimitingMethod::PolyBlep {
             let square = blep_pulse(
@@ -521,12 +559,13 @@ impl<const N: usize> AnalogOscillator<N> {
 
     /// Recomputes the effective frequency and phase increment from the
     /// intended frequency plus current slop offset.
+    #[audio_rate]
     fn refresh_effective_frequency(&mut self) {
         let previous_phase_inc = self.phase_inc;
         let freq = self.applied.intended_frequency_hz * self.slop.frequency_ratio();
         let freq = clamp_frequency(freq, self.sample_rate);
         self.effective_frequency_hz = freq;
-        self.phase_inc = freq * (1.0 / self.sample_rate);
+        self.phase_inc = freq * self.inverse_sample_rate;
         self.begin_correction_transition(previous_phase_inc, self.phase_inc);
         if self.applied.waveform == Waveform::Pulse
             && self.applied.method == BandlimitingMethod::Blep
@@ -733,6 +772,7 @@ fn polyblamp2_triangle_register(phi: WideF32, dt: WideF32) -> WideF32 {
 /// Cortex-M7 has a scalar FPU, so skip corner arithmetic independently for
 /// every inactive lane instead of evaluating and blending four divisions.
 #[cfg(feature = "fast-math")]
+#[audio_rate]
 fn polyblamp2_triangle_scalar_lanes(phi: WideF32, dt: WideF32) -> WideF32 {
     let phases = phi.to_array();
     let phase_increments = dt.to_array();
@@ -2122,9 +2162,11 @@ mod tests {
                             let element = register * WideF32::LANES + lane;
                             let label =
                                 format!("{waveform:?} {method:?} step {step} element {element}");
+                            // Adding zero turns -0.0 into 0.0: the two sound
+                            // the same, and grouping may pick either sign.
                             assert_eq!(
-                                output.output.lane(element).to_bits(),
-                                single.output.lane(lane).to_bits(),
+                                (output.output.lane(element) + 0.0).to_bits(),
+                                (single.output.lane(lane) + 0.0).to_bits(),
                                 "output, {label}"
                             );
                             assert_eq!(

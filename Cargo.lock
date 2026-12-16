@@ -4111,33 +4111,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "synth-app"
+name = "synth-analysis"
 version = "0.1.0"
 dependencies = [
- "axum",
- "cpal",
- "directories",
- "eframe",
- "egui",
- "egui_knob",
- "fastrand",
- "getrandom 0.3.4",
  "hound",
- "midir",
- "parking_lot",
  "png",
- "rfd",
- "rmcp",
- "rtrb",
  "rustfft",
- "schemars",
- "serde",
- "serde_json",
- "synth-core",
  "tempfile",
- "tokio",
- "tokio-util",
- "wmidi",
 ]
 
 [[package]]
@@ -4158,7 +4138,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "synth-analysis",
  "synth-core",
+ "synth-prophet",
  "tempfile",
  "thiserror 2.0.18",
 ]
@@ -4172,10 +4154,81 @@ dependencies = [
  "micromath",
  "rand_core",
  "rand_pcg",
+ "serde",
+ "serde_json",
+ "synth-placement",
+ "wide",
+]
+
+[[package]]
+name = "synth-desktop-core"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "cpal",
+ "directories",
+ "eframe",
+ "egui",
+ "fastrand",
+ "getrandom 0.3.4",
+ "hound",
+ "midir",
+ "parking_lot",
+ "png",
+ "rfd",
+ "rmcp",
+ "rtrb",
  "rustfft",
  "serde",
  "serde_json",
- "wide",
+ "synth-analysis",
+ "synth-core",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "synth-desktop-prophet-rev2"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "egui_knob",
+ "hound",
+ "parking_lot",
+ "rmcp",
+ "rtrb",
+ "rustfft",
+ "schemars",
+ "serde",
+ "serde_json",
+ "synth-analysis",
+ "synth-core",
+ "synth-desktop-core",
+ "synth-prophet",
+ "tempfile",
+ "tokio",
+ "wmidi",
+]
+
+[[package]]
+name = "synth-placement"
+version = "0.1.0"
+
+[[package]]
+name = "synth-prophet"
+version = "0.1.0"
+dependencies = [
+ "heapless",
+ "libm",
+ "rand_core",
+ "rand_pcg",
+ "rustfft",
+ "serde",
+ "serde_json",
+ "synth-core",
+ "synth-placement",
 ]
 
 [[package]]
@@ -4184,6 +4237,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "synth-core",
+ "synth-prophet",
 ]
 
 [[package]]
@@ -4200,7 +4254,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "synth-analysis",
  "synth-core",
+ "synth-prophet",
  "synth-research",
  "tempfile",
  "thiserror 2.0.18",
