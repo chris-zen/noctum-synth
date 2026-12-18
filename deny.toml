@@ -8,6 +8,9 @@ ignore = [
     { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained via egui/eframe (synth-desktop-prophet-rev2); no safe upgrade yet" },
     { id = "RUSTSEC-2026-0194", reason = "quick-xml DoS via accesskit/egui stack in synth-desktop-prophet-rev2; pinned by eframe until upstream bumps" },
     { id = "RUSTSEC-2026-0195", reason = "quick-xml DoS via accesskit/egui stack in synth-desktop-prophet-rev2; pinned by eframe until upstream bumps" },
+    { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained; pulled in by egui's Linux accessibility stack (accesskit_unix) in synth-desktop-prophet-rev2; no safe upgrade" },
+    { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained; pulled in by egui's Linux accessibility stack (accesskit_unix) in synth-desktop-prophet-rev2; no safe upgrade" },
+    { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained; pulled in by egui's Linux accessibility stack (accesskit_unix) in synth-desktop-prophet-rev2; no safe upgrade" },
 ]
 
 [licenses]
@@ -34,6 +37,8 @@ ignore = true
 [bans]
 multiple-versions = "warn"
 wildcards = "deny"
+# Workspace crates depend on each other by path and are never published.
+allow-wildcard-paths = true
 workspace-default-features = "allow"
 external-default-features = "allow"
 deny = []
