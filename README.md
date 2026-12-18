@@ -73,8 +73,10 @@ See [AI Sound Design (MCP)](docs/src/apps/mcp.md) for the tools and options.
 
 ## Documentation
 
-Project documentation is built with [mdBook](https://rust-lang.github.io/mdBook/)
-and served at [`docs`](docs):
+The documentation is published at
+<https://chris-zen.github.io/noctum-synth/>. It is built with
+[mdBook](https://rust-lang.github.io/mdBook/) from [`docs`](docs), and rebuilt on every
+push to `main`. To read it locally:
 
 ```bash
 cargo install mdbook mdbook-mermaid
