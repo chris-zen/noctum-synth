@@ -67,8 +67,12 @@ cd hardware/daisy
 make image-micro-4     # writes two files into target/image/micro-4/
 ```
 
-Put the Daisy in bootloader mode: hold BOOT, press and release RESET, then
-release BOOT. Upload both files, in this order:
+Put the Daisy in the Daisy bootloader's DFU mode: press RESET, or plug the
+board in, and upload within about 2 seconds, or press BOOT in that time to make
+it wait. `dfu-util -l` must list `@Flash /0x90000000/…`. Holding BOOT while
+releasing RESET starts the chip's own ROM bootloader instead, which lists only
+`@Internal Flash /0x08000000/…` and cannot write the QSPI flash. If the board
+does not show up, unplug and replug it. Upload both files, in this order:
 
 ```sh
 cd target/image/micro-4

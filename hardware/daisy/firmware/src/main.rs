@@ -77,6 +77,8 @@ async fn main(spawner: embassy_executor::Spawner) {
     );
     // Before program storage and the screen: parts of both run from D2 SRAM.
     let mut qspi = embassy_daisy::qspi::QspiFlash::new(parts.qspi);
+    // The bootloader may leave the flash chip asleep or protected.
+    qspi.prepare_storage();
     if let Err(reason) = noctum_micro::memory::load_d2(&mut qspi, &mut core.SCB) {
         fatal(reason);
     }
