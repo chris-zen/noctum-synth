@@ -150,11 +150,15 @@ impl F32 {
         }
         #[cfg(all(not(any(fpv5_round, target_arch = "aarch64")), feature = "fast-math"))]
         {
-            Self(if self.0 == 0.0 || !self.0.is_finite() {
-                self.0
-            } else {
-                ::micromath::F32Ext::floor(self.0)
-            })
+            // Every f32 of magnitude 2^23 or more is already a whole number, and
+            // micromath goes through an i32, which wraps past 2^31.
+            Self(
+                if self.0 == 0.0 || !self.0.is_finite() || self.0.abs() >= 8_388_608.0 {
+                    self.0
+                } else {
+                    ::micromath::F32Ext::floor(self.0)
+                },
+            )
         }
         #[cfg(all(
             not(any(fpv5_round, target_arch = "aarch64")),
@@ -200,7 +204,15 @@ impl F32 {
         }
         #[cfg(all(not(any(fpv5_round, target_arch = "aarch64")), feature = "fast-math"))]
         {
-            Self(::micromath::F32Ext::round(self.0))
+            // As in `floor`: past 2^23 every f32 is whole, and micromath goes through
+            // an i32.
+            Self(
+                if self.0 == 0.0 || !self.0.is_finite() || self.0.abs() >= 8_388_608.0 {
+                    self.0
+                } else {
+                    ::micromath::F32Ext::round(self.0)
+                },
+            )
         }
         #[cfg(all(
             not(any(fpv5_round, target_arch = "aarch64")),
