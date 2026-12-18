@@ -30,25 +30,31 @@ use lcd_async::{
     raw_framebuf::RawFrameBuf,
 };
 
+use synth_prophet::rev2::ControlMessage;
+use synth_prophet_rev2_panel::{
+    Host, Panel, PatchMirror, SCREEN_HEIGHT, SCREEN_WIDTH, UiStatus,
+    encoders::PINS,
+    ui::{
+        nav::{Buffers, Instrument},
+        panel::REFRESH_MILLIS,
+        views::{frame::Frame, status_bar::STATUS_BAR_HEIGHT},
+    },
+};
+
 use crate::{
     audio::ControlQueue,
     model::{LAYERS, NAME},
     program::{ProgramNames, ProgramStorageQueue, ProgramStorageRequest},
     ui::{
-        SCREEN_HEIGHT, SCREEN_WIDTH,
         bus::{COMMAND_BYTES, DmaBus},
-        encoders::{InputQueue, PINS},
-        mirror::PatchMirror,
-        nav::{Action, Buffers, Instrument, Nav},
-        status::{StatusReader, UiStatus},
-        views::{frame::Frame, status_bar::STATUS_BAR_HEIGHT},
+        encoders::InputQueue,
     },
 };
 
 /// 24 MHz is the most SPI1 gives with these clocks.
 const SPI_HZ: u32 = 24_000_000;
 /// How often the screen looks for changes.
-const REFRESH: Duration = Duration::from_millis(33);
+const REFRESH: Duration = Duration::from_millis(REFRESH_MILLIS);
 /// Longest wait for a program name; a flash save keeps the store busy.
 const NAME_WAIT: Duration = Duration::from_millis(500);
 /// Bands of the panel, the status bar's included.
@@ -66,7 +72,7 @@ bind_interrupts!(struct Irqs {
     DMA2_STREAM0 => dma::InterruptHandler<peripherals::DMA2_CH0>;
 });
 
-type Panel = Display<
+type Lcd = Display<
     SpiInterface<ExclusiveDevice<DmaBus, Output<'static>, Delay>, Output<'static>>,
     ILI9341Rgb565,
     Output<'static>,
@@ -175,49 +181,43 @@ async fn run_task(screen: Screen, links: Links, voice_capacity: usize) {
     let Some((pixels, commands)) = take_buffers() else {
         return;
     };
-    let Some((mut panel, mut backlight)) = open(screen, commands).await else {
+    let Some((mut lcd, mut backlight)) = open(screen, commands).await else {
         defmt::error!("screen unavailable");
         return;
     };
 
     // Clear the whole panel before lighting it: it powers up with noise.
     for top in (0..SCREEN_HEIGHT).step_by(STATUS_BAR_HEIGHT as usize) {
-        send_band(&mut panel, top, pixels).await;
+        send_band(&mut lcd, top, pixels).await;
     }
     backlight.set_high();
 
-    let mut reader = StatusReader::new(NAME, voice_capacity);
-    let mut shown = None;
+    let mut panel = Panel::new(
+        NAME,
+        Instrument {
+            voices: voice_capacity,
+            layers: LAYERS,
+        },
+    );
     let mut ticker = Ticker::every(REFRESH);
-    let mut nav = Nav::new(Instrument {
-        voices: voice_capacity,
-        layers: LAYERS,
-    });
     let mut sent = [None; BANDS];
-    let mut stale = true;
+    let mut host = Queues(links);
     loop {
         // Every refresh, and at once when an encoder moves.
         let woken = select(ticker.next(), links.inputs.ready_to_receive()).await;
-        if matches!(woken, embassy_futures::select::Either::First(())) {
-            let bar = reader.read(links.status);
-            if shown != Some(bar) {
-                let mut band = band_buffer(pixels);
-                let Ok(()) = bar.draw(&mut band);
-                send_band(&mut panel, 0, pixels).await;
-                shown = Some(bar);
-            }
+        if matches!(woken, embassy_futures::select::Either::First(()))
+            && let Some(bar) = panel.tick(links.status)
+        {
+            let mut band = band_buffer(pixels);
+            let Ok(()) = bar.draw(&mut band);
+            send_band(&mut lcd, 0, pixels).await;
         }
         // The synth's state first, so that the encoders act on the latest.
-        stale |= links.mirror.read(|snapshot| nav.sync(snapshot));
-        stale |= nav.set_playback(links.status.playback());
-        stale |= nav.set_loaded(links.status.program());
+        panel.sync(links.mirror, links.status);
         while let Ok(input) = links.inputs.try_receive() {
-            stale |= nav.handle(input);
-            while let Some(action) = nav.next_action() {
-                carry_out(action, &links);
-            }
+            panel.handle(input, &mut host);
         }
-        while let Some((bank, program)) = nav.missing_name() {
+        while let Some((bank, program)) = panel.missing_name() {
             if links.names.request.try_send((bank, program)).is_err() {
                 break;
             }
@@ -225,27 +225,37 @@ async fn run_task(screen: Screen, links: Links, voice_capacity: usize) {
             else {
                 break;
             };
-            nav.set_name(bank, program, &name);
-            stale = true;
+            panel.set_name(bank, program, &name);
         }
-        if stale {
-            let mut buffers = Buffers::default();
-            send_frame(&mut panel, &nav.frame(&mut buffers), pixels, &mut sent).await;
-            stale = false;
+        let mut buffers = Buffers::default();
+        if let Some(frame) = panel.frame(&mut buffers) {
+            send_frame(&mut lcd, &frame, pixels, &mut sent).await;
         }
     }
 }
 
-fn carry_out(action: Action, links: &Links) {
-    let accepted = match action {
-        Action::Control(command) => links.controls.try_send(command).is_ok(),
-        Action::Load { bank, program } => links
+/// The panel's requests go to the tasks that carry them out.
+struct Queues(Links);
+
+impl Host for Queues {
+    fn control(&mut self, command: ControlMessage) -> bool {
+        let accepted = self.0.controls.try_send(command).is_ok();
+        if !accepted {
+            defmt::warn!("front panel control dropped: queue full");
+        }
+        accepted
+    }
+
+    fn load_program(&mut self, bank: u8, program: u8) -> bool {
+        let accepted = self
+            .0
             .programs
             .try_send(ProgramStorageRequest::Load { bank, program })
-            .is_ok(),
-    };
-    if !accepted {
-        defmt::warn!("front panel change dropped: queue full");
+            .is_ok();
+        if !accepted {
+            defmt::warn!("front panel program load dropped: queue full");
+        }
+        accepted
     }
 }
 
@@ -253,7 +263,7 @@ fn carry_out(action: Action, links: &Links) {
 async fn open(
     screen: Screen,
     commands: &'static mut [u8; COMMAND_BYTES],
-) -> Option<(Panel, Output<'static>)> {
+) -> Option<(Lcd, Output<'static>)> {
     let backlight = Output::new(screen.backlight, Level::Low, Speed::Low);
     let mut config = spi::Config::default();
     config.frequency = Hertz(SPI_HZ);
@@ -291,7 +301,7 @@ async fn open(
 /// Draws everything below the status bar, a band at a time, and sends the bands
 /// that differ from what `sent` says the panel has.
 async fn send_frame(
-    panel: &mut Panel,
+    lcd: &mut Lcd,
     frame: &Frame<'_>,
     pixels: &mut [u8; BAND_BYTES],
     sent: &mut [Option<u32>; BANDS],
@@ -302,7 +312,7 @@ async fn send_frame(
         let Ok(()) = frame.draw(&mut band.translated(Point::new(0, -(top as i32))));
         let drawn = hash(pixels);
         if *sent != Some(drawn) {
-            send_band(panel, top, pixels).await;
+            send_band(lcd, top, pixels).await;
             *sent = Some(drawn);
         }
     }
@@ -325,8 +335,8 @@ fn hash(pixels: &[u8; BAND_BYTES]) -> u32 {
 }
 
 /// Sends the first [`STATUS_BAR_HEIGHT`] rows of `pixels` to the rows at `top`.
-async fn send_band(panel: &mut Panel, top: u32, pixels: &[u8; BAND_BYTES]) {
-    if panel
+async fn send_band(lcd: &mut Lcd, top: u32, pixels: &[u8; BAND_BYTES]) {
+    if lcd
         .show_raw_data(
             0,
             top as u16,

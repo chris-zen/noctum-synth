@@ -7,13 +7,14 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-core/`](synth-core) | `#![no_std]` DSP library: generic parts only; names no instrument |
 | [`synth-placement/`](synth-placement) | `#[audio_rate]` / `#[control_rate]`: which code goes in fast memory |
 | [`synth-prophet/`](synth-prophet) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2), [`prophet_08`](synth-prophet/src/prophet_08), [`program`](synth-prophet/src/program.rs) |
+| [`synth-prophet-rev2-panel/`](synth-prophet-rev2-panel) | `#![no_std]` Rev2 front panel UI: what the screen shows and the encoders change, with EC11 decoding from pin levels; no hardware |
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
 | [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
 | [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
 | [`synth-tools/`](synth-tools) | Host-only binaries |
 | [`synth-capture/`](synth-capture) | Host MIDI/audio capture + extraction |
 | [`synth-research/`](synth-research) | Oscillator experiments and reference models |
-| [`hardware/daisy/firmware/`](hardware/daisy/firmware) | Micro firmware, including the front panel UI ([`src/ui`](hardware/daisy/firmware/src/ui)) |
+| [`hardware/daisy/firmware/`](hardware/daisy/firmware) | Micro firmware, including the front panel's hardware ([`src/ui`](hardware/daisy/firmware/src/ui)) |
 | [`hardware/daisy/embassy-daisy/`](hardware/daisy/embassy-daisy) | Daisy BSP |
 | [`hardware/rpi/`](hardware/rpi) | Pi Buildroot images + `synth-rpi` firmware |
 

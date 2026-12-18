@@ -3,6 +3,8 @@
 use embassy_daisy::qspi::{FlashError, QspiFlash};
 use embassy_futures::select::{Either, select};
 
+use synth_prophet_rev2_panel::UiStatus;
+
 use crate::{
     audio::PatchQueue,
     diagnostics::{self, StorageFailureReason, StorageOperation},
@@ -10,7 +12,6 @@ use crate::{
         ProgramNames, ProgramStorageQueue, ProgramStorageRequest,
         store::{ProgramStore, ProgramStoreError},
     },
-    ui::UiStatus,
 };
 
 #[embassy_executor::task]

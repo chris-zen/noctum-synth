@@ -36,6 +36,7 @@ instrument on one platform with a voice count.
 | --- | --- |
 | `synth-core` | Sound parts, `#![no_std]`; names no instrument |
 | `synth-prophet` | The Prophet instruments, `#![no_std]`, built on `synth-core` |
+| `synth-prophet-rev2-panel` | The Prophet Rev2 hardware front panel's UI and encoder decoding, `#![no_std]` |
 | `synth-desktop-core` | Desktop host shared by every instrument app |
 | `synth-desktop-prophet-rev2` | The Rev2 desktop app |
 | `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |

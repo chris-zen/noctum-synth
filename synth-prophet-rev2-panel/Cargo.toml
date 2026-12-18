@@ -1,0 +1,24 @@
+[package]
+name = "synth-prophet-rev2-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Noctum's Prophet Rev2 front panel UI: what a 320x240 screen shows and what its encoders change"
+
+[features]
+# The instrument needs an engine, a lane width and a filter to build. A firmware
+# turns this off and picks its own.
+default = ["standalone"]
+standalone = [
+	"synth-prophet/engine-analog-rev2",
+	"synth-prophet/wide-4",
+	"synth-prophet/filter-ota-lite",
+]
+
+[dependencies]
+synth-core = { path = "../synth-core", default-features = false }
+synth-prophet = { path = "../synth-prophet", default-features = false }
+embedded-graphics = "0.8"
+heapless = "0.9"
+u8g2-fonts = "0.7"

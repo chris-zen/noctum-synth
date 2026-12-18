@@ -213,10 +213,6 @@ impl Default for UiStatus {
 
 /// The display task's view of a [`UiStatus`], which holds the MIDI flash, the
 /// falling meters and the load on show.
-#[cfg_attr(
-    not(any(all(target_arch = "arm", feature = "screen"), test)),
-    allow(dead_code)
-)]
 pub(crate) struct StatusReader {
     title: &'static str,
     seen_messages: u32,
@@ -228,10 +224,6 @@ pub(crate) struct StatusReader {
     load_ticks: u8,
 }
 
-#[cfg_attr(
-    not(any(all(target_arch = "arm", feature = "screen"), test)),
-    allow(dead_code)
-)]
 impl StatusReader {
     pub(crate) fn new(title: &'static str, voice_capacity: usize) -> Self {
         Self {
@@ -288,10 +280,7 @@ impl StatusReader {
 
 #[cfg(test)]
 mod tests {
-    use synth_prophet::rev2::{ControlMessage, midi::ControllerDecoder};
-    use wmidi::MidiMessage;
 
-    use crate::midi_control::message_to_controls;
     use crate::ui::{
         nav::{Loaded, Playback},
         status::{ACTIVITY_TICKS, LOAD_TICKS, StatusReader, UiStatus},
@@ -367,32 +356,6 @@ mod tests {
         assert_ne!(status.program(), first);
         status.clear_program();
         assert_eq!(status.program().program, None);
-    }
-
-    #[test]
-    fn midi_edits_show_until_a_program_is_taken() {
-        let status = UiStatus::new();
-        status.set_program(0, 0);
-
-        // Playing the synth changes nothing.
-        status.observe(&ControlMessage::ModWheel { value: 0.5 });
-        status.observe(&ControlMessage::NoteOff { note: 60 });
-        assert!(!status.program().edited);
-
-        // A parameter CC and an NRPN, as the MIDI task decodes them.
-        for bytes in [
-            &[[0xb0, 74, 64]][..],
-            &[[0xb0, 99, 0], [0xb0, 98, 15], [0xb0, 6, 0], [0xb0, 38, 90]],
-        ] {
-            status.set_program(0, 0);
-            let mut decoder = ControllerDecoder::default();
-            for message in bytes {
-                let message = MidiMessage::try_from(message.as_slice()).unwrap();
-                message_to_controls(message, &mut decoder, |command| status.observe(&command));
-            }
-            assert!(status.program().edited);
-        }
-        assert_eq!(status.program().program, Some((0, 0)));
     }
 
     #[test]

@@ -8,16 +8,14 @@ use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
 use synth_core::{midi::clock::MidiClockMode, rate_adapter::RateAdapter};
+use synth_prophet_rev2_panel::{PatchMirror, UiStatus};
 
 use noctum_micro::{
     audio::{self, ControlQueue, HardwareSynth, PatchQueue, PerformanceQueue},
     diagnostics, fatal, indicator, midi,
     model::{CONTROL_DIVISOR, FILTER_OVERSAMPLING, FILTER_TYPE, REVERB, STAGED_TOPOLOGY_COMMIT},
-    program, stack,
-    ui::{UiStatus, mirror::PatchMirror},
-    usb_audio,
+    program, stack, usb_audio,
 };
-
 const SAMPLE_RATE_HZ: f32 = usb_audio::SAMPLE_RATE_HZ as f32;
 const FIRMWARE_MIDI_CLOCK_MODE: MidiClockMode = MidiClockMode::Off;
 

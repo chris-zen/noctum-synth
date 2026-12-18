@@ -72,27 +72,32 @@ the screen.
 
 ### Code
 
-[`src/ui`](src/ui) holds the front panel:
+The UI itself is [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel), which needs no hardware:
 
 | Module | Contents |
 | --- | --- |
-| `encoders` | Quadrature decoding, push debouncing and the sampling task |
-| `display`, `bus` | The screen task and its SPI bus (ARM, `screen` feature) |
-| `mirror` | Hands the playing program from the audio task to the screen |
-| `status` | What the audio, MIDI, USB and storage tasks report |
-| `nav` | What the encoders change: state machine and page table |
-| `views`, `widgets`, `draw` | What the screen looks like |
+| `ui::panel` | What a firmware drives: inputs and synth state in, frames out |
+| `ui::host` | What the firmware does for the panel |
+| `ui::mirror` | Hands the playing program from the audio task to the screen |
+| `ui::status` | What the audio, MIDI, USB and storage tasks report |
+| `ui::nav` | What the encoders change: state machine and page table |
+| `ui::views`, `ui::widgets`, `ui::draw` | What the screen looks like |
+| `encoders` | Pin levels to inputs: quadrature, debouncing, spin, long press; apart from `ui` except for its `Input` type |
+
+[`src/ui`](src/ui) holds what is this board's: `encoders`, the pin
+sampling task, and `display` and `bus`, the screen task and its SPI bus (ARM,
+`screen` feature).
 
 The screen task runs below audio and USB, on its own DMA stream. The encoders
 are sampled a thousand times a second beside USB, so drawing loses no steps. The
 audio task copies the program only when it changed and the screen has read the
 last copy.
 
-Decoding, navigation and drawing need no hardware, so they are tested on the
-computer (from `hardware/daisy`):
+Decoding, navigation and drawing are tested on the computer (from the repository
+root):
 
 ```bash
-cargo test -p noctum-micro --lib --target aarch64-apple-darwin
+cargo test -p synth-prophet-rev2-panel
 ```
 
 ### Test card

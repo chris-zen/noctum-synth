@@ -23,7 +23,13 @@ const D2_CODE: std::ops::Range<u32> = 0x3000_8000..0x3004_8000;
 const ITCM_MINIMUM: u32 = 16 * 1024;
 const ITCM_SIZE: u32 = 64 * 1024;
 /// Rules for code that a build without the screen does not have.
-const SCREEN_RULES: [&str; 4] = ["noctum_micro2ui", "u8g2", "embedded_graphics", "lcd_async"];
+const SCREEN_RULES: [&str; 5] = [
+    "noctum_micro2ui",
+    "synth_prophet_rev2_panel",
+    "u8g2",
+    "embedded_graphics",
+    "lcd_async",
+];
 /// The linker's jump stubs carry their target's name behind this.
 const THUNK: &str = "__Thumbv7ABSLongThunk_";
 

@@ -949,6 +949,7 @@ dependencies = [
  "static_cell",
  "synth-core",
  "synth-prophet",
+ "synth-prophet-rev2-panel",
  "tools-micro",
  "u8g2-fonts",
  "wmidi",
@@ -1304,6 +1305,17 @@ dependencies = [
  "libm",
  "synth-core",
  "synth-placement",
+]
+
+[[package]]
+name = "synth-prophet-rev2-panel"
+version = "0.1.0"
+dependencies = [
+ "embedded-graphics",
+ "heapless",
+ "synth-core",
+ "synth-prophet",
+ "u8g2-fonts",
 ]
 
 [[package]]
