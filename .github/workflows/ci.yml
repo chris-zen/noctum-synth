@@ -52,14 +52,16 @@ jobs:
       - name: Test
         env:
           RUST_MIN_STACK: "16777216"
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: synth-core feature matrix
+        if: ${{ !cancelled() }}
         env:
           RUST_MIN_STACK: "16777216"
         run: make -C synth-core test-matrix
 
       - name: synth-prophet feature matrix
+        if: ${{ !cancelled() }}
         env:
           RUST_MIN_STACK: "16777216"
         run: make -C synth-prophet test-matrix
