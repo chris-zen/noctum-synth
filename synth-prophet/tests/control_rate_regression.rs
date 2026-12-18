@@ -254,32 +254,9 @@ const DIVISOR_ONE_DIGESTS: [u64; 7] = [
     0x2fba8349af30ee35,
 ];
 
-/// Index of the "audio mod and resonance" scenario in `DIVISOR_ONE_DIGESTS`.
-const AUDIO_MOD_AND_RESONANCE: usize = 1;
-
-/// What Linux on x86-64 renders for "audio mod and resonance". That scenario runs the
-/// filter at resonance 0.8, right at its self-oscillation threshold, where differences in
-/// the last bit of the platform's maths (fused multiply-add, libm) grow into a different
-/// signal. The other six scenarios match `DIVISOR_ONE_DIGESTS` on every platform.
-const LINUX_X86_64_AUDIO_MOD_AND_RESONANCE: u64 = 0x26c6_b028_2952_1f4d;
-
-fn expected_digest(index: usize) -> u64 {
-    if cfg!(all(target_os = "linux", target_arch = "x86_64")) && index == AUDIO_MOD_AND_RESONANCE {
-        LINUX_X86_64_AUDIO_MOD_AND_RESONANCE
-    } else {
-        DIVISOR_ONE_DIGESTS[index]
-    }
-}
-
 #[test]
 fn divisor_one_renders_match_the_explicit_control_tick_reference() {
-    let scenarios = scenarios();
-    assert_eq!(
-        scenarios[AUDIO_MOD_AND_RESONANCE].0, "audio mod and resonance",
-        "the Linux digest override points at the wrong scenario"
-    );
-    for (index, (name, scenario)) in scenarios.iter().enumerate() {
-        let expected = expected_digest(index);
+    for ((name, scenario), expected) in scenarios().iter().zip(DIVISOR_ONE_DIGESTS) {
         let samples = render(scenario, 1);
         let peak = samples
             .iter()
