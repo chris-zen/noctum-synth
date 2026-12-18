@@ -28,19 +28,19 @@ const CASES: [Case; 3] = [
         clock_sync: false,
         control_divisor: 1,
         hashes: [
-            0xe8c0bbdaf1f264ab,
-            0x3ad7669d97dd9e8e,
-            0x533ca10faad2da02,
-            0xe4bf933b8a3c5da5,
-            0x1941b537ddde8648,
-            0xd9301bd602f44504,
-            0x878457073b7111a1,
-            0x112c3d927630dee1,
-            0x92695a11c405f9e5,
-            0x90720c84e0ca2993,
-            0x38c1595ba4b8d044,
-            0x1146bed06146759e,
-            0x7feb3a476290f937,
+            0xddc8b97d49b63696,
+            0xb3e58d489b0299f4,
+            0xdb1dd68f87ea6f5b,
+            0x0344b48ca299322c,
+            0x3fbdbf0c47b2d882,
+            0x39757ec057a9e61a,
+            0x4f4deb4097b03632,
+            0x63dcd942c1d23e64,
+            0xc7b7ce2283f71869,
+            0xfc6ba5b802ea1e2b,
+            0x9c19e2e2bd78af6b,
+            0x940a0af389366a02,
+            0xe05e9c170546a410,
         ],
     },
     Case {
@@ -50,19 +50,19 @@ const CASES: [Case; 3] = [
         clock_sync: true,
         control_divisor: 1,
         hashes: [
-            0x6d73488d51add8c7,
-            0x3dd4b7a79be3e07a,
-            0xfa05f8fed62c7ec2,
-            0xe4bf933b8a3c5da5,
-            0x1941b537ddde8648,
-            0xd9301bd602f44504,
-            0x878457073b7111a1,
-            0x112c3d927630dee1,
-            0x92695a11c405f9e5,
-            0x90720c84e0ca2993,
-            0x38c1595ba4b8d044,
-            0x1146bed06146759e,
-            0x7feb3a476290f937,
+            0x1e4a24751fd1ab6c,
+            0x335318a7350bda6d,
+            0x1bd23669f9870dbb,
+            0x0344b48ca299322c,
+            0x3fbdbf0c47b2d882,
+            0x39757ec057a9e61a,
+            0x4f4deb4097b03632,
+            0x63dcd942c1d23e64,
+            0xc7b7ce2283f71869,
+            0xfc6ba5b802ea1e2b,
+            0x9c19e2e2bd78af6b,
+            0x940a0af389366a02,
+            0xe05e9c170546a410,
         ],
     },
     Case {
@@ -72,19 +72,19 @@ const CASES: [Case; 3] = [
         clock_sync: false,
         control_divisor: 8,
         hashes: [
-            0x28e3b7a5395461c2,
-            0x29d3c510dbfe850c,
-            0xfeb8b29609d4f830,
-            0x818ccb6e352e9047,
-            0x9aa39d4a6ff2e0b7,
-            0xd0af9901701466d8,
-            0x4ad6dfd9a8d6f52f,
-            0x2d6b83a154a0bbbc,
-            0x6faa2ca56c5b84a0,
-            0x02a9a15ddb46a1b9,
-            0x5f4f28532ab3aca6,
-            0x07a15cbeddcf6dcf,
-            0x7eb39645141208a6,
+            0x1641a6064b6cc701,
+            0x698a73941e8e5767,
+            0x136511da6d50dd37,
+            0x4ad1acc7332d7e71,
+            0x4c63f60a2361d618,
+            0xe31f21cb4060169e,
+            0x24bdc12881ea29a0,
+            0xcf5bc590559c9514,
+            0x9481f6a631c5b851,
+            0x0e86284c230c7281,
+            0x72ac9c5ebd62e3f2,
+            0x51a5fada280b2414,
+            0xe1081adbdbda73c5,
         ],
     },
 ];
@@ -105,6 +105,12 @@ fn every_effect_renders_exactly_as_pinned() {
         }
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}
+
+/// The test signal's sine. `f32::sin` calls the operating system's maths library, which
+/// rounds differently on macOS and Linux; `libm` is the same on every platform.
+fn sin(x: f32) -> f32 {
+    libm::sinf(x)
 }
 
 /// Renders a deterministic signal through one effect while its parameters,
@@ -139,10 +145,10 @@ fn render_hash(effect_type: EffectType, case: &Case) -> u64 {
         noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         let white = (noise >> 8) as f32 / (1u32 << 24) as f32 - 0.5;
         let phase = frame as f32 / sample_rate;
-        let left = 0.6 * (std::f32::consts::TAU * 220.0 * phase).sin() + 0.2 * white;
-        let right = 0.5 * (std::f32::consts::TAU * 331.0 * phase).sin() - 0.2 * white;
+        let left = 0.6 * sin(std::f32::consts::TAU * 220.0 * phase) + 0.2 * white;
+        let right = 0.5 * sin(std::f32::consts::TAU * 331.0 * phase) - 0.2 * white;
         let modulation = EffectModulation {
-            mix: 0.1 * (std::f32::consts::TAU * 0.7 * phase).sin(),
+            mix: 0.1 * sin(std::f32::consts::TAU * 0.7 * phase),
             param1: 0.2 * progress,
             param2: -0.15 * progress,
         };
