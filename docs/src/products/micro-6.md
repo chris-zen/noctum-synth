@@ -2,9 +2,8 @@
 
 **Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** [Daisy Seed 1.1](../platforms/daisy.md) · **Voices:** 6
 
-An experimental six-voice variant of the [Micro 4](micro-4.md) with two-layer
-playback. It plays without missing a deadline in testing, but it has not yet had
-the listening and live MIDI testing of the supported models.
+The default Micro model: a six-voice variant of the [Micro 4](micro-4.md) with
+two-layer playback. It plays the factory bank without missing a deadline.
 
 ## Audio
 

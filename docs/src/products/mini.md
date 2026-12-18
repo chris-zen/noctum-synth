@@ -1,13 +1,17 @@
 # Mini (In Development)
 
-**Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** Orange Pi Zero 2W · **Voices:** not yet determined
+**Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** Orange Pi Zero 2W · **Voices:** 16
 
 A small Linux-board model between Micro and Pro, targeting the Orange Pi
 Zero 2W. Its port is being done on a separate branch and is not part of this
 tree yet.
 
-Voice count, internal sample rate, and physical I/O remain TBD until on-device
-performance evaluation completes.
+## Audio
+
+Sixteen voices. The internal engine and the output both run at **48 kHz**, so no
+half-band interpolator sits between them.
+
+Physical I/O remains TBD until on-device performance evaluation completes.
 
 ## Earlier targets (discarded)
 

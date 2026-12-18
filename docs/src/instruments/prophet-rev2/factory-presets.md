@@ -83,8 +83,8 @@ List ports with `amidi -l`.
 - Both layers, their names and supported parameters, Normal/Stack/Split mode,
   split point, arpeggiator, effects, modulation, and sequences are stored.
   Global settings remain unsupported, as does the Prophet '08 arpeggiator.
-- [Micro 4](../../products/micro-4.md) and the experimental
-  [Micro 6](../../products/micro-6.md) play both layers.
+- [Micro 6](../../products/micro-6.md) and [Micro 4](../../products/micro-4.md)
+  play both layers.
 - Micro 1 keeps the complete program but renders one selected layer through its
   single voice/effects pipeline. Recall selects A. NRPN 4190 can select B;
   Stack/Split status is reported as degraded because simultaneous two-layer

@@ -36,7 +36,7 @@ There is one *profile* for each instrument:
 | [`micro-6`](../products/micro-6.md) | 6 | 24 kHz | two layers of 3 voices | Fast | FDN 4 |
 
 All four use the Analog OTA Lite filter, send 48 kHz audio out, and drive the
-front panel screen.
+front panel screen. `micro-6` is the default model.
 
 With a debug probe attached, `make` and the profile name builds the firmware,
 flashes it and runs it:
