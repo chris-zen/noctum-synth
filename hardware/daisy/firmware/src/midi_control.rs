@@ -131,6 +131,7 @@ mod tests {
         rev2::midi as rev2,
         rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
     };
+    use synth_prophet_rev2_panel::UiStatus;
     use wmidi::MidiMessage;
 
     use super::{message_to_control, message_to_controls};
@@ -188,5 +189,31 @@ mod tests {
             message_to_control(off),
             Some(ControlMessage::NoteOff { note: 60 })
         ));
+    }
+
+    #[test]
+    fn midi_edits_show_until_a_program_is_taken() {
+        let status = UiStatus::new();
+        status.set_program(0, 0);
+
+        // Playing the synth changes nothing.
+        status.observe(&ControlMessage::ModWheel { value: 0.5 });
+        status.observe(&ControlMessage::NoteOff { note: 60 });
+        assert!(!status.program().edited);
+
+        // A parameter CC and an NRPN, as the MIDI task decodes them.
+        for bytes in [
+            &[[0xb0, 74, 64]][..],
+            &[[0xb0, 99, 0], [0xb0, 98, 15], [0xb0, 6, 0], [0xb0, 38, 90]],
+        ] {
+            status.set_program(0, 0);
+            let mut decoder = rev2::ControllerDecoder::default();
+            for message in bytes {
+                let message = MidiMessage::try_from(message.as_slice()).unwrap();
+                message_to_controls(message, &mut decoder, |command| status.observe(&command));
+            }
+            assert!(status.program().edited);
+        }
+        assert_eq!(status.program().program, Some((0, 0)));
     }
 }

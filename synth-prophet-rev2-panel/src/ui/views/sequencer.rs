@@ -74,9 +74,7 @@ impl Sequencer<'_> {
         }
         match *self {
             Self::Overview {
-                ref lanes,
-                length,
-                ..
+                ref lanes, length, ..
             } => {
                 for (track, lane) in lanes.iter().enumerate() {
                     lane.draw(canvas, track, length);

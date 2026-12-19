@@ -59,12 +59,12 @@ bench-factory-banks = ["dep:tools-micro"]
 
 [dependencies]
 embassy-sync.workspace = true
-# Screen drawing (src/ui) needs no hardware: the host tests use it.
 embedded-graphics = "0.8"
 heapless = "0.9"
 u8g2-fonts = "0.7"
 synth-core.workspace = true
 synth-prophet.workspace = true
+synth-prophet-rev2-panel.workspace = true
 wmidi.workspace = true
 tools-micro = { path = "tools-micro", optional = true }
 

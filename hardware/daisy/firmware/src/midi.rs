@@ -8,12 +8,12 @@ use embassy_executor::{InterruptExecutor, SendSpawner};
 use embassy_stm32::interrupt;
 
 use synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN;
+use synth_prophet_rev2_panel::UiStatus;
 
 use crate::{
     audio::{ControlQueue, PatchQueue, PerformanceQueue},
     program::ProgramStorageQueue,
     synth::SynthMidiHandler,
-    ui::UiStatus,
 };
 
 // Use the larger stored-program envelope even though the firmware currently

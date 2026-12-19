@@ -8,16 +8,14 @@ use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
 use synth_core::{midi::clock::MidiClockMode, rate_adapter::RateAdapter};
+use synth_prophet_rev2_panel::{PatchMirror, UiStatus};
 
 use noctum_micro::{
     audio::{self, ControlQueue, HardwareSynth, PatchQueue, PerformanceQueue},
     diagnostics, fatal, indicator, midi,
     model::{CONTROL_DIVISOR, FILTER_OVERSAMPLING, FILTER_TYPE, REVERB, STAGED_TOPOLOGY_COMMIT},
-    program, stack,
-    ui::{UiStatus, mirror::PatchMirror},
-    usb_audio,
+    program, stack, usb_audio,
 };
-
 const SAMPLE_RATE_HZ: f32 = usb_audio::SAMPLE_RATE_HZ as f32;
 const FIRMWARE_MIDI_CLOCK_MODE: MidiClockMode = MidiClockMode::Off;
 
@@ -79,6 +77,8 @@ async fn main(spawner: embassy_executor::Spawner) {
     );
     // Before program storage and the screen: parts of both run from D2 SRAM.
     let mut qspi = embassy_daisy::qspi::QspiFlash::new(parts.qspi);
+    // The bootloader may leave the flash chip asleep or protected.
+    qspi.prepare_storage();
     if let Err(reason) = noctum_micro::memory::load_d2(&mut qspi, &mut core.SCB) {
         fatal(reason);
     }

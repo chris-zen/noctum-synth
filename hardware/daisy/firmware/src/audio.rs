@@ -16,19 +16,14 @@ use synth_core::{RenderProfiler, RenderStage};
 use synth_prophet::rev2::{
     ControlMessage, LayerId, LayerMode, Patch, SequencerFeedback, SynthEngineWithMemory,
 };
+use synth_prophet_rev2_panel::{
+    PatchMirror, UiStatus,
+    ui::{mirror::Feed, nav::Playback},
+};
 
 #[cfg(feature = "audio-profiling")]
 use crate::profiling;
-use crate::{
-    diagnostics, indicator,
-    patch_transition::PatchTransition,
-    ui::{
-        UiStatus,
-        mirror::{Feed, PatchMirror},
-        nav::Playback,
-    },
-    usb_audio::UsbAudioBuffer,
-};
+use crate::{diagnostics, indicator, patch_transition::PatchTransition, usb_audio::UsbAudioBuffer};
 
 // Parameter traffic is isolated from performance events and coalesced by key.
 pub use crate::control_budget::AdaptiveControlBudget;

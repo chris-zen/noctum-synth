@@ -1,6 +1,6 @@
 # Workspace Map
 
-The Rust workspace has four layers. Each layer depends only on the ones above
+The Rust workspace has five layers. Each layer depends only on the ones above
 it in this list, and Cargo enforces that: a crate cannot name what it cannot
 depend on.
 
@@ -8,6 +8,7 @@ depend on.
 | --- | --- | --- |
 | Sound parts | [`synth-core`](../../../synth-core) | everywhere (`#![no_std]`) |
 | Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`) | everywhere (`#![no_std]`) |
+| Front panel | [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
 | Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2) | desktop only |
 
@@ -18,7 +19,10 @@ flowchart TD
     DCore["synth-desktop-core<br/>desktop host"]
     App["synth-desktop-prophet-rev2<br/>Rev2 app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
+    Panel["synth-prophet-rev2-panel<br/>front panel UI"]
     Prophet --> Core
+    Panel --> Prophet
+    FW --> Panel
     App --> Prophet
     App --> DCore
     FW --> Prophet
@@ -51,7 +55,9 @@ own host helpers in
 | --- | --- |
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
 | A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
-| What the Micro screen shows and its encoders do | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
+| What a hardware screen shows and its encoders change | `synth-prophet-rev2-panel` |
+| Quadrature, debouncing, acceleration, long press | `synth-prophet-rev2-panel` (`encoders`; the UI is `ui`) |
+| The Micro's screen bus, pins and tasks | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |

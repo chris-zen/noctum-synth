@@ -9,6 +9,8 @@ use synth_prophet::{
     rev2::{ControlMessage, Patch, midi as rev2},
 };
 
+use synth_prophet_rev2_panel::UiStatus;
+
 use crate::{
     midi_control::{message_to_controls, realtime_to_control},
     program::{ProgramStorageQueue, ProgramStorageRequest, selection::ProgramSelection},
@@ -26,7 +28,7 @@ pub struct SynthMidiHandler<'a, const PATCH_CAPACITY: usize> {
     indicator: crate::indicator::Sender<'a>,
     storage: &'a ProgramStorageQueue,
     program_selection: ProgramSelection,
-    ui: &'a crate::ui::UiStatus,
+    ui: &'a UiStatus,
     decoder: rev2::ControllerDecoder,
     #[cfg(feature = "diagnostics")]
     nrpn_monitor: NrpnMonitor,
@@ -45,7 +47,7 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         indicator: crate::indicator::Sender<'a>,
         storage: &'a crate::program::ProgramStorageQueue,
         initial_bank: u8,
-        ui: &'a crate::ui::UiStatus,
+        ui: &'a UiStatus,
     ) -> Self {
         Self {
             controls,

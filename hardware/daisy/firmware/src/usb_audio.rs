@@ -6,9 +6,10 @@ use embassy_daisy::usb::{
 };
 use embassy_time::{Duration, with_timeout};
 
+use synth_prophet_rev2_panel::UiStatus;
+
 use crate::{
     diagnostics,
-    ui::UiStatus,
     usb_audio_core::{
         MAX_PACKET_FRAMES, PRIME_FRAMES, STARTUP_FADE_FRAMES, encode_frames, packet_frames,
         pad_to_silence,
