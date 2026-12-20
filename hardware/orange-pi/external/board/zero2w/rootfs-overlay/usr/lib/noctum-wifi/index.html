@@ -29,18 +29,24 @@
     #networks button[aria-pressed="true"] { background: #35302a; box-shadow: inset 3px 0 #efbd90; }
     .name { overflow-wrap: anywhere; min-width: 0; }
     .detail { color: #c3c4bc; font-size: .85rem; flex-shrink: 0; }
-    #password { width: 100%; box-sizing: border-box; margin: .35rem 0 1.15rem; }
+    #password, #setup-password { width: 100%; box-sizing: border-box; margin: .35rem 0 1.15rem; }
     input { border: 1px solid #727672; border-radius: .45rem; background: #222525; padding: .65rem .8rem; color: inherit; }
-    #connect { border: 0; border-radius: .45rem; background: #efbd90; color: #201911; padding: .65rem 1.15rem; font-weight: 650; }
-    #error { color: #ffb79b; }
+    #connect, #unlock-button { border: 0; border-radius: .45rem; background: #efbd90; color: #201911; padding: .65rem 1.15rem; font-weight: 650; }
+    #error, #unlock-error { color: #ffb79b; }
     [hidden] { display: none !important; }
   </style>
 </head>
 <body>
   <main>
     <header>Noctum Mini</header>
-    <h1>Connect to Wi-Fi</h1>
+    <h1 id="title">Connect to Wi-Fi</h1>
     <p id="status" role="status">Looking for nearby networks…</p>
+    <form id="unlock" hidden>
+      <label for="setup-password">Setup password</label>
+      <input id="setup-password" type="password" maxlength="64" autocomplete="off" spellcheck="false" required>
+      <button id="unlock-button" type="submit">Continue</button>
+      <p id="unlock-error" role="alert"></p>
+    </form>
     <ul id="networks" aria-label="Nearby Wi-Fi networks"></ul>
     <form hidden>
       <div id="password-field" hidden>
@@ -54,7 +60,12 @@
   <script>
     const list = document.querySelector('#networks');
     const status = document.querySelector('#status');
-    const form = document.querySelector('form');
+    const form = document.querySelector('form:not(#unlock)');
+    const unlock = document.querySelector('#unlock');
+    const setupPassword = document.querySelector('#setup-password');
+    const unlockError = document.querySelector('#unlock-error');
+    // Joined to a network, the page asks for the setup password shown on Noctum's screen.
+    let secret = '';
     const field = document.querySelector('#password-field');
     const password = document.querySelector('#password');
     const connect = document.querySelector('#connect');
@@ -73,10 +84,24 @@
       (field.hidden ? connect : password).focus();
     }
 
+    function headers(extra = {}) {
+      return secret ? {...extra, 'X-Setup-Password': secret} : extra;
+    }
+
     async function showNetworks() {
+      status.textContent = 'Looking for nearby networks…';
+      list.replaceChildren();
       try {
-        const response = await fetch('/api/networks');
+        const response = await fetch('/api/networks', {headers: headers()});
+        if (response.status === 401) {
+          secret = '';
+          unlock.hidden = false;
+          unlockError.textContent = 'That is not the setup password.';
+          status.textContent = 'Enter the setup password shown on Noctum.';
+          return;
+        }
         if (!response.ok) throw new Error();
+        unlock.hidden = true;
         const {networks, message} = await response.json();
         const available = networks.some(network => network.security !== 'Unsupported');
         status.textContent = message || (available
@@ -100,7 +125,7 @@
           list.append(item);
         }
       } catch {
-        status.textContent = 'Could not load the network list. Reload this page while connected to Noctum Setup.';
+        status.textContent = 'Could not load the network list. Reload this page while connected to Noctum or its setup Wi-Fi.';
       }
     }
 
@@ -112,7 +137,7 @@
       try {
         const response = await fetch('/api/connect', {
           method: 'POST',
-          headers: {'Content-Type': 'application/json'},
+          headers: headers({'Content-Type': 'application/json'}),
           body: JSON.stringify({id: selected.id, password: field.hidden ? '' : password.value}),
         });
         const body = await response.json();
@@ -120,15 +145,38 @@
         password.value = '';
         form.hidden = true;
         list.hidden = true;
-        status.textContent = body.message +
-          ' This setup connection will close. If Noctum Setup reappears within a minute, reconnect and reopen this page to try again.';
+        status.textContent = body.message + (secret
+          ? ' This page stops responding while Noctum switches networks. If Noctum cannot join, it stays on the network it had: reload this page and try again.'
+          : ' This setup connection will close. If Noctum Setup reappears within a minute, reconnect and reopen this page to try again.');
       } catch (problem) {
         error.textContent = problem.message || 'Could not send the setup request. Try again.';
         connect.disabled = false;
       }
     });
 
-    showNetworks();
+    unlock.addEventListener('submit', event => {
+      event.preventDefault();
+      secret = setupPassword.value;
+      setupPassword.value = '';
+      unlockError.textContent = '';
+      showNetworks();
+    });
+
+    async function start() {
+      try {
+        const {locked} = await (await fetch('/api/mode')).json();
+        if (locked) {
+          document.querySelector('#title').textContent = 'Change Wi-Fi';
+          status.textContent = 'Enter the setup password shown on Noctum\'s Network screen.';
+          unlock.hidden = false;
+          setupPassword.focus();
+          return;
+        }
+      } catch {}
+      showNetworks();
+    }
+
+    start();
   </script>
 </body>
 </html>

@@ -1,0 +1,45 @@
+Enable SPI1 for the Noctum Mini front-panel screen (ILI9341), as a spidev on
+CS0, with only SCK, MOSI and CS muxed: MISO (PH8) is encoder 2's A input.
+The screen's DC and RESET are left as plain GPIOs for userspace.
+
+--- a/arch/arm64/boot/dts/allwinner/sun50i-h618-orangepi-zero2w.dts
++++ b/arch/arm64/boot/dts/allwinner/sun50i-h618-orangepi-zero2w.dts
+@@ -374,18 +374,32 @@
+ 	};
+ };
+ 
++/*
++ * Noctum Mini front-panel screen (ILI9341 on SPI1, write only).
++ * Header pins: 19 PH7 MOSI, 23 PH6 SCK, 24 PH5 CS0. Screen DC (PH4, pin 18) and
++ * RESET (PI6, pin 22) are plain GPIOs for userspace. MISO (PH8) is left out of
++ * the mux on purpose: pin 21 is encoder 2's A input and the screen's SDO is not
++ * wired.
++ */
++&pio {
++	spi1_panel_pins: spi1-panel-pins {
++		pins = "PH5", "PH6", "PH7";
++		function = "spi1";
++	};
++};
++
+ &spi1 {
+-	status = "disabled";
++	status = "okay";
+ 	#address-cells = <1>;
+ 	#size-cells = <0>;
+ 	pinctrl-names = "default";
+-	pinctrl-0 = <&spi1_pins>, <&spi1_cs1_pin>;
++	pinctrl-0 = <&spi1_panel_pins>;
+ 
+-	spidev@1 {
++	spidev@0 {
+ 		compatible = "rohm,dh2228fv";
+-		status = "disabled";
+-		reg = <1>;
+-		spi-max-frequency = <1000000>;
++		status = "okay";
++		reg = <0>;
++		spi-max-frequency = <50000000>;
+ 	};
+ };
+ 

@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""First-boot Wi-Fi setup for the Orange Pi's single radio."""
+"""Wi-Fi setup for the Orange Pi's single radio.
+
+With no saved network the radio is a hotspot and this serves the setup page on
+it. Once joined to a network the page is served on the board's address there,
+behind the setup password, so that another network can be chosen at any time.
+"""
 
 import contextlib
+import hmac
 from hashlib import pbkdf2_hmac
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -61,8 +67,10 @@ def wpa(*args):
 def station(config):
     command("ip", "addr", "flush", "dev", WLAN)
     command("ip", "link", "set", WLAN, "up", check=True)
-    with process("wpa_supplicant", "-i", WLAN, "-D", "nl80211", "-O", str(CTRL), "-c", str(config)):
-        yield
+    with process(
+        "wpa_supplicant", "-i", WLAN, "-D", "nl80211", "-O", str(CTRL), "-c", str(config)
+    ) as supplicant:
+        yield supplicant
 
 
 def scan_networks():
@@ -81,6 +89,27 @@ def scan_networks():
                 break
             time.sleep(0.5)
 
+    return parse_scan(results)
+
+
+def scan_live():
+    """The networks around, scanned while the board is joined to one."""
+    for _ in range(10):
+        if wpa("scan").strip() == b"OK":
+            break
+        time.sleep(0.5)
+    else:
+        return {}
+    time.sleep(3)
+    for _ in range(6):
+        results = wpa("scan_results").splitlines()[1:]
+        if results:
+            return parse_scan(results)
+        time.sleep(1)
+    return {}
+
+
+def parse_scan(results):
     networks = {}
     escapes = {b"n": b"\n", b"r": b"\r", b"e": b"\x1b", b"t": b"\t"}
     for row in results:
@@ -187,33 +216,50 @@ def show_code(args):
     return 0
 
 
-def connect(config, persist=False):
-    with station(config):
+def wlan_addresses():
+    """The IPv4 addresses the board has on the Wi-Fi."""
+    rows = command("ip", "-4", "-o", "addr", "show", "dev", WLAN).stdout.decode(errors="replace")
+    return {match[1] for match in re.finditer(r"inet (\d+\.\d+\.\d+\.\d+)/", rows)}
+
+
+def connect(config, ssid, password, persist=False, message=""):
+    """Joins the network of `config` and serves the setup page while it lasts.
+
+    Returns whether the network was joined and, if the person chose another
+    one meanwhile, the configuration for it.
+    """
+    with station(config) as supplicant:
         for _ in range(25):
             if b"wpa_state=COMPLETED" in wpa("status").splitlines():
                 break
             time.sleep(1)
         else:
-            return False
+            return False, None
         with process("udhcpc", "-f", "-n", "-i", WLAN, "-t", "4", "-T", "3") as dhcp:
             for _ in range(15):
                 if b"inet " in command("ip", "-4", "addr", "show", "dev", WLAN).stdout:
                     break
                 if dhcp.poll() is not None:
-                    return False
+                    return False, None
                 time.sleep(1)
             else:
-                return False
+                return False, None
             if persist:
                 save(SAVED, config.read_bytes())
                 config.unlink()
             log("Wi-Fi connected")
             # Keep the station and DHCP renewal processes running.
-            dhcp.wait()
-    return True
+            return True, serve_station((supplicant, dhcp), password, message)
 
 
 class Portal(HTTPServer):
+    def __init__(self, address, handler, password=None):
+        super().__init__(address, handler)
+        self.password = password
+        self.networks = {}
+        self.message = ""
+        self.selection = None
+
     def server_bind(self):
         self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, WLAN.encode() + b"\0")
         super().server_bind()
@@ -222,6 +268,10 @@ class Portal(HTTPServer):
         connection, address = super().get_request()
         connection.settimeout(4)
         return connection, address
+
+    def hosts(self):
+        """The addresses a browser may use for this page."""
+        return wlan_addresses() if self.password is not None else {ADDRESS}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -241,8 +291,28 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(content)
 
+    def host(self):
+        """The address the browser used, if it is one of ours."""
+        host = self.headers.get("Host", "")
+        return host if host in self.server.hosts() else None
+
+    def authorized(self):
+        """On the hotspot the Wi-Fi password was the proof. On a network the
+        setup password is, and a wrong one waits a second before it is told."""
+        if self.server.password is None:
+            return True
+        given = self.headers.get("X-Setup-Password", "")
+        if hmac.compare_digest(given.encode(), self.server.password.encode()):
+            return True
+        time.sleep(1)
+        self.reply(401, {"error": "Wrong setup password."})
+        return False
+
     def do_GET(self):
-        if self.headers.get("Host") != ADDRESS:
+        host = self.host()
+        if host is None and self.server.password is not None:
+            self.reply(421, {"error": "Open the page by Noctum's address."})
+        elif host is None:
             # Android's HTTP connectivity probe expects 204 on an internet connection.
             self.send_response(302)
             self.send_header("Location", f"http://{ADDRESS}/")
@@ -251,7 +321,14 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
         elif self.path == "/":
             self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+        elif self.path == "/api/mode":
+            self.reply(200, {"locked": self.server.password is not None})
         elif self.path == "/api/networks":
+            if not self.authorized():
+                return
+            if self.server.password is not None:
+                # Joined to a network: scan the air now.
+                self.server.networks = scan_live()
             self.reply(200, {
                 "networks": sorted(self.server.networks.values(), key=lambda network: -network["signal"]),
                 "message": self.server.message,
@@ -260,11 +337,14 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404, {"error": "Page not found."})
 
     def do_POST(self):
-        if self.headers.get("Host") != ADDRESS or self.headers.get("Origin") != f"http://{ADDRESS}":
+        host = self.host()
+        if host is None or self.headers.get("Origin") != f"http://{host}":
             self.reply(403, {"error": "Open the local setup address directly."})
             return
         if self.path != "/api/connect":
             self.reply(404, {"error": "Page not found."})
+            return
+        if not self.authorized():
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -285,6 +365,23 @@ class Handler(BaseHTTPRequestHandler):
             return
         self.reply(202, {"message": "Noctum is trying to join your Wi-Fi."})
         self.server.selection = config
+
+
+def serve_station(children, password, message):
+    """Serves the setup page on the board's address while it stays joined.
+
+    Returns the configuration of another network if one is chosen, or `None`
+    when the connection is lost.
+    """
+    with Portal(("", 80), Handler, password) as server:
+        server.timeout = 1
+        server.message = message
+        while server.selection is None and all(child.poll() is None for child in children):
+            server.handle_request()
+        if server.selection is not None:
+            # Let the browser receive the response before the radio switches networks.
+            time.sleep(1)
+        return server.selection
 
 
 def serve_setup(networks, message, ssid, password):
@@ -341,7 +438,6 @@ table inet noctum_setup {{
                 server.timeout = 1
                 server.networks = networks
                 server.message = message
-                server.selection = None
                 log("WPA2 Wi-Fi setup hotspot starting")
                 while server.selection is None and all(
                     child.poll() is None for child in (hotspot, dhcpd, dns)
@@ -373,18 +469,36 @@ def main():
     else:
         raise RuntimeError(f"{WLAN} did not appear")
     ssid, password = setup_credentials()
-    if SAVED.is_file() and connect(SAVED):
-        return
-    message = ""
+    supervise(ssid, password)
+
+
+def supervise(ssid, password):
+    """Keeps the board on a network, and offers the setup page whenever it is
+    on none or the person asks for another."""
     candidate = RUN / "candidate.conf"
+    config, persist, message = (SAVED if SAVED.is_file() else None), False, ""
     while True:
-        candidate.write_text(serve_setup(scan_networks(), message, ssid, password))
+        if config is None:
+            candidate.write_text(serve_setup(scan_networks(), message, ssid, password))
+            config, persist, message = candidate, True, ""
         try:
-            if connect(candidate, persist=True):
-                return
+            joined, chosen = connect(config, ssid, password, persist, message)
         finally:
             candidate.unlink(missing_ok=True)
-        message = "Noctum couldn't join that network or get an IP address. Try again."
+        if chosen is not None:
+            # Another network was chosen from the page while joined to this one.
+            candidate.write_text(chosen)
+            config, persist, message = candidate, True, ""
+        elif joined:
+            # The connection was lost: try the saved network again before giving up.
+            time.sleep(5)
+            config, persist, message = (SAVED if SAVED.is_file() else None), False, ""
+        elif config is candidate:
+            message = "Noctum couldn't join that network or get an IP address. Try again."
+            # Stay on the network it had, if it had one; otherwise offer the hotspot again.
+            config, persist = (SAVED if SAVED.is_file() else None), False
+        else:
+            config, persist, message = None, False, ""
 
 
 if __name__ == "__main__":

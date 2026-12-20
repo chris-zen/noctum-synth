@@ -1,0 +1,10 @@
+#!/bin/sh
+# Leaves the Wi-Fi network and brings the setup hotspot back, so that another
+# network can be chosen. The old profile is kept as wpa_supplicant.conf.previous.
+
+SAVED=/data/config/wpa_supplicant.conf
+
+if [ -f "$SAVED" ]; then
+	mv -f "$SAVED" "$SAVED.previous" || exit 1
+fi
+exec /etc/init.d/S11wifi-setup restart

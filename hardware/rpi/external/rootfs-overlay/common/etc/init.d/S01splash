@@ -1,0 +1,21 @@
+#!/bin/sh
+# Show the logo on the front-panel screen until noctum takes it over. Boards
+# without the screen's SPI device do nothing.
+
+case "$1" in
+start)
+	[ -x /usr/bin/splash ] || exit 0
+	if [ -f /etc/noctum-env ]; then
+		# shellcheck disable=SC1091
+		. /etc/noctum-env
+	fi
+	/usr/bin/splash || echo "S01splash: splash failed"
+	;;
+stop | restart | reload) ;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac
+
+exit 0

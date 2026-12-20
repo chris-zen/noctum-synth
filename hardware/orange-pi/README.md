@@ -120,7 +120,8 @@ portal redirects HTTP connectivity checks to `http://192.168.53.1`. The
 setup services are confined to the hotspot interface. When the board starts
 joining the chosen network, the hotspot closes. Noctum saves the new profile
 to `/data/config/wpa_supplicant.conf` only after association and DHCP succeed.
-If either step fails, the hotspot returns and offers another attempt.
+If either step fails, the board goes back to the network it had, or, if it had
+none, the hotspot returns and offers another attempt.
 
 Verify a connection from a dev SSH session:
 
@@ -131,6 +132,28 @@ ip -4 addr show dev wlan0
 
 Look for `wpa_state=COMPLETED` and an address on the joined network. An
 address of `192.168.53.1` indicates that the setup hotspot is still active.
+
+### Changing the network later
+
+The setup page stays up after the board has joined a network. Open
+`http://<the board's address>` (the Network tab of the Settings view shows it)
+in a browser on the same network. It asks for the **setup password**, the one in
+`/data/config/noctum-setup-passphrase`, which the Network tab also shows; then
+it scans, lists the networks and switches to the one you choose. If the board
+cannot join the new network it goes back to the one it had and the page says
+so. The page is served on the Wi-Fi interface only.
+
+From the board, the Network tab has a **Disconnect** button while it is joined:
+push its switch twice. It runs `noctum-wifi-disconnect`, which keeps the old
+profile as `/data/config/wpa_supplicant.conf.previous`, restarts the setup
+service and brings the hotspot back, with the same page on it. To undo it,
+move the `.previous` file back and restart `S11wifi-setup`.
+
+The service's page logic is checked on a computer, with no radio:
+
+```bash
+python3 -m unittest discover -s hardware/orange-pi/tests
+```
 
 If the saved network is unavailable at boot, the board tries it before
 reopening setup. To switch networks while the old one is still reachable,
@@ -164,6 +187,226 @@ shows the SD partitions mounting, the USB gadget binding, and a login prompt.
 A mini HDMI display and a keyboard on **USB1** can also serve as a console.
 The image enables that console, and the HDMI display still needs a hardware
 test.
+
+## Front-panel screen
+
+The images turn on SPI1 for the Noctum Mini's ILI9341 screen
+([wiring](kicad/docs/prototype-wiring.md#screen-lcdwiki-msp3218-ili9341-spi)).
+The board's device tree patch
+([`0002`](external/board/zero2w/patches/0002-arm64-dts-orangepi-zero2w-spi1-panel.patch))
+muxes only SCK (PH6, pin 23), MOSI (PH7, pin 19) and CS0 (PH5, pin 24) and adds
+a spidev on it, so Linux shows `/dev/spidev1.0`. The kernel needs no other
+change: the vendor configuration already has the Allwinner SPI driver, spidev
+and the GPIO character device built in. MISO (PH8, pin 21) is not muxed because
+it is encoder 2's A input, and DC (PH4, pin 18) and RESET (PI6, pin 22) stay
+plain GPIOs that `display-test` drives through `/dev/gpiochip*`.
+
+`display-test` is in both images. It resets and starts the controller, then
+shows a test card, five solid colours and a sweeping bar, and prints how long a
+frame takes. Nothing is read back from the screen, so you check it by eye. From
+a dev SSH session:
+
+```sh
+ls /dev/spidev1.0
+display-test            # about 15 seconds, leaves the test card up
+display-test --hold     # stay on the test card
+display-test --hz 24000000 --rgb   # override the 40 MHz default clock
+```
+
+`noctum` owns the screen and the encoder lines when its [front panel](#front-panel)
+runs, so stop it first (`/etc/init.d/S99noctum stop`), or set `NOCTUM_PANEL=off`
+in `/etc/noctum-env`.
+
+On the test card, expect eight bars (white, yellow, cyan, green, magenta, red,
+blue, black), a grey ramp, corner squares red (top left), green, blue and white,
+a 1-pixel white border, and text that reads normally. A blank white screen means
+the backlight is on but the controller did not start (check DC, RESET and CS).
+Red and blue swapped means `--rgb`. A mirrored or turned picture means a
+different `--rotation`. Snow or shifted rows mean the SPI clock is too high for
+the wires: lower `--hz`.
+
+The kernel and device tree are part of the image, so a new SD card image is
+needed (`make opizero2w-dev`, then flash). To try only the program on a board
+that already has the device tree, `make deploy PLATFORM=opizero2w-dev`.
+
+## Noctum Remote (MIDI controls)
+
+A MIDI controller can do what the encoders do, to use the Mini without them or
+from a distance. The protocol is the Mini's own and sits beside the synth's:
+it uses control changes **40 to 51**, which neither the Rev2 nor the
+Prophet-08 map uses, on every MIDI channel (the Remote tab can pick one).
+Those control changes never reach the synth when the remote is on, on the
+channels it listens to.
+It is on by default.
+
+| CC | Control | Value |
+| --- | --- | --- |
+| 40 | Control encoder turn | relative |
+| 41 to 44 | Value encoder 1 to 4 turn | relative |
+| 45 | Control encoder push | 127 down, 0 up |
+| 46 to 49 | Value encoder 1 to 4 push | 127 down, 0 up |
+| 50 | Sequencer start / stop, from any view | 127 down toggles, 0 up |
+| 51 | Reserved | ignored |
+
+- Relative values are two's complement: 1 is one detent clockwise, 127 one
+  anticlockwise, 2 and 126 two, 0 no movement. Set the controller's encoders to
+  the mode that sends this ("relative, two's complement"; the SL MkIII's
+  encoders send it as `01` clockwise, `7f` anticlockwise).
+- A value encoder turned by more than one detent per message spins, as a fast
+  turn of the knob does (up to 8 per message).
+- Pushes are separate down and up messages, so a button works as momentary.
+  Holding the control encoder's push for half a second is the long press that
+  opens the view menu.
+- The remote reads the synth's port, or its own: with another port chosen on
+  the Remote tab the Mini reads both.
+
+The protocol is in `hardware/rpi/firmware/src/remote.rs`.
+
+## Front panel
+
+`noctum` runs the Prophet Rev2 front panel on the screen and encoders. The UI
+is the one the Micro uses, from [`synth-prophet-rev2-panel`](../../synth-prophet-rev2-panel):
+four views (Patches, Layers, Parameters, Sequencer, with the mod matrix), four
+value encoders under the screen's columns and a control encoder. `noctum` is
+the board: it samples the encoders, sends the pixels and reports what the audio
+thread does.
+
+It starts by itself when `/dev/spidev1.0` exists, so the Pi images that have no
+screen are unchanged. The log (`/data/logs/noctum.log`) says
+`front panel on /dev/spidev1.0 at 40000000 Hz`, or why it did not start; the
+synth plays either way. Set these in `/etc/noctum-env`:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NOCTUM_PANEL` | on if the SPI device exists | `on` or `off` |
+| `NOCTUM_PANEL_HZ` | 40000000 | SPI clock; the default is `DEFAULT_SPI_HZ` in `src/screen/mod.rs` |
+| `NOCTUM_PANEL_ROTATION` | 270 | 0, 90, 180 or 270 |
+| `NOCTUM_PANEL_RGB` | off | `1` if red and blue are swapped |
+| `NOCTUM_PANEL_REVERSED` | off | `1` turns every encoder's direction round (swaps A and B) |
+| `NOCTUM_PANEL_SPI`, `NOCTUM_PANEL_CHIP` | `/dev/spidev1.0`, the H618 pin controller | other devices |
+
+Encoder pins, from the carrier PCB's map (`src/panel/pins.rs` has the table, as
+A, B and push; the kicad `plan.md` has the header pins):
+
+| Encoder | A | B | Push |
+| --- | --- | --- | --- |
+| Value 1 | PI4 | PI16 | PC12 |
+| Value 2 | PI15 | PI12 | PI11 |
+| Value 3 | PI10 | PI0 | PI9 |
+| Value 4 | PH8 | PH9 | PI14 |
+| Control | PI8 | PI7 | PI13 |
+
+### Boot screen
+
+Until `noctum` starts the screen is white (the backlight is wired to 3.3 V).
+`/etc/init.d/S01splash` runs `splash` early in the boot, which starts the
+controller and shows the Noctum logo; `noctum` then takes the screen over. The
+first seconds, while U-Boot and the kernel start, stay white: nothing can drive
+the controller before Linux has the SPI driver. Boards without
+`/dev/spidev1.0` skip it.
+
+### Check the encoders first
+
+`encoder-test` reads the same 15 lines and prints what the panel would be told.
+`noctum` holds the lines, so stop it first:
+
+```sh
+/etc/init.d/S99noctum stop
+encoder-test                 # 30 s; --reversed, --seconds N
+/etc/init.d/S99noctum start
+```
+
+At rest every line must read high. Turn each encoder both ways (one line per
+click, +1 clockwise) and press each one. If `encoder-test` cannot request the
+lines, the error names what holds them: the vendor device tree gives PI11 to
+PI14 to `pwm1` to `pwm4`, and if those hold the pins, give the `pwm1` to `pwm4`
+nodes an empty `pinctrl-0 = <>;` (do not disable them: the PWM driver needs the
+nodes). It also reports whether the pin controller accepted the internal
+pull-ups; if not, fit the 10 kΩ resistors.
+
+### Settings
+
+The last entry of the view menu (hold the control encoder) is **Settings**,
+with six tabs. Turn the control encoder to change tab; each page has up to four
+items above the value encoders, drawn like the parameters.
+
+| Tab | Item | Does |
+| --- | --- | --- |
+| Audio | Output | Onboard DAC or the USB gadget. Not on an image with one output: the change is refused |
+| MIDI | Input | `Auto` (the first port) or one of the raw MIDI ports, named by the sound card's id. A port that goes away, or another one chosen, is followed without a restart |
+| MIDI | Channel | `Omni` or 1 to 16, one value in big letters that turning the encoder changes. Notes, controllers and the rest of the channel messages of other channels are dropped; the clock and other messages with no channel always pass |
+| Remote | Remote | `Off` or `On` (the default), shown as the one value (turn right to enable): whether a MIDI controller can stand in for the encoders ([Noctum Remote](#noctum-remote-midi-controls)) |
+| Remote | Input | `Auto` (the port the synth listens to) or another raw MIDI port, named by the sound card's id |
+| Remote | Channel | `Omni` (every channel, the default) or 1 to 16, one value in big letters. Independent of the synth's channel |
+| Patches | Autoload | `Off` (the default) or `On`, shown as the one value (turn right to enable): whether turning the control encoder in the Patches view loads each program the cursor lands on |
+| Network | Wi-Fi setup | While the setup hotspot is up: the network name to join, its password in plain text, the address to open afterwards, and a QR code that joins the hotspot with that password. Read the code on the phone's Wi-Fi settings or camera, then follow the portal. |
+| Network | Addresses | Once the board is on a network: the Wi-Fi and Ethernet addresses, and over Wi-Fi the setup password and a hint to open the board's address in a browser to change the network. The USB gadget address is listed only where the image enables USB networking (the dev image) |
+| Network | Disconnect | Only while joined over Wi-Fi: push twice to leave the network and bring the setup hotspot back (see [changing the network later](#changing-the-network-later)) |
+| System | Reboot | The chip above the switch: asks first, then restarts the Mini |
+
+The control encoder only moves through the tabs. The value encoders turn the
+choice above them, and the chip above each encoder's switch is its button, as in
+the parameters view. A choice that is costly to change, such as the audio output
+and the MIDI input, only moves the cursor while you turn. The rightmost chip
+becomes **Apply** and lights up; push the fourth encoder's switch to apply
+everything that waits. The MIDI channel applies as you turn. The buttons of the
+System tab and the Wi-Fi disconnect button open a dialog on the first push: push the second encoder to confirm, anything else cancels.
+A small square marks the choice in use.
+
+What you choose is kept in `/data/config/noctum-settings` (`NOCTUM_SETTINGS`
+names another file), one `key=value` line each: `audio_output=onboard|usb`,
+`midi_port=<card id>`, `midi_channel=0..15`. The file wins over
+`NOCTUM_AUDIO_OUTPUT` and `/etc/noctum-env`; `NOCTUM_MIDI_DEVICE` (a fixed
+device path) wins over the stored port. Delete the file to go back to the
+image's defaults. The MIDI choices apply even when the panel does not start.
+
+### Programs
+
+The Mini stores the Rev2's 8 banks of 128 programs, one file each, in
+`/data/programs` (`NOCTUM_PROGRAMS` changes it). A slot with no file is the init
+patch. Files are written through a temporary one, so a cut of power leaves the
+old program or the new one.
+
+In the Patches view:
+
+- Turning the control encoder moves along the list and its click loads the
+  program. The first value encoder filters by bank.
+- Pushing the **second** value encoder (**Save**) asks whether to overwrite the
+  program under the cursor with the patch that plays. The dialog names the slot
+  and what is stored there; pushing the second encoder again saves, and
+  anything else cancels.
+- Pushing the **third** (**Init**) replaces the patch that plays with the init
+  patch. It is not a stored program until it is saved.
+- Pushing the **fourth** (**Play** / **Stop**, lit while the sequencer runs)
+  starts or stops the sequencer, so patches can be tried with it playing. The
+  Noctum Remote transport CC does the same from any view.
+- The first encoder only turns: it is drawn as `< Bank 3 >`, not as a button.
+  Settings > Patches > Autoload makes the control encoder load each program
+  the cursor lands on as it turns; changing the bank filter loads nothing.
+
+A slot with nothing stored is listed as `Init`.
+
+A program dump sent over MIDI (from the Rev2 editor, for example) is stored in
+its slot, and marks the program that plays as changed if it was written over.
+A program edit buffer plays but is not a stored program.
+
+The Mini continues where it was left. A moment after each change (never more
+than once in two seconds) the patch that plays, edits included, is kept as
+`edit.patch` in the programs directory, with `last` naming the program it came
+from and whether it was edited. A start loads them again, and the Patches view
+marks the program as it did. The view, the sequencer state and held notes are
+not kept, and edits made in the last two seconds before a power cut are lost.
+
+Parameters > MISC > MIDI Ch. chooses the MIDI channel, the same one as Settings
+> MIDI > Channel.
+
+### What does not work yet
+
+- **Programs by MIDI program change.** Bank select and program change messages
+  are not followed yet; programs are loaded from the Patches view.
+- **Shift key** (PI5) is not read.
+- Not run on the board yet: the encoders, the redraw under load, and audio
+  underruns while turning knobs at full polyphony are still to be checked.
 
 ## Notes
 
