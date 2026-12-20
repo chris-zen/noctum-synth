@@ -63,7 +63,7 @@ impl Parameters<'_> {
         bottom_rule(canvas);
     }
 
-    fn draw_tabs<D>(&self, canvas: &mut Canvas<'_, D>)
+    pub(crate) fn draw_tabs<D>(&self, canvas: &mut Canvas<'_, D>)
     where
         D: DrawTarget<Color = Rgb565>,
     {

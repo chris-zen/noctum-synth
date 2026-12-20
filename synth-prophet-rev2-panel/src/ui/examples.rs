@@ -32,6 +32,9 @@ pub static EXAMPLES: [Example; 21] = [
             rows: &PATCH_ROWS,
             cursor: 2,
             total: 1024,
+            actions: false,
+            playing: false,
+            confirm: None,
         }),
     ),
     example(
@@ -65,7 +68,14 @@ pub static EXAMPLES: [Example; 21] = [
         page(
             3,
             [
-                list("Voices", &VOICES, 3),
+                Some(Column {
+                    label: "Voices",
+                    widget: Widget::Value {
+                        text: "4",
+                        selected: 3,
+                        count: 7,
+                    },
+                }),
                 knob("Detune", 0.3, "5 ct"),
                 list("Key Mode", &KEY_MODES, 2),
                 None,
@@ -205,7 +215,14 @@ pub static EXAMPLES: [Example; 21] = [
             19,
             [
                 knob("Bend", 0.17, "2 st"),
-                list("MIDI Ch", &CHANNELS, 0),
+                Some(Column {
+                    label: "MIDI Ch",
+                    widget: Widget::Value {
+                        text: "Omni",
+                        selected: 0,
+                        count: 17,
+                    },
+                }),
                 None,
                 None,
             ],

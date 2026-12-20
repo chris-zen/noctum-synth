@@ -29,6 +29,8 @@ pub struct UiStatus {
     midi_connected: AtomicBool,
     midi_messages: AtomicU32,
     voices: AtomicU8,
+    /// The voices that sound, one bit each.
+    voice_mask: AtomicU32,
     /// Highest left and right output peaks since the screen last looked, as the
     /// bits of a non-negative `f32`, which order like the numbers.
     peaks: [AtomicU32; 2],
@@ -50,6 +52,7 @@ impl UiStatus {
             midi_connected: AtomicBool::new(false),
             midi_messages: AtomicU32::new(0),
             voices: AtomicU8::new(0),
+            voice_mask: AtomicU32::new(0),
             peaks: [AtomicU32::new(0), AtomicU32::new(0)],
             load: AtomicU8::new(0),
             playback: AtomicU32::new(0),
@@ -73,6 +76,11 @@ impl UiStatus {
     pub fn set_voices(&self, voices: usize) {
         self.voices
             .store(voices.min(u8::MAX.into()) as u8, Ordering::Relaxed);
+    }
+
+    /// Which voices sound: bit `n` for voice slot `n`.
+    pub fn set_voice_mask(&self, mask: u32) {
+        self.voice_mask.store(mask, Ordering::Relaxed);
     }
 
     pub fn set_playback(&self, playback: Playback) {
@@ -111,11 +119,14 @@ impl UiStatus {
         self.replace_program(NO_PROGRAM);
     }
 
-    /// Takes note of a command on its way to the engine.
-    pub fn observe(&self, command: &ControlMessage) {
-        if changes_program(command) {
+    /// Takes note of a command on its way to the engine. Says whether it
+    /// changes the patch.
+    pub fn observe(&self, command: &ControlMessage) -> bool {
+        let changes = changes_program(command);
+        if changes {
             self.mark_edited();
         }
+        changes
     }
 
     /// What plays no longer matches the stored program.
@@ -272,7 +283,9 @@ impl StatusReader {
             load: self.load,
             audio: status.audio_streaming.load(Ordering::Relaxed),
             midi,
+            playing: status.playback().running,
             voices: status.voices.load(Ordering::Relaxed),
+            voice_mask: status.voice_mask.load(Ordering::Relaxed),
             voice_capacity: self.voice_capacity,
         }
     }
@@ -384,5 +397,12 @@ mod tests {
         let bar = reader.read(&status);
         assert!(bar.audio);
         assert_eq!((bar.voices, bar.voice_capacity), (3, 4));
+        assert!(!bar.playing);
+
+        status.set_playback(Playback {
+            running: true,
+            ..Playback::default()
+        });
+        assert!(reader.read(&status).playing);
     }
 }

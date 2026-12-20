@@ -281,6 +281,7 @@ pub async fn run_task(
         copy_output(&interleaved, &mut output);
         usb_audio.push_block(&output);
         ui.set_voices(engine.active_voice_count());
+        ui.set_voice_mask(engine.active_voice_mask());
         if cfg!(feature = "screen") {
             ui.add_output(&output);
             let edit = engine.edit_layer();

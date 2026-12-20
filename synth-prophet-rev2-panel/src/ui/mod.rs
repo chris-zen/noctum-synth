@@ -9,6 +9,8 @@ pub mod host;
 pub mod mirror;
 pub mod nav;
 pub mod panel;
+#[cfg(feature = "settings")]
+pub mod settings;
 pub mod status;
 #[cfg(test)]
 mod testing;

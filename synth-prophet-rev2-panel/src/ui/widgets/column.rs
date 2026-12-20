@@ -17,14 +17,17 @@ pub(crate) const SHORT_LIST: usize = 5;
 pub(crate) const LONG_LIST: usize = 9;
 
 const LABEL_Y: i32 = 52;
-const KNOB_Y: i32 = 104;
+const KNOB_Y: i32 = 92;
 const KNOB_RADIUS: i32 = 27;
 const KNOB_THICKNESS: i32 = 3;
 /// Degrees clockwise from 3 o'clock: the knob sweeps from 7:30 to 4:30.
 const KNOB_START: f32 = 135.0;
 const KNOB_SWEEP: f32 = 270.0;
 const KNOB_MIDDLE: f32 = KNOB_START + KNOB_SWEEP / 2.0;
-const VALUE_Y: i32 = 135;
+const VALUE_Y: i32 = 128;
+#[cfg(feature = "settings")]
+const WORDS_Y: i32 = 128;
+const BIG_Y: i32 = 80;
 const LIST_Y: i32 = 72;
 const LIST_PITCH: i32 = 16;
 
@@ -49,7 +52,15 @@ impl Column<'_> {
     where
         D: DrawTarget<Color = Rgb565>,
     {
-        let x = index as i32 * COLUMN_WIDTH + COLUMN_WIDTH / 2;
+        // A wide text centres its label over the columns it covers.
+        #[cfg(feature = "settings")]
+        let span = match self.widget {
+            Widget::Text { span, .. } => i32::from(span).max(1),
+            _ => 1,
+        };
+        #[cfg(not(feature = "settings"))]
+        let span = 1;
+        let x = index as i32 * COLUMN_WIDTH + span * COLUMN_WIDTH / 2;
         canvas.text(
             Font::Small,
             format_args!("{}", self.label),
@@ -67,19 +78,32 @@ impl Column<'_> {
                 knob(canvas, x, value, bipolar);
                 value_text(canvas, x, text);
             }
-            Widget::List { options, selected } => list(canvas, x, options, selected, rows),
+            Widget::List { options, selected } => list(canvas, x, options, selected, None, rows),
+            #[cfg(feature = "settings")]
+            Widget::Choice {
+                options,
+                selected,
+                active,
+            } => list(canvas, x, options, selected, active, rows),
+            #[cfg(feature = "settings")]
+            Widget::Text { text, .. } => words(canvas, x, text),
+            Widget::Value {
+                text,
+                selected,
+                count,
+            } => big_value(canvas, x, text, selected, count),
             Widget::Shape {
                 wave,
                 name,
                 selected,
                 count,
             } => {
-                wave.draw(canvas, x - 26, 88, 52, 30, 0.5, ACCENT);
+                wave.draw(canvas, x - 26, KNOB_Y - 15, 52, 30, 0.5, ACCENT);
                 value_text(canvas, x, name);
                 for n in 0..count {
                     let dot = x - count as i32 * 4 + n as i32 * 8 + 2;
                     let color = if n == selected { ACCENT } else { DIM };
-                    canvas.fill(dot, 148, 4, 4, color);
+                    canvas.fill(dot, 144, 4, 4, color);
                 }
             }
         }
@@ -97,6 +121,24 @@ pub enum Widget<'a> {
     List {
         options: &'a [&'a str],
         selected: usize,
+    },
+    /// A list like [`Widget::List`] where one entry, `active`, is the one in use,
+    /// which is not always the one under the cursor.
+    #[cfg(feature = "settings")]
+    Choice {
+        options: &'a [&'a str],
+        selected: usize,
+        active: Option<usize>,
+    },
+    /// Lines of words, split by `\n`, centred over `span` columns; see
+    /// [`ItemKind::Info`](crate::ui::settings::ItemKind::Info).
+    #[cfg(feature = "settings")]
+    Text { text: &'a str, span: u8 },
+    /// One value in big letters, the `selected` of `count`.
+    Value {
+        text: &'a str,
+        selected: usize,
+        count: usize,
     },
     /// A waveform picked from `count` of them.
     Shape {
@@ -139,8 +181,14 @@ where
     );
 }
 
-fn list<D>(canvas: &mut Canvas<'_, D>, x: i32, options: &[&str], selected: usize, rows: usize)
-where
+fn list<D>(
+    canvas: &mut Canvas<'_, D>,
+    x: i32,
+    options: &[&str],
+    selected: usize,
+    active: Option<usize>,
+    rows: usize,
+) where
     D: DrawTarget<Color = Rgb565>,
 {
     let top = list_top(selected, options.len(), rows);
@@ -153,5 +201,76 @@ where
             (Font::Small, LABEL)
         };
         canvas.text(font, format_args!("{option}"), x, y, Align::Center, color);
+        if active == Some(top + n) {
+            // The one in use, beside its name.
+            let mark = if top + n == selected {
+                BACKGROUND
+            } else {
+                ACCENT
+            };
+            canvas.fill(x - 39, y - 2, 3, 4, mark);
+        }
+    }
+}
+
+/// The value of a choice alone and big, with its place among the others as a
+/// row of squares under it, one for each, if there are more than two.
+fn big_value<D>(canvas: &mut Canvas<'_, D>, x: i32, text: &str, selected: usize, count: usize)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    // As the squares of a shape, closer together when there are many.
+    const ROOM: i32 = 72;
+    const SQUARES_Y: i32 = 104;
+    canvas.text(Font::Large, format_args!("{text}"), x, BIG_Y, Align::Center, TEXT);
+    if count > 2 {
+        let pitch = (ROOM / count as i32).clamp(4, 8);
+        let side = if pitch <= 4 { 3 } else { pitch / 2 };
+        let left = x - count as i32 * pitch / 2 + (pitch - side) / 2;
+        for n in 0..count {
+            let color = if n == selected { ACCENT } else { DIM };
+            canvas.fill(left + n as i32 * pitch, SQUARES_Y, side, side, color);
+        }
+    }
+}
+
+/// Lines of words one above the other, around the middle of the column area.
+/// A line that starts with `*` is the value to read: bold and bright.
+#[cfg(feature = "settings")]
+fn words<D>(canvas: &mut Canvas<'_, D>, x: i32, text: &str)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    const PITCH: i32 = 18;
+    let count = text
+        .split('\n')
+        .take(crate::ui::settings::TEXT_LINES)
+        .count() as i32;
+    // Below the label, around the middle of the room under it.
+    let top = WORDS_Y - (count - 1) * PITCH / 2;
+    for (line, content) in text
+        .split('\n')
+        .take(crate::ui::settings::TEXT_LINES)
+        .enumerate()
+    {
+        let y = top + line as i32 * PITCH;
+        match content.strip_prefix('*') {
+            Some(value) => canvas.text(
+                Font::Bold,
+                format_args!("{value}"),
+                x,
+                y,
+                Align::Center,
+                TEXT,
+            ),
+            None => canvas.text(
+                Font::Small,
+                format_args!("{content}"),
+                x,
+                y,
+                Align::Center,
+                LABEL,
+            ),
+        }
     }
 }

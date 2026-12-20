@@ -1316,6 +1316,21 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             .sum()
     }
 
+    /// The physical voices that sound, one bit each: bit `n` is voice `n` of
+    /// the pool, counted pack by pack.
+    pub fn active_voice_mask(&self, pool: &VoicePool<PACKS>) -> u32 {
+        let mut mask = 0;
+        for (offset, block) in pool.region(self.region).iter().enumerate() {
+            let first = (self.region.start_pack + offset) * VOICES_PER_BLOCK;
+            for lane in 0..VOICES_PER_BLOCK {
+                if !block.is_lane_silent(lane) && first + lane < u32::BITS as usize {
+                    mask |= 1 << (first + lane);
+                }
+            }
+        }
+        mask
+    }
+
     pub fn lowest_active_note(&self, pool: &VoicePool<PACKS>) -> Option<u8> {
         let mut lowest = None;
         self.for_each_active_note(pool, |note| {

@@ -1530,6 +1530,20 @@ where
         notes
     }
 
+    /// Which of the pool's voices sound, one bit each, as
+    /// [`active_voice_count`](Self::active_voice_count) counts them.
+    pub fn active_voice_mask(&self) -> u32 {
+        if LAYERS == 1 {
+            return self.layers[0].active_voice_mask(&self.voice_pool);
+        }
+        let mask = self.rendered_mask();
+        (0..LAYERS)
+            .filter(|index| mask & (1 << index) != 0)
+            .fold(0, |bits, index| {
+                bits | self.layers[index].active_voice_mask(&self.voice_pool)
+            })
+    }
+
     pub fn active_voice_count(&self) -> usize {
         if LAYERS == 1 {
             return self.layers[0].active_voice_count(&self.voice_pool);

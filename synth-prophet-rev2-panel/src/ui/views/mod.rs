@@ -8,4 +8,6 @@ pub mod modulation;
 pub mod parameters;
 pub mod patches;
 pub mod sequencer;
+#[cfg(feature = "settings")]
+pub mod settings;
 pub mod status_bar;

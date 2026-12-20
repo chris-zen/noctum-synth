@@ -2,5 +2,5 @@
 
 pub(crate) mod canvas;
 pub(crate) mod math;
-pub(crate) mod theme;
+pub mod theme;
 pub mod waveform;

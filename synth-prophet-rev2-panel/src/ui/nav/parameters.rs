@@ -33,6 +33,9 @@ const CHANNELS: [&str; MIDI_CHOICES] = [
 #[derive(Default)]
 pub(crate) struct ParameterPages {
     tab: usize,
+    /// The channel the host listens to, 0 for omni, if the host has one to
+    /// choose.
+    midi_channel: Option<usize>,
 }
 
 impl ParameterPages {
@@ -56,9 +59,17 @@ impl ParameterPages {
         }
     }
 
-    pub(crate) fn turn(&mut self, column: usize, turn: Turn, values: &mut Values, voices: usize) {
+    /// Turns the knob of `column`. Returns the MIDI channel if that is what
+    /// it chose, 0 for omni, for the host to take.
+    pub(crate) fn turn(
+        &mut self,
+        column: usize,
+        turn: Turn,
+        values: &mut Values,
+        voices: usize,
+    ) -> Option<u8> {
         let Some(Some(knob)) = PAGES[self.tab].knobs.get(column) else {
-            return;
+            return None;
         };
         match knob.control {
             Control::Param(id) | Control::Named(id, _) | Control::Wave(id, _) => {
@@ -89,9 +100,24 @@ impl ParameterPages {
                 values.set(ParamId::Effect(EffectParam::Param2), tracking);
             }
             Control::EffectKnob(_) => values.turn(ParamId::Effect(EffectParam::Param2), turn),
-            // The firmware listens on every channel.
-            Control::MidiChannel => {}
+            // A host that has no channel to choose leaves it on omni.
+            Control::MidiChannel => {
+                let at = self.midi_channel?;
+                let next = stepped(at, turn.detents, MIDI_CHOICES);
+                if next != at {
+                    self.midi_channel = Some(next);
+                    return Some(next as u8);
+                }
+            }
         }
+        None
+    }
+
+    /// The channel the host listens to, 0 for omni; `None` if it has none to
+    /// choose. Returns whether it changed.
+    pub(crate) fn set_midi_channel(&mut self, channel: Option<usize>) -> bool {
+        let channel = channel.map(|channel| channel.min(MIDI_CHOICES - 1));
+        core::mem::replace(&mut self.midi_channel, channel) != channel
     }
 
     pub(crate) fn push(&mut self, column: usize, values: &mut Values) {
@@ -172,14 +198,18 @@ impl ParameterPages {
             }
             Control::UnisonVoices => {
                 let chosen = unison_choice(values, voices);
-                list(cell, label, voices + 1, chosen, rows, |n| {
-                    let mode = if n == voices {
-                        UnisonMode::Chord
-                    } else {
-                        UnisonMode::from_index(n)
-                    };
-                    mode.name()
-                })
+                Column {
+                    label,
+                    widget: Widget::Value {
+                        text: if chosen == voices {
+                            UnisonMode::Chord.name()
+                        } else {
+                            VOICE_COUNTS.get(chosen).copied().unwrap_or("")
+                        },
+                        selected: chosen,
+                        count: voices + 1,
+                    },
+                }
             }
             Control::Glide(slot) => {
                 let id = glide(slot);
@@ -204,9 +234,17 @@ impl ParameterPages {
                 parameter_column(cell, label, lfo_rate(values, slot), values, rows)
             }
             Control::EffectKnob(number) => effect_column(cell, number, values, rows),
-            Control::MidiChannel => list(cell, label, MIDI_CHOICES, OMNI, rows, |n| {
-                CHANNELS.get(n).copied().unwrap_or("")
-            }),
+            Control::MidiChannel => {
+                let selected = self.midi_channel.unwrap_or(OMNI);
+                Column {
+                    label,
+                    widget: Widget::Value {
+                        text: CHANNELS.get(selected).copied().unwrap_or(""),
+                        selected,
+                        count: MIDI_CHOICES,
+                    },
+                }
+            }
         }
     }
 }
@@ -305,6 +343,11 @@ fn graph(picture: Picture, values: &Values) -> Graph {
         },
     }
 }
+
+/// The number of voices a unison note takes, as the digit to read.
+const VOICE_COUNTS: [&str; 16] = [
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+];
 
 /// Where the stored unison mode sits among 1 to `voices` and the chord. More
 /// voices than a layer has read as all of them.

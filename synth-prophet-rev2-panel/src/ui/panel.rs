@@ -34,6 +34,77 @@ impl Panel {
         }
     }
 
+    /// Offers saving the patch that plays into the program under the cursor
+    /// of the patches view, and replacing it with the init patch. For a host
+    /// that implements [`Host::save_program`] and [`Host::init_patch`].
+    pub fn with_program_actions(mut self) -> Self {
+        self.nav.set_program_actions(true);
+        self
+    }
+
+    /// The MIDI channel the host listens to, 0 for omni, so that the MIDI Ch.
+    /// of the parameters shows it and chooses it. A host that never calls this
+    /// has none to choose.
+    pub fn set_midi_channel(&mut self, channel: usize) {
+        self.stale |= self.nav.set_midi_channel(Some(channel));
+    }
+
+    /// Whether moving the cursor of the patches view onto another program
+    /// loads it: the host's choice, as a setting.
+    pub fn set_autoload(&mut self, on: bool) {
+        self.stale |= self.nav.set_autoload(on);
+    }
+
+    /// A program was written over: its name must be read again.
+    pub fn forget_name(&mut self, bank: u8, program: u8) {
+        self.nav.forget_name(bank, program);
+        self.stale = true;
+    }
+
+    /// Adds a settings view to the menu, with these pages.
+    #[cfg(feature = "settings")]
+    pub fn with_settings(mut self, pages: &'static [crate::ui::settings::PageSpec]) -> Self {
+        self.nav.set_settings(pages);
+        self
+    }
+
+    /// The options of a choice, as the project has them now.
+    #[cfg(feature = "settings")]
+    pub fn set_choices(&mut self, page: usize, item: usize, names: &[&str]) {
+        self.nav.set_choices(page, item, names);
+        self.stale = true;
+    }
+
+    /// The option of a choice that is in use. Also puts the cursor there.
+    #[cfg(feature = "settings")]
+    pub fn set_active(&mut self, page: usize, item: usize, index: usize) {
+        self.nav.set_active(page, item, index);
+        self.stale = true;
+    }
+
+    /// Shows or takes away an item of the settings: a hidden one draws nothing
+    /// and its encoder does nothing.
+    #[cfg(feature = "settings")]
+    pub fn set_visible(&mut self, page: usize, item: usize, visible: bool) {
+        self.nav.set_visible(page, item, visible);
+        self.stale = true;
+    }
+
+    /// The words of an info item.
+    #[cfg(feature = "settings")]
+    pub fn set_text(&mut self, page: usize, item: usize, text: &str) {
+        self.nav.set_text(page, item, text);
+        self.stale = true;
+    }
+
+    /// A QR code of `size` modules a side for a QR item, with `modules` row by
+    /// row, most significant bit first.
+    #[cfg(feature = "settings")]
+    pub fn set_qr(&mut self, page: usize, item: usize, size: usize, modules: &[u8]) {
+        self.nav.set_qr(page, item, size, modules);
+        self.stale = true;
+    }
+
     /// One refresh period has passed. Gives the status bar if it changed.
     pub fn tick(&mut self, status: &UiStatus) -> Option<StatusBar> {
         let bar = self.reader.read(status);
@@ -60,6 +131,11 @@ impl Panel {
             accepted &= match action {
                 Action::Control(command) => host.control(command),
                 Action::Load { bank, program } => host.load_program(bank, program),
+                Action::MidiChannel(channel) => host.set_midi_channel(channel),
+                Action::Save { bank, program } => host.save_program(bank, program),
+                Action::Init => host.init_patch(),
+                #[cfg(feature = "settings")]
+                Action::Setting(change) => host.setting(change),
             };
         }
         accepted

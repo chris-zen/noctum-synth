@@ -16,6 +16,8 @@ mod pages;
 mod parameters;
 mod patches;
 mod sequencer;
+#[cfg(feature = "settings")]
+mod settings;
 #[cfg(test)]
 mod tests;
 mod values;
@@ -25,8 +27,10 @@ pub use patches::Loaded;
 pub use sequencer::Playback;
 
 use heapless::Deque;
-use synth_prophet::rev2::{ControlMessage, LayerTarget, PatchName};
+use synth_prophet::rev2::{ControlMessage, LayerTarget, PatchName, SequencerTransportCommand};
 
+#[cfg(feature = "settings")]
+use crate::ui::settings::{PageSpec, SettingChange};
 use crate::ui::{
     mirror::Snapshot,
     nav::{
@@ -57,6 +61,18 @@ pub enum Action {
         bank: u8,
         program: u8,
     },
+    /// Listen to this MIDI channel, from 1, or to all with 0.
+    MidiChannel(u8),
+    /// Store the patch that plays as a program; both from 0.
+    Save {
+        bank: u8,
+        program: u8,
+    },
+    /// Replace the patch that plays with the init patch.
+    Init,
+    /// A settings page changed something.
+    #[cfg(feature = "settings")]
+    Setting(SettingChange),
 }
 
 /// What this build can play.
@@ -75,12 +91,31 @@ pub enum ViewId {
     Parameters,
     Modulation,
     Sequencer,
+    #[cfg(feature = "settings")]
+    Settings,
 }
 
 impl ViewId {
     /// The views of the menu, in order. Layers needs two layers.
-    fn all(layers: usize) -> &'static [Self] {
+    /// The views of the menu; `settings` says whether the project has pages.
+    fn all(layers: usize, settings: bool) -> &'static [Self] {
         use ViewId::{Layers, Modulation, Parameters, Patches, Sequencer};
+        #[cfg(feature = "settings")]
+        if settings {
+            return if layers > 1 {
+                &[
+                    Patches,
+                    Layers,
+                    Parameters,
+                    Modulation,
+                    Sequencer,
+                    ViewId::Settings,
+                ]
+            } else {
+                &[Patches, Parameters, Modulation, Sequencer, ViewId::Settings]
+            };
+        }
+        let _ = settings;
         if layers > 1 {
             &[Patches, Layers, Parameters, Modulation, Sequencer]
         } else {
@@ -88,7 +123,29 @@ impl ViewId {
         }
     }
 
-    fn names(layers: usize) -> &'static [&'static str] {
+    fn names(layers: usize, settings: bool) -> &'static [&'static str] {
+        #[cfg(feature = "settings")]
+        if settings {
+            return if layers > 1 {
+                &[
+                    "Patches",
+                    "Layers",
+                    "Parameters",
+                    "Mod Matrix",
+                    "Sequencer",
+                    "Settings",
+                ]
+            } else {
+                &[
+                    "Patches",
+                    "Parameters",
+                    "Mod Matrix",
+                    "Sequencer",
+                    "Settings",
+                ]
+            };
+        }
+        let _ = settings;
         if layers > 1 {
             &["Patches", "Layers", "Parameters", "Mod Matrix", "Sequencer"]
         } else {
@@ -103,6 +160,8 @@ pub struct Buffers<'a> {
     rows: Rows<'a>,
     routes: RouteRows<'a>,
     amounts: Amounts,
+    #[cfg(feature = "settings")]
+    choices: settings::Entries<'a>,
 }
 
 impl Default for Buffers<'_> {
@@ -112,6 +171,8 @@ impl Default for Buffers<'_> {
             rows: NO_ROWS,
             routes: NO_ROUTES,
             amounts: Default::default(),
+            #[cfg(feature = "settings")]
+            choices: [[""; crate::ui::widgets::column::LONG_LIST]; COLUMNS],
         }
     }
 }
@@ -137,6 +198,8 @@ pub struct Nav {
     parameters: ParameterPages,
     modulation: ModRoutes,
     sequencer: SequencerState,
+    #[cfg(feature = "settings")]
+    settings: settings::SettingsPages,
     actions: Deque<Action, ACTIONS>,
 }
 
@@ -156,6 +219,8 @@ impl Nav {
             parameters: ParameterPages::default(),
             modulation: ModRoutes::default(),
             sequencer: SequencerState::new(),
+            #[cfg(feature = "settings")]
+            settings: settings::SettingsPages::default(),
             actions: Deque::new(),
         }
     }
@@ -207,6 +272,91 @@ impl Nav {
         self.patches.set_name(bank, program, name);
     }
 
+    fn has_settings(&self) -> bool {
+        #[cfg(feature = "settings")]
+        return self.settings.has_pages();
+        #[cfg(not(feature = "settings"))]
+        false
+    }
+
+    /// The MIDI channel the host listens to, 0 for omni. Without one, the
+    /// MIDI channel of the parameters is not for choosing. Returns whether the
+    /// screen may have changed.
+    pub fn set_midi_channel(&mut self, channel: Option<usize>) -> bool {
+        self.parameters.set_midi_channel(channel)
+    }
+
+    /// Offers saving the patch that plays and starting again from the init
+    /// patch, for a host that stores programs.
+    pub fn set_program_actions(&mut self, on: bool) {
+        self.patches.set_actions(on);
+    }
+
+    /// Whether moving the cursor of the patches onto another program loads it.
+    /// Returns whether the screen may have changed.
+    pub fn set_autoload(&mut self, on: bool) -> bool {
+        self.patches.set_autoload(on)
+    }
+
+    /// Starts the sequencer of the edit layer, or stops it.
+    fn toggle_transport(&mut self) {
+        let command = if self.playback.running {
+            SequencerTransportCommand::Stop
+        } else {
+            SequencerTransportCommand::Start
+        };
+        self.playback.running = !self.playback.running;
+        self.sequencer.set_playback(self.playback);
+        self.act(Action::Control(ControlMessage::SetSequencerTransport {
+            target: LayerTarget::Edit,
+            command,
+        }));
+    }
+
+    /// Whether a save waits for the player to confirm it.
+    pub fn is_asking_to_save(&self) -> bool {
+        self.patches.is_confirming()
+    }
+
+    /// The name of a program read again, as it was written over.
+    pub fn forget_name(&mut self, bank: u8, program: u8) {
+        self.patches.forget_name(bank, program);
+    }
+
+    /// Describes the pages of the settings view.
+    #[cfg(feature = "settings")]
+    pub fn set_settings(&mut self, pages: &'static [PageSpec]) {
+        self.settings = settings::SettingsPages::new(pages);
+    }
+
+    /// Replaces the options of a choice of the settings.
+    #[cfg(feature = "settings")]
+    pub fn set_choices(&mut self, page: usize, item: usize, names: &[&str]) {
+        self.settings.set_choices(page, item, names);
+    }
+
+    /// The option of a choice that the project has.
+    #[cfg(feature = "settings")]
+    pub fn set_active(&mut self, page: usize, item: usize, index: usize) {
+        self.settings.set_active(page, item, index);
+    }
+
+    /// Shows or takes away an item of the settings.
+    #[cfg(feature = "settings")]
+    pub fn set_visible(&mut self, page: usize, item: usize, visible: bool) {
+        self.settings.set_visible(page, item, visible);
+    }
+
+    #[cfg(feature = "settings")]
+    pub fn set_text(&mut self, page: usize, item: usize, text: &str) {
+        self.settings.set_text(page, item, text);
+    }
+
+    #[cfg(feature = "settings")]
+    pub fn set_qr(&mut self, page: usize, item: usize, size: usize, modules: &[u8]) {
+        self.settings.set_qr(page, item, size, modules);
+    }
+
     /// The next thing the inputs asked of the synth.
     pub fn next_action(&mut self) -> Option<Action> {
         self.actions.pop_front()
@@ -217,6 +367,13 @@ impl Nav {
     /// A push acts when the encoder comes up, and only if it was not turned
     /// meanwhile.
     pub fn handle(&mut self, input: Input) -> bool {
+        if self.view == ViewId::Patches && self.menu.is_none() && self.patches.is_confirming() {
+            return self.answer(input);
+        }
+        #[cfg(feature = "settings")]
+        if self.view == ViewId::Settings && self.menu.is_none() && self.settings.is_asking() {
+            return self.answer_setting(input);
+        }
         match input {
             Input::Turn(detents) => self.turn(detents),
             Input::Press => {
@@ -235,6 +392,10 @@ impl Nav {
                 }
                 _ => false,
             },
+            Input::Transport => {
+                self.toggle_transport();
+                true
+            }
             Input::ValueTurn(column, detents) => self.turn_value(column, detents, 1),
             Input::ValueSpin(column, detents, gain) => self.turn_value(column, detents, gain),
             Input::ValuePress(column) => {
@@ -265,6 +426,8 @@ impl Nav {
         match self.view {
             ViewId::Parameters => self.parameters.tab(),
             ViewId::Sequencer => self.sequencer.tab(&self.values),
+            #[cfg(feature = "settings")]
+            ViewId::Settings => self.settings.tab(),
             ViewId::Patches | ViewId::Layers | ViewId::Modulation => 0,
         }
     }
@@ -276,9 +439,11 @@ impl Nav {
             rows,
             routes,
             amounts,
+            #[cfg(feature = "settings")]
+            choices,
         } = buffers;
         let view = match self.view {
-            ViewId::Patches => View::Patches(self.patches.view(rows)),
+            ViewId::Patches => View::Patches(self.patches.view(rows, self.playback.running)),
             ViewId::Layers => View::Layers(self.layers.view()),
             ViewId::Parameters => View::Parameters(self.parameters.view(
                 &self.values,
@@ -287,9 +452,11 @@ impl Nav {
             )),
             ViewId::Modulation => View::Modulation(self.modulation.view(routes, amounts)),
             ViewId::Sequencer => View::Sequencer(self.sequencer.view(&self.values, cells)),
+            #[cfg(feature = "settings")]
+            ViewId::Settings => View::Settings(self.settings.view(choices)),
         };
         let menu = self.menu.map(|selected| Menu {
-            items: ViewId::names(self.instrument.layers),
+            items: ViewId::names(self.instrument.layers, self.has_settings()),
             selected,
         });
         Frame { view, menu }
@@ -303,25 +470,34 @@ impl Nav {
             }
             None => false,
         };
+        let count = ViewId::all(self.instrument.layers, self.has_settings()).len();
         if let Some(row) = &mut self.menu {
-            let count = ViewId::all(self.instrument.layers).len();
             *row = stepped(*row, detents, count);
             return true;
         }
         match self.view {
-            ViewId::Patches => self.patches.turn_cursor(detents),
+            ViewId::Patches => {
+                let before = self.patches.selected();
+                self.patches.turn_cursor(detents);
+                let (bank, program) = self.patches.selected();
+                if self.patches.autoloads() && (bank, program) != before {
+                    self.act(Action::Load { bank, program });
+                }
+            }
             ViewId::Layers => return false,
             ViewId::Parameters if pushed => self.parameters.turn_section(detents),
             ViewId::Parameters => self.parameters.turn_tab(detents),
             ViewId::Modulation => self.modulation.turn_cursor(detents),
             ViewId::Sequencer => self.sequencer.turn_tab(detents, &self.values),
+            #[cfg(feature = "settings")]
+            ViewId::Settings => self.settings.turn_tab(detents),
         }
         true
     }
 
     fn click(&mut self) -> bool {
         if let Some(row) = self.menu.take() {
-            let views = ViewId::all(self.instrument.layers);
+            let views = ViewId::all(self.instrument.layers, self.has_settings());
             self.view = views.get(row).copied().unwrap_or(self.view);
             return true;
         }
@@ -332,10 +508,48 @@ impl Nav {
         false
     }
 
+    /// An input while a save waits for its answer: pushing the second encoder
+    /// confirms, anything else cancels.
+    fn answer(&mut self, input: Input) -> bool {
+        match input {
+            // The pushes act when they come up.
+            Input::Press | Input::ValuePress(_) => false,
+            Input::ValueRelease(1) => {
+                if let Some((bank, program)) = self.patches.confirmed() {
+                    self.act(Action::Save { bank, program });
+                }
+                true
+            }
+            _ => {
+                self.patches.cancel();
+                true
+            }
+        }
+    }
+
+    /// An input while a button of the settings waits for its answer: pushing
+    /// the second encoder confirms, anything else cancels.
+    #[cfg(feature = "settings")]
+    fn answer_setting(&mut self, input: Input) -> bool {
+        match input {
+            Input::Press | Input::ValuePress(_) => false,
+            Input::ValueRelease(1) => {
+                if let Some(change) = self.settings.confirm() {
+                    self.act(Action::Setting(change));
+                }
+                true
+            }
+            _ => {
+                self.settings.cancel();
+                true
+            }
+        }
+    }
+
     fn toggle_menu(&mut self) {
         self.menu = match self.menu {
             Some(_) => None,
-            None => ViewId::all(self.instrument.layers)
+            None => ViewId::all(self.instrument.layers, self.has_settings())
                 .iter()
                 .position(|&view| view == self.view),
         };
@@ -367,7 +581,10 @@ impl Nav {
                 }
             }
             ViewId::Parameters => {
-                self.parameters.turn(column, turn, &mut self.values, voices);
+                if let Some(channel) = self.parameters.turn(column, turn, &mut self.values, voices)
+                {
+                    self.act(Action::MidiChannel(channel));
+                }
             }
             ViewId::Modulation => {
                 if let Some(command) = self.modulation.turn(column, turn) {
@@ -377,6 +594,12 @@ impl Nav {
             ViewId::Sequencer => {
                 if let Some(command) = self.sequencer.turn(column, turn, &mut self.values) {
                     self.act(Action::Control(command));
+                }
+            }
+            #[cfg(feature = "settings")]
+            ViewId::Settings => {
+                if let Some(change) = self.settings.turn(column, turn) {
+                    self.act(Action::Setting(change));
                 }
             }
         }
@@ -389,6 +612,12 @@ impl Nav {
             return false;
         }
         match self.view {
+            ViewId::Patches if self.patches.actions() => match column {
+                1 => self.patches.ask_to_save(),
+                2 => self.act(Action::Init),
+                3 => self.toggle_transport(),
+                _ => return false,
+            },
             ViewId::Patches | ViewId::Layers => return false,
             ViewId::Parameters => self.parameters.push(column, &mut self.values),
             ViewId::Modulation => {
@@ -399,6 +628,12 @@ impl Nav {
             ViewId::Sequencer => {
                 if let Some(command) = self.sequencer.push(column, &self.values) {
                     self.act(Action::Control(command));
+                }
+            }
+            #[cfg(feature = "settings")]
+            ViewId::Settings => {
+                for change in self.settings.push(column) {
+                    self.act(Action::Setting(change));
                 }
             }
         }

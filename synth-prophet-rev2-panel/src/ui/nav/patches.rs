@@ -6,7 +6,7 @@ use synth_prophet::rev2::PatchName;
 
 use crate::ui::{
     nav::parameters::stepped,
-    views::patches::{Mark, PatchRow, Patches, VISIBLE_ROWS, first_row},
+    views::patches::{Confirm, Mark, PatchRow, Patches, VISIBLE_ROWS, first_row},
 };
 
 const BANKS: usize = 8;
@@ -45,12 +45,52 @@ pub(crate) struct PatchBrowser {
     edited: bool,
     /// Names read so far, by program.
     names: Vec<(usize, PatchName), VISIBLE_ROWS>,
+    /// Whether the host stores programs.
+    actions: bool,
+    /// Whether moving the cursor onto another program loads it.
+    autoload: bool,
+    /// The program a save waits to write over, from 0, until it is answered.
+    confirming: Option<(u8, u8)>,
 }
 
 impl PatchBrowser {
     pub(crate) fn turn_bank(&mut self, detents: i8) {
         self.bank = stepped(self.bank, detents, BANKS + 1);
         self.cursor = 0;
+    }
+
+    pub(crate) fn set_actions(&mut self, actions: bool) {
+        self.actions = actions;
+    }
+
+    pub(crate) fn actions(&self) -> bool {
+        self.actions
+    }
+
+    pub(crate) fn autoloads(&self) -> bool {
+        self.autoload
+    }
+
+    pub(crate) fn set_autoload(&mut self, on: bool) -> bool {
+        core::mem::replace(&mut self.autoload, on) != on
+    }
+
+    /// Asks whether to save over the program under the cursor.
+    pub(crate) fn ask_to_save(&mut self) {
+        self.confirming = Some(self.selected());
+    }
+
+    pub(crate) fn is_confirming(&self) -> bool {
+        self.confirming.is_some()
+    }
+
+    /// The program to save over, once it was confirmed.
+    pub(crate) fn confirmed(&mut self) -> Option<(u8, u8)> {
+        self.confirming.take()
+    }
+
+    pub(crate) fn cancel(&mut self) {
+        self.confirming = None;
     }
 
     pub(crate) fn turn_cursor(&mut self, detents: i8) {
@@ -108,7 +148,7 @@ impl PatchBrowser {
         self.names.retain(|&(stored, _)| stored != id);
     }
 
-    pub(crate) fn view<'a>(&'a self, rows: &'a mut Rows<'a>) -> Patches<'a> {
+    pub(crate) fn view<'a>(&'a self, rows: &'a mut Rows<'a>, playing: bool) -> Patches<'a> {
         let total = self.total();
         let cursor_row = self.cursor;
         let mut shown = 0;
@@ -126,11 +166,21 @@ impl PatchBrowser {
             };
             shown += 1;
         }
+        let confirm = self.confirming.map(|(bank, program)| Confirm {
+            bank: bank + 1,
+            program: program + 1,
+            name: self
+                .name(usize::from(bank) * PROGRAMS + usize::from(program))
+                .unwrap_or(""),
+        });
         Patches {
             bank: (self.bank > 0).then_some(self.bank as u8),
             rows: &rows[..shown],
             cursor: cursor_row,
             total,
+            actions: self.actions,
+            playing,
+            confirm,
         }
     }
 

@@ -18,6 +18,9 @@ pub enum Input {
     ValueSpin(usize, i8, u8),
     ValuePress(usize),
     ValueRelease(usize),
+    /// Start or stop the sequencer, from anywhere: a controller's transport
+    /// button.
+    Transport,
 }
 
 /// A turn of a value encoder.

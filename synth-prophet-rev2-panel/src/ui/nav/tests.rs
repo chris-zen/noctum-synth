@@ -31,6 +31,7 @@ const ONE_LAYER: Instrument = Instrument {
 /// The views in menu order with two layers.
 const PATCHES: usize = 0;
 const LAYERS: usize = 1;
+const PARAMETERS: usize = 2;
 const MOD_MATRIX: usize = 3;
 const SEQUENCER: usize = 4;
 const UNISON_TAB: i8 = 3;
@@ -376,6 +377,193 @@ fn pushing_on_a_patch_loads_it() {
 }
 
 #[test]
+fn saving_waits_for_the_second_encoder_to_confirm() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.set_program_actions(true);
+    open(&mut nav, PATCHES);
+    nav.handle(Input::ValueTurn(0, 2));
+    nav.handle(Input::Turn(5));
+
+    // Asking changes nothing yet.
+    push(&mut nav, 1);
+    assert!(actions(&mut nav).is_empty());
+    assert!(nav.is_asking_to_save());
+    // The same push answers.
+    push(&mut nav, 1);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Save {
+            bank: 1,
+            program: 5
+        }]
+    ));
+    assert!(!nav.is_asking_to_save());
+}
+
+#[test]
+fn anything_but_the_second_encoder_cancels_a_save() {
+    for cancel in [
+        std::vec![Input::ValuePress(0), Input::ValueRelease(0)],
+        std::vec![Input::ValuePress(2), Input::ValueRelease(2)],
+        std::vec![Input::Turn(1)],
+        std::vec![Input::ValueTurn(0, 1)],
+        std::vec![Input::Press, Input::Release],
+    ] {
+        let mut nav = Nav::new(TWO_LAYERS);
+        nav.set_program_actions(true);
+        open(&mut nav, PATCHES);
+        push(&mut nav, 1);
+        assert!(nav.is_asking_to_save());
+        for input in cancel {
+            nav.handle(input);
+        }
+        assert!(!nav.is_asking_to_save());
+        assert!(actions(&mut nav).is_empty());
+        // Nothing was left pending: a push asks again.
+        push(&mut nav, 1);
+        assert!(nav.is_asking_to_save());
+    }
+}
+
+#[test]
+fn the_third_encoder_starts_again_from_the_init_patch() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.set_program_actions(true);
+    open(&mut nav, PATCHES);
+    push(&mut nav, 2);
+    assert!(matches!(actions(&mut nav)[..], [Action::Init]));
+    assert!(!nav.is_asking_to_save());
+}
+
+#[test]
+fn a_host_without_a_store_has_no_save_or_init() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    open(&mut nav, PATCHES);
+    push(&mut nav, 1);
+    push(&mut nav, 2);
+    assert!(actions(&mut nav).is_empty());
+    assert!(!nav.is_asking_to_save());
+}
+
+#[test]
+fn the_midi_channel_of_the_parameters_follows_the_host_and_asks_it() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    open(&mut nav, PARAMETERS);
+    nav.handle(Input::Turn(i8::MAX));
+    assert_eq!(nav.tab(), PAGE_COUNT - 1, "MISC is the last tab");
+    // A host with no channel to choose leaves the knob alone.
+    nav.handle(Input::ValueTurn(1, 1));
+    assert!(actions(&mut nav).is_empty());
+
+    assert!(nav.set_midi_channel(Some(0)));
+    assert!(!nav.set_midi_channel(Some(0)));
+    nav.handle(Input::ValueTurn(1, 1));
+    nav.handle(Input::ValueTurn(1, 1));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::MidiChannel(1), Action::MidiChannel(2)]
+    ));
+    // The ends hold.
+    nav.handle(Input::ValueTurn(1, 100));
+    nav.handle(Input::ValueTurn(1, 1));
+    assert!(matches!(actions(&mut nav)[..], [Action::MidiChannel(16)]));
+    nav.handle(Input::ValueTurn(1, -100));
+    assert!(matches!(actions(&mut nav)[..], [Action::MidiChannel(0)]));
+}
+
+#[test]
+fn with_autoload_on_moving_the_cursor_loads_the_program_it_lands_on() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.set_program_actions(true);
+    open(&mut nav, PATCHES);
+    // Off: the cursor moves and nothing loads.
+    nav.handle(Input::Turn(2));
+    assert!(actions(&mut nav).is_empty());
+
+    assert!(nav.set_autoload(true));
+    assert!(!nav.set_autoload(true));
+    nav.handle(Input::Turn(1));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Load {
+            bank: 0,
+            program: 3
+        }]
+    ));
+    // A fast turn loads where it ends, once.
+    nav.handle(Input::Turn(5));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Load {
+            bank: 0,
+            program: 8
+        }]
+    ));
+    // The end of the list holds, and then there is nothing new to load.
+    nav.handle(Input::ValueTurn(0, 9));
+    nav.handle(Input::Turn(-1));
+    assert!(actions(&mut nav).is_empty());
+    // Changing the bank filter loads nothing by itself.
+    nav.handle(Input::ValueTurn(0, 1));
+    assert!(actions(&mut nav).is_empty());
+
+    nav.set_autoload(false);
+    nav.handle(Input::Turn(1));
+    assert!(actions(&mut nav).is_empty());
+}
+
+#[test]
+fn the_fourth_encoder_of_the_patches_starts_and_stops_the_sequencer() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.set_program_actions(true);
+    open(&mut nav, PATCHES);
+    push(&mut nav, 3);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetSequencerTransport {
+            command: SequencerTransportCommand::Start,
+            ..
+        })]
+    ));
+    push(&mut nav, 3);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetSequencerTransport {
+            command: SequencerTransportCommand::Stop,
+            ..
+        })]
+    ));
+    // What the synth says wins: it was running already.
+    nav.set_playback(Playback {
+        running: true,
+        ..Playback::default()
+    });
+    push(&mut nav, 3);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetSequencerTransport {
+            command: SequencerTransportCommand::Stop,
+            ..
+        })]
+    ));
+}
+
+#[test]
+fn the_transport_input_works_in_every_view() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    for view in [PATCHES, LAYERS, PARAMETERS, MOD_MATRIX, SEQUENCER] {
+        open(&mut nav, view);
+        nav.handle(Input::Transport);
+        assert!(matches!(
+            actions(&mut nav)[..],
+            [Action::Control(
+                ControlMessage::SetSequencerTransport { .. }
+            )]
+        ));
+    }
+}
+
+#[test]
 fn names_are_asked_for_until_every_row_has_one() {
     let mut nav = Nav::new(TWO_LAYERS);
     assert_eq!(nav.missing_name(), None);
@@ -663,15 +851,27 @@ fn unison_stops_at_the_voices_of_one_layer() {
         let View::Parameters(page) = nav.frame(&mut buffers).view else {
             panic!("not the parameters");
         };
-        let Some(Widget::List { options, selected }) = page.columns[0].map(|c| c.widget) else {
-            panic!("not a list");
+        let Some(Widget::Value {
+            text,
+            selected,
+            count,
+        }) = page.columns[0].map(|c| c.widget)
+        else {
+            panic!("not a value");
         };
-        assert_eq!(options.len(), voices + 1);
-        assert_eq!(options[selected], "Chord");
-        assert_eq!(
-            options[selected - 1].chars().next(),
-            char::from_digit(voices as u32, 10)
-        );
+        assert_eq!(count, voices + 1);
+        assert_eq!((text, selected), ("Chord", voices));
+        // One turn back is the most voices there are, as a plain number.
+        nav.handle(Input::ValueTurn(0, -1));
+        let mut buffers = Buffers::default();
+        let View::Parameters(page) = nav.frame(&mut buffers).view else {
+            panic!("not the parameters");
+        };
+        let Some(Widget::Value { text, .. }) = page.columns[0].map(|c| c.widget) else {
+            panic!("not a value");
+        };
+        assert_eq!(text.len(), 1);
+        assert_eq!(text.chars().next(), char::from_digit(voices as u32, 10));
     }
 }
 

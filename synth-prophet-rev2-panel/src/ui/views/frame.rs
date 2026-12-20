@@ -41,6 +41,8 @@ impl Frame<'_> {
             View::Parameters(parameters) => parameters.draw(&mut canvas),
             View::Modulation(modulation) => modulation.draw(&mut canvas),
             View::Sequencer(sequencer) => sequencer.draw(&mut canvas),
+            #[cfg(feature = "settings")]
+            View::Settings(settings) => settings.draw(&mut canvas),
         }
         if let Some(menu) = &self.menu {
             menu.draw(&mut canvas);
@@ -56,6 +58,8 @@ pub enum View<'a> {
     Parameters(Parameters<'a>),
     Modulation(Modulation<'a>),
     Sequencer(Sequencer<'a>),
+    #[cfg(feature = "settings")]
+    Settings(crate::ui::views::settings::Settings<'a>),
 }
 
 #[cfg(test)]

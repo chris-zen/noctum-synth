@@ -5,11 +5,11 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 use crate::ui::{
     draw::{
         canvas::{Align, Canvas, Font},
-        theme::{ACCENT, BACKGROUND, LABEL, ON, SECOND, TEXT},
+        theme::{ACCENT, BACKGROUND, LABEL, ON, PANEL, SECOND, TEXT},
     },
     widgets::{
         chrome::{bottom_rule, header, scrollbar},
-        switch::chip,
+        switch::{chip, value_chip},
     },
 };
 
@@ -37,6 +37,24 @@ pub struct Patches<'a> {
     pub cursor: usize,
     /// Rows of the whole list.
     pub total: usize,
+    /// Whether the host stores programs, so that saving and starting again
+    /// from the init patch are offered.
+    pub actions: bool,
+    /// Whether the sequencer runs, for the Play button.
+    pub playing: bool,
+    /// The save waiting for an answer.
+    pub confirm: Option<Confirm<'a>>,
+}
+
+/// The program a save would write over.
+#[derive(Clone, Copy, Debug)]
+pub struct Confirm<'a> {
+    /// From 1.
+    pub bank: u8,
+    /// From 1.
+    pub program: u8,
+    /// What is stored there now.
+    pub name: &'a str,
 }
 
 impl Patches<'_> {
@@ -57,10 +75,46 @@ impl Patches<'_> {
         scrollbar(canvas, top, self.total, VISIBLE_ROWS);
 
         bottom_rule(canvas);
-        match self.bank {
-            Some(bank) => chip(canvas, 0, format_args!("Bank: {bank}"), false),
-            None => chip(canvas, 0, format_args!("Bank: All"), false),
+        if let Some(confirm) = &self.confirm {
+            confirm.draw(canvas);
+            chip(canvas, 0, format_args!("Cancel"), false);
+            chip(canvas, 1, format_args!("Save"), true);
+            return;
         }
+        // The bank is turned, not pushed: it is not a button.
+        match self.bank {
+            Some(bank) => value_chip(canvas, 0, format_args!("Bank {bank}")),
+            None => value_chip(canvas, 0, format_args!("Bank All")),
+        }
+        if self.actions {
+            chip(canvas, 1, format_args!("Save"), false);
+            chip(canvas, 2, format_args!("Init"), false);
+            let play = if self.playing { "Stop" } else { "Play" };
+            chip(canvas, 3, format_args!("{play}"), self.playing);
+        }
+    }
+}
+
+impl Confirm<'_> {
+    fn draw<D>(&self, canvas: &mut Canvas<'_, D>)
+    where
+        D: DrawTarget<Color = Rgb565>,
+    {
+        const X: i32 = 36;
+        const Y: i32 = 70;
+        const WIDTH: i32 = 248;
+        const HEIGHT: i32 = 92;
+        canvas.fill(X, Y, WIDTH, HEIGHT, PANEL);
+        canvas.outline(X, Y, WIDTH, HEIGHT, ACCENT);
+        let middle = X + WIDTH / 2;
+        let title = format_args!("Overwrite this program?");
+        canvas.text(Font::Bold, title, middle, Y + 18, Align::Center, TEXT);
+        let slot = format_args!("{:02}  {:03}", self.bank, self.program);
+        canvas.text(Font::Small, slot, middle, Y + 40, Align::Center, LABEL);
+        let name = format_args!("{}", self.name);
+        canvas.text(Font::Bold, name, middle, Y + 58, Align::Center, TEXT);
+        let with = format_args!("with the patch that plays");
+        canvas.text(Font::Small, with, middle, Y + 78, Align::Center, SECOND);
     }
 }
 

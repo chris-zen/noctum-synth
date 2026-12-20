@@ -16,6 +16,11 @@ standalone = [
 	"synth-prophet/filter-ota-lite",
 ]
 
+# Pages of settings that a project describes as data: choices, text, buttons
+# and a QR code, drawn like the parameter pages. A firmware that has none leaves
+# it off and carries none of its state.
+settings = []
+
 [dependencies]
 synth-core = { path = "../synth-core", default-features = false }
 synth-prophet = { path = "../synth-prophet", default-features = false }

@@ -7,7 +7,7 @@ use embedded_graphics::{pixelcolor::Rgb565, prelude::*};
 use crate::ui::{
     draw::{
         canvas::{Align, Canvas, Font},
-        theme::{ACCENT, BACKGROUND, DIM, LABEL},
+        theme::{ACCENT, BACKGROUND, DIM, LABEL, TEXT},
     },
     widgets::COLUMN_WIDTH,
 };
@@ -28,6 +28,23 @@ impl Toggle<'_> {
     {
         chip(canvas, index, format_args!("{}", self.label), self.on);
     }
+}
+
+/// The words above encoder `index` for something its turning changes, with
+/// no box: only what a push does is drawn as a button.
+pub(crate) fn value_chip<D>(canvas: &mut Canvas<'_, D>, index: usize, label: Arguments)
+where
+    D: DrawTarget<Color = Rgb565>,
+{
+    let x = index as i32 * COLUMN_WIDTH + 4;
+    canvas.text(
+        Font::Bold,
+        format_args!("< {label} >"),
+        x + 36,
+        CHIP_Y + 9,
+        Align::Center,
+        TEXT,
+    );
 }
 
 /// The box above encoder `index` at the bottom of the screen.
