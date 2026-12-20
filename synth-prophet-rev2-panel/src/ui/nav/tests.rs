@@ -513,6 +513,22 @@ fn with_autoload_on_moving_the_cursor_loads_the_program_it_lands_on() {
 }
 
 #[test]
+fn the_bank_filter_can_be_read_and_set_by_the_host() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    open(&mut nav, PATCHES);
+    assert_eq!(nav.bank_filter(), 0);
+    nav.handle(Input::ValueTurn(0, 3));
+    assert_eq!(nav.bank_filter(), 3);
+
+    assert!(nav.set_bank_filter(5));
+    assert!(!nav.set_bank_filter(5));
+    assert_eq!(nav.bank_filter(), 5);
+    // Nothing but 0 to 8 is a bank.
+    assert!(nav.set_bank_filter(200));
+    assert_eq!(nav.bank_filter(), 0);
+}
+
+#[test]
 fn the_fourth_encoder_of_the_patches_starts_and_stops_the_sequencer() {
     let mut nav = Nav::new(TWO_LAYERS);
     nav.set_program_actions(true);

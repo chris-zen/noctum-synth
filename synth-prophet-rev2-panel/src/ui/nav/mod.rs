@@ -298,6 +298,17 @@ impl Nav {
         self.patches.set_autoload(on)
     }
 
+    /// The bank the patches view lists: 0 for every bank, else 1 to 8.
+    pub fn bank_filter(&self) -> u8 {
+        self.patches.bank()
+    }
+
+    /// Lists one bank of the patches view, or all of them with 0. Returns
+    /// whether the screen may have changed.
+    pub fn set_bank_filter(&mut self, bank: u8) -> bool {
+        self.patches.set_bank(bank)
+    }
+
     /// Starts the sequencer of the edit layer, or stops it.
     fn toggle_transport(&mut self) {
         let command = if self.playback.running {

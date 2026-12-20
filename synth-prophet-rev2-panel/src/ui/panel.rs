@@ -55,6 +55,17 @@ impl Panel {
         self.stale |= self.nav.set_autoload(on);
     }
 
+    /// The bank the patches view lists: 0 for every bank, else 1 to 8. The host
+    /// may keep it for the next start.
+    pub fn bank_filter(&self) -> u8 {
+        self.nav.bank_filter()
+    }
+
+    /// Lists one bank of the patches view, or all of them with 0.
+    pub fn set_bank_filter(&mut self, bank: u8) {
+        self.stale |= self.nav.set_bank_filter(bank);
+    }
+
     /// A program was written over: its name must be read again.
     pub fn forget_name(&mut self, bank: u8, program: u8) {
         self.nav.forget_name(bank, program);

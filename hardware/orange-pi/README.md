@@ -394,7 +394,8 @@ The Mini continues where it was left. A moment after each change (never more
 than once in two seconds) the patch that plays, edits included, is kept as
 `edit.patch` in the programs directory, with `last` naming the program it came
 from and whether it was edited. A start loads them again, and the Patches view
-marks the program as it did. The view, the sequencer state and held notes are
+marks the program as it did. The bank filter of the Patches view is kept in
+`/data/config/noctum-settings`. The view, the sequencer state and held notes are
 not kept, and edits made in the last two seconds before a power cut are lost.
 
 Parameters > MISC > MIDI Ch. chooses the MIDI channel, the same one as Settings

@@ -91,6 +91,8 @@ struct Shown {
 	/// the button that leaves the network.
 	network: Option<(String, bool, bool)>,
 	autoload: Option<bool>,
+	/// Whether the bank that was kept has been given to the panel.
+	bank: bool,
 }
 
 /// How a phone joins the setup hotspot, and the QR code that does it.
@@ -160,6 +162,7 @@ impl Mini {
 		self.show_channel(panel);
 		self.show_remote(panel);
 		self.show_autoload(panel);
+		self.keep_bank(panel);
 		self.show_network(panel);
 	}
 
@@ -334,6 +337,21 @@ impl Mini {
 			let index = channel.map_or(0, |channel| usize::from(channel) + 1);
 			panel.set_active(usize::from(REMOTE), usize::from(REMOTE_CHANNEL), index);
 			self.shown.remote_channel = Some(channel);
+		}
+	}
+
+	/// The first time, lists the bank that was kept; after that, keeps the bank
+	/// the player turned to.
+	fn keep_bank(&mut self, panel: &mut Panel) {
+		if !self.shown.bank {
+			panel.set_bank_filter(self.stored.bank.unwrap_or(0));
+			self.shown.bank = true;
+			return;
+		}
+		let bank = panel.bank_filter();
+		if bank != self.stored.bank.unwrap_or(0) {
+			self.stored.bank = (bank > 0).then_some(bank);
+			self.save();
 		}
 	}
 
@@ -752,6 +770,28 @@ mod tests {
 		assert!(mini.change(change(PATCHES, AUTOLOAD, 0)));
 		assert_eq!(Store::at(path.clone()).load().autoload, Some(false));
 		assert!(!mini.change(change(PATCHES, AUTOLOAD, 2)));
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn the_bank_filter_is_listed_again_after_a_restart_and_kept_when_turned() {
+		let (mut mini, path, _turn) = mini("bank", None);
+		let mut panel = panel();
+		// A start with the fourth bank kept lists it.
+		mini.stored.bank = Some(4);
+		mini.refresh(&mut panel);
+		assert_eq!(panel.bank_filter(), 4);
+		assert!(!path.exists(), "nothing is written for what was kept");
+
+		// Turning to another bank, or to all of them, is kept.
+		panel.set_bank_filter(7);
+		mini.next_refresh = Instant::now();
+		mini.refresh(&mut panel);
+		assert_eq!(Store::at(path.clone()).load().bank, Some(7));
+		panel.set_bank_filter(0);
+		mini.next_refresh = Instant::now();
+		mini.refresh(&mut panel);
+		assert_eq!(Store::at(path.clone()).load().bank, None);
 		std::fs::remove_file(path).unwrap();
 	}
 

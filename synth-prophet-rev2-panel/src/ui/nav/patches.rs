@@ -59,6 +59,27 @@ impl PatchBrowser {
         self.cursor = 0;
     }
 
+    /// The bank the list shows: 0 for every bank, else 1 to 8.
+    pub(crate) fn bank(&self) -> u8 {
+        self.bank as u8
+    }
+
+    /// Shows `bank`: 0 for every bank, else 1 to 8; anything else is every
+    /// bank. Returns whether that changed the list.
+    pub(crate) fn set_bank(&mut self, bank: u8) -> bool {
+        let bank = if usize::from(bank) <= BANKS {
+            usize::from(bank)
+        } else {
+            0
+        };
+        let changed = bank != self.bank;
+        if changed {
+            self.bank = bank;
+            self.cursor = 0;
+        }
+        changed
+    }
+
     pub(crate) fn set_actions(&mut self, actions: bool) {
         self.actions = actions;
     }

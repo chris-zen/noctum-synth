@@ -31,6 +31,8 @@ pub struct Stored {
 	/// Whether the patches view loads the program the cursor lands on; `None`
 	/// is off.
 	pub autoload: Option<bool>,
+	/// The bank the patches view lists, 1 to 8; `None` lists every bank.
+	pub bank: Option<u8>,
 }
 
 impl Stored {
@@ -58,6 +60,7 @@ impl Stored {
 				"remote_channel" => {
 					stored.remote_channel = value.parse().ok().filter(|&channel| channel < 16);
 				}
+				"bank" => stored.bank = value.parse().ok().filter(|bank| (1..=8).contains(bank)),
 				"autoload" => {
 					stored.autoload = match value {
 						"on" => Some(true),
@@ -90,6 +93,9 @@ impl Stored {
 		}
 		if let Some(channel) = self.remote_channel {
 			text += &format!("remote_channel={channel}\n");
+		}
+		if let Some(bank) = self.bank {
+			text += &format!("bank={bank}\n");
 		}
 		if let Some(on) = self.autoload {
 			text += if on {
@@ -148,6 +154,7 @@ mod tests {
 			remote_port: Some("SL MkIII".into()),
 			remote_channel: Some(15),
 			autoload: Some(true),
+			bank: Some(6),
 		};
 		assert_eq!(Stored::parse(&stored.render()), stored);
 	}

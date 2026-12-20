@@ -363,11 +363,12 @@ mod tests {
 		fs::remove_dir_all(dir).unwrap();
 	}
 
-	/// Waits until the background thread has kept the patch that plays.
-	fn wait_for_restored(programs: &Programs) -> Restored {
+	/// Waits until the background thread has kept what `kept` asks of. The
+	/// marker is written just after the patch.
+	fn wait_for_restored(programs: &Programs, kept: impl Fn(&Restored) -> bool) -> Restored {
 		let until = Instant::now() + Duration::from_secs(5);
 		loop {
-			if let Some(restored) = programs.restore() {
+			if let Some(restored) = programs.restore().filter(|restored| kept(restored)) {
 				return restored;
 			}
 			assert!(Instant::now() < until, "nothing was kept");
@@ -382,7 +383,7 @@ mod tests {
 		assert!(programs.restore().is_none(), "a first start has nothing");
 
 		programs.remember(named("Edited Pad"), Some((3, 99)), true);
-		let restored = wait_for_restored(&programs);
+		let restored = wait_for_restored(&programs, |r| r.program.is_some());
 		assert_eq!(restored.patch.layer_a.name.as_str(), "Edited Pad");
 		assert_eq!((restored.program, restored.edited), (Some((3, 99)), true));
 
@@ -392,15 +393,9 @@ mod tests {
 
 		// A patch that came over MIDI belongs to no program.
 		programs.remember(named("From MIDI"), None, false);
-		let until = Instant::now() + Duration::from_secs(5);
-		let restored = loop {
-			let restored = programs.restore().unwrap();
-			if restored.patch.layer_a.name.as_str() == "From MIDI" {
-				break restored;
-			}
-			assert!(Instant::now() < until, "nothing was kept");
-			thread::sleep(Duration::from_millis(5));
-		};
+		let restored = wait_for_restored(&programs, |r| {
+			r.patch.layer_a.name.as_str() == "From MIDI" && r.program.is_none()
+		});
 		assert_eq!((restored.program, restored.edited), (None, false));
 		// It is not a program of the banks.
 		assert!(programs.next_change().is_none());
