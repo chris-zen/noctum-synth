@@ -10,8 +10,12 @@ rust-version = "1.93"
 [workspace.dependencies]
 synth-core = { path = "../../synth-core", default-features = false }
 synth-prophet = { path = "../../synth-prophet", default-features = false }
+synth-prophet-rev2-panel = { path = "../../synth-prophet-rev2-panel", default-features = false }
 alsa = "0.9"
+embedded-graphics = "0.8"
 libc = "0.2"
+qrcodegen = "1.8"
+u8g2-fonts = "0.7"
 wmidi = "4.0.11"
 
 [profile.release]

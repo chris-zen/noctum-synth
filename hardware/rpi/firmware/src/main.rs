@@ -6,11 +6,34 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use alsa::pcm::{Access, Format, HwParams, State, PCM};
+use alsa::pcm::{Access, Format, HwParams, PCM, State};
 use alsa::{Direction, ValueOr};
-use noctum::output::{AudioOutput, audio_output, set_audio_output};
-use synth_core::VOICE_PACKS;
-use synth_prophet::rev2::{ControlMessage, Patch, SynthEngineWithMemory};
+use noctum::{
+	output::{AudioOutput, audio_output, set_audio_output},
+	panel::{
+		self,
+		display::{Companion, Links},
+	},
+	programs::Programs,
+	settings::{
+		Mini,
+		pages::{CHANNEL, MIDI, PAGES},
+		store::Store,
+	},
+};
+use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK};
+use synth_prophet::rev2::{
+	ControlMessage, LayerId, LayerMode, LayerTarget, Patch, SequencerFeedback,
+	SynthEngineWithMemory,
+};
+use synth_prophet_rev2_panel::{
+	Host, Panel, PatchMirror, UiStatus,
+	ui::{
+		mirror::Feed,
+		nav::{Input, Instrument, Playback},
+		settings::{PageSpec, SettingChange},
+	},
+};
 
 mod midi;
 
@@ -20,6 +43,9 @@ const DEFAULT_PERIOD_FRAMES: u32 = 512;
 const DEFAULT_BUFFER_PERIODS: u32 = 3;
 const GADGET_DEVICES: [&str; 2] = ["hw:UAC2Gadget,0", "plughw:UAC2Gadget,0"];
 const OUTPUT_RETRY: Duration = Duration::from_secs(1);
+/// How long after a change the patch is kept for the next start, at the most
+/// once in that time.
+const KEEP_AFTER: Duration = Duration::from_secs(2);
 const ENGINE_STACK_BYTES: usize = 16 * 1024 * 1024;
 
 const RPI_VOICE_PACKS: usize = VOICE_PACKS;
@@ -27,10 +53,31 @@ const RPI_LAYERS: usize = 2;
 
 pub(crate) enum AudioCommand {
 	Control(ControlMessage),
+	/// A patch from outside, as a MIDI edit buffer or the init patch: it is
+	/// not a stored program.
 	Patch(Box<Patch>),
+	/// A stored program: it plays and is the one the screen marks.
+	Program {
+		bank: u8,
+		program: u8,
+		patch: Box<Patch>,
+	},
+	/// Store the patch that plays as this program.
+	Save {
+		bank: u8,
+		program: u8,
+	},
 }
 
 pub(crate) static RUNNING: AtomicBool = AtomicBool::new(true);
+
+/// What the front panel follows: the audio thread writes them and the panel
+/// reads them. The MIDI thread reports its activity here too.
+pub(crate) static UI: UiStatus = UiStatus::new();
+static MIRROR: PatchMirror = PatchMirror::new();
+
+/// The status bar's title.
+const PANEL_TITLE: &str = "MINI";
 
 fn main() {
 	// The images with one physical output keep that route even if toggled.
@@ -41,14 +88,19 @@ fn main() {
 		_ => None,
 	};
 	let requested_output = env::var("NOCTUM_AUDIO_OUTPUT").ok();
+	// What the player chose from the front panel beats the image's default.
+	let mini = Mini::new(Store::from_env(), only_output);
 	set_audio_output(
 		only_output
+			.or_else(|| mini.stored_output())
 			.or_else(|| requested_output.as_deref().and_then(AudioOutput::parse))
 			.unwrap_or(AudioOutput::Onboard),
 	);
 	install_signal_handlers(only_output.is_none());
 
-	let audio_device = env::var("NOCTUM_AUDIO_DEVICE").ok().filter(|d| !d.is_empty());
+	let audio_device = env::var("NOCTUM_AUDIO_DEVICE")
+		.ok()
+		.filter(|d| !d.is_empty());
 	let midi_device = env::var("NOCTUM_MIDI_DEVICE").ok();
 	let period_frames = env::var("NOCTUM_PERIOD_FRAMES")
 		.ok()
@@ -69,11 +121,26 @@ fn main() {
 
 	let (control_tx, control_rx) = mpsc::sync_channel::<AudioCommand>(256);
 
+	let programs = Programs::from_env();
+	let panel_inputs = start_panel(control_tx.clone(), mini, programs.clone());
+	// Noctum Remote: a controller standing in for the encoders.
+	let remote = panel_inputs.map(|inputs| {
+		let own = inputs.clone();
+		thread::Builder::new()
+			.name("noctum-remote".into())
+			.spawn(move || midi::run_remote_loop(own))
+			.expect("spawn remote thread");
+		midi::RemoteLink::new(inputs)
+	});
+
 	let midi_tx = control_tx;
+	let midi_programs = programs.clone();
 	thread::Builder::new()
 		.name("noctum-midi".into())
 		.spawn(move || {
-			if let Err(err) = midi::run_midi_loop(midi_device.as_deref(), midi_tx) {
+			if let Err(err) =
+				midi::run_midi_loop(midi_device.as_deref(), midi_tx, remote, &midi_programs)
+			{
 				eprintln!("noctum: midi thread exited: {err}");
 				let _ = io::stderr().flush();
 			}
@@ -83,7 +150,15 @@ fn main() {
 	let audio_result = thread::Builder::new()
 		.name("noctum-audio".into())
 		.stack_size(ENGINE_STACK_BYTES)
-		.spawn(move || run_audio_loop(audio_device.as_deref(), period_frames, buffer_periods, control_rx))
+		.spawn(move || {
+			run_audio_loop(
+				audio_device.as_deref(),
+				period_frames,
+				buffer_periods,
+				control_rx,
+				programs,
+			)
+		})
 		.expect("spawn audio thread")
 		.join();
 
@@ -98,6 +173,154 @@ fn main() {
 			eprintln!("noctum: audio thread panicked");
 			let _ = io::stderr().flush();
 			process::exit(1);
+		}
+	}
+}
+
+/// Starts the front panel if the board has one. The synth plays without it.
+/// Returns where to send the panel inputs that do not come from the encoders.
+fn start_panel(
+	controls: mpsc::SyncSender<AudioCommand>,
+	mini: Mini,
+	programs: Programs,
+) -> Option<mpsc::Sender<Input>> {
+	let settings = match panel::Settings::from_env() {
+		Ok(Some(settings)) => settings,
+		Ok(None) => return None,
+		Err(message) => {
+			eprintln!("noctum: front panel not started: {message}");
+			return None;
+		}
+	};
+	let instrument = Instrument {
+		voices: VOICES_PER_BLOCK * VOICE_PACKS,
+		layers: RPI_LAYERS,
+	};
+	let links = Links {
+		status: &UI,
+		mirror: &MIRROR,
+	};
+	match panel::spawn(
+		&settings,
+		PANEL_TITLE,
+		instrument,
+		links,
+		PanelHost {
+			controls,
+			mini,
+			programs,
+		},
+	) {
+		Ok(inputs) => {
+			eprintln!(
+				"noctum: front panel on {} at {} Hz",
+				settings.spi.display(),
+				settings.spi_hz
+			);
+			Some(inputs)
+		}
+		Err(error) => {
+			eprintln!("noctum: front panel not started: {error}");
+			None
+		}
+	}
+}
+
+/// Carries out what the front panel asks of the synth.
+struct PanelHost {
+	controls: mpsc::SyncSender<AudioCommand>,
+	mini: Mini,
+	programs: Programs,
+}
+
+impl PanelHost {
+	fn send(&self, command: AudioCommand, what: &str) -> bool {
+		let accepted = self.controls.try_send(command).is_ok();
+		if !accepted {
+			eprintln!("noctum: front panel {what} dropped: queue full");
+		}
+		accepted
+	}
+}
+
+impl Host for PanelHost {
+	fn control(&mut self, command: ControlMessage) -> bool {
+		let accepted = self
+			.controls
+			.try_send(AudioCommand::Control(command))
+			.is_ok();
+		if !accepted {
+			eprintln!("noctum: front panel control dropped: queue full");
+		}
+		accepted
+	}
+
+	fn load_program(&mut self, bank: u8, program: u8) -> bool {
+		match self.programs.load(bank, program) {
+			Ok(patch) => self.send(
+				AudioCommand::Program {
+					bank,
+					program,
+					patch: Box::new(patch),
+				},
+				"program load",
+			),
+			Err(error) => {
+				eprintln!(
+					"noctum: cannot load bank {} program {}: {error}",
+					u16::from(bank) + 1,
+					u16::from(program) + 1
+				);
+				false
+			}
+		}
+	}
+
+	fn save_program(&mut self, bank: u8, program: u8) -> bool {
+		self.send(AudioCommand::Save { bank, program }, "program save")
+	}
+
+	fn init_patch(&mut self) -> bool {
+		self.send(
+			AudioCommand::Patch(Box::new(Patch::default())),
+			"init patch",
+		)
+	}
+
+	fn set_midi_channel(&mut self, channel: u8) -> bool {
+		self.mini.change(SettingChange {
+			page: MIDI,
+			item: CHANNEL,
+			value: channel,
+		})
+	}
+
+	fn setting(&mut self, change: SettingChange) -> bool {
+		self.mini.change(change)
+	}
+}
+
+impl Companion for PanelHost {
+	fn pages(&self) -> &'static [PageSpec] {
+		&PAGES
+	}
+
+	fn program_actions(&self) -> bool {
+		true
+	}
+
+	fn refresh(&mut self, panel: &mut Panel) {
+		self.mini.refresh(panel);
+		// What was stored since: a dump over MIDI marks the program that plays
+		// as changed, and the names in view are read again.
+		while let Some(change) = self.programs.next_change() {
+			if !change.from_panel {
+				UI.stored_over(change.bank, change.program);
+			}
+			panel.forget_name(change.bank, change.program);
+		}
+		while let Some((bank, program)) = panel.missing_name() {
+			panel.set_name(bank, program, &self.programs.name(bank, program));
 		}
 	}
 }
@@ -153,7 +376,11 @@ impl PeriodWriter {
 }
 
 fn errno_of(msg: &str) -> Option<i32> {
-	msg.strip_prefix("errno=")?.split_whitespace().next()?.parse().ok()
+	msg.strip_prefix("errno=")?
+		.split_whitespace()
+		.next()?
+		.parse()
+		.ok()
 }
 
 /// An open playback PCM and which output it is.
@@ -186,14 +413,16 @@ fn run_audio_loop(
 	period_frames: u32,
 	buffer_periods: u32,
 	control_rx: mpsc::Receiver<AudioCommand>,
+	programs: Programs,
 ) -> Result<(), String> {
 	let rate = SAMPLE_RATE;
 	let effects_memory = vec![0.0f32; rate as usize * 4].into_boxed_slice();
-	let mut engine = SynthEngineWithMemory::<_, RPI_VOICE_PACKS, RPI_LAYERS>::new_with_effects_memory(
-		rate as f32,
-		effects_memory,
-	)
-	.map_err(|err| format!("engine init: {err:?}"))?;
+	let mut engine =
+		SynthEngineWithMemory::<_, RPI_VOICE_PACKS, RPI_LAYERS>::new_with_effects_memory(
+			rate as f32,
+			effects_memory,
+		)
+		.map_err(|err| format!("engine init: {err:?}"))?;
 
 	let samples_per_period = period_frames as usize * CHANNELS as usize;
 	let mut float_buf = vec![0.0f32; samples_per_period];
@@ -204,20 +433,109 @@ fn run_audio_loop(
 	let mut gain = 0.0f32;
 	let mut next_open = Instant::now();
 	let mut warned_for: Option<AudioOutput> = None;
+	let mut feed = Feed::default();
+	// The step each layer's recording writes next, if it is recording.
+	let mut recording = [None; 2];
+	let mut meter = vec![(0.0f32, 0.0f32); period_frames as usize];
+	let budget_ns = (period_frames as u64 * 1_000_000_000 / rate as u64) as u32;
+
+	// Pick up where the player left off.
+	if let Some(restored) = programs.restore() {
+		engine.apply_patch_owned(restored.patch);
+		feed.program_changed();
+		match restored.program {
+			Some((bank, program)) => {
+				UI.set_program(bank, program);
+				if restored.edited {
+					UI.mark_edited();
+				}
+			}
+			None => UI.clear_program(),
+		}
+	}
+	// Whether the patch or its program changed since it was last kept, and when
+	// that was: edits are kept a moment after the last one, not one by one.
+	let mut unkept = false;
+	let mut kept_at = Instant::now();
 
 	while RUNNING.load(Ordering::Relaxed) {
+		let work_started = Instant::now();
 		while let Ok(msg) = control_rx.try_recv() {
 			match msg {
-				AudioCommand::Control(control) => engine.handle_control(control),
-				AudioCommand::Patch(patch) => engine.apply_patch_owned(*patch),
+				AudioCommand::Control(control) => {
+					feed.observe(&control);
+					unkept |= UI.observe(&control);
+					// Stack and Split keep the music on either layer: as on the
+					// desktop, the transport reaches both.
+					if let ControlMessage::SetSequencerTransport {
+						target: LayerTarget::Edit,
+						command,
+					} = control && engine.patch().mode != LayerMode::Normal
+					{
+						for layer in [LayerId::A, LayerId::B] {
+							engine.handle_control(ControlMessage::SetSequencerTransport {
+								target: LayerTarget::Explicit(layer),
+								command,
+							});
+						}
+					} else {
+						engine.handle_control(control);
+					}
+				}
+				AudioCommand::Patch(patch) => {
+					engine.apply_patch_owned(*patch);
+					feed.program_changed();
+					// It came from MIDI, not from a stored program.
+					UI.clear_program();
+					unkept = true;
+				}
+				AudioCommand::Program {
+					bank,
+					program,
+					patch,
+				} => {
+					engine.apply_patch_owned(*patch);
+					feed.program_changed();
+					UI.set_program(bank, program);
+					unkept = true;
+				}
+				AudioCommand::Save { bank, program } => {
+					// What plays now becomes that program, as stored.
+					if programs.save(bank, program, engine.patch().clone(), true) {
+						UI.set_program(bank, program);
+						unkept = true;
+					}
+				}
 			}
 		}
+		if unkept && kept_at.elapsed() >= KEEP_AFTER {
+			let loaded = UI.program();
+			programs.remember(engine.patch().clone(), loaded.program, loaded.edited);
+			unkept = false;
+			kept_at = Instant::now();
+		}
 		engine.process_interleaved(&mut float_buf, CHANNELS as usize);
+		report_to_panel(
+			&mut engine,
+			&mut feed,
+			&mut recording,
+			&float_buf,
+			&mut meter,
+		);
+		UI.add_load(
+			work_started.elapsed().as_nanos().min(u32::MAX.into()) as u32,
+			budget_ns,
+		);
 
 		let desired = audio_output();
 		let switching = sink.as_ref().is_some_and(|s| s.kind != desired);
+		UI.set_audio_streaming(sink.is_some() && !switching);
 		// Fade to silence before an output goes away, and in when one opens.
-		let target = if sink.is_some() && !switching { 1.0 } else { 0.0 };
+		let target = if sink.is_some() && !switching {
+			1.0
+		} else {
+			0.0
+		};
 		apply_gain(&mut float_buf, &mut gain, target);
 
 		let Some(active) = sink.as_ref() else {
@@ -226,7 +544,10 @@ fn run_audio_loop(
 				next_open = Instant::now() + OUTPUT_RETRY;
 				match open_sink(desired, device, period_frames, buffer_periods) {
 					Ok(opened) => {
-						eprintln!("noctum: output {desired:?} opened, format={}", opened.format);
+						eprintln!(
+							"noctum: output {desired:?} opened, format={}",
+							opened.format
+						);
 						let _ = io::stderr().flush();
 						warned_for = None;
 						sink = Some(opened);
@@ -254,14 +575,20 @@ fn run_audio_loop(
 			Err(msg) => match errno_of(&msg) {
 				Some(libc::EPIPE) => {
 					eprintln!("noctum: underrun, recovering");
-					active.pcm.prepare().map_err(|e| format!("pcm prepare: {e}"))?;
+					active
+						.pcm
+						.prepare()
+						.map_err(|e| format!("pcm prepare: {e}"))?;
 				}
 				Some(libc::ESTRPIPE) => {
 					while active.pcm.state() == State::Suspended {
 						thread::sleep(Duration::from_millis(1));
 						let _ = active.pcm.resume();
 					}
-					active.pcm.prepare().map_err(|e| format!("pcm prepare: {e}"))?;
+					active
+						.pcm
+						.prepare()
+						.map_err(|e| format!("pcm prepare: {e}"))?;
 				}
 				Some(libc::EIO) if usb => {
 					// ALSA can time out while the USB host isn't reading the input.
@@ -290,6 +617,56 @@ fn run_audio_loop(
 	Ok(())
 }
 
+/// Tells the front panel what the engine just did: voices, level, the
+/// sequencer's place and the edit layer's program.
+fn report_to_panel<Memory: AsRef<[f32]> + AsMut<[f32]>>(
+	engine: &mut SynthEngineWithMemory<Memory, RPI_VOICE_PACKS, RPI_LAYERS>,
+	feed: &mut Feed,
+	recording: &mut [Option<u8>; 2],
+	output: &[f32],
+	meter: &mut [(f32, f32)],
+) {
+	while let Some(feedback) = engine.pop_sequencer_feedback() {
+		match feedback {
+			SequencerFeedback::RecordStatus {
+				layer,
+				recording: active,
+				cursor,
+			} => recording[usize::from(layer == LayerId::B)] = active.then_some(cursor),
+			SequencerFeedback::StepChanged { .. } => {
+				feed.changed();
+				// Recorded notes are part of the program.
+				UI.mark_edited();
+			}
+			SequencerFeedback::RecordOverflow { .. } => {}
+		}
+	}
+
+	UI.set_voices(engine.active_voice_count());
+	UI.set_voice_mask(engine.active_voice_mask());
+	for (frame, pair) in output.chunks_exact(CHANNELS as usize).zip(meter.iter_mut()) {
+		*pair = (frame[0], frame[1]);
+	}
+	UI.add_output(meter);
+
+	let edit = engine.edit_layer();
+	let cursor = recording[usize::from(edit == LayerId::B)];
+	UI.set_playback(Playback {
+		running: engine.sequencer_running(edit),
+		recording: cursor.is_some(),
+		step: cursor.or_else(|| engine.sequencer_active_step(edit)),
+		gated: engine.gated_active_steps(edit),
+	});
+	let patch = engine.patch();
+	feed.publish(
+		&MIRROR,
+		patch.layer(edit),
+		patch.mode,
+		patch.split_point,
+		edit,
+	);
+}
+
 /// Sound cards other than the USB gadget, as `hw` / `plughw` device names.
 fn onboard_devices() -> Vec<String> {
 	let Ok(cards) = std::fs::read_to_string("/proc/asound/cards") else {
@@ -304,7 +681,11 @@ fn onboard_devices() -> Vec<String> {
 		if index.parse::<u32>().is_err() {
 			continue;
 		}
-		let Some(id) = rest.trim_start().strip_prefix('[').and_then(|r| r.split(']').next()) else {
+		let Some(id) = rest
+			.trim_start()
+			.strip_prefix('[')
+			.and_then(|r| r.split(']').next())
+		else {
 			continue;
 		};
 		let id = id.trim();
@@ -422,7 +803,14 @@ fn install_signal_handlers(can_switch_output: bool) {
 			(libc::SIGUSR2, usb_handler as *const ()),
 			(libc::SIGHUP, onboard_handler as *const ()),
 		] {
-			libc::signal(signal, if can_switch_output { handler as libc::sighandler_t } else { libc::SIG_IGN });
+			libc::signal(
+				signal,
+				if can_switch_output {
+					handler as libc::sighandler_t
+				} else {
+					libc::SIG_IGN
+				},
+			);
 		}
 	}
 }
@@ -440,7 +828,38 @@ mod tests {
 		assert!(left.windows(2).all(|w| w[1] <= w[0]));
 		assert!(left[0] > 0.99 && gain == 0.0 && *left.last().unwrap() == 0.0);
 		// No step bigger than one fade increment: no click.
-		assert!(left.windows(2).all(|w| w[0] - w[1] <= 1.0 / FADE_FRAMES + 1e-6));
+		assert!(
+			left.windows(2)
+				.all(|w| w[0] - w[1] <= 1.0 / FADE_FRAMES + 1e-6)
+		);
+	}
+
+	#[test]
+	fn the_panel_hears_what_the_engine_did() {
+		// The engine is too big for a test thread's stack.
+		thread::Builder::new()
+			.stack_size(ENGINE_STACK_BYTES)
+			.spawn(|| {
+				let mut engine = SynthEngineWithMemory::<_, RPI_VOICE_PACKS, RPI_LAYERS>::new_with_effects_memory(
+					SAMPLE_RATE as f32,
+					vec![0.0f32; SAMPLE_RATE as usize * 4].into_boxed_slice(),
+				)
+				.unwrap();
+				let (mut feed, mut recording) = (Feed::default(), [None; 2]);
+				let mut output = vec![0.0f32; 128 * CHANNELS as usize];
+				let mut meter = vec![(0.0, 0.0); 128];
+
+				engine.process_interleaved(&mut output, CHANNELS as usize);
+				report_to_panel(&mut engine, &mut feed, &mut recording, &output, &mut meter);
+
+				let mut layer_seen = false;
+				assert!(MIRROR.read(|_| layer_seen = true), "no program was published");
+				assert!(layer_seen);
+				assert!(!UI.playback().running);
+			})
+			.unwrap()
+			.join()
+			.unwrap();
 	}
 
 	#[test]

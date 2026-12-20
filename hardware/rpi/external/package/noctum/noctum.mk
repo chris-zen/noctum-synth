@@ -54,6 +54,15 @@ define NOCTUM_INSTALL_TARGET_CMDS
 		$(NOCTUM_TARGET_DIR)/$(NOCTUM_RUST_TARGET)/release/noctum \
 		$(TARGET_DIR)/usr/bin/noctum
 	$(INSTALL) -D -m 0755 \
+		$(NOCTUM_TARGET_DIR)/$(NOCTUM_RUST_TARGET)/release/display-test \
+		$(TARGET_DIR)/usr/bin/display-test
+	$(INSTALL) -D -m 0755 \
+		$(NOCTUM_TARGET_DIR)/$(NOCTUM_RUST_TARGET)/release/splash \
+		$(TARGET_DIR)/usr/bin/splash
+	$(INSTALL) -D -m 0755 \
+		$(NOCTUM_TARGET_DIR)/$(NOCTUM_RUST_TARGET)/release/encoder-test \
+		$(TARGET_DIR)/usr/bin/encoder-test
+	$(INSTALL) -D -m 0755 \
 		$(NOCTUM_TARGET_DIR)/$(NOCTUM_RUST_TARGET)/release/bench-dsp \
 		$(TARGET_DIR)/usr/bin/bench-dsp
 	$(INSTALL) -D -m 0755 \

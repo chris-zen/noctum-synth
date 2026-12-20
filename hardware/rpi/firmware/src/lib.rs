@@ -1,8 +1,14 @@
 //! Shared helpers for Noctum Mini userspace (profiling + benches).
 
 pub mod bench;
+pub mod devices;
 pub mod output;
+pub mod panel;
 pub mod profiling;
+pub mod programs;
+pub mod remote;
+pub mod screen;
+pub mod settings;
 
 pub use bench::{
 	RawTiming, budget_ns, budget_permille, flush_stdout, measured_blocks, period_frames,

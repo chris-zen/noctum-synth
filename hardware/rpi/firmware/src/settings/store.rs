@@ -1,0 +1,206 @@
+//! The choices that last across starts, in a file of `key=value` lines.
+//!
+//! `/data/config/noctum-settings`, or the file `NOCTUM_SETTINGS` names. A file
+//! that is missing or damaged is the same as no choices: the defaults and
+//! `/etc/noctum-env` apply.
+
+use std::{
+	fs, io,
+	path::{Path, PathBuf},
+};
+
+use crate::output::AudioOutput;
+
+const DEFAULT_PATH: &str = "/data/config/noctum-settings";
+
+/// What the player chose. `None` has not been chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Stored {
+	pub audio_output: Option<AudioOutput>,
+	/// The MIDI port as [`midi::Port::label`](super::midi::Port::label); `None`
+	/// takes the first there is.
+	pub midi_port: Option<String>,
+	/// From 0; `None` listens to every channel.
+	pub midi_channel: Option<u8>,
+	/// Whether Noctum Remote is on; `None` is on.
+	pub remote: Option<bool>,
+	/// The remote's port; `None` is the synth's.
+	pub remote_port: Option<String>,
+	/// The remote's channel, from 0; `None` listens to every channel.
+	pub remote_channel: Option<u8>,
+	/// Whether the patches view loads the program the cursor lands on; `None`
+	/// is off.
+	pub autoload: Option<bool>,
+}
+
+impl Stored {
+	pub fn parse(text: &str) -> Self {
+		let mut stored = Self::default();
+		for line in text.lines() {
+			let Some((key, value)) = line.split_once('=') else {
+				continue;
+			};
+			let value = value.trim();
+			match key.trim() {
+				"audio_output" => stored.audio_output = AudioOutput::parse(value),
+				"midi_port" if !value.is_empty() => stored.midi_port = Some(value.into()),
+				"midi_channel" => {
+					stored.midi_channel = value.parse().ok().filter(|&channel| channel < 16);
+				}
+				"remote" => {
+					stored.remote = match value {
+						"on" => Some(true),
+						"off" => Some(false),
+						_ => None,
+					};
+				}
+				"remote_port" if !value.is_empty() => stored.remote_port = Some(value.into()),
+				"remote_channel" => {
+					stored.remote_channel = value.parse().ok().filter(|&channel| channel < 16);
+				}
+				"autoload" => {
+					stored.autoload = match value {
+						"on" => Some(true),
+						"off" => Some(false),
+						_ => None,
+					};
+				}
+				_ => {}
+			}
+		}
+		stored
+	}
+
+	pub fn render(&self) -> String {
+		let mut text = String::new();
+		if let Some(output) = self.audio_output {
+			text += &format!("audio_output={}\n", output.name());
+		}
+		if let Some(port) = &self.midi_port {
+			text += &format!("midi_port={port}\n");
+		}
+		if let Some(channel) = self.midi_channel {
+			text += &format!("midi_channel={channel}\n");
+		}
+		if let Some(on) = self.remote {
+			text += if on { "remote=on\n" } else { "remote=off\n" };
+		}
+		if let Some(port) = &self.remote_port {
+			text += &format!("remote_port={port}\n");
+		}
+		if let Some(channel) = self.remote_channel {
+			text += &format!("remote_channel={channel}\n");
+		}
+		if let Some(on) = self.autoload {
+			text += if on {
+				"autoload=on\n"
+			} else {
+				"autoload=off\n"
+			};
+		}
+		text
+	}
+}
+
+/// Where the choices are kept.
+pub struct Store {
+	path: PathBuf,
+}
+
+impl Store {
+	pub fn from_env() -> Self {
+		Self::at(
+			std::env::var_os("NOCTUM_SETTINGS").map_or_else(|| DEFAULT_PATH.into(), PathBuf::from),
+		)
+	}
+
+	pub fn at(path: PathBuf) -> Self {
+		Self { path }
+	}
+
+	pub fn load(&self) -> Stored {
+		fs::read_to_string(&self.path)
+			.map_or_else(|_| Stored::default(), |text| Stored::parse(&text))
+	}
+
+	/// Writes the choices whole, so that a power cut leaves the old file or the
+	/// new one.
+	pub fn save(&self, stored: &Stored) -> io::Result<()> {
+		let directory = self.path.parent().unwrap_or(Path::new("."));
+		fs::create_dir_all(directory)?;
+		let temporary = self.path.with_extension("tmp");
+		fs::write(&temporary, stored.render())?;
+		fs::rename(&temporary, &self.path)
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use super::*;
+
+	#[test]
+	fn choices_survive_a_round_trip() {
+		let stored = Stored {
+			audio_output: Some(AudioOutput::Usb),
+			midi_port: Some("Keystation49".into()),
+			midi_channel: Some(9),
+			remote: Some(false),
+			remote_port: Some("SL MkIII".into()),
+			remote_channel: Some(15),
+			autoload: Some(true),
+		};
+		assert_eq!(Stored::parse(&stored.render()), stored);
+	}
+
+	#[test]
+	fn nothing_chosen_is_an_empty_file() {
+		assert_eq!(Stored::default().render(), "");
+		assert_eq!(Stored::parse(""), Stored::default());
+	}
+
+	#[test]
+	fn damaged_lines_are_ignored_one_by_one() {
+		let stored = Stored::parse(
+			"garbage\naudio_output=toaster\nmidi_channel=16\nmidi_port=\nmidi_channel=x\n\
+			 midi_port = UM-ONE \nunknown=1\n",
+		);
+		assert_eq!(
+			stored,
+			Stored {
+				audio_output: None,
+				midi_port: Some("UM-ONE".into()),
+				..Stored::default()
+			}
+		);
+	}
+
+	#[test]
+	fn the_remotes_choices_are_read_and_damaged_ones_ignored() {
+		let stored = Stored::parse("remote=off\nremote_channel=16\nremote_port=\n");
+		assert_eq!(stored.remote, Some(false));
+		assert_eq!((stored.remote_channel, stored.remote_port), (None, None));
+		assert_eq!(Stored::parse("remote=maybe").remote, None);
+		assert_eq!(Stored::parse("remote=on").remote, Some(true));
+	}
+
+	#[test]
+	fn saving_replaces_the_file_and_loading_reads_it_back() {
+		let directory = std::env::temp_dir().join(format!("noctum-store-{}", std::process::id()));
+		let store = Store::at(directory.join("config").join("settings"));
+		assert_eq!(store.load(), Stored::default());
+		let first = Stored {
+			midi_channel: Some(0),
+			..Stored::default()
+		};
+		store.save(&first).unwrap();
+		assert_eq!(store.load(), first);
+		let second = Stored {
+			audio_output: Some(AudioOutput::Onboard),
+			..first
+		};
+		store.save(&second).unwrap();
+		assert_eq!(store.load(), second);
+		assert!(!directory.join("config").join("settings.tmp").exists());
+		fs::remove_dir_all(directory).unwrap();
+	}
+}

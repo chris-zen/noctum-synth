@@ -1,0 +1,966 @@
+//! The Noctum Mini's settings at work: it tells the panel what the pages hold
+//! and does what the player changes there.
+
+use std::{
+	process::Command,
+	sync::{Arc, Mutex},
+	thread,
+	time::{Duration, Instant},
+};
+
+use synth_prophet_rev2_panel::{Panel, ui::settings::SettingChange};
+
+use crate::{
+	output::{AudioOutput, audio_output, set_audio_output},
+	settings::{
+		midi::{self, Port},
+		network::{self, Address, Code, Credentials},
+		pages::{
+			ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, MIDI, NETWORK, OUTPUT, OUTPUTS, PATCHES,
+			PORT, REBOOT, REMOTE, REMOTE_CHANNEL, REMOTE_ENABLED, REMOTE_PORT, SETUP_CODE, SWITCH,
+			SYSTEM,
+		},
+		store::{Store, Stored},
+	},
+};
+
+/// How often what the pages show is looked at again.
+const REFRESH: Duration = Duration::from_secs(1);
+
+/// What the system page can ask of the board: only a restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Power {
+	Reboot,
+}
+
+/// What the settings look at and act on in the world; the tests replace them.
+#[derive(Clone, Copy)]
+pub struct Sources {
+	pub ports: fn() -> Vec<Port>,
+	pub addresses: fn() -> Vec<Address>,
+	/// How a phone joins the setup hotspot, if this image has one.
+	pub setup: fn() -> Option<Credentials>,
+	pub power: fn(Power),
+	/// Leaves the Wi-Fi network and brings the setup hotspot back.
+	pub disconnect: fn(),
+}
+
+impl Sources {
+	/// The board itself.
+	pub fn board() -> Self {
+		Self {
+			ports: midi::ports,
+			addresses: network::addresses,
+			setup: network::setup_credentials,
+			power,
+			disconnect: network::disconnect,
+		}
+	}
+}
+
+/// The settings of this board, kept in a [`Store`].
+pub struct Mini {
+	store: Store,
+	stored: Stored,
+	/// The output of an image that has only one, which cannot be changed.
+	fixed_output: Option<AudioOutput>,
+	sources: Sources,
+	/// The ports the pages list, behind "Auto".
+	ports: Vec<Port>,
+	shown: Shown,
+	/// The hotspot's login, once the program that makes it has answered.
+	setup_reply: Arc<Mutex<Option<Option<Setup>>>>,
+	setup: Option<Setup>,
+	next_refresh: Instant,
+}
+
+/// What the panel was last told, so that only changes are sent: telling it again
+/// would move the player's cursor back.
+#[derive(Default)]
+struct Shown {
+	ports: Option<Vec<String>>,
+	port: Option<Option<String>>,
+	audio: Option<AudioOutput>,
+	channel: Option<Option<u8>>,
+	remote: Option<bool>,
+	/// The ports the remote's page lists.
+	remote_ports: Option<Vec<String>>,
+	remote_port: Option<Option<String>>,
+	remote_channel: Option<Option<u8>>,
+	/// The network page: its words, whether it has the code and whether it has
+	/// the button that leaves the network.
+	network: Option<(String, bool, bool)>,
+	autoload: Option<bool>,
+}
+
+/// How a phone joins the setup hotspot, and the QR code that does it.
+struct Setup {
+	credentials: Credentials,
+	code: Code,
+}
+
+impl Mini {
+	/// Reads the stored choices and puts the MIDI ones into effect. The audio
+	/// output is [`Mini::stored_output`]'s to apply, since the caller weighs it
+	/// against the environment.
+	pub fn new(store: Store, fixed_output: Option<AudioOutput>) -> Self {
+		Self::with(store, fixed_output, Sources::board())
+	}
+
+	pub fn with(store: Store, fixed_output: Option<AudioOutput>, sources: Sources) -> Self {
+		let stored = store.load();
+		midi::select_port(stored.midi_port.clone());
+		midi::select_channel(stored.midi_channel);
+		midi::select_remote(stored.remote.unwrap_or(true));
+		midi::select_remote_port(stored.remote_port.clone());
+		midi::select_remote_channel(stored.remote_channel);
+		let setup_reply = Arc::new(Mutex::new(None));
+		let reply = Arc::clone(&setup_reply);
+		let ask = sources.setup;
+		// The program takes a moment; the screen does not wait for it.
+		let _ = thread::Builder::new()
+			.name("noctum-setup-code".into())
+			.spawn(move || {
+				let setup = ask().and_then(|credentials| {
+					let code = Code::encode(&credentials.payload)?;
+					Some(Setup { credentials, code })
+				});
+				*reply
+					.lock()
+					.unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(setup);
+			});
+		Self {
+			store,
+			stored,
+			fixed_output,
+			sources,
+			ports: Vec::new(),
+			shown: Shown::default(),
+			setup_reply,
+			setup: None,
+			next_refresh: Instant::now(),
+		}
+	}
+
+	/// The output the player chose last time.
+	pub fn stored_output(&self) -> Option<AudioOutput> {
+		self.stored.audio_output
+	}
+
+	/// Looks at what the pages show, now and then, and tells the panel what
+	/// changed.
+	pub fn refresh(&mut self, panel: &mut Panel) {
+		let now = Instant::now();
+		if now < self.next_refresh {
+			return;
+		}
+		self.next_refresh = now + REFRESH;
+		self.show_ports(panel);
+		self.show_audio(panel);
+		self.show_channel(panel);
+		self.show_remote(panel);
+		self.show_autoload(panel);
+		self.show_network(panel);
+	}
+
+	/// Does what a page asks for. `false` says it could not.
+	pub fn change(&mut self, change: SettingChange) -> bool {
+		let value = usize::from(change.value);
+		match (change.page, change.item) {
+			(AUDIO, OUTPUT) => self.choose_output(value),
+			(MIDI, PORT) => self.choose_port(value),
+			(MIDI, CHANNEL) => self.choose_channel(value),
+			(PATCHES, AUTOLOAD) => self.choose_autoload(value),
+			(REMOTE, REMOTE_ENABLED) => self.choose_remote(value),
+			(REMOTE, REMOTE_PORT) => self.choose_remote_port(value),
+			(REMOTE, REMOTE_CHANNEL) => self.choose_remote_channel(value),
+			(SYSTEM, REBOOT) => self.power_off(Power::Reboot),
+			(NETWORK, DISCONNECT) => self.leave_wifi(),
+			_ => false,
+		}
+	}
+
+	fn choose_output(&mut self, value: usize) -> bool {
+		let Some(output) = [AudioOutput::Onboard, AudioOutput::Usb].get(value).copied() else {
+			return false;
+		};
+		if self.fixed_output.is_some() {
+			eprintln!("noctum: this image has one audio output; it cannot be changed");
+			return false;
+		}
+		set_audio_output(output);
+		self.stored.audio_output = Some(output);
+		self.save()
+	}
+
+	fn choose_port(&mut self, value: usize) -> bool {
+		let label = match value.checked_sub(1) {
+			None => None,
+			Some(index) => match self.ports.get(index) {
+				Some(port) => Some(port.label.clone()),
+				None => return false,
+			},
+		};
+		midi::select_port(label.clone());
+		self.stored.midi_port = label;
+		self.save()
+	}
+
+	fn choose_channel(&mut self, value: usize) -> bool {
+		let channel = match value {
+			0 => None,
+			1..=16 => Some((value - 1) as u8),
+			_ => return false,
+		};
+		midi::select_channel(channel);
+		self.stored.midi_channel = channel;
+		self.save()
+	}
+
+	/// "On" is the last option of the switch: turning right enables.
+	fn choose_autoload(&mut self, value: usize) -> bool {
+		if value >= SWITCH.len() {
+			return false;
+		}
+		self.stored.autoload = Some(value == 1);
+		self.save()
+	}
+
+	fn choose_remote(&mut self, value: usize) -> bool {
+		if value >= SWITCH.len() {
+			return false;
+		}
+		let on = value == 1;
+		midi::select_remote(on);
+		self.stored.remote = Some(on);
+		self.save()
+	}
+
+	fn choose_remote_port(&mut self, value: usize) -> bool {
+		let label = match value.checked_sub(1) {
+			None => None,
+			Some(index) => match self.ports.get(index) {
+				Some(port) => Some(port.label.clone()),
+				None => return false,
+			},
+		};
+		midi::select_remote_port(label.clone());
+		self.stored.remote_port = label;
+		self.save()
+	}
+
+	fn choose_remote_channel(&mut self, value: usize) -> bool {
+		let channel = match value {
+			0 => None,
+			1..=16 => Some((value - 1) as u8),
+			_ => return false,
+		};
+		midi::select_remote_channel(channel);
+		self.stored.remote_channel = channel;
+		self.save()
+	}
+
+	fn leave_wifi(&mut self) -> bool {
+		(self.sources.disconnect)();
+		true
+	}
+
+	fn power_off(&mut self, action: Power) -> bool {
+		(self.sources.power)(action);
+		true
+	}
+
+	/// A choice that cannot be kept still takes effect; the player is told in
+	/// the log.
+	fn save(&self) -> bool {
+		if let Err(error) = self.store.save(&self.stored) {
+			eprintln!("noctum: could not save the settings: {error}");
+		}
+		true
+	}
+
+	fn show_ports(&mut self, panel: &mut Panel) {
+		self.ports = (self.sources.ports)();
+		let labels: Vec<String> = self.ports.iter().map(|port| port.label.clone()).collect();
+		let chosen = self.stored.midi_port.clone();
+		let changed = self.shown.ports.as_ref() != Some(&labels);
+		if changed {
+			let mut names = vec!["Auto"];
+			names.extend(labels.iter().map(String::as_str));
+			panel.set_choices(usize::from(MIDI), usize::from(PORT), &names);
+		}
+		if changed || self.shown.port.as_ref() != Some(&chosen) {
+			let index = chosen
+				.as_ref()
+				.and_then(|label| labels.iter().position(|port| port == label))
+				.map_or(0, |position| position + 1);
+			panel.set_active(usize::from(MIDI), usize::from(PORT), index);
+		}
+		self.shown.ports = Some(labels);
+		self.shown.port = Some(chosen);
+	}
+
+	/// The remote page: the switch, the input beside the MIDI page's ports, and
+	/// the channel.
+	fn show_remote(&mut self, panel: &mut Panel) {
+		let labels: Vec<String> = self.ports.iter().map(|port| port.label.clone()).collect();
+		let chosen = self.stored.remote_port.clone();
+		if self.shown.remote_ports.as_ref() != Some(&labels) {
+			let mut names = vec!["Auto"];
+			names.extend(labels.iter().map(String::as_str));
+			panel.set_choices(usize::from(REMOTE), usize::from(REMOTE_PORT), &names);
+			self.shown.remote_port = None;
+			self.shown.remote_ports = Some(labels.clone());
+		}
+		if self.shown.remote_port.as_ref() != Some(&chosen) {
+			let index = chosen
+				.as_ref()
+				.and_then(|label| labels.iter().position(|port| port == label))
+				.map_or(0, |position| position + 1);
+			panel.set_active(usize::from(REMOTE), usize::from(REMOTE_PORT), index);
+			self.shown.remote_port = Some(chosen);
+		}
+		let on = self.stored.remote.unwrap_or(true);
+		if self.shown.remote != Some(on) {
+			panel.set_active(
+				usize::from(REMOTE),
+				usize::from(REMOTE_ENABLED),
+				usize::from(on),
+			);
+			self.shown.remote = Some(on);
+		}
+		let channel = self.stored.remote_channel;
+		if self.shown.remote_channel != Some(channel) {
+			let index = channel.map_or(0, |channel| usize::from(channel) + 1);
+			panel.set_active(usize::from(REMOTE), usize::from(REMOTE_CHANNEL), index);
+			self.shown.remote_channel = Some(channel);
+		}
+	}
+
+	fn show_autoload(&mut self, panel: &mut Panel) {
+		let on = self.stored.autoload.unwrap_or(false);
+		if self.shown.autoload != Some(on) {
+			panel.set_active(usize::from(PATCHES), usize::from(AUTOLOAD), usize::from(on));
+			panel.set_autoload(on);
+			self.shown.autoload = Some(on);
+		}
+	}
+
+	fn show_audio(&mut self, panel: &mut Panel) {
+		let output = audio_output();
+		if self.shown.audio != Some(output) {
+			let index = OUTPUTS
+				.iter()
+				.position(|name| {
+					*name
+						== if output == AudioOutput::Usb {
+							"USB"
+						} else {
+							"Onboard"
+						}
+				})
+				.unwrap_or(0);
+			panel.set_active(usize::from(AUDIO), usize::from(OUTPUT), index);
+			self.shown.audio = Some(output);
+		}
+	}
+
+	fn show_channel(&mut self, panel: &mut Panel) {
+		let channel = self.stored.midi_channel;
+		if self.shown.channel != Some(channel) {
+			let index = channel.map_or(0, |channel| usize::from(channel) + 1);
+			panel.set_active(usize::from(MIDI), usize::from(CHANNEL), index);
+			// The parameters' MIDI Ch. shows and chooses the same one.
+			panel.set_midi_channel(index);
+			self.shown.channel = Some(channel);
+		}
+	}
+
+	/// The network page: how to join the setup hotspot while it is up, and the
+	/// addresses of the board otherwise.
+	fn show_network(&mut self, panel: &mut Panel) {
+		if self.setup.is_none()
+			&& let Some(Some(setup)) = self
+				.setup_reply
+				.lock()
+				.unwrap_or_else(|poisoned| poisoned.into_inner())
+				.take()
+		{
+			self.setup = Some(setup);
+		}
+		let addresses = (self.sources.addresses)();
+		let hotspot = self
+			.setup
+			.as_ref()
+			.filter(|_| network::hotspot_is_up(&addresses));
+		// This image can leave a network only if it has the setup service, which
+		// is also what has the setup password.
+		let password = self
+			.setup
+			.as_ref()
+			.map(|setup| setup.credentials.password.as_str());
+		let text = match hotspot {
+			Some(setup) => setup.credentials.instructions(),
+			None => network::describe(&addresses, password),
+		};
+		let leavable = password.is_some() && network::wifi_is_joined(&addresses);
+		let shown = (text, hotspot.is_some(), leavable);
+		if self.shown.network.as_ref() == Some(&shown) {
+			return;
+		}
+		let page = usize::from(NETWORK);
+		panel.set_text(page, usize::from(ADDRESS), &shown.0);
+		match hotspot {
+			Some(setup) => panel.set_qr(
+				page,
+				usize::from(SETUP_CODE),
+				setup.code.size,
+				&setup.code.modules,
+			),
+			None => panel.set_qr(page, usize::from(SETUP_CODE), 0, &[]),
+		}
+		panel.set_visible(page, usize::from(DISCONNECT), leavable);
+		self.shown.network = Some(shown);
+	}
+}
+
+/// Syncs the disks, then asks the init system to stop or restart.
+fn power(action: Power) {
+	// SAFETY: `sync` takes no arguments and touches no memory of ours.
+	unsafe { libc::sync() };
+	let program = match action {
+		Power::Reboot => "/sbin/reboot",
+	};
+	if let Err(error) = Command::new(program).spawn() {
+		eprintln!("noctum: could not run {program}: {error}");
+	}
+}
+
+#[cfg(test)]
+mod tests {
+	use std::{
+		net::Ipv4Addr,
+		path::PathBuf,
+		sync::{
+			MutexGuard,
+			atomic::{AtomicBool, AtomicU8, Ordering},
+		},
+	};
+
+	use synth_prophet_rev2_panel::ui::{
+		nav::{Buffers, Input, Instrument},
+		settings::SettingChange,
+		views::frame::View,
+		widgets::column::Widget,
+	};
+
+	use super::*;
+	use crate::settings::{TEST_LOCK, pages::PAGES};
+
+	static POWERED: AtomicU8 = AtomicU8::new(0);
+
+	fn two_ports() -> Vec<Port> {
+		["Keys", "Pads"]
+			.map(|label| Port {
+				path: PathBuf::from(format!("/dev/snd/{label}")),
+				label: label.into(),
+			})
+			.into()
+	}
+
+	/// Whether the pretend board runs the setup hotspot.
+	static HOTSPOT: AtomicBool = AtomicBool::new(false);
+
+	fn addresses() -> Vec<Address> {
+		let (interface, ip) = if HOTSPOT.load(Ordering::Relaxed) {
+			("wlan0", network::HOTSPOT_ADDRESS)
+		} else {
+			("wlan0", Ipv4Addr::new(192, 168, 1, 23))
+		};
+		vec![Address {
+			interface: interface.into(),
+			ip,
+		}]
+	}
+
+	fn credentials() -> Option<Credentials> {
+		Credentials::parse("WIFI:T:WPA;S:Noctum Setup A1B2C3;P:abcdefghij0123456789;;")
+	}
+
+	fn sources() -> Sources {
+		Sources {
+			ports: two_ports,
+			addresses,
+			setup: credentials,
+			power: record,
+			disconnect: leave,
+		}
+	}
+
+	/// How many times the Wi-Fi was left.
+	static LEFT: AtomicU8 = AtomicU8::new(0);
+
+	fn leave() {
+		LEFT.fetch_add(1, Ordering::Relaxed);
+	}
+
+	fn record(action: Power) {
+		match action {
+			Power::Reboot => POWERED.fetch_add(1, Ordering::Relaxed),
+		};
+	}
+
+	/// A settings object on a file of its own, and the turn at the process-wide
+	/// settings, which lasts as long as the guard.
+	fn mini(name: &str, fixed: Option<AudioOutput>) -> (Mini, PathBuf, MutexGuard<'static, ()>) {
+		let turn = TEST_LOCK
+			.lock()
+			.unwrap_or_else(|poisoned| poisoned.into_inner());
+		let path = std::env::temp_dir().join(format!("noctum-mini-{name}-{}", std::process::id()));
+		let _ = std::fs::remove_file(&path);
+		(
+			Mini::with(Store::at(path.clone()), fixed, sources()),
+			path,
+			turn,
+		)
+	}
+
+	fn change(page: u8, item: u8, value: u8) -> SettingChange {
+		SettingChange { page, item, value }
+	}
+
+	fn panel() -> Panel {
+		Panel::new(
+			"MINI",
+			Instrument {
+				voices: 8,
+				layers: 2,
+			},
+		)
+		.with_settings(&PAGES)
+	}
+
+	/// The first column of the open page of the settings view, opened from the
+	/// menu and turned to `tab`.
+	fn first_choice(panel: &mut Panel, tab: i8) -> (Vec<String>, usize, Option<usize>) {
+		struct NoHost;
+		impl synth_prophet_rev2_panel::Host for NoHost {
+			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
+				false
+			}
+			fn load_program(&mut self, _: u8, _: u8) -> bool {
+				false
+			}
+		}
+		for input in [
+			Input::Press,
+			Input::Hold,
+			Input::Release,
+			Input::Turn(5),
+			Input::Press,
+			Input::Release,
+			Input::Turn(-8),
+			Input::Turn(tab),
+		] {
+			panel.handle(input, &mut NoHost);
+		}
+		let mut buffers = Buffers::default();
+		let frame = panel.frame(&mut buffers).unwrap();
+		let View::Settings(page) = frame.view else {
+			panic!("not the settings");
+		};
+		let Some(Widget::Choice {
+			options,
+			selected,
+			active,
+		}) = page.columns[0].map(|column| column.widget)
+		else {
+			panic!("not a choice");
+		};
+		(
+			options.iter().map(|name| name.to_string()).collect(),
+			selected,
+			active,
+		)
+	}
+
+	#[test]
+	fn the_pages_list_the_ports_there_are_and_mark_the_stored_one() {
+		let (mut mini, _, _turn) = mini("ports", None);
+		mini.stored.midi_port = Some("Pads".into());
+		let mut panel = panel();
+		mini.refresh(&mut panel);
+		let (options, selected, active) = first_choice(&mut panel, 1);
+		assert_eq!(options, ["Auto", "Keys", "Pads"]);
+		assert_eq!((selected, active), (2, Some(2)));
+	}
+
+	#[test]
+	fn the_audio_page_marks_the_output_in_use() {
+		let (mut mini, _, _turn) = mini("audio", None);
+		let mut panel = panel();
+		set_audio_output(AudioOutput::Usb);
+		mini.refresh(&mut panel);
+		let (options, selected, active) = first_choice(&mut panel, 0);
+		assert_eq!(options, ["Onboard", "USB"]);
+		assert_eq!((selected, active), (1, Some(1)));
+		set_audio_output(AudioOutput::Onboard);
+	}
+
+	#[test]
+	fn a_chosen_output_is_applied_and_kept_for_the_next_start() {
+		let (mut mini, path, _turn) = mini("output", None);
+		assert!(mini.change(change(AUDIO, OUTPUT, 1)));
+		assert_eq!(audio_output(), AudioOutput::Usb);
+		assert_eq!(
+			Store::at(path.clone()).load().audio_output,
+			Some(AudioOutput::Usb)
+		);
+		assert_eq!(
+			Mini::with(
+				Store::at(path.clone()),
+				None,
+				Sources {
+					ports: Vec::new,
+					..sources()
+				}
+			)
+			.stored_output(),
+			Some(AudioOutput::Usb)
+		);
+		set_audio_output(AudioOutput::Onboard);
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn an_image_with_one_output_refuses_to_change_it() {
+		let (mut mini, path, _turn) = mini("fixed", Some(AudioOutput::Usb));
+		set_audio_output(AudioOutput::Usb);
+		assert!(!mini.change(change(AUDIO, OUTPUT, 0)));
+		assert_eq!(audio_output(), AudioOutput::Usb);
+		assert!(!path.exists());
+		set_audio_output(AudioOutput::Onboard);
+	}
+
+	#[test]
+	fn the_midi_port_and_channel_are_applied_and_kept() {
+		let (mut mini, path, _turn) = mini("midi", None);
+		let mut panel = panel();
+		mini.refresh(&mut panel);
+
+		assert!(mini.change(change(MIDI, PORT, 2)));
+		assert_eq!(midi::selected_port().as_deref(), Some("Pads"));
+		assert!(mini.change(change(MIDI, CHANNEL, 10)));
+		assert_eq!(midi::selected_channel(), Some(9));
+		assert_eq!(
+			Store::at(path.clone()).load(),
+			Stored {
+				audio_output: None,
+				midi_port: Some("Pads".into()),
+				midi_channel: Some(9),
+				..Stored::default()
+			}
+		);
+
+		assert!(mini.change(change(MIDI, PORT, 0)));
+		assert_eq!(midi::selected_port(), None);
+		assert!(mini.change(change(MIDI, CHANNEL, 0)));
+		assert_eq!(midi::selected_channel(), None);
+		assert!(!mini.change(change(MIDI, PORT, 3)), "no such port");
+		assert!(!mini.change(change(MIDI, CHANNEL, 17)), "no such channel");
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn the_remote_listens_to_every_channel_on_the_synths_port_until_told_otherwise() {
+		let (mut mini, path, _turn) = mini("remote-default", None);
+		assert!(midi::remote_enabled());
+		assert_eq!(midi::remote_channel(), None);
+		assert_eq!(midi::remote_port(), None);
+		let mut panel = panel();
+		mini.refresh(&mut panel);
+		assert!(!path.exists(), "nothing is written until something changes");
+	}
+
+	#[test]
+	fn the_remotes_switch_port_and_channel_are_applied_and_kept() {
+		let (mut mini, path, _turn) = mini("remote", None);
+		let mut panel = panel();
+		mini.refresh(&mut panel);
+
+		assert!(mini.change(change(REMOTE, REMOTE_ENABLED, 0)));
+		assert!(!midi::remote_enabled());
+		assert!(mini.change(change(REMOTE, REMOTE_PORT, 2)));
+		assert_eq!(midi::remote_port().as_deref(), Some("Pads"));
+		assert!(mini.change(change(REMOTE, REMOTE_CHANNEL, 4)));
+		assert_eq!(midi::remote_channel(), Some(3));
+		let stored = Store::at(path.clone()).load();
+		assert_eq!(stored.remote, Some(false));
+		assert_eq!(stored.remote_port.as_deref(), Some("Pads"));
+		assert_eq!(stored.remote_channel, Some(3));
+
+		assert!(!mini.change(change(REMOTE, REMOTE_ENABLED, 2)));
+		assert!(!mini.change(change(REMOTE, REMOTE_PORT, 3)), "no such port");
+		assert!(!mini.change(change(REMOTE, REMOTE_CHANNEL, 17)));
+
+		// The next start has the same.
+		midi::select_remote(true);
+		midi::select_remote_port(None);
+		midi::select_remote_channel(None);
+		let _second = Mini::with(Store::at(path.clone()), None, sources());
+		assert!(!midi::remote_enabled());
+		assert_eq!(midi::remote_port().as_deref(), Some("Pads"));
+		assert_eq!(midi::remote_channel(), Some(3));
+
+		assert!(mini.change(change(REMOTE, REMOTE_CHANNEL, 0)));
+		assert_eq!(midi::remote_channel(), None);
+		assert_eq!(Store::at(path.clone()).load().remote_channel, None);
+
+		midi::select_remote(true);
+		midi::select_remote_port(None);
+		midi::select_remote_channel(None);
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn the_stored_midi_choices_are_in_effect_from_the_start() {
+		let (mut first, path, _turn) = mini("restart", None);
+		first.refresh(&mut panel());
+		assert!(first.change(change(MIDI, PORT, 1)));
+		assert!(first.change(change(MIDI, CHANNEL, 4)));
+		midi::select_port(None);
+		midi::select_channel(None);
+
+		let second = Mini::with(Store::at(path.clone()), None, sources());
+		assert_eq!(second.stored.midi_port.as_deref(), Some("Keys"));
+		assert_eq!(midi::selected_port().as_deref(), Some("Keys"));
+		assert_eq!(midi::selected_channel(), Some(3));
+		midi::select_port(None);
+		midi::select_channel(None);
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn the_autoload_switch_is_kept_and_told_to_the_panel() {
+		let (mut mini, path, _turn) = mini("autoload", None);
+		let mut panel = panel();
+		mini.refresh(&mut panel);
+		assert_eq!(mini.stored.autoload, None, "off until chosen");
+
+		assert!(mini.change(change(PATCHES, AUTOLOAD, 1)));
+		assert_eq!(Store::at(path.clone()).load().autoload, Some(true));
+		assert!(mini.change(change(PATCHES, AUTOLOAD, 0)));
+		assert_eq!(Store::at(path.clone()).load().autoload, Some(false));
+		assert!(!mini.change(change(PATCHES, AUTOLOAD, 2)));
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn the_system_page_only_restarts() {
+		let (mut mini, _, _turn) = mini("power", None);
+		let before = POWERED.load(Ordering::Relaxed);
+		assert!(mini.change(change(SYSTEM, REBOOT, 1)));
+		assert_eq!(POWERED.load(Ordering::Relaxed), before + 1);
+		assert!(!mini.change(change(SYSTEM, 1, 1)));
+		assert!(!mini.change(change(NETWORK, ADDRESS, 1)));
+	}
+
+	#[test]
+	fn what_has_not_changed_is_not_told_again() {
+		let (mut mini, _, _turn) = mini("again", None);
+		let mut panel = panel();
+		mini.refresh(&mut panel);
+		// The player browses to another port without applying.
+		struct NoHost;
+		impl synth_prophet_rev2_panel::Host for NoHost {
+			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
+				false
+			}
+			fn load_program(&mut self, _: u8, _: u8) -> bool {
+				false
+			}
+		}
+		let (_, selected, _) = first_choice(&mut panel, 1);
+		assert_eq!(selected, 0);
+		panel.handle(Input::ValueTurn(0, 2), &mut NoHost);
+		mini.next_refresh = Instant::now();
+		mini.refresh(&mut panel);
+		let (_, selected, active) = first_choice_open(&mut panel);
+		assert_eq!(
+			(selected, active),
+			(2, Some(0)),
+			"the cursor stays where it was left"
+		);
+	}
+
+	/// The words and the QR size of the network page.
+	fn network_page(panel: &mut Panel) -> (String, usize) {
+		struct NoHost;
+		impl synth_prophet_rev2_panel::Host for NoHost {
+			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
+				false
+			}
+			fn load_program(&mut self, _: u8, _: u8) -> bool {
+				false
+			}
+		}
+		for input in [
+			Input::Press,
+			Input::Hold,
+			Input::Release,
+			Input::Turn(5),
+			Input::Press,
+			Input::Release,
+			Input::Turn(-8),
+			Input::Turn(i8::try_from(NETWORK).unwrap()),
+		] {
+			panel.handle(input, &mut NoHost);
+		}
+		let mut buffers = Buffers::default();
+		let frame = panel.frame(&mut buffers).unwrap();
+		let View::Settings(page) = frame.view else {
+			panic!("not the settings");
+		};
+		let Some(Widget::Text { text, .. }) = page.columns[0].map(|column| column.widget) else {
+			panic!("not text");
+		};
+		let size = page.qr.map_or(0, |(_, code)| usize::from(code.size));
+		(text.to_string(), size)
+	}
+
+	/// Refreshes until the program that makes the setup code has answered.
+	fn refresh_with_the_setup_code(mini: &mut Mini, panel: &mut Panel) {
+		for _ in 0..200 {
+			mini.next_refresh = Instant::now();
+			mini.refresh(panel);
+			if mini.setup.is_some() {
+				break;
+			}
+			thread::sleep(Duration::from_millis(10));
+		}
+		mini.next_refresh = Instant::now();
+		mini.refresh(panel);
+	}
+
+	#[test]
+	fn while_the_hotspot_is_up_the_page_says_how_to_join_it() {
+		let (mut mini, _, _turn) = mini("hotspot", None);
+		HOTSPOT.store(true, Ordering::Relaxed);
+		let mut panel = panel();
+		refresh_with_the_setup_code(&mut mini, &mut panel);
+		let (words, qr) = network_page(&mut panel);
+		assert_eq!(
+			words,
+			"Join this Wi-Fi\n*Noctum Setup A1B2C3\nPassword\n*abcdefghij0123456789\nThen open\n*192.168.53.1"
+		);
+		assert!(qr >= 21, "the QR code is drawn");
+		HOTSPOT.store(false, Ordering::Relaxed);
+	}
+
+	#[test]
+	fn on_a_network_the_page_gives_the_address_and_no_code() {
+		let (mut mini, _, _turn) = mini("network", None);
+		HOTSPOT.store(false, Ordering::Relaxed);
+		let mut panel = panel();
+		refresh_with_the_setup_code(&mut mini, &mut panel);
+		assert_eq!(
+			network_page(&mut panel),
+			(
+				"Wi-Fi\n*192.168.1.23\nChange Wi-Fi in a browser\nSetup password\n*abcdefghij0123456789"
+					.to_string(),
+				0
+			)
+		);
+
+		// Back to the hotspot, and then to a network again.
+		HOTSPOT.store(true, Ordering::Relaxed);
+		mini.next_refresh = Instant::now();
+		mini.refresh(&mut panel);
+		assert!(network_page_words(&mut panel).starts_with("Join this Wi-Fi"));
+		HOTSPOT.store(false, Ordering::Relaxed);
+		mini.next_refresh = Instant::now();
+		mini.refresh(&mut panel);
+		assert!(network_page_words(&mut panel).starts_with("Wi-Fi\n*192.168.1.23"));
+	}
+
+	/// The Disconnect chip of the network page, which is open, and whether it is
+	/// armed.
+	fn disconnect_chip(panel: &mut Panel) -> Option<bool> {
+		// Anything the panel is told makes it draw again.
+		panel.set_active(usize::from(AUDIO), usize::from(OUTPUT), 0);
+		let mut buffers = Buffers::default();
+		let frame = panel.frame(&mut buffers).unwrap();
+		let View::Settings(page) = frame.view else {
+			panic!("not the settings");
+		};
+		page.toggles[usize::from(DISCONNECT)].map(|chip| {
+			assert_eq!(chip.label, if chip.on { "Sure?" } else { "Disconnect" });
+			chip.on
+		})
+	}
+
+	#[test]
+	fn the_wifi_can_be_left_only_while_joined_to_a_network() {
+		let (mut mini, _, _turn) = mini("leave", None);
+		let mut panel = panel();
+
+		HOTSPOT.store(true, Ordering::Relaxed);
+		refresh_with_the_setup_code(&mut mini, &mut panel);
+		network_page(&mut panel);
+		assert_eq!(disconnect_chip(&mut panel), None, "on the hotspot");
+
+		HOTSPOT.store(false, Ordering::Relaxed);
+		mini.next_refresh = Instant::now();
+		mini.refresh(&mut panel);
+		assert_eq!(disconnect_chip(&mut panel), Some(false), "on a network");
+
+		HOTSPOT.store(true, Ordering::Relaxed);
+		mini.next_refresh = Instant::now();
+		mini.refresh(&mut panel);
+		assert_eq!(disconnect_chip(&mut panel), None, "back on the hotspot");
+		HOTSPOT.store(false, Ordering::Relaxed);
+	}
+
+	#[test]
+	fn the_disconnect_button_leaves_the_wifi() {
+		let (mut mini, _, _turn) = mini("confirm", None);
+		let before = LEFT.load(Ordering::Relaxed);
+		assert!(mini.change(change(NETWORK, DISCONNECT, 1)));
+		assert_eq!(LEFT.load(Ordering::Relaxed), before + 1);
+	}
+
+	/// The words of the network page, which is open.
+	fn network_page_words(panel: &mut Panel) -> String {
+		let mut buffers = Buffers::default();
+		let frame = panel.frame(&mut buffers).unwrap();
+		let View::Settings(page) = frame.view else {
+			panic!("not the settings");
+		};
+		let Some(Widget::Text { text, .. }) = page.columns[0].map(|column| column.widget) else {
+			panic!("not text");
+		};
+		text.to_string()
+	}
+
+	/// The same page, without navigating again.
+	fn first_choice_open(panel: &mut Panel) -> (Vec<String>, usize, Option<usize>) {
+		let mut buffers = Buffers::default();
+		let frame = panel.frame(&mut buffers).unwrap();
+		let View::Settings(page) = frame.view else {
+			panic!("not the settings");
+		};
+		let Some(Widget::Choice {
+			options,
+			selected,
+			active,
+		}) = page.columns[0].map(|column| column.widget)
+		else {
+			panic!("not a choice");
+		};
+		(
+			options.iter().map(|name| name.to_string()).collect(),
+			selected,
+			active,
+		)
+	}
+}

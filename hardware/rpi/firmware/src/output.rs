@@ -23,6 +23,14 @@ impl AudioOutput {
 		}
 	}
 
+	/// The word the settings file keeps; [`AudioOutput::parse`] reads it.
+	pub fn name(self) -> &'static str {
+		match self {
+			Self::Onboard => "onboard",
+			Self::Usb => "usb",
+		}
+	}
+
 	pub fn toggled(self) -> Self {
 		match self {
 			Self::Onboard => Self::Usb,

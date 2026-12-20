@@ -15,6 +15,18 @@ name = "noctum"
 path = "src/main.rs"
 
 [[bin]]
+name = "display-test"
+path = "src/bin/display-test/main.rs"
+
+[[bin]]
+name = "splash"
+path = "src/bin/splash/main.rs"
+
+[[bin]]
+name = "encoder-test"
+path = "src/bin/encoder-test/main.rs"
+
+[[bin]]
 name = "bench-dsp"
 path = "src/bin/bench-dsp.rs"
 
@@ -57,7 +69,11 @@ perf-rpi4 = [
 
 [dependencies]
 alsa = { workspace = true }
+embedded-graphics = { workspace = true }
 libc = { workspace = true }
+qrcodegen = { workspace = true }
 synth-core = { workspace = true }
 synth-prophet = { workspace = true }
+synth-prophet-rev2-panel = { workspace = true, features = ["settings"] }
+u8g2-fonts = { workspace = true }
 wmidi = { workspace = true }
