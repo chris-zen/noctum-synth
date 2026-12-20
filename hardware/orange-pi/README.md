@@ -91,6 +91,16 @@ ssh-keygen -lf ../rpi/local/ssh-host-keys/ssh_host_ed25519_key.pub
 ssh-keygen -R 192.168.42.1
 ```
 
+If `ssh`, `ping` and `nc` fail with `No route to host` while the Mac shows
+`192.168.42.2` on the Noctum Mini interface, the board may be fine. macOS can
+refuse local-network traffic from one app while another reaches the board.
+Open System Settings → Privacy & Security → Local Network, switch on the app
+that runs `ssh` (a terminal, or the Claude desktop app for its Terminal panel),
+and restart that app. To tell the two causes apart, run `ping -c 3 192.168.42.1`
+from another terminal app. If it works there, the board and cable are fine. A
+reboot also takes the link down for about 15 s, and macOS keeps reporting the
+failure for a further 20 s or so.
+
 The macOS host should expose **Noctum Mini** as a MIDI device and as a
 two-channel, 48 kHz USB audio input. For audio and MIDI setup, see the
 [Noctum Mini guide](../../docs/src/products/mini.md#first-boot-on-the-orange-pi-zero-2w).
