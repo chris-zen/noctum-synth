@@ -2096,6 +2096,17 @@ mod tests {
         assert!(head.starts_with("HTTP/1.1 202"), "{head}");
     }
 
+    /// Long enough for a heavy tool call (rendering and matching audio) in a debug
+    /// build on a slow CI runner.
+    const READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+    fn is_timeout(error: &std::io::Error) -> bool {
+        matches!(
+            error.kind(),
+            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+        )
+    }
+
     /// Minimal HTTP/1.1 POST; returns the status line plus headers, and the body.
     fn raw_post(port: u16, extra_headers: &[&str], body: &Value) -> (String, String) {
         let body = body.to_string();
@@ -2113,7 +2124,7 @@ mod tests {
         request.push_str(&body);
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
         stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .set_read_timeout(Some(READ_TIMEOUT))
             .unwrap();
         stream.write_all(request.as_bytes()).unwrap();
         let mut response = Vec::new();
@@ -2121,7 +2132,12 @@ mod tests {
         // SSE responses stay open after the reply; stop once a whole message arrived.
         loop {
             match stream.read(&mut chunk) {
-                Ok(0) | Err(_) => break,
+                Ok(0) => break,
+                Err(error) if is_timeout(&error) => panic!(
+                    "no complete reply within {READ_TIMEOUT:?}; got so far: {}",
+                    String::from_utf8_lossy(&response)
+                ),
+                Err(_) => break,
                 Ok(read) => {
                     response.extend_from_slice(&chunk[..read]);
                     let text = String::from_utf8_lossy(&response).into_owned();

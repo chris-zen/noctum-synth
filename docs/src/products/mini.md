@@ -1,14 +1,18 @@
 # Mini (In Development)
 
-**Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** Orange Pi Zero 2W · **Voices:** not yet determined
+**Instrument:** [Prophet Rev2](../instruments/prophet-rev2/overview.md) · **Platform:** Orange Pi Zero 2W · **Voices:** 16
 
 A small Linux-board model between Micro and Pro, being evaluated on the Orange
 Pi Zero 2W (1 GB). It runs as a Buildroot appliance image with the `noctum`
 userspace firmware; see the
 [Orange Pi build and recovery guide](../platforms/orange-pi.md).
 
-Voice count, internal sample rate, and physical I/O remain TBD until on-device
-performance evaluation completes.
+## Audio
+
+Sixteen voices. The internal engine and the output both run at **48 kHz**, so no
+half-band interpolator sits between them.
+
+Physical I/O remains TBD until on-device performance evaluation completes.
 
 ## First boot on the Orange Pi Zero 2W
 

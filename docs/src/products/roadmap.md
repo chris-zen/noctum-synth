@@ -1,6 +1,6 @@
 # Roadmap
 
-Models that are not shipping yet. [Micro 4](micro-4.md) and [Micro 1](micro-1.md) are supported, [Micro 6](micro-6.md) is experimental and [Mini](mini.md) is in development; the two below are earlier still.
+Models that are not shipping yet. [Micro 6](micro-6.md), [Micro 4](micro-4.md) and [Micro 1](micro-1.md) are supported and [Mini](mini.md) is in development; the two below are earlier still.
 
 ## Pro Digital (in development)
 

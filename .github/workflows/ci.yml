@@ -12,6 +12,12 @@ permissions:
 jobs:
   build-and-test:
     runs-on: ubuntu-24.04
+    env:
+      # The SIMD library computes exp2, tan, tanh and sin_cos with fused multiply-add
+      # where the build enables it: always on 64-bit ARM, but on x86 only with this flag.
+      # Without it x86 rounds twice and the recorded render hashes (made on ARM) differ in
+      # the last bit. The runners' CPUs have FMA.
+      RUSTFLAGS: "-C target-feature=+fma"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
@@ -52,14 +58,16 @@ jobs:
       - name: Test
         env:
           RUST_MIN_STACK: "16777216"
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
 
       - name: synth-core feature matrix
+        if: ${{ !cancelled() }}
         env:
           RUST_MIN_STACK: "16777216"
         run: make -C synth-core test-matrix
 
       - name: synth-prophet feature matrix
+        if: ${{ !cancelled() }}
         env:
           RUST_MIN_STACK: "16777216"
         run: make -C synth-prophet test-matrix
