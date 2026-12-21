@@ -8,17 +8,19 @@ use std::{
 	time::{Duration, Instant},
 };
 
+use synth_core::dsp::FilterOversampling;
 use synth_prophet_rev2_panel::{Panel, ui::settings::SettingChange};
 
 use crate::{
 	output::{AudioOutput, audio_output, set_audio_output},
+	oversampling,
 	settings::{
 		midi::{self, Port},
 		network::{self, Address, Code, Credentials},
 		pages::{
-			ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, MIDI, NETWORK, OUTPUT, OUTPUTS, PATCHES,
-			PORT, REBOOT, REMOTE, REMOTE_CHANNEL, REMOTE_ENABLED, REMOTE_PORT, SETUP_CODE, SWITCH,
-			SYSTEM,
+			ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, FILTER_OVERSAMPLING, MIDI, NETWORK,
+			OUTPUT, OUTPUTS, PATCHES, PORT, REBOOT, REMOTE, REMOTE_CHANNEL, REMOTE_ENABLED,
+			REMOTE_PORT, SETUP_CODE, SWITCH, SYSTEM,
 		},
 		store::{Store, Stored},
 	},
@@ -64,6 +66,8 @@ pub struct Mini {
 	stored: Stored,
 	/// The output of an image that has only one, which cannot be changed.
 	fixed_output: Option<AudioOutput>,
+	/// `NOCTUM_FILTER_OVERSAMPLING`, which the page cannot change.
+	oversampling_override: Option<FilterOversampling>,
 	sources: Sources,
 	/// The ports the pages list, behind "Auto".
 	ports: Vec<Port>,
@@ -87,6 +91,7 @@ struct Shown {
 	remote_ports: Option<Vec<String>>,
 	remote_port: Option<Option<String>>,
 	remote_channel: Option<Option<u8>>,
+	oversampling: Option<FilterOversampling>,
 	/// The network page: its words, whether it has the code and whether it has
 	/// the button that leaves the network.
 	network: Option<(String, bool, bool)>,
@@ -102,15 +107,25 @@ struct Setup {
 }
 
 impl Mini {
-	/// Reads the stored choices and puts the MIDI ones into effect. The audio
+	/// Reads the stored choices and puts the MIDI and oversampling ones into effect. The audio
 	/// output is [`Mini::stored_output`]'s to apply, since the caller weighs it
 	/// against the environment.
 	pub fn new(store: Store, fixed_output: Option<AudioOutput>) -> Self {
-		Self::with(store, fixed_output, Sources::board())
+		let mut mini = Self::with(store, fixed_output, Sources::board());
+		mini.oversampling_override = oversampling::from_env();
+		if let Some(value) = mini.oversampling_override {
+			oversampling::select(value);
+		}
+		mini
 	}
 
 	pub fn with(store: Store, fixed_output: Option<AudioOutput>, sources: Sources) -> Self {
 		let stored = store.load();
+		oversampling::select(
+			stored
+				.filter_oversampling
+				.unwrap_or(FilterOversampling::Off),
+		);
 		midi::select_port(stored.midi_port.clone());
 		midi::select_channel(stored.midi_channel);
 		midi::select_remote(stored.remote.unwrap_or(true));
@@ -135,6 +150,7 @@ impl Mini {
 			store,
 			stored,
 			fixed_output,
+			oversampling_override: None,
 			sources,
 			ports: Vec::new(),
 			shown: Shown::default(),
@@ -159,6 +175,7 @@ impl Mini {
 		self.next_refresh = now + REFRESH;
 		self.show_ports(panel);
 		self.show_audio(panel);
+		self.show_oversampling(panel);
 		self.show_channel(panel);
 		self.show_remote(panel);
 		self.show_autoload(panel);
@@ -171,6 +188,7 @@ impl Mini {
 		let value = usize::from(change.value);
 		match (change.page, change.item) {
 			(AUDIO, OUTPUT) => self.choose_output(value),
+			(AUDIO, FILTER_OVERSAMPLING) => self.choose_oversampling(value),
 			(MIDI, PORT) => self.choose_port(value),
 			(MIDI, CHANNEL) => self.choose_channel(value),
 			(PATCHES, AUTOLOAD) => self.choose_autoload(value),
@@ -193,6 +211,21 @@ impl Mini {
 		}
 		set_audio_output(output);
 		self.stored.audio_output = Some(output);
+		self.save()
+	}
+
+	fn choose_oversampling(&mut self, value: usize) -> bool {
+		let Some(chosen) = oversampling::CHOICES.get(value).copied() else {
+			return false;
+		};
+		if self.oversampling_override.is_some() {
+			eprintln!("noctum: NOCTUM_FILTER_OVERSAMPLING is set; the page cannot change it");
+			// The page is told again what plays.
+			self.shown.oversampling = None;
+			return false;
+		}
+		oversampling::select(chosen);
+		self.stored.filter_oversampling = Some(chosen);
 		self.save()
 	}
 
@@ -380,6 +413,18 @@ impl Mini {
 				.unwrap_or(0);
 			panel.set_active(usize::from(AUDIO), usize::from(OUTPUT), index);
 			self.shown.audio = Some(output);
+		}
+	}
+
+	fn show_oversampling(&mut self, panel: &mut Panel) {
+		let value = oversampling::selected();
+		if self.shown.oversampling != Some(value) {
+			panel.set_active(
+				usize::from(AUDIO),
+				usize::from(FILTER_OVERSAMPLING),
+				oversampling::index(value),
+			);
+			self.shown.oversampling = Some(value);
 		}
 	}
 
@@ -648,6 +693,32 @@ mod tests {
 		);
 		set_audio_output(AudioOutput::Onboard);
 		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn oversampling_is_off_until_chosen_and_then_kept() {
+		let (mut mini, path, _turn) = mini("oversampling", None);
+		assert_eq!(oversampling::selected(), FilterOversampling::Off);
+		assert!(mini.change(change(AUDIO, FILTER_OVERSAMPLING, 2)));
+		assert_eq!(oversampling::selected(), FilterOversampling::X4);
+		assert_eq!(
+			Store::at(path.clone()).load().filter_oversampling,
+			Some(FilterOversampling::X4)
+		);
+		assert!(!mini.change(change(AUDIO, FILTER_OVERSAMPLING, 3)));
+		oversampling::select(FilterOversampling::Off);
+		let _second = Mini::with(Store::at(path.clone()), None, sources());
+		assert_eq!(oversampling::selected(), FilterOversampling::X4);
+		oversampling::select(FilterOversampling::Off);
+		std::fs::remove_file(path).unwrap();
+	}
+
+	#[test]
+	fn the_variable_wins_over_the_page() {
+		let (mut mini, path, _turn) = mini("override", None);
+		mini.oversampling_override = Some(FilterOversampling::X2);
+		assert!(!mini.change(change(AUDIO, FILTER_OVERSAMPLING, 2)));
+		assert!(!path.exists());
 	}
 
 	#[test]

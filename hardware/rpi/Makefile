@@ -19,6 +19,7 @@ help:
 	@echo "  make flash PLATFORM=<cfg> DEVICE=/dev/..."
 	@echo "  make deploy PLATFORM=<cfg> HOST=..."
 	@echo "  make bench-dsp PLATFORM=<cfg> HOST=..."
+	@echo "  make bench-torture PLATFORM=<cfg> HOST=... [TORTURE_ARGS='torture|sweep|all']"
 	@echo "  make bench-factory PLATFORM=<cfg> HOST=... SYSEX=/path/to.syx"
 	@echo "  make docker-image"
 	@echo "  make ensure-ssh-host-keys"

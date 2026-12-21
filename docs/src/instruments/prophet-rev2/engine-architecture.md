@@ -70,6 +70,84 @@ flowchart TD
     B1 --> Mix
 ```
 
+## Rendering a period
+
+`process_interleaved` renders a host buffer in one of two ways, chosen at build
+time by the `synth-prophet` feature `render-phases`.
+
+**Per sample** (no `render-phases`; the Daisy builds): each frame runs the whole
+graph. Each layer advances its sequencers and applies their notes, renders each
+of its voice blocks for one sample, and runs its effects; then the limiter and
+master volume. This is the smallest build, and the Daisy builds keep it.
+
+**In phases** (`render-phases`, a default feature; the desktop and the Mini):
+the same work, cut so that the expensive parts can run on several threads.
+
+```mermaid
+flowchart TD
+    Plan["1. Plan (conductor): sequencers run ahead up to 512 frames, no voices"]
+    Seg["2. Segment start (conductor): apply this frame's events to the pool"]
+    Voices["3. Voice jobs: each block renders the segment into its buffers"]
+    Idle["Conductor: which idle block runs warm, per frame"]
+    IdleJobs["Idle voice jobs"]
+    Layers["4. Layer jobs: block sum in block order, layer effects"]
+    Finish["5. Finish (conductor): layer sum, limiter, master volume, fade"]
+    Out["Rate adapter, interleaving"]
+
+    Plan --> Seg --> Voices --> Idle --> IdleJobs --> Layers --> Finish
+    Finish -->|"next segment"| Seg
+    Finish --> Out
+```
+
+1. **Plan.** The polyphonic sequencer, the gated sequencer and the arpeggiator
+   read only their own state, the held keys and the patch; none of them reads
+   a voice (`LayerEngine::plan_frame` takes no voice pool, so the compiler
+   checks it). Held keys and the patch change only through control messages,
+   which a host applies between periods. So the plan runs them ahead and
+   records each event with its frame, and the gated outputs (slew included)
+   of every frame. The per-sample render steps the sequencers the same way
+   (`layer/sequencers.rs`) and applies a frame's events at once.
+2. **Segments.** The plan is cut at every event frame and at the segment cap:
+   128 frames (`SEGMENT_FRAMES`) unless the host sets another, from 1 to 512
+   (`set_segment_frames`; the buffers hold `MAX_SEGMENT_FRAMES`). Applying an event allocates voices and starts or ends
+   notes, which reads the pool, so it happens at the segment's first frame,
+   when every block has rendered exactly the frames before it. Events stay on
+   their sample; nothing is quantised.
+3. **Voice jobs.** Each voice block renders the segment into its own buffers:
+   stereo, the effect modulation and its lowest note per frame, with its own
+   copy of the control clock, so control-rate modulation ticks on the same
+   frames. A block stops when all its lanes are silent. A silent lane sounds
+   again only through a note event, which only happens at a segment's start,
+   so an idle block stays idle to the end of the segment. Which idle block runs
+   warm (the block of the next allocation) depends on every block's silence,
+   so the conductor works it out once the sounding blocks have run, and the
+   idle blocks run after it.
+4. **Layer jobs.** Each layer sums its blocks in block order, averages their
+   effect modulation and runs its effects, into its own half of the effects
+   memory: the two layers are independent.
+5. **Finish.** The layers are summed (A, then B), then the limiter, master
+   volume and topology fade, frame by frame. The rate adapter and interleaving
+   follow.
+
+The output is bit-identical to the per-sample render, for every period length:
+each sample sees the same state and every sum keeps its order. The golden
+renders in `synth-prophet/tests/render_golden.rs` and the factory corpus in
+`tests/official_sysex_fixtures/render_golden.rs` check it for each build shape.
+
+The engine plans, applies events and finishes; an executor runs the jobs.
+`process_interleaved` uses `SerialExecutor`, which runs them in order on the
+calling thread. `process_interleaved_with` takes any `PhaseExecutor`: the jobs
+of one call touch disjoint state and are `Send`, so an executor may run them on
+other threads, in any order. Only who runs them changes, not the output.
+
+Every `synth_core::jobs::JobRunner` is a `PhaseExecutor`, and the engine is a
+`synth_core::jobs::PhasedEngine`, so a host crate can run the jobs without
+naming the instrument. [`synth-parallel`](../../../../synth-parallel) is that
+crate: a worker pool and a `ParallelEngine` that derefs to the engine for
+control calls and renders with the pool. Its output is checked against the
+same golden checksums, on 1 to 4 threads and with segment caps of 32 to 512
+frames (the `parallel_*` tests of both golden files).
+
 ## Control rate and the voice split
 
 Modulation and audio run at different rates. `SynthEngine::set_control_divisor`

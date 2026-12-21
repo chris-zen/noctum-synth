@@ -16,7 +16,7 @@ const FILTERED_PHASE: [f32; 8] = [
 ];
 
 /// Fixed-ratio stereo upsampler for reconstructing every other output sample.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Upsampler {
     history: [(f32, f32); 8],
     write_index: usize,

@@ -29,6 +29,8 @@ instrument would be another crate next to this one (see
 | [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: voice pool, polyphony, stealing, unison |
 | [`control.rs`](src/rev2/control.rs) | `ControlMessage` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |
+| [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's sequencers one frame at a time: their events, planned without the voices, then applied to them (both renders) |
+| [`engine/phases.rs`](src/rev2/engine/phases.rs), [`layer/phases.rs`](src/rev2/layer/phases.rs) | Rendering a period in phases (`render-phases`): period plan, per-block segments, layer jobs, `PhaseExecutor` |
 
 The public entry point for hosts is
 [`rev2::SynthEngine`](src/rev2/engine.rs). Parameter and performance changes
@@ -65,12 +67,13 @@ host chooses its build shape here: `wide-1` to `wide-4`, `wide-8`,
 | `reverb-all` (default) | Every reverb the Reverb effect can run (`ControlMessage::SetReverbAlgorithm`); without a `reverb-*` feature only the Schroeder is built |
 | `serde` (default) | Serialisation of patches and parameters (also turns on `synth-core/serde`) |
 | `profiling` | Render-stage profiling hooks (`synth-core/profiling`); gates `process_interleaved_profiled` |
+| `render-phases` (default) | Renders a period in phases that an executor can run on several threads, bit-identical to the per-sample render ([Engine Architecture](../docs/src/instruments/prophet-rev2/engine-architecture.md#rendering-a-period)); without it the engine renders one sample at a time, as the Daisy builds do |
 | `sequencer-benchmark` | Hooks used by `sequencer_runtime_perf` |
 | `official-sysex-fixtures` | Opt-in factory-bank regression tests |
 
 At least one engine is required. The engines do not select an instrument: `rev2`
 and `prophet_08` are always compiled. The default features are `wide-4`,
-`filter-all`, `serde` and `engine-analog-rev2`.
+`filter-all`, `reverb-all`, `serde`, `engine-analog-rev2` and `render-phases`.
 
 ## Tests and benchmarks
 
@@ -84,8 +87,29 @@ make -C synth-prophet test-matrix
 cargo run --release -p synth-tools --bin voice_block_perf
 ```
 
-The Makefile sets `RUST_MIN_STACK` and runs ten feature configurations (widths
-× math backends, Daisy-like smoke configs, polyBLEP and `engine-all`).
+The Makefile sets `RUST_MIN_STACK` and runs thirteen feature configurations
+(widths × math backends, Daisy-like smoke configs, polyBLEP, `engine-all`, the
+Mini's shape and a Daisy shape rendered in phases). The host shapes render in
+phases and the Daisy shapes one sample at a time, as their builds do.
+
+`render_golden` checks the engine's output bit for bit: the worst-case patch
+(`rev2::stress`) in every layer mode at each filter oversampling value, and the
+sequencers, against checksums in
+[`tests/fixtures/render_golden/`](tests/fixtures/render_golden), one file per
+build shape and CPU architecture. A change to how the engine renders must keep
+them; a change to what it sounds like re-blesses them, from an engine known to
+be right:
+
+```bash
+NOCTUM_BLESS_RENDER_GOLDEN=1 RUST_MIN_STACK=16777216 cargo test -p synth-prophet --test render_golden
+```
+
+With `render-phases`, the `parallel_*` tests render the same cases with the
+`synth-parallel` worker pool on 1 to 4 threads, with segment caps of 32, 64,
+128 and 512 frames, against the same checksums (a blessing run skips them).
+That is sixteen renders of every case, so an unoptimised build (the test
+matrix) runs two of the combinations; `--release` or
+`NOCTUM_PARALLEL_GATE=full` runs all of them.
 
 Official Sequential factory-bank regressions are opt-in. They need the
 gitignored factory `.syx` archives on disk:
@@ -93,6 +117,9 @@ gitignored factory `.syx` archives on disk:
 ```bash
 RUST_MIN_STACK=16777216 cargo test -p synth-prophet --features official-sysex-fixtures --test official_sysex_fixtures
 ```
+
+They include the render checksums of every factory program at oversampling Off
+and x4 (`render_golden`; slow unoptimised, add `--release`).
 
 ## Documentation
 

@@ -14,6 +14,7 @@ help:
 	@echo "  make menuconfig|clean|sdk|sdk-extract PLATFORM=<cfg>"
 	@echo "  make flash PLATFORM=<cfg> DEVICE=/dev/..."
 	@echo "  make deploy|bench-dsp PLATFORM=<cfg> HOST=192.168.42.1"
+	@echo "  make bench-torture PLATFORM=<cfg> HOST=... [TORTURE_ARGS='torture|sweep|all']"
 	@echo "  make bench-factory PLATFORM=<cfg> HOST=... SYSEX=/path/to.syx"
 	@echo "  make docker-image"
 	@echo

@@ -7,5 +7,6 @@
 //! ```
 
 mod p08;
+mod render_golden;
 mod rev2;
 mod storage;

@@ -225,6 +225,7 @@ const fn oldest_first<const L: usize>(table: &[[f32; TAPS]]) -> [[f32; TAPS]; L]
 }
 
 /// Stereo `L`:`M` upsampler (`L` output frames for every `M` input frames).
+#[derive(Clone)]
 pub(crate) struct RationalUpsampler<const L: usize, const M: usize> {
     /// Each input sample is written twice, `TAPS` apart, so the newest `TAPS`
     /// samples are always one contiguous run, oldest first.

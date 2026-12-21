@@ -9,12 +9,15 @@ use std::time::{Duration, Instant};
 use alsa::pcm::{Access, Format, HwParams, PCM, State};
 use alsa::{Direction, ValueOr};
 use noctum::{
+	audio_threads,
 	output::{AudioOutput, audio_output, set_audio_output},
+	oversampling,
 	panel::{
 		self,
 		display::{Companion, Links},
 	},
 	programs::Programs,
+	realtime,
 	settings::{
 		Mini,
 		pages::{CHANNEL, MIDI, PAGES},
@@ -22,6 +25,7 @@ use noctum::{
 	},
 };
 use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK};
+use synth_parallel::{ParallelEngine, PoolConfig};
 use synth_prophet::rev2::{
 	ControlMessage, LayerId, LayerMode, LayerTarget, Patch, SequencerFeedback,
 	SynthEngineWithMemory,
@@ -97,6 +101,14 @@ fn main() {
 			.unwrap_or(AudioOutput::Onboard),
 	);
 	install_signal_handlers(only_output.is_none());
+	// Threads start on the core of their parent: everything but the audio
+	// threads stays on the I/O core, and those move to their own.
+	let audio_cpu = realtime::cpu_from_env("NOCTUM_AUDIO_CPU", realtime::DEFAULT_AUDIO_CPU);
+	let io_cpu = realtime::cpu_from_env("NOCTUM_IO_CPU", realtime::DEFAULT_IO_CPU);
+	if audio_cpu.is_some() && audio_cpu == io_cpu {
+		eprintln!("noctum: audio and I/O threads share core {}", audio_cpu.unwrap());
+	}
+	realtime::pin_current_thread(io_cpu, "main and I/O threads");
 
 	let audio_device = env::var("NOCTUM_AUDIO_DEVICE")
 		.ok()
@@ -151,7 +163,9 @@ fn main() {
 		.name("noctum-audio".into())
 		.stack_size(ENGINE_STACK_BYTES)
 		.spawn(move || {
+			let pool = audio_threads::enter_conductor(audio_threads::threads_from_env());
 			run_audio_loop(
+				&pool,
 				audio_device.as_deref(),
 				period_frames,
 				buffer_periods,
@@ -409,6 +423,7 @@ fn apply_gain(buf: &mut [f32], gain: &mut f32, target: f32) {
 }
 
 fn run_audio_loop(
+	pool: &PoolConfig,
 	device: Option<&str>,
 	period_frames: u32,
 	buffer_periods: u32,
@@ -417,12 +432,15 @@ fn run_audio_loop(
 ) -> Result<(), String> {
 	let rate = SAMPLE_RATE;
 	let effects_memory = vec![0.0f32; rate as usize * 4].into_boxed_slice();
+	let engine = SynthEngineWithMemory::<_, RPI_VOICE_PACKS, RPI_LAYERS>::new_with_effects_memory(
+		rate as f32,
+		effects_memory,
+	)
+	.map_err(|err| format!("engine init: {err:?}"))?;
 	let mut engine =
-		SynthEngineWithMemory::<_, RPI_VOICE_PACKS, RPI_LAYERS>::new_with_effects_memory(
-			rate as f32,
-			effects_memory,
-		)
-		.map_err(|err| format!("engine init: {err:?}"))?;
+		ParallelEngine::new(engine, pool).map_err(|err| format!("audio threads: {err}"))?;
+	audio_threads::report(engine.pool());
+	let mut oversampled = None;
 
 	let samples_per_period = period_frames as usize * CHANNELS as usize;
 	let mut float_buf = vec![0.0f32; samples_per_period];
@@ -507,6 +525,12 @@ fn run_audio_loop(
 					}
 				}
 			}
+		}
+		let wanted = oversampling::selected();
+		if oversampled != Some(wanted) {
+			engine.handle_control(ControlMessage::SetFilterOversampling(wanted));
+			eprintln!("noctum: filter oversampling {}", oversampling::name(wanted));
+			oversampled = Some(wanted);
 		}
 		if unkept && kept_at.elapsed() >= KEEP_AFTER {
 			let loaded = UI.program();

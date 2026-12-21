@@ -1,11 +1,9 @@
 use std::env;
 use std::fs;
-use std::hint::black_box;
 use std::path::PathBuf;
-use std::time::Instant;
 
 use synth_core::{
-	dsp::{FilterOversampling, FilterType},
+	dsp::FilterType,
 	profiling::RenderStage,
 };
 use synth_prophet::rev2::{
@@ -14,10 +12,12 @@ use synth_prophet::rev2::{
 };
 
 use noctum::bench::{
-	BenchEngine, RawTiming, SAMPLE_RATE_HZ, budget_ns, budget_permille, elapsed_ns, flush_stdout,
+	BenchEngine, RawTiming, SAMPLE_RATE_HZ, budget_ns, budget_permille, flush_stdout, init,
 	measure_profiled, measure_uninstrumented, measured_blocks, new_engine, output_buffer,
-	period_frames, profiled_blocks, warm_up, warmup_blocks,
+	period_frames, profiled_blocks, warm_up, warmup_blocks, COMPARED_STAGES,
+	oversampling_from_env, run_torture,
 };
+use synth_prophet::rev2::stress::Torture;
 use noctum::profiling::Snapshot;
 
 const PROGRAMS: usize = 512;
@@ -26,7 +26,7 @@ const TRANSITION_BLOCKS: usize = 8;
 const NOTES: [u8; 4] = [60, 64, 67, 72];
 
 fn main() {
-	let source = parse_source();
+	let source = parse_source(init());
 	let bytes = fs::read(&source)
 		.unwrap_or_else(|error| panic!("failed to read {}: {error}", source.display()));
 	assert_eq!(
@@ -109,6 +109,7 @@ fn main() {
 			&steady_a,
 		);
 		summary.observe_features(&patch.layer_a, &steady_a);
+		summary.observe_heaviest(&patch, decoded.bank, decoded.program, &steady_a);
 
 		let controls_a = measure_control_stress(
 			&mut engine,
@@ -152,6 +153,7 @@ fn main() {
 			&steady_b,
 		);
 		summary.observe_features(&patch.layer_b, &steady_b);
+		summary.observe_heaviest(&patch, decoded.bank, decoded.program, &steady_b);
 
 		let controls_b = measure_control_stress(
 			&mut engine,
@@ -198,29 +200,31 @@ fn main() {
 	}
 
 	summary.report();
+	torture_check(&summary, frames, block_budget_ns, warmup, profiled);
 }
 
-fn parse_source() -> PathBuf {
-	let mut args = env::args_os();
-	let executable = args.next().unwrap_or_default();
-	let source = args.next().map(PathBuf::from).unwrap_or_else(|| {
-		panic!(
-			"usage: {} <path-to.syx>",
-			PathBuf::from(executable).display()
-		)
-	});
-	assert!(args.next().is_none(), "usage: bench-factory-banks <path-to.syx>");
-	source
+fn parse_source(arguments: Vec<String>) -> PathBuf {
+	let [source] = arguments.as_slice() else {
+		panic!("usage: bench-factory-banks [--threads N] <path-to.syx>");
+	};
+	PathBuf::from(source)
 }
 
 fn configured_engine() -> BenchEngine {
 	let mut engine = new_engine();
 	engine.set_filter_type(FilterType::default());
-	engine.set_filter_oversampling(FilterOversampling::Off);
+	engine.set_filter_oversampling(oversampling_from_env());
 	engine
 }
 
+/// Four notes, or sixteen (one per voice) with `NOCTUM_FACTORY_NOTES=16`.
 fn note_on_chord(engine: &mut BenchEngine) {
+	if env::var("NOCTUM_FACTORY_NOTES").is_ok_and(|value| value == "16") {
+		for note in synth_prophet::rev2::stress::sweep_notes() {
+			engine.note_on(*note, 1.0);
+		}
+		return;
+	}
 	for note in NOTES {
 		engine.note_on(note, 1.0);
 	}
@@ -234,13 +238,11 @@ fn measure_patch_transition(
 ) -> RawTiming {
 	let mut timing = RawTiming::new(block_budget_ns);
 	for block in 0..TRANSITION_BLOCKS {
-		let started = Instant::now();
-		if block == 0 {
-			engine.apply_patch(patch);
-		}
-		engine.process_interleaved(output, 2);
-		timing.observe(elapsed_ns(started));
-		black_box(output[0]);
+		timing.render(engine, output, |engine| {
+			if block == 0 {
+				engine.apply_patch(patch);
+			}
+		});
 	}
 	timing
 }
@@ -255,8 +257,7 @@ fn measure_control_stress(
 	let mut timing = RawTiming::new(block_budget_ns);
 	for index in 0..blocks {
 		let direction = if index & 1 == 0 { 1.0 } else { -1.0 };
-		let started = Instant::now();
-		for (param, value) in [
+		timing.render(engine, output, |engine| for (param, value) in [
 			(
 				ParamId::Filter(FilterParam::Cutoff),
 				patch.filter.cutoff * (1.0 + direction * 0.001),
@@ -275,10 +276,7 @@ fn measure_control_stress(
 			),
 		] {
 			engine.handle_control(ControlMessage::edit_param(param, value));
-		}
-		engine.process_interleaved(output, 2);
-		timing.observe(elapsed_ns(started));
-		black_box(output[0]);
+		});
 	}
 	timing
 }
@@ -290,13 +288,11 @@ fn measure_edit_transition(
 ) -> RawTiming {
 	let mut timing = RawTiming::new(block_budget_ns);
 	for block in 0..TRANSITION_BLOCKS {
-		let started = Instant::now();
-		if block == 0 {
-			engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
-		}
-		engine.process_interleaved(output, 2);
-		timing.observe(elapsed_ns(started));
-		black_box(output[0]);
+		timing.render(engine, output, |engine| {
+			if block == 0 {
+				engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+			}
+		});
 	}
 	timing
 }
@@ -308,11 +304,9 @@ fn measure_mode_transitions(
 ) -> RawTiming {
 	let mut timing = RawTiming::new(block_budget_ns);
 	for mode in [LayerMode::Normal, LayerMode::Stack, LayerMode::Split] {
-		let started = Instant::now();
-		engine.handle_control(ControlMessage::SetLayerMode(mode));
-		engine.process_interleaved(output, 2);
-		timing.observe(elapsed_ns(started));
-		black_box(output[0]);
+		timing.render(engine, output, |engine| {
+			engine.handle_control(ControlMessage::SetLayerMode(mode));
+		});
 	}
 	timing
 }
@@ -479,6 +473,8 @@ struct Summary {
 	worst_ns: u32,
 	effects: [FeatureGroup; 2],
 	dual_osc: [FeatureGroup; 2],
+	/// The patch with the highest steady-state average, and what it cost.
+	heaviest: Option<(u32, synth_prophet::rev2::Patch, u8, u8)>,
 }
 
 impl Summary {
@@ -492,6 +488,22 @@ impl Summary {
 			worst_ns: 0,
 			effects: [FeatureGroup::EMPTY; 2],
 			dual_osc: [FeatureGroup::EMPTY; 2],
+			heaviest: None,
+		}
+	}
+
+	fn observe_heaviest(
+		&mut self,
+		patch: &synth_prophet::rev2::Patch,
+		bank: u8,
+		program: u8,
+		timing: &RawTiming,
+	) {
+		// The median: one period the scheduler delays must not make a
+		// program the heaviest.
+		let median = timing.quantile(50);
+		if self.heaviest.as_ref().is_none_or(|(best, ..)| median > *best) {
+			self.heaviest = Some((median, patch.clone(), bank, program));
 		}
 	}
 
@@ -554,4 +566,45 @@ fn report_features(name: &str, groups: &[FeatureGroup], block_budget_ns: u32) {
 			budget_permille(group.maximum, block_budget_ns)
 		);
 	}
+}
+
+/// Torture has to cost at least as much as the heaviest factory program, in
+/// total and in every stage the factory program uses; a stage where a factory
+/// program is heavier means the worst-case patch misses something.
+fn torture_check(summary: &Summary, frames: u32, budget: u32, warmup: usize, profiled: usize) {
+	let Some((factory_median, patch, bank, program)) = summary.heaviest.as_ref() else {
+		return;
+	};
+	let factory = profile_patch(patch, frames, budget, warmup, profiled);
+	let torture = Torture::for_build().with_oversampling(oversampling_from_env());
+	let (raw, snapshot, voices) = run_torture(&torture, frames, budget, measured_blocks(frames).max(64), profiled);
+	let snapshot = snapshot.expect("a profiled pass was requested");
+	println!(
+		"TORTURE_CHECK heaviest_factory bank={} program={} steady_median={factory_median} torture_median={} torture_voices={voices}",
+		bank + 1,
+		program + 1,
+		raw.quantile(50)
+	);
+	let mut missing = false;
+	for (name, stage) in COMPARED_STAGES {
+		let factory_ns = factory.stage_average[stage.index()];
+		let torture_ns = snapshot.stage_average[stage.index()];
+		// Within 5%, or a stage too small to matter, is covered: single runs are noisy.
+		let covered = torture_ns >= factory_ns - factory_ns / 20 || factory_ns < 50_000;
+		missing |= !covered;
+		println!(
+			"TORTURE_CHECK stage={name} factory={factory_ns} torture={torture_ns} covered={covered}"
+		);
+	}
+	// The factory run plays four notes (or sixteen); Torture plays sixteen.
+	let total_covered = raw.quantile(50) >= *factory_median;
+	println!(
+		"TORTURE_CHECK result={}",
+		if missing || !total_covered {
+			"MISSING: the worst-case patch is cheaper than a factory program; extend it"
+		} else {
+			"ok"
+		}
+	);
+	flush_stdout();
 }

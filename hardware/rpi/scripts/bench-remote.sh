@@ -11,15 +11,15 @@ SSH_USER="${SSH_USER:-root}"
 SKIP_BUILD="${SKIP_BUILD:-0}"
 RESTART="${RESTART:-1}"
 NOCTUM_PERIOD_FRAMES="${NOCTUM_PERIOD_FRAMES:-512}"
-BENCH="${BENCH:?BENCH=dsp|factory required}"
+BENCH="${BENCH:?BENCH=dsp|factory|torture required}"
 SYSEX="${SYSEX:-}"
 REMOTE_SYSEX="${REMOTE_SYSEX:-/data/Rev2_Programs_v1.0.syx}"
 SSH_OPTS=(-o StrictHostKeyChecking=accept-new)
 
 case "${BENCH}" in
-	dsp|factory) ;;
+	dsp|factory|torture) ;;
 	*)
-		echo "error: BENCH must be dsp or factory" >&2
+		echo "error: BENCH must be dsp, factory or torture" >&2
 		exit 1
 		;;
 esac
@@ -46,6 +46,9 @@ REMOTE_CMD=
 case "${BENCH}" in
 	dsp)
 		REMOTE_CMD="mkdir -p /data/logs; export NOCTUM_PERIOD_FRAMES=${NOCTUM_PERIOD_FRAMES}; /usr/bin/bench-dsp 2>&1 | tee /data/logs/bench-dsp.txt"
+		;;
+	torture)
+		REMOTE_CMD="mkdir -p /data/logs; export NOCTUM_PERIOD_FRAMES=${NOCTUM_PERIOD_FRAMES}; /usr/bin/bench-torture ${TORTURE_ARGS} 2>&1 | tee /data/logs/bench-torture.txt"
 		;;
 	factory)
 		REMOTE_CMD="mkdir -p /data/logs; export NOCTUM_PERIOD_FRAMES=${NOCTUM_PERIOD_FRAMES}; /usr/bin/bench-factory-banks '${REMOTE_SYSEX}' 2>&1 | tee /data/logs/bench-factory.txt"

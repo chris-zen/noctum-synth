@@ -31,7 +31,20 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
+| [`parallel_torture`](src/bin/parallel_torture.rs) | Worst-case patch timing, serial against a `synth-parallel` pool of each thread count, with a bit-identity check per row |
 | [`separate`](src/bin/separate.rs) | Extract a bass, lead or other part from a stretch of a WAV file with [`synth-analysis`](../synth-analysis) |
+
+### `parallel_torture`
+
+```bash
+cargo run --release -p synth-tools --bin parallel_torture -- [--threads 1,2,3,4] [--segment 128] [--period 512] [--periods 600] [--modes stack,normal,split] [--oversampling off,x2,x4] [--spin-us 50] [--first-worker-cpu 2]
+```
+
+Each row is one case at one thread count: average, p95 and worst period in µs,
+the share of the period budget, the speed-up over the serial render and
+`identical=true` when the samples match the serial ones bit for bit. A build
+shape is chosen with features, for example the Mini's voice blocks:
+`--features synth-prophet/voice-block-4`.
 
 ### `separate`
 

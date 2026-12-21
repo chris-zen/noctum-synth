@@ -139,6 +139,7 @@ dependencies = [
  "libc",
  "qrcodegen",
  "synth-core",
+ "synth-parallel",
  "synth-prophet",
  "synth-prophet-rev2-panel",
  "u8g2-fonts",
@@ -267,6 +268,14 @@ dependencies = [
  "serde",
  "synth-placement",
  "wide",
+]
+
+[[package]]
+name = "synth-parallel"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "synth-core",
 ]
 
 [[package]]

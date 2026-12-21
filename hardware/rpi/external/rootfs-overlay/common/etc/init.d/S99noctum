@@ -33,10 +33,10 @@ start_noctum() {
 		/bin/sh -c "exec ${NOCTUM_BIN} >>'${LOG}' 2>&1" &
 		echo $! > "${PIDFILE}"
 	fi
+	# No chrt here: noctum gives its audio threads their real-time priority
+	# itself. The MIDI, remote and screen threads stay at normal priority, so
+	# that with real-time throttling off a busy one cannot take core 0.
 	sleep 0.2
-	if command -v chrt >/dev/null 2>&1 && [ -f "${PIDFILE}" ]; then
-		chrt -f -p 50 "$(cat "${PIDFILE}")" 2>/dev/null || true
-	fi
 	if [ -f "${PIDFILE}" ] && kill -0 "$(cat "${PIDFILE}")" 2>/dev/null; then
 		echo "OK"
 	else
@@ -54,6 +54,20 @@ stop_noctum() {
 	fi
 	rm -f "${PIDFILE}"
 	killall noctum 2>/dev/null || true
+	# Wait for the process to go: a new one started too early finds the panel's
+	# GPIO lines and the audio device still taken.
+	tries=0
+	while pidof noctum >/dev/null 2>&1; do
+		if [ "${tries}" -ge 50 ]; then
+			killall -9 noctum 2>/dev/null || true
+		fi
+		if [ "${tries}" -ge 60 ]; then
+			echo "FAIL (noctum does not exit)"
+			return 1
+		fi
+		tries=$((tries + 1))
+		sleep 0.1
+	done
 	echo "OK"
 }
 
@@ -62,11 +76,10 @@ start)
 	start_noctum
 	;;
 stop)
-	stop_noctum
+	stop_noctum || exit 1
 	;;
 restart|reload)
-	stop_noctum
-	start_noctum
+	stop_noctum && start_noctum
 	;;
 audio)
 	if [ -f /etc/noctum-env ]; then

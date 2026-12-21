@@ -26,6 +26,9 @@ flowchart TD
     App --> Prophet
     App --> DCore
     FW --> Prophet
+    Parallel["synth-parallel<br/>worker pool (host)"]
+    Parallel --> Core
+    FW -.-> Parallel
 ```
 
 `synth-desktop-core` does not depend on `synth-prophet`. The instrument app
@@ -34,6 +37,13 @@ joins the two.
 [`synth-analysis`](../../../synth-analysis) is a host-only library beside the
 layers: it depends on no other crate here, and the desktop host and the tools
 use it to measure audio.
+
+[`synth-parallel`](../../../synth-parallel) is a host-only (`std`) library
+beside the layers too: a worker pool that runs the render jobs of any engine
+that implements `synth_core::jobs::PhasedEngine` on several threads, with core
+pinning and `SCHED_FIFO` for the workers. It depends only on `synth-core` and
+names no instrument; hosts (the Mini firmware, then the desktop app) join it
+to an instrument.
 
 Beside these are the host-only tools. They depend on the sound parts and the
 instruments, and nothing depends on them:
@@ -62,6 +72,7 @@ own host helpers in
 | Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
+| How render jobs are spread over threads, pinned or prioritised | `synth-parallel` |
 | Timing or measurement tools | `synth-tools` |
 | Firmware for Daisy or Pi | `hardware/` |
 
@@ -70,6 +81,13 @@ own host helpers in
 with an audio deadline. Mark a new per-sample function with `#[audio_rate]`, and
 a new control-rate one with `#[control_rate]`, so that firmware can put it in
 fast memory.
+
+An instrument keeps the audio thread's work in one engine. To use more than one
+core, the Rev2 engine splits a period into phases (a sequencer plan, then voice
+and layer jobs per segment) and leaves the threads to an executor: the engine
+crate stays `no_std`, and the executor that owns threads is a host crate
+(`synth-parallel`). See
+[Rendering a period](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period).
 
 ## Where things go
 

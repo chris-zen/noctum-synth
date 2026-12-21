@@ -9,6 +9,7 @@ rust-version = "1.93"
 
 [workspace.dependencies]
 synth-core = { path = "../../synth-core", default-features = false }
+synth-parallel = { path = "../../synth-parallel", default-features = false }
 synth-prophet = { path = "../../synth-prophet", default-features = false }
 synth-prophet-rev2-panel = { path = "../../synth-prophet-rev2-panel", default-features = false }
 alsa = "0.9"

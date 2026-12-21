@@ -1,11 +1,14 @@
 //! Shared helpers for Noctum Mini userspace (profiling + benches).
 
+pub mod audio_threads;
 pub mod bench;
 pub mod devices;
 pub mod output;
+pub mod oversampling;
 pub mod panel;
 pub mod profiling;
 pub mod programs;
+pub mod realtime;
 pub mod remote;
 pub mod screen;
 pub mod settings;

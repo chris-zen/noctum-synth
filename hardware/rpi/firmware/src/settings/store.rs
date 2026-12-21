@@ -9,7 +9,9 @@ use std::{
 	path::{Path, PathBuf},
 };
 
-use crate::output::AudioOutput;
+use synth_core::dsp::FilterOversampling;
+
+use crate::{output::AudioOutput, oversampling};
 
 const DEFAULT_PATH: &str = "/data/config/noctum-settings";
 
@@ -33,6 +35,8 @@ pub struct Stored {
 	pub autoload: Option<bool>,
 	/// The bank the patches view lists, 1 to 8; `None` lists every bank.
 	pub bank: Option<u8>,
+	/// `None` is off.
+	pub filter_oversampling: Option<FilterOversampling>,
 }
 
 impl Stored {
@@ -67,6 +71,9 @@ impl Stored {
 						"off" => Some(false),
 						_ => None,
 					};
+				}
+				"filter_oversampling" => {
+					stored.filter_oversampling = oversampling::parse(value);
 				}
 				_ => {}
 			}
@@ -103,6 +110,9 @@ impl Stored {
 			} else {
 				"autoload=off\n"
 			};
+		}
+		if let Some(value) = self.filter_oversampling {
+			text += &format!("filter_oversampling={}\n", oversampling::name(value));
 		}
 		text
 	}
@@ -155,6 +165,7 @@ mod tests {
 			remote_channel: Some(15),
 			autoload: Some(true),
 			bank: Some(6),
+			filter_oversampling: Some(FilterOversampling::X2),
 		};
 		assert_eq!(Stored::parse(&stored.render()), stored);
 	}

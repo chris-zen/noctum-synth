@@ -7,6 +7,7 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-core/`](synth-core) | `#![no_std]` DSP library: generic parts only; names no instrument |
 | [`synth-placement/`](synth-placement) | `#[audio_rate]` / `#[control_rate]`: which code goes in fast memory |
 | [`synth-prophet/`](synth-prophet) | `#![no_std]` Prophet instruments on `synth-core`: [`rev2`](synth-prophet/src/rev2), [`prophet_08`](synth-prophet/src/prophet_08), [`program`](synth-prophet/src/program.rs) |
+| [`synth-parallel/`](synth-parallel) | Host-only (`std`) worker pool that runs an engine's render jobs on several threads, with core pinning and `SCHED_FIFO`; names no instrument |
 | [`synth-prophet-rev2-panel/`](synth-prophet-rev2-panel) | `#![no_std]` Rev2 front panel UI: what the screen shows and the encoders change, with EC11 decoding from pin levels; no hardware |
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
 | [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |

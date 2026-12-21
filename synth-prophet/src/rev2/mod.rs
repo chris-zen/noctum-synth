@@ -51,6 +51,7 @@ pub mod patch;
 pub mod patch_storage;
 pub mod program;
 pub mod sequencer;
+pub mod stress;
 pub mod units;
 pub mod voice;
 

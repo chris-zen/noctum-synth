@@ -5,6 +5,8 @@ use synth_placement::audio_rate;
 
 #[cfg(feature = "profiling")]
 use synth_core::RenderProfiler;
+#[cfg(not(feature = "render-phases"))]
+use synth_core::profiling::RenderStage;
 use synth_core::{
     ClockDivision, MeasuredBankId, VOICE_PACKS,
     control_clock::ControlClock,
@@ -14,10 +16,12 @@ use synth_core::{
     },
     midi::clock::{MidiClockFollower, MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
     pressed_keys::PressedKeys,
-    profiling::{RenderContext, RenderStage},
+    profiling::RenderContext,
     rate_adapter::RateAdapter,
 };
 
+#[cfg(feature = "render-phases")]
+use crate::rev2::engine::phases::{PhaseExecutor, RenderPhases, SerialExecutor};
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId, LayerMode,
     LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
@@ -27,6 +31,9 @@ use crate::rev2::{
     sequencer::{model::SequencerTransportCommand, recorder::RecorderEvent},
     voice::SourceEngineKind,
 };
+
+#[cfg(feature = "render-phases")]
+pub mod phases;
 
 /// Fixed headroom between the polyphonic voice sum and global effects.
 ///
@@ -82,6 +89,7 @@ enum TransitionState {
     FadeIn,
 }
 
+#[derive(Clone, Copy)]
 struct TopologyTransition {
     state: TransitionState,
     gain: f32,
@@ -190,6 +198,8 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     source_engine: SourceEngineKind,
     blep_method: synth_core::dsp::BandlimitingMethod,
     measured_bank: MeasuredBankId,
+    #[cfg(feature = "render-phases")]
+    phases: RenderPhases<PACKS, LAYERS>,
 }
 
 /// Builds a voice pool at `dst` from its own frame (see `write_fields`).
@@ -212,6 +222,21 @@ unsafe fn write_voice_pool<const PACKS: usize>(dst: *mut VoicePool<PACKS>, sampl
 unsafe fn write_layer<const PACKS: usize>(dst: *mut LayerEngine<PACKS>, sample_rate: f32) {
     // SAFETY: the caller's contract.
     unsafe { dst.write(LayerEngine::new(sample_rate)) }
+}
+
+/// Writes empty render-phase buffers at `dst` from their own frame (see
+/// `write_fields`).
+///
+/// # Safety
+///
+/// `dst` must be valid for writes and aligned.
+#[cfg(feature = "render-phases")]
+#[inline(never)]
+unsafe fn write_render_phases<const PACKS: usize, const LAYERS: usize>(
+    dst: *mut RenderPhases<PACKS, LAYERS>,
+) {
+    // SAFETY: the caller's contract.
+    unsafe { dst.write(RenderPhases::new()) }
 }
 
 /// Writes the default patch at `dst` from its own frame (see `write_fields`).
@@ -365,6 +390,8 @@ where
             addr_of_mut!((*this).source_engine).write(SourceEngineKind::default_engine());
             addr_of_mut!((*this).blep_method).write(synth_core::dsp::DEFAULT_BANDLIMITING_METHOD);
             addr_of_mut!((*this).measured_bank).write(MeasuredBankId::Monologue);
+            #[cfg(feature = "render-phases")]
+            write_render_phases(addr_of_mut!((*this).phases));
         }
     }
 
@@ -401,6 +428,8 @@ where
             source_engine: _,
             blep_method: _,
             measured_bank: _,
+            #[cfg(feature = "render-phases")]
+                phases: _,
         } = self;
     }
 
@@ -1385,6 +1414,73 @@ where
         self.process_interleaved_inner(buffer, channels, &mut ctx);
     }
 
+    /// Renders as [`Self::process_interleaved`] does, with the voice and
+    /// layer jobs of each segment run by `executor` (see [`phases`]). The
+    /// output is the same for every executor.
+    #[cfg(feature = "render-phases")]
+    #[audio_rate]
+    pub fn process_interleaved_with(
+        &mut self,
+        buffer: &mut [f32],
+        channels: usize,
+        executor: &mut impl PhaseExecutor,
+    ) {
+        let mut ctx = synth_core::create_render_context!();
+        if self.begin_period(buffer, channels) {
+            self.render_phased(buffer, channels, &mut ctx, executor);
+        }
+    }
+
+    #[cfg(feature = "render-phases")]
+    #[audio_rate]
+    fn process_interleaved_inner(
+        &mut self,
+        buffer: &mut [f32],
+        channels: usize,
+        ctx: &mut RenderContext<'_>,
+    ) {
+        if self.begin_period(buffer, channels) {
+            self.render_phased(buffer, channels, ctx, &mut SerialExecutor);
+        }
+    }
+
+    /// The start of a period: the MIDI clock, and a pending topology change,
+    /// which takes the whole period in silence. Returns whether the period
+    /// still has to be rendered. The per-sample render below does the same
+    /// inline; it is kept as it was so the Daisy builds' code does not change.
+    #[cfg(feature = "render-phases")]
+    #[inline(always)]
+    fn begin_period(&mut self, buffer: &mut [f32], channels: usize) -> bool {
+        if channels == 0 {
+            buffer.fill(0.0);
+            return false;
+        }
+
+        self.midi_clock.advance(buffer.len() / channels);
+
+        if self.transition.needs_apply() {
+            match self.transition.state {
+                TransitionState::Apply if self.staged_topology_commit => {
+                    self.reset_for_topology();
+                    self.transition.state = TransitionState::Configure;
+                }
+                TransitionState::Configure => {
+                    self.configure_topology();
+                    self.transition.begin_fade_in();
+                }
+                _ => {
+                    self.commit_topology();
+                    self.transition.begin_fade_in();
+                }
+            }
+            buffer.fill(0.0);
+            return false;
+        }
+        true
+    }
+
+    /// Renders the whole graph one frame at a time (without `render-phases`).
+    #[cfg(not(feature = "render-phases"))]
     #[audio_rate]
     fn process_interleaved_inner(
         &mut self,
@@ -1440,6 +1536,7 @@ where
         frames.into_remainder().fill(0.0);
     }
 
+    #[cfg(not(feature = "render-phases"))]
     #[audio_rate]
     fn render_layer(
         layer: &mut LayerEngine<PACKS>,
@@ -1466,6 +1563,7 @@ where
         (left * program_volume, right * program_volume)
     }
 
+    #[cfg(not(feature = "render-phases"))]
     fn next(&mut self, ctx: &mut RenderContext<'_>) -> (f32, f32) {
         self.has_rendered_audio = true;
         if self.transition.needs_apply() {
@@ -2964,6 +3062,48 @@ mod tests {
         });
         assert_eq!(engine.tempo_bpm(), 87.0);
         assert_eq!(engine.clock_division(), ClockDivision::ThirtySecondTriplet);
+    }
+
+    /// The arpeggiator steps at the program's clock division, as it does when
+    /// the division is set from the panel.
+    #[test]
+    fn applied_program_sets_the_arpeggiator_clock_division() {
+        let arp_program = |clock_divide| {
+            let mut layer = LayerPatch {
+                clock_divide,
+                ..Default::default()
+            };
+            layer.arp.enabled = true;
+            Patch {
+                layer_a: layer,
+                ..Patch::default()
+            }
+        };
+        let play = |engine: &mut SynthEngine<{ VOICE_PACKS }>| {
+            let mut out = Vec::new();
+            let mut buffer = [0.0; 512];
+            engine.process_interleaved(&mut buffer, 2);
+            engine.note_on(48, 0.8);
+            engine.note_on(55, 0.8);
+            engine.note_on(64, 0.8);
+            for _ in 0..200 {
+                engine.process_interleaved(&mut buffer, 2);
+                out.extend_from_slice(&buffer);
+            }
+            out
+        };
+
+        let mut from_program = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        from_program.apply_patch(&arp_program(ClockDivision::Sixteenth));
+        let mut from_panel = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        from_panel.apply_patch(&arp_program(ClockDivision::Quarter));
+        from_panel.set_clock_division(ClockDivision::Sixteenth);
+        let mut at_quarter = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
+        at_quarter.apply_patch(&arp_program(ClockDivision::Quarter));
+
+        let from_program = play(&mut from_program);
+        assert!(from_program == play(&mut from_panel));
+        assert!(from_program != play(&mut at_quarter));
     }
 
     #[test]

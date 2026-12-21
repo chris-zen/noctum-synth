@@ -7,9 +7,14 @@ publish = false
 description = "Prophet Rev2 voice, patch format, MIDI mapping and sequencers, and Prophet '08 program import, built on synth-core"
 
 [features]
-default = ["wide-4", "filter-all", "reverb-all", "serde", "engine-analog-rev2"]
+default = ["wide-4", "filter-all", "reverb-all", "serde", "engine-analog-rev2", "render-phases"]
 serde = ["dep:serde", "synth-core/serde"]
 profiling = ["synth-core/profiling"]
+# Renders a period in phases (sequencer plan, per-block segments, layer
+# effects, master) that an executor can spread over threads. Without it the
+# engine renders one sample at a time through the whole graph, which the Daisy
+# builds keep: the phases need per-block buffers.
+render-phases = []
 sequencer-benchmark = []
 # Source engines (the oscillator section) compiled into the Rev2 voice. They
 # do not select an instrument: the instrument modules are always compiled.
@@ -71,6 +76,8 @@ rand_core = { version = "0.10", default-features = false }
 rand_pcg = { version = "0.10", default-features = false }
 rustfft = "6"
 serde_json = "1"
+# The parallel executor, for the bit-identity gate of the golden renders.
+synth-parallel = { path = "../synth-parallel", default-features = false }
 
 [[test]]
 name = "official_sysex_fixtures"

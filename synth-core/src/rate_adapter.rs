@@ -34,7 +34,7 @@ pub use rational::ThreeToTwoAdapter as RateAdapter;
 )))]
 mod full_rate {
     /// Passes frames through at the external rate (no `downsampling` feature).
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     pub struct RateAdapter {
         frame: (f32, f32),
     }
@@ -70,7 +70,7 @@ mod half_rate {
     use crate::dsp::upsampler::Upsampler;
 
     /// Renders at half the external rate and reconstructs the output (`downsampling` feature).
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     pub struct RateAdapter {
         upsampler: Upsampler,
     }
@@ -108,7 +108,7 @@ mod rational {
     use crate::dsp::rational_upsampler::RationalUpsampler;
 
     /// Renders at `M/L` of the external rate and reconstructs the output.
-    #[derive(Default)]
+    #[derive(Clone, Default)]
     pub struct RationalRateAdapter<const L: usize, const M: usize> {
         upsampler: RationalUpsampler<L, M>,
     }

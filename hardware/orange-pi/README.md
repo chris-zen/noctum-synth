@@ -297,6 +297,45 @@ synth plays either way. Set these in `/etc/noctum-env`:
 | `NOCTUM_PANEL_REVERSED` | off | `1` turns every encoder's direction round (swaps A and B) |
 | `NOCTUM_PANEL_SPI`, `NOCTUM_PANEL_CHIP` | `/dev/spidev1.0`, the H618 pin controller | other devices |
 
+Thread placement and real-time settings (same file):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `NOCTUM_AUDIO_CPU` | 1 | core of the audio thread (`SCHED_FIFO` 80, memory locked); `off` leaves it free and renders on one thread |
+| `NOCTUM_AUDIO_THREADS` | 3 | threads that render: the audio thread, then workers on cores 2, 3 and, for a fourth, the I/O core. `1` renders on the audio thread alone |
+| `NOCTUM_FILTER_OVERSAMPLING` | unset | `off`, `x2` or `x4`; wins over the Settings page |
+| `NOCTUM_IO_CPU` | 0 | core of the screen, encoder, MIDI and remote threads; `off` leaves them free |
+
+The image also sets the `performance` governor and `sched_rt_runtime_us=-1`
+at boot (`S03realtime`) and boots with `isolcpus=1-3 irqaffinity=0`, so
+interrupts and every unpinned process stay on core 0. With the throttle off,
+only the audio threads are real-time (and the encoder sampler, which sleeps
+between samples): MIDI, remote and screen run at normal priority. Check on the
+board: `grep Cpus_allowed_list /proc/$(pidof noctum)/task/*/status`,
+`chrt -p <tid>`, `cat /sys/devices/system/cpu/isolated`, `cat /proc/cmdline`.
+
+### Audio threads
+
+Measured on the board on 2026-12-21, 512-frame periods (10.67 ms), Analog OTA
+Cascade, oversampling Off, nothing else running. Torture is the worst-case
+patch in Stack mode; the factory corpus is all 512 programs with 16 notes held.
+
+| Threads | Torture average / worst | Factory worst block | Factory programs over budget |
+| --- | --- | --- | --- |
+| 1 | 15.7 / 16.3 ms | 13.7 ms | 60 |
+| 2 | 8.1 / 8.4 ms | 8.9 ms | 0 |
+| 3 (default) | 7.9 / 8.2 ms | 7.0 ms | 0 |
+| 4 | 4.5 / 4.8 ms | 6.7 ms | 0 |
+
+Oversampling adds little to Torture: x2 / x4 average 16.4 / 17.1 ms on one
+thread, 8.4 / 8.8 on two, 8.2 / 8.6 on three and 4.7 / 4.9 on four.
+
+Torture has four equal voice jobs, so three threads take as long as two. Only a
+fourth thread brings it under 60% of the period, and that thread shares core 0
+with the screen, MIDI and the network: it runs there for about 4 ms of every
+10.7 ms under Torture, ahead of all of them, and if the audio ever cannot keep
+up it can take the core entirely.
+
 Encoder pins, from the carrier PCB's map (`src/panel/pins.rs` has the table, as
 A, B and push; the kicad `plan.md` has the header pins):
 
@@ -345,6 +384,7 @@ items above the value encoders, drawn like the parameters.
 | Tab | Item | Does |
 | --- | --- | --- |
 | Audio | Output | Onboard DAC or the USB gadget. Not on an image with one output: the change is refused |
+| Audio | Oversampling | Filter oversampling, `Off` (default), `x2` or `x4`, applied with the lit Apply button. Higher settings cost more time per period |
 | MIDI | Input | `Auto` (the first port) or one of the raw MIDI ports, named by the sound card's id. A port that goes away, or another one chosen, is followed without a restart |
 | MIDI | Channel | `Omni` or 1 to 16, one value in big letters that turning the encoder changes. Notes, controllers and the rest of the channel messages of other channels are dropped; the clock and other messages with no channel always pass |
 | Remote | Remote | `Off` or `On` (the default), shown as the one value (turn right to enable): whether a MIDI controller can stand in for the encoders ([Noctum Remote](#noctum-remote-midi-controls)) |

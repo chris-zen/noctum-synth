@@ -1,0 +1,20 @@
+#!/bin/sh
+# Keeps the CPUs at full speed and lets the audio thread run as long as it
+# needs: no governor steps, no real-time throttling.
+
+case "$1" in
+start|restart|reload)
+	for governor in /sys/devices/system/cpu/cpu[0-9]*/cpufreq/scaling_governor; do
+		[ -w "${governor}" ] && echo performance > "${governor}"
+	done
+	[ -w /proc/sys/kernel/sched_rt_runtime_us ] &&
+		echo -1 > /proc/sys/kernel/sched_rt_runtime_us
+	exit 0
+	;;
+stop)
+	;;
+*)
+	echo "Usage: $0 {start|stop|restart}"
+	exit 1
+	;;
+esac

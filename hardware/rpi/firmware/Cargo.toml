@@ -34,6 +34,10 @@ path = "src/bin/bench-dsp.rs"
 name = "bench-factory-banks"
 path = "src/bin/bench-factory-banks.rs"
 
+[[bin]]
+name = "bench-torture"
+path = "src/bin/bench-torture.rs"
+
 [features]
 default = ["perf-zero2"]
 perf-zero2 = [
@@ -54,7 +58,14 @@ perf-rpi3 = [
 ]
 perf-opizero2w = [
 	"synth-prophet/wide-4",
-	"synth-prophet/filter-ota-lite",
+	# Four voices per block fill the four lanes once; with eight, a block takes
+	# two passes. About 20% less time per period in the aarch64 container
+	# (bench-torture, bench-factory-banks); not yet timed on the board.
+	"synth-prophet/voice-block-4",
+	# Render in phases, so that the voice blocks run on several cores.
+	"synth-prophet/render-phases",
+	# The desktop's default filter model.
+	"synth-prophet/filter-ota-cascade",
 	"synth-prophet/filter-oversampling",
 	"synth-prophet/profiling",
 	"synth-prophet/engine-analog-rev2",
@@ -73,7 +84,9 @@ embedded-graphics = { workspace = true }
 libc = { workspace = true }
 qrcodegen = { workspace = true }
 synth-core = { workspace = true }
-synth-prophet = { workspace = true }
+synth-parallel = { workspace = true }
+# The parallel render needs the engine in phases, on every board.
+synth-prophet = { workspace = true, features = ["render-phases"] }
 synth-prophet-rev2-panel = { workspace = true, features = ["settings"] }
 u8g2-fonts = { workspace = true }
 wmidi = { workspace = true }

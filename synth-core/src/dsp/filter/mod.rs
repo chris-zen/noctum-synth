@@ -164,6 +164,19 @@ impl FilterType {
         }
     }
 
+    /// Whether this build compiled the model in: the `filter-*` features choose
+    /// which models exist, and selecting one that is not there panics.
+    pub const fn is_compiled(self) -> bool {
+        match self {
+            Self::PassThrough => cfg!(feature = "filter-pass-through"),
+            Self::CascadedTptSvf => cfg!(feature = "filter-cascaded-svf"),
+            Self::OtaCascade => cfg!(feature = "filter-ota-cascade"),
+            Self::OtaLite => cfg!(feature = "filter-ota-lite"),
+            Self::TransistorLadder => cfg!(feature = "filter-transistor-ladder"),
+            Self::StateVariable => cfg!(feature = "filter-state-variable"),
+        }
+    }
+
     /// Whether this model has its own implementation in the current phase.
     pub const fn is_implemented(self) -> bool {
         if matches!(self, Self::PassThrough) {

@@ -28,6 +28,8 @@
 //! - [`midi`]: MIDI clock follower
 //! - [`rate_adapter`]: full-rate or reduced-rate (1/2, 2/3, 3/4) rendering
 //! - [`control_clock`], [`profiling`]: control-rate clock and render context
+//! - [`jobs`]: the slices of independent jobs an engine hands to a runner,
+//!   serial here or on threads in a host crate
 //! - [`tuning`], [`fixed_index_list`]: small helpers
 
 #![no_std]
@@ -62,6 +64,7 @@ pub mod arp;
 pub mod control_clock;
 pub mod dsp;
 pub mod fixed_index_list;
+pub mod jobs;
 pub mod math;
 pub mod midi;
 pub mod pressed_keys;

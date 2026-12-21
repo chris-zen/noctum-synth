@@ -19,7 +19,7 @@ export BOARD_ROOT BR2_EXTERNAL_DIRS RPI_BUILD_IMAGE RPI_BUILD_VOLUME
 .DEFAULT_GOAL := help
 
 .PHONY: help docker-image $(CONFIGS) menuconfig clean sdk sdk-extract flash deploy \
-	bench-dsp bench-factory ensure-ssh-host-keys
+	bench-dsp bench-factory bench-torture ensure-ssh-host-keys
 
 docker-image:
 	docker build -t $(RPI_BUILD_IMAGE) -f $(BOARD_ROOT)/Dockerfile $(BOARD_ROOT)
@@ -87,6 +87,12 @@ bench-dsp:
 	PLATFORM=$(PLATFORM) HOST=$(or $(HOST),192.168.42.1) SKIP_BUILD=$(SKIP_BUILD) \
 		NOCTUM_PERIOD_FRAMES=$(or $(NOCTUM_PERIOD_FRAMES),512) RESTART=$(or $(RESTART),1) \
 		BENCH=dsp $(RPI_DIR)/scripts/bench-remote.sh
+
+bench-torture:
+	@test -n "$(PLATFORM)" || { echo "usage: make bench-torture PLATFORM=<cfg> HOST=192.168.42.1 [TORTURE_ARGS='sweep']" >&2; exit 1; }
+	PLATFORM=$(PLATFORM) HOST=$(or $(HOST),192.168.42.1) SKIP_BUILD=$(SKIP_BUILD) \
+		NOCTUM_PERIOD_FRAMES=$(or $(NOCTUM_PERIOD_FRAMES),512) RESTART=$(or $(RESTART),1) \
+		TORTURE_ARGS='$(TORTURE_ARGS)' BENCH=torture $(RPI_DIR)/scripts/bench-remote.sh
 
 bench-factory:
 	@test -n "$(PLATFORM)" || { echo "usage: make bench-factory PLATFORM=<cfg> HOST=192.168.42.1 SYSEX=..." >&2; exit 1; }

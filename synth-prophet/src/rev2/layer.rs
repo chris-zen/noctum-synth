@@ -4,9 +4,11 @@ use core::ptr::addr_of_mut;
 
 #[cfg(test)]
 use synth_core::dsp::filter::MAX_CUTOFF_HZ;
+#[cfg(any(test, not(feature = "render-phases")))]
+use synth_core::profiling::RenderContext;
 use synth_core::{
     ClockDivision, KeyMode, VOICE_PACKS, VOICES_PER_BLOCK,
-    arp::{ArpEngine, ArpEvent},
+    arp::ArpEngine,
     dsp::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
         parameter_smoother::ParameterSmoother,
@@ -14,7 +16,6 @@ use synth_core::{
     fixed_index_list::FixedIndexList,
     math::F32,
     pressed_keys::PressedKeys,
-    profiling::RenderContext,
     voice::{
         NoteGlide,
         block_layout::{self, voice_index},
@@ -22,6 +23,8 @@ use synth_core::{
     },
 };
 
+#[cfg(any(test, not(feature = "render-phases")))]
+use crate::rev2::voice::IdleAdvance;
 use crate::rev2::{
     ArpParam, AuxEnvParam, ChordMemory, ControlMessage, EffectModulation, EffectsState, EnvId,
     EnvParam, GatedSequencerMode, GlideMode, LayerPatch, LfoParam, ModDestination, ParamId,
@@ -30,12 +33,19 @@ use crate::rev2::{
     sequencer::{
         gated::{GatedEvent, GatedSequencer},
         model::SequencerTransportCommand,
-        poly::{PolyEvent, PolyNoteOn, PolySequencer, PolyStepEvent},
+        poly::{PolyNoteOn, PolySequencer, PolyStepEvent},
         recorder::{RecorderEvent, StepRecorder},
     },
     units::cutoff_raw_to_hz,
-    voice::{IdleAdvance, PatchModulation, PerformanceModulation, VoiceBlock},
+    voice::{PatchModulation, PerformanceModulation, VoiceBlock},
 };
+
+#[cfg(feature = "render-phases")]
+mod phases;
+mod sequencers;
+
+#[cfg(feature = "render-phases")]
+pub(crate) use sequencers::{EVENTS_PER_FRAME, LayerEvent};
 
 /// Controllers that move the filter of the sounding voices without changing
 /// the program.
@@ -330,6 +340,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.unison.detune = patch.unison_detune.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
         self.unison.chord = patch.unison_chord;
         self.arp.set_params(&patch.arp);
+        self.arp.set_clock_division(patch.clock_divide);
         self.gated.apply_sequence(&patch.sequence);
         self.performance.sequence = self.gated.outputs();
         self.gated.set_tempo_bpm(patch.bpm);
@@ -1136,14 +1147,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
     }
 
-    fn poly_advance(&mut self, pool: &mut VoicePool<PACKS>) {
-        match self.poly.advance() {
-            Some(PolyEvent::Step(event)) => self.apply_poly_step(pool, event),
-            Some(PolyEvent::GateOff(release)) => self.release_sequence_lanes(pool, release),
-            None => {}
-        }
-    }
-
     fn release_gated_notes(&mut self, pool: &mut VoicePool<PACKS>) {
         if self.unison.enabled {
             self.release_unison_group(pool);
@@ -1179,57 +1182,13 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
     }
 
-    fn gated_advance(&mut self, pool: &mut VoicePool<PACKS>) {
-        let held_note = !self.pressed_keys.is_empty();
-        if let Some(event) = self.gated.advance(held_note) {
-            self.handle_gated_event(pool, event, true);
-        }
-        self.performance.sequence = self.gated.outputs();
-    }
-
-    fn arp_advance(&mut self, pool: &mut VoicePool<PACKS>) {
-        if !self.arp.params().enabled || self.poly.is_active() {
-            return;
-        }
-        let prev_note = self.arp.current_note();
-        match self.arp.advance(1) {
-            Some(ArpEvent::Release(_)) => {
-                if let Some(prev) = prev_note {
-                    self.allocated
-                        .poly_note_off(pool.region_mut(self.region), prev);
-                }
-            }
-            Some(ArpEvent::Step(note)) => {
-                if let Some(prev) = prev_note {
-                    self.allocated
-                        .poly_note_off(pool.region_mut(self.region), prev);
-                }
-                self.allocated.poly_note_on(
-                    pool.region_mut(self.region),
-                    note,
-                    self.arp.current_velocity(),
-                    prev_note.filter(|_| self.glide.enabled),
-                    self.glide.enabled,
-                    true,
-                );
-            }
-            None => {}
-        }
-    }
-
+    #[cfg(any(test, not(feature = "render-phases")))]
     pub(crate) fn next(
         &mut self,
         pool: &mut VoicePool<PACKS>,
         ctx: &mut RenderContext<'_>,
     ) -> (f32, f32) {
-        if self.poly.is_active() {
-            self.poly_advance(pool);
-        } else {
-            if self.gated.is_active(!self.pressed_keys.is_empty()) {
-                self.gated_advance(pool);
-            }
-            self.arp_advance(pool);
-        }
+        self.advance_sequencers(pool);
         let mut left = 0.0f32;
         let mut right = 0.0f32;
         let mut effects = EffectModulation::default();

@@ -1,5 +1,4 @@
 use std::hint::black_box;
-use std::time::Instant;
 
 use synth_core::dsp::{FilterOversampling, FilterType, Waveform};
 use synth_prophet::rev2::{
@@ -9,13 +8,15 @@ use synth_prophet::rev2::{
 	Rev2Param, VoiceParam,
 };
 use noctum::bench::{
-	budget_ns, flush_stdout, measured_blocks, measure_profiled, measure_uninstrumented,
+	budget_ns, flush_stdout, init, measured_blocks, measure_profiled, measure_uninstrumented,
 	new_engine, output_buffer, period_frames, profiled_blocks, report_case, report_raw_case,
 	warm_up, warmup_blocks, BenchEngine, SAMPLE_RATE_HZ,
 };
 use noctum::profiling::AudioProfiler;
 
 fn main() {
+	// `bench-dsp [--threads N]`
+	init();
 	let period = period_frames();
 	let budget = budget_ns(period);
 	let warmup = warmup_blocks(period);
@@ -680,11 +681,7 @@ fn run_effect_transition_scenario(period: u32, budget: u32) {
 	warm_up(&mut engine, &mut output, warmup);
 	let mut raw = noctum::RawTiming::new(budget);
 	for block in 0..measured {
-		let started = Instant::now();
-		transition_effect(&mut engine, block);
-		engine.process_interleaved(&mut output, 2);
-		raw.observe(started.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32);
-		black_box(output[0]);
+		raw.render(&mut engine, &mut output, |engine| transition_effect(engine, block));
 	}
 	report_raw_case("effect-transition-control-stress", &raw, budget);
 	let mut profiler = AudioProfiler::new(budget);
@@ -734,11 +731,9 @@ fn run_control_burst_scenario(
 	warm_up(&mut engine, &mut output, warmup);
 	let mut raw = noctum::RawTiming::new(budget);
 	for block in 0..measured {
-		let started = Instant::now();
-		handle_control_burst(&mut engine, block, count, modulation_routes);
-		engine.process_interleaved(&mut output, 2);
-		raw.observe(started.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32);
-		black_box(output[0]);
+		raw.render(&mut engine, &mut output, |engine| {
+			handle_control_burst(engine, block, count, modulation_routes)
+		});
 	}
 	report_raw_case(name, &raw, budget);
 	let mut profiler = AudioProfiler::new(budget);

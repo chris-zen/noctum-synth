@@ -12,8 +12,10 @@ pub const PATCHES: u8 = 3;
 pub const NETWORK: u8 = 4;
 pub const SYSTEM: u8 = 5;
 
-/// The audio page's only item, whose options are [`OUTPUTS`].
+/// The audio page's output, whose options are [`OUTPUTS`].
 pub const OUTPUT: u8 = 0;
+/// The audio page's filter oversampling, whose options are [`OVERSAMPLING`].
+pub const FILTER_OVERSAMPLING: u8 = 1;
 /// The MIDI page's port, whose options are "Auto" and the ports there are.
 pub const PORT: u8 = 0;
 /// The MIDI page's channel, whose options are [`CHANNELS`].
@@ -43,17 +45,28 @@ pub const CHANNELS: [&str; 17] = [
 ];
 
 pub const SWITCH: [&str; 2] = ["Off", "On"];
+/// In the order of [`oversampling::CHOICES`](crate::oversampling::CHOICES).
+pub const OVERSAMPLING: [&str; 3] = ["Off", "x2", "x4"];
 
 pub static PAGES: [PageSpec; 6] = [
 	PageSpec {
 		title: "Audio",
-		items: &[ItemSpec {
-			label: "Output",
-			kind: ItemKind::Choice {
-				options: &OUTPUTS,
-				apply: Apply::OnApply,
+		items: &[
+			ItemSpec {
+				label: "Output",
+				kind: ItemKind::Choice {
+					options: &OUTPUTS,
+					apply: Apply::OnApply,
+				},
 			},
-		}],
+			ItemSpec {
+				label: "Oversampling",
+				kind: ItemKind::Choice {
+					options: &OVERSAMPLING,
+					apply: Apply::OnApply,
+				},
+			},
+		],
 	},
 	PageSpec {
 		title: "MIDI",

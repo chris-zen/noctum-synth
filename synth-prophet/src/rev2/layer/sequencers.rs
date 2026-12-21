@@ -1,0 +1,132 @@
+//! The layer's sequencers, one frame at a time: what they do at a frame, and
+//! that applied to the voice pool. Both renders use them: the per-sample render
+//! applies a frame's events at once, the phases plan a period ahead and apply
+//! each event when the voices reach its frame.
+//!
+//! [`LayerEngine::plan_frame`] takes no pool: the borrow checker is the proof
+//! that the three sequencer state machines (`poly`, `gated`, `arp`) read no
+//! voice state. Their inputs are their own state, the held keys and the
+//! patch, which only control messages change, and those are applied between
+//! periods. Applying an event ([`LayerEngine::apply_planned_event`]) changes
+//! only the pool and the voice bookkeeping (`allocated`), never the
+//! sequencers, so the plan for a frame does not depend on the events applied
+//! before it.
+
+use synth_core::arp::ArpEvent;
+
+use crate::rev2::{
+    layer::{LayerEngine, VoicePool},
+    sequencer::{gated::GatedEvent, poly::PolyEvent},
+};
+
+/// The most events one layer raises in a frame: the gated sequencer and the
+/// arpeggiator, or the polyphonic sequencer alone.
+pub(crate) const EVENTS_PER_FRAME: usize = 2;
+
+/// What a layer's sequencers do at one frame. The plan records it; the
+/// conductor applies it to the pool at that frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum LayerEvent {
+    Poly(PolyEvent),
+    /// A gated-sequencer gate that drives the envelopes (envelope gating was
+    /// on at that frame).
+    Gated(GatedEvent),
+    /// The arpeggiator releases `previous` and, with `next`, plays a note
+    /// with that velocity.
+    Arp {
+        previous: Option<u8>,
+        next: Option<(u8, f32)>,
+    },
+}
+
+impl<const PACKS: usize> LayerEngine<PACKS> {
+    /// Advances the sequencers by one frame, as the per-sample render does
+    /// before its voices, and reports the events of that frame. Updates
+    /// `performance.sequence`, the gated outputs the voices read this frame.
+    pub(crate) fn plan_frame(&mut self, mut emit: impl FnMut(LayerEvent)) {
+        if self.poly.is_active() {
+            if let Some(event) = self.poly.advance() {
+                emit(LayerEvent::Poly(event));
+            }
+            return;
+        }
+        let held_note = !self.pressed_keys.is_empty();
+        if self.gated.is_active(held_note) {
+            if let Some(event) = self.gated.advance(held_note)
+                && self.gated.envelope_gating()
+            {
+                emit(LayerEvent::Gated(event));
+            }
+            self.performance.sequence = self.gated.outputs();
+        }
+        if !self.arp.params().enabled {
+            return;
+        }
+        let previous = self.arp.current_note();
+        match self.arp.advance(1) {
+            Some(ArpEvent::Release(_)) if previous.is_some() => {
+                emit(LayerEvent::Arp {
+                    previous,
+                    next: None,
+                });
+            }
+            Some(ArpEvent::Step(note)) => emit(LayerEvent::Arp {
+                previous,
+                next: Some((note, self.arp.current_velocity())),
+            }),
+            _ => {}
+        }
+    }
+
+    /// Applies a planned event, as the per-sample render does at its frame.
+    pub(crate) fn apply_planned_event(&mut self, pool: &mut VoicePool<PACKS>, event: LayerEvent) {
+        match event {
+            LayerEvent::Poly(PolyEvent::Step(step)) => self.apply_poly_step(pool, step),
+            LayerEvent::Poly(PolyEvent::GateOff(release)) => {
+                self.release_sequence_lanes(pool, release);
+            }
+            LayerEvent::Gated(GatedEvent::Boundary { gate: true }) => {
+                self.rebuild_sounding_notes(pool);
+            }
+            LayerEvent::Gated(GatedEvent::Boundary { gate: false } | GatedEvent::GateOff) => {
+                self.release_gated_notes(pool);
+            }
+            LayerEvent::Arp { previous, next } => {
+                if let Some(previous) = previous {
+                    self.allocated
+                        .poly_note_off(pool.region_mut(self.region), previous);
+                }
+                if let Some((note, velocity)) = next {
+                    self.allocated.poly_note_on(
+                        pool.region_mut(self.region),
+                        note,
+                        velocity,
+                        previous.filter(|_| self.glide.enabled),
+                        self.glide.enabled,
+                        true,
+                    );
+                }
+            }
+        }
+    }
+
+    /// Advances the sequencers by one frame and applies their events at once:
+    /// the per-sample render's step before its voices.
+    #[cfg(any(test, not(feature = "render-phases")))]
+    #[inline(always)]
+    pub(crate) fn advance_sequencers(&mut self, pool: &mut VoicePool<PACKS>) {
+        let mut events = [None; EVENTS_PER_FRAME];
+        let mut count = 0;
+        self.plan_frame(|event| {
+            events[count] = Some(event);
+            count += 1;
+        });
+        // Most frames have no event.
+        if count == 0 {
+            return;
+        }
+        for event in events.into_iter().flatten() {
+            self.apply_planned_event(pool, event);
+        }
+    }
+}

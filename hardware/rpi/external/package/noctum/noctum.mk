@@ -68,6 +68,9 @@ define NOCTUM_INSTALL_TARGET_CMDS
 	$(INSTALL) -D -m 0755 \
 		$(NOCTUM_TARGET_DIR)/$(NOCTUM_RUST_TARGET)/release/bench-factory-banks \
 		$(TARGET_DIR)/usr/bin/bench-factory-banks
+	$(INSTALL) -D -m 0755 \
+		$(NOCTUM_TARGET_DIR)/$(NOCTUM_RUST_TARGET)/release/bench-torture \
+		$(TARGET_DIR)/usr/bin/bench-torture
 endef
 
 $(eval $(generic-package))
