@@ -21,6 +21,10 @@ pub enum Input {
     /// Start or stop the sequencer, from anywhere: a controller's transport
     /// button.
     Transport,
+    /// A shift key went down (`true`) or came up, for a controller that has
+    /// one. Holding the control encoder's push does the same for the value
+    /// encoders.
+    Shift(bool),
 }
 
 /// A turn of a value encoder.

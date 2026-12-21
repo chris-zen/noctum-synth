@@ -13,7 +13,7 @@
 //! | 45 | control encoder push | 127 down, 0 up |
 //! | 46 to 49 | value encoder 1 to 4 push | 127 down, 0 up |
 //! | 50 | sequencer start / stop | 127 down toggles, 0 up |
-//! | 51 | reserved | ignored |
+//! | 51 | shift | 127 down, 0 up |
 //!
 //! Relative values are two's complement, as a controller's "relative" mode
 //! sends them: 0 is no movement, 1 is one detent clockwise, 127 (−1) one
@@ -29,7 +29,9 @@ use synth_prophet_rev2_panel::ui::nav::Input;
 pub const FIRST_CC: u8 = 40;
 /// Starts or stops the sequencer, from any view.
 pub const TRANSPORT: u8 = 50;
-/// The last one, reserved or not.
+/// The shift key.
+pub const SHIFT: u8 = 51;
+/// The last one.
 pub const LAST_CC: u8 = 51;
 /// The control encoder's turn; the value encoders' follow it.
 pub const CONTROL_TURN: u8 = 40;
@@ -60,6 +62,7 @@ pub struct Remote {
 	control_down: bool,
 	value_down: [bool; VALUES],
 	transport_down: bool,
+	shift_down: bool,
 }
 
 impl Remote {
@@ -114,8 +117,13 @@ impl Remote {
 				}
 				self.transport_down = down;
 			}
-			// Reserved: the protocol's, so that the synth never sees it.
-			51 => {}
+			SHIFT => {
+				let down = value >= 64;
+				if down != self.shift_down {
+					self.shift_down = down;
+					emit(Input::Shift(down));
+				}
+			}
 			_ => return false,
 		}
 		true
@@ -137,6 +145,9 @@ impl Remote {
 	pub fn release_all(&mut self, mut emit: impl FnMut(Input)) {
 		self.holding_since = None;
 		self.transport_down = false;
+		if std::mem::take(&mut self.shift_down) {
+			emit(Input::Shift(false));
+		}
 		if std::mem::take(&mut self.control_down) {
 			emit(Input::Release);
 		}
@@ -233,10 +244,15 @@ mod tests {
 	}
 
 	#[test]
-	fn the_reserved_control_is_taken_and_does_nothing() {
+	fn shift_is_down_from_64_and_let_go_with_the_rest() {
 		let mut remote = Remote::default();
-		assert_eq!(send(&mut remote, 51, 127, Instant::now()), (true, vec![]));
-		assert_eq!(send(&mut remote, 51, 1, Instant::now()), (true, vec![]));
+		assert_eq!(inputs(&mut remote, 51, 127), [Input::Shift(true)]);
+		assert_eq!(inputs(&mut remote, 51, 127), []);
+		assert_eq!(inputs(&mut remote, 51, 0), [Input::Shift(false)]);
+		inputs(&mut remote, 51, 127);
+		let mut released = Vec::new();
+		remote.release_all(|input| released.push(input));
+		assert_eq!(released, [Input::Shift(false)]);
 	}
 
 	#[test]

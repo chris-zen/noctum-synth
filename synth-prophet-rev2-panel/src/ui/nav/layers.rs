@@ -75,6 +75,25 @@ impl LayerSetup {
         }
     }
 
+    /// Edits `side`, and says what the synth has to do.
+    pub(crate) fn edit(&mut self, side: LayerSide) -> Option<ControlMessage> {
+        (side != self.0.edit).then(|| {
+            self.0.edit = side;
+            ControlMessage::SetEditLayer(match side {
+                LayerSide::A => LayerId::A,
+                LayerSide::B => LayerId::B,
+            })
+        })
+    }
+
+    /// Edits the other layer.
+    pub(crate) fn toggle_edit(&mut self) -> Option<ControlMessage> {
+        self.edit(match self.0.edit {
+            LayerSide::A => LayerSide::B,
+            LayerSide::B => LayerSide::A,
+        })
+    }
+
     /// Whether both layers play at once, each with half the voices.
     pub(crate) fn shares_voices(&self) -> bool {
         self.0.mode != LayerMode::Normal

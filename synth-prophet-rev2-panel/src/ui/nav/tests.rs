@@ -1160,3 +1160,66 @@ fn switch_labels(nav: &Nav) -> std::vec::Vec<std::string::String> {
         .map(|t| t.label.into())
         .collect()
 }
+
+#[test]
+fn shift_and_a_control_click_edit_the_other_layer() {
+    let mut nav = Nav::new(Instrument {
+        voices: 16,
+        layers: 2,
+    });
+    let click = |nav: &mut Nav| {
+        nav.handle(Input::Press);
+        nav.handle(Input::Release);
+        nav.next_action()
+    };
+    let edits = |action: Option<Action>| match action {
+        Some(Action::Control(ControlMessage::SetEditLayer(layer))) => Some(layer),
+        _ => None,
+    };
+
+    nav.handle(Input::Shift(true));
+    assert_eq!(edits(click(&mut nav)), Some(LayerId::B));
+    assert_eq!(edits(click(&mut nav)), Some(LayerId::A));
+    nav.handle(Input::Shift(false));
+    assert!(click(&mut nav).is_none());
+
+    // Without a shift key: the control held, and the first value encoder.
+    nav.handle(Input::Press);
+    nav.handle(Input::ValueTurn(0, 1));
+    assert_eq!(edits(nav.next_action()), Some(LayerId::B));
+    nav.handle(Input::Release);
+    assert!(nav.next_action().is_none());
+}
+
+#[test]
+fn shift_or_a_held_control_and_a_value_push_jump_to_a_view() {
+    let mut nav = Nav::new(Instrument {
+        voices: 16,
+        layers: 2,
+    });
+    let push = |nav: &mut Nav, column| {
+        nav.handle(Input::ValuePress(column));
+        nav.handle(Input::ValueRelease(column));
+    };
+
+    nav.handle(Input::Shift(true));
+    for (column, view) in [
+        (0, ViewId::Patches),
+        (2, ViewId::Modulation),
+        (3, ViewId::Sequencer),
+        (1, ViewId::Parameters),
+    ] {
+        push(&mut nav, column);
+        assert_eq!(nav.view(), view);
+    }
+    nav.handle(Input::Shift(false));
+
+    // Held long enough for the menu, which the jump closes.
+    nav.handle(Input::Press);
+    nav.handle(Input::Hold);
+    push(&mut nav, 3);
+    nav.handle(Input::Release);
+    assert_eq!(nav.view(), ViewId::Sequencer);
+    assert!(!nav.menu_is_open());
+    assert!(nav.next_action().is_none());
+}

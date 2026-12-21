@@ -45,6 +45,7 @@ use crate::ui::{
     },
     views::{
         frame::{Frame, View},
+        layers::LayerSide,
         menu::Menu,
     },
     widgets::COLUMNS,
@@ -181,7 +182,17 @@ impl Default for Buffers<'_> {
 #[derive(Clone, Copy, Default)]
 struct Push {
     used: bool,
+    /// Went down with shift held.
+    shifted: bool,
 }
+
+/// The views shift and a push of value encoder 1 to 4 go to.
+const SHORTCUTS: [ViewId; COLUMNS] = [
+    ViewId::Patches,
+    ViewId::Parameters,
+    ViewId::Modulation,
+    ViewId::Sequencer,
+];
 
 pub struct Nav {
     instrument: Instrument,
@@ -189,6 +200,7 @@ pub struct Nav {
     /// The row under the cursor of the view menu, while it is open.
     menu: Option<usize>,
     control: Option<Push>,
+    shift: bool,
     value_pushes: [Option<Push>; COLUMNS],
     values: Values,
     playback: Playback,
@@ -210,6 +222,7 @@ impl Nav {
             view: ViewId::default(),
             menu: None,
             control: None,
+            shift: false,
             value_pushes: [None; COLUMNS],
             values: Values::new(),
             playback: Playback::default(),
@@ -378,6 +391,11 @@ impl Nav {
     /// A push acts when the encoder comes up, and only if it was not turned
     /// meanwhile.
     pub fn handle(&mut self, input: Input) -> bool {
+        // Shift alone does nothing, so it does not answer a dialog either.
+        if let Input::Shift(down) = input {
+            self.shift = down;
+            return false;
+        }
         if self.view == ViewId::Patches && self.menu.is_none() && self.patches.is_confirming() {
             return self.answer(input);
         }
@@ -388,11 +406,23 @@ impl Nav {
         match input {
             Input::Turn(detents) => self.turn(detents),
             Input::Press => {
-                self.control = Some(Push::default());
+                self.control = Some(Push {
+                    used: false,
+                    shifted: self.shift,
+                });
                 false
             }
             Input::Release => match self.control.take() {
-                Some(Push { used: false }) => self.click(),
+                Some(Push {
+                    used: false,
+                    shifted,
+                }) => {
+                    if shifted && self.menu.is_none() {
+                        self.toggle_layer()
+                    } else {
+                        self.click()
+                    }
+                }
                 _ => false,
             },
             Input::Hold => match &mut self.control {
@@ -403,12 +433,15 @@ impl Nav {
                 }
                 _ => false,
             },
+            // Taken above.
+            Input::Shift(_) => false,
             Input::Transport => {
                 self.toggle_transport();
                 true
             }
             Input::ValueTurn(column, detents) => self.turn_value(column, detents, 1),
             Input::ValueSpin(column, detents, gain) => self.turn_value(column, detents, gain),
+            Input::ValuePress(column) if self.is_shifted() => self.jump(column),
             Input::ValuePress(column) => {
                 if let Some(push) = self.value_pushes.get_mut(column) {
                     *push = Some(Push::default());
@@ -417,11 +450,49 @@ impl Nav {
             }
             Input::ValueRelease(column) => {
                 match self.value_pushes.get_mut(column).and_then(Option::take) {
-                    Some(Push { used: false }) => self.push_value(column),
+                    Some(Push { used: false, .. }) => self.push_value(column),
                     _ => false,
                 }
             }
         }
+    }
+
+    /// Whether the value encoders do their shifted actions.
+    fn is_shifted(&self) -> bool {
+        self.shift || self.control.is_some()
+    }
+
+    /// The control push was part of a chord: it neither clicks nor holds.
+    fn use_control(&mut self) {
+        if let Some(push) = &mut self.control {
+            push.used = true;
+        }
+    }
+
+    /// Goes to the view of value encoder `column`, closing the menu.
+    fn jump(&mut self, column: usize) -> bool {
+        self.use_control();
+        let Some(&view) = SHORTCUTS.get(column) else {
+            return false;
+        };
+        self.view = view;
+        self.menu = None;
+        true
+    }
+
+    fn toggle_layer(&mut self) -> bool {
+        if self.instrument.layers < 2 {
+            return false;
+        }
+        if let Some(command) = self.layers.toggle_edit() {
+            self.act(Action::Control(command));
+        }
+        true
+    }
+
+    /// The layer the encoders change, where there is more than one.
+    pub fn edit_layer(&self) -> Option<LayerSide> {
+        (self.instrument.layers > 1).then(|| self.layers.view().edit)
     }
 
     pub fn view(&self) -> ViewId {
@@ -579,6 +650,19 @@ impl Nav {
             gain,
             fine,
         };
+        // Shifted, the first value encoder picks the layer: left A, right B.
+        if column == 0 && self.instrument.layers > 1 && self.is_shifted() {
+            self.use_control();
+            let side = if detents > 0 {
+                LayerSide::B
+            } else {
+                LayerSide::A
+            };
+            if let Some(command) = self.layers.edit(side) {
+                self.act(Action::Control(command));
+            }
+            return true;
+        }
         if self.menu.is_some() {
             return false;
         }

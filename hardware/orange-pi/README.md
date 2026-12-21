@@ -246,7 +246,7 @@ It is on by default.
 | 45 | Control encoder push | 127 down, 0 up |
 | 46 to 49 | Value encoder 1 to 4 push | 127 down, 0 up |
 | 50 | Sequencer start / stop, from any view | 127 down toggles, 0 up |
-| 51 | Reserved | ignored |
+| 51 | Shift | 127 down, 0 up |
 
 - Relative values are two's complement: 1 is one detent clockwise, 127 one
   anticlockwise, 2 and 126 two, 0 no movement. Set the controller's encoders to
@@ -261,6 +261,18 @@ It is on by default.
   the Remote tab the Mini reads both.
 
 The protocol is in `hardware/rpi/firmware/src/remote.rs`.
+
+### Shortcuts
+
+| Gesture | Does |
+| --- | --- |
+| Shift + control click | Edit the other layer (A or B) |
+| Shift + value encoder 1 turn | Edit layer A (left) or B (right) |
+| Shift + value push 1 / 2 / 3 / 4 | Go to Patches / Parameters / Mod Matrix / Sequencer |
+
+The encoders have no shift key: holding the control push does the same for the
+value encoders (not for the control click). The status bar shows the edited
+layer, `A` or `B`, next to the title.
 
 ## Front panel
 

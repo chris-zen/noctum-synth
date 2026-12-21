@@ -7,7 +7,7 @@ use crate::ui::{
     mirror::PatchMirror,
     nav::{Action, Buffers, Input, Instrument, Nav},
     status::{StatusReader, UiStatus},
-    views::{frame::Frame, status_bar::StatusBar},
+    views::{frame::Frame, layers::LayerSide, status_bar::StatusBar},
 };
 
 /// How often [`Panel::tick`] expects to be called. The status bar's meters and
@@ -118,7 +118,11 @@ impl Panel {
 
     /// One refresh period has passed. Gives the status bar if it changed.
     pub fn tick(&mut self, status: &UiStatus) -> Option<StatusBar> {
-        let bar = self.reader.read(status);
+        let mut bar = self.reader.read(status);
+        bar.layer = self.nav.edit_layer().map(|layer| match layer {
+            LayerSide::A => 'A',
+            LayerSide::B => 'B',
+        });
         if self.shown == Some(bar) {
             return None;
         }

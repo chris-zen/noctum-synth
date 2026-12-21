@@ -12,7 +12,7 @@ use u8g2_fonts::{
     types::{FontColor, HorizontalAlignment, VerticalPosition},
 };
 
-use crate::ui::SCREEN_WIDTH;
+use crate::ui::{SCREEN_WIDTH, draw::theme::ACCENT};
 
 pub const STATUS_BAR_HEIGHT: u32 = 20;
 /// Segments of each level meter, 3 dB apiece up to full scale.
@@ -28,7 +28,11 @@ const OVER: Rgb565 = Rgb565::new(31, 12, 4);
 
 const TEXT_CENTER_Y: i32 = STATUS_BAR_HEIGHT as i32 / 2;
 const TITLE_X: i32 = 6;
-const METER_X: i32 = 72;
+/// Where the edited layer's letter goes, clear of the meters; further right
+/// after a title that reaches it.
+const LAYER_X: i32 = 60;
+const LAYER_GAP: i32 = 3;
+const METER_X: i32 = 78;
 const METER_TOPS: [i32; 2] = [3, 11];
 const SEGMENT: Size = Size::new(3, 6);
 const SEGMENT_PITCH: i32 = 4;
@@ -82,6 +86,8 @@ pub enum MidiLink {
 pub struct StatusBar {
     /// The instrument's name, on the left.
     pub title: &'static str,
+    /// The layer being edited, `A` or `B`, on a synth with two.
+    pub layer: Option<char>,
     /// Lit segments of the left and right output meters.
     pub levels: [u8; 2],
     /// The share of the audio block's time that rendering takes, in percent.
@@ -130,6 +136,16 @@ impl StatusBar {
 
         let large = FontRenderer::new::<fonts::u8g2_font_helvB10_tr>();
         let small = FontRenderer::new::<fonts::u8g2_font_helvB08_tr>();
+        // An error leaves the letter at the left, where the title would be.
+        let title_width = large
+            .get_rendered_dimensions(
+                format_args!("{}", self.title),
+                Point::zero(),
+                VerticalPosition::Center,
+            )
+            .ok()
+            .and_then(|size| size.bounding_box)
+            .map_or(0, |area| area.size.width as i32);
         let mut text = |font: &FontRenderer, content: core::fmt::Arguments, x, align, color| {
             // The fonts hold every character written here, so the only error
             // is the target's own, which the next shape reports.
@@ -151,6 +167,10 @@ impl StatusBar {
             Left,
             load_color,
         );
+        if let Some(layer) = self.layer {
+            let x = LAYER_X.max(TITLE_X + title_width + LAYER_GAP);
+            text(&small, format_args!("{layer}"), x, Left, ACCENT);
+        }
         let voices_color = if self.voices > 0 { TITLE } else { LABEL };
         text(
             &large,
@@ -418,9 +438,8 @@ mod tests {
             voice_capacity: 4,
             ..StatusBar::default()
         });
-        let at = |n: usize| {
-            small.pixels[GRID_TOP as usize][GRID_X as usize + n * GRID_PITCH as usize]
-        };
+        let at =
+            |n: usize| small.pixels[GRID_TOP as usize][GRID_X as usize + n * GRID_PITCH as usize];
         assert_eq!((at(0), at(1), at(3)), (OFF, ON, OFF));
         assert_eq!(at(4), small.pixels[0][0]);
     }
@@ -430,6 +449,8 @@ mod tests {
         let title_only = |title| {
             draw(StatusBar {
                 title,
+                // The layer's letter follows the title, where there is one.
+                layer: (!title.is_empty()).then_some('B'),
                 ..StatusBar::default()
             })
         };
@@ -437,13 +458,14 @@ mod tests {
         let title_end = (0..WIDTH)
             .rev()
             .find(|&x| (0..HEIGHT).any(|y| blank.pixels[y][x] != titled.pixels[y][x]));
-        assert!(title_end.unwrap() < METER_X as usize);
+        assert!(title_end.unwrap() + 1 < METER_X as usize);
     }
 
     #[test]
     fn widest_content_stays_inside_the_bar() {
         let bar = draw(StatusBar {
             title: "Micro 16",
+            layer: Some('B'),
             levels: [METER_SEGMENTS; 2],
             load: u8::MAX,
             audio: true,

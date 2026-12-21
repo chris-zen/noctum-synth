@@ -279,6 +279,8 @@ impl StatusReader {
         }
         StatusBar {
             title: self.title,
+            // The panel knows the layer.
+            layer: None,
             levels: self.levels,
             load: self.load,
             audio: status.audio_streaming.load(Ordering::Relaxed),
