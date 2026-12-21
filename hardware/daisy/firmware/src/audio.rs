@@ -172,7 +172,7 @@ pub async fn run_task(
         // its own, and fades back in.
         let action = patch_transition.begin_block();
         if let Some(patch) = action.patch {
-            engine.apply_patch_owned(patch);
+            engine.change_program(patch);
             feed.program_changed();
             emit_playback_status(engine);
             adaptive_control_budget.reset();

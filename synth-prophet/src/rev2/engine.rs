@@ -193,6 +193,11 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     rate_adapter: RateAdapter,
     control_clock: ControlClock,
     has_rendered_audio: bool,
+    /// The transport was last started rather than stopped, whether or not the
+    /// program that plays has a sequence to run.
+    sequencer_wanted: bool,
+    /// A program change whose sequencer is still to be taken back to step 1.
+    sequencer_restart: bool,
     sequencer_feedback: heapless::Deque<SequencerFeedback, 32>,
     sequencer_feedback_lost: bool,
     source_engine: SourceEngineKind,
@@ -385,6 +390,8 @@ where
             addr_of_mut!((*this).rate_adapter).write(RateAdapter::default());
             addr_of_mut!((*this).control_clock).write(ControlClock::every_sample());
             addr_of_mut!((*this).has_rendered_audio).write(false);
+            addr_of_mut!((*this).sequencer_wanted).write(false);
+            addr_of_mut!((*this).sequencer_restart).write(false);
             addr_of_mut!((*this).sequencer_feedback).write(heapless::Deque::new());
             addr_of_mut!((*this).sequencer_feedback_lost).write(false);
             addr_of_mut!((*this).source_engine).write(SourceEngineKind::default_engine());
@@ -423,6 +430,8 @@ where
             rate_adapter: _,
             control_clock: _,
             has_rendered_audio: _,
+            sequencer_wanted: _,
+            sequencer_restart: _,
             sequencer_feedback: _,
             sequencer_feedback_lost: _,
             source_engine: _,
@@ -529,6 +538,7 @@ where
                 }
             }
             ControlMessage::SetSequencerTransport { target, command } => {
+                self.sequencer_wanted = command != SequencerTransportCommand::Stop;
                 let layer_id = self.resolve_target(target);
                 if let Some(index) = self.active_layer_index(layer_id) {
                     self.layers[index].handle_control(
@@ -720,6 +730,37 @@ where
         self.transition.request();
     }
 
+    /// Takes another program while playing: a started sequencer carries on,
+    /// from the first step, on every layer that plays. Programs without a
+    /// sequence to run are passed over, and the next one that has it runs.
+    pub fn change_program(&mut self, patch: Patch) {
+        self.sequencer_restart = true;
+        self.apply_patch_owned(patch);
+        // A change of layers is applied later, by `configure_topology`.
+        if self.transition.is_idle() {
+            self.restart_sequencer();
+        }
+    }
+
+    fn restart_sequencer(&mut self) {
+        if !core::mem::take(&mut self.sequencer_restart) {
+            return;
+        }
+        let wanted = self.sequencer_wanted;
+        self.for_each_active_layer(|layer, pool| {
+            layer.rewind_gated_sequencer();
+            if wanted {
+                layer.handle_control(
+                    pool,
+                    ControlMessage::SetSequencerTransport {
+                        target: LayerTarget::Edit,
+                        command: SequencerTransportCommand::Start,
+                    },
+                );
+            }
+        });
+    }
+
     /// Updates the edit layer's local tempo.
     ///
     /// In slave modes this updates the editable fallback without displacing an
@@ -764,6 +805,13 @@ where
             self.for_each_active_layer(|layer, _| layer.midi_clock_tick());
         }
         if self.midi_clock.mode().receives_start_stop() {
+            match event {
+                MidiRealtimeEvent::Start | MidiRealtimeEvent::Continue => {
+                    self.sequencer_wanted = true;
+                }
+                MidiRealtimeEvent::Stop => self.sequencer_wanted = false,
+                MidiRealtimeEvent::TimingClock { .. } => {}
+            }
             match event {
                 MidiRealtimeEvent::Start => self.for_each_active_layer(|layer, pool| {
                     layer.handle_control(
@@ -1118,6 +1166,7 @@ where
         self.apply_effective_tempos();
         let oversampling = self.filter_oversampling;
         self.for_each_active_layer(|layer, pool| layer.set_filter_oversampling(pool, oversampling));
+        self.restart_sequencer();
         let filter_type = self.filter_type;
         self.for_each_active_layer(|layer, pool| layer.set_filter_type(pool, filter_type));
         let two_pole_self_oscillation = self.two_pole_self_oscillation;
@@ -2744,6 +2793,62 @@ mod tests {
             engine.midi_clock_status().transport,
             MidiTransportState::Stopped
         );
+    }
+
+    #[test]
+    fn a_program_change_keeps_the_sequencer_playing_from_the_first_step() {
+        let mut poly = Patch::default();
+        poly.layer_a.sequence.sequencer_type = SequencerType::Polyphonic;
+        let mut gated = Patch::default();
+        gated.layer_a.sequence.sequencer_type = SequencerType::Gated;
+        let mut stacked = poly.clone();
+        stacked.mode = LayerMode::Stack;
+        stacked.layer_b = stacked.layer_a.clone();
+
+        let mut engine =
+            SynthEngineWithMemory::<[f32; 64], { VOICE_PACKS }, 2>::new_with_effects_memory(
+                48_000.0, [0.0; 64],
+            )
+            .unwrap();
+        let mut audio = [0.0; 4096];
+        engine.change_program(poly.clone());
+        engine.process_interleaved(&mut audio, 2);
+        assert!(!engine.sequencer_running(LayerId::A), "never started");
+        engine.handle_control(ControlMessage::SetSequencerTransport {
+            target: LayerTarget::Edit,
+            command: crate::rev2::sequencer::model::SequencerTransportCommand::Start,
+        });
+
+        engine.change_program(gated);
+        engine.process_interleaved(&mut audio, 2);
+        assert!(!engine.sequencer_running(LayerId::A));
+
+        // A change of layers is applied some blocks later.
+        engine.change_program(stacked);
+        for _ in 0..16 {
+            engine.process_interleaved(&mut audio, 2);
+        }
+        assert!(engine.sequencer_running(LayerId::A));
+        assert!(engine.sequencer_running(LayerId::B));
+
+        // Well into the sequence, the next program starts it again.
+        for _ in 0..16 {
+            engine.process_interleaved(&mut audio, 2);
+        }
+        assert_ne!(engine.sequencer_active_step(LayerId::A), Some(0));
+        engine.change_program(engine.patch().clone());
+        engine.process_interleaved(&mut audio[..128], 2);
+        assert_eq!(engine.sequencer_active_step(LayerId::A), Some(0));
+
+        engine.handle_control(ControlMessage::SetSequencerTransport {
+            target: LayerTarget::Edit,
+            command: crate::rev2::sequencer::model::SequencerTransportCommand::Stop,
+        });
+        engine.change_program(poly);
+        for _ in 0..16 {
+            engine.process_interleaved(&mut audio, 2);
+        }
+        assert!(!engine.sequencer_running(LayerId::A));
     }
 
     #[test]

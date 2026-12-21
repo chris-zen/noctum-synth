@@ -142,6 +142,12 @@ impl GatedSequencer {
         }
     }
 
+    /// Takes every track back to its first step.
+    pub(crate) fn rewind(&mut self) {
+        self.positions = [0; 4];
+        self.last_steps = [None; 4];
+    }
+
     pub(crate) fn apply_update(&mut self, update: SequenceUpdate) {
         match update {
             SequenceUpdate::Type(value) => {

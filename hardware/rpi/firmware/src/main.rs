@@ -501,7 +501,7 @@ fn run_audio_loop(
 					}
 				}
 				AudioCommand::Patch(patch) => {
-					engine.apply_patch_owned(*patch);
+					engine.change_program(*patch);
 					feed.program_changed();
 					// It came from MIDI, not from a stored program.
 					UI.clear_program();
@@ -512,7 +512,7 @@ fn run_audio_loop(
 					program,
 					patch,
 				} => {
-					engine.apply_patch_owned(*patch);
+					engine.change_program(*patch);
 					feed.program_changed();
 					UI.set_program(bank, program);
 					unkept = true;

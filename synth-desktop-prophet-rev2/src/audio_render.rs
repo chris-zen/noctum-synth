@@ -135,7 +135,7 @@ impl Renderer {
         let mut pending_filter_type = None;
 
         self.engine_audio.control.drain(|command| match command {
-            AudioCommand::Program(patch) => self.engine.apply_patch_owned(patch),
+            AudioCommand::Program(patch) => self.engine.change_program(patch),
             AudioCommand::Control(ControlMessage::SetFilterOversampling(oversampling)) => {
                 pending_oversampling = Some(oversampling);
             }

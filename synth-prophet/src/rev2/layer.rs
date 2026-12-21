@@ -356,6 +356,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.update_poly_routing_transition(pool, was_poly_active);
     }
 
+    pub(crate) fn rewind_gated_sequencer(&mut self) {
+        self.gated.rewind();
+    }
+
     pub(crate) fn assign_region(&mut self, region: VoiceRegion) {
         self.region = region;
     }
