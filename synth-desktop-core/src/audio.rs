@@ -890,14 +890,7 @@ fn choose_output_config(
                         && config.contains_rate(rate)
                         && has_pair(config.channels())
                 })
-                .min_by_key(|config| {
-                    // Prefer stereo, then the smallest channel count that supports the rate.
-                    if config.channels() == 2 {
-                        0
-                    } else {
-                        config.channels()
-                    }
-                })
+                .min_by_key(|config| channel_preference(config.channels()))
                 .map(|config| config.with_sample_rate(rate))
         });
         // A device may *advertise* a rate (via `supported_output_configs`) yet
@@ -920,31 +913,42 @@ fn choose_output_config(
         }
     }
 
-    let default_rate = default.sample_rate();
-    let stereo_f32 = device.supported_output_configs().ok().and_then(|configs| {
-        configs
-            .filter(|config| {
-                config.sample_format() == SampleFormat::F32 && has_pair(config.channels())
-            })
-            .min_by_key(|config| {
-                if config.channels() == 2 {
-                    0
-                } else {
-                    config.channels()
-                }
-            })
-            .map(|config| {
-                if config.contains_rate(default_rate) {
-                    config.with_sample_rate(default_rate)
-                } else {
-                    let clamped =
-                        default_rate.clamp(config.min_sample_rate(), config.max_sample_rate());
-                    config.with_sample_rate(clamped)
-                }
-            })
-    });
+    let at_default_rate = device
+        .supported_output_configs()
+        .ok()
+        .and_then(|configs| config_nearest_rate(configs, default.sample_rate(), pair));
 
-    stereo_f32.or_else(|| has_pair(default.channels()).then_some(default))
+    at_default_rate.or_else(|| has_pair(default.channels()).then_some(default))
+}
+
+/// Picks the F32 config with the channels of stereo pair `pair` that runs
+/// closest to `rate`, at exactly `rate` when any config contains it. Devices may
+/// list one config per discrete rate, so the rate matters before the channels.
+fn config_nearest_rate(
+    configs: impl Iterator<Item = SupportedStreamConfigRange>,
+    rate: u32,
+    pair: u16,
+) -> Option<SupportedStreamConfig> {
+    configs
+        .filter(|config| {
+            config.sample_format() == SampleFormat::F32
+                && channel_pair(pair, usize::from(config.channels())).is_some()
+        })
+        .map(|config| {
+            let nearest = rate.clamp(config.min_sample_rate(), config.max_sample_rate());
+            config.with_sample_rate(nearest)
+        })
+        .min_by_key(|config| {
+            (
+                config.sample_rate().abs_diff(rate),
+                channel_preference(config.channels()),
+            )
+        })
+}
+
+/// Sort key that prefers stereo, then the smallest channel count.
+fn channel_preference(channels: u16) -> u16 {
+    if channels == 2 { 0 } else { channels }
 }
 
 /// Attempts to build (and immediately drop) a no-op output stream to confirm
@@ -1437,8 +1441,9 @@ pub fn consume_input_frame(
 mod tests {
     use super::{
         InputCapture, MAX_AUDIO_BUF, capture_analysis_chunks, capture_synth_block, channel_pair,
-        channel_pair_count, channel_pair_label, consume_input, route_output,
+        channel_pair_count, channel_pair_label, config_nearest_rate, consume_input, route_output,
     };
+    use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
     use rtrb::RingBuffer;
     use std::time::Instant;
 
@@ -1673,6 +1678,60 @@ mod tests {
         );
         assert_eq!(blocks[1].output_left[0], MAX_AUDIO_BUF as f32);
         assert_eq!(blocks[1].output_right[1], -((MAX_AUDIO_BUF + 1) as f32));
+    }
+
+    #[test]
+    fn default_rate_wins_over_the_first_discrete_rate() {
+        let configs = [8_000, 16_000, 44_100, 48_000, 96_000].map(|rate| f32_range(2, rate, rate));
+
+        assert_eq!(nearest(&configs, 48_000), Some((2, 48_000)));
+    }
+
+    #[test]
+    fn default_rate_is_used_within_a_continuous_range() {
+        let configs = [f32_range(2, 8_000, 192_000)];
+
+        assert_eq!(nearest(&configs, 48_000), Some((2, 48_000)));
+    }
+
+    #[test]
+    fn nearest_rate_is_used_when_no_config_contains_the_default() {
+        let discrete = [8_000, 44_100, 96_000].map(|rate| f32_range(2, rate, rate));
+
+        assert_eq!(nearest(&discrete, 48_000), Some((2, 44_100)));
+        assert_eq!(
+            nearest(&[f32_range(2, 8_000, 32_000)], 48_000),
+            Some((2, 32_000))
+        );
+    }
+
+    #[test]
+    fn default_rate_comes_before_stereo_then_fewest_channels() {
+        let stereo_elsewhere = [
+            f32_range(2, 8_000, 8_000),
+            f32_range(8, 48_000, 48_000),
+            f32_range(4, 48_000, 48_000),
+        ];
+        let stereo_at_default = [f32_range(1, 48_000, 48_000), f32_range(2, 48_000, 48_000)];
+
+        assert_eq!(nearest(&stereo_elsewhere, 48_000), Some((4, 48_000)));
+        assert_eq!(nearest(&stereo_at_default, 48_000), Some((2, 48_000)));
+    }
+
+    /// The channels and rate chosen for the first stereo pair.
+    fn nearest(configs: &[SupportedStreamConfigRange], rate: u32) -> Option<(u16, u32)> {
+        config_nearest_rate(configs.iter().copied(), rate, 0)
+            .map(|config| (config.channels(), config.sample_rate()))
+    }
+
+    fn f32_range(channels: u16, min_rate: u32, max_rate: u32) -> SupportedStreamConfigRange {
+        SupportedStreamConfigRange::new(
+            channels,
+            min_rate,
+            max_rate,
+            SupportedBufferSize::Unknown,
+            SampleFormat::F32,
+        )
     }
 
     fn captured(data: &[f32], in_channels: usize, pair: u16, out_channels: usize) -> Vec<f32> {
