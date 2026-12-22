@@ -113,9 +113,17 @@ impl WideF32 {
         self.0.any()
     }
 
+    /// Sums each group of four lanes, then the groups.
+    ///
+    /// `wide` adds the lanes of an `f32x8` in another order on x86 with AVX,
+    /// which rounds differently; a fixed order gives the same bits everywhere.
     #[inline]
     pub fn reduce_add(self) -> f32 {
-        self.0.reduce_add()
+        let lanes = self.to_array();
+        lanes
+            .chunks_exact(4)
+            .map(|group| group.iter().sum::<f32>())
+            .sum()
     }
 
     #[inline]
@@ -565,6 +573,18 @@ mod tests {
         let expected = count * (count + 1.0) / 2.0;
         assert!((v.reduce_add() - expected).abs() < 0.001);
         assert!((v.reduce_mean() - expected / count).abs() < 0.001);
+    }
+
+    /// The lanes round differently in another order, so this fixes the bits.
+    #[cfg(feature = "wide-8")]
+    #[test]
+    fn reduce_add_sums_groups_of_four_in_order() {
+        let v = WideF32::new([1.0e8, 1.0, 1.0, 1.0, -1.0e8, 3.0, 3.0, 3.0]);
+        let low = ((1.0e8_f32 + 1.0) + 1.0) + 1.0;
+        let high = ((-1.0e8_f32 + 3.0) + 3.0) + 3.0;
+        let pairs_first = (((1.0e8_f32 - 1.0e8) + 4.0) + 4.0) + 4.0;
+        assert_ne!(low + high, pairs_first);
+        assert_eq!(v.reduce_add(), low + high);
     }
 
     #[test]

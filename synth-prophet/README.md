@@ -96,9 +96,11 @@ phases and the Daisy shapes one sample at a time, as their builds do.
 (`rev2::stress`) in every layer mode at each filter oversampling value, and the
 sequencers, against checksums in
 [`tests/fixtures/render_golden/`](tests/fixtures/render_golden), one file per
-build shape and CPU architecture. A change to how the engine renders must keep
-them; a change to what it sounds like re-blesses them, from an engine known to
-be right:
+build shape. They hold on every host, because the engine takes its maths from
+`synth_core::math` and not from the operating system; on x86, build with
+`RUSTFLAGS="-C target-feature=+fma"` to round like 64-bit ARM. A change to how
+the engine renders must keep them; a change to what it sounds like re-blesses
+them, from an engine known to be right:
 
 ```bash
 NOCTUM_BLESS_RENDER_GOLDEN=1 RUST_MIN_STACK=16777216 cargo test -p synth-prophet --test render_golden

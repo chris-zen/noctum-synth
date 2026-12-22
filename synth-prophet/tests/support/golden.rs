@@ -5,6 +5,11 @@
 //! one `name hash` line per case. Run with `NOCTUM_BLESS_RENDER_GOLDEN=1` to
 //! write it from the engine as it is; do that only on an engine whose output
 //! is known to be right, then refactor against the file.
+//!
+//! The checksums hold on every host: the engine and these tests take their
+//! maths from `synth_core::math` and `libm`, never from the operating system.
+//! x86 needs `RUSTFLAGS="-C target-feature=+fma"`, as CI sets, to round like
+//! 64-bit ARM.
 
 use std::{
     fmt::Write as _,
@@ -160,12 +165,7 @@ fn golden_path(group: &str) -> PathBuf {
         .filter(|(_, enabled)| *enabled)
         .map(|(name, _)| *name)
         .collect();
-    let file = format!(
-        "{group}--{}--{}-{}.txt",
-        shape.join("+"),
-        std::env::consts::ARCH,
-        std::env::consts::OS
-    );
+    let file = format!("{group}--{}.txt", shape.join("+"));
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/render_golden")
         .join(file)
