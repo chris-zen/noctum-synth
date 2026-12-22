@@ -7,12 +7,13 @@ use embedded_graphics::{
     prelude::*,
     primitives::{Line, PrimitiveStyle, Rectangle, Triangle},
 };
+use synth_prophet::rev2::master_volume_from_step;
 use u8g2_fonts::{
     FontRenderer, fonts,
     types::{FontColor, HorizontalAlignment, VerticalPosition},
 };
 
-use crate::ui::{SCREEN_WIDTH, draw::theme::ACCENT};
+use crate::ui::{SCREEN_WIDTH, draw::theme::ACCENT, nav::format};
 
 pub const STATUS_BAR_HEIGHT: u32 = 20;
 /// Segments of each level meter, 3 dB apiece up to full scale.
@@ -101,6 +102,9 @@ pub struct StatusBar {
     /// Which voice slots sound, one bit each: bit `n` is slot `n`.
     pub voice_mask: u32,
     pub voice_capacity: u8,
+    /// The Master Volume step, when it is so low that the synth may seem
+    /// broken. It takes the place of the meters.
+    pub quiet_volume: Option<u8>,
 }
 
 impl StatusBar {
@@ -130,8 +134,10 @@ impl StatusBar {
         midi_icon(target, MIDI_X, midi)?;
         play_icon(target, PLAY_X, self.playing)?;
         self.voice_grid(target)?;
-        for (level, top) in self.levels.into_iter().zip(METER_TOPS) {
-            meter(target, level, top)?;
+        if self.quiet_volume.is_none() {
+            for (level, top) in self.levels.into_iter().zip(METER_TOPS) {
+                meter(target, level, top)?;
+            }
         }
 
         let large = FontRenderer::new::<fonts::u8g2_font_helvB10_tr>();
@@ -159,6 +165,17 @@ impl StatusBar {
             );
         };
         use HorizontalAlignment::Left;
+        if let Some(step) = self.quiet_volume {
+            let mut volume = format::Text::new();
+            format::volume(&mut volume, master_volume_from_step(step));
+            text(
+                &small,
+                format_args!("Vol {volume}"),
+                METER_X,
+                Left,
+                ACTIVITY,
+            );
+        }
         text(&large, format_args!("{}", self.title), TITLE_X, Left, TITLE);
         text(
             &small,
@@ -474,8 +491,32 @@ mod tests {
             voices: 16,
             voice_mask: u32::MAX,
             voice_capacity: 16,
+            quiet_volume: None,
         });
         assert_eq!(bar.outside, 0);
+    }
+
+    #[test]
+    fn a_quiet_volume_takes_the_place_of_the_meters() {
+        let full = draw(StatusBar::default());
+        // Silence and the longest number, both clear of the play icon.
+        for step in [0, 1] {
+            let quiet = draw(StatusBar {
+                quiet_volume: Some(step),
+                ..StatusBar::default()
+            });
+            let changed = |x: usize| (0..HEIGHT).any(|y| full.pixels[y][x] != quiet.pixels[y][x]);
+            let columns = (0..WIDTH).filter(|&x| changed(x));
+            assert!(columns.clone().next().is_some());
+            assert!(columns.max().unwrap() < PLAY_X as usize);
+            assert!(
+                quiet
+                    .pixels
+                    .iter()
+                    .flatten()
+                    .any(|&pixel| pixel == ACTIVITY)
+            );
+        }
     }
 
     #[test]

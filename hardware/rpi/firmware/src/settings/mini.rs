@@ -9,6 +9,7 @@ use std::{
 };
 
 use synth_core::dsp::FilterOversampling;
+use synth_prophet::rev2::{MASTER_VOLUME_STEPS, master_volume_step};
 use synth_prophet_rev2_panel::{Panel, ui::settings::SettingChange};
 
 use crate::{
@@ -28,6 +29,9 @@ use crate::{
 
 /// How often what the pages show is looked at again.
 const REFRESH: Duration = Duration::from_secs(1);
+/// How long the Master Volume has to rest before it is kept, so that a sweep of
+/// a controller does not write the card at every step.
+const VOLUME_SETTLE: Duration = Duration::from_secs(1);
 
 /// What the system page can ask of the board: only a restart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,6 +80,8 @@ pub struct Mini {
 	setup_reply: Arc<Mutex<Option<Option<Setup>>>>,
 	setup: Option<Setup>,
 	next_refresh: Instant,
+	/// A Master Volume step not yet kept, and since when it has held.
+	unkept_volume: Option<(u8, Instant)>,
 }
 
 /// What the panel was last told, so that only changes are sent: telling it again
@@ -157,12 +163,42 @@ impl Mini {
 			setup_reply,
 			setup: None,
 			next_refresh: Instant::now(),
+			unkept_volume: None,
 		}
 	}
 
 	/// The output the player chose last time.
 	pub fn stored_output(&self) -> Option<AudioOutput> {
 		self.stored.audio_output
+	}
+
+	/// The Master Volume step the player left.
+	pub fn stored_volume(&self) -> Option<u8> {
+		self.stored.master_volume
+	}
+
+	/// Keeps the Master Volume `gain` once it has rested a moment. Called often.
+	pub fn keep_volume(&mut self, gain: f32, now: Instant) {
+		let step = master_volume_step(gain);
+		if step == self.stored.master_volume.unwrap_or(MASTER_VOLUME_STEPS) {
+			self.unkept_volume = None;
+			return;
+		}
+		match self.unkept_volume {
+			Some((held, since)) if held == step => {
+				if now.duration_since(since) >= VOLUME_SETTLE {
+					self.save_volume();
+				}
+			}
+			_ => self.unkept_volume = Some((step, now)),
+		}
+	}
+
+	fn save_volume(&mut self) {
+		if let Some((step, _)) = self.unkept_volume.take() {
+			self.stored.master_volume = Some(step);
+			self.save();
+		}
 	}
 
 	/// Looks at what the pages show, now and then, and tells the panel what
@@ -302,6 +338,8 @@ impl Mini {
 	}
 
 	fn power_off(&mut self, action: Power) -> bool {
+		// A level that has not rested yet is not lost.
+		self.save_volume();
 		(self.sources.power)(action);
 		true
 	}
@@ -501,6 +539,7 @@ fn power(action: Power) {
 
 #[cfg(test)]
 mod tests {
+	use synth_prophet::rev2::master_volume_from_step;
 	use std::{
 		net::Ipv4Addr,
 		path::PathBuf,
@@ -586,6 +625,28 @@ mod tests {
 			path,
 			turn,
 		)
+	}
+
+	#[test]
+	fn the_master_volume_is_kept_once_it_rests() {
+		let (mut mini, path, _turn) = mini("volume", None);
+		let stored = || Store::at(path.clone()).load().master_volume;
+		let start = Instant::now();
+		let at = |millis| start + Duration::from_millis(millis);
+		let half = master_volume_from_step(64);
+		// Full is what no choice means.
+		mini.keep_volume(1.0, at(0));
+		mini.keep_volume(1.0, at(5000));
+		assert_eq!(stored(), None);
+		// A sweep starts the wait again at every step.
+		mini.keep_volume(master_volume_from_step(90), at(5000));
+		mini.keep_volume(half, at(5900));
+		mini.keep_volume(half, at(6800));
+		assert_eq!(stored(), None);
+		mini.keep_volume(half, at(6900));
+		assert_eq!(stored(), Some(64));
+		let again = Mini::with(Store::at(path.clone()), None, sources());
+		assert_eq!(again.stored_volume(), Some(64));
 	}
 
 	fn change(page: u8, item: u8, value: u8) -> SettingChange {

@@ -7,7 +7,7 @@
 
 mod column;
 mod effects;
-mod format;
+pub(crate) mod format;
 mod input;
 mod layers;
 mod modulation;
@@ -290,6 +290,12 @@ impl Nav {
         return self.settings.has_pages();
         #[cfg(not(feature = "settings"))]
         false
+    }
+
+    /// The Master Volume gain the synth plays at. Returns whether the screen
+    /// may have changed.
+    pub fn set_master_volume(&mut self, gain: f32) -> bool {
+        self.parameters.set_master_volume(gain)
     }
 
     /// The MIDI channel the host listens to, 0 for omni. Without one, the
@@ -676,9 +682,8 @@ impl Nav {
                 }
             }
             ViewId::Parameters => {
-                if let Some(channel) = self.parameters.turn(column, turn, &mut self.values, voices)
-                {
-                    self.act(Action::MidiChannel(channel));
+                if let Some(action) = self.parameters.turn(column, turn, &mut self.values, voices) {
+                    self.act(action);
                 }
             }
             ViewId::Modulation => {

@@ -33,6 +33,8 @@ pub(crate) enum Control {
     EffectKnob(usize),
     /// Which MIDI channel to listen on: a device setting, not a parameter.
     MidiChannel,
+    /// The output level of the whole synth: not stored in the patch.
+    MasterVolume,
 }
 
 #[derive(Clone, Copy)]
@@ -245,7 +247,7 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
         [
             param("Bend", voice(VoiceParam::PitchBendRange)),
             knob("MIDI Ch", Control::MidiChannel),
-            None,
+            knob("Master", Control::MasterVolume),
             None,
         ],
     ),

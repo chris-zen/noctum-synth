@@ -28,7 +28,7 @@ use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK};
 use synth_parallel::{ParallelEngine, PoolConfig};
 use synth_prophet::rev2::{
 	ControlMessage, LayerId, LayerMode, LayerTarget, Patch, SequencerFeedback,
-	SynthEngineWithMemory,
+	SynthEngineWithMemory, master_volume_from_step,
 };
 use synth_prophet_rev2_panel::{
 	Host, Panel, PatchMirror, UiStatus,
@@ -100,6 +100,10 @@ fn main() {
 			.or_else(|| requested_output.as_deref().and_then(AudioOutput::parse))
 			.unwrap_or(AudioOutput::Onboard),
 	);
+	// The audio thread starts at the level the panel shows.
+	if let Some(step) = mini.stored_volume() {
+		UI.observe(&ControlMessage::SetMasterVolume(master_volume_from_step(step)));
+	}
 	install_signal_handlers(only_output.is_none());
 	// Threads start on the core of their parent: everything but the audio
 	// threads stays on the I/O core, and those move to their own.
@@ -325,6 +329,7 @@ impl Companion for PanelHost {
 
 	fn refresh(&mut self, panel: &mut Panel) {
 		self.mini.refresh(panel);
+		self.mini.keep_volume(UI.master_volume(), Instant::now());
 		// What was stored since: a dump over MIDI marks the program that plays
 		// as changed, and the names in view are read again.
 		while let Some(change) = self.programs.next_change() {
@@ -458,6 +463,8 @@ fn run_audio_loop(
 	let budget_ns = (period_frames as u64 * 1_000_000_000 / rate as u64) as u32;
 
 	// Pick up where the player left off.
+	engine.handle_control(ControlMessage::SetMasterVolume(UI.master_volume()));
+
 	if let Some(restored) = programs.restore() {
 		engine.apply_patch_owned(restored.patch);
 		feed.program_changed();

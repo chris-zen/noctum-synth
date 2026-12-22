@@ -184,7 +184,7 @@ All CC values are 7-bit (0–127).
 
 | CC | Parameter | Range | Description |
 |---|---|---|---|
-| 7, 37 | Master Volume | 0–127 → 0%–100% | Device-global output level (not stored in the program) |
+| 7, 37 | Master Volume | 0–127 → gain `(value / 127)²` | Device-global output level (not stored in the program). General MIDI volume curve: 127 = 0 dB, 64 = −11.9 dB, 0 = silence |
 | 10 | Pan Mod Mode | 0–63 = Alternate, 64–127 = Fixed | Boolean threshold at 64 |
 | 18 | A/B Mode | 0 = Normal, 1 = Stack, 2 = Split | Program topology |
 | 39 | Split Point | 0–120 MIDI note | Start of Layer B in Split mode |

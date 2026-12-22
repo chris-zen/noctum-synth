@@ -213,29 +213,38 @@ fn global_midi_clock_mode_round_trips_as_nrpn_4099() {
 }
 
 #[test]
+fn every_master_volume_position_survives_a_round_trip() {
+    let mut decoder = ControllerDecoder::default();
+    let mut encoder = ControllerEncoder::default();
+    for position in 0..=127 {
+        let mut decoded = None;
+        decoder.control_change(0, 7, position, |update| decoded = Some(update));
+        let Some(MidiUpdate::MasterVolume(gain)) = decoded else {
+            panic!("CC 7 must set the master volume");
+        };
+        encoder.master_volume(0, gain, |message| assert_eq!(message, [0xb0, 7, position]));
+    }
+}
+
+#[test]
 fn master_volume_cc7_is_global_and_nrpn_29_is_program_volume() {
+    let gain = (64.0 / 127.0) * (64.0 / 127.0);
     let mut decoder = ControllerDecoder::default();
     let mut updates = Vec::<MidiUpdate, 4>::new();
     assert!(decoder.control_change(0, 7, 64, |update| {
         let _ = updates.push(update);
     }));
-    assert_eq!(
-        updates.as_slice(),
-        &[MidiUpdate::MasterVolume(64.0 / 127.0)]
-    );
+    assert_eq!(updates.as_slice(), &[MidiUpdate::MasterVolume(gain)]);
 
     updates.clear();
     let mut encoder = ControllerEncoder::default();
-    encoder.master_volume(0, 64.0 / 127.0, |message| {
+    encoder.master_volume(0, gain, |message| {
         assert_eq!(message, [0xb0, 7, 64]);
         decoder.control_change(0, message[1], message[2], |update| {
             let _ = updates.push(update);
         });
     });
-    assert_eq!(
-        updates.as_slice(),
-        &[MidiUpdate::MasterVolume(64.0 / 127.0)]
-    );
+    assert_eq!(updates.as_slice(), &[MidiUpdate::MasterVolume(gain)]);
 
     updates.clear();
     assert!(encoder.param_for_layer(

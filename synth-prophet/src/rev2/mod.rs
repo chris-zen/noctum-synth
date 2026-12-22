@@ -24,6 +24,7 @@
 //! - `layer` — [`LayerEngine`]: voice pool, note allocation, unison,
 //!   arpeggiator and sequencer hookup for one layer
 //! - `control` — [`ControlMessage`], the host-to-engine protocol
+//! - `master_volume` — the curve from a volume control to a gain
 //! - [`effects`] — the effect section: algorithm choice, mix, the two
 //!   effect knobs and clock sync, mapped onto `synth_core::dsp::effects`
 //! - [`engine`] — [`SynthEngine`]: layers, effects, MIDI clock, rendering
@@ -44,6 +45,7 @@ mod control;
 pub mod effects;
 pub mod engine;
 mod layer;
+mod master_volume;
 pub mod midi;
 pub mod param_id;
 pub mod param_spec;
@@ -68,6 +70,7 @@ pub use layer::{
     ActiveNotes, LayerEngine, MIDI_CC_FILTER_CUTOFF, MIDI_CC_FILTER_RESONANCE, VoicePool,
     VoiceRegion, midi_filter_cutoff_hz,
 };
+pub use master_volume::{MASTER_VOLUME_STEPS, master_volume_from_step, master_volume_step};
 pub use param_id::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
     LfoParam, LfoSlot, ParamId, SequencerParam, VoiceParam,

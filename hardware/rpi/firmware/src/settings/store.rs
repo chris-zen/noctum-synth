@@ -10,6 +10,7 @@ use std::{
 };
 
 use synth_core::dsp::FilterOversampling;
+use synth_prophet::rev2::MASTER_VOLUME_STEPS;
 
 use crate::{output::AudioOutput, oversampling};
 
@@ -37,6 +38,8 @@ pub struct Stored {
 	pub bank: Option<u8>,
 	/// `None` is off.
 	pub filter_oversampling: Option<FilterOversampling>,
+	/// The Master Volume step, 0 to 127; `None` is full.
+	pub master_volume: Option<u8>,
 }
 
 impl Stored {
@@ -71,6 +74,12 @@ impl Stored {
 						"off" => Some(false),
 						_ => None,
 					};
+				}
+				"master_volume" => {
+					stored.master_volume = value
+						.parse()
+						.ok()
+						.filter(|&step| step <= MASTER_VOLUME_STEPS);
 				}
 				"filter_oversampling" => {
 					stored.filter_oversampling = oversampling::parse(value);
@@ -113,6 +122,9 @@ impl Stored {
 		}
 		if let Some(value) = self.filter_oversampling {
 			text += &format!("filter_oversampling={}\n", oversampling::name(value));
+		}
+		if let Some(step) = self.master_volume {
+			text += &format!("master_volume={step}\n");
 		}
 		text
 	}
@@ -166,6 +178,7 @@ mod tests {
 			autoload: Some(true),
 			bank: Some(6),
 			filter_oversampling: Some(FilterOversampling::X2),
+			master_volume: Some(64),
 		};
 		assert_eq!(Stored::parse(&stored.render()), stored);
 	}
@@ -180,7 +193,7 @@ mod tests {
 	fn damaged_lines_are_ignored_one_by_one() {
 		let stored = Stored::parse(
 			"garbage\naudio_output=toaster\nmidi_channel=16\nmidi_port=\nmidi_channel=x\n\
-			 midi_port = UM-ONE \nunknown=1\n",
+			 midi_port = UM-ONE \nunknown=1\nmaster_volume=128\n",
 		);
 		assert_eq!(
 			stored,

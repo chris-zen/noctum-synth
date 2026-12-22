@@ -136,6 +136,7 @@ impl Panel {
         self.stale |= mirror.read(|snapshot| self.nav.sync(snapshot));
         self.stale |= self.nav.set_playback(status.playback());
         self.stale |= self.nav.set_loaded(status.program());
+        self.stale |= self.nav.set_master_volume(status.master_volume());
     }
 
     /// Acts on one input. `false` if the host dropped something it asked for.

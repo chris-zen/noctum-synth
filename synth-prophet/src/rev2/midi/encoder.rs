@@ -11,6 +11,7 @@ use crate::rev2::{
     GlobalParam, LayerId, LayerMode, LfoParam, LfoSlot, LfoSyncDivision, MAX_SPLIT_POINT,
     ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param, SequenceUpdate,
     SequencerParam, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS, VoiceParam,
+    master_volume_step,
     midi::{
         ids::*,
         layer::{Layer, LayerB},
@@ -642,7 +643,7 @@ impl ControllerEncoder {
         emit([
             MIDI_CC_STATUS_BASE | (channel & MIDI_CHANNEL_MASK),
             CC_MASTER_VOLUME,
-            quantize(value, 0.0, 1.0, 127) as u8,
+            master_volume_step(value),
         ]);
     }
 

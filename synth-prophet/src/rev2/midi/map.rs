@@ -11,7 +11,7 @@ use crate::rev2::{
     GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerMode, LfoParam, LfoSlot,
     LfoSyncDivision, MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource, ModulationParam,
     OscParam, OscSlot, ParamId, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate, SequencerType,
-    VoiceParam,
+    VoiceParam, master_volume_from_step,
     midi::{ids::*, program::layer_mode_from_raw},
     sequencer::model::{GATED_STEP_COUNT, POLY_STEP_COUNT},
     units::{
@@ -251,7 +251,9 @@ pub(super) fn map_cc(controller: u8, raw: u8, emit: &mut impl FnMut(MappedUpdate
             ParamId::Voice(VoiceParam::GlideMode),
             f32::from(raw.min(3)),
         ),
-        CC_MASTER_VOLUME | CC_MASTER_VOLUME_ALT => emit(MappedUpdate::MasterVolume(unit(raw, 127))),
+        CC_MASTER_VOLUME | CC_MASTER_VOLUME_ALT => emit(MappedUpdate::MasterVolume(
+            master_volume_from_step(raw.min(127) as u8),
+        )),
         CC_SUB_OSC_LEVEL => emit_param(emit, ParamId::rev2(Rev2Param::SubLevel), unit(raw, 127)),
         CC_OSC_SLOP => emit_param(emit, ParamId::rev2(Rev2Param::Slop), unit(raw, 127)),
         CC_PAN_MOD_MODE => emit_param(

@@ -472,6 +472,47 @@ fn the_midi_channel_of_the_parameters_follows_the_host_and_asks_it() {
 }
 
 #[test]
+fn the_master_knob_sends_the_gain_on_the_audio_curve() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    open(&mut nav, PARAMETERS);
+    nav.handle(Input::Turn(i8::MAX));
+    // It starts at full.
+    nav.handle(Input::ValueTurn(2, 1));
+    assert!(actions(&mut nav).is_empty());
+
+    nav.handle(Input::ValueTurn(2, -63));
+    let gain = (64.0f32 / 127.0) * (64.0 / 127.0);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetMasterVolume(sent))] if sent == gain
+    ));
+    nav.handle(Input::ValueTurn(2, -100));
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetMasterVolume(sent))] if sent == 0.0
+    ));
+}
+
+#[test]
+fn the_master_knob_follows_a_new_report_and_not_an_old_one() {
+    let mut nav = Nav::new(TWO_LAYERS);
+    open(&mut nav, PARAMETERS);
+    nav.handle(Input::Turn(i8::MAX));
+    nav.handle(Input::ValueTurn(2, -10));
+    actions(&mut nav);
+    // The synth has not taken the turn yet.
+    assert!(!nav.set_master_volume(1.0));
+    // MIDI then turns it to the middle, and the next turn starts from there.
+    assert!(nav.set_master_volume((64.0 / 127.0) * (64.0 / 127.0)));
+    nav.handle(Input::ValueTurn(2, 1));
+    let gain = (65.0f32 / 127.0) * (65.0 / 127.0);
+    assert!(matches!(
+        actions(&mut nav)[..],
+        [Action::Control(ControlMessage::SetMasterVolume(sent))] if sent == gain
+    ));
+}
+
+#[test]
 fn with_autoload_on_moving_the_cursor_loads_the_program_it_lands_on() {
     let mut nav = Nav::new(TWO_LAYERS);
     nav.set_program_actions(true);

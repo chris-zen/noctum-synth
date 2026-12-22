@@ -453,6 +453,10 @@ not kept, and edits made in the last two seconds before a power cut are lost.
 Parameters > MISC > MIDI Ch. chooses the MIDI channel, the same one as Settings
 > MIDI > Channel.
 
+Parameters > MISC > Master sets the output level of the whole synth, the same
+one as MIDI CC 7. The level is kept across restarts, and at -24 dB or lower the status bar shows
+it in place of the meters.
+
 ### What does not work yet
 
 - **Programs by MIDI program change.** Bank select and program change messages

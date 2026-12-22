@@ -223,7 +223,7 @@ pub static EXAMPLES: [Example; 21] = [
                         count: 17,
                     },
                 }),
-                None,
+                knob("Master", 1.0, "0.0 dB"),
                 None,
             ],
             [None; COLUMNS],

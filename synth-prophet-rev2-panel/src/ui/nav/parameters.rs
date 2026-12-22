@@ -1,13 +1,15 @@
 //! The parameter view: which tab is open and what its encoders do.
 
 use synth_prophet::rev2::{
-    EffectParam, EffectType, EnvParam, FilterParam, LfoParam, LfoSlot, OscParam, OscSlot, ParamId,
-    ParamKind, UnisonMode, VoiceParam, glide_seconds,
+    ControlMessage, EffectParam, EffectType, EnvParam, FilterParam, LfoParam, LfoSlot,
+    MASTER_VOLUME_STEPS, OscParam, OscSlot, ParamId, ParamKind, UnisonMode, VoiceParam,
+    glide_seconds, master_volume_from_step, master_volume_step,
 };
 
 use crate::ui::{
     draw::{math::round, waveform::Waveform},
     nav::{
+        Action,
         column::{Cell, knob, list},
         effects::{first_knob, knob_name, second_knob},
         format::{self, Text},
@@ -30,12 +32,27 @@ const CHANNELS: [&str; MIDI_CHOICES] = [
     "Omni", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
 ];
 
-#[derive(Default)]
 pub(crate) struct ParameterPages {
     tab: usize,
     /// The channel the host listens to, 0 for omni, if the host has one to
     /// choose.
     midi_channel: Option<usize>,
+    /// Where the Master knob is, 0 to [`MASTER_VOLUME_STEPS`].
+    master: u8,
+    /// The gain the synth last reported, so that only a change moves the knob:
+    /// an old report must not undo a turn that is on its way.
+    master_reported: f32,
+}
+
+impl Default for ParameterPages {
+    fn default() -> Self {
+        Self {
+            tab: 0,
+            midi_channel: None,
+            master: MASTER_VOLUME_STEPS,
+            master_reported: 1.0,
+        }
+    }
 }
 
 impl ParameterPages {
@@ -59,15 +76,15 @@ impl ParameterPages {
         }
     }
 
-    /// Turns the knob of `column`. Returns the MIDI channel if that is what
-    /// it chose, 0 for omni, for the host to take.
+    /// Turns the knob of `column`. Returns what the host has to do, for a knob
+    /// that changes no parameter of the patch.
     pub(crate) fn turn(
         &mut self,
         column: usize,
         turn: Turn,
         values: &mut Values,
         voices: usize,
-    ) -> Option<u8> {
+    ) -> Option<Action> {
         let Some(Some(knob)) = PAGES[self.tab].knobs.get(column) else {
             return None;
         };
@@ -106,7 +123,18 @@ impl ParameterPages {
                 let next = stepped(at, turn.detents, MIDI_CHOICES);
                 if next != at {
                     self.midi_channel = Some(next);
-                    return Some(next as u8);
+                    return Some(Action::MidiChannel(next as u8));
+                }
+            }
+            Control::MasterVolume => {
+                let next = self
+                    .master
+                    .saturating_add_signed(turn.wide_steps())
+                    .min(MASTER_VOLUME_STEPS);
+                if next != self.master {
+                    self.master = next;
+                    let gain = master_volume_from_step(next);
+                    return Some(Action::Control(ControlMessage::SetMasterVolume(gain)));
                 }
             }
         }
@@ -118,6 +146,16 @@ impl ParameterPages {
     pub(crate) fn set_midi_channel(&mut self, channel: Option<usize>) -> bool {
         let channel = channel.map(|channel| channel.min(MIDI_CHOICES - 1));
         core::mem::replace(&mut self.midi_channel, channel) != channel
+    }
+
+    /// The gain the synth plays at. Returns whether the knob moved.
+    pub(crate) fn set_master_volume(&mut self, gain: f32) -> bool {
+        if gain == self.master_reported {
+            return false;
+        }
+        self.master_reported = gain;
+        let position = master_volume_step(gain);
+        core::mem::replace(&mut self.master, position) != position
     }
 
     pub(crate) fn push(&mut self, column: usize, values: &mut Values) {
@@ -234,6 +272,12 @@ impl ParameterPages {
                 parameter_column(cell, label, lfo_rate(values, slot), values, rows)
             }
             Control::EffectKnob(number) => effect_column(cell, number, values, rows),
+            Control::MasterVolume => {
+                let share = f32::from(self.master) / f32::from(MASTER_VOLUME_STEPS);
+                knob(cell, label, share, false, |text| {
+                    format::volume(text, master_volume_from_step(self.master));
+                })
+            }
             Control::MidiChannel => {
                 let selected = self.midi_channel.unwrap_or(OMNI);
                 Column {

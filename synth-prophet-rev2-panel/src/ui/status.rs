@@ -2,7 +2,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use synth_prophet::rev2::ControlMessage;
+use synth_prophet::rev2::{ControlMessage, master_volume_step};
 
 use crate::ui::{
     nav::{Loaded, Playback},
@@ -13,6 +13,8 @@ use crate::ui::{
 const ACTIVITY_TICKS: u8 = 3;
 /// Ticks over which the load shown is the worst block's, so it can be read.
 const LOAD_TICKS: u8 = 15;
+/// Master Volume steps up to here, -24 dB, are shown in the status bar.
+const QUIET_STEP: u8 = 31;
 /// No stored program is playing.
 const NO_PROGRAM: u16 = u16::MAX;
 /// Set once what plays differs from the stored program.
@@ -43,6 +45,8 @@ pub struct UiStatus {
     /// [`EDITED`], a count of the programs taken, then the bank and program
     /// playing, a byte each.
     program: AtomicU32,
+    /// The bits of the Master Volume gain last sent to the engine.
+    master_volume: AtomicU32,
 }
 
 impl UiStatus {
@@ -58,6 +62,8 @@ impl UiStatus {
             playback: AtomicU32::new(0),
             gated_steps: AtomicU32::new(0),
             program: AtomicU32::new(NO_PROGRAM as u32),
+            // The engine starts at full volume.
+            master_volume: AtomicU32::new(1.0f32.to_bits()),
         }
     }
 
@@ -122,11 +128,23 @@ impl UiStatus {
     /// Takes note of a command on its way to the engine. Says whether it
     /// changes the patch.
     pub fn observe(&self, command: &ControlMessage) -> bool {
+        // The engine ignores what is not a number, and so does the screen.
+        if let ControlMessage::SetMasterVolume(gain) = *command
+            && !gain.is_nan()
+        {
+            self.master_volume
+                .store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+        }
         let changes = changes_program(command);
         if changes {
             self.mark_edited();
         }
         changes
+    }
+
+    /// The Master Volume gain, 0 to 1.
+    pub fn master_volume(&self) -> f32 {
+        f32::from_bits(self.master_volume.load(Ordering::Relaxed))
     }
 
     /// What plays no longer matches the stored program.
@@ -289,6 +307,8 @@ impl StatusReader {
             voices: status.voices.load(Ordering::Relaxed),
             voice_mask: status.voice_mask.load(Ordering::Relaxed),
             voice_capacity: self.voice_capacity,
+            quiet_volume: Some(master_volume_step(status.master_volume()))
+                .filter(|&step| step <= QUIET_STEP),
         }
     }
 }
@@ -296,11 +316,25 @@ impl StatusReader {
 #[cfg(test)]
 mod tests {
 
+    use synth_prophet::rev2::{ControlMessage, master_volume_from_step};
+
     use crate::ui::{
         nav::{Loaded, Playback},
         status::{ACTIVITY_TICKS, LOAD_TICKS, StatusReader, UiStatus},
         views::status_bar::MidiLink,
     };
+
+    #[test]
+    fn only_a_very_low_master_volume_is_shown() {
+        let status = UiStatus::new();
+        let mut reader = StatusReader::new("Micro 4", 4);
+        assert_eq!(reader.read(&status).quiet_volume, None);
+        for (step, shown) in [(32, None), (31, Some(31)), (0, Some(0)), (127, None)] {
+            let gain = master_volume_from_step(step);
+            status.observe(&ControlMessage::SetMasterVolume(gain));
+            assert_eq!(reader.read(&status).quiet_volume, shown, "step {step}");
+        }
+    }
 
     #[test]
     fn midi_activity_lights_for_a_few_ticks() {
