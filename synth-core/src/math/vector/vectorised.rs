@@ -13,7 +13,7 @@ use crate::math::vector::{
 /// register operation to each register in turn.
 ///
 /// `N` is the register count, not the element count; target aliases derive it
-/// from the wanted length (see the vectorisation plan in `plans/vectorisation/`).
+/// from the wanted length.
 ///
 /// A vector with no registers does not compile, whether its length is read or
 /// it is built:

@@ -1,6 +1,6 @@
 //! An experimental copy of [`super::analog_oscillator`] for cost work on
 //! Cortex-M7, kept apart so the proven oscillator stays untouched and
-//! selectable. It must sound like the original; see `plans/osc-opt/`.
+//! selectable. It must sound like the original.
 
 use synth_placement::{audio_rate, control_rate};
 

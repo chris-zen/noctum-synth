@@ -1,8 +1,7 @@
 //! A copy of the Rev2 source engine ([`super::rev2`]) on
 //! [`FastAnalogOscillator`], for cost work on the Micro (Cortex-M7). It is
 //! selected with the `engine-analog-fast` feature and must sound like the
-//! analog Rev2 engine; `synth-tools osc_engine_null` compares the two. See
-//! `plans/osc-opt/RESULTS.md`.
+//! analog Rev2 engine; `synth-tools osc_engine_null` compares the two.
 
 use synth_core::{
     dsp::{

@@ -136,7 +136,7 @@ pub enum OscParam {
 pub type AnalogRev2Engine = Rev2Engine;
 
 /// The Rev2 architecture with measured oscillators.
-/// The cost-reduced copy of the analog Rev2 engine (`plans/osc-opt`).
+/// The cost-reduced copy of the analog Rev2 engine.
 #[cfg(feature = "engine-analog-fast")]
 pub type AnalogFastEngine = rev2_fast::Rev2FastEngine;
 

@@ -1,4 +1,4 @@
-//! Audio-metric comparison of engine renders (see `plans/vectorisation/01-voice-migration.md`).
+//! Audio-metric comparison of engine renders.
 //!
 //! Renders a fixed corpus of control sequences through the public engine API and
 //! summarises each render with compact audio metrics. The summaries are recorded

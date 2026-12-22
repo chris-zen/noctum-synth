@@ -47,8 +47,7 @@ pub const NAME: &str = match VOICE_COUNT {
 };
 
 /// Whether a live topology change takes two silent blocks. With six packs the
-/// pool reset and the program no longer fit one block together
-/// (plans/micro-6/RESULTS.md).
+/// pool reset and the program no longer fit one block together.
 pub const STAGED_TOPOLOGY_COMMIT: bool = VOICE_COUNT == 6;
 
 /// Layer engines. Two (`layers-2`) play Stack and Split programs with half the
@@ -100,14 +99,12 @@ pub const REVERB: ReverbAlgorithm = if cfg!(feature = "reverb-fdn4") {
 /// bench/2026-12-09-micro-review): Micro 4 peaks at 105 % at 2, 83 % at 4 and
 /// 72 % at 8; Micro 1 at 81 % at 2.
 /// Micro 4: 24 kHz DSP, so a 3 kHz control rate. Micro 6 study: six voices at
-/// 24 kHz DSP on the fast oscillator, a 1.5 kHz control rate
-/// (plans/micro-6/RESULTS.md).
+/// 24 kHz DSP on the fast oscillator, a 1.5 kHz control rate.
 #[cfg(feature = "downsampling")]
 pub const CONTROL_DIVISOR: u32 = if VOICE_COUNT == 6 { 16 } else { 8 };
 /// At 32 kHz DSP (3:2 to 48 kHz) on the fast oscillator, the smallest divisor
 /// under 75 % on the worst factory program. Micro 3: a 2.67 kHz control rate
-/// (95 % at 4, 79 % at 8, 77 % at 10, 71 % at 12 and 16,
-/// plans/micro-3/RESULTS.md). Micro 4: 1 kHz (79 % at 16, 75.6 % at 24, 74 % at
+/// (95 % at 4, 79 % at 8, 77 % at 10, 71 % at 12 and 16). Micro 4: 1 kHz (79 % at 16, 75.6 % at 24, 74 % at
 /// 32, bench/2026-12-09-micro-4-32k/RESULTS.md).
 #[cfg(feature = "downsampling-3-2")]
 pub const CONTROL_DIVISOR: u32 = if VOICE_COUNT == 3 { 12 } else { 32 };

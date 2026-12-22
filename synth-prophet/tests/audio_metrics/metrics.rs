@@ -165,7 +165,7 @@ impl Metrics {
 }
 
 /// Largest accepted [`Differences`]. Values come from the measured spread of the
-/// legacy engine itself (see `plans/vectorisation/01-voice-migration.md`, 4.3).
+/// legacy engine itself.
 #[derive(Clone, Copy, Debug)]
 pub struct Tolerances {
     pub rms_max_db: f32,

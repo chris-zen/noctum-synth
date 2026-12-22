@@ -28,6 +28,12 @@ Dependency direction and "which crate do I change": [`docs/src/sdk/workspace.md`
 
 `synth-core` never names an instrument: Cargo enforces it, since instruments are crates that depend on it. An instrument is a crate named after the front panel (`synth-prophet`). See [`synth-core/README.md`](synth-core/README.md#overview) and [`docs/src/sdk/adding-an-instrument.md`](docs/src/sdk/adding-an-instrument.md).
 
+## Plans
+
+- Plans and their results live in `plans/` of the main checkout (the first entry of `git worktree list`), not in a worktree. Open ones sit in `plans/`; loose ends and ideas go in `plans/BACKLOG.md`.
+- `plans/archive/` is history. Don't read or search it unless asked, never implement from it, and never treat it as describing the current code: check `main`.
+- Before a worktree is closed or removed, archive its finished, superseded or dropped plans, including any in the worktree's own `plans/`: move each topic's plans and results together into `plans/archive/YYYY-MM-DD-<topic>/` (date the work was planned), put the "ARCHIVED" banner the other files have at the top of each Markdown file, and add a row to `plans/archive/README.md`. Unfinished ones stay in `plans/`. Never delete or overwrite a plan.
+
 ## Commands & docs
 
 - Before measuring or comparing DSP performance, read [the performance measurement guide](hardware/daisy/firmware/PERFORMANCE.md): timing scopes, feature flags, counter ownership, and production versus profiling builds.

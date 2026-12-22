@@ -2,8 +2,7 @@
 //!
 //! [`Vectorised`] holds `N` registers of a [`Register`] type, so the number of
 //! logical elements (`N * R::LANES`) is decided by the type alias a target
-//! chooses, not by the width of the SIMD register underneath. See
-//! `plans/vectorisation/README.md` for the design and the integration roadmap.
+//! chooses, not by the width of the SIMD register underneath.
 
 mod aliases;
 mod array_reg;
