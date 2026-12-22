@@ -31,6 +31,9 @@ pub const SEMANTICS_URI: &str = "synth://guide/semantics";
 /// Filter-cutoff modulation at full depth, in semitones
 /// (`LFO_CUTOFF_DEPTH_SEMITONES` in `synth-prophet/src/rev2/voice/mod.rs`).
 const CUTOFF_SEMITONES_AT_FULL: f32 = 127.0;
+/// Filter-envelope depth on the cutoff at amount 1.0, in semitones
+/// (`ENV_DEPTH_SEMITONES` in `synth-core/src/dsp/filter/mod.rs`).
+const FILTER_ENV_SEMITONES_AT_FULL: f32 = 158.75;
 /// Envelope-time modulation at full depth, in Rev2 raw steps
 /// (`PARAM_ENVELOPE_TIME_RAW_DEPTH` in `synth-prophet/src/rev2/voice/param_mod.rs`).
 const ENVELOPE_TIME_RAW_STEPS_AT_FULL: u8 = 127;
@@ -154,13 +157,15 @@ fn modulation() -> Value {
         },
         "filter_cutoff": {
             "semitones_at_full": CUTOFF_SEMITONES_AT_FULL,
+            "filter_env_semitones_at_full": FILTER_ENV_SEMITONES_AT_FULL,
             "examples": format!(
                 "Cutoff modulation is in semitones, not Hz, for direct and matrix routes alike. \
                  Depth or amount 0.08 is about {:.0} semitones, 0.1 is {:.1}, 0.5 is {:.1}. \
-                 lfoN_depth is not a percentage.",
+                 lfoN_depth is not a percentage. filter_env_amount reaches further: 0.1 is {:.1}.",
                 0.08 * CUTOFF_SEMITONES_AT_FULL,
                 0.1 * CUTOFF_SEMITONES_AT_FULL,
                 0.5 * CUTOFF_SEMITONES_AT_FULL,
+                0.1 * FILTER_ENV_SEMITONES_AT_FULL,
             ),
         },
         "direct_lfo": "lfoN_depth is unipolar 0..1 and cannot invert. To invert an LFO, leave \
@@ -733,6 +738,10 @@ mod tests {
         assert_eq!(modulation["pitch"]["matrix_semitones_at_full"], 63.5);
         assert_eq!(modulation["pitch"]["direct_lfo_semitones_at_full"], 15.875);
         assert_eq!(modulation["filter_cutoff"]["semitones_at_full"], 127.0);
+        assert_eq!(
+            modulation["filter_cutoff"]["filter_env_semitones_at_full"],
+            158.75
+        );
         let examples = modulation["filter_cutoff"]["examples"].as_str().unwrap();
         assert!(examples.contains("0.1 is 12.7"), "{examples}");
         assert!(examples.contains("not a percentage"), "{examples}");

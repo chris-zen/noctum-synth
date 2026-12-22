@@ -44,6 +44,7 @@ pitch range of that route.
 | Cutoff step | 1 semitone per raw tick |
 | 440 Hz reference | raw **93** = 440 Hz |
 | Cutoff max | raw **164** |
+| Envelope Amount depth | **1.25** semitones per unit (also Envelope Velocity) |
 | Key Amount unity | raw **64** = 1:1 keyboard tracking |
 | Key Amount 64 + Cutoff 0 at middle C | filter near C1 (−2 octaves) |
 | Key Amount 64 + Cutoff 24 | self-osc / cutoff tracks the played note |
@@ -63,9 +64,18 @@ stored sequence without external effects
 | F4-120 Space Invaders | self-oscillating, Key Amount 0, swept by the envelope and an LFO | best fit puts 440 Hz at raw 91 |
 | F1-105 Brutality Bass | Cutoff 93, Key Amount 0, no envelope | strongest near 450 Hz (it also uses a resonant high-pass effect) |
 
-The Space Invaders fit also needs about 1.2 semitones of cutoff per unit of
-envelope and LFO amount, where Noctum uses 1.0. That depth is not confirmed on
-other programs yet.
+The envelope depth comes from the same recordings, by rendering the programs in
+Noctum at several depths:
+
+| Program | How the envelope shows | Semitones per unit |
+| --- | --- | --- |
+| F4-128 A/D Test | brightness of plain saws held at the envelope's sustain level | about 1.26 |
+| F1-110 Curtis Drum | pitch of the self-oscillating filter as the envelope decays | 1.17–1.35 |
+| F4-120 Space Invaders | pitch of the self-oscillating filter over a slow decay | about 1.19 |
+
+LFO, mod-matrix, sequencer and Env 3 routes to the cutoff stay at 1.0 semitone
+per unit. Space Invaders suggests about 1.2 for an LFO too, but no other program
+has confirmed it.
 
 Keyboard tracking counts from MIDI note 0, as described on the
 [Sequential forum](https://forum.sequential.com/index.php?topic=4444.0). With

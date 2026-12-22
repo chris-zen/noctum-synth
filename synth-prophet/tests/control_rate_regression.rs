@@ -244,13 +244,15 @@ fn scenarios() -> Vec<(&'static str, Scenario)> {
 // to one feedback law across its self-oscillation threshold (resonance 0.8).
 // All re-baselined when the desktop default filter became the Analog OTA Cascade
 // and oversampling moved to the half-band resampler.
+// "aux envelope to pitch and filter env time" re-baselined when the filter envelope
+// depth became 1.25 semitones per unit.
 const DIVISOR_ONE_DIGESTS: [u64; 7] = [
     0xfff20cd44856e6fd,
     0x4535b7717674a4e5,
     0x557b7228dc399c35,
     0x9aa9cdcf3020d6a1,
     0x8dc7ea0edee12bb2,
-    0xac06dfde034fd6c5,
+    0x0730a0b0e29784f9,
     0x2fba8349af30ee35,
 ];
 

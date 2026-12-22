@@ -18,6 +18,8 @@ guide repeats the ones that matter most and adds recipes.
 - **Depths are not percentages.**
   - On Filter Cutoff, LFO depth and matrix amount are in semitones: 1.0 is 127
     semitones, so 0.08 is about 10 semitones and 0.5 is 63.5.
+    `filter_env_amount` and `filter_velocity` reach further: 1.0 is 158.75
+    semitones, so 0.5 is about 79.
   - On oscillator pitch, a direct LFO reaches 15.875 semitones at depth 1
     (0.76 is one octave). A matrix route reaches 63.5 semitones at amount 1
     (0.02 is vibrato).
@@ -71,7 +73,9 @@ guide repeats the ones that matter most and adds recipes.
   4-pole filter self-oscillates from about 0.71. `filter_poles` is "2 Pole"
   (softer, brighter) or "4 Pole" (fat, classic). `filter_env_amount` (-1..1)
   sets how far the filter envelope opens it. With `filter_key_track` at 1,
-  brightness stays even across the keyboard.
+  brightness stays even across the keyboard, but tracking counts from MIDI
+  note 0: at 1, middle C plays 5 octaves above `filter_cutoff`, so set the
+  cutoff much lower.
 - **Envelopes.** Each envelope has `*_eg_attack`, `*_eg_decay`,
   `*_eg_sustain` and `*_eg_release` (times in seconds, sustain 0-1), plus
   `*_eg_delay`. The prefixes are `filter_eg_`, `amp_eg_` and `aux_eg_`.
@@ -171,7 +175,7 @@ Choosing a delay:
 - Source: saw on osc 1. Set `osc2_enabled` true with osc 2 as a pulse
   (`osc2_shape_mod` about 0.3), +6 cents, `osc_mix` 0.4.
 - Filter: 4-pole, `filter_cutoff` 300-600 Hz, `filter_resonance` 0.3-0.5,
-  `filter_env_amount` 0.6-0.8.
+  `filter_env_amount` 0.5-0.65.
 - Filter envelope: attack 0.001, decay 0.15-0.3, sustain 0, release 0.2.
 - Amp envelope: attack 0.001, decay 0.4-0.6, sustain 0.2, release 0.3.
 - Movement: LFO 1 on "Filter Cutoff", Triangle, rate 0.1-0.3 Hz, depth
@@ -194,7 +198,7 @@ Choosing a delay:
   `osc2_enabled` true with a pulse an octave down (`osc2_frequency` 12) and
   `osc_mix` 0.4.
 - Filter: 4-pole, cutoff 150-400 Hz, resonance 0.2-0.35,
-  `filter_env_amount` 0.4-0.6. Filter envelope: decay 0.2-0.4, sustain
+  `filter_env_amount` 0.3-0.5. Filter envelope: decay 0.2-0.4, sustain
   0.2-0.3.
 - Amp envelope: fast attack, sustain 0.8-1.
 - Target: most energy in the sub and bass bands, a pitch reading on the
@@ -207,7 +211,7 @@ Choosing a delay:
 - Source: triangle on osc 1. Set `osc2_enabled` true with a triangle or
   Saw+Tri an octave up (`osc2_frequency` 36) at a low level (`osc_mix`
   about 0.25).
-- Filter: 2-pole, cutoff 1.5-3 kHz, `filter_velocity` 0.5, a small
+- Filter: 2-pole, cutoff 1.5-3 kHz, `filter_velocity` 0.4, a small
   envelope amount.
 - Amp envelope: attack 0.002, decay 1.5-3, sustain 0, release 0.4;
   `amp_velocity` 0.6.
@@ -219,7 +223,7 @@ Choosing a delay:
 - Source: two saws (`osc2_enabled` true, `osc_mix` 0.5), ±5-8 cents.
 - Filter: 4-pole, cutoff 600-1200 Hz.
 - Filter envelope: attack 0.05-0.12, decay 0.3, sustain 0.6; envelope
-  amount 0.5.
+  amount 0.4.
 - Amp envelope: attack 0.03-0.08, sustain 0.9.
 
 **Pads.**

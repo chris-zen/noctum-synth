@@ -60,8 +60,10 @@ pub const MAX_CUTOFF_HZ: f32 = 18_000.0;
 /// It is above [`MAX_CUTOFF_HZ`] so that negative modulation starts from the true
 /// base; the modulated result is what gets clamped to [`MAX_CUTOFF_HZ`].
 pub(crate) const MAX_BASE_CUTOFF_HZ: f32 = 27_000.0;
-/// Full filter-envelope modulation depth in semitones (Prophet Env Amount ±127 ticks).
-const ENV_DEPTH_SEMITONES: f32 = 127.0;
+/// Full filter-envelope modulation depth in semitones: 1.25 per tick of the
+/// Prophet Env Amount (±127), estimated from recordings of the hardware. The
+/// envelope's velocity contribution uses the same depth.
+const ENV_DEPTH_SEMITONES: f32 = 1.25 * 127.0;
 /// Full audio-rate filter modulation depth in semitones (one octave).
 const AUDIO_MOD_DEPTH_SEMITONES: f32 = 12.0;
 /// MIDI note that produces zero semitones of filter keyboard tracking.

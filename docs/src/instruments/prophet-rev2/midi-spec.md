@@ -172,7 +172,7 @@ All CC values are 7-bit (0–127).
 | 71, 103 | Filter Resonance | 0–127 → 0%–100% | |
 | 104 | Filter Keyboard Track | 0–127 → 0–~1.98 (64 = 1:1) | `raw / 64` |
 | 105 | Filter Audio Mod | 0–127 → 0%–100% | Oscillator 1 FM of filter cutoff |
-| 106 | Filter Envelope Amount | 0–127 → −100% to +100% | Bipolar; full scale ±127 semitone ticks |
+| 106 | Filter Envelope Amount | 0–127 → −100% to +100% | Bipolar; full scale ±158.75 semitones of cutoff (1.25 per unit) |
 | 107 | Filter Envelope Velocity | 0–127 → 0%–100% | |
 | 108 | Filter Envelope Delay | 0–127 → 0–5 seconds | |
 | 109 | Filter Envelope Attack | 0–127 → ~3 ms – 24.66 s (measured Rev2 table) | |
@@ -290,7 +290,7 @@ offset from MIDI 60.
 | 17 | Filter Keyboard Track | 0–127 → 0–~1.98 (64 = 1:1) | 127 |
 | 18 | Filter Audio Mod | 0–127 → 0%–100% | 127 |
 | 19 | Filter Poles | 0=2-pole, 1=4-pole | 1 |
-| 20 | Filter Envelope Amount | 0–254 → −100% to +100% (bipolar; ±127 semitone ticks) | 254 |
+| 20 | Filter Envelope Amount | 0–254 → −100% to +100% (bipolar; ±158.75 semitones, 1.25 per unit) | 254 |
 | 21 | Filter Envelope Velocity | 0–127 → 0%–100% | 127 |
 | 22 | Filter Envelope Delay | 0–127 → 0–5 s | 127 |
 | 23 | Filter Envelope Attack | 0–127 → ~3 ms – 24.66 s | 127 |

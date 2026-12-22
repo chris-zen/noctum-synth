@@ -239,7 +239,8 @@ They cover:
   `program_volume` (per layer, saved) against `master_volume` (the app's
   output);
 - **modulation**: direct LFO and Env 3 routes against matrix routes, and the
-  depth scales. Full depth is 127 semitones on the filter cutoff, 63.5
+  depth scales. Full depth is 127 semitones on the filter cutoff (158.75
+  from the filter envelope), 63.5
   semitones on oscillator pitch from the matrix, and 15.875 semitones from a
   direct LFO. Each source lists its range, and `Noise` and `Audio Out` are
   marked unsupported because they always produce zero;

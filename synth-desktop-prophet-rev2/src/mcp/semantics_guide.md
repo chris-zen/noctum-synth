@@ -57,7 +57,8 @@ Depth scales:
 | --- | --- | --- | --- |
 | Osc 1/2/All Freq | matrix, Env 3 | 63.5 semitones (5.29 octaves) | 0.02 ≈ 1.27 semitones, 0.19 ≈ 1 octave |
 | Osc 1/2/All Freq | direct LFO | 15.875 semitones | 0.03 ≈ 0.5 semitone, 0.76 ≈ 1 octave |
-| Filter Cutoff | any | 127 semitones | 0.08 ≈ 10 semitones, 0.1 = 12.7, 0.5 = 63.5 |
+| Filter Cutoff | matrix, direct LFO, Env 3 | 127 semitones | 0.08 ≈ 10 semitones, 0.1 = 12.7, 0.5 = 63.5 |
+| Filter Cutoff | `filter_env_amount`, `filter_velocity` | 158.75 semitones | 0.08 = 12.7 semitones, 0.5 ≈ 79.4 |
 | LFO 1–4/All Freq | any | 4 octaves of rate | ignored while that LFO is clock-synced |
 | Attack, decay, release times | any | 127 Rev2 panel steps | the whole knob |
 | Everything else | any | added to the 0..1 parameter | 1.0 covers its whole range |
@@ -134,6 +135,10 @@ Sources:
 
 - `filter_cutoff` is in Hz. Everything that modulates it (envelope, key track,
   LFOs, matrix) works in semitones.
+- `filter_key_track` counts from MIDI note 0, not from middle C. At 1 the
+  cutoff rises one semitone per note, so middle C (MIDI 60) plays 5 octaves
+  (32×) above `filter_cutoff`. Lower the cutoff when you raise the tracking:
+  at 1, 8.18 Hz follows the played note.
 - With `filter_poles` "4 Pole" the filter starts to self-oscillate at
   `filter_resonance` about 0.71. Above that it sings at the cutoff pitch.
 - `hard_sync` restarts oscillator 1 every time oscillator 2 starts a cycle.
