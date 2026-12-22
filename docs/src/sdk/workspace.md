@@ -1,8 +1,8 @@
 # Workspace Map
 
-The Rust workspace has five layers. Each layer depends only on the ones above
-it in this list, and Cargo enforces that: a crate cannot name what it cannot
-depend on.
+The Rust workspace has five layers, and two libraries beside them. Each layer
+depends only on the ones above it in this list, and Cargo enforces that: a crate
+cannot name what it cannot depend on.
 
 | Layer | Crates | Runs on |
 | --- | --- | --- |
@@ -29,6 +29,8 @@ flowchart TD
     Parallel["synth-parallel<br/>worker pool (host)"]
     Parallel --> Core
     FW -.-> Parallel
+    DCore --> Parallel
+    App --> Parallel
 ```
 
 `synth-desktop-core` does not depend on `synth-prophet`. The instrument app
@@ -39,10 +41,10 @@ layers: it depends on no other crate here, and the desktop host and the tools
 use it to measure audio.
 
 [`synth-parallel`](../../../synth-parallel) is a host-only (`std`) library
-beside the layers too: a worker pool that runs the render jobs of any engine
+beside the layers too: a worker pool that runs the render chains of any engine
 that implements `synth_core::jobs::PhasedEngine` on several threads, with core
 pinning and `SCHED_FIFO` for the workers. It depends only on `synth-core` and
-names no instrument; hosts (the Mini firmware, then the desktop app) join it
+names no instrument; hosts (the Mini firmware and the desktop app) join it
 to an instrument.
 
 Beside these are the host-only tools. They depend on the sound parts and the
@@ -84,9 +86,10 @@ fast memory.
 
 An instrument keeps the audio thread's work in one engine. To use more than one
 core, the Rev2 engine splits a period into phases (a sequencer plan, then voice
-and layer jobs per segment) and leaves the threads to an executor: the engine
-crate stays `no_std`, and the executor that owns threads is a host crate
-(`synth-parallel`). See
+and effects chains per segment) and leaves the threads to a runner: the engine
+crate stays `no_std`, and the runner that owns threads is a host crate
+(`synth-parallel`). The API is in [Phased Rendering](phased-rendering.md), and
+how the Rev2 cuts a period in
 [Rendering a period](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period).
 
 ## Where things go

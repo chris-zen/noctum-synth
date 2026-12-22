@@ -1488,6 +1488,7 @@ mod tests {
             },
         },
         patch_store::PatchManager,
+        render_threads::RenderThreads,
         ui::params::ParamsState,
     };
 
@@ -2016,6 +2017,7 @@ mod tests {
             blep_method: params_state.blep_method,
             measured_bank: params_state.measured_bank,
             sample_rate: 48_000,
+            render_threads: RenderThreads::AUTO,
         };
         let request = RenderRequest {
             notes: vec![RenderNote {
@@ -2067,6 +2069,7 @@ mod tests {
                 filter_oversampling: FilterOversampling::Auto,
                 reverb_algorithm: Default::default(),
                 sample_rate: 48_000,
+                render_threads: RenderThreads::AUTO,
                 allow_overwrite: false,
                 created_patches: &mut created,
                 buffers: &mut buffers,
@@ -2123,9 +2126,7 @@ mod tests {
         request.push_str("\r\n");
         request.push_str(&body);
         let mut stream = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        stream
-            .set_read_timeout(Some(READ_TIMEOUT))
-            .unwrap();
+        stream.set_read_timeout(Some(READ_TIMEOUT)).unwrap();
         stream.write_all(request.as_bytes()).unwrap();
         let mut response = Vec::new();
         let mut chunk = [0u8; 4096];

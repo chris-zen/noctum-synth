@@ -2,7 +2,7 @@
 //! engine's options by cost.
 //!
 //! ```text
-//! bench-torture [--threads N] [torture|sweep|all]      (default: all)
+//! bench-torture [--threads N] [torture|sweep|voices|all]      (default: all)
 //! ```
 //!
 //! - `torture`: the worst case in each layer mode, at every oversampling value,
@@ -12,6 +12,8 @@
 //! - `sweep`: each option alone against a plain baseline, then a ranking from
 //!   the costliest to the cheapest. Use it to update `FILTER_COST_RANK` and
 //!   `REVERB_COST_RANK` in the stress module.
+//! - `voices`: the sweep's baseline with one to sixteen held notes, to see what
+//!   filling another voice block costs.
 //!
 //! Block counts: `NOCTUM_BENCH_TORTURE_BLOCKS` (default 600, enough for one
 //! patch re-application) and `NOCTUM_BENCH_TORTURE_PROFILED_BLOCKS` (200).
@@ -69,6 +71,9 @@ fn main() {
 	}
 	if matches!(what.as_str(), "sweep" | "all") {
 		run_sweep(period, budget);
+	}
+	if matches!(what.as_str(), "voices" | "all") {
+		run_voices(period, budget);
 	}
 	println!("Noctum torture benchmark complete");
 }
@@ -134,6 +139,25 @@ fn run_torture_case(
 	}
 	println!("torture-case {name} voices={voices}");
 	flush_stdout();
+}
+
+/// Holds a growing number of notes, so that voice blocks fill one by one.
+fn run_voices(period: u32, budget: u32) {
+	let measured = blocks_from("NOCTUM_BENCH_TORTURE_BLOCKS", 600);
+	for count in [1, 2, 3, 4, 5, 6, 8, 12, 16] {
+		let mut engine = new_engine();
+		let mut output = output_buffer(period);
+		engine.apply_patch_owned(sweep_baseline());
+		warm_up(&mut engine, &mut output, 8);
+		engine.set_filter_oversampling(FilterOversampling::Off);
+		for note in &sweep_notes()[..count] {
+			engine.note_on(*note, 0.8);
+		}
+		warm_up(&mut engine, &mut output, warmup_blocks(period));
+		let raw = measure_driven(&mut engine, &mut output, measured, budget, |_| {});
+		report_raw_case(&format!("voices-{count}"), &raw, budget);
+		flush_stdout();
+	}
 }
 
 struct SweepResult {

@@ -37,7 +37,7 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 ### `parallel_torture`
 
 ```bash
-cargo run --release -p synth-tools --bin parallel_torture -- [--threads 1,2,3,4] [--segment 128] [--period 512] [--periods 600] [--modes stack,normal,split] [--oversampling off,x2,x4] [--spin-us 50] [--first-worker-cpu 2]
+cargo run --release -p synth-tools --bin parallel_torture -- [--threads 1,2,3,4] [--slice 32] [--period 512] [--periods 600] [--modes stack,normal,split] [--oversampling off,x2,x4] [--spin-us 50] [--first-worker-cpu 2]
 ```
 
 Each row is one case at one thread count: average, p95 and worst period in µs,

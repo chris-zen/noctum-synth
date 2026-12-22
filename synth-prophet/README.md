@@ -30,7 +30,7 @@ instrument would be another crate next to this one (see
 | [`control.rs`](src/rev2/control.rs) | `ControlMessage` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |
 | [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's sequencers one frame at a time: their events, planned without the voices, then applied to them (both renders) |
-| [`engine/phases.rs`](src/rev2/engine/phases.rs), [`layer/phases.rs`](src/rev2/layer/phases.rs) | Rendering a period in phases (`render-phases`): period plan, per-block segments, layer jobs, `PhaseExecutor` |
+| [`engine/phases.rs`](src/rev2/engine/phases.rs), [`layer/phases.rs`](src/rev2/layer/phases.rs) | Rendering a period in phases (`render-phases`): period plan, segments, voice block and effects chains |
 
 The public entry point for hosts is
 [`rev2::SynthEngine`](src/rev2/engine.rs). Parameter and performance changes
@@ -107,7 +107,7 @@ NOCTUM_BLESS_RENDER_GOLDEN=1 RUST_MIN_STACK=16777216 cargo test -p synth-prophet
 ```
 
 With `render-phases`, the `parallel_*` tests render the same cases with the
-`synth-parallel` worker pool on 1 to 4 threads, with segment caps of 32, 64,
+`synth-parallel` worker pool on 1 to 4 threads, with slice caps of 16, 32,
 128 and 512 frames, against the same checksums (a blessing run skips them).
 That is sixteen renders of every case, so an unoptimised build (the test
 matrix) runs two of the combinations; `--release` or

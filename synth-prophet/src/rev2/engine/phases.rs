@@ -8,69 +8,75 @@
 //!    [`PLAN_FRAMES`] frames without touching the voice pool. The plan keeps
 //!    each event with its frame, and the gated sequencer's outputs (slew
 //!    included) for every frame.
-//! 2. **Segments**: the plan is cut at every event frame and at the segment
-//!    cap ([`SEGMENT_FRAMES`] unless the host sets another with
-//!    [`SynthEngineWithMemory::set_segment_frames`]). At a segment's first
+//! 2. **Segments**: the plan is cut at every event frame. At a segment's first
 //!    frame the conductor applies that frame's events (voice allocation, note
 //!    on and off), so allocation sees the pool exactly as the per-sample
 //!    render does: every block rendered up to the frame before, none at the
 //!    frame.
-//! 3. **Voice jobs** ([`BlockJob`], in parallel): each voice block renders the
-//!    segment into its own buffers, with its own copy of the control clock.
-//!    A block that falls silent stops; once all have run, the conductor
-//!    works out which idle blocks run warm at each frame (the next
-//!    allocation's block, which depends on every block's silence), and the
-//!    idle blocks then run.
-//! 4. **Layer jobs** ([`LayerJob`], in parallel across layers): each layer sums
-//!    its blocks in block order and runs its effects.
-//! 5. **Finish** (conductor): layer sum, limiter, master volume and the
+//! 3. **Chains** (in parallel): a segment is divided into equal *slices* of at
+//!    most [`SLICE_FRAMES`] frames (unless the host sets another cap with
+//!    [`SynthEngineWithMemory::set_slice_frames`]), and every voice block and
+//!    every layer's effects go through them in order, as a
+//!    [`Chain`] each:
+//!    - A voice block ([`BlockChain`]) renders the slice into its own buffer,
+//!      with its own copy of the control clock. It needs no other chain while
+//!      it sounds. The frames of a slice in which it is idle wait until every
+//!      block of the layer has rendered its sounding frames of the slice:
+//!      which idle block runs warm at a frame (the next allocation's block)
+//!      depends on every block's silence.
+//!    - A layer's effects ([`EffectsChain`]) sum the layer's blocks in block
+//!      order, once they have rendered the slice, and run the effects.
+//! 4. **Finish** (conductor): layer sum, limiter, master volume and the
 //!    topology fade, then the rate adapter and interleaving.
 //!
 //! The output is bit-identical to the per-sample render: every sample sees
-//! the same state and every sum keeps its order, whatever the segment cap.
-//! [`SerialExecutor`] runs the jobs in order on the calling thread. Any
-//! [`JobRunner`] is a [`PhaseExecutor`]: a parallel one (the host crate
-//! `synth-parallel`) changes only who runs them.
+//! the same state and every sum keeps its order, whatever the slices.
+//! [`SerialExecutor`] runs the chains on the calling thread; a parallel
+//! [`JobRunner`] (the host crate `synth-parallel`) changes only who runs them.
+//! Slices let it share out four equal blocks over three threads, and run the
+//! effects of one slice beside the voices of the next.
 //!
-//! Silence is what makes the voice jobs independent within a segment: a
-//! silent lane (no pending note, gate closed, amplifier envelope idle, no
-//! audible VCA bias) sounds again only through a note event, which only
-//! happens at a segment's start. So once a block is idle it stays idle for
-//! the rest of the segment, and the warm block of each frame follows from the
-//! silence the sounding blocks record.
+//! Silence is what makes the blocks independent within a segment: a silent
+//! lane (no pending note, gate closed, amplifier envelope idle, no audible VCA
+//! bias) sounds again only through a note event, which only happens at a
+//! segment's start. So once a block is idle it stays idle for the rest of the
+//! segment, and the warm block of each frame follows from the silence the
+//! blocks record.
+
+use core::{cell::UnsafeCell, ops::Range};
 
 use synth_core::{
     VOICES_PER_BLOCK,
     control_clock::ControlClock,
-    jobs::{JobRunner, PhasedEngine},
+    jobs::{Chain, ChainPlan, JobRunner, Needs, PhasedEngine},
     profiling::{RenderContext, RenderStage},
 };
 
 use crate::rev2::{
     EffectModulation,
-    layer::{EVENTS_PER_FRAME, LayerEngine, LayerEvent},
+    layer::{EVENTS_PER_FRAME, EffectsSection, LayerEvent, LayerVoices},
     sequencer::model::GATED_TRACK_COUNT,
-    voice::{IdleAdvance, PatchModulation, PerformanceModulation, VoiceBlock},
+    voice::{IdleAdvance, PerformanceModulation, VoiceBlock},
 };
 
 use super::{MIX_BUS_GAIN, SynthEngineWithMemory, output_sample};
 
-/// Runs every job in order on the calling thread.
+/// Runs every chain on the calling thread.
 pub use synth_core::jobs::SerialJobs as SerialExecutor;
 
 /// Frames one plan covers at most. A longer host buffer is rendered as
 /// several plans; the output does not depend on this length.
 pub const PLAN_FRAMES: usize = 512;
-/// Frames one segment covers at most, unless the host sets another cap.
-pub const SEGMENT_FRAMES: usize = 128;
-/// The highest segment cap: the size of the per-block buffers. A segment never
-/// spans two plans, so a longer one could not happen.
-pub const MAX_SEGMENT_FRAMES: usize = PLAN_FRAMES;
+/// Frames one slice of a segment covers at most, unless the host sets another
+/// cap. Chosen on the Orange Pi Zero 2W with three and four threads: 64 leaves
+/// threads waiting at the end of a period, 16 gains less than 1% more.
+pub const SLICE_FRAMES: usize = 32;
+/// Voice blocks and layers together that the phases can render.
+const MAX_CHAINS: usize = 34;
 /// Events one plan holds. A plan stops early rather than drop one.
 const PLANNED_EVENTS: usize = 64;
 const ALL_LANES: u8 = ((1u16 << VOICES_PER_BLOCK) - 1) as u8;
 const NO_NOTE: u8 = u8::MAX;
-const NO_BLOCK: u8 = u8::MAX;
 
 const _LANES_FIT_A_MASK: () = assert!(VOICES_PER_BLOCK <= 8, "lane masks are one byte");
 
@@ -81,188 +87,233 @@ pub struct Segment {
     pub frames: usize,
 }
 
-/// Runs the jobs of a segment. The engine plans, applies events and finishes
-/// on the calling thread; an executor only decides who runs the jobs.
+/// How a segment is divided into slices, and what the chains wait for.
 ///
-/// Every job of a slice must run exactly once before the method returns, in
-/// any order and on any thread: the jobs of one call touch disjoint state.
-/// `ctx` belongs to the calling thread; a job run elsewhere gets a context
-/// of that thread (its control clock is set by the job).
-///
-/// Every [`JobRunner`] is one; implement that trait, not this one.
-pub trait PhaseExecutor {
-    fn run_block_jobs(&mut self, jobs: &mut [BlockJob<'_>], ctx: &mut RenderContext<'_>);
-
-    fn run_layer_jobs<const PACKS: usize>(
-        &mut self,
-        jobs: &mut [LayerJob<'_, PACKS>],
-        ctx: &mut RenderContext<'_>,
-    );
+/// A chain's progress counts two per slice. A voice block is at an odd count
+/// between its sounding frames of a slice and its idle ones.
+struct SegmentPlan {
+    slices: u32,
+    chains: heapless::Vec<ChainKind, MAX_CHAINS>,
 }
 
-impl<R: JobRunner> PhaseExecutor for R {
+/// A chain, with the chains of its layer's voice blocks.
+enum ChainKind {
+    Block { layer_blocks: Range<usize> },
+    Effects { layer_blocks: Range<usize> },
+}
+
+impl ChainPlan for SegmentPlan {
     #[inline(always)]
-    fn run_block_jobs(&mut self, jobs: &mut [BlockJob<'_>], ctx: &mut RenderContext<'_>) {
-        self.run_jobs(jobs, BlockJob::run, ctx);
+    fn end(&self) -> u32 {
+        self.slices * 2
     }
 
     #[inline(always)]
-    fn run_layer_jobs<const PACKS: usize>(
-        &mut self,
-        jobs: &mut [LayerJob<'_, PACKS>],
-        ctx: &mut RenderContext<'_>,
-    ) {
-        self.run_jobs(jobs, LayerJob::run, ctx);
+    fn needs(&self, chain: usize, progress: u32) -> Option<Needs> {
+        let (blocks, progress) = match &self.chains[chain] {
+            ChainKind::Block { .. } if progress.is_multiple_of(2) => return None,
+            // Idle frames: every block's silence in this slice.
+            ChainKind::Block { layer_blocks } => (layer_blocks, progress),
+            // Every block's sounding frames of this slice.
+            ChainKind::Effects { layer_blocks } => (layer_blocks, progress + 1),
+        };
+        Some(Needs {
+            chains: blocks.clone(),
+            progress,
+        })
+    }
+}
+
+/// The frames of slice `slice` of a segment of `frames` frames.
+fn slice_range(slice: u32, slices: u32, frames: usize) -> Range<usize> {
+    let boundary = |slice: u32| frames * slice as usize / slices as usize;
+    boundary(slice)..boundary(slice + 1)
+}
+
+/// The work of one chain over a segment.
+enum RenderChain<'a, const PACKS: usize> {
+    Block(BlockChain<'a, PACKS>),
+    Effects(EffectsChain<'a>),
+}
+
+impl<const PACKS: usize> Chain for RenderChain<'_, PACKS> {
+    fn progress(&self) -> u32 {
+        match self {
+            Self::Block(chain) => chain.progress,
+            Self::Effects(chain) => chain.progress,
+        }
+    }
+
+    fn step(&mut self, ctx: &mut RenderContext<'_>) {
+        match self {
+            Self::Block(chain) => chain.step(ctx),
+            Self::Effects(chain) => chain.step(ctx),
+        }
     }
 }
 
 /// One voice block over one segment.
-pub struct BlockJob<'a> {
+struct BlockChain<'a, const PACKS: usize> {
+    progress: u32,
+    slices: u32,
     block: &'a mut VoiceBlock,
-    buffer: &'a mut BlockBuffer,
-    modulation: &'a PatchModulation,
-    performance: PerformanceModulation,
+    /// The buffers of the layer's blocks, in block order, and which is this
+    /// block's.
+    layer_buffers: &'a [BlockBuffer],
+    region_index: usize,
+    layer: LayerVoices<'a, PACKS>,
+    /// One of the blocks a unison group keeps warm.
+    unison_warm: bool,
     /// The gated outputs of each frame of the segment.
     sequence: &'a [[f32; GATED_TRACK_COUNT]],
+    /// The control clock at the next frame.
     clock: ControlClock,
-    pass: Pass<'a>,
+    /// First frame at which the block is idle, once it is.
+    idle_from: Option<usize>,
 }
 
-#[derive(Clone, Copy)]
-enum Pass<'a> {
-    /// The frames the block sounds, up to the first frame it is idle.
-    Sounding,
-    /// The rest of the segment, idle.
-    Idle {
-        /// The warm block of the region at each frame of the segment.
-        warm_blocks: &'a [u8],
-        region_index: u8,
-        unison_warm: bool,
-    },
-}
-
-impl BlockJob<'_> {
-    pub fn run(&mut self, ctx: &mut RenderContext<'_>) {
-        match self.pass {
-            Pass::Sounding => self.render_sounding(ctx),
-            Pass::Idle {
-                warm_blocks,
-                region_index,
-                unison_warm,
-            } => self.render_idle(warm_blocks, region_index, unison_warm, ctx),
+impl<const PACKS: usize> BlockChain<'_, PACKS> {
+    fn step(&mut self, ctx: &mut RenderContext<'_>) {
+        let range = slice_range(self.progress / 2, self.slices, self.sequence.len());
+        if self.progress.is_multiple_of(2) {
+            self.render_sounding(range, ctx);
+            // A block that sounds to the end has no idle frames to wait with.
+            self.progress += if self.idle_from.is_some() { 1 } else { 2 };
+        } else {
+            self.render_idle(range, ctx);
+            self.progress += 1;
         }
     }
 
-    fn render_sounding(&mut self, ctx: &mut RenderContext<'_>) {
-        let mut clock = self.clock;
-        for frame in 0..self.sequence.len() {
-            let silent = silent_lanes(self.block);
-            self.buffer.silent[frame] = silent;
-            if silent == ALL_LANES {
-                self.buffer.idle_from = frame;
-                self.buffer.idle_clock = clock;
-                return;
+    /// The frames of the slice up to the first at which the block is idle.
+    fn render_sounding(&mut self, range: Range<usize>, ctx: &mut RenderContext<'_>) {
+        let buffer = &self.layer_buffers[self.region_index];
+        // SAFETY: only this chain writes this buffer, and the chains that read
+        // the slice need the progress this step ends with.
+        let frames = unsafe { buffer.write(range.clone()) };
+        for (frame, output) in range.zip(frames) {
+            if self.idle_from.is_none() {
+                let silent = silent_lanes(self.block);
+                if silent != ALL_LANES {
+                    *output = self.render_frame(frame, silent, ctx);
+                    self.clock.advance();
+                    continue;
+                }
+                self.idle_from = Some(frame);
             }
-            self.render_frame(frame, clock, ctx);
-            clock.advance();
+            output.silent = ALL_LANES;
+            output.sounding = false;
         }
-        self.buffer.idle_from = self.sequence.len();
-        self.buffer.idle_clock = clock;
     }
 
-    fn render_idle(
-        &mut self,
-        warm_blocks: &[u8],
-        region_index: u8,
-        unison_warm: bool,
-        ctx: &mut RenderContext<'_>,
-    ) {
-        let mut clock = self.buffer.idle_clock;
-        for frame in self.buffer.idle_from..self.sequence.len() {
-            if silent_lanes(self.block) != ALL_LANES {
-                // Only a note event wakes a silent lane; the warm blocks of
-                // later frames were worked out on that assumption.
-                debug_assert!(false, "an idle block sounded without an event");
-                self.render_frame(frame, clock, ctx);
+    /// The frames of the slice from the first at which the block is idle.
+    fn render_idle(&mut self, range: Range<usize>, ctx: &mut RenderContext<'_>) {
+        let start = range.start.max(self.idle_from.unwrap_or(range.end));
+        for frame in start..range.end {
+            // Only a note event wakes a silent lane; the slices rendered
+            // ahead, and the warm blocks, assume that.
+            debug_assert!(
+                silent_lanes(self.block) == ALL_LANES,
+                "an idle block sounded without an event"
+            );
+            ctx.set_control_clock(self.clock);
+            let mode = if self.unison_warm || self.is_next_allocation(frame) {
+                IdleAdvance::Warm
             } else {
-                ctx.set_control_clock(clock);
-                let mode = if unison_warm || warm_blocks[frame] == region_index {
-                    IdleAdvance::Warm
-                } else {
-                    IdleAdvance::Cold
-                };
-                let performance = self.performance_at(frame);
-                self.block
-                    .advance_idle(mode, performance, self.modulation, ctx);
-                self.buffer.sounding[frame] = false;
-            }
-            clock.advance();
+                IdleAdvance::Cold
+            };
+            let performance = self.performance_at(frame);
+            self.block
+                .advance_idle(mode, performance, self.layer.modulation, ctx);
+            self.clock.advance();
         }
     }
 
-    fn render_frame(&mut self, frame: usize, clock: ControlClock, ctx: &mut RenderContext<'_>) {
-        ctx.set_control_clock(clock);
+    /// Whether the next note would go to this block, by the silence of every
+    /// block of the layer before `frame`.
+    fn is_next_allocation(&self, frame: usize) -> bool {
+        let warm = self.layer.warm_poly_block(|block| {
+            // SAFETY: an idle step needs the sounding frames of this slice
+            // from every block of the layer, and no chain writes them again.
+            unsafe { self.layer_buffers[block].read(frame) }.silent
+        });
+        warm == Some(self.region_index)
+    }
+
+    fn render_frame(
+        &mut self,
+        frame: usize,
+        silent: u8,
+        ctx: &mut RenderContext<'_>,
+    ) -> BlockFrame {
+        ctx.set_control_clock(self.clock);
         let performance = self.performance_at(frame);
-        let (left, right) = self.block.next(performance, self.modulation, ctx);
+        let (left, right) = self.block.next(performance, self.layer.modulation, ctx);
         let (effects, lanes) = self.block.effect_modulation();
         let mut lowest_note = NO_NOTE;
         self.block
             .for_each_active_note(|note| lowest_note = lowest_note.min(note));
-        let buffer = &mut *self.buffer;
-        buffer.left[frame] = left;
-        buffer.right[frame] = right;
-        buffer.effects[frame] = effects;
-        buffer.lanes[frame] = lanes as u8;
-        buffer.lowest_note[frame] = lowest_note;
-        buffer.sounding[frame] = true;
+        BlockFrame {
+            left,
+            right,
+            effects,
+            lanes: lanes as u8,
+            lowest_note,
+            silent,
+            sounding: true,
+        }
     }
 
     fn performance_at(&self, frame: usize) -> PerformanceModulation {
         PerformanceModulation {
             sequence: self.sequence[frame],
-            ..self.performance
+            ..self.layer.performance
         }
     }
 }
 
 /// One layer's block sum and effects over one segment.
-pub struct LayerJob<'a, const PACKS: usize> {
-    layer: &'a mut LayerEngine<PACKS>,
+struct EffectsChain<'a> {
+    progress: u32,
+    slices: u32,
+    section: EffectsSection<'a>,
     /// The buffers of the layer's blocks, in block order.
     blocks: &'a [BlockBuffer],
     memory: &'a mut [f32],
     output: &'a mut [(f32, f32)],
+    /// The control clock at the next frame.
     clock: ControlClock,
 }
 
-impl<const PACKS: usize> LayerJob<'_, PACKS> {
-    pub fn run(&mut self, ctx: &mut RenderContext<'_>) {
-        let mut clock = self.clock;
-        for frame in 0..self.output.len() {
-            ctx.set_control_clock(clock);
+impl EffectsChain<'_> {
+    fn step(&mut self, ctx: &mut RenderContext<'_>) {
+        for frame in slice_range(self.progress / 2, self.slices, self.output.len()) {
+            ctx.set_control_clock(self.clock);
             let mut left = 0.0f32;
             let mut right = 0.0f32;
             let mut effects = EffectModulation::default();
             let mut lanes = 0;
             let mut lowest_note = NO_NOTE;
             for buffer in self.blocks {
-                if !buffer.sounding[frame] {
+                // SAFETY: this step needs the slice from every block of the
+                // layer, and no chain writes it again.
+                let block = unsafe { buffer.read(frame) };
+                if !block.sounding {
                     continue;
                 }
-                left += buffer.left[frame];
-                right += buffer.right[frame];
-                effects.add(buffer.effects[frame]);
-                lanes += usize::from(buffer.lanes[frame]);
-                lowest_note = lowest_note.min(buffer.lowest_note[frame]);
+                left += block.left;
+                right += block.right;
+                effects.add(block.effects);
+                lanes += usize::from(block.lanes);
+                lowest_note = lowest_note.min(block.lowest_note);
             }
-            self.layer.set_effect_modulation(effects, lanes);
-            let effect_modulation = self.layer.effect_modulation();
+            let effect_modulation = self.section.set_modulation(effects, lanes);
             let lowest_active_note = (lowest_note != NO_NOTE).then_some(lowest_note);
             synth_core::profiler_begin!(ctx, RenderStage::Effects);
             let left = left * MIX_BUS_GAIN;
             let right = right * MIX_BUS_GAIN;
-            let (effects, program_volume) = self.layer.effects_and_volume();
-            let (left, right) = effects.next(
+            let program_volume = self.section.program_volume.render_audio();
+            let (left, right) = self.section.effects.next(
                 left,
                 right,
                 self.memory,
@@ -272,52 +323,80 @@ impl<const PACKS: usize> LayerJob<'_, PACKS> {
             );
             synth_core::profiler_end!(ctx, RenderStage::Effects);
             self.output[frame] = (left * program_volume, right * program_volume);
-            clock.advance();
+            self.clock.advance();
         }
+        self.progress += 2;
     }
 }
 
-/// What a voice block rendered over a segment, per frame.
-pub struct BlockBuffer {
-    left: [f32; MAX_SEGMENT_FRAMES],
-    right: [f32; MAX_SEGMENT_FRAMES],
-    effects: [EffectModulation; MAX_SEGMENT_FRAMES],
-    lanes: [u8; MAX_SEGMENT_FRAMES],
-    lowest_note: [u8; MAX_SEGMENT_FRAMES],
-    /// Lanes silent before the frame, up to `idle_from`.
-    silent: [u8; MAX_SEGMENT_FRAMES],
+/// What a voice block rendered at one frame.
+#[derive(Clone, Copy)]
+struct BlockFrame {
+    left: f32,
+    right: f32,
+    effects: EffectModulation,
+    lanes: u8,
+    lowest_note: u8,
+    /// Lanes silent before the frame.
+    silent: u8,
     /// Rendered with its voices; otherwise idle and left out of the sum.
-    sounding: [bool; MAX_SEGMENT_FRAMES],
-    /// First frame the block is idle (all lanes silent).
-    idle_from: usize,
-    idle_clock: ControlClock,
+    sounding: bool,
 }
+
+impl BlockFrame {
+    const IDLE: Self = Self {
+        left: 0.0,
+        right: 0.0,
+        effects: EffectModulation {
+            mix: 0.0,
+            param1: 0.0,
+            param2: 0.0,
+        },
+        lanes: 0,
+        lowest_note: NO_NOTE,
+        silent: ALL_LANES,
+        sounding: false,
+    };
+}
+
+/// A voice block's frames over a segment: its chain writes a slice while other
+/// chains read the slices before it.
+///
+/// This is the only state two chains share while they run. Access goes frame
+/// by frame through raw pointers, so that no reference ever covers frames
+/// another thread may be writing.
+struct BlockBuffer(UnsafeCell<[BlockFrame; PLAN_FRAMES]>);
+
+// SAFETY: every access is through `write` and `read`, whose callers keep
+// writers and readers of a frame apart.
+unsafe impl Sync for BlockBuffer {}
 
 impl BlockBuffer {
     const fn new() -> Self {
-        Self {
-            left: [0.0; MAX_SEGMENT_FRAMES],
-            right: [0.0; MAX_SEGMENT_FRAMES],
-            effects: [EffectModulation {
-                mix: 0.0,
-                param1: 0.0,
-                param2: 0.0,
-            }; MAX_SEGMENT_FRAMES],
-            lanes: [0; MAX_SEGMENT_FRAMES],
-            lowest_note: [NO_NOTE; MAX_SEGMENT_FRAMES],
-            silent: [0; MAX_SEGMENT_FRAMES],
-            sounding: [false; MAX_SEGMENT_FRAMES],
-            idle_from: 0,
-            idle_clock: ControlClock::every_sample(),
-        }
+        Self(UnsafeCell::new([BlockFrame::IDLE; PLAN_FRAMES]))
     }
 
-    fn silent_before(&self, frame: usize) -> u8 {
-        if frame >= self.idle_from {
-            ALL_LANES
-        } else {
-            self.silent[frame]
-        }
+    /// # Safety
+    ///
+    /// Until the returned frames are dropped, nothing else may access them;
+    /// a later reader must come after them in the order of the chains' steps.
+    #[allow(clippy::mut_from_ref)]
+    unsafe fn write(&self, range: Range<usize>) -> &mut [BlockFrame] {
+        assert!(range.start <= range.end && range.end <= PLAN_FRAMES);
+        let first = self.0.get().cast::<BlockFrame>();
+        // SAFETY: the range is in the array; the caller has it alone.
+        unsafe { core::slice::from_raw_parts_mut(first.add(range.start), range.len()) }
+    }
+
+    /// # Safety
+    ///
+    /// The frame must have been written before, in the order of the chains'
+    /// steps, and must not be written again while chains run.
+    #[inline(always)]
+    unsafe fn read(&self, frame: usize) -> &BlockFrame {
+        assert!(frame < PLAN_FRAMES);
+        // SAFETY: the frame is in the array; the caller knows nobody writes it.
+        unsafe { &*self.0.get().cast::<BlockFrame>().add(frame) }
     }
 }
 
@@ -325,24 +404,24 @@ impl BlockBuffer {
 /// sized at construction.
 pub(crate) struct RenderPhases<const PACKS: usize, const LAYERS: usize> {
     plan: PeriodPlan<LAYERS>,
-    /// Frames one segment covers at most, 1 to [`MAX_SEGMENT_FRAMES`].
-    segment_frames: usize,
+    /// Frames one slice covers at most, 1 to [`PLAN_FRAMES`].
+    slice_frames: usize,
     blocks: [BlockBuffer; PACKS],
-    /// For each layer, the warm block of its region at each segment frame.
-    warm_blocks: [[u8; MAX_SEGMENT_FRAMES]; LAYERS],
-    layer_output: [[(f32, f32); MAX_SEGMENT_FRAMES]; LAYERS],
+    layer_output: [[(f32, f32); PLAN_FRAMES]; LAYERS],
     /// The plan's frames at the internal rate, before the rate adapter.
     output: [(f32, f32); PLAN_FRAMES],
 }
 
 impl<const PACKS: usize, const LAYERS: usize> RenderPhases<PACKS, LAYERS> {
+    const _CHAINS_FIT: () = assert!(PACKS + LAYERS <= MAX_CHAINS, "too many voice blocks");
+
     pub(crate) const fn new() -> Self {
+        let () = Self::_CHAINS_FIT;
         Self {
             plan: PeriodPlan::new(),
-            segment_frames: SEGMENT_FRAMES,
+            slice_frames: SLICE_FRAMES,
             blocks: [const { BlockBuffer::new() }; PACKS],
-            warm_blocks: [[NO_BLOCK; MAX_SEGMENT_FRAMES]; LAYERS],
-            layer_output: [[(0.0, 0.0); MAX_SEGMENT_FRAMES]; LAYERS],
+            layer_output: [[(0.0, 0.0); PLAN_FRAMES]; LAYERS],
             output: [(0.0, 0.0); PLAN_FRAMES],
         }
     }
@@ -385,33 +464,33 @@ impl<Memory, const PACKS: usize, const LAYERS: usize> SynthEngineWithMemory<Memo
 where
     Memory: AsRef<[f32]> + AsMut<[f32]>,
 {
-    /// Sets how many frames one segment covers at most, clamped to 1 to
-    /// [`MAX_SEGMENT_FRAMES`]; the default is [`SEGMENT_FRAMES`]. A shorter
-    /// segment means more meetings of the threads per period and smaller
-    /// buffers to touch; the output is the same for every value.
-    pub fn set_segment_frames(&mut self, frames: usize) {
-        self.phases.segment_frames = frames.clamp(1, MAX_SEGMENT_FRAMES);
+    /// Sets how many frames one slice of a segment covers at most, clamped to 1
+    /// to [`PLAN_FRAMES`]; the default is [`SLICE_FRAMES`]. Shorter slices share
+    /// the work out more evenly between threads but cost more hand-overs; the
+    /// output is the same for every value.
+    pub fn set_slice_frames(&mut self, frames: usize) {
+        self.phases.slice_frames = frames.clamp(1, PLAN_FRAMES);
     }
 
-    /// The segment cap set by [`Self::set_segment_frames`].
-    pub fn segment_frames(&self) -> usize {
-        self.phases.segment_frames
+    /// The slice cap set by [`Self::set_slice_frames`].
+    pub fn slice_frames(&self) -> usize {
+        self.phases.slice_frames
     }
 
     /// Renders `buffer` (whole frames of `channels` samples) in phases, the
-    /// jobs run by `executor`, and silences what is left after them.
+    /// chains run by `runner`, and silences what is left after them.
     pub(super) fn render_phased(
         &mut self,
         buffer: &mut [f32],
         channels: usize,
         ctx: &mut RenderContext<'_>,
-        executor: &mut impl PhaseExecutor,
+        runner: &mut impl JobRunner,
     ) {
         let whole = buffer.len() / channels * channels;
         let (frames, remainder) = buffer.split_at_mut(whole);
         for chunk in frames.chunks_mut(PLAN_FRAMES * channels) {
             let internal = self.internal_frames(chunk.len() / channels);
-            self.render_internal(internal, ctx, executor);
+            self.render_internal(internal, ctx, runner);
             let mut rendered = self.phases.output.iter();
             for frame in chunk.chunks_exact_mut(channels) {
                 if self.rate_adapter.needs_render() {
@@ -454,14 +533,14 @@ where
         &mut self,
         frames: usize,
         ctx: &mut RenderContext<'_>,
-        executor: &mut impl PhaseExecutor,
+        runner: &mut impl JobRunner,
     ) {
         self.has_rendered_audio |= frames > 0;
         let mut done = 0;
         while done < frames {
             let planned = self.plan_period(frames - done);
             while let Some(segment) = self.begin_segment() {
-                self.render_segment(segment, done, ctx, executor);
+                self.render_segment(segment, done, ctx, runner);
             }
             let plan = &self.phases.plan;
             for frame in plan.live..plan.frames {
@@ -537,9 +616,7 @@ where
             .events
             .get(plan.next_event)
             .map_or(plan.live, |planned| usize::from(planned.frame));
-        let end = next_event
-            .min(plan.live)
-            .min(start + self.phases.segment_frames);
+        let end = next_event.min(plan.live);
         plan.cursor = end;
         Some(Segment {
             start,
@@ -552,138 +629,102 @@ where
         segment: Segment,
         output_offset: usize,
         ctx: &mut RenderContext<'_>,
-        executor: &mut impl PhaseExecutor,
+        runner: &mut impl JobRunner,
     ) {
-        let mut jobs = self.block_jobs(segment, false);
-        executor.run_block_jobs(&mut jobs, ctx);
-        drop(jobs);
-        if self.resolve_idle(segment) {
-            let mut jobs = self.block_jobs(segment, true);
-            executor.run_block_jobs(&mut jobs, ctx);
-        }
-        let mut jobs = self.layer_jobs(segment);
-        executor.run_layer_jobs(&mut jobs, ctx);
-        drop(jobs);
+        self.run_chains(segment, ctx, runner);
         self.finish_segment(segment, output_offset, ctx);
     }
 
-    /// The voice jobs of a segment: every block of a rendered layer for the
-    /// sounding pass, the blocks with idle frames for the idle pass.
-    fn block_jobs(&mut self, segment: Segment, idle: bool) -> heapless::Vec<BlockJob<'_>, PACKS> {
-        let rendered = self.rendered_layers();
-        let clock = self.control_clock;
-        let frames = segment.start..segment.start + segment.frames;
-        let RenderPhases {
-            plan,
-            blocks: buffers,
-            warm_blocks,
-            ..
-        } = &mut self.phases;
-        let mut jobs = heapless::Vec::new();
-        let blocks = self
-            .voice_pool
-            .blocks_mut()
-            .iter_mut()
-            .zip(buffers.iter_mut());
-        for (pool_index, (block, buffer)) in blocks.enumerate() {
-            let Some((index, layer)) = self.layers.iter().enumerate().find(|(index, layer)| {
-                rendered & (1 << index) != 0 && layer.region().contains_pack(pool_index)
-            }) else {
-                continue;
-            };
-            let region_index = pool_index - layer.region().start_pack();
-            let pass = if !idle {
-                Pass::Sounding
-            } else if buffer.idle_from < segment.frames {
-                Pass::Idle {
-                    warm_blocks: &warm_blocks[index][..segment.frames],
-                    region_index: region_index as u8,
-                    unison_warm: region_index < layer.unison_warm_blocks(),
-                }
-            } else {
-                continue;
-            };
-            let job = BlockJob {
-                block,
-                buffer,
-                modulation: layer.modulation(),
-                performance: layer.performance(),
-                sequence: &plan.sequence[index][frames.clone()],
-                clock,
-                pass,
-            };
-            if jobs.push(job).is_err() {
-                unreachable!("one job per block");
-            }
-        }
-        jobs
-    }
-
-    /// Between the voice passes (conductor): for each frame at which a block
-    /// is idle, the block the next allocation would take, which runs warm.
-    /// Returns whether any block has idle frames.
-    fn resolve_idle(&mut self, segment: Segment) -> bool {
-        let rendered = self.rendered_layers();
-        let mut any_idle = false;
-        for (index, layer) in self.layers.iter().enumerate() {
-            if rendered & (1 << index) == 0 {
-                continue;
-            }
-            let region = layer.region();
-            let buffers =
-                &self.phases.blocks[region.start_pack()..region.start_pack() + region.pack_count()];
-            let first_idle = buffers
-                .iter()
-                .map(|buffer| buffer.idle_from)
-                .min()
-                .unwrap_or(segment.frames);
-            if first_idle >= segment.frames {
-                continue;
-            }
-            any_idle = true;
-            let warm_blocks = &mut self.phases.warm_blocks[index][..segment.frames];
-            for (frame, warm_block) in warm_blocks.iter_mut().enumerate().skip(first_idle) {
-                let warm = layer.warm_poly_block(|block| buffers[block].silent_before(frame));
-                *warm_block = warm.map_or(NO_BLOCK, |block| block as u8);
-            }
-        }
-        any_idle
-    }
-
-    /// The layer jobs of a segment, one per rendered layer.
-    fn layer_jobs(&mut self, segment: Segment) -> heapless::Vec<LayerJob<'_, PACKS>, LAYERS> {
+    /// Phase 3: the voice blocks and effects of every rendered layer over a
+    /// segment.
+    fn run_chains(
+        &mut self,
+        segment: Segment,
+        ctx: &mut RenderContext<'_>,
+        runner: &mut impl JobRunner,
+    ) {
         let rendered = self.rendered_layers();
         let clock = self.control_clock;
         let memory = self.effects_memory.as_mut();
         let half = memory.len() / LAYERS;
         let mut memories = memory.chunks_exact_mut(half);
         let RenderPhases {
-            blocks,
+            plan,
+            slice_frames,
+            blocks: buffers,
             layer_output,
             ..
         } = &mut self.phases;
-        let mut jobs = heapless::Vec::new();
+        let buffers = &*buffers;
+        let slices = segment.frames.div_ceil(*slice_frames) as u32;
+        let mut segment_plan = SegmentPlan {
+            slices,
+            chains: heapless::Vec::new(),
+        };
+        let mut chains = heapless::Vec::<RenderChain<'_, PACKS>, MAX_CHAINS>::new();
+        // The effects come after every block, so that a runner that takes the
+        // chains in turn finds the voices of a slice before its effects.
+        let mut effects_chains = heapless::Vec::<_, LAYERS>::new();
+        let mut blocks = self.voice_pool.blocks_mut().iter_mut().enumerate();
+        // Layers use disjoint regions of the pool, in layer order.
         for ((index, layer), output) in self.layers.iter_mut().enumerate().zip(layer_output) {
             let memory = memories.next().unwrap_or_default();
             if rendered & (1 << index) == 0 {
                 continue;
             }
-            let region = layer.region();
-            let job = LayerJob {
-                blocks: &blocks[region.start_pack()..region.start_pack() + region.pack_count()],
-                layer,
+            let (voices, section) = layer.split_for_render();
+            let region = voices.region;
+            let layer_buffers = &buffers[region.packs()];
+            let first_chain = chains.len();
+            let layer_blocks = first_chain..first_chain + region.pack_count();
+            let unison_warm_blocks = voices.unison_warm_blocks();
+            let region_blocks = blocks
+                .by_ref()
+                .skip_while(|(pack, _)| *pack < region.start_pack())
+                .take(region.pack_count());
+            for (region_index, (_, block)) in region_blocks.enumerate() {
+                let chain = BlockChain {
+                    progress: 0,
+                    slices,
+                    block,
+                    layer_buffers,
+                    region_index,
+                    layer: voices,
+                    unison_warm: region_index < unison_warm_blocks,
+                    sequence: &plan.sequence[index][segment.start..segment.start + segment.frames],
+                    clock,
+                    idle_from: None,
+                };
+                let kind = ChainKind::Block {
+                    layer_blocks: layer_blocks.clone(),
+                };
+                push(&mut chains, RenderChain::Block(chain));
+                push(&mut segment_plan.chains, kind);
+            }
+            // What the chains share relies on this.
+            assert_eq!(chains.len(), layer_blocks.end, "layer regions overlap");
+            let chain = EffectsChain {
+                progress: 0,
+                slices,
+                section,
+                blocks: layer_buffers,
                 memory,
                 output: &mut output[..segment.frames],
                 clock,
             };
-            if jobs.push(job).is_err() {
-                unreachable!("one job per layer");
-            }
+            push(&mut effects_chains, (chain, layer_blocks));
         }
-        jobs
+        for (chain, layer_blocks) in effects_chains {
+            push(&mut chains, RenderChain::Effects(chain));
+            push(
+                &mut segment_plan.chains,
+                ChainKind::Effects { layer_blocks },
+            );
+        }
+        runner.run_chains(&mut chains, &segment_plan, ctx);
     }
 
-    /// Phase 5 (conductor): sums the layers, then limiter, master volume and
+    /// Phase 4 (conductor): sums the layers, then limiter, master volume and
     /// topology fade, frame by frame.
     fn finish_segment(
         &mut self,
@@ -738,6 +779,12 @@ where
     }
 }
 
+fn push<T, const N: usize>(list: &mut heapless::Vec<T, N>, item: T) {
+    if list.push(item).is_err() {
+        unreachable!("room for every block and layer");
+    }
+}
+
 fn silent_lanes(block: &VoiceBlock) -> u8 {
     let mut silent = 0;
     for lane in 0..VOICES_PER_BLOCK {
@@ -750,12 +797,43 @@ fn silent_lanes(block: &VoiceBlock) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use crate::rev2::engine::phases::{BlockJob, LayerJob};
+    use synth_core::jobs::{ChainPlan, Needs};
+
+    use crate::rev2::engine::phases::{ChainKind, SegmentPlan, slice_range};
 
     #[test]
-    fn jobs_can_move_to_other_threads() {
-        fn send<T: Send>() {}
-        send::<BlockJob<'_>>();
-        send::<LayerJob<'_, 2>>();
+    fn slices_cover_the_segment_once() {
+        for (frames, slices) in [(1, 1), (5, 5), (100, 3), (512, 16), (511, 16)] {
+            let mut next = 0;
+            for slice in 0..slices {
+                let range = slice_range(slice, slices, frames);
+                assert_eq!(range.start, next);
+                assert!(!range.is_empty());
+                next = range.end;
+            }
+            assert_eq!(next, frames);
+        }
+    }
+
+    #[test]
+    fn only_idle_frames_and_effects_wait() {
+        let plan = SegmentPlan {
+            slices: 2,
+            chains: heapless::Vec::from_iter([
+                ChainKind::Block { layer_blocks: 0..2 },
+                ChainKind::Block { layer_blocks: 0..2 },
+                ChainKind::Effects { layer_blocks: 0..2 },
+            ]),
+        };
+        assert_eq!(plan.end(), 4);
+        assert_eq!(plan.needs(0, 2), None);
+        let needs = |progress| {
+            Some(Needs {
+                chains: 0..2,
+                progress,
+            })
+        };
+        assert_eq!(plan.needs(1, 3), needs(3));
+        assert_eq!(plan.needs(2, 2), needs(3));
     }
 }

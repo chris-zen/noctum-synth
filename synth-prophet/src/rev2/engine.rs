@@ -21,7 +21,7 @@ use synth_core::{
 };
 
 #[cfg(feature = "render-phases")]
-use crate::rev2::engine::phases::{PhaseExecutor, RenderPhases, SerialExecutor};
+use crate::rev2::engine::phases::{RenderPhases, SerialExecutor};
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId, LayerMode,
     LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
@@ -1464,19 +1464,19 @@ where
     }
 
     /// Renders as [`Self::process_interleaved`] does, with the voice and
-    /// layer jobs of each segment run by `executor` (see [`phases`]). The
-    /// output is the same for every executor.
+    /// effect chains of each segment run by `runner` (see [`phases`]). The
+    /// output is the same for every runner.
     #[cfg(feature = "render-phases")]
     #[audio_rate]
     pub fn process_interleaved_with(
         &mut self,
         buffer: &mut [f32],
         channels: usize,
-        executor: &mut impl PhaseExecutor,
+        runner: &mut impl synth_core::jobs::JobRunner,
     ) {
         let mut ctx = synth_core::create_render_context!();
         if self.begin_period(buffer, channels) {
-            self.render_phased(buffer, channels, &mut ctx, executor);
+            self.render_phased(buffer, channels, &mut ctx, runner);
         }
     }
 

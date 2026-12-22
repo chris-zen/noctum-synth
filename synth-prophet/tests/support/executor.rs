@@ -1,5 +1,5 @@
 //! Who renders a golden case: the engine's own `process_interleaved`, or a
-//! `synth-parallel` pool with a thread count and a segment cap. The parallel
+//! `synth-parallel` pool with a thread count and a slice cap. The parallel
 //! output must match the same checksums as the serial one, bit for bit.
 
 use std::ops::{Deref, DerefMut};
@@ -8,34 +8,31 @@ use std::ops::{Deref, DerefMut};
 use synth_parallel::{ParallelEngine, PoolConfig};
 use synth_prophet::rev2::SynthEngineWithMemory;
 
-/// Thread counts and segment caps of the parallel gate.
+/// Thread counts and slice caps of the parallel gate.
 #[cfg(feature = "render-phases")]
 pub const GATE_THREADS: [usize; 4] = [1, 2, 3, 4];
 #[cfg(feature = "render-phases")]
-pub const GATE_SEGMENT_FRAMES: [usize; 4] = [32, 64, 128, 512];
+pub const GATE_SLICE_FRAMES: [usize; 4] = [16, 32, 128, 512];
 /// The combinations an unoptimised build runs, unless
-/// `NOCTUM_PARALLEL_GATE=full`: the most threads with the shortest segments,
-/// and two threads with the longest.
+/// `NOCTUM_PARALLEL_GATE=full`: the most threads with the shortest slices,
+/// and the Mini's three threads with the default slices.
 #[cfg(feature = "render-phases")]
-const DEBUG_GATE: [(usize, usize); 2] = [(4, 32), (2, 512)];
+const DEBUG_GATE: [(usize, usize); 2] = [(4, 16), (3, 32)];
 
 /// How cases render.
 #[derive(Clone, Copy, Debug)]
 pub enum Executor {
-    /// `process_interleaved`, with the engine's default segment cap.
+    /// `process_interleaved`, with the engine's default slice cap.
     Serial,
-    /// A `ParallelEngine` of `threads` threads and segments of at most
-    /// `segment_frames` frames.
+    /// A `ParallelEngine` of `threads` threads and slices of at most
+    /// `slice_frames` frames.
     #[cfg(feature = "render-phases")]
-    Parallel {
-        threads: usize,
-        segment_frames: usize,
-    },
+    Parallel { threads: usize, slice_frames: usize },
 }
 
 impl Executor {
     /// The combinations of the parallel gate: every thread count with every
-    /// segment cap in an optimised build or with `NOCTUM_PARALLEL_GATE=full`,
+    /// slice cap in an optimised build or with `NOCTUM_PARALLEL_GATE=full`,
     /// two of them otherwise (the test matrix runs unoptimised).
     #[cfg(feature = "render-phases")]
     pub fn gate() -> Vec<Self> {
@@ -44,16 +41,16 @@ impl Executor {
         let combinations: Vec<(usize, usize)> = if full {
             GATE_THREADS
                 .into_iter()
-                .flat_map(|threads| GATE_SEGMENT_FRAMES.map(|frames| (threads, frames)))
+                .flat_map(|threads| GATE_SLICE_FRAMES.map(|frames| (threads, frames)))
                 .collect()
         } else {
             DEBUG_GATE.to_vec()
         };
         combinations
             .into_iter()
-            .map(|(threads, segment_frames)| Self::Parallel {
+            .map(|(threads, slice_frames)| Self::Parallel {
                 threads,
-                segment_frames,
+                slice_frames,
             })
             .collect()
     }
@@ -64,8 +61,8 @@ impl Executor {
             #[cfg(feature = "render-phases")]
             Self::Parallel {
                 threads,
-                segment_frames,
-            } => format!("{threads} threads, segments of {segment_frames} frames"),
+                slice_frames,
+            } => format!("{threads} threads, slices of {slice_frames} frames"),
         }
     }
 
@@ -82,10 +79,10 @@ impl Executor {
             #[cfg(feature = "render-phases")]
             Self::Parallel {
                 threads,
-                segment_frames,
+                slice_frames,
             } => {
                 let mut engine = engine;
-                engine.set_segment_frames(segment_frames);
+                engine.set_slice_frames(slice_frames);
                 let engine = ParallelEngine::new(engine, &PoolConfig::with_threads(threads))
                     .expect("start the worker pool");
                 assert_eq!(engine.pool().threads(), threads.max(1));

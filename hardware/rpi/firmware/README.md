@@ -31,6 +31,18 @@ cd hardware/rpi
 | `NOCTUM_PERIOD_FRAMES` | `512` (~10.7 ms @ 48 kHz) | ALSA period size |
 | `NOCTUM_BUFFER_PERIODS` | `3` (~32 ms buffer) | Periods in the ALSA buffer |
 
+## Audio threads
+
+The engine renders a period in phases, and
+[`synth-parallel`](../../../synth-parallel) spreads the voice blocks and layer
+effects over `NOCTUM_AUDIO_THREADS` threads
+([Phased Rendering](../../../docs/src/sdk/phased-rendering.md)). The audio thread
+is the conductor: it applies the control messages, renders its share and writes
+to ALSA. The workers run at its priority, each on a core of its own. Only the
+Orange Pi Zero 2W build defaults to more than one thread; measured times per
+thread count and oversampling setting are in the
+[Orange Pi README](../../orange-pi/README.md#audio-threads).
+
 ## Build features
 
 | Cargo feature | Used for | `synth-prophet` flags / voices |
@@ -98,16 +110,18 @@ the engine's options by cost:
 make -C hardware/rpi bench-torture PLATFORM=zero2-dev HOST=192.168.42.1 TORTURE_ARGS=all
 ```
 
-`TORTURE_ARGS` is `torture`, `sweep` or `all` (default). `torture` runs every layer mode (Stack,
+`TORTURE_ARGS` is `torture`, `sweep`, `voices` or `all` (default). `torture` runs every layer mode (Stack,
 Normal, Split) at oversampling Off, x2 and x4, every compiled filter model, the arpeggiator variant
 and one `Auto` case that must match x4 at 48 kHz. `sweep` runs each option alone against a plain
 baseline and prints a ranking, costliest first: use it to update `FILTER_COST_RANK` and
-`REVERB_COST_RANK` in the stress module. Logs land in `/data/logs/bench-torture.txt`.
+`REVERB_COST_RANK` in the stress module. `voices` holds one to sixteen notes of a plain patch, to show
+what each further voice block costs. Logs land in `/data/logs/bench-torture.txt`.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `NOCTUM_BENCH_TORTURE_BLOCKS` | `600` | Measured blocks per case (enough for one patch re-application) |
 | `NOCTUM_BENCH_TORTURE_PROFILED_BLOCKS` | `200` | Blocks of the stage-profile pass |
+| `NOCTUM_BENCH_SLICE_FRAMES` | `32` | Longest slice of a voice block or a layer's effects that a thread takes at once |
 | `NOCTUM_BENCH_OVERSAMPLING` | `off` | `bench-factory-banks`: `off`, `x2`, `x4` or `auto`. The Mini's default is Off |
 | `NOCTUM_FACTORY_NOTES` | `4` | `bench-factory-banks`: `16` holds one note per voice |
 

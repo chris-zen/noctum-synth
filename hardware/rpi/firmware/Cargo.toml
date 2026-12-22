@@ -60,7 +60,7 @@ perf-opizero2w = [
 	"synth-prophet/wide-4",
 	# Four voices per block fill the four lanes once; with eight, a block takes
 	# two passes. About 20% less time per period in the aarch64 container
-	# (bench-torture, bench-factory-banks); not yet timed on the board.
+	# (bench-torture, bench-factory-banks).
 	"synth-prophet/voice-block-4",
 	# Render in phases, so that the voice blocks run on several cores.
 	"synth-prophet/render-phases",

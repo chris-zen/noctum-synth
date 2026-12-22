@@ -12,6 +12,7 @@ mod history;
 mod mcp;
 mod midi;
 mod patch_store;
+mod render_threads;
 mod ui;
 
 use synth_desktop_core::config::DesktopSettings;

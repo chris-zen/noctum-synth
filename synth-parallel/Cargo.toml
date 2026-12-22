@@ -15,7 +15,7 @@ standalone = ["synth-core/wide-4", "synth-core/filter-ota-lite"]
 [dependencies]
 synth-core = { path = "../synth-core", version = "0.1.0", default-features = false }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libc = "0.2"
 
 # Model checking of the job board: RUSTFLAGS="--cfg loom" cargo test --release

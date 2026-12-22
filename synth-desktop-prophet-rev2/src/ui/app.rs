@@ -110,7 +110,7 @@ impl App {
             egui::Visuals::light()
         });
 
-        let audio_baseline = AudioBaseline::from_settings(&desktop);
+        let audio_baseline = AudioBaseline::from_settings(&desktop, &config.settings);
         let applied_audio_generation = audio_manager.applied().generation;
         let filter_type = Arc::new(Mutex::new(config.filter_type));
 
@@ -242,6 +242,7 @@ impl App {
             filter_oversampling: self.config.settings.filter_oversampling,
             reverb_algorithm: self.config.settings.reverb_algorithm,
             sample_rate,
+            render_threads: self.config.settings.render_threads,
             allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
             created_patches: &mut self.mcp_created_patches,
             buffers: &mut self.mcp_buffers,
@@ -271,7 +272,8 @@ impl App {
         }
         if applied.error.is_none() {
             self.desktop.sample_rate = applied.sample_rate_setting;
-            self.audio_baseline = AudioBaseline::from_settings(&self.desktop);
+            self.audio_baseline =
+                AudioBaseline::from_settings(&self.desktop, &self.config.settings);
             self.engine.control.all_notes_off();
             self.engine.control.reload_program_preserving_edit(
                 &self.patch,

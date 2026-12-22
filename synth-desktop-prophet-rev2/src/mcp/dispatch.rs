@@ -28,6 +28,7 @@ use crate::{
         sequence::{SequenceEdit, sequence_json, sequence_updates},
     },
     patch_store::{PatchManager, is_factory_patch_name, patch_filename},
+    render_threads::RenderThreads,
     ui::params::ParamsState,
 };
 
@@ -51,6 +52,8 @@ pub struct McpContext<'a> {
     pub filter_oversampling: FilterOversampling,
     pub reverb_algorithm: ReverbAlgorithm,
     pub sample_rate: u32,
+    /// Threads offline renders use.
+    pub render_threads: RenderThreads,
     pub allow_overwrite: bool,
     /// Patch files written over MCP this session; they may be saved again freely.
     pub created_patches: &'a mut BTreeSet<String>,
@@ -499,6 +502,7 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
         } else {
             FALLBACK_SAMPLE_RATE
         },
+        render_threads: ctx.render_threads,
     })
 }
 
@@ -599,6 +603,7 @@ fn run_on_buffer(
         filter_oversampling: ctx.filter_oversampling,
         reverb_algorithm: ctx.reverb_algorithm,
         sample_rate: ctx.sample_rate,
+        render_threads: ctx.render_threads,
         allow_overwrite: ctx.allow_overwrite,
         created_patches: &mut *ctx.created_patches,
         buffers: &mut no_buffers,
@@ -780,6 +785,7 @@ mod tests {
             sequence::{NoteInput, PolyStepInput, SequenceEdit, build_poly},
         },
         patch_store::PatchManager,
+        render_threads::RenderThreads,
         ui::params::ParamsState,
     };
 
@@ -1195,6 +1201,7 @@ mod tests {
                 filter_oversampling: FilterOversampling::Auto,
                 reverb_algorithm: Default::default(),
                 sample_rate: 0,
+                render_threads: RenderThreads::AUTO,
                 allow_overwrite: self.allow_overwrite,
                 created_patches: &mut self.created,
                 buffers: &mut self.buffers,

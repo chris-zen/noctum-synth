@@ -65,7 +65,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: voice pool, note allocation, unison, arpeggiator and sequencer hookup for one layer; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
 | `control.rs` | `ControlMessage`, the host-to-engine protocol. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
-| `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and layer jobs a `PhaseExecutor` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |
+| `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |
 
 `prophet_08` contains only `midi/`. It is not an instrument: it decodes a
 Prophet '08 program dump into a Rev2 `Patch`, using Rev2 parameter and

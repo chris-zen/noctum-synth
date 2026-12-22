@@ -189,6 +189,10 @@ impl VoiceBlock {
     }
 
     /// Runs one control update when due, then renders a stereo sample.
+    // One copy for the sounding and the warm idle frames: inlined into both, it
+    // would call `process_stage` out of line, which costs about 2% on a
+    // Cortex-A53.
+    #[cfg_attr(feature = "render-phases", inline(never))]
     pub fn next(
         &mut self,
         performance: PerformanceModulation,

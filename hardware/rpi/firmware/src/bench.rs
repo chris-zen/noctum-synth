@@ -127,10 +127,19 @@ pub fn profiled_blocks(period_frames: u32) -> usize {
 
 pub fn new_engine() -> BenchEngine {
 	let effects_memory = vec![0.0f32; EFFECTS_SAMPLES];
-	let engine = BenchCore::new_with_effects_memory(SAMPLE_RATE_HZ, effects_memory)
+	let mut engine = BenchCore::new_with_effects_memory(SAMPLE_RATE_HZ, effects_memory)
 		.expect("benchmark effects-memory layout is valid");
+	if let Some(frames) = slice_frames_from_env() {
+		engine.set_slice_frames(frames);
+	}
 	let pool = POOL.get().cloned().unwrap_or_default();
 	ParallelEngine::new(engine, &pool).expect("audio worker threads start")
+}
+
+/// `NOCTUM_BENCH_SLICE_FRAMES`: the slice cap of the parallel render, to compare
+/// with the engine's default.
+fn slice_frames_from_env() -> Option<usize> {
+	env::var("NOCTUM_BENCH_SLICE_FRAMES").ok()?.parse().ok()
 }
 
 pub fn output_buffer(period_frames: u32) -> Vec<f32> {

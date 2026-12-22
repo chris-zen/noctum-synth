@@ -91,7 +91,7 @@ pub(crate) struct Claim {
 /// Keeps a value on a cache line of its own (128 bytes covers the adjacent
 /// line prefetch of x86 and the lines of Apple cores).
 #[repr(align(128))]
-struct Padded<T>(T);
+pub(crate) struct Padded<T>(pub(crate) T);
 
 pub(crate) struct JobBoard {
     state: Padded<AtomicU64>,
@@ -288,7 +288,7 @@ const fn next_of(state: u64) -> usize {
 }
 
 /// How long a wait may spin before it gives the core away.
-struct SpinBudget {
+pub(crate) struct SpinBudget {
     start: Option<Instant>,
     limit: Duration,
     turns: u32,
@@ -296,7 +296,7 @@ struct SpinBudget {
 }
 
 impl SpinBudget {
-    fn new(limit: Duration) -> Self {
+    pub(crate) fn new(limit: Duration) -> Self {
         Self {
             start: None,
             limit,
@@ -307,7 +307,7 @@ impl SpinBudget {
         }
     }
 
-    fn exhausted(&mut self) -> bool {
+    pub(crate) fn exhausted(&mut self) -> bool {
         if self.exhausted {
             return true;
         }

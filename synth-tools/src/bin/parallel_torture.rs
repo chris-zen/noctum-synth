@@ -35,9 +35,9 @@ struct Args {
     /// Thread counts to time besides the serial render (the caller included).
     #[arg(long, value_delimiter = ',', default_value = "1,2,3,4")]
     threads: Vec<usize>,
-    /// Segment cap in frames.
-    #[arg(long, default_value_t = 128)]
-    segment: usize,
+    /// Slice cap in frames.
+    #[arg(long, default_value_t = 32)]
+    slice: usize,
     /// Frames per period.
     #[arg(long, default_value_t = 512)]
     period: usize,
@@ -85,12 +85,12 @@ fn main() {
             .unwrap_or_else(|| panic!("unknown reverb {name}"));
     }
     println!(
-        "parallel_torture filter={} reverb={} voice_packs={VOICE_PACKS} period={} budget_us={:.0} segment={} periods={} cores={}",
+        "parallel_torture filter={} reverb={} voice_packs={VOICE_PACKS} period={} budget_us={:.0} slice={} periods={} cores={}",
         torture.filter.name(),
         torture.reverb.name(),
         args.period,
         budget.as_secs_f64() * 1e6,
-        args.segment,
+        args.slice,
         args.periods,
         std::thread::available_parallelism().map_or(0, |n| n.get()),
     );
@@ -146,7 +146,7 @@ impl Timing {
 /// Renders the case with the engine alone (`None`) or a pool of `threads`.
 fn run(args: &Args, torture: &Torture, threads: Option<usize>) -> Timing {
     let mut engine = Engine::new_with_effects_memory(SAMPLE_RATE, vec![0.0; 48_000 * 4]).unwrap();
-    engine.set_segment_frames(args.segment);
+    engine.set_slice_frames(args.slice);
     let config = PoolConfig {
         threads: threads.unwrap_or(1),
         spin: Duration::from_micros(args.spin_us),
@@ -154,7 +154,7 @@ fn run(args: &Args, torture: &Torture, threads: Option<usize>) -> Timing {
             .first_worker_cpu
             .map(|first| (0..8).map(|index| first + index).collect())
             .unwrap_or_default(),
-        realtime_priority: None,
+        ..PoolConfig::default()
     };
     let mut engine = ParallelEngine::new(engine, &config).expect("start the worker pool");
     // The serial row calls the engine itself, through the deref.

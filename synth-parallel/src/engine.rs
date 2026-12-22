@@ -30,6 +30,12 @@ impl<E: PhasedEngine> ParallelEngine<E> {
         })
     }
 
+    /// Renders `engine` with a pool the host has already started, so that it
+    /// can choose another pool when one does not start.
+    pub fn with_pool(engine: E, pool: WorkerPool) -> Self {
+        Self { engine, pool }
+    }
+
     /// Renders interleaved audio with `channels` samples per frame, as the
     /// engine's `process_interleaved` does.
     pub fn process_interleaved(&mut self, buffer: &mut [f32], channels: usize) {
@@ -40,6 +46,12 @@ impl<E: PhasedEngine> ParallelEngine<E> {
     /// The pool: its thread count and how each worker was set up.
     pub fn pool(&self) -> &WorkerPool {
         &self.pool
+    }
+
+    /// Gives the workers the scheduling of the calling thread, the conductor
+    /// (see [`WorkerPool::follow_conductor`]).
+    pub fn follow_conductor(&self) -> io::Result<bool> {
+        self.pool.follow_conductor()
     }
 
     /// Stops the workers and gives the engine back.

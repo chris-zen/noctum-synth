@@ -1,14 +1,14 @@
-//! The atomics and thread calls of the job board, from `std`, or from `loom`
+//! The atomics and thread calls of the two boards, from `std`, or from `loom`
 //! when the crate is model-checked (`--cfg loom`).
 
 #[cfg(loom)]
 pub(crate) use loom::{
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     thread::{Thread, park, yield_now},
 };
 #[cfg(not(loom))]
 pub(crate) use std::{
-    sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering},
+    sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, AtomicU64, AtomicUsize, Ordering},
     thread::{Thread, park, yield_now},
 };
 

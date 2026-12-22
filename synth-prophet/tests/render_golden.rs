@@ -70,7 +70,7 @@ fn sequencer_renders_are_unchanged() {
 }
 
 /// The parallel executor's gate: Torture in every layer mode at every
-/// oversampling value, on 1 to 4 threads and with segment caps from 32 to 512
+/// oversampling value, on 1 to 4 threads and with slice caps from 16 to 512
 /// frames, must match the serial checksums bit for bit.
 #[cfg(feature = "render-phases")]
 #[test]

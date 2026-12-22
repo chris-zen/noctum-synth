@@ -42,6 +42,8 @@ use crate::rev2::{
 
 #[cfg(feature = "render-phases")]
 mod phases;
+#[cfg(feature = "render-phases")]
+pub(crate) use phases::{EffectsSection, LayerVoices};
 mod sequencers;
 
 #[cfg(feature = "render-phases")]
@@ -1334,6 +1336,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         &mut self.effects
     }
 
+    #[cfg(not(feature = "render-phases"))]
     pub(crate) fn effects_and_volume(&mut self) -> (&mut EffectsState, f32) {
         let program_volume = self.program_volume.render_audio();
         (&mut self.effects, program_volume)

@@ -19,7 +19,7 @@ use synth_prophet::rev2::{
     ReverbAlgorithm, SourceEngineKind,
 };
 
-use crate::mcp::sequence::SequenceEdit;
+use crate::{mcp::sequence::SequenceEdit, render_threads::RenderThreads};
 
 /// How long a tool waits for the UI thread before reporting it unresponsive.
 const UI_TIMEOUT: Duration = Duration::from_secs(5);
@@ -265,4 +265,5 @@ pub struct RenderSnapshot {
     pub blep_method: BandlimitingMethod,
     pub measured_bank: MeasuredBankId,
     pub sample_rate: u32,
+    pub render_threads: RenderThreads,
 }

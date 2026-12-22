@@ -7,6 +7,7 @@
 use std::path::PathBuf;
 
 use synth_core::VOICE_PACKS;
+use synth_parallel::ParallelEngine;
 use synth_prophet::rev2::{ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory};
 
 use synth_desktop_core::mcp::analysis::Rendered;
@@ -86,6 +87,8 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
             });
         }
     }
+
+    let mut engine = ParallelEngine::with_pool(engine, snapshot.render_threads.start_offline_pool()?);
 
     let total_frames = (request.duration_s.max(0.0) * rate).ceil() as usize;
     let events = note_events(&request.notes, rate);
@@ -234,12 +237,15 @@ mod tests {
     };
     use synth_prophet::rev2::{
         EnvId, EnvParam, LayerId, ParamId, Patch, Rev2Param, ReverbAlgorithm, SourceEngineKind,
-        VoiceParam,
+        VoiceParam, stress::Torture,
     };
 
-    use crate::mcp::{
-        bridge::RenderSnapshot,
-        render::{EventKind, RenderNote, RenderRequest, note_events, render},
+    use crate::{
+        mcp::{
+            bridge::RenderSnapshot,
+            render::{EventKind, RenderNote, RenderRequest, note_events, render},
+        },
+        render_threads::RenderThreads,
     };
 
     #[test]
@@ -304,6 +310,45 @@ mod tests {
     }
 
     #[test]
+    fn every_thread_count_renders_the_serial_samples() {
+        let play = |threads| {
+            run_on_big_stack(move || {
+                let torture = Torture::for_build();
+                let mut snapshot = snapshot();
+                snapshot.patch = torture.patch();
+                snapshot.filter_type = torture.filter;
+                snapshot.reverb_algorithm = torture.reverb;
+                snapshot.render_threads = RenderThreads::fixed(threads);
+                let notes = (0..8)
+                    .map(|index| RenderNote {
+                        note: 40 + 3 * index,
+                        velocity: 0.8,
+                        start_s: 0.0,
+                        length_s: 0.2,
+                    })
+                    .collect();
+                render(
+                    &snapshot,
+                    &RenderRequest {
+                        notes,
+                        duration_s: 0.4,
+                        run_sequencer: true,
+                    },
+                )
+                .unwrap()
+            })
+        };
+
+        let serial = play(1);
+        assert!(rms(&serial.left) > 0.001);
+        for threads in 2..=4 {
+            let parallel = play(threads);
+            assert!(parallel.left == serial.left, "{threads} threads, left");
+            assert!(parallel.right == serial.right, "{threads} threads, right");
+        }
+    }
+
+    #[test]
     fn note_offs_sort_before_ons_at_the_same_time() {
         let notes = [
             RenderNote {
@@ -337,6 +382,7 @@ mod tests {
             blep_method: BandlimitingMethod::ALL[0],
             measured_bank: MeasuredBankId::ALL[0].1,
             sample_rate: 48_000,
+            render_threads: RenderThreads::AUTO,
         }
     }
 

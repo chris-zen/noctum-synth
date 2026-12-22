@@ -1050,9 +1050,12 @@ mod tests {
             EnvId, EnvParam, LayerId, ParamId, Patch, ReverbAlgorithm, SourceEngineKind,
         };
 
-        use crate::mcp::{
-            bridge::RenderSnapshot,
-            render::{RenderNote, RenderRequest, render},
+        use crate::{
+            mcp::{
+                bridge::RenderSnapshot,
+                render::{RenderNote, RenderRequest, render},
+            },
+            render_threads::RenderThreads,
         };
 
         let (score, heard, wanted) = std::thread::Builder::new()
@@ -1073,6 +1076,7 @@ mod tests {
                     blep_method: BandlimitingMethod::ALL[0],
                     measured_bank: MeasuredBankId::ALL[0].1,
                     sample_rate: 48_000,
+                    render_threads: RenderThreads::AUTO,
                 };
                 let played = [
                     (36u8, 0.0f32, 0.4f32),

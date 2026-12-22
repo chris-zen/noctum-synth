@@ -9,6 +9,7 @@ description = "Desktop host shared by every instrument app: audio devices, MIDI 
 [dependencies]
 synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
+synth-parallel = { path = "../synth-parallel", version = "0.1.0", default-features = false }
 
 eframe = "0.34"
 egui = "0.34"
@@ -32,6 +33,11 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "net", "sync", "tim
 tokio-util = "0.7.20"
 getrandom = "0.3.4"
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+
+# The workgroup of an output device's IO thread (src/audio_workgroup.rs).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-audio = { version = "0.3", default-features = false, features = ["std", "AudioHardware"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFString"] }
 
 [dev-dependencies]
 png = "0.18.1"

@@ -30,6 +30,10 @@ use std::{
     time::Duration,
 };
 
+use synth_parallel::Workgroup;
+
+use crate::audio_workgroup;
+
 /// How long to wait for `cpal` to switch the device sample rate and build a
 /// stream. CoreAudio rate changes can take longer than the default, so give
 /// them generous headroom before treating the build as failed.
@@ -120,6 +124,9 @@ pub struct AppliedAudioConfig {
 /// What the application needs to know to build its render closure.
 pub struct RenderSetup {
     pub sample_rate: f32,
+    /// The macOS workgroup of the thread that will call the render closure, for
+    /// render threads of the application's own.
+    pub workgroup: Option<Workgroup>,
 }
 
 /// One output callback's buffers.
@@ -721,6 +728,7 @@ where
         engine_audio,
         &RenderSetup {
             sample_rate: output.sample_rate,
+            workgroup: audio_workgroup::of_output(&output.device),
         },
         &config.options,
     )?;

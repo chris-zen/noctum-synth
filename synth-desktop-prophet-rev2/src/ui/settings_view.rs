@@ -22,6 +22,7 @@ use crate::{
     engine::SynthEngineControl,
     mcp::McpServerManager,
     midi,
+    render_threads::RenderThreads,
 };
 
 /// Number of MIDI channels.
@@ -72,6 +73,9 @@ pub struct Settings {
     pub midi: MidiSettings,
     #[serde(default)]
     pub filter_oversampling: FilterOversampling,
+    /// Threads that render the synth, applied when the audio restarts.
+    #[serde(default)]
+    pub render_threads: RenderThreads,
     /// Lets the 2-pole filter self-oscillate, as the Peak's does.
     #[serde(default)]
     pub two_pole_self_oscillation: bool,
@@ -99,6 +103,7 @@ impl Settings {
         EngineOptions {
             filter_oversampling: self.filter_oversampling,
             filter_type,
+            render_threads: self.render_threads,
         }
     }
 }
@@ -108,6 +113,7 @@ impl Default for Settings {
         Self {
             midi: MidiSettings::default(),
             filter_oversampling: FilterOversampling::Auto,
+            render_threads: RenderThreads::AUTO,
             two_pole_self_oscillation: false,
             filter_output_saturation: false,
             control_divisor: default_control_divisor(),
@@ -131,6 +137,7 @@ const ESTIMATED_PAGE_OVERHEAD: f32 = 420.0;
 const MIN_LIST_HEIGHT: f32 = 64.0;
 const PANEL_SPACING: f32 = 12.0;
 const SAMPLE_RATE_COLUMN_WIDTH: f32 = 160.0;
+const RENDER_THREADS_COLUMN_WIDTH: f32 = 120.0;
 const CHANNELS_LIST_WIDTH: f32 = 60.0;
 const SEPARATOR_WIDTH: f32 = 8.0;
 const APPLY_BUTTON_FILL: egui::Color32 = egui::Color32::from_rgb(40, 100, 180);
@@ -147,16 +154,18 @@ pub struct AudioBaseline {
     pub audio_input: Option<String>,
     pub input_pair: u16,
     pub sample_rate: Option<u32>,
+    pub render_threads: RenderThreads,
 }
 
 impl AudioBaseline {
-    pub fn from_settings(settings: &DesktopSettings) -> Self {
+    pub fn from_settings(desktop: &DesktopSettings, settings: &Settings) -> Self {
         Self {
-            audio_device: settings.audio_device.clone(),
-            output_pair: settings.output_pair(),
-            audio_input: settings.audio_input.clone(),
-            input_pair: settings.input_pair(),
-            sample_rate: settings.sample_rate,
+            audio_device: desktop.audio_device.clone(),
+            output_pair: desktop.output_pair(),
+            audio_input: desktop.audio_input.clone(),
+            input_pair: desktop.input_pair(),
+            sample_rate: desktop.sample_rate,
+            render_threads: settings.render_threads,
         }
     }
 }
@@ -201,7 +210,8 @@ pub fn show(
     let input_pending =
         desktop.audio_input != baseline.audio_input || desktop.input_pair() != baseline.input_pair;
     let rate_pending = desktop.sample_rate != baseline.sample_rate;
-    let audio_pending = output_pending || input_pending || rate_pending;
+    let threads_pending = settings.render_threads != baseline.render_threads;
+    let audio_pending = output_pending || input_pending || rate_pending || threads_pending;
 
     let overhead_id = egui::Id::new("settings_page_overhead");
     let measured_overhead = ui.data(|data| data.get_temp::<f32>(overhead_id));
@@ -230,7 +240,8 @@ pub fn show(
                 audio_pending,
                 applied,
                 desktop,
-                settings.engine_options(filter_type),
+                settings,
+                filter_type,
                 audio_manager,
                 &audio_devices,
                 &audio_inputs,
@@ -673,16 +684,18 @@ fn midi_column_widths(content_width: f32, spacing: f32) -> (f32, f32) {
     (input, usable - input)
 }
 
-/// Widths of each device column (output and input) and of the sample rate column.
-fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32) {
-    let gaps = spacing * 4.0;
-    let usable = (content_width - gaps - 2.0 * SEPARATOR_WIDTH).max(0.0);
+/// Widths of each device column (output and input), of the sample rate column
+/// and of the render threads column.
+fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32, f32) {
+    let gaps = spacing * 6.0;
+    let usable = (content_width - gaps - 3.0 * SEPARATOR_WIDTH).max(0.0);
     if usable <= 0.0 {
-        return (0.0, 0.0);
+        return (0.0, 0.0, 0.0);
     }
-    let rate = (usable * 0.26).clamp(80.0, SAMPLE_RATE_COLUMN_WIDTH);
-    let device = ((usable - rate) / 2.0).max(0.0);
-    (device, rate)
+    let rate = (usable * 0.2).clamp(80.0, SAMPLE_RATE_COLUMN_WIDTH);
+    let threads = (usable * 0.16).clamp(80.0, RENDER_THREADS_COLUMN_WIDTH);
+    let device = ((usable - rate - threads) / 2.0).max(0.0);
+    (device, rate, threads)
 }
 
 /// Width the channel list and its separator take inside a device column.
@@ -697,7 +710,8 @@ fn audio_settings_panel(
     pending: bool,
     applied: &AppliedAudioConfig,
     desktop: &mut DesktopSettings,
-    options: EngineOptions,
+    settings: &mut Settings,
+    filter_type: FilterType,
     audio_manager: &AudioManager,
     output_devices: &[String],
     input_devices: &[String],
@@ -720,7 +734,8 @@ fn audio_settings_panel(
                         .add_enabled(reconnect_enabled, egui::Button::new("Reconnect"))
                         .clicked()
                     {
-                        audio_manager.apply(desktop.audio_config(options));
+                        audio_manager
+                            .apply(desktop.audio_config(settings.engine_options(filter_type)));
                     }
 
                     let enabled = pending && !applied.applying;
@@ -734,14 +749,16 @@ fn audio_settings_panel(
                         button = button.fill(APPLY_BUTTON_FILL);
                     }
                     if ui.add_enabled(enabled, button).clicked() {
-                        audio_manager.apply(desktop.audio_config(options));
+                        audio_manager
+                            .apply(desktop.audio_config(settings.engine_options(filter_type)));
                     }
                 });
             });
             ui.separator();
 
             let spacing = ui.spacing().item_spacing.x;
-            let (device_width, rate_width) = audio_column_widths(content_width, spacing);
+            let (device_width, rate_width, threads_width) =
+                audio_column_widths(content_width, spacing);
 
             ui.horizontal_top(|ui| {
                 ui.set_height(COLUMN_HEADER_HEIGHT + list_height);
@@ -805,6 +822,28 @@ fn audio_settings_panel(
                             {
                                 desktop.sample_rate = Some(rate);
                             }
+                        }
+                    },
+                );
+                ui.separator();
+                settings_column(
+                    ui,
+                    threads_width,
+                    "Render Threads",
+                    "render_threads_list_scroll",
+                    list_height,
+                    |ui| {
+                        for threads in RenderThreads::choices() {
+                            ui.selectable_value(
+                                &mut settings.render_threads,
+                                threads,
+                                threads.label(),
+                            )
+                            .on_hover_text(
+                                "The sound is the same with any number. Auto uses more \
+                                 than one where the system runs them with the audio \
+                                 callback (macOS).",
+                            );
                         }
                     },
                 );

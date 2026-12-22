@@ -18,25 +18,30 @@ use synth_core::{
     dsp::{FilterOversampling, FilterType},
     midi::clock::MidiClockStatus,
 };
+use synth_parallel::ParallelEngine;
 use synth_prophet::rev2::{ControlMessage, SynthEngineWithMemory};
 
 use synth_desktop_core::audio::{
-    self, AudioBuffers, capture_analysis_chunks, consume_input, log_audio,
+    self, AudioBuffers, RenderSetup, capture_analysis_chunks, consume_input, log_audio,
 };
 
-use crate::engine::{
-    AudioCommand, AudioMetrics, SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge,
-    rebind_audio_channels,
+use crate::{
+    engine::{
+        AudioCommand, AudioMetrics, SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge,
+        rebind_audio_channels,
+    },
+    render_threads::RenderThreads,
 };
 
-/// Engine choices the render closure is built from at every (re)start.
 /// Effect memory of each layer, in seconds of samples.
 const EFFECT_SECONDS_PER_LAYER: usize = 12;
 
+/// Engine choices the render closure is built from at every (re)start.
 #[derive(Clone, Copy)]
 pub struct EngineOptions {
     pub filter_oversampling: FilterOversampling,
     pub filter_type: FilterType,
+    pub render_threads: RenderThreads,
 }
 
 pub type AudioConfig = audio::AudioConfig<EngineOptions>;
@@ -53,7 +58,7 @@ pub fn start_audio(
         initial,
         move || rebind_audio_channels(&bridge),
         |engine_audio, setup, options| {
-            let mut renderer = Renderer::new(engine_audio, setup.sample_rate, options)?;
+            let mut renderer = Renderer::new(engine_audio, setup, options)?;
             Ok(move |buffers: &mut AudioBuffers<'_>| renderer.render(buffers))
         },
     )
@@ -61,9 +66,15 @@ pub fn start_audio(
 
 /// Renders the synth on the audio thread, mixes in captured input, and reports
 /// spectrum blocks and timing metrics back to the UI.
+///
+/// The callback's thread belongs to the audio system. It is the conductor of
+/// the engine's workers, which take over its real-time constraint.
 struct Renderer {
     engine_audio: SynthEngineAudio,
-    engine: SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2>,
+    engine: ParallelEngine<SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2>>,
+    /// Frames of the callback whose constraint the workers have; 0 before the
+    /// first.
+    followed_frames: usize,
     timing: AudioTiming,
     input_enabled: Arc<AtomicBool>,
     analysis_enabled: Arc<AtomicBool>,
@@ -77,12 +88,14 @@ struct Renderer {
 impl Renderer {
     fn new(
         engine_audio: SynthEngineAudio,
-        sample_rate: f32,
+        setup: &RenderSetup,
         EngineOptions {
             filter_oversampling,
             filter_type,
+            render_threads,
         }: &EngineOptions,
     ) -> Result<Self, String> {
+        let sample_rate = setup.sample_rate;
         let (filter_oversampling, filter_type) = (*filter_oversampling, *filter_type);
         let input_enabled = engine_audio.input_enabled.clone();
         let analysis_enabled = engine_audio.analysis_enabled.clone();
@@ -104,11 +117,17 @@ impl Renderer {
             filter_oversampling,
             filter_oversampling.factor(sample_rate)
         ));
+        let engine = ParallelEngine::with_pool(
+            engine,
+            render_threads.start_live_pool(setup.workgroup.clone())?,
+        );
+        log_audio(format!("Render threads: {}", engine.pool().threads()));
         let last_midi_clock_status = engine.midi_clock_status();
         let last_layer_playback_status = engine.playback_status();
         Ok(Self {
             engine_audio,
             engine,
+            followed_frames: 0,
             timing: AudioTiming::default(),
             input_enabled,
             analysis_enabled,
@@ -127,6 +146,13 @@ impl Renderer {
         let callback_start = Instant::now();
         let frames = buffers.frames();
         let deadline = Duration::from_secs_f64(frames as f64 / self.sample_rate as f64);
+
+        // The constraint is sized to the callback, so a new size brings a new
+        // one. Should the system refuse, the workers render as they are.
+        if frames != self.followed_frames {
+            let _ = self.engine.follow_conductor();
+            self.followed_frames = frames;
+        }
 
         // Oversampling can be changed from the settings UI in bursts. Apply
         // only the last requested mode per callback so the audio thread does
@@ -306,16 +332,27 @@ mod tests {
     use rtrb::RingBuffer;
 
     use synth_core::dsp::{FilterOversampling, FilterType};
-    use synth_desktop_core::audio::{AudioBuffers, MAX_AUDIO_BUF};
+    use synth_desktop_core::audio::{AudioBuffers, MAX_AUDIO_BUF, RenderSetup};
+    use synth_prophet::rev2::stress::{Torture, TortureMode};
 
-    use crate::engine::create_synth_engine_bridge;
+    use crate::{
+        audio_render::{EngineOptions, Renderer},
+        engine::create_synth_engine_bridge,
+        render_threads::RenderThreads,
+    };
 
-    use super::{EngineOptions, Renderer};
+    fn setup() -> RenderSetup {
+        RenderSetup {
+            sample_rate: 48_000.0,
+            workgroup: None,
+        }
+    }
 
     fn options() -> EngineOptions {
         EngineOptions {
             filter_oversampling: FilterOversampling::Off,
             filter_type: FilterType::default(),
+            render_threads: RenderThreads::AUTO,
         }
     }
 
@@ -336,7 +373,7 @@ mod tests {
         let (mut producer, mut consumer) = RingBuffer::<f32>::new(4);
         producer.push(0.25).unwrap();
         producer.push(-0.5).unwrap();
-        let mut renderer = Renderer::new(audio, 48_000.0, &options()).unwrap();
+        let mut renderer = Renderer::new(audio, &setup(), &options()).unwrap();
         let mut output = [0.9_f32; 8];
 
         render(&mut renderer, &mut output, 8, (4, 5), Some(&mut consumer));
@@ -345,9 +382,51 @@ mod tests {
     }
 
     #[test]
+    fn every_thread_count_renders_the_serial_samples() {
+        let torture = Torture::for_build().with_mode(TortureMode::Stack);
+        let play = |threads| {
+            let (audio, bridge) = create_synth_engine_bridge(16);
+            let options = EngineOptions {
+                render_threads: RenderThreads::fixed(threads),
+                ..options()
+            };
+            let mut renderer = Renderer::new(audio, &setup(), &options).unwrap();
+            assert_eq!(
+                renderer.engine.pool().threads(),
+                threads.min(std::thread::available_parallelism().unwrap().get())
+            );
+            renderer.engine.apply_patch_owned(torture.patch());
+            torture.setup(|message| renderer.engine.handle_control(message));
+            let mut heard = Vec::new();
+            // Callback sizes a device may use, one of them not whole slices.
+            for (period, frames) in [512, 441, 64, 1024]
+                .into_iter()
+                .cycle()
+                .take(12)
+                .enumerate()
+            {
+                torture.motion(period as u32, |message| {
+                    renderer.engine.handle_control(message)
+                });
+                let mut output = vec![0.0_f32; frames * 2];
+                render(&mut renderer, &mut output, 2, (0, 1), None);
+                heard.extend(output.iter().map(|sample| sample.to_bits()));
+            }
+            drop(bridge);
+            heard
+        };
+
+        let serial = play(1);
+        assert!(serial.iter().any(|bits| f32::from_bits(*bits).abs() > 0.01));
+        for threads in 2..=4 {
+            assert!(play(threads) == serial, "{threads} threads");
+        }
+    }
+
+    #[test]
     fn renderer_publishes_audio_blocks_only_while_analysis_is_enabled() {
         let (audio, bridge) = create_synth_engine_bridge(16);
-        let mut renderer = Renderer::new(audio, 48_000.0, &options()).unwrap();
+        let mut renderer = Renderer::new(audio, &setup(), &options()).unwrap();
         let mut output = [0.0_f32; 96];
 
         render(&mut renderer, &mut output, 2, (0, 1), None);
@@ -363,7 +442,7 @@ mod tests {
     #[test]
     fn renderer_chunks_callbacks_larger_than_max_audio_buf() {
         let (audio, bridge) = create_synth_engine_bridge(16);
-        let mut renderer = Renderer::new(audio, 48_000.0, &options()).unwrap();
+        let mut renderer = Renderer::new(audio, &setup(), &options()).unwrap();
         bridge.control.set_analysis_enabled(true);
 
         let frames = MAX_AUDIO_BUF + 200;

@@ -35,9 +35,9 @@ The tuned dev executable ran on the board and produced stereo USB audio
 at 48 kHz from a six-note USB MIDI chord, with zero synth underruns
 logged during a seven-second capture.
 
-The measurements above predate the move to `synth-prophet`. The profile now
-runs the Analog OTA Lite filter with oversampling in place of the removed
-gain-limited model, and its load has not been measured on the board.
+That capture predates the move to `synth-prophet`. Current load, underrun and
+temperature measurements are in the
+[Orange Pi performance page](../../docs/src/platforms/orange-pi.md#performance).
 
 ## Build and flash
 
@@ -326,25 +326,35 @@ board: `grep Cpus_allowed_list /proc/$(pidof noctum)/task/*/status`,
 
 ### Audio threads
 
-Measured on the board on 2026-12-21, 512-frame periods (10.67 ms), Analog OTA
-Cascade, oversampling Off, nothing else running. Torture is the worst-case
-patch in Stack mode; the factory corpus is all 512 programs with 16 notes held.
+Average / worst block, measured on the board on 2026-12-22: 512-frame periods
+(10.67 ms), Analog OTA Cascade, nothing else running. Torture is the worst-case
+patch in Stack mode. The factory corpus is all 512 programs with 16 notes held:
+the average over all of them, the worst block of any, and how many programs
+have a block over the budget.
 
-| Threads | Torture average / worst | Factory worst block | Factory programs over budget |
+| Threads | Torture, Off | Torture, x2 | Torture, x4 |
 | --- | --- | --- | --- |
-| 1 | 15.7 / 16.3 ms | 13.7 ms | 60 |
-| 2 | 8.1 / 8.4 ms | 8.9 ms | 0 |
-| 3 (default) | 7.9 / 8.2 ms | 7.0 ms | 0 |
-| 4 | 4.5 / 4.8 ms | 6.7 ms | 0 |
+| 1 | 15.88 / 16.45 ms | 16.40 / 17.01 ms | 17.23 / 17.83 ms |
+| 2 | 8.11 / 8.43 ms | 8.37 / 8.69 ms | 8.78 / 9.10 ms |
+| 3 (default) | 5.56 / 5.84 ms | 5.73 / 6.03 ms | 6.02 / 6.32 ms |
+| 4 | 4.36 / 4.56 ms | 4.49 / 4.72 ms | 4.70 / 4.90 ms |
 
-Oversampling adds little to Torture: x2 / x4 average 16.4 / 17.1 ms on one
-thread, 8.4 / 8.8 on two, 8.2 / 8.6 on three and 4.7 / 4.9 on four.
+| Threads | Factory, Off | Factory, x2 | Factory, x4 |
+| --- | --- | --- | --- |
+| 1 | 6.52 / 13.27 ms, 55 over budget | 6.99 / 14.11 ms, 90 over budget | 7.52 / 14.87 ms, 137 over budget |
+| 2 | 3.45 / 6.74 ms | 3.69 / 7.20 ms | 3.99 / 7.65 ms |
+| 3 (default) | 2.52 / 5.29 ms | 2.69 / 5.63 ms | 2.89 / 6.01 ms |
+| 4 | 2.15 / 3.89 ms | 2.28 / 4.03 ms | 2.47 / 4.26 ms |
 
-Torture has four equal voice jobs, so three threads take as long as two. Only a
-fourth thread brings it under 60% of the period, and that thread shares core 0
-with the screen, MIDI and the network: it runs there for about 4 ms of every
-10.7 ms under Torture, ahead of all of them, and if the audio ever cannot keep
-up it can take the core entirely.
+Three threads keep Torture under 60% of the period at Off and x2, and reach 60%
+at x4 (6.40 ms, in Split mode).
+The engine shares its voice blocks out in slices of 32 frames, so the four
+blocks of Torture keep three threads busy; see
+[Rendering a period](../../docs/src/instruments/prophet-rev2/engine-architecture.md#rendering-a-period).
+A fourth thread saves about 1.2 ms more under Torture, but it shares core 0 with
+the screen, MIDI and the network: it runs there for over 4 ms of every 10.7 ms,
+ahead of all of them, and if the audio ever cannot keep up it can take the core
+entirely.
 
 Encoder pins, from the carrier PCB's map (`src/panel/pins.rs` has the table, as
 A, B and push; the kicad `plan.md` has the header pins):
@@ -472,8 +482,8 @@ it in place of the meters.
 - **Programs by MIDI program change.** Bank select and program change messages
   are not followed yet; programs are loaded from the Patches view.
 - **Shift key** (PI5) is not read.
-- Not run on the board yet: the encoders, the redraw under load, and audio
-  underruns while turning knobs at full polyphony are still to be checked.
+- Not checked by hand on the board yet: the encoders, and how the screen looks
+  while the synth plays at full polyphony.
 
 ## Notes
 
