@@ -50,19 +50,23 @@ pub use control::{
 
 /// Lowest cutoff used when applying filter coefficients after modulation.
 pub(crate) const MIN_CUTOFF_HZ: f32 = 20.0;
-/// Lowest base cutoff stored on the voice (Prophet program raw 0 ≈ 1 Hz).
+/// Lowest base cutoff stored on the voice (Prophet program raw 0 ≈ 2 Hz).
 /// Key-track / envelope modulation is applied to this base, then the result is
 /// clamped to [`MIN_CUTOFF_HZ`] for coefficient calculation.
 pub(crate) const MIN_BASE_CUTOFF_HZ: f32 = 1.0;
 /// Highest cutoff accepted by every filter model.
 pub const MAX_CUTOFF_HZ: f32 = 18_000.0;
+/// Highest base cutoff stored on the voice (Prophet program raw 164 ≈ 26.6 kHz).
+/// It is above [`MAX_CUTOFF_HZ`] so that negative modulation starts from the true
+/// base; the modulated result is what gets clamped to [`MAX_CUTOFF_HZ`].
+pub(crate) const MAX_BASE_CUTOFF_HZ: f32 = 27_000.0;
 /// Full filter-envelope modulation depth in semitones (Prophet Env Amount ±127 ticks).
 const ENV_DEPTH_SEMITONES: f32 = 127.0;
 /// Full audio-rate filter modulation depth in semitones (one octave).
 const AUDIO_MOD_DEPTH_SEMITONES: f32 = 12.0;
 /// MIDI note that produces zero semitones of filter keyboard tracking.
 /// Prophet Key Amount 64 is 1:1; with cutoff raw 0, middle C (MIDI 60) tracks two octaves down.
-const KEY_TRACK_REFERENCE_NOTE: f32 = -12.0;
+const KEY_TRACK_REFERENCE_NOTE: f32 = 0.0;
 /// Prophet Key Amount max (raw 127) relative to unity at raw 64.
 const MAX_KEY_TRACK: f32 = 127.0 / 64.0;
 
@@ -2073,10 +2077,10 @@ mod tests {
     #[test]
     fn set_cutoff_preserves_prophet_program_zero_base() {
         let mut filter = LadderFilter::default();
-        filter.set_cutoff(1.021_975);
+        filter.set_cutoff(2.043_95);
         assert!(
-            (filter.cutoff() - 1.021_975).abs() < 0.001,
-            "base cutoff must keep Prophet raw 0 (~1 Hz) so key-track/env modulate from the true base"
+            (filter.cutoff() - 2.043_95).abs() < 0.001,
+            "base cutoff must keep Prophet raw 0 (~2 Hz) so key-track/env modulate from the true base"
         );
         filter.set_cutoff(0.5);
         assert_eq!(filter.cutoff(), MIN_BASE_CUTOFF_HZ);
@@ -2084,12 +2088,12 @@ mod tests {
 
     // Cutoffs and key tracking as the Prophet Rev2 stores them, written as the
     // values that `synth-core`'s callers get from the Prophet unit conversions:
-    // `cutoff_raw_to_hz(raw)` is `440 * 2^((raw - 105) / 12)` and
+    // `cutoff_raw_to_hz(raw)` is `440 * 2^((raw - 93) / 12)` and
     // `key_track_from_raw(raw)` is `raw / 64`. `synth-prophet` has a test that
     // keeps these literals equal to the conversions.
-    const CUTOFF_RAW_0_HZ: f32 = 1.021_974_9;
-    const CUTOFF_RAW_24_HZ: f32 = 4.087_899_7;
-    const CUTOFF_RAW_105_HZ: f32 = 440.0;
+    const CUTOFF_RAW_0_HZ: f32 = 2.043_949_8;
+    const CUTOFF_RAW_24_HZ: f32 = 8.175_799;
+    const CUTOFF_RAW_93_HZ: f32 = 440.0;
     const KEY_TRACK_NONE: f32 = 0.0;
     const KEY_TRACK_UNITY: f32 = 1.0;
 
@@ -2097,8 +2101,8 @@ mod tests {
     fn stored_cutoff_and_key_amount_resolve_to_the_measured_frequencies() {
         // (cutoff in Hz, key tracking, MIDI note, effective cutoff in Hz)
         let cases = [
-            (CUTOFF_RAW_105_HZ, KEY_TRACK_NONE, 36_u8, 440.0),
-            (CUTOFF_RAW_105_HZ, KEY_TRACK_NONE, 84, 440.0),
+            (CUTOFF_RAW_93_HZ, KEY_TRACK_NONE, 36_u8, 440.0),
+            (CUTOFF_RAW_93_HZ, KEY_TRACK_NONE, 84, 440.0),
             (CUTOFF_RAW_0_HZ, KEY_TRACK_UNITY, 60, midi_to_hz(36)),
             (CUTOFF_RAW_24_HZ, KEY_TRACK_UNITY, 60, midi_to_hz(60)),
             (CUTOFF_RAW_24_HZ, KEY_TRACK_UNITY, 72, midi_to_hz(72)),
@@ -2179,7 +2183,7 @@ mod tests {
     fn test_prophet_reference_key_tracking_pushes_c4_self_oscillation_high() {
         let sr = 44100.0;
         let mut filter = LadderFilter::default();
-        let base_cutoff_hz = 444.0 / 64.0 * 4.0;
+        let base_cutoff_hz = 444.0 / 64.0 * 8.0;
         let samples =
             render_self_oscillation_with_note(&mut filter, base_cutoff_hz, 60.0, 1.0, sr, 70_000);
         let pitch_hz = estimate_frequency_from_positive_crossings(&samples[50_000..], sr);

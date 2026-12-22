@@ -757,11 +757,11 @@ fn frequencies_and_times_keep_moving_from_end_to_end() {
     for _ in 0..100 {
         nav.handle(Input::ValueTurn(0, -1));
     }
-    assert_eq!(knob_text(&nav, 0), "1 Hz");
+    assert_eq!(knob_text(&nav, 0), "2 Hz");
     for _ in 0..100 {
         nav.handle(Input::ValueTurn(0, 1));
     }
-    assert_eq!(knob_text(&nav, 0), "13.3 kHz");
+    assert_eq!(knob_text(&nav, 0), "26.6 kHz");
 
     let mut nav = Nav::new(TWO_LAYERS);
     nav.handle(Input::Turn(10));

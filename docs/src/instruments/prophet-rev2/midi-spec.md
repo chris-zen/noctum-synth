@@ -99,7 +99,7 @@ The same formulas are inverted when encoding output.
 |---|---|---|
 | **Linear 0–1** | `raw / max` | Volume, resonance, mix levels, pan spread |
 | **Linear range** | `lo + (raw / max) × (hi − lo)` | Envelope times, semitone offsets, cents |
-| **Semitone cutoff** | `440 × 2^((raw − 105) / 12)` (~1 Hz–13.3 kHz; raw 105 = 440 Hz) | Filter cutoff (Prophet program/NRPN). Converted to Hz at the MIDI frontier; patches store Hz. |
+| **Semitone cutoff** | `440 × 2^((raw − 93) / 12)` (~2 Hz–26.6 kHz; raw 93 = 440 Hz) | Filter cutoff (Prophet program/NRPN). Converted to Hz at the MIDI frontier; patches store Hz. |
 | **Key track** | `raw / 64` | Filter keyboard amount (64 = 1:1) |
 | **Logarithmic** | `lo × (hi / lo)^(raw / max)` | LFO rate |
 | **Bipolar** | `(raw / max) × 2 − 1` | Envelope amounts, modulation depth |
@@ -168,7 +168,7 @@ All CC values are 7-bit (0–127).
 
 | CC | Parameter | Range | Description |
 |---|---|---|---|
-| 74, 102 | Filter Cutoff | 0–127 → semitone ticks (same as NRPN 0–127; max ~1.57 kHz) | `440 × 2^((raw − 105) / 12)` |
+| 74, 102 | Filter Cutoff | 0–127 → semitone ticks (same as NRPN 0–127; max ~3.1 kHz) | `440 × 2^((raw − 93) / 12)` |
 | 71, 103 | Filter Resonance | 0–127 → 0%–100% | |
 | 104 | Filter Keyboard Track | 0–127 → 0–~1.98 (64 = 1:1) | `raw / 64` |
 | 105 | Filter Audio Mod | 0–127 → 0%–100% | Oscillator 1 FM of filter cutoff |
@@ -285,7 +285,7 @@ offset from MIDI 60.
 
 | NRPN | Parameter | Raw Range | Max |
 |---|---|---|---|
-| 15 | Filter Cutoff | 0–164 → Hz via semitone ticks (`440 × 2^((raw − 105) / 12)`; ~1 Hz–13.3 kHz) | 164 |
+| 15 | Filter Cutoff | 0–164 → Hz via semitone ticks (`440 × 2^((raw − 93) / 12)`; ~2 Hz–26.6 kHz) | 164 |
 | 16 | Filter Resonance | 0–127 → 0%–100% | 127 |
 | 17 | Filter Keyboard Track | 0–127 → 0–~1.98 (64 = 1:1) | 127 |
 | 18 | Filter Audio Mod | 0–127 → 0%–100% | 127 |
@@ -493,7 +493,7 @@ LFO waveform order, mod destination count, and so on) are called out inline.
 | 19 | Glide On/Off | 0 = off, 1 = on |
 | 20 | Pitch Bend Range | 0–12 semitones |
 | 21 | Oscillator Slop | 0–127 |
-| 22 | Filter Cutoff | 0–164 (semitone ticks; ~1 Hz–13.3 kHz when decoded) |
+| 22 | Filter Cutoff | 0–164 (semitone ticks; ~2 Hz–26.6 kHz when decoded) |
 | 23 | Filter Resonance | 0–127 |
 | 24 | Filter Keyboard Track | 0–127 |
 | 25 | Filter Audio Mod | 0–127 |
@@ -690,7 +690,7 @@ byte 228 in Layer B).
 | 12 | Oscillator Slop | 0–5 |
 | 13 | Oscillator 1–2 Mix | 0–127 |
 | 14 | Noise Level | 0–127 |
-| 15 | Filter Cutoff | 0–164 (semitone ticks; ~1 Hz–13.3 kHz when decoded) |
+| 15 | Filter Cutoff | 0–164 (semitone ticks; ~2 Hz–26.6 kHz when decoded) |
 | 16 | Filter Resonance | 0–127 |
 | 17 | Filter Keyboard Amount | 0–127 |
 | 18 | Filter Audio Modulation | 0–127 |

@@ -2,8 +2,8 @@
 //!
 //! Program/NRPN cutoff is converted to Hz at the MIDI frontier; [`LayerPatch`](crate::rev2::LayerPatch) stores
 //! Hz only. Official docs: 0–164 in semitone steps over more than 13 octaves
-//! (Prophet '08 / Prophet 12). That span is ~1 Hz–13.3 kHz with 440 Hz at raw 105
-//! (community calibration, see [`FILTER_CUTOFF_A4_RAW`]). DSI oscillator freq
+//! (Prophet '08 / Prophet 12). That span is ~2 Hz–26.6 kHz with 440 Hz at raw 93
+//! (estimated from recordings, see [`FILTER_CUTOFF_A4_RAW`]). DSI oscillator freq
 //! likewise starts below 20 Hz (8 Hz). The DSP processing floor of 20 Hz applies
 //! to the modulated cutoff, not to this program decode.
 
@@ -38,9 +38,10 @@ pub fn shape_mod_to_raw(value: f32) -> u16 {
 pub const FILTER_CUTOFF_RAW_MAX: u16 = 164;
 /// Cutoff raw value that maps to 440 Hz.
 ///
-/// A community figure, not our own measurement: the
-/// [PresetPatch Rev2 appendix](https://www.presetpatch.com/articles/prophet-rev2-technical-details---appendix).
-pub const FILTER_CUTOFF_A4_RAW: f32 = 105.0;
+/// Estimated from recordings of factory programs on a Rev2, not from a direct
+/// reading. It pairs with keyboard tracking that counts from MIDI note 0. See
+/// `docs/src/instruments/prophet-rev2/calibrations.md` for the evidence.
+pub const FILTER_CUTOFF_A4_RAW: f32 = 93.0;
 /// Unity and maximum keyboard tracking values from the
 /// [Rev2 User's Guide, Appendix E](https://www.sequential.com/wp-content/uploads/2019/05/Prophet-Rev2-Users-Guide-1.2.2.pdf).
 pub const FILTER_KEY_TRACK_UNITY_RAW: u16 = 64;
@@ -239,7 +240,7 @@ mod tests {
     #[test]
     fn filter_test_constants_in_synth_core_match_the_conversions() {
         // The conversion rounds differently with and without `fast-math`.
-        for (raw, hz) in [(0, 1.021_974_9), (24, 4.087_899_7), (105, 440.0)] {
+        for (raw, hz) in [(0, 2.043_949_8), (24, 8.175_799), (93, 440.0)] {
             let actual = cutoff_raw_to_hz(raw);
             assert!(
                 (actual / hz - 1.0).abs() < 1.0e-5,
@@ -266,10 +267,10 @@ mod tests {
 
     #[test]
     fn cutoff_raw_maps_known_semitone_anchors() {
-        assert!((cutoff_raw_to_hz(0) - 1.021_975).abs() < 0.01);
-        assert!((cutoff_raw_to_hz(96) - 261.625_55).abs() < 0.05);
-        assert!((cutoff_raw_to_hz(105) - 440.0).abs() < 0.01);
-        assert!((cutoff_raw_to_hz(164) - 13_289.75).abs() < 1.0);
+        assert!((cutoff_raw_to_hz(0) - 2.043_95).abs() < 0.01);
+        assert!((cutoff_raw_to_hz(84) - 261.625_55).abs() < 0.05);
+        assert!((cutoff_raw_to_hz(93) - 440.0).abs() < 0.01);
+        assert!((cutoff_raw_to_hz(164) - 26_579.5).abs() < 2.0);
     }
 
     #[test]

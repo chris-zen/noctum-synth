@@ -2,9 +2,9 @@ use crate::math::vector::unrolled;
 use crate::math::{WideF32, vector::Vectorised};
 
 use super::{
-    AUDIO_MOD_DEPTH_SEMITONES, ENV_DEPTH_SEMITONES, KEY_TRACK_REFERENCE_NOTE, MAX_CUTOFF_HZ,
-    MAX_KEY_TRACK, MIN_BASE_CUTOFF_HZ, MIN_CUTOFF_HZ, all_lanes_near_zero, shape_resonance_control,
-    shape_resonance_scalar,
+    AUDIO_MOD_DEPTH_SEMITONES, ENV_DEPTH_SEMITONES, KEY_TRACK_REFERENCE_NOTE, MAX_BASE_CUTOFF_HZ,
+    MAX_CUTOFF_HZ, MAX_KEY_TRACK, MIN_BASE_CUTOFF_HZ, MIN_CUTOFF_HZ, all_lanes_near_zero,
+    shape_resonance_control, shape_resonance_scalar,
 };
 
 /// Scalar filter controls that do not depend on the note or on modulation.
@@ -85,7 +85,7 @@ impl FilterSettings {
 
     /// Sets the base cutoff in hertz.
     pub fn set_cutoff(&mut self, cutoff: f32) {
-        self.cutoff = cutoff.clamp(MIN_BASE_CUTOFF_HZ, MAX_CUTOFF_HZ);
+        self.cutoff = cutoff.clamp(MIN_BASE_CUTOFF_HZ, MAX_BASE_CUTOFF_HZ);
     }
 
     /// The base cutoff in hertz.

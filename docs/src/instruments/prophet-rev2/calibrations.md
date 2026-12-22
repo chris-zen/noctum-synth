@@ -42,22 +42,41 @@ pitch range of that route.
 | Spec | Value |
 | --- | --- |
 | Cutoff step | 1 semitone per raw tick |
-| 440 Hz reference | raw **105** = 440 Hz |
+| 440 Hz reference | raw **93** = 440 Hz |
 | Cutoff max | raw **164** |
 | Key Amount unity | raw **64** = 1:1 keyboard tracking |
 | Key Amount 64 + Cutoff 0 at middle C | filter near C1 (−2 octaves) |
 | Key Amount 64 + Cutoff 24 | self-osc / cutoff tracks the played note |
 | Audio Mod full | ±1 octave cutoff sweep from Osc 1 |
 
-The manuals give no frequency for cutoff values. The 440 Hz row comes from
-a community table for the self-oscillating filter, not from our own hardware:
-the [PresetPatch Rev2 appendix](https://www.presetpatch.com/articles/prophet-rev2-technical-details---appendix),
-also [posted on the Sequential forum](https://forum.sequential.com/index.php?topic=3203.0).
-It lists the whole cutoff scale without saying how it was measured.
-Keyboard tracking counts from MIDI note −12, which is what makes Cutoff 24 with
-Key Amount 64 follow the played note. To check the scale on a Rev2: 4-pole,
-Resonance 127, oscillators off, Key Amount 0, Cutoff 105 should self-oscillate
-near 440 Hz.
+The manuals give no frequency for cutoff values. The 440 Hz row is estimated
+from recordings of factory programs on one Rev2, not from a direct reading. The
+recordings are the ADL-MusicLab "No talking" videos, which play each program's
+stored sequence without external effects
+([bank 1](https://www.youtube.com/watch?v=rWwyXz1-YZw),
+[bank 4](https://www.youtube.com/watch?v=qX0BQvs0Sqk)):
+
+| Program | Relevant settings | Heard on the Rev2 |
+| --- | --- | --- |
+| F4-126 Filter Test | self-oscillating, Cutoff 24, Key Amount 64 | notes 60/64/67 sound at about 267/337/400 Hz, the played notes |
+| F1-110 Curtis Drum | self-oscillating, oscillators off, Cutoff 41, Key Amount 30 | note 42 settles at 68 Hz, as this scale predicts (raw 105 predicts 47 Hz) |
+| F4-120 Space Invaders | self-oscillating, Key Amount 0, swept by the envelope and an LFO | best fit puts 440 Hz at raw 91 |
+| F1-105 Brutality Bass | Cutoff 93, Key Amount 0, no envelope | strongest near 450 Hz (it also uses a resonant high-pass effect) |
+
+The Space Invaders fit also needs about 1.2 semitones of cutoff per unit of
+envelope and LFO amount, where Noctum uses 1.0. That depth is not confirmed on
+other programs yet.
+
+Keyboard tracking counts from MIDI note 0, as described on the
+[Sequential forum](https://forum.sequential.com/index.php?topic=4444.0). With
+440 Hz at raw 93, that makes Cutoff 24 with Key Amount 64 follow the played note.
+
+The [PresetPatch Rev2 appendix](https://www.presetpatch.com/articles/prophet-rev2-technical-details---appendix)
+lists raw 105 as 440 Hz. That does not fit the recordings, and it would need
+tracking to count from note −12.
+
+To check the scale on a Rev2: 4-pole, Resonance 127, oscillators off, Key,
+envelope and LFO amounts at 0. Cutoff 93 should self-oscillate near 440 Hz.
 
 ## Note names
 
