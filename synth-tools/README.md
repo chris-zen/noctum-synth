@@ -214,7 +214,7 @@ counts remain scheduler-noise diagnostics.
 
 ```bash
 cargo run --release -p synth-tools --bin factory_corpus_acceptance -- \
-  Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx \
+  reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx \
   target/factory-corpus.csv
 ```
 
@@ -259,12 +259,12 @@ cargo run --release -p synth-tools --bin retrieve_rev2_program -- \
   --in-port "Prophet Rev2 MIDI In" \
   --banks 0-3 \
   --output /tmp/rev2-banks-0-3.syx \
-  --compare Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
+  --compare reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx
 
 # Offline byte compare (no MIDI)
 cargo run --release -p synth-tools --bin retrieve_rev2_program -- \
   --compare-only /tmp/rev2-banks-0-3.syx \
-  Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
+  reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx
 ```
 
 Sends a Prophet Rev2 SysEx request (`0x05` stored program, or `0x06` edit buffer

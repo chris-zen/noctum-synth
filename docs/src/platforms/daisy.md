@@ -341,7 +341,7 @@ make factory-banks-flash
 make bench-factory-banks-micro-4
 ```
 
-This needs the factory `.syx` file in `Prophet-Rev2-Factory-Programs/`. It does
+This needs the factory `.syx` file in `reference/prophet-rev2/factory-programs/`. It does
 not touch your stored programs.
 
 To see what the voices cost without a filter:

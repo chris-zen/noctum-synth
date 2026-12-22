@@ -4,7 +4,7 @@ BENCH_CONTROL_DIVISOR ?=
 HOST_TARGET := $(shell rustc -vV | sed -n 's/^host: //p')
 
 REPO_ROOT := $(abspath ../..)
-FACTORY_SYX := $(REPO_ROOT)/Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx
+FACTORY_SYX := $(REPO_ROOT)/reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx
 FACTORY_ZLIB := target/factory-bank.zlib
 
 # ── Profiles ────────────────────────────────────────

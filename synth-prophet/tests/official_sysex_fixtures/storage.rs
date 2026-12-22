@@ -7,7 +7,7 @@ use synth_prophet::rev2::{
 };
 
 const FACTORY_BANK: &[u8] =
-    include_bytes!("../../../Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx");
+    include_bytes!("../../../reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx");
 
 #[test]
 fn all_factory_rev2_programs_round_trip_through_record() {

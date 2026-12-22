@@ -1,0 +1,2 @@
+# Ignored files that each new worktree gets a copy of.
+reference/**

@@ -13,7 +13,7 @@ use synth_prophet::{
 };
 
 const FACTORY_SYSEX: &[u8] =
-    include_bytes!("../../../Prophet_08_Programs+ReadMe/Prophet_08_Programs_v1.0.syx");
+    include_bytes!("../../../reference/prophet-08/factory-programs/Prophet_08_Programs_v1.0.syx");
 
 #[test]
 fn decode_patch_payload_reads_shared_name_for_both_layers() {

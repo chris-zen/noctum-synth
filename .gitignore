@@ -2,14 +2,17 @@
 target/
 __pycache__/
 *.py[cod]
+# Temporary per-worktree settings and patches; never carried between worktrees.
+local-config/
+# Third-party manuals and factory programs, kept locally (see .worktreeinclude).
+reference/
+# Links at their old places, for branches made before reference/ existed.
 Prophet_08_Manual_v1.0.pdf
-Prophet_08_Programs+Readme
-Prophet_08_Programs+Readme/
+Prophet_08_Programs+ReadMe
 Prophet-Rev2-Users-Guide-1.2.2.pdf
 Pro-2-Operation-Manual-1.2.pdf
 Prophet-Rev2-Factory-Presets-List.pdf
 Prophet-Rev2-Factory-Programs
-Prophet-Rev2-Factory-Programs/
 # Keep local planning material ignored, except the curated analog-oscillator
 # research programme. Evidence Markdown/scripts/profiles stay versioned; captures
 # and regenerable bank/audio binaries remain local.

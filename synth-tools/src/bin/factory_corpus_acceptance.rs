@@ -86,7 +86,7 @@ fn main() {
     let source = args
         .next()
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("Prophet-Rev2-Factory-Programs/Rev2_Programs_v1.0.syx"));
+        .unwrap_or_else(|| PathBuf::from("reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx"));
     let report = args
         .next()
         .map(PathBuf::from)
