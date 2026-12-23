@@ -25,6 +25,7 @@ use synth_core::{
     profiling::{RenderContext, RenderStage},
     tempo::DEFAULT_TEMPO_BPM,
     tuning::midi_to_hz,
+    voice::{RegionFrame, VoiceSum},
 };
 
 /// One-pole time constant of the mix and the two knobs, with their
@@ -190,18 +191,36 @@ pub struct EffectModulation {
 }
 
 impl EffectModulation {
-    pub fn add(&mut self, other: Self) {
-        self.mix += other.mix;
-        self.param1 += other.param1;
-        self.param2 += other.param2;
-    }
-
     pub fn scale(self, amount: f32) -> Self {
         Self {
             mix: self.mix * amount,
             param1: self.param1 * amount,
             param2: self.param2 * amount,
         }
+    }
+
+    /// The mean over the voices that a layer's frame adds up, so that the
+    /// depth does not depend on how many play.
+    pub(crate) fn mean(frame: &RegionFrame<Self>) -> Self {
+        if frame.voices == 0 {
+            Self::default()
+        } else {
+            frame.sum.scale(1.0 / frame.voices as f32)
+        }
+    }
+}
+
+impl VoiceSum for EffectModulation {
+    const ZERO: Self = Self {
+        mix: 0.0,
+        param1: 0.0,
+        param2: 0.0,
+    };
+
+    fn add(&mut self, other: Self) {
+        self.mix += other.mix;
+        self.param1 += other.param1;
+        self.param2 += other.param2;
     }
 }
 

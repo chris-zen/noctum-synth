@@ -4,13 +4,13 @@
 
 use synth_core::{
     dsp::parameter_smoother::ParameterSmoother,
-    voice::{VoiceAllocator, VoiceRegion},
+    voice::{RegionFrame, VoiceRegion, WarmBlocks},
 };
 
 use crate::rev2::{
     EffectModulation,
     effects::EffectsState,
-    layer::{LayerEngine, UnisonSettings},
+    layer::LayerEngine,
     voice::{PatchModulation, PerformanceModulation},
 };
 
@@ -21,8 +21,7 @@ pub(crate) struct LayerVoices<'a, const PACKS: usize> {
     pub region: VoiceRegion,
     pub performance: PerformanceModulation,
     pub modulation: &'a PatchModulation,
-    unison: &'a UnisonSettings,
-    allocated: &'a VoiceAllocator<PACKS>,
+    pub warm: WarmBlocks<'a, PACKS>,
 }
 
 /// What a layer's effects read and write while they render.
@@ -44,8 +43,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 region: self.region,
                 performance: self.performance,
                 modulation: &self.modulation,
-                unison: &self.unison,
-                allocated: &self.allocated,
+                warm: self.unison.warm_blocks(self.region, &self.allocated),
             },
             EffectsSection {
                 effects: &mut self.effects,
@@ -56,43 +54,14 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 }
 
-impl<const PACKS: usize> LayerVoices<'_, PACKS> {
-    /// How the idle blocks of this layer advance at one frame, from which
-    /// lanes are silent before it (bit `lane` of `silent(block)`, region
-    /// blocks in order): the block index that runs warm, or `None`.
-    ///
-    /// Only asked for a frame at which some block of the region is idle, so
-    /// a silent lane exists and the allocation's first choice is decided by
-    /// silence alone.
-    pub(crate) fn warm_poly_block(&self, silent: impl Fn(usize) -> u8) -> Option<usize> {
-        if self.unison.enabled {
-            return None;
-        }
-        let voice_idx = self
-            .allocated
-            .first_silent(self.region.pack_count(), silent)?;
-        Some(VoiceAllocator::<PACKS>::voice_location(voice_idx).block_index)
-    }
-
-    /// Region blocks that a unison group keeps warm, counted from the first.
-    pub(crate) fn unison_warm_blocks(&self) -> usize {
-        self.unison.warm_blocks(self.region)
-    }
-}
-
 impl EffectsSection<'_> {
-    /// Records the effect modulation of a frame, summed over `lanes` voices,
-    /// as the per-sample render does after its voices, and returns its mean.
+    /// Records the mean effect modulation of a frame, as the per-sample render
+    /// does after its voices, and returns it.
     pub(crate) fn set_modulation(
         &mut self,
-        effects: EffectModulation,
-        lanes: usize,
+        frame: &RegionFrame<EffectModulation>,
     ) -> EffectModulation {
-        *self.last_modulation = if lanes == 0 {
-            EffectModulation::default()
-        } else {
-            effects.scale(1.0 / lanes as f32)
-        };
+        *self.last_modulation = EffectModulation::mean(frame);
         *self.last_modulation
     }
 }

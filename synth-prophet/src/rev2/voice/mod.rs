@@ -34,8 +34,8 @@ use synth_core::{
     profiling::{RenderContext, RenderStage},
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
     voice::{
-        BLOCK_REGISTERS, NoteGlide, NoteStart, PoolBlock, UnisonLanes, VOICES_PER_BLOCK,
-        VoiceLanes, VoicesArrayOf, VoicesVecF32,
+        BLOCK_REGISTERS, IdleAdvance, NoteGlide, NoteStart, PoolBlock, RenderBlock, UnisonLanes,
+        VOICES_PER_BLOCK, VoiceLanes, VoiceSum, VoicesArrayOf, VoicesVecF32,
         lanes::{self, Lanes},
     },
 };
@@ -141,28 +141,11 @@ impl Default for PerformanceModulation {
     }
 }
 
-/// How an inactive [`VoiceBlock`] should advance for one sample.
-///
-/// The manager chooses this from allocation foresight: which silent block will
-/// likely receive the next note. The block itself does not decide.
-///
-/// In hardware the oscillator, filter, and DC-coupling stages keep running while
-/// the VCA gate is closed. In software we only pay that cost for blocks that are
-/// about to speak; everyone else only keeps free-running LFOs in phase.
+/// What a layer gives its voice blocks at each frame.
 #[derive(Clone, Copy)]
-pub(crate) enum IdleAdvance {
-    /// No note is expected soon: advance LFOs (and their control routing) only.
-    ///
-    /// Skips oscillators, filter, and DC blocker. Used for silent packs that are
-    /// not the next polyphonic steal target and are outside the unison warm set.
-    Cold,
-    /// A note is expected soon: run the full pre-VCA chain so state is settled.
-    ///
-    /// Needed so wide-pulse / asymmetric waveforms do not click when the gate
-    /// opens: the DC blocker and filter need time at the upcoming waveform
-    /// before the amp becomes audible. Used for the next poly allocation's pack
-    /// and for the leading packs in a unison group.
-    Warm,
+pub struct VoiceControl<'a> {
+    pub performance: PerformanceModulation,
+    pub modulation: &'a PatchModulation,
 }
 
 /// Four-lane voice: a [`VoiceDriver`] feeding a [`ShaperStage`].
@@ -214,22 +197,6 @@ impl VoiceBlock {
         self.process_stage(&osc, ctx)
     }
 
-    /// Advances a silent block according to [`IdleAdvance`] foresight.
-    pub(crate) fn advance_idle(
-        &mut self,
-        mode: IdleAdvance,
-        performance: PerformanceModulation,
-        modulation: &PatchModulation,
-        ctx: &mut RenderContext<'_>,
-    ) {
-        match mode {
-            IdleAdvance::Cold => self.driver.advance_idle(mode, performance, modulation, ctx),
-            IdleAdvance::Warm => {
-                let _ = self.next(performance, modulation, ctx);
-            }
-        }
-    }
-
     /// Sets filter oversampling on the shaper stage.
     pub fn set_filter_oversampling(&mut self, oversampling: FilterOversampling) {
         self.stage.set_oversampling(oversampling);
@@ -274,6 +241,44 @@ impl VoiceBlock {
         let stereo = self.stage.process(osc, self.driver.shaper_drive());
         synth_core::profiler_end!(ctx, RenderStage::Filter);
         stereo
+    }
+}
+
+/// What the shared render loops need to run this block.
+impl RenderBlock for VoiceBlock {
+    type Control<'a> = VoiceControl<'a>;
+    /// The effect modulation of the last control update.
+    type Sum = EffectModulation;
+
+    #[inline(always)]
+    fn render_frame(
+        &mut self,
+        control: VoiceControl<'_>,
+        ctx: &mut RenderContext<'_>,
+    ) -> (f32, f32) {
+        self.next(control.performance, control.modulation, ctx)
+    }
+
+    fn advance_idle(
+        &mut self,
+        mode: IdleAdvance,
+        control: VoiceControl<'_>,
+        ctx: &mut RenderContext<'_>,
+    ) {
+        let VoiceControl {
+            performance,
+            modulation,
+        } = control;
+        match mode {
+            IdleAdvance::Cold => self.driver.advance_idle(mode, performance, modulation, ctx),
+            IdleAdvance::Warm => {
+                let _ = self.next(performance, modulation, ctx);
+            }
+        }
+    }
+
+    fn voice_sum(&self) -> (EffectModulation, usize) {
+        self.driver.effect_modulation()
     }
 }
 

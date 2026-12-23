@@ -128,7 +128,9 @@ instrument is a second crate written by hand:
    it note allocation, stealing and sustain through `VoiceAllocator`, and
    `synth_core::voice::PoolBlock`, which lets `VoicePool` build its blocks and
    share them between layers. Add `synth_core::voice::UnisonLanes` if it has
-   unison. Write its own layer and engine.
+   unison, and `synth_core::voice::RenderBlock` to render its blocks with
+   `render_blocks`, or with `voice::phases` on several threads. Write its own
+   layer and engine.
 5. Add its MIDI mapping, and a variant in a program module if hosts should
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and

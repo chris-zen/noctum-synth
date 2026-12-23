@@ -2,8 +2,6 @@
 
 #[cfg(test)]
 use synth_core::dsp::filter::MAX_CUTOFF_HZ;
-#[cfg(any(test, not(feature = "render-phases")))]
-use synth_core::profiling::RenderContext;
 use synth_core::{
     ClockDivision, KeyMode, VOICE_PACKS, VOICES_PER_BLOCK,
     arp::ArpEngine,
@@ -14,12 +12,15 @@ use synth_core::{
     math::F32,
     pressed_keys::PressedKeys,
     voice::{
-        self, NoteGlide, UnisonNote, UnisonVoicing, VoiceAllocator, VoiceRegion, block_layout,
+        self, NoteGlide, UnisonNote, UnisonVoicing, VoiceAllocator, VoiceRegion, WarmBlocks,
+        block_layout,
     },
 };
+#[cfg(any(test, not(feature = "render-phases")))]
+use synth_core::{profiling::RenderContext, voice::render_blocks};
 
 #[cfg(any(test, not(feature = "render-phases")))]
-use crate::rev2::voice::IdleAdvance;
+use crate::rev2::voice::VoiceControl;
 use crate::rev2::{
     ArpParam, AuxEnvParam, ChordMemory, ControlMessage, EffectModulation, EffectsState, EnvId,
     EnvParam, GatedSequencerMode, GlideMode, LayerPatch, LfoParam, ModDestination, ParamId,
@@ -38,7 +39,7 @@ use crate::rev2::{
 #[cfg(feature = "render-phases")]
 mod phases;
 #[cfg(feature = "render-phases")]
-pub(crate) use phases::{EffectsSection, LayerVoices};
+pub(crate) use phases::EffectsSection;
 mod sequencers;
 
 #[cfg(feature = "render-phases")]
@@ -890,44 +891,18 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         ctx: &mut RenderContext<'_>,
     ) -> (f32, f32) {
         self.advance_sequencers(pool);
-        let mut left = 0.0f32;
-        let mut right = 0.0f32;
-        let mut effects = EffectModulation::default();
-        let mut effect_lanes = 0;
-        let next_poly_block = if self.unison.enabled {
-            None
-        } else {
-            let voice = self.allocated.allocate(pool.region(self.region));
-            Some(VoiceAllocator::<PACKS>::voice_location(voice).block_index)
+        let control = VoiceControl {
+            performance: self.performance,
+            modulation: &self.modulation,
         };
-        let unison_warm_blocks = self.unison.warm_blocks(self.region);
-
-        for (block_index, block) in pool.region_mut(self.region).iter_mut().enumerate() {
-            let block_voice_count = block.active_lane_count();
-            if block_voice_count == 0 {
-                let mode =
-                    if next_poly_block == Some(block_index) || block_index < unison_warm_blocks {
-                        IdleAdvance::Warm
-                    } else {
-                        IdleAdvance::Cold
-                    };
-                block.advance_idle(mode, self.performance, &self.modulation, ctx);
-                continue;
-            }
-            let (block_left, block_right) = block.next(self.performance, &self.modulation, ctx);
-            left += block_left;
-            right += block_right;
-            let (block_effects, block_lanes) = block.effect_modulation();
-            effects.add(block_effects);
-            effect_lanes += block_lanes;
-        }
-
-        self.last_effect_modulation = if effect_lanes == 0 {
-            EffectModulation::default()
-        } else {
-            effects.scale(1.0 / effect_lanes as f32)
-        };
-        (left, right)
+        let frame = render_blocks(
+            pool.region_mut(self.region),
+            self.unison.warm_blocks(self.region, &self.allocated),
+            control,
+            ctx,
+        );
+        self.last_effect_modulation = EffectModulation::mean(&frame);
+        (frame.left, frame.right)
     }
 
     pub fn effect_modulation(&self) -> EffectModulation {
@@ -1301,15 +1276,18 @@ impl UnisonSettings {
         }
     }
 
-    /// Region blocks that the unison stack keeps warm, counted from the first.
-    fn warm_blocks(&self, region: VoiceRegion) -> usize {
+    /// The idle blocks of a region to keep warm: those of the stack, or the
+    /// one that gets the next note.
+    fn warm_blocks<'a, const PACKS: usize>(
+        &self,
+        region: VoiceRegion,
+        voices: &'a VoiceAllocator<PACKS>,
+    ) -> WarmBlocks<'a, PACKS> {
         if !self.enabled {
-            return 0;
+            return WarmBlocks::NextVoice(voices);
         }
-        self.voicing()
-            .voice_count()
-            .min(region.voice_capacity())
-            .div_ceil(VOICES_PER_BLOCK)
+        let voices = self.voicing().voice_count().min(region.voice_capacity());
+        WarmBlocks::First(voices.div_ceil(VOICES_PER_BLOCK))
     }
 }
 
