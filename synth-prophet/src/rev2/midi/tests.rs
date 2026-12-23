@@ -2,17 +2,17 @@
 
 use heapless::Vec;
 
-use synth_core::midi::clock::MidiClockMode;
+use synth_core::{ArpMode, midi::clock::MidiClockMode};
 
 use crate::rev2::{
-    AmpParam, ChordMemory, EffectType, EnvId, EnvParam, FilterParam, GatedDestination,
+    AmpParam, ChordMemory, EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedDestination,
     GatedSequencerMode, GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget,
     LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, PanModMode,
     ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
     SequencerParam, SequencerType, SourceParam, VoiceParam,
     midi::{
         ControllerDecoder, ControllerEncoder, MidiUpdate, SysexError, decode, encode,
-        layer::{Layer, LayerA, LayerB},
+        layer::{Layer, LayerA, LayerB, LayerDecoder},
         map::{
             MappedUpdate, emit_nrpn, emit_osc_shape, map_cc, map_nrpn, program_nrpn_value,
             store_program_nrpn,
@@ -1360,6 +1360,79 @@ fn mod_destination_matches_cc_chart_indices() {
     assert_eq!(ModDestination::from_index(4), ModDestination::OscMix);
     assert_eq!(ModDestination::from_index(7), ModDestination::Osc1ShapeMod);
     assert_eq!(ModDestination::Osc1ShapeMod.index(), 7);
+}
+
+#[test]
+fn program_effect_select_counts_from_one_and_zero_is_off() {
+    for (raw, expected) in [
+        (1, EffectType::DelayMono),
+        (4, EffectType::Chorus),
+        (10, EffectType::Reverb),
+        (13, EffectType::HighPassFilter),
+    ] {
+        let patch = decode_layer_a_fields(&[(153, 1), (154, raw)]);
+        assert!(patch.effects.enabled, "raw {raw}");
+        assert_eq!(patch.effects.effect_type, expected, "raw {raw}");
+    }
+
+    let off = decode_layer_a_fields(&[(153, 1), (154, 0)]);
+    assert!(!off.effects.enabled);
+}
+
+#[test]
+fn every_effect_type_round_trips_over_nrpn() {
+    let param = ParamId::Effect(EffectParam::Type);
+    for effect in EffectType::ALL {
+        let value = effect.index() as f32;
+        let mut encoder = ControllerEncoder::default();
+        let mut decoder = ControllerDecoder::default();
+        let mut decoded = None;
+        assert!(encoder.param(0, param, value, |message| {
+            decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
+        }));
+        assert_eq!(
+            decoded,
+            Some(param_update(
+                LayerTarget::Explicit(LayerId::A),
+                param,
+                value,
+            ))
+        );
+    }
+}
+
+#[test]
+fn arpeggiator_lists_random_before_assign() {
+    for (raw, expected) in [(3, ArpMode::Random), (4, ArpMode::Assign)] {
+        assert_eq!(decode_layer_a_fields(&[(173, raw)]).arp.mode, expected);
+
+        let mut layer = LayerPatch::default();
+        layer.arp.mode = expected;
+        let mut program = [0_u8; PROGRAM_DATA_LEN];
+        LayerDecoder::<LayerA>::encode(&layer, &mut program);
+        assert_eq!(program_nrpn_value(&program, 173, 0), Some(raw));
+    }
+}
+
+#[test]
+fn live_nrpns_use_the_documented_numbers() {
+    for (number, raw, param, value) in [
+        (98, 127, ParamId::Amp(AmpParam::Level), 1.0),
+        (113, 7, ParamId::Voice(VoiceParam::PitchBendRange), 7.0),
+        (114, 1, ParamId::Amp(AmpParam::PanModMode), 1.0),
+    ] {
+        let mut decoded = None;
+        map_nrpn(number, raw, &mut |update| decoded = Some(update));
+        assert_eq!(decoded, Some(MappedUpdate::Param(param, value)), "{number}");
+    }
+}
+
+fn decode_layer_a_fields(fields: &[(u16, u16)]) -> LayerPatch {
+    let mut program = [0_u8; PROGRAM_DATA_LEN];
+    for &(number, value) in fields {
+        store_program_nrpn(&mut program, number, value, 0);
+    }
+    LayerDecoder::<LayerA>::decode(&program)
 }
 
 fn param_update(target: LayerTarget, param: ParamId, value: f32) -> MidiUpdate {

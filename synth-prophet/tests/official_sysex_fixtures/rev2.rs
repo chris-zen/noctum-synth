@@ -2,7 +2,7 @@
 
 use synth_core::VOICE_PACKS;
 use synth_prophet::rev2::{
-    ControlMessage, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, Patch,
+    ControlMessage, EffectType, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, Patch,
     PolyVelocity, SynthEngineWithMemory,
     midi::{
         PROGRAM_DATA_LEN, PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN,
@@ -75,6 +75,25 @@ fn documented_factory_regressions_preserve_layer_b_identity() {
         assert_eq!(patch.layer_b.name.as_str(), name_b);
         assert_eq!(patch.layer_b.osc1.frequency, osc1_frequency_b);
         assert!((patch.layer_b.filter.resonance - resonance_b).abs() < 0.001);
+    }
+}
+
+#[test]
+fn factory_effect_types_match_the_program_names() {
+    let cases = [
+        (23, LayerId::B, "Intellect Ring", EffectType::RingMod),
+        (95, LayerId::A, "FierceFlangePad", EffectType::Flanger1),
+        (463, LayerId::A, "DCO Chorus", EffectType::Chorus),
+        (483, LayerId::A, "Vibe Verb", EffectType::Reverb),
+    ];
+    for (program, layer, name, effect) in cases {
+        let patch = decode::program_data(factory_message(program))
+            .unwrap()
+            .patch;
+        let layer = patch.layer(layer);
+        assert_eq!(layer.name.as_str(), name);
+        assert!(layer.effects.enabled, "{name}");
+        assert_eq!(layer.effects.effect_type, effect, "{name}");
     }
 }
 

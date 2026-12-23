@@ -9,9 +9,9 @@ use synth_core::{
 use crate::{
     prophet_08::midi::ids::*,
     rev2::{
-        AmpParam, AuxEnvParam, DedicatedModSource, EnvId, EnvParam, FilterParam, GlobalParam,
-        LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModRoute, ModSource, ModulationParam,
-        OscParam, OscSlot, ParamId, Rev2Param, VoiceParam,
+        AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EnvId, EnvParam, FilterParam,
+        GlobalParam, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModRoute, ModSource,
+        ModulationParam, OscParam, OscSlot, ParamId, Rev2Param, VoiceParam,
         units::{
             FILTER_CUTOFF_RAW_MAX, attack_decay_seconds, cutoff_raw_to_hz, key_track_from_raw,
             release_seconds, shape_mod_from_raw,
@@ -38,15 +38,11 @@ pub(super) enum MidiUpdate {
 /// Program-field offsets from the
 /// [Prophet '08 User's Guide, Program Parameter Data](https://www.sequential.com/downloads/prophet_keyboard/doc/Prophet_08_Manual_v1.3.pdf).
 pub(super) fn program_field(number: u16, layer_offset: usize) -> Option<ProgramField> {
-    if number > 119 && number != 100 {
+    if number > 119 {
         return None;
     }
-    let value_offset = match number {
-        100 => 93,
-        _ => number as usize,
-    };
     Some(ProgramField {
-        value_offset: value_offset + layer_offset,
+        value_offset: usize::from(number) + layer_offset,
     })
 }
 
@@ -386,6 +382,19 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MidiUpdate))
                 detune,
             ));
         }
+        // The Prophet '08 arpeggiator values are already in internal index order.
+        NRPN_ARP_MODE => emit(MidiUpdate::Param(
+            ParamId::Arp(ArpParam::Mode),
+            f32::from(raw.min(3)),
+        )),
+        NRPN_ARP_ENABLED => emit(MidiUpdate::Param(
+            ParamId::Arp(ArpParam::Enabled),
+            f32::from(raw != 0),
+        )),
+        NRPN_AUX_EG_LOOP => emit(MidiUpdate::Param(
+            ParamId::AuxEnv(AuxEnvParam::Loop),
+            f32::from(raw != 0),
+        )),
         NRPN_UNISON_ENABLED => emit(MidiUpdate::Param(
             ParamId::Voice(VoiceParam::UnisonEnabled),
             f32::from(raw != 0),

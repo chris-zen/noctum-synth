@@ -215,7 +215,7 @@ All CC values are 7-bit (0–127).
 
 | CC | Parameter | Range | Description |
 |---|---|---|---|
-| 3  | Effect Type | 0–127 → type 0–12 | 13-position selector |
+| 3  | Effect Type | 0–127 → raw 0–13 | 0 = off, 1–13 = effects (see NRPN 154) |
 | 12 | Effect Parameter 1 | 0–127 → 0%–100% | |
 | 13 | Effect Parameter 2 | 0–127 → 0%–100% | |
 | 16 | Effect Enabled | 0–63 = off, 64–127 = on | Boolean |
@@ -272,11 +272,14 @@ a matching Note Off on another channel releases the recorded physical pitch.
 | 13 | Oscillator Mix | 0–127 → 0%–100% | 127 |
 | 14 | Noise Level | 0–127 → 0%–100% | 127 |
 | 99 | Oscillator 1 Note Reset | 0=off, 1=on | 1 |
-| 100 | Pitch Bend Range | 0–12 semitones | 12 |
 | 102 | Oscillator 1 Shape Mod | 0–99 → 0%–99% (`50` = 50% square) | 99 |
 | 103 | Oscillator 2 Shape Mod | 0–99 → 0%–99% (`50` = 50% square) | 99 |
 | 104 | Oscillator 2 Note Reset | 0=off, 1=on | 1 |
 | 110 | Sub Oscillator Level | 0–127 → 0%–100% | 127 |
+| 113 | Pitch Bend Range | 0–12 semitones | 12 |
+
+NRPN 98 (VCA Level, 0–127) and 114 (Pan Mod Mode, 0 = alternate, 1 = fixed) are
+also accepted.
 
 Oscillator Frequency (`0–120`) is a panel note index (C0…C10), not a bipolar
 offset from MIDI 60.
@@ -373,7 +376,7 @@ Pressure (118), Breath (120), Velocity (122), and MIDI Foot (124).
 | NRPN | Parameter | Raw Range | Max |
 |---|---|---|---|
 | 153 | Effect Enabled | 0=off, 1=on | 1 |
-| 154 | Effect Type | 0–12 (13 effect types; enable/disable is NRPN 153) | 12 |
+| 154 | Effect Type | 0 = off, 1 = delay mono, 2 = DDL stereo, 3 = BBD delay, 4 = chorus, 5 = phaser high, 6 = phaser low, 7 = phaser mst, 8 = flanger 1, 9 = flanger 2, 10 = reverb, 11 = ring mod, 12 = distortion, 13 = high-pass filter | 13 |
 | 155 | Effect Mix | 0–127 → 0%–100% | 127 |
 | 156 | Effect Parameter 1 | 0–255 → 0%–100% | 255 |
 | 157 | Effect Parameter 2 | 0–127 → 0%–100% | 127 |
@@ -562,7 +565,7 @@ LFO waveform order, mod destination count, and so on) are called out inline.
 | 109 | MIDI Foot Amount | 0–254 (−127 to +127) |
 | 110 | MIDI Foot Destination | 0–52 |
 | 111–114 | Gated Sequencer 1–4 Destination | 0–52 |
-| 115 | Effect Type | 0 = delay mono, 1 = DDL stereo, 2 = BBD, 3 = chorus, 4 = phaser high, 5 = phaser low, 6 = phaser mst, 7 = flanger 1, 8 = flanger 2, 9 = reverb, 10 = ring mod, 11 = distortion, 12 = high-pass filter (use byte 116 to enable/disable) |
+| 115 | Effect Type | As NRPN 154: 0 = off, 1–13 = effects (byte 116 is the on/off switch) |
 | 116 | Effect Enabled | 0 = off, 1 = on |
 | 117 | Effect Mix | 0–127 |
 | 118 | Effect Parameter 1 | 0–255 |
@@ -576,7 +579,7 @@ LFO waveform order, mod destination count, and so on) are called out inline.
 | 126–129 | Chord Memory Notes | Ascending, root first; 127 = unused slot. Read only when Unison Mode is chord memory |
 | 130 | BPM | 30–250 |
 | 131 | Clock Divide | 0 = half note, 1 = quarter, 2 = eighth, 3 = eighth half swing, 4 = eighth full swing, 5 = eighth triplets, 6 = sixteenth, 7 = sixteenth half swing, 8 = sixteenth full swing, 9 = sixteenth triplets, 10 = thirty-second, 11 = thirty-second triplets, 12 = sixty-fourth triplets |
-| 132 | Arpeggiator Mode | 0 = up, 1 = down, 2 = up/down, 3 = assign, 4 = random |
+| 132 | Arpeggiator Mode | 0 = up, 1 = down, 2 = up/down, 3 = random, 4 = assign |
 | 133 | Arpeggiator Range | 0–2 |
 | 134 | Arpeggiator Repeats | 0–3 |
 | 135 | Arpeggiator Relatch | 0 = off, 1 = on |

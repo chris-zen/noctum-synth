@@ -1,17 +1,18 @@
 //! Shared Rev2 NRPN/CC parameter maps and program-image field layout.
 
 use synth_core::{
+    ArpMode,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     math::F32,
     midi::clock::MidiClockMode,
 };
 
 use crate::rev2::{
-    AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
-    GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerMode, LfoParam, LfoSlot,
-    LfoSyncDivision, MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource, ModulationParam,
-    OscParam, OscSlot, ParamId, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate, SequencerType,
-    VoiceParam, master_volume_from_step,
+    AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
+    FilterParam, GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerMode, LfoParam,
+    LfoSlot, LfoSyncDivision, MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource,
+    ModulationParam, OscParam, OscSlot, ParamId, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
+    SequencerType, VoiceParam, master_volume_from_step,
     midi::{ids::*, program::layer_mode_from_raw},
     sequencer::model::{GATED_STEP_COUNT, POLY_STEP_COUNT},
     units::{
@@ -74,7 +75,7 @@ pub(super) fn program_field(number: u16, layer_offset: usize) -> Option<ProgramF
         }
         97 => 31,
         99 => 12,
-        100 => 20,
+        113 => 20,
         102 => 6,
         103 => 7,
         104 => 13,
@@ -241,10 +242,9 @@ pub(super) fn emit_osc_shape(emit: &mut impl FnMut(MappedUpdate), osc1: bool, ra
 pub(super) fn map_cc(controller: u8, raw: u8, emit: &mut impl FnMut(MappedUpdate)) -> bool {
     let raw = u16::from(raw);
     match controller {
-        CC_EFFECT_TYPE => emit_param(
+        CC_EFFECT_TYPE => emit_effect_type(
             emit,
-            ParamId::Effect(EffectParam::Type),
-            F32(ranged(raw, 127, 0.0, 12.0)).round().as_f32(),
+            F32(ranged(raw, 127, 0.0, 13.0)).round().as_f32() as u16,
         ),
         CC_GLIDE_MODE => emit_param(
             emit,
@@ -476,7 +476,7 @@ pub(super) fn map_cc(controller: u8, raw: u8, emit: &mut impl FnMut(MappedUpdate
             attack_decay_seconds(raw),
         ),
         CC_ARP_ENABLED => emit_param(emit, ParamId::Arp(ArpParam::Enabled), f32::from(raw >= 64)),
-        CC_ARP_MODE => emit_param(emit, ParamId::Arp(ArpParam::Mode), f32::from(raw.min(4))),
+        CC_ARP_MODE => emit_arp_mode(emit, raw),
         CC_ARP_RANGE => emit_param(emit, ParamId::Arp(ArpParam::Range), f32::from(raw.min(2))),
         CC_ARP_REPEATS => emit_param(emit, ParamId::Arp(ArpParam::Repeats), f32::from(raw.min(2))),
         _ => return false,
@@ -672,6 +672,12 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate
             release_seconds(raw),
         ),
         NRPN_PAN_SPREAD => emit_param(emit, ParamId::Amp(AmpParam::PanSpread), unit(raw, 127)),
+        NRPN_VCA_INITIAL_LEVEL => emit_param(emit, ParamId::Amp(AmpParam::Level), unit(raw, 127)),
+        NRPN_PAN_MOD_MODE => emit_param(
+            emit,
+            ParamId::Amp(AmpParam::PanModMode),
+            f32::from(raw != 0),
+        ),
         NRPN_PROGRAM_VOLUME => emit_param(
             emit,
             ParamId::Global(GlobalParam::ProgramVolume),
@@ -818,11 +824,7 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate
             ParamId::Effect(EffectParam::Enabled),
             f32::from(raw != 0),
         ),
-        NRPN_EFFECT_TYPE => emit_param(
-            emit,
-            ParamId::Effect(EffectParam::Type),
-            f32::from(raw.min(12)),
-        ),
+        NRPN_EFFECT_TYPE => emit_effect_type(emit, raw),
         NRPN_EFFECT_MIX => emit_param(emit, ParamId::Effect(EffectParam::Mix), unit(raw, 127)),
         NRPN_EFFECT_PARAM1 => {
             emit_param(emit, ParamId::Effect(EffectParam::Param1), unit(raw, 255))
@@ -876,7 +878,7 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate
         NRPN_SEQUENCER_RUNNING => emit(MappedUpdate::SequencerRunning(raw != 0)),
         NRPN_SEQUENCER_RECORDING => emit(MappedUpdate::SequencerRecording(raw != 0)),
         NRPN_ARP_ENABLED => emit_param(emit, ParamId::Arp(ArpParam::Enabled), f32::from(raw != 0)),
-        NRPN_ARP_MODE => emit_param(emit, ParamId::Arp(ArpParam::Mode), f32::from(raw.min(4))),
+        NRPN_ARP_MODE => emit_arp_mode(emit, raw),
         NRPN_ARP_RANGE => emit_param(emit, ParamId::Arp(ArpParam::Range), f32::from(raw.min(2))),
         NRPN_ARP_REPEATS => {
             emit_param(emit, ParamId::Arp(ArpParam::Repeats), f32::from(raw.min(2)))
@@ -927,6 +929,44 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate
         ))),
         _ => {}
     }
+}
+
+fn emit_effect_type(emit: &mut impl FnMut(MappedUpdate), raw: u16) {
+    match EffectType::from_rev2_raw(raw) {
+        Some(effect) => emit_param(
+            emit,
+            ParamId::Effect(EffectParam::Type),
+            effect.index() as f32,
+        ),
+        None => emit_param(emit, ParamId::Effect(EffectParam::Enabled), 0.0),
+    }
+}
+
+/// The Rev2 lists Random before Assign, unlike [`ArpMode::index`], which keeps
+/// the Prophet '08 order that stored patches use.
+fn arp_mode_from_raw(raw: u16) -> ArpMode {
+    match raw {
+        1 => ArpMode::Down,
+        2 => ArpMode::UpDown,
+        3 => ArpMode::Random,
+        _ if raw >= 4 => ArpMode::Assign,
+        _ => ArpMode::Up,
+    }
+}
+
+pub(super) fn arp_mode_raw(mode: ArpMode) -> u16 {
+    match mode {
+        ArpMode::Up => 0,
+        ArpMode::Down => 1,
+        ArpMode::UpDown => 2,
+        ArpMode::Random => 3,
+        ArpMode::Assign => 4,
+    }
+}
+
+fn emit_arp_mode(emit: &mut impl FnMut(MappedUpdate), raw: u16) {
+    let mode = arp_mode_from_raw(raw);
+    emit_param(emit, ParamId::Arp(ArpParam::Mode), mode.index() as f32);
 }
 
 fn map_lfo_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate)) {
@@ -1067,7 +1107,10 @@ pub(super) fn nrpn_max(number: u16) -> Option<u16> {
         | 125 => 52,
         65 | 68 | 71 | 74 | 77 | 80 | 83 | 86 => 22,
         NRPN_OSC1_SHAPE_MOD | NRPN_OSC2_SHAPE_MOD => 99,
-        NRPN_PITCH_BEND_RANGE | NRPN_EFFECT_TYPE => 12,
+        NRPN_PITCH_BEND_RANGE => 12,
+        NRPN_EFFECT_TYPE => 13,
+        NRPN_VCA_INITIAL_LEVEL => 127,
+        NRPN_PAN_MOD_MODE => 1,
         NRPN_EFFECT_PARAM1 => 255,
         12..=14
         | 16..=18

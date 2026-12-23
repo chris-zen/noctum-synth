@@ -1,21 +1,22 @@
 //! Live Rev2 NRPN/CC parameter encoder.
 
 use synth_core::{
+    ArpMode,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
     math::F32,
     midi::clock::MidiClockMode,
 };
 
 use crate::rev2::{
-    AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
-    GlobalParam, LayerId, LayerMode, LfoParam, LfoSlot, LfoSyncDivision, MAX_SPLIT_POINT,
-    ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param, SequenceUpdate,
-    SequencerParam, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS, VoiceParam,
-    master_volume_step,
+    AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
+    FilterParam, GlobalParam, LayerId, LayerMode, LfoParam, LfoSlot, LfoSyncDivision,
+    MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
+    SequenceUpdate, SequencerParam, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS,
+    VoiceParam, master_volume_step,
     midi::{
         ids::*,
         layer::{Layer, LayerB},
-        map::{bool_raw, emit_nrpn, key_mode_raw, quantize, quantize_log},
+        map::{arp_mode_raw, bool_raw, emit_nrpn, key_mode_raw, quantize, quantize_log},
         program::layer_mode_raw,
     },
     sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
@@ -389,9 +390,10 @@ impl ControllerEncoder {
             }
             ParamId::Lfo(LfoSlot::Lfo4, LfoParam::KeySync) => (NRPN_LFO4_KEY_SYNC, bool_raw(value)),
             ParamId::Effect(EffectParam::Enabled) => (NRPN_EFFECT_ENABLED, bool_raw(value)),
-            ParamId::Effect(EffectParam::Type) => {
-                (NRPN_EFFECT_TYPE, quantize(value, 0.0, 12.0, 12))
-            }
+            ParamId::Effect(EffectParam::Type) => (
+                NRPN_EFFECT_TYPE,
+                EffectType::from_index(value as usize).rev2_raw(),
+            ),
             ParamId::Effect(EffectParam::Mix) => (NRPN_EFFECT_MIX, quantize(value, 0.0, 1.0, 127)),
             ParamId::Effect(EffectParam::ClockSync) => (NRPN_EFFECT_CLOCK_SYNC, bool_raw(value)),
             ParamId::Effect(EffectParam::Param1) => {
@@ -407,7 +409,10 @@ impl ControllerEncoder {
                 (NRPN_PITCH_BEND_RANGE, quantize(value, 0.0, 12.0, 12))
             }
             ParamId::Arp(ArpParam::Enabled) => (NRPN_ARP_ENABLED, bool_raw(value)),
-            ParamId::Arp(ArpParam::Mode) => (NRPN_ARP_MODE, quantize(value, 0.0, 4.0, 4)),
+            ParamId::Arp(ArpParam::Mode) => (
+                NRPN_ARP_MODE,
+                arp_mode_raw(ArpMode::from_index(value as usize)),
+            ),
             ParamId::Arp(ArpParam::Range) => (NRPN_ARP_RANGE, quantize(value, 0.0, 2.0, 2)),
             ParamId::Arp(ArpParam::Repeats) => (NRPN_ARP_REPEATS, quantize(value, 0.0, 2.0, 2)),
             ParamId::Arp(ArpParam::Relatch) => (NRPN_ARP_RELATCH, bool_raw(value)),

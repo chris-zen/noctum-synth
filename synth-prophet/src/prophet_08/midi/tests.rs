@@ -1,4 +1,4 @@
-use synth_core::{ClockDivision, dsp::MIN_LFO_RATE_HZ};
+use synth_core::{ArpMode, ClockDivision, dsp::MIN_LFO_RATE_HZ};
 
 use crate::{
     prophet_08::midi::{
@@ -349,6 +349,22 @@ fn p08_lfo_rate_decodes_free_rate_and_all_sync_divisions() {
             ]
         );
     }
+}
+
+#[test]
+fn program_data_reads_arpeggiator_envelope_repeat_and_bend_range() {
+    let mut program = [0_u8; PROGRAM_DATA_LEN];
+    program[93] = 7;
+    program[97] = 3;
+    program[98] = 1;
+    program[100] = 1;
+
+    let patch = LayerDecoder::<LayerA>::decode(&program);
+
+    assert_eq!(patch.pitch_bend_range, 7.0);
+    assert_eq!(patch.arp.mode, ArpMode::Assign);
+    assert!(patch.arp.enabled);
+    assert!(patch.aux_envelope.repeat);
 }
 
 #[test]

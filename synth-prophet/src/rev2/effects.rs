@@ -115,6 +115,16 @@ impl EffectType {
         Self::ALL.get(index).copied().unwrap_or(Self::DelayMono)
     }
 
+    /// Rev2 effect select: 0 is "Off", the effects follow from 1.
+    pub fn from_rev2_raw(raw: u16) -> Option<Self> {
+        let index = usize::from(raw).checked_sub(1)?;
+        Some(Self::ALL[index.min(Self::ALL.len() - 1)])
+    }
+
+    pub fn rev2_raw(self) -> u16 {
+        self.index() as u16 + 1
+    }
+
     pub fn index(self) -> usize {
         Self::ALL
             .iter()
