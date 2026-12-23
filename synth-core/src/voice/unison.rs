@@ -5,6 +5,9 @@
 //! others. Which note plays, from the keys that are held, is the caller's
 //! choice.
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
 use crate::{
     VOICES_PER_BLOCK,
     voice::{
@@ -15,6 +18,8 @@ use crate::{
 
 /// Voices a stack can hold: as many as [`VoiceAllocator`] manages.
 const MAX_STACK: usize = 32;
+/// Notes a [`ChordMemory`] can hold.
+pub const CHORD_MEMORY_CAPACITY: usize = 16;
 
 /// What a voice block needs to play in a unison stack, besides [`VoiceLanes`].
 pub trait UnisonLanes: VoiceLanes {
@@ -27,21 +32,27 @@ pub trait UnisonLanes: VoiceLanes {
 
 /// Which notes the voices of a stack play.
 #[derive(Debug, Clone, Copy)]
-pub enum UnisonVoicing<'a> {
+pub enum UnisonVoicing {
     /// This many voices on the root.
     Stack(usize),
     /// One voice per interval, in semitones above the root. Notes above 127
     /// are left out; without any note left, one voice plays the root.
-    Chord(&'a [u8]),
+    Chord(ChordMemory),
 }
 
-impl UnisonVoicing<'_> {
+impl Default for UnisonVoicing {
+    fn default() -> Self {
+        Self::Stack(1)
+    }
+}
+
+impl UnisonVoicing {
     /// Voices the voicing asks for, before the limits of the layer and of the
     /// note range.
     pub fn voice_count(&self) -> usize {
         match self {
             Self::Stack(count) => *count,
-            Self::Chord(intervals) => intervals.len().max(1),
+            Self::Chord(chord) => chord.len().max(1),
         }
     }
 
@@ -51,7 +62,7 @@ impl UnisonVoicing<'_> {
         let mut notes = [root; MAX_STACK];
         let intervals = match self {
             Self::Stack(count) => return (notes, (*count).min(limit)),
-            Self::Chord(intervals) => intervals,
+            Self::Chord(chord) => chord.intervals(),
         };
         let mut len = 0;
         let in_range = intervals
@@ -67,12 +78,72 @@ impl UnisonVoicing<'_> {
     }
 }
 
+/// A chord as ascending intervals, in semitones, from its lowest note.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChordMemory {
+    intervals: [u8; CHORD_MEMORY_CAPACITY],
+    len: u8,
+}
+
+impl Default for ChordMemory {
+    fn default() -> Self {
+        Self {
+            intervals: [0; CHORD_MEMORY_CAPACITY],
+            len: 0,
+        }
+    }
+}
+
+impl ChordMemory {
+    /// Build chord memory from root-relative semitone intervals.
+    pub fn from_intervals(intervals: &[u8]) -> Self {
+        let mut memory = Self::default();
+        let count = intervals.len().min(CHORD_MEMORY_CAPACITY);
+        memory.intervals[..count].copy_from_slice(&intervals[..count]);
+        memory.len = count as u8;
+        memory
+    }
+
+    pub fn from_notes(notes: impl IntoIterator<Item = u8>) -> Self {
+        let mut present = [false; 128];
+        for note in notes {
+            if note < 128 {
+                present[usize::from(note)] = true;
+            }
+        }
+        let Some(root) = present.iter().position(|held| *held) else {
+            return Self::default();
+        };
+        let mut memory = Self::default();
+        for (note, held) in present.iter().copied().enumerate().skip(root) {
+            if held && memory.len() < CHORD_MEMORY_CAPACITY {
+                memory.intervals[usize::from(memory.len)] = (note - root) as u8;
+                memory.len += 1;
+            }
+        }
+        memory
+    }
+
+    pub fn intervals(&self) -> &[u8] {
+        &self.intervals[..self.len()]
+    }
+
+    pub fn len(&self) -> usize {
+        usize::from(self.len).min(CHORD_MEMORY_CAPACITY)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
 /// A note for the whole stack.
 #[derive(Clone, Copy)]
-pub struct UnisonNote<'a> {
+pub struct UnisonNote {
     pub root: u8,
     pub velocity: f32,
-    pub voicing: UnisonVoicing<'a>,
+    pub voicing: UnisonVoicing,
     /// Detune of the outermost voices, see [`unison_detune_cents`].
     pub detune_cents: f32,
     /// Restarts the envelopes of voices that already play in the stack,
@@ -100,7 +171,7 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
     ///
     /// Call [`Self::clear_occupancy`] when changing between this and
     /// [`Self::poly_note_on`]: key releases do not end a stack's voices.
-    pub fn unison_note_on<B: UnisonLanes>(&mut self, blocks: &mut [B], unison: UnisonNote<'_>) {
+    pub fn unison_note_on<B: UnisonLanes>(&mut self, blocks: &mut [B], unison: UnisonNote) {
         let voice_count = blocks.len() * VOICES_PER_BLOCK;
         let (notes, stack_len) = unison.voicing.notes(unison.root, voice_count);
         self.release_unison_from(blocks, stack_len);
@@ -201,7 +272,7 @@ mod tests {
     #[test]
     fn a_chord_leaves_out_notes_above_the_range() {
         let (mut blocks, mut voices) = strings();
-        voices.unison_note_on(&mut blocks, note(120, UnisonVoicing::Chord(&[0, 4, 7, 12])));
+        voices.unison_note_on(&mut blocks, note(120, chord(&[0, 4, 7, 12])));
         assert_eq!(playing(&blocks), [120, 124, 127]);
     }
 
@@ -209,7 +280,7 @@ mod tests {
     fn a_chord_without_notes_plays_the_root() {
         for intervals in [&[][..], &[12, 250]] {
             let (mut blocks, mut voices) = strings();
-            voices.unison_note_on(&mut blocks, note(120, UnisonVoicing::Chord(intervals)));
+            voices.unison_note_on(&mut blocks, note(120, chord(intervals)));
             assert_eq!(playing(&blocks), [120]);
         }
     }
@@ -254,7 +325,7 @@ mod tests {
         (Default::default(), VoiceAllocator::new())
     }
 
-    fn note(root: u8, voicing: UnisonVoicing<'_>) -> UnisonNote<'_> {
+    fn note(root: u8, voicing: UnisonVoicing) -> UnisonNote {
         UnisonNote {
             root,
             velocity: 1.0,
@@ -264,6 +335,10 @@ mod tests {
             key_press: true,
             glide: NoteGlide::default(),
         }
+    }
+
+    fn chord(intervals: &[u8]) -> UnisonVoicing {
+        UnisonVoicing::Chord(ChordMemory::from_intervals(intervals))
     }
 
     fn playing(blocks: &[Strings]) -> heapless::Vec<u8, VOICES> {

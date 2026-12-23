@@ -361,6 +361,10 @@ impl VoiceLanes for VoiceBlock {
     fn release(&mut self, lane: usize) {
         self.driver.note_off_lane(lane);
     }
+
+    fn release_all(&mut self) {
+        self.driver.all_notes_off();
+    }
 }
 
 /// What the shared unison stack needs to play notes on this block.

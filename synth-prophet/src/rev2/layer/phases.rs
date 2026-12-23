@@ -40,10 +40,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     pub(crate) fn split_for_render(&mut self) -> (LayerVoices<'_, PACKS>, EffectsSection<'_>) {
         (
             LayerVoices {
-                region: self.region,
+                region: self.player.region(),
                 performance: self.performance,
                 modulation: &self.modulation,
-                warm: self.unison.warm_blocks(self.region, &self.allocated),
+                warm: self.player.warm_blocks(),
             },
             EffectsSection {
                 effects: &mut self.effects,

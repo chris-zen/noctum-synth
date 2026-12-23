@@ -4,6 +4,7 @@ pub mod allocator;
 pub mod block_layout;
 pub mod lanes;
 pub mod phases;
+pub mod player;
 pub mod pool;
 pub mod render;
 pub mod unison;
@@ -13,6 +14,9 @@ pub use block_layout::{
     BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32, voice_pan_position,
 };
 pub use lanes::NoteGlide;
+pub use player::{KeyGlide, NotePlayer, PlayerSettings, UnisonSettings};
 pub use pool::{PoolBlock, VoicePool, VoiceRegion};
 pub use render::{IdleAdvance, RegionFrame, RenderBlock, VoiceSum, WarmBlocks, render_blocks};
-pub use unison::{UnisonLanes, UnisonNote, UnisonVoicing, unison_detune_cents};
+pub use unison::{
+    CHORD_MEMORY_CAPACITY, ChordMemory, UnisonLanes, UnisonNote, UnisonVoicing, unison_detune_cents,
+};

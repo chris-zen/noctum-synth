@@ -43,6 +43,12 @@ pub trait VoiceLanes {
     fn steal(&mut self, lane: usize, note: NoteStart);
     /// Ends the lane's note, which then follows its release.
     fn release(&mut self, lane: usize);
+    /// Ends the note of every lane.
+    fn release_all(&mut self) {
+        for lane in 0..VOICES_PER_BLOCK {
+            self.release(lane);
+        }
+    }
 }
 
 /// Note bookkeeping for one layer of up to `PACKS` voice blocks.

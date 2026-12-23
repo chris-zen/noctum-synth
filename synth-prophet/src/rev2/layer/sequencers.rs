@@ -8,11 +8,11 @@
 //! voice state. Their inputs are their own state, the held keys and the
 //! patch, which only control messages change, and those are applied between
 //! periods. Applying an event ([`LayerEngine::apply_planned_event`]) changes
-//! only the pool and the voice bookkeeping (`allocated`), never the
-//! sequencers, so the plan for a frame does not depend on the events applied
+//! only the pool and which voices the `player` uses, never the held keys or
+//! the sequencers, so the plan for a frame does not depend on the events applied
 //! before it.
 
-use synth_core::arp::ArpEvent;
+use synth_core::{arp::ArpEvent, voice::NoteGlide};
 
 use crate::rev2::{
     layer::{LayerEngine, VoicePool},
@@ -50,7 +50,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
             return;
         }
-        let held_note = !self.pressed_keys.is_empty();
+        let held_note = !self.player.keys().is_empty();
         if self.gated.is_active(held_note) {
             if let Some(event) = self.gated.advance(held_note)
                 && self.gated.envelope_gating()
@@ -79,32 +79,30 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     /// Applies a planned event, as the per-sample render does at its frame.
+    // Rare, so kept out of the per-sample code and its fast memory.
+    #[inline(never)]
     pub(crate) fn apply_planned_event(&mut self, pool: &mut VoicePool<PACKS>, event: LayerEvent) {
         match event {
             LayerEvent::Poly(PolyEvent::Step(step)) => self.apply_poly_step(pool, step),
             LayerEvent::Poly(PolyEvent::GateOff(release)) => {
-                self.release_sequence_lanes(pool, release);
+                self.player.stop_sequence(pool, release);
             }
             LayerEvent::Gated(GatedEvent::Boundary { gate: true }) => {
                 self.rebuild_sounding_notes(pool);
             }
             LayerEvent::Gated(GatedEvent::Boundary { gate: false } | GatedEvent::GateOff) => {
-                self.release_gated_notes(pool);
+                self.player.release_held_keys(pool);
             }
             LayerEvent::Arp { previous, next } => {
                 if let Some(previous) = previous {
-                    self.allocated
-                        .poly_note_off(pool.region_mut(self.region), previous);
+                    self.player.stop_note(pool, previous);
                 }
                 if let Some((note, velocity)) = next {
-                    self.allocated.poly_note_on(
-                        pool.region_mut(self.region),
-                        note,
-                        velocity,
-                        previous.filter(|_| self.glide.enabled),
-                        self.glide.enabled,
-                        true,
-                    );
+                    let glide = NoteGlide {
+                        start_note: previous.filter(|_| self.glide_enabled),
+                        enabled: self.glide_enabled,
+                    };
+                    self.player.play_note(pool, note, velocity, glide, true);
                 }
             }
         }

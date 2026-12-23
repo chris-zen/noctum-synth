@@ -26,7 +26,7 @@ instrument would be another crate next to this one (see
 | [`midi/`](src/rev2/midi) | CC and NRPN codec, program SysEx to and from `Patch` |
 | [`sequencer/`](src/rev2/sequencer) | Polyphonic and gated sequencers |
 | [`voice/`](src/rev2/voice) | Per-block signal chain: `VoiceDriver`, `VoiceBlock`, modulation, source engines, filter, amplifier, pan, envelopes, LFOs |
-| [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: polyphony and unison on the shared voice pool and allocator |
+| [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: a layer's patch, arpeggiator, sequencers and effects around the shared `NotePlayer` |
 | [`control.rs`](src/rev2/control.rs) | `ControlMessage` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |
 | [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's sequencers one frame at a time: their events, planned without the voices, then applied to them (both renders) |

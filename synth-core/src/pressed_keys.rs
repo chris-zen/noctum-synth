@@ -31,6 +31,14 @@ impl KeyMode {
         Self::ALL.iter().position(|m| *m == self).unwrap_or(0)
     }
 
+    /// Whether every key restarts the envelopes, not only the first.
+    pub const fn retriggers(self) -> bool {
+        matches!(
+            self,
+            Self::LowRetrigger | Self::HighRetrigger | Self::LastRetrigger
+        )
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Low => "Low Note",

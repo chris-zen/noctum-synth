@@ -16,7 +16,7 @@ call them *generic*. For how the crates fit together see the
 | `pressed_keys` | Held keys in press order, key-priority modes | nothing |
 | `tempo` | Clock divisions and the default tempo | nothing |
 | `step_clock` | Step clock for the arpeggiator and sequencers, from tempo or MIDI clock pulses | `tempo` |
-| `voice` | `VOICES_PER_BLOCK`, `VoicesVecF32`, per-voice note, gate and fade state, `VoiceAllocator` over any block that implements `VoiceLanes`, unison stacks on it over blocks that also implement `UnisonLanes`, `VoicePool` and its `VoiceRegion`s over any block that implements `PoolBlock`, and the two ways to render blocks that implement `RenderBlock`: `render_blocks` for one frame, `voice::phases` for many frames on several threads | `math`, `dsp`, `fixed_index_list`, `control_clock`, `jobs`, `profiling` |
+| `voice` | `VOICES_PER_BLOCK`, `VoicesVecF32`, per-voice note, gate and fade state, `VoiceAllocator` over any block that implements `VoiceLanes`, unison stacks on it over blocks that also implement `UnisonLanes`, `VoicePool` and its `VoiceRegion`s over any block that implements `PoolBlock`, `NotePlayer`, which plays a layer's keys, arpeggiator and sequencer notes on its region (key priority, glide, pedal, unison), and the two ways to render blocks that implement `RenderBlock`: `render_blocks` for one frame, `voice::phases` for many frames on several threads | `math`, `dsp`, `fixed_index_list`, `pressed_keys`, `control_clock`, `jobs`, `profiling` |
 | `midi::clock` | MIDI clock follower and clock modes | nothing |
 | `control_clock`, `profiling` | Control-rate divisor, `RenderContext`, stage profiling hooks | nothing |
 | `tuning`, `fixed_index_list`, `rate_adapter` | Note-to-Hz, a fixed-capacity index list, half-rate rendering | `math`, `dsp` |
@@ -29,11 +29,14 @@ public so that instrument crates can use them. Their settings types
 
 Moving files did not make everything clean. These remain:
 
-- **The layer** lives in `synth-prophet/src/rev2/layer.rs`. It is generic in
-  spirit but is written against the Rev2 patch and sequencers. It also chooses
-  which held key a unison stack plays. Note allocation, unison stacks, voice
-  storage and block rendering are shared: `voice::allocator`,
-  `voice::unison`, `voice::pool`, `voice::render` and `voice::phases`.
+- **The layer** lives in `synth-prophet/src/rev2/layer.rs`. What it
+  plays on its voices is shared: `voice::NotePlayer`. What remains is the
+  Rev2's: its patch and parameters, its sequencers, when the arpeggiator takes
+  the keys, and its effects.
+- **The engine** in `synth-prophet/src/rev2/engine.rs` has one or two layers,
+  named A and B in the patch and the control messages. The shared voice code
+  has no such limit: each layer needs a player and at least one whole block of
+  the pool.
 - **The sequencers** in `rev2/sequencer/` are generic in spirit apart from
   three ties: a gated track's destination is a Rev2 `ModDestination`, sequence
   messages carry the Rev2 `LayerId`, and slew time uses a Prophet time curve.

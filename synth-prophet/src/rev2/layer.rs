@@ -2,6 +2,8 @@
 
 #[cfg(test)]
 use synth_core::dsp::filter::MAX_CUTOFF_HZ;
+#[cfg(any(test, not(feature = "render-phases")))]
+use synth_core::profiling::RenderContext;
 use synth_core::{
     ClockDivision, KeyMode, VOICE_PACKS, VOICES_PER_BLOCK,
     arp::ArpEngine,
@@ -10,14 +12,8 @@ use synth_core::{
         parameter_smoother::ParameterSmoother,
     },
     math::F32,
-    pressed_keys::PressedKeys,
-    voice::{
-        self, NoteGlide, UnisonNote, UnisonVoicing, VoiceAllocator, VoiceRegion, WarmBlocks,
-        block_layout,
-    },
+    voice::{self, KeyGlide, NotePlayer, UnisonVoicing, VoiceRegion, block_layout},
 };
-#[cfg(any(test, not(feature = "render-phases")))]
-use synth_core::{profiling::RenderContext, voice::render_blocks};
 
 #[cfg(any(test, not(feature = "render-phases")))]
 use crate::rev2::voice::VoiceControl;
@@ -29,7 +25,7 @@ use crate::rev2::{
     sequencer::{
         gated::{GatedEvent, GatedSequencer},
         model::SequencerTransportCommand,
-        poly::{PolyNoteOn, PolySequencer, PolyStepEvent},
+        poly::{PolySequencer, PolyStepEvent},
         recorder::{RecorderEvent, StepRecorder},
     },
     units::cutoff_raw_to_hz,
@@ -59,17 +55,17 @@ pub const MIDI_CC_FILTER_CUTOFF: u8 = 74;
 /// ```
 pub type VoicePool<const PACKS: usize = VOICE_PACKS> = voice::VoicePool<VoiceBlock, PACKS>;
 
+/// Lanes of the polyphonic sequencer: notes that a step can play.
+const POLY_LANES: usize = 6;
+
 /// Logical state and processing for one synth layer.
 pub struct LayerEngine<const PACKS: usize = VOICE_PACKS> {
-    region: VoiceRegion,
-    allocated: VoiceAllocator<PACKS>,
-    /// Sequencer notes sounding through the unison stack, by sequencer lane.
-    unison_sequence_notes: [Option<(u8, f32)>; 6],
-    pressed_keys: PressedKeys,
-    last_played_note: Option<u8>,
-    glide: GlideSettings,
-    unison: UnisonSettings,
-    key_mode: KeyMode,
+    /// Plays keys, arpeggiator and sequencer notes on the layer's voices.
+    player: NotePlayer<PACKS, POLY_LANES>,
+    glide_enabled: bool,
+    glide_mode: GlideMode,
+    unison_mode: UnisonMode,
+    unison_chord: ChordMemory,
     performance: PerformanceModulation,
     modulation: PatchModulation,
     last_effect_modulation: EffectModulation,
@@ -101,14 +97,11 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         let mut effects = EffectsState::new(sample_rate);
         effects.set_tempo_bpm(synth_core::tempo::DEFAULT_TEMPO_BPM);
         Self {
-            region: VoiceRegion::all::<PACKS>(),
-            allocated: VoiceAllocator::new(),
-            unison_sequence_notes: [None; 6],
-            pressed_keys: PressedKeys::default(),
-            last_played_note: None,
-            glide: GlideSettings::default(),
-            unison: UnisonSettings::default(),
-            key_mode: KeyMode::default(),
+            player: NotePlayer::new(),
+            glide_enabled: false,
+            glide_mode: GlideMode::default(),
+            unison_mode: UnisonMode::default(),
+            unison_chord: ChordMemory::default(),
             performance: PerformanceModulation::default(),
             modulation: PatchModulation::new(&patch),
             last_effect_modulation: EffectModulation::default(),
@@ -129,7 +122,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     fn sync_lfo_engines(&mut self, pool: &mut VoicePool<PACKS>) {
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.refresh_lfo_engines();
         }
     }
@@ -139,22 +132,24 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.recorder.cancel_pending();
         self.recorder.set_length(patch.sequence.poly_length);
         let release = self.poly.apply_sequence(&patch.sequence);
-        self.release_sequence_lanes(pool, release);
+        self.player.stop_sequence(pool, release);
         self.modulation.apply_patch(patch);
-        pool.set_region_pan_positions(self.region);
-        for block in pool.region_mut(self.region) {
+        pool.set_region_pan_positions(self.player.region());
+        for block in pool.region_mut(self.player.region()) {
             block.set_tempo_bpm(patch.bpm);
             block.set_clock_division(patch.clock_divide);
             block.apply_voice_patch(patch);
         }
         self.sync_lfo_engines(pool);
-        self.key_mode = patch.key_mode;
-        self.glide.enabled = patch.glide_enabled;
-        self.glide.mode = patch.glide_mode;
-        self.unison.enabled = patch.unison_enabled;
-        self.unison.mode = patch.unison_mode;
-        self.unison.detune = patch.unison_detune.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
-        self.unison.chord = patch.unison_chord;
+        self.glide_enabled = patch.glide_enabled;
+        self.glide_mode = patch.glide_mode;
+        self.unison_mode = patch.unison_mode;
+        self.unison_chord = patch.unison_chord;
+        self.player.settings.key_mode = patch.key_mode;
+        self.player.settings.unison.enabled = patch.unison_enabled;
+        self.player.settings.unison.detune_cents =
+            patch.unison_detune.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
+        self.update_player_settings();
         self.arp.set_params(&patch.arp);
         self.arp.set_clock_division(patch.clock_divide);
         self.gated.apply_sequence(&patch.sequence);
@@ -177,15 +172,11 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     pub(crate) fn assign_region(&mut self, region: VoiceRegion) {
-        self.region = region;
+        self.player.set_region(region);
     }
 
     pub(crate) fn clear_note_state(&mut self) {
-        self.allocated.clear_occupancy();
-        self.unison_sequence_notes = [None; 6];
-        self.allocated.set_sustain_pressed(false);
-        self.pressed_keys.clear();
-        self.last_played_note = None;
+        self.player.forget_notes();
         self.arp.all_notes_off();
         self.arp.set_sustain_pedal(false);
         self.gated.note_off_all();
@@ -215,20 +206,16 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 self.handle_note_off(pool, note);
             }
             ControlMessage::AllNotesOff => {
-                for block in pool.region_mut(self.region) {
-                    block.all_notes_off();
-                }
-                self.allocated.clear_occupancy();
-                self.unison_sequence_notes = [None; 6];
-                self.pressed_keys.clear();
+                self.player.all_notes_off(pool);
                 self.arp.all_notes_off();
                 self.gated.note_off_all();
                 let _ = self.poly.stop();
                 self.recorder.cancel_pending();
             }
             ControlMessage::SetUnisonChord { chord, .. } => {
-                self.unison.chord = chord;
-                if self.unison.enabled && self.unison.mode == UnisonMode::Chord {
+                self.unison_chord = chord;
+                self.update_player_settings();
+                if self.player.settings.unison.enabled && self.unison_mode == UnisonMode::Chord {
                     self.rebuild_sounding_notes(pool);
                 }
             }
@@ -299,13 +286,13 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     4 => self.performance.foot = value,
                     11 => self.performance.expression = value,
                     MIDI_CC_FILTER_RESONANCE => {
-                        for block in pool.region_mut(self.region) {
+                        for block in pool.region_mut(self.player.region()) {
                             block.set_filter_resonance(value);
                         }
                     }
                     MIDI_CC_FILTER_CUTOFF => {
                         let cutoff = midi_filter_cutoff_hz(value);
-                        for block in pool.region_mut(self.region) {
+                        for block in pool.region_mut(self.player.region()) {
                             block.set_filter_cutoff(cutoff);
                         }
                     }
@@ -328,7 +315,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     pub(crate) fn restore_note_on(&mut self, pool: &mut VoicePool<PACKS>, note: u8, velocity: f32) {
-        let first_held_note = self.pressed_keys.is_empty();
+        let first_held_note = self.player.keys().is_empty();
         self.handle_note_on_voice(pool, note, velocity);
         if let Some(event) = self.gated.note_on(first_held_note) {
             self.handle_gated_event(pool, event, false);
@@ -339,48 +326,18 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         if note >= 128 {
             return;
         }
-        if self.arp.params().enabled && !self.poly.is_active() {
-            self.pressed_keys.press(note, velocity);
-            self.last_played_note = Some(note);
+        if self.arp_takes_keys() {
+            self.player.press_key(note, velocity);
             self.arp.note_on(note, velocity);
-            return;
+        } else {
+            self.player.note_on(pool, note, velocity);
         }
-        let is_first_key = self.pressed_keys.is_empty();
-        let glide_start = self.last_played_note;
-        let should_glide = self.glide.enabled
-            && glide_start.is_some()
-            && (!self.glide.mode.is_auto() || !is_first_key);
-        self.pressed_keys.press(note, velocity);
-        self.last_played_note = Some(note);
-        if !self.unison.enabled {
-            self.allocated.poly_note_on(
-                pool.region_mut(self.region),
-                note,
-                velocity,
-                glide_start,
-                should_glide,
-                true,
-            );
-            return;
-        }
-        let Some((selected, selected_velocity)) = self.pressed_keys.selected(self.key_mode) else {
-            return;
-        };
-        self.update_unison_group(
-            pool,
-            selected,
-            selected_velocity,
-            is_first_key || key_mode_retriggers(self.key_mode),
-            true,
-            glide_start,
-            should_glide,
-        );
     }
 
     fn handle_note_off(&mut self, pool: &mut VoicePool<PACKS>, note: u8) {
         self.recorder.note_off(note);
         self.handle_note_off_voice(pool, note);
-        if self.pressed_keys.is_empty() {
+        if self.player.keys().is_empty() {
             self.gated.note_off_all();
         }
     }
@@ -389,105 +346,37 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         if note >= 128 {
             return;
         }
-        self.pressed_keys.release(note);
-        if self.arp.params().enabled && !self.poly.is_active() {
+        if self.arp_takes_keys() {
+            self.player.release_key(note);
             self.arp.note_off(note);
-            return;
-        }
-        if !self.unison.enabled {
-            self.allocated
-                .poly_note_off(pool.region_mut(self.region), note);
-            return;
-        }
-        if let Some((selected, velocity)) = self.unison_held_note() {
-            self.update_unison_group(
-                pool,
-                selected,
-                velocity,
-                false,
-                false,
-                None,
-                self.glide.enabled,
-            );
-        } else if !self.allocated.sustain_pressed() {
-            self.release_unison_group(pool);
+        } else {
+            self.player.note_off(pool, note);
         }
     }
 
-    /// The note the unison stack falls back to: a held key, else a sequence note.
-    fn unison_held_note(&self) -> Option<(u8, f32)> {
-        self.pressed_keys.selected(self.key_mode).or_else(|| {
-            let mut sequenced = PressedKeys::default();
-            for (note, velocity) in self.unison_sequence_notes.into_iter().flatten() {
-                sequenced.press(note, velocity);
-            }
-            sequenced.selected(self.key_mode)
-        })
+    /// Whether the arpeggiator plays the keys. A running polyphonic sequence
+    /// gives them back to the player.
+    fn arp_takes_keys(&self) -> bool {
+        self.arp.params().enabled && !self.poly.is_active()
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn update_unison_group(
-        &mut self,
-        pool: &mut VoicePool<PACKS>,
-        root: u8,
-        velocity: f32,
-        retrigger: bool,
-        key_press: bool,
-        glide_start: Option<u8>,
-        should_glide: bool,
-    ) {
-        self.allocated.unison_note_on(
-            pool.region_mut(self.region),
-            UnisonNote {
-                root,
-                velocity,
-                voicing: self.unison.voicing(),
-                detune_cents: self.unison.detune,
-                retrigger,
-                key_press,
-                glide: NoteGlide {
-                    start_note: glide_start,
-                    enabled: should_glide,
-                },
-            },
-        );
-    }
-
-    fn refresh_unison_detune(&mut self, pool: &mut VoicePool<PACKS>) {
-        self.allocated
-            .set_unison_detune(pool.region_mut(self.region), self.unison.detune);
-    }
-
-    fn release_unison_group(&mut self, pool: &mut VoicePool<PACKS>) {
-        self.allocated.release_unison(pool.region_mut(self.region));
+    /// Gives the player the Rev2's glide and unison settings in its own terms.
+    fn update_player_settings(&mut self) {
+        self.player.settings.glide = match (self.glide_enabled, self.glide_mode.is_auto()) {
+            (false, _) => KeyGlide::Off,
+            (true, false) => KeyGlide::Always,
+            (true, true) => KeyGlide::Legato,
+        };
+        self.player.settings.unison.voicing = match self.unison_mode.voice_count() {
+            Some(count) => UnisonVoicing::Stack(count),
+            None => UnisonVoicing::Chord(self.unison_chord),
+        };
     }
 
     fn rebuild_sounding_notes(&mut self, pool: &mut VoicePool<PACKS>) {
-        for block in pool.region_mut(self.region) {
-            block.all_notes_off();
-        }
-        self.allocated.clear_occupancy();
-        self.unison_sequence_notes = [None; 6];
-
-        if self.arp.params().enabled {
-            return;
-        }
-        if self.unison.enabled {
-            if let Some((note, velocity)) = self.pressed_keys.selected(self.key_mode) {
-                self.update_unison_group(pool, note, velocity, true, false, None, false);
-            }
-        } else {
-            let pressed = self.pressed_keys.clone();
-            for (note, velocity) in pressed.iter() {
-                self.allocated.poly_note_on(
-                    pool.region_mut(self.region),
-                    note,
-                    velocity,
-                    None,
-                    false,
-                    false,
-                );
-            }
+        self.player.silence(pool);
+        if !self.arp.params().enabled {
+            self.player.replay_keys(pool);
         }
     }
 
@@ -498,56 +387,49 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 return;
             }
         }
-        if self.unison.enabled {
-            if self.allocated.sustain_pressed() && !pressed && self.unison_held_note().is_none() {
-                self.release_unison_group(pool);
-            }
-            self.allocated.set_sustain_pressed(pressed);
-            return;
-        }
-        self.allocated
-            .set_sustain_pedal(pool.region_mut(self.region), pressed);
+        self.player.set_sustain_pedal(pool, pressed);
     }
 
     fn set_param(&mut self, pool: &mut VoicePool<PACKS>, id: ParamId, value: f32) {
         match id {
             ParamId::Voice(VoiceParam::UnisonEnabled) => {
                 let enabled = value >= 0.5;
-                if enabled != self.unison.enabled {
-                    self.unison.enabled = enabled;
+                let unison = &mut self.player.settings.unison;
+                if enabled != unison.enabled {
+                    unison.enabled = enabled;
                     self.rebuild_sounding_notes(pool);
                 }
                 return;
             }
             ParamId::Voice(VoiceParam::UnisonMode) => {
                 let mode = UnisonMode::from_index(value as usize);
-                if mode != self.unison.mode {
-                    self.unison.mode = mode;
-                    if self.unison.enabled {
+                if mode != self.unison_mode {
+                    self.unison_mode = mode;
+                    self.update_player_settings();
+                    if self.player.settings.unison.enabled {
                         self.rebuild_sounding_notes(pool);
                     }
                 }
                 return;
             }
             ParamId::Voice(VoiceParam::UnisonDetune) => {
-                self.unison.detune = value.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
-                if self.unison.enabled {
-                    self.refresh_unison_detune(pool);
-                }
+                self.player.settings.unison.detune_cents =
+                    value.clamp(0.0, UNISON_DETUNE_MAX_CENTS);
+                self.player.refresh_detune(pool);
                 return;
             }
             ParamId::Voice(VoiceParam::KeyMode) => {
-                self.key_mode = KeyMode::from_index(value as usize);
-                if self.unison.enabled
-                    && let Some((note, velocity)) = self.pressed_keys.selected(self.key_mode)
-                {
-                    self.update_unison_group(pool, note, velocity, false, false, None, false);
-                }
+                self.player.settings.key_mode = KeyMode::from_index(value as usize);
+                self.player.reselect_key(pool);
                 return;
             }
-            ParamId::Voice(VoiceParam::GlideEnabled) => self.glide.enabled = value >= 0.5,
+            ParamId::Voice(VoiceParam::GlideEnabled) => {
+                self.glide_enabled = value >= 0.5;
+                self.update_player_settings();
+            }
             ParamId::Voice(VoiceParam::GlideMode) => {
-                self.glide.mode = GlideMode::from_index(value as usize)
+                self.glide_mode = GlideMode::from_index(value as usize);
+                self.update_player_settings();
             }
             ParamId::Lfo(slot, LfoParam::Depth) => {
                 self.modulation.set_lfo_depth(slot.index(), value)
@@ -565,7 +447,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 if became_enabled {
                     // Repopulate arp held_notes from currently pressed keys, since
                     // the arp's clear() on disable wiped its internal state.
-                    for (note, velocity) in self.pressed_keys.iter() {
+                    for (note, velocity) in self.player.keys().iter() {
                         self.arp.note_on(note, velocity);
                     }
                 }
@@ -640,7 +522,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
             _ => {}
         }
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.set_param(id, value);
         }
         if matches!(id, ParamId::Lfo(_, LfoParam::Depth | LfoParam::Destination)) {
@@ -651,7 +533,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     pub(crate) fn set_tempo_bpm(&mut self, pool: &mut VoicePool<PACKS>, bpm: f32) {
         self.tempo_bpm = bpm.clamp(30.0, 250.0);
         self.effects.set_tempo_bpm(self.tempo_bpm);
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.set_tempo_bpm(self.tempo_bpm);
         }
         self.arp.set_tempo_bpm(self.tempo_bpm);
@@ -665,7 +547,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         division: ClockDivision,
     ) {
         self.clock_division = division;
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.set_clock_division(division);
         }
         self.arp.set_clock_division(division);
@@ -685,58 +567,12 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.poly.midi_clock_tick();
     }
 
-    fn release_sequence_lanes(&mut self, pool: &mut VoicePool<PACKS>, lanes: [bool; 6]) {
-        let mut released_unison_note = false;
-        for (lane, release) in lanes.iter().copied().enumerate() {
-            if release {
-                released_unison_note |= self.unison_sequence_notes[lane].take().is_some();
-                self.allocated
-                    .sequence_note_off(pool.region_mut(self.region), lane as u8);
-            }
-        }
-        if !released_unison_note {
-            return;
-        }
-        match self.unison_held_note() {
-            Some((note, velocity)) => {
-                self.update_unison_group(pool, note, velocity, false, false, None, false);
-            }
-            None => self.release_unison_group(pool),
-        }
-    }
-
     fn apply_poly_step(&mut self, pool: &mut VoicePool<PACKS>, event: PolyStepEvent) {
-        self.release_sequence_lanes(pool, event.note_off);
-        if self.unison.enabled {
-            self.start_unison_sequence_notes(pool, event.note_on);
-            return;
-        }
-        for note in event.note_on.into_iter().flatten() {
-            self.allocated.sequence_note_on(
-                pool.region_mut(self.region),
-                note.lane,
-                note.note,
-                note.velocity,
-            );
-        }
-    }
-
-    /// Plays a sequencer step through the unison stack, as a key press would, so
-    /// the patch's chord memory and detune apply to it. Key priority picks the
-    /// root when a step holds several notes.
-    fn start_unison_sequence_notes(
-        &mut self,
-        pool: &mut VoicePool<PACKS>,
-        notes: [Option<PolyNoteOn>; 6],
-    ) {
-        let mut started = PressedKeys::default();
-        for note in notes.into_iter().flatten() {
-            self.unison_sequence_notes[usize::from(note.lane)] = Some((note.note, note.velocity));
-            started.press(note.note, note.velocity);
-        }
-        if let Some((note, velocity)) = started.selected(self.key_mode) {
-            self.update_unison_group(pool, note, velocity, true, true, None, false);
-        }
+        self.player.stop_sequence(pool, event.note_off);
+        let notes = event
+            .note_on
+            .map(|note| note.map(|note| (note.note, note.velocity)));
+        self.player.play_sequence(pool, notes);
     }
 
     fn apply_sequence_update(&mut self, pool: &mut VoicePool<PACKS>, update: SequenceUpdate) {
@@ -750,7 +586,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             self.sync_lfo_engines(pool);
         }
         let release = self.poly.apply_update(update);
-        self.release_sequence_lanes(pool, release);
+        self.player.stop_sequence(pool, release);
         self.update_poly_routing_transition(pool, was_poly_active);
         if matches!(update, SequenceUpdate::Type(SequencerType::Polyphonic)) && was_gated_envelope {
             self.rebuild_sounding_notes(pool);
@@ -777,7 +613,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             SequencerTransportCommand::Start => {
                 if self.poly.is_active() {
                     let release = self.poly.stop();
-                    self.release_sequence_lanes(pool, release);
+                    self.player.stop_sequence(pool, release);
                 }
                 if !self.poly.start() {
                     return;
@@ -796,7 +632,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             SequencerTransportCommand::Stop => {
                 let was_active = self.poly.is_active();
                 let release = self.poly.stop();
-                self.release_sequence_lanes(pool, release);
+                self.player.stop_sequence(pool, release);
                 if was_active {
                     self.restore_arp_routing(pool);
                 }
@@ -809,34 +645,19 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             return;
         }
         if let Some(note) = self.arp.current_note() {
-            self.allocated
-                .poly_note_off(pool.region_mut(self.region), note);
+            self.player.stop_note(pool, note);
         }
         self.arp.all_notes_off();
-        let pressed = self.pressed_keys.clone();
-        for (note, velocity) in pressed.iter() {
-            self.allocated.poly_note_on(
-                pool.region_mut(self.region),
-                note,
-                velocity,
-                None,
-                false,
-                false,
-            );
-        }
+        self.player.play_keys_as_notes(pool);
     }
 
     fn restore_arp_routing(&mut self, pool: &mut VoicePool<PACKS>) {
         if !self.arp.params().enabled {
             return;
         }
-        let pressed = self.pressed_keys.clone();
-        for (note, _) in pressed.iter() {
-            self.allocated
-                .poly_note_off(pool.region_mut(self.region), note);
-        }
+        self.player.stop_keys_as_notes(pool);
         self.arp.all_notes_off();
-        for (note, velocity) in pressed.iter() {
+        for (note, velocity) in self.player.keys().iter() {
             self.arp.note_on(note, velocity);
         }
     }
@@ -846,23 +667,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             (true, false) => self.restore_arp_routing(pool),
             (false, true) => self.enter_poly_routing(pool),
             _ => {}
-        }
-    }
-
-    fn release_gated_notes(&mut self, pool: &mut VoicePool<PACKS>) {
-        if self.unison.enabled {
-            self.release_unison_group(pool);
-        } else {
-            // The gated sequencer is the envelope gate source; a held sustain
-            // pedal must not turn its half-step gate-off into a sustained note.
-            let sustain_pressed = self.allocated.sustain_pressed();
-            self.allocated.set_sustain_pressed(false);
-            let pressed = self.pressed_keys.clone();
-            for (note, _) in pressed.iter() {
-                self.allocated
-                    .poly_note_off(pool.region_mut(self.region), note);
-            }
-            self.allocated.set_sustain_pressed(sustain_pressed);
         }
     }
 
@@ -878,7 +682,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         match event {
             GatedEvent::Boundary { gate: true } if retrigger => self.rebuild_sounding_notes(pool),
             GatedEvent::Boundary { gate: false } | GatedEvent::GateOff => {
-                self.release_gated_notes(pool);
+                self.player.release_held_keys(pool);
             }
             GatedEvent::Boundary { gate: true } => {}
         }
@@ -895,12 +699,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             performance: self.performance,
             modulation: &self.modulation,
         };
-        let frame = render_blocks(
-            pool.region_mut(self.region),
-            self.unison.warm_blocks(self.region, &self.allocated),
-            control,
-            ctx,
-        );
+        let frame = self.player.render(pool, control, ctx);
         self.last_effect_modulation = EffectModulation::mean(&frame);
         (frame.left, frame.right)
     }
@@ -928,40 +727,22 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         len
     }
 
-    pub fn for_each_active_note(&self, pool: &VoicePool<PACKS>, mut f: impl FnMut(u8)) {
-        for block in pool.region(self.region) {
-            block.for_each_active_note(&mut f);
-        }
+    pub fn for_each_active_note(&self, pool: &VoicePool<PACKS>, f: impl FnMut(u8)) {
+        self.player.for_each_active_note(pool, f);
     }
 
     pub fn active_voice_count(&self, pool: &VoicePool<PACKS>) -> usize {
-        pool.region(self.region)
-            .iter()
-            .map(|block| block.active_lane_count())
-            .sum()
+        self.player.active_voice_count(pool)
     }
 
     /// The physical voices that sound, one bit each: bit `n` is voice `n` of
     /// the pool, counted pack by pack.
     pub fn active_voice_mask(&self, pool: &VoicePool<PACKS>) -> u32 {
-        let mut mask = 0;
-        for (offset, block) in pool.region(self.region).iter().enumerate() {
-            let first = (self.region.start_pack() + offset) * VOICES_PER_BLOCK;
-            for lane in 0..VOICES_PER_BLOCK {
-                if !block.is_lane_silent(lane) && first + lane < u32::BITS as usize {
-                    mask |= 1 << (first + lane);
-                }
-            }
-        }
-        mask
+        self.player.active_voice_mask(pool)
     }
 
     pub fn lowest_active_note(&self, pool: &VoicePool<PACKS>) -> Option<u8> {
-        let mut lowest = None;
-        self.for_each_active_note(pool, |note| {
-            lowest = Some(lowest.map_or(note, |current: u8| current.min(note)));
-        });
-        lowest
+        self.player.lowest_active_note(pool)
     }
 
     pub fn set_filter_oversampling(
@@ -969,25 +750,25 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         pool: &mut VoicePool<PACKS>,
         oversampling: FilterOversampling,
     ) {
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.set_filter_oversampling(oversampling);
         }
     }
 
     pub fn set_filter_type(&mut self, pool: &mut VoicePool<PACKS>, filter_type: FilterType) {
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.set_filter_type(filter_type);
         }
     }
 
     pub fn set_two_pole_self_oscillation(&mut self, pool: &mut VoicePool<PACKS>, enabled: bool) {
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.set_two_pole_self_oscillation(enabled);
         }
     }
 
     pub fn set_output_saturation(&mut self, pool: &mut VoicePool<PACKS>, enabled: bool) {
-        for block in pool.region_mut(self.region) {
+        for block in pool.region_mut(self.player.region()) {
             block.set_output_saturation(enabled);
         }
     }
@@ -1018,7 +799,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
 
     #[cfg(test)]
     pub(crate) fn has_pressed_key(&self, note: u8) -> bool {
-        self.pressed_keys.iter().any(|(pressed, _)| pressed == note)
+        self.player
+            .keys()
+            .iter()
+            .any(|(pressed, _)| pressed == note)
     }
 
     pub(crate) fn tempo_bpm(&self) -> f32 {
@@ -1062,7 +846,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.gated.apply_sequence(sequence);
         self.performance.sequence = self.gated.outputs();
         let release = self.poly.apply_sequence(sequence);
-        self.release_sequence_lanes(pool, release);
+        self.player.stop_sequence(pool, release);
         for (track, gated) in sequence.gated.tracks.iter().enumerate() {
             self.modulation
                 .set_gated_destination(track, gated.destination);
@@ -1121,7 +905,7 @@ mod test_support {
         /// Applies only oscillator controls, without advancing voice clocks or audio.
         pub(crate) fn update_oscillator_controls(&mut self) {
             let mut context = synth_core::create_render_context!();
-            for block in self.pool.region_mut(self.layer.region) {
+            for block in self.pool.region_mut(self.layer.player.region()) {
                 block.driver.source.update_control(
                     None,
                     &crate::rev2::voice::OscillatorModulation::default(),
@@ -1145,7 +929,7 @@ mod test_support {
         }
 
         pub(crate) fn iter(&self) -> core::slice::Iter<'_, VoiceBlock> {
-            self.pool.region(self.layer.region).iter()
+            self.pool.region(self.layer.player.region()).iter()
         }
     }
 
@@ -1167,13 +951,13 @@ mod test_support {
         type Output = VoiceBlock;
 
         fn index(&self, index: usize) -> &Self::Output {
-            &self.pool.region(self.layer.region)[index]
+            &self.pool.region(self.layer.player.region())[index]
         }
     }
 
     impl<const PACKS: usize> core::ops::IndexMut<usize> for TestLayerEngine<PACKS> {
         fn index_mut(&mut self, index: usize) -> &mut Self::Output {
-            &mut self.pool.region_mut(self.layer.region)[index]
+            &mut self.pool.region_mut(self.layer.player.region())[index]
         }
     }
 }
@@ -1254,50 +1038,6 @@ impl<const PACKS: usize> Iterator for ActiveNotesIter<'_, PACKS> {
     }
 }
 
-#[derive(Clone, Copy, Default)]
-struct GlideSettings {
-    enabled: bool,
-    mode: GlideMode,
-}
-
-#[derive(Clone, Copy, Default)]
-struct UnisonSettings {
-    enabled: bool,
-    mode: UnisonMode,
-    detune: f32,
-    chord: ChordMemory,
-}
-
-impl UnisonSettings {
-    fn voicing(&self) -> UnisonVoicing<'_> {
-        match self.mode.voice_count() {
-            Some(count) => UnisonVoicing::Stack(count),
-            None => UnisonVoicing::Chord(self.chord.intervals()),
-        }
-    }
-
-    /// The idle blocks of a region to keep warm: those of the stack, or the
-    /// one that gets the next note.
-    fn warm_blocks<'a, const PACKS: usize>(
-        &self,
-        region: VoiceRegion,
-        voices: &'a VoiceAllocator<PACKS>,
-    ) -> WarmBlocks<'a, PACKS> {
-        if !self.enabled {
-            return WarmBlocks::NextVoice(voices);
-        }
-        let voices = self.voicing().voice_count().min(region.voice_capacity());
-        WarmBlocks::First(voices.div_ceil(VOICES_PER_BLOCK))
-    }
-}
-
-fn key_mode_retriggers(mode: KeyMode) -> bool {
-    matches!(
-        mode,
-        KeyMode::LowRetrigger | KeyMode::HighRetrigger | KeyMode::LastRetrigger
-    )
-}
-
 /// The cutoff [`MIDI_CC_FILTER_CUTOFF`] asks for, `value` from 0 to 1.
 pub fn midi_filter_cutoff_hz(value: f32) -> f32 {
     let raw = F32(value.clamp(0.0, 1.0) * 127.0).round().as_f32() as u16;
@@ -1309,7 +1049,7 @@ mod tests {
     use super::*;
     use synth_core::{
         VOICE_COUNT,
-        voice::{VoiceLocation, unison_detune_cents},
+        voice::{VoiceAllocator, VoiceLocation, unison_detune_cents},
     };
 
     use crate::rev2::{
@@ -1756,7 +1496,7 @@ mod tests {
     fn allocation_and_stealing_stay_inside_the_assigned_region() {
         let mut pool = VoicePool::<4>::new(44_100.0);
         let mut layer = LayerEngine::<4>::new(44_100.0);
-        layer.region = VoiceRegion::from_packs(1, 2);
+        layer.player.set_region(VoiceRegion::from_packs(1, 2));
 
         for note in 36..60 {
             layer.handle_control(
@@ -1776,7 +1516,7 @@ mod tests {
         assert_eq!(pool.blocks()[3].active_lane_count(), 0);
         assert_eq!(
             layer.active_voice_count(&pool),
-            layer.region.voice_capacity()
+            layer.player.region().voice_capacity()
         );
         assert!(
             layer
@@ -1895,8 +1635,9 @@ mod tests {
             velocity: 1.0,
         });
 
-        let tuning: [f32; 4] =
-            core::array::from_fn(|voice| unison_detune_cents(voice, 4, voices.unison.detune));
+        let tuning: [f32; 4] = core::array::from_fn(|voice| {
+            unison_detune_cents(voice, 4, voices.player.settings.unison.detune_cents)
+        });
         assert_eq!(tuning[0], -16.0);
         assert!((tuning[1] + 16.0 / 3.0).abs() < 0.001);
         assert!((tuning[2] - 16.0 / 3.0).abs() < 0.001);
@@ -2874,13 +2615,13 @@ mod tests {
         voices.handle_control(ControlMessage::NoteOff { note: 60 });
 
         assert!(voices.active_notes().contains(&60));
-        assert!(!(0..VOICES_PER_BLOCK).any(|voice| voices.allocated.is_held(voice)));
-        assert!(voices.allocated.is_sustained(0));
+        assert!(!(0..VOICES_PER_BLOCK).any(|voice| voices.player.voices().is_held(voice)));
+        assert!(voices.player.voices().is_sustained(0));
 
         voices.handle_control(ControlMessage::SustainPedal { pressed: false });
 
         assert!(!voices[0].lanes().gate(0));
-        assert!(!voices.allocated.is_sustained(0));
+        assert!(!voices.player.voices().is_sustained(0));
     }
 
     #[test]

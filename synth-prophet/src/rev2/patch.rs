@@ -23,8 +23,9 @@ use crate::rev2::{
     ParamId, Rev2Param, SequencerParam, SourceParam, VoiceParam, units,
 };
 
+pub use synth_core::voice::{CHORD_MEMORY_CAPACITY, ChordMemory};
+
 pub const PATCH_NAME_CAPACITY: usize = 20;
-pub const CHORD_MEMORY_CAPACITY: usize = 16;
 pub const LFO_COUNT: usize = 4;
 pub const MOD_MATRIX_FREE_SLOT_COUNT: usize = 8;
 pub const MAX_ARP_NOTES: usize = 16;
@@ -929,66 +930,6 @@ impl UnisonMode {
 
     pub fn voice_count(self) -> Option<usize> {
         (self != Self::Chord).then_some(self.index() + 1)
-    }
-}
-
-/// Rev2 chord-memory voicing stored as ascending intervals from its lowest note.
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChordMemory {
-    intervals: [u8; CHORD_MEMORY_CAPACITY],
-    len: u8,
-}
-
-impl Default for ChordMemory {
-    fn default() -> Self {
-        Self {
-            intervals: [0; CHORD_MEMORY_CAPACITY],
-            len: 0,
-        }
-    }
-}
-
-impl ChordMemory {
-    /// Build chord memory from root-relative semitone intervals.
-    pub fn from_intervals(intervals: &[u8]) -> Self {
-        let mut memory = Self::default();
-        let count = intervals.len().min(CHORD_MEMORY_CAPACITY);
-        memory.intervals[..count].copy_from_slice(&intervals[..count]);
-        memory.len = count as u8;
-        memory
-    }
-
-    pub fn from_notes(notes: impl IntoIterator<Item = u8>) -> Self {
-        let mut present = [false; 128];
-        for note in notes {
-            if note < 128 {
-                present[usize::from(note)] = true;
-            }
-        }
-        let Some(root) = present.iter().position(|held| *held) else {
-            return Self::default();
-        };
-        let mut memory = Self::default();
-        for (note, held) in present.iter().copied().enumerate().skip(root) {
-            if held && memory.len() < CHORD_MEMORY_CAPACITY {
-                memory.intervals[usize::from(memory.len)] = (note - root) as u8;
-                memory.len += 1;
-            }
-        }
-        memory
-    }
-
-    pub fn intervals(&self) -> &[u8] {
-        &self.intervals[..self.len()]
-    }
-
-    pub fn len(&self) -> usize {
-        usize::from(self.len).min(CHORD_MEMORY_CAPACITY)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
     }
 }
 
