@@ -1,0 +1,506 @@
+//! Which voice plays which note: allocation, stealing, sustain and ownership.
+//!
+//! [`VoiceAllocator`] works on a slice of voice blocks and knows nothing about
+//! how they sound. An instrument implements [`VoiceLanes`] for its block. The
+//! trait describes a whole block, and notes address one lane of it, so the
+//! SIMD layout stays inside the block.
+
+use crate::{
+    VOICES_PER_BLOCK,
+    fixed_index_list::FixedIndexList,
+    voice::{NoteGlide, block_layout},
+};
+
+/// A note for one lane.
+#[derive(Clone, Copy)]
+pub struct NoteStart {
+    pub note: u8,
+    pub velocity: f32,
+    /// A key was pressed, rather than a note restored or repeated.
+    pub key_press: bool,
+    /// Fine tuning on top of the note, for unison stacks.
+    pub tuning_cents: f32,
+    pub glide: NoteGlide,
+}
+
+/// The notes of one voice block, one per lane.
+pub trait VoiceLanes {
+    /// Note the lane plays or is about to play; `None` once it is released.
+    fn active_note(&self, lane: usize) -> Option<u8>;
+    /// Whether the lane makes no sound and has no note waiting.
+    fn is_silent(&self, lane: usize) -> bool;
+    /// Whether the lane's note has ended and none waits; it may still sound.
+    fn is_released(&self, lane: usize) -> bool;
+    /// Whether a note waits for the lane to fade out, after [`Self::steal`].
+    fn has_pending(&self, lane: usize) -> bool;
+
+    /// Starts a note on a silent lane.
+    fn start(&mut self, lane: usize, note: NoteStart);
+    /// Restarts the envelopes of a sounding lane without a gap.
+    fn retrigger(&mut self, lane: usize, note: NoteStart);
+    /// Fades the lane out quickly, then starts the note. While a fade runs, a
+    /// second call only replaces the note that waits.
+    fn steal(&mut self, lane: usize, note: NoteStart);
+    /// Ends the lane's note, which then follows its release.
+    fn release(&mut self, lane: usize);
+}
+
+/// Note bookkeeping for one layer of up to `PACKS` voice blocks.
+///
+/// Voices are numbered block by block from the start of the slice that every
+/// call passes, which must be the same blocks until [`Self::clear_occupancy`].
+pub struct VoiceAllocator<const PACKS: usize> {
+    /// Voices with a held note, oldest first.
+    held: FixedIndexList<PACKS, { VOICES_PER_BLOCK }>,
+    sustained: SustainedVoices,
+    sustain_pressed: bool,
+    /// Where the search for a free voice starts.
+    next_voice: usize,
+    owners: [VoiceOwner; 32],
+}
+
+impl<const PACKS: usize> Default for VoiceAllocator<PACKS> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const PACKS: usize> VoiceAllocator<PACKS> {
+    /// `owners` and the sustain bitmask hold 32 voices.
+    const VOICE_CAPACITY: () = assert!(
+        PACKS * VOICES_PER_BLOCK <= 32,
+        "a layer manages at most 32 voices"
+    );
+    const VOICE_COUNT: usize = PACKS * VOICES_PER_BLOCK;
+
+    pub const fn new() -> Self {
+        // An associated constant is only checked where it is used.
+        let () = Self::VOICE_CAPACITY;
+        Self {
+            held: FixedIndexList::new(),
+            sustained: SustainedVoices { bits: 0 },
+            sustain_pressed: false,
+            next_voice: 0,
+            owners: [VoiceOwner::None; 32],
+        }
+    }
+
+    /// Forgets every note. The sustain pedal stays as it is.
+    pub fn clear_occupancy(&mut self) {
+        self.held.clear();
+        self.sustained.clear();
+        self.owners.fill(VoiceOwner::None);
+    }
+
+    pub fn voice_location(voice_idx: usize) -> VoiceLocation {
+        let (block_index, lane) = block_layout::voice_location(voice_idx);
+        VoiceLocation { block_index, lane }
+    }
+
+    /// Records that a voice took a note, making it the newest.
+    pub fn mark_held(&mut self, voice_idx: usize) {
+        if self.held.contains(voice_idx) {
+            self.held.move_to_back(voice_idx);
+        } else {
+            self.held.push_back(voice_idx);
+        }
+    }
+
+    fn find_active_voice<B: VoiceLanes>(&self, blocks: &[B], note: u8) -> Option<usize> {
+        for voice_idx in self.held.iter() {
+            if self.owners[voice_idx] != VoiceOwner::Live {
+                continue;
+            }
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(voice_idx);
+            if blocks[block_idx].active_note(lane) == Some(note) {
+                return Some(voice_idx);
+            }
+        }
+        None
+    }
+
+    /// The voice for a new note: a silent one, else a released one, else one
+    /// that only the pedal sustains, else the one held longest.
+    pub fn allocate<B: VoiceLanes>(&self, blocks: &[B]) -> usize {
+        let voice_count = blocks.len() * VOICES_PER_BLOCK;
+        debug_assert!(voice_count > 0 && voice_count <= Self::VOICE_COUNT);
+        for offset in 0..voice_count {
+            let idx = (self.next_voice + offset) % voice_count;
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(idx);
+            if blocks[block_idx].is_silent(lane) {
+                return idx;
+            }
+        }
+
+        for offset in 0..voice_count {
+            let idx = (self.next_voice + offset) % voice_count;
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(idx);
+            if blocks[block_idx].is_released(lane) {
+                return idx;
+            }
+        }
+
+        for offset in 0..voice_count {
+            let idx = (self.next_voice + offset) % voice_count;
+            if self.sustained.contains(idx) {
+                return idx;
+            }
+        }
+
+        self.held.front().unwrap_or(0)
+    }
+
+    /// Plays a key. A note that already sounds is restarted on its own voice.
+    pub fn poly_note_on<B: VoiceLanes>(
+        &mut self,
+        blocks: &mut [B],
+        note: u8,
+        velocity: f32,
+        glide_start: Option<u8>,
+        should_glide: bool,
+        key_press: bool,
+    ) {
+        let active_voice_idx = self.find_active_voice(blocks, note);
+        let voice_idx = active_voice_idx.unwrap_or_else(|| self.allocate(blocks));
+        let VoiceLocation {
+            block_index: block_idx,
+            lane,
+        } = Self::voice_location(voice_idx);
+        self.sustained.remove(voice_idx);
+        let block = &mut blocks[block_idx];
+        let silent = block.is_silent(lane);
+        let start = NoteStart {
+            note,
+            velocity,
+            key_press,
+            tuning_cents: 0.0,
+            glide: NoteGlide {
+                start_note: glide_start,
+                enabled: should_glide,
+            },
+        };
+        if silent {
+            block.start(lane, start);
+        } else if active_voice_idx.is_some() && !block.has_pending(lane) {
+            block.retrigger(lane, start);
+        } else {
+            block.steal(lane, start);
+        }
+        self.mark_held(voice_idx);
+        self.owners[voice_idx] = VoiceOwner::Live;
+        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
+    }
+
+    /// Plays a note for a sequencer lane, ending the lane's previous one.
+    /// Releasing a key of the same pitch or the pedal does not end it.
+    pub fn sequence_note_on<B: VoiceLanes>(
+        &mut self,
+        blocks: &mut [B],
+        lane_owner: u8,
+        note: u8,
+        velocity: f32,
+    ) {
+        self.sequence_note_off(blocks, lane_owner);
+        let voice_idx = self.allocate(blocks);
+        let VoiceLocation {
+            block_index: block_idx,
+            lane,
+        } = Self::voice_location(voice_idx);
+        self.held.remove(voice_idx);
+        self.sustained.remove(voice_idx);
+        let block = &mut blocks[block_idx];
+        let start = NoteStart {
+            note,
+            velocity,
+            key_press: true,
+            tuning_cents: 0.0,
+            glide: NoteGlide::default(),
+        };
+        if block.is_silent(lane) {
+            block.start(lane, start);
+        } else {
+            block.steal(lane, start);
+        }
+        self.mark_held(voice_idx);
+        self.owners[voice_idx] = VoiceOwner::Sequence(lane_owner);
+        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
+    }
+
+    pub fn sequence_note_off<B: VoiceLanes>(&mut self, blocks: &mut [B], lane_owner: u8) {
+        for voice_idx in 0..blocks.len() * VOICES_PER_BLOCK {
+            if self.owners[voice_idx] != VoiceOwner::Sequence(lane_owner) {
+                continue;
+            }
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(voice_idx);
+            blocks[block_idx].release(lane);
+            self.held.remove(voice_idx);
+            self.sustained.remove(voice_idx);
+            self.owners[voice_idx] = VoiceOwner::None;
+        }
+    }
+
+    /// Releases a key's note, or leaves it to the pedal while that is down.
+    pub fn poly_note_off<B: VoiceLanes>(&mut self, blocks: &mut [B], note: u8) {
+        while let Some(voice_idx) = self.find_active_voice(blocks, note) {
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(voice_idx);
+            self.held.remove(voice_idx);
+            if self.sustain_pressed {
+                self.sustained.insert(voice_idx);
+            } else {
+                self.sustained.remove(voice_idx);
+                let block = &mut blocks[block_idx];
+                if block.active_note(lane) == Some(note) {
+                    block.release(lane);
+                }
+                self.owners[voice_idx] = VoiceOwner::None;
+            }
+        }
+    }
+
+    fn release_sustained<B: VoiceLanes>(&mut self, blocks: &mut [B]) {
+        while !self.sustained.is_empty() {
+            let voice_idx = self.sustained.iter().next().expect("non-empty");
+            let VoiceLocation {
+                block_index: block_idx,
+                lane,
+            } = Self::voice_location(voice_idx);
+            blocks[block_idx].release(lane);
+            self.sustained.remove(voice_idx);
+            self.owners[voice_idx] = VoiceOwner::None;
+        }
+    }
+
+    /// Moves the pedal; lifting it releases the notes it sustained.
+    pub fn set_sustain_pedal<B: VoiceLanes>(&mut self, blocks: &mut [B], pressed: bool) {
+        if self.sustain_pressed && !pressed {
+            self.release_sustained(blocks);
+        }
+        self.sustain_pressed = pressed;
+    }
+
+    /// The voice that [`Self::allocate`] picks when a lane of the region is
+    /// silent, from silence masks instead of the blocks.
+    pub fn first_silent(&self, block_count: usize, silent: impl Fn(usize) -> u8) -> Option<usize> {
+        let voice_count = block_count * VOICES_PER_BLOCK;
+        (0..voice_count)
+            .map(|offset| (self.next_voice + offset) % voice_count)
+            .find(|&idx| {
+                let location = Self::voice_location(idx);
+                silent(location.block_index) & (1 << location.lane) != 0
+            })
+    }
+
+    pub fn is_held(&self, voice_idx: usize) -> bool {
+        self.held.contains(voice_idx)
+    }
+
+    pub fn is_sustained(&self, voice_idx: usize) -> bool {
+        self.sustained.contains(voice_idx)
+    }
+
+    /// Forgets a voice whose note the caller released.
+    pub fn forget(&mut self, voice_idx: usize) {
+        self.held.remove(voice_idx);
+        self.sustained.remove(voice_idx);
+    }
+
+    /// Takes a voice away from the pedal without releasing its note.
+    pub fn clear_sustained(&mut self, voice_idx: usize) {
+        self.sustained.remove(voice_idx);
+    }
+
+    pub fn sustain_pressed(&self) -> bool {
+        self.sustain_pressed
+    }
+
+    /// Sets the pedal state without releasing the notes it sustained.
+    pub fn set_sustain_pressed(&mut self, pressed: bool) {
+        self.sustain_pressed = pressed;
+    }
+}
+
+/// Where a voice sits: its block and its lane in that block.
+pub struct VoiceLocation {
+    pub block_index: usize,
+    pub lane: usize,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VoiceOwner {
+    None,
+    Live,
+    /// A sequencer lane.
+    Sequence(u8),
+}
+
+#[derive(Clone, Copy, Default)]
+struct SustainedVoices {
+    bits: u32,
+}
+
+impl SustainedVoices {
+    fn clear(&mut self) {
+        self.bits = 0;
+    }
+
+    fn contains(self, voice_idx: usize) -> bool {
+        debug_assert!(voice_idx < 32);
+        (self.bits & (1 << voice_idx)) != 0
+    }
+
+    fn insert(&mut self, voice_idx: usize) {
+        debug_assert!(voice_idx < 32);
+        self.bits |= 1 << voice_idx;
+    }
+
+    fn remove(&mut self, voice_idx: usize) {
+        debug_assert!(voice_idx < 32);
+        self.bits &= !(1 << voice_idx);
+    }
+
+    fn is_empty(self) -> bool {
+        self.bits == 0
+    }
+
+    fn iter(self) -> SustainedVoicesIter {
+        SustainedVoicesIter { bits: self.bits }
+    }
+}
+
+struct SustainedVoicesIter {
+    bits: u32,
+}
+
+impl Iterator for SustainedVoicesIter {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.bits == 0 {
+            return None;
+        }
+        let voice_idx = self.bits.trailing_zeros() as usize;
+        self.bits &= self.bits - 1;
+        Some(voice_idx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::voice::VoicesArrayOf;
+
+    use super::*;
+
+    const VOICES: u8 = 2 * VOICES_PER_BLOCK as u8;
+
+    #[test]
+    fn the_oldest_note_is_stolen_when_every_voice_is_held() {
+        let (mut blocks, mut voices) = organ();
+        for note in 0..=VOICES {
+            press(&mut voices, &mut blocks, note);
+        }
+        assert!(!sounds(&blocks, 0));
+        assert!((1..=VOICES).all(|note| sounds(&blocks, note)));
+    }
+
+    #[test]
+    fn a_repeated_note_keeps_its_voice() {
+        let (mut blocks, mut voices) = organ();
+        press(&mut voices, &mut blocks, 60);
+        press(&mut voices, &mut blocks, 60);
+        let sounding = blocks.iter().flat_map(|block| block.keys).flatten();
+        assert_eq!(sounding.count(), 1);
+        assert_eq!(blocks[0].retriggers, 1);
+    }
+
+    #[test]
+    fn the_pedal_sustains_released_keys_until_it_is_lifted() {
+        let (mut blocks, mut voices) = organ();
+        press(&mut voices, &mut blocks, 60);
+        voices.set_sustain_pedal(&mut blocks, true);
+        voices.poly_note_off(&mut blocks, 60);
+        assert!(sounds(&blocks, 60));
+        voices.set_sustain_pedal(&mut blocks, false);
+        assert!(!sounds(&blocks, 60));
+    }
+
+    #[test]
+    fn a_key_does_not_release_a_sequencer_note_of_the_same_pitch() {
+        let (mut blocks, mut voices) = organ();
+        voices.sequence_note_on(&mut blocks, 3, 60, 1.0);
+        press(&mut voices, &mut blocks, 60);
+        voices.poly_note_off(&mut blocks, 60);
+        assert!(sounds(&blocks, 60));
+        voices.sequence_note_off(&mut blocks, 3);
+        assert!(!sounds(&blocks, 60));
+    }
+
+    /// A block with nothing of a synth voice: one key per lane, silent as soon
+    /// as it is released.
+    #[derive(Default)]
+    struct Organ {
+        keys: VoicesArrayOf<Option<u8>>,
+        retriggers: usize,
+    }
+
+    impl VoiceLanes for Organ {
+        fn active_note(&self, lane: usize) -> Option<u8> {
+            self.keys[lane]
+        }
+
+        fn is_silent(&self, lane: usize) -> bool {
+            self.keys[lane].is_none()
+        }
+
+        fn is_released(&self, lane: usize) -> bool {
+            self.keys[lane].is_none()
+        }
+
+        fn has_pending(&self, _lane: usize) -> bool {
+            false
+        }
+
+        fn start(&mut self, lane: usize, note: NoteStart) {
+            self.keys[lane] = Some(note.note);
+        }
+
+        fn retrigger(&mut self, lane: usize, note: NoteStart) {
+            self.retriggers += 1;
+            self.keys[lane] = Some(note.note);
+        }
+
+        fn steal(&mut self, lane: usize, note: NoteStart) {
+            self.keys[lane] = Some(note.note);
+        }
+
+        fn release(&mut self, lane: usize) {
+            self.keys[lane] = None;
+        }
+    }
+
+    fn organ() -> ([Organ; 2], VoiceAllocator<2>) {
+        (Default::default(), VoiceAllocator::new())
+    }
+
+    fn press(voices: &mut VoiceAllocator<2>, blocks: &mut [Organ; 2], note: u8) {
+        voices.poly_note_on(blocks, note, 1.0, None, false, true);
+    }
+
+    fn sounds(blocks: &[Organ; 2], note: u8) -> bool {
+        blocks.iter().any(|block| block.keys.contains(&Some(note)))
+    }
+}

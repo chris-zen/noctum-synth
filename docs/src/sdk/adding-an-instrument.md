@@ -62,7 +62,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `midi/` | CC and NRPN decoding and encoding, program SysEx to and from `Patch`. |
 | `sequencer/` | Gated and polyphonic sequencers, their recorder and data model. |
 | `voice/` | The voice chain: `VoiceDriver`, `VoiceBlock`, modulation, the source engines, and the filter, amplifier, pan, envelope and LFO wrappers. |
-| `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: voice pool, note allocation, unison, arpeggiator and sequencer hookup for one layer; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
+| `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: voice pool, unison, what the shared `VoiceAllocator` plays, arpeggiator and sequencer hookup for one layer; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
 | `control.rs` | `ControlMessage`, the host-to-engine protocol. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
 | `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |
@@ -124,8 +124,10 @@ instrument is a second crate written by hand:
 3. Build its voice from `dsp` and the shared `voice` types. The Rev2's
    `VoiceDriver` and its wrappers can serve as a pattern but cannot be reused
    as they are.
-4. Write its own layer and engine, or first move the voice pool and note
-   allocation out of `rev2/layer.rs` so both instruments can use them.
+4. Implement `synth_core::voice::VoiceLanes` for its voice block, which gives
+   it note allocation, stealing and sustain through `VoiceAllocator`. Write
+   its own layer and engine, or first move the voice pool out of
+   `rev2/layer.rs` so both instruments can use it.
 5. Add its MIDI mapping, and a variant in a program module if hosts should
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and

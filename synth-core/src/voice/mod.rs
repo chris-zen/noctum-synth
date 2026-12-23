@@ -1,8 +1,10 @@
 //! Voice-block layout and per-lane note state shared by instruments.
 
+pub mod allocator;
 pub mod block_layout;
 pub mod lanes;
 
+pub use allocator::{NoteStart, VoiceAllocator, VoiceLanes, VoiceLocation};
 pub use block_layout::{
     BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32, voice_pan_position,
 };

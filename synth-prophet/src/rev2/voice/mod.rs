@@ -34,7 +34,8 @@ use synth_core::{
     profiling::{RenderContext, RenderStage},
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
     voice::{
-        BLOCK_REGISTERS, NoteGlide, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32,
+        BLOCK_REGISTERS, NoteGlide, NoteStart, VOICES_PER_BLOCK, VoiceLanes, VoicesArrayOf,
+        VoicesVecF32,
         lanes::{self, Lanes},
     },
 };
@@ -270,6 +271,65 @@ impl VoiceBlock {
         let stereo = self.stage.process(osc, self.driver.shaper_drive());
         synth_core::profiler_end!(ctx, RenderStage::Filter);
         stereo
+    }
+}
+
+/// What the shared voice allocator needs to play notes on this block.
+impl VoiceLanes for VoiceBlock {
+    fn active_note(&self, lane: usize) -> Option<u8> {
+        self.driver.active_note(lane)
+    }
+
+    fn is_silent(&self, lane: usize) -> bool {
+        self.driver.is_lane_silent(lane)
+    }
+
+    fn is_released(&self, lane: usize) -> bool {
+        self.driver.is_lane_released(lane)
+    }
+
+    fn has_pending(&self, lane: usize) -> bool {
+        self.driver.has_pending_note(lane)
+    }
+
+    fn start(&mut self, lane: usize, note: NoteStart) {
+        let tuning = [note.tuning_cents; VOICES_PER_BLOCK];
+        self.driver.note_on_tuned_with_glide(
+            lane,
+            note.note,
+            note.velocity,
+            note.key_press,
+            tuning,
+            note.glide,
+        );
+    }
+
+    fn retrigger(&mut self, lane: usize, note: NoteStart) {
+        let tuning = [note.tuning_cents; VOICES_PER_BLOCK];
+        self.driver.retrigger_sounding_with_glide(
+            lane,
+            note.note,
+            note.velocity,
+            note.key_press,
+            tuning,
+            note.glide.enabled,
+        );
+    }
+
+    fn steal(&mut self, lane: usize, note: NoteStart) {
+        let tuning = [note.tuning_cents; VOICES_PER_BLOCK];
+        self.driver.schedule_note_on_tuned_with_glide(
+            lane,
+            note.note,
+            note.velocity,
+            note.key_press,
+            tuning,
+            note.glide,
+        );
+    }
+
+    fn release(&mut self, lane: usize) {
+        self.driver.note_off_lane(lane);
     }
 }
 

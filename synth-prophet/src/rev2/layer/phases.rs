@@ -4,7 +4,9 @@
 
 use core::ops::Range;
 
-use synth_core::{VOICES_PER_BLOCK, dsp::parameter_smoother::ParameterSmoother};
+use synth_core::{
+    VOICES_PER_BLOCK, dsp::parameter_smoother::ParameterSmoother, voice::VoiceAllocator,
+};
 
 use crate::rev2::{
     EffectModulation,
@@ -12,8 +14,6 @@ use crate::rev2::{
     layer::{LayerEngine, UnisonSettings, VoicePool, VoiceRegion},
     voice::{PatchModulation, PerformanceModulation, VoiceBlock},
 };
-
-use super::AllocatedVoices;
 
 /// What a layer's voice blocks read while they render: nothing here changes
 /// between two events.
@@ -23,7 +23,7 @@ pub(crate) struct LayerVoices<'a, const PACKS: usize> {
     pub performance: PerformanceModulation,
     pub modulation: &'a PatchModulation,
     unison: &'a UnisonSettings,
-    allocated: &'a AllocatedVoices<PACKS>,
+    allocated: &'a VoiceAllocator<PACKS>,
 }
 
 /// What a layer's effects read and write while they render.
@@ -72,7 +72,7 @@ impl<const PACKS: usize> LayerVoices<'_, PACKS> {
         let voice_idx = self
             .allocated
             .first_silent(self.region.pack_count(), silent)?;
-        Some(AllocatedVoices::<PACKS>::voice_location(voice_idx).block_index)
+        Some(VoiceAllocator::<PACKS>::voice_location(voice_idx).block_index)
     }
 
     /// Region blocks that a unison group keeps warm, counted from the first.
@@ -115,19 +115,5 @@ impl<const PACKS: usize> VoicePool<PACKS> {
 impl VoiceRegion {
     pub(crate) const fn packs(self) -> Range<usize> {
         self.start_pack..self.start_pack + self.pack_count
-    }
-}
-
-impl<const PACKS: usize> AllocatedVoices<PACKS> {
-    /// The voice that [`Self::allocate`] picks when a lane of the region is
-    /// silent, from silence masks instead of the blocks.
-    fn first_silent(&self, block_count: usize, silent: impl Fn(usize) -> u8) -> Option<usize> {
-        let voice_count = block_count * VOICES_PER_BLOCK;
-        (0..voice_count)
-            .map(|offset| (self.next_voice + offset) % voice_count)
-            .find(|&idx| {
-                let location = Self::voice_location(idx);
-                silent(location.block_index) & (1 << location.lane) != 0
-            })
     }
 }

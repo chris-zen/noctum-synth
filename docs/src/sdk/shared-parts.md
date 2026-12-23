@@ -16,7 +16,7 @@ call them *generic*. For how the crates fit together see the
 | `pressed_keys` | Held keys in press order, key-priority modes | nothing |
 | `tempo` | Clock divisions and the default tempo | nothing |
 | `step_clock` | Step clock for the arpeggiator and sequencers, from tempo or MIDI clock pulses | `tempo` |
-| `voice` | `VOICES_PER_BLOCK`, `VoicesVecF32`, per-voice note, gate and fade state | `math`, `dsp` |
+| `voice` | `VOICES_PER_BLOCK`, `VoicesVecF32`, per-voice note, gate and fade state, `VoiceAllocator` over any block that implements `VoiceLanes` | `math`, `dsp`, `fixed_index_list` |
 | `midi::clock` | MIDI clock follower and clock modes | nothing |
 | `control_clock`, `profiling` | Control-rate divisor, `RenderContext`, stage profiling hooks | nothing |
 | `tuning`, `fixed_index_list`, `rate_adapter` | Note-to-Hz, a fixed-capacity index list, half-rate rendering | `math`, `dsp` |
@@ -29,9 +29,10 @@ public so that instrument crates can use them. Their settings types
 
 Moving files did not make everything clean. These remain:
 
-- **Voice pool and note allocation** live in `synth-prophet/src/rev2/layer.rs`.
-  They are generic in spirit but are written against the Rev2 patch, unison
-  modes and sequencers.
+- **The voice pool, unison and the layer** live in
+  `synth-prophet/src/rev2/layer.rs`. They are generic in spirit but are
+  written against the Rev2 patch, unison modes and sequencers. Note allocation
+  itself is shared: `voice::allocator`.
 - **The sequencers** in `rev2/sequencer/` are generic in spirit apart from
   three ties: a gated track's destination is a Rev2 `ModDestination`, sequence
   messages carry the Rev2 `LayerId`, and slew time uses a Prophet time curve.

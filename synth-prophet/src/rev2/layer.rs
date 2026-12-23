@@ -13,11 +13,10 @@ use synth_core::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
         parameter_smoother::ParameterSmoother,
     },
-    fixed_index_list::FixedIndexList,
     math::F32,
     pressed_keys::PressedKeys,
     voice::{
-        NoteGlide,
+        NoteGlide, VoiceAllocator, VoiceLocation,
         block_layout::{self, voice_index},
         voice_pan_position,
     },
@@ -251,7 +250,9 @@ impl VoiceRegion {
 /// Logical state and processing for one synth layer.
 pub struct LayerEngine<const PACKS: usize = VOICE_PACKS> {
     region: VoiceRegion,
-    allocated: AllocatedVoices<PACKS>,
+    allocated: VoiceAllocator<PACKS>,
+    /// Sequencer notes sounding through the unison stack, by sequencer lane.
+    unison_sequence_notes: [Option<(u8, f32)>; 6],
     pressed_keys: PressedKeys,
     last_played_note: Option<u8>,
     glide: GlideSettings,
@@ -289,7 +290,8 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         effects.set_tempo_bpm(synth_core::tempo::DEFAULT_TEMPO_BPM);
         Self {
             region: VoiceRegion::all::<PACKS>(),
-            allocated: AllocatedVoices::new(),
+            allocated: VoiceAllocator::new(),
+            unison_sequence_notes: [None; 6],
             pressed_keys: PressedKeys::default(),
             last_played_note: None,
             glide: GlideSettings::default(),
@@ -368,7 +370,8 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
 
     pub(crate) fn clear_note_state(&mut self) {
         self.allocated.clear_occupancy();
-        self.allocated.sustain_pressed = false;
+        self.unison_sequence_notes = [None; 6];
+        self.allocated.set_sustain_pressed(false);
         self.pressed_keys.clear();
         self.last_played_note = None;
         self.arp.all_notes_off();
@@ -408,6 +411,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     block.all_notes_off();
                 }
                 self.allocated.clear_occupancy();
+                self.unison_sequence_notes = [None; 6];
                 self.pressed_keys.clear();
                 self.arp.all_notes_off();
                 self.gated.note_off_all();
@@ -597,7 +601,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 None,
                 self.glide.enabled,
             );
-        } else if !self.allocated.sustain_pressed {
+        } else if !self.allocated.sustain_pressed() {
             self.release_unison_group(pool);
         }
     }
@@ -606,7 +610,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     fn unison_held_note(&self) -> Option<(u8, f32)> {
         self.pressed_keys.selected(self.key_mode).or_else(|| {
             let mut sequenced = PressedKeys::default();
-            for (note, velocity) in self.allocated.sequence_notes.into_iter().flatten() {
+            for (note, velocity) in self.unison_sequence_notes.into_iter().flatten() {
                 sequenced.press(note, velocity);
             }
             sequenced.selected(self.key_mode)
@@ -657,26 +661,25 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         let blocks = pool.region_mut(self.region);
 
         for voice_idx in target_len..voice_count {
-            if !self.allocated.held.contains(voice_idx) {
+            if !self.allocated.is_held(voice_idx) {
                 continue;
             }
             let VoiceLocation {
                 block_index: block_idx,
                 lane,
-            } = AllocatedVoices::<PACKS>::voice_location(voice_idx);
+            } = VoiceAllocator::<PACKS>::voice_location(voice_idx);
             blocks[block_idx].note_off_lane(lane);
-            self.allocated.held.remove(voice_idx);
-            self.allocated.sustained.remove(voice_idx);
+            self.allocated.forget(voice_idx);
         }
 
         for (voice_idx, note) in targets[..target_len].iter().copied().enumerate() {
             let VoiceLocation {
                 block_index: block_idx,
                 lane,
-            } = AllocatedVoices::<PACKS>::voice_location(voice_idx);
-            self.allocated.sustained.remove(voice_idx);
-            let was_active = self.allocated.held.contains(voice_idx)
-                && blocks[block_idx].active_note(lane).is_some();
+            } = VoiceAllocator::<PACKS>::voice_location(voice_idx);
+            self.allocated.clear_sustained(voice_idx);
+            let was_active =
+                self.allocated.is_held(voice_idx) && blocks[block_idx].active_note(lane).is_some();
             let lane_glide_start = if was_active { None } else { glide_start };
             let tuning_cents = core::array::from_fn(|block_lane| {
                 let index = voice_index(block_idx, block_lane);
@@ -735,7 +738,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
 
     fn refresh_unison_detune(&mut self, pool: &mut VoicePool<PACKS>) {
         let count = (0..self.voice_count())
-            .take_while(|voice_idx| self.allocated.held.contains(*voice_idx))
+            .take_while(|voice_idx| self.allocated.is_held(*voice_idx))
             .count();
         for (block_idx, block) in pool.region_mut(self.region).iter_mut().enumerate() {
             let tuning_cents = core::array::from_fn(|lane| {
@@ -753,16 +756,15 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     fn release_unison_group(&mut self, pool: &mut VoicePool<PACKS>) {
         let blocks = pool.region_mut(self.region);
         for voice_idx in 0..self.region.voice_capacity() {
-            if !self.allocated.held.contains(voice_idx) {
+            if !self.allocated.is_held(voice_idx) {
                 continue;
             }
             let VoiceLocation {
                 block_index: block_idx,
                 lane,
-            } = AllocatedVoices::<PACKS>::voice_location(voice_idx);
+            } = VoiceAllocator::<PACKS>::voice_location(voice_idx);
             blocks[block_idx].note_off_lane(lane);
-            self.allocated.held.remove(voice_idx);
-            self.allocated.sustained.remove(voice_idx);
+            self.allocated.forget(voice_idx);
         }
     }
 
@@ -771,6 +773,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             block.all_notes_off();
         }
         self.allocated.clear_occupancy();
+        self.unison_sequence_notes = [None; 6];
 
         if self.arp.params().enabled {
             return;
@@ -802,10 +805,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
         }
         if self.unison.enabled {
-            if self.allocated.sustain_pressed && !pressed && self.unison_held_note().is_none() {
+            if self.allocated.sustain_pressed() && !pressed && self.unison_held_note().is_none() {
                 self.release_unison_group(pool);
             }
-            self.allocated.sustain_pressed = pressed;
+            self.allocated.set_sustain_pressed(pressed);
             return;
         }
         self.allocated
@@ -992,7 +995,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         let mut released_unison_note = false;
         for (lane, release) in lanes.iter().copied().enumerate() {
             if release {
-                released_unison_note |= self.allocated.sequence_notes[lane].take().is_some();
+                released_unison_note |= self.unison_sequence_notes[lane].take().is_some();
                 self.allocated
                     .sequence_note_off(pool.region_mut(self.region), lane as u8);
             }
@@ -1034,8 +1037,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     ) {
         let mut started = PressedKeys::default();
         for note in notes.into_iter().flatten() {
-            self.allocated.sequence_notes[usize::from(note.lane)] =
-                Some((note.note, note.velocity));
+            self.unison_sequence_notes[usize::from(note.lane)] = Some((note.note, note.velocity));
             started.press(note.note, note.velocity);
         }
         if let Some((note, velocity)) = started.selected(self.key_mode) {
@@ -1159,14 +1161,14 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         } else {
             // The gated sequencer is the envelope gate source; a held sustain
             // pedal must not turn its half-step gate-off into a sustained note.
-            let sustain_pressed = self.allocated.sustain_pressed;
-            self.allocated.sustain_pressed = false;
+            let sustain_pressed = self.allocated.sustain_pressed();
+            self.allocated.set_sustain_pressed(false);
             let pressed = self.pressed_keys.clone();
             for (note, _) in pressed.iter() {
                 self.allocated
                     .poly_note_off(pool.region_mut(self.region), note);
             }
-            self.allocated.sustain_pressed = sustain_pressed;
+            self.allocated.set_sustain_pressed(sustain_pressed);
         }
     }
 
@@ -1203,7 +1205,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             None
         } else {
             let voice = self.allocated.allocate(pool.region(self.region));
-            Some(AllocatedVoices::<PACKS>::voice_location(voice).block_index)
+            Some(VoiceAllocator::<PACKS>::voice_location(voice).block_index)
         };
         let unison_warm_blocks = if self.unison.enabled {
             let voices = self
@@ -1591,320 +1593,6 @@ impl<const PACKS: usize> Iterator for ActiveNotesIter<'_, PACKS> {
         let note = self.notes.notes[block][lane];
         self.index += 1;
         Some(note)
-    }
-}
-
-#[derive(Clone, Copy, Default)]
-struct SustainedVoices {
-    bits: u32,
-}
-
-impl SustainedVoices {
-    fn clear(&mut self) {
-        self.bits = 0;
-    }
-
-    fn contains(self, voice_idx: usize) -> bool {
-        debug_assert!(voice_idx < 32);
-        (self.bits & (1 << voice_idx)) != 0
-    }
-
-    fn insert(&mut self, voice_idx: usize) {
-        debug_assert!(voice_idx < 32);
-        self.bits |= 1 << voice_idx;
-    }
-
-    fn remove(&mut self, voice_idx: usize) {
-        debug_assert!(voice_idx < 32);
-        self.bits &= !(1 << voice_idx);
-    }
-
-    fn is_empty(self) -> bool {
-        self.bits == 0
-    }
-
-    fn iter(self) -> SustainedVoicesIter {
-        SustainedVoicesIter { bits: self.bits }
-    }
-}
-
-struct SustainedVoicesIter {
-    bits: u32,
-}
-
-impl Iterator for SustainedVoicesIter {
-    type Item = usize;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.bits == 0 {
-            return None;
-        }
-        let voice_idx = self.bits.trailing_zeros() as usize;
-        self.bits &= self.bits - 1;
-        Some(voice_idx)
-    }
-}
-
-struct VoiceLocation {
-    block_index: usize,
-    lane: usize,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum VoiceOwner {
-    None,
-    Live,
-    Sequence(u8),
-}
-
-struct AllocatedVoices<const PACKS: usize> {
-    held: FixedIndexList<PACKS, { VOICES_PER_BLOCK }>,
-    sustained: SustainedVoices,
-    sustain_pressed: bool,
-    next_voice: usize,
-    owners: [VoiceOwner; 32],
-    /// Sequencer notes sounding through the unison stack, by lane.
-    sequence_notes: [Option<(u8, f32)>; 6],
-}
-
-impl<const PACKS: usize> AllocatedVoices<PACKS> {
-    /// `owners` and the sustain bitmask hold 32 voices.
-    const VOICE_CAPACITY: () = assert!(
-        PACKS * VOICES_PER_BLOCK <= 32,
-        "a layer manages at most 32 voices"
-    );
-    const VOICE_COUNT: usize = PACKS * VOICES_PER_BLOCK;
-
-    const fn new() -> Self {
-        // An associated constant is only checked where it is used.
-        let () = Self::VOICE_CAPACITY;
-        Self {
-            held: FixedIndexList::new(),
-            sustained: SustainedVoices { bits: 0 },
-            sustain_pressed: false,
-            next_voice: 0,
-            owners: [VoiceOwner::None; 32],
-            sequence_notes: [None; 6],
-        }
-    }
-
-    fn clear_occupancy(&mut self) {
-        self.held.clear();
-        self.sustained.clear();
-        self.owners.fill(VoiceOwner::None);
-        self.sequence_notes = [None; 6];
-    }
-
-    fn voice_location(voice_idx: usize) -> VoiceLocation {
-        let (block_index, lane) = block_layout::voice_location(voice_idx);
-        VoiceLocation { block_index, lane }
-    }
-
-    fn mark_held(&mut self, voice_idx: usize) {
-        if self.held.contains(voice_idx) {
-            self.held.move_to_back(voice_idx);
-        } else {
-            self.held.push_back(voice_idx);
-        }
-    }
-
-    fn find_active_voice(&self, blocks: &[VoiceBlock], note: u8) -> Option<usize> {
-        for voice_idx in self.held.iter() {
-            if self.owners[voice_idx] != VoiceOwner::Live {
-                continue;
-            }
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(voice_idx);
-            if blocks[block_idx].active_note(lane) == Some(note) {
-                return Some(voice_idx);
-            }
-        }
-        None
-    }
-
-    fn allocate(&self, blocks: &[VoiceBlock]) -> usize {
-        let voice_count = blocks.len() * VOICES_PER_BLOCK;
-        debug_assert!(voice_count > 0 && voice_count <= Self::VOICE_COUNT);
-        for offset in 0..voice_count {
-            let idx = (self.next_voice + offset) % voice_count;
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(idx);
-            if blocks[block_idx].is_lane_silent(lane) {
-                return idx;
-            }
-        }
-
-        for offset in 0..voice_count {
-            let idx = (self.next_voice + offset) % voice_count;
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(idx);
-            if blocks[block_idx].is_lane_released(lane) {
-                return idx;
-            }
-        }
-
-        for offset in 0..voice_count {
-            let idx = (self.next_voice + offset) % voice_count;
-            if self.sustained.contains(idx) {
-                return idx;
-            }
-        }
-
-        self.held.front().unwrap_or(0)
-    }
-
-    fn poly_note_on(
-        &mut self,
-        blocks: &mut [VoiceBlock],
-        note: u8,
-        velocity: f32,
-        glide_start: Option<u8>,
-        should_glide: bool,
-        key_press: bool,
-    ) {
-        let active_voice_idx = self.find_active_voice(blocks, note);
-        let voice_idx = active_voice_idx.unwrap_or_else(|| self.allocate(blocks));
-        let VoiceLocation {
-            block_index: block_idx,
-            lane,
-        } = Self::voice_location(voice_idx);
-        self.sustained.remove(voice_idx);
-        let block = &mut blocks[block_idx];
-        let silent = block.is_lane_silent(lane);
-        if silent || (active_voice_idx.is_some() && !block.has_pending_note(lane)) {
-            if silent {
-                block.note_on_tuned_with_glide(
-                    lane,
-                    note,
-                    velocity,
-                    key_press,
-                    [0.0; VOICES_PER_BLOCK],
-                    NoteGlide {
-                        start_note: glide_start,
-                        enabled: should_glide,
-                    },
-                );
-            } else {
-                block.retrigger_sounding_with_glide(
-                    lane,
-                    note,
-                    velocity,
-                    key_press,
-                    [0.0; VOICES_PER_BLOCK],
-                    should_glide,
-                );
-            }
-        } else {
-            block.schedule_note_on_tuned_with_glide(
-                lane,
-                note,
-                velocity,
-                key_press,
-                [0.0; VOICES_PER_BLOCK],
-                NoteGlide {
-                    start_note: glide_start,
-                    enabled: should_glide,
-                },
-            );
-        }
-        self.mark_held(voice_idx);
-        self.owners[voice_idx] = VoiceOwner::Live;
-        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
-    }
-
-    fn sequence_note_on(
-        &mut self,
-        blocks: &mut [VoiceBlock],
-        lane_owner: u8,
-        note: u8,
-        velocity: f32,
-    ) {
-        self.sequence_note_off(blocks, lane_owner);
-        let voice_idx = self.allocate(blocks);
-        let VoiceLocation {
-            block_index: block_idx,
-            lane,
-        } = Self::voice_location(voice_idx);
-        self.held.remove(voice_idx);
-        self.sustained.remove(voice_idx);
-        let block = &mut blocks[block_idx];
-        if block.is_lane_silent(lane) {
-            block.note_on(lane, note, velocity, true);
-        } else {
-            block.schedule_note_on_tuned_with_glide(
-                lane,
-                note,
-                velocity,
-                true,
-                [0.0; VOICES_PER_BLOCK],
-                NoteGlide::default(),
-            );
-        }
-        self.mark_held(voice_idx);
-        self.owners[voice_idx] = VoiceOwner::Sequence(lane_owner);
-        self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
-    }
-
-    fn sequence_note_off(&mut self, blocks: &mut [VoiceBlock], lane_owner: u8) {
-        for voice_idx in 0..blocks.len() * VOICES_PER_BLOCK {
-            if self.owners[voice_idx] != VoiceOwner::Sequence(lane_owner) {
-                continue;
-            }
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(voice_idx);
-            blocks[block_idx].note_off_lane(lane);
-            self.held.remove(voice_idx);
-            self.sustained.remove(voice_idx);
-            self.owners[voice_idx] = VoiceOwner::None;
-        }
-    }
-
-    fn poly_note_off(&mut self, blocks: &mut [VoiceBlock], note: u8) {
-        while let Some(voice_idx) = self.find_active_voice(blocks, note) {
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(voice_idx);
-            self.held.remove(voice_idx);
-            if self.sustain_pressed {
-                self.sustained.insert(voice_idx);
-            } else {
-                self.sustained.remove(voice_idx);
-                let block = &mut blocks[block_idx];
-                if block.active_note(lane) == Some(note) {
-                    block.note_off_lane(lane);
-                }
-                self.owners[voice_idx] = VoiceOwner::None;
-            }
-        }
-    }
-
-    fn release_sustained(&mut self, blocks: &mut [VoiceBlock]) {
-        while !self.sustained.is_empty() {
-            let voice_idx = self.sustained.iter().next().expect("non-empty");
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = Self::voice_location(voice_idx);
-            blocks[block_idx].note_off_lane(lane);
-            self.sustained.remove(voice_idx);
-            self.owners[voice_idx] = VoiceOwner::None;
-        }
-    }
-
-    fn set_sustain_pedal(&mut self, blocks: &mut [VoiceBlock], pressed: bool) {
-        if self.sustain_pressed && !pressed {
-            self.release_sustained(blocks);
-        }
-        self.sustain_pressed = pressed;
     }
 }
 
@@ -3060,7 +2748,7 @@ mod tests {
             let VoiceLocation {
                 block_index: block,
                 lane,
-            } = AllocatedVoices::<{ synth_core::VOICE_PACKS }>::voice_location(voice_index);
+            } = VoiceAllocator::<{ synth_core::VOICE_PACKS }>::voice_location(voice_index);
             // The Rev2's own table at its 16 voices, the same rule elsewhere.
             let pan = if VOICE_COUNT == REV2_VOICE_PAN_POSITIONS.len() {
                 REV2_VOICE_PAN_POSITIONS[voice_index]
@@ -3505,13 +3193,13 @@ mod tests {
         voices.handle_control(ControlMessage::NoteOff { note: 60 });
 
         assert!(voices.active_notes().contains(&60));
-        assert!(voices.allocated.held.is_empty());
-        assert!(voices.allocated.sustained.contains(0));
+        assert!(!(0..VOICES_PER_BLOCK).any(|voice| voices.allocated.is_held(voice)));
+        assert!(voices.allocated.is_sustained(0));
 
         voices.handle_control(ControlMessage::SustainPedal { pressed: false });
 
         assert!(!voices[0].lanes().gate(0));
-        assert!(!voices.allocated.sustained.contains(0));
+        assert!(!voices.allocated.is_sustained(0));
     }
 
     #[test]
