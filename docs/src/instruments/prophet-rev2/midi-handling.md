@@ -67,7 +67,7 @@ Buffer SysEx message. The layer bar selects Normal, Stack, or Split playback,
 the split point, and which layer the controls edit. Normal gives the selected
 layer all 16 voices; Stack and Split render both layers with eight voices each.
 Unsupported raw fields are zero. Live UI edits use Layer A NRPNs or the
-documented `+2048` Layer B numbers on channel 1, with NRPN 4190 selecting the
+documented `+2048` Layer B numbers on the selected output channel (1 by default), with NRPN 4190 selecting the
 edit layer. Layer Mode and Split Point use program-global NRPN 163 and 171
 (CC 18 and 39 also accepted on input). Sequencer Play/Stop and Record use
 transient NRPN 180 and 181. Repeated values that quantize to the same Rev2

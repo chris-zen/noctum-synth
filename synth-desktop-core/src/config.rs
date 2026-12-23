@@ -299,6 +299,8 @@ fn saved_pair(pairs: &BTreeMap<String, u16>, device: Option<&str>) -> u16 {
 pub struct MidiSettings {
     pub inputs: Vec<MidiInputEntry>,
     pub output_port: Option<String>,
+    /// Zero-based MIDI channel used for outgoing messages; 0 is channel 1.
+    pub output_channel: u8,
     pub clock_mode: MidiClockMode,
     pub clock_source: Option<String>,
     pub output_clock_mode: MidiClockMode,
@@ -306,7 +308,7 @@ pub struct MidiSettings {
 
 impl MidiSettings {
     /// Drops choices that cannot hold: a clock source that is not one of the
-    /// inputs, and clock modes the app does not offer.
+    /// inputs, an output channel above 16, and clock modes the app does not offer.
     pub fn normalize(&mut self) {
         if self
             .clock_source
@@ -322,6 +324,7 @@ impl MidiSettings {
         if !self.output_clock_mode.is_supported() {
             self.output_clock_mode = MidiClockMode::Off;
         }
+        self.output_channel = self.output_channel.min(15);
     }
 }
 
@@ -475,6 +478,28 @@ mod tests {
                 .unwrap();
 
         assert_eq!((settings.output_pair(), settings.input_pair()), (0, 0));
+    }
+
+    #[test]
+    fn midi_settings_without_an_output_channel_send_on_the_first() {
+        let settings: MidiSettings = serde_json::from_str(r#"{ "output_port": "Rev2" }"#).unwrap();
+
+        assert_eq!(settings.output_channel, 0);
+    }
+
+    #[test]
+    fn output_channel_roundtrips_and_is_clamped() {
+        let mut settings = MidiSettings {
+            output_channel: 9,
+            ..MidiSettings::default()
+        };
+        let json = serde_json::to_string(&settings).unwrap();
+        let restored: MidiSettings = serde_json::from_str(&json).unwrap();
+        assert_eq!(restored.output_channel, 9);
+
+        settings.output_channel = 200;
+        settings.normalize();
+        assert_eq!(settings.output_channel, 15);
     }
 
     #[test]

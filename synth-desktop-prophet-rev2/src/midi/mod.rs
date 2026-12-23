@@ -92,6 +92,21 @@ pub(crate) fn midi_program_import_name(program: &ProgramData) -> Option<String> 
 }
 
 impl MidiOutputHandle {
+    /// Selects the zero-based MIDI channel (0 = channel 1) for outgoing channel
+    /// messages.
+    pub fn set_channel(&self, channel: u8) {
+        let mut state = self.port.lock();
+        if !state.set_channel(channel) {
+            return;
+        }
+        // The receiver may be in a different state on its other channel, so
+        // forget what we believe it has and re-announce the clock mode there.
+        state.ext.last_nrpn_values.clear();
+        if state.connection.is_some() {
+            let _ = send_output_clock_mode(&mut state);
+        }
+    }
+
     pub fn set_output_clock_mode(&self, mode: MidiClockMode) -> bool {
         let mut state = self.port.lock();
         state.output_clock_mode = mode;
@@ -100,8 +115,9 @@ impl MidiOutputHandle {
 
     pub fn send_master_volume(&self, volume: f32) {
         let mut state = self.port.lock();
+        let channel = state.channel();
         let mut message = [0_u8; 3];
-        state.ext.encoder.master_volume(0, volume, |encoded| {
+        state.ext.encoder.master_volume(channel, volume, |encoded| {
             message = encoded;
         });
         send_controller_messages(&mut state, core::slice::from_ref(&message));
@@ -123,12 +139,13 @@ impl MidiOutputHandle {
             state.ext.last_nrpn_values.remove(&4190);
             send_selected_layer(&mut state);
         }
+        let channel = state.channel();
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
         if !state
             .ext
             .encoder
-            .param_for_layer(0, layer, param, value, |message| {
+            .param_for_layer(channel, layer, param, value, |message| {
                 messages[len] = message;
                 len += 1;
             })
@@ -144,12 +161,13 @@ impl MidiOutputHandle {
 
     pub fn send_sequencer_running(&self, layer: LayerId, running: bool) {
         let mut state = self.port.lock();
+        let channel = state.channel();
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
         state
             .ext
             .encoder
-            .sequencer_running(0, layer, running, |message| {
+            .sequencer_running(channel, layer, running, |message| {
                 messages[len] = message;
                 len += 1;
             });
@@ -158,12 +176,13 @@ impl MidiOutputHandle {
 
     pub fn send_sequencer_recording(&self, layer: LayerId, recording: bool) {
         let mut state = self.port.lock();
+        let channel = state.channel();
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
         state
             .ext
             .encoder
-            .sequencer_recording(0, layer, recording, |message| {
+            .sequencer_recording(channel, layer, recording, |message| {
                 messages[len] = message;
                 len += 1;
             });
@@ -172,6 +191,7 @@ impl MidiOutputHandle {
 
     pub fn send_sequence(&self, layer: LayerId, update: SequenceUpdate) {
         let mut state = self.port.lock();
+        let channel = state.channel();
         let updates = match state.ext.desired_patch.as_mut() {
             Some(patch) => apply_for_device(&mut patch.layer_mut(layer).sequence, update),
             None => vec![update],
@@ -179,10 +199,13 @@ impl MidiOutputHandle {
         for update in updates {
             let mut messages = [[0_u8; 3]; 8];
             let mut len = 0;
-            state.ext.encoder.sequence(0, layer, update, |message| {
-                messages[len] = message;
-                len += 1;
-            });
+            state
+                .ext
+                .encoder
+                .sequence(channel, layer, update, |message| {
+                    messages[len] = message;
+                    len += 1;
+                });
             send_messages(&mut state, &messages[..len]);
         }
     }
@@ -234,10 +257,11 @@ impl MidiOutputHandle {
         if state.connection.is_none() {
             return;
         }
+        let channel = state.channel();
         let mut messages = [[0_u8; 3]; 12];
         let mut len = 0;
         state.ext.encoder.modulation_for_layer(
-            0,
+            channel,
             layer,
             route,
             enabled,
@@ -266,9 +290,10 @@ impl MidiOutputHandle {
         if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.mode = mode;
         }
+        let channel = state.channel();
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
-        state.ext.encoder.layer_mode(0, mode, |message| {
+        state.ext.encoder.layer_mode(channel, mode, |message| {
             messages[len] = message;
             len += 1;
         });
@@ -280,12 +305,16 @@ impl MidiOutputHandle {
         if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.set_split_point(split_point);
         }
+        let channel = state.channel();
         let mut messages = [[0_u8; 3]; 4];
         let mut len = 0;
-        state.ext.encoder.split_point(0, split_point, |message| {
-            messages[len] = message;
-            len += 1;
-        });
+        state
+            .ext
+            .encoder
+            .split_point(channel, split_point, |message| {
+                messages[len] = message;
+                len += 1;
+            });
         send_messages(&mut state, &messages[..len]);
     }
 
@@ -336,10 +365,11 @@ impl MidiOutputHandle {
         if param == ParamId::Global(GlobalParam::Bpm) && layer == state.ext.selected_layer {
             state.master_bpm = value.clamp(30.0, 250.0);
         }
+        let channel = state.channel();
         let _ = state
             .ext
             .encoder
-            .param_for_layer(0, layer, param, value, |_| {});
+            .param_for_layer(channel, layer, param, value, |_| {});
     }
 
     pub fn cache_modulation_param(
@@ -601,12 +631,13 @@ fn send_controller_messages(state: &mut OutputState, messages: &[[u8; 3]]) {
 }
 
 fn send_selected_layer(state: &mut OutputState) {
+    let channel = state.channel();
     let mut messages = [[0_u8; 3]; 4];
     let mut len = 0;
     state
         .ext
         .encoder
-        .edit_layer(0, state.ext.selected_layer, |message| {
+        .edit_layer(channel, state.ext.selected_layer, |message| {
             messages[len] = message;
             len += 1;
         });
@@ -614,23 +645,25 @@ fn send_selected_layer(state: &mut OutputState) {
 }
 
 fn sync_encoder_from_patch(state: &mut OutputState, patch: &Patch) {
+    let channel = state.channel();
     for layer in [LayerId::A, LayerId::B] {
         patch.layer(layer).for_each_param(|param, value| {
             let _ = state
                 .ext
                 .encoder
-                .param_for_layer(0, layer, param, value, |_| {});
+                .param_for_layer(channel, layer, param, value, |_| {});
         });
     }
 }
 
 fn send_output_clock_mode(state: &mut OutputState) -> bool {
+    let channel = state.channel();
     let mut messages = [[0_u8; 3]; 4];
     let mut len = 0;
     state
         .ext
         .encoder
-        .midi_clock_mode(0, state.output_clock_mode, |message| {
+        .midi_clock_mode(channel, state.output_clock_mode, |message| {
             messages[len] = message;
             len += 1;
         });
@@ -1100,6 +1133,28 @@ mod tests {
         let state = output.lock();
         assert_eq!(state.ext.desired_patch.as_ref().unwrap().layer_a.bpm, 137.0);
         assert_eq!(state.output_clock_mode, MidiClockMode::SlaveNoStartStop);
+    }
+
+    #[test]
+    fn changing_the_output_channel_forgets_what_the_device_was_told() {
+        let output = MidiOutputHandle::default();
+        output.lock().ext.last_nrpn_values.insert(163, 1);
+
+        output.set_channel(0);
+        assert_eq!(output.lock().ext.last_nrpn_values.len(), 1);
+
+        output.set_channel(4);
+        let state = output.lock();
+        assert_eq!(state.channel(), 4);
+        assert!(state.ext.last_nrpn_values.is_empty());
+    }
+
+    #[test]
+    fn output_channel_is_used_for_encoded_messages() {
+        let mut encoder = rev2::ControllerEncoder::default();
+        let mut status = Vec::new();
+        encoder.master_volume(5, 0.5, |message| status.push(message[0]));
+        assert_eq!(status, vec![0xb5]);
     }
 
     #[test]

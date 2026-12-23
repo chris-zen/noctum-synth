@@ -140,6 +140,10 @@ impl App {
             .set_midi_output_clock_mode(config.settings.midi.output_clock_mode);
         engine
             .control
+            .midi_output()
+            .set_channel(config.settings.midi.output_channel);
+        engine
+            .control
             .set_midi_output_port(config.settings.midi.output_port.as_deref());
         engine
             .control

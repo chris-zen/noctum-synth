@@ -49,6 +49,20 @@ fn midi_channel_picker(ui: &mut egui::Ui, port: &str, channel: &mut Option<u8>) 
         .on_hover_text("MIDI channel this input listens on");
 }
 
+/// Picker for the MIDI channel (zero-based in `channel`) that outgoing messages use.
+fn midi_output_channel_picker(ui: &mut egui::Ui, channel: &mut u8) {
+    egui::ComboBox::from_id_salt("midi_output_channel")
+        .selected_text((*channel + 1).to_string())
+        .width(48.0)
+        .show_ui(ui, |ui| {
+            for index in 0..MIDI_CHANNELS {
+                ui.selectable_value(channel, index, (index + 1).to_string());
+            }
+        })
+        .response
+        .on_hover_text("MIDI channel this output sends on");
+}
+
 /// Choices of the Rev2 app, kept in `prophet-rev2/config.json`. The audio
 /// device and theme are shared by every instrument and live in `desktop.json`
 /// (see [`synth_desktop_core::config::DesktopSettings`]).
@@ -166,6 +180,7 @@ pub fn show(
     let previous_clock_mode = settings.midi.clock_mode;
     let previous_clock_source = settings.midi.clock_source.clone();
     let previous_output_clock_mode = settings.midi.output_clock_mode;
+    let previous_output_channel = settings.midi.output_channel;
     let midi_input_ports = list_input_ports();
     let midi_output_ports = list_output_ports();
     midi_inputs.refresh_available_ports();
@@ -267,6 +282,11 @@ pub fn show(
     }
     if settings.midi.output_clock_mode != previous_output_clock_mode {
         control.set_midi_output_clock_mode(settings.midi.output_clock_mode);
+    }
+    if settings.midi.output_channel != previous_output_channel {
+        control
+            .midi_output()
+            .set_channel(settings.midi.output_channel);
     }
     save_now
 }
@@ -401,12 +421,25 @@ fn midi_settings_panel(
                             } else {
                                 egui::RichText::new(port)
                             };
-                            if ui.selectable_label(selected, label).clicked()
-                                && (!selected || !control.midi_output_connected())
-                            {
-                                midi.output_port = Some(port.clone());
-                                control.set_midi_output_port(Some(port));
-                            }
+                            ui.horizontal(|ui| {
+                                if ui.selectable_label(selected, label).clicked()
+                                    && (!selected || !control.midi_output_connected())
+                                {
+                                    midi.output_port = Some(port.clone());
+                                    control.set_midi_output_port(Some(port));
+                                }
+                                if selected {
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            midi_output_channel_picker(
+                                                ui,
+                                                &mut midi.output_channel,
+                                            );
+                                        },
+                                    );
+                                }
+                            });
                         }
                         let none_selected = midi.output_port.is_none();
                         if ui

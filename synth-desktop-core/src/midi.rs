@@ -399,6 +399,8 @@ pub struct MidiOutputState<X> {
     pub master_bpm: f32,
     next_clock_deadline: Option<Instant>,
     sounding_notes: SoundingNotes,
+    /// Zero-based MIDI channel used for every outgoing channel message.
+    channel: u8,
     /// Runs once the connection is up, to bring the device up to date. It
     /// returns whether the connection survived.
     on_connect: fn(&mut MidiOutputState<X>) -> bool,
@@ -418,9 +420,28 @@ impl<X> MidiOutputState<X> {
             master_bpm: 120.0,
             next_clock_deadline: None,
             sounding_notes: SoundingNotes::default(),
+            channel: 0,
             on_connect,
             ext,
         }
+    }
+
+    /// Zero-based MIDI channel (0 = channel 1) of outgoing channel messages.
+    pub fn channel(&self) -> u8 {
+        self.channel
+    }
+
+    /// Selects [`Self::channel`], first stopping the notes held on the old one.
+    /// Returns whether it changed, so the application can forget what it
+    /// believes the device has.
+    pub fn set_channel(&mut self, channel: u8) -> bool {
+        let channel = channel.min(15);
+        if self.channel == channel {
+            return false;
+        }
+        self.release_notes();
+        self.channel = channel;
+        true
     }
 
     /// Drops the connection and what was remembered about it.
@@ -447,7 +468,7 @@ impl<X> MidiOutputState<X> {
 
     /// Sends a note off for every note the device is still playing for us.
     fn release_notes(&mut self) {
-        for message in self.sounding_notes.release() {
+        for message in self.sounding_notes.release(self.channel) {
             self.send(&message);
         }
     }
@@ -602,14 +623,15 @@ impl<X> MidiOutputHandle<X> {
         self.state.lock().send(message);
     }
 
-    /// Starts a note played by this application, on MIDI channel 1. The handle
-    /// stops it if the port changes before [`Self::send_note_off`].
+    /// Starts a note played by this application, on the output's channel.
+    /// The handle stops it if the port changes before [`Self::send_note_off`].
     pub fn send_note_on(&self, note: u8, velocity: u8) {
         if note > 127 {
             return;
         }
         let mut state = self.state.lock();
-        if state.send(&[NOTE_ON, note, velocity.clamp(1, 127)]) {
+        let status = NOTE_ON | state.channel;
+        if state.send(&[status, note, velocity.clamp(1, 127)]) {
             state.sounding_notes.start(note);
         }
     }
@@ -618,7 +640,8 @@ impl<X> MidiOutputHandle<X> {
     /// is not playing it.
     pub fn send_note_off(&self, note: u8) {
         let mut state = self.state.lock();
-        if let Some(message) = state.sounding_notes.stop(note) {
+        let channel = state.channel;
+        if let Some(message) = state.sounding_notes.stop(note, channel) {
             state.send(&message);
         }
     }
@@ -658,14 +681,16 @@ impl SoundingNotes {
     }
 
     /// The note off to send for `note`, if it is sounding.
-    fn stop(&mut self, note: u8) -> Option<[u8; 3]> {
+    fn stop(&mut self, note: u8, channel: u8) -> Option<[u8; 3]> {
         let sounding = self.0.get_mut(usize::from(note))?;
-        std::mem::take(sounding).then_some([NOTE_OFF, note, 0])
+        std::mem::take(sounding).then_some([NOTE_OFF | channel, note, 0])
     }
 
     /// The note offs that silence everything, forgetting the notes.
-    fn release(&mut self) -> Vec<[u8; 3]> {
-        (0..128).filter_map(|note| self.stop(note)).collect()
+    fn release(&mut self, channel: u8) -> Vec<[u8; 3]> {
+        (0..128)
+            .filter_map(|note| self.stop(note, channel))
+            .collect()
     }
 }
 
@@ -768,10 +793,10 @@ mod tests {
     #[test]
     fn note_off_is_sent_only_for_a_sounding_note() {
         let mut notes = SoundingNotes::default();
-        assert_eq!(notes.stop(60), None);
+        assert_eq!(notes.stop(60, 0), None);
         notes.start(60);
-        assert_eq!(notes.stop(60), Some([0x80, 60, 0]));
-        assert_eq!(notes.stop(60), None);
+        assert_eq!(notes.stop(60, 0), Some([0x80, 60, 0]));
+        assert_eq!(notes.stop(60, 0), None);
     }
 
     #[test]
@@ -780,8 +805,27 @@ mod tests {
         notes.start(64);
         notes.start(60);
         notes.start(60);
-        assert_eq!(notes.release(), [[0x80, 60, 0], [0x80, 64, 0]]);
-        assert!(notes.release().is_empty());
+        assert_eq!(notes.release(0), [[0x80, 60, 0], [0x80, 64, 0]]);
+        assert!(notes.release(0).is_empty());
+    }
+
+    #[test]
+    fn note_offs_use_the_given_channel() {
+        let mut notes = SoundingNotes::default();
+        notes.start(60);
+        assert_eq!(notes.stop(60, 4), Some([0x84, 60, 0]));
+    }
+
+    #[test]
+    fn output_channel_changes_are_reported_once_and_clamped() {
+        let mut state = test_output_state();
+        assert_eq!(state.channel(), 0);
+        assert!(!state.set_channel(0));
+        assert!(state.set_channel(4));
+        assert!(!state.set_channel(4));
+        assert_eq!(state.channel(), 4);
+        assert!(state.set_channel(99));
+        assert_eq!(state.channel(), 15);
     }
 
     #[test]

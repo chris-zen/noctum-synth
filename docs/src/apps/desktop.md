@@ -81,6 +81,12 @@ from the chosen channel; with All it listens on every channel, as before.
 System messages are not channel messages: SysEx patches, clock, and Forward
 are not filtered by channel. Changing the channel releases held notes.
 
+The selected MIDI output has a channel picker (**1** to **16**, default 1) on its
+row. Notes the app plays (computer keyboard, MCP), NRPN, and controller messages
+to the output use that channel. SysEx patch sends and Timing Clock are not
+channel messages and are unaffected, and messages an input forwards keep their
+own channel.
+
 **MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
 selected MIDI output at 24 pulses per quarter note. Slave takes tempo from the
 MIDI input marked as the clock source and shows the live effective BPM in the
