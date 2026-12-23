@@ -17,10 +17,13 @@ FEATURES_polyblep = wide-4,filter-all,serde,oscillator-polyblep,engine-analog-re
 FEATURES_engine-all = wide-4,filter-all,serde,engine-all,render-phases
 # The Mini's shape, rendered in phases.
 FEATURES_mini = wide-4,voice-block-4,filter-ota-lite,filter-oversampling,engine-analog-rev2,render-phases
+# Four-voice blocks with every filter, which the engine regression test needs.
+# `reverb-all` matches the golden renders blessed for this shape.
+FEATURES_wide4-block4 = wide-4,voice-block-4,filter-all,reverb-all,serde,engine-analog-rev2,render-phases
 # A Daisy shape through the phases: two-voice blocks and half-rate rendering.
 FEATURES_micro-4-phases = fast-math,wide-2,voice-block-2,downsampling,filter-ota-lite,engine-analog-rev2,reverb-fdn8,render-phases
 
-MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast micro-1 micro-4 micro-6 polyblep engine-all mini micro-4-phases
+MATRIX = wide4 wide4-fast wide1 wide1-fast wide8 wide8-fast micro-1 micro-4 micro-6 polyblep engine-all mini wide4-block4 micro-4-phases
 
 .PHONY: test test-matrix $(MATRIX)
 
