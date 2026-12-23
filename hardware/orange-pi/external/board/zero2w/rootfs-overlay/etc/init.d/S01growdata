@@ -1,11 +1,28 @@
 #!/bin/sh
 # Grow the data partition (the last one) to the end of the SD card. The image
-# ships a small /data; this runs before S01mount, and does nothing once the partition already fills the card.
+# ships a small /data; this runs before S01mount. The partition and the filesystem in it are checked
+# separately, so a resize that failed or was cut short is finished on a later boot.
 # GROW_DISK / GROW_PART exist so the logic can be tested on a loop device.
 
 DISK="${GROW_DISK:-/dev/mmcblk0}"
 NUM="${GROW_PART:-3}"
 MIN_FREE_SECTORS=4096 # 2 MiB: ignore rounding slack at the end of the card
+
+# resize2fs does nothing when the filesystem already fills the partition. It grows a mounted one
+# online; an unmounted one it refuses to touch until e2fsck has checked it.
+grow_filesystem() {
+	resize2fs "$1" >/dev/null 2>&1 && return 0
+	if ! grep -q "^$1 " /proc/mounts 2>/dev/null; then
+		# 1 means "errors corrected".
+		e2fsck -fp "$1" >/dev/null 2>&1
+		[ "$?" -le 1 ] || {
+			echo "S01growdata: e2fsck failed, leaving the filesystem as is"
+			return 0
+		}
+		resize2fs "$1" >/dev/null 2>&1 && return 0
+	fi
+	echo "S01growdata: resize2fs failed"
+}
 
 grow_data() {
 	disk_name="${DISK##*/}"
@@ -21,7 +38,10 @@ grow_data() {
 	start=$(cat "${sys}/${part_name}/start")
 	size=$(cat "${sys}/${part_name}/size")
 	free=$((disk_sectors - start - size))
-	[ "${free}" -ge "${MIN_FREE_SECTORS}" ] || return 0
+	[ "${free}" -ge "${MIN_FREE_SECTORS}" ] || {
+		grow_filesystem "${part_dev}"
+		return 0
+	}
 
 	# Only grow if nothing sits after this partition.
 	for other in "${sys}/${disk_name}/${disk_name}"*; do
@@ -32,12 +52,9 @@ grow_data() {
 		fi
 	done
 	# fstab mounts /data before the init scripts run. Nothing uses it yet, so
-	# unmount it for an offline check and resize; S01mount mounts it again.
-	mounted=0
-	if grep -q "^${part_dev} " /proc/mounts 2>/dev/null; then
-		mounted=1
-		umount "${part_dev}" 2>/dev/null && mounted=0
-	fi
+	# unmount it to resize offline; S01mount mounts it again. If it stays
+	# mounted, resize2fs grows it online.
+	umount "${part_dev}" 2>/dev/null
 
 	echo "S01growdata: growing ${part_dev} by $((free / 2048)) MiB"
 	echo ", +" | sfdisk --no-reread -N "${NUM}" "${DISK}" >/dev/null 2>&1 || {
@@ -45,16 +62,7 @@ grow_data() {
 		return 0
 	}
 	partx -u --nr "${NUM}" "${DISK}" 2>/dev/null || partx -u "${DISK}" 2>/dev/null
-	if [ "${mounted}" -eq 0 ]; then
-		# 1 means "errors corrected"; offline resize2fs insists on a clean check.
-		e2fsck -fp "${part_dev}" >/dev/null 2>&1
-		[ "$?" -le 1 ] || {
-			echo "S01growdata: e2fsck failed, leaving the filesystem as is"
-			return 0
-		}
-	fi
-	# Still mounted (umount failed): resize2fs can grow it online.
-	resize2fs "${part_dev}" >/dev/null 2>&1 || echo "S01growdata: resize2fs failed"
+	grow_filesystem "${part_dev}"
 }
 
 case "$1" in
