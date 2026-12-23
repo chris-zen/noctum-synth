@@ -3,7 +3,6 @@
 //! with [`super::sequencers`].
 
 use synth_core::{
-    VOICES_PER_BLOCK,
     dsp::parameter_smoother::ParameterSmoother,
     voice::{VoiceAllocator, VoiceRegion},
 };
@@ -77,15 +76,7 @@ impl<const PACKS: usize> LayerVoices<'_, PACKS> {
 
     /// Region blocks that a unison group keeps warm, counted from the first.
     pub(crate) fn unison_warm_blocks(&self) -> usize {
-        if !self.unison.enabled {
-            return 0;
-        }
-        self.unison
-            .mode
-            .voice_count()
-            .unwrap_or_else(|| self.unison.chord.intervals().len().max(1))
-            .min(self.region.voice_capacity())
-            .div_ceil(VOICES_PER_BLOCK)
+        self.unison.warm_blocks(self.region)
     }
 }
 

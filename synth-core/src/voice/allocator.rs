@@ -51,8 +51,8 @@ pub trait VoiceLanes {
 /// call passes, which must be the same blocks until [`Self::clear_occupancy`].
 pub struct VoiceAllocator<const PACKS: usize> {
     /// Voices with a held note, oldest first.
-    held: FixedIndexList<PACKS, { VOICES_PER_BLOCK }>,
-    sustained: SustainedVoices,
+    pub(super) held: FixedIndexList<PACKS, { VOICES_PER_BLOCK }>,
+    pub(super) sustained: SustainedVoices,
     sustain_pressed: bool,
     /// Where the search for a free voice starts.
     next_voice: usize,
@@ -98,7 +98,7 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
     }
 
     /// Records that a voice took a note, making it the newest.
-    pub fn mark_held(&mut self, voice_idx: usize) {
+    pub(super) fn mark_held(&mut self, voice_idx: usize) {
         if self.held.contains(voice_idx) {
             self.held.move_to_back(voice_idx);
         } else {
@@ -315,17 +315,6 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
         self.sustained.contains(voice_idx)
     }
 
-    /// Forgets a voice whose note the caller released.
-    pub fn forget(&mut self, voice_idx: usize) {
-        self.held.remove(voice_idx);
-        self.sustained.remove(voice_idx);
-    }
-
-    /// Takes a voice away from the pedal without releasing its note.
-    pub fn clear_sustained(&mut self, voice_idx: usize) {
-        self.sustained.remove(voice_idx);
-    }
-
     pub fn sustain_pressed(&self) -> bool {
         self.sustain_pressed
     }
@@ -351,7 +340,7 @@ enum VoiceOwner {
 }
 
 #[derive(Clone, Copy, Default)]
-struct SustainedVoices {
+pub(super) struct SustainedVoices {
     bits: u32,
 }
 
@@ -370,7 +359,7 @@ impl SustainedVoices {
         self.bits |= 1 << voice_idx;
     }
 
-    fn remove(&mut self, voice_idx: usize) {
+    pub(super) fn remove(&mut self, voice_idx: usize) {
         debug_assert!(voice_idx < 32);
         self.bits &= !(1 << voice_idx);
     }

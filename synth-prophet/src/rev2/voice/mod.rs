@@ -34,8 +34,8 @@ use synth_core::{
     profiling::{RenderContext, RenderStage},
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
     voice::{
-        BLOCK_REGISTERS, NoteGlide, NoteStart, PoolBlock, VOICES_PER_BLOCK, VoiceLanes,
-        VoicesArrayOf, VoicesVecF32,
+        BLOCK_REGISTERS, NoteGlide, NoteStart, PoolBlock, UnisonLanes, VOICES_PER_BLOCK,
+        VoiceLanes, VoicesArrayOf, VoicesVecF32,
         lanes::{self, Lanes},
     },
 };
@@ -355,6 +355,18 @@ impl VoiceLanes for VoiceBlock {
 
     fn release(&mut self, lane: usize) {
         self.driver.note_off_lane(lane);
+    }
+}
+
+/// What the shared unison stack needs to play notes on this block.
+impl UnisonLanes for VoiceBlock {
+    fn retune(&mut self, lane: usize, note: u8, velocity: f32, tuning_cents: f32, glide: bool) {
+        let tuning = [tuning_cents; VOICES_PER_BLOCK];
+        self.driver.retune_lane(lane, note, velocity, tuning, glide);
+    }
+
+    fn set_tuning_cents(&mut self, tuning_cents: VoicesArrayOf<f32>) {
+        self.driver.set_tuning_cents(tuning_cents);
     }
 }
 

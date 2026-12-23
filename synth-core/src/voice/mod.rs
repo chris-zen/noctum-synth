@@ -4,6 +4,7 @@ pub mod allocator;
 pub mod block_layout;
 pub mod lanes;
 pub mod pool;
+pub mod unison;
 
 pub use allocator::{NoteStart, VoiceAllocator, VoiceLanes, VoiceLocation};
 pub use block_layout::{
@@ -11,3 +12,4 @@ pub use block_layout::{
 };
 pub use lanes::NoteGlide;
 pub use pool::{PoolBlock, VoicePool, VoiceRegion};
+pub use unison::{UnisonLanes, UnisonNote, UnisonVoicing, unison_detune_cents};

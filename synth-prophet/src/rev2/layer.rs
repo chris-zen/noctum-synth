@@ -14,8 +14,7 @@ use synth_core::{
     math::F32,
     pressed_keys::PressedKeys,
     voice::{
-        self, NoteGlide, VoiceAllocator, VoiceLocation, VoiceRegion,
-        block_layout::{self, voice_index},
+        self, NoteGlide, UnisonNote, UnisonVoicing, VoiceAllocator, VoiceRegion, block_layout,
     },
 };
 
@@ -49,15 +48,6 @@ pub(crate) use sequencers::{EVENTS_PER_FRAME, LayerEvent};
 /// the program.
 pub const MIDI_CC_FILTER_RESONANCE: u8 = 71;
 pub const MIDI_CC_FILTER_CUTOFF: u8 = 74;
-
-/// Provisional guide-level detune curve, isolated for future Rev2 calibration.
-pub fn unison_detune_cents(voice_index: usize, voice_count: usize, amount: f32) -> f32 {
-    if voice_count <= 1 {
-        return 0.0;
-    }
-    let position = 2.0 * voice_index as f32 / (voice_count - 1) as f32 - 1.0;
-    position * amount.clamp(0.0, UNISON_DETUNE_MAX_CENTS)
-}
 
 /// The Rev2 voice blocks, shared by the layers.
 ///
@@ -209,10 +199,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
         self.recorder.command(SequencerRecordCommand::Stop);
         true
-    }
-
-    fn voice_count(&self) -> usize {
-        self.region.voice_capacity()
     }
 
     pub fn handle_control(&mut self, pool: &mut VoicePool<PACKS>, msg: ControlMessage) {
@@ -438,34 +424,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         })
     }
 
-    fn unison_targets(&self, root: u8) -> ([u8; 16], usize) {
-        let mut targets = [root; 16];
-        if let Some(count) = self.unison.mode.voice_count() {
-            return (targets, count.min(self.voice_count()).min(targets.len()));
-        }
-
-        let mut len = 0;
-        let intervals = self.unison.chord.intervals();
-        if intervals.is_empty() {
-            targets[0] = root;
-            return (targets, 1);
-        }
-        for interval in intervals.iter().copied() {
-            let Some(note) = root.checked_add(interval) else {
-                continue;
-            };
-            if note < 128 && len < self.voice_count().min(targets.len()) {
-                targets[len] = note;
-                len += 1;
-            }
-        }
-        if len == 0 {
-            targets[0] = root;
-            len = 1;
-        }
-        (targets, len)
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn update_unison_group(
         &mut self,
@@ -477,116 +435,30 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         glide_start: Option<u8>,
         should_glide: bool,
     ) {
-        let (targets, target_len) = self.unison_targets(root);
-        let voice_count = self.voice_count();
-        let blocks = pool.region_mut(self.region);
-
-        for voice_idx in target_len..voice_count {
-            if !self.allocated.is_held(voice_idx) {
-                continue;
-            }
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = VoiceAllocator::<PACKS>::voice_location(voice_idx);
-            blocks[block_idx].note_off_lane(lane);
-            self.allocated.forget(voice_idx);
-        }
-
-        for (voice_idx, note) in targets[..target_len].iter().copied().enumerate() {
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = VoiceAllocator::<PACKS>::voice_location(voice_idx);
-            self.allocated.clear_sustained(voice_idx);
-            let was_active =
-                self.allocated.is_held(voice_idx) && blocks[block_idx].active_note(lane).is_some();
-            let lane_glide_start = if was_active { None } else { glide_start };
-            let tuning_cents = core::array::from_fn(|block_lane| {
-                let index = voice_index(block_idx, block_lane);
-                if index < target_len {
-                    unison_detune_cents(index, target_len, self.unison.detune)
-                } else {
-                    0.0
-                }
-            });
-            let block = &mut blocks[block_idx];
-            if was_active {
-                if retrigger {
-                    // This lane already belongs to the unison group. Retrigger it
-                    // in place instead of treating the transition as a voice
-                    // steal: the latter inserts a 5 ms shutdown and allows rapid
-                    // key transitions to overwrite the pending performance note.
-                    block.retrigger_sounding_with_glide(
-                        lane,
-                        note,
-                        velocity,
-                        key_press,
-                        tuning_cents,
-                        should_glide,
-                    );
-                } else {
-                    block.retune_lane(lane, note, velocity, tuning_cents, should_glide);
-                }
-            } else if block.is_lane_silent(lane) {
-                block.note_on_tuned_with_glide(
-                    lane,
-                    note,
-                    velocity,
-                    key_press,
-                    tuning_cents,
-                    NoteGlide {
-                        start_note: lane_glide_start,
-                        enabled: should_glide,
-                    },
-                );
-            } else {
-                block.schedule_note_on_tuned_with_glide(
-                    lane,
-                    note,
-                    velocity,
-                    key_press,
-                    tuning_cents,
-                    NoteGlide {
-                        start_note: lane_glide_start,
-                        enabled: should_glide,
-                    },
-                );
-            }
-            self.allocated.mark_held(voice_idx);
-        }
+        self.allocated.unison_note_on(
+            pool.region_mut(self.region),
+            UnisonNote {
+                root,
+                velocity,
+                voicing: self.unison.voicing(),
+                detune_cents: self.unison.detune,
+                retrigger,
+                key_press,
+                glide: NoteGlide {
+                    start_note: glide_start,
+                    enabled: should_glide,
+                },
+            },
+        );
     }
 
     fn refresh_unison_detune(&mut self, pool: &mut VoicePool<PACKS>) {
-        let count = (0..self.voice_count())
-            .take_while(|voice_idx| self.allocated.is_held(*voice_idx))
-            .count();
-        for (block_idx, block) in pool.region_mut(self.region).iter_mut().enumerate() {
-            let tuning_cents = core::array::from_fn(|lane| {
-                let voice_idx = voice_index(block_idx, lane);
-                if voice_idx < count {
-                    unison_detune_cents(voice_idx, count, self.unison.detune)
-                } else {
-                    0.0
-                }
-            });
-            block.set_tuning_cents(tuning_cents);
-        }
+        self.allocated
+            .set_unison_detune(pool.region_mut(self.region), self.unison.detune);
     }
 
     fn release_unison_group(&mut self, pool: &mut VoicePool<PACKS>) {
-        let blocks = pool.region_mut(self.region);
-        for voice_idx in 0..self.region.voice_capacity() {
-            if !self.allocated.is_held(voice_idx) {
-                continue;
-            }
-            let VoiceLocation {
-                block_index: block_idx,
-                lane,
-            } = VoiceAllocator::<PACKS>::voice_location(voice_idx);
-            blocks[block_idx].note_off_lane(lane);
-            self.allocated.forget(voice_idx);
-        }
+        self.allocated.release_unison(pool.region_mut(self.region));
     }
 
     fn rebuild_sounding_notes(&mut self, pool: &mut VoicePool<PACKS>) {
@@ -1028,17 +900,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             let voice = self.allocated.allocate(pool.region(self.region));
             Some(VoiceAllocator::<PACKS>::voice_location(voice).block_index)
         };
-        let unison_warm_blocks = if self.unison.enabled {
-            let voices = self
-                .unison
-                .mode
-                .voice_count()
-                .unwrap_or_else(|| self.unison.chord.intervals().len().max(1))
-                .min(self.voice_count());
-            voices.div_ceil(VOICES_PER_BLOCK)
-        } else {
-            0
-        };
+        let unison_warm_blocks = self.unison.warm_blocks(self.region);
 
         for (block_index, block) in pool.region_mut(self.region).iter_mut().enumerate() {
             let block_voice_count = block.active_lane_count();
@@ -1431,6 +1293,26 @@ struct UnisonSettings {
     chord: ChordMemory,
 }
 
+impl UnisonSettings {
+    fn voicing(&self) -> UnisonVoicing<'_> {
+        match self.mode.voice_count() {
+            Some(count) => UnisonVoicing::Stack(count),
+            None => UnisonVoicing::Chord(self.chord.intervals()),
+        }
+    }
+
+    /// Region blocks that the unison stack keeps warm, counted from the first.
+    fn warm_blocks(&self, region: VoiceRegion) -> usize {
+        if !self.enabled {
+            return 0;
+        }
+        self.voicing()
+            .voice_count()
+            .min(region.voice_capacity())
+            .div_ceil(VOICES_PER_BLOCK)
+    }
+}
+
 fn key_mode_retriggers(mode: KeyMode) -> bool {
     matches!(
         mode,
@@ -1447,7 +1329,10 @@ pub fn midi_filter_cutoff_hz(value: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use synth_core::VOICE_COUNT;
+    use synth_core::{
+        VOICE_COUNT,
+        voice::{VoiceLocation, unison_detune_cents},
+    };
 
     use crate::rev2::{
         AmpParam, ArpParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GatedStep,

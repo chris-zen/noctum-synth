@@ -62,7 +62,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `midi/` | CC and NRPN decoding and encoding, program SysEx to and from `Patch`. |
 | `sequencer/` | Gated and polyphonic sequencers, their recorder and data model. |
 | `voice/` | The voice chain: `VoiceDriver`, `VoiceBlock`, modulation, the source engines, and the filter, amplifier, pan, envelope and LFO wrappers. |
-| `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: unison, what the shared `VoiceAllocator` plays on its region of the shared `VoicePool`, arpeggiator and sequencer hookup for one layer; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
+| `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: unison settings and key priority, what the shared `VoiceAllocator` plays on its region of the shared `VoicePool`, arpeggiator and sequencer hookup for one layer; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
 | `control.rs` | `ControlMessage`, the host-to-engine protocol. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
 | `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |
@@ -127,7 +127,8 @@ instrument is a second crate written by hand:
 4. Implement `synth_core::voice::VoiceLanes` for its voice block, which gives
    it note allocation, stealing and sustain through `VoiceAllocator`, and
    `synth_core::voice::PoolBlock`, which lets `VoicePool` build its blocks and
-   share them between layers. Write its own layer and engine.
+   share them between layers. Add `synth_core::voice::UnisonLanes` if it has
+   unison. Write its own layer and engine.
 5. Add its MIDI mapping, and a variant in a program module if hosts should
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and
