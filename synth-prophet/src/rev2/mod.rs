@@ -58,7 +58,7 @@ pub mod units;
 pub mod voice;
 
 pub use control::{ControlMessage, ModulationParam};
-pub use synth_core::dsp::effects::ReverbAlgorithm;
+pub use synth_core::{dsp::effects::ReverbAlgorithm, voice::VoiceRegion};
 
 pub use effects::{
     EffectModulation, EffectParams, EffectType, Effects, EffectsState, EffectsWithMemory,
@@ -68,7 +68,7 @@ pub use engine::{
 };
 pub use layer::{
     ActiveNotes, LayerEngine, MIDI_CC_FILTER_CUTOFF, MIDI_CC_FILTER_RESONANCE, VoicePool,
-    VoiceRegion, midi_filter_cutoff_hz,
+    midi_filter_cutoff_hz,
 };
 pub use master_volume::{MASTER_VOLUME_STEPS, master_volume_from_step, master_volume_step};
 pub use param_id::{

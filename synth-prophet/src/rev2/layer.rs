@@ -1,7 +1,5 @@
 //! Polyphonic voice allocation and mixing.
 
-use core::ptr::addr_of_mut;
-
 #[cfg(test)]
 use synth_core::dsp::filter::MAX_CUTOFF_HZ;
 #[cfg(any(test, not(feature = "render-phases")))]
@@ -16,9 +14,8 @@ use synth_core::{
     math::F32,
     pressed_keys::PressedKeys,
     voice::{
-        NoteGlide, VoiceAllocator, VoiceLocation,
+        self, NoteGlide, VoiceAllocator, VoiceLocation, VoiceRegion,
         block_layout::{self, voice_index},
-        voice_pan_position,
     },
 };
 
@@ -62,190 +59,14 @@ pub fn unison_detune_cents(voice_index: usize, voice_count: usize, amount: f32) 
     position * amount.clamp(0.0, UNISON_DETUNE_MAX_CENTS)
 }
 
-/// Physical SIMD voice storage shared by logical layer engines.
-pub struct VoicePool<const PACKS: usize = VOICE_PACKS> {
-    blocks: [VoiceBlock; PACKS],
-    sample_rate: f32,
-    control_divisor: u32,
-}
-
-impl<const PACKS: usize> VoicePool<PACKS> {
-    const VALID_PACK_COUNT: () = assert!(PACKS > 0, "voice pool must contain at least one pack");
-
-    /// Creates physical voice storage for a non-zero compile-time pack count.
-    ///
-    /// ```compile_fail
-    /// use synth_prophet::rev2::VoicePool;
-    ///
-    /// let _ = VoicePool::<0>::new(48_000.0);
-    /// ```
-    pub fn new(sample_rate: f32) -> Self {
-        let () = Self::VALID_PACK_COUNT;
-        let patch = LayerPatch::default();
-        Self {
-            blocks: core::array::from_fn(|block_index| {
-                Self::new_block(sample_rate, block_index, &patch)
-            }),
-            sample_rate,
-            control_divisor: 1,
-        }
-    }
-
-    /// Builds the pool at `dst` one block at a time, as [`Self::new`] does by
-    /// value, so no pool-sized temporary is made (the engine's in-place
-    /// construction).
-    ///
-    /// # Safety
-    ///
-    /// `dst` must be valid for writes and aligned. Every field is written.
-    pub(crate) unsafe fn write_new(dst: *mut Self, sample_rate: f32) {
-        let () = Self::VALID_PACK_COUNT;
-        let patch = LayerPatch::default();
-        // SAFETY: the caller's contract; every pointer is to a field of `*dst`
-        // or to an element of its block array.
-        unsafe {
-            let blocks = addr_of_mut!((*dst).blocks).cast::<VoiceBlock>();
-            for block_index in 0..PACKS {
-                Self::write_block(blocks.add(block_index), sample_rate, block_index, &patch);
-            }
-            addr_of_mut!((*dst).sample_rate).write(sample_rate);
-            addr_of_mut!((*dst).control_divisor).write(1);
-        }
-    }
-
-    /// # Safety
-    ///
-    /// `dst` must be valid for writes and aligned.
-    #[inline(never)]
-    unsafe fn write_block(
-        dst: *mut VoiceBlock,
-        sample_rate: f32,
-        block_index: usize,
-        patch: &LayerPatch,
-    ) {
-        // SAFETY: the caller's contract.
-        unsafe { dst.write(Self::new_block(sample_rate, block_index, patch)) }
-    }
-
-    fn new_block(sample_rate: f32, block_index: usize, patch: &LayerPatch) -> VoiceBlock {
-        let mut block = VoiceBlock::new_seeded(sample_rate, block_index);
-        block.apply_voice_patch(patch);
-        block.set_pan_positions(core::array::from_fn(|lane| {
-            voice_pan_position(voice_index(block_index, lane), PACKS * VOICES_PER_BLOCK)
-        }));
-        block.refresh_lfo_engines();
-        block
-    }
-
-    pub(crate) fn reset(&mut self) {
-        let patch = LayerPatch::default();
-        let voice_count = PACKS * VOICES_PER_BLOCK;
-        for (block_index, block) in self.blocks.iter_mut().enumerate() {
-            let mut replacement = VoiceBlock::new_seeded(self.sample_rate, block_index);
-            replacement.apply_voice_patch(&patch);
-            replacement.set_pan_positions(core::array::from_fn(|lane| {
-                voice_pan_position(voice_index(block_index, lane), voice_count)
-            }));
-            if self.control_divisor != 1 {
-                replacement.set_control_rate(self.sample_rate / self.control_divisor as f32);
-            }
-            *block = replacement;
-        }
-    }
-
-    /// Runs modulation once every `divisor` samples; envelopes, LFOs, and glide keep their times.
-    pub fn set_control_divisor(&mut self, divisor: u32) {
-        let divisor = divisor.max(1);
-        if divisor == self.control_divisor {
-            return;
-        }
-        self.control_divisor = divisor;
-        let control_rate = self.sample_rate / divisor as f32;
-        for block in &mut self.blocks {
-            block.set_control_rate(control_rate);
-        }
-    }
-
-    pub fn set_source_engine(&mut self, engine: crate::rev2::SourceEngineKind) {
-        for block in &mut self.blocks {
-            block.set_source_engine(engine);
-        }
-    }
-
-    pub fn set_source_engine_now(&mut self, engine: crate::rev2::SourceEngineKind) {
-        for block in &mut self.blocks {
-            block.set_source_engine_now(engine);
-        }
-    }
-
-    pub fn set_blep_method(&mut self, method: synth_core::dsp::BandlimitingMethod) {
-        for block in &mut self.blocks {
-            block.set_blep_method(method);
-        }
-    }
-
-    pub fn set_measured_bank(&mut self, bank: synth_core::MeasuredBankId) {
-        for block in &mut self.blocks {
-            block.set_measured_bank(bank);
-        }
-    }
-
-    fn set_region_pan_positions(&mut self, region: VoiceRegion) {
-        let voice_count = region.voice_capacity();
-        for (block_index, block) in self.region_mut(region).iter_mut().enumerate() {
-            block.set_pan_positions(core::array::from_fn(|lane| {
-                voice_pan_position(voice_index(block_index, lane), voice_count)
-            }));
-        }
-    }
-
-    fn region(&self, region: VoiceRegion) -> &[VoiceBlock] {
-        &self.blocks[region.start_pack..region.end_pack()]
-    }
-
-    fn region_mut(&mut self, region: VoiceRegion) -> &mut [VoiceBlock] {
-        &mut self.blocks[region.start_pack..region.end_pack()]
-    }
-}
-
-/// A block-aligned subregion of a [`VoicePool`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct VoiceRegion {
-    start_pack: usize,
-    pack_count: usize,
-}
-
-impl VoiceRegion {
-    pub(crate) const fn all<const PACKS: usize>() -> Self {
-        Self {
-            start_pack: 0,
-            pack_count: PACKS,
-        }
-    }
-
-    pub(crate) const fn from_packs(start_pack: usize, pack_count: usize) -> Self {
-        Self {
-            start_pack,
-            pack_count,
-        }
-    }
-
-    pub const fn start_pack(self) -> usize {
-        self.start_pack
-    }
-
-    pub const fn pack_count(self) -> usize {
-        self.pack_count
-    }
-
-    pub const fn voice_capacity(self) -> usize {
-        self.pack_count * VOICES_PER_BLOCK
-    }
-
-    fn end_pack(self) -> usize {
-        self.start_pack + self.pack_count
-    }
-}
+/// The Rev2 voice blocks, shared by the layers.
+///
+/// ```compile_fail
+/// use synth_prophet::rev2::VoicePool;
+///
+/// let _ = VoicePool::<0>::new(48_000.0);
+/// ```
+pub type VoicePool<const PACKS: usize = VOICE_PACKS> = voice::VoicePool<VoiceBlock, PACKS>;
 
 /// Logical state and processing for one synth layer.
 pub struct LayerEngine<const PACKS: usize = VOICE_PACKS> {
@@ -1288,7 +1109,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     pub fn active_voice_mask(&self, pool: &VoicePool<PACKS>) -> u32 {
         let mut mask = 0;
         for (offset, block) in pool.region(self.region).iter().enumerate() {
-            let first = (self.region.start_pack + offset) * VOICES_PER_BLOCK;
+            let first = (self.region.start_pack() + offset) * VOICES_PER_BLOCK;
             for lane in 0..VOICES_PER_BLOCK {
                 if !block.is_lane_silent(lane) && first + lane < u32::BITS as usize {
                     mask |= 1 << (first + lane);
@@ -2072,10 +1893,7 @@ mod tests {
     fn allocation_and_stealing_stay_inside_the_assigned_region() {
         let mut pool = VoicePool::<4>::new(44_100.0);
         let mut layer = LayerEngine::<4>::new(44_100.0);
-        layer.region = VoiceRegion {
-            start_pack: 1,
-            pack_count: 2,
-        };
+        layer.region = VoiceRegion::from_packs(1, 2);
 
         for note in 36..60 {
             layer.handle_control(
@@ -2091,8 +1909,8 @@ mod tests {
             layer.next(&mut pool, &mut ctx);
         }
 
-        assert_eq!(pool.blocks[0].active_lane_count(), 0);
-        assert_eq!(pool.blocks[3].active_lane_count(), 0);
+        assert_eq!(pool.blocks()[0].active_lane_count(), 0);
+        assert_eq!(pool.blocks()[3].active_lane_count(), 0);
         assert_eq!(
             layer.active_voice_count(&pool),
             layer.region.voice_capacity()

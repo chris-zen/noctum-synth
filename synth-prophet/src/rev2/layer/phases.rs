@@ -2,17 +2,17 @@
 //! and effect chains read and write of the layer. Its sequencers are planned
 //! with [`super::sequencers`].
 
-use core::ops::Range;
-
 use synth_core::{
-    VOICES_PER_BLOCK, dsp::parameter_smoother::ParameterSmoother, voice::VoiceAllocator,
+    VOICES_PER_BLOCK,
+    dsp::parameter_smoother::ParameterSmoother,
+    voice::{VoiceAllocator, VoiceRegion},
 };
 
 use crate::rev2::{
     EffectModulation,
     effects::EffectsState,
-    layer::{LayerEngine, UnisonSettings, VoicePool, VoiceRegion},
-    voice::{PatchModulation, PerformanceModulation, VoiceBlock},
+    layer::{LayerEngine, UnisonSettings},
+    voice::{PatchModulation, PerformanceModulation},
 };
 
 /// What a layer's voice blocks read while they render: nothing here changes
@@ -103,17 +103,5 @@ impl EffectsSection<'_> {
             effects.scale(1.0 / lanes as f32)
         };
         *self.last_modulation
-    }
-}
-
-impl<const PACKS: usize> VoicePool<PACKS> {
-    pub(crate) fn blocks_mut(&mut self) -> &mut [VoiceBlock; PACKS] {
-        &mut self.blocks
-    }
-}
-
-impl VoiceRegion {
-    pub(crate) const fn packs(self) -> Range<usize> {
-        self.start_pack..self.start_pack + self.pack_count
     }
 }

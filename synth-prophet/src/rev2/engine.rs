@@ -25,8 +25,8 @@ use crate::rev2::engine::phases::{RenderPhases, SerialExecutor};
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId, LayerMode,
     LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
-    ReverbAlgorithm, SequenceClear, SequencerFeedback,
-    layer::{ActiveNotes, LayerEngine, VoicePool, VoiceRegion},
+    ReverbAlgorithm, SequenceClear, SequencerFeedback, VoiceRegion,
+    layer::{ActiveNotes, LayerEngine, VoicePool},
     program::DEFAULT_SPLIT_POINT,
     sequencer::{model::SequencerTransportCommand, recorder::RecorderEvent},
     voice::SourceEngineKind,
@@ -1130,9 +1130,11 @@ where
             layer.clear_note_state();
         }
         self.voice_pool.reset();
-        self.voice_pool.set_source_engine(self.source_engine);
-        self.voice_pool.set_blep_method(self.blep_method);
-        self.voice_pool.set_measured_bank(self.measured_bank);
+        for block in self.voice_pool.blocks_mut() {
+            block.set_source_engine(self.source_engine);
+            block.set_blep_method(self.blep_method);
+            block.set_measured_bank(self.measured_bank);
+        }
         self.output_limiter.reset();
         self.rate_adapter = RateAdapter::default();
         self.control_clock.reset();
@@ -1375,7 +1377,9 @@ where
             return;
         }
         self.source_engine = engine;
-        self.voice_pool.set_source_engine(engine);
+        for block in self.voice_pool.blocks_mut() {
+            block.set_source_engine(engine);
+        }
     }
 
     /// Selects the source engine of every voice and builds it at once, not on
@@ -1383,7 +1387,9 @@ where
     /// for offline renders that compare engines from the same start.
     pub fn set_source_engine_now(&mut self, engine: SourceEngineKind) {
         self.source_engine = engine;
-        self.voice_pool.set_source_engine_now(engine);
+        for block in self.voice_pool.blocks_mut() {
+            block.set_source_engine_now(engine);
+        }
     }
 
     pub fn set_blep_method(&mut self, method: synth_core::dsp::BandlimitingMethod) {
@@ -1391,7 +1397,9 @@ where
             return;
         }
         self.blep_method = method;
-        self.voice_pool.set_blep_method(method);
+        for block in self.voice_pool.blocks_mut() {
+            block.set_blep_method(method);
+        }
     }
 
     pub fn set_measured_bank(&mut self, bank: MeasuredBankId) {
@@ -1399,7 +1407,9 @@ where
             return;
         }
         self.measured_bank = bank;
-        self.voice_pool.set_measured_bank(bank);
+        for block in self.voice_pool.blocks_mut() {
+            block.set_measured_bank(bank);
+        }
     }
 
     pub fn note_on(&mut self, note: u8, velocity: f32) {

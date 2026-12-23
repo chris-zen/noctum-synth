@@ -3,9 +3,11 @@
 pub mod allocator;
 pub mod block_layout;
 pub mod lanes;
+pub mod pool;
 
 pub use allocator::{NoteStart, VoiceAllocator, VoiceLanes, VoiceLocation};
 pub use block_layout::{
     BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32, voice_pan_position,
 };
 pub use lanes::NoteGlide;
+pub use pool::{PoolBlock, VoicePool, VoiceRegion};

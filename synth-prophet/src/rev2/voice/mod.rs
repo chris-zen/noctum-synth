@@ -34,8 +34,8 @@ use synth_core::{
     profiling::{RenderContext, RenderStage},
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
     voice::{
-        BLOCK_REGISTERS, NoteGlide, NoteStart, VOICES_PER_BLOCK, VoiceLanes, VoicesArrayOf,
-        VoicesVecF32,
+        BLOCK_REGISTERS, NoteGlide, NoteStart, PoolBlock, VOICES_PER_BLOCK, VoiceLanes,
+        VoicesArrayOf, VoicesVecF32,
         lanes::{self, Lanes},
     },
 };
@@ -182,6 +182,9 @@ impl VoiceBlock {
     }
 
     /// Creates a block whose LFO RNG salt depends on `block_index`.
+    ///
+    /// Out of line, so that its temporaries are not in the caller's frame.
+    #[inline(never)]
     pub(crate) fn new_seeded(sample_rate: f32, block_index: usize) -> Self {
         Self {
             driver: VoiceDriver::new_seeded(sample_rate, block_index),
@@ -271,6 +274,28 @@ impl VoiceBlock {
         let stereo = self.stage.process(osc, self.driver.shaper_drive());
         synth_core::profiler_end!(ctx, RenderStage::Filter);
         stereo
+    }
+}
+
+/// What the shared voice pool needs to build and set up this block.
+impl PoolBlock for VoiceBlock {
+    fn new_in_pool(sample_rate: f32, block_index: usize) -> Self {
+        Self::new_seeded(sample_rate, block_index)
+    }
+
+    // Out of line, so that the patch leaves the stack before anything else runs.
+    #[inline(never)]
+    fn load_default_sound(&mut self) {
+        self.apply_voice_patch(&LayerPatch::default());
+        self.refresh_lfo_engines();
+    }
+
+    fn set_control_rate(&mut self, control_rate: f32) {
+        self.driver.set_control_rate(control_rate);
+    }
+
+    fn set_pan_positions(&mut self, positions: VoicesArrayOf<f32>) {
+        self.driver.set_pan_positions(positions);
     }
 }
 

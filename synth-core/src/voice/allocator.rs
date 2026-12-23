@@ -159,7 +159,9 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
         self.held.front().unwrap_or(0)
     }
 
-    /// Plays a key. A note that already sounds is restarted on its own voice.
+    /// Plays a key. A note whose key is still down is restarted on its own
+    /// voice. One that only the pedal sustains keeps sounding, and the key
+    /// takes another voice.
     pub fn poly_note_on<B: VoiceLanes>(
         &mut self,
         blocks: &mut [B],
