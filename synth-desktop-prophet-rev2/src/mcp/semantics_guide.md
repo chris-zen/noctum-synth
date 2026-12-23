@@ -9,8 +9,9 @@ Where this says "undefined" or "not exposed", the synth has no such control.
 ## Note names
 
 - C3 = middle C = MIDI 60. MCP names run from C-2 (MIDI 0) to G8 (MIDI 127).
-  The split point, the play controls, the analysis views and the cutoff note
-  use the same names.
+  The split point, the play controls and the analysis views use the same names.
+- Only the note under the app's Cutoff knob names the audio frequency the
+  usual way (440 Hz is A4), so it shows one octave higher than an MCP name.
 - A name written in the common C4 = 60 convention lands one octave high. Pass
   MIDI numbers when unsure; every reply includes them.
 - Only the app's sequencer grid counts octaves from C0 = MIDI 0, as the Rev2

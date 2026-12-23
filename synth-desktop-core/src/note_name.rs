@@ -1,4 +1,4 @@
-//! Note names, numbered the way the Prophet Rev2 numbers them.
+//! Note names, numbered the way the Prophet Rev2 numbers them or the usual way.
 //!
 //! Only the octave label differs between the two numberings; MIDI note numbers
 //! are never shifted, and middle C is always 60.
@@ -16,6 +16,9 @@ pub enum NoteNaming {
     /// Note 0 is `C0`, so middle C is `C5`. The Rev2 polyphonic sequencer
     /// (`C0 - G10`) and the Osc Freq knob number their values this way.
     Panel,
+    /// Middle C is `C4` and 440 Hz is `A4`: the usual convention, for naming
+    /// an audio frequency rather than a key.
+    Concert,
 }
 
 impl NoteNaming {
@@ -60,6 +63,7 @@ impl NoteNaming {
         match self {
             Self::Keyboard => -2,
             Self::Panel => 0,
+            Self::Concert => -1,
         }
     }
 }
@@ -73,6 +77,7 @@ mod tests {
         for (naming, lowest, middle, highest) in [
             (NoteNaming::Keyboard, "C-2", "C3", "G8"),
             (NoteNaming::Panel, "C0", "C5", "G10"),
+            (NoteNaming::Concert, "C-1", "C4", "G9"),
         ] {
             for (note, name) in [(0, lowest), (60, middle), (127, highest)] {
                 assert_eq!(naming.name(i32::from(note)), name);
@@ -83,7 +88,7 @@ mod tests {
 
     #[test]
     fn every_note_round_trips() {
-        for naming in [NoteNaming::Keyboard, NoteNaming::Panel] {
+        for naming in [NoteNaming::Keyboard, NoteNaming::Panel, NoteNaming::Concert] {
             for note in 0..=127u8 {
                 assert_eq!(naming.parse(&naming.name(i32::from(note))), Some(note));
             }

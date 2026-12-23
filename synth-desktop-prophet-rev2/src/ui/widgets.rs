@@ -964,9 +964,10 @@ fn value_to_note_name(value: f32) -> String {
     NoteNaming::Panel.name(value.clamp(0.0, 120.0) as i32)
 }
 
-/// Name of the pitch a cutoff raw value sits at.
+/// Note a cutoff raw value sits at, with A4 = 440 Hz. This names an audio
+/// frequency, shown in Hz beside it, so it does not use a Rev2 key numbering.
 fn filter_cutoff_raw_to_note_name(raw: f32) -> String {
-    NoteNaming::Keyboard.name(raw.round() as i32 - FILTER_CUTOFF_A4_RAW as i32 + 69)
+    NoteNaming::Concert.name(raw.round() as i32 - FILTER_CUTOFF_A4_RAW as i32 + 69)
 }
 
 fn parse_note_name(text: &str) -> Option<f32> {
@@ -1079,7 +1080,10 @@ mod tests {
 
     #[test]
     fn note_readouts_under_the_knobs() {
-        assert_eq!(filter_cutoff_raw_to_note_name(FILTER_CUTOFF_A4_RAW), "A3");
+        for (hz, name) in [(440.0, "A4"), (261.63, "C4"), (98.0, "G2"), (8.18, "C-1")] {
+            let raw = cutoff_hz_to_raw(hz, FILTER_CUTOFF_RAW_MAX);
+            assert_eq!(filter_cutoff_raw_to_note_name(f32::from(raw)), name);
+        }
         assert_eq!(value_to_note_name(24.0), "C2");
         assert_eq!(parse_note_name("C2"), Some(24.0));
         assert_eq!(parse_note_name("C10"), Some(120.0));

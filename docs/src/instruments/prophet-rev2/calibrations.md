@@ -91,16 +91,18 @@ envelope and LFO amounts at 0. Cutoff 93 should self-oscillate near 440 Hz.
 ## Note names
 
 MIDI note numbers are never shifted: middle C is always 60 (261.6 Hz). Only
-the octave label varies, because the Rev2 itself numbers octaves two ways.
+the octave label varies: the Rev2 itself numbers octaves two ways, and the
+cutoff note names an audio frequency.
 
 | Where | Middle C | Range | Source |
 | --- | --- | --- | --- |
 | Split point | C3 | C-2…G8 | Rev2 User's Guide, Split Point `C-2...C8` |
-| Play control, analysis views, cutoff note, MCP tools | C3 | C-2…G8 | Noctum's own readouts, following the split point |
+| Play control, analysis views, MCP tools | C3 | C-2…G8 | Noctum's own readouts, following the split point |
 | Sequencer grid | C5 | C0…G10 | Rev2 User's Guide, polyphonic sequence note `C0 - G10` |
+| Cutoff note | C4 | C-1… | Usual convention (440 Hz = A4), matching the Hz shown beside it |
 | Osc Freq knob | — | C0…C10 | Panel index of the 0–120 setting, not a MIDI note |
 
-These come from the manual text. None has been checked against the display of a
+The Rev2 ones come from the manual text. None has been checked against the display of a
 Rev2.
 
 ## Envelope timing
