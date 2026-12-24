@@ -18,6 +18,7 @@ use synth_core::{
     pressed_keys::PressedKeys,
     profiling::RenderContext,
     rate_adapter::RateAdapter,
+    voice::LayerZones,
 };
 
 #[cfg(feature = "render-phases")]
@@ -25,13 +26,14 @@ use crate::rev2::engine::phases::{RenderPhases, SerialExecutor};
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId, LayerMode,
     LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
-    ReverbAlgorithm, SequenceClear, SequencerFeedback, VoiceRegion,
+    ReverbAlgorithm, SequenceClear, SequencerFeedback,
+    engine::layer_setup::LayerSetup,
     layer::{ActiveNotes, LayerEngine, VoicePool},
-    program::DEFAULT_SPLIT_POINT,
     sequencer::{model::SequencerTransportCommand, recorder::RecorderEvent},
     voice::SourceEngineKind,
 };
 
+mod layer_setup;
 #[cfg(feature = "render-phases")]
 pub mod phases;
 
@@ -175,11 +177,12 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     layers: [LayerEngine<PACKS>; LAYERS],
     patch: Patch,
     edit_layer: LayerId,
-    applied_mode: LayerMode,
-    applied_split_point: u8,
-    applied_edit_layer: LayerId,
+    /// The keyboard mode that plays, and the zones it gives the layers.
+    applied: LayerSetup,
+    zones: LayerZones<LAYERS>,
     transition: TopologyTransition,
     staged_topology_commit: bool,
+    /// The layers each held key was sent to, bit `n` for `layers[n]`.
     route_mask: [u8; 128],
     physical_keys: PressedKeys,
     sustain_pressed: bool,
@@ -368,9 +371,9 @@ where
             }
             write_default_patch(addr_of_mut!((*this).patch));
             addr_of_mut!((*this).edit_layer).write(LayerId::A);
-            addr_of_mut!((*this).applied_mode).write(LayerMode::Normal);
-            addr_of_mut!((*this).applied_split_point).write(DEFAULT_SPLIT_POINT);
-            addr_of_mut!((*this).applied_edit_layer).write(LayerId::A);
+            let applied = LayerSetup::default();
+            addr_of_mut!((*this).applied).write(applied);
+            addr_of_mut!((*this).zones).write(applied.zones::<PACKS, LAYERS>());
             addr_of_mut!((*this).transition).write(TopologyTransition::default());
             addr_of_mut!((*this).staged_topology_commit).write(false);
             addr_of_mut!((*this).route_mask).write([0; 128]);
@@ -412,9 +415,8 @@ where
             layers: _,
             patch: _,
             edit_layer: _,
-            applied_mode: _,
-            applied_split_point: _,
-            applied_edit_layer: _,
+            applied: _,
+            zones: _,
             transition: _,
             staged_topology_commit: _,
             route_mask: _,
@@ -602,8 +604,8 @@ where
                 // In a fully rendered two-layer topology the edit selection is
                 // metadata only: changing it must not rebuild the voice pool or
                 // disturb either layer's running state.
-                if LAYERS > 1 && self.applied_mode != LayerMode::Normal {
-                    self.applied_edit_layer = layer;
+                if LAYERS > 1 && self.applied.mode != LayerMode::Normal {
+                    self.applied.selected = layer;
                 }
                 self.request_topology_change();
             }
@@ -696,16 +698,16 @@ where
         // the program's mode and split point say, as in
         // `request_topology_change`.
         let topology_unchanged = if LAYERS == 1 {
-            self.applied_edit_layer == LayerId::A
+            self.applied.selected == LayerId::A
         } else {
-            next_patch.mode == self.applied_mode
-                && next_patch.split_point == self.applied_split_point
-                && (next_patch.mode != LayerMode::Normal || self.applied_edit_layer == LayerId::A)
+            next_patch.mode == self.applied.mode
+                && next_patch.split_point == self.applied.split_point
+                && (next_patch.mode != LayerMode::Normal || self.applied.selected == LayerId::A)
         };
         self.patch = next_patch;
         self.edit_layer = LayerId::A;
-        if topology_unchanged && LAYERS > 1 && self.applied_mode != LayerMode::Normal {
-            self.applied_edit_layer = LayerId::A;
+        if topology_unchanged && LAYERS > 1 && self.applied.mode != LayerMode::Normal {
+            self.applied.selected = LayerId::A;
         }
         if !self.has_rendered_audio {
             self.commit_topology();
@@ -713,17 +715,7 @@ where
             return;
         }
         if topology_unchanged && self.transition.is_idle() {
-            if LAYERS == 1 {
-                self.layers[0].apply_patch(&mut self.voice_pool, &self.patch.layer_a);
-            } else {
-                let mask = self.rendered_mask();
-                if mask & Self::layer_bit(LayerId::A) != 0 {
-                    self.layers[0].apply_patch(&mut self.voice_pool, &self.patch.layer_a);
-                }
-                if mask & Self::layer_bit(LayerId::B) != 0 {
-                    self.layers[1].apply_patch(&mut self.voice_pool, &self.patch.layer_b);
-                }
-            }
+            self.apply_program_to_layers();
             self.apply_effective_tempos();
             return;
         }
@@ -930,52 +922,32 @@ where
         }
     }
 
-    const fn layer_bit(layer: LayerId) -> u8 {
-        match layer {
-            LayerId::A => 0b01,
-            LayerId::B => 0b10,
-        }
+    /// The program's layer that `layers[index]` plays.
+    const fn program_layer(&self, index: usize) -> LayerId {
+        self.applied.program_layer::<LAYERS>(index)
     }
 
-    const fn layer_index(layer: LayerId) -> usize {
-        match layer {
-            LayerId::A => 0,
-            LayerId::B => 1,
-        }
-    }
-
-    fn rendered_mask(&self) -> u8 {
-        if LAYERS == 1 {
-            return Self::layer_bit(self.applied_edit_layer);
-        }
-        match self.applied_mode {
-            LayerMode::Normal => Self::layer_bit(self.applied_edit_layer),
-            LayerMode::Stack | LayerMode::Split => 0b11,
-        }
-    }
-
+    /// Where in `layers` the program's `layer_id` plays, if it does.
     fn active_layer_index(&self, layer_id: LayerId) -> Option<usize> {
-        if self.rendered_mask() & Self::layer_bit(layer_id) == 0 {
-            return None;
-        }
-        if LAYERS == 1 {
-            Some(0)
-        } else {
-            Some(Self::layer_index(layer_id))
-        }
+        (0..LAYERS)
+            .find(|&index| self.zones.is_enabled(index) && self.program_layer(index) == layer_id)
+    }
+
+    /// The program's layers that play: bit 0 for A and bit 1 for B.
+    fn rendered_mask(&self) -> u8 {
+        [LayerId::A, LayerId::B]
+            .into_iter()
+            .enumerate()
+            .filter(|(_, layer_id)| self.active_layer_index(*layer_id).is_some())
+            .fold(0, |mask, (bit, _)| mask | (1 << bit))
     }
 
     fn for_each_active_layer(
         &mut self,
         mut f: impl FnMut(&mut LayerEngine<PACKS>, &mut VoicePool<PACKS>),
     ) {
-        if LAYERS == 1 {
-            f(&mut self.layers[0], &mut self.voice_pool);
-            return;
-        }
-        let mask = self.rendered_mask();
         for index in 0..LAYERS {
-            if mask & (1 << index) != 0 {
+            if self.zones.is_enabled(index) {
                 f(&mut self.layers[index], &mut self.voice_pool);
             }
         }
@@ -1080,19 +1052,11 @@ where
             self.apply_common_tempo(external);
             return;
         }
-        if LAYERS == 1 {
-            let bpm = self.patch.layer(self.applied_edit_layer).bpm;
-            self.layers[0].set_local_tempo_bpm(bpm);
-            self.layers[0].set_tempo_bpm(&mut self.voice_pool, bpm);
-            return;
-        }
-        let mask = self.rendered_mask();
-        for layer_id in [LayerId::A, LayerId::B] {
-            if mask & Self::layer_bit(layer_id) == 0 {
+        for index in 0..LAYERS {
+            if !self.zones.is_enabled(index) {
                 continue;
             }
-            let index = Self::layer_index(layer_id);
-            let bpm = self.patch.layer(layer_id).bpm;
+            let bpm = self.patch.layer(self.program_layer(index)).bpm;
             self.layers[index].set_local_tempo_bpm(bpm);
             self.layers[index].set_tempo_bpm(&mut self.voice_pool, bpm);
         }
@@ -1100,11 +1064,11 @@ where
 
     fn request_topology_change(&mut self) {
         let topology_changed = if LAYERS == 1 {
-            self.edit_layer != self.applied_edit_layer
+            self.edit_layer != self.applied.selected
         } else {
-            self.patch.mode != self.applied_mode
-                || self.patch.split_point != self.applied_split_point
-                || self.edit_layer != self.applied_edit_layer
+            self.patch.mode != self.applied.mode
+                || self.patch.split_point != self.applied.split_point
+                || self.edit_layer != self.applied.selected
         };
         if topology_changed {
             self.transition.request();
@@ -1141,30 +1105,18 @@ where
     }
 
     fn configure_topology(&mut self) {
-        self.applied_mode = self.patch.mode;
-        self.applied_split_point = self.patch.split_point;
-        self.applied_edit_layer = self.edit_layer;
-
-        if LAYERS == 1 {
-            self.layers[0].assign_region(VoiceRegion::all::<PACKS>());
-            self.layers[0].apply_patch(
-                &mut self.voice_pool,
-                self.patch.layer(self.applied_edit_layer),
-            );
-        } else if self.applied_mode == LayerMode::Normal {
-            let index = Self::layer_index(self.applied_edit_layer);
-            self.layers[index].assign_region(VoiceRegion::all::<PACKS>());
-            self.layers[index].apply_patch(
-                &mut self.voice_pool,
-                self.patch.layer(self.applied_edit_layer),
-            );
-        } else {
-            let half = PACKS / 2;
-            self.layers[0].assign_region(VoiceRegion::from_packs(0, half));
-            self.layers[1].assign_region(VoiceRegion::from_packs(half, half));
-            self.layers[0].apply_patch(&mut self.voice_pool, &self.patch.layer_a);
-            self.layers[1].apply_patch(&mut self.voice_pool, &self.patch.layer_b);
+        self.applied = LayerSetup {
+            mode: self.patch.mode,
+            split_point: self.patch.split_point,
+            selected: self.edit_layer,
+        };
+        self.zones = self.applied.zones::<PACKS, LAYERS>();
+        for (index, layer) in self.layers.iter_mut().enumerate() {
+            if self.zones.is_enabled(index) {
+                layer.assign_region(self.zones.voices(index));
+            }
         }
+        self.apply_program_to_layers();
         self.apply_effective_tempos();
         let oversampling = self.filter_oversampling;
         self.for_each_active_layer(|layer, pool| layer.set_filter_oversampling(pool, oversampling));
@@ -1183,7 +1135,7 @@ where
         self.route_mask.fill(0);
         let held = self.physical_keys.clone();
         for (note, velocity) in held.iter() {
-            let mask = self.route_for_note(note);
+            let mask = self.zones.layers_for_note(note);
             self.route_mask[note as usize] = mask;
             self.send_restored_note_on(mask, note, velocity);
         }
@@ -1194,59 +1146,37 @@ where
         }
     }
 
-    fn route_for_note(&self, note: u8) -> u8 {
-        if LAYERS == 1 {
-            return Self::layer_bit(self.applied_edit_layer);
-        }
-        match self.applied_mode {
-            LayerMode::Normal => Self::layer_bit(self.applied_edit_layer),
-            LayerMode::Stack => 0b11,
-            LayerMode::Split => {
-                if note < self.applied_split_point {
-                    Self::layer_bit(LayerId::A)
-                } else {
-                    Self::layer_bit(LayerId::B)
-                }
+    /// Loads the program into the layers that play.
+    fn apply_program_to_layers(&mut self) {
+        for index in 0..LAYERS {
+            if self.zones.is_enabled(index) {
+                let patch = self.patch.layer(self.program_layer(index));
+                self.layers[index].apply_patch(&mut self.voice_pool, patch);
             }
         }
     }
 
     fn send_note_on(&mut self, mask: u8, note: u8, velocity: f32) {
-        for layer_id in [LayerId::A, LayerId::B] {
-            if mask & Self::layer_bit(layer_id) == 0 {
-                continue;
-            }
-            if let Some(index) = self.active_layer_index(layer_id) {
-                self.layers[index].handle_control(
-                    &mut self.voice_pool,
-                    ControlMessage::NoteOn { note, velocity },
-                );
-                self.drain_recorder_events(layer_id, index);
-            }
+        for index in layers_in(mask) {
+            self.layers[index].handle_control(
+                &mut self.voice_pool,
+                ControlMessage::NoteOn { note, velocity },
+            );
+            self.drain_recorder_events(self.program_layer(index), index);
         }
     }
 
     fn send_restored_note_on(&mut self, mask: u8, note: u8, velocity: f32) {
-        for layer_id in [LayerId::A, LayerId::B] {
-            if mask & Self::layer_bit(layer_id) == 0 {
-                continue;
-            }
-            if let Some(index) = self.active_layer_index(layer_id) {
-                self.layers[index].restore_note_on(&mut self.voice_pool, note, velocity);
-            }
+        for index in layers_in(mask) {
+            self.layers[index].restore_note_on(&mut self.voice_pool, note, velocity);
         }
     }
 
     fn send_note_off(&mut self, mask: u8, note: u8) {
-        for layer_id in [LayerId::A, LayerId::B] {
-            if mask & Self::layer_bit(layer_id) == 0 {
-                continue;
-            }
-            if let Some(index) = self.active_layer_index(layer_id) {
-                self.layers[index]
-                    .handle_control(&mut self.voice_pool, ControlMessage::NoteOff { note });
-                self.drain_recorder_events(layer_id, index);
-            }
+        for index in layers_in(mask) {
+            self.layers[index]
+                .handle_control(&mut self.voice_pool, ControlMessage::NoteOff { note });
+            self.drain_recorder_events(self.program_layer(index), index);
         }
     }
 
@@ -1264,7 +1194,7 @@ where
         if self.transition.state == TransitionState::Configure {
             return;
         }
-        let mask = self.route_for_note(note);
+        let mask = self.zones.layers_for_note(note);
         self.route_mask[note as usize] = mask;
         self.send_note_on(mask, note, velocity.clamp(0.0, 1.0));
     }
@@ -1631,8 +1561,6 @@ where
 
         let mut mixed_left = 0.0;
         let mut mixed_right = 0.0;
-        let mask = self.rendered_mask();
-
         if LAYERS == 1 {
             let (left, right) = Self::render_layer(
                 &mut self.layers[0],
@@ -1643,19 +1571,15 @@ where
             mixed_left = left;
             mixed_right = right;
         } else {
-            let half = self.effects_memory.as_ref().len() / 2;
-            let (memory_a, memory_b) = self.effects_memory.as_mut().split_at_mut(half);
-            if mask & Self::layer_bit(LayerId::A) != 0 {
-                let (left, right) =
-                    Self::render_layer(&mut self.layers[0], &mut self.voice_pool, memory_a, ctx);
-                mixed_left += left;
-                mixed_right += right;
-            }
-            if mask & Self::layer_bit(LayerId::B) != 0 {
-                let (left, right) =
-                    Self::render_layer(&mut self.layers[1], &mut self.voice_pool, memory_b, ctx);
-                mixed_left += left;
-                mixed_right += right;
+            let layer_memory = self.effects_memory.as_ref().len() / LAYERS;
+            let memories = self.effects_memory.as_mut().chunks_exact_mut(layer_memory);
+            for (index, (layer, memory)) in self.layers.iter_mut().zip(memories).enumerate() {
+                if self.zones.is_enabled(index) {
+                    let (left, right) =
+                        Self::render_layer(layer, &mut self.voice_pool, memory, ctx);
+                    mixed_left += left;
+                    mixed_right += right;
+                }
             }
         }
 
@@ -1670,19 +1594,10 @@ where
 
     pub fn active_notes(&self) -> ActiveNotes<PACKS> {
         let mut notes = ActiveNotes::new();
-        if LAYERS == 1 {
-            self.layers[0].for_each_active_note(&self.voice_pool, |note| {
+        for layer in self.playing_layers() {
+            layer.for_each_active_note(&self.voice_pool, |note| {
                 notes.push(note);
             });
-            return notes;
-        }
-        let mask = self.rendered_mask();
-        for index in 0..LAYERS {
-            if mask & (1 << index) != 0 {
-                self.layers[index].for_each_active_note(&self.voice_pool, |note| {
-                    notes.push(note);
-                });
-            }
         }
         notes
     }
@@ -1690,27 +1605,30 @@ where
     /// Which of the pool's voices sound, one bit each, as
     /// [`active_voice_count`](Self::active_voice_count) counts them.
     pub fn active_voice_mask(&self) -> u32 {
-        if LAYERS == 1 {
-            return self.layers[0].active_voice_mask(&self.voice_pool);
-        }
-        let mask = self.rendered_mask();
-        (0..LAYERS)
-            .filter(|index| mask & (1 << index) != 0)
-            .fold(0, |bits, index| {
-                bits | self.layers[index].active_voice_mask(&self.voice_pool)
-            })
+        self.playing_layers().fold(0, |bits, layer| {
+            bits | layer.active_voice_mask(&self.voice_pool)
+        })
     }
 
     pub fn active_voice_count(&self) -> usize {
-        if LAYERS == 1 {
-            return self.layers[0].active_voice_count(&self.voice_pool);
-        }
-        let mask = self.rendered_mask();
-        (0..LAYERS)
-            .filter(|index| mask & (1 << index) != 0)
-            .map(|index| self.layers[index].active_voice_count(&self.voice_pool))
+        self.playing_layers()
+            .map(|layer| layer.active_voice_count(&self.voice_pool))
             .sum()
     }
+
+    fn playing_layers(&self) -> impl Iterator<Item = &LayerEngine<PACKS>> {
+        let zones = &self.zones;
+        self.layers
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| zones.is_enabled(*index))
+            .map(|(_, layer)| layer)
+    }
+}
+
+/// The indices of the bits set in `mask`, lowest first.
+fn layers_in(mask: u8) -> impl Iterator<Item = usize> {
+    (0..u8::BITS as usize).filter(move |index| mask & (1 << index) != 0)
 }
 
 /// Final guard before the host: full scale at most, and silence in place of a

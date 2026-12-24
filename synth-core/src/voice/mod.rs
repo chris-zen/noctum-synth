@@ -8,6 +8,7 @@ pub mod player;
 pub mod pool;
 pub mod render;
 pub mod unison;
+pub mod zone;
 
 pub use allocator::{NoteStart, VoiceAllocator, VoiceLanes, VoiceLocation};
 pub use block_layout::{
@@ -20,3 +21,4 @@ pub use render::{IdleAdvance, RegionFrame, RenderBlock, VoiceSum, WarmBlocks, re
 pub use unison::{
     CHORD_MEMORY_CAPACITY, ChordMemory, UnisonLanes, UnisonNote, UnisonVoicing, unison_detune_cents,
 };
+pub use zone::{KeyRange, LayerZone, LayerZones};

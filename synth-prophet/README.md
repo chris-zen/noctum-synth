@@ -29,6 +29,7 @@ instrument would be another crate next to this one (see
 | [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: a layer's patch, arpeggiator, sequencers and effects around the shared `NotePlayer` |
 | [`control.rs`](src/rev2/control.rs) | `ControlMessage` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |
+| [`engine/layer_setup.rs`](src/rev2/engine/layer_setup.rs) | Normal, Stack and Split as the layers' zones: keys and voices |
 | [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's sequencers one frame at a time: their events, planned without the voices, then applied to them (both renders) |
 | [`engine/phases.rs`](src/rev2/engine/phases.rs), [`layer/phases.rs`](src/rev2/layer/phases.rs) | Rendering a period in phases (`render-phases`): period plan, segments, effects chains; the voice block chains are `synth_core::voice::phases` |
 

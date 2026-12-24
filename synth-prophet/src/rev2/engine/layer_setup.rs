@@ -1,0 +1,129 @@
+//! The Rev2's keyboard modes as zones of the shared engine parts.
+
+use synth_core::voice::{KeyRange, LayerZone, LayerZones};
+
+use crate::rev2::{LayerId, LayerMode, VoiceRegion, program::DEFAULT_SPLIT_POINT};
+
+/// The keyboard mode the voices are set up for, which trails the program while
+/// a change fades out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct LayerSetup {
+    pub mode: LayerMode,
+    pub split_point: u8,
+    /// The layer being edited, which is the one that plays in Normal mode.
+    pub selected: LayerId,
+}
+
+impl Default for LayerSetup {
+    fn default() -> Self {
+        Self {
+            mode: LayerMode::Normal,
+            split_point: DEFAULT_SPLIT_POINT,
+            selected: LayerId::A,
+        }
+    }
+}
+
+impl LayerSetup {
+    /// The zones of an engine with `LAYERS` layers and `PACKS` voice blocks.
+    ///
+    /// An engine with one layer plays the selected one on every key and voice,
+    /// whatever the mode.
+    pub fn zones<const PACKS: usize, const LAYERS: usize>(self) -> LayerZones<LAYERS> {
+        let half = PACKS / 2;
+        LayerZones::new(core::array::from_fn(|index| {
+            let whole = LayerZone {
+                enabled: self.program_layer::<LAYERS>(index) == self.selected,
+                keys: KeyRange::ALL,
+                voices: VoiceRegion::all::<PACKS>(),
+            };
+            if LAYERS == 1 || self.mode == LayerMode::Normal {
+                return whole;
+            }
+            let keys = match (self.mode, index) {
+                (LayerMode::Split, 0) => KeyRange::new(0, self.split_point),
+                (LayerMode::Split, _) => KeyRange::new(self.split_point, 128),
+                _ => KeyRange::ALL,
+            };
+            LayerZone {
+                enabled: true,
+                keys,
+                voices: VoiceRegion::from_packs(index * half, half),
+            }
+        }))
+    }
+
+    /// The program's layer that the engine's layer `index` plays.
+    pub const fn program_layer<const LAYERS: usize>(self, index: usize) -> LayerId {
+        if LAYERS == 1 {
+            return self.selected;
+        }
+        match index {
+            0 => LayerId::A,
+            _ => LayerId::B,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PACKS: usize = 4;
+
+    #[test]
+    fn normal_gives_the_selected_layer_every_key_and_voice() {
+        for (selected, index) in [(LayerId::A, 0), (LayerId::B, 1)] {
+            let zones = setup(LayerMode::Normal, selected).zones::<PACKS, 2>();
+            assert_eq!(zones.enabled(), 1 << index);
+            assert_eq!(zones.voices(index), VoiceRegion::all::<PACKS>());
+            assert!((0..128).all(|note| zones.layers_for_note(note) == 1 << index));
+        }
+    }
+
+    #[test]
+    fn stack_plays_both_layers_on_every_key_with_half_the_voices() {
+        let zones = setup(LayerMode::Stack, LayerId::B).zones::<PACKS, 2>();
+        assert!((0..128).all(|note| zones.layers_for_note(note) == 0b11));
+        assert_eq!(zones.voices(0), VoiceRegion::from_packs(0, 2));
+        assert_eq!(zones.voices(1), VoiceRegion::from_packs(2, 2));
+    }
+
+    #[test]
+    fn split_gives_layer_b_the_split_key_and_those_above() {
+        let zones = setup(LayerMode::Split, LayerId::A).zones::<PACKS, 2>();
+        assert_eq!(zones.layers_for_note(0), 0b01);
+        assert_eq!(zones.layers_for_note(DEFAULT_SPLIT_POINT - 1), 0b01);
+        assert_eq!(zones.layers_for_note(DEFAULT_SPLIT_POINT), 0b10);
+        assert_eq!(zones.layers_for_note(127), 0b10);
+
+        let at_the_bottom = LayerSetup {
+            split_point: 0,
+            ..setup(LayerMode::Split, LayerId::A)
+        };
+        assert_eq!(
+            at_the_bottom.zones::<PACKS, 2>().layers_for_note(0),
+            0b10,
+            "layer A has no keys"
+        );
+    }
+
+    #[test]
+    fn an_engine_with_one_layer_plays_the_selected_one_in_every_mode() {
+        for mode in [LayerMode::Normal, LayerMode::Stack, LayerMode::Split] {
+            let setup = setup(mode, LayerId::B);
+            let zones = setup.zones::<PACKS, 1>();
+            assert_eq!(setup.program_layer::<1>(0), LayerId::B);
+            assert_eq!(zones.voices(0), VoiceRegion::all::<PACKS>());
+            assert!((0..128).all(|note| zones.layers_for_note(note) == 1));
+        }
+    }
+
+    fn setup(mode: LayerMode, selected: LayerId) -> LayerSetup {
+        LayerSetup {
+            mode,
+            selected,
+            ..LayerSetup::default()
+        }
+    }
+}

@@ -327,7 +327,7 @@ where
             transition.advance();
             live += 1;
         }
-        let rendered = self.rendered_layers();
+        let rendered = self.zones.enabled();
         let plan = &mut self.phases.plan;
         plan.events.clear();
         plan.next_event = 0;
@@ -406,7 +406,7 @@ where
         ctx: &mut RenderContext<'_>,
         runner: &mut impl JobRunner,
     ) {
-        let rendered = self.rendered_layers();
+        let rendered = self.zones.enabled();
         let clock = self.control_clock;
         let memory = self.effects_memory.as_mut();
         let half = memory.len() / LAYERS;
@@ -487,7 +487,7 @@ where
         output_offset: usize,
         ctx: &mut RenderContext<'_>,
     ) {
-        let rendered = self.rendered_layers();
+        let rendered = self.zones.enabled();
         for frame in 0..segment.frames {
             let (mixed_left, mixed_right) = if LAYERS == 1 {
                 self.phases.layer_output[0][frame]
@@ -510,11 +510,6 @@ where
             self.phases.output[output_offset + segment.start + frame] = output;
             self.control_clock.advance();
         }
-    }
-
-    /// Bit `index` set for each layer the engine renders.
-    fn rendered_layers(&self) -> u8 {
-        if LAYERS == 1 { 1 } else { self.rendered_mask() }
     }
 }
 

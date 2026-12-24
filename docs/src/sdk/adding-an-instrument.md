@@ -65,6 +65,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: one layer's patch, parameters, arpeggiator and sequencers around a shared `NotePlayer`, which plays its notes on its region of the shared `VoicePool`; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
 | `control.rs` | `ControlMessage`, the host-to-engine protocol. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
+| `engine/layer_setup.rs` | The keyboard modes (Normal, Stack, Split) as `LayerZones`: which layers play, on which keys, with which voices. |
 | `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |
 
 `prophet_08` contains only `midi/`. It is not an instrument: it decodes a
@@ -132,7 +133,8 @@ instrument is a second crate written by hand:
    - `RenderBlock`: `NotePlayer::render` renders a layer one frame at a time,
      `voice::phases` on several threads.
 
-   Write its own layer, around a `NotePlayer`, and its own engine.
+   Write its own layer, around a `NotePlayer`, and its own engine. `LayerZones`
+   says which layers play, on which keys and with which voices.
 5. Add its MIDI mapping, and a variant in a program module if hosts should
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and
