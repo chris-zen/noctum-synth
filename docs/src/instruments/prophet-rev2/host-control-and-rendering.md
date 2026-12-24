@@ -50,16 +50,19 @@ so it remains `no_std` and independent of a platform timer.
 ## Parameter values
 
 `ParamId` is a compact host address space. Its metadata lives in the
-`rev2::param_spec` module so hosts don't have to restate it:
+`rev2::PARAMS` table so hosts don't have to restate it. The table's types are
+shared by all instruments (`synth_core::param`):
 
 - `ParamId::ALL` lists every parameter in declaration order.
 - `ParamId::spec()` returns a `ParamSpec` with:
-  - a stable snake_case `key` such as `filter_cutoff`;
-  - the panel `group`;
+  - its number, a `ParamIndex`, and a stable snake_case `key` such as
+    `filter_cutoff`;
+  - a `label` for people, and the key of its panel `group`;
   - the value range and unit (`ParamKind::Continuous`);
   - for toggles and choices, the choice labels in index order (`ParamKind::Choice`);
   - a one-line description.
-- `ParamId::from_key()` resolves a key.
+- `ParamId::from_key()` resolves a key, and `ParamId::from_index()` a number.
+  Store keys, not numbers: numbers can change between versions.
 - `ParamId::default_value()` reads the value from `LayerPatch::default()`.
 - `ParamSpec::clamp()` normalizes an incoming value to the range, snapping
   toggles and choices to whole values.

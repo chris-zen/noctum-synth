@@ -55,7 +55,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 
 | File | Contents |
 | --- | --- |
-| `param_id.rs`, `param_spec.rs` | The parameter list: `ParamId` and each parameter's key, range, unit and description. |
+| `param_id.rs`, `param_spec.rs` | The parameter list: `ParamId`, its number as the shared `ParamIndex`, and `PARAMS`, the shared `ParamTable` with each parameter's key, range, unit and description. |
 | `patch.rs`, `program.rs` | `LayerPatch` (one layer's sound) and `Patch` (two layers, mode, split point); modulation sources, destinations and matrix. |
 | `patch_storage.rs` | Compact, versioned patch record for non-volatile program storage. |
 | `units.rs` | Conversions between Prophet panel values and engine units (cutoff, envelope times), and SysEx packing. |
@@ -120,8 +120,10 @@ instrument is a second crate written by hand:
 1. Create `synth-<front_panel_name>/`, add it to the workspace `members`, and
    depend on `synth-core` with `default-features = false`. Forward the build
    shape features you want hosts to choose, as `synth-prophet` does.
-2. Define its parameter list, patch and control messages. Nothing is shared
-   here: `ParamId`, `LayerPatch` and `ControlMessage` are the Rev2's.
+2. Define its parameter list, patch and control messages. Describe the
+   parameters in a `synth_core::param::ParamTable`, numbered from 0 without
+   gaps. The rest is not shared: `ParamId`, `LayerPatch` and `ControlMessage`
+   are the Rev2's.
 3. Build its voice from `dsp` and the shared `voice` types. The Rev2's
    `VoiceDriver` and its wrappers can serve as a pattern but cannot be reused
    as they are.

@@ -1,19 +1,19 @@
-//! Host-facing metadata for every [`ParamId`].
+//! The Rev2's parameter table: every [`ParamId`] described for hosts.
 //!
-//! [`ParamId`] is a compact address space. Hosts that describe parameters to a
-//! person or an agent (labels, ranges, units, choice lists) read them here, so
-//! every host agrees on the value each [`ControlMessage::SetParam`] carries.
+//! Hosts that describe parameters to a person or an agent (labels, ranges,
+//! units, choice lists) read them here, so every host agrees on the value each
+//! [`ControlMessage::SetParam`] carries. The types are shared by all
+//! instruments: see [`synth_core::param`].
 //!
-//! Values use the same units as [`LayerPatch::set_param`]: real units for
-//! times and frequencies, `0.0`/`1.0` for toggles, and the choice index for
-//! enumerations. Defaults are not stored in the table; [`ParamId::default_value`]
-//! reads them from [`LayerPatch::default`] so they cannot drift.
+//! Defaults are not stored in the table; [`ParamId::default_value`] reads them
+//! from [`LayerPatch::default`] so they cannot drift.
 //!
 //! [`ControlMessage::SetParam`]: crate::rev2::ControlMessage::SetParam
 
 use synth_core::{
     ClockDivision, KeyMode,
     dsp::{MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ, envelope::MIN_TIME_SECONDS},
+    param::{ParamKind, ParamSpec, ParamTable, ParamUnit},
 };
 
 use crate::rev2::{
@@ -37,124 +37,9 @@ const SHAPE_MOD_MAX: f32 = 0.99;
 /// Delay stage maximum shared by all three envelopes.
 const ENVELOPE_DELAY_MAX_SECONDS: f32 = 5.0;
 
-/// Metadata for one [`ParamId`].
-#[derive(Debug, Clone, Copy)]
-pub struct ParamSpec {
-    pub id: ParamId,
-    /// Stable snake_case identifier for text protocols, e.g. `filter_cutoff`.
-    pub key: &'static str,
-    pub group: ParamGroup,
-    pub kind: ParamKind,
-    pub min: f32,
-    pub max: f32,
-    /// One-sentence description in sound-designer language.
-    pub description: &'static str,
-    /// True for aliases and no-op ids that hosts should not list.
-    pub hidden: bool,
-}
-
-impl ParamSpec {
-    /// Clamps `value` into range; toggles become `0.0`/`1.0` and choices a whole index.
-    pub fn clamp(&self, value: f32) -> f32 {
-        match self.kind {
-            ParamKind::Continuous(_) => value.clamp(self.min, self.max),
-            ParamKind::Toggle => {
-                if value >= 0.5 {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            ParamKind::Choice { .. } => round_half_up(value.clamp(self.min, self.max)),
-        }
-    }
-
-    /// Limits `value` to `min..=max` without snapping toggles or choices.
-    ///
-    /// This is the check [`LayerPatch::set_param`] applies to everything it
-    /// stores; [`Self::clamp`] additionally normalises toggles and choices for
-    /// hosts that display the result. NaN is returned unchanged: callers
-    /// decide what an absent value means.
-    pub fn bound(&self, value: f32) -> f32 {
-        value.clamp(self.min, self.max)
-    }
-
-    /// Label of choice `index`, or `None` for non-choice parameters and bad indices.
-    pub fn choice_label(&self, index: usize) -> Option<&'static str> {
-        match self.kind {
-            ParamKind::Choice { count, label } if index < count => Some(label(index)),
-            _ => None,
-        }
-    }
-
-    /// Index of the choice whose label matches `text`, ignoring ASCII case.
-    pub fn choice_index(&self, text: &str) -> Option<usize> {
-        match self.kind {
-            ParamKind::Choice { count, label } => {
-                (0..count).find(|&index| label(index).eq_ignore_ascii_case(text))
-            }
-            _ => None,
-        }
-    }
-
-    pub const fn choice_count(&self) -> usize {
-        match self.kind {
-            ParamKind::Choice { count, .. } => count,
-            _ => 0,
-        }
-    }
-}
-
-/// How a parameter value is interpreted.
-#[derive(Debug, Clone, Copy)]
-pub enum ParamKind {
-    /// Any value in `min..=max`, measured in the given unit.
-    Continuous(ParamUnit),
-    /// Off (`0.0`) or on (`1.0`).
-    Toggle,
-    /// One of `count` choices addressed by index `0..count`.
-    Choice {
-        count: usize,
-        label: fn(usize) -> &'static str,
-    },
-}
-
-/// Unit of a [`ParamKind::Continuous`] value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParamUnit {
-    /// Unipolar amount, `0.0..=1.0` unless the range says otherwise.
-    Amount,
-    /// Bipolar amount, `-1.0..=1.0`.
-    Bipolar,
-    Hz,
-    Seconds,
-    Cents,
-    Semitones,
-    /// Oscillator note index (one step per semitone).
-    NoteIndex,
-    Bpm,
-    /// Keyboard-tracking multiplier, `1.0` = unity.
-    Multiplier,
-}
-
-impl ParamUnit {
-    pub const fn symbol(self) -> &'static str {
-        match self {
-            Self::Amount | Self::Bipolar => "",
-            Self::Hz => "Hz",
-            Self::Seconds => "s",
-            Self::Cents => "cents",
-            Self::Semitones => "semitones",
-            Self::NoteIndex => "note",
-            Self::Bpm => "BPM",
-            Self::Multiplier => "x",
-        }
-    }
-}
-
 /// Front-panel section a parameter belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ParamGroup {
+#[derive(Clone, Copy)]
+enum ParamGroup {
     Oscillator1,
     Oscillator2,
     Mixer,
@@ -175,7 +60,7 @@ pub enum ParamGroup {
 }
 
 impl ParamGroup {
-    pub const fn key(self) -> &'static str {
+    const fn key(self) -> &'static str {
         match self {
             Self::Oscillator1 => "oscillator_1",
             Self::Oscillator2 => "oscillator_2",
@@ -198,17 +83,12 @@ impl ParamGroup {
     }
 }
 
+/// Every parameter, at the position of its [`ParamId::index`].
+pub static PARAMS: ParamTable = ParamTable::new(&SPECS);
+
 /// Metadata for `id`.
 pub fn spec(id: ParamId) -> &'static ParamSpec {
     &SPECS[id.index()]
-}
-
-/// Looks up a parameter by its [`ParamSpec::key`], ignoring ASCII case.
-pub fn from_key(key: &str) -> Option<ParamId> {
-    SPECS
-        .iter()
-        .find(|spec| spec.key.eq_ignore_ascii_case(key))
-        .map(|spec| spec.id)
 }
 
 /// Value `id` has in [`LayerPatch::default`].
@@ -222,15 +102,6 @@ pub fn default_value(id: ParamId) -> f32 {
     found
 }
 
-fn round_half_up(value: f32) -> f32 {
-    let floor = value as i32 as f32;
-    if value - floor >= 0.5 {
-        floor + 1.0
-    } else {
-        floor
-    }
-}
-
 const fn continuous(
     id: ParamId,
     key: &'static str,
@@ -241,9 +112,10 @@ const fn continuous(
     description: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        id,
+        index: id.param_index(),
         key,
-        group,
+        label: id.name(),
+        group: group.key(),
         kind: ParamKind::Continuous(unit),
         min,
         max,
@@ -312,9 +184,10 @@ const fn toggle(
     description: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        id,
+        index: id.param_index(),
         key,
-        group,
+        label: id.name(),
+        group: group.key(),
         kind: ParamKind::Toggle,
         min: 0.0,
         max: 1.0,
@@ -332,9 +205,10 @@ const fn choice(
     description: &'static str,
 ) -> ParamSpec {
     ParamSpec {
-        id,
+        index: id.param_index(),
         key,
-        group,
+        label: id.name(),
+        group: group.key(),
         kind: ParamKind::Choice { count, label },
         min: 0.0,
         max: (count - 1) as f32,
@@ -588,21 +462,25 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::ArpMode;
+    use synth_core::{
+        ArpMode,
+        param::{ParamIndex, ParamKind},
+    };
 
     use crate::rev2::{
         ArpParam, FilterParam, GlobalParam, LayerPatch, ParamId,
-        param_spec::{ParamKind, default_value, from_key, spec},
+        param_spec::{default_value, spec},
     };
 
-    use super::SPECS;
+    use super::{PARAM_COUNT, PARAMS, SPECS};
 
     #[test]
-    fn table_order_matches_param_id_discriminants() {
-        for (index, id) in ParamId::ALL.iter().copied().enumerate() {
-            assert_eq!(id.index(), index, "{id:?} is out of declaration order");
-            assert_eq!(SPECS[index].id, id, "spec row {index} is not {id:?}");
+    fn indices_name_the_same_parameter_here_and_in_param_id() {
+        for (spec, id) in PARAMS.specs().iter().zip(ParamId::ALL) {
+            assert_eq!(ParamId::from_index(spec.index), Some(id));
+            assert_eq!(ParamIndex::from(id), spec.index);
         }
+        assert_eq!(ParamId::from_index(ParamIndex(PARAM_COUNT as u16)), None);
     }
 
     #[test]
@@ -620,13 +498,13 @@ mod tests {
                 "duplicate key {}",
                 row.key
             );
-            assert_eq!(from_key(row.key), Some(row.id));
+            assert_eq!(ParamId::from_key(row.key), ParamId::from_index(row.index));
         }
         assert_eq!(
-            from_key("FILTER_CUTOFF"),
+            ParamId::from_key("FILTER_CUTOFF"),
             Some(ParamId::Filter(FilterParam::Cutoff))
         );
-        assert_eq!(from_key("no_such_param"), None);
+        assert_eq!(ParamId::from_key("no_such_param"), None);
     }
 
     #[test]

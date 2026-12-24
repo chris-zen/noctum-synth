@@ -26,6 +26,7 @@
 //! - [`tempo`]: clock divisions and the default tempo
 //! - [`voice`]: voice-block layout and per-lane note state
 //! - [`midi`]: MIDI clock follower
+//! - [`param`]: how an instrument numbers and describes its parameters
 //! - [`rate_adapter`]: full-rate or reduced-rate (1/2, 2/3, 3/4) rendering
 //! - [`control_clock`], [`profiling`]: control-rate clock and render context
 //! - [`jobs`]: the slices of independent jobs an engine hands to a runner,
@@ -67,6 +68,7 @@ pub mod fixed_index_list;
 pub mod jobs;
 pub mod math;
 pub mod midi;
+pub mod param;
 pub mod pressed_keys;
 pub mod profiling;
 pub mod rate_adapter;

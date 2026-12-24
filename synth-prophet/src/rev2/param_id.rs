@@ -5,8 +5,10 @@
 //! parameters of the sound source belong to the source engine: see
 //! [`SourceParam`].
 
+use synth_core::param::{ParamIndex, ParamSpec};
+
 use crate::rev2::{
-    param_spec::{self, PARAM_COUNT, ParamSpec},
+    param_spec::{self, PARAM_COUNT, PARAMS},
     voice::{OscParam, OscSlot, Rev2Param, SourceParam},
 };
 
@@ -31,6 +33,12 @@ pub enum ParamId {
     Arp(ArpParam),
     Sequencer(SequencerParam),
     Global(GlobalParam),
+}
+
+impl From<ParamId> for ParamIndex {
+    fn from(id: ParamId) -> Self {
+        id.param_index()
+    }
 }
 
 impl ParamId {
@@ -337,6 +345,16 @@ impl ParamId {
         }
     }
 
+    /// This parameter's number for hosts that do not know the Rev2.
+    pub const fn param_index(self) -> ParamIndex {
+        ParamIndex(self.index() as u16)
+    }
+
+    /// The parameter `index` stands for, or `None` when there is none.
+    pub fn from_index(index: ParamIndex) -> Option<Self> {
+        Self::ALL.get(index.position()).copied()
+    }
+
     /// Host-facing metadata: key, range, unit, choices, and description.
     pub fn spec(self) -> &'static ParamSpec {
         param_spec::spec(self)
@@ -344,7 +362,7 @@ impl ParamId {
 
     /// Looks up a parameter by its [`ParamSpec::key`], ignoring ASCII case.
     pub fn from_key(key: &str) -> Option<Self> {
-        param_spec::from_key(key)
+        Self::from_index(PARAMS.from_key(key)?.index)
     }
 
     /// Value this parameter has in [`crate::rev2::LayerPatch::default`].

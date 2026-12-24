@@ -19,7 +19,7 @@ instrument would be another crate next to this one (see
 
 | File | Contents |
 |------|----------|
-| [`param_id.rs`](src/rev2/param_id.rs), [`param_spec.rs`](src/rev2/param_spec.rs) | Parameter list and registry: key, group, range, unit or choices, description |
+| [`param_id.rs`](src/rev2/param_id.rs), [`param_spec.rs`](src/rev2/param_spec.rs) | Parameter list and registry (a `synth_core::param::ParamTable`): number, key, label, group, range, unit or choices, description |
 | [`patch.rs`](src/rev2/patch.rs), [`program.rs`](src/rev2/program.rs) | `LayerPatch`, the two-layer `Patch`, modulation sources, destinations and matrix |
 | [`patch_storage.rs`](src/rev2/patch_storage.rs) | Compact, versioned patch records for non-volatile storage |
 | [`units.rs`](src/rev2/units.rs) | Prophet unit conversions (cutoff, envelope times) and SysEx packing |

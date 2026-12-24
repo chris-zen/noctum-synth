@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use synth_desktop_core::mcp::round_sig;
 use synth_prophet::rev2::{
     DedicatedModSource, LayerPatch, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModRoute,
-    ModSource, ParamGroup, ParamId, ParamKind, ParamSpec,
+    ModSource, PARAMS, ParamId, ParamKind, ParamSpec,
 };
 
 /// A parameter value parsed from a tool call.
@@ -87,7 +87,7 @@ pub fn display_value(spec: &ParamSpec, value: f32) -> Value {
 }
 
 /// Every visible parameter of `layer`, keyed by parameter key, optionally limited to groups.
-pub fn layer_params(layer: &LayerPatch, groups: Option<&[ParamGroup]>) -> Map<String, Value> {
+pub fn layer_params(layer: &LayerPatch, groups: Option<&[&'static str]>) -> Map<String, Value> {
     let mut values = Map::new();
     layer.for_each_param(|id, value| {
         let spec = id.spec();
@@ -177,8 +177,8 @@ pub fn parse_mod_destination(text: &str) -> Result<ModDestination, String> {
 }
 
 /// Parameter catalogue for `describe_synth`, optionally limited to some groups.
-pub fn catalogue(groups: Option<&[ParamGroup]>) -> Value {
-    let mut by_group: Vec<(ParamGroup, Vec<Value>)> = Vec::new();
+pub fn catalogue(groups: Option<&[&'static str]>) -> Value {
+    let mut by_group: Vec<(&'static str, Vec<Value>)> = Vec::new();
     for id in ParamId::ALL {
         let spec = id.spec();
         if spec.hidden || groups.is_some_and(|groups| !groups.contains(&spec.group)) {
@@ -193,47 +193,35 @@ pub fn catalogue(groups: Option<&[ParamGroup]>) -> Value {
     Value::Object(
         by_group
             .into_iter()
-            .map(|(group, entries)| (group.key().to_owned(), Value::Array(entries)))
+            .map(|(group, entries)| (group.to_owned(), Value::Array(entries)))
             .collect(),
     )
 }
 
 /// Parses group keys such as `filter` or `lfo_1`.
-pub fn parse_groups(keys: &[String]) -> Result<Vec<ParamGroup>, String> {
+pub fn parse_groups(keys: &[String]) -> Result<Vec<&'static str>, String> {
+    let groups = all_groups();
     keys.iter()
         .map(|key| {
-            ALL_GROUPS
-                .into_iter()
-                .find(|group| normalize(group.key()) == normalize(key))
-                .ok_or_else(|| {
-                    format!(
-                        "Unknown group {key:?}; options are {}",
-                        ALL_GROUPS.map(ParamGroup::key).join(", ")
-                    )
-                })
+            groups
+                .iter()
+                .copied()
+                .find(|group| normalize(group) == normalize(key))
+                .ok_or_else(|| format!("Unknown group {key:?}; options are {}", groups.join(", ")))
         })
         .collect()
 }
 
-pub const ALL_GROUPS: [ParamGroup; 17] = [
-    ParamGroup::Oscillator1,
-    ParamGroup::Oscillator2,
-    ParamGroup::Mixer,
-    ParamGroup::Voicing,
-    ParamGroup::Filter,
-    ParamGroup::FilterEnvelope,
-    ParamGroup::Amplifier,
-    ParamGroup::AmpEnvelope,
-    ParamGroup::AuxEnvelope,
-    ParamGroup::Lfo1,
-    ParamGroup::Lfo2,
-    ParamGroup::Lfo3,
-    ParamGroup::Lfo4,
-    ParamGroup::Effects,
-    ParamGroup::Clock,
-    ParamGroup::Arpeggiator,
-    ParamGroup::Sequencer,
-];
+/// The group keys in panel order.
+fn all_groups() -> Vec<&'static str> {
+    let mut groups: Vec<&'static str> = Vec::new();
+    for spec in PARAMS.specs() {
+        if !groups.contains(&spec.group) {
+            groups.push(spec.group);
+        }
+    }
+    groups
+}
 
 /// Lowercase alphanumerics only, so `Osc 1 Freq`, `osc1_freq`, and `OSC1FREQ` match.
 pub fn normalize(text: &str) -> String {
@@ -331,7 +319,7 @@ mod tests {
 
     use synth_prophet::rev2::{
         ArpParam, DedicatedModSource, FilterParam, LayerPatch, ModDestination, ModRoute, ModSource,
-        ParamGroup, ParamId,
+        ParamId,
     };
 
     use crate::mcp::params::{
@@ -468,7 +456,7 @@ mod tests {
     #[test]
     fn groups_filter_params_and_catalogue() {
         let groups = parse_groups(&["filter".into(), "LFO 1".into()]).unwrap();
-        assert_eq!(groups, [ParamGroup::Filter, ParamGroup::Lfo1]);
+        assert_eq!(groups, ["filter", "lfo_1"]);
         let values = layer_params(&LayerPatch::default(), Some(&groups));
         assert!(values.contains_key("filter_cutoff") && values.contains_key("lfo1_rate"));
         assert!(!values.contains_key("osc1_level"));

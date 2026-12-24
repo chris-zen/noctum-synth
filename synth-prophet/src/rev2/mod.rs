@@ -58,7 +58,11 @@ pub mod units;
 pub mod voice;
 
 pub use control::{ControlMessage, ModulationParam};
-pub use synth_core::{dsp::effects::ReverbAlgorithm, voice::VoiceRegion};
+pub use synth_core::{
+    dsp::effects::ReverbAlgorithm,
+    param::{ParamIndex, ParamKind, ParamSpec, ParamTable, ParamUnit},
+    voice::VoiceRegion,
+};
 
 pub use effects::{
     EffectModulation, EffectParams, EffectType, Effects, EffectsState, EffectsWithMemory,
@@ -75,7 +79,7 @@ pub use param_id::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
     LfoParam, LfoSlot, ParamId, SequencerParam, VoiceParam,
 };
-pub use param_spec::{PARAM_COUNT, ParamGroup, ParamKind, ParamSpec, ParamUnit};
+pub use param_spec::{PARAM_COUNT, PARAMS};
 pub use patch::{
     AmplifierParams, AuxEnvelopeParams, ChordMemory, DedicatedModSlot, DedicatedModSource,
     FilterParams, GlideMode, LFO_COUNT, LayerPatch, LfoParams, LfoSyncDivision,

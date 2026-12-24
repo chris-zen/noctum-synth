@@ -125,7 +125,7 @@ pub fn handle(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String> {
 fn get_patch(
     ctx: &McpContext<'_>,
     layer: Option<LayerChoice>,
-    groups: Option<&[synth_prophet::rev2::ParamGroup]>,
+    groups: Option<&[&'static str]>,
 ) -> Value {
     let layers = match layer {
         Some(choice) => vec![choice.resolve(*ctx.edit_layer)],

@@ -15,8 +15,8 @@ use synth_core::{
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
 };
 use synth_prophet::rev2::{
-    LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamGroup, ParamId, Patch,
-    ReverbAlgorithm, SourceEngineKind,
+    LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Patch, ReverbAlgorithm,
+    SourceEngineKind,
 };
 
 use crate::{mcp::sequence::SequenceEdit, render_threads::RenderThreads};
@@ -105,7 +105,7 @@ pub enum PatchSource {
 pub enum McpOp {
     GetPatch {
         layer: Option<LayerChoice>,
-        groups: Option<Vec<ParamGroup>>,
+        groups: Option<Vec<&'static str>>,
     },
     SetParams {
         layer: LayerChoice,

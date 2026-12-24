@@ -17,6 +17,7 @@ call them *generic*. For how the crates fit together see the
 | `tempo` | Clock divisions and the default tempo | nothing |
 | `step_clock` | Step clock for the arpeggiator and sequencers, from tempo or MIDI clock pulses | `tempo` |
 | `voice` | `VOICES_PER_BLOCK`, `VoicesVecF32`, per-voice note, gate and fade state, `VoiceAllocator` over any block that implements `VoiceLanes`, unison stacks on it over blocks that also implement `UnisonLanes`, `VoicePool` and its `VoiceRegion`s over any block that implements `PoolBlock`, `NotePlayer`, which plays a layer's keys, arpeggiator and sequencer notes on its region (key priority, glide, pedal, unison), `LayerZones`, which gives each layer its keys and voices, and the two ways to render blocks that implement `RenderBlock`: `render_blocks` for one frame, `voice::phases` for many frames on several threads | `math`, `dsp`, `fixed_index_list`, `pressed_keys`, `control_clock`, `jobs`, `profiling` |
+| `param` | How an instrument numbers and describes its parameters: `ParamIndex`, `ParamSpec` (key, label, group, unit or choices, range) and `ParamTable` with lookups by number and by key | nothing |
 | `midi::clock` | MIDI clock follower and clock modes | nothing |
 | `control_clock`, `profiling` | Control-rate divisor, `RenderContext`, stage profiling hooks | nothing |
 | `tuning`, `fixed_index_list`, `rate_adapter` | Note-to-Hz, a fixed-capacity index list, half-rate rendering | `math`, `dsp` |
