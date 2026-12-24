@@ -80,11 +80,22 @@ tracks 1 and 3 respectively.
 
 | Mode | Key reset | Envelope gate | Advance |
 |---|---|---|---|
-| Normal | Yes | Half step | Clock while a key is held |
+| Normal | Every key | Half step | Clock while a key is held |
 | No Reset | No | Half step | Clock while a key is held |
-| No Gate | Yes | Continuous held envelope | Clock while a key is held |
+| No Gate | Every key | Continuous held envelope | Clock while a key is held |
 | No Gate / No Reset | No | Continuous held envelope | Clock while a key is held |
-| Key Step | Yes | Per note | Each Note On |
+| Key Step | No | Per note | One step per Note On |
+
+Key reset takes all four tracks back to step 1 on each new key, whether or not
+other keys are held. In Key Step a key plays the next step even after every key
+was released. Changing program rewinds the sequence in every mode.
+
+While the arpeggiator is on, the four modes that follow the clock are disabled:
+their tracks modulate nothing and do not gate the envelopes. Key Step runs, and
+each arpeggiator note plays the next step, a rest on track 1 silencing that
+note. The Rev2 manual only says that the arpeggiator disables the sequencer. Key
+Step is inferred from the factory programs: all 26 layers that use both are in
+that mode.
 
 The four track outputs are also available as modulation sources Seq1–Seq4.
 Direct oscillator-frequency destinations use exactly half a semitone per raw

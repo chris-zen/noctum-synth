@@ -95,6 +95,7 @@ pub(crate) struct GatedSequencer {
     playback: GatedPlaybackData,
     gated_mode: GatedSequencerMode,
     selected: bool,
+    arpeggiated: bool,
     clock: StepClock,
     positions: [u8; 4],
     length: u8,
@@ -115,6 +116,7 @@ impl GatedSequencer {
             playback: GatedPlaybackData::compile(&GatedSequence::default()),
             gated_mode: GatedSequencerMode::default(),
             selected: false,
+            arpeggiated: false,
             clock: StepClock::new(sample_rate),
             positions: [0; 4],
             length: GATED_STEP_COUNT as u8,
@@ -139,6 +141,25 @@ impl GatedSequencer {
         self.snap_unslewed_outputs();
         if !self.selected {
             self.deactivate();
+        }
+    }
+
+    /// Tells the sequencer whether the arpeggiator plays the keys, and returns
+    /// what it was told before. The arpeggiator disables the modes that follow
+    /// the clock; in Key Step each of its notes counts as a key press.
+    pub(crate) fn set_arpeggiated(&mut self, arpeggiated: bool) -> bool {
+        core::mem::replace(&mut self.arpeggiated, arpeggiated)
+    }
+
+    fn is_disabled_by_arp(&self) -> bool {
+        self.arpeggiated && self.gated_mode != GatedSequencerMode::KeyStep
+    }
+
+    /// Runs again on the held keys when the arpeggiator gives them back. Key
+    /// Step waits for the next key instead.
+    pub(crate) fn resume(&mut self) {
+        if self.gated_mode != GatedSequencerMode::KeyStep {
+            let _ = self.note_on(true);
         }
     }
 
@@ -192,13 +213,17 @@ impl GatedSequencer {
         self.clock.midi_tick();
     }
 
+    /// Takes a key press. Normal and No Gate restart at step 1 on every key,
+    /// Key Step plays its next step, and the No Reset modes only start the
+    /// clock with the first held key.
     pub(crate) fn note_on(&mut self, first_held_note: bool) -> Option<GatedEvent> {
-        if !self.selected {
+        if !self.selected || self.is_disabled_by_arp() {
             return None;
         }
         self.triggered = true;
         let mode = self.gated_mode;
-        if first_held_note && mode.resets_on_key() {
+        let restarts = mode.resets_on_key();
+        if restarts {
             self.positions = [0; 4];
             self.clock.reset();
         }
@@ -207,7 +232,7 @@ impl GatedSequencer {
             self.gate_high = gate;
             Some(GatedEvent::Boundary { gate })
         } else {
-            if first_held_note {
+            if restarts || first_held_note {
                 self.clock.trigger_immediate();
             }
             None
@@ -243,28 +268,35 @@ impl GatedSequencer {
         }
     }
 
-    pub(crate) const fn outputs(&self) -> [f32; 4] {
+    pub(crate) fn outputs(&self) -> [f32; 4] {
+        if self.is_disabled_by_arp() {
+            return [0.0; 4];
+        }
         self.outputs
     }
 
-    pub(crate) const fn last_step(&self) -> Option<u8> {
-        self.last_steps[0]
+    pub(crate) fn last_step(&self) -> Option<u8> {
+        self.last_steps()[0]
     }
 
     /// Each track's own step: a Reset makes one loop sooner than the others.
-    pub(crate) const fn last_steps(&self) -> [Option<u8>; 4] {
+    pub(crate) fn last_steps(&self) -> [Option<u8>; 4] {
+        if self.is_disabled_by_arp() {
+            return [None; 4];
+        }
         self.last_steps
     }
 
-    pub(crate) const fn envelope_gating(&self) -> bool {
+    pub(crate) fn envelope_gating(&self) -> bool {
         self.gated_mode.gates_envelopes()
+            && !self.is_disabled_by_arp()
             && self.triggered
             && self.selected
             && self.playback.steps[0][0] != GATED_RESET
     }
 
-    pub(crate) const fn is_active(&self, held_note: bool) -> bool {
-        self.selected && self.triggered && held_note
+    pub(crate) fn is_active(&self, held_note: bool) -> bool {
+        self.selected && self.triggered && held_note && !self.is_disabled_by_arp()
     }
 
     #[audio_rate]
@@ -602,6 +634,74 @@ mod tests {
         }
         assert!((normal.outputs()[0] - 0.2).abs() < 1.0e-6);
         assert!((no_reset.outputs()[0] - 0.4).abs() < 1.0e-6);
+    }
+
+    /// The steps track 1 plays for three keys pressed 75 frames (one and a half
+    /// steps) apart. With `overlapping`, earlier keys stay held; otherwise each is released
+    /// just before the next.
+    fn steps_after_keys(mode: GatedSequencerMode, overlapping: bool) -> [Option<u8>; 3] {
+        let mut patch = LayerSequence {
+            sequencer_type: SequencerType::Gated,
+            gated_mode: mode,
+            ..Default::default()
+        };
+        patch.gated.tracks[0].steps = [GatedStep::Value(10); GATED_STEP_COUNT];
+        let mut engine = GatedSequencer::new(100.0);
+        engine.apply_sequence(&patch);
+        engine.set_tempo_bpm(120.0);
+        engine.set_clock_division(ClockDivision::Quarter);
+        core::array::from_fn(|key| {
+            if key > 0 && !overlapping {
+                engine.note_off_all();
+            }
+            engine.note_on(key == 0 || !overlapping);
+            engine.advance(true);
+            let step = engine.last_step();
+            for _ in 1..75 {
+                engine.advance(true);
+            }
+            step
+        })
+    }
+
+    #[test]
+    fn separate_keys_follow_the_mode() {
+        for (mode, steps) in [
+            (GatedSequencerMode::Normal, [0, 0, 0]),
+            (GatedSequencerMode::NoGate, [0, 0, 0]),
+            (GatedSequencerMode::NoReset, [0, 2, 4]),
+            (GatedSequencerMode::NoGateNoReset, [0, 2, 4]),
+            (GatedSequencerMode::KeyStep, [0, 1, 2]),
+        ] {
+            assert_eq!(steps_after_keys(mode, false), steps.map(Some), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn overlapping_keys_follow_the_mode() {
+        for (mode, steps) in [
+            (GatedSequencerMode::Normal, [0, 0, 0]),
+            (GatedSequencerMode::NoGate, [0, 0, 0]),
+            // The clock runs on, so keys land inside steps 2 and 4.
+            (GatedSequencerMode::NoReset, [0, 1, 3]),
+            (GatedSequencerMode::NoGateNoReset, [0, 1, 3]),
+            (GatedSequencerMode::KeyStep, [0, 1, 2]),
+        ] {
+            assert_eq!(steps_after_keys(mode, true), steps.map(Some), "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn a_rewind_takes_key_step_back_to_the_first_step() {
+        let mut patch = sequence();
+        patch.gated_mode = GatedSequencerMode::KeyStep;
+        let mut engine = GatedSequencer::new(100.0);
+        engine.apply_sequence(&patch);
+        engine.note_on(true);
+        engine.note_off_all();
+        engine.rewind();
+        engine.note_on(true);
+        assert_eq!(engine.last_step(), Some(0));
     }
 
     #[test]

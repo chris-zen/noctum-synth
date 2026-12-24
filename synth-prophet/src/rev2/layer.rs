@@ -153,7 +153,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.arp.set_params(&patch.arp);
         self.arp.set_clock_division(patch.clock_divide);
         self.gated.apply_sequence(&patch.sequence);
-        self.performance.sequence = self.gated.outputs();
+        self.hand_keys_to_gated_or_arp();
         self.gated.set_tempo_bpm(patch.bpm);
         self.gated.set_clock_division(patch.clock_divide);
         self.poly.set_tempo_bpm(patch.bpm);
@@ -317,6 +317,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     pub(crate) fn restore_note_on(&mut self, pool: &mut VoicePool<PACKS>, note: u8, velocity: f32) {
         let first_held_note = self.player.keys().is_empty();
         self.handle_note_on_voice(pool, note, velocity);
+        if self.arp_takes_keys() {
+            // Its notes step the gated sequencer, not the keys.
+            return;
+        }
         if let Some(event) = self.gated.note_on(first_held_note) {
             self.handle_gated_event(pool, event, false);
         }
@@ -337,7 +341,8 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     fn handle_note_off(&mut self, pool: &mut VoicePool<PACKS>, note: u8) {
         self.recorder.note_off(note);
         self.handle_note_off_voice(pool, note);
-        if self.player.keys().is_empty() {
+        // The arpeggiator can hold notes after the last key.
+        if self.player.keys().is_empty() && !self.arp_takes_keys() {
             self.gated.note_off_all();
         }
     }
@@ -358,6 +363,21 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     /// gives them back to the player.
     fn arp_takes_keys(&self) -> bool {
         self.arp.params().enabled && !self.poly.is_active()
+    }
+
+    /// Tells the gated sequencer whether the arpeggiator is on, after either
+    /// changed.
+    fn hand_keys_to_gated_or_arp(&mut self) {
+        let arpeggiated = self.arp.params().enabled;
+        let was_arpeggiated = self.gated.set_arpeggiated(arpeggiated);
+        if was_arpeggiated && !arpeggiated {
+            if self.player.keys().is_empty() {
+                self.gated.note_off_all();
+            } else {
+                self.gated.resume();
+            }
+        }
+        self.performance.sequence = self.gated.outputs();
     }
 
     /// Gives the player the Rev2's glide and unison settings in its own terms.
@@ -451,6 +471,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                         self.arp.note_on(note, velocity);
                     }
                 }
+                self.hand_keys_to_gated_or_arp();
                 self.rebuild_sounding_notes(pool);
                 return;
             }
@@ -579,6 +600,9 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         let was_poly_active = self.poly.is_active();
         let was_gated_envelope = self.gated.envelope_gating();
         self.gated.apply_update(update);
+        if matches!(update, SequenceUpdate::GatedMode(_)) {
+            self.performance.sequence = self.gated.outputs();
+        }
         if let SequenceUpdate::Type(sequencer_type) = update {
             self.performance.sequence = self.gated.outputs();
             self.modulation
@@ -924,6 +948,10 @@ mod test_support {
             self.layer.performance.sequence
         }
 
+        pub(crate) fn gated_active_steps(&self) -> [Option<u8>; 4] {
+            self.layer.gated_active_steps()
+        }
+
         pub(crate) fn set_clock_division(&mut self, division: ClockDivision) {
             self.layer.set_clock_division(&mut self.pool, division);
         }
@@ -1121,6 +1149,169 @@ mod tests {
             velocity: 1.0,
         });
         assert!(find_gated_note(&voices, 60).is_none());
+    }
+
+    #[test]
+    fn key_step_advances_on_separate_and_overlapping_keys() {
+        for overlapping in [false, true] {
+            assert_eq!(
+                gated_outputs_after_keys(GatedSequencerMode::KeyStep, overlapping),
+                [0.2, 0.4, 0.6],
+                "overlapping: {overlapping}"
+            );
+        }
+    }
+
+    #[test]
+    fn normal_and_no_gate_restart_on_separate_and_overlapping_keys() {
+        for mode in [GatedSequencerMode::Normal, GatedSequencerMode::NoGate] {
+            for overlapping in [false, true] {
+                assert_eq!(
+                    gated_outputs_after_keys(mode, overlapping),
+                    [0.2; 3],
+                    "{mode:?}, overlapping: {overlapping}"
+                );
+            }
+        }
+    }
+
+    /// Track 1's output right after each of three keys, more than a step apart.
+    fn gated_outputs_after_keys(mode: GatedSequencerMode, overlapping: bool) -> [f32; 3] {
+        let mut patch = LayerPatch {
+            bpm: 120.0,
+            clock_divide: ClockDivision::Quarter,
+            ..LayerPatch::default()
+        };
+        patch.sequence.sequencer_type = SequencerType::Gated;
+        patch.sequence.gated_mode = mode;
+        for (step, value) in [25, 50, 75, 100].into_iter().enumerate() {
+            patch.sequence.gated.tracks[0].steps[step] = GatedStep::Value(value);
+        }
+        let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
+        voices.apply_patch(&patch);
+        [60, 62, 64].map(|note| {
+            voices.handle_control(ControlMessage::NoteOn {
+                note,
+                velocity: 1.0,
+            });
+            render_once(&mut voices);
+            let output = voices.sequence_outputs()[0];
+            process_frames(&mut voices, 60);
+            if !overlapping {
+                voices.handle_control(ControlMessage::NoteOff { note });
+            }
+            output
+        })
+    }
+
+    /// A gated sequence of 0.2, 0.4, 0.6 and 0.8 with the arpeggiator on.
+    fn arpeggiated_gated_layer(mode: GatedSequencerMode, first: GatedStep) -> TestLayerEngine {
+        let mut patch = LayerPatch {
+            bpm: 120.0,
+            clock_divide: ClockDivision::Quarter,
+            ..LayerPatch::default()
+        };
+        patch.arp.enabled = true;
+        patch.sequence.sequencer_type = SequencerType::Gated;
+        patch.sequence.gated_mode = mode;
+        for (step, value) in [25, 50, 75, 100].into_iter().enumerate() {
+            patch.sequence.gated.tracks[0].steps[step] = GatedStep::Value(value);
+        }
+        patch.sequence.gated.tracks[0].steps[0] = first;
+        let mut voices = TestLayerEngine::new(100.0);
+        voices.apply_patch(&patch);
+        voices
+    }
+
+    fn press(voices: &mut TestLayerEngine, note: u8) {
+        voices.handle_control(ControlMessage::NoteOn {
+            note,
+            velocity: 1.0,
+        });
+    }
+
+    fn set_arp(voices: &mut TestLayerEngine, param: ArpParam, on: bool) {
+        voices.handle_control(ControlMessage::SetParam {
+            target: LayerTarget::Edit,
+            param: ParamId::Arp(param),
+            value: f32::from(u8::from(on)),
+        });
+    }
+
+    #[test]
+    fn arpeggiator_disables_the_clocked_gated_modes() {
+        for mode in [
+            GatedSequencerMode::Normal,
+            GatedSequencerMode::NoReset,
+            GatedSequencerMode::NoGate,
+            GatedSequencerMode::NoGateNoReset,
+        ] {
+            let mut voices = arpeggiated_gated_layer(mode, GatedStep::Value(25));
+            press(&mut voices, 60);
+            press(&mut voices, 64);
+            for step in 0..4 {
+                render_once(&mut voices);
+                let note = [60, 64][step % 2];
+                assert!(find_gated_note(&voices, note).is_some(), "{mode:?}");
+                // The sequencer would close the gate half a step in.
+                process_frames(&mut voices, 40);
+                assert!(find_gated_note(&voices, note).is_some(), "{mode:?}");
+                assert_eq!(voices.sequence_outputs(), [0.0; 4], "{mode:?}");
+                assert_eq!(voices.gated_active_steps(), [None; 4], "{mode:?}");
+                process_frames(&mut voices, 9);
+            }
+        }
+    }
+
+    #[test]
+    fn arpeggiator_notes_advance_key_step_and_keys_do_not() {
+        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::KeyStep, GatedStep::Value(25));
+        press(&mut voices, 60);
+        press(&mut voices, 64);
+        press(&mut voices, 67);
+        for expected in [0.2, 0.4, 0.6, 0.8] {
+            render_once(&mut voices);
+            assert_eq!(voices.sequence_outputs()[0], expected);
+            process_frames(&mut voices, 49);
+        }
+    }
+
+    #[test]
+    fn key_step_follows_a_latched_arpeggio_after_the_keys() {
+        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::KeyStep, GatedStep::Value(25));
+        set_arp(&mut voices, ArpParam::Hold, true);
+        press(&mut voices, 60);
+        process_frames(&mut voices, 25);
+        voices.handle_control(ControlMessage::NoteOff { note: 60 });
+        assert_eq!(voices.gated_active_steps()[0], Some(0));
+        process_frames(&mut voices, 26);
+        assert_eq!(voices.sequence_outputs()[0], 0.4);
+        assert_eq!(voices.gated_active_steps()[0], Some(1));
+    }
+
+    #[test]
+    fn key_step_rest_silences_an_arpeggiator_note() {
+        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::KeyStep, GatedStep::Rest);
+        press(&mut voices, 60);
+        render_once(&mut voices);
+        assert!(find_gated_note(&voices, 60).is_none());
+        process_frames(&mut voices, 50);
+        assert!(find_gated_note(&voices, 60).is_some());
+    }
+
+    #[test]
+    fn switching_the_arpeggiator_hands_the_held_keys_to_the_sequencer_and_back() {
+        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::Normal, GatedStep::Value(25));
+        press(&mut voices, 60);
+        process_frames(&mut voices, 60);
+        assert_eq!(voices.sequence_outputs()[0], 0.0);
+        set_arp(&mut voices, ArpParam::Enabled, false);
+        render_once(&mut voices);
+        assert_eq!(voices.sequence_outputs()[0], 0.2);
+        process_frames(&mut voices, 50);
+        assert_eq!(voices.sequence_outputs()[0], 0.4);
+        set_arp(&mut voices, ArpParam::Enabled, true);
+        assert_eq!(voices.sequence_outputs()[0], 0.0);
     }
 
     #[test]

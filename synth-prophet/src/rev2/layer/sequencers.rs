@@ -19,9 +19,9 @@ use crate::rev2::{
     sequencer::{gated::GatedEvent, poly::PolyEvent},
 };
 
-/// The most events one layer raises in a frame: the gated sequencer and the
-/// arpeggiator, or the polyphonic sequencer alone.
-pub(crate) const EVENTS_PER_FRAME: usize = 2;
+/// The most events one layer raises in a frame: only one of the polyphonic
+/// sequencer, the gated sequencer and the arpeggiator raises them at a time.
+pub(crate) const EVENTS_PER_FRAME: usize = 1;
 
 /// What a layer's sequencers do at one frame. The plan records it; the
 /// conductor applies it to the pool at that frame.
@@ -50,7 +50,12 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
             return;
         }
-        let held_note = !self.player.keys().is_empty();
+        let arpeggiated = self.arp.params().enabled;
+        let held_note = if arpeggiated {
+            self.arp.current_note().is_some()
+        } else {
+            !self.player.keys().is_empty()
+        };
         if self.gated.is_active(held_note) {
             if let Some(event) = self.gated.advance(held_note)
                 && self.gated.envelope_gating()
@@ -59,23 +64,37 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             }
             self.performance.sequence = self.gated.outputs();
         }
-        if !self.arp.params().enabled {
+        if !arpeggiated {
             return;
         }
         let previous = self.arp.current_note();
         match self.arp.advance(1) {
             Some(ArpEvent::Release(_)) if previous.is_some() => {
+                self.gated.note_off_all();
                 emit(LayerEvent::Arp {
                     previous,
                     next: None,
                 });
             }
-            Some(ArpEvent::Step(note)) => emit(LayerEvent::Arp {
-                previous,
-                next: Some((note, self.arp.current_velocity())),
-            }),
+            Some(ArpEvent::Step(note)) => {
+                let rest = self.step_gated_with_arp();
+                emit(LayerEvent::Arp {
+                    previous,
+                    next: (!rest).then_some((note, self.arp.current_velocity())),
+                });
+            }
             _ => {}
         }
+    }
+
+    /// Plays the next gated step for an arpeggiator note, in Key Step only, and
+    /// returns whether the step is a rest that silences the note.
+    fn step_gated_with_arp(&mut self) -> bool {
+        let Some(event) = self.gated.note_on(false) else {
+            return false;
+        };
+        self.performance.sequence = self.gated.outputs();
+        event == GatedEvent::Boundary { gate: false } && self.gated.envelope_gating()
     }
 
     /// Applies a planned event, as the per-sample render does at its frame.

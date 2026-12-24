@@ -113,6 +113,10 @@ fn sequencer_cases(exec: Executor) {
         gated_case(GatedSequencerMode::NoReset, true, 2, exec),
     );
     golden.record(
+        "gated-key-step-with-arp",
+        gated_case(GatedSequencerMode::KeyStep, true, 2, exec),
+    );
+    golden.record(
         "gated-no-gate",
         gated_case(GatedSequencerMode::NoGate, false, 2, exec),
     );
