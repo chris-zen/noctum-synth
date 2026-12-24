@@ -53,6 +53,15 @@ impl LayerSetup {
         }))
     }
 
+    /// Whether every layer plays the same program layer, keys and voices in
+    /// both setups.
+    pub fn plays_like<const PACKS: usize, const LAYERS: usize>(self, other: Self) -> bool {
+        self.zones::<PACKS, LAYERS>() == other.zones::<PACKS, LAYERS>()
+            && (0..LAYERS).all(|index| {
+                self.program_layer::<LAYERS>(index) == other.program_layer::<LAYERS>(index)
+            })
+    }
+
     /// The program's layer that the engine's layer `index` plays.
     pub const fn program_layer<const LAYERS: usize>(self, index: usize) -> LayerId {
         if LAYERS == 1 {
@@ -117,6 +126,31 @@ mod tests {
             assert_eq!(zones.voices(0), VoiceRegion::all::<PACKS>());
             assert!((0..128).all(|note| zones.layers_for_note(note) == 1));
         }
+    }
+
+    #[test]
+    fn only_what_a_mode_uses_makes_setups_play_differently() {
+        use LayerId::{A, B};
+        use LayerMode::{Normal, Split, Stack};
+        let moved = |setup: LayerSetup| LayerSetup {
+            split_point: 48,
+            ..setup
+        };
+        for (mode, split_point_matters, selected_matters) in [
+            (Normal, false, true),
+            (Stack, false, false),
+            (Split, true, false),
+        ] {
+            let a = setup(mode, A);
+            let b = setup(mode, B);
+            assert!(a.plays_like::<PACKS, 2>(a));
+            assert_eq!(a.plays_like::<PACKS, 2>(moved(a)), !split_point_matters);
+            assert_eq!(a.plays_like::<PACKS, 2>(b), !selected_matters);
+            assert!(a.plays_like::<PACKS, 1>(moved(setup(Normal, A))));
+            assert!(!a.plays_like::<PACKS, 1>(b));
+        }
+        assert!(!setup(Normal, A).plays_like::<PACKS, 2>(setup(Stack, A)));
+        assert!(!setup(Stack, A).plays_like::<PACKS, 2>(setup(Split, A)));
     }
 
     fn setup(mode: LayerMode, selected: LayerId) -> LayerSetup {

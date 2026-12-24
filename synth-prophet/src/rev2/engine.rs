@@ -95,6 +95,9 @@ enum TransitionState {
 struct TopologyTransition {
     state: TransitionState,
     gain: f32,
+    /// A program waits for the silence to be loaded, so the fade must finish
+    /// even if the layers stay as they are.
+    loads_program: bool,
 }
 
 impl Default for TopologyTransition {
@@ -102,6 +105,7 @@ impl Default for TopologyTransition {
         Self {
             state: TransitionState::Idle,
             gain: 1.0,
+            loads_program: false,
         }
     }
 }
@@ -111,6 +115,11 @@ impl TopologyTransition {
         if !self.needs_apply() {
             self.state = TransitionState::FadeOut;
         }
+    }
+
+    fn request_program(&mut self) {
+        self.loads_program = true;
+        self.request();
     }
 
     fn cancel(&mut self) {
@@ -159,6 +168,7 @@ impl TopologyTransition {
     fn begin_fade_in(&mut self) {
         self.gain = 0.0;
         self.state = TransitionState::FadeIn;
+        self.loads_program = false;
     }
 }
 
@@ -177,7 +187,8 @@ pub struct SynthEngineWithMemory<Memory, const PACKS: usize, const LAYERS: usize
     layers: [LayerEngine<PACKS>; LAYERS],
     patch: Patch,
     edit_layer: LayerId,
-    /// The keyboard mode that plays, and the zones it gives the layers.
+    /// The keyboard mode the layers were last set up for, and the zones it
+    /// gives them. A request that plays like it leaves both as they are.
     applied: LayerSetup,
     zones: LayerZones<LAYERS>,
     transition: TopologyTransition,
@@ -601,12 +612,6 @@ where
             }
             ControlMessage::SetEditLayer(layer) => {
                 self.edit_layer = layer;
-                // In a fully rendered two-layer topology the edit selection is
-                // metadata only: changing it must not rebuild the voice pool or
-                // disturb either layer's running state.
-                if LAYERS > 1 && self.applied.mode != LayerMode::Normal {
-                    self.applied.selected = layer;
-                }
                 self.request_topology_change();
             }
             ControlMessage::SetFilterOversampling(oversampling) => {
@@ -694,32 +699,19 @@ where
                 self.drain_recorder_events(layer_id, index);
             }
         }
-        // A single-layer engine sends every note to the edit layer whatever
-        // the program's mode and split point say, as in
-        // `request_topology_change`.
-        let topology_unchanged = if LAYERS == 1 {
-            self.applied.selected == LayerId::A
-        } else {
-            next_patch.mode == self.applied.mode
-                && next_patch.split_point == self.applied.split_point
-                && (next_patch.mode != LayerMode::Normal || self.applied.selected == LayerId::A)
-        };
         self.patch = next_patch;
         self.edit_layer = LayerId::A;
-        if topology_unchanged && LAYERS > 1 && self.applied.mode != LayerMode::Normal {
-            self.applied.selected = LayerId::A;
-        }
         if !self.has_rendered_audio {
             self.commit_topology();
             self.transition = TopologyTransition::default();
             return;
         }
-        if topology_unchanged && self.transition.is_idle() {
+        if !self.topology_changed() && self.transition.is_idle() {
             self.apply_program_to_layers();
             self.apply_effective_tempos();
             return;
         }
-        self.transition.request();
+        self.transition.request_program();
     }
 
     /// Takes another program while playing: a started sequencer carries on,
@@ -1062,15 +1054,26 @@ where
         }
     }
 
+    /// The keyboard mode that the program and the edit selection ask for.
+    const fn requested_setup(&self) -> LayerSetup {
+        LayerSetup {
+            mode: self.patch.mode,
+            split_point: self.patch.split_point,
+            selected: self.edit_layer,
+        }
+    }
+
+    /// Whether the requested keyboard mode changes what any layer plays, which
+    /// takes a fade. A split point outside Split does not, nor does the edit
+    /// selection while both layers play.
+    fn topology_changed(&self) -> bool {
+        !self
+            .requested_setup()
+            .plays_like::<PACKS, LAYERS>(self.applied)
+    }
+
     fn request_topology_change(&mut self) {
-        let topology_changed = if LAYERS == 1 {
-            self.edit_layer != self.applied.selected
-        } else {
-            self.patch.mode != self.applied.mode
-                || self.patch.split_point != self.applied.split_point
-                || self.edit_layer != self.applied.selected
-        };
-        if topology_changed {
+        if self.topology_changed() || self.transition.loads_program {
             self.transition.request();
         } else {
             self.transition.cancel();
@@ -1105,11 +1108,7 @@ where
     }
 
     fn configure_topology(&mut self) {
-        self.applied = LayerSetup {
-            mode: self.patch.mode,
-            split_point: self.patch.split_point,
-            selected: self.edit_layer,
-        };
+        self.applied = self.requested_setup();
         self.zones = self.applied.zones::<PACKS, LAYERS>();
         for (index, layer) in self.layers.iter_mut().enumerate() {
             if self.zones.is_enabled(index) {
@@ -2319,6 +2318,89 @@ mod tests {
 
         assert!(output.iter().any(|sample| *sample != 0.0));
         assert_eq!(output, render(&Patch::default()));
+    }
+
+    #[test]
+    fn a_split_point_outside_split_does_not_disturb_the_sound() {
+        for mode in [LayerMode::Normal, LayerMode::Stack] {
+            let render = |change: fn(&mut SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2>)| {
+                let mut engine = playing_two_layer_engine(mode);
+                change(&mut engine);
+                assert!(engine.transition.is_idle(), "{mode:?}");
+                let mut output = [0.0; 512];
+                engine.process(&mut output);
+                output
+            };
+            let untouched = render(|_| {});
+            assert!(untouched.iter().any(|sample| *sample != 0.0));
+            assert_eq!(
+                untouched,
+                render(|engine| engine.handle_control(ControlMessage::SetSplitPoint(48)))
+            );
+
+            let same_program = render(|engine| engine.apply_patch(&engine.patch().clone()));
+            let another_split_point = render(|engine| {
+                let mut patch = engine.patch().clone();
+                patch.set_split_point(48);
+                engine.apply_patch(&patch);
+            });
+            assert_eq!(same_program, another_split_point);
+        }
+    }
+
+    #[test]
+    fn a_split_point_set_outside_split_counts_once_split_plays() {
+        let mut engine = playing_two_layer_engine(LayerMode::Normal);
+        engine.handle_control(ControlMessage::SetSplitPoint(48));
+        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Split));
+        engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
+        engine.process(&mut [0.0; 64]);
+        assert_eq!(engine.zones.layers_for_note(47), 0b01);
+        assert_eq!(engine.zones.layers_for_note(48), 0b10);
+    }
+
+    #[test]
+    fn moving_the_split_point_in_split_fades() {
+        let mut engine = playing_two_layer_engine(LayerMode::Split);
+        engine.handle_control(ControlMessage::SetSplitPoint(48));
+        assert!(!engine.transition.is_idle());
+    }
+
+    #[test]
+    fn a_program_waiting_for_a_fade_is_loaded_when_the_layers_stay_the_same() {
+        let mut engine = playing_two_layer_engine(LayerMode::Normal);
+        let mut patch = Patch {
+            mode: LayerMode::Stack,
+            ..Patch::default()
+        };
+        patch.layer_a.program_volume = 0.2;
+        engine.apply_patch(&patch);
+        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+        engine.handle_control(ControlMessage::SetSplitPoint(48));
+        engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
+        engine.process(&mut [0.0; 64]);
+        assert_eq!(engine.layers[0].program_volume(), 0.2);
+
+        // Once loaded, a mode change can be taken back again.
+        engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
+        assert!(engine.transition.is_idle());
+        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
+        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+        assert!(engine.transition.is_idle());
+    }
+
+    fn playing_two_layer_engine(
+        mode: LayerMode,
+    ) -> SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2> {
+        let mut engine =
+            SynthEngineWithMemory::new_with_effects_memory(48_000.0, [0.0; 64]).unwrap();
+        engine.apply_patch(&Patch {
+            mode,
+            ..Patch::default()
+        });
+        engine.note_on(60, 1.0);
+        engine.process(&mut [0.0; 64]);
+        engine
     }
 
     #[test]
