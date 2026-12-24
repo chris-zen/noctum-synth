@@ -8,6 +8,7 @@ use synth_core::{
 };
 use synth_prophet::rev2::{
 	ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, OscParam, OscSlot, ParamId,
+	GlobalParam,
 	midi::{PROGRAM_DATA_SYSEX_LEN, decode},
 };
 
@@ -290,7 +291,7 @@ fn measure_edit_transition(
 	for block in 0..TRANSITION_BLOCKS {
 		timing.render(engine, output, |engine| {
 			if block == 0 {
-				engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+				engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
 			}
 		});
 	}
@@ -305,7 +306,7 @@ fn measure_mode_transitions(
 	let mut timing = RawTiming::new(block_budget_ns);
 	for mode in [LayerMode::Normal, LayerMode::Stack, LayerMode::Split] {
 		timing.render(engine, output, |engine| {
-			engine.handle_control(ControlMessage::SetLayerMode(mode));
+			engine.handle_control(GlobalParam::LayerMode(mode));
 		});
 	}
 	timing

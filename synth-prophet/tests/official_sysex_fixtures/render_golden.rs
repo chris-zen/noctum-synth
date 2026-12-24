@@ -11,7 +11,8 @@ mod golden;
 
 use synth_core::{VOICE_PACKS, dsp::FilterOversampling};
 use synth_prophet::rev2::{
-    ControlMessage, LayerId, LayerTarget, Patch, SequencerTransportCommand, SynthEngineWithMemory,
+    ControlMessage, GlobalParam, LayerId, LayerTarget, Patch, SequencerMessage,
+    SequencerTransportCommand, SynthEngineWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
 };
 
@@ -87,14 +88,14 @@ fn play(
     let mut hash = RenderHash::new();
     engine.all_notes_off();
     engine.apply_patch_owned(patch);
-    engine.handle_control(ControlMessage::SetFilterOversampling(oversampling));
+    engine.handle_control(GlobalParam::FilterOversampling(oversampling));
     let mut period = 0;
     for _ in 0..6 {
         render(engine, &mut period, &mut hash);
     }
     for layer in [LayerId::A, LayerId::B] {
-        engine.handle_control(ControlMessage::SetSequencerTransport {
-            target: LayerTarget::Explicit(layer),
+        engine.handle_control(SequencerMessage::SetSequencerTransport {
+            target: LayerTarget::Explicit(layer.into()),
             command: SequencerTransportCommand::Start,
         });
     }
@@ -110,8 +111,8 @@ fn play(
         render(engine, &mut period, &mut hash);
     }
     for layer in [LayerId::A, LayerId::B] {
-        engine.handle_control(ControlMessage::SetSequencerTransport {
-            target: LayerTarget::Explicit(layer),
+        engine.handle_control(SequencerMessage::SetSequencerTransport {
+            target: LayerTarget::Explicit(layer.into()),
             command: SequencerTransportCommand::Stop,
         });
     }

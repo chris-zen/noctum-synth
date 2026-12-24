@@ -27,7 +27,10 @@ pub use patches::Loaded;
 pub use sequencer::Playback;
 
 use heapless::Deque;
-use synth_prophet::rev2::{ControlMessage, LayerTarget, PatchName, SequencerTransportCommand};
+use synth_prophet::rev2::{
+    ControlMessage, LayerTarget, PatchName, Rev2Message, SequencerMessage,
+    SequencerTransportCommand,
+};
 
 #[cfg(feature = "settings")]
 use crate::ui::settings::{PageSpec, SettingChange};
@@ -56,7 +59,7 @@ const ACTIONS: usize = 8;
 
 /// Something the synth has to do.
 pub enum Action {
-    Control(ControlMessage),
+    Control(Rev2Message),
     /// Play a stored program; both from 0.
     Load {
         bank: u8,
@@ -337,10 +340,13 @@ impl Nav {
         };
         self.playback.running = !self.playback.running;
         self.sequencer.set_playback(self.playback);
-        self.act(Action::Control(ControlMessage::SetSequencerTransport {
-            target: LayerTarget::Edit,
-            command,
-        }));
+        self.act(Action::Control(
+            SequencerMessage::SetSequencerTransport {
+                target: LayerTarget::Edit,
+                command,
+            }
+            .into(),
+        ));
     }
 
     /// Whether a save waits for the player to confirm it.
@@ -491,7 +497,7 @@ impl Nav {
             return false;
         }
         if let Some(command) = self.layers.toggle_edit() {
-            self.act(Action::Control(command));
+            self.act(Action::Control(command.into()));
         }
         true
     }
@@ -665,7 +671,7 @@ impl Nav {
                 LayerSide::A
             };
             if let Some(command) = self.layers.edit(side) {
-                self.act(Action::Control(command));
+                self.act(Action::Control(command.into()));
             }
             return true;
         }
@@ -678,7 +684,7 @@ impl Nav {
             ViewId::Patches => return false,
             ViewId::Layers => {
                 if let Some(command) = self.layers.turn(column, turn) {
-                    self.act(Action::Control(command));
+                    self.act(Action::Control(command.into()));
                 }
             }
             ViewId::Parameters => {
@@ -688,12 +694,12 @@ impl Nav {
             }
             ViewId::Modulation => {
                 if let Some(command) = self.modulation.turn(column, turn) {
-                    self.act(Action::Control(command));
+                    self.act(Action::Control(command.into()));
                 }
             }
             ViewId::Sequencer => {
                 if let Some(command) = self.sequencer.turn(column, turn, &mut self.values) {
-                    self.act(Action::Control(command));
+                    self.act(Action::Control(command.into()));
                 }
             }
             #[cfg(feature = "settings")]
@@ -722,12 +728,12 @@ impl Nav {
             ViewId::Parameters => self.parameters.push(column, &mut self.values),
             ViewId::Modulation => {
                 if let Some(command) = self.modulation.push(column) {
-                    self.act(Action::Control(command));
+                    self.act(Action::Control(command.into()));
                 }
             }
             ViewId::Sequencer => {
                 if let Some(command) = self.sequencer.push(column, &self.values) {
-                    self.act(Action::Control(command));
+                    self.act(Action::Control(command.into()));
                 }
             }
             #[cfg(feature = "settings")]
@@ -744,11 +750,14 @@ impl Nav {
     /// Asks the synth to set the parameters the encoders moved.
     fn send_changes(&mut self) {
         while let Some((param, value)) = self.values.take_changed() {
-            self.act(Action::Control(ControlMessage::SetParam {
-                target: LayerTarget::Edit,
-                param,
-                value,
-            }));
+            self.act(Action::Control(
+                ControlMessage::SetParam {
+                    target: LayerTarget::Edit,
+                    param: param.into(),
+                    value,
+                }
+                .into(),
+            ));
         }
     }
 

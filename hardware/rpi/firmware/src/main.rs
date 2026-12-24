@@ -27,8 +27,8 @@ use noctum::{
 use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK};
 use synth_parallel::{ParallelEngine, PoolConfig};
 use synth_prophet::rev2::{
-	ControlMessage, LayerId, LayerMode, LayerTarget, Patch, SequencerFeedback,
-	SynthEngineWithMemory, master_volume_from_step,
+	GlobalParam, LayerId, LayerMode, LayerTarget, Patch, Rev2Message, SequencerFeedback,
+	SequencerMessage, SynthEngineWithMemory, master_volume_from_step,
 };
 use synth_prophet_rev2_panel::{
 	Host, Panel, PatchMirror, UiStatus,
@@ -56,7 +56,7 @@ const RPI_VOICE_PACKS: usize = VOICE_PACKS;
 const RPI_LAYERS: usize = 2;
 
 pub(crate) enum AudioCommand {
-	Control(ControlMessage),
+	Control(Rev2Message),
 	/// A patch from outside, as a MIDI edit buffer or the init patch: it is
 	/// not a stored program.
 	Patch(Box<Patch>),
@@ -102,7 +102,7 @@ fn main() {
 	);
 	// The audio thread starts at the level the panel shows.
 	if let Some(step) = mini.stored_volume() {
-		UI.observe(&ControlMessage::SetMasterVolume(master_volume_from_step(step)));
+		UI.observe(GlobalParam::MasterVolume(master_volume_from_step(step)));
 	}
 	install_signal_handlers(only_output.is_none());
 	// Threads start on the core of their parent: everything but the audio
@@ -110,7 +110,10 @@ fn main() {
 	let audio_cpu = realtime::cpu_from_env("NOCTUM_AUDIO_CPU", realtime::DEFAULT_AUDIO_CPU);
 	let io_cpu = realtime::cpu_from_env("NOCTUM_IO_CPU", realtime::DEFAULT_IO_CPU);
 	if audio_cpu.is_some() && audio_cpu == io_cpu {
-		eprintln!("noctum: audio and I/O threads share core {}", audio_cpu.unwrap());
+		eprintln!(
+			"noctum: audio and I/O threads share core {}",
+			audio_cpu.unwrap()
+		);
 	}
 	realtime::pin_current_thread(io_cpu, "main and I/O threads");
 
@@ -262,7 +265,7 @@ impl PanelHost {
 }
 
 impl Host for PanelHost {
-	fn control(&mut self, command: ControlMessage) -> bool {
+	fn control(&mut self, command: Rev2Message) -> bool {
 		let accepted = self
 			.controls
 			.try_send(AudioCommand::Control(command))
@@ -463,7 +466,7 @@ fn run_audio_loop(
 	let budget_ns = (period_frames as u64 * 1_000_000_000 / rate as u64) as u32;
 
 	// Pick up where the player left off.
-	engine.handle_control(ControlMessage::SetMasterVolume(UI.master_volume()));
+	engine.handle_control(GlobalParam::MasterVolume(UI.master_volume()));
 
 	if let Some(restored) = programs.restore() {
 		engine.apply_patch_owned(restored.patch);
@@ -488,18 +491,19 @@ fn run_audio_loop(
 		while let Ok(msg) = control_rx.try_recv() {
 			match msg {
 				AudioCommand::Control(control) => {
-					feed.observe(&control);
-					unkept |= UI.observe(&control);
+					feed.observe(control);
+					unkept |= UI.observe(control);
 					// Stack and Split keep the music on either layer: as on the
 					// desktop, the transport reaches both.
-					if let ControlMessage::SetSequencerTransport {
+					if let Rev2Message::Sequencer(SequencerMessage::SetSequencerTransport {
 						target: LayerTarget::Edit,
 						command,
-					} = control && engine.patch().mode != LayerMode::Normal
+					}) = control
+						&& engine.patch().mode != LayerMode::Normal
 					{
 						for layer in [LayerId::A, LayerId::B] {
-							engine.handle_control(ControlMessage::SetSequencerTransport {
-								target: LayerTarget::Explicit(layer),
+							engine.handle_control(SequencerMessage::SetSequencerTransport {
+								target: LayerTarget::Explicit(layer.into()),
 								command,
 							});
 						}
@@ -535,7 +539,7 @@ fn run_audio_loop(
 		}
 		let wanted = oversampling::selected();
 		if oversampled != Some(wanted) {
-			engine.handle_control(ControlMessage::SetFilterOversampling(wanted));
+			engine.handle_control(GlobalParam::FilterOversampling(wanted));
 			eprintln!("noctum: filter oversampling {}", oversampling::name(wanted));
 			oversampled = Some(wanted);
 		}

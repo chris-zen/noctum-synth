@@ -32,7 +32,7 @@ pub enum ParamId {
     Effect(EffectParam),
     Arp(ArpParam),
     Sequencer(SequencerParam),
-    Global(GlobalParam),
+    Layer(LayerParam),
 }
 
 impl From<ParamId> for ParamIndex {
@@ -156,8 +156,8 @@ impl ParamId {
         Self::Voice(VoiceParam::UnisonEnabled),
         Self::Voice(VoiceParam::UnisonMode),
         Self::Voice(VoiceParam::UnisonDetune),
-        Self::Global(GlobalParam::Bpm),
-        Self::Global(GlobalParam::ClockDivide),
+        Self::Layer(LayerParam::Bpm),
+        Self::Layer(LayerParam::ClockDivide),
         Self::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
         Self::Lfo(LfoSlot::Lfo1, LfoParam::Depth),
         Self::Lfo(LfoSlot::Lfo1, LfoParam::Waveform),
@@ -206,7 +206,7 @@ impl ParamId {
         Self::Arp(ArpParam::SustainMode),
         Self::Sequencer(SequencerParam::Type),
         Self::Sequencer(SequencerParam::GatedMode),
-        Self::Global(GlobalParam::ProgramVolume),
+        Self::Layer(LayerParam::ProgramVolume),
         Self::Voice(VoiceParam::PitchBendRange),
     ];
 
@@ -290,8 +290,8 @@ impl ParamId {
             Self::Voice(VoiceParam::UnisonEnabled) => 55,
             Self::Voice(VoiceParam::UnisonMode) => 56,
             Self::Voice(VoiceParam::UnisonDetune) => 57,
-            Self::Global(GlobalParam::Bpm) => 58,
-            Self::Global(GlobalParam::ClockDivide) => 59,
+            Self::Layer(LayerParam::Bpm) => 58,
+            Self::Layer(LayerParam::ClockDivide) => 59,
             Self::Lfo(LfoSlot::Lfo1, LfoParam::Rate) => 60,
             Self::Lfo(LfoSlot::Lfo1, LfoParam::Depth) => 61,
             Self::Lfo(LfoSlot::Lfo1, LfoParam::Waveform) => 62,
@@ -340,7 +340,7 @@ impl ParamId {
             Self::Arp(ArpParam::SustainMode) => 105,
             Self::Sequencer(SequencerParam::Type) => 106,
             Self::Sequencer(SequencerParam::GatedMode) => 107,
-            Self::Global(GlobalParam::ProgramVolume) => 108,
+            Self::Layer(LayerParam::ProgramVolume) => 108,
             Self::Voice(VoiceParam::PitchBendRange) => 109,
         }
     }
@@ -467,8 +467,8 @@ impl ParamId {
             Self::Voice(VoiceParam::UnisonEnabled) => "Unison",
             Self::Voice(VoiceParam::UnisonMode) => "Unison Mode",
             Self::Voice(VoiceParam::UnisonDetune) => "Unison Detune",
-            Self::Global(GlobalParam::Bpm) => "BPM",
-            Self::Global(GlobalParam::ClockDivide) => "Clock Divide",
+            Self::Layer(LayerParam::Bpm) => "BPM",
+            Self::Layer(LayerParam::ClockDivide) => "Clock Divide",
             Self::Lfo(LfoSlot::Lfo1, LfoParam::Rate) => "LFO 1 Rate",
             Self::Lfo(LfoSlot::Lfo1, LfoParam::Depth) => "LFO 1 Depth",
             Self::Lfo(LfoSlot::Lfo1, LfoParam::Waveform) => "LFO 1 Waveform",
@@ -517,7 +517,7 @@ impl ParamId {
             Self::Arp(ArpParam::SustainMode) => "Arp Sustain Mode",
             Self::Sequencer(SequencerParam::Type) => "Sequencer Type",
             Self::Sequencer(SequencerParam::GatedMode) => "Gated Sequencer Mode",
-            Self::Global(GlobalParam::ProgramVolume) => "Program Volume",
+            Self::Layer(LayerParam::ProgramVolume) => "Program Volume",
             Self::Voice(VoiceParam::PitchBendRange) => "Pitch Bend Range",
         }
     }
@@ -637,7 +637,7 @@ pub enum SequencerParam {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum GlobalParam {
+pub enum LayerParam {
     Bpm,
     ClockDivide,
     ProgramVolume,
@@ -646,7 +646,7 @@ pub enum GlobalParam {
 #[cfg(test)]
 mod tests {
     use crate::rev2::{
-        EffectParam, EnvId, EnvParam, GlobalParam, LfoParam, LfoSlot, OscParam, OscSlot,
+        EffectParam, EnvId, EnvParam, LayerParam, LfoParam, LfoSlot, OscParam, OscSlot,
         PARAM_COUNT, ParamId, Rev2Param, SourceParam,
     };
 
@@ -671,7 +671,7 @@ mod tests {
             "Effect Param 2"
         );
         assert_eq!(
-            ParamId::Global(GlobalParam::ProgramVolume).name(),
+            ParamId::Layer(LayerParam::ProgramVolume).name(),
             "Program Volume"
         );
     }

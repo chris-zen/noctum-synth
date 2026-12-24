@@ -13,7 +13,7 @@ use synth_core::dsp::{
 };
 use synth_desktop_core::mcp::notes::note_name;
 use synth_prophet::rev2::{
-    EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedSequencerMode, GlobalParam,
+    EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedSequencerMode, LayerParam,
     LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId,
     Rev2Param, SequencerParam,
     sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
@@ -83,7 +83,7 @@ const INIT_PATCH_PARAMS: [ParamId; 22] = [
     ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync),
     ParamId::Effect(EffectParam::Enabled),
     ParamId::Effect(EffectParam::Mix),
-    ParamId::Global(GlobalParam::ProgramVolume),
+    ParamId::Layer(LayerParam::ProgramVolume),
 ];
 
 /// The rules, as one compact JSON object.

@@ -17,7 +17,7 @@ use synth_prophet::{
     program::ProgramData,
     prophet_08::midi as p08,
     rev2::{
-        AmpParam, GlobalParam, LayerId, LayerMode, LayerSequence, LayerTarget, ModDestination,
+        AmpParam, LayerId, LayerMode, LayerParam, LayerSequence, LayerTarget, ModDestination,
         ModRoute, ModSource, ModulationParam, ParamId, Patch, SequenceClear, SequenceUpdate,
         midi as rev2,
     },
@@ -213,9 +213,8 @@ impl MidiOutputHandle {
     /// Records a sequencer edit the device already has.
     pub fn cache_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
         let mut state = self.port.lock();
-        let layer = match target {
-            LayerTarget::Edit => state.ext.selected_layer,
-            LayerTarget::Explicit(layer) => layer,
+        let Some(layer) = LayerId::from_target(target, state.ext.selected_layer) else {
+            return;
         };
         if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.layer_mut(layer).sequence.apply(update);
@@ -355,14 +354,13 @@ impl MidiOutputHandle {
 
     pub fn cache_param(&self, target: LayerTarget, param: ParamId, value: f32) {
         let mut state = self.port.lock();
-        let layer = match target {
-            LayerTarget::Edit => state.ext.selected_layer,
-            LayerTarget::Explicit(layer) => layer,
+        let Some(layer) = LayerId::from_target(target, state.ext.selected_layer) else {
+            return;
         };
         if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch.layer_mut(layer).set_param(param, value);
         }
-        if param == ParamId::Global(GlobalParam::Bpm) && layer == state.ext.selected_layer {
+        if param == ParamId::Layer(LayerParam::Bpm) && layer == state.ext.selected_layer {
             state.master_bpm = value.clamp(30.0, 250.0);
         }
         let channel = state.channel();
@@ -379,9 +377,8 @@ impl MidiOutputHandle {
         parameter: ModulationParam,
     ) {
         let mut state = self.port.lock();
-        let layer = match target {
-            LayerTarget::Edit => state.ext.selected_layer,
-            LayerTarget::Explicit(layer) => layer,
+        let Some(layer) = LayerId::from_target(target, state.ext.selected_layer) else {
+            return;
         };
         if let Some(patch) = state.ext.desired_patch.as_mut() {
             patch
@@ -893,8 +890,8 @@ mod tests {
     use super::*;
     use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
     use synth_prophet::rev2::{
-        ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, PolyLaneStep, PolyNote,
-        PolyVelocity, SequenceUpdate,
+        ControlMessage, EnvId, EnvParam, FilterParam, GlobalParam, LayerIndex, LayerTarget,
+        PolyLaneStep, PolyNote, PolyVelocity, Rev2Message, SequenceUpdate,
     };
 
     #[test]
@@ -1008,14 +1005,9 @@ mod tests {
                 dispatch_inbound_update(&bridge.control, update);
             }));
         }
-        assert!(matches!(
-            audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::SetParam {
-                target: LayerTarget::Explicit(LayerId::A),
-                param: ParamId::Env(EnvId::Filter, EnvParam::Amount),
-                value: 1.0,
-            }))
-        ));
+        assert!(
+            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target: LayerTarget::Explicit(LayerId::A.into()), param: ParamId::Env(EnvId::Filter, EnvParam::Amount).into(), value: 1.0 }.into())
+        );
         let mut ui_update = None;
         bridge
             .view
@@ -1023,7 +1015,7 @@ mod tests {
         assert!(matches!(
             ui_update,
             Some(MidiUiUpdate::Param {
-                target: LayerTarget::Explicit(LayerId::A),
+                target: LayerTarget::Explicit(LayerIndex(0)),
                 param: ParamId::Env(EnvId::Filter, EnvParam::Amount),
                 value: 1.0,
             })
@@ -1042,16 +1034,14 @@ mod tests {
         );
         dispatch_inbound_update(&bridge.control, rev2::MidiUpdate::SplitPoint(72));
 
-        assert!(matches!(
-            audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::SetLayerMode(
+        assert!(
+            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == GlobalParam::LayerMode(
                 LayerMode::Split
-            )))
-        ));
-        assert!(matches!(
-            audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::SetSplitPoint(72)))
-        ));
+            ).into())
+        );
+        assert!(
+            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == GlobalParam::SplitPoint(72).into())
+        );
 
         let mut updates = Vec::new();
         bridge
@@ -1078,7 +1068,7 @@ mod tests {
     #[test]
     fn inbound_layer_targets_are_preserved_for_the_dual_layer_engine() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        for target in [LayerTarget::Edit, LayerTarget::Explicit(LayerId::A)] {
+        for target in [LayerTarget::Edit, LayerTarget::Explicit(LayerId::A.into())] {
             dispatch_inbound_update(
                 &bridge.control,
                 rev2::MidiUpdate::Param {
@@ -1089,30 +1079,21 @@ mod tests {
             );
             assert!(matches!(
                 audio.control.0.pop(),
-                Ok(AudioCommand::Control(ControlMessage::SetParam {
-                    target: queued_target,
-                    param: ParamId::Filter(FilterParam::Resonance),
-                    value: 0.5,
-                })) if queued_target == target
+                Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target, param: ParamId::Filter(FilterParam::Resonance).into(), value: 0.5 }.into()
             ));
         }
 
         dispatch_inbound_update(
             &bridge.control,
             rev2::MidiUpdate::Param {
-                target: LayerTarget::Explicit(LayerId::B),
+                target: LayerTarget::Explicit(LayerId::B.into()),
                 param: ParamId::Filter(FilterParam::Resonance),
                 value: 1.0,
             },
         );
-        assert!(matches!(
-            audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::SetParam {
-                target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::Filter(FilterParam::Resonance),
-                value: 1.0,
-            }))
-        ));
+        assert!(
+            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target: LayerTarget::Explicit(LayerId::B.into()), param: ParamId::Filter(FilterParam::Resonance).into(), value: 1.0 }.into())
+        );
     }
 
     #[test]
@@ -1127,7 +1108,7 @@ mod tests {
         let output = MidiOutputHandle::default();
         assert!(!output.send_patch(&Patch::default()));
 
-        output.send_param(LayerId::A, ParamId::Global(GlobalParam::Bpm), 137.0);
+        output.send_param(LayerId::A, ParamId::Layer(LayerParam::Bpm), 137.0);
         assert!(output.set_output_clock_mode(MidiClockMode::SlaveNoStartStop));
 
         let state = output.lock();
@@ -1221,7 +1202,7 @@ mod tests {
         output.cache_layer_mode(LayerMode::Split);
         output.cache_split_point(72);
         output.cache_param(
-            LayerTarget::Explicit(LayerId::A),
+            LayerTarget::Explicit(LayerId::A.into()),
             ParamId::Filter(FilterParam::Resonance),
             0.25,
         );
@@ -1321,11 +1302,15 @@ mod tests {
 
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::NoteOff { note: 64 }))
+            Ok(AudioCommand::Control(Rev2Message::Control(
+                ControlMessage::NoteOff { note: 64 }
+            )))
         ));
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::NoteOff { note: 62 }))
+            Ok(AudioCommand::Control(Rev2Message::Control(
+                ControlMessage::NoteOff { note: 62 }
+            )))
         ));
         assert_eq!(output.lock().recent_messages.len(), 2);
     }
@@ -1512,10 +1497,10 @@ mod tests {
         );
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::MidiRealtime(
-                MidiRealtimeEvent::TimingClock {
+            Ok(AudioCommand::Control(Rev2Message::Control(
+                ControlMessage::MidiRealtime(MidiRealtimeEvent::TimingClock {
                     timestamp_micros: 123_456
-                }
+                })
             )))
         ));
 
@@ -1531,8 +1516,8 @@ mod tests {
         );
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::MidiRealtime(
-                MidiRealtimeEvent::Continue
+            Ok(AudioCommand::Control(Rev2Message::Control(
+                ControlMessage::MidiRealtime(MidiRealtimeEvent::Continue)
             )))
         ));
     }
@@ -1629,10 +1614,9 @@ mod tests {
         );
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::NoteOn {
-                note: 60,
-                ..
-            }))
+            Ok(AudioCommand::Control(Rev2Message::Control(
+                ControlMessage::NoteOn { note: 60, .. }
+            )))
         ));
     }
 }

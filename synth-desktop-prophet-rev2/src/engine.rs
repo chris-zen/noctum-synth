@@ -14,9 +14,10 @@ use synth_core::{
 use synth_prophet::{
     program::ProgramData,
     rev2::{
-        ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerPlaybackStatus,
-        LayerTarget, ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch,
-        ReverbAlgorithm, SequenceClear, SequenceUpdate, SequencerFeedback, SequencerRecordCommand,
+        ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerParam,
+        LayerPlaybackStatus, LayerTarget, ModDestination, ModMatrixSlot, ModRoute, ModSource,
+        ModulationParam, ParamId, Patch, Rev2Message, ReverbAlgorithm, SequenceClear,
+        SequenceUpdate, SequencerFeedback, SequencerMessage, SequencerRecordCommand,
         SourceEngineKind,
     },
 };
@@ -246,14 +247,14 @@ impl SynthEngineView {
 // `Patch` is sent by value so the audio thread never frees a `Box`.
 #[allow(clippy::large_enum_variant)]
 pub enum AudioCommand {
-    Control(ControlMessage),
+    Control(Rev2Message),
     Program(Patch),
 }
 
 type ControlProducer = rtrb::Producer<AudioCommand>;
 type ControlConsumer = rtrb::Consumer<AudioCommand>;
 
-/// Thread-safe handle for sending [`ControlMessage`] values to the audio thread.
+/// Thread-safe handle for sending [`Rev2Message`] values to the audio thread.
 #[derive(Clone)]
 pub struct SynthEngineControl {
     sender: Arc<Mutex<ControlProducer>>,
@@ -296,27 +297,27 @@ impl SynthEngineControl {
             },
             Ordering::Relaxed,
         );
-        self.send(ControlMessage::SetEditLayer(layer));
+        self.send(ControlMessage::SetEditLayer(layer.into()));
     }
 
     pub fn set_layer_mode(&self, mode: LayerMode) {
-        self.send(ControlMessage::SetLayerMode(mode));
+        self.send(GlobalParam::LayerMode(mode));
         self.midi_output.send_layer_mode(mode);
     }
 
     pub fn set_midi_layer_mode(&self, mode: LayerMode) {
-        self.send(ControlMessage::SetLayerMode(mode));
+        self.send(GlobalParam::LayerMode(mode));
         self.midi_output.cache_layer_mode(mode);
         self.send_midi_ui(MidiUiUpdate::LayerMode(mode));
     }
 
     pub fn set_split_point(&self, split_point: u8) {
-        self.send(ControlMessage::SetSplitPoint(split_point));
+        self.send(GlobalParam::SplitPoint(split_point));
         self.midi_output.send_split_point(split_point);
     }
 
     pub fn set_midi_split_point(&self, split_point: u8) {
-        self.send(ControlMessage::SetSplitPoint(split_point));
+        self.send(GlobalParam::SplitPoint(split_point));
         self.midi_output.cache_split_point(split_point);
         self.send_midi_ui(MidiUiUpdate::SplitPoint(split_point));
     }
@@ -350,12 +351,15 @@ impl SynthEngineControl {
         amount: f32,
     ) {
         self.send(ControlMessage::SetModulation {
-            target: LayerTarget::Explicit(layer),
-            route,
-            enabled,
-            source,
-            destination,
-            amount,
+            target: LayerTarget::Explicit(layer.into()),
+            slot: route.slot(),
+            route: ModMatrixSlot {
+                enabled,
+                source,
+                destination,
+                amount,
+            }
+            .into(),
         });
         self.midi_output
             .send_modulation(layer, route, enabled, source, destination, amount);
@@ -368,11 +372,11 @@ impl SynthEngineControl {
     /// Like [`Self::set_param`] for an explicit layer.
     pub fn set_layer_param(&self, layer: LayerId, param: ParamId, value: f32) {
         self.send(ControlMessage::SetParam {
-            target: LayerTarget::Explicit(layer),
-            param,
+            target: LayerTarget::Explicit(layer.into()),
+            param: param.into(),
             value,
         });
-        if param == ParamId::Global(GlobalParam::Bpm) {
+        if param == ParamId::Layer(LayerParam::Bpm) {
             self.midi_output.set_master_bpm(value);
         }
         self.midi_output.send_param(layer, param, value);
@@ -387,7 +391,7 @@ impl SynthEngineControl {
     pub fn set_target_param_audio_only(&self, target: LayerTarget, param: ParamId, value: f32) {
         self.send(ControlMessage::SetParam {
             target,
-            param,
+            param: param.into(),
             value,
         });
     }
@@ -396,7 +400,7 @@ impl SynthEngineControl {
     pub fn set_midi_param(&self, target: LayerTarget, param: ParamId, value: f32) {
         self.send(ControlMessage::SetParam {
             target,
-            param,
+            param: param.into(),
             value,
         });
         self.midi_output.cache_param(target, param, value);
@@ -414,11 +418,7 @@ impl SynthEngineControl {
         route: ModRoute,
         parameter: ModulationParam,
     ) {
-        self.send(ControlMessage::SetModulationParam {
-            target,
-            route,
-            parameter,
-        });
+        self.send(parameter.message(target, route));
         self.midi_output
             .cache_modulation_param(target, route, parameter);
         self.send_midi_ui(MidiUiUpdate::Modulation {
@@ -430,42 +430,39 @@ impl SynthEngineControl {
 
     /// Sends one MIDI-originated sequencer field to the cached patch and UI.
     pub fn set_midi_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
-        self.send(ControlMessage::SetSequence { target, update });
+        self.send(SequencerMessage::SetSequence { target, update });
         self.midi_output.cache_sequence(target, update);
         self.send_midi_ui(MidiUiUpdate::Sequence { target, update });
     }
 
     pub fn set_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
-        let layer = match target {
-            LayerTarget::Edit => self.edit_layer(),
-            LayerTarget::Explicit(layer) => layer,
+        let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
+            return;
         };
-        self.send(ControlMessage::SetSequence {
-            target: LayerTarget::Explicit(layer),
+        self.send(SequencerMessage::SetSequence {
+            target: LayerTarget::Explicit(layer.into()),
             update,
         });
         self.midi_output.send_sequence(layer, update);
     }
 
     pub fn clear_sequence(&self, target: LayerTarget, section: SequenceClear) {
-        let layer = match target {
-            LayerTarget::Edit => self.edit_layer(),
-            LayerTarget::Explicit(layer) => layer,
+        let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
+            return;
         };
-        self.send(ControlMessage::ClearSequence {
-            target: LayerTarget::Explicit(layer),
+        self.send(SequencerMessage::ClearSequence {
+            target: LayerTarget::Explicit(layer.into()),
             section,
         });
         self.midi_output.clear_sequence(layer, section);
     }
 
     pub fn set_sequencer_running(&self, target: LayerTarget, running: bool) {
-        let layer = match target {
-            LayerTarget::Edit => self.edit_layer(),
-            LayerTarget::Explicit(layer) => layer,
+        let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
+            return;
         };
-        self.send(ControlMessage::SetSequencerRunning {
-            target: LayerTarget::Explicit(layer),
+        self.send(SequencerMessage::SetSequencerRunning {
+            target: LayerTarget::Explicit(layer.into()),
             running,
         });
         self.midi_output.send_sequencer_running(layer, running);
@@ -482,31 +479,30 @@ impl SynthEngineControl {
     ) {
         match mode {
             LayerMode::Normal => {
-                self.set_sequencer_running(LayerTarget::Explicit(edit_layer), running)
+                self.set_sequencer_running(LayerTarget::Explicit(edit_layer.into()), running)
             }
             LayerMode::Stack | LayerMode::Split => {
                 for layer in [LayerId::A, LayerId::B] {
-                    self.set_sequencer_running(LayerTarget::Explicit(layer), running);
+                    self.set_sequencer_running(LayerTarget::Explicit(layer.into()), running);
                 }
             }
         }
     }
 
     pub fn set_midi_sequencer_running(&self, target: LayerTarget, running: bool) {
-        self.send(ControlMessage::SetSequencerRunning { target, running });
+        self.send(SequencerMessage::SetSequencerRunning { target, running });
     }
 
     pub fn sequencer_record_command(&self, target: LayerTarget, command: SequencerRecordCommand) {
-        self.send(ControlMessage::SequencerRecord { target, command });
+        self.send(SequencerMessage::SequencerRecord { target, command });
     }
 
     pub fn set_sequencer_recording(&self, target: LayerTarget, recording: bool) {
-        let layer = match target {
-            LayerTarget::Edit => self.edit_layer(),
-            LayerTarget::Explicit(layer) => layer,
+        let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
+            return;
         };
         self.sequencer_record_command(
-            LayerTarget::Explicit(layer),
+            LayerTarget::Explicit(layer.into()),
             if recording {
                 SequencerRecordCommand::Start
             } else {
@@ -528,60 +524,60 @@ impl SynthEngineControl {
     }
 
     pub fn set_filter_oversampling(&self, oversampling: FilterOversampling) {
-        self.send(ControlMessage::SetFilterOversampling(oversampling));
+        self.send(GlobalParam::FilterOversampling(oversampling));
     }
 
     pub fn set_reverb_algorithm(&self, algorithm: ReverbAlgorithm) {
-        self.send(ControlMessage::SetReverbAlgorithm(algorithm));
+        self.send(GlobalParam::ReverbAlgorithm(algorithm));
     }
 
     pub fn set_control_divisor(&self, divisor: u32) {
-        self.send(ControlMessage::SetControlDivisor(divisor));
+        self.send(GlobalParam::ControlDivisor(divisor));
     }
 
     pub fn set_filter_type(&self, filter_type: FilterType) {
-        self.send(ControlMessage::SetFilterType(filter_type));
+        self.send(GlobalParam::FilterType(filter_type));
     }
 
     pub fn set_two_pole_self_oscillation(&self, enabled: bool) {
-        self.send(ControlMessage::SetTwoPoleSelfOscillation(enabled));
+        self.send(GlobalParam::TwoPoleSelfOscillation(enabled));
     }
 
     pub fn set_filter_output_saturation(&self, enabled: bool) {
-        self.send(ControlMessage::SetFilterOutputSaturation(enabled));
+        self.send(GlobalParam::FilterOutputSaturation(enabled));
     }
 
     pub fn set_source_engine(&self, engine: SourceEngineKind) {
-        self.send(ControlMessage::SetSourceEngine(engine));
+        self.send(GlobalParam::SourceEngine(engine));
     }
 
     pub fn set_blep_method(&self, method: BandlimitingMethod) {
-        self.send(ControlMessage::SetBlepMethod(method));
+        self.send(GlobalParam::BlepMethod(method));
     }
 
     pub fn set_measured_bank(&self, bank: MeasuredBankId) {
-        self.send(ControlMessage::SetMeasuredBank(bank));
+        self.send(GlobalParam::MeasuredBank(bank));
     }
 
     pub fn set_midi_clock_mode(&self, mode: MidiClockMode) {
-        self.send(ControlMessage::SetMidiClockMode(mode));
+        self.send(GlobalParam::MidiClockMode(mode));
         self.midi_output.set_clock_mode(mode);
     }
 
     pub fn set_master_volume(&self, volume: f32) {
-        self.send(ControlMessage::SetMasterVolume(volume));
+        self.send(GlobalParam::MasterVolume(volume));
         self.midi_output.send_master_volume(volume);
     }
 
     pub fn set_master_volume_audio_only(&self, volume: f32) {
-        self.send(ControlMessage::SetMasterVolume(volume));
+        self.send(GlobalParam::MasterVolume(volume));
     }
 
     pub fn set_midi_master_volume(&self, volume: f32) {
         if self.output_muted.load(Ordering::Relaxed) {
             return;
         }
-        self.send(ControlMessage::SetMasterVolume(volume));
+        self.send(GlobalParam::MasterVolume(volume));
         self.send_midi_ui(MidiUiUpdate::MasterVolume(volume));
     }
 
@@ -669,7 +665,7 @@ impl SynthEngineControl {
 
     pub fn set_unison_chord(&self, chord: ChordMemory) {
         self.send(ControlMessage::SetUnisonChord {
-            target: LayerTarget::Explicit(self.edit_layer()),
+            target: LayerTarget::Explicit(self.edit_layer().into()),
             chord,
         });
     }
@@ -742,7 +738,7 @@ impl SynthEngineControl {
         );
         self.midi_output.set_master_bpm(patch.layer(edit_layer).bpm);
         self.send_program(patch.clone());
-        self.send(ControlMessage::SetEditLayer(edit_layer));
+        self.send(ControlMessage::SetEditLayer(edit_layer.into()));
         let _ = self.midi_output.send_patch(patch);
         self.midi_output.send_edit_layer(edit_layer);
         if muted {
@@ -776,20 +772,22 @@ impl SynthEngineControl {
             .is_ok()
     }
 
-    fn send(&self, message: ControlMessage) {
-        let reliable = matches!(
-            &message,
-            ControlMessage::NoteOn { .. }
-                | ControlMessage::NoteOff { .. }
-                | ControlMessage::AllNotesOff
-                | ControlMessage::SustainPedal { .. }
-                | ControlMessage::SetLayerMode(_)
-                | ControlMessage::SetSplitPoint(_)
-                | ControlMessage::SetEditLayer(_)
-                | ControlMessage::SetSequence { .. }
-                | ControlMessage::SetSequencerRunning { .. }
-                | ControlMessage::SequencerRecord { .. }
-        );
+    fn send(&self, message: impl Into<Rev2Message>) {
+        let message = message.into();
+        let reliable = message.is_layer_setup()
+            || matches!(
+                message,
+                Rev2Message::Control(
+                    ControlMessage::NoteOn { .. }
+                        | ControlMessage::NoteOff { .. }
+                        | ControlMessage::AllNotesOff
+                        | ControlMessage::SustainPedal { .. }
+                ) | Rev2Message::Sequencer(
+                    SequencerMessage::SetSequence { .. }
+                        | SequencerMessage::SetSequencerRunning { .. }
+                        | SequencerMessage::SequencerRecord { .. }
+                )
+            );
         let mut pending = AudioCommand::Control(message);
         loop {
             let result = {
@@ -970,7 +968,7 @@ pub fn rebind_audio_channels(bridge: &SynthEngineBridge) -> SynthEngineAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use synth_prophet::rev2::{FilterParam, LayerPatch};
+    use synth_prophet::rev2::{FilterParam, LayerIndex, LayerPatch};
 
     #[test]
     fn analysis_capture_flag_survives_audio_channel_rebind() {
@@ -1043,7 +1041,10 @@ mod tests {
         audio.control.drain(|message| {
             found_note |= matches!(
                 message,
-                AudioCommand::Control(ControlMessage::NoteOn { note: 72, .. })
+                AudioCommand::Control(Rev2Message::Control(ControlMessage::NoteOn {
+                    note: 72,
+                    ..
+                }))
             );
         });
         note_thread.join().unwrap();
@@ -1051,7 +1052,10 @@ mod tests {
         audio.control.drain(|message| {
             found_note |= matches!(
                 message,
-                AudioCommand::Control(ControlMessage::NoteOn { note: 72, .. })
+                AudioCommand::Control(Rev2Message::Control(ControlMessage::NoteOn {
+                    note: 72,
+                    ..
+                }))
             );
         });
         assert!(found_note, "NoteOn must survive a saturated control ring");
@@ -1072,7 +1076,8 @@ mod tests {
         audio.control.drain(|message| {
             found_mode |= matches!(
                 message,
-                AudioCommand::Control(ControlMessage::SetLayerMode(LayerMode::Split))
+                AudioCommand::Control(message)
+                    if message == GlobalParam::LayerMode(LayerMode::Split).into()
             );
         });
         topology_thread.join().unwrap();
@@ -1080,7 +1085,8 @@ mod tests {
         audio.control.drain(|message| {
             found_mode |= matches!(
                 message,
-                AudioCommand::Control(ControlMessage::SetLayerMode(LayerMode::Split))
+                AudioCommand::Control(message)
+                    if message == GlobalParam::LayerMode(LayerMode::Split).into()
             );
         });
         assert!(found_mode, "topology state must survive a saturated ring");
@@ -1103,7 +1109,8 @@ mod tests {
         audio.control.drain(|command| {
             saw_engine_master |= matches!(
                 command,
-                AudioCommand::Control(ControlMessage::SetMasterVolume(volume)) if volume > 0.0
+                AudioCommand::Control(message)
+                    if matches!(message.global_param(), Some(GlobalParam::MasterVolume(volume)) if volume > 0.0)
             );
         });
         assert!(
@@ -1167,12 +1174,9 @@ mod tests {
         let mut commands = Vec::new();
         audio.control.drain(|command| commands.push(command));
         assert!(matches!(commands.first(), Some(AudioCommand::Program(_))));
-        assert!(matches!(
-            commands.get(1),
-            Some(AudioCommand::Control(ControlMessage::SetEditLayer(
-                LayerId::B
-            )))
-        ));
+        assert!(
+            matches!(commands.get(1), Some(AudioCommand::Control(message)) if *message == ControlMessage::SetEditLayer(LayerId::B.into()).into())
+        );
     }
 
     #[test]
@@ -1203,18 +1207,19 @@ mod tests {
     #[test]
     fn bulk_sequence_clear_uses_one_bounded_audio_command() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        bridge
-            .control
-            .clear_sequence(LayerTarget::Explicit(LayerId::B), SequenceClear::Polyphonic);
+        bridge.control.clear_sequence(
+            LayerTarget::Explicit(LayerId::B.into()),
+            SequenceClear::Polyphonic,
+        );
         let mut commands = Vec::new();
         audio.control.drain(|command| commands.push(command));
         assert_eq!(commands.len(), 1);
         assert!(matches!(
             commands[0],
-            AudioCommand::Control(ControlMessage::ClearSequence {
-                target: LayerTarget::Explicit(LayerId::B),
+            AudioCommand::Control(Rev2Message::Sequencer(SequencerMessage::ClearSequence {
+                target: LayerTarget::Explicit(LayerIndex(1)),
                 section: SequenceClear::Polyphonic,
-            })
+            }))
         ));
     }
 
@@ -1226,7 +1231,7 @@ mod tests {
             velocity: synth_prophet::rev2::PolyVelocity::Velocity(127),
         };
         bridge.control.set_sequence(
-            LayerTarget::Explicit(LayerId::A),
+            LayerTarget::Explicit(LayerId::A.into()),
             SequenceUpdate::PolyLaneStep {
                 step: 7,
                 lane: 2,
@@ -1239,14 +1244,14 @@ mod tests {
         assert_eq!(commands.len(), 1);
         assert!(matches!(
             commands[0],
-            AudioCommand::Control(ControlMessage::SetSequence {
-                target: LayerTarget::Explicit(LayerId::A),
+            AudioCommand::Control(Rev2Message::Sequencer(SequencerMessage::SetSequence {
+                target: LayerTarget::Explicit(LayerIndex(0)),
                 update: SequenceUpdate::PolyLaneStep {
                     step: 7,
                     lane: 2,
                     value: actual,
                 },
-            }) if actual == value
+            })) if actual == value
         ));
     }
 
@@ -1259,12 +1264,14 @@ mod tests {
 
         let mut targets = Vec::new();
         audio.control.drain(|command| {
-            if let AudioCommand::Control(ControlMessage::SetSequencerRunning {
-                target: LayerTarget::Explicit(layer),
-                running: true,
-            }) = command
+            if let AudioCommand::Control(Rev2Message::Sequencer(
+                SequencerMessage::SetSequencerRunning {
+                    target: LayerTarget::Explicit(layer),
+                    running: true,
+                },
+            )) = command
             {
-                targets.push(layer);
+                targets.push(LayerId::try_from(layer).unwrap());
             }
         });
         assert_eq!(targets, [LayerId::A, LayerId::B]);
@@ -1274,12 +1281,14 @@ mod tests {
             .set_patch_sequencers_running(LayerMode::Normal, LayerId::B, true);
         targets.clear();
         audio.control.drain(|command| {
-            if let AudioCommand::Control(ControlMessage::SetSequencerRunning {
-                target: LayerTarget::Explicit(layer),
-                running: true,
-            }) = command
+            if let AudioCommand::Control(Rev2Message::Sequencer(
+                SequencerMessage::SetSequencerRunning {
+                    target: LayerTarget::Explicit(layer),
+                    running: true,
+                },
+            )) = command
             {
-                targets.push(layer);
+                targets.push(LayerId::try_from(layer).unwrap());
             }
         });
         assert_eq!(targets, [LayerId::B]);
@@ -1293,10 +1302,10 @@ mod tests {
         bridge.control.set_edit_layer(LayerId::B);
         bridge
             .control
-            .set_sequencer_running(LayerTarget::Explicit(LayerId::B), true);
+            .set_sequencer_running(LayerTarget::Explicit(LayerId::B.into()), true);
         bridge
             .control
-            .set_sequencer_recording(LayerTarget::Explicit(LayerId::B), true);
+            .set_sequencer_recording(LayerTarget::Explicit(LayerId::B.into()), true);
 
         let mut saw_mode = false;
         let mut saw_split = false;
@@ -1304,19 +1313,29 @@ mod tests {
         let mut saw_running = false;
         let mut saw_recording = false;
         audio.control.drain(|command| match command {
-            AudioCommand::Control(ControlMessage::SetLayerMode(LayerMode::Split)) => {
+            AudioCommand::Control(message)
+                if message == GlobalParam::LayerMode(LayerMode::Split).into() =>
+            {
                 saw_mode = true
             }
-            AudioCommand::Control(ControlMessage::SetSplitPoint(72)) => saw_split = true,
-            AudioCommand::Control(ControlMessage::SetEditLayer(LayerId::B)) => saw_edit = true,
-            AudioCommand::Control(ControlMessage::SetSequencerRunning {
-                target: LayerTarget::Explicit(LayerId::B),
-                running: true,
-            }) => saw_running = true,
-            AudioCommand::Control(ControlMessage::SequencerRecord {
-                target: LayerTarget::Explicit(LayerId::B),
+            AudioCommand::Control(message) if message == GlobalParam::SplitPoint(72).into() => {
+                saw_split = true
+            }
+            AudioCommand::Control(message)
+                if message == ControlMessage::SetEditLayer(LayerId::B.into()).into() =>
+            {
+                saw_edit = true
+            }
+            AudioCommand::Control(Rev2Message::Sequencer(
+                SequencerMessage::SetSequencerRunning {
+                    target: LayerTarget::Explicit(LayerIndex(1)),
+                    running: true,
+                },
+            )) => saw_running = true,
+            AudioCommand::Control(Rev2Message::Sequencer(SequencerMessage::SequencerRecord {
+                target: LayerTarget::Explicit(LayerIndex(1)),
                 command: SequencerRecordCommand::Start,
-            }) => saw_recording = true,
+            })) => saw_recording = true,
             _ => {}
         });
         assert!(saw_mode && saw_split && saw_edit && saw_running && saw_recording);

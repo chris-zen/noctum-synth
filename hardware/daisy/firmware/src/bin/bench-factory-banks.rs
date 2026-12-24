@@ -15,8 +15,8 @@ use noctum_micro::{
 };
 use synth_core::profiling::RenderStage;
 use synth_prophet::rev2::{
-    ControlMessage, EffectParam, FilterParam, LayerId, LayerMode, ModDestination, OscParam,
-    OscSlot, ParamId, Patch, SynthEngineWithMemory,
+    ControlMessage, EffectParam, FilterParam, GlobalParam, LayerId, LayerMode, ModDestination,
+    OscParam, OscSlot, ParamId, Patch, SynthEngineWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, ProgramData, decode},
 };
 use tools_micro::{self as factory_banks, Crc32};
@@ -281,7 +281,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
 
     assert!(
         controls
-            .try_send(ControlMessage::SetEditLayer(LayerId::B))
+            .try_send(ControlMessage::SetEditLayer(LayerId::B.into()))
             .is_ok()
     );
     let edit_transition = measure_raw(
@@ -612,11 +612,7 @@ fn measure_mode_transitions(
         while let Ok(command) = controls.try_receive() {
             engine.handle_control(command);
         }
-        assert!(
-            controls
-                .try_send(ControlMessage::SetLayerMode(mode))
-                .is_ok()
-        );
+        assert!(controls.try_send(GlobalParam::LayerMode(mode)).is_ok());
         let blocks = if LAYERS == 1 {
             1
         } else {

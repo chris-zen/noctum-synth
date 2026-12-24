@@ -30,7 +30,7 @@ use lcd_async::{
     raw_framebuf::RawFrameBuf,
 };
 
-use synth_prophet::rev2::ControlMessage;
+use synth_prophet::rev2::Rev2Message;
 use synth_prophet_rev2_panel::{
     Host, Panel, PatchMirror, SCREEN_HEIGHT, SCREEN_WIDTH, UiStatus,
     encoders::PINS,
@@ -238,7 +238,7 @@ async fn run_task(screen: Screen, links: Links, voice_capacity: usize) {
 struct Queues(Links);
 
 impl Host for Queues {
-    fn control(&mut self, command: ControlMessage) -> bool {
+    fn control(&mut self, command: Rev2Message) -> bool {
         let accepted = self.0.controls.try_send(command).is_ok();
         if !accepted {
             defmt::warn!("front panel control dropped: queue full");

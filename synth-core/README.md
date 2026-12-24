@@ -37,6 +37,7 @@ says what adding an instrument involves.
 | [`step_clock`](src/step_clock.rs) | Step clock for the arpeggiator and sequencers | `tempo` |
 | [`voice`](src/voice) | Voice-block size (`VOICES_PER_BLOCK`, `VoicesVecF32`) and per-voice note, gate and fade state | `math`, `dsp` |
 | [`midi::clock`](src/midi/clock.rs) | MIDI clock follower and clock modes | nothing |
+| [`control`](src/control.rs) | What a host sends any instrument: `ControlMessage`, with numbers instead of an instrument's names | `param`, `voice` (chord memory), `midi` (clock events) |
 | [`param`](src/param.rs) | How an instrument numbers and describes its parameters: `ParamIndex`, `ParamSpec`, `ParamTable` | nothing |
 | [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` | nothing |
 | [`profiling`](src/profiling.rs) | `RenderContext`, render stages, profiling hooks | `control_clock` |

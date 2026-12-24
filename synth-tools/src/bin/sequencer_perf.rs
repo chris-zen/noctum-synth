@@ -5,8 +5,8 @@ use std::time::Instant;
 
 use synth_core::{ClockDivision, VOICE_PACKS, dsp::FilterOversampling};
 use synth_prophet::rev2::{
-    ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode,
-    LayerTarget, ModDestination, Patch, PolyLaneStep, PolyNote, PolyVelocity, SequencerType,
+    GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode, LayerTarget,
+    ModDestination, Patch, PolyLaneStep, PolyNote, PolyVelocity, SequencerMessage, SequencerType,
     SynthEngineWithMemory, sequencer::model::SequencerTransportCommand,
 };
 
@@ -53,8 +53,8 @@ fn run_case(name: &str, case: Case) {
     let (mut engine, start_poly) = configured_engine(case);
     if start_poly {
         for layer in active_layers(case).iter().copied() {
-            engine.handle_control(ControlMessage::SetSequencerTransport {
-                target: LayerTarget::Explicit(layer),
+            engine.handle_control(SequencerMessage::SetSequencerTransport {
+                target: LayerTarget::Explicit(layer.into()),
                 command: SequencerTransportCommand::Start,
             });
         }

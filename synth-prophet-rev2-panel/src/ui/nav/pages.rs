@@ -1,7 +1,7 @@
 //! The parameter tabs: what each of the eight encoder positions changes.
 
 use synth_prophet::rev2::{
-    AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
+    AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, LayerParam,
     LfoParam, LfoSlot, OscParam, OscSlot, ParamId, Rev2Param, VoiceParam,
 };
 
@@ -158,7 +158,7 @@ pub(crate) const PAGES: [Page; PAGE_COUNT] = [
         "AMP",
         Section::Amplifier,
         [
-            param("Level", ParamId::Global(GlobalParam::ProgramVolume)),
+            param("Level", ParamId::Layer(LayerParam::ProgramVolume)),
             param("Velocity", ParamId::Env(EnvId::Amp, EnvParam::Velocity)),
             param("Env Amt", ParamId::Env(EnvId::Amp, EnvParam::Amount)),
             param("Env Delay", ParamId::Env(EnvId::Amp, EnvParam::Delay)),

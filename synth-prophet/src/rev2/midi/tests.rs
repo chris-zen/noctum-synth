@@ -6,9 +6,9 @@ use synth_core::{ArpMode, midi::clock::MidiClockMode};
 
 use crate::rev2::{
     AmpParam, ChordMemory, EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedDestination,
-    GatedSequencerMode, GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget,
-    LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, PanModMode,
-    ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
+    GatedSequencerMode, GatedStep, LayerId, LayerIndex, LayerMode, LayerParam, LayerPatch,
+    LayerTarget, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot,
+    PanModMode, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
     SequencerParam, SequencerType, SourceParam, VoiceParam,
     midi::{
         ControllerDecoder, ControllerEncoder, MidiUpdate, SysexError, decode, encode,
@@ -90,7 +90,7 @@ fn nrpn_round_trips_bipolar_filter_envelope() {
     assert_eq!(
         decoded,
         Some(param_update(
-            LayerTarget::Explicit(LayerId::A),
+            LayerTarget::Explicit(LayerIndex(0)),
             ParamId::Env(EnvId::Filter, EnvParam::Amount),
             1.0,
         ))
@@ -104,15 +104,15 @@ fn bpm_nrpn_uses_direct_rev2_values() {
         let mut decoder = ControllerDecoder::default();
         let mut decoded = None;
         assert!(
-            encoder.param(0, ParamId::Global(GlobalParam::Bpm), bpm, |message| {
+            encoder.param(0, ParamId::Layer(LayerParam::Bpm), bpm, |message| {
                 decoder.control_change(0, message[1], message[2], |update| decoded = Some(update));
             })
         );
         assert_eq!(
             decoded,
             Some(param_update(
-                LayerTarget::Explicit(LayerId::A),
-                ParamId::Global(GlobalParam::Bpm),
+                LayerTarget::Explicit(LayerIndex(0)),
+                ParamId::Layer(LayerParam::Bpm),
                 bpm,
             ))
         );
@@ -192,7 +192,7 @@ fn filter_key_track_64_decodes_to_unity() {
     assert_eq!(
         decoded,
         Some(param_update(
-            LayerTarget::Explicit(LayerId::A),
+            LayerTarget::Explicit(LayerIndex(0)),
             ParamId::Filter(FilterParam::KeyTrack),
             1.0,
         ))
@@ -250,7 +250,7 @@ fn master_volume_cc7_is_global_and_nrpn_29_is_program_volume() {
     assert!(encoder.param_for_layer(
         0,
         LayerId::A,
-        ParamId::Global(GlobalParam::ProgramVolume),
+        ParamId::Layer(LayerParam::ProgramVolume),
         64.0 / 127.0,
         |message| {
             decoder.control_change(0, message[1], message[2], |update| {
@@ -261,8 +261,8 @@ fn master_volume_cc7_is_global_and_nrpn_29_is_program_volume() {
     assert_eq!(
         updates.as_slice(),
         &[param_update(
-            LayerTarget::Explicit(LayerId::A),
-            ParamId::Global(GlobalParam::ProgramVolume),
+            LayerTarget::Explicit(LayerIndex(0)),
+            ParamId::Layer(LayerParam::ProgramVolume),
             64.0 / 127.0,
         )]
     );
@@ -332,7 +332,7 @@ fn unison_nrpn_uses_rev2_ranges_and_key_mode_order() {
     assert_eq!(
         decoded,
         Some(param_update(
-            LayerTarget::Explicit(LayerId::A),
+            LayerTarget::Explicit(LayerIndex(0)),
             ParamId::Voice(VoiceParam::UnisonDetune),
             16.0,
         ))
@@ -350,7 +350,7 @@ fn unison_nrpn_uses_rev2_ranges_and_key_mode_order() {
     assert_eq!(
         decoded,
         Some(param_update(
-            LayerTarget::Explicit(LayerId::A),
+            LayerTarget::Explicit(LayerIndex(0)),
             ParamId::Voice(VoiceParam::KeyMode),
             synth_core::KeyMode::High.index() as f32,
         ))
@@ -831,7 +831,7 @@ fn sequencer_live_nrpn_round_trips_both_layers_and_special_values() {
             assert_eq!(
                 actual,
                 Some(MidiUpdate::Sequence {
-                    target: LayerTarget::Explicit(layer),
+                    target: LayerTarget::Explicit(layer.into()),
                     update: expected,
                 })
             );
@@ -867,7 +867,7 @@ fn atomic_poly_lane_edit_expands_to_lossless_note_and_velocity_nrpns() {
             actual.as_slice(),
             &[
                 MidiUpdate::Sequence {
-                    target: LayerTarget::Explicit(layer),
+                    target: LayerTarget::Explicit(layer.into()),
                     update: SequenceUpdate::PolyNote {
                         step: 17,
                         lane: 3,
@@ -875,7 +875,7 @@ fn atomic_poly_lane_edit_expands_to_lossless_note_and_velocity_nrpns() {
                     },
                 },
                 MidiUpdate::Sequence {
-                    target: LayerTarget::Explicit(layer),
+                    target: LayerTarget::Explicit(layer.into()),
                     update: SequenceUpdate::PolyVelocity {
                         step: 17,
                         lane: 3,
@@ -946,7 +946,7 @@ fn sequencer_transport_nrpn_180_round_trips_both_layers() {
             assert_eq!(
                 actual,
                 Some(MidiUpdate::SequencerRunning {
-                    target: LayerTarget::Explicit(layer),
+                    target: LayerTarget::Explicit(layer.into()),
                     running,
                 })
             );
@@ -967,7 +967,7 @@ fn sequencer_record_nrpn_181_round_trips_both_layers() {
             assert_eq!(
                 actual,
                 Some(MidiUpdate::SequencerRecording {
-                    target: LayerTarget::Explicit(layer),
+                    target: LayerTarget::Explicit(layer.into()),
                     recording,
                 })
             );
@@ -1130,7 +1130,7 @@ fn layer_b_nrpn_and_edit_layer_updates_are_explicit() {
     assert_eq!(
         updates.as_slice(),
         &[param_update(
-            LayerTarget::Explicit(LayerId::B),
+            LayerTarget::Explicit(LayerIndex(1)),
             ParamId::Filter(FilterParam::Resonance),
             96.0 / 127.0,
         )]
@@ -1164,7 +1164,7 @@ fn layer_b_nrpn_and_edit_layer_updates_are_explicit() {
     assert_eq!(
         updates.as_slice(),
         &[param_update(
-            LayerTarget::Explicit(LayerId::A),
+            LayerTarget::Explicit(LayerIndex(0)),
             ParamId::Filter(FilterParam::Resonance),
             32.0 / 127.0,
         )]
@@ -1191,7 +1191,7 @@ fn controller_encoder_addresses_layer_b_and_edit_layer_explicitly() {
     assert!(matches!(
         updates.as_slice(),
         [MidiUpdate::Param {
-            target: LayerTarget::Explicit(LayerId::B),
+            target: LayerTarget::Explicit(LayerIndex(1)),
             param: ParamId::Filter(FilterParam::Resonance),
             ..
         }]
@@ -1219,7 +1219,7 @@ fn controller_encoder_addresses_layer_b_and_edit_layer_explicitly() {
     assert!(updates.iter().any(|update| matches!(
         update,
         MidiUpdate::Param {
-            target: LayerTarget::Explicit(LayerId::B),
+            target: LayerTarget::Explicit(LayerIndex(1)),
             param: ParamId::Source(SourceParam::Rev2(Rev2Param::Osc(OscSlot::Osc1, OscParam::Enabled))),
             value,
         } if *value == 1.0
@@ -1244,7 +1244,7 @@ fn controller_encoder_addresses_layer_b_and_edit_layer_explicitly() {
     assert!(updates.iter().all(|update| matches!(
         update,
         MidiUpdate::Modulation {
-            target: LayerTarget::Explicit(LayerId::B),
+            target: LayerTarget::Explicit(LayerIndex(1)),
             ..
         }
     )));
@@ -1269,7 +1269,7 @@ fn interleaved_layer_lfo_state_is_independent() {
     assert!(matches!(
         updates.as_slice(),
         [MidiUpdate::Param {
-            target: LayerTarget::Explicit(LayerId::B),
+            target: LayerTarget::Explicit(LayerIndex(1)),
             param: ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate),
             ..
         }]
@@ -1280,7 +1280,7 @@ fn interleaved_layer_lfo_state_is_independent() {
     assert!(matches!(
         updates.as_slice(),
         [MidiUpdate::Param {
-            target: LayerTarget::Explicit(LayerId::A),
+            target: LayerTarget::Explicit(LayerIndex(0)),
             param: ParamId::Lfo(LfoSlot::Lfo1, LfoParam::SyncDivision),
             ..
         }]
@@ -1393,7 +1393,7 @@ fn every_effect_type_round_trips_over_nrpn() {
         assert_eq!(
             decoded,
             Some(param_update(
-                LayerTarget::Explicit(LayerId::A),
+                LayerTarget::Explicit(LayerIndex(0)),
                 param,
                 value,
             ))

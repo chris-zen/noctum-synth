@@ -9,7 +9,7 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
-    FilterParam, GlobalParam, LayerId, LayerMode, LfoParam, LfoSlot, LfoSyncDivision,
+    FilterParam, LayerId, LayerMode, LayerParam, LfoParam, LfoSlot, LfoSyncDivision,
     MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
     SequenceUpdate, SequencerParam, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS,
     VoiceParam, master_volume_step,
@@ -214,13 +214,13 @@ impl ControllerEncoder {
                 NRPN_UNISON_DETUNE,
                 quantize(value, 0.0, UNISON_DETUNE_MAX_CENTS, 16),
             ),
-            ParamId::Global(GlobalParam::Bpm) => (
+            ParamId::Layer(LayerParam::Bpm) => (
                 179,
                 F32(value.clamp(f32::from(MIN_BPM), f32::from(MAX_BPM)))
                     .round()
                     .as_f32() as u16,
             ),
-            ParamId::Global(GlobalParam::ClockDivide) => {
+            ParamId::Layer(LayerParam::ClockDivide) => {
                 (NRPN_CLOCK_DIVIDE, quantize(value, 0.0, 12.0, 12))
             }
             ParamId::Filter(FilterParam::Cutoff) => (
@@ -402,7 +402,7 @@ impl ControllerEncoder {
             ParamId::Effect(EffectParam::Param2) => {
                 (NRPN_EFFECT_PARAM2, quantize(value, 0.0, 1.0, 127))
             }
-            ParamId::Global(GlobalParam::ProgramVolume) => {
+            ParamId::Layer(LayerParam::ProgramVolume) => {
                 (NRPN_PROGRAM_VOLUME, quantize(value, 0.0, 1.0, 127))
             }
             ParamId::Voice(VoiceParam::PitchBendRange) => {

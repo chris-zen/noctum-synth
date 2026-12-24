@@ -8,7 +8,10 @@ use std::path::PathBuf;
 
 use synth_core::VOICE_PACKS;
 use synth_parallel::ParallelEngine;
-use synth_prophet::rev2::{ControlMessage, LayerId, LayerMode, LayerTarget, SynthEngineWithMemory};
+use synth_prophet::rev2::{
+    ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, SequencerMessage,
+    SynthEngineWithMemory,
+};
 
 use synth_desktop_core::mcp::analysis::Rendered;
 
@@ -69,26 +72,25 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
     let effects = vec![0.0; 2 * 2 * EFFECT_SECONDS_PER_LAYER * sample_rate as usize];
     let mut engine = RenderEngine::new_with_effects_memory(rate, effects)
         .map_err(|error| format!("Could not build the render engine: {error:?}"))?;
-    engine.handle_control(ControlMessage::SetReverbAlgorithm(
-        snapshot.reverb_algorithm,
-    ));
+    engine.handle_control(GlobalParam::ReverbAlgorithm(snapshot.reverb_algorithm));
     engine.set_filter_type(snapshot.filter_type);
     engine.set_filter_oversampling(snapshot.filter_oversampling);
     engine.set_source_engine(snapshot.source_engine);
     engine.set_blep_method(snapshot.blep_method);
     engine.set_measured_bank(snapshot.measured_bank);
     engine.apply_patch(&snapshot.patch);
-    engine.handle_control(ControlMessage::SetEditLayer(snapshot.edit_layer));
+    engine.handle_control(ControlMessage::SetEditLayer(snapshot.edit_layer.into()));
     if request.run_sequencer {
         for layer in audible_layers(snapshot.patch.mode, snapshot.edit_layer) {
-            engine.handle_control(ControlMessage::SetSequencerRunning {
-                target: LayerTarget::Explicit(layer),
+            engine.handle_control(SequencerMessage::SetSequencerRunning {
+                target: LayerTarget::Explicit(layer.into()),
                 running: true,
             });
         }
     }
 
-    let mut engine = ParallelEngine::with_pool(engine, snapshot.render_threads.start_offline_pool()?);
+    let mut engine =
+        ParallelEngine::with_pool(engine, snapshot.render_threads.start_offline_pool()?);
 
     let total_frames = (request.duration_s.max(0.0) * rate).ceil() as usize;
     let events = note_events(&request.notes, rate);

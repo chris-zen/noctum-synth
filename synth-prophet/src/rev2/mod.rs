@@ -44,6 +44,7 @@
 mod control;
 pub mod effects;
 pub mod engine;
+pub mod global_param;
 mod layer;
 mod master_volume;
 pub mod midi;
@@ -57,8 +58,9 @@ pub mod stress;
 pub mod units;
 pub mod voice;
 
-pub use control::{ControlMessage, ModulationParam};
+pub use control::{ModulationParam, Rev2Message, SequencerMessage, UnknownIndex};
 pub use synth_core::{
+    control::{ControlMessage, LayerIndex, LayerTarget},
     dsp::effects::ReverbAlgorithm,
     param::{ParamIndex, ParamKind, ParamSpec, ParamTable, ParamUnit},
     voice::VoiceRegion,
@@ -70,13 +72,14 @@ pub use effects::{
 pub use engine::{
     EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
 };
+pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use layer::{
     ActiveNotes, LayerEngine, MIDI_CC_FILTER_CUTOFF, MIDI_CC_FILTER_RESONANCE, VoicePool,
     midi_filter_cutoff_hz,
 };
 pub use master_volume::{MASTER_VOLUME_STEPS, master_volume_from_step, master_volume_step};
 pub use param_id::{
-    AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam,
+    AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, LayerParam,
     LfoParam, LfoSlot, ParamId, SequencerParam, VoiceParam,
 };
 pub use param_spec::{PARAM_COUNT, PARAMS};
@@ -87,7 +90,7 @@ pub use patch::{
     OscillatorPatch, PanModMode, PatchName, UNISON_DETUNE_MAX_CENTS, UnisonMode,
 };
 pub use patch_storage::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError};
-pub use program::{LayerId, LayerMode, LayerTarget, MAX_SPLIT_POINT, Patch};
+pub use program::{LayerId, LayerMode, MAX_SPLIT_POINT, Patch};
 #[cfg(feature = "serde")]
 pub use program::{PATCH_SCHEMA_VERSION, PatchFile};
 pub use sequencer::model::{

@@ -69,11 +69,7 @@ impl ModRoutes {
             _ => None,
         }?;
         self.matrix.set_param(route, parameter);
-        Some(ControlMessage::SetModulationParam {
-            target: LayerTarget::Edit,
-            route,
-            parameter,
-        })
+        Some(parameter.message(LayerTarget::Edit, route))
     }
 
     /// The first column switches the route on and off, the last clears it.
@@ -100,11 +96,8 @@ impl ModRoutes {
             .set(route, new.enabled, new.source, new.destination, new.amount);
         Some(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route,
-            enabled: new.enabled,
-            source: new.source,
-            destination: new.destination,
-            amount: new.amount,
+            slot: route.slot(),
+            route: new.into(),
         })
     }
 

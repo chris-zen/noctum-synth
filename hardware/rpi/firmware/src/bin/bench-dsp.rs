@@ -3,8 +3,8 @@ use std::hint::black_box;
 use synth_core::dsp::{FilterOversampling, FilterType, Waveform};
 use synth_prophet::rev2::{
 	AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
-	FilterParam, GlideMode, GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
-	ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
+	FilterParam, GlideMode, LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+	ModDestination, ModMatrixSlot, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
 	Rev2Param, VoiceParam,
 };
 use noctum::bench::{
@@ -547,11 +547,14 @@ fn set_route(
 ) {
 	engine.handle_control(ControlMessage::SetModulation {
 		target: LayerTarget::Edit,
-		route,
-		enabled: true,
-		source,
-		destination,
-		amount,
+		slot: route.slot(),
+		route: ModMatrixSlot {
+			enabled: true,
+			source,
+			destination,
+			amount,
+		}
+		.into(),
 	});
 }
 fn configure_eight_free_routes(engine: &mut BenchEngine) {
@@ -762,16 +765,12 @@ fn handle_control_burst(
 		ParamId::Effect(EffectParam::Param2),
 		ParamId::rev2(Rev2Param::Mix),
 		ParamId::Amp(AmpParam::PanSpread),
-		ParamId::Global(GlobalParam::ProgramVolume),
+		ParamId::Layer(LayerParam::ProgramVolume),
 	];
 	let value = if block & 1 == 0 { 0.49 } else { 0.51 };
 	for index in 0..count {
 		let command = if modulation_routes {
-			ControlMessage::SetModulationParam {
-				target: LayerTarget::Edit,
-				route: ModRoute::Free(index),
-				parameter: ModulationParam::Amount(value),
-			}
+			ModulationParam::Amount(value).message(LayerTarget::Edit, ModRoute::Free(index))
 		} else {
 			ControlMessage::edit_param(params[index], value)
 		};

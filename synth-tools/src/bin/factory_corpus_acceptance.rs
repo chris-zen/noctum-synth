@@ -12,7 +12,7 @@ use synth_core::{
     dsp::{FilterOversampling, FilterType},
 };
 use synth_prophet::rev2::{
-    ControlMessage, LayerId, LayerMode, Patch, SynthEngineWithMemory,
+    ControlMessage, GlobalParam, LayerId, LayerMode, Patch, SynthEngineWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
 };
 
@@ -83,10 +83,9 @@ impl Metrics {
 
 fn main() {
     let mut args = std::env::args_os().skip(1);
-    let source = args
-        .next()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx"));
+    let source = args.next().map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from("reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx")
+    });
     let report = args
         .next()
         .map(PathBuf::from)
@@ -219,7 +218,7 @@ fn configured_desktop(patch: &Patch, filter: FilterType) -> DesktopEngine {
 fn measure_constrained(patch: &Patch, selected: LayerId, filter: FilterType) -> Metrics {
     let mut engine = configured_constrained(patch, filter);
     if selected == LayerId::B {
-        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
         let _ = render(&mut engine, TRANSITION_BLOCKS);
     }
     for note in NOTES {
@@ -247,7 +246,7 @@ fn measure_stored_mode_and_transitions(patch: &Patch, filter: FilterType) -> Met
     assert!(!engine.playback_status().degraded);
 
     for layer in [LayerId::B, LayerId::A] {
-        engine.handle_control(ControlMessage::SetEditLayer(layer));
+        engine.handle_control(ControlMessage::SetEditLayer(layer.into()));
         metrics.merge(render(&mut engine, TRANSITION_BLOCKS));
     }
     for mode in [
@@ -256,7 +255,7 @@ fn measure_stored_mode_and_transitions(patch: &Patch, filter: FilterType) -> Met
         LayerMode::Split,
         patch.mode,
     ] {
-        engine.handle_control(ControlMessage::SetLayerMode(mode));
+        engine.handle_control(GlobalParam::LayerMode(mode));
         metrics.merge(render(&mut engine, TRANSITION_BLOCKS));
     }
     engine.all_notes_off();

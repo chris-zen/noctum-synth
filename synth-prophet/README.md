@@ -27,7 +27,8 @@ instrument would be another crate next to this one (see
 | [`sequencer/`](src/rev2/sequencer) | Polyphonic and gated sequencers |
 | [`voice/`](src/rev2/voice) | Per-block signal chain: `VoiceDriver`, `VoiceBlock`, modulation, source engines, filter, amplifier, pan, envelopes, LFOs |
 | [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: a layer's patch, arpeggiator, sequencers and effects around the shared `NotePlayer` |
-| [`control.rs`](src/rev2/control.rs) | `ControlMessage` |
+| [`control.rs`](src/rev2/control.rs) | `Rev2Message`: the shared `ControlMessage` or a `SequencerMessage`; the Rev2's enums to and from the shared numbers |
+| [`global_param.rs`](src/rev2/global_param.rs) | `GlobalParam`: layer mode, split point, volume, filter model and other parameters of the whole instrument, described by `GLOBAL_PARAMS` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |
 | [`engine/layer_setup.rs`](src/rev2/engine/layer_setup.rs) | Normal, Stack and Split as the layers' zones: keys and voices |
 | [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's sequencers one frame at a time: their events, planned without the voices, then applied to them (both renders) |
@@ -35,7 +36,7 @@ instrument would be another crate next to this one (see
 
 The public entry point for hosts is
 [`rev2::SynthEngine`](src/rev2/engine.rs). Parameter and performance changes
-arrive as [`rev2::ControlMessage`](src/rev2/control.rs) values; patch layout and
+arrive as [`rev2::Rev2Message`](src/rev2/control.rs) values; patch layout and
 defaults live in [`rev2::patch`](src/rev2/patch.rs).
 
 ## Quick start
@@ -65,7 +66,7 @@ host chooses its build shape here: `wide-1` to `wide-4`, `wide-8`,
 | `engine-analog-rev2` (default) | Compiles the analog oscillator as a source engine of the Rev2 voice |
 | `engine-measured-rev2` | Compiles the measured oscillator (turns on `synth-core/measured-oscillator`) |
 | `engine-all` | Both engines |
-| `reverb-all` (default) | Every reverb the Reverb effect can run (`ControlMessage::SetReverbAlgorithm`); without a `reverb-*` feature only the Schroeder is built |
+| `reverb-all` (default) | Every reverb the Reverb effect can run (`GlobalParam::ReverbAlgorithm`); without a `reverb-*` feature only the Schroeder is built |
 | `serde` (default) | Serialisation of patches and parameters (also turns on `synth-core/serde`) |
 | `profiling` | Render-stage profiling hooks (`synth-core/profiling`); gates `process_interleaved_profiled` |
 | `render-phases` (default) | Renders a period in phases that an executor can run on several threads, bit-identical to the per-sample render ([Engine Architecture](../docs/src/instruments/prophet-rev2/engine-architecture.md#rendering-a-period)); without it the engine renders one sample at a time, as the Daisy builds do |

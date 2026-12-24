@@ -330,7 +330,7 @@ pub(crate) fn write_lane(
     }
     *current = value;
     engine.set_sequence(
-        LayerTarget::Explicit(layer),
+        LayerTarget::Explicit(layer.into()),
         SequenceUpdate::PolyLaneStep {
             step: step as u8,
             lane: lane as u8,

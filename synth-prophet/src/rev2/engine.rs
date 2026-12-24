@@ -25,8 +25,8 @@ use synth_core::{
 use crate::rev2::engine::phases::{RenderPhases, SerialExecutor};
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GatedSequence, GlobalParam, LayerId, LayerMode,
-    LayerTarget, ModDestination, ModRoute, ModSource, ParamId, Patch, PolySequence,
-    ReverbAlgorithm, SequenceClear, SequencerFeedback,
+    LayerParam, LayerTarget, ModRoute, ModulationParam, ParamId, Patch, PolySequence, Rev2Message,
+    ReverbAlgorithm, SequenceClear, SequencerFeedback, SequencerMessage,
     engine::layer_setup::LayerSetup,
     layer::{ActiveNotes, LayerEngine, VoicePool},
     sequencer::{model::SequencerTransportCommand, recorder::RecorderEvent},
@@ -457,114 +457,146 @@ where
 
     /// Applies a single control or performance message.
     ///
-    /// A message carrying a NaN value is ignored.
-    pub fn handle_control(&mut self, msg: ControlMessage) {
-        if msg.carries_nan() {
-            return;
+    /// A message is ignored when it carries a NaN value or names a parameter,
+    /// layer, global parameter, or modulation slot, source or destination that the Rev2
+    /// does not have.
+    pub fn handle_control(&mut self, msg: impl Into<Rev2Message>) {
+        match msg.into() {
+            Rev2Message::Control(msg) => {
+                if !msg.carries_nan() {
+                    self.handle_shared_control(msg);
+                }
+            }
+            Rev2Message::Sequencer(msg) => self.handle_sequencer_control(msg),
         }
+    }
+
+    fn handle_shared_control(&mut self, msg: ControlMessage) {
         match msg {
             ControlMessage::SetParam {
                 target,
                 param,
                 value,
-            } => self.set_target_param(target, param, value),
-            ControlMessage::SetUnisonChord { target, chord } => {
-                let layer_id = self.resolve_target(target);
-                self.patch.layer_mut(layer_id).unison_chord = chord;
-                if let Some(index) = self.active_layer_index(layer_id) {
-                    self.layers[index].handle_control(
-                        &mut self.voice_pool,
-                        ControlMessage::SetUnisonChord {
-                            target: LayerTarget::Explicit(layer_id),
-                            chord,
-                        },
-                    );
+            } => {
+                if let Some(param) = ParamId::from_index(param) {
+                    self.set_target_param(target, param, value);
                 }
             }
-            ControlMessage::SetTempoBpm { target, bpm } => {
-                self.set_target_param(target, ParamId::Global(GlobalParam::Bpm), bpm)
+            ControlMessage::SetUnisonChord { target, chord } => {
+                if let Some(layer_id) = self.resolve_target(target) {
+                    self.patch.layer_mut(layer_id).unison_chord = chord;
+                    self.send_to_layer(layer_id, msg);
+                }
             }
-            ControlMessage::SetMidiClockMode(mode) => self.set_midi_clock_mode(mode),
-            ControlMessage::SetMasterVolume(volume) => {
-                self.master_volume.set_target(volume.clamp(0.0, 1.0));
-            }
-            ControlMessage::SetReverbAlgorithm(algorithm) => self.set_reverb_algorithm(algorithm),
-            ControlMessage::SetSourceEngine(engine) => self.set_source_engine(engine),
-            ControlMessage::SetBlepMethod(method) => self.set_blep_method(method),
-            ControlMessage::SetMeasuredBank(bank) => self.set_measured_bank(bank),
-            ControlMessage::MidiRealtime(event) => self.handle_midi_realtime(event),
             ControlMessage::SetModulation {
                 target,
+                slot,
                 route,
-                enabled,
-                source,
-                destination,
-                amount,
             } => {
-                let layer_id = self.resolve_target(target);
-                self.cache_modulation(layer_id, route, enabled, source, destination, amount);
-                if let Some(index) = self.active_layer_index(layer_id) {
-                    self.layers[index].handle_control(
-                        &mut self.voice_pool,
-                        ControlMessage::SetModulation {
-                            target: LayerTarget::Explicit(layer_id),
-                            route,
-                            enabled,
-                            source,
-                            destination,
-                            amount,
-                        },
+                if let Some(layer_id) = self.resolve_target(target)
+                    && let Some(mod_route) = ModRoute::from_slot(slot)
+                    && let Some(new) = mod_route.read(&route)
+                {
+                    self.patch.layer_mut(layer_id).set_modulation(
+                        mod_route,
+                        new.enabled,
+                        new.source,
+                        new.destination,
+                        new.amount,
                     );
+                    self.send_to_layer(layer_id, msg);
                 }
             }
-            ControlMessage::SetModulationParam {
-                target,
-                route,
-                parameter,
-            } => {
-                let layer_id = self.resolve_target(target);
-                self.patch
-                    .layer_mut(layer_id)
-                    .set_modulation_param(route, parameter);
-                if let Some(index) = self.active_layer_index(layer_id) {
-                    self.layers[index].handle_control(
-                        &mut self.voice_pool,
-                        ControlMessage::SetModulationParam {
-                            target: LayerTarget::Explicit(layer_id),
-                            route,
-                            parameter,
-                        },
-                    );
+            ControlMessage::SetModulationSource { .. }
+            | ControlMessage::SetModulationDestination { .. }
+            | ControlMessage::SetModulationAmount { .. } => {
+                if let Some((target, route, parameter)) = ModulationParam::from_message(&msg)
+                    && let Some(layer_id) = self.resolve_target(target)
+                {
+                    self.patch
+                        .layer_mut(layer_id)
+                        .set_modulation_param(route, parameter);
+                    self.send_to_layer(layer_id, msg);
                 }
             }
-            ControlMessage::SetSequence { target, update } => {
-                let layer_id = self.resolve_target(target);
-                self.patch.layer_mut(layer_id).sequence.apply(update);
-                if let Some(index) = self.active_layer_index(layer_id) {
-                    self.layers[index].handle_control(
-                        &mut self.voice_pool,
-                        ControlMessage::SetSequence {
-                            target: LayerTarget::Explicit(layer_id),
-                            update,
-                        },
-                    );
+            ControlMessage::SetEditLayer(layer) => {
+                if let Ok(layer) = layer.try_into() {
+                    self.edit_layer = layer;
+                    self.request_topology_change();
                 }
             }
-            ControlMessage::SetSequencerTransport { target, command } => {
-                self.sequencer_wanted = command != SequencerTransportCommand::Stop;
-                let layer_id = self.resolve_target(target);
-                if let Some(index) = self.active_layer_index(layer_id) {
-                    self.layers[index].handle_control(
-                        &mut self.voice_pool,
-                        ControlMessage::SetSequencerTransport {
-                            target: LayerTarget::Explicit(layer_id),
-                            command,
-                        },
-                    );
+            ControlMessage::SetGlobalParam { param, value } => {
+                if let Some(param) = GlobalParam::from_index(param, value) {
+                    self.apply_global_param(param);
                 }
             }
-            ControlMessage::SetSequencerRunning { target, running } => {
-                self.handle_control(ControlMessage::SetSequencerTransport {
+            ControlMessage::MidiRealtime(event) => self.handle_midi_realtime(event),
+            ControlMessage::NoteOn { note, velocity } => self.route_note_on(note, velocity),
+            ControlMessage::NoteOff { note } => self.route_note_off(note),
+            ControlMessage::AllNotesOff => self.clear_all_notes(),
+            ControlMessage::PitchBend { .. }
+            | ControlMessage::ModWheel { .. }
+            | ControlMessage::Pressure { .. }
+            | ControlMessage::ControlChange {
+                controller: 2 | 4 | 11,
+                ..
+            } => self.for_each_layer_state(|layer, pool| layer.handle_control(pool, msg)),
+            ControlMessage::SustainPedal { pressed } => {
+                self.sustain_pressed = pressed;
+                self.fan_out_performance(|layer, pool| layer.handle_control(pool, msg));
+            }
+            ControlMessage::ControlChange { .. } => {
+                self.fan_out_performance(|layer, pool| layer.handle_control(pool, msg));
+            }
+        }
+    }
+
+    fn apply_global_param(&mut self, param: GlobalParam) {
+        match param {
+            GlobalParam::LayerMode(mode) => {
+                self.patch.mode = mode;
+                self.request_topology_change();
+            }
+            GlobalParam::SplitPoint(split_point) => {
+                self.patch.set_split_point(split_point);
+                self.request_topology_change();
+            }
+            GlobalParam::MasterVolume(volume) => self.master_volume.set_target(volume),
+            GlobalParam::MidiClockMode(mode) => self.set_midi_clock_mode(mode),
+            GlobalParam::ReverbAlgorithm(algorithm) => self.set_reverb_algorithm(algorithm),
+            GlobalParam::FilterType(filter_type) => self.set_filter_type(filter_type),
+            GlobalParam::TwoPoleSelfOscillation(enabled) => {
+                self.set_two_pole_self_oscillation(enabled);
+            }
+            GlobalParam::FilterOutputSaturation(enabled) => {
+                self.set_filter_output_saturation(enabled)
+            }
+            GlobalParam::FilterOversampling(oversampling) => {
+                self.set_filter_oversampling(oversampling);
+            }
+            GlobalParam::ControlDivisor(divisor) => self.set_control_divisor(divisor),
+            GlobalParam::SourceEngine(engine) => self.set_source_engine(engine),
+            GlobalParam::BlepMethod(method) => self.set_blep_method(method),
+            GlobalParam::MeasuredBank(bank) => self.set_measured_bank(bank),
+        }
+    }
+
+    fn handle_sequencer_control(&mut self, msg: SequencerMessage) {
+        match msg {
+            SequencerMessage::SetSequence { target, update } => {
+                if let Some(layer_id) = self.resolve_target(target) {
+                    self.patch.layer_mut(layer_id).sequence.apply(update);
+                    self.send_to_layer(layer_id, msg);
+                }
+            }
+            SequencerMessage::SetSequencerTransport { target, command } => {
+                if let Some(layer_id) = self.resolve_target(target) {
+                    self.sequencer_wanted = command != SequencerTransportCommand::Stop;
+                    self.send_to_layer(layer_id, msg);
+                }
+            }
+            SequencerMessage::SetSequencerRunning { target, running } => {
+                self.handle_sequencer_control(SequencerMessage::SetSequencerTransport {
                     target,
                     command: if running {
                         SequencerTransportCommand::Start
@@ -573,21 +605,18 @@ where
                     },
                 });
             }
-            ControlMessage::SequencerRecord { target, command } => {
-                let layer_id = self.resolve_target(target);
-                if let Some(index) = self.active_layer_index(layer_id) {
-                    self.layers[index].handle_control(
-                        &mut self.voice_pool,
-                        ControlMessage::SequencerRecord {
-                            target: LayerTarget::Explicit(layer_id),
-                            command,
-                        },
-                    );
+            SequencerMessage::SequencerRecord { target, .. } => {
+                if let Some(layer_id) = self.resolve_target(target)
+                    && let Some(index) = self.active_layer_index(layer_id)
+                {
+                    self.layers[index].handle_control(&mut self.voice_pool, msg);
                     self.drain_recorder_events(layer_id, index);
                 }
             }
-            ControlMessage::ClearSequence { target, section } => {
-                let layer_id = self.resolve_target(target);
+            SequencerMessage::ClearSequence { target, section } => {
+                let Some(layer_id) = self.resolve_target(target) else {
+                    return;
+                };
                 let sequence = &mut self.patch.layer_mut(layer_id).sequence;
                 match section {
                     SequenceClear::Gated => {
@@ -602,64 +631,13 @@ where
                     self.layers[index].replace_sequence(&mut self.voice_pool, &sequence);
                 }
             }
-            ControlMessage::SetLayerMode(mode) => {
-                self.patch.mode = mode;
-                self.request_topology_change();
-            }
-            ControlMessage::SetSplitPoint(split_point) => {
-                self.patch.set_split_point(split_point);
-                self.request_topology_change();
-            }
-            ControlMessage::SetEditLayer(layer) => {
-                self.edit_layer = layer;
-                self.request_topology_change();
-            }
-            ControlMessage::SetFilterOversampling(oversampling) => {
-                self.set_filter_oversampling(oversampling);
-            }
-            ControlMessage::SetControlDivisor(divisor) => self.set_control_divisor(divisor),
-            ControlMessage::SetFilterType(filter_type) => self.set_filter_type(filter_type),
-            ControlMessage::SetTwoPoleSelfOscillation(enabled) => {
-                self.set_two_pole_self_oscillation(enabled);
-            }
-            ControlMessage::SetFilterOutputSaturation(enabled) => {
-                self.set_filter_output_saturation(enabled);
-            }
-            ControlMessage::NoteOn { note, velocity } => self.route_note_on(note, velocity),
-            ControlMessage::NoteOff { note } => self.route_note_off(note),
-            ControlMessage::AllNotesOff => self.clear_all_notes(),
-            ControlMessage::PitchBend { value } => self.for_each_layer_state(|layer, pool| {
-                layer.handle_control(pool, ControlMessage::PitchBend { value })
-            }),
-            ControlMessage::ModWheel { value } => self.for_each_layer_state(|layer, pool| {
-                layer.handle_control(pool, ControlMessage::ModWheel { value })
-            }),
-            ControlMessage::Pressure { value } => self.for_each_layer_state(|layer, pool| {
-                layer.handle_control(pool, ControlMessage::Pressure { value })
-            }),
-            ControlMessage::SustainPedal { pressed } => {
-                self.sustain_pressed = pressed;
-                self.fan_out_performance(|layer, pool| {
-                    layer.handle_control(pool, ControlMessage::SustainPedal { pressed })
-                });
-            }
-            ControlMessage::ControlChange { controller, value } => {
-                if matches!(controller, 2 | 4 | 11) {
-                    self.for_each_layer_state(|layer, pool| {
-                        layer.handle_control(
-                            pool,
-                            ControlMessage::ControlChange { controller, value },
-                        )
-                    });
-                } else {
-                    self.fan_out_performance(|layer, pool| {
-                        layer.handle_control(
-                            pool,
-                            ControlMessage::ControlChange { controller, value },
-                        )
-                    });
-                }
-            }
+        }
+    }
+
+    /// Passes `msg` to the program's `layer_id`, if it plays.
+    fn send_to_layer(&mut self, layer_id: LayerId, msg: impl Into<Rev2Message>) {
+        if let Some(index) = self.active_layer_index(layer_id) {
+            self.layers[index].handle_control(&mut self.voice_pool, msg);
         }
     }
 
@@ -676,7 +654,7 @@ where
     pub fn set_param(&mut self, param: ParamId, value: f32) {
         self.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Edit,
-            param,
+            param: param.into(),
             value,
         });
     }
@@ -736,7 +714,7 @@ where
             if wanted {
                 layer.handle_control(
                     pool,
-                    ControlMessage::SetSequencerTransport {
+                    SequencerMessage::SetSequencerTransport {
                         target: LayerTarget::Edit,
                         command: SequencerTransportCommand::Start,
                     },
@@ -752,7 +730,7 @@ where
     pub fn set_tempo_bpm(&mut self, tempo_bpm: f32) {
         self.set_target_param(
             LayerTarget::Edit,
-            ParamId::Global(GlobalParam::Bpm),
+            ParamId::Layer(LayerParam::Bpm),
             tempo_bpm,
         );
     }
@@ -800,7 +778,7 @@ where
                 MidiRealtimeEvent::Start => self.for_each_active_layer(|layer, pool| {
                     layer.handle_control(
                         pool,
-                        ControlMessage::SetSequencerTransport {
+                        SequencerMessage::SetSequencerTransport {
                             target: LayerTarget::Edit,
                             command:
                                 crate::rev2::sequencer::model::SequencerTransportCommand::Start,
@@ -810,7 +788,7 @@ where
                 MidiRealtimeEvent::Continue => self.for_each_active_layer(|layer, pool| {
                     layer.handle_control(
                         pool,
-                        ControlMessage::SetSequencerTransport {
+                        SequencerMessage::SetSequencerTransport {
                             target: LayerTarget::Edit,
                             command:
                                 crate::rev2::sequencer::model::SequencerTransportCommand::Continue,
@@ -820,7 +798,7 @@ where
                 MidiRealtimeEvent::Stop => self.for_each_active_layer(|layer, pool| {
                     layer.handle_control(
                         pool,
-                        ControlMessage::SetSequencerTransport {
+                        SequencerMessage::SetSequencerTransport {
                             target: LayerTarget::Edit,
                             command: crate::rev2::sequencer::model::SequencerTransportCommand::Stop,
                         },
@@ -841,7 +819,7 @@ where
     pub fn set_clock_division(&mut self, division: ClockDivision) {
         self.set_target_param(
             LayerTarget::Edit,
-            ParamId::Global(GlobalParam::ClockDivide),
+            ParamId::Layer(LayerParam::ClockDivide),
             division.index() as f32,
         );
     }
@@ -895,7 +873,7 @@ where
 
     /// Applies a filter model to all voices, resetting their filter state.
     /// Chooses the reverb that every layer's Reverb effect runs. See
-    /// [`ControlMessage::SetReverbAlgorithm`].
+    /// [`GlobalParam::ReverbAlgorithm`].
     pub fn set_reverb_algorithm(&mut self, algorithm: ReverbAlgorithm) {
         for layer in &mut self.layers {
             layer.effects_mut().set_reverb_algorithm(algorithm);
@@ -907,11 +885,9 @@ where
         self.for_each_active_layer(|layer, pool| layer.set_filter_type(pool, filter_type));
     }
 
-    fn resolve_target(&self, target: LayerTarget) -> LayerId {
-        match target {
-            LayerTarget::Edit => self.edit_layer,
-            LayerTarget::Explicit(layer) => layer,
-        }
+    /// The program's layer that `target` names, or `None` if the Rev2 has none.
+    fn resolve_target(&self, target: LayerTarget) -> Option<LayerId> {
+        LayerId::from_target(target, self.edit_layer)
     }
 
     /// The program's layer that `layers[index]` plays.
@@ -965,14 +941,16 @@ where
         // The patch and the running voices must agree, so both get the value
         // the patch stores.
         let value = param.spec().bound(value);
-        let layer_id = self.resolve_target(target);
+        let Some(layer_id) = self.resolve_target(target) else {
+            return;
+        };
         self.patch.layer_mut(layer_id).set_param(param, value);
         let Some(index) = self.active_layer_index(layer_id) else {
             return;
         };
 
         match param {
-            ParamId::Global(GlobalParam::ProgramVolume) => {
+            ParamId::Layer(LayerParam::ProgramVolume) => {
                 self.layers[index].set_program_volume(value)
             }
             ParamId::Effect(EffectParam::Enabled) => {
@@ -991,7 +969,7 @@ where
             ParamId::Effect(EffectParam::Param2) => {
                 self.layers[index].effects_mut().set_param2(value)
             }
-            ParamId::Global(GlobalParam::Bpm) => {
+            ParamId::Layer(LayerParam::Bpm) => {
                 self.layers[index].set_local_tempo_bpm(value);
                 if let Some(external) = self.external_tempo() {
                     self.layers[index].set_tempo_bpm(&mut self.voice_pool, external);
@@ -1000,33 +978,12 @@ where
                     self.layers[index].set_tempo_bpm(&mut self.voice_pool, local);
                 }
             }
-            ParamId::Global(GlobalParam::ClockDivide) => self.layers[index].set_clock_division(
+            ParamId::Layer(LayerParam::ClockDivide) => self.layers[index].set_clock_division(
                 &mut self.voice_pool,
                 ClockDivision::from_index(value as usize),
             ),
-            _ => self.layers[index].handle_control(
-                &mut self.voice_pool,
-                ControlMessage::SetParam {
-                    target: LayerTarget::Explicit(layer_id),
-                    param,
-                    value,
-                },
-            ),
+            _ => self.layers[index].set_param(&mut self.voice_pool, param, value),
         }
-    }
-
-    fn cache_modulation(
-        &mut self,
-        layer: LayerId,
-        route: ModRoute,
-        enabled: bool,
-        source: ModSource,
-        destination: ModDestination,
-        amount: f32,
-    ) {
-        self.patch
-            .layer_mut(layer)
-            .set_modulation(route, enabled, source, destination, amount);
     }
 
     fn external_tempo(&self) -> Option<f32> {
@@ -1653,11 +1610,11 @@ mod tests {
 
     use crate::rev2::{
         AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
-        EnvParam, FilterParam, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget, LfoParam,
-        LfoSlot, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch,
-        PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequencerFeedback, SequencerParam,
-        SequencerRecordCommand, SequencerType, SynthEngine, SynthEngineWithMemory,
-        engine::EngineInitError,
+        EnvParam, FilterParam, GlobalParam, LayerId, LayerMode, LayerParam, LayerPatch,
+        LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
+        OscParam, OscSlot, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param,
+        SequenceClear, SequencerFeedback, SequencerMessage, SequencerParam, SequencerRecordCommand,
+        SequencerType, SynthEngine, SynthEngineWithMemory, engine::EngineInitError,
     };
 
     extern crate std;
@@ -1692,6 +1649,82 @@ mod tests {
         engine.process(&mut output);
         engine.process(&mut output);
         assert!(output.iter().all(|sample| sample.is_finite()));
+    }
+
+    #[test]
+    fn numbers_the_rev2_does_not_have_are_ignored() {
+        use synth_core::{
+            control::{
+                GlobalParamIndex, LayerIndex, ModDestinationIndex, ModSourceIndex, ModulationRoute,
+            },
+            param::ParamIndex,
+        };
+
+        let mut engine = SynthEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
+        let before = std::format!("{:?}", engine.patch());
+        let target = LayerTarget::Edit;
+        let none = LayerTarget::Explicit(LayerIndex(2));
+        let resonance = ParamId::Filter(FilterParam::Resonance).param_index();
+        let route = |source, destination| ModulationRoute {
+            enabled: true,
+            source: ModSourceIndex(source),
+            destination: ModDestinationIndex(destination),
+            amount: 1.0,
+        };
+        for message in [
+            ControlMessage::edit_param(ParamIndex(u16::MAX), 1.0),
+            ControlMessage::SetParam {
+                target: none,
+                param: resonance,
+                value: 1.0,
+            },
+            ControlMessage::SetModulation {
+                target,
+                slot: 13,
+                route: route(1, 1),
+            },
+            ControlMessage::SetModulation {
+                target,
+                slot: 0,
+                route: route(u8::MAX, 1),
+            },
+            ControlMessage::SetModulation {
+                target,
+                slot: 0,
+                route: route(1, u8::MAX),
+            },
+            ControlMessage::SetModulationSource {
+                target,
+                slot: 0,
+                source: ModSourceIndex(u8::MAX),
+            },
+            ControlMessage::SetModulationAmount {
+                target: none,
+                slot: 0,
+                amount: 1.0,
+            },
+            ControlMessage::SetEditLayer(LayerIndex(2)),
+            ControlMessage::SetGlobalParam {
+                param: GlobalParamIndex(u16::MAX),
+                value: 1.0,
+            },
+        ] {
+            engine.handle_control(message);
+        }
+        for message in [
+            SequencerMessage::SetSequencerRunning {
+                target: none,
+                running: true,
+            },
+            SequencerMessage::ClearSequence {
+                target: none,
+                section: SequenceClear::Gated,
+            },
+        ] {
+            engine.handle_control(message);
+        }
+        assert_eq!(std::format!("{:?}", engine.patch()), before);
+        assert_eq!(engine.edit_layer(), LayerId::A);
     }
 
     #[test]
@@ -1742,7 +1775,7 @@ mod tests {
     fn oscillator_level_scales_its_oscillator_and_comes_back() {
         fn rms_at(level: Option<f32>, restore: bool) -> f32 {
             let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
-            engine.handle_control(ControlMessage::SetFilterType(
+            engine.handle_control(GlobalParam::FilterType(
                 synth_core::dsp::FilterType::PassThrough,
             ));
             if let Some(level) = level {
@@ -1831,7 +1864,7 @@ mod tests {
     fn dropped_sequencer_feedback_is_reported_once() {
         let mut engine = SynthEngine::<1>::new(DEFAULT_SAMPLE_RATE);
         engine.set_param(ParamId::Sequencer(SequencerParam::Type), 1.0);
-        engine.handle_control(ControlMessage::SequencerRecord {
+        engine.handle_control(SequencerMessage::SequencerRecord {
             target: LayerTarget::Edit,
             command: crate::rev2::SequencerRecordCommand::Start,
         });
@@ -1864,24 +1897,25 @@ mod tests {
         for param in ParamId::ALL {
             engine.set_param(param, nan);
         }
-        engine.handle_control(ControlMessage::SetMasterVolume(nan));
-        engine.handle_control(ControlMessage::SetTempoBpm {
-            target: LayerTarget::Edit,
-            bpm: nan,
-        });
+        engine.handle_control(GlobalParam::MasterVolume(nan));
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Layer(LayerParam::Bpm),
+            nan,
+        ));
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            enabled: true,
-            source: ModSource::ModWheel,
-            destination: ModDestination::FilterCutoff,
-            amount: nan,
+            slot: ModRoute::Free(0).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: ModSource::ModWheel,
+                destination: ModDestination::FilterCutoff,
+                amount: nan,
+            }
+            .into(),
         });
-        engine.handle_control(ControlMessage::SetModulationParam {
-            target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            parameter: crate::rev2::ModulationParam::Amount(nan),
-        });
+        engine.handle_control(
+            crate::rev2::ModulationParam::Amount(nan).message(LayerTarget::Edit, ModRoute::Free(0)),
+        );
         engine.note_on(64, nan);
         engine.pitch_bend(nan);
         engine.mod_wheel(nan);
@@ -1955,7 +1989,7 @@ mod tests {
         assert_eq!(engine.layer_active_voice_count(LayerId::A), 16);
         assert_eq!(engine.layer_active_voice_count(LayerId::B), 0);
 
-        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
         finish_topology_transition(&mut engine);
         assert_eq!(engine.playback_status().rendered_mask, 0b10);
         assert_eq!(engine.layer_active_voice_count(LayerId::A), 0);
@@ -1986,7 +2020,7 @@ mod tests {
 
         engine.note_on(60, 1.0);
         engine.process(&mut [0.0; 2]);
-        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
         finish_topology_transition(&mut engine);
 
         let status = engine.playback_status();
@@ -1998,8 +2032,8 @@ mod tests {
         assert_eq!(engine.layer_active_voice_count(LayerId::B), 1);
 
         engine.handle_control(ControlMessage::SetParam {
-            target: LayerTarget::Explicit(LayerId::A),
-            param: ParamId::Global(GlobalParam::ProgramVolume),
+            target: LayerTarget::Explicit(LayerId::A.into()),
+            param: ParamId::Layer(LayerParam::ProgramVolume).into(),
             value: 0.4,
         });
         assert_eq!(engine.patch.layer_a.program_volume, 0.4);
@@ -2022,8 +2056,8 @@ mod tests {
         engine.process(&mut [0.0; 512]);
         let voice_count = engine.active_voice_count();
 
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Split));
-        engine.handle_control(ControlMessage::SetSplitPoint(72));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Split));
+        engine.handle_control(GlobalParam::SplitPoint(72));
 
         assert!(engine.transition.is_idle());
         assert_eq!(engine.active_voice_count(), voice_count);
@@ -2059,15 +2093,18 @@ mod tests {
             });
             engine.handle_control(ControlMessage::SustainPedal { pressed: true });
             engine.handle_control(ControlMessage::SetParam {
-                target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::Filter(FilterParam::Resonance),
+                target: LayerTarget::Explicit(LayerId::B.into()),
+                param: ParamId::Filter(FilterParam::Resonance).into(),
                 value: (index as f32 / 63.0).clamp(0.0, 1.0),
             });
-            engine.handle_control(ControlMessage::SetEditLayer(if index & 1 == 0 {
-                LayerId::A
-            } else {
-                LayerId::B
-            }));
+            engine.handle_control(ControlMessage::SetEditLayer(
+                if index & 1 == 0 {
+                    LayerId::A
+                } else {
+                    LayerId::B
+                }
+                .into(),
+            ));
             engine.process(&mut output);
             assert!(output.iter().all(|sample| sample.is_finite()));
             engine.handle_control(ControlMessage::SustainPedal { pressed: false });
@@ -2169,7 +2206,7 @@ mod tests {
                 switched.layer_active_voice_count(LayerId::B),
             ];
 
-            switched.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+            switched.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
             assert!(switched.transition.is_idle());
             assert_eq!(switched.playback_status().edit_layer, LayerId::B);
             assert_eq!(switched.playback_status().rendered_mask, 0b11);
@@ -2205,7 +2242,7 @@ mod tests {
         engine.note_on(59, 1.0);
         assert!(engine.layers[0].has_pressed_key(59));
 
-        engine.handle_control(ControlMessage::SetSplitPoint(50));
+        engine.handle_control(GlobalParam::SplitPoint(50));
         engine.note_off(59);
         assert!(!engine.layers[0].has_pressed_key(59));
         assert!(!engine.layers[1].has_pressed_key(59));
@@ -2219,13 +2256,13 @@ mod tests {
             )
             .unwrap();
         engine.handle_control(ControlMessage::SetParam {
-            target: LayerTarget::Explicit(LayerId::A),
-            param: ParamId::Effect(EffectParam::Enabled),
+            target: LayerTarget::Explicit(LayerId::A.into()),
+            param: ParamId::Effect(EffectParam::Enabled).into(),
             value: 1.0,
         });
         engine.handle_control(ControlMessage::SetParam {
-            target: LayerTarget::Explicit(LayerId::A),
-            param: ParamId::Effect(EffectParam::Type),
+            target: LayerTarget::Explicit(LayerId::A.into()),
+            param: ParamId::Effect(EffectParam::Type).into(),
             value: EffectType::DelayMono.index() as f32,
         });
         engine.effects_memory[64..].fill(37.0);
@@ -2239,17 +2276,17 @@ mod tests {
         );
 
         engine.all_notes_off();
-        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
         finish_topology_transition(&mut engine);
         engine.effects_memory[..64].fill(19.0);
         engine.handle_control(ControlMessage::SetParam {
-            target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::Effect(EffectParam::Enabled),
+            target: LayerTarget::Explicit(LayerId::B.into()),
+            param: ParamId::Effect(EffectParam::Enabled).into(),
             value: 1.0,
         });
         engine.handle_control(ControlMessage::SetParam {
-            target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::Effect(EffectParam::Type),
+            target: LayerTarget::Explicit(LayerId::B.into()),
+            param: ParamId::Effect(EffectParam::Type).into(),
             value: EffectType::DelayMono.index() as f32,
         });
         engine.note_on(67, 1.0);
@@ -2273,7 +2310,7 @@ mod tests {
         engine.set_filter_type(FilterType::OtaLite);
         engine.note_on(60, 0.75);
         engine.sustain_pedal(true);
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
         finish_topology_transition(&mut engine);
         assert_eq!(engine.playback_status().rendered_mask, 0b11);
         assert_eq!(engine.route_mask[60], 0b11);
@@ -2335,7 +2372,7 @@ mod tests {
             assert!(untouched.iter().any(|sample| *sample != 0.0));
             assert_eq!(
                 untouched,
-                render(|engine| engine.handle_control(ControlMessage::SetSplitPoint(48)))
+                render(|engine| engine.handle_control(GlobalParam::SplitPoint(48)))
             );
 
             let same_program = render(|engine| engine.apply_patch(&engine.patch().clone()));
@@ -2351,8 +2388,8 @@ mod tests {
     #[test]
     fn a_split_point_set_outside_split_counts_once_split_plays() {
         let mut engine = playing_two_layer_engine(LayerMode::Normal);
-        engine.handle_control(ControlMessage::SetSplitPoint(48));
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Split));
+        engine.handle_control(GlobalParam::SplitPoint(48));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Split));
         engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
         engine.process(&mut [0.0; 64]);
         assert_eq!(engine.zones.layers_for_note(47), 0b01);
@@ -2362,7 +2399,7 @@ mod tests {
     #[test]
     fn moving_the_split_point_in_split_fades() {
         let mut engine = playing_two_layer_engine(LayerMode::Split);
-        engine.handle_control(ControlMessage::SetSplitPoint(48));
+        engine.handle_control(GlobalParam::SplitPoint(48));
         assert!(!engine.transition.is_idle());
     }
 
@@ -2375,8 +2412,8 @@ mod tests {
         };
         patch.layer_a.program_volume = 0.2;
         engine.apply_patch(&patch);
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
-        engine.handle_control(ControlMessage::SetSplitPoint(48));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
+        engine.handle_control(GlobalParam::SplitPoint(48));
         engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
         engine.process(&mut [0.0; 64]);
         assert_eq!(engine.layers[0].program_volume(), 0.2);
@@ -2384,8 +2421,8 @@ mod tests {
         // Once loaded, a mode change can be taken back again.
         engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
         assert!(engine.transition.is_idle());
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
         assert!(engine.transition.is_idle());
     }
 
@@ -2420,7 +2457,7 @@ mod tests {
         staged.set_staged_topology_commit(true);
         let mut fade = [0.0; super::TOPOLOGY_FADE_SAMPLES * 4];
         for engine in [&mut single, &mut staged] {
-            engine.handle_control(ControlMessage::SetEditLayer(LayerId::B));
+            engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
             engine.process(&mut fade);
             assert!(engine.transition.needs_apply());
         }
@@ -2469,7 +2506,7 @@ mod tests {
                 engine.set_staged_topology_commit(staged);
                 engine.note_on(48, 1.0);
                 engine.process(&mut [0.0; 2]);
-                engine.handle_control(ControlMessage::SetLayerMode(to));
+                engine.handle_control(GlobalParam::LayerMode(to));
                 engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
                 assert!(engine.transition.needs_apply());
                 // The first silent block, then a key pressed before the second.
@@ -2536,10 +2573,10 @@ mod tests {
             .unwrap();
         engine.note_on(60, 1.0);
         engine.process(&mut [0.0; 2]);
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
         engine.process(&mut [0.0; 64]);
 
-        engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+        engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
         assert!(matches!(
             engine.transition.state,
             super::TransitionState::FadeIn
@@ -2574,8 +2611,8 @@ mod tests {
         assert_eq!(engine.layers[1].program_volume(), 0.8);
 
         engine.handle_control(ControlMessage::SetParam {
-            target: LayerTarget::Explicit(LayerId::B),
-            param: ParamId::Global(GlobalParam::ProgramVolume),
+            target: LayerTarget::Explicit(LayerId::B.into()),
+            param: ParamId::Layer(LayerParam::ProgramVolume).into(),
             value: 0.4,
         });
         assert_eq!(engine.layers[0].program_volume(), 0.2);
@@ -2584,12 +2621,15 @@ mod tests {
         assert_eq!(engine.patch.layer_b.program_volume, 0.4);
 
         engine.handle_control(ControlMessage::SetModulation {
-            target: LayerTarget::Explicit(LayerId::B),
-            route: ModRoute::Free(0),
-            enabled: true,
-            source: ModSource::Dc,
-            destination: ModDestination::FilterCutoff,
-            amount: 0.5,
+            target: LayerTarget::Explicit(LayerId::B.into()),
+            slot: ModRoute::Free(0).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Dc,
+                destination: ModDestination::FilterCutoff,
+                amount: 0.5,
+            }
+            .into(),
         });
         assert!(!engine.patch.layer_a.mod_matrix.free_slots[0].enabled);
         assert!(engine.patch.layer_b.mod_matrix.free_slots[0].enabled);
@@ -2599,7 +2639,7 @@ mod tests {
     fn live_program_volume_smooths_while_patch_recall_snaps() {
         let mut engine = SynthEngine::<1, 64>::new(48_000.0);
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             1.0,
         ));
         let mut settle = std::vec![0.0; 2_048 * 2];
@@ -2607,7 +2647,7 @@ mod tests {
         assert!((engine.layers[0].program_volume_current() - 1.0).abs() < 1e-3);
 
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             0.0,
         ));
         assert_eq!(engine.layers[0].program_volume(), 0.0);
@@ -2638,7 +2678,7 @@ mod tests {
     fn global_master_volume_scales_output_without_changing_program_volume() {
         let mut engine = SynthEngine::<1, 64>::new(48_000.0);
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             1.0,
         ));
         engine.handle_control(ControlMessage::edit_param(
@@ -2670,7 +2710,7 @@ mod tests {
         engine.process(&mut full);
         let full_peak = full.iter().copied().fold(0.0_f32, |a, s| a.max(s.abs()));
 
-        engine.handle_control(ControlMessage::SetMasterVolume(0.25));
+        engine.handle_control(GlobalParam::MasterVolume(0.25));
         assert_eq!(engine.master_volume(), 0.25);
         assert_eq!(engine.layers[0].program_volume(), 1.0);
         assert_eq!(engine.patch.layer_a.program_volume, 1.0);
@@ -2749,10 +2789,10 @@ mod tests {
         let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
         assert_eq!(engine.tempo_bpm(), DEFAULT_TEMPO_BPM);
 
-        engine.handle_control(ControlMessage::SetTempoBpm {
-            target: LayerTarget::Edit,
-            bpm: 98.0,
-        });
+        engine.handle_control(ControlMessage::edit_param(
+            ParamId::Layer(LayerParam::Bpm),
+            98.0,
+        ));
         assert_eq!(engine.tempo_bpm(), 98.0);
         engine.set_tempo_bpm(500.0);
         assert_eq!(engine.tempo_bpm(), 250.0);
@@ -2824,7 +2864,7 @@ mod tests {
         engine.change_program(poly.clone());
         engine.process_interleaved(&mut audio, 2);
         assert!(!engine.sequencer_running(LayerId::A), "never started");
-        engine.handle_control(ControlMessage::SetSequencerTransport {
+        engine.handle_control(SequencerMessage::SetSequencerTransport {
             target: LayerTarget::Edit,
             command: crate::rev2::sequencer::model::SequencerTransportCommand::Start,
         });
@@ -2850,7 +2890,7 @@ mod tests {
         engine.process_interleaved(&mut audio[..128], 2);
         assert_eq!(engine.sequencer_active_step(LayerId::A), Some(0));
 
-        engine.handle_control(ControlMessage::SetSequencerTransport {
+        engine.handle_control(SequencerMessage::SetSequencerTransport {
             target: LayerTarget::Edit,
             command: crate::rev2::sequencer::model::SequencerTransportCommand::Stop,
         });
@@ -2926,8 +2966,8 @@ mod tests {
             )
             .unwrap();
         engine.apply_patch(&patch);
-        engine.handle_control(ControlMessage::SetSequencerRunning {
-            target: LayerTarget::Explicit(LayerId::A),
+        engine.handle_control(SequencerMessage::SetSequencerRunning {
+            target: LayerTarget::Explicit(LayerId::A.into()),
             running: true,
         });
         assert!(engine.sequencer_running(LayerId::A));
@@ -2959,8 +2999,8 @@ mod tests {
             )
             .unwrap();
         engine.apply_patch(&patch);
-        engine.handle_control(ControlMessage::SequencerRecord {
-            target: LayerTarget::Explicit(LayerId::A),
+        engine.handle_control(SequencerMessage::SequencerRecord {
+            target: LayerTarget::Explicit(LayerId::A.into()),
             command: SequencerRecordCommand::Start,
         });
         engine.handle_control(ControlMessage::NoteOn {
@@ -3013,11 +3053,11 @@ mod tests {
             layer_a: patch,
             ..Patch::default()
         });
-        engine.handle_control(ControlMessage::SetSequencerRunning {
+        engine.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
-        engine.handle_control(ControlMessage::SequencerRecord {
+        engine.handle_control(SequencerMessage::SequencerRecord {
             target: LayerTarget::Edit,
             command: SequencerRecordCommand::Start,
         });
@@ -3044,12 +3084,12 @@ mod tests {
             layer_a: patch,
             ..Patch::default()
         });
-        engine.handle_control(ControlMessage::SequencerRecord {
+        engine.handle_control(SequencerMessage::SequencerRecord {
             target: LayerTarget::Edit,
             command: SequencerRecordCommand::Start,
         });
         engine.note_on(60, 1.0);
-        engine.handle_control(ControlMessage::SequencerRecord {
+        engine.handle_control(SequencerMessage::SequencerRecord {
             target: LayerTarget::Edit,
             command: SequencerRecordCommand::Stop,
         });
@@ -3069,7 +3109,7 @@ mod tests {
             layer_a: patch.clone(),
             ..Patch::default()
         });
-        engine.handle_control(ControlMessage::SequencerRecord {
+        engine.handle_control(SequencerMessage::SequencerRecord {
             target: LayerTarget::Edit,
             command: SequencerRecordCommand::Start,
         });
@@ -3105,7 +3145,7 @@ mod tests {
             layer_a: patch,
             ..Patch::default()
         });
-        engine.handle_control(ControlMessage::SetSequencerRunning {
+        engine.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
@@ -3136,14 +3176,14 @@ mod tests {
             layer_a: patch,
             ..Patch::default()
         });
-        engine.handle_control(ControlMessage::SetSequencerRunning {
+        engine.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
         let mut frame = [0.0; 2];
         engine.process(&mut frame);
         assert!(engine.active_notes().contains(&60));
-        engine.handle_control(ControlMessage::ClearSequence {
+        engine.handle_control(SequencerMessage::ClearSequence {
             target: LayerTarget::Edit,
             section: crate::rev2::SequenceClear::Polyphonic,
         });
@@ -3161,7 +3201,7 @@ mod tests {
         assert_eq!(engine.clock_division(), ClockDivision::Quarter);
 
         engine.set_param(
-            ParamId::Global(GlobalParam::ClockDivide),
+            ParamId::Layer(LayerParam::ClockDivide),
             ClockDivision::EighthTriplet.index() as f32,
         );
         assert_eq!(engine.clock_division(), ClockDivision::EighthTriplet);
@@ -3238,8 +3278,8 @@ mod tests {
 
         use crate::rev2::{
             AmpParam, AuxEnvParam, ControlMessage, EffectParam, EffectType, EnvId, EnvParam,
-            FilterParam, GlobalParam, LfoParam, LfoSlot, ModDestination, OscParam, OscSlot,
-            ParamId, Rev2Param, SequencerParam, SourceParam,
+            FilterParam, LayerParam, LfoParam, LfoSlot, ModDestination, OscParam, OscSlot, ParamId,
+            Rev2Param, SequencerParam, SourceParam,
         };
 
         struct BoundaryCounter {
@@ -3906,10 +3946,10 @@ mod tests {
                 )
                 .unwrap();
             engine.set_filter_type(FilterType::OtaCascade);
-            engine.handle_control(ControlMessage::SetTwoPoleSelfOscillation(enabled));
-            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
+            engine.handle_control(GlobalParam::TwoPoleSelfOscillation(enabled));
+            engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
             finish_topology_transition(&mut engine);
-            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+            engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
             finish_topology_transition(&mut engine);
             assert_eq!(engine.two_pole_self_oscillation(), enabled);
             for (param, value) in [
@@ -3953,10 +3993,10 @@ mod tests {
                 )
                 .unwrap();
             engine.set_filter_type(FilterType::OtaCascade);
-            engine.handle_control(ControlMessage::SetFilterOutputSaturation(enabled));
-            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Stack));
+            engine.handle_control(GlobalParam::FilterOutputSaturation(enabled));
+            engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
             finish_topology_transition(&mut engine);
-            engine.handle_control(ControlMessage::SetLayerMode(LayerMode::Normal));
+            engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
             finish_topology_transition(&mut engine);
             assert_eq!(engine.filter_output_saturation(), enabled);
             for (param, value) in [
@@ -4530,11 +4570,14 @@ mod tests {
             ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
-                route: ModRoute::Free(0),
-                enabled,
-                source: ModSource::Lfo1,
-                destination: ModDestination::FilterCutoff,
-                amount: 1.0,
+                slot: ModRoute::Free(0).slot(),
+                route: ModMatrixSlot {
+                    enabled,
+                    source: ModSource::Lfo1,
+                    destination: ModDestination::FilterCutoff,
+                    amount: 1.0,
+                }
+                .into(),
             });
             rendered_note_rms(engine, 60, 1.0, 4096)
         }
@@ -4581,11 +4624,14 @@ mod tests {
             ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
-                route: ModRoute::Dedicated(DedicatedModSource::ModWheel),
-                enabled: true,
-                source: ModSource::ModWheel,
-                destination: ModDestination::FilterCutoff,
-                amount: 1.0,
+                slot: ModRoute::Dedicated(DedicatedModSource::ModWheel).slot(),
+                route: ModMatrixSlot {
+                    enabled: true,
+                    source: ModSource::ModWheel,
+                    destination: ModDestination::FilterCutoff,
+                    amount: 1.0,
+                }
+                .into(),
             });
             engine.handle_control(ControlMessage::ModWheel { value });
             rendered_note_rms(engine, 60, 1.0, 4096)
@@ -4613,11 +4659,14 @@ mod tests {
             ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
-                route: ModRoute::Free(0),
-                enabled,
-                source: ModSource::Dc,
-                destination: ModDestination::Vca,
-                amount: 1.0,
+                slot: ModRoute::Free(0).slot(),
+                route: ModMatrixSlot {
+                    enabled,
+                    source: ModSource::Dc,
+                    destination: ModDestination::Vca,
+                    amount: 1.0,
+                }
+                .into(),
             });
             rendered_note_rms(engine, 60, 1.0, 4096)
         }
@@ -4695,9 +4744,7 @@ mod tests {
             ParamId::Filter(FilterParam::Resonance),
             1.0,
         ));
-        engine.handle_control(ControlMessage::SetFilterOversampling(
-            FilterOversampling::Off,
-        ));
+        engine.handle_control(GlobalParam::FilterOversampling(FilterOversampling::Off));
         engine.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
@@ -4706,9 +4753,7 @@ mod tests {
         let mut before = std::vec![0.0; 1024 * 2];
         engine.process(&mut before);
 
-        engine.handle_control(ControlMessage::SetFilterOversampling(
-            FilterOversampling::X4,
-        ));
+        engine.handle_control(GlobalParam::FilterOversampling(FilterOversampling::X4));
         let mut after = std::vec![0.0; 1024 * 2];
         engine.process(&mut after);
 
@@ -4965,11 +5010,14 @@ mod tests {
             ));
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
-                route: ModRoute::Free(0),
-                enabled,
-                source: ModSource::Dc,
-                destination: ModDestination::FxMix,
-                amount: 1.0,
+                slot: ModRoute::Free(0).slot(),
+                route: ModMatrixSlot {
+                    enabled,
+                    source: ModSource::Dc,
+                    destination: ModDestination::FxMix,
+                    amount: 1.0,
+                }
+                .into(),
             });
             rendered_note_rms(engine, 60, 1.0, 4096)
         }
@@ -4988,11 +5036,14 @@ mod tests {
             let mut engine = SynthEngine::<{ VOICE_PACKS }>::new(DEFAULT_SAMPLE_RATE);
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
-                route: ModRoute::Free(0),
-                enabled: true,
-                source: ModSource::Dc,
-                destination: ModDestination::FxMix,
-                amount: 0.5,
+                slot: ModRoute::Free(0).slot(),
+                route: ModMatrixSlot {
+                    enabled: true,
+                    source: ModSource::Dc,
+                    destination: ModDestination::FxMix,
+                    amount: 0.5,
+                }
+                .into(),
             });
             for &note in notes {
                 engine.handle_control(ControlMessage::NoteOn {
@@ -5084,7 +5135,7 @@ mod tests {
             1.0,
         ));
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             1.0,
         ));
         engine.handle_control(ControlMessage::edit_param(
@@ -5174,7 +5225,7 @@ mod tests {
             0.0,
         ));
         engine.handle_control(ControlMessage::edit_param(
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             1.0,
         ));
         engine.handle_control(ControlMessage::edit_param(

@@ -19,7 +19,7 @@ use synth_core::{
     midi::clock::MidiClockStatus,
 };
 use synth_parallel::ParallelEngine;
-use synth_prophet::rev2::{ControlMessage, SynthEngineWithMemory};
+use synth_prophet::rev2::{GlobalParam, SynthEngineWithMemory};
 
 use synth_desktop_core::audio::{
     self, AudioBuffers, RenderSetup, capture_analysis_chunks, consume_input, log_audio,
@@ -162,13 +162,15 @@ impl Renderer {
 
         self.engine_audio.control.drain(|command| match command {
             AudioCommand::Program(patch) => self.engine.change_program(patch),
-            AudioCommand::Control(ControlMessage::SetFilterOversampling(oversampling)) => {
-                pending_oversampling = Some(oversampling);
-            }
-            AudioCommand::Control(ControlMessage::SetFilterType(filter_type)) => {
-                pending_filter_type = Some(filter_type);
-            }
-            AudioCommand::Control(message) => self.engine.handle_control(message),
+            AudioCommand::Control(message) => match message.global_param() {
+                Some(GlobalParam::FilterOversampling(oversampling)) => {
+                    pending_oversampling = Some(oversampling);
+                }
+                Some(GlobalParam::FilterType(filter_type)) => {
+                    pending_filter_type = Some(filter_type);
+                }
+                _ => self.engine.handle_control(message),
+            },
         });
 
         if let Some(oversampling) = pending_oversampling {

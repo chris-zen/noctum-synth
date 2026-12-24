@@ -1,7 +1,7 @@
 //! The parameter view: which tab is open and what its encoders do.
 
 use synth_prophet::rev2::{
-    ControlMessage, EffectParam, EffectType, EnvParam, FilterParam, LfoParam, LfoSlot,
+    EffectParam, EffectType, EnvParam, FilterParam, GlobalParam, LfoParam, LfoSlot,
     MASTER_VOLUME_STEPS, OscParam, OscSlot, ParamId, ParamKind, UnisonMode, VoiceParam,
     glide_seconds, master_volume_from_step, master_volume_step,
 };
@@ -134,7 +134,7 @@ impl ParameterPages {
                 if next != self.master {
                     self.master = next;
                     let gain = master_volume_from_step(next);
-                    return Some(Action::Control(ControlMessage::SetMasterVolume(gain)));
+                    return Some(Action::Control(GlobalParam::MasterVolume(gain).into()));
                 }
             }
         }

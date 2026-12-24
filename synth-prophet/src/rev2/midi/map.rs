@@ -9,7 +9,7 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
-    FilterParam, GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerMode, LfoParam,
+    FilterParam, GatedDestination, GatedSequencerMode, GatedStep, LayerMode, LayerParam, LfoParam,
     LfoSlot, LfoSyncDivision, MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource,
     ModulationParam, OscParam, OscSlot, ParamId, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
     SequencerType, VoiceParam, master_volume_from_step,
@@ -265,12 +265,12 @@ pub(super) fn map_cc(controller: u8, raw: u8, emit: &mut impl FnMut(MappedUpdate
         CC_EFFECT_PARAM2 => emit_param(emit, ParamId::Effect(EffectParam::Param2), unit(raw, 127)),
         CC_BPM => emit_param(
             emit,
-            ParamId::Global(GlobalParam::Bpm),
+            ParamId::Layer(LayerParam::Bpm),
             f32::from(raw.clamp(MIN_BPM.into(), MAX_BPM.into())),
         ),
         CC_CLOCK_DIVIDE => emit_param(
             emit,
-            ParamId::Global(GlobalParam::ClockDivide),
+            ParamId::Layer(LayerParam::ClockDivide),
             f32::from(raw.min(12)),
         ),
         CC_EFFECT_ENABLED => emit_param(
@@ -680,7 +680,7 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate
         ),
         NRPN_PROGRAM_VOLUME => emit_param(
             emit,
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             unit(raw, 127),
         ),
         NRPN_AMP_ENV_AMOUNT => emit_param(
@@ -867,12 +867,12 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MappedUpdate
         )),
         NRPN_CLOCK_DIVIDE => emit_param(
             emit,
-            ParamId::Global(GlobalParam::ClockDivide),
+            ParamId::Layer(LayerParam::ClockDivide),
             f32::from(raw.min(12)),
         ),
         NRPN_BPM => emit_param(
             emit,
-            ParamId::Global(GlobalParam::Bpm),
+            ParamId::Layer(LayerParam::Bpm),
             f32::from(raw.clamp(MIN_BPM.into(), MAX_BPM.into())),
         ),
         NRPN_SEQUENCER_RUNNING => emit(MappedUpdate::SequencerRunning(raw != 0)),

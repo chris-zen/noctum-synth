@@ -8,8 +8,8 @@
 use synth_core::VOICE_PACKS;
 use synth_prophet::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, EnvId, EnvParam, FilterParam, LayerTarget, LfoParam,
-    LfoSlot, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
-    SynthEngine, VoiceParam,
+    LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource, OscParam, OscSlot, ParamId,
+    Rev2Param, SynthEngine, VoiceParam,
 };
 
 type Engine = SynthEngine<VOICE_PACKS, 4096>;
@@ -35,11 +35,14 @@ fn render(scenario: &Scenario, divisor: u32) -> Vec<f32> {
     for (index, &(source, destination, amount)) in scenario.routes.iter().enumerate() {
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(index),
-            enabled: true,
-            source,
-            destination,
-            amount,
+            slot: ModRoute::Free(index).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source,
+                destination,
+                amount,
+            }
+            .into(),
         });
     }
 

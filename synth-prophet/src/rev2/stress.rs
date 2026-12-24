@@ -34,10 +34,10 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParams, EffectType, EnvId,
-    EnvParam, FilterParam, LayerId, LayerMode, LayerPatch, LayerSequence, LayerTarget, LfoParam,
-    LfoParams, LfoSlot, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch,
-    PolyLaneStep, PolyNote, PolyVelocity, ReverbAlgorithm, SequencerType, SourceEngineKind,
-    VoiceParam,
+    EnvParam, FilterParam, GlobalParam, LayerId, LayerMode, LayerPatch, LayerSequence, LayerTarget,
+    LfoParam, LfoParams, LfoSlot, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId,
+    Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Message, ReverbAlgorithm, SequencerMessage,
+    SequencerType, SourceEngineKind, VoiceParam,
     sequencer::model::{
         GATED_STEP_COUNT, GatedDestination, GatedSequencerMode, GatedStep, POLY_LANE_COUNT,
         SequencerTransportCommand,
@@ -199,27 +199,33 @@ impl Torture {
     /// The device-wide choices, the sequencer transport and the held notes.
     /// Send after the patch has been applied and the topology change has had
     /// a few periods to finish.
-    pub fn setup(&self, mut send: impl FnMut(ControlMessage)) {
-        send(ControlMessage::SetFilterType(self.filter));
-        send(ControlMessage::SetFilterOversampling(self.oversampling));
-        send(ControlMessage::SetReverbAlgorithm(self.reverb));
+    pub fn setup(&self, mut send: impl FnMut(Rev2Message)) {
+        send(GlobalParam::FilterType(self.filter).into());
+        send(GlobalParam::FilterOversampling(self.oversampling).into());
+        send(GlobalParam::ReverbAlgorithm(self.reverb).into());
         if let Some(kind) = self.source_engine {
-            send(ControlMessage::SetSourceEngine(kind));
+            send(GlobalParam::SourceEngine(kind).into());
         }
         if let Some(method) = self.blep {
-            send(ControlMessage::SetBlepMethod(method));
+            send(GlobalParam::BlepMethod(method).into());
         }
         for layer in [LayerId::A, LayerId::B] {
-            send(ControlMessage::SetSequencerTransport {
-                target: LayerTarget::Explicit(layer),
-                command: SequencerTransportCommand::Start,
-            });
+            send(
+                SequencerMessage::SetSequencerTransport {
+                    target: LayerTarget::Explicit(layer.into()),
+                    command: SequencerTransportCommand::Start,
+                }
+                .into(),
+            );
         }
         for (index, note) in self.notes().iter().enumerate() {
-            send(ControlMessage::NoteOn {
-                note: *note,
-                velocity: 0.6 + 0.05 * (index % 8) as f32,
-            });
+            send(
+                ControlMessage::NoteOn {
+                    note: *note,
+                    velocity: 0.6 + 0.05 * (index % 8) as f32,
+                }
+                .into(),
+            );
         }
     }
 
@@ -236,21 +242,21 @@ impl Torture {
             value: triangle(period, 40),
         });
         for layer in [LayerId::A, LayerId::B] {
-            let target = LayerTarget::Explicit(layer);
+            let target = LayerTarget::Explicit(layer.into());
             let shift = if layer == LayerId::A { 0 } else { 17 };
             send(ControlMessage::SetParam {
                 target,
-                param: ParamId::Filter(FilterParam::Cutoff),
+                param: ParamId::Filter(FilterParam::Cutoff).into(),
                 value: 600.0 + 5_400.0 * triangle(period + shift, 120),
             });
             send(ControlMessage::SetParam {
                 target,
-                param: ParamId::Filter(FilterParam::Resonance),
+                param: ParamId::Filter(FilterParam::Resonance).into(),
                 value: 0.85 + 0.12 * triangle(period + shift, 50),
             });
             send(ControlMessage::SetParam {
                 target,
-                param: ParamId::Effect(crate::rev2::EffectParam::Mix),
+                param: ParamId::Effect(crate::rev2::EffectParam::Mix).into(),
                 value: 0.5 + 0.4 * triangle(period + shift, 200),
             });
         }
@@ -551,7 +557,7 @@ impl SweepSetting {
     /// choices through `send`.
     pub fn apply(self, patch: &mut Patch, mut send: impl FnMut(ControlMessage)) {
         match self {
-            Self::Filter(filter) => send(ControlMessage::SetFilterType(filter)),
+            Self::Filter(filter) => send(GlobalParam::FilterType(filter).into()),
             Self::Effect(effect) => {
                 patch.layer_a.effects.enabled = true;
                 patch.layer_a.effects.effect_type = effect;
@@ -561,15 +567,15 @@ impl SweepSetting {
                 patch.layer_a.effects.enabled = true;
                 patch.layer_a.effects.effect_type = EffectType::Reverb;
                 patch.layer_a.effects.mix = 0.5;
-                send(ControlMessage::SetReverbAlgorithm(reverb));
+                send(GlobalParam::ReverbAlgorithm(reverb).into());
             }
             Self::Waveform(waveform) => {
                 patch.layer_a.osc1.waveform = waveform as u8;
                 patch.layer_a.osc2.waveform = waveform as u8;
             }
-            Self::Source(_, kind) => send(ControlMessage::SetSourceEngine(kind)),
-            Self::Blep(method) => send(ControlMessage::SetBlepMethod(method)),
-            Self::Oversampling(value) => send(ControlMessage::SetFilterOversampling(value)),
+            Self::Source(_, kind) => send(GlobalParam::SourceEngine(kind).into()),
+            Self::Blep(method) => send(GlobalParam::BlepMethod(method).into()),
+            Self::Oversampling(value) => send(GlobalParam::FilterOversampling(value).into()),
         }
     }
 }

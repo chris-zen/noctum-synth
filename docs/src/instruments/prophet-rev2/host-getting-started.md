@@ -39,7 +39,9 @@ which is in `synth_core::dsp`.
 | Type | Role |
 | --- | --- |
 | `SynthEngine` | Owns voices, effects, master volume, and rendering. |
-| `ControlMessage` | Host-to-engine protocol for notes, parameters, modulation, performance data, and filter quality. |
+| `ControlMessage` | Host-to-engine protocol for notes, parameters, modulation and performance data, shared by all instruments. |
+| `GlobalParam` | One parameter of the whole instrument, such as the master volume, the layer mode or the filter model. |
+| `SequencerMessage` | Edits and transport of the sequencers. |
 | `ParamId` | Address of one continuous or indexed synth setting: the module, the instance where there are several, and the parameter, as in `ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate)`. |
 | `LayerPatch` | One layer's serializable sound parameters, including modulation and effects. |
 | `Patch` | Complete two-layer patch, including mode and split point. |
@@ -59,8 +61,8 @@ use synth_prophet::rev2::{
 fn load_and_edit(engine: &mut SynthEngine, patch: &Patch) {
     engine.apply_patch(patch);
     engine.handle_control(ControlMessage::SetParam {
-        target: LayerTarget::Explicit(LayerId::B),
-        param: ParamId::Filter(FilterParam::Cutoff),
+        target: LayerTarget::Explicit(LayerId::B.into()),
+        param: ParamId::Filter(FilterParam::Cutoff).into(),
         value: 2_000.0,
     });
 }

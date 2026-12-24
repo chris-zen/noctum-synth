@@ -26,8 +26,8 @@ use synth_core::{
 use synth_prophet::rev2::LayerMode;
 use synth_prophet::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectModulation, EffectParam,
-    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, GlobalParam,
-    LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource,
+    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, LayerParam,
+    LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
     ModulationParam, OscParam, OscSlot, ParamId, Patch, Rev2Param, ReverbAlgorithm,
     SynthEngineWithMemory, VoiceParam,
 };
@@ -200,11 +200,14 @@ fn main() -> ! {
         configure_single_oscillator_pulse(engine, 0.5);
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            enabled: true,
-            source: ModSource::Dc,
-            destination: ModDestination::Osc1ShapeMod,
-            amount: 0.49,
+            slot: ModRoute::Free(0).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Dc,
+                destination: ModDestination::Osc1ShapeMod,
+                amount: 0.49,
+            }
+            .into(),
         });
     });
     run_scenario(&mut sdram, "four-note-osc1-pulse-pwm", |engine| {
@@ -213,11 +216,14 @@ fn main() -> ! {
         engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 1.0);
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            enabled: true,
-            source: ModSource::Lfo1,
-            destination: ModDestination::Osc1ShapeMod,
-            amount: 0.49,
+            slot: ModRoute::Free(0).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Lfo1,
+                destination: ModDestination::Osc1ShapeMod,
+                amount: 0.49,
+            }
+            .into(),
         });
     });
     run_scenario(&mut sdram, "four-note-dual-oscillator", |engine| {
@@ -255,11 +261,14 @@ fn main() -> ! {
         configure_cutoff_modulation_base(engine);
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            enabled: true,
-            source: ModSource::Dc,
-            destination: ModDestination::FilterCutoff,
-            amount: 0.75,
+            slot: ModRoute::Free(0).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Dc,
+                destination: ModDestination::FilterCutoff,
+                amount: 0.75,
+            }
+            .into(),
         });
     });
     run_scenario(&mut sdram, "four-note-filter-cutoff-direct-lfo", |engine| {
@@ -275,11 +284,14 @@ fn main() -> ! {
         configure_cutoff_lfo(engine);
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            enabled: true,
-            source: ModSource::Lfo1,
-            destination: ModDestination::FilterCutoff,
-            amount: 0.75,
+            slot: ModRoute::Free(0).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Lfo1,
+                destination: ModDestination::FilterCutoff,
+                amount: 0.75,
+            }
+            .into(),
         });
     });
     run_scenario(&mut sdram, "four-note-saw-reverb", |engine| {
@@ -406,11 +418,14 @@ fn run_effect_sweep(sdram: &mut Sdram) {
             configure_effect(engine, effect);
             engine.handle_control(ControlMessage::SetModulation {
                 target: LayerTarget::Edit,
-                route: ModRoute::Free(0),
-                enabled: true,
-                source: ModSource::Lfo1,
-                destination: ModDestination::FxParam1,
-                amount: 0.5,
+                slot: ModRoute::Free(0).slot(),
+                route: ModMatrixSlot {
+                    enabled: true,
+                    source: ModSource::Lfo1,
+                    destination: ModDestination::FxParam1,
+                    amount: 0.5,
+                }
+                .into(),
             });
         });
     }
@@ -967,11 +982,14 @@ fn configure_lfo_route(
     configure_cutoff_lfo(engine);
     engine.handle_control(ControlMessage::SetModulation {
         target: LayerTarget::Edit,
-        route,
-        enabled: true,
-        source: ModSource::Lfo1,
-        destination,
-        amount,
+        slot: route.slot(),
+        route: ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Lfo1,
+            destination,
+            amount,
+        }
+        .into(),
     });
 }
 
@@ -1016,11 +1034,14 @@ fn configure_eight_free_routes(engine: &mut HardwareSynth) {
     for index in 0..8 {
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(index),
-            enabled: true,
-            source: sources[index],
-            destination: destinations[index],
-            amount: 0.3,
+            slot: ModRoute::Free(index).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: sources[index],
+                destination: destinations[index],
+                amount: 0.3,
+            }
+            .into(),
         });
     }
 }
@@ -1062,11 +1083,14 @@ fn configure_route_saturation(engine: &mut HardwareSynth) {
     ] {
         engine.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Dedicated(source),
-            enabled: true,
-            source: source.source(),
-            destination,
-            amount: 0.25,
+            slot: ModRoute::Dedicated(source).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: source.source(),
+                destination,
+                amount: 0.25,
+            }
+            .into(),
         });
     }
 }
@@ -1116,7 +1140,7 @@ fn measure_bursts(sdram: &mut Sdram) {
         engine.apply_patch_owned(patch);
         let apply_in_place = DWT::cycle_count().wrapping_sub(started);
         engine.handle_control(ControlMessage::SetEditLayer(
-            synth_prophet::rev2::LayerId::B,
+            synth_prophet::rev2::LayerId::B.into(),
         ));
         let mut commit = 0_u32;
         for _ in 0..24 {
@@ -1212,7 +1236,7 @@ fn run_control_burst_scenario(
         ParamId::Effect(EffectParam::Param2),
         ParamId::rev2(Rev2Param::Mix),
         ParamId::Amp(AmpParam::PanSpread),
-        ParamId::Global(GlobalParam::ProgramVolume),
+        ParamId::Layer(LayerParam::ProgramVolume),
     ];
     let mut timing = RawTiming::new();
     let mut control_max = 0_u32;
@@ -1222,11 +1246,7 @@ fn run_control_burst_scenario(
         let value = if block & 1 == 0 { 0.49 } else { 0.51 };
         for index in 0..count {
             let command = if modulation_routes {
-                ControlMessage::SetModulationParam {
-                    target: LayerTarget::Edit,
-                    route: ModRoute::Free(index),
-                    parameter: ModulationParam::Amount(value),
-                }
+                ModulationParam::Amount(value).message(LayerTarget::Edit, ModRoute::Free(index))
             } else {
                 ControlMessage::edit_param(params[index], value)
             };
@@ -1296,11 +1316,14 @@ fn configure_modulation_heavy(engine: &mut HardwareSynth) {
     engine.set_param(ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Depth), 0.8);
     engine.handle_control(ControlMessage::SetModulation {
         target: LayerTarget::Edit,
-        route: ModRoute::Free(0),
-        enabled: true,
-        source: ModSource::Lfo1,
-        destination: ModDestination::FilterCutoff,
-        amount: 0.75,
+        slot: ModRoute::Free(0).slot(),
+        route: ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Lfo1,
+            destination: ModDestination::FilterCutoff,
+            amount: 0.75,
+        }
+        .into(),
     });
 }
 

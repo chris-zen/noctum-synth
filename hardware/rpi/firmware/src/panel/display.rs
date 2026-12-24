@@ -287,7 +287,7 @@ mod tests {
 		time::{Duration, Instant},
 	};
 
-	use synth_prophet::rev2::ControlMessage;
+	use synth_prophet::rev2::Rev2Message;
 	use synth_prophet_rev2_panel::{
 		Host, Panel, PatchMirror, UiStatus,
 		ui::nav::{Buffers, Input, Instrument},
@@ -398,12 +398,12 @@ mod tests {
 
 	#[test]
 	fn a_turn_reaches_the_host_and_the_screen_follows() {
-		struct Recording(Arc<Mutex<Vec<ControlMessage>>>);
+		struct Recording(Arc<Mutex<Vec<Rev2Message>>>);
 
 		impl Companion for Recording {}
 
 		impl Host for Recording {
-			fn control(&mut self, command: ControlMessage) -> bool {
+			fn control(&mut self, command: Rev2Message) -> bool {
 				self.0.lock().unwrap().push(command);
 				true
 			}

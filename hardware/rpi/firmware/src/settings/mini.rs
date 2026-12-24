@@ -539,7 +539,6 @@ fn power(action: Power) {
 
 #[cfg(test)]
 mod tests {
-	use synth_prophet::rev2::master_volume_from_step;
 	use std::{
 		net::Ipv4Addr,
 		path::PathBuf,
@@ -548,6 +547,7 @@ mod tests {
 			atomic::{AtomicBool, AtomicU8, Ordering},
 		},
 	};
+	use synth_prophet::rev2::master_volume_from_step;
 
 	use synth_prophet_rev2_panel::ui::{
 		nav::{Buffers, Input, Instrument},
@@ -669,7 +669,7 @@ mod tests {
 	fn first_choice(panel: &mut Panel, tab: i8) -> (Vec<String>, usize, Option<usize>) {
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
-			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
+			fn control(&mut self, _: synth_prophet::rev2::Rev2Message) -> bool {
 				false
 			}
 			fn load_program(&mut self, _: u8, _: u8) -> bool {
@@ -945,7 +945,7 @@ mod tests {
 		// The player browses to another port without applying.
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
-			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
+			fn control(&mut self, _: synth_prophet::rev2::Rev2Message) -> bool {
 				false
 			}
 			fn load_program(&mut self, _: u8, _: u8) -> bool {
@@ -969,7 +969,7 @@ mod tests {
 	fn network_page(panel: &mut Panel) -> (String, usize) {
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
-			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
+			fn control(&mut self, _: synth_prophet::rev2::Rev2Message) -> bool {
 				false
 			}
 			fn load_program(&mut self, _: u8, _: u8) -> bool {

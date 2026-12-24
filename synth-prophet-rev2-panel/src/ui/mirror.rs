@@ -12,7 +12,7 @@ use core::{
 
 use synth_prophet::rev2::{
     ControlMessage, FilterParam, LayerId, LayerMode, LayerPatch, MIDI_CC_FILTER_CUTOFF,
-    MIDI_CC_FILTER_RESONANCE, ParamId, midi_filter_cutoff_hz,
+    MIDI_CC_FILTER_RESONANCE, ParamId, Rev2Message, midi_filter_cutoff_hz,
 };
 
 /// What the screen shows of the program.
@@ -95,38 +95,32 @@ impl Default for Feed {
 
 impl Feed {
     /// Takes note of a command on its way to the engine.
-    pub fn observe(&mut self, command: &ControlMessage) {
-        match *command {
-            ControlMessage::SetParam { param, .. } => {
-                match param {
-                    ParamId::Filter(FilterParam::Cutoff) => self.cutoff = None,
-                    ParamId::Filter(FilterParam::Resonance) => self.resonance = None,
+    pub fn observe(&mut self, command: impl Into<Rev2Message>) {
+        let command = command.into();
+        match command {
+            Rev2Message::Control(ControlMessage::SetParam { param, .. }) => {
+                match ParamId::from_index(param) {
+                    Some(ParamId::Filter(FilterParam::Cutoff)) => self.cutoff = None,
+                    Some(ParamId::Filter(FilterParam::Resonance)) => self.resonance = None,
                     _ => {}
                 }
-                self.dirty = true;
             }
-            ControlMessage::ControlChange { controller, value } => match controller {
-                MIDI_CC_FILTER_CUTOFF => {
-                    self.cutoff = Some(midi_filter_cutoff_hz(value));
-                    self.dirty = true;
+            Rev2Message::Control(ControlMessage::ControlChange { controller, value }) => {
+                match controller {
+                    MIDI_CC_FILTER_CUTOFF => {
+                        self.cutoff = Some(midi_filter_cutoff_hz(value));
+                        self.dirty = true;
+                    }
+                    MIDI_CC_FILTER_RESONANCE => {
+                        self.resonance = Some(value.clamp(0.0, 1.0));
+                        self.dirty = true;
+                    }
+                    _ => {}
                 }
-                MIDI_CC_FILTER_RESONANCE => {
-                    self.resonance = Some(value.clamp(0.0, 1.0));
-                    self.dirty = true;
-                }
-                _ => {}
-            },
-            ControlMessage::SetUnisonChord { .. }
-            | ControlMessage::SetTempoBpm { .. }
-            | ControlMessage::SetModulation { .. }
-            | ControlMessage::SetModulationParam { .. }
-            | ControlMessage::SetSequence { .. }
-            | ControlMessage::ClearSequence { .. }
-            | ControlMessage::SetLayerMode(_)
-            | ControlMessage::SetSplitPoint(_)
-            | ControlMessage::SetEditLayer(_) => self.dirty = true,
+            }
             _ => {}
         }
+        self.dirty |= command.changes_program() || command.is_layer_setup();
     }
 
     /// A new program is playing.
@@ -211,16 +205,16 @@ mod tests {
     fn a_filter_controller_shows_until_the_value_is_set_again() {
         let (mirror, mut feed) = (PatchMirror::new(), Feed::default());
         let layer = LayerPatch::default();
-        feed.observe(&ControlMessage::ControlChange {
+        feed.observe(ControlMessage::ControlChange {
             controller: MIDI_CC_FILTER_RESONANCE,
             value: 0.75,
         });
         publish(&mut feed, &mirror, &layer);
         assert_eq!(resonance_read(&mirror), Some(0.75));
 
-        feed.observe(&ControlMessage::SetParam {
+        feed.observe(ControlMessage::SetParam {
             target: LayerTarget::Edit,
-            param: ParamId::Filter(FilterParam::Resonance),
+            param: ParamId::Filter(FilterParam::Resonance).into(),
             value: layer.filter.resonance,
         });
         publish(&mut feed, &mirror, &layer);

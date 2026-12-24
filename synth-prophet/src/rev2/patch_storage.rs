@@ -2,7 +2,7 @@
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GatedDestination,
-    GatedStep, GlobalParam, LayerMode, LayerPatch, LfoParam, LfoSlot, MAX_SPLIT_POINT, OscParam,
+    GatedStep, LayerMode, LayerParam, LayerPatch, LfoParam, LfoSlot, MAX_SPLIT_POINT, OscParam,
     OscSlot, ParamId, Patch, PolyNote, PolyVelocity, Rev2Param, SequencerParam, SourceParam,
     VoiceParam,
     patch::{
@@ -521,8 +521,8 @@ const PARAM_IDS_V3: [ParamId; 109] = [
     ParamId::Voice(VoiceParam::UnisonEnabled),
     ParamId::Voice(VoiceParam::UnisonMode),
     ParamId::Voice(VoiceParam::UnisonDetune),
-    ParamId::Global(GlobalParam::Bpm),
-    ParamId::Global(GlobalParam::ClockDivide),
+    ParamId::Layer(LayerParam::Bpm),
+    ParamId::Layer(LayerParam::ClockDivide),
     ParamId::Filter(FilterParam::Cutoff),
     ParamId::Filter(FilterParam::Resonance),
     ParamId::Filter(FilterParam::Poles),
@@ -598,7 +598,7 @@ const PARAM_IDS_V3: [ParamId; 109] = [
     ParamId::Arp(ArpParam::SustainMode),
     ParamId::Sequencer(SequencerParam::Type),
     ParamId::Sequencer(SequencerParam::GatedMode),
-    ParamId::Global(GlobalParam::ProgramVolume),
+    ParamId::Layer(LayerParam::ProgramVolume),
     ParamId::Voice(VoiceParam::AnalogDrift),
 ];
 

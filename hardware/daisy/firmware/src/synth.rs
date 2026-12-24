@@ -6,7 +6,7 @@ use embassy_daisy::usb::midi::DecodeError;
 
 use synth_prophet::{
     prophet_08::midi as p08,
-    rev2::{ControlMessage, Patch, midi as rev2},
+    rev2::{ControlMessage, Patch, Rev2Message, SequencerMessage, midi as rev2},
 };
 
 use synth_prophet_rev2_panel::UiStatus;
@@ -38,7 +38,7 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
     pub fn new(
         controls: &'a crate::audio::ControlQueue,
         performance: &'a crate::audio::PerformanceQueue,
-            patches: embassy_sync::channel::Sender<
+        patches: embassy_sync::channel::Sender<
             'a,
             embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
             Patch,
@@ -67,12 +67,8 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         self.storage.try_send(request).is_ok()
     }
 
-    fn enqueue(&self, command: ControlMessage) {
-        enqueue_command(
-            self.controls,
-            self.performance,
-            command,
-        );
+    fn enqueue(&self, command: impl Into<Rev2Message>) {
+        enqueue_command(self.controls, self.performance, command.into());
     }
 }
 
@@ -261,17 +257,18 @@ fn emit_sysex_error(cable: u8, length: usize, error: rev2::SysexError) {
 fn enqueue_command(
     controls: &crate::audio::ControlQueue,
     performance: &crate::audio::PerformanceQueue,
-    command: ControlMessage,
+    command: Rev2Message,
 ) {
-    let is_replaceable = matches!(
-        &command,
-        ControlMessage::SetParam { .. }
-            | ControlMessage::SetModulationParam { .. }
-            | ControlMessage::SetSequence { .. }
-            | ControlMessage::SetLayerMode(_)
-            | ControlMessage::SetSplitPoint(_)
-            | ControlMessage::SetEditLayer(_)
-    );
+    let is_replaceable = command.is_layer_setup()
+        || matches!(
+            command,
+            Rev2Message::Control(
+                ControlMessage::SetParam { .. }
+                    | ControlMessage::SetModulationSource { .. }
+                    | ControlMessage::SetModulationDestination { .. }
+                    | ControlMessage::SetModulationAmount { .. }
+            ) | Rev2Message::Sequencer(SequencerMessage::SetSequence { .. })
+        );
     let accepted = if is_replaceable {
         controls.try_send(command).is_ok()
     } else {
@@ -352,7 +349,7 @@ mod tests {
     use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
     use synth_prophet::{
         rev2::midi as rev2,
-        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
+        rev2::{ControlMessage, FilterParam, GlobalParam, LayerId, LayerTarget, ParamId},
     };
 
     use crate::midi_control::{message_to_control, message_to_controls, realtime_to_control};
@@ -473,14 +470,17 @@ mod tests {
                 |next| command = Some(next),
             );
         }
-        assert!(matches!(
+        assert_eq!(
             command,
-            Some(ControlMessage::SetParam {
-                target: LayerTarget::Explicit(LayerId::A),
-                param: ParamId::Filter(FilterParam::Resonance),
-                value: 1.0,
-            })
-        ));
+            Some(
+                ControlMessage::SetParam {
+                    target: LayerTarget::Explicit(LayerId::A.into()),
+                    param: ParamId::Filter(FilterParam::Resonance).into(),
+                    value: 1.0
+                }
+                .into()
+            )
+        );
     }
 
     #[test]
@@ -499,14 +499,17 @@ mod tests {
                 |next| command = Some(next),
             );
         }
-        assert!(matches!(
+        assert_eq!(
             command,
-            Some(ControlMessage::SetParam {
-                target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::Filter(FilterParam::Resonance),
-                value: 1.0,
-            })
-        ));
+            Some(
+                ControlMessage::SetParam {
+                    target: LayerTarget::Explicit(LayerId::B.into()),
+                    param: ParamId::Filter(FilterParam::Resonance).into(),
+                    value: 1.0
+                }
+                .into()
+            )
+        );
     }
 
     #[test]
@@ -520,10 +523,10 @@ mod tests {
                 |next| command = Some(next),
             );
         }
-        assert!(matches!(
+        assert_eq!(
             command,
-            Some(ControlMessage::SetEditLayer(LayerId::B))
-        ));
+            Some(ControlMessage::SetEditLayer(LayerId::B.into()).into())
+        );
     }
 
     #[test]
@@ -537,10 +540,10 @@ mod tests {
                 |next| command = Some(next),
             );
         }
-        assert!(matches!(
+        assert_eq!(
             command,
-            Some(ControlMessage::SetMidiClockMode(MidiClockMode::Slave))
-        ));
+            Some(GlobalParam::MidiClockMode(MidiClockMode::Slave).into())
+        );
     }
 
     #[cfg(feature = "diagnostics")]

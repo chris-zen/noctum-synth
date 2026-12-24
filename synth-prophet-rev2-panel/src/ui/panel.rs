@@ -179,7 +179,7 @@ impl Panel {
 
 #[cfg(test)]
 mod tests {
-    use synth_prophet::rev2::{ControlMessage, PatchName};
+    use synth_prophet::rev2::{PatchName, Rev2Message};
 
     use crate::ui::{
         host::Host,
@@ -196,7 +196,7 @@ mod tests {
     }
 
     impl Host for Counting {
-        fn control(&mut self, _: ControlMessage) -> bool {
+        fn control(&mut self, _: Rev2Message) -> bool {
             self.asked += 1;
             self.accept
         }

@@ -1,12 +1,12 @@
 //! What the panel needs done for it.
 
-use synth_prophet::rev2::ControlMessage;
+use synth_prophet::rev2::Rev2Message;
 
 /// Carries out what the panel asks for. Neither call may block; `false` says
 /// the request was dropped.
 pub trait Host {
     /// Passes `command` to the synth.
-    fn control(&mut self, command: ControlMessage) -> bool;
+    fn control(&mut self, command: Rev2Message) -> bool;
 
     /// Plays a stored program; both from 0.
     fn load_program(&mut self, bank: u8, program: u8) -> bool;

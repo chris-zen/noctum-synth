@@ -424,7 +424,7 @@ fn get_sequence(ctx: &McpContext<'_>, layer: LayerChoice) -> Value {
 
 fn edit_sequence(ctx: &mut McpContext<'_>, layer: LayerChoice, edit: &SequenceEdit) -> Value {
     let layer = layer.resolve(*ctx.edit_layer);
-    let target = LayerTarget::Explicit(layer);
+    let target = LayerTarget::Explicit(layer.into());
     match edit {
         SequenceEdit::ClearPoly | SequenceEdit::ClearGated => {
             let section = if matches!(edit, SequenceEdit::ClearPoly) {
@@ -459,7 +459,7 @@ fn transport(ctx: &McpContext<'_>, layer: Option<LayerChoice>, command: Transpor
             .engine
             .set_patch_sequencers_running(ctx.patch.mode, *ctx.edit_layer, running),
         Some(choice) => ctx.engine.set_sequencer_running(
-            LayerTarget::Explicit(choice.resolve(*ctx.edit_layer)),
+            LayerTarget::Explicit(choice.resolve(*ctx.edit_layer).into()),
             running,
         ),
     }
@@ -676,7 +676,7 @@ fn patch_summary(ctx: &McpContext<'_>) -> Value {
 fn tempo_json(layer: &LayerPatch) -> Value {
     json!({
         "bpm": layer.bpm,
-        "clock_divide": synth_prophet::rev2::ParamId::Global(synth_prophet::rev2::GlobalParam::ClockDivide)
+        "clock_divide": synth_prophet::rev2::ParamId::Layer(synth_prophet::rev2::LayerParam::ClockDivide)
             .spec()
             .choice_label(layer.clock_divide.index()),
     })

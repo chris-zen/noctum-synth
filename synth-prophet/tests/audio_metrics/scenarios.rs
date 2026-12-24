@@ -7,7 +7,7 @@
 
 use synth_core::VOICE_PACKS;
 use synth_prophet::rev2::{
-    AmpParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, GlobalParam, LfoParam,
+    AmpParam, ControlMessage, EffectParam, EnvId, EnvParam, FilterParam, LayerParam, LfoParam,
     LfoSlot, ModDestination, OscParam, OscSlot, ParamId, Rev2Param, SynthEngine, VoiceParam,
 };
 
@@ -229,7 +229,7 @@ fn base_setup() -> Vec<(ParamId, f32)> {
         (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.8),
         (ParamId::Env(EnvId::Amp, EnvParam::Release), 0.1),
         (ParamId::Voice(VoiceParam::UnisonEnabled), 0.0),
-        (ParamId::Global(GlobalParam::ProgramVolume), 0.8),
+        (ParamId::Layer(LayerParam::ProgramVolume), 0.8),
     ]
 }
 

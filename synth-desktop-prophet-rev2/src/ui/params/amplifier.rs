@@ -5,7 +5,7 @@ use synth_core::dsp::envelope::{
     MIN_TIME_SECONDS,
 };
 use synth_prophet::rev2::{
-    AmpParam, EnvId, EnvParam, GlobalParam, LayerPatch, PanModMode, ParamId,
+    AmpParam, EnvId, EnvParam, LayerParam, LayerPatch, PanModMode, ParamId,
     units::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
 };
 
@@ -84,7 +84,7 @@ pub(crate) fn amplifier_module(
                         &mut layer.program_volume,
                         0.0..=1.0,
                         0.8,
-                        ParamId::Global(GlobalParam::ProgramVolume),
+                        ParamId::Layer(LayerParam::ProgramVolume),
                         engine,
                     );
                 });

@@ -206,6 +206,33 @@ impl SourceEngineKind {
         }
     }
 
+    /// Kinds there are, with or without this build's.
+    pub(crate) const KIND_COUNT: usize = Self::KIND_NAMES.len();
+    const KIND_NAMES: [&'static str; 3] = ["Analog Rev2", "Measured Rev2", "Analog Fast"];
+
+    /// The kind's number, which is the same in every build.
+    pub(crate) const fn index(self) -> usize {
+        match self {
+            #[cfg(feature = "engine-analog-rev2")]
+            Self::AnalogRev2 => 0,
+            #[cfg(feature = "engine-measured-rev2")]
+            Self::MeasuredRev2 => 1,
+            #[cfg(feature = "engine-analog-fast")]
+            Self::AnalogFast => 2,
+        }
+    }
+
+    pub(crate) fn from_index(index: usize) -> Option<Self> {
+        Self::ALL
+            .iter()
+            .map(|&(_, engine)| engine)
+            .find(|engine| engine.index() == index)
+    }
+
+    pub(crate) fn name_of_index(index: usize) -> &'static str {
+        Self::KIND_NAMES[index]
+    }
+
     pub const fn default_engine() -> Self {
         #[cfg(feature = "engine-analog-rev2")]
         return Self::AnalogRev2;

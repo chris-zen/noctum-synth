@@ -1,6 +1,8 @@
 //! The layer view: how the two layers combine.
 
-use synth_prophet::rev2::{ControlMessage, LayerId, LayerMode as SynthMode, MAX_SPLIT_POINT};
+use synth_prophet::rev2::{
+    ControlMessage, GlobalParam, LayerId, LayerMode as SynthMode, MAX_SPLIT_POINT,
+};
 
 use crate::ui::{
     nav::{input::Turn, parameters::stepped},
@@ -52,7 +54,7 @@ impl LayerSetup {
                 let (shown, mode) = MODES[chosen];
                 (shown != self.0.mode).then(|| {
                     self.0.mode = shown;
-                    ControlMessage::SetLayerMode(mode)
+                    GlobalParam::LayerMode(mode).into()
                 })
             }
             1 => {
@@ -60,7 +62,7 @@ impl LayerSetup {
                 let (shown, layer) = SIDES[chosen];
                 (shown != self.0.edit).then(|| {
                     self.0.edit = shown;
-                    ControlMessage::SetEditLayer(layer)
+                    ControlMessage::SetEditLayer(layer.into())
                 })
             }
             2 => {
@@ -68,7 +70,7 @@ impl LayerSetup {
                 let split = stepped(self.0.split.into(), turn.wide_steps(), notes) as u8;
                 (split != self.0.split).then(|| {
                     self.0.split = split;
-                    ControlMessage::SetSplitPoint(split)
+                    GlobalParam::SplitPoint(split).into()
                 })
             }
             _ => None,
@@ -79,10 +81,13 @@ impl LayerSetup {
     pub(crate) fn edit(&mut self, side: LayerSide) -> Option<ControlMessage> {
         (side != self.0.edit).then(|| {
             self.0.edit = side;
-            ControlMessage::SetEditLayer(match side {
-                LayerSide::A => LayerId::A,
-                LayerSide::B => LayerId::B,
-            })
+            ControlMessage::SetEditLayer(
+                match side {
+                    LayerSide::A => LayerId::A,
+                    LayerSide::B => LayerId::B,
+                }
+                .into(),
+            )
         })
     }
 

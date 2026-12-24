@@ -212,6 +212,17 @@ pub enum FilterOversampling {
 }
 
 impl FilterOversampling {
+    pub const ALL: [Self; 4] = [Self::Off, Self::Auto, Self::X2, Self::X4];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Auto => "Auto",
+            Self::X2 => "2x",
+            Self::X4 => "4x",
+        }
+    }
+
     /// Processing rate over the base rate: always 1 in builds without
     /// `filter-oversampling`.
     pub fn factor(self, sample_rate: f32) -> usize {

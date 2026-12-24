@@ -13,8 +13,10 @@ use embassy_sync::signal::Signal;
 
 #[cfg(feature = "audio-profiling")]
 use synth_core::{RenderProfiler, RenderStage};
+#[cfg(feature = "diagnostics")]
+use synth_prophet::rev2::{ControlMessage, ModulationParam, ParamId};
 use synth_prophet::rev2::{
-    ControlMessage, LayerId, LayerMode, Patch, SequencerFeedback, SynthEngineWithMemory,
+    LayerId, LayerMode, Patch, Rev2Message, SequencerFeedback, SynthEngineWithMemory,
 };
 use synth_prophet_rev2_panel::{
     PatchMirror, UiStatus,
@@ -180,9 +182,9 @@ pub async fn run_task(
 
         if let Ok(command) = performance.try_receive() {
             consumed = true;
-            let topology = is_topology_control(&command);
-            feed.observe(&command);
-            ui.observe(&command);
+            let topology = command.is_layer_setup();
+            feed.observe(command);
+            ui.observe(command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
@@ -190,9 +192,9 @@ pub async fn run_task(
         } else if let Ok(command) = controls.try_receive() {
             consumed = true;
             emit_control_diagnostics(&command);
-            let topology = is_topology_control(&command);
-            feed.observe(&command);
-            ui.observe(&command);
+            let topology = command.is_layer_setup();
+            feed.observe(command);
+            ui.observe(command);
             engine.handle_control(command);
             if topology {
                 emit_playback_status(engine);
@@ -206,9 +208,9 @@ pub async fn run_task(
         while DWT::cycle_count().wrapping_sub(extras_started) < effective_budget {
             if let Ok(command) = performance.try_receive() {
                 consumed = true;
-                let topology = is_topology_control(&command);
-                feed.observe(&command);
-                ui.observe(&command);
+                let topology = command.is_layer_setup();
+                feed.observe(command);
+                ui.observe(command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -218,9 +220,9 @@ pub async fn run_task(
             if let Ok(command) = controls.try_receive() {
                 consumed = true;
                 emit_control_diagnostics(&command);
-                let topology = is_topology_control(&command);
-                feed.observe(&command);
-                ui.observe(&command);
+                let topology = command.is_layer_setup();
+                feed.observe(command);
+                ui.observe(command);
                 engine.handle_control(command);
                 if topology {
                     emit_playback_status(engine);
@@ -325,15 +327,6 @@ fn recorded(recording: &mut [Option<u8>; 2], layer: LayerId, cursor: Option<u8>)
     recording[usize::from(layer == LayerId::B)] = cursor;
 }
 
-fn is_topology_control(command: &ControlMessage) -> bool {
-    matches!(
-        command,
-        ControlMessage::SetLayerMode(_)
-            | ControlMessage::SetSplitPoint(_)
-            | ControlMessage::SetEditLayer(_)
-    )
-}
-
 fn emit_playback_status(engine: &HardwareSynth) {
     let status = engine.playback_status();
     diagnostics::emit(diagnostics::Event::LayerPlayback {
@@ -369,27 +362,22 @@ async fn audio_unavailable(reason: &'static str) -> ! {
 }
 
 #[cfg(feature = "diagnostics")]
-fn emit_control_diagnostics(command: &ControlMessage) {
-    match command {
-        ControlMessage::SetParam { param, value, .. } => {
-            diagnostics::emit(diagnostics::Event::Param {
-                param: *param,
-                value: *value,
-            })
-        }
-        ControlMessage::SetModulationParam {
-            route, parameter, ..
-        } => diagnostics::emit(diagnostics::Event::ModulationParam {
-            route: *route,
-            parameter: *parameter,
-        }),
-        _ => {}
+fn emit_control_diagnostics(command: &Rev2Message) {
+    let Rev2Message::Control(command) = command else {
+        return;
+    };
+    if let ControlMessage::SetParam { param, value, .. } = *command
+        && let Some(param) = ParamId::from_index(param)
+    {
+        diagnostics::emit(diagnostics::Event::Param { param, value });
+    } else if let Some((_, route, parameter)) = ModulationParam::from_message(command) {
+        diagnostics::emit(diagnostics::Event::ModulationParam { route, parameter });
     }
 }
 
 #[cfg(not(feature = "diagnostics"))]
 #[inline(always)]
-fn emit_control_diagnostics(_command: &ControlMessage) {}
+fn emit_control_diagnostics(_command: &Rev2Message) {}
 
 fn fade_stereo_to_silence(output: &mut [(f32, f32)]) {
     let Some(&(left, right)) = output.last() else {

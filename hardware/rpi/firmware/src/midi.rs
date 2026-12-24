@@ -5,7 +5,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use synth_prophet::rev2::{ControlMessage, midi as rev2};
+use synth_prophet::rev2::{
+	ControlMessage, GlobalParam, Rev2Message, SequencerMessage, midi as rev2,
+};
 use wmidi::MidiMessage;
 
 use noctum::{programs::Programs, remote::Remote, settings::midi};
@@ -342,7 +344,7 @@ fn heard(message: &MidiMessage<'_>, listening: Option<u8>) -> bool {
 fn message_to_controls(
 	message: MidiMessage<'_>,
 	decoder: &mut rev2::ControllerDecoder,
-	mut emit: impl FnMut(ControlMessage),
+	mut emit: impl FnMut(Rev2Message),
 ) {
 	if let MidiMessage::ControlChange(channel, controller, value) = message {
 		let controller = u8::from(controller);
@@ -353,54 +355,56 @@ fn message_to_controls(
 					target,
 					param,
 					value,
-				} => emit(ControlMessage::SetParam {
-					target,
-					param,
-					value,
-				}),
+				} => emit(
+					ControlMessage::SetParam {
+						target,
+						param: param.into(),
+						value,
+					}
+					.into(),
+				),
 				rev2::MidiUpdate::MidiClockMode(mode) => {
-					emit(ControlMessage::SetMidiClockMode(mode));
+					emit(GlobalParam::MidiClockMode(mode).into());
 				}
 				rev2::MidiUpdate::MasterVolume(volume) => {
-					emit(ControlMessage::SetMasterVolume(volume));
+					emit(GlobalParam::MasterVolume(volume).into());
 				}
-				rev2::MidiUpdate::LayerMode(mode) => emit(ControlMessage::SetLayerMode(mode)),
+				rev2::MidiUpdate::LayerMode(mode) => emit(GlobalParam::LayerMode(mode).into()),
 				rev2::MidiUpdate::SplitPoint(split_point) => {
-					emit(ControlMessage::SetSplitPoint(split_point))
+					emit(GlobalParam::SplitPoint(split_point).into())
 				}
 				rev2::MidiUpdate::Modulation {
 					target,
 					route,
 					parameter,
-				} => emit(ControlMessage::SetModulationParam {
-					target,
-					route,
-					parameter,
-				}),
-				rev2::MidiUpdate::EditLayer(layer) => emit(ControlMessage::SetEditLayer(layer)),
+				} => emit(parameter.message(target, route).into()),
+				rev2::MidiUpdate::EditLayer(layer) => {
+					emit(ControlMessage::SetEditLayer(layer.into()).into())
+				}
 				rev2::MidiUpdate::Sequence { target, update } => {
-					emit(ControlMessage::SetSequence { target, update })
+					emit(SequencerMessage::SetSequence { target, update }.into())
 				}
 				rev2::MidiUpdate::SequencerRunning { target, running } => {
-					emit(ControlMessage::SetSequencerRunning { target, running })
+					emit(SequencerMessage::SetSequencerRunning { target, running }.into())
 				}
-				rev2::MidiUpdate::SequencerRecording { target, recording } => {
-					emit(ControlMessage::SequencerRecord {
+				rev2::MidiUpdate::SequencerRecording { target, recording } => emit(
+					SequencerMessage::SequencerRecord {
 						target,
 						command: if recording {
 							synth_prophet::rev2::SequencerRecordCommand::Start
 						} else {
 							synth_prophet::rev2::SequencerRecordCommand::Stop
 						},
-					})
-				}
+					}
+					.into(),
+				),
 			}) {
 				return;
 			}
 		}
 	}
 	if let Some(command) = message_to_control(message) {
-		emit(command);
+		emit(command.into());
 	}
 }
 

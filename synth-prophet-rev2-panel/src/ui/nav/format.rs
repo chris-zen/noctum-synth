@@ -30,7 +30,7 @@ pub(crate) fn parameter(text: &mut Text, id: ParamId, value: f32) {
         ParamUnit::Semitones => {
             let _ = write!(text, "{} st", round(value));
         }
-        ParamUnit::NoteIndex | ParamUnit::Bpm => number(text, round(value)),
+        ParamUnit::NoteIndex | ParamUnit::Bpm | ParamUnit::Samples => number(text, round(value)),
         ParamUnit::Hz if matches!(id, ParamId::Lfo(..)) => decimal(text, value, 2, " Hz"),
         ParamUnit::Hz => frequency(text, value),
         ParamUnit::Seconds if value < 1.0 => milliseconds(text, value),

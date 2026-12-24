@@ -192,12 +192,12 @@ fn emit_live_nrpn(
     let (target, layer_index, number) = if (LayerB::NRPN_OFFSET..LAYER_B_NRPN_END).contains(&number)
     {
         (
-            LayerTarget::Explicit(LayerB::ID),
+            LayerTarget::Explicit(LayerB::ID.into()),
             1,
             number - LayerB::NRPN_OFFSET,
         )
     } else {
-        (LayerTarget::Explicit(LayerA::ID), 0, number)
+        (LayerTarget::Explicit(LayerA::ID.into()), 0, number)
     };
     map_nrpn_with_lfo(number, raw, &mut state.lfo[layer_index], &mut |update| {
         emit_mapped(target, update, emit);

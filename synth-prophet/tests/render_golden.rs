@@ -17,9 +17,10 @@ use synth_core::{
     midi::clock::{MidiClockMode, MidiRealtimeEvent},
 };
 use synth_prophet::rev2::{
-    ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode,
-    LayerPatch, LayerSequence, LayerTarget, ModDestination, Patch, PolyLaneStep, PolyNote,
-    PolyVelocity, SequencerTransportCommand, SequencerType, SynthEngineWithMemory, UnisonMode,
+    ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerId,
+    LayerMode, LayerParam, LayerPatch, LayerSequence, LayerTarget, ModDestination, ParamId, Patch,
+    PolyLaneStep, PolyNote, PolyVelocity, SequencerMessage, SequencerTransportCommand,
+    SequencerType, SynthEngineWithMemory, UnisonMode,
     stress::{OVERSAMPLING_MATRIX, Torture, TortureMode},
 };
 
@@ -252,9 +253,10 @@ fn poly_case(channels: usize, exec: Executor) -> RenderHash {
             engine.sustain_pedal((period / 25) % 2 == 0);
         }
         if period == 70 {
-            engine.handle_control(ControlMessage::SetTempoBpm {
-                target: LayerTarget::Explicit(LayerId::A),
-                bpm: 173.0,
+            engine.handle_control(ControlMessage::SetParam {
+                target: LayerTarget::Explicit(LayerId::A.into()),
+                param: ParamId::Layer(LayerParam::Bpm).into(),
+                value: 173.0,
             });
         }
         if period % 33 == 0 {
@@ -341,7 +343,7 @@ fn midi_clock_case(exec: Executor) -> RenderHash {
     for period in 0..6 {
         render(&mut engine, period, 2, &mut hash);
     }
-    engine.handle_control(ControlMessage::SetMidiClockMode(MidiClockMode::Slave));
+    engine.handle_control(GlobalParam::MidiClockMode(MidiClockMode::Slave));
     engine.handle_control(ControlMessage::MidiRealtime(MidiRealtimeEvent::Start));
     for note in [45, 52, 57] {
         engine.note_on(note, 0.75);
@@ -427,8 +429,8 @@ fn start_transport<const LAYERS: usize>(
     engine: &mut SynthEngineWithMemory<Vec<f32>, VOICE_PACKS, LAYERS>,
     layer: LayerId,
 ) {
-    engine.handle_control(ControlMessage::SetSequencerTransport {
-        target: LayerTarget::Explicit(layer),
+    engine.handle_control(SequencerMessage::SetSequencerTransport {
+        target: LayerTarget::Explicit(layer.into()),
         command: SequencerTransportCommand::Start,
     });
 }

@@ -161,8 +161,9 @@ pub enum ParamUnit {
     Seconds,
     Cents,
     Semitones,
-    /// Oscillator note index (one step per semitone).
+    /// Note number, one step per semitone.
     NoteIndex,
+    Samples,
     Bpm,
     /// Keyboard-tracking multiplier, `1.0` = unity.
     Multiplier,
@@ -177,6 +178,7 @@ impl ParamUnit {
             Self::Cents => "cents",
             Self::Semitones => "semitones",
             Self::NoteIndex => "note",
+            Self::Samples => "samples",
             Self::Bpm => "BPM",
             Self::Multiplier => "x",
         }

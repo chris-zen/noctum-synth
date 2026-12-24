@@ -14,7 +14,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{TryReceiveError, TrySendError};
 use heapless::Deque;
 
-use synth_prophet::rev2::ControlMessage;
+use synth_prophet::rev2::{ControlMessage, Rev2Message};
 
 pub const PERFORMANCE_QUEUE_CAPACITY: usize = 32;
 
@@ -28,7 +28,7 @@ pub enum Admission {
 }
 
 struct Inner {
-    queue: Deque<ControlMessage, PERFORMANCE_QUEUE_CAPACITY>,
+    queue: Deque<Rev2Message, PERFORMANCE_QUEUE_CAPACITY>,
     /// Events ever pushed / popped (wrapping): the arrival position of a
     /// deferred event is `pushed` at the moment it overflowed.
     pushed: u32,
@@ -57,26 +57,14 @@ impl Inner {
     }
 
     /// Merges `command` into a queued event, or hands it back.
-    fn merge(&mut self, command: ControlMessage) -> Result<(), ControlMessage> {
-        if matches!(command, ControlMessage::AllNotesOff) {
-            return if self
-                .queue
-                .iter()
-                .any(|queued| matches!(queued, ControlMessage::AllNotesOff))
-            {
-                Ok(())
-            } else {
-                Err(command)
-            };
-        }
-        if !is_continuous(&command) {
+    fn merge(&mut self, command: Rev2Message) -> Result<(), Rev2Message> {
+        let Rev2Message::Control(incoming) = command else {
             return Err(command);
-        }
-        match self
-            .queue
-            .iter_mut()
-            .find(|queued| same_continuous_controller(queued, &command))
-        {
+        };
+        let same = self.queue.iter_mut().find(|queued| {
+            matches!(queued, Rev2Message::Control(queued) if merges_into(queued, &incoming))
+        });
+        match same {
             Some(queued) => {
                 *queued = command;
                 Ok(())
@@ -85,7 +73,10 @@ impl Inner {
         }
     }
 
-    fn defer(&mut self, command: &ControlMessage) -> bool {
+    fn defer(&mut self, command: &Rev2Message) -> bool {
+        let Rev2Message::Control(command) = command else {
+            return false;
+        };
         let position = self.pushed;
         match *command {
             ControlMessage::NoteOff { note } | ControlMessage::NoteOn { note, .. }
@@ -155,7 +146,11 @@ impl PerformanceQueue {
         }
     }
 
-    pub fn try_send(&self, command: ControlMessage) -> Result<Admission, TrySendError<ControlMessage>> {
+    pub fn try_send(
+        &self,
+        command: impl Into<Rev2Message>,
+    ) -> Result<Admission, TrySendError<Rev2Message>> {
+        let command = command.into();
         self.inner.lock(|inner| {
             let mut inner = inner.borrow_mut();
             let command = match inner.merge(command) {
@@ -173,11 +168,11 @@ impl PerformanceQueue {
         })
     }
 
-    pub fn try_receive(&self) -> Result<ControlMessage, TryReceiveError> {
+    pub fn try_receive(&self) -> Result<Rev2Message, TryReceiveError> {
         self.inner.lock(|inner| {
             let mut inner = inner.borrow_mut();
             if let Some(command) = inner.take_due_deferred() {
-                return Ok(command);
+                return Ok(command.into());
             }
             let command = inner.queue.pop_front().ok_or(TryReceiveError::Empty)?;
             inner.popped = inner.popped.wrapping_add(1);
@@ -200,19 +195,11 @@ fn is_release(command: &ControlMessage) -> bool {
     }
 }
 
-fn is_continuous(command: &ControlMessage) -> bool {
-    matches!(
-        command,
-        ControlMessage::PitchBend { .. }
-            | ControlMessage::ModWheel { .. }
-            | ControlMessage::Pressure { .. }
-            | ControlMessage::ControlChange { .. }
-    )
-}
-
-fn same_continuous_controller(queued: &ControlMessage, incoming: &ControlMessage) -> bool {
+/// Whether `incoming` leaves nothing of `queued` to hear.
+fn merges_into(queued: &ControlMessage, incoming: &ControlMessage) -> bool {
     match (queued, incoming) {
-        (ControlMessage::PitchBend { .. }, ControlMessage::PitchBend { .. })
+        (ControlMessage::AllNotesOff, ControlMessage::AllNotesOff)
+        | (ControlMessage::PitchBend { .. }, ControlMessage::PitchBend { .. })
         | (ControlMessage::ModWheel { .. }, ControlMessage::ModWheel { .. })
         | (ControlMessage::Pressure { .. }, ControlMessage::Pressure { .. }) => true,
         (
@@ -232,7 +219,7 @@ mod tests {
     use std::vec::Vec;
 
     use synth_core::midi::clock::MidiRealtimeEvent;
-    use synth_prophet::rev2::ControlMessage;
+    use synth_prophet::rev2::{ControlMessage, Rev2Message};
 
     use super::{Admission, PERFORMANCE_QUEUE_CAPACITY, PerformanceQueue};
 
@@ -260,8 +247,16 @@ mod tests {
         }
     }
 
+    /// The next event, which is a shared one in these tests.
+    fn receive(queue: &PerformanceQueue) -> Option<ControlMessage> {
+        match queue.try_receive().ok()? {
+            Rev2Message::Control(message) => Some(message),
+            Rev2Message::Sequencer(message) => panic!("unexpected {message:?}"),
+        }
+    }
+
     fn drain(queue: &PerformanceQueue) -> Vec<ControlMessage> {
-        core::iter::from_fn(|| queue.try_receive().ok()).collect()
+        core::iter::from_fn(|| receive(queue)).collect()
     }
 
     fn is_on(event: &ControlMessage, note: u8) -> bool {
@@ -308,7 +303,7 @@ mod tests {
 
         // Room opens, the player strikes the note again and holds it.
         let mut events = Vec::new();
-        events.push(queue.try_receive().unwrap());
+        events.push(receive(&queue).unwrap());
         send(&queue, on(60));
         events.extend(drain(&queue));
         assert!(held(&events, 60));
@@ -321,7 +316,7 @@ mod tests {
         send(&queue, on(60));
         send(&queue, off(60));
         let mut events = Vec::new();
-        events.push(queue.try_receive().unwrap());
+        events.push(receive(&queue).unwrap());
         send(&queue, on(60));
         assert_eq!(send(&queue, off(60)), Admission::Deferred);
         events.extend(drain(&queue));
@@ -332,7 +327,10 @@ mod tests {
     fn deferred_all_notes_off_follows_queued_notes() {
         let queue = PerformanceQueue::new();
         fill_with_other_notes(&queue, PERFORMANCE_QUEUE_CAPACITY);
-        assert_eq!(send(&queue, ControlMessage::AllNotesOff), Admission::Deferred);
+        assert_eq!(
+            send(&queue, ControlMessage::AllNotesOff),
+            Admission::Deferred
+        );
         let events = drain(&queue);
         assert!(matches!(events.last(), Some(ControlMessage::AllNotesOff)));
         assert_eq!(events.len(), PERFORMANCE_QUEUE_CAPACITY + 1);
@@ -387,7 +385,10 @@ mod tests {
     fn clock_ticks_are_not_merged() {
         let queue = PerformanceQueue::new();
         for _ in 0..3 {
-            send(&queue, ControlMessage::MidiRealtime(MidiRealtimeEvent::Start));
+            send(
+                &queue,
+                ControlMessage::MidiRealtime(MidiRealtimeEvent::Start),
+            );
         }
         assert_eq!(drain(&queue).len(), 3);
     }

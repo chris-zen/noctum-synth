@@ -41,7 +41,7 @@ use synth_core::{
 };
 
 use crate::rev2::{
-    AmpParam, AuxEnvParam, EffectModulation, EnvId, EnvParam, GlideMode, GlobalParam, LfoParam,
+    AmpParam, AuxEnvParam, EffectModulation, EnvId, EnvParam, GlideMode, LayerParam, LfoParam,
     ModSource, ParamId, VoiceParam,
     patch::{
         LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
@@ -1550,13 +1550,13 @@ impl VoiceDriver {
                 }
             }
             ParamId::Voice(VoiceParam::PitchBendRange) => self.set_pitch_bend_range(value),
-            ParamId::Global(GlobalParam::ProgramVolume)
+            ParamId::Layer(LayerParam::ProgramVolume)
             | ParamId::Voice(VoiceParam::KeyMode)
             | ParamId::Voice(VoiceParam::UnisonEnabled)
             | ParamId::Voice(VoiceParam::UnisonMode)
             | ParamId::Voice(VoiceParam::UnisonDetune) => {}
-            ParamId::Global(GlobalParam::Bpm) => self.set_tempo_bpm(value),
-            ParamId::Global(GlobalParam::ClockDivide) => {
+            ParamId::Layer(LayerParam::Bpm) => self.set_tempo_bpm(value),
+            ParamId::Layer(LayerParam::ClockDivide) => {
                 self.set_clock_division(ClockDivision::from_index(value as usize))
             }
             _ => {}
@@ -1687,7 +1687,7 @@ const fn is_section_patch_param(id: ParamId) -> bool {
             param,
             VoiceParam::AnalogDrift | VoiceParam::GlideMode | VoiceParam::GlideEnabled
         ),
-        ParamId::Effect(_) | ParamId::Arp(_) | ParamId::Sequencer(_) | ParamId::Global(_) => false,
+        ParamId::Effect(_) | ParamId::Arp(_) | ParamId::Sequencer(_) | ParamId::Layer(_) => false,
     }
 }
 

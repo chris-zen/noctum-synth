@@ -4,10 +4,11 @@ use std::collections::BTreeSet;
 
 use synth_prophet::rev2::{
     AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
-    GatedDestination, GatedStep, GlobalParam, LayerId, LayerMode, LayerPatch, LayerTarget,
-    LfoParam, LfoSlot, ModDestination, ModRoute, ModSource, ModulationParam, OscParam, OscSlot,
-    ParamId, PatchName, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
-    SequencerParam, SequencerTransportCommand, VoiceParam,
+    GatedDestination, GatedStep, GlobalParam, LayerId, LayerMode, LayerParam, LayerPatch,
+    LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
+    ModulationParam, OscParam, OscSlot, ParamId, PatchName, PolyLaneStep, PolyNote, PolyVelocity,
+    Rev2Message, Rev2Param, SequenceUpdate, SequencerMessage, SequencerParam,
+    SequencerTransportCommand, VoiceParam,
 };
 
 use crate::ui::{
@@ -157,11 +158,7 @@ fn turning_a_knob_asks_the_synth_to_set_the_parameter() {
     let pitch = LayerPatch::default().osc1.frequency + 3.0;
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetParam {
-            target: LayerTarget::Edit,
-            param,
-            value,
-        })] if param == ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch) && value == pitch
+        [Action::Control(message)] if message == ControlMessage::edit_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), pitch).into()
     ));
 
     // At the end of its range a knob asks for nothing.
@@ -179,7 +176,9 @@ fn spinning_covers_more_and_pushing_turns_finely() {
             nav.handle(input);
         }
         match actions(&mut nav)[..] {
-            [Action::Control(ControlMessage::SetParam { value, .. })] => value,
+            [Action::Control(Rev2Message::Control(ControlMessage::SetParam { value, .. }))] => {
+                value
+            }
             _ => panic!("one parameter should have been set"),
         }
     };
@@ -258,24 +257,15 @@ fn each_column_sets_one_field_of_the_route_under_the_cursor() {
     nav.handle(Input::ValueTurn(3, 1));
 
     let sent = actions(&mut nav);
-    assert!(matches!(
-        sent[..],
-        [
-            Action::Control(ControlMessage::SetModulationParam {
-                target: LayerTarget::Edit,
-                route: ModRoute::Free(2),
-                parameter: ModulationParam::Source(ModSource::Lfo1),
-            }),
-            Action::Control(ControlMessage::SetModulationParam {
-                parameter: ModulationParam::Destination(ModDestination::FilterCutoff),
-                ..
-            }),
-            Action::Control(ControlMessage::SetModulationParam {
-                parameter: ModulationParam::Amount(-0.12),
-                ..
-            }),
-        ]
-    ));
+    for (action, parameter) in sent.iter().zip([
+        ModulationParam::Source(ModSource::Lfo1),
+        ModulationParam::Destination(ModDestination::FilterCutoff),
+        ModulationParam::Amount(-0.12),
+    ]) {
+        let expected = parameter.message(LayerTarget::Edit, ModRoute::Free(2));
+        assert!(matches!(action, Action::Control(message) if *message == expected.into()));
+    }
+    assert_eq!(sent.len(), 3);
     assert_eq!(routes(&nav).2[2], "LFO 1 > Filter Cutoff -12 % on");
 
     // At the end of its range a column asks for nothing.
@@ -295,11 +285,7 @@ fn a_fixed_source_cannot_be_changed() {
     nav.handle(Input::ValueTurn(1, 10));
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetModulationParam {
-            route: ModRoute::Dedicated(DedicatedModSource::ModWheel),
-            parameter: ModulationParam::Destination(ModDestination::FilterCutoff),
-            ..
-        })]
+        [Action::Control(message)] if message == ModulationParam::Destination(ModDestination::FilterCutoff).message(LayerTarget::Edit, ModRoute::Dedicated(DedicatedModSource::ModWheel)).into()
     ));
     // The list has scrolled by 3.
     assert_eq!(routes(&nav).2[5], "Mod Wheel > Filter Cutoff 0 % on");
@@ -321,14 +307,7 @@ fn the_first_push_switches_a_route_and_the_last_clears_it() {
     push(&mut nav, 0);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetModulation {
-            target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            enabled: false,
-            source: ModSource::Lfo1,
-            destination: ModDestination::FilterCutoff,
-            amount: 0.5,
-        })]
+        [Action::Control(message)] if message == ControlMessage::SetModulation { target: LayerTarget::Edit, slot: ModRoute::Free(0).slot(), route: ModMatrixSlot { enabled: false, source: ModSource::Lfo1, destination: ModDestination::FilterCutoff, amount: 0.5 }.into() }.into()
     ));
     assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +50 % off");
     // A new amount leaves it off.
@@ -345,13 +324,7 @@ fn the_first_push_switches_a_route_and_the_last_clears_it() {
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetModulation {
-            enabled: false,
-            source: ModSource::Off,
-            destination: ModDestination::Off,
-            amount: 0.0,
-            ..
-        })]
+        [Action::Control(message)] if message == ControlMessage::SetModulation { target: LayerTarget::Edit, slot: 0, route: ModMatrixSlot::default().into() }.into()
     ));
     assert_eq!(routes(&nav).2[0], "Off > Off 0 % off");
     // An empty route has nothing to switch on.
@@ -484,12 +457,12 @@ fn the_master_knob_sends_the_gain_on_the_audio_curve() {
     let gain = (64.0f32 / 127.0) * (64.0 / 127.0);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetMasterVolume(sent))] if sent == gain
+        [Action::Control(message)] if message == GlobalParam::MasterVolume(gain).into()
     ));
     nav.handle(Input::ValueTurn(2, -100));
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetMasterVolume(sent))] if sent == 0.0
+        [Action::Control(message)] if message == GlobalParam::MasterVolume(0.0).into()
     ));
 }
 
@@ -508,7 +481,7 @@ fn the_master_knob_follows_a_new_report_and_not_an_old_one() {
     let gain = (65.0f32 / 127.0) * (65.0 / 127.0);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetMasterVolume(sent))] if sent == gain
+        [Action::Control(message)] if message == GlobalParam::MasterVolume(gain).into()
     ));
 }
 
@@ -577,18 +550,22 @@ fn the_fourth_encoder_of_the_patches_starts_and_stops_the_sequencer() {
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetSequencerTransport {
-            command: SequencerTransportCommand::Start,
-            ..
-        })]
+        [Action::Control(Rev2Message::Sequencer(
+            SequencerMessage::SetSequencerTransport {
+                command: SequencerTransportCommand::Start,
+                ..
+            }
+        ))]
     ));
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetSequencerTransport {
-            command: SequencerTransportCommand::Stop,
-            ..
-        })]
+        [Action::Control(Rev2Message::Sequencer(
+            SequencerMessage::SetSequencerTransport {
+                command: SequencerTransportCommand::Stop,
+                ..
+            }
+        ))]
     ));
     // What the synth says wins: it was running already.
     nav.set_playback(Playback {
@@ -598,10 +575,12 @@ fn the_fourth_encoder_of_the_patches_starts_and_stops_the_sequencer() {
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetSequencerTransport {
-            command: SequencerTransportCommand::Stop,
-            ..
-        })]
+        [Action::Control(Rev2Message::Sequencer(
+            SequencerMessage::SetSequencerTransport {
+                command: SequencerTransportCommand::Stop,
+                ..
+            }
+        ))]
     ));
 }
 
@@ -613,9 +592,9 @@ fn the_transport_input_works_in_every_view() {
         nav.handle(Input::Transport);
         assert!(matches!(
             actions(&mut nav)[..],
-            [Action::Control(
-                ControlMessage::SetSequencerTransport { .. }
-            )]
+            [Action::Control(Rev2Message::Sequencer(
+                SequencerMessage::SetSequencerTransport { .. }
+            ))]
         ));
     }
 }
@@ -645,9 +624,10 @@ fn layer_and_sequence_edits_reach_the_synth() {
     assert!(matches!(
         actions(&mut nav)[..],
         [
-            Action::Control(ControlMessage::SetLayerMode(LayerMode::Stack)),
-            Action::Control(ControlMessage::SetEditLayer(LayerId::B)),
-        ]
+            Action::Control(mode),
+            Action::Control(edit),
+        ] if mode == GlobalParam::LayerMode(LayerMode::Stack).into()
+            && edit == ControlMessage::SetEditLayer(LayerId::B.into()).into()
     ));
 
     let mut layer = LayerPatch::default();
@@ -658,14 +638,16 @@ fn layer_and_sequence_edits_reach_the_synth() {
     nav.handle(Input::ValueTurn(2, 9));
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetSequence {
-            update: SequenceUpdate::GatedStep {
-                track: 0,
-                step: 0,
-                value: GatedStep::Value(9),
-            },
-            ..
-        })]
+        [Action::Control(Rev2Message::Sequencer(
+            SequencerMessage::SetSequence {
+                update: SequenceUpdate::GatedStep {
+                    track: 0,
+                    step: 0,
+                    value: GatedStep::Value(9),
+                },
+                ..
+            }
+        ))]
     ));
 }
 
@@ -682,10 +664,12 @@ fn a_long_polyphonic_sequence_leaves_the_gated_tracks_in_range() {
     nav.handle(Input::ValueRelease(2));
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(ControlMessage::SetSequencerTransport {
-            command: SequencerTransportCommand::Start,
-            ..
-        })]
+        [Action::Control(Rev2Message::Sequencer(
+            SequencerMessage::SetSequencerTransport {
+                command: SequencerTransportCommand::Start,
+                ..
+            }
+        ))]
     ));
     assert!(nav.set_playback(Playback {
         running: true,
@@ -994,7 +978,7 @@ fn approved_synth() -> Nav {
         (ParamId::Env(EnvId::Amp, EnvParam::Decay), 1.2),
         (ParamId::Env(EnvId::Amp, EnvParam::Sustain), 0.8),
         (ParamId::Env(EnvId::Amp, EnvParam::Release), 0.9),
-        (ParamId::Global(GlobalParam::ProgramVolume), 0.8),
+        (ParamId::Layer(LayerParam::ProgramVolume), 0.8),
         (ParamId::AuxEnv(AuxEnvParam::Destination), 10.0),
         (ParamId::Env(EnvId::Aux, EnvParam::Amount), 0.4),
         (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Destination), 10.0),
@@ -1005,8 +989,8 @@ fn approved_synth() -> Nav {
         (ParamId::Effect(EffectParam::Mix), 0.35),
         (ParamId::Effect(EffectParam::Param1), 0.6),
         (ParamId::Effect(EffectParam::Param2), 0.45),
-        (ParamId::Global(GlobalParam::Bpm), 120.0),
-        (ParamId::Global(GlobalParam::ClockDivide), 6.0),
+        (ParamId::Layer(LayerParam::Bpm), 120.0),
+        (ParamId::Layer(LayerParam::ClockDivide), 6.0),
         (ParamId::Sequencer(SequencerParam::Type), 0.0),
         (ParamId::Voice(VoiceParam::PitchBendRange), 2.04),
     ];
@@ -1214,7 +1198,9 @@ fn shift_and_a_control_click_edit_the_other_layer() {
         nav.next_action()
     };
     let edits = |action: Option<Action>| match action {
-        Some(Action::Control(ControlMessage::SetEditLayer(layer))) => Some(layer),
+        Some(Action::Control(Rev2Message::Control(ControlMessage::SetEditLayer(layer)))) => {
+            LayerId::try_from(layer).ok()
+        }
         _ => None,
     };
 

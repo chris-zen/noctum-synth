@@ -1,7 +1,9 @@
 //! Pure MIDI-to-engine control translation shared by firmware and host tests.
 
 use synth_core::midi::clock::MidiRealtimeEvent;
-use synth_prophet::rev2::{ControlMessage, midi as rev2};
+use synth_prophet::rev2::{
+    ControlMessage, GlobalParam, Rev2Message, SequencerMessage, midi as rev2,
+};
 use wmidi::MidiMessage;
 
 pub fn realtime_to_control(
@@ -63,7 +65,7 @@ pub fn message_to_control(message: MidiMessage<'_>) -> Option<ControlMessage> {
 pub fn message_to_controls(
     message: MidiMessage<'_>,
     decoder: &mut rev2::ControllerDecoder,
-    mut emit: impl FnMut(ControlMessage),
+    mut emit: impl FnMut(Rev2Message),
 ) {
     if let MidiMessage::ControlChange(channel, controller, value) = message {
         let controller = u8::from(controller);
@@ -74,54 +76,56 @@ pub fn message_to_controls(
                     target,
                     param,
                     value,
-                } => emit(ControlMessage::SetParam {
-                    target,
-                    param,
-                    value,
-                }),
+                } => emit(
+                    ControlMessage::SetParam {
+                        target,
+                        param: param.into(),
+                        value,
+                    }
+                    .into(),
+                ),
                 rev2::MidiUpdate::MidiClockMode(mode) => {
-                    emit(ControlMessage::SetMidiClockMode(mode));
+                    emit(GlobalParam::MidiClockMode(mode).into());
                 }
                 rev2::MidiUpdate::MasterVolume(volume) => {
-                    emit(ControlMessage::SetMasterVolume(volume));
+                    emit(GlobalParam::MasterVolume(volume).into());
                 }
-                rev2::MidiUpdate::LayerMode(mode) => emit(ControlMessage::SetLayerMode(mode)),
+                rev2::MidiUpdate::LayerMode(mode) => emit(GlobalParam::LayerMode(mode).into()),
                 rev2::MidiUpdate::SplitPoint(split_point) => {
-                    emit(ControlMessage::SetSplitPoint(split_point))
+                    emit(GlobalParam::SplitPoint(split_point).into())
                 }
                 rev2::MidiUpdate::Modulation {
                     target,
                     route,
                     parameter,
-                } => emit(ControlMessage::SetModulationParam {
-                    target,
-                    route,
-                    parameter,
-                }),
-                rev2::MidiUpdate::EditLayer(layer) => emit(ControlMessage::SetEditLayer(layer)),
+                } => emit(parameter.message(target, route).into()),
+                rev2::MidiUpdate::EditLayer(layer) => {
+                    emit(ControlMessage::SetEditLayer(layer.into()).into())
+                }
                 rev2::MidiUpdate::Sequence { target, update } => {
-                    emit(ControlMessage::SetSequence { target, update })
+                    emit(SequencerMessage::SetSequence { target, update }.into())
                 }
                 rev2::MidiUpdate::SequencerRunning { target, running } => {
-                    emit(ControlMessage::SetSequencerRunning { target, running })
+                    emit(SequencerMessage::SetSequencerRunning { target, running }.into())
                 }
-                rev2::MidiUpdate::SequencerRecording { target, recording } => {
-                    emit(ControlMessage::SequencerRecord {
+                rev2::MidiUpdate::SequencerRecording { target, recording } => emit(
+                    SequencerMessage::SequencerRecord {
                         target,
                         command: if recording {
                             synth_prophet::rev2::SequencerRecordCommand::Start
                         } else {
                             synth_prophet::rev2::SequencerRecordCommand::Stop
                         },
-                    })
-                }
+                    }
+                    .into(),
+                ),
             }) {
                 return;
             }
         }
     }
     if let Some(command) = message_to_control(message) {
-        emit(command);
+        emit(command.into());
     }
 }
 
@@ -129,14 +133,14 @@ pub fn message_to_controls(
 mod tests {
     use synth_prophet::{
         rev2::midi as rev2,
-        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
+        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId, Rev2Message},
     };
     use synth_prophet_rev2_panel::UiStatus;
     use wmidi::MidiMessage;
 
     use super::{message_to_control, message_to_controls};
 
-    fn decode_sequence(bytes: &[[u8; 3]]) -> Option<ControlMessage> {
+    fn decode_sequence(bytes: &[[u8; 3]]) -> Option<Rev2Message> {
         let mut decoder = rev2::ControllerDecoder::default();
         let mut command = None;
         for bytes in bytes {
@@ -157,24 +161,27 @@ mod tests {
             [0xb0, 6, 0],
             [0xb0, 38, 127],
         ]);
-        assert!(matches!(
+        assert_eq!(
             command,
-            Some(ControlMessage::SetParam {
-                target: LayerTarget::Explicit(LayerId::B),
-                param: ParamId::Filter(FilterParam::Resonance),
-                value: 1.0,
-            })
-        ));
+            Some(
+                ControlMessage::SetParam {
+                    target: LayerTarget::Explicit(LayerId::B.into()),
+                    param: ParamId::Filter(FilterParam::Resonance).into(),
+                    value: 1.0
+                }
+                .into()
+            )
+        );
     }
 
     #[test]
     fn edit_layer_nrpn_reaches_the_engine_as_topology_control() {
         let command =
             decode_sequence(&[[0xb0, 99, 32], [0xb0, 98, 94], [0xb0, 6, 0], [0xb0, 38, 1]]);
-        assert!(matches!(
+        assert_eq!(
             command,
-            Some(ControlMessage::SetEditLayer(LayerId::B))
-        ));
+            Some(ControlMessage::SetEditLayer(LayerId::B.into()).into())
+        );
     }
 
     #[test]
@@ -197,8 +204,8 @@ mod tests {
         status.set_program(0, 0);
 
         // Playing the synth changes nothing.
-        status.observe(&ControlMessage::ModWheel { value: 0.5 });
-        status.observe(&ControlMessage::NoteOff { note: 60 });
+        status.observe(ControlMessage::ModWheel { value: 0.5 });
+        status.observe(ControlMessage::NoteOff { note: 60 });
         assert!(!status.program().edited);
 
         // A parameter CC and an NRPN, as the MIDI task decodes them.
@@ -210,7 +217,9 @@ mod tests {
             let mut decoder = rev2::ControllerDecoder::default();
             for message in bytes {
                 let message = MidiMessage::try_from(message.as_slice()).unwrap();
-                message_to_controls(message, &mut decoder, |command| status.observe(&command));
+                message_to_controls(message, &mut decoder, |command| {
+                    status.observe(command);
+                });
             }
             assert!(status.program().edited);
         }

@@ -63,7 +63,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `sequencer/` | Gated and polyphonic sequencers, their recorder and data model. |
 | `voice/` | The voice chain: `VoiceDriver`, `VoiceBlock`, modulation, the source engines, and the filter, amplifier, pan, envelope and LFO wrappers. |
 | `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: one layer's patch, parameters, arpeggiator and sequencers around a shared `NotePlayer`, which plays its notes on its region of the shared `VoicePool`; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
-| `control.rs` | `ControlMessage`, the host-to-engine protocol. |
+| `control.rs`, `global_param.rs` | What hosts send: the shared `ControlMessage`, whose numbers are turned into the Rev2's enums and back; `GlobalParam` and `GLOBAL_PARAMS`, the parameters of the whole instrument; and the Rev2's own `SequencerMessage`. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
 | `engine/layer_setup.rs` | The keyboard modes (Normal, Stack, Split) as `LayerZones`: which layers play, on which keys, with which voices. |
 | `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |
@@ -120,10 +120,12 @@ instrument is a second crate written by hand:
 1. Create `synth-<front_panel_name>/`, add it to the workspace `members`, and
    depend on `synth-core` with `default-features = false`. Forward the build
    shape features you want hosts to choose, as `synth-prophet` does.
-2. Define its parameter list, patch and control messages. Describe the
-   parameters in a `synth_core::param::ParamTable`, numbered from 0 without
-   gaps. The rest is not shared: `ParamId`, `LayerPatch` and `ControlMessage`
-   are the Rev2's.
+2. Define its layer parameters, its global parameters and its patch. Describe
+   the parameters in two `synth_core::param::ParamTable`s, each numbered from 0
+   without gaps. Hosts send the shared `synth_core::ControlMessage`; the
+   instrument turns its numbers into its own enums where messages come in. The
+   enums and the patch are not shared: `ParamId`, `GlobalParam` and
+   `LayerPatch` are the Rev2's.
 3. Build its voice from `dsp` and the shared `voice` types. The Rev2's
    `VoiceDriver` and its wrappers can serve as a pattern but cannot be reused
    as they are.

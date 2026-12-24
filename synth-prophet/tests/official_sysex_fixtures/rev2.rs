@@ -3,7 +3,7 @@
 use synth_core::VOICE_PACKS;
 use synth_prophet::rev2::{
     ControlMessage, EffectType, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, Patch,
-    PolyVelocity, SynthEngineWithMemory,
+    PolyVelocity, SequencerMessage, SynthEngineWithMemory,
     midi::{
         PROGRAM_DATA_LEN, PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN,
         PROGRAM_PACKED_LEN, decode, encode,
@@ -333,8 +333,8 @@ fn engine_playing(
     .unwrap();
     engine.apply_patch(patch);
     for layer in layers {
-        engine.handle_control(ControlMessage::SetSequencerRunning {
-            target: LayerTarget::Explicit(*layer),
+        engine.handle_control(SequencerMessage::SetSequencerRunning {
+            target: LayerTarget::Explicit(*layer.into()),
             running: true,
         });
     }

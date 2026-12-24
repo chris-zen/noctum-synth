@@ -26,6 +26,7 @@
 //! - [`tempo`]: clock divisions and the default tempo
 //! - [`voice`]: voice-block layout and per-lane note state
 //! - [`midi`]: MIDI clock follower
+//! - [`control`]: the messages a host sends any instrument
 //! - [`param`]: how an instrument numbers and describes its parameters
 //! - [`rate_adapter`]: full-rate or reduced-rate (1/2, 2/3, 3/4) rendering
 //! - [`control_clock`], [`profiling`]: control-rate clock and render context
@@ -62,6 +63,7 @@ const _: () = assert!(
 );
 
 pub mod arp;
+pub mod control;
 pub mod control_clock;
 pub mod dsp;
 pub mod fixed_index_list;
@@ -78,6 +80,7 @@ pub mod tuning;
 pub mod voice;
 
 pub use arp::{ArpMode, ArpParams, ArpSustainMode};
+pub use control::ControlMessage;
 pub use control_clock::{ControlClock, MAX_CONTROL_DIVISOR};
 #[cfg(feature = "measured-oscillator")]
 pub use dsp::{MONOLOGUE_MEASURED_PROFILE, PROPHET5_MEASURED_PROFILE};

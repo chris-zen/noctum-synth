@@ -19,7 +19,7 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EffectParams, EffectType, EnvId, EnvParam,
-    FilterParam, GlobalParam, LayerSequence, LfoParam, LfoSlot, ModulationParam, OscParam, OscSlot,
+    FilterParam, LayerParam, LayerSequence, LfoParam, LfoSlot, ModulationParam, OscParam, OscSlot,
     ParamId, Rev2Param, SequencerParam, SourceParam, VoiceParam, units,
 };
 
@@ -1086,9 +1086,9 @@ impl LayerPatch {
             self.unison_mode.index() as f32,
         );
         f(ParamId::Voice(VoiceParam::UnisonDetune), self.unison_detune);
-        f(ParamId::Global(GlobalParam::Bpm), self.bpm);
+        f(ParamId::Layer(LayerParam::Bpm), self.bpm);
         f(
-            ParamId::Global(GlobalParam::ClockDivide),
+            ParamId::Layer(LayerParam::ClockDivide),
             self.clock_divide.index() as f32,
         );
 
@@ -1268,7 +1268,7 @@ impl LayerPatch {
         );
 
         f(
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             self.program_volume,
         );
         f(ParamId::Voice(VoiceParam::AnalogDrift), self.osc_slop);
@@ -1348,8 +1348,8 @@ impl LayerPatch {
             ParamId::Voice(VoiceParam::UnisonDetune) => {
                 self.unison_detune = value.clamp(0.0, UNISON_DETUNE_MAX_CENTS)
             }
-            ParamId::Global(GlobalParam::Bpm) => self.bpm = value.clamp(30.0, 250.0),
-            ParamId::Global(GlobalParam::ClockDivide) => {
+            ParamId::Layer(LayerParam::Bpm) => self.bpm = value.clamp(30.0, 250.0),
+            ParamId::Layer(LayerParam::ClockDivide) => {
                 self.clock_divide = ClockDivision::from_index(value as usize)
             }
             ParamId::Filter(FilterParam::Cutoff) => self.filter.cutoff = value,
@@ -1411,7 +1411,7 @@ impl LayerPatch {
             ParamId::Effect(EffectParam::ClockSync) => self.effects.clock_sync = flag,
             ParamId::Effect(EffectParam::Param1) => self.effects.param1 = value,
             ParamId::Effect(EffectParam::Param2) => self.effects.param2 = value,
-            ParamId::Global(GlobalParam::ProgramVolume) => self.program_volume = value,
+            ParamId::Layer(LayerParam::ProgramVolume) => self.program_volume = value,
             ParamId::Arp(ArpParam::Enabled) => self.arp.enabled = flag,
             ParamId::Arp(ArpParam::Mode) => self.arp.mode = ArpMode::from_index(value as usize),
             ParamId::Arp(ArpParam::Range) => self.arp.range = (value as u8).clamp(0, 2) + 1,

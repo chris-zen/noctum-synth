@@ -8,8 +8,9 @@
 use synth_core::{ArpMode, VOICE_PACKS};
 use synth_prophet::rev2::{
     ArpParam, ControlMessage, EffectParam, EffectType, EnvId, EnvParam, FilterParam, GlideMode,
-    GlobalParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource,
-    OscParam, OscSlot, ParamId, Patch, Rev2Param, SynthEngine, UnisonMode, VoiceParam,
+    LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot,
+    ModRoute, ModSource, OscParam, OscSlot, ParamId, Patch, Rev2Param, SynthEngine, UnisonMode,
+    VoiceParam,
 };
 
 #[test]
@@ -50,17 +51,20 @@ fn representative_one_layer_render_is_bit_identical() {
         (ParamId::Effect(EffectParam::Mix), 0.36),
         (ParamId::Effect(EffectParam::Param1), 0.08),
         (ParamId::Effect(EffectParam::Param2), 0.41),
-        (ParamId::Global(GlobalParam::ProgramVolume), 0.77),
+        (ParamId::Layer(LayerParam::ProgramVolume), 0.77),
     ] {
         engine.handle_control(ControlMessage::edit_param(param, value));
     }
     engine.handle_control(ControlMessage::SetModulation {
         target: LayerTarget::Edit,
-        route: ModRoute::Free(0),
-        enabled: true,
-        source: ModSource::Velocity,
-        destination: ModDestination::FilterCutoff,
-        amount: 0.27,
+        slot: ModRoute::Free(0).slot(),
+        route: ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Velocity,
+            destination: ModDestination::FilterCutoff,
+            amount: 0.27,
+        }
+        .into(),
     });
     engine.note_on(48, 0.82);
 

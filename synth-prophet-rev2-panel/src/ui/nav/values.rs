@@ -92,7 +92,11 @@ impl Values {
                 (round(value) + i32::from(turn.detents)) as f32
             }
             ParamKind::Continuous(
-                ParamUnit::NoteIndex | ParamUnit::Cents | ParamUnit::Semitones | ParamUnit::Bpm,
+                ParamUnit::NoteIndex
+                | ParamUnit::Cents
+                | ParamUnit::Semitones
+                | ParamUnit::Bpm
+                | ParamUnit::Samples,
             ) => {
                 let steps = if spec.max - spec.min >= WIDE_RANGE {
                     turn.wide_steps()

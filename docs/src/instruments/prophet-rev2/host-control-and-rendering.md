@@ -1,7 +1,7 @@
 # Prophet Rev2: Control and Rendering
 
 This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
-`ControlMessage`, `ParamId`, `Patch` and the other types named here are in
+`ControlMessage`, `GlobalParam`, `ParamId`, `Patch` and the other types named here are in
 `synth_prophet::rev2` unless a module is given.
 
 Keep ownership of `SynthEngine` and all calls that mutate or render it on one
@@ -11,29 +11,62 @@ demonstrates that pattern with `rtrb`.
 
 ## Control messages
 
-`ControlMessage` is the complete event protocol:
+`SynthEngine::handle_control` takes three kinds of message. Use the enums below;
+each turns into the numbers a message carries.
+
+| Type | What for |
+| --- | --- |
+| `ControlMessage` | Parameters, modulation, notes and controllers. It is shared by all instruments (`synth_core::control`), so it names parameters, layers, modulation sources and destinations by number. |
+| `GlobalParam` | One parameter of the whole Rev2, not of a layer. It is sent as `ControlMessage::SetGlobalParam`. |
+| `SequencerMessage` | The Rev2's sequencers, until there is a sequencer that instruments share. |
+
+`Rev2Message` holds any of them, for a host's queue. All of these types are
+`Copy`, and a `Rev2Message` is at most 32 bytes.
+
+`ControlMessage`:
 
 | Message | Host responsibility |
 | --- | --- |
-| `SetParam { target, param, value }` | Update one layer parameter. `LayerTarget::Edit` resolves against engine-owned edit state; `Explicit(A/B)` does not depend on decoder state. |
-| `SetModulation { ... }` | Configure a free or dedicated modulation route. |
-| `SetModulationParam { ... }` | Update one source, destination, or amount field of a modulation route. This supports incremental control protocols such as NRPN. |
+| `SetParam { target, param, value }` | Update one layer parameter. `param` comes from `ParamId::into()`. `LayerTarget::Edit` resolves against engine-owned edit state; `Explicit(LayerId::A.into())` does not depend on decoder state. The tempo is a parameter like the others, used while no external clock is active. |
+| `SetModulation { target, slot, route }` | Replace a whole modulation route. `ModRoute::slot()` gives the slot: 0 to 7 for the free routes, 8 to 12 for those with a fixed source. `route` comes from `ModMatrixSlot::into()`. |
+| `SetModulationSource`, `SetModulationDestination`, `SetModulationAmount` | Update one field of a route, as incremental protocols such as NRPN do. `ModulationParam::message()` builds them. A fixed source stays as it is. |
 | `SetUnisonChord` | Replace a layer's chord-memory voicing. |
-| `SetTempoBpm` | Set a layer's local tempo, used while no external clock is active. |
-| `SetSequence`, `ClearSequence` | Edit or clear a layer's sequences. |
-| `SetSequencerTransport`, `SetSequencerRunning`, `SequencerRecord` | Drive sequencer playback and recording. |
-| `SetMasterVolume` | Set the device-global output level, which is not stored in the patch. |
-| `SetFilterType` | Select a filter model and reset its per-voice state. |
-| `SetSourceEngine`, `SetBlepMethod`, `SetMeasuredBank` | Select the source engine and its variant; none is part of patch state. |
-| `SetFilterOversampling` | Change nonlinear-filter oversampling without rebuilding the stream. |
-| `SetControlDivisor(n)` | Run modulation once every `n` samples (`1` = sample rate, clamped to `1..=16`). Envelope, LFO, glide, and smoothing times stay in seconds. |
-| `SetLayerMode`, `SetSplitPoint`, `SetEditLayer` | Update stored topology or edit/audition selection. |
+| `SetEditLayer` | Choose the layer that `LayerTarget::Edit` reaches; in Normal mode it is also the one that plays. |
+| `SetGlobalParam { param, value }` | Change a global parameter; send a `GlobalParam` instead of building it. |
 | `NoteOn` / `NoteOff` / `AllNotesOff` | Send MIDI-style note lifecycle events. Velocity zero is treated as note-off. |
 | `PitchBend`, `ModWheel`, `Pressure` | Send normalized performance-source values. |
 | `SustainPedal` | Hold released notes while pressed. |
 | `ControlChange` | Forward a normalized MIDI controller value. |
-| `SetMidiClockMode` | Select the device-global Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `synth-desktop-prophet-rev2` may implement Master output. Slave Thru remains inactive. |
 | `MidiRealtime` | Deliver timestamped Timing Clock, Start, or Stop input. |
+
+`GlobalParam`:
+
+| Global parameter | Effect |
+| --- | --- |
+| `LayerMode`, `SplitPoint` | Update the stored layer setup. The other global parameters are not part of the program. |
+| `MasterVolume` | Set the output level. |
+| `MidiClockMode` | Select the Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `synth-desktop-prophet-rev2` may implement Master output. Slave Thru remains inactive. |
+| `ReverbAlgorithm` | Select the reverb that the Reverb effect runs. |
+| `FilterType` | Select a filter model and reset its per-voice state. |
+| `TwoPoleSelfOscillation`, `FilterOutputSaturation` | Let the filter behave like a Peak's. |
+| `FilterOversampling` | Change nonlinear-filter oversampling without rebuilding the stream. |
+| `ControlDivisor(n)` | Run modulation once every `n` samples (`1` = sample rate, clamped to `1..=128`). Envelope, LFO, glide, and smoothing times stay in seconds. |
+| `SourceEngine`, `BlepMethod`, `MeasuredBank` | Select the source engine and its variant. |
+
+`GLOBAL_PARAMS` describes them as `PARAMS` does the [layer parameters](#parameter-values):
+key, label, range or choices. `GlobalParam::from_message` reads one back.
+
+`SequencerMessage`:
+
+| Message | Effect |
+| --- | --- |
+| `SetSequence`, `ClearSequence` | Edit or clear a layer's sequences. |
+| `SetSequencerTransport`, `SetSequencerRunning`, `SequencerRecord` | Drive sequencer playback and recording. |
+
+The engine ignores a message that carries a NaN, or a number the Rev2 does not
+have. It also ignores the choice of a filter model or source engine that the
+build leaves out. A wrong number inside the range is not noticed, so never write
+numbers by hand.
 
 Convenience methods on `SynthEngine` exist for applying a complete `Patch`,
 parameter updates, notes, all notes off, pitch bend, mod wheel, pressure,
@@ -97,7 +130,7 @@ so Layer B, mode, and split point are not lost.
 ```rust,ignore
 fn render_callback(
     engine: &mut synth_prophet::rev2::SynthEngine,
-    pending: impl Iterator<Item = synth_prophet::rev2::ControlMessage>,
+    pending: impl Iterator<Item = synth_prophet::rev2::Rev2Message>,
     output: &mut [f32],
     channels: usize,
 ) {

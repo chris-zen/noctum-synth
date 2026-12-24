@@ -355,9 +355,8 @@ impl App {
                 param,
                 value,
             } => {
-                let layer = match target {
-                    LayerTarget::Edit => self.edit_layer,
-                    LayerTarget::Explicit(layer) => layer,
+                let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
+                    return;
                 };
                 self.patch.layer_mut(layer).set_param(param, value);
             }
@@ -366,18 +365,16 @@ impl App {
                 route,
                 parameter,
             } => {
-                let layer = match target {
-                    LayerTarget::Edit => self.edit_layer,
-                    LayerTarget::Explicit(layer) => layer,
+                let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
+                    return;
                 };
                 self.patch
                     .layer_mut(layer)
                     .set_modulation_param(route, parameter);
             }
             MidiUiUpdate::Sequence { target, update } => {
-                let layer = match target {
-                    LayerTarget::Edit => self.edit_layer,
-                    LayerTarget::Explicit(layer) => layer,
+                let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
+                    return;
                 };
                 self.patch.layer_mut(layer).sequence.apply(update);
             }
@@ -443,7 +440,7 @@ impl eframe::App for App {
                     self.patch.layer_mut(layer).sequence.poly.steps[usize::from(step)] = value;
                     for (lane, value) in value.lanes.into_iter().enumerate() {
                         self.engine.control.midi_output().cache_sequence(
-                            LayerTarget::Explicit(layer),
+                            LayerTarget::Explicit(layer.into()),
                             SequenceUpdate::PolyLaneStep {
                                 step,
                                 lane: lane as u8,

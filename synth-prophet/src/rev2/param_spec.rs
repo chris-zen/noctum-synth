@@ -18,7 +18,7 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EffectType, EnvId, EnvParam, FilterParam,
-    GlideMode, GlobalParam, LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination,
+    GlideMode, LayerParam, LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination,
     OscParam, OscSlot, ParamId, Rev2Param, SequencerParam, UnisonMode, VoiceParam,
     units::{
         ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS, FILTER_KEY_TRACK_MAX,
@@ -405,8 +405,8 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         toggle(P::Voice(VoiceParam::UnisonEnabled), "unison_enabled", G::Voicing, "Stacks voices on each note for a fat mono sound."),
         choice(P::Voice(VoiceParam::UnisonMode), "unison_mode", G::Voicing, 17, unison_mode_label, "Voices per unison note, or Chord to play the stored chord."),
         continuous(P::Voice(VoiceParam::UnisonDetune), "unison_detune", G::Voicing, ParamUnit::Cents, 0.0, 16.0, "Detune spread between stacked unison voices in cents; only heard with unison_enabled."),
-        continuous(P::Global(GlobalParam::Bpm), "bpm", G::Clock, ParamUnit::Bpm, 30.0, 250.0, "Layer tempo for the arpeggiator, sequencer, and synced LFOs."),
-        choice(P::Global(GlobalParam::ClockDivide), "clock_divide", G::Clock, 13, clock_division_label, "Step length of the arpeggiator and sequencer relative to the beat."),
+        continuous(P::Layer(LayerParam::Bpm), "bpm", G::Clock, ParamUnit::Bpm, 30.0, 250.0, "Layer tempo for the arpeggiator, sequencer, and synced LFOs."),
+        choice(P::Layer(LayerParam::ClockDivide), "clock_divide", G::Clock, 13, clock_division_label, "Step length of the arpeggiator and sequencer relative to the beat."),
         continuous(P::Lfo(LfoSlot::Lfo1, LfoParam::Rate), "lfo1_rate", G::Lfo1, ParamUnit::Hz, MIN_LFO_RATE_HZ, MAX_LFO_RATE_HZ, LFO_RATE),
         amount(P::Lfo(LfoSlot::Lfo1, LfoParam::Depth), "lfo1_depth", G::Lfo1, LFO_DEPTH),
         choice(P::Lfo(LfoSlot::Lfo1, LfoParam::Waveform), "lfo1_waveform", G::Lfo1, 5, lfo_waveform_label, LFO_WAVEFORM),
@@ -455,7 +455,7 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         choice(P::Arp(ArpParam::SustainMode), "arp_sustain_mode", G::Arpeggiator, 3, arp_sustain_mode_label, "What the sustain pedal does while the arpeggiator runs."),
         choice(P::Sequencer(SequencerParam::Type), "sequencer_type", G::Sequencer, 2, sequencer_type_label, "Gated: 4 modulation tracks of 16 steps that advance while a key is held. Polyphonic: 64 note steps of up to 6 notes, with half-step gates and no glide."),
         choice(P::Sequencer(SequencerParam::GatedMode), "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "Normal restarts on every key press and gates the envelopes. No Reset keeps its position. No Gate restarts on every key press and lets the keys gate the envelopes. Key Step advances one step per key press."),
-        amount(P::Global(GlobalParam::ProgramVolume), "program_volume", G::Amplifier, "Layer volume, saved with the patch. Lower it when the output limiter engages; the app master volume is separate."),
+        amount(P::Layer(LayerParam::ProgramVolume), "program_volume", G::Amplifier, "Layer volume, saved with the patch. Lower it when the output limiter engages; the app master volume is separate."),
         continuous(P::Voice(VoiceParam::PitchBendRange), "pitch_bend_range", G::Voicing, ParamUnit::Semitones, 0.0, 12.0, "Pitch bend range in semitones."),
     ]
 };
@@ -468,7 +468,7 @@ mod tests {
     };
 
     use crate::rev2::{
-        ArpParam, FilterParam, GlobalParam, LayerPatch, ParamId,
+        ArpParam, FilterParam, LayerParam, LayerPatch, ParamId,
         param_spec::{default_value, spec},
     };
 
@@ -602,7 +602,7 @@ mod tests {
             spec(ParamId::Filter(FilterParam::Resonance)).clamp(-1.0),
             0.0
         );
-        assert_eq!(spec(ParamId::Global(GlobalParam::Bpm)).clamp(1000.0), 250.0);
+        assert_eq!(spec(ParamId::Layer(LayerParam::Bpm)).clamp(1000.0), 250.0);
     }
 
     fn emitted(patch: &LayerPatch, id: ParamId) -> Option<f32> {

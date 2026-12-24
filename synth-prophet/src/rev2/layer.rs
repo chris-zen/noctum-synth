@@ -19,9 +19,10 @@ use synth_core::{
 use crate::rev2::voice::VoiceControl;
 use crate::rev2::{
     ArpParam, AuxEnvParam, ChordMemory, ControlMessage, EffectModulation, EffectsState, EnvId,
-    EnvParam, GatedSequencerMode, GlideMode, LayerPatch, LfoParam, ModDestination, ParamId,
-    PolyStep, SequenceUpdate, SequencerParam, SequencerRecordCommand, SequencerType,
-    UNISON_DETUNE_MAX_CENTS, UnisonMode, VoiceParam,
+    EnvParam, GatedSequencerMode, GlideMode, LayerPatch, LfoParam, ModDestination, ModRoute,
+    ModulationParam, ParamId, PolyStep, Rev2Message, SequenceUpdate, SequencerMessage,
+    SequencerParam, SequencerRecordCommand, SequencerType, UNISON_DETUNE_MAX_CENTS, UnisonMode,
+    VoiceParam,
     sequencer::{
         gated::{GatedEvent, GatedSequencer},
         model::SequencerTransportCommand,
@@ -193,7 +194,43 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         true
     }
 
-    pub fn handle_control(&mut self, pool: &mut VoicePool<PACKS>, msg: ControlMessage) {
+    /// Applies a message to this layer, whichever layer it is addressed to.
+    /// Those for the whole instrument are left to the engine.
+    pub fn handle_control(&mut self, pool: &mut VoicePool<PACKS>, msg: impl Into<Rev2Message>) {
+        match msg.into() {
+            Rev2Message::Control(msg) => self.handle_shared_control(pool, msg),
+            Rev2Message::Sequencer(msg) => self.handle_sequencer_control(pool, msg),
+        }
+    }
+
+    fn handle_sequencer_control(&mut self, pool: &mut VoicePool<PACKS>, msg: SequencerMessage) {
+        match msg {
+            SequencerMessage::SetSequence { update, .. } => {
+                self.apply_sequence_update(pool, update);
+            }
+            SequencerMessage::SetSequencerTransport { command, .. } => {
+                self.set_poly_transport(pool, command);
+            }
+            SequencerMessage::SetSequencerRunning { running, .. } => {
+                self.set_poly_transport(
+                    pool,
+                    if running {
+                        SequencerTransportCommand::Start
+                    } else {
+                        SequencerTransportCommand::Stop
+                    },
+                );
+            }
+            SequencerMessage::SequencerRecord { command, .. } => {
+                if self.poly.is_selected() || command == SequencerRecordCommand::Stop {
+                    self.recorder.command(command);
+                }
+            }
+            SequencerMessage::ClearSequence { .. } => {}
+        }
+    }
+
+    fn handle_shared_control(&mut self, pool: &mut VoicePool<PACKS>, msg: ControlMessage) {
         match msg {
             ControlMessage::NoteOn { note, velocity } => {
                 if velocity <= 0.0 {
@@ -219,52 +256,31 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     self.rebuild_sounding_notes(pool);
                 }
             }
-            ControlMessage::SetParam { param, value, .. } => self.set_param(pool, param, value),
-            ControlMessage::SetFilterType(filter_type) => self.set_filter_type(pool, filter_type),
-            ControlMessage::SetMidiClockMode(_)
-            | ControlMessage::SetMasterVolume(_)
-            | ControlMessage::SetReverbAlgorithm(_)
-            | ControlMessage::MidiRealtime(_) => {}
-            ControlMessage::SetSourceEngine(_)
-            | ControlMessage::SetBlepMethod(_)
-            | ControlMessage::SetMeasuredBank(_) => {}
-            ControlMessage::SetModulation {
-                route,
-                enabled,
-                source,
-                destination,
-                amount,
-                ..
-            } => {
-                self.modulation
-                    .set_mod_route(route, enabled, source, destination, amount);
-                self.sync_lfo_engines(pool);
+            ControlMessage::SetParam { param, value, .. } => {
+                if let Some(param) = ParamId::from_index(param) {
+                    self.set_param(pool, param, value);
+                }
             }
-            ControlMessage::SetModulationParam {
-                route, parameter, ..
-            } => {
-                self.modulation.set_mod_route_param(route, parameter);
-                self.sync_lfo_engines(pool);
+            ControlMessage::SetModulation { slot, route, .. } => {
+                if let Some(mod_route) = ModRoute::from_slot(slot)
+                    && let Some(new) = mod_route.read(&route)
+                {
+                    self.modulation.set_mod_route(
+                        mod_route,
+                        new.enabled,
+                        new.source,
+                        new.destination,
+                        new.amount,
+                    );
+                    self.sync_lfo_engines(pool);
+                }
             }
-            ControlMessage::SetSequence { update, .. } => {
-                self.apply_sequence_update(pool, update);
-            }
-            ControlMessage::SetSequencerTransport { command, .. } => {
-                self.set_poly_transport(pool, command);
-            }
-            ControlMessage::SetSequencerRunning { running, .. } => {
-                self.set_poly_transport(
-                    pool,
-                    if running {
-                        SequencerTransportCommand::Start
-                    } else {
-                        SequencerTransportCommand::Stop
-                    },
-                );
-            }
-            ControlMessage::SequencerRecord { command, .. } => {
-                if self.poly.is_selected() || command == SequencerRecordCommand::Stop {
-                    self.recorder.command(command);
+            ControlMessage::SetModulationSource { .. }
+            | ControlMessage::SetModulationDestination { .. }
+            | ControlMessage::SetModulationAmount { .. } => {
+                if let Some((_, route, parameter)) = ModulationParam::from_message(&msg) {
+                    self.modulation.set_mod_route_param(route, parameter);
+                    self.sync_lfo_engines(pool);
                 }
             }
             ControlMessage::PitchBend { value } => {
@@ -299,7 +315,9 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     _ => {}
                 }
             }
-            _ => {}
+            ControlMessage::SetEditLayer(_)
+            | ControlMessage::SetGlobalParam { .. }
+            | ControlMessage::MidiRealtime(_) => {}
         }
     }
 
@@ -410,7 +428,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.player.set_sustain_pedal(pool, pressed);
     }
 
-    fn set_param(&mut self, pool: &mut VoicePool<PACKS>, id: ParamId, value: f32) {
+    pub(crate) fn set_param(&mut self, pool: &mut VoicePool<PACKS>, id: ParamId, value: f32) {
         match id {
             ParamId::Voice(VoiceParam::UnisonEnabled) => {
                 let enabled = value >= 0.5;
@@ -893,7 +911,7 @@ pub(crate) use test_support::TestLayerEngine;
 mod test_support {
     use synth_core::{ClockDivision, VOICE_PACKS, profiling::RenderContext};
 
-    use crate::rev2::{ControlMessage, LayerPatch, voice::VoiceBlock};
+    use crate::rev2::{LayerPatch, Rev2Message, voice::VoiceBlock};
 
     use super::{ActiveNotes, LayerEngine, VoicePool};
 
@@ -910,7 +928,7 @@ mod test_support {
             }
         }
 
-        pub(crate) fn handle_control(&mut self, message: ControlMessage) {
+        pub(crate) fn handle_control(&mut self, message: impl Into<Rev2Message>) {
             self.layer.handle_control(&mut self.pool, message);
         }
 
@@ -1082,9 +1100,9 @@ mod tests {
 
     use crate::rev2::{
         AmpParam, ArpParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GatedStep,
-        LayerTarget, LfoParam, LfoSlot, ModDestination, ModRoute, ModSource, ModulationParam,
-        OscParam, OscSlot, ParamId, PolyLaneStep, PolyNote, PolyVelocity, SequenceUpdate,
-        SequencerType, VoiceParam, voice::REV2_VOICE_PAN_POSITIONS,
+        LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
+        ModulationParam, OscParam, OscSlot, ParamId, PolyLaneStep, PolyNote, PolyVelocity,
+        SequenceUpdate, SequencerType, VoiceParam, voice::REV2_VOICE_PAN_POSITIONS,
     };
 
     fn process_frames<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, frames: usize) {
@@ -1233,7 +1251,7 @@ mod tests {
     fn set_arp(voices: &mut TestLayerEngine, param: ArpParam, on: bool) {
         voices.handle_control(ControlMessage::SetParam {
             target: LayerTarget::Edit,
-            param: ParamId::Arp(param),
+            param: ParamId::Arp(param).into(),
             value: f32::from(u8::from(on)),
         });
     }
@@ -1328,7 +1346,7 @@ mod tests {
         });
         render_once(&mut voices);
         assert!((voices.sequence_outputs()[0] - 0.2).abs() < 1.0e-6);
-        voices.handle_control(ControlMessage::SetSequence {
+        voices.handle_control(SequencerMessage::SetSequence {
             target: LayerTarget::Edit,
             update: SequenceUpdate::GatedStep {
                 track: 0,
@@ -1382,7 +1400,7 @@ mod tests {
 
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
         voices.apply_patch(&patch);
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
@@ -1409,7 +1427,7 @@ mod tests {
             note: 60,
             velocity: 1.0,
         });
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
@@ -1422,7 +1440,7 @@ mod tests {
                 .count(),
             2
         );
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: false,
         });
@@ -1440,7 +1458,7 @@ mod tests {
     fn live_notes_do_not_transpose_a_running_poly_sequence() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
         voices.apply_patch(&poly_patch(&[60]));
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
@@ -1476,12 +1494,12 @@ mod tests {
     fn record_modifier_transposes_a_running_poly_sequence() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
         voices.apply_patch(&poly_patch(&[60]));
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
         render_once(&mut voices);
-        voices.handle_control(ControlMessage::SequencerRecord {
+        voices.handle_control(SequencerMessage::SequencerRecord {
             target: LayerTarget::Edit,
             command: SequencerRecordCommand::Start,
         });
@@ -1512,7 +1530,7 @@ mod tests {
         patch.unison_chord = ChordMemory::from_notes([60, 64, 67]);
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
         voices.apply_patch(&patch);
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
@@ -1533,7 +1551,7 @@ mod tests {
             assert!(find_gated_note(&voices, note).is_some());
         }
 
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: false,
         });
@@ -1549,13 +1567,13 @@ mod tests {
             TestLayerEngine::<1>::new(48_000.0),
         ] {
             voices.apply_patch(&poly_patch(&[60, 61, 62, 63, 64, 65]));
-            voices.handle_control(ControlMessage::SetSequencerRunning {
+            voices.handle_control(SequencerMessage::SetSequencerRunning {
                 target: LayerTarget::Edit,
                 running: true,
             });
             render_once(&mut voices);
             assert_eq!(voices.active_notes().len(), 6.min(VOICES_PER_BLOCK));
-            voices.handle_control(ControlMessage::SetSequencerRunning {
+            voices.handle_control(SequencerMessage::SetSequencerRunning {
                 target: LayerTarget::Edit,
                 running: false,
             });
@@ -1574,13 +1592,13 @@ mod tests {
             velocity: 1.0,
         });
         voices.handle_control(ControlMessage::SustainPedal { pressed: true });
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
         render_once(&mut voices);
         assert!(voices.active_notes().contains(&67));
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: false,
         });
@@ -1596,7 +1614,7 @@ mod tests {
         let second = poly_patch(&[61, 65, 68]);
         voices.apply_patch(&first);
         for iteration in 0..256 {
-            voices.handle_control(ControlMessage::SetSequencerRunning {
+            voices.handle_control(SequencerMessage::SetSequencerRunning {
                 target: LayerTarget::Edit,
                 running: true,
             });
@@ -1609,7 +1627,7 @@ mod tests {
                 };
                 voices.apply_patch(&first);
             }
-            voices.handle_control(ControlMessage::SetSequencerRunning {
+            voices.handle_control(SequencerMessage::SetSequencerRunning {
                 target: LayerTarget::Edit,
                 running: false,
             });
@@ -1628,13 +1646,13 @@ mod tests {
             note: 60,
             velocity: 1.0,
         });
-        voices.handle_control(ControlMessage::SetSequencerRunning {
+        voices.handle_control(SequencerMessage::SetSequencerRunning {
             target: LayerTarget::Edit,
             running: true,
         });
         render_once(&mut voices);
         assert!(voices.poly_sequencer_active());
-        voices.handle_control(ControlMessage::SetSequence {
+        voices.handle_control(SequencerMessage::SetSequence {
             target: LayerTarget::Edit,
             update: SequenceUpdate::Type(SequencerType::Gated),
         });
@@ -1643,12 +1661,12 @@ mod tests {
         assert!(voices.active_notes().contains(&60));
         assert!(!voices.active_notes().contains(&67));
 
-        voices.handle_control(ControlMessage::SetSequence {
+        voices.handle_control(SequencerMessage::SetSequence {
             target: LayerTarget::Edit,
             update: SequenceUpdate::Type(SequencerType::Polyphonic),
         });
         assert!(!voices.poly_sequencer_active());
-        voices.handle_control(ControlMessage::SetSequencerTransport {
+        voices.handle_control(SequencerMessage::SetSequencerTransport {
             target: LayerTarget::Edit,
             command: SequencerTransportCommand::Start,
         });
@@ -2329,11 +2347,14 @@ mod tests {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(44_100.0);
         voices.handle_control(ControlMessage::SetModulation {
             target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            enabled: true,
-            source: ModSource::PitchBend,
-            destination: ModDestination::Osc1Frequency,
-            amount: 0.5,
+            slot: ModRoute::Free(0).slot(),
+            route: ModMatrixSlot {
+                enabled: true,
+                source: ModSource::PitchBend,
+                destination: ModDestination::Osc1Frequency,
+                amount: 0.5,
+            }
+            .into(),
         });
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
@@ -2772,21 +2793,16 @@ mod tests {
     #[test]
     fn partial_modulation_updates_activate_complete_routes() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(44_100.0);
-        voices.handle_control(ControlMessage::SetModulationParam {
-            target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            parameter: ModulationParam::Source(ModSource::Lfo1),
-        });
-        voices.handle_control(ControlMessage::SetModulationParam {
-            target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            parameter: ModulationParam::Destination(ModDestination::FilterCutoff),
-        });
-        voices.handle_control(ControlMessage::SetModulationParam {
-            target: LayerTarget::Edit,
-            route: ModRoute::Free(0),
-            parameter: ModulationParam::Amount(0.75),
-        });
+        voices.handle_control(
+            ModulationParam::Source(ModSource::Lfo1).message(LayerTarget::Edit, ModRoute::Free(0)),
+        );
+        voices.handle_control(
+            ModulationParam::Destination(ModDestination::FilterCutoff)
+                .message(LayerTarget::Edit, ModRoute::Free(0)),
+        );
+        voices.handle_control(
+            ModulationParam::Amount(0.75).message(LayerTarget::Edit, ModRoute::Free(0)),
+        );
 
         let slot = voices.modulation.test_matrix_slot(0);
         assert!(slot.enabled);

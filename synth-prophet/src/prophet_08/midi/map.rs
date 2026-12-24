@@ -10,7 +10,7 @@ use crate::{
     prophet_08::midi::ids::*,
     rev2::{
         AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EnvId, EnvParam, FilterParam,
-        GlobalParam, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModRoute, ModSource,
+        LayerParam, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModRoute, ModSource,
         ModulationParam, OscParam, OscSlot, ParamId, Rev2Param, VoiceParam,
         units::{
             FILTER_CUTOFF_RAW_MAX, attack_decay_seconds, cutoff_raw_to_hz, key_track_from_raw,
@@ -297,7 +297,7 @@ pub(super) fn map_nrpn(number: u16, raw: u16, emit: &mut impl FnMut(MidiUpdate))
             unit(raw, 127),
         )),
         NRPN_PROGRAM_VOLUME => emit(MidiUpdate::Param(
-            ParamId::Global(GlobalParam::ProgramVolume),
+            ParamId::Layer(LayerParam::ProgramVolume),
             unit(raw, 127),
         )),
         NRPN_AMP_ENV_AMOUNT => emit(MidiUpdate::Param(

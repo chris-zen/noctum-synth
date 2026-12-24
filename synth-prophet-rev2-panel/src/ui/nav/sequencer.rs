@@ -1,9 +1,10 @@
 //! The sequencer view: the gated tracks or the polyphonic sequence.
 
 use synth_prophet::rev2::{
-    ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, GlobalParam, LayerSequence,
-    LayerTarget, ModDestination, POLY_STEP_COUNT, ParamId, PolyNote, PolyVelocity, SequenceUpdate,
-    SequencerParam, SequencerRecordCommand, SequencerTransportCommand, SequencerType,
+    GatedDestination, GatedSequencerMode, GatedStep, LayerParam, LayerSequence, LayerTarget,
+    ModDestination, POLY_STEP_COUNT, ParamId, PolyNote, PolyVelocity, SequenceUpdate,
+    SequencerMessage, SequencerParam, SequencerRecordCommand, SequencerTransportCommand,
+    SequencerType,
 };
 
 use crate::ui::{
@@ -24,8 +25,8 @@ use crate::ui::{
 
 /// What the Rest and Reset pushes leave a step they clear.
 const CLEARED_STEP: u8 = 64;
-const BPM: ParamId = ParamId::Global(GlobalParam::Bpm);
-const DIVISION: ParamId = ParamId::Global(GlobalParam::ClockDivide);
+const BPM: ParamId = ParamId::Layer(LayerParam::Bpm);
+const DIVISION: ParamId = ParamId::Layer(LayerParam::ClockDivide);
 const TYPE: ParamId = ParamId::Sequencer(SequencerParam::Type);
 const MODE: ParamId = ParamId::Sequencer(SequencerParam::GatedMode);
 /// Notes one step of the polyphonic sequence can hold.
@@ -92,7 +93,7 @@ impl SequencerState {
         column: usize,
         turn: Turn,
         values: &mut Values,
-    ) -> Option<ControlMessage> {
+    ) -> Option<SequencerMessage> {
         match self.tab(values).checked_sub(1) {
             Some(track) => return self.turn_track(track, column, turn).map(update),
             None => match column {
@@ -107,7 +108,7 @@ impl SequencerState {
         None
     }
 
-    pub(crate) fn push(&mut self, column: usize, values: &Values) -> Option<ControlMessage> {
+    pub(crate) fn push(&mut self, column: usize, values: &Values) -> Option<SequencerMessage> {
         if let Some(track) = self.tab(values).checked_sub(1) {
             // The polyphonic sequence is longer.
             self.position = self.position.min(STEP_COUNT - 1);
@@ -136,7 +137,7 @@ impl SequencerState {
                 } else {
                     SequencerTransportCommand::Stop
                 };
-                Some(ControlMessage::SetSequencerTransport { target, command })
+                Some(SequencerMessage::SetSequencerTransport { target, command })
             }
             3 => {
                 self.playback.recording = !self.playback.recording;
@@ -145,7 +146,7 @@ impl SequencerState {
                 } else {
                     SequencerRecordCommand::Stop
                 };
-                Some(ControlMessage::SequencerRecord { target, command })
+                Some(SequencerMessage::SequencerRecord { target, command })
             }
             _ => None,
         }
@@ -274,7 +275,7 @@ impl SequencerState {
     }
 
     /// Moves along the polyphonic sequence, and the recording cursor with it.
-    fn turn_poly_step(&mut self, detents: i8) -> Option<ControlMessage> {
+    fn turn_poly_step(&mut self, detents: i8) -> Option<SequencerMessage> {
         let at = stepped(self.poly_position(), detents, self.poly_length());
         self.position = at;
         if self.playback.recording {
@@ -283,7 +284,7 @@ impl SequencerState {
         self.collect_notes();
         self.playback
             .recording
-            .then_some(ControlMessage::SequencerRecord {
+            .then_some(SequencerMessage::SequencerRecord {
                 target: LayerTarget::Edit,
                 command: SequencerRecordCommand::SetCursor(at as u8),
             })
@@ -386,8 +387,8 @@ fn step_column(cell: &mut Cell, at: usize, count: usize) -> Column<'_> {
     })
 }
 
-fn update(update: SequenceUpdate) -> ControlMessage {
-    ControlMessage::SetSequence {
+fn update(update: SequenceUpdate) -> SequencerMessage {
+    SequencerMessage::SetSequence {
         target: LayerTarget::Edit,
         update,
     }

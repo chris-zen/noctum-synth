@@ -2,7 +2,7 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use synth_prophet::rev2::{ControlMessage, master_volume_step};
+use synth_prophet::rev2::{GlobalParam, Rev2Message, master_volume_step};
 
 use crate::ui::{
     nav::{Loaded, Playback},
@@ -127,15 +127,12 @@ impl UiStatus {
 
     /// Takes note of a command on its way to the engine. Says whether it
     /// changes the patch.
-    pub fn observe(&self, command: &ControlMessage) -> bool {
-        // The engine ignores what is not a number, and so does the screen.
-        if let ControlMessage::SetMasterVolume(gain) = *command
-            && !gain.is_nan()
-        {
-            self.master_volume
-                .store(gain.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    pub fn observe(&self, command: impl Into<Rev2Message>) -> bool {
+        let command = command.into();
+        if let Some(GlobalParam::MasterVolume(gain)) = command.global_param() {
+            self.master_volume.store(gain.to_bits(), Ordering::Relaxed);
         }
-        let changes = changes_program(command);
+        let changes = command.changes_program();
         if changes {
             self.mark_edited();
         }
@@ -216,22 +213,6 @@ fn plus_one(step: Option<u8>) -> u8 {
 fn next_program(stored: u32, id: u16) -> u32 {
     let count = (count_of(stored) + 1) & count_of(u32::MAX);
     u32::from(count) << 16 | u32::from(id)
-}
-
-/// Whether `command`, from the front panel or MIDI, leaves what plays different
-/// from the stored program.
-fn changes_program(command: &ControlMessage) -> bool {
-    match command {
-        ControlMessage::SetParam { .. }
-        | ControlMessage::SetUnisonChord { .. }
-        | ControlMessage::SetModulation { .. }
-        | ControlMessage::SetModulationParam { .. }
-        | ControlMessage::SetSequence { .. }
-        | ControlMessage::ClearSequence { .. }
-        | ControlMessage::SetLayerMode(_)
-        | ControlMessage::SetSplitPoint(_) => true,
-        _ => false,
-    }
 }
 
 impl Default for UiStatus {
@@ -316,7 +297,7 @@ impl StatusReader {
 #[cfg(test)]
 mod tests {
 
-    use synth_prophet::rev2::{ControlMessage, master_volume_from_step};
+    use synth_prophet::rev2::{GlobalParam, master_volume_from_step};
 
     use crate::ui::{
         nav::{Loaded, Playback},
@@ -331,7 +312,7 @@ mod tests {
         assert_eq!(reader.read(&status).quiet_volume, None);
         for (step, shown) in [(32, None), (31, Some(31)), (0, Some(0)), (127, None)] {
             let gain = master_volume_from_step(step);
-            status.observe(&ControlMessage::SetMasterVolume(gain));
+            status.observe(GlobalParam::MasterVolume(gain));
             assert_eq!(reader.read(&status).quiet_volume, shown, "step {step}");
         }
     }

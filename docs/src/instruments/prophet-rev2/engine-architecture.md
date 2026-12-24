@@ -23,7 +23,7 @@ but assigns its pool and one effects region to only the selected layer.
 ```mermaid
 flowchart TD
     Host["Host control queue"]
-    Control["ControlMessage"]
+    Control["Rev2Message"]
     Engine["SynthEngine"]
     Layer["LayerEngine"]
     Pool["VoicePool"]
