@@ -622,6 +622,15 @@ impl SynthEngineControl {
         self.midi_output.send_note_off(note);
     }
 
+    /// Plays on the engine alone, to hear a patch while browsing.
+    pub fn preview_note_on(&self, note: u8, velocity: f32) {
+        self.midi_note_on(note, velocity);
+    }
+
+    pub fn preview_note_off(&self, note: u8) {
+        self.midi_note_off(note);
+    }
+
     /// Plays a MIDI-originated note on the engine only; MIDI forwarding is what
     /// decides whether the output gets it.
     pub fn midi_note_on(&self, note: u8, velocity: f32) {
@@ -713,10 +722,16 @@ impl SynthEngineControl {
     }
 
     pub fn load_program(&self, patch: &Patch) {
+        self.load_program_unsent(patch);
+        let _ = self.midi_output.send_patch(patch);
+    }
+
+    /// Loads without telling the MIDI output, for patches passed by while
+    /// browsing; [`Self::send_midi_program`] sends the one stopped on.
+    pub fn load_program_unsent(&self, patch: &Patch) {
         self.edit_layer.store(0, Ordering::Relaxed);
         self.midi_output.set_master_bpm(patch.layer_a.bpm);
         self.send_program(patch.clone());
-        let _ = self.midi_output.send_patch(patch);
     }
 
     pub fn load_program_respecting_mute(&self, patch: &Patch, muted: bool) {

@@ -91,6 +91,13 @@ struct HistoryFile {
     entries: Vec<Entry>,
 }
 
+/// What [`History::audition`] was given.
+struct Auditioned {
+    json: String,
+    patch: Patch,
+    loaded_name: String,
+}
+
 pub struct History {
     entries: Vec<Entry>,
     next_id: u64,
@@ -102,6 +109,8 @@ pub struct History {
     last_change: Option<Instant>,
     dirty: bool,
     path: Option<PathBuf>,
+    /// A patch loaded to be listened to, not recorded unless it is edited.
+    auditioned: Option<Auditioned>,
 }
 
 impl Default for History {
@@ -121,6 +130,7 @@ impl History {
             last_change: None,
             dirty: false,
             path,
+            auditioned: None,
         }
     }
 
@@ -181,6 +191,22 @@ impl History {
             .filter(|_| !self.entries.is_empty())
     }
 
+    /// Notes that `patch` was loaded to be listened to, as when browsing: the
+    /// next looks skip it while it stays as it was loaded. Once edited, it is
+    /// recorded as loaded, then as changed. Another audition forgets it.
+    pub fn audition(&mut self, patch: &Patch, loaded_name: &str) {
+        self.auditioned = to_json(patch).map(|json| Auditioned {
+            json,
+            patch: patch.clone(),
+            loaded_name: loaded_name.to_owned(),
+        });
+    }
+
+    /// Stops listening: the program as it is now is recorded like any other.
+    pub fn settle(&mut self) {
+        self.auditioned = None;
+    }
+
     /// Records the program if it differs from the last look.
     pub fn observe(&mut self, patch: &Patch, loaded_name: &str, source: Source) -> bool {
         self.observe_labelled(patch, loaded_name, source, None)
@@ -213,9 +239,27 @@ impl History {
         now: Instant,
         unix: u64,
     ) -> bool {
-        let Ok(json) = serde_json::to_string(&PatchFile::from(patch)) else {
+        let Some(json) = to_json(patch) else {
             return false;
         };
+        if let Some(auditioned) = &self.auditioned {
+            if auditioned.json == json {
+                return false;
+            }
+            // It was edited, so what was loaded is recorded first, as an entry
+            // of its own that neither side merges with.
+            let loaded = self.auditioned.take().expect("checked above");
+            self.last_change = None;
+            self.observe_at(
+                &loaded.patch,
+                &loaded.loaded_name,
+                Source::User,
+                None,
+                now,
+                unix,
+            );
+            self.last_change = None;
+        }
         if json == self.head {
             // Saving or loading under another name changes no value.
             if self.cursor.is_none()
@@ -389,6 +433,10 @@ impl History {
 
 fn source_for_start() -> Source {
     Source::User
+}
+
+fn to_json(patch: &Patch) -> Option<String> {
+    serde_json::to_string(&PatchFile::from(patch)).ok()
 }
 
 fn unix_now() -> u64 {
@@ -767,6 +815,32 @@ mod tests {
         history.save();
         let again = History::load(dir.path());
         assert_eq!(again.entries()[0].label, "A filter.cutoff: 1 -> 2");
+    }
+
+    #[test]
+    fn an_auditioned_patch_is_recorded_only_once_edited_or_settled_on() {
+        let mut history = History::default();
+        let start = Patch::default();
+        let now = Instant::now();
+        observe(&mut history, &start, Source::User, now, 0);
+        let first = with_cutoff(&start, 500.0);
+        let second = with_cutoff(&start, 900.0);
+
+        for patch in [&first, &second] {
+            history.audition(patch, "Bass");
+            observe(&mut history, patch, Source::User, now, 1);
+        }
+        assert_eq!(history.entries().len(), 1);
+
+        history.settle();
+        observe(&mut history, &second, Source::User, now, 2);
+        assert_eq!(history.entries().len(), 2);
+
+        history.audition(&first, "Bass");
+        observe(&mut history, &first, Source::User, now, 3);
+        let edited = with_cutoff(&first, 600.0);
+        observe(&mut history, &edited, Source::User, now, 4);
+        assert_eq!(history.entries().len(), 4);
     }
 
     #[test]

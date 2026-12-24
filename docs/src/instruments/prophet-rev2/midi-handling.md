@@ -34,18 +34,18 @@ page.
 
 The app accepts both formats:
 
-| Source | SysEx framing | Saved as |
+| Source | SysEx framing | Saved in |
 |---|---|---|
-| Prophet Rev2 factory banks | `F0 01 2F 02 … F7` (banks 0–3) | **F1–F4** |
-| Prophet Rev2 user banks | `F0 01 2F 02 … F7` (banks 4–7) | **U1–U4** |
-| Prophet '08 sound bank | `F0 01 23 02 … F7` (banks 0–1) | **F5–F6** |
+| Prophet Rev2 factory banks | `F0 01 2F 02 … F7` (banks 0–3) | `Factory/Prophet-Rev2/Bank 1`–`Bank 4` |
+| Prophet Rev2 user banks | `F0 01 2F 02 … F7` (banks 4–7) | `Imports/` |
+| Prophet '08 sound bank | `F0 01 23 02 … F7` (banks 0–1) | `Factory/Prophet-08/Bank 1`, `Bank 2` |
 
-Rev2 factory programs therefore land under F1–F4; Prophet '08 programs under
-F5 and F6. Each message is decoded as a complete two-layer program and written
+Each message is decoded as a complete two-layer program and written
 as versioned pretty JSON without changing the active engine or UI. Filenames use the bank label, a
 1-based program number, and the embedded Layer A name — for example
 `F1-001-LosVangelis2041.json` or `F5-001-Wagnerian.json`. Receiving the same
-bank and program again overwrites that file.
+factory bank and program again overwrites that file. In `Imports/` nothing is
+overwritten: a different program of the same name gets a number.
 
 Patches imported from Rev2 or Prophet '08 SysEx by builds that read the packed
 high bits in reverse order hold wrong values, including sequences, tempo, and
@@ -55,7 +55,7 @@ Native files use schema version 1 and contain `mode`, `split_point`, and
 `layers.a` / `layers.b`. Older raw single-`LayerPatch` JSON files are not
 accepted; re-import their source programs instead.
 
-Imported patches are saved alongside user-saved patches in the `patches` folder
+Imported patches are saved in the `patches` folder
 (see [Where files are kept](../../apps/desktop.md#where-files-are-kept)).
 
 If the MIDI program import queue fills up, a message is printed to the console.

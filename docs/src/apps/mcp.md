@@ -28,7 +28,7 @@ Start `synth-desktop-prophet-rev2` (`cargo run --release -p synth-desktop-prophe
 | Access token | empty | When set, clients must send `Authorization: Bearer <token>`. It is hidden unless **Show** is on. **Generate** creates a random 32-character one and **Clear** removes it. |
 | Longest render | 20 s | Upper bound for one `render_preview` (1 to 60 s). Longer requests are shortened. |
 | Allow other computers on the network | off | Listens on all interfaces instead of loopback. Requires a token. |
-| Allow the AI to overwrite existing patches | off | Off: the AI can create new patches and update the ones it has saved since the app started, but not replace others. |
+| Allow the AI to overwrite existing patches | off | Off: the AI can create new patches and update the ones it has saved since the app started, but not replace others, nor move or rename patches it did not create. |
 
 While the server is enabled, a change to the port, token, render length or
 network access takes effect when you press **Apply changes**, which restarts
@@ -150,14 +150,22 @@ A buffer is lost after 30 minutes unused or when the app closes.
 
 | Tool | Arguments | Purpose |
 |---|---|---|
-| `list_patches` | `filter?` | Stored patch names containing `filter`, ignoring case; at most 200 per reply. |
-| `load_patch` | `name` | Loads a stored patch, discarding unsaved edits. |
+| `list_patches` | `filter?`, `folder?`, `recursive?` | The patch paths in `folder` (the whole library by default) containing `filter`, ignoring case, at most 200 per reply, and the folders there with their patch counts. `recursive: false` lists one level only. |
+| `load_patch` | `name` | Loads a stored patch, discarding unsaved edits. `name` is its path, or the bare name if only one patch has it. |
 | `new_patch` | `name`, `from?`, `scope?` | Writes a named patch file at once, from the init sound (`"init"`, default) or the current one (`"current"`). `scope: "tone"` first empties both sequencers and turns the arpeggiators off, so the preset holds the sound only; the live sound changes too. |
 | `save_patch` | `name?`, `overwrite?` | Saves the current sound, by default under the loaded name. |
+| `create_folder` | `path` | Makes a folder, and its parents. |
+| `move_patch` | `from`, `to` | Moves or renames a patch or a folder. `to` is the new path, or a folder ending in `/` to move into; a `from` ending in `/` means the folder. |
+| `delete_patch` | `name` | Moves a patch an AI created to the trash. |
 
-Factory names (banks `F1`–`F6`) are always refused. Replacing any other existing
+Patches are kept in folders, and a `name` to save under may be `Folder/Name`.
+Missing folders are made. A name may hold spaces; one that cannot be a file
+name, such as one with `:` or `?`, is refused. `Factory/` is read-only. Replacing any other existing
 patch needs both `overwrite: true` and the overwrite setting, except for patches
-saved over MCP since the app started.
+saved over MCP since the app started. Moving or renaming a patch the AI did not
+create, or a folder holding one, needs the overwrite setting too. No move
+replaces anything, and nothing is erased: the user restores deleted patches from
+the app's [trash](desktop.md#managing-patches).
 
 ### Arpeggiator and sequencers
 
@@ -296,4 +304,4 @@ With `save_wav: true` the render is also written as a 32-bit float WAV to a
   report that the app did not respond.
 - The server applies requests in arrival order, so two clients editing at
   once take turns.
-- There is no tool to delete patches.
+- There is no tool to delete folders, or patches the AI did not create.

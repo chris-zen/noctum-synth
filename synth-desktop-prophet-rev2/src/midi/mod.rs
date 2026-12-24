@@ -9,9 +9,12 @@ use std::collections::HashMap;
 use wmidi::MidiMessage;
 
 use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
-use synth_desktop_core::midi::{
-    InputContext, MidiInputEntry, MidiInputFlags, MidiInputPorts, MidiOutputHandle as PortOutput,
-    MidiOutputState, PortConnectionState, SharedMidiClockMode,
+use synth_desktop_core::{
+    library::LibraryPath,
+    midi::{
+        InputContext, MidiInputEntry, MidiInputFlags, MidiInputPorts,
+        MidiOutputHandle as PortOutput, MidiOutputState, PortConnectionState, SharedMidiClockMode,
+    },
 };
 use synth_prophet::{
     program::ProgramData,
@@ -77,15 +80,16 @@ fn bring_device_up_to_date(state: &mut OutputState) -> bool {
     resend_desired_patch(state)
 }
 
-pub(crate) fn midi_program_import_name(program: &ProgramData) -> Option<String> {
+/// Where in the library a received program is stored.
+pub(crate) fn midi_program_import_path(program: &ProgramData) -> Option<LibraryPath> {
     let title = program.patch().layer_a.name.as_str();
     match program {
         ProgramData::Rev2(program) if program.bank < 4 => {
-            patch_store::factory_patch_name(program.bank + 1, program.program + 1, title)
+            patch_store::factory_patch_path(program.bank + 1, program.program + 1, title)
         }
-        ProgramData::Rev2(_) => Some(patch_store::patch_filename(title)),
+        ProgramData::Rev2(_) => patch_store::import_path(title),
         ProgramData::P08(program) if program.bank <= 1 => {
-            patch_store::factory_patch_name(program.bank + 5, program.program + 1, title)
+            patch_store::factory_patch_path(program.bank + 5, program.program + 1, title)
         }
         ProgramData::P08(_) => None,
     }

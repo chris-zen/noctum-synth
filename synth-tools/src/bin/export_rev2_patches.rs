@@ -13,10 +13,11 @@ fn main() -> ExitCode {
         eprintln!("usage: export_rev2_patches <input.syx> [output-dir]");
         return ExitCode::FAILURE;
     };
-    let output_dir = match args.next() {
-        Some(path) => PathBuf::from(path),
+    // The app's library has folders; a folder given by hand stays flat.
+    let (output_dir, in_library) = match args.next() {
+        Some(path) => (PathBuf::from(path), false),
         None => match default_patches_dir() {
-            Some(path) => path,
+            Some(path) => (path, true),
             None => {
                 eprintln!("could not resolve Noctum patches directory");
                 return ExitCode::FAILURE;
@@ -52,7 +53,7 @@ fn main() -> ExitCode {
     let mut skipped = 0usize;
     for message in iter_messages(&bytes) {
         match rev2::decode::program_data(message) {
-            Ok(program) => match write_program(&output_dir, &program) {
+            Ok(program) => match write_program(&output_dir, &program, in_library) {
                 Ok(path) => {
                     written += 1;
                     println!("{}", path.display());
@@ -82,10 +83,15 @@ fn main() -> ExitCode {
 }
 
 fn default_patches_dir() -> Option<PathBuf> {
-    ProjectDirs::from("", "", "Noctum").map(|dirs| dirs.config_dir().join("patches"))
+    ProjectDirs::from("", "", "Noctum")
+        .map(|dirs| dirs.config_dir().join("prophet-rev2").join("patches"))
 }
 
-fn write_program(output_dir: &Path, program: &rev2::ProgramData) -> Result<PathBuf, String> {
+fn write_program(
+    output_dir: &Path,
+    program: &rev2::ProgramData,
+    in_library: bool,
+) -> Result<PathBuf, String> {
     let name = rev2_program_filename(
         program.bank,
         program.program,
@@ -97,12 +103,30 @@ fn write_program(output_dir: &Path, program: &rev2::ProgramData) -> Result<PathB
             program.bank, program.program
         )
     })?;
-    let path = output_dir.join(format!("{name}.json"));
+    let folder = if in_library {
+        output_dir.join(library_folder(program.bank))
+    } else {
+        output_dir.to_path_buf()
+    };
+    fs::create_dir_all(&folder)
+        .map_err(|error| format!("failed to create {}: {error}", folder.display()))?;
+    let path = folder.join(format!("{name}.json"));
     let json = serde_json::to_string_pretty(&PatchFile::from(&program.patch))
         .map_err(|error| format!("failed to serialize {}: {error}", path.display()))?;
     fs::write(&path, json)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
     Ok(path)
+}
+
+/// Where the desktop app keeps a program of `bank` (0 to 7).
+fn library_folder(bank: u8) -> PathBuf {
+    if bank < 4 {
+        ["Factory", "Prophet-Rev2", &format!("Bank {}", bank + 1)]
+            .iter()
+            .collect()
+    } else {
+        PathBuf::from("Imports")
+    }
 }
 
 fn rev2_program_filename(bank: u8, program: u8, patch_name: &str) -> Option<String> {

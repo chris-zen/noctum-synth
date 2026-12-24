@@ -9,6 +9,7 @@ mod cli;
 mod config;
 mod engine;
 mod history;
+mod library_migration;
 mod mcp;
 mod midi;
 mod patch_store;
