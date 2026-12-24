@@ -113,8 +113,9 @@ impl GatedSequencerMode {
         matches!(self, Self::Normal | Self::NoReset | Self::KeyStep)
     }
 
+    /// Whether every key press restarts the sequence at step 1.
     pub const fn resets_on_key(self) -> bool {
-        matches!(self, Self::Normal | Self::NoGate | Self::KeyStep)
+        matches!(self, Self::Normal | Self::NoGate)
     }
 }
 

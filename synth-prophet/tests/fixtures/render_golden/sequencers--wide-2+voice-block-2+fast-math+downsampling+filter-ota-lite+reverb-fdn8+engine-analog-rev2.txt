@@ -1,7 +1,8 @@
 gated-slew-envelope-gating 8ca2ab606316ec4d
-gated-no-reset-with-arp b2824ec8f31b6f95
+gated-no-reset-with-arp 1e1511cdf469a451
+gated-key-step-with-arp 1d803939158a46a9
 gated-no-gate 56dbbc6716d45d19
-gated-key-step-mono-out e245d3502c2da4a1
+gated-key-step-mono-out 60eeed672412b92b
 poly-chords-sustain 0c359793fb5a0805
 poly-chords-sustain-four-channels 4d627b6bf4888c05
 arp-Up-glide 5a44ec063576a7c1
@@ -10,4 +11,4 @@ arp-UpDown-glide 719ba9a4060ba8cd
 arp-Random-glide 4ef505d0ee7ef8fd
 arp-Assign-glide 5a44ec063576a7c1
 midi-clock-slave a84918058d529f55
-one-layer-unison-gated 8467b275f8ff8bbd
+one-layer-unison-gated 5458d9a8e38141b5

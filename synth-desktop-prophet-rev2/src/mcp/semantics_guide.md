@@ -242,16 +242,18 @@ repeats; BBD for dark, saturated repeats.
   smooths track 3; the slew track's step values set the glide time.
 - It advances only while a key is held. In Key Step mode it moves one step per
   key press instead of following the clock.
+- While the arpeggiator is on, only Key Step runs, one step per arpeggiator
+  note. The other modes are disabled.
 - `set_gated_sequence` replaces only the tracks it lists and selects the gated
   sequencer.
 
-| Mode | Restarts on the first key | Gates the envelopes |
+| Mode | Restarts on each key | Gates the envelopes |
 | --- | --- | --- |
 | Normal | yes | yes, for half of each step |
 | No Reset | no | yes |
 | No Gate | yes | no, the keys do |
 | No Gate No Reset | no | no |
-| Key Step | yes | yes, one step per key press |
+| Key Step | no | yes, one step per key press |
 
 ## Init patch
 

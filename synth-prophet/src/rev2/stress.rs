@@ -39,7 +39,8 @@ use crate::rev2::{
     PolyLaneStep, PolyNote, PolyVelocity, ReverbAlgorithm, SequencerType, SourceEngineKind,
     VoiceParam,
     sequencer::model::{
-        GATED_STEP_COUNT, GatedDestination, GatedStep, POLY_LANE_COUNT, SequencerTransportCommand,
+        GATED_STEP_COUNT, GatedDestination, GatedSequencerMode, GatedStep, POLY_LANE_COUNT,
+        SequencerTransportCommand,
     },
 };
 
@@ -438,6 +439,10 @@ fn torture_layer(role: Role, effect: EffectType) -> LayerPatch {
     } else {
         patch.clock_divide = ClockDivision::Sixteenth;
         patch.sequence = gated_sequence();
+        if arp {
+            // The arpeggiator disables the modes that follow the clock.
+            patch.sequence.gated_mode = GatedSequencerMode::KeyStep;
+        }
         patch.arp.enabled = arp;
         patch.arp.mode = ArpMode::UpDown;
         patch.arp.range = 3;
@@ -468,6 +473,9 @@ fn poly_sequence() -> LayerSequence {
 fn gated_sequence() -> LayerSequence {
     let mut sequence = LayerSequence {
         sequencer_type: SequencerType::Gated,
+        // `motion` retriggers a note all the time, which must not hold the
+        // sequence at its first steps.
+        gated_mode: GatedSequencerMode::NoReset,
         gated_length: GATED_STEP_COUNT as u8,
         ..LayerSequence::default()
     };

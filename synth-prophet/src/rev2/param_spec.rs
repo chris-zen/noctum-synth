@@ -580,7 +580,7 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         toggle(P::Arp(ArpParam::BeatSync), "arp_beat_sync", G::Arpeggiator, "Starts new arpeggios on the next beat."),
         choice(P::Arp(ArpParam::SustainMode), "arp_sustain_mode", G::Arpeggiator, 3, arp_sustain_mode_label, "What the sustain pedal does while the arpeggiator runs."),
         choice(P::Sequencer(SequencerParam::Type), "sequencer_type", G::Sequencer, 2, sequencer_type_label, "Gated: 4 modulation tracks of 16 steps that advance while a key is held. Polyphonic: 64 note steps of up to 6 notes, with half-step gates and no glide."),
-        choice(P::Sequencer(SequencerParam::GatedMode), "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "Normal restarts on the first key and gates the envelopes. No Reset keeps its position. No Gate lets the keys gate the envelopes. Key Step advances one step per key press."),
+        choice(P::Sequencer(SequencerParam::GatedMode), "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "Normal restarts on every key press and gates the envelopes. No Reset keeps its position. No Gate restarts on every key press and lets the keys gate the envelopes. Key Step advances one step per key press."),
         amount(P::Global(GlobalParam::ProgramVolume), "program_volume", G::Amplifier, "Layer volume, saved with the patch. Lower it when the output limiter engages; the app master volume is separate."),
         continuous(P::Voice(VoiceParam::PitchBendRange), "pitch_bend_range", G::Voicing, ParamUnit::Semitones, 0.0, 12.0, "Pitch bend range in semitones."),
     ]

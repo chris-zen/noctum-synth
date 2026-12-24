@@ -606,6 +606,8 @@ fn sequencers() -> Value {
             "gate": "Track 1 gates the envelopes for half of each step in the modes that gate.",
             "advance": "It advances only while a key is held. In Key Step mode it moves one \
                 step per key press instead of following the clock.",
+            "arpeggiator": "While the arpeggiator is on, only Key Step runs, one step per \
+                arpeggiator note. The other modes are disabled.",
             "replace": "set_gated_sequence replaces only the tracks it lists and selects the \
                 gated sequencer.",
             "modes": (0..ParamId::Sequencer(SequencerParam::GatedMode).spec().choice_count())
@@ -613,7 +615,7 @@ fn sequencers() -> Value {
                     let mode = GatedSequencerMode::from_index(index);
                     json!({
                         "name": ParamId::Sequencer(SequencerParam::GatedMode).spec().choice_label(index),
-                        "restarts_on_first_key": mode.resets_on_key(),
+                        "restarts_on_each_key": mode.resets_on_key(),
                         "gates_envelopes": mode.gates_envelopes(),
                         "steps_per_key_press": mode == GatedSequencerMode::KeyStep,
                     })
@@ -811,7 +813,8 @@ mod tests {
         assert_eq!(modes.len(), 5);
         assert_eq!(modes[2]["name"], "No Gate");
         assert_eq!(modes[2]["gates_envelopes"], false);
-        assert_eq!(modes[2]["restarts_on_first_key"], true);
+        assert_eq!(modes[2]["restarts_on_each_key"], true);
+        assert_eq!(modes[4]["restarts_on_each_key"], false);
         assert_eq!(modes[4]["steps_per_key_press"], true);
     }
 
