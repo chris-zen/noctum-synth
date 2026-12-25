@@ -32,6 +32,7 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |
 | [`parallel_torture`](src/bin/parallel_torture.rs) | Worst-case patch timing, serial against a `synth-parallel` pool of each thread count, with a bit-identity check per row |
 | [`separate`](src/bin/separate.rs) | Extract a bass, lead or other part from a stretch of a WAV file with [`synth-analysis`](../synth-analysis) |
+| [`chimera_render`](src/bin/chimera_render.rs) | WAV demos of the Chimera exciter/body prototype in [`synth-research`](../synth-research). No args: demo set into `target/chimera`; `--exciter saw\|noise --body dry\|string\|modal` with `--colour --shape --contour --structure --brightness --damping` (0 to 1): one phrase into `custom.wav` |
 
 ### `parallel_torture`
 
