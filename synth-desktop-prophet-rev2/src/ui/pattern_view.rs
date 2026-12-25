@@ -20,7 +20,8 @@ use synth_core::sequencer::{
 };
 use synth_desktop_core::note_name::NoteNaming;
 use synth_prophet::rev2::{
-    LayerId, ModDestination, Program, RecordedKey,
+    LayerId, ModDestination, Program, RecordedKey, SequencerType,
+    sequencer::convert::kind_of,
     units::{SEQUENCED_PITCH_SEMITONES, pattern_glide_seconds},
 };
 
@@ -1065,7 +1066,7 @@ fn pattern_bar(
         let selected = patterns.bank.selected_index();
         let playing = position.map(|position| position.pattern);
         for pattern in 0..patterns.bank.patterns().len() as u8 {
-            let mut name = format!("{}", pattern + 1);
+            let mut name = pattern_name(patterns.bank, pattern);
             if playing == Some(pattern) {
                 name.push_str(" ▶");
             }
@@ -1109,6 +1110,16 @@ fn pattern_bar(
             patterns.apply(BankEdit::Remove { pattern });
         }
     });
+}
+
+/// The number of a pattern and which of the Rev2's two sequencers it is like.
+fn pattern_name(bank: &PatternBank, pattern: u8) -> String {
+    let number = pattern + 1;
+    match bank.patterns().get(usize::from(pattern)).and_then(kind_of) {
+        Some(SequencerType::Gated) => format!("{number} Gated"),
+        Some(SequencerType::Polyphonic) => format!("{number} Polyphonic"),
+        None => number.to_string(),
+    }
 }
 
 /// What played keys do to the pattern, and its scale.
@@ -2198,6 +2209,17 @@ mod tests {
         let mut view = View::with_rows(0);
         view.keys(&[PatternKey::Row(1), PatternKey::Toggle, PatternKey::Paste]);
         assert_eq!(view.pattern(), &Pattern::default());
+    }
+
+    #[test]
+    fn patterns_are_named_after_the_sequencer_they_are_like() {
+        let mut view = View::with_rows(1);
+        let name = |view: &View| pattern_name(&view.patch.patterns.layer_a, 0);
+        assert_eq!(name(&view), "1 Polyphonic");
+        view.pattern_mut().rows.clear();
+        assert_eq!(name(&view), "1");
+        view.insert_param(0, ModDestination::Osc1Frequency);
+        assert_eq!(name(&view), "1 Gated");
     }
 
     #[test]

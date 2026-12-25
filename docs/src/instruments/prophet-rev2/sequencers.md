@@ -214,7 +214,9 @@ storage and old patch files all go through it.
 ### From a Rev2
 
 Each sequence with steps gets a pattern, the gated one first, and the one that the
-program plays is selected.
+program plays is selected. The desktop app names every pattern without note rows
+**Gated** and the others **Polyphonic**, so its pattern buttons choose between the two
+sequences.
 
 | Polyphonic sequence | Pattern |
 |---|---|
