@@ -1,6 +1,6 @@
 //! External SDRAM initialization and bounded storage allocation.
 
-use core::mem::{align_of, size_of};
+use core::mem::{MaybeUninit, align_of, size_of};
 use cortex_m::peripheral::{CPUID, MPU, SCB};
 use embassy_stm32::{Peri, fmc::Fmc, peripherals};
 use stm32_fmc::devices::as4c16m32msa_6::As4c16m32msa;
@@ -229,11 +229,32 @@ impl Sdram {
         if samples == 0 {
             return Err(AllocationError::ZeroLength);
         }
-        let aligned =
-            align_up(self.next, align_of::<f32>()).ok_or(AllocationError::SizeOverflow)?;
         let bytes = samples
             .checked_mul(size_of::<f32>())
             .ok_or(AllocationError::SizeOverflow)?;
+        let ptr = self.reserve(bytes, align_of::<f32>())? as *mut f32;
+        // SAFETY: FMC is initialized; bounds and alignment are checked; the
+        // monotonic cursor prevents overlap; SDRAM has static physical life.
+        let slice = unsafe { core::slice::from_raw_parts_mut(ptr, samples) };
+        slice.fill(0.0);
+        Ok(slice)
+    }
+
+    /// Allocates room for a `T`, to be initialized there: a large value made
+    /// on the stack first could overflow it.
+    pub fn allocate<T>(&mut self) -> Result<&'static mut MaybeUninit<T>, AllocationError> {
+        if size_of::<T>() == 0 {
+            return Err(AllocationError::ZeroLength);
+        }
+        let ptr = self.reserve(size_of::<T>(), align_of::<T>())? as *mut MaybeUninit<T>;
+        // SAFETY: as in `allocate_f32`; `MaybeUninit` needs no valid contents.
+        Ok(unsafe { &mut *ptr })
+    }
+
+    /// Advances the cursor past `bytes` aligned to `alignment` and returns the
+    /// address where they start.
+    fn reserve(&mut self, bytes: usize, alignment: usize) -> Result<usize, AllocationError> {
+        let aligned = align_up(self.next, alignment).ok_or(AllocationError::SizeOverflow)?;
         let end = aligned
             .checked_add(bytes)
             .ok_or(AllocationError::SizeOverflow)?;
@@ -241,12 +262,7 @@ impl Sdram {
             return Err(AllocationError::OutOfMemory);
         }
         self.next = end;
-        let ptr = (BASE_ADDRESS + aligned) as *mut f32;
-        // SAFETY: FMC is initialized; bounds and alignment are checked; the
-        // monotonic cursor prevents overlap; SDRAM has static physical life.
-        let slice = unsafe { core::slice::from_raw_parts_mut(ptr, samples) };
-        slice.fill(0.0);
-        Ok(slice)
+        Ok(BASE_ADDRESS + aligned)
     }
 }
 

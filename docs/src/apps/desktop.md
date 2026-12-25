@@ -20,10 +20,9 @@ back unchanged when the config is saved.
   load/save/send, layer mode (Normal, Stack, or Split), and sequencer transport
   shared with the Sequencer view. Open **Analysis** from the top row when you
   need live spectrum or scope feedback.
-- **Sequencer** is for writing and playing the four-track gated and six-lane
-  polyphonic sequencers. Use it for step entry, recording, transport, and
-  clearing patterns. [Sequencers](../instruments/prophet-rev2/sequencers.md#desktop-editor)
-  describes cell editing and the Space, Left and Right keys.
+- **Sequencer** is for writing, recording and playing the patterns of a layer.
+  [Sequencers](../instruments/prophet-rev2/sequencers.md#desktop-editor)
+  describes the editor and its keys.
 - **Settings** configures how the harness talks to the outside world: MIDI,
   audio devices, sample rate, and host preferences. Start here when wiring
   controllers, a Rev2-compatible device, or comparing hardware audio against

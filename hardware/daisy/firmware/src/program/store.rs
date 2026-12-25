@@ -1,6 +1,6 @@
 //! Power-loss-safe indexed program storage for Daisy QSPI NOR flash.
 
-use synth_prophet::rev2::{PATCH_RECORD_SIZE, Patch, PatchRecord, PatchRecordError};
+use synth_prophet::rev2::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError, StoredProgram};
 
 pub trait ProgramFlash {
     type Error;
@@ -184,7 +184,11 @@ impl<F: ProgramFlash> ProgramStore<F> {
         (self.last_bank, self.last_program)
     }
 
-    pub fn load(&mut self, bank: u8, program: u8) -> Result<Patch, ProgramStoreError<F::Error>> {
+    pub fn load(
+        &mut self,
+        bank: u8,
+        program: u8,
+    ) -> Result<StoredProgram, ProgramStoreError<F::Error>> {
         let logical = logical_slot(bank, program)?;
         let block = self.index[logical];
         read_patch(&mut self.flash, block, logical as u16)
@@ -194,7 +198,7 @@ impl<F: ProgramFlash> ProgramStore<F> {
         &mut self,
         bank: u8,
         program: u8,
-        patch: &Patch,
+        patch: &StoredProgram,
     ) -> Result<(), ProgramStoreError<F::Error>> {
         let logical = logical_slot(bank, program)?;
         let old_block = self.index[logical];
@@ -663,12 +667,12 @@ fn read_patch<F: ProgramFlash>(
     flash: &mut F,
     block: u16,
     logical: u16,
-) -> Result<Patch, ProgramStoreError<F::Error>> {
+) -> Result<StoredProgram, ProgramStoreError<F::Error>> {
     let header = read_block_header(flash, block)?
         .filter(|header| header.logical_slot == logical)
         .ok_or(ProgramStoreError::CorruptIndex)?;
     if header.payload_len == 0 {
-        return Ok(Patch::default());
+        return Ok(StoredProgram::default());
     }
     with_sector_buffer(|sector| {
         let record = &mut sector[..PATCH_RECORD_SIZE];
@@ -951,12 +955,12 @@ mod tests {
         }
     }
 
-    fn named_patch(name: &str, cutoff: f32) -> Patch {
-        let mut patch = Patch::default();
+    fn named_patch(name: &str, cutoff: f32) -> StoredProgram {
+        let mut patch = StoredProgram::default();
         patch.layer_a.name.push_str(name).unwrap();
         patch.layer_a.filter.cutoff = cutoff;
-        patch.layer_a.sequence.sequencer_type = synth_prophet::rev2::SequencerType::Polyphonic;
-        patch.layer_a.sequence.poly.steps[63].lanes[5] = synth_prophet::rev2::PolyLaneStep {
+        patch.sequences.layer_a.sequencer_type = synth_prophet::rev2::SequencerType::Polyphonic;
+        patch.sequences.layer_a.poly.steps[63].lanes[5] = synth_prophet::rev2::PolyLaneStep {
             note: synth_prophet::rev2::PolyNote::Tie,
             velocity: synth_prophet::rev2::PolyVelocity::Velocity(127),
         };
@@ -1011,7 +1015,7 @@ mod tests {
         assert_eq!(store.load(0, 0).unwrap().layer_a.name.as_str(), "updated");
         assert_eq!(store.load(0, 1).unwrap().layer_a.name.as_str(), "second");
         assert_eq!(
-            store.load(0, 0).unwrap().layer_a.sequence.poly.steps[63].lanes[5].note,
+            store.load(0, 0).unwrap().sequences.layer_a.poly.steps[63].lanes[5].note,
             synth_prophet::rev2::PolyNote::Tie
         );
     }
@@ -1069,7 +1073,7 @@ mod tests {
             assert!(store.save(0, 0, &named_patch("new", 2000.0)).is_err());
             flash.clear_failure();
             let (mut reopened, _) = ProgramStore::open(flash).unwrap();
-            let name = reopened.load(0, 0).unwrap().layer_a.name;
+            let name = reopened.load(0, 0).unwrap().patch.layer_a.name;
             assert!(
                 matches!(name.as_str(), "old" | "new"),
                 "failure {failure}: {name}"
@@ -1195,7 +1199,7 @@ mod tests {
             Err(ProgramStoreError::InvalidAddress)
         ));
         assert!(matches!(
-            store.save(0, 128, &Patch::default()),
+            store.save(0, 128, &StoredProgram::default()),
             Err(ProgramStoreError::InvalidAddress)
         ));
     }

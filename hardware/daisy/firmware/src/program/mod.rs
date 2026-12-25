@@ -9,14 +9,21 @@ pub mod task;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
-use synth_prophet::rev2::{Patch, PatchName};
+use synth_prophet::rev2::{PatchName, StoredProgram};
 
 pub const STORAGE_QUEUE_CAPACITY: usize = 2;
 
 #[derive(Clone, Debug)]
 pub enum ProgramStorageRequest {
-    Load { bank: u8, program: u8 },
-    Save { bank: u8, program: u8, patch: Patch },
+    Load {
+        bank: u8,
+        program: u8,
+    },
+    Save {
+        bank: u8,
+        program: u8,
+        stored: StoredProgram,
+    },
 }
 
 /// The screen's way to read the names of stored programs, one at a time.
@@ -49,15 +56,28 @@ pub type ProgramStorageQueue =
 use embassy_daisy::qspi::QspiFlash;
 #[cfg(target_arch = "arm")]
 use store::{InitStatus, ProgramStore};
+#[cfg(target_arch = "arm")]
+use synth_prophet::rev2::ProgramPatterns;
 
+/// Opens the storage, loads the program played last into `engine`, and returns
+/// the store and that program's bank.
+///
+/// Its two steps are not inline, so that the large values each of them has on
+/// the stack are never there together.
 #[cfg(target_arch = "arm")]
 pub fn init(
-    mut qspi: QspiFlash,
-) -> (
-    store::ProgramStore<QspiFlash>,
-    synth_prophet::rev2::Patch,
-    u8,
-) {
+    qspi: QspiFlash,
+    engine: &mut crate::audio::HardwareSynth,
+    patterns: &'static mut ProgramPatterns,
+) -> (ProgramStore<QspiFlash>, u8) {
+    let mut program_store = open_store(qspi);
+    let last_bank = load_boot_program(&mut program_store, engine, patterns);
+    (program_store, last_bank)
+}
+
+#[cfg(target_arch = "arm")]
+#[inline(never)]
+fn open_store(mut qspi: QspiFlash) -> ProgramStore<QspiFlash> {
     let jedec_id = qspi.jedec_id();
     defmt::info!(
         "initialized QSPI JEDEC={:02x}:{:02x}:{:02x}",
@@ -70,7 +90,7 @@ pub fn init(
     }
     let status = qspi.prepare_storage();
     defmt::debug!("QSPI status register {:02x}", status);
-    let (mut program_store, init_status) = match ProgramStore::open(qspi) {
+    let (program_store, init_status) = match ProgramStore::open(qspi) {
         Ok(store) => store,
         Err(store::ProgramStoreError::Flash(_)) => {
             crate::fatal("program storage flash operation failed");
@@ -89,17 +109,30 @@ pub fn init(
             defmt::warn!("formatted MIDI program catalog with default slots")
         }
     }
+    program_store
+}
+
+/// Loads the program played last and returns its bank.
+#[cfg(target_arch = "arm")]
+#[inline(never)]
+fn load_boot_program(
+    program_store: &mut ProgramStore<QspiFlash>,
+    engine: &mut crate::audio::HardwareSynth,
+    patterns: &'static mut ProgramPatterns,
+) -> u8 {
     let (last_bank, last_program) = program_store.last_load();
-    let initial_patch = match program_store.load(last_bank, last_program) {
-        Ok(patch) => patch,
+    let stored = match program_store.load(last_bank, last_program) {
+        Ok(stored) => stored,
         Err(_) => {
             defmt::error!(
                 "stored boot program invalid bank={} program={}; using default",
                 last_bank,
                 last_program
             );
-            synth_prophet::rev2::Patch::default()
+            StoredProgram::default()
         }
     };
-    (program_store, initial_patch, last_bank)
+    stored.write_patterns(patterns);
+    engine.apply_patch_with_patterns(stored.patch, patterns);
+    last_bank
 }

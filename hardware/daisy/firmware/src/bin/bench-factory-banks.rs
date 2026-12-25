@@ -8,15 +8,16 @@ use {defmt_rtt as _, panic_probe as _};
 
 use embassy_daisy::{Board, audio::BLOCK_LENGTH, qspi::QspiFlash};
 use noctum_micro::{
-    audio::{AdaptiveControlBudget, BLOCK_CYCLE_BUDGET, ControlQueue, PatchQueue},
+    audio::{AdaptiveControlBudget, BLOCK_CYCLE_BUDGET, ControlQueue},
     model::{FILTER_OVERSAMPLING, FILTER_TYPE},
     patch_transition::PatchTransition,
     profiling::{AudioProfiler, Snapshot},
+    program_queue::{NextProgram, ProgramQueue},
 };
 use synth_core::profiling::RenderStage;
 use synth_prophet::rev2::{
     ControlMessage, EffectParam, FilterParam, GlobalParam, LayerId, LayerMode, ModDestination,
-    OscParam, OscSlot, ParamId, Patch, SynthEngineWithMemory,
+    OscParam, OscSlot, ParamId, Patch, ProgramPatterns, StoredProgram, SynthEngineWithMemory,
     midi::{PROGRAM_DATA_SYSEX_LEN, ProgramData, decode},
 };
 use tools_micro::{self as factory_banks, Crc32};
@@ -88,17 +89,24 @@ fn main() -> ! {
             "FACTORY mode bank={} program={} mode={}",
             program.bank,
             program.program,
-            program.patch.mode as u8
+            program.stored.patch.mode as u8
         );
-        bench_program(&program, &mut *effects_memory, &mut summary);
+        // The memory of the program before stayed with its engine.
+        let patterns = sdram.allocate().expect("SDRAM pattern allocation failed");
+        bench_program(
+            &program,
+            &mut *effects_memory,
+            ProgramPatterns::init_in_place(patterns),
+            &mut summary,
+        );
         adaptive_summary.measure(
-            &program.patch.layer_a,
+            &program.stored.patch.layer_a,
             &mut *effects_memory,
             program.bank,
             program.program,
         );
         adaptive_summary.measure(
-            &program.patch.layer_b,
+            &program.stored.patch.layer_b,
             &mut *effects_memory,
             program.bank,
             program.program,
@@ -126,7 +134,12 @@ fn rendered_mask(mode: LayerMode, edit_layer: u8) -> u8 {
 /// line so its engine and buffers leave the stack before the adaptive-budget
 /// pass builds its own engine: together they do not fit in DTCM.
 #[inline(never)]
-fn bench_program(program: &ProgramData, effects_memory: &mut [f32], summary: &mut Summary) {
+fn bench_program(
+    program: &ProgramData,
+    effects_memory: &mut [f32],
+    patterns: &'static mut ProgramPatterns,
+    summary: &mut Summary,
+) {
     // Reconstructing the engine gives every program identical voice,
     // envelope, limiter, and delay-history state. The SDRAM slice is
     // reborrowed and reused; initialization is outside every timed region.
@@ -138,13 +151,18 @@ fn bench_program(program: &ProgramData, effects_memory: &mut [f32], summary: &mu
     engine.set_filter_oversampling(FILTER_OVERSAMPLING);
     engine.set_control_divisor(control_divisor());
     engine.set_staged_topology_commit(noctum_micro::model::STAGED_TOPOLOGY_COMMIT);
-    run_program(engine, program, summary);
+    run_program(engine, program, patterns, summary);
 }
 
 /// The timed scenarios, in their own frame: the constructor then runs under
 /// the engine alone, which is what fits DTCM with more than one voice pack.
 #[inline(never)]
-fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &mut Summary) {
+fn run_program(
+    engine: &mut HardwareSynth<'_>,
+    program: &ProgramData,
+    patterns: &'static mut ProgramPatterns,
+    summary: &mut Summary,
+) {
     for note in noctum_micro::model::BENCH_NOTES {
         engine.note_on(note, 1.0);
     }
@@ -152,15 +170,16 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
     let mut output = [0.0_f32; BLOCK_LENGTH * 2];
     let mut dma_output = [(0.0_f32, 0.0_f32); BLOCK_LENGTH];
     let controls = ControlQueue::new();
-    let patches = PatchQueue::new();
+    let programs = ProgramQueue::new();
+    programs.give_back(patterns);
     let mut adaptive_budget = AdaptiveControlBudget::new();
     let transition = measure_transition(
         engine,
-        &program.patch,
+        &program.stored,
         &mut output,
         &mut dma_output,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -179,11 +198,11 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
     assert_eq!(initial_status.edit_layer, LayerId::A);
     assert_eq!(
         initial_status.rendered_mask,
-        rendered_mask(program.patch.mode, 0b01)
+        rendered_mask(program.stored.patch.mode, 0b01)
     );
     assert_eq!(
         initial_status.degraded,
-        LAYERS == 1 && program.patch.mode != LayerMode::Normal
+        LAYERS == 1 && program.stored.patch.mode != LayerMode::Normal
     );
 
     engine.all_notes_off();
@@ -203,7 +222,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         &mut dma_output,
         ATTACK_BLOCKS,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -226,7 +245,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         &mut dma_output,
         RAW_BLOCKS,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -241,11 +260,11 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         Scenario::LayerASteady,
         steady_a,
     );
-    summary.observe_features(&program.patch.layer_a, steady_a);
+    summary.observe_features(&program.stored.patch.layer_a, steady_a);
 
     // Live program change with four notes held: the engine work alone, as
     // the audio task does it on the owned patch it pops (clone outside).
-    let next_patch = program.patch.clone();
+    let next_patch = program.stored.patch.clone();
     let apply_started = DWT::cycle_count();
     engine.apply_patch_owned(next_patch);
     let apply_cycles = DWT::cycle_count().wrapping_sub(apply_started);
@@ -259,11 +278,11 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
 
     let control_stress_a = measure_control_stress(
         engine,
-        &program.patch.layer_a,
+        &program.stored.patch.layer_a,
         &mut output,
         &mut dma_output,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -290,7 +309,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         &mut dma_output,
         TOPOLOGY_TRANSITION_BLOCKS,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -309,7 +328,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
     assert_eq!(selected_status.edit_layer, LayerId::B);
     assert_eq!(
         selected_status.rendered_mask,
-        rendered_mask(program.patch.mode, 0b10)
+        rendered_mask(program.stored.patch.mode, 0b10)
     );
 
     engine.all_notes_off();
@@ -329,7 +348,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         &mut dma_output,
         WARMUP_BLOCKS,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     let steady_b = measure_raw(
@@ -338,7 +357,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         &mut dma_output,
         RAW_BLOCKS,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -353,15 +372,15 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         Scenario::LayerBSteady,
         steady_b,
     );
-    summary.observe_features(&program.patch.layer_b, steady_b);
+    summary.observe_features(&program.stored.patch.layer_b, steady_b);
 
     let control_stress_b = measure_control_stress(
         engine,
-        &program.patch.layer_b,
+        &program.stored.patch.layer_b,
         &mut output,
         &mut dma_output,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -382,7 +401,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
         &mut output,
         &mut dma_output,
         &controls,
-        &patches,
+        &programs,
         &mut adaptive_budget,
     );
     report_raw(
@@ -411,7 +430,7 @@ fn run_program(engine: &mut HardwareSynth<'_>, program: &ProgramData, summary: &
     .iter()
     .any(|timing| timing.maximum >= PROFILE_TRIGGER_CYCLES)
     {
-        engine.apply_patch(&program.patch);
+        engine.apply_patch(&program.stored.patch);
         let snapshot = measure_profiled(engine, &mut output);
         report_profile(program.bank, program.program, snapshot);
     }
@@ -482,7 +501,7 @@ fn measure_raw(
     dma_output: &mut [(f32, f32); BLOCK_LENGTH],
     blocks: usize,
     controls: &ControlQueue,
-    patches: &PatchQueue,
+    programs: &ProgramQueue,
     adaptive_budget: &mut AdaptiveControlBudget,
 ) -> RawTiming {
     let mut timing = RawTiming::new();
@@ -494,7 +513,7 @@ fn measure_raw(
             output,
             dma_output,
             controls,
-            patches,
+            programs,
             &mut transition,
             adaptive_budget,
         );
@@ -506,16 +525,16 @@ fn measure_raw(
 
 fn measure_transition(
     engine: &mut HardwareSynth<'_>,
-    patch: &Patch,
+    program: &StoredProgram,
     output: &mut [f32; BLOCK_LENGTH * 2],
     dma_output: &mut [(f32, f32); BLOCK_LENGTH],
     controls: &ControlQueue,
-    patches: &PatchQueue,
+    programs: &ProgramQueue,
     adaptive_budget: &mut AdaptiveControlBudget,
 ) -> RawTiming {
     let mut timing = RawTiming::new();
     let mut transition = PatchTransition::default();
-    assert!(patches.try_send(patch.clone()).is_ok());
+    assert!(programs.send_stored(program.clone()));
     let mut queued = true;
     // A two-layer engine changing between one layer and two fades for longer
     // than the firmware's patch transition.
@@ -532,7 +551,7 @@ fn measure_transition(
             output,
             dma_output,
             controls,
-            patches,
+            programs,
             &mut transition,
             adaptive_budget,
         );
@@ -549,7 +568,7 @@ fn measure_control_stress(
     output: &mut [f32; BLOCK_LENGTH * 2],
     dma_output: &mut [(f32, f32); BLOCK_LENGTH],
     controls: &ControlQueue,
-    patches: &PatchQueue,
+    programs: &ProgramQueue,
     adaptive_budget: &mut AdaptiveControlBudget,
 ) -> RawTiming {
     let mut timing = RawTiming::new();
@@ -586,7 +605,7 @@ fn measure_control_stress(
             output,
             dma_output,
             controls,
-            patches,
+            programs,
             &mut transition,
             adaptive_budget,
         );
@@ -601,7 +620,7 @@ fn measure_mode_transitions(
     output: &mut [f32; BLOCK_LENGTH * 2],
     dma_output: &mut [(f32, f32); BLOCK_LENGTH],
     controls: &ControlQueue,
-    patches: &PatchQueue,
+    programs: &ProgramQueue,
     adaptive_budget: &mut AdaptiveControlBudget,
 ) -> RawTiming {
     let mut timing = RawTiming::new();
@@ -625,7 +644,7 @@ fn measure_mode_transitions(
                 output,
                 dma_output,
                 controls,
-                patches,
+                programs,
                 &mut transition,
                 adaptive_budget,
             );
@@ -647,20 +666,20 @@ fn run_callback(
     interleaved: &mut [f32; BLOCK_LENGTH * 2],
     dma_output: &mut [(f32, f32); BLOCK_LENGTH],
     controls: &ControlQueue,
-    patches: &PatchQueue,
+    programs: &ProgramQueue,
     transition: &mut PatchTransition,
     adaptive_budget: &mut AdaptiveControlBudget,
 ) {
     let work_started = DWT::cycle_count();
-    if let Ok(patch) = patches.try_receive() {
-        transition.enqueue(patch);
+    if let Some(program) = programs.try_receive() {
+        transition.enqueue(program);
     }
     let action = transition.begin_block();
-    if action.patch.is_some() {
+    if action.program.is_some() {
         adaptive_budget.reset();
     }
-    if let Some(patch) = action.patch {
-        engine.apply_patch_owned(patch);
+    if let Some(NextProgram { patch, patterns }) = action.program {
+        engine.apply_patch_with_patterns(patch, patterns);
     }
     if let Ok(command) = controls.try_receive() {
         engine.handle_control(command);
@@ -753,7 +772,7 @@ impl AdaptiveBudgetSummary {
                     .is_ok()
             );
         }
-        let patches = PatchQueue::new();
+        let programs = ProgramQueue::new();
         let mut transition = PatchTransition::default();
         let mut adaptive_budget = AdaptiveControlBudget::new();
         let mut output = [0.0_f32; BLOCK_LENGTH * 2];
@@ -766,7 +785,7 @@ impl AdaptiveBudgetSummary {
                 &mut output,
                 &mut dma_output,
                 &controls,
-                &patches,
+                &programs,
                 &mut transition,
                 &mut adaptive_budget,
             );

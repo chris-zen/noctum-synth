@@ -236,8 +236,8 @@ pub struct NewPatchArgs {
     /// "init" (default) starts from the init patch; "current" keeps the sound being edited.
     #[serde(default)]
     pub from: Option<String>,
-    /// "program" (default) keeps everything, sequences included; "tone" empties both
-    /// sequencers and turns the arpeggiators off first (only with from "current").
+    /// "program" (default) keeps everything, sequences included; "tone" empties the
+    /// sequencers and patterns and turns the arpeggiators off first (only with from "current").
     #[serde(default)]
     pub scope: Option<String>,
 }
@@ -260,7 +260,7 @@ pub struct NewBufferArgs {
     /// "current" (default), "init" or the name of a saved patch.
     #[serde(default)]
     pub from: Option<String>,
-    /// "program" (default) or "tone" (empty sequencers, arpeggiators off).
+    /// "program" (default) or "tone" (empty sequencers and patterns, arpeggiators off).
     #[serde(default)]
     pub scope: Option<String>,
 }
@@ -675,7 +675,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Writes a new named patch file to disk at once, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. from current copies the sequences and arpeggiator too; scope \"tone\" empties both sequencers and turns the arpeggiators off first (this changes the live sound as well). Factory names (banks F1 to F6) are refused, and so is the name of an existing patch unless that patch was created over MCP in this session."
+        description = "Writes a new named patch file to disk at once, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. from current copies the sequences and arpeggiator too; scope \"tone\" empties the sequencers and patterns and turns the arpeggiators off first (this changes the live sound as well). Factory names (banks F1 to F6) are refused, and so is the name of an existing patch unless that patch was created over MCP in this session."
     )]
     async fn new_patch(
         &self,
@@ -834,7 +834,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Replaces the whole polyphonic step sequence of a layer and selects the polyphonic sequencer. 1-64 steps of up to 6 notes: a step is {\"notes\": [...]}, {\"tie\": true} to hold the previous step, or {} for a rest (there is no rest field). Each note gates for half a step unless the next step is a tie. Pitches are relative to key 60: the transport or a held C3, MIDI 60, plays them as written, other keys transpose. Sequencer notes never glide, whatever glide_enabled says. With unison on, a step plays as one stacked voice. Start it with sequencer_transport."
+        description = "Replaces the whole polyphonic step sequence of a layer and selects its pattern. 1-64 steps of up to 6 notes: a step is {\"notes\": [...]}, {\"tie\": true} to hold the previous step, or {} for a rest (there is no rest field). Each note gates for half a step unless the next step is a tie. Notes play as written; keys do not transpose them. Steps take the layer's clock_divide when they are written, so pass it here. Sequencer notes never glide, whatever glide_enabled says. With unison on, a step plays as one stacked voice. Start it with sequencer_transport."
     )]
     async fn set_sequence(
         &self,
@@ -875,7 +875,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Writes gated (modulation) sequencer tracks of a layer and selects the gated sequencer; tracks not listed keep their steps. Four tracks of up to 16 values 0-125 (125 = full scale, unipolar) or \"rest\"; 0 is a value, not a rest. Each track goes to a modulation destination, \"Off\", or \"Slew\" (tracks 2 and 4 only: track 2 smooths track 1, track 4 smooths track 3). On oscillator pitch destinations one unit is half a semitone (14 = 7 semitones, 24 = one octave). Track 1 also gates the envelopes, and a rest on it skips the gate. It advances only while a key is held, or one step per key press in Key Step mode, so render_preview needs held notes."
+        description = "Writes gated (modulation) sequencer tracks of a layer and selects their pattern; tracks not listed keep their steps. Four tracks of up to 16 values 0-125 (125 = full scale, unipolar) or \"rest\"; 0 is a value, not a rest. Each track goes to a modulation destination, \"Off\", or \"Slew\" (tracks 2 and 4 only: track 2 smooths track 1, track 4 smooths track 3). On oscillator pitch destinations one unit is half a semitone (14 = 7 semitones, 24 = one octave). Track 1 also gates the envelopes, and a rest on it skips the gate. It advances only while a key is held, or one step per key press in Key Step mode, so render_preview needs held notes."
     )]
     async fn set_gated_sequence(
         &self,
@@ -903,7 +903,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Both sequencers of a layer as notes and values, plus its tempo. Each polyphonic note is an object with its MIDI number, name (C3 = MIDI 60) and velocity; set_sequence takes just names or numbers. A rest reads {\"rest\": true}: write it back to set_sequence as {}."
+        description = "The polyphonic and the gated sequence of a layer as notes and values, plus its tempo and which pattern is selected. A pattern that uses more than these have is reported under not_shown. Each polyphonic note is an object with its MIDI number, name (C3 = MIDI 60) and velocity; set_sequence takes just names or numbers. A rest reads {\"rest\": true}: write it back to set_sequence as {}."
     )]
     async fn get_sequence(
         &self,
@@ -1470,7 +1470,7 @@ mod tests {
     use synth_analysis::{audio::Audio, load::wav::write_wav};
     use synth_core::dsp::{FilterOversampling, FilterType};
     use synth_desktop_core::mcp::McpSettings;
-    use synth_prophet::rev2::{LayerId, Patch};
+    use synth_prophet::rev2::{LayerId, Patch, Program};
 
     use crate::{
         engine::create_synth_engine_bridge,
@@ -1845,7 +1845,6 @@ mod tests {
             "Sequencer notes do not glide",
             "`hard_sync` restarts oscillator 1 every time oscillator 2",
             "C3 = middle C = MIDI 60",
-            "shows MIDI 60 as C5",
             "`effect_clock_sync` only affects the three delays",
             "\"Noise\" and \"Audio Out\" always produce zero",
             "`master_volume` comes after the limiter",
@@ -2007,7 +2006,7 @@ mod tests {
         }
         let params_state = ParamsState::default();
         let snapshot = RenderSnapshot {
-            patch,
+            patch: patch.into(),
             name: "example".into(),
             edit_layer: LayerId::A,
             filter_type: FilterType::default(),
@@ -2042,7 +2041,7 @@ mod tests {
     fn fake_ui_thread(requests: mpsc::Receiver<McpRequest>) {
         let (_audio, bridge) = create_synth_engine_bridge(8);
         let dir = tempfile::tempdir().unwrap();
-        let mut patch = Patch::default();
+        let mut patch = Program::default();
         let mut edit_layer = LayerId::A;
         let mut patch_mgr = PatchManager {
             save_name: String::new(),
@@ -2052,6 +2051,7 @@ mod tests {
             config_dir: dir.path().to_path_buf(),
             patches_dir: dir.path().to_path_buf(),
             ai_created: Default::default(),
+            load_error: None,
         };
         let mut params_state = ParamsState::default();
         let mut filter_type = FilterType::default();

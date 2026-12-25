@@ -24,13 +24,9 @@ mod values;
 
 pub use input::Input;
 pub use patches::Loaded;
-pub use sequencer::Playback;
 
 use heapless::Deque;
-use synth_prophet::rev2::{
-    ControlMessage, LayerTarget, PatchName, Rev2Message, SequencerMessage,
-    SequencerTransportCommand,
-};
+use synth_prophet::rev2::{ControlMessage, LayerTarget, PatchName, TransportCommand};
 
 #[cfg(feature = "settings")]
 use crate::ui::settings::{PageSpec, SettingChange};
@@ -46,6 +42,7 @@ use crate::ui::{
         sequencer::SequencerState,
         values::Values,
     },
+    pattern::Playback,
     views::{
         frame::{Frame, View},
         layers::LayerSide,
@@ -59,7 +56,7 @@ const ACTIONS: usize = 8;
 
 /// Something the synth has to do.
 pub enum Action {
-    Control(Rev2Message),
+    Control(ControlMessage),
     /// Play a stored program; both from 0.
     Load {
         bank: u8,
@@ -247,7 +244,7 @@ impl Nav {
         self.layers
             .sync(snapshot.mode, snapshot.edit_layer, snapshot.split_point);
         self.modulation.sync(&snapshot.layer.mod_matrix);
-        self.sequencer.sync(&snapshot.layer.sequence);
+        self.sequencer.sync(&snapshot.pattern);
     }
 
     /// Returns whether it changed.
@@ -334,19 +331,16 @@ impl Nav {
     /// Starts the sequencer of the edit layer, or stops it.
     fn toggle_transport(&mut self) {
         let command = if self.playback.running {
-            SequencerTransportCommand::Stop
+            TransportCommand::Stop
         } else {
-            SequencerTransportCommand::Start
+            TransportCommand::Start
         };
         self.playback.running = !self.playback.running;
         self.sequencer.set_playback(self.playback);
-        self.act(Action::Control(
-            SequencerMessage::SetSequencerTransport {
-                target: LayerTarget::Edit,
-                command,
-            }
-            .into(),
-        ));
+        self.act(Action::Control(ControlMessage::RunSequencer {
+            target: LayerTarget::Edit,
+            command,
+        }));
     }
 
     /// Whether a save waits for the player to confirm it.
@@ -497,7 +491,7 @@ impl Nav {
             return false;
         }
         if let Some(command) = self.layers.toggle_edit() {
-            self.act(Action::Control(command.into()));
+            self.act(Action::Control(command));
         }
         true
     }
@@ -515,14 +509,13 @@ impl Nav {
         self.menu.is_some()
     }
 
-    /// The open tab of the parameters or the sequencer.
+    /// The open tab of the parameters.
     pub fn tab(&self) -> usize {
         match self.view {
             ViewId::Parameters => self.parameters.tab(),
-            ViewId::Sequencer => self.sequencer.tab(&self.values),
             #[cfg(feature = "settings")]
             ViewId::Settings => self.settings.tab(),
-            ViewId::Patches | ViewId::Layers | ViewId::Modulation => 0,
+            ViewId::Patches | ViewId::Layers | ViewId::Modulation | ViewId::Sequencer => 0,
         }
     }
 
@@ -578,11 +571,10 @@ impl Nav {
                     self.act(Action::Load { bank, program });
                 }
             }
-            ViewId::Layers => return false,
+            ViewId::Layers | ViewId::Sequencer => return false,
             ViewId::Parameters if pushed => self.parameters.turn_section(detents),
             ViewId::Parameters => self.parameters.turn_tab(detents),
             ViewId::Modulation => self.modulation.turn_cursor(detents),
-            ViewId::Sequencer => self.sequencer.turn_tab(detents, &self.values),
             #[cfg(feature = "settings")]
             ViewId::Settings => self.settings.turn_tab(detents),
         }
@@ -671,7 +663,7 @@ impl Nav {
                 LayerSide::A
             };
             if let Some(command) = self.layers.edit(side) {
-                self.act(Action::Control(command.into()));
+                self.act(Action::Control(command));
             }
             return true;
         }
@@ -684,7 +676,7 @@ impl Nav {
             ViewId::Patches => return false,
             ViewId::Layers => {
                 if let Some(command) = self.layers.turn(column, turn) {
-                    self.act(Action::Control(command.into()));
+                    self.act(Action::Control(command));
                 }
             }
             ViewId::Parameters => {
@@ -694,12 +686,12 @@ impl Nav {
             }
             ViewId::Modulation => {
                 if let Some(command) = self.modulation.turn(column, turn) {
-                    self.act(Action::Control(command.into()));
+                    self.act(Action::Control(command));
                 }
             }
             ViewId::Sequencer => {
                 if let Some(command) = self.sequencer.turn(column, turn, &mut self.values) {
-                    self.act(Action::Control(command.into()));
+                    self.act(Action::Control(command));
                 }
             }
             #[cfg(feature = "settings")]
@@ -728,14 +720,11 @@ impl Nav {
             ViewId::Parameters => self.parameters.push(column, &mut self.values),
             ViewId::Modulation => {
                 if let Some(command) = self.modulation.push(column) {
-                    self.act(Action::Control(command.into()));
+                    self.act(Action::Control(command));
                 }
             }
-            ViewId::Sequencer => {
-                if let Some(command) = self.sequencer.push(column, &self.values) {
-                    self.act(Action::Control(command.into()));
-                }
-            }
+            ViewId::Sequencer if column == 2 => self.toggle_transport(),
+            ViewId::Sequencer => return false,
             #[cfg(feature = "settings")]
             ViewId::Settings => {
                 for change in self.settings.push(column) {
@@ -750,14 +739,11 @@ impl Nav {
     /// Asks the synth to set the parameters the encoders moved.
     fn send_changes(&mut self) {
         while let Some((param, value)) = self.values.take_changed() {
-            self.act(Action::Control(
-                ControlMessage::SetParam {
-                    target: LayerTarget::Edit,
-                    param: param.into(),
-                    value,
-                }
-                .into(),
-            ));
+            self.act(Action::Control(ControlMessage::SetParam {
+                target: LayerTarget::Edit,
+                param: param.into(),
+                value,
+            }));
         }
     }
 

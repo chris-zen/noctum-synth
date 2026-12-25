@@ -32,6 +32,7 @@ use synth_core::{
     },
     math::F32,
     profiling::{RenderContext, RenderStage},
+    sequencer::{MAX_ROWS, RowValues},
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
     voice::{
         BLOCK_REGISTERS, IdleAdvance, NoteGlide, NoteStart, PoolBlock, RenderBlock, UnisonLanes,
@@ -47,7 +48,6 @@ use crate::rev2::{
         LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
         PanModMode,
     },
-    sequencer::model::GATED_TRACK_COUNT,
 };
 use aux_env::AuxEnv;
 use envelopes::VoiceEnvelopes;
@@ -107,10 +107,9 @@ pub const REV2_VOICE_PAN_POSITIONS: [f32; 16] = [
 
 /// Real-time performance controls sampled once per control tick.
 ///
-/// Controllers are normalized for the modulation matrix. Sequence lanes carry
-/// the gated sequencer CV used by `Seq1`–`Seq4` sources.
+/// Controllers are normalized for the modulation matrix.
 #[derive(Clone, Copy)]
-pub struct PerformanceModulation {
+pub struct PerformanceModulation<'a> {
     /// Pitch bend in `-1.0..=1.0`, scaled by the patch bend range in semitones.
     pub pitch_bend: f32,
     /// Modulation wheel in `0.0..=1.0`.
@@ -123,11 +122,11 @@ pub struct PerformanceModulation {
     pub foot: f32,
     /// Expression pedal in `0.0..=1.0`.
     pub expression: f32,
-    /// Gated sequencer track levels for `Seq1`–`Seq4`.
-    pub sequence: [f32; GATED_TRACK_COUNT],
+    /// Values of the pattern's rows.
+    pub rows: &'a RowValues,
 }
 
-impl Default for PerformanceModulation {
+impl Default for PerformanceModulation<'_> {
     fn default() -> Self {
         Self {
             pitch_bend: 0.0,
@@ -136,7 +135,7 @@ impl Default for PerformanceModulation {
             breath: 0.0,
             foot: 0.0,
             expression: 0.0,
-            sequence: [0.0; GATED_TRACK_COUNT],
+            rows: &[0.0; MAX_ROWS],
         }
     }
 }
@@ -144,7 +143,7 @@ impl Default for PerformanceModulation {
 /// What a layer gives its voice blocks at each frame.
 #[derive(Clone, Copy)]
 pub struct VoiceControl<'a> {
-    pub performance: PerformanceModulation,
+    pub performance: PerformanceModulation<'a>,
     pub modulation: &'a PatchModulation,
 }
 
@@ -1088,14 +1087,21 @@ impl VoiceDriver {
     }
 
     /// True when the lane has no pending note, closed gate, idle amp, and no
-    /// biased-VCA lifecycle gain left.
+    /// biased-VCA lifecycle gain left or about to fade in.
+    ///
+    /// Only a note may end the silence. A note released before its fade-in began
+    /// leaves the gain at 0 but still rising.
+    // For each lane every frame: what most sounding lanes have comes first.
     pub fn is_lane_silent(&self, lane: usize) -> bool {
-        let biased_lane_is_audible =
-            self.shaper.amplifier.initial_level() > 0.0 && self.lanes.lifecycle_gain(lane) > 0.0;
-        self.lanes.pending(lane).is_none()
-            && !self.lanes.gate(lane)
-            && self.envelopes.amp.is_idle_lane(lane)
-            && !biased_lane_is_audible
+        if self.lanes.gate(lane)
+            || !self.envelopes.amp.is_idle_lane(lane)
+            || self.lanes.pending(lane).is_some()
+        {
+            return false;
+        }
+        self.shaper.amplifier.initial_level() <= 0.0
+            || (self.lanes.lifecycle_gain(lane) <= 0.0
+                && self.lanes.lifecycle_fade_remaining(lane) == 0)
     }
 
     /// True when the lane gate is closed and no replacement note is queued.
@@ -1570,11 +1576,14 @@ impl VoiceDriver {
         context: ModSignalContext,
     ) -> VoicesVecF32 {
         match source {
-            ModSource::Off | ModSource::Noise | ModSource::AudioOut => VoicesVecF32::ZERO,
-            ModSource::Seq1 => VoicesVecF32::splat(context.performance.sequence[0]),
-            ModSource::Seq2 => VoicesVecF32::splat(context.performance.sequence[1]),
-            ModSource::Seq3 => VoicesVecF32::splat(context.performance.sequence[2]),
-            ModSource::Seq4 => VoicesVecF32::splat(context.performance.sequence[3]),
+            // The plan reads Seq 1 to 4 from the rows of the pattern.
+            ModSource::Off
+            | ModSource::Noise
+            | ModSource::AudioOut
+            | ModSource::Seq1
+            | ModSource::Seq2
+            | ModSource::Seq3
+            | ModSource::Seq4 => VoicesVecF32::ZERO,
             ModSource::Lfo1 => self.lfos[0].output(),
             ModSource::Lfo2 => self.lfos[1].output(),
             ModSource::Lfo3 => self.lfos[2].output(),
@@ -1652,6 +1661,26 @@ impl VoiceDriver {
         self.advance_lfos(control, modulation);
     }
 
+    /// Semitones by which `modulation` moves oscillator 1 of the first voice
+    /// now, without its envelopes and the pitch bend.
+    pub(crate) fn osc1_pitch_modulation(
+        &self,
+        performance: PerformanceModulation,
+        modulation: &PatchModulation,
+    ) -> f32 {
+        let context = ModSignalContext {
+            performance,
+            velocities: VoicesVecF32::ZERO,
+            filter_env: VoicesVecF32::ZERO,
+            amp_env: VoicesVecF32::ZERO,
+            aux_env: VoicesVecF32::ZERO,
+            aux_signal: VoicesVecF32::ZERO,
+        };
+        let mut audio = AudioModulation::default();
+        self.apply_audio_modulation_routes_for_test(modulation, &mut audio, context);
+        audio.oscillators.osc1_frequency_semitones.lane(0)
+    }
+
     fn apply_audio_modulation_routes_for_test(
         &self,
         patch_modulation: &PatchModulation,
@@ -1687,7 +1716,7 @@ const fn is_section_patch_param(id: ParamId) -> bool {
             param,
             VoiceParam::AnalogDrift | VoiceParam::GlideMode | VoiceParam::GlideEnabled
         ),
-        ParamId::Effect(_) | ParamId::Arp(_) | ParamId::Sequencer(_) | ParamId::Layer(_) => false,
+        ParamId::Effect(_) | ParamId::Arp(_) | ParamId::Layer(_) => false,
     }
 }
 
@@ -1988,7 +2017,7 @@ mod tests {
         );
     }
 
-    fn modulation_context(sample: usize) -> ModSignalContext {
+    fn modulation_context(sample: usize) -> ModSignalContext<'static> {
         let ramp = (sample & 255) as f32 / 255.0;
         ModSignalContext {
             performance: PerformanceModulation {
@@ -1998,7 +2027,7 @@ mod tests {
                 breath: 0.25,
                 foot: 0.5,
                 expression: 0.75,
-                sequence: [0.0; crate::rev2::sequencer::model::GATED_TRACK_COUNT],
+                ..PerformanceModulation::default()
             },
             velocities: VoicesVecF32::from_fn(|lane| [0.2, 0.4, 0.6, 0.8][(sample + lane) % 4]),
             filter_env: VoicesVecF32::from_fn(|lane| ((sample + 17 * lane) & 255) as f32 / 255.0),
@@ -2007,27 +2036,6 @@ mod tests {
             }),
             aux_env: VoicesVecF32::from_fn(|lane| 0.25 + 0.125 * lane as f32),
             aux_signal: VoicesVecF32::from_fn(|lane| 0.3 - 0.05 * lane as f32),
-        }
-    }
-
-    #[test]
-    fn sequence_modulation_sources_are_bounded_and_independent() {
-        let (block, _) = test_block(48_000.0, &LayerPatch::default());
-        let mut context = modulation_context(0);
-        context.performance.sequence = [0.0, 0.25, 0.5, 1.0];
-        for (source, expected) in [
-            (ModSource::Seq1, 0.0),
-            (ModSource::Seq2, 0.25),
-            (ModSource::Seq3, 0.5),
-            (ModSource::Seq4, 1.0),
-        ] {
-            assert!(
-                block
-                    .mod_source_signal(source, context)
-                    .into_array::<VOICES_PER_BLOCK>()
-                    .iter()
-                    .all(|value| (*value - expected).abs() < f32::EPSILON)
-            );
         }
     }
 
@@ -3089,6 +3097,21 @@ mod tests {
         assert_eq!(block.lanes().lifecycle_gains_array()[0], 1.0);
     }
 
+    /// The phased render counts on a silent lane staying silent.
+    #[test]
+    fn a_note_released_before_its_fade_in_is_not_silent() {
+        let mut patch = LayerPatch::default();
+        patch.amplifier.initial_level = 1.0;
+        let (mut block, modulation) = test_block(44_100.0, &patch);
+        block.note_on(0, 60, 1.0, false);
+        block.note_off(60);
+        assert_eq!(block.lanes().lifecycle_gains_array()[0], 0.0);
+        for _ in 0..500 {
+            assert!(!block.is_lane_silent(0));
+            voice_block_next(&mut block, &modulation);
+        }
+    }
+
     #[test]
     fn lifecycle_fade_on_wide_pulse_does_not_create_dc_click() {
         let sample_rate = 44_100.0;
@@ -3304,7 +3327,7 @@ mod tests {
         );
     }
 
-    fn param_test_context() -> ModSignalContext {
+    fn param_test_context() -> ModSignalContext<'static> {
         ModSignalContext {
             performance: PerformanceModulation::default(),
             velocities: VoicesVecF32::ZERO,

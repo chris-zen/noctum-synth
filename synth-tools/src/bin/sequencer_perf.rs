@@ -5,9 +5,9 @@ use std::time::Instant;
 
 use synth_core::{ClockDivision, VOICE_PACKS, dsp::FilterOversampling};
 use synth_prophet::rev2::{
-    GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode, LayerTarget,
-    ModDestination, Patch, PolyLaneStep, PolyNote, PolyVelocity, SequencerMessage, SequencerType,
-    SynthEngineWithMemory, sequencer::model::SequencerTransportCommand,
+    ControlMessage, GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerMode,
+    LayerSequence, LayerTarget, ModDestination, PolyLaneStep, PolyNote, PolyVelocity,
+    ProgramPatterns, SequencerType, StoredProgram, SynthEngineWithMemory, TransportCommand,
 };
 
 const SAMPLE_RATE: f32 = 48_000.0;
@@ -16,7 +16,7 @@ const WARMUP_BLOCKS: usize = 2_000;
 const MEASURE_BLOCKS: usize = 20_000;
 const EFFECT_SAMPLES_PER_LAYER: usize = 48_000 * 2;
 
-type Engine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2>;
+type Engine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
 
 #[derive(Clone, Copy)]
 enum Case {
@@ -53,9 +53,9 @@ fn run_case(name: &str, case: Case) {
     let (mut engine, start_poly) = configured_engine(case);
     if start_poly {
         for layer in active_layers(case).iter().copied() {
-            engine.handle_control(SequencerMessage::SetSequencerTransport {
+            engine.handle_control(ControlMessage::RunSequencer {
                 target: LayerTarget::Explicit(layer.into()),
-                command: SequencerTransportCommand::Start,
+                command: TransportCommand::Start,
             });
         }
     } else {
@@ -89,26 +89,26 @@ fn run_case(name: &str, case: Case) {
 }
 
 fn configured_engine(case: Case) -> (Engine, bool) {
-    let mut patch = Patch::default();
-    patch.layer_a.bpm = 120.0;
-    patch.layer_a.clock_divide = ClockDivision::Sixteenth;
+    let mut stored = StoredProgram::default();
+    stored.layer_a.bpm = 120.0;
+    stored.layer_a.clock_divide = ClockDivision::Sixteenth;
     match case {
         Case::Baseline => {}
-        Case::PolyWithStoredGatedSlew => configure_stored_gated_slew(&mut patch.layer_a),
-        Case::GatedNoSlew => configure_gated(&mut patch.layer_a, false),
-        Case::GatedSlew => configure_gated(&mut patch.layer_a, true),
-        Case::PolyOneLane => configure_poly(&mut patch.layer_a, 1),
+        Case::PolyWithStoredGatedSlew => configure_stored_gated_slew(&mut stored.sequences.layer_a),
+        Case::GatedNoSlew => configure_gated(&mut stored.sequences.layer_a, false),
+        Case::GatedSlew => configure_gated(&mut stored.sequences.layer_a, true),
+        Case::PolyOneLane => configure_poly(&mut stored.sequences.layer_a, 1),
         Case::PolyOneLaneShortRelease => {
-            configure_poly(&mut patch.layer_a, 1);
-            patch.layer_a.amplifier.eg_release = 0.01;
+            configure_poly(&mut stored.sequences.layer_a, 1);
+            stored.layer_a.amplifier.eg_release = 0.01;
         }
-        Case::PolySixLanes => configure_poly(&mut patch.layer_a, 6),
+        Case::PolySixLanes => configure_poly(&mut stored.sequences.layer_a, 6),
         Case::StackInactivePayload => {
-            patch.mode = LayerMode::Stack;
-            configure_stored_gated_slew(&mut patch.layer_a);
-            configure_stored_gated_slew(&mut patch.layer_b);
-            patch.layer_b.bpm = 120.0;
-            patch.layer_b.clock_divide = ClockDivision::Sixteenth;
+            stored.mode = LayerMode::Stack;
+            configure_stored_gated_slew(&mut stored.sequences.layer_a);
+            configure_stored_gated_slew(&mut stored.sequences.layer_b);
+            stored.layer_b.bpm = 120.0;
+            stored.layer_b.clock_divide = ClockDivision::Sixteenth;
         }
     }
     let start_poly = matches!(
@@ -119,7 +119,8 @@ fn configured_engine(case: Case) -> (Engine, bool) {
         Engine::new_with_effects_memory(SAMPLE_RATE, vec![0.0; EFFECT_SAMPLES_PER_LAYER * 2])
             .expect("two-layer effects layout is valid");
     engine.set_filter_oversampling(FilterOversampling::Off);
-    engine.apply_patch(&patch);
+    let program = stored.into_program();
+    engine.apply_patch_with_patterns(program.patch, Box::new(program.patterns));
     (engine, start_poly)
 }
 
@@ -131,38 +132,37 @@ fn active_layers(case: Case) -> &'static [LayerId] {
     }
 }
 
-fn configure_stored_gated_slew(layer: &mut synth_prophet::rev2::LayerPatch) {
-    layer.sequence.sequencer_type = SequencerType::Polyphonic;
-    configure_gated_payload(layer, true);
+fn configure_stored_gated_slew(sequence: &mut LayerSequence) {
+    sequence.sequencer_type = SequencerType::Polyphonic;
+    configure_gated_payload(sequence, true);
 }
 
-fn configure_gated(layer: &mut synth_prophet::rev2::LayerPatch, slew: bool) {
-    layer.sequence.sequencer_type = SequencerType::Gated;
-    layer.sequence.gated_mode = GatedSequencerMode::NoGate;
-    configure_gated_payload(layer, slew);
+fn configure_gated(sequence: &mut LayerSequence, slew: bool) {
+    sequence.sequencer_type = SequencerType::Gated;
+    sequence.gated_mode = GatedSequencerMode::NoGate;
+    configure_gated_payload(sequence, slew);
 }
 
-fn configure_gated_payload(layer: &mut synth_prophet::rev2::LayerPatch, slew: bool) {
-    layer.sequence.gated.tracks[0].destination =
+fn configure_gated_payload(sequence: &mut LayerSequence, slew: bool) {
+    sequence.gated.tracks[0].destination =
         GatedDestination::Modulation(ModDestination::Osc1Frequency);
-    layer.sequence.gated.tracks[1].destination = if slew {
+    sequence.gated.tracks[1].destination = if slew {
         GatedDestination::Slew
     } else {
         GatedDestination::Off
     };
     for step in 0..16 {
-        layer.sequence.gated.tracks[0].steps[step] =
-            GatedStep::Value(if step % 2 == 0 { 0 } else { 24 });
-        layer.sequence.gated.tracks[1].steps[step] = GatedStep::Value(96);
+        sequence.gated.tracks[0].steps[step] = GatedStep::Value(if step % 2 == 0 { 0 } else { 24 });
+        sequence.gated.tracks[1].steps[step] = GatedStep::Value(96);
     }
 }
 
-fn configure_poly(layer: &mut synth_prophet::rev2::LayerPatch, lanes: usize) {
-    layer.sequence.sequencer_type = SequencerType::Polyphonic;
-    layer.sequence.poly_length = 64;
+fn configure_poly(sequence: &mut LayerSequence, lanes: usize) {
+    sequence.sequencer_type = SequencerType::Polyphonic;
+    sequence.poly_length = 64;
     for step in 0..64 {
         for lane in 0..lanes {
-            layer.sequence.poly.steps[step].lanes[lane] = PolyLaneStep {
+            sequence.poly.steps[step].lanes[lane] = PolyLaneStep {
                 note: PolyNote::Note(60 + lane as u8),
                 velocity: PolyVelocity::Velocity(100),
             };

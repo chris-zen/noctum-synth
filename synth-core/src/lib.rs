@@ -23,6 +23,7 @@
 //!   blocks)
 //! - [`arp`], [`pressed_keys`], [`step_clock`]: arpeggiator, held keys and the
 //!   step clock the arpeggiator and instrument sequencers share
+//! - [`sequencer`]: patterns of note rows and their playback
 //! - [`tempo`]: clock divisions and the default tempo
 //! - [`voice`]: voice-block layout and per-lane note state
 //! - [`midi`]: MIDI clock follower
@@ -36,6 +37,9 @@
 
 #![no_std]
 #![cfg_attr(feature = "measured-oscillator", allow(long_running_const_eval))]
+
+#[cfg(feature = "large-patterns")]
+extern crate alloc;
 
 const _: () = assert!(
     cfg!(feature = "wide-1") as u8
@@ -74,6 +78,7 @@ pub mod param;
 pub mod pressed_keys;
 pub mod profiling;
 pub mod rate_adapter;
+pub mod sequencer;
 pub mod step_clock;
 pub mod tempo;
 pub mod tuning;

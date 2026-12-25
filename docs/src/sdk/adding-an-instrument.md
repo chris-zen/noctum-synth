@@ -59,11 +59,11 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `patch.rs`, `program.rs` | `LayerPatch` (one layer's sound) and `Patch` (two layers, mode, split point); modulation sources, destinations and matrix. |
 | `patch_storage.rs` | Compact, versioned patch record for non-volatile program storage. |
 | `units.rs` | Conversions between Prophet panel values and engine units (cutoff, envelope times), and SysEx packing. |
-| `midi/` | CC and NRPN decoding and encoding, program SysEx to and from `Patch`. |
-| `sequencer/` | Gated and polyphonic sequencers, their recorder and data model. |
+| `midi/` | CC and NRPN decoding and encoding, program SysEx to and from `StoredProgram`. |
+| `sequencer/` | The two sequences of a Rev2 program, and their conversion to and from the shared patterns. |
 | `voice/` | The voice chain: `VoiceDriver`, `VoiceBlock`, modulation, the source engines, and the filter, amplifier, pan, envelope and LFO wrappers. |
-| `layer.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: one layer's patch, parameters, arpeggiator and sequencers around a shared `NotePlayer`, which plays its notes on its region of the shared `VoicePool`; its sequencers stepped one frame at a time without the voices, and what the render phases read from it. |
-| `control.rs`, `global_param.rs` | What hosts send: the shared `ControlMessage`, whose numbers are turned into the Rev2's enums and back; `GlobalParam` and `GLOBAL_PARAMS`, the parameters of the whole instrument; and the Rev2's own `SequencerMessage`. |
+| `layer.rs`, `layer/pattern.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: one layer's patch, parameters, arpeggiator and patterns around a shared `NotePlayer`, which plays its notes on its region of the shared `VoicePool`; its pattern and arpeggiator stepped one frame at a time without the voices, and what the render phases read from it. |
+| `control.rs`, `global_param.rs` | What hosts send: the shared `ControlMessage`, whose numbers are turned into the Rev2's enums and back; `GlobalParam` and `GLOBAL_PARAMS`, the parameters of the whole instrument. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
 | `engine/layer_setup.rs` | The keyboard modes (Normal, Stack, Split) as `LayerZones`: which layers play, on which keys, with which voices. |
 | `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |

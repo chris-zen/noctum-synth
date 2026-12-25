@@ -10,7 +10,7 @@ use std::{
 };
 
 use synth_core::dsp::FilterType;
-use synth_prophet::rev2::{LayerId, Patch};
+use synth_prophet::rev2::{LayerId, Program};
 
 /// Buffers open at once; opening another drops the one unused the longest.
 pub const MAX_BUFFERS: usize = 8;
@@ -19,7 +19,7 @@ pub const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Clone)]
 pub struct Buffer {
-    pub patch: Patch,
+    pub patch: Program,
     pub edit_layer: LayerId,
     pub filter_type: FilterType,
     /// What it was made from, for replies and renders.
@@ -28,7 +28,7 @@ pub struct Buffer {
 }
 
 impl Buffer {
-    pub fn new(patch: Patch, edit_layer: LayerId, filter_type: FilterType, name: String) -> Self {
+    pub fn new(patch: Program, edit_layer: LayerId, filter_type: FilterType, name: String) -> Self {
         Self {
             patch,
             edit_layer,
@@ -106,13 +106,13 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use synth_core::dsp::FilterType;
-    use synth_prophet::rev2::{LayerId, Patch};
+    use synth_prophet::rev2::{LayerId, Program};
 
     use crate::mcp::buffers::{Buffer, Buffers, IDLE_LIMIT, MAX_BUFFERS};
 
     fn buffer() -> Buffer {
         Buffer::new(
-            Patch::default(),
+            Program::default(),
             LayerId::A,
             FilterType::default(),
             "x".into(),

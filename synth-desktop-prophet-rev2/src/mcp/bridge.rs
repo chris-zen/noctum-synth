@@ -1,6 +1,6 @@
 //! Request queue from the MCP server thread to the UI thread.
 //!
-//! The UI thread owns the authoritative [`Patch`], so every read or edit of the
+//! The UI thread owns the authoritative [`Program`], so every read or edit of the
 //! live synth travels as an [`McpRequest`] and is answered through a oneshot
 //! channel once `App::logic` has handled it.
 
@@ -15,7 +15,7 @@ use synth_core::{
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
 };
 use synth_prophet::rev2::{
-    LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Patch, ReverbAlgorithm,
+    LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Program, ReverbAlgorithm,
     SourceEngineKind,
 };
 
@@ -123,7 +123,7 @@ pub enum McpOp {
     },
     /// Replaces the live program with one compared earlier.
     ApplyPatch {
-        patch: Box<Patch>,
+        patch: Box<Program>,
         edit_layer: LayerId,
         filter_type: FilterType,
     },
@@ -255,7 +255,7 @@ pub enum McpReply {
 /// Everything an offline render needs to sound like the live app.
 #[derive(Debug, Clone)]
 pub struct RenderSnapshot {
-    pub patch: Patch,
+    pub patch: Program,
     pub name: String,
     pub edit_layer: LayerId,
     pub filter_type: FilterType,

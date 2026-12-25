@@ -20,23 +20,25 @@ instrument would be another crate next to this one (see
 | File | Contents |
 |------|----------|
 | [`param_id.rs`](src/rev2/param_id.rs), [`param_spec.rs`](src/rev2/param_spec.rs) | Parameter list and registry (a `synth_core::param::ParamTable`): number, key, label, group, range, unit or choices, description |
-| [`patch.rs`](src/rev2/patch.rs), [`program.rs`](src/rev2/program.rs) | `LayerPatch`, the two-layer `Patch`, modulation sources, destinations and matrix |
+| [`patch.rs`](src/rev2/patch.rs), [`program.rs`](src/rev2/program.rs) | `LayerPatch`, the two-layer `Patch`, `Program` with patterns, `StoredProgram` with a Rev2's sequences, modulation sources, destinations and matrix |
 | [`patch_storage.rs`](src/rev2/patch_storage.rs) | Compact, versioned patch records for non-volatile storage |
 | [`units.rs`](src/rev2/units.rs) | Prophet unit conversions (cutoff, envelope times) and SysEx packing |
-| [`midi/`](src/rev2/midi) | CC and NRPN codec, program SysEx to and from `Patch` |
-| [`sequencer/`](src/rev2/sequencer) | Polyphonic and gated sequencers |
+| [`midi/`](src/rev2/midi) | CC and NRPN codec, program SysEx to and from `StoredProgram` |
+| [`sequencer/`](src/rev2/sequencer) | The two sequences of a Rev2 program, and their conversion to and from patterns |
 | [`voice/`](src/rev2/voice) | Per-block signal chain: `VoiceDriver`, `VoiceBlock`, modulation, source engines, filter, amplifier, pan, envelopes, LFOs |
-| [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: a layer's patch, arpeggiator, sequencers and effects around the shared `NotePlayer` |
-| [`control.rs`](src/rev2/control.rs) | `Rev2Message`: the shared `ControlMessage` or a `SequencerMessage`; the Rev2's enums to and from the shared numbers |
+| [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: a layer's patch, arpeggiator, patterns and effects around the shared `NotePlayer` |
+| [`control.rs`](src/rev2/control.rs) | The Rev2's enums to and from the numbers of the shared `ControlMessage` |
 | [`global_param.rs`](src/rev2/global_param.rs) | `GlobalParam`: layer mode, split point, volume, filter model and other parameters of the whole instrument, described by `GLOBAL_PARAMS` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |
 | [`engine/layer_setup.rs`](src/rev2/engine/layer_setup.rs) | Normal, Stack and Split as the layers' zones: keys and voices |
-| [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's sequencers one frame at a time: their events, planned without the voices, then applied to them (both renders) |
+| [`patterns.rs`](src/rev2/patterns.rs) | `ProgramPatterns`: the patterns of both layers, in memory of the host |
+| [`layer/pattern.rs`](src/rev2/layer/pattern.rs) | The layer's patterns (`synth_core::sequencer`): their notes, keys, edits and switches, and what their parameter rows move |
+| [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's pattern and arpeggiator one frame at a time: their events, planned without the voices, then applied to them (both renders) |
 | [`engine/phases.rs`](src/rev2/engine/phases.rs), [`layer/phases.rs`](src/rev2/layer/phases.rs) | Rendering a period in phases (`render-phases`): period plan, segments, effects chains; the voice block chains are `synth_core::voice::phases` |
 
 The public entry point for hosts is
 [`rev2::SynthEngine`](src/rev2/engine.rs). Parameter and performance changes
-arrive as [`rev2::Rev2Message`](src/rev2/control.rs) values; patch layout and
+arrive as `ControlMessage` values; patch layout and
 defaults live in [`rev2::patch`](src/rev2/patch.rs).
 
 ## Quick start
@@ -70,12 +72,13 @@ host chooses its build shape here: `wide-1` to `wide-4`, `wide-8`,
 | `serde` (default) | Serialisation of patches and parameters (also turns on `synth-core/serde`) |
 | `profiling` | Render-stage profiling hooks (`synth-core/profiling`); gates `process_interleaved_profiled` |
 | `render-phases` (default) | Renders a period in phases that an executor can run on several threads, bit-identical to the per-sample render ([Engine Architecture](../docs/src/instruments/prophet-rev2/engine-architecture.md#rendering-a-period)); without it the engine renders one sample at a time, as the Daisy builds do |
-| `sequencer-benchmark` | Hooks used by `sequencer_runtime_perf` |
+| `large-patterns` (default) | Up to 16 sequencer patterns per layer of 32 rows of 128 steps, 41 KB each and on the heap; without it, as in the Daisy builds, 2 per layer of 8 rows of 64 steps in 5 KB |
 | `official-sysex-fixtures` | Opt-in factory-bank regression tests |
 
 At least one engine is required. The engines do not select an instrument: `rev2`
 and `prophet_08` are always compiled. The default features are `wide-4`,
-`filter-all`, `reverb-all`, `serde`, `engine-analog-rev2` and `render-phases`.
+`filter-all`, `reverb-all`, `serde`, `engine-analog-rev2`, `render-phases` and
+`large-patterns`.
 
 ## Tests and benchmarks
 

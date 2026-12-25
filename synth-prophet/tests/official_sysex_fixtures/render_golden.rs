@@ -11,8 +11,8 @@ mod golden;
 
 use synth_core::{VOICE_PACKS, dsp::FilterOversampling};
 use synth_prophet::rev2::{
-    ControlMessage, GlobalParam, LayerId, LayerTarget, Patch, SequencerMessage,
-    SequencerTransportCommand, SynthEngineWithMemory,
+    ControlMessage, GlobalParam, LayerId, LayerTarget, Program, SynthEngineWithMemory,
+    TransportCommand,
     midi::{PROGRAM_DATA_SYSEX_LEN, decode},
 };
 
@@ -69,7 +69,7 @@ fn corpus(oversampling: FilterOversampling, group: &'static str, exec: Executor)
         exec.wrap(Engine::new_with_effects_memory(48_000.0, vec![0.0; 48_000 * 4]).unwrap());
     for message in FACTORY_SYSEX.chunks_exact(PROGRAM_DATA_SYSEX_LEN) {
         let decoded = decode::program_data(message).unwrap();
-        let hash = play(&mut engine, decoded.patch, oversampling);
+        let hash = play(&mut engine, decoded.stored.into_program(), oversampling);
         golden.record(
             format!("bank{}-program{:03}", decoded.bank + 1, decoded.program),
             hash,
@@ -82,21 +82,21 @@ fn corpus(oversampling: FilterOversampling, group: &'static str, exec: Executor)
 /// user stepping through programs does.
 fn play(
     engine: &mut Renderer<Engine>,
-    patch: Patch,
+    program: Program,
     oversampling: FilterOversampling,
 ) -> RenderHash {
     let mut hash = RenderHash::new();
     engine.all_notes_off();
-    engine.apply_patch_owned(patch);
+    engine.apply_patch_with_patterns(program.patch, Box::leak(Box::new(program.patterns)));
     engine.handle_control(GlobalParam::FilterOversampling(oversampling));
     let mut period = 0;
     for _ in 0..6 {
         render(engine, &mut period, &mut hash);
     }
     for layer in [LayerId::A, LayerId::B] {
-        engine.handle_control(SequencerMessage::SetSequencerTransport {
+        engine.handle_control(ControlMessage::RunSequencer {
             target: LayerTarget::Explicit(layer.into()),
-            command: SequencerTransportCommand::Start,
+            command: TransportCommand::Start,
         });
     }
     for (index, note) in CHORD.iter().enumerate() {
@@ -111,9 +111,9 @@ fn play(
         render(engine, &mut period, &mut hash);
     }
     for layer in [LayerId::A, LayerId::B] {
-        engine.handle_control(SequencerMessage::SetSequencerTransport {
+        engine.handle_control(ControlMessage::RunSequencer {
             target: LayerTarget::Explicit(layer.into()),
-            command: SequencerTransportCommand::Stop,
+            command: TransportCommand::Stop,
         });
     }
     hash

@@ -19,14 +19,14 @@ use synth_core::{
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EffectType, EnvId, EnvParam, FilterParam,
     GlideMode, LayerParam, LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination,
-    OscParam, OscSlot, ParamId, Rev2Param, SequencerParam, UnisonMode, VoiceParam,
+    OscParam, OscSlot, ParamId, Rev2Param, UnisonMode, VoiceParam,
     units::{
         ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS, FILTER_KEY_TRACK_MAX,
     },
 };
 
 /// Number of [`ParamId`] variants.
-pub const PARAM_COUNT: usize = 110;
+pub const PARAM_COUNT: usize = 108;
 
 /// Lowest filter cutoff in Hz (Rev2 raw 0, rounded down).
 const CUTOFF_MIN_HZ: f32 = 2.0;
@@ -56,7 +56,6 @@ enum ParamGroup {
     Effects,
     Clock,
     Arpeggiator,
-    Sequencer,
 }
 
 impl ParamGroup {
@@ -78,7 +77,6 @@ impl ParamGroup {
             Self::Effects => "effects",
             Self::Clock => "clock",
             Self::Arpeggiator => "arpeggiator",
-            Self::Sequencer => "sequencer",
         }
     }
 }
@@ -264,23 +262,6 @@ fn arp_sustain_mode_label(index: usize) -> &'static str {
     label_from(&["Arp Hold", "Sustain", "Arp Hold Momentary"], index)
 }
 
-fn sequencer_type_label(index: usize) -> &'static str {
-    label_from(&["Gated", "Polyphonic"], index)
-}
-
-fn gated_mode_label(index: usize) -> &'static str {
-    label_from(
-        &[
-            "Normal",
-            "No Reset",
-            "No Gate",
-            "No Gate No Reset",
-            "Key Step",
-        ],
-        index,
-    )
-}
-
 fn glide_mode_label(index: usize) -> &'static str {
     GlideMode::from_index(index).name()
 }
@@ -445,7 +426,7 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         hidden(amount(P::Amp(AmpParam::Drive), "vca_drive", G::Amplifier, "Reserved; has no effect.")),
         amount(P::Amp(AmpParam::PanSpread), "pan_spread", G::Amplifier, "Stereo spread of voices across the field."),
         choice(P::Amp(AmpParam::PanModMode), "pan_mod_mode", G::Amplifier, 2, pan_mod_mode_label, "Alternate: pan modulation widens the voice spread; Fixed: it moves the whole program."),
-        toggle(P::Arp(ArpParam::Enabled), "arp_enabled", G::Arpeggiator, "Turns the arpeggiator on; it plays held keys at the layer bpm and clock_divide (bypassed while the polyphonic sequencer runs)."),
+        toggle(P::Arp(ArpParam::Enabled), "arp_enabled", G::Arpeggiator, "Turns the arpeggiator on; it plays held keys at the layer bpm and clock_divide (bypassed while a pattern that runs free plays)."),
         choice(P::Arp(ArpParam::Mode), "arp_mode", G::Arpeggiator, 5, arp_mode_label, "Arpeggio note order; Assign plays keys in the order they were pressed."),
         choice(P::Arp(ArpParam::Range), "arp_range", G::Arpeggiator, 3, arp_range_label, "Octaves the arpeggio spans."),
         choice(P::Arp(ArpParam::Repeats), "arp_repeats", G::Arpeggiator, 3, arp_repeats_label, "Times each arpeggio note repeats."),
@@ -453,8 +434,6 @@ static SPECS: [ParamSpec; PARAM_COUNT] = {
         toggle(P::Arp(ArpParam::Hold), "arp_hold", G::Arpeggiator, "Latches the arpeggio after keys are released."),
         toggle(P::Arp(ArpParam::BeatSync), "arp_beat_sync", G::Arpeggiator, "Starts new arpeggios on the next beat."),
         choice(P::Arp(ArpParam::SustainMode), "arp_sustain_mode", G::Arpeggiator, 3, arp_sustain_mode_label, "What the sustain pedal does while the arpeggiator runs."),
-        choice(P::Sequencer(SequencerParam::Type), "sequencer_type", G::Sequencer, 2, sequencer_type_label, "Gated: 4 modulation tracks of 16 steps that advance while a key is held. Polyphonic: 64 note steps of up to 6 notes, with half-step gates and no glide."),
-        choice(P::Sequencer(SequencerParam::GatedMode), "gated_sequencer_mode", G::Sequencer, 5, gated_mode_label, "Normal restarts on every key press and gates the envelopes. No Reset keeps its position. No Gate restarts on every key press and lets the keys gate the envelopes. Key Step advances one step per key press."),
         amount(P::Layer(LayerParam::ProgramVolume), "program_volume", G::Amplifier, "Layer volume, saved with the patch. Lower it when the output limiter engages; the app master volume is separate."),
         continuous(P::Voice(VoiceParam::PitchBendRange), "pitch_bend_range", G::Voicing, ParamUnit::Semitones, 0.0, 12.0, "Pitch bend range in semitones."),
     ]

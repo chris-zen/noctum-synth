@@ -63,7 +63,7 @@ fn main() {
 			"program metadata does not match corpus position"
 		);
 
-		let patch = decoded.patch;
+		let patch = decoded.stored.patch;
 		if index % 16 == 0 {
 			println!("FACTORY progress program={}/{}", index + 1, PROGRAMS);
 			flush_stdout();

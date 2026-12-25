@@ -4,7 +4,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use synth_prophet::rev2::{PATCH_SCHEMA_VERSION, Patch, PatchFile};
+use synth_prophet::rev2::{PATCH_SCHEMA_VERSION, PatchFile, Program};
 
 use crate::config::app_dir;
 
@@ -21,12 +21,14 @@ const TRASH_DIR: &str = "trash";
 pub struct PatchManager {
     pub save_name: String,
     pub(crate) loaded_name: String,
-    pub(crate) baseline: Option<Patch>,
+    pub(crate) baseline: Option<Program>,
     pub patch_names: Vec<String>,
     pub(crate) config_dir: PathBuf,
     pub(crate) patches_dir: PathBuf,
     /// Patches an AI wrote; only these can be deleted from the app.
     pub(crate) ai_created: BTreeSet<String>,
+    /// Why the last patch chosen in the app did not load.
+    pub load_error: Option<String>,
 }
 
 impl PatchManager {
@@ -47,13 +49,14 @@ impl PatchManager {
             config_dir,
             patches_dir,
             ai_created,
+            load_error: None,
         }
     }
 
     pub fn restore_autosave_metadata(
         &mut self,
         loaded_name: String,
-        baseline: Option<Patch>,
+        baseline: Option<Program>,
         save_name: String,
     ) {
         self.loaded_name = loaded_name;
@@ -68,8 +71,8 @@ impl PatchManager {
 
     /// Puts back the preset name that went with a program from the history. The
     /// baseline is what the file holds now, so the modified mark stays true.
-    pub fn restore_loaded_name(&mut self, name: &str, patch: &Patch) {
-        match self.load_patch(name).filter(|_| !name.is_empty()) {
+    pub fn restore_loaded_name(&mut self, name: &str, patch: &Program) {
+        match self.load_patch(name).ok().filter(|_| !name.is_empty()) {
             Some(stored) => {
                 self.loaded_name = name.to_owned();
                 self.save_name = name.to_owned();
@@ -79,13 +82,14 @@ impl PatchManager {
         }
     }
 
-    pub fn set_loaded_patch(&mut self, name: &str, patch: &Patch) {
+    pub fn set_loaded_patch(&mut self, name: &str, patch: &Program) {
         self.loaded_name = name.to_string();
         self.save_name = name.to_string();
+        self.load_error = None;
         self.baseline = (!name.is_empty()).then(|| patch.clone());
     }
 
-    pub fn is_program_modified(&self, current: &Patch) -> bool {
+    pub fn is_program_modified(&self, current: &Program) -> bool {
         !self.loaded_name.is_empty()
             && self
                 .baseline
@@ -97,7 +101,7 @@ impl PatchManager {
         strip_modified_suffix(self.save_name.trim()).to_string()
     }
 
-    pub fn write_patch(&self, name: &str, patch: &Patch) -> std::io::Result<PathBuf> {
+    pub fn write_patch(&self, name: &str, patch: &Program) -> std::io::Result<PathBuf> {
         let path = self.patches_dir.join(format!("{name}.json"));
         let json =
             serde_json::to_string_pretty(&PatchFile::from(patch)).map_err(std::io::Error::other)?;
@@ -105,13 +109,13 @@ impl PatchManager {
         Ok(path)
     }
 
-    pub fn save_program(&mut self, name: &str, patch: &Patch) -> std::io::Result<()> {
+    pub fn save_program(&mut self, name: &str, patch: &Program) -> std::io::Result<()> {
         self.write_patch(name, patch)?;
         self.set_loaded_patch(name, patch);
         Ok(())
     }
 
-    pub fn save_program_autosave(&self, patch: &Patch) {
+    pub fn save_program_autosave(&self, patch: &Program) {
         let file = AutosaveFile {
             schema_version: PATCH_SCHEMA_VERSION,
             patch: PatchFile::from(patch),
@@ -124,16 +128,16 @@ impl PatchManager {
         }
     }
 
-    pub fn load_autosave(&self) -> Option<(Patch, String, Option<Patch>, String)> {
+    pub fn load_autosave(&self) -> Option<(Program, String, Option<Program>, String)> {
         let contents = std::fs::read_to_string(self.config_dir.join("patch.json")).ok()?;
         let file = serde_json::from_str::<AutosaveFile>(&contents).ok()?;
         if file.schema_version > PATCH_SCHEMA_VERSION {
             return None;
         }
         Some((
-            file.patch.into_patch()?,
+            file.patch.into_program()?,
             file.loaded_name,
-            file.baseline.and_then(PatchFile::into_patch),
+            file.baseline.and_then(PatchFile::into_program),
             file.save_name,
         ))
     }
@@ -176,8 +180,10 @@ impl PatchManager {
         Ok(target)
     }
 
-    pub fn load_patch(&self, name: &str) -> Option<Patch> {
+    /// The program in the file of `name`, or why it cannot be read.
+    pub fn load_patch(&self, name: &str) -> Result<Program, String> {
         load_patch_file(&self.patches_dir.join(format!("{name}.json")))
+            .map_err(|reason| format!("Patch {name:?} could not be read: {reason}"))
     }
 
     pub fn refresh(&mut self) {
@@ -263,14 +269,14 @@ fn sanitize_filename(name: &str) -> String {
     output.trim_end_matches('_').to_string()
 }
 
-pub(crate) fn load_factory_slot(bank: u8, program: u8) -> Option<Patch> {
+pub(crate) fn load_factory_slot(bank: u8, program: u8) -> Option<Program> {
     let dir = app_dir()
         .map(|dir| dir.join("patches"))
         .unwrap_or_else(|| PathBuf::from("patches"));
     load_factory_slot_from_dir(&dir, bank, program)
 }
 
-fn load_factory_slot_from_dir(dir: &Path, bank: u8, program: u8) -> Option<Patch> {
+fn load_factory_slot_from_dir(dir: &Path, bank: u8, program: u8) -> Option<Program> {
     let slug = factory_slot_slug(bank, program)?;
     let prefix = format!("{slug}-");
     let path = std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
@@ -280,22 +286,23 @@ fn load_factory_slot_from_dir(dir: &Path, bank: u8, program: u8) -> Option<Patch
             && (stem == slug || stem.starts_with(&prefix)))
         .then_some(path)
     })?;
-    load_patch_file(&path)
+    load_patch_file(&path).ok()
 }
 
-fn load_patch_file(path: &Path) -> Option<Patch> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|contents| serde_json::from_str::<PatchFile>(&contents).ok())
-        .and_then(PatchFile::into_patch)
+fn load_patch_file(path: &Path) -> Result<Program, String> {
+    let contents = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let file: PatchFile = serde_json::from_str(&contents).map_err(|error| error.to_string())?;
+    file.into_program()
+        .ok_or_else(|| "this version of the app does not support it".to_owned())
 }
 
 fn strip_modified_suffix(name: &str) -> &str {
     name.strip_suffix(MODIFIED_SUFFIX).unwrap_or(name)
 }
 
-fn patches_equal(a: &Patch, b: &Patch) -> bool {
-    serde_json::to_string(a).ok() == serde_json::to_string(b).ok()
+fn patches_equal(a: &Program, b: &Program) -> bool {
+    let json = |program: &Program| serde_json::to_string(&PatchFile::from(program)).ok();
+    json(a) == json(b)
 }
 
 fn list_patch_files(dir: &Path) -> Vec<String> {
@@ -316,7 +323,8 @@ fn list_patch_files(dir: &Path) -> Vec<String> {
 mod tests {
     use std::path::PathBuf;
 
-    use synth_prophet::rev2::{LayerMode, Patch};
+    use synth_core::sequencer::{PatternEdit, RowSettings};
+    use synth_prophet::rev2::{LayerMode, Patch, Program};
 
     use crate::patch_store::{
         PatchManager, factory_patch_name, load_factory_slot_from_dir, patch_filename, patches_equal,
@@ -332,8 +340,9 @@ mod tests {
             config_dir: PathBuf::new(),
             patches_dir: PathBuf::new(),
             ai_created: Default::default(),
+            load_error: None,
         };
-        let baseline = Patch::default();
+        let baseline = Program::default();
         manager.set_loaded_patch("preset", &baseline);
         let mut changed = baseline.clone();
         changed.layer_b.filter.resonance = 0.75;
@@ -353,8 +362,9 @@ mod tests {
             config_dir: root.path().to_path_buf(),
             patches_dir: patches.clone(),
             ai_created: Default::default(),
+            load_error: None,
         };
-        let patch = Patch::default();
+        let patch = Program::default();
         manager.write_patch("Mine", &patch).unwrap();
         manager.write_patch("U10-Idea", &patch).unwrap();
         manager.mark_ai_created("U10-Idea");
@@ -386,6 +396,7 @@ mod tests {
             config_dir: PathBuf::new(),
             patches_dir: PathBuf::new(),
             ai_created: Default::default(),
+            load_error: None,
         };
         assert_eq!(manager.adjacent_patch_name(-1), Some("c"));
         assert_eq!(manager.adjacent_patch_name(1), Some("b"));
@@ -405,13 +416,24 @@ mod tests {
             config_dir: root.clone(),
             patches_dir: patches,
             ai_created: Default::default(),
+            load_error: None,
         };
-        let mut patch = Patch {
+        let mut patch = Program::from(Patch {
             mode: LayerMode::Split,
             split_point: 48,
             ..Patch::default()
-        };
+        });
         patch.layer_b.filter.cutoff = 8_000.0;
+        let without_rows = patch.clone();
+        patch
+            .patterns
+            .layer_b
+            .selected_mut()
+            .apply(PatternEdit::InsertRow {
+                row: 0,
+                settings: RowSettings::default(),
+            });
+        assert!(!patches_equal(&without_rows, &patch));
 
         manager.save_program("roundtrip", &patch).unwrap();
         assert!(patches_equal(
@@ -439,11 +461,12 @@ mod tests {
             config_dir: root.clone(),
             patches_dir: root.clone(),
             ai_created: Default::default(),
+            load_error: None,
         };
-        let patch = Patch {
+        let patch = Program::from(Patch {
             mode: LayerMode::Stack,
             ..Default::default()
-        };
+        });
         let name = factory_patch_name(1, 1, "Init").unwrap();
         manager.write_patch(&name, &patch).unwrap();
         assert_eq!(

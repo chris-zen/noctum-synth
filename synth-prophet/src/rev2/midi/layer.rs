@@ -3,8 +3,8 @@
 use core::marker::PhantomData;
 
 use crate::rev2::{
-    AmpParam, ChordMemory, LayerId, LayerPatch, LfoParam, LfoSlot, PanModMode, ParamId, PolyNote,
-    SequencerParam, SequencerType, UnisonMode,
+    AmpParam, ChordMemory, LayerId, LayerPatch, LayerSequence, LfoParam, LfoSlot, PanModMode,
+    ParamId, PolyNote, SequencerType, UnisonMode,
     midi::{
         encoder::ControllerEncoder,
         ids::{
@@ -86,18 +86,14 @@ pub struct LayerDecoder<L: Layer> {
 
 impl<L: Layer> LayerDecoder<L> {
     /// Decode one layer from an unpacked Rev2 program image.
-    pub fn decode(raw: &[u8; PROGRAM_DATA_LEN]) -> LayerPatch {
+    pub fn decode(raw: &[u8; PROGRAM_DATA_LEN]) -> (LayerPatch, LayerSequence) {
         decode_layer(raw, L::DATA_OFFSET, L::NAME_RANGE)
     }
 
     /// Encode one layer into an unpacked Rev2 program image.
-    pub fn encode(patch: &LayerPatch, raw: &mut [u8; PROGRAM_DATA_LEN]) {
+    pub fn encode(patch: &LayerPatch, sequence: &LayerSequence, raw: &mut [u8; PROGRAM_DATA_LEN]) {
         let mut encoder = ControllerEncoder::default();
         patch.for_each_param(|param, value| {
-            // Program byte 139 uses enum polarity, not live NRPN 183 polarity.
-            if param == ParamId::Sequencer(SequencerParam::Type) {
-                return;
-            }
             let inactive_lfo_rate = match param {
                 ParamId::Lfo(LfoSlot::Lfo1, LfoParam::Rate) => patch.lfos[0].clock_sync,
                 ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate) => patch.lfos[1].clock_sync,
@@ -136,23 +132,23 @@ impl<L: Layer> LayerDecoder<L> {
                     len += 1;
                 },
             );
-            for sequence in messages[..len].as_chunks::<4>().0 {
-                store_nrpn(raw, sequence, L::DATA_OFFSET);
+            for message in messages[..len].as_chunks::<4>().0 {
+                store_nrpn(raw, message, L::DATA_OFFSET);
             }
         });
         store_program_nrpn(
             raw,
             NRPN_GATED_MODE,
-            patch.sequence.gated_mode.index() as u16,
+            sequence.gated_mode.index() as u16,
             L::DATA_OFFSET,
         );
         store_program_nrpn(
             raw,
             NRPN_SEQUENCER_TYPE,
-            patch.sequence.sequencer_type.index() as u16,
+            sequence.sequencer_type.index() as u16,
             L::DATA_OFFSET,
         );
-        for (track_index, track) in patch.sequence.rev2_gated().tracks.iter().enumerate() {
+        for (track_index, track) in sequence.rev2_gated().tracks.iter().enumerate() {
             store_program_nrpn(
                 raw,
                 NRPN_GATED_DESTINATION_START + track_index as u16,
@@ -168,7 +164,7 @@ impl<L: Layer> LayerDecoder<L> {
                 );
             }
         }
-        for (step_index, step) in patch.sequence.rev2_poly().steps.iter().enumerate() {
+        for (step_index, step) in sequence.rev2_poly().steps.iter().enumerate() {
             for (lane_index, lane) in step.lanes.iter().copied().enumerate() {
                 let base = NRPN_POLY_NOTE_START + lane_index as u16 * POLY_LANE_NRPN_STRIDE;
                 store_program_nrpn(
@@ -213,8 +209,9 @@ fn decode_layer(
     raw: &[u8; PROGRAM_DATA_LEN],
     data_offset: usize,
     name_range: core::ops::Range<usize>,
-) -> LayerPatch {
+) -> (LayerPatch, LayerSequence) {
     let mut patch = LayerPatch::default();
+    let mut sequence = LayerSequence::default();
     let mut state = LfoPairingState::default();
     for number in 0..=MAX_LAYER_NRPN {
         // Program byte 139 is a Type enum (0 Gated, 1 Polyphonic), while
@@ -232,15 +229,15 @@ fn decode_layer(
                 MappedUpdate::Modulation { route, parameter } => {
                     patch.set_modulation_param(route, parameter)
                 }
-                MappedUpdate::Sequence(update) => patch.sequence.apply(update),
+                MappedUpdate::Sequence(update) => sequence.apply(update),
                 MappedUpdate::SequencerRunning(_) => {}
                 MappedUpdate::SequencerRecording(_) => {}
             });
         }
     }
-    patch.sequence.poly_length = patch.sequence.poly.implied_length();
-    patch.sequence.gated_length = patch.sequence.gated.implied_length();
-    patch.sequence.sequencer_type = SequencerType::from_index(usize::from(
+    sequence.poly_length = sequence.poly.implied_length();
+    sequence.gated_length = sequence.gated.implied_length();
+    sequence.sequencer_type = SequencerType::from_index(usize::from(
         raw[data_offset + SEQUENCER_TYPE_IMAGE_OFFSET].min(1),
     ));
     patch.name = decode_patch_name(&raw[name_range]);
@@ -260,5 +257,5 @@ fn decode_layer(
                 .filter(|note| *note < CHORD_UNUSED_NOTE),
         );
     }
-    patch
+    (patch, sequence)
 }

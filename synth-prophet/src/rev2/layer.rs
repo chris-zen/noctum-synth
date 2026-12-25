@@ -12,6 +12,7 @@ use synth_core::{
         parameter_smoother::ParameterSmoother,
     },
     math::F32,
+    sequencer::{MAX_ROWS, PatternBank, PatternPlayer},
     voice::{self, KeyGlide, NotePlayer, UnisonVoicing, VoiceRegion, block_layout},
 };
 
@@ -19,17 +20,9 @@ use synth_core::{
 use crate::rev2::voice::VoiceControl;
 use crate::rev2::{
     ArpParam, AuxEnvParam, ChordMemory, ControlMessage, EffectModulation, EffectsState, EnvId,
-    EnvParam, GatedSequencerMode, GlideMode, LayerPatch, LfoParam, ModDestination, ModRoute,
-    ModulationParam, ParamId, PolyStep, Rev2Message, SequenceUpdate, SequencerMessage,
-    SequencerParam, SequencerRecordCommand, SequencerType, UNISON_DETUNE_MAX_CENTS, UnisonMode,
-    VoiceParam,
-    sequencer::{
-        gated::{GatedEvent, GatedSequencer},
-        model::SequencerTransportCommand,
-        poly::{PolySequencer, PolyStepEvent},
-        recorder::{RecorderEvent, StepRecorder},
-    },
-    units::cutoff_raw_to_hz,
+    EnvParam, GlideMode, LayerPatch, LfoParam, ModDestination, ModRoute, ModulationParam, ParamId,
+    TransportCommand, UNISON_DETUNE_MAX_CENTS, UnisonMode, VoiceParam,
+    units::{cutoff_raw_to_hz, pattern_glide_seconds},
     voice::{PatchModulation, PerformanceModulation, VoiceBlock},
 };
 
@@ -37,6 +30,7 @@ use crate::rev2::{
 mod phases;
 #[cfg(feature = "render-phases")]
 pub(crate) use phases::EffectsSection;
+mod pattern;
 mod sequencers;
 
 #[cfg(feature = "render-phases")]
@@ -56,24 +50,22 @@ pub const MIDI_CC_FILTER_CUTOFF: u8 = 74;
 /// ```
 pub type VoicePool<const PACKS: usize = VOICE_PACKS> = voice::VoicePool<VoiceBlock, PACKS>;
 
-/// Lanes of the polyphonic sequencer: notes that a step can play.
-const POLY_LANES: usize = 6;
-
 /// Logical state and processing for one synth layer.
 pub struct LayerEngine<const PACKS: usize = VOICE_PACKS> {
     /// Plays keys, arpeggiator and sequencer notes on the layer's voices.
-    player: NotePlayer<PACKS, POLY_LANES>,
+    player: NotePlayer<PACKS, MAX_ROWS>,
     glide_enabled: bool,
     glide_mode: GlideMode,
     unison_mode: UnisonMode,
     unison_chord: ChordMemory,
-    performance: PerformanceModulation,
+    /// Without the values of the pattern's rows, which `pattern` has.
+    performance: PerformanceModulation<'static>,
     modulation: PatchModulation,
     last_effect_modulation: EffectModulation,
     arp: ArpEngine,
-    gated: GatedSequencer,
-    poly: PolySequencer,
-    recorder: StepRecorder,
+    pattern: PatternPlayer,
+    /// Held keys that only transpose the pattern, one bit each.
+    silent_keys: u128,
     effects: EffectsState,
     local_tempo_bpm: f32,
     tempo_bpm: f32,
@@ -107,9 +99,8 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             modulation: PatchModulation::new(&patch),
             last_effect_modulation: EffectModulation::default(),
             arp: ArpEngine::new(sample_rate),
-            gated: GatedSequencer::new(sample_rate),
-            poly: PolySequencer::new(sample_rate),
-            recorder: StepRecorder::default(),
+            pattern: PatternPlayer::new(sample_rate, pattern_glide_seconds),
+            silent_keys: 0,
             effects,
             local_tempo_bpm: synth_core::tempo::DEFAULT_TEMPO_BPM,
             tempo_bpm: synth_core::tempo::DEFAULT_TEMPO_BPM,
@@ -128,13 +119,21 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
     }
 
-    pub(crate) fn apply_patch(&mut self, pool: &mut VoicePool<PACKS>, patch: &LayerPatch) {
-        let was_poly_active = self.poly.is_active();
-        self.recorder.cancel_pending();
-        self.recorder.set_length(patch.sequence.poly_length);
-        let release = self.poly.apply_sequence(&patch.sequence);
-        self.player.stop_sequence(pool, release);
+    /// Loads a program's layer and the patterns that go with it. Later calls
+    /// must pass the same ones.
+    pub(crate) fn apply_patch(
+        &mut self,
+        pool: &mut VoicePool<PACKS>,
+        patch: &LayerPatch,
+        patterns: Option<&PatternBank>,
+    ) {
+        let was_active = self.sequence_active();
+        let held = !patch.arp.enabled && self.holds_keys();
+        let ended = self.pattern.set_keys_held(held) | self.pattern.set_patterns(patterns);
+        self.end_changed_pattern_notes(pool, ended, was_active);
         self.modulation.apply_patch(patch);
+        self.modulation
+            .set_pattern(patterns.map(PatternBank::selected));
         pool.set_region_pan_positions(self.player.region());
         for block in pool.region_mut(self.player.region()) {
             block.set_tempo_bpm(patch.bpm);
@@ -153,23 +152,16 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.update_player_settings();
         self.arp.set_params(&patch.arp);
         self.arp.set_clock_division(patch.clock_divide);
-        self.gated.apply_sequence(&patch.sequence);
-        self.hand_keys_to_gated_or_arp();
-        self.gated.set_tempo_bpm(patch.bpm);
-        self.gated.set_clock_division(patch.clock_divide);
-        self.poly.set_tempo_bpm(patch.bpm);
-        self.poly.set_clock_division(patch.clock_divide);
+        self.gate_keys(pool, self.pattern.gates_keys());
+        self.follow_gate(pool);
+        self.pattern.set_tempo_bpm(patch.bpm);
         self.effects.set_params(patch.effects);
         self.local_tempo_bpm = patch.bpm.clamp(30.0, 250.0);
         self.clock_division = patch.clock_divide;
         self.program_volume
             .snap(patch.program_volume.clamp(0.0, 1.0));
         self.rebuild_sounding_notes(pool);
-        self.update_poly_routing_transition(pool, was_poly_active);
-    }
-
-    pub(crate) fn rewind_gated_sequencer(&mut self) {
-        self.gated.rewind();
+        self.update_routing_transition(pool, was_active);
     }
 
     pub(crate) fn assign_region(&mut self, region: VoiceRegion) {
@@ -180,64 +172,22 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.player.forget_notes();
         self.arp.all_notes_off();
         self.arp.set_sustain_pedal(false);
-        self.gated.note_off_all();
-        let _ = self.poly.stop();
-        self.recorder.cancel_pending();
-    }
-
-    pub(crate) fn stop_recording(&mut self) -> bool {
-        if !self.recorder.is_recording() {
-            self.recorder.cancel_pending();
-            return false;
-        }
-        self.recorder.command(SequencerRecordCommand::Stop);
-        true
+        let _ = self.pattern.stop();
+        let _ = self.pattern.give_up_keys();
+        self.silent_keys = 0;
     }
 
     /// Applies a message to this layer, whichever layer it is addressed to.
     /// Those for the whole instrument are left to the engine.
-    pub fn handle_control(&mut self, pool: &mut VoicePool<PACKS>, msg: impl Into<Rev2Message>) {
-        match msg.into() {
-            Rev2Message::Control(msg) => self.handle_shared_control(pool, msg),
-            Rev2Message::Sequencer(msg) => self.handle_sequencer_control(pool, msg),
-        }
-    }
-
-    fn handle_sequencer_control(&mut self, pool: &mut VoicePool<PACKS>, msg: SequencerMessage) {
-        match msg {
-            SequencerMessage::SetSequence { update, .. } => {
-                self.apply_sequence_update(pool, update);
-            }
-            SequencerMessage::SetSequencerTransport { command, .. } => {
-                self.set_poly_transport(pool, command);
-            }
-            SequencerMessage::SetSequencerRunning { running, .. } => {
-                self.set_poly_transport(
-                    pool,
-                    if running {
-                        SequencerTransportCommand::Start
-                    } else {
-                        SequencerTransportCommand::Stop
-                    },
-                );
-            }
-            SequencerMessage::SequencerRecord { command, .. } => {
-                if self.poly.is_selected() || command == SequencerRecordCommand::Stop {
-                    self.recorder.command(command);
-                }
-            }
-            SequencerMessage::ClearSequence { .. } => {}
-        }
-    }
-
-    fn handle_shared_control(&mut self, pool: &mut VoicePool<PACKS>, msg: ControlMessage) {
+    pub fn handle_control(&mut self, pool: &mut VoicePool<PACKS>, msg: impl Into<ControlMessage>) {
+        let msg = msg.into();
         match msg {
             ControlMessage::NoteOn { note, velocity } => {
                 if velocity <= 0.0 {
                     self.handle_note_off(pool, note);
                     return;
                 }
-                self.handle_note_on(pool, note, velocity.clamp(0.0, 1.0));
+                self.note_on(pool, note, velocity.clamp(0.0, 1.0));
             }
             ControlMessage::NoteOff { note } => {
                 self.handle_note_off(pool, note);
@@ -245,9 +195,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             ControlMessage::AllNotesOff => {
                 self.player.all_notes_off(pool);
                 self.arp.all_notes_off();
-                self.gated.note_off_all();
-                let _ = self.poly.stop();
-                self.recorder.cancel_pending();
+                let _ = self.pattern.stop();
+                let _ = self.pattern.give_up_keys();
+                self.silent_keys = 0;
+                self.follow_gate(pool);
             }
             ControlMessage::SetUnisonChord { chord, .. } => {
                 self.unison_chord = chord;
@@ -283,6 +234,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                     self.sync_lfo_engines(pool);
                 }
             }
+            // The engine calls `edit_pattern` and `record_pattern`, as it keeps
+            // the pattern.
+            ControlMessage::EditPattern { .. } | ControlMessage::RecordPattern { .. } => {}
+            ControlMessage::RunSequencer { command, .. } => self.set_transport(pool, command),
             ControlMessage::PitchBend { value } => {
                 self.performance.pitch_bend = value.clamp(-1.0, 1.0);
             }
@@ -321,27 +276,26 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
     }
 
-    fn handle_note_on(&mut self, pool: &mut VoicePool<PACKS>, note: u8, velocity: f32) {
-        if self.poly.is_active() && self.recorder.is_recording() {
-            // Rev2 live notes play alongside a running poly sequence.
-            // Transposition is the explicit Record+key gesture.
-            self.poly.set_transpose_note(note);
-        } else {
-            self.recorder.note_on(note, velocity);
-        }
-        self.restore_note_on(pool, note, velocity);
-    }
-
-    pub(crate) fn restore_note_on(&mut self, pool: &mut VoicePool<PACKS>, note: u8, velocity: f32) {
-        let first_held_note = self.player.keys().is_empty();
-        self.handle_note_on_voice(pool, note, velocity);
-        if self.arp_takes_keys() {
-            // Its notes step the gated sequencer, not the keys.
+    pub(crate) fn note_on(&mut self, pool: &mut VoicePool<PACKS>, note: u8, velocity: f32) {
+        if self.pattern.has_gate_row() && !self.arp_takes_keys() {
+            // The gate first: whether this key joins depends on it.
+            let ended = self.pattern.press_key(note);
+            self.end_pattern_notes(pool, ended);
+            self.follow_gate(pool);
+            if self.pattern.steps_with_keys() {
+                self.player.press_gated_key(note, velocity);
+            } else {
+                self.player.note_on(pool, note, velocity);
+            }
             return;
         }
-        if let Some(event) = self.gated.note_on(first_held_note) {
-            self.handle_gated_event(pool, event, false);
+        self.handle_note_on_voice(pool, note, velocity);
+        if self.arp_takes_keys() {
+            // Its notes step the pattern, not the keys.
+            return;
         }
+        let ended = self.pattern.press_key(note);
+        self.end_pattern_notes(pool, ended);
     }
 
     fn handle_note_on_voice(&mut self, pool: &mut VoicePool<PACKS>, note: u8, velocity: f32) {
@@ -351,22 +305,30 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         if self.arp_takes_keys() {
             self.player.press_key(note, velocity);
             self.arp.note_on(note, velocity);
+        } else if self.pattern.takes_keys() {
+            self.silent_keys |= 1 << note;
         } else {
             self.player.note_on(pool, note, velocity);
         }
     }
 
     fn handle_note_off(&mut self, pool: &mut VoicePool<PACKS>, note: u8) {
-        self.recorder.note_off(note);
         self.handle_note_off_voice(pool, note);
-        // The arpeggiator can hold notes after the last key.
-        if self.player.keys().is_empty() && !self.arp_takes_keys() {
-            self.gated.note_off_all();
+        if !self.holds_keys() && !self.arp_takes_keys() {
+            let ended = self.pattern.set_keys_held(false);
+            self.end_pattern_notes(pool, ended);
         }
+        self.follow_gate(pool);
     }
 
     fn handle_note_off_voice(&mut self, pool: &mut VoicePool<PACKS>, note: u8) {
         if note >= 128 {
+            return;
+        }
+        let was_silent = self.silent_keys & (1 << note) != 0;
+        self.silent_keys &= !(1 << note);
+        // A key that was pressed again without a release may also sound.
+        if was_silent && !self.player.keys().iter().any(|(key, _)| key == note) {
             return;
         }
         if self.arp_takes_keys() {
@@ -377,25 +339,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         }
     }
 
-    /// Whether the arpeggiator plays the keys. A running polyphonic sequence
-    /// gives them back to the player.
+    /// Whether the arpeggiator plays the keys. A pattern that runs free gives
+    /// them back to the player.
     fn arp_takes_keys(&self) -> bool {
-        self.arp.params().enabled && !self.poly.is_active()
-    }
-
-    /// Tells the gated sequencer whether the arpeggiator is on, after either
-    /// changed.
-    fn hand_keys_to_gated_or_arp(&mut self) {
-        let arpeggiated = self.arp.params().enabled;
-        let was_arpeggiated = self.gated.set_arpeggiated(arpeggiated);
-        if was_arpeggiated && !arpeggiated {
-            if self.player.keys().is_empty() {
-                self.gated.note_off_all();
-            } else {
-                self.gated.resume();
-            }
-        }
-        self.performance.sequence = self.gated.outputs();
+        self.arp.params().enabled && !self.sequence_active()
     }
 
     /// Gives the player the Rev2's glide and unison settings in its own terms.
@@ -412,6 +359,10 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     fn rebuild_sounding_notes(&mut self, pool: &mut VoicePool<PACKS>) {
+        if self.pattern.is_in_use() {
+            self.player.restart_notes(pool, !self.arp.params().enabled);
+            return;
+        }
         self.player.silence(pool);
         if !self.arp.params().enabled {
             self.player.replay_keys(pool);
@@ -419,13 +370,21 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
     }
 
     fn set_sustain_pedal(&mut self, pool: &mut VoicePool<PACKS>, pressed: bool) {
-        if self.arp.params().enabled {
+        let arpeggiated = self.arp.params().enabled;
+        // A lifted pedal reaches both: the arpeggiator or its settings may have
+        // changed since it was pressed.
+        if arpeggiated || !pressed {
             self.arp.set_sustain_pedal(pressed);
-            if !self.arp.sustain_forward() {
-                return;
-            }
+        }
+        if arpeggiated && pressed && !self.arp.sustain_forward() {
+            return;
         }
         self.player.set_sustain_pedal(pool, pressed);
+        if self.player.gates_keys() && !self.holds_keys() && !self.arp_takes_keys() {
+            let ended = self.pattern.set_keys_held(false);
+            self.end_pattern_notes(pool, ended);
+            self.follow_gate(pool);
+        }
     }
 
     pub(crate) fn set_param(&mut self, pool: &mut VoicePool<PACKS>, id: ParamId, value: f32) {
@@ -485,11 +444,11 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 if became_enabled {
                     // Repopulate arp held_notes from currently pressed keys, since
                     // the arp's clear() on disable wiped its internal state.
-                    for (note, velocity) in self.player.keys().iter() {
+                    for (note, velocity) in self.player.keys_down() {
                         self.arp.note_on(note, velocity);
                     }
                 }
-                self.hand_keys_to_gated_or_arp();
+                self.hand_keys_to_pattern_or_arp(pool);
                 self.rebuild_sounding_notes(pool);
                 return;
             }
@@ -547,18 +506,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
                 });
                 return;
             }
-            ParamId::Sequencer(SequencerParam::Type) => {
-                let update = SequenceUpdate::Type(SequencerType::from_index(value as usize));
-                self.apply_sequence_update(pool, update);
-                return;
-            }
-            ParamId::Sequencer(SequencerParam::GatedMode) => {
-                self.gated
-                    .apply_update(SequenceUpdate::GatedMode(GatedSequencerMode::from_index(
-                        value as usize,
-                    )));
-                return;
-            }
             _ => {}
         }
         for block in pool.region_mut(self.player.region()) {
@@ -576,8 +523,7 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             block.set_tempo_bpm(self.tempo_bpm);
         }
         self.arp.set_tempo_bpm(self.tempo_bpm);
-        self.gated.set_tempo_bpm(self.tempo_bpm);
-        self.poly.set_tempo_bpm(self.tempo_bpm);
+        self.pattern.set_tempo_bpm(self.tempo_bpm);
     }
 
     pub(crate) fn set_clock_division(
@@ -590,99 +536,46 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
             block.set_clock_division(division);
         }
         self.arp.set_clock_division(division);
-        self.gated.set_clock_division(division);
-        self.poly.set_clock_division(division);
     }
 
     pub(crate) fn set_external_clock(&mut self, external: bool) {
         self.arp.set_external_clock(external);
-        self.gated.set_external_clock(external);
-        self.poly.set_external_clock(external);
+        self.pattern.set_external_clock(external);
     }
 
     pub(crate) fn midi_clock_tick(&mut self) {
         self.arp.midi_clock_tick();
-        self.gated.midi_clock_tick();
-        self.poly.midi_clock_tick();
+        self.pattern.midi_clock_tick();
     }
 
-    fn apply_poly_step(&mut self, pool: &mut VoicePool<PACKS>, event: PolyStepEvent) {
-        self.player.stop_sequence(pool, event.note_off);
-        let notes = event
-            .note_on
-            .map(|note| note.map(|note| (note.note, note.velocity)));
-        self.player.play_sequence(pool, notes);
-    }
-
-    fn apply_sequence_update(&mut self, pool: &mut VoicePool<PACKS>, update: SequenceUpdate) {
-        let was_poly_active = self.poly.is_active();
-        let was_gated_envelope = self.gated.envelope_gating();
-        self.gated.apply_update(update);
-        if matches!(update, SequenceUpdate::GatedMode(_)) {
-            self.performance.sequence = self.gated.outputs();
-        }
-        if let SequenceUpdate::Type(sequencer_type) = update {
-            self.performance.sequence = self.gated.outputs();
-            self.modulation
-                .set_gated_enabled(sequencer_type == SequencerType::Gated);
-            self.sync_lfo_engines(pool);
-        }
-        let release = self.poly.apply_update(update);
-        self.player.stop_sequence(pool, release);
-        self.update_poly_routing_transition(pool, was_poly_active);
-        if matches!(update, SequenceUpdate::Type(SequencerType::Polyphonic)) && was_gated_envelope {
-            self.rebuild_sounding_notes(pool);
-        }
-        if matches!(update, SequenceUpdate::Type(SequencerType::Gated)) {
-            self.recorder.cancel_pending();
-        }
-        if let SequenceUpdate::PolyLength(length) = update {
-            self.recorder.set_length(length);
-        }
-        if let SequenceUpdate::GatedDestination { track, destination } = update {
-            self.modulation
-                .set_gated_destination(usize::from(track), destination);
-            self.sync_lfo_engines(pool);
-        }
-    }
-
-    fn set_poly_transport(
-        &mut self,
-        pool: &mut VoicePool<PACKS>,
-        command: SequencerTransportCommand,
-    ) {
+    pub(crate) fn set_transport(&mut self, pool: &mut VoicePool<PACKS>, command: TransportCommand) {
+        let was_active = self.sequence_active();
         match command {
-            SequencerTransportCommand::Start => {
-                if self.poly.is_active() {
-                    let release = self.poly.stop();
-                    self.player.stop_sequence(pool, release);
+            TransportCommand::Start => {
+                self.stop_pattern(pool);
+                let _ = self.pattern.start();
+                self.follow_gate(pool);
+                // Also when a pattern was running: after a program change the
+                // held keys still have to sound.
+                if self.sequence_active() {
+                    self.give_keys_to_player(pool);
                 }
-                if !self.poly.start() {
-                    return;
-                }
-                self.enter_poly_routing(pool);
+                return;
             }
-            SequencerTransportCommand::Continue => {
-                let was_active = self.poly.is_active();
-                if !self.poly.continue_playback() {
-                    return;
-                }
-                if !was_active {
-                    self.enter_poly_routing(pool);
-                }
-            }
-            SequencerTransportCommand::Stop => {
-                let was_active = self.poly.is_active();
-                let release = self.poly.stop();
-                self.player.stop_sequence(pool, release);
-                if was_active {
-                    self.restore_arp_routing(pool);
-                }
-            }
+            TransportCommand::Continue => self.pattern.resume(),
+            TransportCommand::Stop => self.stop_pattern(pool),
         }
+        self.follow_gate(pool);
+        self.update_routing_transition(pool, was_active);
     }
 
-    fn enter_poly_routing(&mut self, pool: &mut VoicePool<PACKS>) {
+    fn stop_pattern(&mut self, pool: &mut VoicePool<PACKS>) {
+        let was_active = self.sequence_active();
+        let ended = self.pattern.stop();
+        self.end_changed_pattern_notes(pool, ended, was_active);
+    }
+
+    fn give_keys_to_player(&mut self, pool: &mut VoicePool<PACKS>) {
         if !self.arp.params().enabled {
             return;
         }
@@ -693,52 +586,45 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.player.play_keys_as_notes(pool);
     }
 
-    fn restore_arp_routing(&mut self, pool: &mut VoicePool<PACKS>) {
+    fn give_keys_to_arp(&mut self, pool: &mut VoicePool<PACKS>) {
         if !self.arp.params().enabled {
             return;
         }
-        self.player.stop_keys_as_notes(pool);
+        self.player.give_up_keys(pool);
         self.arp.all_notes_off();
-        for (note, velocity) in self.player.keys().iter() {
+        for (note, velocity) in self.player.keys_down() {
             self.arp.note_on(note, velocity);
         }
     }
 
-    fn update_poly_routing_transition(&mut self, pool: &mut VoicePool<PACKS>, was_active: bool) {
-        match (was_active, self.poly.is_active()) {
-            (true, false) => self.restore_arp_routing(pool),
-            (false, true) => self.enter_poly_routing(pool),
+    /// Moves the keys between the arpeggiator and the player when a pattern
+    /// started or stopped.
+    fn update_routing_transition(&mut self, pool: &mut VoicePool<PACKS>, was_active: bool) {
+        match (was_active, self.sequence_active()) {
+            (true, false) => self.give_keys_to_arp(pool),
+            (false, true) => self.give_keys_to_player(pool),
             _ => {}
         }
     }
 
-    fn handle_gated_event(
-        &mut self,
-        pool: &mut VoicePool<PACKS>,
-        event: GatedEvent,
-        retrigger: bool,
-    ) {
-        if !self.gated.envelope_gating() {
-            return;
-        }
-        match event {
-            GatedEvent::Boundary { gate: true } if retrigger => self.rebuild_sounding_notes(pool),
-            GatedEvent::Boundary { gate: false } | GatedEvent::GateOff => {
-                self.player.release_held_keys(pool);
-            }
-            GatedEvent::Boundary { gate: true } => {}
-        }
-    }
-
     #[cfg(any(test, not(feature = "render-phases")))]
-    pub(crate) fn next(
+    pub(crate) fn next<'a>(
         &mut self,
         pool: &mut VoicePool<PACKS>,
+        patterns: impl Fn() -> Option<&'a PatternBank>,
         ctx: &mut RenderContext<'_>,
     ) -> (f32, f32) {
-        self.advance_sequencers(pool);
+        if self.is_pattern_switch_due()
+            && let Some(bank) = patterns()
+        {
+            self.switch_pattern(pool, bank);
+        }
+        self.advance_sequencers(pool, patterns);
         let control = VoiceControl {
-            performance: self.performance,
+            performance: PerformanceModulation {
+                rows: self.pattern.values(),
+                ..self.performance
+            },
             modulation: &self.modulation,
         };
         let frame = self.player.render(pool, control, ctx);
@@ -855,50 +741,6 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.local_tempo_bpm
     }
 
-    pub(crate) const fn poly_sequencer_active(&self) -> bool {
-        self.poly.is_active()
-    }
-
-    pub(crate) fn sequencer_active_step(&self) -> Option<u8> {
-        if self.poly.is_active() {
-            self.poly.last_step()
-        } else {
-            self.gated.last_step()
-        }
-    }
-
-    pub(crate) fn gated_active_steps(&self) -> [Option<u8>; 4] {
-        self.gated.last_steps()
-    }
-
-    pub(crate) fn pop_recorder_event(&mut self) -> Option<RecorderEvent> {
-        self.recorder.pop_event()
-    }
-
-    pub(crate) fn apply_recorded_step(&mut self, step: u8, value: PolyStep) {
-        self.poly.replace_step(step, value);
-    }
-
-    pub(crate) fn replace_sequence(
-        &mut self,
-        pool: &mut VoicePool<PACKS>,
-        sequence: &crate::rev2::LayerSequence,
-    ) {
-        let was_poly_active = self.poly.is_active();
-        self.gated.apply_sequence(sequence);
-        self.performance.sequence = self.gated.outputs();
-        let release = self.poly.apply_sequence(sequence);
-        self.player.stop_sequence(pool, release);
-        for (track, gated) in sequence.gated.tracks.iter().enumerate() {
-            self.modulation
-                .set_gated_destination(track, gated.destination);
-        }
-        self.modulation
-            .set_gated_enabled(sequence.sequencer_type == SequencerType::Gated);
-        self.update_poly_routing_transition(pool, was_poly_active);
-        self.sync_lfo_engines(pool);
-    }
-
     pub(crate) fn set_local_tempo_bpm(&mut self, bpm: f32) {
         self.local_tempo_bpm = bpm.clamp(30.0, 250.0);
     }
@@ -909,15 +751,23 @@ pub(crate) use test_support::TestLayerEngine;
 
 #[cfg(test)]
 mod test_support {
-    use synth_core::{ClockDivision, VOICE_PACKS, profiling::RenderContext};
+    use synth_core::{
+        ClockDivision, VOICE_PACKS,
+        profiling::RenderContext,
+        sequencer::{BankEdit, Pattern, PatternBank, PatternEdit},
+    };
 
-    use crate::rev2::{LayerPatch, Rev2Message, voice::VoiceBlock};
+    use crate::rev2::{
+        ControlMessage, LayerPatch,
+        voice::{PerformanceModulation, VoiceBlock},
+    };
 
     use super::{ActiveNotes, LayerEngine, VoicePool};
 
     pub(crate) struct TestLayerEngine<const PACKS: usize = VOICE_PACKS> {
         pool: VoicePool<PACKS>,
         layer: LayerEngine<PACKS>,
+        patterns: PatternBank,
     }
 
     impl<const PACKS: usize> TestLayerEngine<PACKS> {
@@ -925,19 +775,64 @@ mod test_support {
             Self {
                 pool: VoicePool::new(sample_rate),
                 layer: LayerEngine::new(sample_rate),
+                patterns: PatternBank::default(),
             }
         }
 
-        pub(crate) fn handle_control(&mut self, message: impl Into<Rev2Message>) {
+        pub(crate) fn handle_control(&mut self, message: impl Into<ControlMessage>) {
             self.layer.handle_control(&mut self.pool, message);
         }
 
         pub(crate) fn apply_patch(&mut self, patch: &LayerPatch) {
-            self.layer.apply_patch(&mut self.pool, patch);
+            self.apply_patch_with_pattern(patch, &Pattern::default());
+        }
+
+        pub(crate) fn apply_patch_with_pattern(&mut self, patch: &LayerPatch, pattern: &Pattern) {
+            self.apply_patch_with_patterns(patch, pattern.clone().into());
+        }
+
+        pub(crate) fn apply_patch_with_patterns(
+            &mut self,
+            patch: &LayerPatch,
+            patterns: PatternBank,
+        ) {
+            self.patterns = patterns;
+            self.layer
+                .apply_patch(&mut self.pool, patch, Some(&self.patterns));
+        }
+
+        /// Edits the first pattern.
+        pub(crate) fn edit_pattern(&mut self, edit: PatternEdit) {
+            self.edit_patterns(BankEdit::Pattern { pattern: 0, edit });
+        }
+
+        pub(crate) fn edit_patterns(&mut self, edit: BankEdit) {
+            self.layer
+                .edit_pattern(&mut self.pool, &mut self.patterns, edit);
+        }
+
+        pub(crate) fn record_patterns(&mut self, recording: bool) {
+            self.layer
+                .record_pattern(&mut self.pool, &self.patterns, recording);
         }
 
         pub(crate) fn next(&mut self, ctx: &mut RenderContext<'_>) -> (f32, f32) {
-            self.layer.next(&mut self.pool, ctx)
+            self.layer
+                .next(&mut self.pool, || Some(&self.patterns), ctx)
+        }
+
+        pub(crate) fn active_voice_mask(&self) -> u32 {
+            self.layer.active_voice_mask(&self.pool)
+        }
+
+        /// Semitones by which modulation moves oscillator 1 of the first voice.
+        pub(crate) fn osc1_pitch_modulation(&self) -> f32 {
+            let performance = PerformanceModulation {
+                rows: self.layer.pattern.values(),
+                ..self.layer.performance
+            };
+            let driver = &self.pool.blocks()[0].driver;
+            driver.osc1_pitch_modulation(performance, &self.layer.modulation)
         }
 
         pub(crate) fn active_notes(&self) -> ActiveNotes<PACKS> {
@@ -958,16 +853,6 @@ mod test_support {
 
         pub(crate) fn active_voice_count(&self) -> usize {
             self.layer.active_voice_count(&self.pool)
-        }
-
-        pub(crate) fn sequence_outputs(
-            &self,
-        ) -> [f32; crate::rev2::sequencer::model::GATED_TRACK_COUNT] {
-            self.layer.performance.sequence
-        }
-
-        pub(crate) fn gated_active_steps(&self) -> [Option<u8>; 4] {
-            self.layer.gated_active_steps()
         }
 
         pub(crate) fn set_clock_division(&mut self, division: ClockDivision) {
@@ -1095,15 +980,39 @@ mod tests {
     use super::*;
     use synth_core::{
         VOICE_COUNT,
+        sequencer::{NoteStep, Pattern, PatternEdit, RowSettings, StepLength},
         voice::{VoiceAllocator, VoiceLocation, unison_detune_cents},
     };
 
     use crate::rev2::{
-        AmpParam, ArpParam, EnvId, EnvParam, FilterParam, GatedSequencerMode, GatedStep,
-        LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
-        ModulationParam, OscParam, OscSlot, ParamId, PolyLaneStep, PolyNote, PolyVelocity,
-        SequenceUpdate, SequencerType, VoiceParam, voice::REV2_VOICE_PAN_POSITIONS,
+        AmpParam, ArpParam, EnvId, EnvParam, FilterParam, LayerTarget, LfoParam, LfoSlot,
+        ModDestination, ModMatrixSlot, ModRoute, ModSource, ModulationParam, OscParam, OscSlot,
+        ParamId, VoiceParam, voice::REV2_VOICE_PAN_POSITIONS,
     };
+
+    /// A pattern whose steps all play `notes` for half a step.
+    fn chord(notes: &[u8]) -> Pattern {
+        let mut pattern = Pattern::default();
+        for (row, &note) in notes.iter().enumerate() {
+            pattern.apply(PatternEdit::InsertRow {
+                row: row as u8,
+                settings: RowSettings::for_note(note),
+            });
+            pattern.rows[row].note_steps_mut().fill(NoteStep {
+                on: true,
+                length: StepLength::HALF,
+                ..NoteStep::default()
+            });
+        }
+        pattern
+    }
+
+    fn run<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, command: TransportCommand) {
+        voices.handle_control(ControlMessage::RunSequencer {
+            target: LayerTarget::Edit,
+            command,
+        });
+    }
 
     fn process_frames<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, frames: usize) {
         let mut ctx = synth_core::create_render_context!();
@@ -1142,7 +1051,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_default_sequence_does_not_gate_normal_notes() {
+    fn a_key_sounds_without_a_pattern() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
         voices.apply_patch(&LayerPatch::default());
         voices.handle_control(ControlMessage::NoteOn {
@@ -1154,283 +1063,14 @@ mod tests {
     }
 
     #[test]
-    fn key_step_rest_closes_gate_even_with_sustain_pressed() {
-        let mut patch = LayerPatch::default();
-        patch.sequence.sequencer_type = SequencerType::Gated;
-        patch.sequence.gated_mode = GatedSequencerMode::KeyStep;
-        patch.sequence.gated.tracks[0].steps[0] = GatedStep::Rest;
+    fn stopping_a_pattern_leaves_the_same_note_of_a_key() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
-        voices.apply_patch(&patch);
-        voices.handle_control(ControlMessage::SustainPedal { pressed: true });
+        voices.apply_patch_with_pattern(&LayerPatch::default(), &chord(&[60]));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
         });
-        assert!(find_gated_note(&voices, 60).is_none());
-    }
-
-    #[test]
-    fn key_step_advances_on_separate_and_overlapping_keys() {
-        for overlapping in [false, true] {
-            assert_eq!(
-                gated_outputs_after_keys(GatedSequencerMode::KeyStep, overlapping),
-                [0.2, 0.4, 0.6],
-                "overlapping: {overlapping}"
-            );
-        }
-    }
-
-    #[test]
-    fn normal_and_no_gate_restart_on_separate_and_overlapping_keys() {
-        for mode in [GatedSequencerMode::Normal, GatedSequencerMode::NoGate] {
-            for overlapping in [false, true] {
-                assert_eq!(
-                    gated_outputs_after_keys(mode, overlapping),
-                    [0.2; 3],
-                    "{mode:?}, overlapping: {overlapping}"
-                );
-            }
-        }
-    }
-
-    /// Track 1's output right after each of three keys, more than a step apart.
-    fn gated_outputs_after_keys(mode: GatedSequencerMode, overlapping: bool) -> [f32; 3] {
-        let mut patch = LayerPatch {
-            bpm: 120.0,
-            clock_divide: ClockDivision::Quarter,
-            ..LayerPatch::default()
-        };
-        patch.sequence.sequencer_type = SequencerType::Gated;
-        patch.sequence.gated_mode = mode;
-        for (step, value) in [25, 50, 75, 100].into_iter().enumerate() {
-            patch.sequence.gated.tracks[0].steps[step] = GatedStep::Value(value);
-        }
-        let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
-        voices.apply_patch(&patch);
-        [60, 62, 64].map(|note| {
-            voices.handle_control(ControlMessage::NoteOn {
-                note,
-                velocity: 1.0,
-            });
-            render_once(&mut voices);
-            let output = voices.sequence_outputs()[0];
-            process_frames(&mut voices, 60);
-            if !overlapping {
-                voices.handle_control(ControlMessage::NoteOff { note });
-            }
-            output
-        })
-    }
-
-    /// A gated sequence of 0.2, 0.4, 0.6 and 0.8 with the arpeggiator on.
-    fn arpeggiated_gated_layer(mode: GatedSequencerMode, first: GatedStep) -> TestLayerEngine {
-        let mut patch = LayerPatch {
-            bpm: 120.0,
-            clock_divide: ClockDivision::Quarter,
-            ..LayerPatch::default()
-        };
-        patch.arp.enabled = true;
-        patch.sequence.sequencer_type = SequencerType::Gated;
-        patch.sequence.gated_mode = mode;
-        for (step, value) in [25, 50, 75, 100].into_iter().enumerate() {
-            patch.sequence.gated.tracks[0].steps[step] = GatedStep::Value(value);
-        }
-        patch.sequence.gated.tracks[0].steps[0] = first;
-        let mut voices = TestLayerEngine::new(100.0);
-        voices.apply_patch(&patch);
-        voices
-    }
-
-    fn press(voices: &mut TestLayerEngine, note: u8) {
-        voices.handle_control(ControlMessage::NoteOn {
-            note,
-            velocity: 1.0,
-        });
-    }
-
-    fn set_arp(voices: &mut TestLayerEngine, param: ArpParam, on: bool) {
-        voices.handle_control(ControlMessage::SetParam {
-            target: LayerTarget::Edit,
-            param: ParamId::Arp(param).into(),
-            value: f32::from(u8::from(on)),
-        });
-    }
-
-    #[test]
-    fn arpeggiator_disables_the_clocked_gated_modes() {
-        for mode in [
-            GatedSequencerMode::Normal,
-            GatedSequencerMode::NoReset,
-            GatedSequencerMode::NoGate,
-            GatedSequencerMode::NoGateNoReset,
-        ] {
-            let mut voices = arpeggiated_gated_layer(mode, GatedStep::Value(25));
-            press(&mut voices, 60);
-            press(&mut voices, 64);
-            for step in 0..4 {
-                render_once(&mut voices);
-                let note = [60, 64][step % 2];
-                assert!(find_gated_note(&voices, note).is_some(), "{mode:?}");
-                // The sequencer would close the gate half a step in.
-                process_frames(&mut voices, 40);
-                assert!(find_gated_note(&voices, note).is_some(), "{mode:?}");
-                assert_eq!(voices.sequence_outputs(), [0.0; 4], "{mode:?}");
-                assert_eq!(voices.gated_active_steps(), [None; 4], "{mode:?}");
-                process_frames(&mut voices, 9);
-            }
-        }
-    }
-
-    #[test]
-    fn arpeggiator_notes_advance_key_step_and_keys_do_not() {
-        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::KeyStep, GatedStep::Value(25));
-        press(&mut voices, 60);
-        press(&mut voices, 64);
-        press(&mut voices, 67);
-        for expected in [0.2, 0.4, 0.6, 0.8] {
-            render_once(&mut voices);
-            assert_eq!(voices.sequence_outputs()[0], expected);
-            process_frames(&mut voices, 49);
-        }
-    }
-
-    #[test]
-    fn key_step_follows_a_latched_arpeggio_after_the_keys() {
-        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::KeyStep, GatedStep::Value(25));
-        set_arp(&mut voices, ArpParam::Hold, true);
-        press(&mut voices, 60);
-        process_frames(&mut voices, 25);
-        voices.handle_control(ControlMessage::NoteOff { note: 60 });
-        assert_eq!(voices.gated_active_steps()[0], Some(0));
-        process_frames(&mut voices, 26);
-        assert_eq!(voices.sequence_outputs()[0], 0.4);
-        assert_eq!(voices.gated_active_steps()[0], Some(1));
-    }
-
-    #[test]
-    fn key_step_rest_silences_an_arpeggiator_note() {
-        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::KeyStep, GatedStep::Rest);
-        press(&mut voices, 60);
-        render_once(&mut voices);
-        assert!(find_gated_note(&voices, 60).is_none());
-        process_frames(&mut voices, 50);
-        assert!(find_gated_note(&voices, 60).is_some());
-    }
-
-    #[test]
-    fn switching_the_arpeggiator_hands_the_held_keys_to_the_sequencer_and_back() {
-        let mut voices = arpeggiated_gated_layer(GatedSequencerMode::Normal, GatedStep::Value(25));
-        press(&mut voices, 60);
-        process_frames(&mut voices, 60);
-        assert_eq!(voices.sequence_outputs()[0], 0.0);
-        set_arp(&mut voices, ArpParam::Enabled, false);
-        render_once(&mut voices);
-        assert_eq!(voices.sequence_outputs()[0], 0.2);
-        process_frames(&mut voices, 50);
-        assert_eq!(voices.sequence_outputs()[0], 0.4);
-        set_arp(&mut voices, ArpParam::Enabled, true);
-        assert_eq!(voices.sequence_outputs()[0], 0.0);
-    }
-
-    #[test]
-    fn live_gated_edits_reach_only_the_target_layer_runtime() {
-        let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
-        let mut patch = LayerPatch::default();
-        patch.sequence.sequencer_type = SequencerType::Gated;
-        patch.sequence.gated_mode = GatedSequencerMode::KeyStep;
-        patch.sequence.gated.tracks[0].steps[0] = GatedStep::Value(25);
-        voices.apply_patch(&patch);
-        voices.handle_control(ControlMessage::NoteOn {
-            note: 60,
-            velocity: 1.0,
-        });
-        render_once(&mut voices);
-        assert!((voices.sequence_outputs()[0] - 0.2).abs() < 1.0e-6);
-        voices.handle_control(SequencerMessage::SetSequence {
-            target: LayerTarget::Edit,
-            update: SequenceUpdate::GatedStep {
-                track: 0,
-                step: 1,
-                value: GatedStep::Value(75),
-            },
-        });
-        voices.handle_control(ControlMessage::NoteOn {
-            note: 62,
-            velocity: 1.0,
-        });
-        render_once(&mut voices);
-        assert!((voices.sequence_outputs()[0] - 0.6).abs() < 1.0e-6);
-    }
-
-    fn poly_patch(notes: &[u8]) -> LayerPatch {
-        let mut patch = LayerPatch::default();
-        patch.sequence.sequencer_type = SequencerType::Polyphonic;
-        patch.sequence.poly_length = 1;
-        patch.sequence.poly.steps[0].lanes.fill(PolyLaneStep {
-            note: PolyNote::Note(60),
-            velocity: PolyVelocity::Rest,
-        });
-        for (lane, note) in notes.iter().copied().take(6).enumerate() {
-            patch.sequence.poly.steps[0].lanes[lane] = PolyLaneStep {
-                note: PolyNote::Note(note),
-                velocity: PolyVelocity::Velocity(127),
-            };
-        }
-        patch
-    }
-
-    #[test]
-    fn poly_tie_keeps_the_actual_voice_gate_open_through_the_tie_step() {
-        let mut patch = poly_patch(&[60]);
-        patch.bpm = 120.0;
-        patch.clock_divide = ClockDivision::Quarter;
-        patch.sequence.poly_length = 3;
-        patch.sequence.poly.steps[1].lanes.fill(PolyLaneStep {
-            note: PolyNote::Note(60),
-            velocity: PolyVelocity::Rest,
-        });
-        patch.sequence.poly.steps[1].lanes[0] = PolyLaneStep {
-            note: PolyNote::Tie,
-            velocity: PolyVelocity::Velocity(127),
-        };
-        patch.sequence.poly.steps[2].lanes.fill(PolyLaneStep {
-            note: PolyNote::Note(60),
-            velocity: PolyVelocity::Rest,
-        });
-
-        let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
-        voices.apply_patch(&patch);
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: true,
-        });
-
-        render_once(&mut voices); // Note boundary.
-        assert!(find_gated_note(&voices, 60).is_some());
-        process_frames(&mut voices, 49);
-        assert!(find_gated_note(&voices, 60).is_some());
-
-        render_once(&mut voices); // Tie boundary.
-        assert!(find_gated_note(&voices, 60).is_some());
-        process_frames(&mut voices, 49);
-        assert!(find_gated_note(&voices, 60).is_some());
-
-        render_once(&mut voices); // Rest boundary.
-        assert!(find_gated_note(&voices, 60).is_none());
-    }
-
-    #[test]
-    fn stopping_poly_sequence_releases_only_sequence_owned_duplicate_pitch() {
-        let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
-        voices.apply_patch(&poly_patch(&[60]));
-        voices.handle_control(ControlMessage::NoteOn {
-            note: 60,
-            velocity: 1.0,
-        });
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: true,
-        });
+        run(&mut voices, TransportCommand::Start);
         render_once(&mut voices);
         assert_eq!(
             voices
@@ -1440,10 +1080,7 @@ mod tests {
                 .count(),
             2
         );
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: false,
-        });
+        run(&mut voices, TransportCommand::Stop);
         assert_eq!(
             voices
                 .active_notes()
@@ -1455,13 +1092,10 @@ mod tests {
     }
 
     #[test]
-    fn live_notes_do_not_transpose_a_running_poly_sequence() {
+    fn keys_do_not_transpose_a_pattern_by_default() {
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
-        voices.apply_patch(&poly_patch(&[60]));
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: true,
-        });
+        voices.apply_patch_with_pattern(&LayerPatch::default(), &chord(&[60]));
+        run(&mut voices, TransportCommand::Start);
         render_once(&mut voices);
         voices.handle_control(ControlMessage::NoteOn {
             note: 72,
@@ -1477,7 +1111,7 @@ mod tests {
                 .filter(|note| *note == 60)
                 .count(),
             1,
-            "the sequence must keep its recorded pitch"
+            "the pattern must keep its pitch"
         );
         assert_eq!(
             voices
@@ -1486,61 +1120,28 @@ mod tests {
                 .filter(|note| *note == 72)
                 .count(),
             1,
-            "the live note must play alongside the sequence"
+            "the live note must play alongside the pattern"
         );
     }
 
     #[test]
-    fn record_modifier_transposes_a_running_poly_sequence() {
-        let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(100.0);
-        voices.apply_patch(&poly_patch(&[60]));
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: true,
-        });
-        render_once(&mut voices);
-        voices.handle_control(SequencerMessage::SequencerRecord {
-            target: LayerTarget::Edit,
-            command: SequencerRecordCommand::Start,
-        });
-        voices.handle_control(ControlMessage::NoteOn {
-            note: 72,
-            velocity: 1.0,
-        });
-
-        process_frames(&mut voices, 50);
-
-        assert_eq!(
-            voices
-                .active_notes()
-                .iter()
-                .filter(|note| *note == 72)
-                .count(),
-            2,
-            "Record+key must transpose the sequence while also sounding the live note"
-        );
-        assert!(!voices.active_notes().contains(&60));
-    }
-
-    #[test]
-    fn unison_chord_memory_voices_each_sequencer_note() {
-        let mut patch = poly_patch(&[62]);
-        patch.unison_enabled = true;
-        patch.unison_mode = UnisonMode::Chord;
-        patch.unison_chord = ChordMemory::from_notes([60, 64, 67]);
+    fn unison_chord_memory_voices_each_note_of_a_pattern() {
+        let patch = LayerPatch {
+            unison_enabled: true,
+            unison_mode: UnisonMode::Chord,
+            unison_chord: ChordMemory::from_notes([60, 64, 67]),
+            ..LayerPatch::default()
+        };
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
-        voices.apply_patch(&patch);
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: true,
-        });
+        voices.apply_patch_with_pattern(&patch, &chord(&[62]));
+        run(&mut voices, TransportCommand::Start);
 
         render_once(&mut voices);
 
         let notes: heapless::Vec<u8, 16> = voices.active_notes().iter().collect();
         assert_eq!(notes.as_slice(), &[62, 66, 69]);
 
-        // A released key must hand the stack back to the sequence, not silence it.
+        // A released key must hand the stack back to the pattern, not silence it.
         voices.handle_control(ControlMessage::NoteOn {
             note: 50,
             velocity: 1.0,
@@ -1551,130 +1152,64 @@ mod tests {
             assert!(find_gated_note(&voices, note).is_some());
         }
 
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: false,
-        });
+        run(&mut voices, TransportCommand::Stop);
         for note in [62, 66, 69] {
             assert!(find_gated_note(&voices, note).is_none());
         }
     }
 
     #[test]
-    fn six_lane_chord_and_voice_stealing_leave_no_sequence_owned_notes() {
+    fn a_chord_of_a_pattern_that_steals_voices_leaves_no_note_behind() {
         for mut voices in [
             TestLayerEngine::<1>::new(48_000.0),
             TestLayerEngine::<1>::new(48_000.0),
         ] {
-            voices.apply_patch(&poly_patch(&[60, 61, 62, 63, 64, 65]));
-            voices.handle_control(SequencerMessage::SetSequencerRunning {
-                target: LayerTarget::Edit,
-                running: true,
-            });
+            let pattern = chord(&[60, 61, 62, 63, 64, 65]);
+            voices.apply_patch_with_pattern(&LayerPatch::default(), &pattern);
+            run(&mut voices, TransportCommand::Start);
             render_once(&mut voices);
             assert_eq!(voices.active_notes().len(), 6.min(VOICES_PER_BLOCK));
-            voices.handle_control(SequencerMessage::SetSequencerRunning {
-                target: LayerTarget::Edit,
-                running: false,
-            });
+            run(&mut voices, TransportCommand::Stop);
             assert!(voices.active_notes().is_empty());
         }
     }
 
     #[test]
-    fn sequence_stop_bypasses_sustain_and_arp_resumes_after_transport() {
-        let mut patch = poly_patch(&[67]);
+    fn a_stopped_pattern_ignores_the_pedal_and_the_arpeggiator_plays_again() {
+        let mut patch = LayerPatch::default();
         patch.arp.enabled = true;
         let mut voices = TestLayerEngine::<{ synth_core::VOICE_PACKS }>::new(48_000.0);
-        voices.apply_patch(&patch);
+        voices.apply_patch_with_pattern(&patch, &chord(&[67]));
         voices.handle_control(ControlMessage::NoteOn {
             note: 60,
             velocity: 1.0,
         });
         voices.handle_control(ControlMessage::SustainPedal { pressed: true });
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: true,
-        });
+        run(&mut voices, TransportCommand::Start);
         render_once(&mut voices);
         assert!(voices.active_notes().contains(&67));
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: false,
-        });
+        run(&mut voices, TransportCommand::Stop);
         assert!(!voices.active_notes().contains(&67));
         render_once(&mut voices);
         assert!(voices.active_notes().contains(&60));
     }
 
     #[test]
-    fn repeated_play_stop_and_patch_swaps_never_orphan_sequence_voices() {
+    fn repeated_play_stop_and_program_changes_leave_no_note_behind() {
         let mut voices = TestLayerEngine::<2>::new(48_000.0);
-        let mut first = poly_patch(&[60, 64, 67]);
-        let second = poly_patch(&[61, 65, 68]);
-        voices.apply_patch(&first);
+        let patterns = [chord(&[60, 64, 67]), chord(&[61, 65, 68])];
+        let patch = LayerPatch::default();
+        voices.apply_patch_with_pattern(&patch, &patterns[0]);
         for iteration in 0..256 {
-            voices.handle_control(SequencerMessage::SetSequencerRunning {
-                target: LayerTarget::Edit,
-                running: true,
-            });
+            run(&mut voices, TransportCommand::Start);
             render_once(&mut voices);
             if iteration % 3 == 0 {
-                first = if first.sequence.poly.steps[0].lanes[0].note == PolyNote::Note(60) {
-                    second.clone()
-                } else {
-                    poly_patch(&[60, 64, 67])
-                };
-                voices.apply_patch(&first);
+                voices.apply_patch_with_pattern(&patch, &patterns[iteration / 3 % 2]);
             }
-            voices.handle_control(SequencerMessage::SetSequencerRunning {
-                target: LayerTarget::Edit,
-                running: false,
-            });
+            run(&mut voices, TransportCommand::Stop);
             process_frames(&mut voices, 8);
             assert!(voices.active_notes().is_empty(), "iteration {iteration}");
         }
-    }
-
-    #[test]
-    fn live_type_changes_restore_and_resuspend_arp_without_stuck_notes() {
-        let mut patch = poly_patch(&[67]);
-        patch.arp.enabled = true;
-        let mut voices = TestLayerEngine::<2>::new(100.0);
-        voices.apply_patch(&patch);
-        voices.handle_control(ControlMessage::NoteOn {
-            note: 60,
-            velocity: 1.0,
-        });
-        voices.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Edit,
-            running: true,
-        });
-        render_once(&mut voices);
-        assert!(voices.poly_sequencer_active());
-        voices.handle_control(SequencerMessage::SetSequence {
-            target: LayerTarget::Edit,
-            update: SequenceUpdate::Type(SequencerType::Gated),
-        });
-        assert!(!voices.poly_sequencer_active());
-        render_once(&mut voices);
-        assert!(voices.active_notes().contains(&60));
-        assert!(!voices.active_notes().contains(&67));
-
-        voices.handle_control(SequencerMessage::SetSequence {
-            target: LayerTarget::Edit,
-            update: SequenceUpdate::Type(SequencerType::Polyphonic),
-        });
-        assert!(!voices.poly_sequencer_active());
-        voices.handle_control(SequencerMessage::SetSequencerTransport {
-            target: LayerTarget::Edit,
-            command: SequencerTransportCommand::Start,
-        });
-        assert!(voices.poly_sequencer_active());
-        process_frames(&mut voices, 60);
-        assert!(voices.active_notes().contains(&67));
-        voices.handle_control(ControlMessage::AllNotesOff);
-        assert!(voices.active_notes().is_empty());
     }
 
     fn configure_glide<const PACKS: usize>(voices: &mut TestLayerEngine<PACKS>, mode: GlideMode) {
@@ -1718,7 +1253,7 @@ mod tests {
         }
         let mut ctx = synth_core::create_render_context!();
         for _ in 0..512 {
-            layer.next(&mut pool, &mut ctx);
+            layer.next(&mut pool, || None, &mut ctx);
         }
 
         assert_eq!(pool.blocks()[0].active_lane_count(), 0);

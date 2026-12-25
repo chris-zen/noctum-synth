@@ -2,7 +2,7 @@ use eframe::egui;
 
 use synth_core::dsp::FilterType;
 use synth_desktop_core::computer_keyboard::ComputerKeyboard;
-use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, Patch, VoiceParam};
+use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, Program, VoiceParam};
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
@@ -27,7 +27,7 @@ use crate::{
             patches::{command_row, patch_control_bar},
             state::ParamsState,
         },
-        sequencer_view::SequencerViewState,
+        pattern_view::PatternView,
         widgets::param_knob_f32,
     },
 };
@@ -42,11 +42,11 @@ const ARP_EFFECTS_MISC_MIN_WIDTH: f32 = 2.0 * ARP_PANEL_WIDTH + MISC_PANEL_WIDTH
 pub fn show(
     ui: &mut egui::Ui,
     state: &mut ParamsState,
-    patch: &mut Patch,
+    patch: &mut Program,
     edit_layer: &mut LayerId,
     playback_status: LayerPlaybackStatus,
     sequencer_playback: [SequencerPlaybackStatus; 2],
-    sequencer_state: &mut SequencerViewState,
+    pattern_view: &mut PatternView,
     engine: &SynthEngineControl,
     analysis_open: &mut bool,
     patch_mgr: &mut PatchManager,
@@ -81,7 +81,7 @@ pub fn show(
 
     crate::ui::sequencer_view::sequencer_control_bar(
         ui,
-        sequencer_state,
+        pattern_view,
         patch,
         *edit_layer,
         engine,

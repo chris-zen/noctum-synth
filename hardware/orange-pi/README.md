@@ -436,8 +436,9 @@ image's defaults. The MIDI choices apply even when the panel does not start.
 
 The Mini stores the Rev2's 8 banks of 128 programs, one file each, in
 `/data/programs` (`NOCTUM_PROGRAMS` changes it). A slot with no file is the init
-patch. Files are written through a temporary one, so a cut of power leaves the
-old program or the new one.
+patch. A file is a patch file (JSON) as the desktop app saves, for example
+`0-004.json` for the fifth program of the first bank. Files are written through a
+temporary one, so a cut of power leaves the old program or the new one.
 
 In the Patches view:
 
@@ -464,7 +465,7 @@ A program edit buffer plays but is not a stored program.
 
 The Mini continues where it was left. A moment after each change (never more
 than once in two seconds) the patch that plays, edits included, is kept as
-`edit.patch` in the programs directory, with `last` naming the program it came
+`edit.json` in the programs directory, with `last` naming the program it came
 from and whether it was edited. A start loads them again, and the Patches view
 marks the program as it did. The bank filter of the Patches view is kept in
 `/data/config/noctum-settings`. The view, the sequencer state and held notes are

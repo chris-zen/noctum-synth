@@ -10,11 +10,11 @@
 //!
 //! ```ignore
 //! let torture = Torture::for_build();
-//! engine.apply_patch_owned(torture.patch());
+//! engine.apply_patch_with_patterns(torture.patch(), patterns());
 //! torture.setup(|message| engine.handle_control(message));
 //! for period in 0.. {
 //!     if period != 0 && period % Torture::REAPPLY_PERIODS == 0 {
-//!         engine.apply_patch_owned(torture.patch());
+//!         engine.apply_patch_with_patterns(torture.patch(), patterns());
 //!     }
 //!     torture.motion(period, |message| engine.handle_control(message));
 //!     engine.process_interleaved(&mut buffer, 2);
@@ -30,17 +30,22 @@ use synth_core::{
     ClockDivision,
     arp::ArpMode,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType, LfoWaveform, Waveform},
+    sequencer::{
+        NoteStep, ParamSettings, ParamStep, ParamTarget, PatternEdit, PatternLoop, Percent,
+        RowSettings, pattern::MAX_REPEATS,
+    },
 };
 
 use crate::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParams, EffectType, EnvId,
     EnvParam, FilterParam, GlobalParam, LayerId, LayerMode, LayerPatch, LayerSequence, LayerTarget,
     LfoParam, LfoParams, LfoSlot, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId,
-    Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Message, ReverbAlgorithm, SequencerMessage,
-    SequencerType, SourceEngineKind, VoiceParam,
+    Patch, PolyLaneStep, PolyNote, PolyVelocity, ProgramPatterns, ReverbAlgorithm, SequencerType,
+    SourceEngineKind, TransportCommand, VoiceParam,
+    sequencer::convert::write_patterns,
     sequencer::model::{
         GATED_STEP_COUNT, GatedDestination, GatedSequencerMode, GatedStep, POLY_LANE_COUNT,
-        SequencerTransportCommand,
+        POLY_STEP_COUNT,
     },
 };
 
@@ -103,6 +108,10 @@ pub struct Torture {
     pub arpeggiator: bool,
 }
 
+/// Notes of the six rows of [`fill_test_patterns`], for layer A and layer B.
+const PATTERN_NOTES: [[u8; POLY_LANE_COUNT]; 2] =
+    [[36, 48, 55, 60, 64, 67], [40, 52, 59, 72, 76, 79]];
+
 const STACK_NOTES: [u8; 8] = [40, 47, 52, 57, 64, 69, 76, 81];
 const NORMAL_NOTES: [u8; 16] = [
     36, 43, 48, 52, 55, 59, 60, 64, 67, 71, 72, 76, 79, 83, 84, 88,
@@ -111,6 +120,100 @@ const SPLIT_NOTES: [u8; 16] = [
     36, 40, 43, 47, 50, 53, 55, 58, 60, 64, 67, 71, 72, 76, 79, 84,
 ];
 const SPLIT_POINT: u8 = 60;
+
+/// What the steps of [`fill_test_patterns`] do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestSteps {
+    /// The rows run without a note, which leaves the cost of the sequencer.
+    Silent,
+    /// Every step plays a note.
+    Notes,
+    /// Every step plays its note as often as it can, and slides into it.
+    Repeats,
+    /// Parameter rows, whose values glide all the time.
+    Glides,
+}
+
+impl TestSteps {
+    /// Whether the steps play notes. Without any, held notes make the sound.
+    pub fn play_notes(self) -> bool {
+        matches!(self, Self::Notes | Self::Repeats)
+    }
+}
+
+/// What the parameter rows of [`TestSteps::Glides`] move: a parameter of every
+/// kind that takes work when it changes.
+const GLIDE_DESTINATIONS: [ModDestination; PATTERN_NOTES[0].len()] = [
+    ModDestination::OscAllFrequency,
+    ModDestination::FilterCutoff,
+    ModDestination::FilterResonance,
+    ModDestination::OscAllShapeMod,
+    ModDestination::LfoAllFrequency,
+    ModDestination::EnvAllAmount,
+];
+
+/// Fills both layers' patterns with as much as a polyphonic sequence of the
+/// Rev2 holds: six rows of 64 steps.
+pub fn fill_test_patterns(patterns: &mut ProgramPatterns, steps: TestSteps) {
+    for (layer, notes) in [LayerId::A, LayerId::B].into_iter().zip(PATTERN_NOTES) {
+        let pattern = patterns.layer_mut(layer).selected_mut();
+        pattern.rows.clear();
+        for (row, note) in notes.into_iter().enumerate() {
+            let settings = if steps == TestSteps::Glides {
+                RowSettings::for_param(ParamSettings {
+                    target: ParamTarget::Destination(GLIDE_DESTINATIONS[row].into()),
+                    amount: Percent::from_percent(40.0),
+                    glide: Percent::from_percent(40.0),
+                })
+            } else {
+                RowSettings::for_note(note)
+            };
+            pattern.apply(PatternEdit::InsertRow {
+                row: row as u8,
+                settings: RowSettings {
+                    step_count: POLY_STEP_COUNT as u8,
+                    ..settings
+                },
+            });
+            for step in 0..POLY_STEP_COUNT {
+                if steps == TestSteps::Glides {
+                    pattern.apply(PatternEdit::SetParamStep {
+                        row: row as u8,
+                        step: step as u8,
+                        value: ParamStep {
+                            on: true,
+                            glide: true,
+                            value: Percent::from_percent(
+                                ((step * 37 + row * 23) % 201) as f32 - 100.0,
+                            ),
+                            ..ParamStep::default()
+                        },
+                    });
+                    continue;
+                }
+                pattern.apply(PatternEdit::SetNoteStep {
+                    row: row as u8,
+                    step: step as u8,
+                    value: NoteStep {
+                        on: steps.play_notes(),
+                        slide: steps == TestSteps::Repeats,
+                        repeats: if steps == TestSteps::Repeats {
+                            MAX_REPEATS
+                        } else {
+                            1
+                        },
+                        velocity: 40 + (step + 11 * row) as u8 % 88,
+                        ..NoteStep::default()
+                    },
+                });
+            }
+        }
+        pattern.apply(PatternEdit::SetLoop(PatternLoop {
+            restart_rows: false,
+            ..PatternLoop::default()
+        }));
+    }
+}
 
 impl Torture {
     /// Patch re-applications per run, in periods: a patch apply every few
@@ -168,20 +271,10 @@ impl Torture {
         }
     }
 
-    /// The patch. Apply it first, then call [`Self::setup`].
+    /// The patch. Apply it first with the patterns of [`Self::write_patterns`],
+    /// then call [`Self::setup`].
     pub fn patch(&self) -> Patch {
-        // Held keys only sound where there is no polyphonic sequencer, so the
-        // layers split the work: one plays held notes under the gated
-        // sequencer, the other plays the polyphonic sequencer. A single layer
-        // (Normal) plays the held notes, since sixteen voices are the worst case.
-        let held = Role::GatedHeld {
-            arp: self.arpeggiator,
-        };
-        let roles = match self.mode {
-            TortureMode::Stack => [Role::PolySequencer, held],
-            TortureMode::Normal => [held, Role::PolySequencer],
-            TortureMode::Split => [held, Role::PolySequencer],
-        };
+        let roles = self.roles();
         let mut patch = Patch {
             layer_a: torture_layer(roles[0], self.effects[0]),
             layer_b: torture_layer(roles[1], self.effects[1]),
@@ -196,10 +289,21 @@ impl Torture {
         patch
     }
 
+    /// Fills `patterns` with those that go with [`Self::patch`].
+    pub fn write_patterns(&self, patterns: &mut ProgramPatterns) {
+        for (layer, role) in [LayerId::A, LayerId::B].into_iter().zip(self.roles()) {
+            write_patterns(
+                &role.sequence(),
+                role.clock_divide(),
+                patterns.layer_mut(layer),
+            );
+        }
+    }
+
     /// The device-wide choices, the sequencer transport and the held notes.
     /// Send after the patch has been applied and the topology change has had
     /// a few periods to finish.
-    pub fn setup(&self, mut send: impl FnMut(Rev2Message)) {
+    pub fn setup(&self, mut send: impl FnMut(ControlMessage)) {
         send(GlobalParam::FilterType(self.filter).into());
         send(GlobalParam::FilterOversampling(self.oversampling).into());
         send(GlobalParam::ReverbAlgorithm(self.reverb).into());
@@ -210,22 +314,16 @@ impl Torture {
             send(GlobalParam::BlepMethod(method).into());
         }
         for layer in [LayerId::A, LayerId::B] {
-            send(
-                SequencerMessage::SetSequencerTransport {
-                    target: LayerTarget::Explicit(layer.into()),
-                    command: SequencerTransportCommand::Start,
-                }
-                .into(),
-            );
+            send(ControlMessage::RunSequencer {
+                target: LayerTarget::Explicit(layer.into()),
+                command: TransportCommand::Start,
+            });
         }
         for (index, note) in self.notes().iter().enumerate() {
-            send(
-                ControlMessage::NoteOn {
-                    note: *note,
-                    velocity: 0.6 + 0.05 * (index % 8) as f32,
-                }
-                .into(),
-            );
+            send(ControlMessage::NoteOn {
+                note: *note,
+                velocity: 0.6 + 0.05 * (index % 8) as f32,
+            });
         }
     }
 
@@ -275,6 +373,20 @@ impl Torture {
             });
         }
     }
+
+    /// What layer A and layer B do.
+    fn roles(&self) -> [Role; 2] {
+        // The layers split the work: one plays held notes under a gate row, the
+        // other plays notes by itself. A single layer (Normal) plays the held
+        // notes, since sixteen voices are the worst case.
+        let held = Role::GatedHeld {
+            arp: self.arpeggiator,
+        };
+        match self.mode {
+            TortureMode::Stack => [Role::Notes, held],
+            TortureMode::Normal | TortureMode::Split => [held, Role::Notes],
+        }
+    }
 }
 
 /// A triangle from 0 to 1 and back, `length` periods long. Integer-only so the
@@ -291,12 +403,29 @@ fn triangle(step: u32, length: u32) -> f32 {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
-    /// The polyphonic sequencer plays chords by itself, with a release long
-    /// enough that the voices pile up and are stolen. Held keys do not sound.
-    PolySequencer,
-    /// The gated sequencer with slew and envelope gating over the held notes,
-    /// with the arpeggiator on top if asked (it plays one note at a time).
+    /// The pattern plays chords by itself, with a release long enough that the
+    /// voices pile up and are stolen.
+    Notes,
+    /// The pattern moves parameters, with glides, and gates the held notes, with
+    /// the arpeggiator on top if asked (it plays one note at a time).
     GatedHeld { arp: bool },
+}
+
+impl Role {
+    /// Dense events stress the sample-exact event path.
+    fn clock_divide(self) -> ClockDivision {
+        match self {
+            Self::Notes => ClockDivision::ThirtySecond,
+            Self::GatedHeld { .. } => ClockDivision::Sixteenth,
+        }
+    }
+
+    fn sequence(self) -> LayerSequence {
+        match self {
+            Self::Notes => poly_sequence(),
+            Self::GatedHeld { arp } => gated_sequence(arp),
+        }
+    }
 }
 
 fn top(patch: &mut LayerPatch, id: ParamId) {
@@ -310,7 +439,7 @@ fn fraction(patch: &mut LayerPatch, id: ParamId, fraction: f32) {
 
 fn torture_layer(role: Role, effect: EffectType) -> LayerPatch {
     let mut patch = LayerPatch::default();
-    let a = role == Role::PolySequencer;
+    let a = role == Role::Notes;
     let arp = matches!(role, Role::GatedHeld { arp: true });
 
     // Oscillators: both on, hard sync, sub, noise, slop, glide, detune.
@@ -434,21 +563,13 @@ fn torture_layer(role: Role, effect: EffectType) -> LayerPatch {
         param2: 0.6,
     };
 
-    // Sequencers. Dense events stress the sample-exact event path.
     patch.bpm = 300.0;
+    patch.clock_divide = role.clock_divide();
     patch.program_volume = 1.0;
     if a {
-        patch.clock_divide = ClockDivision::ThirtySecond;
-        patch.sequence = poly_sequence();
         // Long releases: the voices of earlier steps are still sounding.
         fraction(&mut patch, ParamId::Env(EnvId::Amp, EnvParam::Release), 0.4);
     } else {
-        patch.clock_divide = ClockDivision::Sixteenth;
-        patch.sequence = gated_sequence();
-        if arp {
-            // The arpeggiator disables the modes that follow the clock.
-            patch.sequence.gated_mode = GatedSequencerMode::KeyStep;
-        }
         patch.arp.enabled = arp;
         patch.arp.mode = ArpMode::UpDown;
         patch.arp.range = 3;
@@ -476,12 +597,17 @@ fn poly_sequence() -> LayerSequence {
     sequence
 }
 
-fn gated_sequence() -> LayerSequence {
+fn gated_sequence(arp: bool) -> LayerSequence {
     let mut sequence = LayerSequence {
         sequencer_type: SequencerType::Gated,
-        // `motion` retriggers a note all the time, which must not hold the
-        // sequence at its first steps.
-        gated_mode: GatedSequencerMode::NoReset,
+        gated_mode: if arp {
+            // The arpeggiator stops the modes that follow the clock.
+            GatedSequencerMode::KeyStep
+        } else {
+            // `motion` plays a note again all the time, which must not hold the
+            // sequence at its first steps.
+            GatedSequencerMode::NoReset
+        },
         gated_length: GATED_STEP_COUNT as u8,
         ..LayerSequence::default()
     };

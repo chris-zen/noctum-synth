@@ -9,8 +9,8 @@ use std::path::PathBuf;
 use synth_core::VOICE_PACKS;
 use synth_parallel::ParallelEngine;
 use synth_prophet::rev2::{
-    ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, SequencerMessage,
-    SynthEngineWithMemory,
+    ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Program, ProgramPatterns,
+    SynthEngineWithMemory, TransportCommand,
 };
 
 use synth_desktop_core::mcp::analysis::Rendered;
@@ -26,7 +26,7 @@ const RENDER_STACK_BYTES: usize = 32 * 1024 * 1024;
 /// WAV captures kept on disk; older ones are deleted.
 const KEPT_CAPTURES: usize = 20;
 
-type RenderEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2>;
+type RenderEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
 
 /// A note to play during a render.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,13 +78,14 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
     engine.set_source_engine(snapshot.source_engine);
     engine.set_blep_method(snapshot.blep_method);
     engine.set_measured_bank(snapshot.measured_bank);
-    engine.apply_patch(&snapshot.patch);
+    let Program { patch, patterns } = snapshot.patch.clone();
+    engine.apply_patch_with_patterns(patch, Box::new(patterns));
     engine.handle_control(ControlMessage::SetEditLayer(snapshot.edit_layer.into()));
     if request.run_sequencer {
         for layer in audible_layers(snapshot.patch.mode, snapshot.edit_layer) {
-            engine.handle_control(SequencerMessage::SetSequencerRunning {
+            engine.handle_control(ControlMessage::RunSequencer {
                 target: LayerTarget::Explicit(layer.into()),
-                running: true,
+                command: TransportCommand::Start,
             });
         }
     }
@@ -238,7 +239,7 @@ mod tests {
         dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     };
     use synth_prophet::rev2::{
-        EnvId, EnvParam, LayerId, ParamId, Patch, Rev2Param, ReverbAlgorithm, SourceEngineKind,
+        EnvId, EnvParam, LayerId, ParamId, Program, Rev2Param, ReverbAlgorithm, SourceEngineKind,
         VoiceParam, stress::Torture,
     };
 
@@ -317,7 +318,7 @@ mod tests {
             run_on_big_stack(move || {
                 let torture = Torture::for_build();
                 let mut snapshot = snapshot();
-                snapshot.patch = torture.patch();
+                snapshot.patch = torture.patch().into();
                 snapshot.filter_type = torture.filter;
                 snapshot.reverb_algorithm = torture.reverb;
                 snapshot.render_threads = RenderThreads::fixed(threads);
@@ -375,7 +376,7 @@ mod tests {
     fn snapshot() -> RenderSnapshot {
         RenderSnapshot {
             reverb_algorithm: ReverbAlgorithm::default(),
-            patch: Patch::default(),
+            patch: Program::default(),
             name: "test".into(),
             edit_layer: LayerId::A,
             filter_type: FilterType::default(),

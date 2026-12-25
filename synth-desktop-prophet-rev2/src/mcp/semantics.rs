@@ -15,15 +15,18 @@ use synth_desktop_core::mcp::notes::note_name;
 use synth_prophet::rev2::{
     EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedSequencerMode, LayerParam,
     LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot, ParamId,
-    Rev2Param, SequencerParam,
+    Rev2Param,
     sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
     units::{LFO_OSC_FREQ_SEMITONES_AT_FULL, MATRIX_OSC_FREQ_SEMITONES_AT_FULL},
 };
 
-use crate::mcp::params::display_value;
+use crate::mcp::{
+    params::display_value,
+    sequence::{GATED_MODES, gated_mode_name},
+};
 
 /// Bumped when a rule below changes meaning, so clients can tell.
-pub const SEMANTICS_VERSION: u32 = 5;
+pub const SEMANTICS_VERSION: u32 = 6;
 /// Long-form reference served as `synth://guide/semantics`.
 pub const SEMANTICS_GUIDE: &str = include_str!("semantics_guide.md");
 pub const SEMANTICS_URI: &str = "synth://guide/semantics";
@@ -110,15 +113,11 @@ fn notes_and_layers() -> Value {
         "middle_c": {
             "midi": 60,
             "mcp_name": note_name(60),
-            "sequencer_grid_name": "C5",
         },
         "mcp_note_range": format!("{} to {} (MIDI 0-127)", note_name(0), note_name(127)),
-        "names": "MCP, the split point, the play controls, the analysis views and the cutoff \
+        "names": "MCP, the split point, the play controls, the pattern editor, the analysis views and the cutoff \
             note all call MIDI 60 C3. A name written in the common C4 = 60 convention lands one \
             octave high, so pass MIDI numbers when unsure; replies include them.",
-        "sequencer_grid": "Only the app's sequencer grid counts octaves from C0 = MIDI 0, like \
-            the Rev2 sequencer, so it shows MIDI 60 as C5. Still call middle C C3 when talking \
-            to the user.",
         "osc_frequency": "osc1_frequency/osc2_frequency (0-120, shown C0-C10 on the knob) is a \
             panel index, not a MIDI note name: 24 plays the key's own pitch.",
         "source": "These names follow the Rev2 manual text; none was checked against a Rev2 \
@@ -198,8 +197,9 @@ fn source_signal(source: ModSource) -> (&'static str, &'static str) {
     match source {
         ModSource::Off => ("0", "No signal."),
         ModSource::Seq1 | ModSource::Seq2 | ModSource::Seq3 | ModSource::Seq4 => (
-            "0..1",
-            "Gated sequencer track value / 125; zero unless the gated sequencer is selected.",
+            "0..1 from gated tracks, -1..1 from other parameter rows",
+            "Value of the first four parameter rows of the selected pattern: a gated track's \
+             value / 125. Zero without such a row.",
         ),
         ModSource::Lfo1 | ModSource::Lfo2 | ModSource::Lfo3 | ModSource::Lfo4 => (
             "-1..1 or 0..1 by waveform",
@@ -567,6 +567,15 @@ fn effect_controls(effect: EffectType) -> (&'static str, &'static str, &'static 
 
 fn sequencers() -> Value {
     json!({
+        "patterns": {
+            "about": "A layer plays patterns, drawn in the app or written with these tools. The \
+                tools write the two kinds that a Prophet Rev2 has. Each goes into a pattern of \
+                its own, and the selected pattern plays.",
+            "other_patterns": "A pattern that uses more than a Rev2 has still plays. get_sequence \
+                says so under not_shown, and no tool replaces it.",
+            "rate": "Steps take the layer's clock_divide when they are written. Changing it later \
+                changes only the arpeggiator: write the sequence again for another rate.",
+        },
         "polyphonic": {
             "size": format!("1-{POLY_STEP_COUNT} steps of up to {POLY_LANE_COUNT} notes."),
             "gate": "Each note sounds for half a step, unless the next step is a tie.",
@@ -574,10 +583,10 @@ fn sequencers() -> Value {
             "rest": "{} (no notes, no tie) is a rest. get_sequence shows it as \
                 {\"rest\": true}, but set_sequence has no rest field: write {}.",
             "chords": "Several notes in one step play together.",
-            "pitch": "Pitches are relative to key 60: the transport and a held C3 (MIDI 60) play \
-                them as written, other keys transpose.",
-            "replace": "set_sequence replaces the whole polyphonic sequence and selects the \
-                polyphonic sequencer.",
+            "start": "The transport starts it and plays the notes as written. Keys sound on top and \
+                do not transpose it.",
+            "replace": "set_sequence replaces the whole polyphonic sequence and selects its \
+                pattern.",
             "glide": "Sequencer notes never glide. glide_enabled affects played keys and \
                 arpeggios only.",
             "unison": "With unison_enabled a step plays as one stacked voice: key_mode picks \
@@ -608,13 +617,13 @@ fn sequencers() -> Value {
                 step per key press instead of following the clock.",
             "arpeggiator": "While the arpeggiator is on, only Key Step runs, one step per \
                 arpeggiator note. The other modes are disabled.",
-            "replace": "set_gated_sequence replaces only the tracks it lists and selects the \
-                gated sequencer.",
-            "modes": (0..ParamId::Sequencer(SequencerParam::GatedMode).spec().choice_count())
-                .map(|index| {
-                    let mode = GatedSequencerMode::from_index(index);
+            "replace": "set_gated_sequence replaces only the tracks it lists and selects \
+                their pattern.",
+            "modes": GATED_MODES
+                .into_iter()
+                .map(|mode| {
                     json!({
-                        "name": ParamId::Sequencer(SequencerParam::GatedMode).spec().choice_label(index),
+                        "name": gated_mode_name(mode),
                         "restarts_on_each_key": mode.resets_on_key(),
                         "gates_envelopes": mode.gates_envelopes(),
                         "steps_per_key_press": mode == GatedSequencerMode::KeyStep,
@@ -697,11 +706,10 @@ mod tests {
     }
 
     #[test]
-    fn middle_c_is_c3_and_c5_only_in_the_sequencer_grid() {
+    fn middle_c_is_c3() {
         let middle_c = &semantics()["notes_and_layers"]["middle_c"];
         assert_eq!(middle_c["midi"], 60);
         assert_eq!(middle_c["mcp_name"], "C3");
-        assert_eq!(middle_c["sequencer_grid_name"], "C5");
     }
 
     #[test]

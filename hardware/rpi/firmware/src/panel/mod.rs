@@ -30,6 +30,7 @@ use synth_prophet_rev2_panel::ui::nav::{Input, Instrument};
 use crate::{
 	devices::gpio::InputLines,
 	panel::display::{Companion, Links, Screen},
+	programs::PROGRAM_STACK_BYTES,
 	screen::{DEFAULT_BGR, DEFAULT_ROTATION, DEFAULT_SPI, DEFAULT_SPI_HZ, ili9341::Rotation},
 };
 
@@ -141,6 +142,7 @@ pub fn spawn(
 	let remote = sender.clone();
 	thread::Builder::new()
 		.name("noctum-panel-screen".into())
+		.stack_size(PROGRAM_STACK_BYTES)
 		.spawn(move || {
 			// Kept so that a panel without encoders still refreshes.
 			let _sender = sender;

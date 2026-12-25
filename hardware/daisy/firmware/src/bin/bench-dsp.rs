@@ -22,14 +22,14 @@ use synth_core::{
     profiling::PROFILING_ENABLED,
     rate_adapter::RateAdapter,
 };
-#[cfg(feature = "layers-2")]
-use synth_prophet::rev2::LayerMode;
 use synth_prophet::rev2::{
     AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectModulation, EffectParam,
-    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, LayerParam,
-    LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
-    ModulationParam, OscParam, OscSlot, ParamId, Patch, Rev2Param, ReverbAlgorithm,
-    SynthEngineWithMemory, VoiceParam,
+    EffectParams, EffectType, EffectsState, EnvId, EnvParam, FilterParam, GlideMode, LayerId,
+    LayerMode, LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot, ModDestination,
+    ModMatrixSlot, ModRoute, ModSource, ModulationParam, OscParam, OscSlot, ParamId, Patch,
+    ProgramPatterns, Rev2Param, ReverbAlgorithm, SynthEngineWithMemory, TransportCommand,
+    VoiceParam,
+    stress::{TestSteps, fill_test_patterns},
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
@@ -390,6 +390,15 @@ fn main() -> ! {
             configure_four_notes(engine);
         });
     }
+    for (name, patterns) in [
+        ("pattern-none-held-notes", None),
+        ("pattern-silent-held-notes", Some(TestSteps::Silent)),
+        ("pattern-6x64-playing", Some(TestSteps::Notes)),
+        ("pattern-6x64-repeats", Some(TestSteps::Repeats)),
+        ("pattern-6x64-glides", Some(TestSteps::Glides)),
+    ] {
+        run_pattern_scenario(&mut sdram, name, patterns);
+    }
     // Its frame does not fit DTCM with two layer engines.
     #[cfg(not(feature = "layers-2"))]
     measure_bursts(&mut sdram);
@@ -615,6 +624,49 @@ fn run_scenario(sdram: &mut Sdram, name: &str, configure: impl FnOnce(&mut Hardw
     configure_benchmark_defaults(&mut engine);
     configure(&mut engine);
     benchmark_case(&mut engine, name);
+}
+
+/// Six rows of 64 steps on every layer. `None` has no pattern. A silent one
+/// shows its cost on held notes.
+#[inline(never)]
+fn run_pattern_scenario(sdram: &mut Sdram, name: &str, steps: Option<TestSteps>) {
+    let patterns = steps.map(|steps| {
+        let slot = sdram.allocate().expect("SDRAM pattern allocation failed");
+        let patterns = ProgramPatterns::init_in_place(slot);
+        fill_test_patterns(patterns, steps);
+        patterns
+    });
+    run_scenario(sdram, name, |engine| {
+        let mut patch = Patch {
+            mode: if noctum_micro::model::LAYERS == 2 {
+                LayerMode::Stack
+            } else {
+                LayerMode::Normal
+            },
+            layer_a: u1_001_patch(),
+            layer_b: u1_001_patch(),
+            ..Patch::default()
+        };
+        for layer in [&mut patch.layer_a, &mut patch.layer_b] {
+            // A step every 60 ms, so that the measured blocks have several.
+            layer.bpm = 250.0;
+        }
+        match patterns {
+            Some(patterns) => engine.apply_patch_with_patterns(patch, patterns),
+            None => engine.apply_patch_owned(patch),
+        }
+        if !steps.is_some_and(TestSteps::play_notes) {
+            configure_four_notes(engine);
+        }
+        if steps.is_some() {
+            for layer in [LayerId::A, LayerId::B] {
+                engine.handle_control(ControlMessage::RunSequencer {
+                    target: LayerTarget::Explicit(layer.into()),
+                    command: TransportCommand::Start,
+                });
+            }
+        }
+    });
 }
 
 fn configure_benchmark_defaults(engine: &mut HardwareSynth) {

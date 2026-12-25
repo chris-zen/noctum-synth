@@ -53,6 +53,9 @@ engine-analog-fast = ["synth-prophet/engine-analog-fast"]
 # The front panel: the 320x240 screen and its five encoders. It adds about
 # 90 KB to an image that must fit in the 480 KB boot window.
 screen = ["dep:embedded-hal-async", "dep:embedded-hal-bus", "dep:lcd-async"]
+# Plays a full-size sequencer pattern on both layers, and changes the program
+# every ten seconds, to check stack and speed on the board.
+test-pattern = []
 usb-audio-test-tone = []
 usb-audio-raw-test = []
 bench-factory-banks = ["dep:tools-micro"]

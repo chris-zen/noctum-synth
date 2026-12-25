@@ -4,16 +4,14 @@ use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use heapless::Deque;
 
-use synth_prophet::rev2::{
-    ControlMessage, LayerTarget, Rev2Message, SequenceUpdate, SequencerMessage,
-};
+use synth_prophet::rev2::{ControlMessage, LayerTarget, is_layer_setup};
 
 // Keep this small so the bounded in-place scan spends negligible time in its
 // critical section even under an NRPN flood.
 pub const CONTROL_QUEUE_CAPACITY: usize = 32;
 
 pub struct ControlQueue {
-    queue: Mutex<CriticalSectionRawMutex, RefCell<Deque<Rev2Message, CONTROL_QUEUE_CAPACITY>>>,
+    queue: Mutex<CriticalSectionRawMutex, RefCell<Deque<ControlMessage, CONTROL_QUEUE_CAPACITY>>>,
 }
 
 impl ControlQueue {
@@ -27,8 +25,8 @@ impl ControlQueue {
     /// parameter or modulation-route field when possible.
     pub fn try_send(
         &self,
-        command: impl Into<Rev2Message>,
-    ) -> Result<(), embassy_sync::channel::TrySendError<Rev2Message>> {
+        command: impl Into<ControlMessage>,
+    ) -> Result<(), embassy_sync::channel::TrySendError<ControlMessage>> {
         let command = command.into();
         self.queue.lock(|queue| {
             let mut queue = queue.borrow_mut();
@@ -41,7 +39,7 @@ impl ControlQueue {
                 *existing = command;
                 return Ok(());
             }
-            if queue.is_full() && command.is_layer_setup() {
+            if queue.is_full() && is_layer_setup(&command) {
                 evict_oldest_parameter(&mut queue);
             }
             queue
@@ -50,7 +48,7 @@ impl ControlQueue {
         })
     }
 
-    pub fn try_receive(&self) -> Result<Rev2Message, embassy_sync::channel::TryReceiveError> {
+    pub fn try_receive(&self) -> Result<ControlMessage, embassy_sync::channel::TryReceiveError> {
         self.queue.lock(|queue| {
             queue
                 .borrow_mut()
@@ -65,39 +63,32 @@ impl ControlQueue {
     }
 }
 
-fn uses_edit_target(command: &Rev2Message) -> bool {
+fn uses_edit_target(command: &ControlMessage) -> bool {
     command.target() == Some(LayerTarget::Edit)
 }
 
 fn replacement_preserves_edit_order(
-    queue: &Deque<Rev2Message, CONTROL_QUEUE_CAPACITY>,
+    queue: &Deque<ControlMessage, CONTROL_QUEUE_CAPACITY>,
     existing_index: usize,
-    incoming: &Rev2Message,
+    incoming: &ControlMessage,
 ) -> bool {
     let later = queue.iter().skip(existing_index + 1);
     // A field must not move ahead of a write of its whole route, which would
     // then undo it.
-    if let Rev2Message::Control(
-        ControlMessage::SetModulationSource { slot, .. }
-        | ControlMessage::SetModulationDestination { slot, .. }
-        | ControlMessage::SetModulationAmount { slot, .. },
-    ) = incoming
+    if let ControlMessage::SetModulationSource { slot, .. }
+    | ControlMessage::SetModulationDestination { slot, .. }
+    | ControlMessage::SetModulationAmount { slot, .. } = incoming
         && queue.iter().skip(existing_index + 1).any(|command| {
             matches!(
                 command,
-                Rev2Message::Control(ControlMessage::SetModulation { slot: whole, .. })
-                    if *whole == *slot
+                ControlMessage::SetModulation { slot: whole, .. } if *whole == *slot
             )
         })
     {
         return false;
     }
-    let sets_edit_layer = |command: &Rev2Message| {
-        matches!(
-            command,
-            Rev2Message::Control(ControlMessage::SetEditLayer(_))
-        )
-    };
+    let sets_edit_layer =
+        |command: &ControlMessage| matches!(command, ControlMessage::SetEditLayer(_));
     if uses_edit_target(incoming) {
         !later.into_iter().any(sets_edit_layer)
     } else if sets_edit_layer(incoming) {
@@ -107,8 +98,8 @@ fn replacement_preserves_edit_order(
     }
 }
 
-fn evict_oldest_parameter(queue: &mut Deque<Rev2Message, CONTROL_QUEUE_CAPACITY>) {
-    let Some(index) = queue.iter().position(|command| !command.is_layer_setup()) else {
+fn evict_oldest_parameter(queue: &mut Deque<ControlMessage, CONTROL_QUEUE_CAPACITY>) {
+    let Some(index) = queue.iter().position(|command| !is_layer_setup(command)) else {
         return;
     };
 
@@ -128,26 +119,7 @@ fn evict_oldest_parameter(queue: &mut Deque<Rev2Message, CONTROL_QUEUE_CAPACITY>
     }
 }
 
-fn replaceable_same_field(existing: &Rev2Message, incoming: &Rev2Message) -> bool {
-    match (existing, incoming) {
-        (Rev2Message::Control(existing), Rev2Message::Control(incoming)) => {
-            control_same_field(existing, incoming)
-        }
-        (
-            Rev2Message::Sequencer(SequencerMessage::SetSequence {
-                target: left_target,
-                update: left,
-            }),
-            Rev2Message::Sequencer(SequencerMessage::SetSequence {
-                target: right_target,
-                update: right,
-            }),
-        ) => left_target == right_target && sequence_same_field(*left, *right),
-        _ => false,
-    }
-}
-
-fn control_same_field(existing: &ControlMessage, incoming: &ControlMessage) -> bool {
+fn replaceable_same_field(existing: &ControlMessage, incoming: &ControlMessage) -> bool {
     if existing.target() != incoming.target() {
         return false;
     }
@@ -177,74 +149,11 @@ fn control_same_field(existing: &ControlMessage, incoming: &ControlMessage) -> b
     }
 }
 
-fn sequence_same_field(left: SequenceUpdate, right: SequenceUpdate) -> bool {
-    match (left, right) {
-        (SequenceUpdate::Type(_), SequenceUpdate::Type(_))
-        | (SequenceUpdate::GatedMode(_), SequenceUpdate::GatedMode(_))
-        | (SequenceUpdate::PolyLength(_), SequenceUpdate::PolyLength(_))
-        | (SequenceUpdate::GatedLength(_), SequenceUpdate::GatedLength(_)) => true,
-        (
-            SequenceUpdate::GatedDestination { track: left, .. },
-            SequenceUpdate::GatedDestination { track: right, .. },
-        ) => left == right,
-        (
-            SequenceUpdate::GatedStep {
-                track: left_track,
-                step: left_step,
-                ..
-            },
-            SequenceUpdate::GatedStep {
-                track: right_track,
-                step: right_step,
-                ..
-            },
-        ) => left_track == right_track && left_step == right_step,
-        (
-            SequenceUpdate::PolyNote {
-                step: left_step,
-                lane: left_lane,
-                ..
-            },
-            SequenceUpdate::PolyNote {
-                step: right_step,
-                lane: right_lane,
-                ..
-            },
-        )
-        | (
-            SequenceUpdate::PolyVelocity {
-                step: left_step,
-                lane: left_lane,
-                ..
-            },
-            SequenceUpdate::PolyVelocity {
-                step: right_step,
-                lane: right_lane,
-                ..
-            },
-        )
-        | (
-            SequenceUpdate::PolyLaneStep {
-                step: left_step,
-                lane: left_lane,
-                ..
-            },
-            SequenceUpdate::PolyLaneStep {
-                step: right_step,
-                lane: right_lane,
-                ..
-            },
-        ) => left_step == right_step && left_lane == right_lane,
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use synth_prophet::rev2::{
-        ControlMessage, FilterParam, GatedStep, GlobalParam, LayerId, LayerMode, LayerTarget,
-        ModDestination, ModMatrixSlot, ModRoute, ModSource, ModulationParam, ParamId, Rev2Message,
-        SequenceUpdate, SequencerMessage,
+        ControlMessage, FilterParam, GlobalParam, LayerId, LayerMode, LayerTarget, ModDestination,
+        ModMatrixSlot, ModRoute, ModSource, ModulationParam, ParamId, TransportCommand,
     };
 
     use super::{CONTROL_QUEUE_CAPACITY, ControlQueue};
@@ -402,7 +311,6 @@ mod tests {
                 amount(0.2),
                 ControlMessage::SetEditLayer(LayerId::A.into()),
             ]
-            .map(Rev2Message::from)
         );
 
         for command in [
@@ -420,50 +328,18 @@ mod tests {
     fn a_layer_change_does_not_overtake_a_sequencer_command_for_the_edited_layer() {
         let queue = ControlQueue::new();
         let sent = [
-            ControlMessage::SetEditLayer(LayerId::A.into()).into(),
-            SequencerMessage::SetSequencerRunning {
+            ControlMessage::SetEditLayer(LayerId::A.into()),
+            ControlMessage::RunSequencer {
                 target: LayerTarget::Edit,
-                running: true,
-            }
-            .into(),
-            ControlMessage::SetEditLayer(LayerId::B.into()).into(),
+                command: TransportCommand::Start,
+            },
+            ControlMessage::SetEditLayer(LayerId::B.into()),
         ];
         for command in sent {
             assert!(queue.try_send(command).is_ok());
         }
-        let received: std::vec::Vec<Rev2Message> =
+        let received: std::vec::Vec<ControlMessage> =
             core::iter::from_fn(|| queue.try_receive().ok()).collect();
         assert_eq!(received, sent);
-    }
-
-    #[test]
-    fn repeated_grid_drag_coalesces_to_one_sequence_command() {
-        let queue = ControlQueue::new();
-        for value in 0..=125 {
-            assert!(
-                queue
-                    .try_send(SequencerMessage::SetSequence {
-                        target: LayerTarget::Explicit(LayerId::A.into()),
-                        update: SequenceUpdate::GatedStep {
-                            track: 3,
-                            step: 15,
-                            value: GatedStep::Value(value),
-                        },
-                    })
-                    .is_ok()
-            );
-        }
-        assert!(matches!(
-            queue.try_receive(),
-            Ok(Rev2Message::Sequencer(SequencerMessage::SetSequence {
-                update: SequenceUpdate::GatedStep {
-                    track: 3,
-                    step: 15,
-                    value: GatedStep::Value(125),
-                },
-                ..
-            }))
-        ));
-        assert!(queue.try_receive().is_err());
     }
 }

@@ -21,7 +21,8 @@ const MAX_STACK: usize = 32;
 /// Notes a [`ChordMemory`] can hold.
 pub const CHORD_MEMORY_CAPACITY: usize = 16;
 
-/// What a voice block needs to play in a unison stack, besides [`VoiceLanes`].
+/// What a voice block needs to play in a unison stack and to slide from one
+/// note to the next, besides [`VoiceLanes`].
 pub trait UnisonLanes: VoiceLanes {
     /// Moves a lane's note, sounding or waiting, to another pitch and velocity
     /// without restarting its envelopes.

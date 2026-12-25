@@ -1,8 +1,8 @@
-//! Prophet Rev2-compatible sequencer patch data and typed edits.
+//! The sequences of a Prophet Rev2 program, exactly as the instrument stores
+//! them, and the edits it sends of them.
 //!
-//! Runtime clocking and playback deliberately live outside these structures. This
-//! module is the fixed-capacity, lossless representation shared by patch storage,
-//! MIDI codecs, the desktop editor, and the audio engine.
+//! Nothing plays them: [`convert`](super::convert) makes patterns of them. MIDI
+//! and the program storage of small devices use them.
 
 use crate::rev2::{patch::ModDestination, program::LayerId};
 
@@ -60,6 +60,13 @@ pub enum SequencerType {
 }
 
 impl SequencerType {
+    pub const fn other(self) -> Self {
+        match self {
+            Self::Gated => Self::Polyphonic,
+            Self::Polyphonic => Self::Gated,
+        }
+    }
+
     pub const fn from_index(index: usize) -> Self {
         if index == 0 {
             Self::Gated
@@ -178,6 +185,12 @@ impl Default for GatedSequence {
 }
 
 impl GatedSequence {
+    /// Whether any track plays something.
+    pub fn has_steps(&self) -> bool {
+        let mut tracks = self.tracks.iter();
+        tracks.any(|track| track.steps[0] != GatedStep::Reset)
+    }
+
     /// Length of a sequence stored without one, as a Rev2 program is: it ends
     /// at the first step where every track resets. A sequence with nothing in
     /// it gets all its steps.
@@ -214,9 +227,7 @@ impl GatedSequence {
             | SequenceUpdate::GatedMode(_)
             | SequenceUpdate::PolyNote { .. }
             | SequenceUpdate::PolyVelocity { .. }
-            | SequenceUpdate::PolyLaneStep { .. }
-            | SequenceUpdate::PolyLength(_)
-            | SequenceUpdate::GatedLength(_) => {}
+            | SequenceUpdate::PolyLaneStep { .. } => {}
         }
     }
 }
@@ -310,6 +321,16 @@ impl Default for PolyStep {
 }
 
 impl PolyStep {
+    /// Whether the lane goes on with the note it plays. A Rev2 stores the tie of
+    /// a chord on the first lane only, and leaves the lanes it holds empty.
+    pub fn is_tied(&self, lane: usize) -> bool {
+        let is_tie = |lane: usize| {
+            let step = self.lanes[lane];
+            step.note == PolyNote::Tie && step.velocity != PolyVelocity::Reset
+        };
+        is_tie(lane) || (self.lanes[lane].velocity == PolyVelocity::Reset && is_tie(0))
+    }
+
     pub fn is_reset(self) -> bool {
         self.lanes
             .iter()
@@ -355,9 +376,7 @@ impl PolySequence {
             SequenceUpdate::Type(_)
             | SequenceUpdate::GatedMode(_)
             | SequenceUpdate::GatedDestination { .. }
-            | SequenceUpdate::GatedStep { .. }
-            | SequenceUpdate::PolyLength(_)
-            | SequenceUpdate::GatedLength(_) => {}
+            | SequenceUpdate::GatedStep { .. } => {}
         }
     }
 
@@ -422,6 +441,29 @@ impl Default for PolySequence {
     fn default() -> Self {
         Self {
             steps: [PolyStep::default(); POLY_STEP_COUNT],
+        }
+    }
+}
+
+/// The sequences of both layers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ProgramSequences {
+    pub layer_a: LayerSequence,
+    pub layer_b: LayerSequence,
+}
+
+impl ProgramSequences {
+    pub fn layer(&self, layer: LayerId) -> &LayerSequence {
+        match layer {
+            LayerId::A => &self.layer_a,
+            LayerId::B => &self.layer_b,
+        }
+    }
+
+    pub fn layer_mut(&mut self, layer: LayerId) -> &mut LayerSequence {
+        match layer {
+            LayerId::A => &mut self.layer_a,
+            LayerId::B => &mut self.layer_b,
         }
     }
 }
@@ -495,12 +537,6 @@ impl LayerSequence {
             | SequenceUpdate::PolyVelocity { .. }
             | SequenceUpdate::PolyLaneStep { .. } => {
                 self.poly.apply(update);
-            }
-            SequenceUpdate::PolyLength(value) => {
-                self.poly_length = value.clamp(1, POLY_STEP_COUNT as u8);
-            }
-            SequenceUpdate::GatedLength(value) => {
-                self.gated_length = value.clamp(1, GATED_STEP_COUNT as u8);
             }
         }
     }
@@ -613,47 +649,6 @@ pub enum SequenceUpdate {
         step: u8,
         lane: u8,
         value: PolyLaneStep,
-    },
-    PolyLength(u8),
-    GatedLength(u8),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SequencerRecordCommand {
-    Start,
-    Stop,
-    SetCursor(u8),
-    MoveCursor(i8),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SequencerTransportCommand {
-    Start,
-    Continue,
-    Stop,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SequenceClear {
-    Gated,
-    Polyphonic,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SequencerFeedback {
-    RecordStatus {
-        layer: LayerId,
-        recording: bool,
-        cursor: u8,
-    },
-    StepChanged {
-        layer: LayerId,
-        step: u8,
-        value: PolyStep,
-    },
-    RecordOverflow {
-        layer: LayerId,
-        cursor: u8,
     },
 }
 

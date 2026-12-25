@@ -15,7 +15,7 @@ fn all_factory_rev2_programs_round_trip_through_record() {
     for message in FACTORY_BANK.chunks_exact(PROGRAM_DATA_SYSEX_LEN) {
         let imported = decode::program_data(message).unwrap();
         let mut record = [0; PATCH_RECORD_SIZE];
-        PatchRecord::encode(&imported.patch, &mut record).unwrap_or_else(|error| {
+        PatchRecord::encode(&imported.stored, &mut record).unwrap_or_else(|error| {
             panic!(
                 "encode bank={} program={}: {error:?}",
                 imported.bank, imported.program
@@ -27,10 +27,11 @@ fn all_factory_rev2_programs_round_trip_through_record() {
                 imported.bank, imported.program
             )
         });
-        assert_patch_close(&imported.patch.layer_a, &decoded.layer_a);
-        assert_patch_close(&imported.patch.layer_b, &decoded.layer_b);
-        assert_eq!(imported.patch.mode, decoded.mode);
-        assert_eq!(imported.patch.split_point, decoded.split_point);
+        assert_patch_close(&imported.stored.layer_a, &decoded.layer_a);
+        assert_patch_close(&imported.stored.layer_b, &decoded.layer_b);
+        assert_eq!(imported.stored.sequences, decoded.sequences);
+        assert_eq!(imported.stored.mode, decoded.mode);
+        assert_eq!(imported.stored.split_point, decoded.split_point);
     }
 }
 
@@ -38,7 +39,7 @@ fn all_factory_rev2_programs_round_trip_through_record() {
 fn factory_rev2_program_round_trips_through_record() {
     let imported = decode::program_data(&FACTORY_BANK[..PROGRAM_DATA_SYSEX_LEN])
         .unwrap()
-        .patch;
+        .stored;
     let mut record = [0; PATCH_RECORD_SIZE];
     PatchRecord::encode(&imported, &mut record).unwrap();
     let decoded = PatchRecord::decode(&record).unwrap();

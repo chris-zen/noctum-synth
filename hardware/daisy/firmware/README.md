@@ -53,7 +53,7 @@ The connections are in [SCREEN.md](SCREEN.md) and [ENCODERS.md](ENCODERS.md).
 
 - Holding the control encoder opens the view menu; turn to choose, push to open.
   Layers is left out on builds with one layer.
-- Turning it moves through the tabs of the parameters and the gated sequencer,
+- Turning it moves through the tabs of the parameters and the rows of the pattern,
   and the cursor of the patches, where a push loads the program. Pushed and
   turned, it jumps between sections of parameter tabs.
 - On the mod matrix it moves the cursor over the eight free routes and the five

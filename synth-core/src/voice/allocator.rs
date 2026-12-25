@@ -8,7 +8,7 @@
 use crate::{
     VOICES_PER_BLOCK,
     fixed_index_list::FixedIndexList,
-    voice::{NoteGlide, block_layout},
+    voice::{NoteGlide, UnisonLanes, block_layout},
 };
 
 /// A note for one lane.
@@ -243,6 +243,31 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
         self.next_voice = (voice_idx + 1) % (blocks.len() * VOICES_PER_BLOCK);
     }
 
+    /// Moves the note of a sequencer lane to another pitch and velocity without
+    /// a new attack. Returns whether the lane has a note that sounds.
+    pub fn sequence_slide<B: UnisonLanes>(
+        &mut self,
+        blocks: &mut [B],
+        lane_owner: u8,
+        note: u8,
+        velocity: f32,
+        glide: bool,
+    ) -> bool {
+        let owner = VoiceOwner::Sequence(lane_owner);
+        let voice_count = blocks.len() * VOICES_PER_BLOCK;
+        let Some(voice_idx) = (0..voice_count).find(|&voice| self.owners[voice] == owner) else {
+            return false;
+        };
+        let VoiceLocation { block_index, lane } = Self::voice_location(voice_idx);
+        let block = &mut blocks[block_index];
+        if block.active_note(lane).is_none() {
+            return false;
+        }
+        block.retune(lane, note, velocity, 0.0, glide);
+        self.mark_held(voice_idx);
+        true
+    }
+
     pub fn sequence_note_off<B: VoiceLanes>(&mut self, blocks: &mut [B], lane_owner: u8) {
         for voice_idx in 0..blocks.len() * VOICES_PER_BLOCK {
             if self.owners[voice_idx] != VoiceOwner::Sequence(lane_owner) {
@@ -276,6 +301,39 @@ impl<const PACKS: usize> VoiceAllocator<PACKS> {
                     block.release(lane);
                 }
                 self.owners[voice_idx] = VoiceOwner::None;
+            }
+        }
+    }
+
+    /// Ends the notes of all keys that are held, even while the pedal is down.
+    pub fn release_live<B: VoiceLanes>(&mut self, blocks: &mut [B]) {
+        for voice_idx in 0..blocks.len() * VOICES_PER_BLOCK {
+            if self.owners[voice_idx] != VoiceOwner::Live || !self.held.contains(voice_idx) {
+                continue;
+            }
+            let VoiceLocation { block_index, lane } = Self::voice_location(voice_idx);
+            blocks[block_index].release(lane);
+            self.held.remove(voice_idx);
+            self.owners[voice_idx] = VoiceOwner::None;
+        }
+    }
+
+    /// Moves the notes of the keys that are held to what `change` makes of each,
+    /// without a new attack.
+    pub fn slide_live<B: UnisonLanes>(
+        &mut self,
+        blocks: &mut [B],
+        change: impl Fn(u8) -> Option<(u8, f32)>,
+        glide: bool,
+    ) {
+        for voice_idx in 0..blocks.len() * VOICES_PER_BLOCK {
+            if self.owners[voice_idx] != VoiceOwner::Live || !self.held.contains(voice_idx) {
+                continue;
+            }
+            let VoiceLocation { block_index, lane } = Self::voice_location(voice_idx);
+            let block = &mut blocks[block_index];
+            if let Some((note, velocity)) = block.active_note(lane).and_then(&change) {
+                block.retune(lane, note, velocity, 0.0, glide);
             }
         }
     }

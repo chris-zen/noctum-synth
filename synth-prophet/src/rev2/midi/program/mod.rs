@@ -1,6 +1,6 @@
 //! Shared Rev2 SysEx program image constants and types.
 
-use crate::rev2::{LayerMode, Patch, units::packed_program_len};
+use crate::rev2::{LayerMode, StoredProgram, units::packed_program_len};
 
 pub mod decode;
 pub mod encode;
@@ -64,7 +64,7 @@ pub enum SysexError {
 pub struct ProgramData {
     pub bank: u8,
     pub program: u8,
-    pub patch: Patch,
+    pub stored: StoredProgram,
 }
 
 pub(super) fn layer_mode_from_raw(raw: u8) -> Option<LayerMode> {

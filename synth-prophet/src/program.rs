@@ -5,7 +5,7 @@
 
 use crate::{
     prophet_08,
-    rev2::{self, Patch},
+    rev2::{self, StoredProgram},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,10 +42,10 @@ impl ProgramData {
         }
     }
 
-    pub fn patch(&self) -> &Patch {
+    pub fn into_stored(self) -> StoredProgram {
         match self {
-            Self::Rev2(program) => &program.patch,
-            Self::P08(program) => &program.patch,
+            Self::Rev2(program) => program.stored,
+            Self::P08(program) => program.stored,
         }
     }
 }

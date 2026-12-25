@@ -2,8 +2,8 @@
 
 use synth_core::VOICE_PACKS;
 use synth_prophet::rev2::{
-    ControlMessage, EffectType, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode, Patch,
-    PolyVelocity, SequencerMessage, SynthEngineWithMemory,
+    ControlMessage, EffectType, LayerId, LayerMode, LayerTarget, ModDestination, PanModMode,
+    PolyVelocity, StoredProgram, SynthEngineWithMemory, TransportCommand,
     midi::{
         PROGRAM_DATA_LEN, PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN,
         PROGRAM_PACKED_LEN, decode, encode,
@@ -20,7 +20,7 @@ fn official_factory_bank_has_the_verified_layer_mode_distribution() {
 
     for message in FACTORY_SYSEX.chunks_exact(PROGRAM_DATA_SYSEX_LEN) {
         let decoded = decode::program_data(message).unwrap();
-        let index = match decoded.patch.mode {
+        let index = match decoded.stored.mode {
             LayerMode::Normal => 0,
             LayerMode::Stack => 1,
             LayerMode::Split => 2,
@@ -38,7 +38,7 @@ fn official_factory_bank_decodes_two_finite_layers() {
         .chunks_exact(PROGRAM_DATA_SYSEX_LEN)
         .enumerate()
     {
-        let patch = decode::program_data(message).unwrap().patch;
+        let patch = decode::program_data(message).unwrap().stored;
         for layer in [LayerId::A, LayerId::B] {
             patch.layer(layer).for_each_param(|param, value| {
                 assert!(value.is_finite(), "program {index} {layer:?} {param:?}");
@@ -70,7 +70,7 @@ fn documented_factory_regressions_preserve_layer_b_identity() {
     for (program, name_a, name_b, osc1_frequency_b, resonance_b) in cases {
         let patch = decode::program_data(factory_message(program))
             .unwrap()
-            .patch;
+            .stored;
         assert_eq!(patch.layer_a.name.as_str(), name_a);
         assert_eq!(patch.layer_b.name.as_str(), name_b);
         assert_eq!(patch.layer_b.osc1.frequency, osc1_frequency_b);
@@ -89,7 +89,7 @@ fn factory_effect_types_match_the_program_names() {
     for (program, layer, name, effect) in cases {
         let patch = decode::program_data(factory_message(program))
             .unwrap()
-            .patch;
+            .stored;
         let layer = patch.layer(layer);
         assert_eq!(layer.name.as_str(), name);
         assert!(layer.effects.enabled, "{name}");
@@ -102,7 +102,7 @@ fn documented_factory_layer_programs_render_without_parameter_workarounds() {
     for program in [1, 5, 18, 37] {
         let patch = decode::program_data(factory_message(program))
             .unwrap()
-            .patch;
+            .stored;
         let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
         let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
             48_000.0,
@@ -130,28 +130,28 @@ fn documented_factory_layer_programs_render_without_parameter_workarounds() {
 
 #[test]
 fn f1_001_poly_sequence_plays_every_note_of_its_first_step() {
-    let patch = decode::program_data(factory_message(0)).unwrap().patch;
+    let patch = decode::program_data(factory_message(0)).unwrap().stored;
     assert_eq!(patch.layer_a.name.as_str(), "LosVangelis2041");
-    let steps = &patch.layer_a.sequence.poly.steps;
+    let steps = &patch.sequences.layer_a.poly.steps;
     assert_eq!(
         [0, 1, 2].map(|lane| steps[0].lanes[lane].velocity),
         [105, 91, 98].map(PolyVelocity::Velocity)
     );
     assert_eq!(steps.iter().position(|step| step.is_reset()), Some(24));
 
-    let mut engine = engine_playing(&patch, &[LayerId::A]);
+    let mut engine = engine_playing(patch, &[LayerId::A]);
     engine.process(&mut [0.0; 2]);
     assert_eq!(engine.layer_active_voice_count(LayerId::A), 3);
 }
 
 #[test]
 fn f1_002_stack_sequences_play_on_both_layers() {
-    let patch = decode::program_data(factory_message(1)).unwrap().patch;
+    let patch = decode::program_data(factory_message(1)).unwrap().stored;
     assert_eq!(patch.mode, LayerMode::Stack);
     assert_eq!(patch.layer_a.name.as_str(), "All That Glitter");
     assert_eq!(patch.layer_b.name.as_str(), "All That Glitter B");
 
-    let mut engine = engine_playing(&patch, &[LayerId::A, LayerId::B]);
+    let mut engine = engine_playing(patch, &[LayerId::A, LayerId::B]);
     engine.process(&mut [0.0; 2]);
     assert_eq!(engine.layer_active_voice_count(LayerId::A), 2);
     assert_eq!(engine.layer_active_voice_count(LayerId::B), 1);
@@ -160,19 +160,19 @@ fn f1_002_stack_sequences_play_on_both_layers() {
 #[test]
 fn chord_stab_maj7_sequence_plays_all_32_steps_as_major_seventh_chords() {
     const ROOTS: [u8; 8] = [60, 63, 65, 67, 60, 63, 58, 60];
-    let patch = decode::program_data(factory_message(323)).unwrap().patch;
+    let patch = decode::program_data(factory_message(323)).unwrap().stored;
     assert_eq!(patch.layer_a.name.as_str(), "Chord Stab Maj7");
-    let steps = &patch.layer_a.sequence.poly.steps;
+    let steps = &patch.sequences.layer_a.poly.steps;
     assert_eq!(steps.iter().position(|step| step.is_reset()), Some(32));
 
-    let mut engine = engine_playing(&patch, &[LayerId::A]);
+    let mut engine = engine_playing(patch, &[LayerId::A]);
     let mut played = 0;
     let mut previous = None;
     // Ten milliseconds per block, so every step is observed after its attack.
     let mut block = [0.0; 960];
     while played <= 32 {
         engine.process(&mut block);
-        let step = engine.sequencer_active_step(LayerId::A);
+        let step = engine.pattern_position(LayerId::A).unwrap().steps[0];
         if step == previous {
             continue;
         }
@@ -203,7 +203,7 @@ fn factory_bank_tempo_bytes_stay_in_their_documented_ranges() {
 
 #[test]
 fn f1_004_gated_sequence_advances_while_a_key_is_held() {
-    let patch = decode::program_data(factory_message(3)).unwrap().patch;
+    let patch = decode::program_data(factory_message(3)).unwrap().stored;
     assert_eq!(patch.layer_a.name.as_str(), "Balalaika2017");
 
     let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
@@ -212,14 +212,15 @@ fn f1_004_gated_sequence_advances_while_a_key_is_held() {
         effects_memory,
     )
     .unwrap();
-    engine.apply_patch(&patch);
+    let program = patch.into_program();
+    engine.apply_patch_with_patterns(program.patch, Box::leak(Box::new(program.patterns)));
     engine.note_on(60, 1.0);
 
     let mut output = vec![0.0; 48_000 * 2];
     engine.process(&mut output);
     assert!(
-        engine.sequencer_active_step(LayerId::A).is_some()
-            || engine.sequencer_active_step(LayerId::B).is_some(),
+        engine.pattern_position(LayerId::A).is_some()
+            || engine.pattern_position(LayerId::B).is_some(),
         "F1-004 gated sequence should advance while a key is held"
     );
     let rms =
@@ -232,7 +233,7 @@ fn factory_decode_encode_decode_preserves_both_layers_and_mode() {
     for program in [1, 5, 18, 37] {
         let source = decode::program_data(factory_message(program))
             .unwrap()
-            .patch;
+            .stored;
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         encode::program_edit_buffer(&source, &mut message).unwrap();
         let decoded = decode::program_edit_buffer(&message).unwrap();
@@ -269,7 +270,7 @@ fn factory_chord_programs_decode_the_chords_their_names_describe() {
     for (program, layer, intervals) in cases {
         let decoded = decode::program_data(factory_message(program)).unwrap();
         assert_eq!(
-            decoded.patch.layer(layer).unison_chord.intervals(),
+            decoded.stored.layer(layer).unison_chord.intervals(),
             intervals,
             "program {program} {layer:?}"
         );
@@ -285,16 +286,19 @@ fn factory_chords_pan_modes_and_sequences_survive_a_round_trip() {
         encode::program_data(
             imported.bank,
             imported.program,
-            &imported.patch,
+            &imported.stored,
             &mut rebuilt,
         )
         .unwrap();
         let decoded = decode::program_data(&rebuilt).unwrap();
         for layer in [LayerId::A, LayerId::B] {
-            let expected = imported.patch.layer(layer);
-            let actual = decoded.patch.layer(layer);
+            let expected = imported.stored.layer(layer);
+            let actual = decoded.stored.layer(layer);
             assert_eq!(actual.unison_chord, expected.unison_chord);
-            assert_eq!(actual.sequence.poly, expected.sequence.poly);
+            assert_eq!(
+                decoded.stored.sequences.layer(layer),
+                imported.stored.sequences.layer(layer)
+            );
             assert_eq!(
                 actual.amplifier.pan_mod_mode,
                 expected.amplifier.pan_mod_mode
@@ -307,11 +311,26 @@ fn factory_chords_pan_modes_and_sequences_survive_a_round_trip() {
 }
 
 #[test]
+fn factory_sequences_become_patterns_that_go_back_to_a_rev2() {
+    for message in FACTORY_SYSEX.as_chunks::<PROGRAM_DATA_SYSEX_LEN>().0 {
+        let imported = decode::program_data(message).unwrap();
+        let program = imported.stored.into_program();
+        let (stored, misfits) = program.to_stored();
+        let name = format!("bank {} program {}", imported.bank, imported.program);
+        assert_eq!(misfits, [None; 2], "{name}");
+        // A rest that keeps a value is written as that value, so compare what
+        // a second conversion gives.
+        let again = stored.clone().into_program().to_stored().0;
+        assert_eq!(again.sequences, stored.sequences, "{name}");
+    }
+}
+
+#[test]
 fn factory_program_decodes_mod_destination_indices() {
     let message = &FACTORY_SYSEX[..PROGRAM_DATA_SYSEX_LEN];
     let decoded = decode::program_data(message).unwrap();
     assert_eq!(
-        decoded.patch.layer_a.lfos[2].destination,
+        decoded.stored.layer_a.lfos[2].destination,
         ModDestination::Osc1ShapeMod
     );
 
@@ -322,7 +341,7 @@ fn factory_program_decodes_mod_destination_indices() {
 }
 
 fn engine_playing(
-    patch: &Patch,
+    stored: StoredProgram,
     layers: &[LayerId],
 ) -> SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2> {
     let effects_memory = vec![0.0; 48_000 * 4].into_boxed_slice();
@@ -331,11 +350,12 @@ fn engine_playing(
         effects_memory,
     )
     .unwrap();
-    engine.apply_patch(patch);
+    let program = stored.into_program();
+    engine.apply_patch_with_patterns(program.patch, Box::leak(Box::new(program.patterns)));
     for layer in layers {
-        engine.handle_control(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Explicit(*layer.into()),
-            running: true,
+        engine.handle_control(ControlMessage::RunSequencer {
+            target: LayerTarget::Explicit((*layer).into()),
+            command: TransportCommand::Start,
         });
     }
     engine

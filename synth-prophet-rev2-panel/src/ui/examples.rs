@@ -2,7 +2,7 @@
 
 use crate::ui::{
     draw::waveform::Waveform,
-    nav::names::{DESTINATIONS, GATED_MODES},
+    nav::names::DESTINATIONS,
     views::{
         frame::{Frame, View},
         layers::{LayerMode, LayerSide, Layers},
@@ -10,7 +10,7 @@ use crate::ui::{
         modulation::{Modulation, RouteRow},
         parameters::{Graph, Parameters},
         patches::{Mark, PatchRow, Patches},
-        sequencer::{Lane, STEP_COUNT, Sequencer, Step},
+        sequencer::{Lane, STEP_COUNT, Sequencer, Shown, Step},
     },
     widgets::{
         COLUMNS,
@@ -24,7 +24,7 @@ pub struct Example {
     pub frame: Frame<'static>,
 }
 
-pub static EXAMPLES: [Example; 21] = [
+pub static EXAMPLES: [Example; 19] = [
     example(
         "patches",
         View::Patches(Patches {
@@ -231,81 +231,56 @@ pub static EXAMPLES: [Example; 21] = [
         ),
     ),
     example(
-        "sequencer-gated-overview",
-        View::Sequencer(Sequencer::Overview {
+        "sequencer-lanes",
+        View::Sequencer(Sequencer {
             columns: [
                 TEMPO,
                 DIVISION,
-                column("Type", &SEQUENCER_TYPES, 0),
-                column("Mode", &GATED_MODES, 0),
+                value("Pattern", 0.0, "1"),
+                value("Step", 4.0 / 15.0, "5"),
             ],
-            lanes: [
-                lane("Filter Cutoff", true, TRACK_1),
-                lane("Osc 1 Freq", true, TRACK_2),
-                lane("Filter Reso", true, TRACK_3),
-                lane("Off", false, [Step::Reset; STEP_COUNT]),
-            ],
-            length: 16,
+            shown: Shown::Lanes([
+                Some(lane("Gate", GATE)),
+                Some(lane("Filter Cutoff", TRACK_1)),
+                Some(lane("Osc 1 Freq", TRACK_2)),
+                Some(lane("Filter Reso", TRACK_3)),
+                None,
+            ]),
+            playing: false,
         }),
     ),
     example(
-        "sequencer-track-1",
-        track(
-            0,
-            TRACK_1,
-            4,
-            [
-                column("Dest", &DESTINATIONS, 10),
-                value("Step", 4.0 / 15.0, "5"),
-                value("Value", 0.8, "100"),
-                value("Length", 1.0, "16"),
-            ],
-        ),
-    ),
-    example(
-        "sequencer-track-3",
-        track(
-            2,
-            TRACK_3,
-            8,
-            [
-                column("Dest", &DESTINATIONS, 11),
-                value("Step", 8.0 / 15.0, "9"),
-                value("Value", 0.0, "Reset"),
-                value("Length", 1.0, "16"),
-            ],
-        ),
-    ),
-    example(
-        "sequencer-polyphonic",
-        View::Sequencer(Sequencer::Polyphonic {
+        "sequencer-notes",
+        View::Sequencer(Sequencer {
             columns: [
                 TEMPO,
                 DIVISION,
-                column("Type", &SEQUENCER_TYPES, 1),
-                value("Step", 4.0 / 15.0, "5"),
+                value("Pattern", 1.0, "2"),
+                value("Step", 4.0 / 11.0, "5"),
             ],
-            notes: [
-                &[54],
-                &[61],
-                &[],
-                &[57],
-                &[70, 46],
-                &[52],
-                &[64, 44],
-                &[],
-                &[58],
-                &[67, 45],
-                &[],
-                &[63, 44],
-                &[73, 47],
-                &[55],
-                &[60],
-                &[],
-            ],
-            position: 4,
+            shown: Shown::Notes {
+                notes: [
+                    &[54],
+                    &[61],
+                    &[],
+                    &[57],
+                    &[70, 46],
+                    &[52],
+                    &[64, 44],
+                    &[],
+                    &[58],
+                    &[67, 45],
+                    &[],
+                    &[63, 44],
+                    &[],
+                    &[],
+                    &[],
+                    &[],
+                ],
+                length: 12,
+                position: 4,
+            },
             playing: true,
-            recording: false,
         }),
     ),
     example(
@@ -457,12 +432,13 @@ const DIVISIONS: [&str; 13] = [
     "1/32 Trip",
     "1/64 Trip",
 ];
-const SEQUENCER_TYPES: [&str; 2] = ["Gated", "Polyphonic"];
-
 const TEMPO: Column<'static> = value("BPM", 90.0 / 220.0, "120");
-const DIVISION: Column<'static> = column("Division", &DIVISIONS, 6);
+const DIVISION: Column<'static> = column("Arp Division", &DIVISIONS, 6);
+const GATE: [Step; STEP_COUNT] = steps([
+    100, 100, 100, 100, 100, 127, 100, 100, 100, 100, 100, 127, 100, 100, 100, 100,
+]);
 const TRACK_1: [Step; STEP_COUNT] = steps([
-    40, 70, 30, 55, 100, 127, 80, 20, 60, 90, 35, 75, 110, 50, 65, 25,
+    40, 70, 30, 55, 100, 127, 80, 20, 60, 90, 35, 75, 95, 50, 65, 25,
 ]);
 const TRACK_2: [Step; STEP_COUNT] = steps([
     24, 24, 48, 24, 36, 24, 60, 24, 24, 48, 24, 36, 72, 24, 48, 36,
@@ -595,38 +571,21 @@ const fn patch(program: u8, name: &'static str, loaded: bool) -> PatchRow<'stati
     }
 }
 
-const fn lane(destination: &'static str, used: bool, steps: [Step; STEP_COUNT]) -> Lane<'static> {
+const fn lane(name: &'static str, steps: [Step; STEP_COUNT]) -> Lane<'static> {
     Lane {
-        destination,
-        used,
+        name,
         steps,
-        position: 4,
+        position: Some(4),
     }
 }
 
-const fn track(
-    track: usize,
-    steps: [Step; STEP_COUNT],
-    position: usize,
-    columns: [Column<'static>; COLUMNS],
-) -> View<'static> {
-    View::Sequencer(Sequencer::Track {
-        track,
-        columns,
-        steps,
-        position,
-        playing: None,
-        length: 16,
-    })
-}
-
-/// Steps as the synth stores them: 126 resets and 127 rests.
+/// Steps in percent: 126 is beyond the last step and 127 rests.
 const fn steps(stored: [u8; STEP_COUNT]) -> [Step; STEP_COUNT] {
     let mut steps = [Step::Rest; STEP_COUNT];
     let mut index = 0;
     while index < STEP_COUNT {
         steps[index] = match stored[index] {
-            126 => Step::Reset,
+            126 => Step::Unused,
             127 => Step::Rest,
             value => Step::Value(value),
         };

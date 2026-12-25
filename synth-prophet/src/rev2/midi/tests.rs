@@ -7,9 +7,9 @@ use synth_core::{ArpMode, midi::clock::MidiClockMode};
 use crate::rev2::{
     AmpParam, ChordMemory, EffectParam, EffectType, EnvId, EnvParam, FilterParam, GatedDestination,
     GatedSequencerMode, GatedStep, LayerId, LayerIndex, LayerMode, LayerParam, LayerPatch,
-    LayerTarget, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource, OscParam, OscSlot,
-    PanModMode, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
-    SequencerParam, SequencerType, SourceParam, VoiceParam,
+    LayerSequence, LayerTarget, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModSource,
+    OscParam, OscSlot, PanModMode, ParamId, Patch, PolyLaneStep, PolyNote, PolyVelocity, Rev2Param,
+    SequenceUpdate, SequencerType, SourceParam, StoredProgram, VoiceParam,
     midi::{
         ControllerDecoder, ControllerEncoder, MidiUpdate, SysexError, decode, encode,
         layer::{Layer, LayerA, LayerB, LayerDecoder},
@@ -68,7 +68,7 @@ fn los_vangelis_attack_value_decodes_to_measured_time() {
     let mut packed = [0_u8; PROGRAM_PACKED_LEN];
     pack_program_data(&raw, &mut packed);
 
-    let patch = decode_program_payload(&packed).unwrap().layer_a;
+    let patch = decode_program_payload(&packed).unwrap().patch.layer_a;
 
     assert_eq!(patch.name.as_str(), "LosVangelis2041");
     assert!((patch.amplifier.eg_attack - 0.135).abs() < 1.0e-6);
@@ -310,7 +310,7 @@ fn synced_lfo_program_round_trips_active_division() {
         source.lfos[1].sync_division = division;
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         encode::program_edit_buffer(&program_with_layer_a(source), &mut message).unwrap();
-        let decoded = decode::program_edit_buffer(&message).unwrap().layer_a;
+        let decoded = decode::program_edit_buffer(&message).unwrap().patch.layer_a;
         assert!(decoded.lfos[1].clock_sync);
         assert_eq!(decoded.lfos[1].sync_division, division);
     }
@@ -367,7 +367,7 @@ fn program_data_round_trips_documented_unison_fields() {
     patch.unison_detune = 12.0;
     patch.key_mode = synth_core::KeyMode::LastRetrigger;
     let message = program_data_message(0, 0, &patch);
-    let decoded = decode::program_data(&message).unwrap().patch.layer_a;
+    let decoded = decode::program_data(&message).unwrap().stored.patch.layer_a;
     assert!(decoded.unison_enabled);
     assert_eq!(decoded.unison_mode, crate::rev2::UnisonMode::Chord);
     assert_eq!(decoded.unison_detune, 12.0);
@@ -384,7 +384,7 @@ fn program_data_round_trips_chord_memory() {
     patch.unison_mode = crate::rev2::UnisonMode::Chord;
     patch.unison_chord = ChordMemory::from_intervals(&[0, 4, 7, 11]);
     let message = program_data_message(0, 0, &patch);
-    let decoded = decode::program_data(&message).unwrap().patch.layer_a;
+    let decoded = decode::program_data(&message).unwrap().stored.patch.layer_a;
     assert_eq!(decoded.unison_chord, patch.unison_chord);
 }
 
@@ -396,17 +396,17 @@ fn program_data_keeps_the_lowest_four_chord_notes() {
         ..Default::default()
     };
     let message = program_data_message(0, 0, &patch);
-    let decoded = decode::program_data(&message).unwrap().patch.layer_a;
+    let decoded = decode::program_data(&message).unwrap().stored.patch.layer_a;
     assert_eq!(decoded.unison_chord.intervals(), &[0, 3, 7, 10]);
 }
 
 #[test]
 fn program_data_round_trips_pan_mod_mode_per_layer() {
-    let mut program = Patch::default();
+    let mut program = StoredProgram::default();
     program.layer_b.amplifier.pan_mod_mode = PanModMode::Fixed;
     let mut message = [0_u8; PROGRAM_DATA_SYSEX_LEN];
     encode::program_data(0, 0, &program, &mut message).unwrap();
-    let decoded = decode::program_data(&message).unwrap().patch;
+    let decoded = decode::program_data(&message).unwrap().stored;
     assert_eq!(
         decoded.layer_a.amplifier.pan_mod_mode,
         PanModMode::Alternate
@@ -427,17 +427,17 @@ fn program_data_encoder_round_trips_address_and_patch() {
 
     assert_eq!(len, PROGRAM_DATA_SYSEX_LEN);
     assert_eq!((decoded.bank, decoded.program), (7, 127));
-    assert_eq!(decoded.patch.layer_a.name, source.name);
-    assert!((decoded.patch.layer_a.filter.resonance - source.filter.resonance).abs() < 0.01);
+    assert_eq!(decoded.stored.layer_a.name, source.name);
+    assert!((decoded.stored.layer_a.filter.resonance - source.filter.resonance).abs() < 0.01);
 }
 
 #[test]
 fn program_edit_buffer_round_trips_mode_and_split_point() {
-    let mut source = Patch {
+    let source = StoredProgram::from(Patch {
         mode: LayerMode::Stack,
-        ..Default::default()
-    };
-    source.set_split_point(72);
+        split_point: 72,
+        ..Patch::default()
+    });
     let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
 
     encode::program_edit_buffer(&source, &mut message).unwrap();
@@ -449,7 +449,7 @@ fn program_edit_buffer_round_trips_mode_and_split_point() {
 
 #[test]
 fn program_data_encoder_validates_address_and_capacity() {
-    let program = Patch::default();
+    let program = StoredProgram::default();
     let mut message = [0_u8; PROGRAM_DATA_SYSEX_LEN];
     assert_eq!(
         encode::program_data(8, 0, &program, &mut message),
@@ -588,7 +588,7 @@ fn decode_program_payload_reads_layer_a_name() {
     raw[LayerA::NAME_RANGE].copy_from_slice(b"LosVangelis2041     ");
     let mut packed = [0_u8; PROGRAM_PACKED_LEN];
     pack_program_data(&raw, &mut packed);
-    let patch = decode_program_payload(&packed).unwrap().layer_a;
+    let patch = decode_program_payload(&packed).unwrap().patch.layer_a;
     assert_eq!(patch.name.as_str(), "LosVangelis2041");
 }
 
@@ -600,7 +600,7 @@ fn program_edit_buffer_round_trips_vca_initial_level() {
     let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
     encode::program_edit_buffer(&program_with_layer_a(source.clone()), &mut message).unwrap();
 
-    let decoded = decode::program_edit_buffer(&message).unwrap().layer_a;
+    let decoded = decode::program_edit_buffer(&message).unwrap().patch.layer_a;
     assert!(
         (decoded.amplifier.initial_level - source.amplifier.initial_level).abs() < 0.01,
         "decoded {} expected {}",
@@ -635,7 +635,7 @@ fn program_edit_buffer_round_trips_supported_patch_fields() {
     };
 
     for layer in [LayerId::A, LayerId::B] {
-        let mut patch = Patch::default();
+        let mut patch = StoredProgram::default();
         *patch.layer_mut(layer) = source.clone();
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         let len = encode::program_edit_buffer(&patch, &mut message).unwrap();
@@ -674,86 +674,71 @@ fn program_edit_buffer_carries_the_sequence_length_as_an_empty_step() {
         note: PolyNote::Note(60),
         velocity: PolyVelocity::Rest,
     };
-    let mut source = Patch::default();
+    let mut source = StoredProgram::default();
     for step in [0, 2, 3, 4, 5] {
-        source.layer_a.sequence.poly.steps[step].lanes[0] = rest;
+        source.sequences.layer_a.poly.steps[step].lanes[0] = rest;
     }
-    source.layer_a.sequence.poly_length = 4;
-    source.layer_b.sequence.poly_length = 3;
+    source.sequences.layer_a.poly_length = 4;
+    source.sequences.layer_b.poly_length = 3;
 
     let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
     encode::program_edit_buffer(&source, &mut message).unwrap();
     let decoded = decode::program_edit_buffer(&message).unwrap();
 
-    let sequence = &decoded.layer_a.sequence;
+    let sequence = &decoded.sequences.layer_a;
     assert_eq!(sequence.poly_length, 4);
     assert_eq!(sequence.poly.steps[1].lanes[0], rest);
     assert!(sequence.poly.steps[4].is_reset());
     assert_eq!(sequence.poly.steps[5].lanes[0], rest);
-    assert_eq!(decoded.layer_b.sequence.poly_length, 16, "blank sequence");
-    assert!(decoded.layer_b.sequence.poly.steps[0].is_reset());
+    assert_eq!(decoded.sequences.layer_b.poly_length, 16, "blank sequence");
+    assert!(decoded.sequences.layer_b.poly.steps[0].is_reset());
 }
 
 #[test]
 fn program_edit_buffer_round_trips_sequencer_wire_fields() {
-    let mut source = Patch::default();
-    for layer in [&mut source.layer_a, &mut source.layer_b] {
-        layer.sequence.sequencer_type = SequencerType::Polyphonic;
-        layer.sequence.gated_mode = GatedSequencerMode::KeyStep;
-        layer.sequence.gated.tracks[0].destination =
+    let mut source = StoredProgram::default();
+    for sequence in [&mut source.sequences.layer_a, &mut source.sequences.layer_b] {
+        sequence.sequencer_type = SequencerType::Polyphonic;
+        sequence.gated_mode = GatedSequencerMode::KeyStep;
+        sequence.gated.tracks[0].destination =
             GatedDestination::Modulation(ModDestination::FilterCutoff);
-        layer.sequence.gated.tracks[1].destination = GatedDestination::Slew;
-        layer.sequence.gated.tracks[0].steps[0] = GatedStep::Value(125);
-        layer.sequence.gated.tracks[0].steps[1] = GatedStep::Reset;
-        layer.sequence.gated.tracks[0].steps[2] = GatedStep::Rest;
-        layer.sequence.poly.steps[0].lanes[0].note = PolyNote::Note(127);
-        layer.sequence.poly.steps[0].lanes[0].velocity = PolyVelocity::Velocity(127);
-        layer.sequence.poly.steps[1].lanes[1].note = PolyNote::Tie;
-        layer.sequence.poly.steps[1].lanes[1].velocity = PolyVelocity::Rest;
-        layer.sequence.poly.steps[63].lanes[4].note = PolyNote::Note(1);
-        layer.sequence.poly.steps[63].lanes[4].velocity = PolyVelocity::Velocity(1);
+        sequence.gated.tracks[1].destination = GatedDestination::Slew;
+        sequence.gated.tracks[0].steps[0] = GatedStep::Value(125);
+        sequence.gated.tracks[0].steps[1] = GatedStep::Reset;
+        sequence.gated.tracks[0].steps[2] = GatedStep::Rest;
+        sequence.poly.steps[0].lanes[0].note = PolyNote::Note(127);
+        sequence.poly.steps[0].lanes[0].velocity = PolyVelocity::Velocity(127);
+        sequence.poly.steps[1].lanes[1].note = PolyNote::Tie;
+        sequence.poly.steps[1].lanes[1].velocity = PolyVelocity::Rest;
+        sequence.poly.steps[63].lanes[4].note = PolyNote::Note(1);
+        sequence.poly.steps[63].lanes[4].velocity = PolyVelocity::Velocity(1);
     }
 
     let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
     encode::program_edit_buffer(&source, &mut message).unwrap();
     let decoded = decode::program_edit_buffer(&message).unwrap();
 
-    for layer in [&decoded.layer_a, &decoded.layer_b] {
-        assert_eq!(layer.sequence.sequencer_type, SequencerType::Polyphonic);
-        assert_eq!(layer.sequence.gated_mode, GatedSequencerMode::KeyStep);
+    for sequence in [&decoded.sequences.layer_a, &decoded.sequences.layer_b] {
+        assert_eq!(sequence.sequencer_type, SequencerType::Polyphonic);
+        assert_eq!(sequence.gated_mode, GatedSequencerMode::KeyStep);
         assert_eq!(
-            layer.sequence.gated.tracks[0].destination,
+            sequence.gated.tracks[0].destination,
             GatedDestination::Modulation(ModDestination::FilterCutoff)
         );
+        assert_eq!(sequence.gated.tracks[1].destination, GatedDestination::Slew);
+        assert_eq!(sequence.gated.tracks[0].steps[0], GatedStep::Value(125));
+        assert_eq!(sequence.gated.tracks[0].steps[1], GatedStep::Reset);
+        assert_eq!(sequence.gated.tracks[0].steps[2], GatedStep::Rest);
+        assert_eq!(sequence.poly.steps[0].lanes[0].note, PolyNote::Note(127));
         assert_eq!(
-            layer.sequence.gated.tracks[1].destination,
-            GatedDestination::Slew
-        );
-        assert_eq!(
-            layer.sequence.gated.tracks[0].steps[0],
-            GatedStep::Value(125)
-        );
-        assert_eq!(layer.sequence.gated.tracks[0].steps[1], GatedStep::Reset);
-        assert_eq!(layer.sequence.gated.tracks[0].steps[2], GatedStep::Rest);
-        assert_eq!(
-            layer.sequence.poly.steps[0].lanes[0].note,
-            PolyNote::Note(127)
-        );
-        assert_eq!(
-            layer.sequence.poly.steps[0].lanes[0].velocity,
+            sequence.poly.steps[0].lanes[0].velocity,
             PolyVelocity::Velocity(127)
         );
-        assert_eq!(layer.sequence.poly.steps[1].lanes[1].note, PolyNote::Tie);
+        assert_eq!(sequence.poly.steps[1].lanes[1].note, PolyNote::Tie);
+        assert_eq!(sequence.poly.steps[1].lanes[1].velocity, PolyVelocity::Rest);
+        assert_eq!(sequence.poly.steps[63].lanes[4].note, PolyNote::Note(1));
         assert_eq!(
-            layer.sequence.poly.steps[1].lanes[1].velocity,
-            PolyVelocity::Rest
-        );
-        assert_eq!(
-            layer.sequence.poly.steps[63].lanes[4].note,
-            PolyNote::Note(1)
-        );
-        assert_eq!(
-            layer.sequence.poly.steps[63].lanes[4].velocity,
+            sequence.poly.steps[63].lanes[4].velocity,
             PolyVelocity::Velocity(1)
         );
     }
@@ -772,9 +757,9 @@ fn program_edit_buffer_round_trips_sequencer_wire_fields() {
 
 #[test]
 fn program_sequencer_type_uses_enum_polarity_independently_per_layer() {
-    let mut source = Patch::default();
-    source.layer_a.sequence.sequencer_type = SequencerType::Gated;
-    source.layer_b.sequence.sequencer_type = SequencerType::Polyphonic;
+    let mut source = StoredProgram::default();
+    source.sequences.layer_a.sequencer_type = SequencerType::Gated;
+    source.sequences.layer_b.sequencer_type = SequencerType::Polyphonic;
 
     let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
     encode::program_edit_buffer(&source, &mut message).unwrap();
@@ -785,11 +770,11 @@ fn program_sequencer_type_uses_enum_polarity_independently_per_layer() {
 
     let decoded = decode::program_edit_buffer(&message).unwrap();
     assert_eq!(
-        decoded.layer_a.sequence.sequencer_type,
+        decoded.sequences.layer_a.sequencer_type,
         SequencerType::Gated
     );
     assert_eq!(
-        decoded.layer_b.sequence.sequencer_type,
+        decoded.sequences.layer_b.sequencer_type,
         SequencerType::Polyphonic
     );
 }
@@ -914,21 +899,6 @@ fn live_sequencer_on_off_nrpn_uses_on_for_gated_and_off_for_polyphonic() {
                 u16::from(messages[2][2]) * 128 + u16::from(messages[3][2]),
                 expected_raw
             );
-
-            let mut param_messages = [[0_u8; 3]; 4];
-            let mut param_len = 0;
-            assert!(ControllerEncoder::default().param_for_layer(
-                0,
-                layer,
-                ParamId::Sequencer(SequencerParam::Type),
-                sequencer_type.index() as f32,
-                |message| {
-                    param_messages[param_len] = message;
-                    param_len += 1;
-                },
-            ));
-            assert_eq!(param_len, 4);
-            assert_eq!(param_messages[3][2], expected_raw as u8);
         }
     }
 }
@@ -978,7 +948,7 @@ fn sequencer_record_nrpn_181_round_trips_both_layers() {
 #[test]
 fn program_edit_buffer_rejects_malformed_messages() {
     let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-    encode::program_edit_buffer(&Patch::default(), &mut message).unwrap();
+    encode::program_edit_buffer(&StoredProgram::default(), &mut message).unwrap();
     assert!(matches!(
         decode::program_edit_buffer(&message[..message.len() - 1]),
         Err(SysexError::InvalidLength)
@@ -998,7 +968,7 @@ fn program_edit_buffer_rejects_malformed_messages() {
 
 #[test]
 fn program_edit_buffer_round_trips_both_layers_independently() {
-    let mut source = Patch::default();
+    let mut source = StoredProgram::default();
     source.layer_a.name.push_str("Layer A Sound").unwrap();
     source.layer_a.filter.resonance = 0.25;
     source.layer_a.osc1.waveform = 3;
@@ -1027,7 +997,7 @@ fn program_edit_buffer_round_trips_both_layers_independently() {
 fn program_edit_buffer_requires_complete_output_capacity() {
     let mut output = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN - 1];
     assert_eq!(
-        encode::program_edit_buffer(&Patch::default(), &mut output),
+        encode::program_edit_buffer(&StoredProgram::default(), &mut output),
         Err(SysexError::OutputTooSmall)
     );
 }
@@ -1040,7 +1010,7 @@ fn stored_program_data_decodes_metadata_and_patch() {
     let decoded = decode::program_data(&message).unwrap();
     assert_eq!(decoded.bank, 7);
     assert_eq!(decoded.program, 127);
-    assert_eq!(decoded.patch.layer_a.filter.resonance, 1.0);
+    assert_eq!(decoded.stored.layer_a.filter.resonance, 1.0);
 }
 
 #[test]
@@ -1409,7 +1379,7 @@ fn arpeggiator_lists_random_before_assign() {
         let mut layer = LayerPatch::default();
         layer.arp.mode = expected;
         let mut program = [0_u8; PROGRAM_DATA_LEN];
-        LayerDecoder::<LayerA>::encode(&layer, &mut program);
+        LayerDecoder::<LayerA>::encode(&layer, &LayerSequence::default(), &mut program);
         assert_eq!(program_nrpn_value(&program, 173, 0), Some(raw));
     }
 }
@@ -1432,7 +1402,7 @@ fn decode_layer_a_fields(fields: &[(u16, u16)]) -> LayerPatch {
     for &(number, value) in fields {
         store_program_nrpn(&mut program, number, value, 0);
     }
-    LayerDecoder::<LayerA>::decode(&program)
+    LayerDecoder::<LayerA>::decode(&program).0
 }
 
 fn param_update(target: LayerTarget, param: ParamId, value: f32) -> MidiUpdate {
@@ -1456,11 +1426,11 @@ fn decode_nrpn<const N: usize>(
     });
 }
 
-fn program_with_layer_a(layer_a: LayerPatch) -> Patch {
-    Patch {
+fn program_with_layer_a(layer_a: LayerPatch) -> StoredProgram {
+    StoredProgram::from(Patch {
         layer_a,
         ..Patch::default()
-    }
+    })
 }
 
 fn program_data_message(bank: u8, program: u8, patch: &LayerPatch) -> [u8; PROGRAM_DATA_SYSEX_LEN] {

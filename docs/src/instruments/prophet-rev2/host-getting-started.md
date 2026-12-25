@@ -41,16 +41,17 @@ which is in `synth_core::dsp`.
 | `SynthEngine` | Owns voices, effects, master volume, and rendering. |
 | `ControlMessage` | Host-to-engine protocol for notes, parameters, modulation and performance data, shared by all instruments. |
 | `GlobalParam` | One parameter of the whole instrument, such as the master volume, the layer mode or the filter model. |
-| `SequencerMessage` | Edits and transport of the sequencers. |
 | `ParamId` | Address of one continuous or indexed synth setting: the module, the instance where there are several, and the parameter, as in `ParamId::Lfo(LfoSlot::Lfo2, LfoParam::Rate)`. |
 | `LayerPatch` | One layer's serializable sound parameters, including modulation and effects. |
 | `Patch` | Complete two-layer patch, including mode and split point. |
+| `ProgramPatterns` | The sequencer patterns of both layers, in memory of the host. |
+| `StoredProgram` | A `Patch` with the sequences of a real Rev2: what SysEx and the patch record hold. |
 | `ModRoute`, `ModSource`, `ModDestination` | Modulation routing model. |
 | `FilterOversampling` | Nonlinear-filter quality policy. |
 
 ## Applying a program
 
-`Patch` is the complete load/save and SysEx boundary. Apply it atomically, then
+`Patch` is everything but the [patterns](host-control-and-rendering.md#programs-with-patterns). Apply it atomically, then
 use targeted control messages for live edits:
 
 ```rust,ignore

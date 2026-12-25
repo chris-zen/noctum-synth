@@ -16,7 +16,7 @@ mod state;
 mod view;
 
 pub(crate) use history_panel::step as history_step;
-pub(crate) use layers::layer_control_bar;
+pub(crate) use layers::{layer_control_bar, layer_index};
 pub use monitor::Monitor;
 pub use state::ParamsState;
 pub use view::show;

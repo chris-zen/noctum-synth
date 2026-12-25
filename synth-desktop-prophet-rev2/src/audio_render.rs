@@ -19,7 +19,7 @@ use synth_core::{
     midi::clock::MidiClockStatus,
 };
 use synth_parallel::ParallelEngine;
-use synth_prophet::rev2::{GlobalParam, SynthEngineWithMemory};
+use synth_prophet::rev2::{GlobalParam, ProgramPatterns, SynthEngineWithMemory};
 
 use synth_desktop_core::audio::{
     self, AudioBuffers, RenderSetup, capture_analysis_chunks, consume_input, log_audio,
@@ -64,6 +64,8 @@ pub fn start_audio(
     )
 }
 
+type Engine = SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2, Box<ProgramPatterns>>;
+
 /// Renders the synth on the audio thread, mixes in captured input, and reports
 /// spectrum blocks and timing metrics back to the UI.
 ///
@@ -71,7 +73,7 @@ pub fn start_audio(
 /// the engine's workers, which take over its real-time constraint.
 struct Renderer {
     engine_audio: SynthEngineAudio,
-    engine: ParallelEngine<SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2>>,
+    engine: ParallelEngine<Engine>,
     /// Frames of the callback whose constraint the workers have; 0 before the
     /// first.
     followed_frames: usize,
@@ -105,11 +107,8 @@ impl Renderer {
         let effects_memory =
             vec![0.0; sample_rate.max(1.0) as usize * 2 * EFFECT_SECONDS_PER_LAYER]
                 .into_boxed_slice();
-        let mut engine = SynthEngineWithMemory::<_, VOICE_PACKS, 2>::new_with_effects_memory(
-            sample_rate,
-            effects_memory,
-        )
-        .map_err(|error| format!("Invalid synth effects-memory layout: {error:?}"))?;
+        let mut engine = Engine::new_with_effects_memory(sample_rate, effects_memory)
+            .map_err(|error| format!("Invalid synth effects-memory layout: {error:?}"))?;
         engine.set_filter_oversampling(filter_oversampling);
         engine.set_filter_type(filter_type);
         log_audio(format!(
@@ -161,8 +160,14 @@ impl Renderer {
         let mut pending_filter_type = None;
 
         self.engine_audio.control.drain(|command| match command {
-            AudioCommand::Program(patch) => self.engine.change_program(patch),
-            AudioCommand::Control(message) => match message.global_param() {
+            AudioCommand::Program(patch, patterns) => {
+                self.engine.change_program_with_patterns(patch, patterns);
+                // Several changes may come in one callback.
+                while let Some(used) = self.engine.take_used_patterns() {
+                    self.engine_audio.feedback.return_patterns(used);
+                }
+            }
+            AudioCommand::Control(message) => match GlobalParam::from_message(&message) {
                 Some(GlobalParam::FilterOversampling(oversampling)) => {
                     pending_oversampling = Some(oversampling);
                 }
@@ -215,8 +220,12 @@ impl Renderer {
             .feedback
             .set_active_voices(self.engine.active_voice_count());
 
-        while let Some(feedback) = self.engine.pop_sequencer_feedback() {
-            if !self.engine_audio.feedback.push_sequencer_feedback(feedback) {
+        while let Some(used) = self.engine.take_used_patterns() {
+            self.engine_audio.feedback.return_patterns(used);
+        }
+
+        while let Some(key) = self.engine.pop_recorded_key() {
+            if !self.engine_audio.feedback.push_recorded_key(key) {
                 break;
             }
         }
@@ -247,7 +256,8 @@ impl Renderer {
         {
             let status = SequencerPlaybackStatus {
                 running: self.engine.sequencer_running(layer),
-                active_step: self.engine.sequencer_active_step(layer),
+                pattern: self.engine.pattern_position(layer),
+                recording: self.engine.pattern_recording(layer),
             };
             if status != self.last_sequencer_playback[index]
                 && self

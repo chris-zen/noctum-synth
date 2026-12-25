@@ -1,18 +1,24 @@
 //! Sequencer edits for MCP tools.
 //!
 //! Tools describe sequences musically (notes, ties, rests); this module turns
-//! them into the lossless Rev2 sequence model and back, and diffs two sequences
-//! into the typed [`SequenceUpdate`]s the engine applies without stopping playback.
+//! them into the sequences of a Rev2 and those into the patterns of a layer, and
+//! back.
 
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use synth_core::{
+    ClockDivision,
+    sequencer::{BankEdit, PatternBank},
+};
 use synth_prophet::rev2::{
-    GatedDestination, GatedSequence, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence,
-    ModDestination, ParamId, PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity,
-    SequenceUpdate, SequencerParam, SequencerType,
-    sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
+    GatedDestination, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence, ModDestination,
+    PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity, SequencerType,
+    sequencer::{
+        convert::{kind_of, pattern_of, replace_sequence, rev2_sequence, write_pattern},
+        model::{GATED_STEP_COUNT, GATED_TRACK_COUNT, POLY_LANE_COUNT, POLY_STEP_COUNT},
+    },
 };
 
 use synth_desktop_core::mcp::notes::{note_name, parse_note_name};
@@ -23,6 +29,13 @@ use crate::mcp::params::parse_mod_destination;
 pub const DEFAULT_VELOCITY: u8 = 100;
 /// Largest gated step value; 126 and 127 encode reset and rest.
 const GATED_VALUE_MAX: u8 = 125;
+pub const GATED_MODES: [GatedSequencerMode; 5] = [
+    GatedSequencerMode::Normal,
+    GatedSequencerMode::NoReset,
+    GatedSequencerMode::NoGate,
+    GatedSequencerMode::NoGateNoReset,
+    GatedSequencerMode::KeyStep,
+];
 
 /// One polyphonic sequencer step as a tool describes it.
 #[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
@@ -84,9 +97,9 @@ pub enum GatedValueInput {
 /// A sequence change queued for the UI thread.
 #[derive(Debug, Clone)]
 pub enum SequenceEdit {
-    /// Replaces the polyphonic sequence and selects the polyphonic sequencer.
+    /// Replaces the polyphonic sequence and selects its pattern.
     Poly(Box<PolySequence>),
-    /// Replaces the given gated tracks and selects the gated sequencer.
+    /// Replaces the given gated tracks and selects their pattern.
     Gated {
         mode: Option<GatedSequencerMode>,
         tracks: Vec<(usize, GatedTrack)>,
@@ -98,17 +111,19 @@ pub enum SequenceEdit {
 }
 
 impl SequenceEdit {
-    /// The sequence `current` becomes after this edit.
-    pub fn apply(&self, current: &LayerSequence) -> LayerSequence {
-        let mut next = *current;
+    /// Writes the edit into the pattern that is this sequence, or a new one,
+    /// and selects it. Patterns that are no Rev2 sequence stay as they are.
+    pub fn apply(&self, bank: &mut PatternBank, division: ClockDivision) -> Result<(), String> {
+        let kind = self.kind();
+        let mut next = LayerSequence::default();
         match self {
             Self::Poly(poly) => {
                 next.poly = **poly;
                 // Every step given holds something, a rest included.
                 next.poly_length = next.poly.implied_length();
-                next.sequencer_type = SequencerType::Polyphonic;
             }
             Self::Gated { mode, tracks } => {
+                next = rev2_sequence(bank, division).0;
                 for (index, track) in tracks {
                     next.gated.tracks[*index] = *track;
                 }
@@ -116,12 +131,33 @@ impl SequenceEdit {
                     next.gated_mode = *mode;
                 }
                 next.gated_length = next.gated.implied_length();
-                next.sequencer_type = SequencerType::Gated;
             }
-            Self::ClearPoly => next.poly = PolySequence::default(),
-            Self::ClearGated => next.gated = GatedSequence::default(),
+            Self::ClearPoly | Self::ClearGated => {
+                if kind_of(bank.selected()) == Some(kind) {
+                    bank.selected_mut().clear();
+                } else if let Some(pattern) = pattern_of(bank, kind, division) {
+                    bank.apply(BankEdit::Remove { pattern });
+                }
+                return Ok(());
+            }
         }
-        next
+        let pattern = if bank.selected().rows.is_empty() {
+            write_pattern(&next, kind, division, bank.selected_mut());
+            bank.selected_index()
+        } else {
+            replace_sequence(&next, kind, division, bank).ok_or(
+                "The sequence has no notes or values, or the layer has no room for a pattern",
+            )?
+        };
+        bank.apply(BankEdit::Select { pattern, now: true });
+        Ok(())
+    }
+
+    fn kind(&self) -> SequencerType {
+        match self {
+            Self::Poly(_) | Self::ClearPoly => SequencerType::Polyphonic,
+            Self::Gated { .. } | Self::ClearGated => SequencerType::Gated,
+        }
     }
 }
 
@@ -153,13 +189,42 @@ pub fn build_gated_tracks(tracks: &[GatedTrackInput]) -> Result<Vec<(usize, Gate
 
 /// Parses a gated mode label such as `Key Step`.
 pub fn parse_gated_mode(text: &str) -> Result<GatedSequencerMode, String> {
-    let spec = ParamId::Sequencer(SequencerParam::GatedMode).spec();
-    crate::mcp::params::parse_param(spec.key, &json!(text))
-        .map(|parsed| GatedSequencerMode::from_index(parsed.value as usize))
+    let word = |text: &str| text.to_ascii_lowercase().replace(['-', '_', '/', ' '], "");
+    GATED_MODES
+        .into_iter()
+        .find(|mode| word(gated_mode_name(*mode)) == word(text))
+        .ok_or_else(|| {
+            let names = GATED_MODES.map(gated_mode_name).join(", ");
+            format!("mode must be one of {names}, got {text:?}")
+        })
 }
 
-/// Musical JSON view of both sequencers of a layer.
-pub fn sequence_json(sequence: &LayerSequence) -> Value {
+pub fn gated_mode_name(mode: GatedSequencerMode) -> &'static str {
+    match mode {
+        GatedSequencerMode::Normal => "Normal",
+        GatedSequencerMode::NoReset => "No Reset",
+        GatedSequencerMode::NoGate => "No Gate",
+        GatedSequencerMode::NoGateNoReset => "No Gate No Reset",
+        GatedSequencerMode::KeyStep => "Key Step",
+    }
+}
+
+/// Musical JSON view of the patterns of a layer that are a Rev2 sequence.
+pub fn sequence_json(bank: &PatternBank, division: ClockDivision) -> Value {
+    let (sequence, misfit) = rev2_sequence(bank, division);
+    let mut view = rev2_json(&sequence);
+    view["pattern"] = json!(bank.selected_index() + 1);
+    view["patterns"] = json!(bank.patterns().len());
+    if let Some(misfit) = misfit {
+        view["not_shown"] = json!(format!(
+            "The selected pattern plays, but cannot be shown as a sequence: {}",
+            misfit.reason()
+        ));
+    }
+    view
+}
+
+fn rev2_json(sequence: &LayerSequence) -> Value {
     let poly_length = usize::from(sequence.poly_length);
     let poly_steps: Vec<Value> = sequence.poly.steps[..poly_length]
         .iter()
@@ -180,61 +245,10 @@ pub fn sequence_json(sequence: &LayerSequence) -> Value {
         "polyphonic": { "length": poly_length, "steps": poly_steps },
         "gated": {
             "length": sequence.gated_length,
-            "mode": ParamId::Sequencer(SequencerParam::GatedMode)
-                .spec()
-                .choice_label(sequence.gated_mode.index()),
+            "mode": gated_mode_name(sequence.gated_mode),
             "tracks": gated_tracks,
         },
     })
-}
-
-/// Typed updates that turn `old` into `new`, changed fields only.
-pub fn sequence_updates(old: &LayerSequence, new: &LayerSequence) -> Vec<SequenceUpdate> {
-    let mut updates = Vec::new();
-    if old.sequencer_type != new.sequencer_type {
-        updates.push(SequenceUpdate::Type(new.sequencer_type));
-    }
-    if old.gated_mode != new.gated_mode {
-        updates.push(SequenceUpdate::GatedMode(new.gated_mode));
-    }
-    for (track, (old_track, new_track)) in
-        old.gated.tracks.iter().zip(&new.gated.tracks).enumerate()
-    {
-        if old_track.destination != new_track.destination {
-            updates.push(SequenceUpdate::GatedDestination {
-                track: track as u8,
-                destination: new_track.destination,
-            });
-        }
-        for (step, (old_step, new_step)) in old_track.steps.iter().zip(&new_track.steps).enumerate()
-        {
-            if old_step != new_step {
-                updates.push(SequenceUpdate::GatedStep {
-                    track: track as u8,
-                    step: step as u8,
-                    value: *new_step,
-                });
-            }
-        }
-    }
-    for (step, (old_step, new_step)) in old.poly.steps.iter().zip(&new.poly.steps).enumerate() {
-        for (lane, (old_lane, new_lane)) in old_step.lanes.iter().zip(&new_step.lanes).enumerate() {
-            if old_lane != new_lane {
-                updates.push(SequenceUpdate::PolyLaneStep {
-                    step: step as u8,
-                    lane: lane as u8,
-                    value: *new_lane,
-                });
-            }
-        }
-    }
-    if old.poly_length != new.poly_length {
-        updates.push(SequenceUpdate::PolyLength(new.poly_length));
-    }
-    if old.gated_length != new.gated_length {
-        updates.push(SequenceUpdate::GatedLength(new.gated_length));
-    }
-    updates
 }
 
 fn build_poly_step(input: &PolyStepInput) -> Result<PolyStep, String> {
@@ -388,14 +402,14 @@ fn gated_track_json(index: usize, track: &GatedTrack, sequence_length: u8) -> Va
 mod tests {
     use serde_json::json;
 
+    use synth_core::{ClockDivision, sequencer::PatternBank};
     use synth_prophet::rev2::{
-        GatedDestination, GatedSequencerMode, GatedStep, LayerSequence, ModDestination, PolyNote,
-        PolyVelocity, SequenceUpdate, SequencerType,
+        GatedDestination, GatedSequencerMode, GatedStep, ModDestination, PolyNote, PolyVelocity,
     };
 
     use crate::mcp::sequence::{
         GatedTrackInput, GatedValueInput, NoteInput, PolyStepInput, SequenceEdit,
-        build_gated_tracks, build_poly, parse_gated_mode, sequence_json, sequence_updates,
+        build_gated_tracks, build_poly, parse_gated_mode, sequence_json,
     };
 
     #[test]
@@ -473,29 +487,40 @@ mod tests {
     }
 
     #[test]
-    fn edits_select_the_sequencer_and_diff_to_lane_updates() {
-        let old = LayerSequence {
-            sequencer_type: SequencerType::Gated,
-            ..LayerSequence::default()
+    fn edits_write_their_own_pattern_and_select_it() {
+        let mut bank = PatternBank::default();
+        let poly = |note| SequenceEdit::Poly(Box::new(build_poly(&[step(&[note], None)]).unwrap()));
+        poly("C3").apply(&mut bank, DIVISION).unwrap();
+        let track = |track, value| {
+            let input = GatedTrackInput {
+                track,
+                destination: "Pan".into(),
+                steps: vec![GatedValueInput::Value(value)],
+            };
+            let tracks = build_gated_tracks(&[input]).unwrap();
+            SequenceEdit::Gated { mode: None, tracks }
         };
-        let poly = build_poly(&[step(&["C3", "E3"], None)]).unwrap();
-        let new = SequenceEdit::Poly(Box::new(poly)).apply(&old);
-        assert_eq!(new.sequencer_type, SequencerType::Polyphonic);
+        track(1, 7).apply(&mut bank, DIVISION).unwrap();
+        track(2, 9).apply(&mut bank, DIVISION).unwrap();
+        assert_eq!((bank.patterns().len(), bank.selected_index()), (2, 1));
+        let view = sequence_json(&bank, DIVISION);
+        assert_eq!(view["active"], "gated");
+        assert_eq!(view["gated"]["tracks"][0]["steps"], json!([7]));
+        assert_eq!(view["gated"]["tracks"][1]["steps"], json!([9]));
+        assert_eq!(view["polyphonic"]["steps"][0]["notes"][0]["note"], 60);
 
-        let updates = sequence_updates(&old, &new);
-        assert_eq!(updates[0], SequenceUpdate::Type(SequencerType::Polyphonic));
-        assert_eq!(
-            updates.len(),
-            4,
-            "type, two changed lanes and the length: {updates:?}"
-        );
-        assert_eq!(updates[3], SequenceUpdate::PolyLength(1));
-        let mut replayed = old;
-        for update in updates {
-            replayed.apply(update);
-        }
-        assert_eq!(replayed, new);
-        assert!(sequence_updates(&new, &new).is_empty());
+        // A pattern that is no sequence of a Rev2 is not replaced.
+        poly("D3").apply(&mut bank, DIVISION).unwrap();
+        assert_eq!((bank.patterns().len(), bank.selected_index()), (2, 0));
+        bank.selected_mut().rows[0].settings.step_count = 99;
+        assert!(sequence_json(&bank, DIVISION)["not_shown"].is_string());
+        poly("E3").apply(&mut bank, DIVISION).unwrap();
+        assert_eq!((bank.patterns().len(), bank.selected_index()), (3, 2));
+
+        SequenceEdit::ClearPoly.apply(&mut bank, DIVISION).unwrap();
+        assert!(bank.selected().rows.is_empty());
+        SequenceEdit::ClearGated.apply(&mut bank, DIVISION).unwrap();
+        assert_eq!(bank.patterns().len(), 2);
     }
 
     #[test]
@@ -509,8 +534,10 @@ mod tests {
             PolyStepInput::default(),
         ])
         .unwrap();
-        let sequence = SequenceEdit::Poly(Box::new(poly)).apply(&LayerSequence::default());
-        let view = sequence_json(&sequence);
+        let mut bank = PatternBank::default();
+        let edit = SequenceEdit::Poly(Box::new(poly));
+        edit.apply(&mut bank, DIVISION).unwrap();
+        let view = sequence_json(&bank, DIVISION);
         assert_eq!(view["active"], "polyphonic");
         assert_eq!(view["polyphonic"]["length"], 3);
         assert_eq!(
@@ -524,6 +551,8 @@ mod tests {
         assert_eq!(view["gated"]["mode"], "Normal");
         assert_eq!(view["gated"]["tracks"][0]["steps"], json!([]));
     }
+
+    const DIVISION: ClockDivision = ClockDivision::Sixteenth;
 
     fn step(notes: &[&str], velocity: Option<u8>) -> PolyStepInput {
         PolyStepInput {

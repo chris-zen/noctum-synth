@@ -35,6 +35,7 @@ says what adding an instrument involves.
 | [`pressed_keys`](src/pressed_keys.rs) | Held keys in press order; owns `KeyMode` | nothing |
 | [`tempo`](src/tempo.rs) | `ClockDivision`, `DEFAULT_TEMPO_BPM` | nothing |
 | [`step_clock`](src/step_clock.rs) | Step clock for the arpeggiator and sequencers | `tempo` |
+| [`sequencer`](src/sequencer) | Patterns of note and parameter rows: model, edits, scales, playback, recording, file format | `tempo` |
 | [`voice`](src/voice) | Voice-block size (`VOICES_PER_BLOCK`, `VoicesVecF32`) and per-voice note, gate and fade state | `math`, `dsp` |
 | [`midi::clock`](src/midi/clock.rs) | MIDI clock follower and clock modes | nothing |
 | [`control`](src/control.rs) | What a host sends any instrument: `ControlMessage`, with numbers instead of an instrument's names | `param`, `voice` (chord memory), `midi` (clock events) |

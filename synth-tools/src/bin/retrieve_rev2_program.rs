@@ -264,15 +264,15 @@ fn retrieve_single(
     write_output_file(output, &message)?;
 
     if let Some(json_path) = json_output {
-        let patch = if edit_buffer {
+        let stored = if edit_buffer {
             rev2::decode::program_edit_buffer(&message)
                 .map_err(|error| format!("failed to decode edit buffer: {error:?}"))?
         } else {
             rev2::decode::program_data(&message)
                 .map_err(|error| format!("failed to decode program data: {error:?}"))?
-                .patch
+                .stored
         };
-        let json = serde_json::to_string_pretty(&PatchFile::from(&patch))
+        let json = serde_json::to_string_pretty(&PatchFile::from(&stored.into_program()))
             .map_err(|error| format!("failed to serialize json: {error}"))?;
         write_output_file(json_path, json.as_bytes())?;
     }

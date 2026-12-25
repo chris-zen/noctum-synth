@@ -19,8 +19,8 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EffectParams, EffectType, EnvId, EnvParam,
-    FilterParam, LayerParam, LayerSequence, LfoParam, LfoSlot, ModulationParam, OscParam, OscSlot,
-    ParamId, Rev2Param, SequencerParam, SourceParam, VoiceParam, units,
+    FilterParam, LayerParam, LfoParam, LfoSlot, ModulationParam, OscParam, OscSlot, ParamId,
+    Rev2Param, SourceParam, VoiceParam, units,
 };
 
 pub use synth_core::voice::{CHORD_MEMORY_CAPACITY, ChordMemory};
@@ -165,6 +165,14 @@ impl ModDestination {
         Self::FxParam1,
         Self::FxParam2,
     ];
+
+    /// Whether it is the pitch of one or both oscillators.
+    pub const fn is_oscillator_pitch(self) -> bool {
+        matches!(
+            self,
+            Self::Osc1Frequency | Self::Osc2Frequency | Self::OscAllFrequency
+        )
+    }
 
     pub fn from_index(index: usize) -> Self {
         Self::ALL.get(index).copied().unwrap_or(Self::Off)
@@ -993,7 +1001,6 @@ pub struct LayerPatch {
     pub mod_matrix: ModMatrix,
     pub effects: EffectParams,
     pub arp: ArpParams,
-    pub sequence: LayerSequence,
     #[cfg_attr(feature = "serde", serde(alias = "master_volume"))]
     pub program_volume: f32,
     pub name: PatchName,
@@ -1014,8 +1021,8 @@ impl LayerPatch {
     ///
     /// Fields are public and deserialised directly, so a patch built or loaded
     /// outside [`Self::set_param`] can hold anything. Parameters are limited to
-    /// their range, a NaN parameter takes its default, non-finite modulation
-    /// amounts become zero and the sequences are normalised.
+    /// their range, a NaN parameter takes its default, and non-finite
+    /// modulation amounts become zero.
     pub fn validate(&mut self) {
         let mut values = [0.0; crate::rev2::PARAM_COUNT];
         self.for_each_param(|id, value| values[id.index()] = value);
@@ -1036,7 +1043,6 @@ impl LayerPatch {
         for slot in &mut self.mod_matrix.dedicated {
             slot.amount = mod_amount(slot.amount);
         }
-        self.sequence.validate();
     }
 
     pub fn for_each_param(&self, mut f: impl FnMut(ParamId, f32)) {
@@ -1258,14 +1264,6 @@ impl LayerPatch {
                 ArpSustainMode::ArpHoldMom => 2.0,
             },
         );
-        f(
-            ParamId::Sequencer(SequencerParam::Type),
-            self.sequence.sequencer_type.index() as f32,
-        );
-        f(
-            ParamId::Sequencer(SequencerParam::GatedMode),
-            self.sequence.gated_mode.index() as f32,
-        );
 
         f(
             ParamId::Layer(LayerParam::ProgramVolume),
@@ -1426,14 +1424,6 @@ impl LayerPatch {
                     _ => ArpSustainMode::Sustain,
                 }
             }
-            ParamId::Sequencer(SequencerParam::Type) => {
-                self.sequence.sequencer_type =
-                    crate::rev2::SequencerType::from_index(value as usize)
-            }
-            ParamId::Sequencer(SequencerParam::GatedMode) => {
-                self.sequence.gated_mode =
-                    crate::rev2::GatedSequencerMode::from_index(value as usize)
-            }
             ParamId::Amp(AmpParam::Drive) => {}
         }
     }
@@ -1502,7 +1492,6 @@ impl Default for LayerPatch {
             mod_matrix: ModMatrix::default(),
             effects: EffectParams::default(),
             arp: ArpParams::default(),
-            sequence: crate::rev2::LayerSequence::default(),
             program_volume: 0.8,
             name: PatchName::new(),
         }

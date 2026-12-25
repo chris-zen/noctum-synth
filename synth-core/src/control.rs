@@ -9,7 +9,9 @@
 //! A number from another instrument's list is only noticed when it is outside
 //! this one's. Build numbers from the instrument's enums or tables, not by hand.
 
-use crate::{midi::clock::MidiRealtimeEvent, param::ParamIndex, voice::ChordMemory};
+use crate::{
+    midi::clock::MidiRealtimeEvent, param::ParamIndex, sequencer::BankEdit, voice::ChordMemory,
+};
 
 /// A layer of an instrument, from 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -21,6 +23,15 @@ pub enum LayerTarget {
     /// The layer last chosen with [`ControlMessage::SetEditLayer`].
     Edit,
     Explicit(LayerIndex),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportCommand {
+    /// Plays from the first step.
+    Start,
+    /// Plays on from where it stopped.
+    Continue,
+    Stop,
 }
 
 /// A parameter of the whole instrument, by its position in the instrument's
@@ -84,6 +95,23 @@ pub enum ControlMessage {
         slot: u8,
         amount: f32,
     },
+    /// Changes a layer's patterns, which play on.
+    EditPattern {
+        target: LayerTarget,
+        edit: BankEdit,
+    },
+    /// Starts or stops what a layer's patterns play on their own.
+    RunSequencer {
+        target: LayerTarget,
+        command: TransportCommand,
+    },
+    /// Starts or stops telling the host about played keys, for a
+    /// [`PatternRecorder`](crate::sequencer::PatternRecorder) to write into a
+    /// pattern.
+    RecordPattern {
+        target: LayerTarget,
+        recording: bool,
+    },
     /// Chooses the layer that [`LayerTarget::Edit`] reaches.
     SetEditLayer(LayerIndex),
     /// Sets a parameter of the whole instrument, not of a layer.
@@ -144,6 +172,9 @@ impl ControlMessage {
             Self::SetUnisonChord { .. }
             | Self::SetModulationSource { .. }
             | Self::SetModulationDestination { .. }
+            | Self::EditPattern { .. }
+            | Self::RunSequencer { .. }
+            | Self::RecordPattern { .. }
             | Self::SetEditLayer(_)
             | Self::MidiRealtime(_)
             | Self::NoteOff { .. }
@@ -160,7 +191,10 @@ impl ControlMessage {
             | Self::SetModulation { target, .. }
             | Self::SetModulationSource { target, .. }
             | Self::SetModulationDestination { target, .. }
-            | Self::SetModulationAmount { target, .. } => Some(target),
+            | Self::SetModulationAmount { target, .. }
+            | Self::EditPattern { target, .. }
+            | Self::RunSequencer { target, .. }
+            | Self::RecordPattern { target, .. } => Some(target),
             _ => None,
         }
     }

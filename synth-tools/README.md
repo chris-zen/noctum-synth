@@ -26,8 +26,7 @@ cargo run --release -p synth-tools --bin <name> [-- args...]
 | [`factory_corpus_acceptance`](src/bin/factory_corpus_acceptance.rs) | Full 512-program, two-layer topology/filter acceptance with per-program CSV |
 | [`analog_osc_dynamic`](src/bin/analog_osc_dynamic.rs) | Dynamic characterisation of the measured oscillator candidate |
 | [`measured_multirate_benchmark`](src/bin/measured_multirate_benchmark.rs) | Measured-bank timing and soak across sample rates |
-| [`sequencer_perf`](src/bin/sequencer_perf.rs) | Callback timing with the sequencers running |
-| [`sequencer_runtime_perf`](src/bin/sequencer_runtime_perf.rs) | Isolated timing of the sequencer playback runtimes |
+| [`sequencer_perf`](src/bin/sequencer_perf.rs) | Callback timing with patterns running |
 | [`export_rev2_patches`](src/bin/export_rev2_patches.rs) | Decode Rev2 Program Data SysEx into schema v1 two-layer patch JSON |
 | [`retrieve_rev2_program`](src/bin/retrieve_rev2_program.rs) | Request Rev2 program(s) over MIDI (single or bulk banks) into `.syx`; optional byte compare |
 | [`reverb_lab`](src/bin/reverb_lab.rs) | WAV listening samples and impulse-response measurements of every reverb algorithm |

@@ -57,13 +57,12 @@ while synchronized destinations retain the last learned tempo. Selecting Off
 restores the latest patch BPM.
 
 Slave Thru retransmits Timing Clock on MIDI output. Song Position Pointer is
-ignored. MIDI Continue (`FB`) resumes retained polyphonic-sequencer playback
-position without restarting at step 1.
+ignored.
 
-Polyphonic sequencer playback follows Start/Continue/Stop only in modes that
-accept transport. Start restarts at step 1, Stop releases sequencer-owned notes
-and retains position, and Continue resumes it. The gated sequencer follows
-Timing Clock but deliberately ignores transport.
+[Patterns](sequencers.md#patterns) follow Start/Continue/Stop only in modes that
+accept transport. Start restarts at step 1, Stop ends their notes and keeps the
+position, and Continue resumes there. A pattern that keys start follows
+Timing Clock but ignores transport.
 
 ## NRPN Protocol
 
@@ -235,6 +234,11 @@ those events against its own state.
 
 ### Sequencer NRPNs
 
+These are the Rev2's own sequences, which the synth
+[turns into patterns](sequencers.md#rev2-sequences). The desktop app sends and
+receives them. The Daisy and the Mini follow only 180 and take sequences from whole
+programs.
+
 | Layer A NRPN | Max | Meaning |
 |---:|---:|---|
 | 180 | 1 | Polyphonic sequencer Play (1) / Stop (0), transient |
@@ -245,9 +249,7 @@ those events against its own state.
 | 192–255 | 127 | Four gated tracks × 16 steps; 126 Reset, 127 Rest |
 | 276–1043 | 255 | Six poly lanes × 64 notes and 64 velocities; note 128 Tie, velocity 0 Reset, 128 Rest, 129–255 velocity 1–127 |
 
-The same numbers plus 2048 address Layer B. NRPN state remains channel-local,
-but performance note recording is intentionally channel-agnostic after decode:
-a matching Note Off on another channel releases the recorded physical pitch.
+The same numbers plus 2048 address Layer B. The app ignores 181.
 
 ### Layers
 

@@ -60,6 +60,10 @@ pub const LFO_OSC_FREQ_SEMITONES_AT_FULL: f32 = 12.0 * 127.0 / 96.0;
 /// Forum topic 3203: mod-matrix amount 24 = one octave (2 raw units = 1 semitone).
 pub const MATRIX_OSC_FREQ_SEMITONES_AT_FULL: f32 = 0.5 * 127.0;
 
+/// How far a full value of a gated track or a parameter row moves a pitch: half
+/// a semitone per raw step of a track.
+pub const SEQUENCED_PITCH_SEMITONES: f32 = 125.0 * 0.5;
+
 /// Raw values corresponding positionally to [`ENVELOPE_SECONDS_ANCHORS`].
 ///
 /// # Sources and compatibility rationale
@@ -127,6 +131,16 @@ pub fn key_track_to_raw(value: f32) -> u16 {
 /// [`ENVELOPE_RAW_ANCHORS`] timing table.
 pub(crate) fn attack_decay_seconds(raw: u16) -> f32 {
     envelope_seconds(raw, ATTACK_DECAY_MAX_SECONDS)
+}
+
+/// The glide time of a parameter row, for a setting from 0 to 1. The setting is
+/// in 125ths of the range the raw value with which a gated track sets the slew
+/// of another.
+pub fn pattern_glide_seconds(time: f32) -> f32 {
+    let raw = time.clamp(0.0, 1.0) * 125.0;
+    let below = raw as u16;
+    let start = attack_decay_seconds(below);
+    start + (attack_decay_seconds(below + 1) - start) * (raw - f32::from(below))
 }
 
 /// Converts a Prophet '08/Rev2 release value to seconds.

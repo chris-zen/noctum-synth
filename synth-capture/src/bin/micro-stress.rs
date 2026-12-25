@@ -78,7 +78,9 @@ fn open_midi(device: &str) -> MidiOutputConnection {
                 .is_ok_and(|name| name.contains(device))
         })
         .unwrap_or_else(|| panic!("no MIDI output containing `{device}`"));
-    output.connect(port, "micro-stress").expect("connect MIDI output")
+    output
+        .connect(port, "micro-stress")
+        .expect("connect MIDI output")
 }
 
 fn send(midi: &mut MidiOutputConnection, bytes: &[u8]) -> usize {

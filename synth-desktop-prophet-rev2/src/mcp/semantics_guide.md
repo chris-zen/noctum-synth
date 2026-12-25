@@ -9,14 +9,12 @@ Where this says "undefined" or "not exposed", the synth has no such control.
 ## Note names
 
 - C3 = middle C = MIDI 60. MCP names run from C-2 (MIDI 0) to G8 (MIDI 127).
-  The split point, the play controls and the analysis views use the same names.
+  The split point, the play controls, the pattern editor and the analysis views
+  use the same names.
 - Only the note under the app's Cutoff knob names the audio frequency the
   usual way (440 Hz is A4), so it shows one octave higher than an MCP name.
 - A name written in the common C4 = 60 convention lands one octave high. Pass
   MIDI numbers when unsure; every reply includes them.
-- Only the app's sequencer grid counts octaves from C0 = MIDI 0, as the Rev2
-  sequencer does, so it shows MIDI 60 as C5. Still call middle C "C3" when
-  talking to the user.
 - `osc1_frequency` and `osc2_frequency` (0–120, shown C0–C10 on the knob) are
   a panel index, not a MIDI note name. 24 plays the key's own pitch, 36 is one
   octave up, 12 one octave down.
@@ -80,7 +78,7 @@ Sources:
 | Source | Range | Notes |
 | --- | --- | --- |
 | Off | 0 | no signal |
-| Seq 1–4 | 0..1 | gated track value / 125; zero unless the gated sequencer is selected |
+| Seq 1–4 | 0..1 from gated tracks, -1..1 from other parameter rows | value of the first four parameter rows of the selected pattern; zero without such a row |
 | LFO 1–4 | -1..1 or 0..1 | already scaled by `lfoN_depth`; zero while that depth is 0 |
 | Env LPF, Env VCA, Env 3 | 0..1 | envelope level |
 | Pitch Bend | -1..1 | wheel position |
@@ -210,6 +208,14 @@ repeats; BBD for dark, saturated repeats.
 
 ## Sequencers
 
+- A layer plays patterns, drawn in the app or written with these tools. The
+  tools write the two kinds that a Prophet Rev2 has. Each goes into a pattern of
+  its own, and the selected pattern plays.
+- A pattern that uses more than a Rev2 has still plays. `get_sequence` says so
+  under `not_shown`, and no tool replaces it.
+- Steps take the layer's `clock_divide` when they are written. Changing it later
+  changes only the arpeggiator: write the sequence again for another rate.
+
 ### Polyphonic
 
 - 1–64 steps of up to 6 notes. The loop ends after the last step written.
@@ -218,10 +224,9 @@ repeats; BBD for dark, saturated repeats.
 - `{}` (no notes, no tie) is a rest. `get_sequence` shows a rest as
   `{"rest": true}`, but `set_sequence` has no `rest` field: write `{}`.
 - Several notes in one step play together.
-- Pitches are relative to key 60. The transport and a held C3 (MIDI 60) play
-  them as written; other keys transpose.
-- `set_sequence` replaces the whole polyphonic sequence and selects the
-  polyphonic sequencer.
+- The transport starts it and plays the notes as written. Keys sound on top and
+  do not transpose it.
+- `set_sequence` replaces the whole polyphonic sequence and selects its pattern.
 - Sequencer notes never glide. `glide_enabled` affects played keys and
   arpeggios only.
 - With `unison_enabled`, a step plays as one stacked voice. `key_mode` picks
@@ -244,8 +249,8 @@ repeats; BBD for dark, saturated repeats.
   key press instead of following the clock.
 - While the arpeggiator is on, only Key Step runs, one step per arpeggiator
   note. The other modes are disabled.
-- `set_gated_sequence` replaces only the tracks it lists and selects the gated
-  sequencer.
+- `set_gated_sequence` replaces only the tracks it lists and selects their
+  pattern.
 
 | Mode | Restarts on each key | Gates the envelopes |
 | --- | --- | --- |

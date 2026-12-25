@@ -46,7 +46,9 @@ impl AdaptiveControlBudget {
     /// block: rendering, output copy and USB hand-off.
     pub fn observe_render(&mut self, render_cycles: u32) {
         self.render_peak = Some(match self.render_peak {
-            Some(peak) if render_cycles < peak => peak - ((peak - render_cycles) >> DECAY_SHIFT).max(1),
+            Some(peak) if render_cycles < peak => {
+                peak - ((peak - render_cycles) >> DECAY_SHIFT).max(1)
+            }
             _ => render_cycles,
         });
     }

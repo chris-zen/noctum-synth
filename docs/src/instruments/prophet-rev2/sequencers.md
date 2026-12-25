@@ -1,175 +1,349 @@
 # Sequencers
 
-Each layer owns two Prophet Rev2-compatible sequencers. The **Sequencer Type**
-switch selects which one is active; sequence contents for both types remain in
-the patch when the switch changes.
+Each layer has up to 16 [patterns](#patterns) and plays one of them. A Prophet
+Rev2 has two sequencers instead, a polyphonic and a gated one. Their
+[sequences](#rev2-sequences) become patterns when a program is loaded, and
+patterns that a Rev2 can play become sequences when a program is sent to one.
 
-## Polyphonic sequencer
+## Patterns
 
-The polyphonic sequencer has up to 64 steps and six note/velocity lanes per
-step. Its **Length** (1–64) sets where playback loops. Live notes play over a running sequence without changing its pitch. To
-transpose the sequence, enable **Record** while it is playing and press a key;
-middle C is the reference pitch. Starting playback again restores the recorded
-pitch. Live-play notes remain separately owned, so stopping or clearing the
-sequence cannot release a live note at the same pitch.
+A pattern is a set of rows that loop together (`synth_core::sequencer`): note
+rows, [parameter rows](#parameter-rows) and at most one [gate row](#gate-row).
 
-- Ordinary notes gate for half a step.
-- A tie holds the preceding lane note through the entire tie step; the following
-  note, rest, reset, or tie determines what happens next. A leading tie is silent.
-  A tie on lane 1 also holds every unused lane, which is how a chord is tied.
-- A rest silences its lane.
-- A step with all six lanes empty is silent. It does not end the sequence; the
-  Length does.
-- With unison on, sequencer notes play through the unison stack as keys do, so
-  detune and chord memory apply. When a step holds several notes, the patch's
-  key priority picks one. This is inferred from the factory programs, such as
-  chord-memory patches whose sequences store single notes.
-- In Normal mode, UI Play and Stop address the edited layer. In Stack and Split
-  modes they address both audible layers so dual-layer factory sequences play as
-  a complete preset. MIDI transport remains layer-addressed. Stop releases only
-  sequencer-owned voices and retains the playback position; Continue resumes
-  from that position, while Start restarts at step 1.
-- The arpeggiator is suspended while poly playback is active and resumes without
-  orphaning notes when playback stops.
-- MIDI Start/Stop controls poly playback in Slave mode. Slave No S/S ignores
-  transport while still following Timing Clock.
+- **A row** has a number of steps, a rate (1/1 to 1/64, each straight, triplet or
+  dotted), a direction (forward, backward, back and forth, random, random walk), a
+  swing from 50 to 75 % and a mute. Back and forth plays the first and the last
+  step once per turn. A muted row does nothing but its position keeps moving.
+  Steps past the number of steps are kept.
+- **A note row** has a note and plays one at a time. With **Fixed notes** played
+  keys and the scale do not change its notes, as for drums.
+- **A note step** is on or off and has a velocity, a pitch of up to 64 semitones
+  around the row's note and a length from 1/16 of a step to the whole row. The
+  row's next note cuts a longer one. A step that is off does not. With swing, a
+  length of one step still ends where the next step starts. It also has:
+  - **Offset**: up to half the way to the step before or after. It moves the whole
+    note, its end included, and steps never change order. An early first step
+    plays before the loop ends, except when the pattern starts.
+  - **Repeat**: the note plays 1 to 8 times, spread evenly over the step. **Ramp**
+    fades the velocity in or out over them. A length up to one step is a share
+    of each part; a longer one holds the last note. The row's next note ends the
+    repeats that are left.
+  - **Chance**: how often the step plays, picked once for all its repeats. A
+    skipped step is like one that is off: a note that sounds goes on.
+  - **Slide**: the note before moves to this step's pitch without a new attack,
+    if it lasts until here. If it does not, the step starts a note as usual. With
+    the layer's glide on, the pitch glides there, otherwise it jumps. The same
+    pitch makes a tie. Only the first repeat slides.
+- **The loop** has a length in sixteenth notes, whatever the rates of the rows.
+  When it ends every row goes back to its start, unless **Restart rows** is off.
+  A note that sounds keeps its length across the end of the loop.
+- **Transport.** Play starts the pattern from its first step. Stop ends its notes
+  and keeps the position, and MIDI Continue goes on from there. The layer's BPM
+  sets the tempo. Clock Divide does not apply, as each row has its own rate: it
+  is for the arpeggiator. Notes fall on exact frames, and rows of
+  different rates never drift apart. With an external MIDI clock the pattern
+  starts at the first clock after Start, and waits when the clocks stop. In Slave
+  No S/S mode MIDI Start and Stop do nothing. A new program starts its pattern at
+  the next sixteenth note counted from Start, and so does a pattern that follows
+  one that keys run.
+- **Layers.** In Normal mode Play and Stop are for the edited layer. In Stack and
+  Split they are for both.
+- **Keys** play beside a running pattern, unless they [transpose
+  it](#keys-and-scale). The arpeggiator is suspended while a pattern runs with
+  the transport.
 
-### Step recording
+### Several patterns
 
-Press **Record**, then play a chord. A chord is committed when the last physical
-key is released. Sustain does not delay this commit. Up to six unique notes are
-stored with their original velocities; further held notes are ignored and the
-editor shows an overflow warning. Lanes a chord does not use stay empty, and
-Rest and Tie are written to lane 1 only. Repeated Note On for an already-held pitch
-does not create a duplicate lane.
+One pattern of a layer is selected. It plays, it is the one the editor shows, and
+the patch remembers which it is.
 
-Stopping recording or replacing the program cancels a partially held chord.
-Each committed chord advances the cursor, which wraps to step 1 after the last
-step of the Length. Recording never changes the Length.
+- **Selecting another** while one plays waits for the end of its loop. In key step
+  it waits for the next key. It can also start at once, and does when nothing
+  plays. Selecting a third one replaces the one that waits.
+- **When it starts**, it starts from its first step. Notes of the old pattern end,
+  and its parameter rows let go of their parameters. An early first step of the
+  old pattern is left out when another one follows.
+- **An empty pattern** is silence, as long as another one has rows.
+- **Removing** the pattern that plays starts the selected one at once.
 
-### Length
+### Keys and scale
 
-Shortening a sequence keeps the steps past the end: they are saved in patch
-files and return when the Length is raised.
+**What starts it**, for each pattern:
 
-A Rev2 has no length setting: its sequence ends at the first step whose six
-lanes are all empty. The app translates both ways:
+| Plays | What happens |
+|---|---|
+| With the transport | Play and Stop, or MIDI Start and Stop |
+| While keys are held | It starts with the first key and stops with the last, whatever the transport does and without waiting for a MIDI clock. A new key starts it again, or goes on with the next step if **New keys restart it** is off. When it stops, the parameter rows hold their values. The sustain pedal does not keep it going |
+| One step per key | Every key plays the next step of all rows; a chord plays one per key. Rates, offsets and the loop do not count, so each row goes round after its own number of steps. Keys that are still held go on with a gate row. Only the start of the transport goes back to the first step. Note lengths, repeats and glides still follow the tempo |
 
-- A Rev2 program, or a patch file saved without a length, ends at its first
-  empty step. A sequence with nothing in it gets 16 steps.
-- A program or live edit sent to a Rev2 carries an empty step right after the
-  last one (when the Length is below 64), and sends an empty step inside the
-  Length as a rest so the sequence does not end early. What the app holds in
-  that end step is therefore not in the hardware copy. A sequence with nothing
-  to play is sent as it is.
+**What keys do** to the notes of a pattern that runs or that they run:
 
-Editing a single step on the Rev2 itself does not change the Length in the app.
+- **Play normally**: they sound beside it.
+- **Transpose it**: middle C (MIDI 60) is no change, a key above or below moves
+  the notes by as many semitones.
+- **Transpose in the scale**: moves them by as many notes of the scale instead. A
+  note between two of the scale keeps its distance to the one below. Without a
+  scale this is the same as semitones.
 
-## Gated sequencer
+Keys that transpose do not sound. The last one pressed counts, from the next note
+on, and stays after it is released, also in another pattern. A new program starts
+without a change.
 
-The gated sequencer has four independent 16-step modulation tracks. Values
-0–125 are normalized modulation values, 126 resets that track to step 1, and 127
-is a rest. The **Length** (1–16) loops all four tracks, and a reset can still
-loop one track earlier. As with the polyphonic Length, steps past it are kept
-and saved in patch files. A Rev2 has no length setting, so the app sends it a
-reset on every track after the last step, and reads the length of a program or
-older patch file from its first step where all four tracks reset (16 if there is
-nothing in it). Track 1 controls the shared envelope gate. Tracks 2 and 4 can select
-**Slew previous track**, applying the Prophet-style modulation-time curve to
-tracks 1 and 3 respectively.
+**The scale** has a root and one of 15 types, from major to blues. **Fit to scale**
+plays the nearest note of it, the lower of two. The steps keep the notes they had.
 
-| Mode | Key reset | Envelope gate | Advance |
-|---|---|---|---|
-| Normal | Every key | Half step | Clock while a key is held |
-| No Reset | No | Half step | Clock while a key is held |
-| No Gate | Every key | Continuous held envelope | Clock while a key is held |
-| No Gate / No Reset | No | Continuous held envelope | Clock while a key is held |
-| Key Step | No | Per note | One step per Note On |
+**With the arpeggiator on**, it depends on what starts the pattern:
 
-Key reset takes all four tracks back to step 1 on each new key, whether or not
-other keys are held. In Key Step a key plays the next step even after every key
-was released. Changing program rewinds the sequence in every mode.
+- With the transport: the pattern plays and the arpeggiator waits.
+- While keys are held: the arpeggiator plays and the pattern waits.
+- One step per key: both play. Each arpeggiator note plays the next step, and a
+  gate row plays that note.
 
-While the arpeggiator is on, the four modes that follow the clock are disabled:
-their tracks modulate nothing and do not gate the envelopes. Key Step runs, and
-each arpeggiator note plays the next step, a rest on track 1 silencing that
-note. The Rev2 manual only says that the arpeggiator disables the sequencer. Key
-Step is inferred from the factory programs: all 26 layers that use both are in
-that mode.
+### Gate row
 
-The four track outputs are also available as modulation sources Seq1–Seq4.
-Direct oscillator-frequency destinations use exactly half a semitone per raw
-step. MIDI Start/Stop never controls the gated sequencer; external Timing Clock
-still advances it.
+A gate row plays the keys that are held, like a gate in a modular system. While the
+pattern runs with one that is not muted, keys sound only through it.
 
-## Timing
+- A step that is on plays all held keys together, with fresh envelopes. A step that
+  is off is silent.
+- Its steps are those of a note row. The velocity scales that of the keys, and the
+  pitch moves all of them.
+- A key pressed while the gate is open sounds at once. While it is closed, the key
+  waits for the next step that is on.
+- With one step per key, the gate stays open until the next key, or until no key is
+  held.
+- The sustain pedal keeps keys held, but no step gets longer.
 
-The arpeggiator and both sequencers share the same allocation-free step-clock
-implementation. It supports the patch BPM, all Clock Divide settings, external
-24-PPQN MIDI clock, phase-preserving tempo changes, and straight/half/full swing.
-Internal clocks continue across patch-content replacement. Starting playback
-with Start resets the poly playback position; changing a running program swaps
-sequence content without resetting transport phase.
+### Parameter rows
+
+A parameter row moves one parameter of the layer, for all its voices. It adds to
+what the knob is set to.
+
+- **Destination**: any destination of the modulation matrix, or the glide time of
+  another parameter row. Parameters that are choices, such as the filter type, are
+  no destinations.
+- **Amount**, from -100 to 100 %, scales the steps. A full step then moves the
+  parameter as far as a matrix route of the same amount. The pitch of an
+  oscillator is the exception: it moves by 62.5 semitones, so that a 125th of the
+  range is half a semitone, as on a Rev2.
+- **A step** is on or off and has a value from -100 to 100 % and a chance. A step
+  that is off, or skipped by chance, holds the value before it, also across the
+  end of the loop.
+- **Glide**: a step jumps to its value, or glides there over the row's **glide
+  time**. The glide starts fast and slows down: after the glide time it is 63 % of
+  the way. The time follows the curve of the Rev2's Slew. The value moves every eight frames.
+- **Without effect** the row leaves its parameter alone. That is so when it is
+  muted, when the pattern is stopped, and after a start until its first step that
+  is on. A row that is no longer muted, or a pattern that continues, picks up the
+  value where it is.
+- **As a matrix source.** While the pattern has rows, **Seq 1** to **Seq 4** in the
+  modulation matrix are its first four parameter rows from the top. They give the
+  value with its glide, without the row's amount. A row without a destination is
+  only a source.
+
+A row that sets a glide time adds its value, times its amount, to the glide time of
+the other row. It follows that row when rows are added or removed above it, and
+has no destination any more when that row is removed.
+
+### Recording notes
+
+While a layer records, its keys sound and are written into the selected pattern.
+They neither start nor transpose it: the pattern plays with the transport, whatever
+starts it otherwise. A pattern without rows runs too and gets its rows from the keys.
+
+- **Stopped**: the keys held together are one chord. It fills the step at the cursor
+  once all are released, and the cursor moves on. A rest leaves the step empty. A tie
+  has the last notes sound for another step.
+- **Playing**: a note goes to the nearest step of its row, with the time between them
+  as its offset, and its length and velocity. It is written when the key is released,
+  and plays from the next pass on. Notes can also go exactly **on the grid**.
+- **Replace**: notes are added unless this is on. Stopped, a new note then takes the
+  place of what the step had. While the pattern plays, the first new note clears the
+  old ones, and the following passes add.
+
+A setting of the pattern chooses the row:
+
+| Record as | Row of a note |
+| --- | --- |
+| **Drums or piano** | The row with its pitch, or a new one. That copies the settings of the row that took the last note, or in an empty pattern has sixteenth notes for the whole loop. In a full pattern the note goes to a row that is free at that step, as a pitch offset. |
+| **Mono line** | The selected row, as a pitch offset. The last key counts, and a key pressed before the last one is released slides. The first note into an empty row becomes the note of the row. |
+| **Chords** | The first row that is free at that step, as a pitch offset. The notes of a chord go from the lowest up. A new row is made when none is free. |
+
+A note that finds no row is not recorded, and the editor says so.
+
+The engine writes nothing itself. With `RecordPattern` it reports each key and where it
+falls in every row, and `synth_core::sequencer::PatternRecorder` in the host turns that
+into the same `BankEdit`s as editing by hand, so a recording can be undone. Another
+program, or a change of the layers, ends the recording.
+
+### Editing and storage
+
+Editing never stops the pattern. A change is sent to the engine as a small
+`BankEdit`; loading a program starts its pattern again, and so does a change of
+what starts it. A change to the step whose value a parameter row holds is heard at
+once.
+
+A pattern has up to 32 rows of 128 steps with the `large-patterns` feature
+(desktop, Raspberry Pi and Orange Pi), which takes 41 KB. Without it, as in the
+Daisy builds, it has up to 8 rows of 64 steps in 5 KB: room for a full Rev2
+sequence of six notes by 64 steps. A layer then has up to 2 patterns instead of
+16. A patch file with more patterns, rows or steps than fit is an error, and so
+is a pattern with fields that this version does not know: loaded without them, the
+next save would lose them. A file with patterns has schema version 3, which builds
+from before patterns refuse; other programs keep version 2.
+
+Patterns are not part of a `Patch`. The host keeps them in memory of its own and
+hands them to the engine with the program: see
+[Programs with patterns](host-control-and-rendering.md#programs-with-patterns).
+
+Patch files (JSON) store them under `patterns` in each layer: which one is
+`selected`, and their `list`, with only the steps and settings that were changed.
+Patches without any have no such field. The `sequence` from before
+patterns is still read.
+
+The Daisy keeps programs as a Rev2 does, with sequences, and makes patterns of them
+when it loads one. It plays patterns but does not edit them. The Mini stores
+patch files, as the desktop app does.
+
+## Rev2 sequences
+
+`synth_prophet::rev2::sequencer::convert` turns the two sequences of a layer into
+patterns and back. Programs from a Rev2 (SysEx), the factory banks, the Daisy's
+storage and old patch files all go through it.
+
+### From a Rev2
+
+Each sequence with steps gets a pattern, the gated one first, and the one that the
+program plays is selected.
+
+| Polyphonic sequence | Pattern |
+|---|---|
+| Six lanes | One note row for each lane with notes |
+| A note | Half a step long |
+| Ties after it | As many whole steps more |
+| End of the sequence | The number of steps of every row |
+| Play and Stop only | Plays with the transport; keys sound beside it |
+
+| Gated sequence | Pattern |
+|---|---|
+| Tracks 1 to 4 | Four parameter rows, which are also **Seq 1** to **Seq 4** |
+| Track 1 opens the envelopes | A gate row, with steps half a step long |
+| Rest | A step that is off: the parameter holds its value |
+| Reset | The number of steps of the row |
+| Slew on track 2 or 4 | A row that sets the glide time of the row above |
+| Normal | While keys are held, new keys restart it |
+| No Reset | While keys are held, new keys do not restart it |
+| No Gate, No Gate / No Reset | The same two, without a gate row |
+| Key Step | One step per key |
+
+Clock Divide becomes the rate and the swing of every row. A step of a gated track
+to an oscillator's pitch is still exactly half a semitone.
+
+### To a Rev2
+
+A Rev2 gets the selected pattern and, for its other sequencer, the first pattern
+of that kind. Only patterns that play exactly the same there are sent. For
+another one the sequence stays empty when a program is sent, and the app says why
+next to the transport.
+
+It fits if it has either up to six note rows that play with the transport, or up
+to four parameter rows and a gate row that play with keys. Then:
+
+- Every row has the rate and swing of the layer's Clock Divide, plays forward and
+  has no more steps than the sequence: 64, or 16 for a gated one.
+- Notes are half a step long, or two or more whole steps. **A note of one step,
+  which is what the editor draws, does not fit.**
+- No step uses offset, repeat, chance or slide, and keys do not transpose.
+- Values of parameter rows are one of the Rev2's 125 steps, at an amount of 100 %.
+
+`Misfit` in the code lists every reason.
+
+While the app is connected to a Rev2, an edit is sent at once as long as the pattern
+fits. A pattern that no longer fits is left as it was on the Rev2. A change made on
+the Rev2 goes into the pattern of that sequence, or a new one, and never replaces a
+pattern that does not fit.
+Muted rows stay: a Rev2 does not get them. A muted parameter row is replaced only when
+the Rev2 has values other than 0 for its track.
+
+Changing Clock Divide in the app changes only the arpeggiator. On a Rev2 it changes
+the sequence too, so the pattern then no longer fits.
+
+### Differences from a Rev2 program played before patterns
+
+All 512 factory programs play the same notes, values and gates as with the gated and
+polyphonic sequencers that patterns replaced, except for these:
+
+- With swing the long step now comes first, as in every pattern.
+- Steps fall on the exact time, and no longer drift by rounding.
+- A key pressed in a gated sequence starts its note once. Before, it started on one
+  voice and again on another, so free-running LFOs and noise differ, and key-synced
+  LFOs and glide now work there.
+- With unison, lifting the top key waits for the next step before the key under it
+  sounds.
+- Key Step plays all held keys at each step, not only the newest.
+- No Reset counts its steps from Play, not from the first key.
 
 ## Desktop editor
 
 Open the **Sequencer** tab. Layer A/B selection follows the main edit layer. The
-grids scroll horizontally at narrow window widths. The poly grid shows one
-column per step of the Length, with the lane number spanning its Event and
-Velocity rows. The selected edit position header is written as `[ 02 ]`. During
-playback, the active header uses the theme selection color and the grid scrolls
-to keep that position visible. It holds still while the pointer is pressed on it
-and while a cell is being edited.
+Parameters and Sequencer views show the same **Layers** and **Sequencer** bars above
+their scrolling content. The Sequencer bar has the BPM, **Arp Div** (the Clock
+Divide, which now sets only the steps of the arpeggiator), Play/Stop and Record.
 
-The Parameters and Sequencer views render the same full-width **Layers** and
-**Sequencer** bars above their scrolling content. The Parameters view also has a
-**Patches** bar for load, save, send, and adjacent-program navigation. The Layers
-bar is the only layer selector. The Sequencer bar contains BPM and Clock Divide,
-a segmented Gated/Polyphonic Type selector, and a one-based
-`Position [<] [value] [>]` edit/record cursor. Polyphonic type shows equal-width
-Play/Stop and Record controls; Gated type replaces them with the Mode selector.
-Position state is independent for each layer and sequencer type. The Sequencer
-view's **Steps** bar, above the poly grid, has the Length knob, **Clear cursor
-step**, which empties all six lanes at the cursor, and **Clear poly
-sequence...**, which keeps the Length. The gated grid has its own **Steps** bar
-with the Length knob and **Clear gated sequence...**, which keeps the Length.
+### Editing a pattern
 
-### Editing cells
+The tab shows the layer's selected pattern. **+ Note row**, **+ Parameter row** or
+**+ Gate row** starts an empty one.
 
-An Event cell takes a note (`C5` is MIDI 60; `C#5`, `Db5` and MIDI numbers work
-too), `=` for a tie or `-` for a rest. A note needs its octave, otherwise the
-cell keeps its old value. A Velocity cell takes `1`-`127` and is enabled only
-under a pitched note. A new note gets velocity 127; replacing a note keeps its
-velocity. Empty cells show nothing. Notes and velocities can also be changed by
-dragging them.
+**Record** (or R) in the Sequencer bar records the keys into the pattern, see
+[Recording notes](#recording-notes). The fourth bar has how: the kind of row,
+**Replace**, **On the grid**, and **Rest** (-) and **Tie** (=) for a stopped pattern.
 
-- Enter, or leaving the cell in any other way, applies it. Escape discards it.
-- Up and Down apply the cell and select the one above or below, skipping
-  disabled cells.
-- On a selected cell, Backspace clears the whole step (all six lanes) at once,
-  and Delete clears only that lane, note and velocity.
-  While typing they delete characters; a cell left empty is cleared.
+The first bar has a button per pattern. An arrowhead marks the one that plays, and
+dots the one that waits; a click on that one starts it at once. **+ Pattern** and
+**Duplicate** add one after the selected pattern and select it. The second bar has
+what starts the pattern, what keys do, and its scale. With a scale, a new note row
+gets its next note, the names of rows outside it are orange, and Shift with Up or
+Down moves a pitch by notes of the scale.
 
-### Keys
+Each row shows only its own steps; a step fills its cell in a dark shade, and the bright part's height is the
+velocity. A longer note also fills the steps it reaches into. An arrowhead marks
+a step that slides. The grid does not draw an offset. A click turns a
+step on; on a step that is on it moves the cursor there, and a second click
+turns the step off. The panels below the grid edit the row and the step at the
+cursor. **Show** chooses what the steps say.
 
-| Key | Action | Tabs |
-|---|---|---|
-| Space | Play or stop the polyphonic sequencer | Parameters, Sequencer, Settings |
-| Left, Right | Move Position, wrapping at the end | Parameters, Sequencer |
-| Backspace | Clear the step at Position: poly lanes become empty, gated tracks rest (`-`) unless they already reset there | Sequencer |
+Parameter rows are taller. A bar goes up or down from the middle to the value of a
+step, a step that glides has a slanted line, and a thin line shows the value that
+the steps after it hold. Pitches are shown and changed in half semitones, anything
+else in percent.
 
-While a cell or text field is being edited, these keys act on its text. Space
-does nothing to the gated sequencer, which has no transport. The Analysis window
-has its own Space.
+**Zoom** sets the width of a sixteenth note and **Show all** fits the pattern to
+the window. With **Follow** the grid scrolls with playback, except for three
+seconds after the cursor moved.
 
-Bulk clears require a second confirmation. They enter the bounded audio queue as
-one command; MIDI output resynchronizes the complete edit buffer. All ordinary
-cell edits use typed sequence updates, participate in native patch dirty/save
-state, and work without a Daisy connected. Loading and saving an untouched
-program is lossless.
+These keys work in the Sequencer tab. The keys that play notes keep working beside
+them.
+
+| Key | Action |
+|---|---|
+| Arrows | Move the cursor |
+| Enter | Turn the step on or off |
+| Backspace | Clear the step |
+| 1 to 6 | Show velocity, pitch, length, offset, repeat, chance. On a parameter row: 1 value, 2 chance |
+| 7 | Turn slide on or off, or glide on a parameter row |
+| Shift + Up, Down | Raise, lower what is shown |
+| Shift + Left, Right | Shorten, lengthen the note by a quarter of a step |
+| M | Mute the row |
+| Page up, Page down | Select the pattern before, after |
+| Space | Play, stop. Also in the other tabs for a layer whose pattern has rows |
+| Cmd + C, V | Copy the step, paste it into a row of the same kind |
+| Cmd + Z | Undo. An undo that changes only patterns does not interrupt them |
+
+The Analysis window has its own Space.
 
 ## Current exclusions
 
-Sequencer pedal/audio-input triggering and transmission of generated sequencer
-notes as MIDI output are not implemented. Swing ratios and slew timing use the
-documented project defaults pending optional side-by-side hardware calibration.
+Starting the sequencer from a pedal or audio input, and sending the notes it plays to
+a MIDI output, are not implemented. What a Rev2 records is not followed while it
+records: send the program from the Rev2 afterwards.

@@ -6,7 +6,7 @@ use embassy_daisy::usb::midi::DecodeError;
 
 use synth_prophet::{
     prophet_08::midi as p08,
-    rev2::{ControlMessage, Patch, Rev2Message, SequencerMessage, midi as rev2},
+    rev2::{ControlMessage, is_layer_setup, midi as rev2},
 };
 
 use synth_prophet_rev2_panel::UiStatus;
@@ -14,17 +14,13 @@ use synth_prophet_rev2_panel::UiStatus;
 use crate::{
     midi_control::{message_to_controls, realtime_to_control},
     program::{ProgramStorageQueue, ProgramStorageRequest, selection::ProgramSelection},
+    program_queue::ProgramQueue,
 };
 
-pub struct SynthMidiHandler<'a, const PATCH_CAPACITY: usize> {
+pub struct SynthMidiHandler<'a> {
     controls: &'a crate::audio::ControlQueue,
     performance: &'a crate::audio::PerformanceQueue,
-    patches: embassy_sync::channel::Sender<
-        'a,
-        embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
-        Patch,
-        PATCH_CAPACITY,
-    >,
+    programs: &'a ProgramQueue,
     indicator: crate::indicator::Sender<'a>,
     storage: &'a ProgramStorageQueue,
     program_selection: ProgramSelection,
@@ -34,16 +30,11 @@ pub struct SynthMidiHandler<'a, const PATCH_CAPACITY: usize> {
     nrpn_monitor: NrpnMonitor,
 }
 
-impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
+impl<'a> SynthMidiHandler<'a> {
     pub fn new(
         controls: &'a crate::audio::ControlQueue,
         performance: &'a crate::audio::PerformanceQueue,
-        patches: embassy_sync::channel::Sender<
-            'a,
-            embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
-            Patch,
-            PATCH_CAPACITY,
-        >,
+        programs: &'a ProgramQueue,
         indicator: crate::indicator::Sender<'a>,
         storage: &'a crate::program::ProgramStorageQueue,
         initial_bank: u8,
@@ -52,7 +43,7 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         Self {
             controls,
             performance,
-            patches,
+            programs,
             indicator,
             storage,
             program_selection: ProgramSelection::new(initial_bank),
@@ -67,14 +58,12 @@ impl<'a, const PATCH_CAPACITY: usize> SynthMidiHandler<'a, PATCH_CAPACITY> {
         self.storage.try_send(request).is_ok()
     }
 
-    fn enqueue(&self, command: impl Into<Rev2Message>) {
+    fn enqueue(&self, command: impl Into<ControlMessage>) {
         enqueue_command(self.controls, self.performance, command.into());
     }
 }
 
-impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
-    for SynthMidiHandler<'_, PATCH_CAPACITY>
-{
+impl embassy_daisy::usb::midi::MessageHandler for SynthMidiHandler<'_> {
     fn handle_message(&mut self, cable: u8, bytes: &[u8]) {
         self.indicator.notify_midi();
         let message = match MidiMessage::try_from(bytes) {
@@ -179,7 +168,7 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                     if !self.enqueue_storage(ProgramStorageRequest::Save {
                         bank,
                         program: program_number,
-                        patch: program.patch,
+                        stored: program.stored,
                     }) {
                         crate::diagnostics::emit(
                             crate::diagnostics::Event::ProgramStorageQueueFull,
@@ -189,9 +178,9 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                 Err(error) => emit_sysex_error(cable, message.len(), error),
             },
             (0x2f, 0x03) => match rev2::decode::program_edit_buffer(message) {
-                Ok(patch) => {
+                Ok(stored) => {
                     crate::diagnostics::emit(crate::diagnostics::Event::ProgramEditBufferReceived);
-                    if self.patches.try_send(patch).is_err() {
+                    if !self.programs.send_stored(stored) {
                         crate::diagnostics::emit(crate::diagnostics::Event::PatchQueueFull);
                     } else {
                         self.ui.clear_program();
@@ -206,7 +195,7 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                     if !self.enqueue_storage(ProgramStorageRequest::Save {
                         bank,
                         program: program_number,
-                        patch: program.patch,
+                        stored: program.stored,
                     }) {
                         crate::diagnostics::emit(
                             crate::diagnostics::Event::ProgramStorageQueueFull,
@@ -216,9 +205,9 @@ impl<const PATCH_CAPACITY: usize> embassy_daisy::usb::midi::MessageHandler
                 Err(error) => emit_sysex_error(cable, message.len(), error),
             },
             (0x23, 0x03) => match p08::decode::program_edit_buffer(message) {
-                Ok(patch) => {
+                Ok(stored) => {
                     crate::diagnostics::emit(crate::diagnostics::Event::ProgramEditBufferReceived);
-                    if self.patches.try_send(patch).is_err() {
+                    if !self.programs.send_stored(stored) {
                         crate::diagnostics::emit(crate::diagnostics::Event::PatchQueueFull);
                     } else {
                         self.ui.clear_program();
@@ -257,17 +246,15 @@ fn emit_sysex_error(cable: u8, length: usize, error: rev2::SysexError) {
 fn enqueue_command(
     controls: &crate::audio::ControlQueue,
     performance: &crate::audio::PerformanceQueue,
-    command: Rev2Message,
+    command: ControlMessage,
 ) {
-    let is_replaceable = command.is_layer_setup()
+    let is_replaceable = is_layer_setup(&command)
         || matches!(
             command,
-            Rev2Message::Control(
-                ControlMessage::SetParam { .. }
-                    | ControlMessage::SetModulationSource { .. }
-                    | ControlMessage::SetModulationDestination { .. }
-                    | ControlMessage::SetModulationAmount { .. }
-            ) | Rev2Message::Sequencer(SequencerMessage::SetSequence { .. })
+            ControlMessage::SetParam { .. }
+                | ControlMessage::SetModulationSource { .. }
+                | ControlMessage::SetModulationDestination { .. }
+                | ControlMessage::SetModulationAmount { .. }
         );
     let accepted = if is_replaceable {
         controls.try_send(command).is_ok()
@@ -472,14 +459,11 @@ mod tests {
         }
         assert_eq!(
             command,
-            Some(
-                ControlMessage::SetParam {
-                    target: LayerTarget::Explicit(LayerId::A.into()),
-                    param: ParamId::Filter(FilterParam::Resonance).into(),
-                    value: 1.0
-                }
-                .into()
-            )
+            Some(ControlMessage::SetParam {
+                target: LayerTarget::Explicit(LayerId::A.into()),
+                param: ParamId::Filter(FilterParam::Resonance).into(),
+                value: 1.0
+            })
         );
     }
 
@@ -501,14 +485,11 @@ mod tests {
         }
         assert_eq!(
             command,
-            Some(
-                ControlMessage::SetParam {
-                    target: LayerTarget::Explicit(LayerId::B.into()),
-                    param: ParamId::Filter(FilterParam::Resonance).into(),
-                    value: 1.0
-                }
-                .into()
-            )
+            Some(ControlMessage::SetParam {
+                target: LayerTarget::Explicit(LayerId::B.into()),
+                param: ParamId::Filter(FilterParam::Resonance).into(),
+                value: 1.0
+            })
         );
     }
 
@@ -525,7 +506,7 @@ mod tests {
         }
         assert_eq!(
             command,
-            Some(ControlMessage::SetEditLayer(LayerId::B.into()).into())
+            Some(ControlMessage::SetEditLayer(LayerId::B.into()))
         );
     }
 

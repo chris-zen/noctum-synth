@@ -14,8 +14,6 @@ pub mod indicator;
 #[cfg(target_arch = "arm")]
 pub mod memory;
 #[cfg(target_arch = "arm")]
-mod start_up;
-#[cfg(target_arch = "arm")]
 pub mod midi;
 pub mod midi_control;
 pub mod model;
@@ -25,10 +23,15 @@ pub mod performance_queue;
 #[cfg(all(target_arch = "arm", feature = "audio-profiling"))]
 pub mod profiling;
 pub mod program;
+pub mod program_queue;
 #[cfg(target_arch = "arm")]
 pub mod stack;
 #[cfg(target_arch = "arm")]
+mod start_up;
+#[cfg(target_arch = "arm")]
 pub mod synth;
+#[cfg(all(target_arch = "arm", feature = "test-pattern"))]
+pub mod test_pattern;
 pub mod ui;
 #[cfg(target_arch = "arm")]
 pub mod usb_audio;

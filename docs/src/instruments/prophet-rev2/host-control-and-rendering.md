@@ -11,17 +11,16 @@ demonstrates that pattern with `rtrb`.
 
 ## Control messages
 
-`SynthEngine::handle_control` takes three kinds of message. Use the enums below;
-each turns into the numbers a message carries.
+`SynthEngine::handle_control` takes a `ControlMessage`, or what turns into one. Use
+the enums below; each turns into the numbers a message carries.
 
 | Type | What for |
 | --- | --- |
 | `ControlMessage` | Parameters, modulation, notes and controllers. It is shared by all instruments (`synth_core::control`), so it names parameters, layers, modulation sources and destinations by number. |
 | `GlobalParam` | One parameter of the whole Rev2, not of a layer. It is sent as `ControlMessage::SetGlobalParam`. |
-| `SequencerMessage` | The Rev2's sequencers, until there is a sequencer that instruments share. |
 
-`Rev2Message` holds any of them, for a host's queue. All of these types are
-`Copy`, and a `Rev2Message` is at most 32 bytes.
+Both are `Copy`, and a `ControlMessage`, which is what a host's queue holds, is at
+most 24 bytes.
 
 `ControlMessage`:
 
@@ -31,6 +30,9 @@ each turns into the numbers a message carries.
 | `SetModulation { target, slot, route }` | Replace a whole modulation route. `ModRoute::slot()` gives the slot: 0 to 7 for the free routes, 8 to 12 for those with a fixed source. `route` comes from `ModMatrixSlot::into()`. |
 | `SetModulationSource`, `SetModulationDestination`, `SetModulationAmount` | Update one field of a route, as incremental protocols such as NRPN do. `ModulationParam::message()` builds them. A fixed source stays as it is. |
 | `SetUnisonChord` | Replace a layer's chord-memory voicing. |
+| `EditPattern { target, edit }` | Change a layer's [patterns](sequencers.md#patterns) while they play. A `BankEdit` selects, inserts, duplicates or removes one, or has a `PatternEdit` for one: set one step, set, insert or remove one row, or set the loop, what keys do, or the scale. `PatternBank::edits_to` lists the edits between two sets of patterns. |
+| `RunSequencer { target, command }` | Start, continue or stop the layer's pattern. `SynthEngine::pattern_position` and `sequencer_running` tell what it does. |
+| `RecordPattern { target, recording }` | Start or stop the recording of a layer's keys, see below. |
 | `SetEditLayer` | Choose the layer that `LayerTarget::Edit` reaches; in Normal mode it is also the one that plays. |
 | `SetGlobalParam { param, value }` | Change a global parameter; send a `GlobalParam` instead of building it. |
 | `NoteOn` / `NoteOff` / `AllNotesOff` | Send MIDI-style note lifecycle events. Velocity zero is treated as note-off. |
@@ -56,12 +58,10 @@ each turns into the numbers a message carries.
 `GLOBAL_PARAMS` describes them as `PARAMS` does the [layer parameters](#parameter-values):
 key, label, range or choices. `GlobalParam::from_message` reads one back.
 
-`SequencerMessage`:
-
-| Message | Effect |
-| --- | --- |
-| `SetSequence`, `ClearSequence` | Edit or clear a layer's sequences. |
-| `SetSequencerTransport`, `SetSequencerRunning`, `SequencerRecord` | Drive sequencer playback and recording. |
+While a layer records, the host calls
+`pop_recorded_key` after every render, hands the keys to a `PatternRecorder` next to its
+own copy of the patterns, and sends the edits that come out as `EditPattern`. See
+[Recording notes](sequencers.md#recording-notes).
 
 The engine ignores a message that carries a NaN, or a number the Rev2 does not
 have. It also ignores the choice of a filter model or source engine that the
@@ -73,6 +73,35 @@ parameter updates, notes, all notes off, pitch bend, mod wheel, pressure,
 sustain pedal, and generic control changes. They forward to the same message
 handling path. The engine consumes only the generic program representation and
 has no dependency on MIDI or device-specific protocols.
+
+### Programs with patterns
+
+`apply_patch_with_patterns` and `change_program_with_patterns` load a `Patch`
+together with its `ProgramPatterns`, the [patterns](sequencers.md#patterns) of
+both layers. `apply_patch` and `change_program` load a program without any.
+
+`Program` is a patch with its patterns, and `StoredProgram` a patch with the
+[sequences of a Rev2](sequencers.md#rev2-sequences), as SysEx and the patch record
+have them. `StoredProgram::write_patterns` fills a `ProgramPatterns`, and
+`Program::to_stored` goes back and says which layers' patterns do not fit.
+
+The host owns the memory. The type parameter `Patterns` of
+`SynthEngineWithMemory` is what it hands over: by default a
+`&'static mut ProgramPatterns`, on the desktop a `Box`. The engine only moves that
+reference, so loading a program never copies a pattern or builds one on the stack.
+
+- Prepare the patterns outside the audio code. `ProgramPatterns::init_in_place`
+  sets up uninitialised memory, such as SDRAM, without a copy on the stack.
+  `validate` brings every step into range. With `large-patterns` the patterns are
+  in a `Vec`: call `reserve` so that adding one never allocates in the audio code.
+- While a program change fades out, the previous patterns keep playing. The new
+  ones take over when the output is silent.
+- `take_used_patterns` returns patterns that the engine no longer needs. Call it
+  after every program change and every render, until it returns `None`, and use
+  that memory for a later program or free it outside the audio code.
+
+A host that changes programs needs three `ProgramPatterns`: one that plays, one
+that fades in, and one to prepare the next program in.
 
 `midi::clock::MidiClockStatus` reports configured and effective modes, live state, learned
 and effective BPM, transport state, and pulse position. Hosts must timestamp
@@ -108,7 +137,7 @@ mapping from stored typed values to message values.
 The `rev2::midi` module translates Sequential Rev2 CC and NRPN messages
 to this host address space, encodes parameter changes back to NRPN sequences,
 maps global clock mode NRPN 4099, and converts Program Edit Buffer SysEx
-messages to and from `Patch`. SysEx packing and layer-address conversion remain
+messages to and from `StoredProgram`. SysEx packing and layer-address conversion remain
 at this boundary; the decoder does not own edit-layer state.
 The unpacked 2,046-byte Rev2 program image is not indexed by NRPN number: the
 codec uses the program-image offset table and reconstructs bipolar or extended
@@ -122,7 +151,7 @@ For example, cutoff is expressed in hertz, while `EffectMix` and other blend
 amounts are normalized. Boolean fields are interpreted using a `0.5` threshold
 where applicable. Indexed fields such as effect and waveform selection use the
 corresponding enum index. Avoid inventing a second parameter state model in the
-host; retain a complete `Patch` and apply it through the engine's message API
+host; retain a complete `Program` and apply it through the engine's message API
 so Layer B, mode, and split point are not lost.
 
 ## Audio callback example
@@ -130,7 +159,7 @@ so Layer B, mode, and split point are not lost.
 ```rust,ignore
 fn render_callback(
     engine: &mut synth_prophet::rev2::SynthEngine,
-    pending: impl Iterator<Item = synth_prophet::rev2::Rev2Message>,
+    pending: impl Iterator<Item = synth_prophet::rev2::ControlMessage>,
     output: &mut [f32],
     channels: usize,
 ) {

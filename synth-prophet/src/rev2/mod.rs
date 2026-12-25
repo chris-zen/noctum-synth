@@ -52,15 +52,16 @@ pub mod param_id;
 pub mod param_spec;
 pub mod patch;
 pub mod patch_storage;
+mod patterns;
 pub mod program;
 pub mod sequencer;
 pub mod stress;
 pub mod units;
 pub mod voice;
 
-pub use control::{ModulationParam, Rev2Message, SequencerMessage, UnknownIndex};
+pub use control::{ModulationParam, UnknownIndex, changes_program, is_layer_setup};
 pub use synth_core::{
-    control::{ControlMessage, LayerIndex, LayerTarget},
+    control::{ControlMessage, LayerIndex, LayerTarget, TransportCommand},
     dsp::effects::ReverbAlgorithm,
     param::{ParamIndex, ParamKind, ParamSpec, ParamTable, ParamUnit},
     voice::VoiceRegion,
@@ -80,7 +81,7 @@ pub use layer::{
 pub use master_volume::{MASTER_VOLUME_STEPS, master_volume_from_step, master_volume_step};
 pub use param_id::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, LayerParam,
-    LfoParam, LfoSlot, ParamId, SequencerParam, VoiceParam,
+    LfoParam, LfoSlot, ParamId, VoiceParam,
 };
 pub use param_spec::{PARAM_COUNT, PARAMS};
 pub use patch::{
@@ -90,14 +91,14 @@ pub use patch::{
     OscillatorPatch, PanModMode, PatchName, UNISON_DETUNE_MAX_CENTS, UnisonMode,
 };
 pub use patch_storage::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError};
-pub use program::{LayerId, LayerMode, MAX_SPLIT_POINT, Patch};
+pub use patterns::{ProgramPatterns, RecordedKey};
+pub use program::{LayerId, LayerMode, MAX_SPLIT_POINT, Patch, Program, StoredProgram};
 #[cfg(feature = "serde")]
 pub use program::{PATCH_SCHEMA_VERSION, PatchFile};
 pub use sequencer::model::{
     GatedDestination, GatedSequence, GatedSequencerMode, GatedStep, GatedTrack, LayerSequence,
-    POLY_STEP_COUNT, PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity, SequenceClear,
-    SequenceUpdate, SequencerFeedback, SequencerRecordCommand, SequencerTransportCommand,
-    SequencerType,
+    POLY_STEP_COUNT, PolyLaneStep, PolyNote, PolySequence, PolyStep, PolyVelocity,
+    ProgramSequences, SequenceUpdate, SequencerType,
 };
 pub use voice::{
     OscParam, OscSlot, OscillatorPreview, PerformanceModulation, Rev2Param, SourceEngineKind,

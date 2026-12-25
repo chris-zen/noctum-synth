@@ -20,7 +20,10 @@ const RAM_ORIGIN: usize = 0x2000_0000;
 
 fn bounds() -> (usize, usize) {
     // Linker symbols: only their addresses are used.
-    let (end, start) = (addr_of!(_stack_end) as usize, addr_of!(_stack_start) as usize);
+    let (end, start) = (
+        addr_of!(_stack_end) as usize,
+        addr_of!(_stack_start) as usize,
+    );
     // flip-link moves static RAM above the stack, leaving `_stack_end` past it.
     (if end < start { end } else { RAM_ORIGIN }, start)
 }

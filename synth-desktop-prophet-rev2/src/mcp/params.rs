@@ -349,7 +349,6 @@ mod tests {
             ("effects", "effect_clock_sync", "three delays"),
             ("effects", "effect_mix", "not a send level"),
             ("effects", "effect_param2", "feedback for the delays"),
-            ("sequencer", "sequencer_type", "no glide"),
             ("amplifier", "program_volume", "master volume is separate"),
             ("filter", "filter_resonance", "0.71"),
         ] {

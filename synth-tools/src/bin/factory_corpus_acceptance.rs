@@ -121,7 +121,7 @@ fn main() {
             usize::from(decoded.bank) * 128 + usize::from(decoded.program),
             index
         );
-        let patch = decoded.patch;
+        let patch = decoded.stored.patch;
         mode_counts[mode_index(patch.mode)] += 1;
         assert!(
             !patch.layer_a.name.is_empty(),
@@ -289,6 +289,7 @@ fn validate_reported_presets(bytes: &[u8]) {
         let offset = program * PROGRAM_DATA_SYSEX_LEN;
         let patch = decode::program_data(&bytes[offset..offset + PROGRAM_DATA_SYSEX_LEN])
             .unwrap()
+            .stored
             .patch;
         assert_eq!(patch.layer_a.name.as_str(), expected_a);
         assert_eq!(patch.layer_b.name.as_str(), expected_b);

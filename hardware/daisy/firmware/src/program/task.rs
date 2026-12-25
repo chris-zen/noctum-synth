@@ -6,19 +6,19 @@ use embassy_futures::select::{Either, select};
 use synth_prophet_rev2_panel::UiStatus;
 
 use crate::{
-    audio::PatchQueue,
     diagnostics::{self, StorageFailureReason, StorageOperation},
     program::{
         ProgramNames, ProgramStorageQueue, ProgramStorageRequest,
         store::{ProgramStore, ProgramStoreError},
     },
+    program_queue::ProgramQueue,
 };
 
 #[embassy_executor::task]
 pub async fn run_task(
     mut store: ProgramStore<QspiFlash>,
     requests: &'static ProgramStorageQueue,
-    patches: &'static PatchQueue,
+    programs: &'static ProgramQueue,
     names: &'static ProgramNames,
     ui: &'static UiStatus,
 ) -> ! {
@@ -31,7 +31,7 @@ pub async fn run_task(
                 // A program that cannot be read has no name.
                 let name = store
                     .load(bank, program)
-                    .map(|patch| patch.layer_a.name)
+                    .map(|stored| stored.patch.layer_a.name)
                     .unwrap_or_default();
                 names.reply.signal((bank, program, name));
                 continue;
@@ -44,8 +44,8 @@ pub async fn run_task(
                 let bank = *bank;
                 let program = *program;
                 match store.load(bank, program) {
-                    Ok(patch) => {
-                        if patches.try_send(patch).is_err() {
+                    Ok(stored) => {
+                        if !programs.send_stored(stored) {
                             diagnostics::emit(diagnostics::Event::PatchQueueFull);
                         } else {
                             ui.set_program(bank, program);
@@ -72,12 +72,12 @@ pub async fn run_task(
             ProgramStorageRequest::Save {
                 bank,
                 program,
-                patch,
+                stored,
             } => {
                 let bank = *bank;
                 let program = *program;
                 diagnostics::emit(diagnostics::Event::ProgramDataReceived { bank, program });
-                match store.save(bank, program, patch) {
+                match store.save(bank, program, stored) {
                     Ok(()) => {
                         ui.stored_over(bank, program);
                         diagnostics::emit(diagnostics::Event::ProgramSaved { bank, program });

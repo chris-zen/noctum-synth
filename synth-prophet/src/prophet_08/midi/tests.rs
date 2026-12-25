@@ -78,32 +78,29 @@ fn program_image_decodes_gated_sequences_for_both_layers() {
     raw[layer_b + 168..layer_b + 184].fill(127);
     raw[layer_b + 168] = 42;
 
-    let layer_a = LayerDecoder::<LayerA>::decode(&raw);
+    let (layer_a, sequence_a) = LayerDecoder::<LayerA>::decode(&raw);
     assert_eq!(layer_a.bpm, 250.0);
     assert_eq!(layer_a.clock_divide, ClockDivision::SixteenthTriplet);
-    assert_eq!(layer_a.sequence.sequencer_type, SequencerType::Gated);
+    assert_eq!(sequence_a.sequencer_type, SequencerType::Gated);
+    assert_eq!(sequence_a.gated_mode, GatedSequencerMode::NoGateNoReset);
     assert_eq!(
-        layer_a.sequence.gated_mode,
-        GatedSequencerMode::NoGateNoReset
-    );
-    assert_eq!(
-        layer_a.sequence.gated.tracks[0].destination,
+        sequence_a.gated.tracks[0].destination,
         GatedDestination::Off
     );
     assert_eq!(
-        layer_a.sequence.gated.tracks[1].destination,
+        sequence_a.gated.tracks[1].destination,
         GatedDestination::Modulation(ModDestination::FilterCutoff)
     );
     assert_eq!(
-        layer_a.sequence.gated.tracks[2].destination,
+        sequence_a.gated.tracks[2].destination,
         GatedDestination::Modulation(ModDestination::AmpEnvAmount)
     );
     assert_eq!(
-        layer_a.sequence.gated.tracks[3].destination,
+        sequence_a.gated.tracks[3].destination,
         GatedDestination::Modulation(ModDestination::Mod4Amount)
     );
     assert_eq!(
-        &layer_a.sequence.gated.tracks[0].steps[..4],
+        &sequence_a.gated.tracks[0].steps[..4],
         &[
             GatedStep::Value(0),
             GatedStep::Value(125),
@@ -112,16 +109,13 @@ fn program_image_decodes_gated_sequences_for_both_layers() {
         ]
     );
 
-    let layer_b = LayerDecoder::<LayerB>::decode(&raw);
+    let (layer_b, sequence_b) = LayerDecoder::<LayerB>::decode(&raw);
     assert_eq!(layer_b.bpm, 30.0);
     assert_eq!(layer_b.clock_divide, ClockDivision::SixtyFourthTriplet);
-    assert_eq!(layer_b.sequence.sequencer_type, SequencerType::Polyphonic);
-    assert_eq!(layer_b.sequence.gated_mode, GatedSequencerMode::KeyStep);
-    assert_eq!(
-        layer_b.sequence.gated.tracks[3].steps[0],
-        GatedStep::Value(42)
-    );
-    assert_eq!(layer_b.sequence.gated.tracks[3].steps[15], GatedStep::Rest);
+    assert_eq!(sequence_b.sequencer_type, SequencerType::Polyphonic);
+    assert_eq!(sequence_b.gated_mode, GatedSequencerMode::KeyStep);
+    assert_eq!(sequence_b.gated.tracks[3].steps[0], GatedStep::Value(42));
+    assert_eq!(sequence_b.gated.tracks[3].steps[15], GatedStep::Rest);
 }
 
 #[test]
@@ -359,7 +353,7 @@ fn program_data_reads_arpeggiator_envelope_repeat_and_bend_range() {
     program[98] = 1;
     program[100] = 1;
 
-    let patch = LayerDecoder::<LayerA>::decode(&program);
+    let (patch, _) = LayerDecoder::<LayerA>::decode(&program);
 
     assert_eq!(patch.pitch_bend_range, 7.0);
     assert_eq!(patch.arp.mode, ArpMode::Assign);

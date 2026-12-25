@@ -6,8 +6,8 @@
 //!
 //! 1. **Plan** (conductor): the layers' sequencers run ahead for up to
 //!    [`PLAN_FRAMES`] frames without touching the voice pool. The plan keeps
-//!    each event with its frame, and the gated sequencer's outputs (slew
-//!    included) for every frame.
+//!    each event with its frame, the gated sequencer's outputs (slew included)
+//!    for every frame, and the values of the patterns' rows where they change.
 //! 2. **Segments**: the plan is cut at every event frame. At a segment's first
 //!    frame the conductor applies that frame's events (voice allocation, note
 //!    on and off), so allocation sees the pool exactly as the per-sample
@@ -31,23 +31,25 @@
 //! Slices let it share out four equal blocks over three threads, and run the
 //! effects of one slice beside the voices of the next.
 
+use core::borrow::BorrowMut;
+
 use synth_core::{
     control_clock::ControlClock,
     jobs::{Chain, JobRunner, PhasedEngine},
     profiling::{RenderContext, RenderStage},
+    sequencer::{GLIDE_FRAMES, MAX_ROWS, PatternBank, RowValues},
     voice::phases::{
         self, BlockChain, LayerSegment, SegmentControl, SegmentPlan, slice_range, sum_blocks,
     },
 };
 
 use crate::rev2::{
-    EffectModulation,
-    layer::{EVENTS_PER_FRAME, EffectsSection, LayerEvent},
-    sequencer::model::GATED_TRACK_COUNT,
+    EffectModulation, ProgramPatterns,
+    layer::{EVENTS_PER_FRAME, EffectsSection, LayerEngine, LayerEvent},
     voice::{PatchModulation, PerformanceModulation, VoiceBlock, VoiceControl},
 };
 
-use super::{MIX_BUS_GAIN, SynthEngineWithMemory, output_sample};
+use super::{MIX_BUS_GAIN, SynthEngineWithMemory, output_sample, patterns_of};
 
 /// Runs every chain on the calling thread.
 pub use synth_core::jobs::SerialJobs as SerialExecutor;
@@ -63,6 +65,11 @@ pub const SLICE_FRAMES: usize = 32;
 const MAX_CHAINS: usize = 34;
 /// Events one plan holds. A plan stops early rather than drop one.
 const PLANNED_EVENTS: usize = 64;
+/// Values of a layer's pattern rows that one plan holds: enough for values that
+/// glide all the time, and for steps between. A power of two, as every frame of
+/// every voice block looks its values up.
+const MAX_ROW_VALUES: usize = 128;
+const _: () = assert!(MAX_ROW_VALUES > PLAN_FRAMES / GLIDE_FRAMES as usize + 32);
 
 /// A voice block's frames over a segment.
 type BlockBuffer = phases::BlockBuffer<EffectModulation, PLAN_FRAMES>;
@@ -99,22 +106,25 @@ impl<const PACKS: usize> Chain for RenderChain<'_, PACKS> {
 /// What a layer gives its voice blocks over one segment.
 #[derive(Clone, Copy)]
 struct VoiceSegment<'a> {
-    performance: PerformanceModulation,
+    performance: PerformanceModulation<'static>,
     modulation: &'a PatchModulation,
-    /// The gated outputs of each frame of the segment.
-    sequence: &'a [[f32; GATED_TRACK_COUNT]],
+    /// The place of the pattern's values in `row_values`, at each frame of the
+    /// segment.
+    rows: &'a [u8],
+    row_values: &'a [RowValues; MAX_ROW_VALUES],
 }
 
 impl SegmentControl<VoiceBlock> for VoiceSegment<'_> {
     fn frames(&self) -> usize {
-        self.sequence.len()
+        self.rows.len()
     }
 
     #[inline(always)]
     fn at(&self, frame: usize) -> VoiceControl<'_> {
+        let rows = usize::from(self.rows[frame]);
         VoiceControl {
             performance: PerformanceModulation {
-                sequence: self.sequence[frame],
+                rows: &self.row_values[rows % MAX_ROW_VALUES],
                 ..self.performance
             },
             modulation: self.modulation,
@@ -199,8 +209,10 @@ struct PeriodPlan<const LAYERS: usize> {
     cursor: usize,
     events: heapless::Vec<PlannedEvent, PLANNED_EVENTS>,
     next_event: usize,
-    /// The gated outputs of every planned frame, per layer.
-    sequence: [[[f32; GATED_TRACK_COUNT]; PLAN_FRAMES]; LAYERS],
+    /// The place of a layer's row values in `row_values`, at every planned
+    /// frame.
+    rows: [[u8; PLAN_FRAMES]; LAYERS],
+    row_values: [PlannedRows; LAYERS],
 }
 
 impl<const LAYERS: usize> PeriodPlan<LAYERS> {
@@ -211,8 +223,73 @@ impl<const LAYERS: usize> PeriodPlan<LAYERS> {
             cursor: 0,
             events: heapless::Vec::new(),
             next_event: 0,
-            sequence: [[[0.0; GATED_TRACK_COUNT]; PLAN_FRAMES]; LAYERS],
+            rows: [[0; PLAN_FRAMES]; LAYERS],
+            row_values: [PlannedRows::EMPTY; LAYERS],
         }
+    }
+
+    /// Plans a frame of one layer, and returns whether the plan must end after
+    /// it.
+    // Not inline: in the loop over the layers the compiler keeps the address of
+    // every field it reads, and computes them all again for each frame.
+    #[inline(never)]
+    fn add_frame<const PACKS: usize>(
+        &mut self,
+        layer: &mut LayerEngine<PACKS>,
+        bank: Option<&PatternBank>,
+        index: usize,
+        frame: usize,
+    ) -> bool {
+        layer.plan_frame(
+            || bank,
+            |event| {
+                let pushed = self.events.push(PlannedEvent {
+                    frame: frame as u16,
+                    layer: index as u8,
+                    event,
+                });
+                debug_assert!(pushed.is_ok(), "room was kept for a frame's events");
+            },
+        );
+        let row_values = &mut self.row_values[index];
+        let mut full = false;
+        if let Some(values) = layer.take_changed_row_values() {
+            full = row_values.push(values);
+        }
+        self.rows[index][frame] = row_values.last;
+        // Another pattern moves other parameters, which the voices only take
+        // between two plans.
+        full || layer.is_pattern_switch_due()
+    }
+}
+
+/// The values of a layer's pattern rows over the plan. They change at few
+/// frames, so each frame has the place of its values here.
+struct PlannedRows {
+    values: [RowValues; MAX_ROW_VALUES],
+    last: u8,
+}
+
+impl PlannedRows {
+    const EMPTY: Self = Self {
+        values: [[0.0; MAX_ROWS]; MAX_ROW_VALUES],
+        last: 0,
+    };
+
+    /// Starts a plan with the values from before it.
+    fn start(&mut self, values: &RowValues) {
+        self.values[0] = *values;
+        self.last = 0;
+    }
+
+    /// Takes the values from the next frame on, and returns whether there is no
+    /// room for others.
+    // Rare, so kept out of the loop over the frames.
+    #[inline(never)]
+    fn push(&mut self, values: &RowValues) -> bool {
+        self.last += 1;
+        self.values[usize::from(self.last)] = *values;
+        usize::from(self.last) + 1 == MAX_ROW_VALUES
     }
 }
 
@@ -223,9 +300,11 @@ struct PlannedEvent {
     event: LayerEvent,
 }
 
-impl<Memory, const PACKS: usize, const LAYERS: usize> SynthEngineWithMemory<Memory, PACKS, LAYERS>
+impl<Memory, const PACKS: usize, const LAYERS: usize, Patterns>
+    SynthEngineWithMemory<Memory, PACKS, LAYERS, Patterns>
 where
     Memory: AsRef<[f32]> + AsMut<[f32]>,
+    Patterns: BorrowMut<ProgramPatterns>,
 {
     /// Sets how many frames one slice of a segment covers at most, clamped to 1
     /// to [`PLAN_FRAMES`]; the default is [`SLICE_FRAMES`]. Shorter slices share
@@ -315,7 +394,7 @@ where
     }
 
     /// Phase 1: runs the rendered layers' sequencers ahead for up to `frames`
-    /// frames and records their events and gated outputs. Returns the frames
+    /// frames and records their events and row values. Returns the frames
     /// planned: fewer when the event list fills up.
     pub(crate) fn plan_period(&mut self, frames: usize) -> usize {
         let frames = frames.min(PLAN_FRAMES);
@@ -328,30 +407,38 @@ where
             live += 1;
         }
         let rendered = self.zones.enabled();
+        let banks: [_; LAYERS] = core::array::from_fn(|index| {
+            patterns_of(&self.patterns, self.applied.program_layer::<LAYERS>(index))
+        });
         let plan = &mut self.phases.plan;
         plan.events.clear();
         plan.next_event = 0;
         plan.cursor = 0;
+        if live > 0 {
+            for (index, layer) in self.layers.iter_mut().enumerate() {
+                if rendered & (1 << index) != 0
+                    && layer.is_pattern_switch_due()
+                    && let Some(bank) = banks[index]
+                {
+                    layer.switch_pattern(&mut self.voice_pool, bank);
+                }
+            }
+        }
+        for (rows, layer) in plan.row_values.iter_mut().zip(&self.layers) {
+            rows.start(layer.row_values());
+        }
         let mut planned = frames;
+        let mut full = false;
         for frame in 0..live {
-            if plan.events.len() + LAYERS * EVENTS_PER_FRAME > PLANNED_EVENTS {
+            if full || plan.events.len() + LAYERS * EVENTS_PER_FRAME > PLANNED_EVENTS {
                 planned = frame;
                 live = frame;
                 break;
             }
             for (index, layer) in self.layers.iter_mut().enumerate() {
-                if rendered & (1 << index) == 0 {
-                    continue;
+                if rendered & (1 << index) != 0 {
+                    full |= plan.add_frame(layer, banks[index], index, frame);
                 }
-                layer.plan_frame(|event| {
-                    let pushed = plan.events.push(PlannedEvent {
-                        frame: frame as u16,
-                        layer: index as u8,
-                        event,
-                    });
-                    debug_assert!(pushed.is_ok(), "room was kept for a frame's events");
-                });
-                plan.sequence[index][frame] = layer.performance().sequence;
             }
         }
         plan.frames = planned;
@@ -437,13 +524,15 @@ where
             let layer_buffers = &buffers[region.packs()];
             let first_chain = chains.len();
             let layer_blocks = first_chain..first_chain + region.pack_count();
+            let frames = segment.start..segment.start + segment.frames;
             let layer_segment = LayerSegment {
                 buffers: layer_buffers,
                 warm: voices.warm,
                 control: VoiceSegment {
                     performance: voices.performance,
                     modulation: voices.modulation,
-                    sequence: &plan.sequence[index][segment.start..segment.start + segment.frames],
+                    rows: &plan.rows[index][frames],
+                    row_values: &plan.row_values[index].values,
                 },
                 slices,
                 clock,
@@ -513,10 +602,11 @@ where
     }
 }
 
-impl<Memory, const PACKS: usize, const LAYERS: usize> PhasedEngine
-    for SynthEngineWithMemory<Memory, PACKS, LAYERS>
+impl<Memory, const PACKS: usize, const LAYERS: usize, Patterns> PhasedEngine
+    for SynthEngineWithMemory<Memory, PACKS, LAYERS, Patterns>
 where
     Memory: AsRef<[f32]> + AsMut<[f32]>,
+    Patterns: BorrowMut<ProgramPatterns>,
 {
     #[inline(always)]
     fn process_interleaved_with_jobs(

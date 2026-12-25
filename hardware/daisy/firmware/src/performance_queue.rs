@@ -14,7 +14,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::{TryReceiveError, TrySendError};
 use heapless::Deque;
 
-use synth_prophet::rev2::{ControlMessage, Rev2Message};
+use synth_prophet::rev2::ControlMessage;
 
 pub const PERFORMANCE_QUEUE_CAPACITY: usize = 32;
 
@@ -28,7 +28,7 @@ pub enum Admission {
 }
 
 struct Inner {
-    queue: Deque<Rev2Message, PERFORMANCE_QUEUE_CAPACITY>,
+    queue: Deque<ControlMessage, PERFORMANCE_QUEUE_CAPACITY>,
     /// Events ever pushed / popped (wrapping): the arrival position of a
     /// deferred event is `pushed` at the moment it overflowed.
     pushed: u32,
@@ -57,26 +57,21 @@ impl Inner {
     }
 
     /// Merges `command` into a queued event, or hands it back.
-    fn merge(&mut self, command: Rev2Message) -> Result<(), Rev2Message> {
-        let Rev2Message::Control(incoming) = command else {
-            return Err(command);
-        };
-        let same = self.queue.iter_mut().find(|queued| {
-            matches!(queued, Rev2Message::Control(queued) if merges_into(queued, &incoming))
-        });
+    fn merge(&mut self, incoming: ControlMessage) -> Result<(), ControlMessage> {
+        let same = self
+            .queue
+            .iter_mut()
+            .find(|queued| merges_into(queued, &incoming));
         match same {
             Some(queued) => {
-                *queued = command;
+                *queued = incoming;
                 Ok(())
             }
-            None => Err(command),
+            None => Err(incoming),
         }
     }
 
-    fn defer(&mut self, command: &Rev2Message) -> bool {
-        let Rev2Message::Control(command) = command else {
-            return false;
-        };
+    fn defer(&mut self, command: &ControlMessage) -> bool {
         let position = self.pushed;
         match *command {
             ControlMessage::NoteOff { note } | ControlMessage::NoteOn { note, .. }
@@ -148,8 +143,8 @@ impl PerformanceQueue {
 
     pub fn try_send(
         &self,
-        command: impl Into<Rev2Message>,
-    ) -> Result<Admission, TrySendError<Rev2Message>> {
+        command: impl Into<ControlMessage>,
+    ) -> Result<Admission, TrySendError<ControlMessage>> {
         let command = command.into();
         self.inner.lock(|inner| {
             let mut inner = inner.borrow_mut();
@@ -168,11 +163,11 @@ impl PerformanceQueue {
         })
     }
 
-    pub fn try_receive(&self) -> Result<Rev2Message, TryReceiveError> {
+    pub fn try_receive(&self) -> Result<ControlMessage, TryReceiveError> {
         self.inner.lock(|inner| {
             let mut inner = inner.borrow_mut();
             if let Some(command) = inner.take_due_deferred() {
-                return Ok(command.into());
+                return Ok(command);
             }
             let command = inner.queue.pop_front().ok_or(TryReceiveError::Empty)?;
             inner.popped = inner.popped.wrapping_add(1);
@@ -219,7 +214,7 @@ mod tests {
     use std::vec::Vec;
 
     use synth_core::midi::clock::MidiRealtimeEvent;
-    use synth_prophet::rev2::{ControlMessage, Rev2Message};
+    use synth_prophet::rev2::ControlMessage;
 
     use super::{Admission, PERFORMANCE_QUEUE_CAPACITY, PerformanceQueue};
 
@@ -247,12 +242,8 @@ mod tests {
         }
     }
 
-    /// The next event, which is a shared one in these tests.
     fn receive(queue: &PerformanceQueue) -> Option<ControlMessage> {
-        match queue.try_receive().ok()? {
-            Rev2Message::Control(message) => Some(message),
-            Rev2Message::Sequencer(message) => panic!("unexpected {message:?}"),
-        }
+        queue.try_receive().ok()
     }
 
     fn drain(queue: &PerformanceQueue) -> Vec<ControlMessage> {

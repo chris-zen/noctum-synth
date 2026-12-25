@@ -9,7 +9,6 @@ pub const DIM: Rgb565 = Rgb565::new(8, 16, 8);
 pub const TEXT: Rgb565 = Rgb565::WHITE;
 pub const ACCENT: Rgb565 = Rgb565::new(10, 53, 20);
 pub const ON: Rgb565 = Rgb565::new(0, 56, 8);
-pub const RECORD: Rgb565 = Rgb565::new(31, 12, 4);
 /// Layer B, and a program changed since it was loaded.
 pub const SECOND: Rgb565 = Rgb565::new(31, 39, 8);
 /// One per sequencer track.

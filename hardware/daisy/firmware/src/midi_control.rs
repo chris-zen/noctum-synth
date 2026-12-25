@@ -1,9 +1,7 @@
 //! Pure MIDI-to-engine control translation shared by firmware and host tests.
 
 use synth_core::midi::clock::MidiRealtimeEvent;
-use synth_prophet::rev2::{
-    ControlMessage, GlobalParam, Rev2Message, SequencerMessage, midi as rev2,
-};
+use synth_prophet::rev2::{ControlMessage, GlobalParam, TransportCommand, midi as rev2};
 use wmidi::MidiMessage;
 
 pub fn realtime_to_control(
@@ -65,7 +63,7 @@ pub fn message_to_control(message: MidiMessage<'_>) -> Option<ControlMessage> {
 pub fn message_to_controls(
     message: MidiMessage<'_>,
     decoder: &mut rev2::ControllerDecoder,
-    mut emit: impl FnMut(Rev2Message),
+    mut emit: impl FnMut(ControlMessage),
 ) {
     if let MidiMessage::ControlChange(channel, controller, value) = message {
         let controller = u8::from(controller);
@@ -76,14 +74,11 @@ pub fn message_to_controls(
                     target,
                     param,
                     value,
-                } => emit(
-                    ControlMessage::SetParam {
-                        target,
-                        param: param.into(),
-                        value,
-                    }
-                    .into(),
-                ),
+                } => emit(ControlMessage::SetParam {
+                    target,
+                    param: param.into(),
+                    value,
+                }),
                 rev2::MidiUpdate::MidiClockMode(mode) => {
                     emit(GlobalParam::MidiClockMode(mode).into());
                 }
@@ -98,34 +93,30 @@ pub fn message_to_controls(
                     target,
                     route,
                     parameter,
-                } => emit(parameter.message(target, route).into()),
+                } => emit(parameter.message(target, route)),
                 rev2::MidiUpdate::EditLayer(layer) => {
-                    emit(ControlMessage::SetEditLayer(layer.into()).into())
-                }
-                rev2::MidiUpdate::Sequence { target, update } => {
-                    emit(SequencerMessage::SetSequence { target, update }.into())
+                    emit(ControlMessage::SetEditLayer(layer.into()))
                 }
                 rev2::MidiUpdate::SequencerRunning { target, running } => {
-                    emit(SequencerMessage::SetSequencerRunning { target, running }.into())
-                }
-                rev2::MidiUpdate::SequencerRecording { target, recording } => emit(
-                    SequencerMessage::SequencerRecord {
+                    emit(ControlMessage::RunSequencer {
                         target,
-                        command: if recording {
-                            synth_prophet::rev2::SequencerRecordCommand::Start
+                        command: if running {
+                            TransportCommand::Start
                         } else {
-                            synth_prophet::rev2::SequencerRecordCommand::Stop
+                            TransportCommand::Stop
                         },
-                    }
-                    .into(),
-                ),
+                    });
+                }
+                // A program's sequences arrive whole, with the program.
+                rev2::MidiUpdate::Sequence { .. } | rev2::MidiUpdate::SequencerRecording { .. } => {
+                }
             }) {
                 return;
             }
         }
     }
     if let Some(command) = message_to_control(message) {
-        emit(command.into());
+        emit(command);
     }
 }
 
@@ -133,14 +124,14 @@ pub fn message_to_controls(
 mod tests {
     use synth_prophet::{
         rev2::midi as rev2,
-        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId, Rev2Message},
+        rev2::{ControlMessage, FilterParam, LayerId, LayerTarget, ParamId},
     };
     use synth_prophet_rev2_panel::UiStatus;
     use wmidi::MidiMessage;
 
     use super::{message_to_control, message_to_controls};
 
-    fn decode_sequence(bytes: &[[u8; 3]]) -> Option<Rev2Message> {
+    fn decode_sequence(bytes: &[[u8; 3]]) -> Option<ControlMessage> {
         let mut decoder = rev2::ControllerDecoder::default();
         let mut command = None;
         for bytes in bytes {

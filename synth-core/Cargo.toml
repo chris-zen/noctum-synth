@@ -7,7 +7,7 @@ publish = false
 description = "Portable no_std synthesizer parts: DSP (oscillators, filters, envelopes, LFOs), effects, arpeggiator and voice layout — SIMD via wide"
 
 [features]
-default = ["wide-4", "filter-all", "reverb-all", "serde"]
+default = ["wide-4", "filter-all", "reverb-all", "serde", "large-patterns"]
 serde = ["dep:serde"]
 profiling = []
 fast-math = ["dep:micromath"]
@@ -41,6 +41,10 @@ voice-packs-3 = []
 voice-packs-4 = []
 voice-packs-6 = []
 voice-packs-8 = []
+
+# Sequencer patterns of 32 rows of 128 steps, 41 KB each, instead of 8 rows of
+# 64 steps, 5 KB each. See `sequencer::MAX_ROWS`.
+large-patterns = []
 
 # Reverbs a `SelectableReverb` can run besides the Schroeder, which is always
 # there. Each one linked in costs code space; the blocks themselves are always

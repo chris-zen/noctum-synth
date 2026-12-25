@@ -2,7 +2,7 @@
 
 Modulation turns a static patch into a responsive instrument. A route takes one
 source, applies an amount, and sends it to one destination. Sources include
-performance gestures, envelopes, LFOs, gated-sequencer tracks, note number,
+performance gestures, envelopes, LFOs, parameter rows of the pattern, note number,
 velocity, and a constant (DC). The Rev2 Noise and Audio Out sources can be
 selected but are not implemented: they always produce zero.
 
@@ -79,7 +79,7 @@ frequency.
   totaling **256** match the Osc Key Tracking switch; Note Number
   to Cutoff totaling **128** matches Filter Key Amount **64**.
 
-Gated sequencer steps to Osc Freq stay at **half a semitone per raw step**,
+Steps of a Rev2's gated sequence to Osc Freq stay at **half a semitone per raw step**,
 independent of those amount tables.
 
 Related filter calibration (cutoff ticks, key tracking, audio mod) is

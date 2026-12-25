@@ -112,6 +112,9 @@ pub enum ArpEvent {
 pub struct ArpEngine {
     params: ArpParams,
     held_notes: PressedKeys,
+    /// Those of `held_notes` whose key is up, one bit each: they play only as
+    /// long as hold or the pedal keeps them.
+    released_notes: u128,
     pending_notes: PressedKeys,
     sequence: heapless::Vec<ArpStep, MAX_ARP_STEPS>,
     step: usize,
@@ -119,6 +122,8 @@ pub struct ArpEngine {
     current_velocity: f32,
     clock: StepClock,
     sustain_pedal: bool,
+    /// Whether it is the pedal that has turned hold on, until it is lifted.
+    pedal_holds: bool,
     cycle_count: u32,
     needs_rebuild: bool,
 }
@@ -129,6 +134,7 @@ impl ArpEngine {
         Self {
             params: ArpParams::default(),
             held_notes: PressedKeys::default(),
+            released_notes: 0,
             pending_notes: PressedKeys::default(),
             sequence: heapless::Vec::new(),
             step: 0,
@@ -136,6 +142,7 @@ impl ArpEngine {
             current_velocity: 0.0,
             clock: StepClock::new(sample_rate),
             sustain_pedal: false,
+            pedal_holds: false,
             cycle_count: 0,
             needs_rebuild: false,
         }
@@ -146,9 +153,13 @@ impl ArpEngine {
         &self.params
     }
 
-    /// Replaces the settings.
+    /// Replaces the settings. Turning the arpeggiator off forgets its notes, as
+    /// [`Self::set_enabled`] does.
     pub fn set_params(&mut self, params: &ArpParams) {
+        self.set_enabled(params.enabled);
         self.params = params.clone();
+        self.params.hold |= self.pedal_holds;
+        self.drop_released_notes();
         self.rebuild_sequence();
     }
 
@@ -187,9 +198,14 @@ impl ArpEngine {
 
     /// Adds a held note.
     pub fn note_on(&mut self, note: u8, velocity: f32) {
+        if note >= 128 {
+            return;
+        }
         if self.params.relatch && !self.params.hold {
             self.held_notes.clear();
+            self.released_notes = 0;
         }
+        self.released_notes &= !(1 << note);
         if self.params.beat_sync && self.current_note.is_some() {
             self.pending_notes.press(note, velocity);
             return;
@@ -200,20 +216,22 @@ impl ArpEngine {
 
     /// Releases a note.
     pub fn note_off(&mut self, note: u8) {
+        if note >= 128 {
+            return;
+        }
         self.pending_notes.release(note);
-        if !self.params.hold {
-            let arp_hold_mom_engaged = self.sustain_pedal
-                && matches!(self.params.sustain_mode, ArpSustainMode::ArpHoldMom);
-            if !arp_hold_mom_engaged {
-                self.held_notes.release(note);
-                self.rebuild_sequence();
-            }
+        if self.keeps_released_notes() {
+            self.released_notes |= 1 << note;
+        } else {
+            self.held_notes.release(note);
+            self.rebuild_sequence();
         }
     }
 
     /// Releases every note.
     pub fn all_notes_off(&mut self) {
         self.held_notes.clear();
+        self.released_notes = 0;
         self.pending_notes.clear();
         self.sequence.clear();
         self.step = 0;
@@ -227,30 +245,46 @@ impl ArpEngine {
     pub fn set_sustain_pedal(&mut self, pressed: bool) {
         let was_pressed = self.sustain_pedal;
         self.sustain_pedal = pressed;
+        if !pressed && core::mem::take(&mut self.pedal_holds) {
+            self.params.hold = false;
+        }
 
         match self.params.sustain_mode {
             ArpSustainMode::ArpHold => {
                 if !was_pressed && pressed {
                     self.params.hold = !self.params.hold;
-                    if !self.params.hold {
-                        self.rebuild_sequence();
-                    }
                 }
             }
             ArpSustainMode::ArpHoldMom => {
                 if !pressed && !self.params.hold {
                     self.held_notes.clear();
-                    self.rebuild_sequence();
                 }
             }
             ArpSustainMode::Sustain => {
                 if !was_pressed && pressed {
                     self.params.hold = true;
-                } else if was_pressed && !pressed {
-                    self.params.hold = false;
-                    self.rebuild_sequence();
+                    self.pedal_holds = true;
                 }
             }
+        }
+        self.drop_released_notes();
+        self.rebuild_sequence();
+    }
+
+    /// Whether notes keep playing after their key is up.
+    fn keeps_released_notes(&self) -> bool {
+        let momentary = matches!(self.params.sustain_mode, ArpSustainMode::ArpHoldMom);
+        self.params.hold || (self.sustain_pedal && momentary)
+    }
+
+    /// Ends the notes whose key is up, unless something still keeps them.
+    fn drop_released_notes(&mut self) {
+        if self.keeps_released_notes() {
+            return;
+        }
+        let released = core::mem::take(&mut self.released_notes);
+        for note in (0..128).filter(|note| released & (1 << note) != 0) {
+            self.held_notes.release(note);
         }
     }
 
@@ -393,6 +427,7 @@ impl ArpEngine {
 
     fn clear(&mut self) {
         self.held_notes.clear();
+        self.released_notes = 0;
         self.pending_notes.clear();
         self.sequence.clear();
         self.step = 0;
@@ -576,6 +611,42 @@ mod tests {
         arp.note_on(60, 1.0);
         arp.note_off(60);
 
+        assert_eq!(next_note(&mut arp), 60);
+    }
+
+    #[test]
+    fn notes_without_a_key_end_when_hold_does() {
+        for pedal in [false, true] {
+            let mut arp = ArpEngine::new(44100.0);
+            let mut params = ArpParams {
+                enabled: true,
+                hold: !pedal,
+                ..ArpParams::default()
+            };
+            arp.set_params(&params);
+            arp.set_sustain_pedal(pedal);
+            arp.note_on(60, 1.0);
+            arp.note_on(64, 1.0);
+            arp.note_off(60);
+            assert_eq!(next_note(&mut arp), 60, "it is kept");
+
+            params.hold = false;
+            arp.set_params(&params);
+            arp.set_sustain_pedal(false);
+            assert_eq!(next_note(&mut arp), 64);
+            assert_eq!(next_note(&mut arp), 64, "only the key that is down");
+        }
+    }
+
+    #[test]
+    fn a_key_pressed_again_outlasts_hold() {
+        let mut arp = ArpEngine::new(44100.0);
+        arp.params.enabled = true;
+        arp.set_sustain_pedal(true);
+        arp.note_on(60, 1.0);
+        arp.note_off(60);
+        arp.note_on(60, 1.0);
+        arp.set_sustain_pedal(false);
         assert_eq!(next_note(&mut arp), 60);
     }
 

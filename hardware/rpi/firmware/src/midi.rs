@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use synth_prophet::rev2::{
-	ControlMessage, GlobalParam, Rev2Message, SequencerMessage, midi as rev2,
+	ControlMessage, GlobalParam, TransportCommand, midi as rev2,
 };
 use wmidi::MidiMessage;
 
@@ -282,8 +282,8 @@ fn drain_midi(
 					.copied()
 					.filter(|byte| *byte < 0xf8)
 					.collect();
-				if let Ok(patch) = rev2::decode::program_edit_buffer(&frame) {
-					if let Err(error) = tx.try_send(AudioCommand::Patch(Box::new(patch))) {
+				if let Ok(stored) = rev2::decode::program_edit_buffer(&frame) {
+					if let Err(error) = tx.try_send(AudioCommand::Patch(stored.into_program().into())) {
 						eprintln!("noctum: could not queue MIDI edit buffer: {}", error);
 					} else {
 						eprintln!("noctum: received Rev2 edit buffer");
@@ -292,7 +292,7 @@ fn drain_midi(
 					// A dump of a stored program goes to the store, not to the
 					// sound that plays.
 					let (bank, number) = (program.bank, program.program);
-					if programs.save(bank, number, program.patch, false) {
+					if programs.save(bank, number, program.stored.into_program(), false) {
 						eprintln!(
 							"noctum: received Rev2 program bank {} program {}",
 							u16::from(bank) + 1,
@@ -344,7 +344,7 @@ fn heard(message: &MidiMessage<'_>, listening: Option<u8>) -> bool {
 fn message_to_controls(
 	message: MidiMessage<'_>,
 	decoder: &mut rev2::ControllerDecoder,
-	mut emit: impl FnMut(Rev2Message),
+	mut emit: impl FnMut(ControlMessage),
 ) {
 	if let MidiMessage::ControlChange(channel, controller, value) = message {
 		let controller = u8::from(controller);
@@ -360,8 +360,7 @@ fn message_to_controls(
 						target,
 						param: param.into(),
 						value,
-					}
-					.into(),
+					},
 				),
 				rev2::MidiUpdate::MidiClockMode(mode) => {
 					emit(GlobalParam::MidiClockMode(mode).into());
@@ -377,34 +376,29 @@ fn message_to_controls(
 					target,
 					route,
 					parameter,
-				} => emit(parameter.message(target, route).into()),
+				} => emit(parameter.message(target, route)),
 				rev2::MidiUpdate::EditLayer(layer) => {
-					emit(ControlMessage::SetEditLayer(layer.into()).into())
-				}
-				rev2::MidiUpdate::Sequence { target, update } => {
-					emit(SequencerMessage::SetSequence { target, update }.into())
+					emit(ControlMessage::SetEditLayer(layer.into()))
 				}
 				rev2::MidiUpdate::SequencerRunning { target, running } => {
-					emit(SequencerMessage::SetSequencerRunning { target, running }.into())
-				}
-				rev2::MidiUpdate::SequencerRecording { target, recording } => emit(
-					SequencerMessage::SequencerRecord {
+					emit(ControlMessage::RunSequencer {
 						target,
-						command: if recording {
-							synth_prophet::rev2::SequencerRecordCommand::Start
+						command: if running {
+							TransportCommand::Start
 						} else {
-							synth_prophet::rev2::SequencerRecordCommand::Stop
+							TransportCommand::Stop
 						},
-					}
-					.into(),
-				),
+					});
+				}
+				// A program's sequences arrive whole, with the program.
+				rev2::MidiUpdate::Sequence { .. } | rev2::MidiUpdate::SequencerRecording { .. } => {}
 			}) {
 				return;
 			}
 		}
 	}
 	if let Some(command) = message_to_control(message) {
-		emit(command.into());
+		emit(command);
 	}
 }
 
@@ -455,7 +449,7 @@ mod tests {
 	use synth_prophet_rev2_panel::ui::nav::Input;
 
 	use noctum::programs::Programs;
-	use synth_prophet::rev2::{Patch, midi::encode};
+	use synth_prophet::rev2::{StoredProgram, midi::encode};
 
 	use super::{AudioCommand, RemoteLink, drain_midi, heard};
 
@@ -534,7 +528,7 @@ mod tests {
 
 	#[test]
 	fn a_program_dump_is_stored_and_does_not_play_while_an_edit_buffer_plays() {
-		let mut patch = Patch::default();
+		let mut patch = StoredProgram::default();
 		patch.layer_a.name.push_str("Dumped").unwrap();
 		let mut dump = vec![0u8; synth_prophet::rev2::midi::program::PROGRAM_DATA_SYSEX_LEN];
 		let size = encode::program_data(2, 9, &patch, &mut dump).unwrap();

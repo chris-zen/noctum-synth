@@ -228,6 +228,15 @@ impl MidiClockFollower {
         self.learned_bpm
     }
 
+    /// MIDI clock pulses that come before the next sixteenth note since MIDI
+    /// Start, 0 if the next pulse is on it. None if the beat is not known.
+    pub fn pulses_before_sixteenth(&self) -> Option<u8> {
+        const PULSES: u64 = 6;
+        let running = self.transport == MidiTransportState::Running;
+        // The next pulse is number `pulse_position`, from 0.
+        running.then(|| ((PULSES - self.pulse_position % PULSES) % PULSES) as u8)
+    }
+
     /// The current mode.
     pub const fn mode(&self) -> MidiClockMode {
         self.mode
@@ -342,5 +351,22 @@ mod tests {
             MidiTransportState::Stopped
         );
         assert_eq!(follower.status(120.0).pulse_position, 0);
+    }
+
+    #[test]
+    fn the_next_sixteenth_note_is_counted_from_start() {
+        let mut follower = MidiClockFollower::new(48_000.0);
+        follower.set_mode(MidiClockMode::Slave);
+        assert_eq!(follower.pulses_before_sixteenth(), None);
+        follower.handle(MidiRealtimeEvent::Start);
+        // The pulse after Start is the first beat.
+        for expected in [0, 5, 4, 3, 2, 1, 0, 5] {
+            assert_eq!(follower.pulses_before_sixteenth(), Some(expected));
+            follower.handle(MidiRealtimeEvent::TimingClock {
+                timestamp_micros: 0,
+            });
+        }
+        follower.handle(MidiRealtimeEvent::Stop);
+        assert_eq!(follower.pulses_before_sixteenth(), None);
     }
 }

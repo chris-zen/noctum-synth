@@ -11,6 +11,9 @@
 //!   arpeggiator that takes the keys and plays its own notes.
 //! - **Sequencer notes** ([`NotePlayer::play_sequence`]) belong to a sequencer
 //!   lane, which alone ends them.
+//!
+//! A sequencer can also gate the keys ([`NotePlayer::gate_keys`]): they then
+//! sound together, while it has the gate open.
 
 use crate::{
     VOICES_PER_BLOCK,
@@ -53,6 +56,15 @@ pub struct UnisonSettings {
     pub detune_cents: f32,
 }
 
+/// Sequencer lanes whose note moves to the next one instead of ending.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SequenceSlides {
+    /// One bit each.
+    pub lanes: u32,
+    /// Whether the pitch glides there, with the instrument's glide time.
+    pub glide: bool,
+}
+
 /// The note state of one layer. `LANES` is how many lanes its polyphonic
 /// sequencer has, 0 without one.
 pub struct NotePlayer<const PACKS: usize, const LANES: usize> {
@@ -61,8 +73,9 @@ pub struct NotePlayer<const PACKS: usize, const LANES: usize> {
     voices: VoiceAllocator<PACKS>,
     keys: PressedKeys,
     last_key: Option<u8>,
-    /// Sequencer notes sounding through the unison stack, by lane.
-    unison_sequence: [Option<(u8, f32)>; LANES],
+    gate: KeyGate,
+    /// The notes that the sequencer holds, by lane.
+    sequence: [Option<(u8, f32)>; LANES],
 }
 
 impl<const PACKS: usize, const LANES: usize> Default for NotePlayer<PACKS, LANES> {
@@ -81,7 +94,8 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
             voices: VoiceAllocator::new(),
             keys: PressedKeys::default(),
             last_key: None,
-            unison_sequence: [None; LANES],
+            gate: KeyGate::new(),
+            sequence: [None; LANES],
         }
     }
 
@@ -101,6 +115,15 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
         &self.keys
     }
 
+    /// The held keys without those that only the pedal holds for a gate: the
+    /// ones to give to an arpeggiator.
+    pub fn keys_down(&self) -> impl Iterator<Item = (u8, f32)> + '_ {
+        let pedal_keys = self.gate.pedal_keys;
+        self.keys
+            .iter()
+            .filter(move |(note, _)| pedal_keys & (1 << note) == 0)
+    }
+
     /// Which voices play and why.
     pub const fn voices(&self) -> &VoiceAllocator<PACKS> {
         &self.voices
@@ -112,11 +135,17 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
         self.voices.set_sustain_pressed(false);
         self.keys.clear();
         self.last_key = None;
+        // Whether there is a gate, and who it plays, does not depend on notes.
+        self.gate = KeyGate {
+            is_on: self.gate.is_on,
+            arpeggio: self.gate.arpeggio.map(|_| None),
+            ..KeyGate::new()
+        };
     }
 
     fn forget_playing(&mut self) {
         self.voices.clear_occupancy();
-        self.unison_sequence = [None; LANES];
+        self.sequence = [None; LANES];
     }
 
     /// The idle blocks to keep warm: those of the stack, or the one that gets
@@ -164,17 +193,13 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
             return;
         }
         let is_first_key = self.keys.is_empty();
-        let start_note = self.last_key;
-        let glides = match self.settings.glide {
-            KeyGlide::Off => false,
-            KeyGlide::Always => true,
-            KeyGlide::Legato => !is_first_key,
-        };
-        let glide = NoteGlide {
-            start_note,
-            enabled: glides && start_note.is_some(),
-        };
+        let glide = self.glide_to_key();
         self.press_key(note, velocity);
+        if self.gate.is_on {
+            self.gate.press(note, glide);
+            self.join_gate(pool, note, velocity, is_first_key);
+            return;
+        }
         if !self.settings.unison.enabled {
             self.play_note(pool, note, velocity, glide, true);
             return;
@@ -190,6 +215,14 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
     /// another key.
     pub fn note_off<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>, note: u8) {
         if note >= 128 {
+            return;
+        }
+        if self.gate.is_on {
+            if self.voices.sustain_pressed() {
+                self.gate.pedal_keys |= 1 << note;
+            } else {
+                self.release_gated_key(pool, note);
+            }
             return;
         }
         self.release_key(note);
@@ -212,6 +245,7 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
     pub fn press_key(&mut self, note: u8, velocity: f32) {
         if note < 128 {
             self.keys.press(note, velocity);
+            self.gate.pedal_keys &= !(1 << note);
             self.last_key = Some(note);
         }
     }
@@ -227,21 +261,34 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
         pool: &mut VoicePool<B, PACKS>,
         pressed: bool,
     ) {
+        let lifted = self.voices.sustain_pressed() && !pressed;
+        if self.gate.pedal_keys != 0 && !pressed {
+            // Notes from before the gate can be sustained too.
+            self.voices
+                .set_sustain_pedal(pool.region_mut(self.region), false);
+            let keys = core::mem::take(&mut self.gate.pedal_keys);
+            for note in (0..128).filter(|note| keys & (1 << note) != 0) {
+                self.release_gated_key(pool, note);
+            }
+        }
         let blocks = pool.region_mut(self.region);
         if !self.settings.unison.enabled {
             self.voices.set_sustain_pedal(blocks, pressed);
             return;
         }
-        if self.voices.sustain_pressed() && !pressed && self.stack_note().is_none() {
+        if lifted && self.stack_note().is_none() {
             self.voices.release_unison(blocks);
         }
-        self.voices.set_sustain_pressed(pressed);
+        // Notes of their own can be sustained beside the stack.
+        self.voices.set_sustain_pedal(blocks, pressed);
     }
 
     /// Ends every note and releases every key. The pedal stays as it is.
     pub fn all_notes_off<B: VoiceLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
         self.silence(pool);
         self.keys.clear();
+        self.gate.pedal_keys = 0;
+        self.gate.fresh_keys = 0;
     }
 
     /// Ends every note. The keys stay held, for [`Self::replay_keys`].
@@ -254,12 +301,39 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
 
     /// Plays the held keys again after [`Self::silence`], without glide.
     pub fn replay_keys<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+        if self.gate.is_on {
+            if self.gate.open.is_some() {
+                self.play_gated_keys(pool);
+            }
+            return;
+        }
         if self.settings.unison.enabled {
             if let Some((root, velocity)) = self.keys.selected(self.settings.key_mode) {
                 self.play_stack(pool, root, velocity, true, false, NoteGlide::default());
             }
         } else {
             self.play_keys_as_notes(pool);
+        }
+    }
+
+    /// Plays the notes of the sequencer again, and the held keys if `keys` is
+    /// set, for other unison settings. An open gate plays its keys or the
+    /// arpeggiator's note again in any case.
+    pub fn restart_notes<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>, keys: bool) {
+        let sequence = self.sequence;
+        self.silence(pool);
+        let keys = keys || self.gate.is_on;
+        if keys {
+            self.replay_keys(pool);
+        }
+        self.sequence = sequence;
+        // The stack prefers a key that sounds.
+        let stack_plays_key = self.settings.unison.enabled
+            && keys
+            && self.gate.arpeggio.is_none()
+            && self.stack_key().is_some();
+        if !stack_plays_key {
+            self.play_sequence(pool, &sequence, SequenceSlides::default());
         }
     }
 
@@ -279,7 +353,7 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
     /// Moves the stack to the key that the current key mode selects.
     pub fn reselect_key<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
         if self.settings.unison.enabled
-            && let Some((root, velocity)) = self.keys.selected(self.settings.key_mode)
+            && let Some((root, velocity)) = self.stack_key()
         {
             self.play_stack(pool, root, velocity, false, false, NoteGlide::default());
         }
@@ -294,16 +368,38 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
         }
     }
 
+    /// How a key that is pressed now glides.
+    fn glide_to_key(&self) -> NoteGlide {
+        let start_note = self.last_key;
+        let glides = match self.settings.glide {
+            KeyGlide::Off => false,
+            KeyGlide::Always => true,
+            KeyGlide::Legato => !self.keys.is_empty(),
+        };
+        NoteGlide {
+            start_note,
+            enabled: glides && start_note.is_some(),
+        }
+    }
+
     /// The note the stack falls back to: a held key, else a sequencer note.
     fn stack_note(&self) -> Option<(u8, f32)> {
-        let key_mode = self.settings.key_mode;
-        self.keys.selected(key_mode).or_else(|| {
-            let mut sequenced = PressedKeys::default();
-            for (note, velocity) in self.unison_sequence.into_iter().flatten() {
-                sequenced.press(note, velocity);
-            }
-            sequenced.selected(key_mode)
-        })
+        self.stack_key().or_else(|| self.stack_sequence_note())
+    }
+
+    /// The sequencer note that the stack plays without a key.
+    fn stack_sequence_note(&self) -> Option<(u8, f32)> {
+        let mut sequenced = PressedKeys::default();
+        for (note, velocity) in self.sequence.into_iter().flatten() {
+            sequenced.press(note, velocity);
+        }
+        sequenced.selected(self.settings.key_mode)
+    }
+
+    /// The note of the held key that the stack plays.
+    fn stack_key(&self) -> Option<(u8, f32)> {
+        let (note, velocity) = self.keys.selected(self.settings.key_mode)?;
+        self.gate.note_of(note, velocity)
     }
 
     fn play_stack<B: UnisonLanes>(
@@ -366,6 +462,9 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
     /// Plays every held key with [`Self::play_note`], when an arpeggiator
     /// gives the keys back.
     pub fn play_keys_as_notes<B: VoiceLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+        if self.gate.is_on {
+            return;
+        }
         let blocks = pool.region_mut(self.region);
         for (note, velocity) in self.keys.iter() {
             self.voices
@@ -373,9 +472,20 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
         }
     }
 
-    /// Ends the note of every held key with [`Self::stop_note`], when an
-    /// arpeggiator takes the keys.
-    pub fn stop_keys_as_notes<B: VoiceLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+    /// Ends the notes of the held keys when an arpeggiator takes them: each with
+    /// [`Self::stop_note`], or in unison that of the stack, which goes back to
+    /// the sequencer's note if there is one.
+    pub fn give_up_keys<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+        if !self.settings.unison.enabled {
+            self.stop_keys_as_notes(pool);
+        } else if let Some((root, velocity)) = self.stack_sequence_note() {
+            self.play_stack(pool, root, velocity, false, false, NoteGlide::default());
+        } else {
+            self.voices.release_unison(pool.region_mut(self.region));
+        }
+    }
+
+    fn stop_keys_as_notes<B: VoiceLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
         let blocks = pool.region_mut(self.region);
         for (note, _) in self.keys.iter() {
             self.voices.poly_note_off(blocks, note);
@@ -383,53 +493,309 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
     }
 }
 
+/// The gate of a sequencer.
+impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
+    pub const fn gates_keys(&self) -> bool {
+        self.gate.is_on
+    }
+
+    /// Has the keys sound only while the gate is open, and closes it, or lets
+    /// them sound as usual again. That ends their notes, see
+    /// [`Self::replay_keys`].
+    pub fn gate_keys<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>, gated: bool) {
+        if self.gate.is_on == gated {
+            return;
+        }
+        if gated {
+            self.gate.is_on = true;
+            self.end_gated_notes(pool);
+            return;
+        }
+        self.close_gate(pool);
+        let KeyGate { pedal_keys, .. } = self.gate;
+        self.gate = KeyGate::new();
+        for note in (0..128).filter(|note| pedal_keys & (1 << note) != 0) {
+            self.release_key(note);
+        }
+    }
+
+    /// Has the gate play the note of an arpeggiator instead of the keys, or the
+    /// keys again for `None`.
+    pub fn gate_arpeggio(&mut self, arpeggiated: bool) {
+        if self.gate.arpeggio.is_some() != arpeggiated {
+            self.gate.arpeggio = arpeggiated.then_some(None);
+        }
+    }
+
+    /// Ends the arpeggiator's note and gives the gate the next one, for when it
+    /// opens.
+    pub fn set_gated_arpeggio_note<B: UnisonLanes>(
+        &mut self,
+        pool: &mut VoicePool<B, PACKS>,
+        note: Option<(u8, f32)>,
+        glide: NoteGlide,
+    ) {
+        self.end_gated_notes(pool);
+        self.gate.arpeggio = Some(note);
+        if let Some((note, _)) = note {
+            self.gate.press(note, glide);
+        }
+    }
+
+    /// Presses a key that waits for the gate's next step, also while the gate is
+    /// open.
+    pub fn press_gated_key(&mut self, note: u8, velocity: f32) {
+        if note >= 128 {
+            return;
+        }
+        let glide = self.glide_to_key();
+        self.press_key(note, velocity);
+        self.gate.press(note, glide);
+    }
+
+    /// Plays the held keys together, moved by `pitch` semitones and with
+    /// `velocity` (0 to 1) times theirs.
+    pub fn open_gate<B: UnisonLanes>(
+        &mut self,
+        pool: &mut VoicePool<B, PACKS>,
+        pitch: i8,
+        velocity: f32,
+    ) {
+        if !self.gate.is_on {
+            return;
+        }
+        self.end_gated_notes(pool);
+        self.gate.open = Some(OpenGate { pitch, velocity });
+        self.play_gated_keys(pool);
+    }
+
+    /// As [`Self::open_gate`], but the notes that sound move there without a new
+    /// attack.
+    pub fn slide_gate<B: UnisonLanes>(
+        &mut self,
+        pool: &mut VoicePool<B, PACKS>,
+        pitch: i8,
+        velocity: f32,
+        glide: bool,
+    ) {
+        let Some(before) = self.gate.open else {
+            self.open_gate(pool, pitch, velocity);
+            return;
+        };
+        let open = OpenGate { pitch, velocity };
+        self.gate.open = Some(open);
+        if self.settings.unison.enabled && self.gate.arpeggio.is_none() {
+            if let Some((root, velocity)) = self.stack_key() {
+                let glide = NoteGlide {
+                    start_note: None,
+                    enabled: glide,
+                };
+                self.gate.fresh_keys = 0;
+                self.play_stack(pool, root, velocity, false, false, glide);
+            }
+            return;
+        }
+        let keys = &self.keys;
+        self.voices.slide_live(
+            pool.region_mut(self.region),
+            |note| {
+                let is_it = |key: u8| before.note(key) == note;
+                let (key, velocity) = keys.iter().find(|(key, _)| is_it(*key))?;
+                Some((open.note(key), velocity * open.velocity))
+            },
+            glide,
+        );
+        self.play_fresh_keys(pool);
+    }
+
+    /// Ends the notes of the held keys, even while the pedal is down.
+    pub fn close_gate<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+        if self.gate.open.is_some() {
+            self.end_gated_notes(pool);
+        }
+    }
+
+    fn end_gated_notes<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+        self.gate.open = None;
+        if !self.settings.unison.enabled || self.gate.arpeggio.is_some() {
+            self.voices.release_live(pool.region_mut(self.region));
+            return;
+        }
+        match self.stack_note() {
+            Some((root, velocity)) => {
+                self.play_stack(pool, root, velocity, false, false, NoteGlide::default());
+            }
+            None => self.voices.release_unison(pool.region_mut(self.region)),
+        }
+    }
+
+    /// Plays all that the open gate lets through, with a new attack.
+    fn play_gated_keys<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+        if let Some(note) = self.gate.arpeggio {
+            if let Some((note, velocity)) = note {
+                self.play_gated_note(pool, note, velocity);
+            }
+            return;
+        }
+        if self.settings.unison.enabled {
+            if let Some((root, velocity)) = self.stack_key() {
+                let key_press = core::mem::take(&mut self.gate.fresh_keys) != 0;
+                let glide = core::mem::take(&mut self.gate.glide);
+                self.play_stack(pool, root, velocity, true, key_press, glide);
+            }
+            return;
+        }
+        let keys = self.keys.clone();
+        for (note, velocity) in keys.iter() {
+            self.play_gated_note(pool, note, velocity);
+        }
+    }
+
+    /// Starts the keys that no gate has played yet.
+    fn play_fresh_keys<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>) {
+        if self.gate.fresh_keys == 0 {
+            return;
+        }
+        let keys = self.keys.clone();
+        for (note, velocity) in keys.iter() {
+            if self.gate.fresh_keys & (1 << note) != 0 {
+                self.play_gated_note(pool, note, velocity);
+            }
+        }
+    }
+
+    fn play_gated_note<B: UnisonLanes>(
+        &mut self,
+        pool: &mut VoicePool<B, PACKS>,
+        key: u8,
+        velocity: f32,
+    ) {
+        let Some((note, velocity)) = self.gate.note_of(key, velocity) else {
+            return;
+        };
+        let is_fresh = self.gate.fresh_keys & (1 << key) != 0;
+        self.gate.fresh_keys &= !(1 << key);
+        let is_last = self.last_key == Some(key) || self.gate.arpeggio.is_some();
+        let glide = if is_fresh && is_last {
+            core::mem::take(&mut self.gate.glide)
+        } else {
+            NoteGlide::default()
+        };
+        self.play_note(pool, note, velocity, glide, is_fresh);
+    }
+
+    /// Plays a key that was pressed while the gate is open.
+    fn join_gate<B: UnisonLanes>(
+        &mut self,
+        pool: &mut VoicePool<B, PACKS>,
+        key: u8,
+        velocity: f32,
+        is_first_key: bool,
+    ) {
+        if self.gate.open.is_none() {
+            return;
+        }
+        if !self.settings.unison.enabled {
+            self.play_gated_note(pool, key, velocity);
+            return;
+        }
+        if let Some((root, velocity)) = self.stack_key() {
+            let retrigger = is_first_key || self.settings.key_mode.retriggers();
+            let glide = core::mem::take(&mut self.gate.glide);
+            self.gate.fresh_keys = 0;
+            self.play_stack(pool, root, velocity, retrigger, true, glide);
+        }
+    }
+
+    fn release_gated_key<B: UnisonLanes>(&mut self, pool: &mut VoicePool<B, PACKS>, key: u8) {
+        self.release_key(key);
+        self.gate.fresh_keys &= !(1 << key);
+        let Some(open) = self.gate.open else {
+            return;
+        };
+        if !self.settings.unison.enabled {
+            self.stop_note(pool, open.note(key));
+        } else if let Some((root, velocity)) = self.stack_note() {
+            let glide = NoteGlide {
+                start_note: None,
+                enabled: self.settings.glide != KeyGlide::Off,
+            };
+            self.play_stack(pool, root, velocity, false, false, glide);
+        } else {
+            self.voices.release_unison(pool.region_mut(self.region));
+        }
+    }
+}
+
 /// Sequencer notes.
 impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
-    /// Plays a step: a note and velocity for each lane that starts one. In
+    /// Plays a step: a note and velocity for each lane that starts one, for at
+    /// most `LANES` lanes. In
     /// unison the stack plays one of them, by key priority.
+    ///
+    /// The notes of the lanes in `slides` have no attack of their own: the note
+    /// that the lane plays moves there. If its voice was taken, they start.
     pub fn play_sequence<B: UnisonLanes>(
         &mut self,
         pool: &mut VoicePool<B, PACKS>,
-        notes: [Option<(u8, f32)>; LANES],
+        notes: &[Option<(u8, f32)>],
+        slides: SequenceSlides,
     ) {
+        let slides_on = |lane: usize| slides.lanes & (1 << lane) != 0;
         if !self.settings.unison.enabled {
-            for (lane, note) in notes.into_iter().enumerate() {
-                if let Some((note, velocity)) = note {
+            for (lane, note) in notes.iter().enumerate() {
+                if let Some((note, velocity)) = *note {
+                    self.sequence[lane] = Some((note, velocity));
                     let blocks = pool.region_mut(self.region);
-                    self.voices
-                        .sequence_note_on(blocks, lane as u8, note, velocity);
+                    let voices = &mut self.voices;
+                    let owner = lane as u8;
+                    if !slides_on(lane)
+                        || !voices.sequence_slide(blocks, owner, note, velocity, slides.glide)
+                    {
+                        voices.sequence_note_on(blocks, owner, note, velocity);
+                    }
                 }
             }
             return;
         }
         let mut started = PressedKeys::default();
-        for (playing, note) in self.unison_sequence.iter_mut().zip(notes) {
-            if let Some((note, velocity)) = note {
+        let mut attack = false;
+        for (lane, (playing, note)) in self.sequence.iter_mut().zip(notes).enumerate() {
+            if let Some((note, velocity)) = *note {
                 *playing = Some((note, velocity));
                 started.press(note, velocity);
+                attack |= !slides_on(lane);
             }
         }
         if let Some((root, velocity)) = started.selected(self.settings.key_mode) {
-            self.play_stack(pool, root, velocity, true, true, NoteGlide::default());
+            let glide = NoteGlide {
+                start_note: None,
+                enabled: slides.glide && !attack,
+            };
+            self.play_stack(pool, root, velocity, attack, attack, glide);
         }
     }
 
-    /// Ends the notes of the lanes that are set.
+    /// Ends the notes of the lanes that are set. In unison the stack then falls
+    /// back to a held key if `keys` is set. Without it something else plays the
+    /// keys, such as an arpeggiator, and would not end that note.
     pub fn stop_sequence<B: UnisonLanes>(
         &mut self,
         pool: &mut VoicePool<B, PACKS>,
-        lanes: [bool; LANES],
+        lanes: &[bool],
+        keys: bool,
     ) {
         let mut stack_note_ended = false;
         for (lane, _) in lanes.iter().enumerate().filter(|(_, ends)| **ends) {
-            stack_note_ended |= self.unison_sequence[lane].take().is_some();
+            stack_note_ended |= self.sequence[lane].take().is_some();
             self.voices
                 .sequence_note_off(pool.region_mut(self.region), lane as u8);
         }
-        if !stack_note_ended {
+        if !(self.settings.unison.enabled && stack_note_ended) {
             return;
         }
-        match self.stack_note() {
+        let key = if keys { self.stack_key() } else { None };
+        match key.or_else(|| self.stack_sequence_note()) {
             Some((root, velocity)) => {
                 self.play_stack(pool, root, velocity, false, false, NoteGlide::default());
             }
@@ -478,6 +844,64 @@ impl<const PACKS: usize, const LANES: usize> NotePlayer<PACKS, LANES> {
             }
         }
         mask
+    }
+}
+
+/// What a sequencer that gates the keys does to them.
+#[derive(Clone, Copy)]
+struct KeyGate {
+    is_on: bool,
+    open: Option<OpenGate>,
+    /// Keys that only the pedal holds, one bit each.
+    pedal_keys: u128,
+    /// Keys that have not sounded since they were pressed.
+    fresh_keys: u128,
+    /// How the last of them glides.
+    glide: NoteGlide,
+    /// The note of the arpeggiator, if that plays instead of the keys.
+    arpeggio: Option<Option<(u8, f32)>>,
+}
+
+impl KeyGate {
+    const fn new() -> Self {
+        Self {
+            is_on: false,
+            open: None,
+            pedal_keys: 0,
+            fresh_keys: 0,
+            glide: NoteGlide {
+                start_note: None,
+                enabled: false,
+            },
+            arpeggio: None,
+        }
+    }
+
+    fn press(&mut self, key: u8, glide: NoteGlide) {
+        self.pedal_keys &= !(1 << key);
+        self.fresh_keys |= 1 << key;
+        self.glide = glide;
+    }
+
+    /// The note that a key plays now, if any.
+    fn note_of(&self, key: u8, velocity: f32) -> Option<(u8, f32)> {
+        if !self.is_on {
+            return Some((key, velocity));
+        }
+        let open = self.open?;
+        Some((open.note(key), velocity * open.velocity))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct OpenGate {
+    pitch: i8,
+    velocity: f32,
+}
+
+impl OpenGate {
+    fn note(self, key: u8) -> u8 {
+        (i16::from(key) + i16::from(self.pitch)).clamp(0, 127) as u8
     }
 }
 
@@ -602,14 +1026,116 @@ mod tests {
     }
 
     #[test]
+    fn gated_keys_sound_while_the_gate_is_open() {
+        let mut pool = Pool::new(48_000.0);
+        let mut player = Player::new();
+        player.note_on(&mut pool, 60, 1.0);
+        player.gate_keys(&mut pool, true);
+        assert!(playing(&player, &pool).is_empty());
+        player.press_gated_key(64, 1.0);
+        assert!(playing(&player, &pool).is_empty());
+
+        player.open_gate(&mut pool, 2, 1.0);
+        assert_eq!(playing(&player, &pool), [62, 66]);
+        player.note_off(&mut pool, 60);
+        assert_eq!(playing(&player, &pool), [66]);
+        player.note_on(&mut pool, 67, 1.0);
+        assert_eq!(playing(&player, &pool), [66, 69]);
+        player.close_gate(&mut pool);
+        assert!(playing(&player, &pool).is_empty());
+
+        player.gate_keys(&mut pool, false);
+        player.replay_keys(&mut pool);
+        assert_eq!(playing(&player, &pool), [64, 67]);
+    }
+
+    #[test]
+    fn a_gate_slides_the_notes_that_sound() {
+        let mut pool = Pool::new(48_000.0);
+        let mut player = Player::new();
+        player.gate_keys(&mut pool, true);
+        player.note_on(&mut pool, 60, 1.0);
+        player.note_on(&mut pool, 64, 1.0);
+        player.open_gate(&mut pool, 0, 1.0);
+        let (voices, starts) = (player.active_voice_mask(&pool), starts(&pool));
+        player.slide_gate(&mut pool, 5, 1.0, false);
+        assert_eq!(playing(&player, &pool), [65, 69]);
+        assert_eq!(player.active_voice_mask(&pool), voices);
+        assert_eq!(self::starts(&pool), starts);
+    }
+
+    #[test]
+    fn gated_keys_wait_under_the_pedal() {
+        let mut pool = Pool::new(48_000.0);
+        let mut player = Player::new();
+        player.gate_keys(&mut pool, true);
+        player.set_sustain_pedal(&mut pool, true);
+        player.note_on(&mut pool, 60, 1.0);
+        player.note_off(&mut pool, 60);
+        player.open_gate(&mut pool, 0, 1.0);
+        assert_eq!(playing(&player, &pool), [60]);
+        player.close_gate(&mut pool);
+        player.set_sustain_pedal(&mut pool, false);
+        player.open_gate(&mut pool, 0, 1.0);
+        assert!(playing(&player, &pool).is_empty());
+    }
+
+    #[test]
+    fn a_slide_moves_the_note_of_its_lane() {
+        let slide = SequenceSlides {
+            lanes: 0b10,
+            glide: true,
+        };
+        for unison in [false, true] {
+            let mut pool = Pool::new(48_000.0);
+            let mut player = Player::new();
+            player.settings.unison.enabled = unison;
+            player.settings.key_mode = KeyMode::High;
+            let notes = [Some((60, 1.0)), Some((64, 1.0))];
+            player.play_sequence(&mut pool, &notes, SequenceSlides::default());
+            let voices = player.active_voice_mask(&pool);
+            let starts = starts(&pool);
+            player.play_sequence(&mut pool, &[None, Some((72, 1.0))], slide);
+            let expected: &[u8] = if unison { &[72] } else { &[60, 72] };
+            assert_eq!(playing(&player, &pool), *expected);
+            assert_eq!(player.active_voice_mask(&pool), voices);
+            assert_eq!(self::starts(&pool), starts);
+            player.stop_sequence(&mut pool, &[true, true], true);
+            assert!(playing(&player, &pool).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_slide_without_a_voice_starts_its_note() {
+        let mut pool = Pool::new(48_000.0);
+        let mut player = Player::new();
+        player.set_region(VoiceRegion::from_packs(0, 1));
+        player.play_sequence(&mut pool, &[Some((60, 1.0))], SequenceSlides::default());
+        for note in 0..VOICES_PER_BLOCK as u8 {
+            player.note_on(&mut pool, 70 + note, 1.0);
+        }
+        assert!(!playing(&player, &pool).contains(&60), "stolen");
+        let slide = SequenceSlides {
+            lanes: 0b1,
+            glide: false,
+        };
+        player.play_sequence(&mut pool, &[Some((62, 1.0))], slide);
+        assert!(playing(&player, &pool).contains(&62));
+    }
+
+    #[test]
     fn only_its_lane_ends_a_sequencer_note() {
         let mut pool = Pool::new(48_000.0);
         let mut player = Player::new();
-        player.play_sequence(&mut pool, [Some((60, 1.0)), Some((64, 1.0))]);
+        player.play_sequence(
+            &mut pool,
+            &[Some((60, 1.0)), Some((64, 1.0))],
+            SequenceSlides::default(),
+        );
         player.note_on(&mut pool, 60, 1.0);
         player.note_off(&mut pool, 60);
         assert_eq!(playing(&player, &pool), [60, 64]);
-        player.stop_sequence(&mut pool, [true, false]);
+        player.stop_sequence(&mut pool, &[true, false], true);
         assert_eq!(playing(&player, &pool), [64]);
     }
 
@@ -617,9 +1143,13 @@ mod tests {
     fn a_stack_returns_to_a_held_key_after_a_sequencer_note() {
         let (mut pool, mut player) = unison(KeyMode::Low);
         player.note_on(&mut pool, 60, 1.0);
-        player.play_sequence(&mut pool, [None, Some((72, 1.0))]);
+        player.play_sequence(
+            &mut pool,
+            &[None, Some((72, 1.0))],
+            SequenceSlides::default(),
+        );
         assert_eq!(playing(&player, &pool), [72, 72]);
-        player.stop_sequence(&mut pool, [false, true]);
+        player.stop_sequence(&mut pool, &[false, true], true);
         assert_eq!(playing(&player, &pool), [60, 60]);
     }
 
@@ -641,12 +1171,17 @@ mod tests {
         notes
     }
 
+    fn starts(pool: &Pool) -> usize {
+        pool.blocks().iter().map(|block| block.starts).sum()
+    }
+
     /// A block that is silent once released.
     #[derive(Default)]
     struct Organ {
         notes: VoicesArrayOf<Option<u8>>,
         /// The last note that started, and whether it glides.
         last_glide: Option<(u8, bool)>,
+        starts: usize,
     }
 
     impl PoolBlock for Organ {
@@ -681,6 +1216,7 @@ mod tests {
         fn start(&mut self, lane: usize, note: NoteStart) {
             self.notes[lane] = Some(note.note);
             self.last_glide = Some((note.note, note.glide.enabled));
+            self.starts += 1;
         }
 
         fn retrigger(&mut self, lane: usize, note: NoteStart) {

@@ -107,7 +107,7 @@ mod tests {
 
 	#[test]
 	fn the_io_core_renders_only_when_every_core_is_asked_for() {
-		assert_eq!(worker_cpus(1, Some(0), 4, 1), []);
+		assert!(worker_cpus(1, Some(0), 4, 1).is_empty());
 		assert_eq!(worker_cpus(1, Some(0), 4, 2), [2]);
 		assert_eq!(worker_cpus(1, Some(0), 4, 3), [2, 3]);
 		assert_eq!(worker_cpus(1, Some(0), 4, 4), [2, 3, 0]);

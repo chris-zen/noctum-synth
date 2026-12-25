@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use synth_prophet::rev2::{Patch, PatchFile};
+use synth_prophet::rev2::{PatchFile, Program};
 
 /// Entries kept besides the pinned ones.
 pub const MAX_UNPINNED: usize = 200;
@@ -71,16 +71,16 @@ struct Run {
 
 /// A state to go back to: the program and the preset name that went with it.
 pub struct Restored {
-    pub patch: Patch,
+    pub patch: Program,
     pub loaded_name: String,
 }
 
 impl Entry {
     /// The program as it was after this entry's change.
-    pub fn patch(&self) -> Option<Patch> {
+    pub fn patch(&self) -> Option<Program> {
         serde_json::from_str::<PatchFile>(&self.patch)
             .ok()?
-            .into_patch()
+            .into_program()
     }
 }
 
@@ -182,14 +182,14 @@ impl History {
     }
 
     /// Records the program if it differs from the last look.
-    pub fn observe(&mut self, patch: &Patch, loaded_name: &str, source: Source) -> bool {
+    pub fn observe(&mut self, patch: &Program, loaded_name: &str, source: Source) -> bool {
         self.observe_labelled(patch, loaded_name, source, None)
     }
 
     /// As [`Self::observe`], with a label the client gave; such an entry never merges.
     pub fn observe_labelled(
         &mut self,
-        patch: &Patch,
+        patch: &Program,
         loaded_name: &str,
         source: Source,
         label: Option<&str>,
@@ -206,7 +206,7 @@ impl History {
 
     fn observe_at(
         &mut self,
-        patch: &Patch,
+        patch: &Program,
         loaded_name: &str,
         source: Source,
         label_given: Option<&str>,
@@ -250,6 +250,12 @@ impl History {
         };
         let mut changes = Vec::new();
         collect_changes(&before, &value, &mut String::new(), &mut changes);
+        if changes.is_empty() {
+            // An older version wrote the same values in another order.
+            self.head = json;
+            self.head_value = Some(value);
+            return false;
+        }
         let was_at_end = self.cursor.is_none();
         self.cursor = None;
         let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
@@ -511,24 +517,25 @@ fn bulk_label(before: &Value, after: &Value) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use synth_prophet::rev2::Patch;
+    use synth_core::sequencer::{PatternEdit, RowSettings};
+    use synth_prophet::rev2::Program;
 
     use crate::history::{History, MAX_UNPINNED, Source};
 
-    fn with_cutoff(patch: &Patch, cutoff: f32) -> Patch {
+    fn with_cutoff(patch: &Program, cutoff: f32) -> Program {
         let mut next = patch.clone();
         next.layer_a.filter.cutoff = cutoff;
         next
     }
 
-    fn observe(history: &mut History, patch: &Patch, source: Source, at: Instant, unix: u64) {
+    fn observe(history: &mut History, patch: &Program, source: Source, at: Instant, unix: u64) {
         history.observe_at(patch, "", source, None, at, unix);
     }
 
     #[test]
     fn the_first_look_records_the_program_at_start() {
         let mut history = History::default();
-        let patch = Patch::default();
+        let patch = Program::default();
         assert!(history.observe(&patch, "", Source::User));
         assert!(!history.observe(&patch, "", Source::User));
         assert_eq!(history.entries().len(), 1);
@@ -539,7 +546,7 @@ mod tests {
     fn moving_one_value_again_merges_and_keeps_the_first_value() {
         let mut history = History::default();
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         let first_cutoff = base.layer_a.filter.cutoff;
         observe(&mut history, &base, Source::User, start, 100);
         let mut at = start;
@@ -556,10 +563,32 @@ mod tests {
     }
 
     #[test]
+    fn undo_and_redo_bring_back_the_patterns() {
+        let mut history = History::default();
+        let start = Instant::now();
+        let empty = Program::default();
+        observe(&mut history, &empty, Source::User, start, 1);
+        let mut with_row = empty.clone();
+        with_row
+            .patterns
+            .layer_b
+            .selected_mut()
+            .apply(PatternEdit::InsertRow {
+                row: 0,
+                settings: RowSettings::default(),
+            });
+        let later = start + Duration::from_secs(5);
+        observe(&mut history, &with_row, Source::User, later, 6);
+        assert_eq!(history.entries().len(), 2);
+        assert_eq!(history.undo().unwrap().patch.patterns, empty.patterns);
+        assert_eq!(history.redo().unwrap().patch.patterns, with_row.patterns);
+    }
+
+    #[test]
     fn a_knob_brought_back_to_where_it_started_leaves_no_entry() {
         let mut history = History::default();
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         observe(&mut history, &base, Source::User, start, 100);
         observe(
             &mut history,
@@ -588,7 +617,7 @@ mod tests {
     #[test]
     fn another_value_another_source_or_a_pause_starts_a_new_entry() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         let moved = with_cutoff(&base, 900.0);
         let mut other = moved.clone();
         other.layer_a.filter.resonance = 0.9;
@@ -628,7 +657,7 @@ mod tests {
     #[test]
     fn going_back_keeps_later_entries_and_the_next_change_goes_at_the_end() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         let mut history = History::default();
         observe(&mut history, &base, Source::User, start, 1);
         let one = with_cutoff(&base, 800.0);
@@ -669,11 +698,12 @@ mod tests {
     #[test]
     fn replacing_the_program_is_one_entry_named_after_the_new_patch() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         let mut history = History::default();
         observe(&mut history, &base, Source::User, start, 1);
-        let mut loaded = Patch::default();
-        for layer in [&mut loaded.layer_a, &mut loaded.layer_b] {
+        let mut loaded = Program::default();
+        let patch = &mut loaded.patch;
+        for layer in [&mut patch.layer_a, &mut patch.layer_b] {
             layer.filter.cutoff = 300.0;
             layer.filter.resonance = 0.3;
             layer.filter.eg_attack = 0.4;
@@ -702,7 +732,7 @@ mod tests {
     #[test]
     fn the_oldest_unpinned_entries_go_first_and_pinned_ones_stay() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         let mut history = History::default();
         observe(&mut history, &base, Source::User, start, 1);
         let first = history.entries()[0].id;
@@ -725,7 +755,7 @@ mod tests {
     #[test]
     fn an_entry_keeps_the_preset_name_that_was_loaded_with_it() {
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         let mut history = History::default();
         history.observe_at(&base, "Deep", Source::User, None, start, 1);
         history.observe_at(
@@ -757,7 +787,7 @@ mod tests {
         let mut history = History::load(dir.path());
         observe(
             &mut history,
-            &Patch::default(),
+            &Program::default(),
             Source::User,
             Instant::now(),
             1,
@@ -773,7 +803,7 @@ mod tests {
     fn the_history_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let start = Instant::now();
-        let base = Patch::default();
+        let base = Program::default();
         let mut history = History::load(dir.path());
         observe(&mut history, &base, Source::User, start, 1);
         observe(

@@ -16,6 +16,7 @@ call them *generic*. For how the crates fit together see the
 | `pressed_keys` | Held keys in press order, key-priority modes | nothing |
 | `tempo` | Clock divisions and the default tempo | nothing |
 | `step_clock` | Step clock for the arpeggiator and sequencers, from tempo or MIDI clock pulses | `tempo` |
+| `sequencer` | Patterns of note rows and parameter rows, the small edits that change them, their playback one frame at a time from tempo, MIDI clock or keys, switching between them, recording keys into them, scales, and how they are written in patch files | `tempo` |
 | `voice` | `VOICES_PER_BLOCK`, `VoicesVecF32`, per-voice note, gate and fade state, `VoiceAllocator` over any block that implements `VoiceLanes`, unison stacks on it over blocks that also implement `UnisonLanes`, `VoicePool` and its `VoiceRegion`s over any block that implements `PoolBlock`, `NotePlayer`, which plays a layer's keys, arpeggiator and sequencer notes on its region (key priority, glide, pedal, unison), `LayerZones`, which gives each layer its keys and voices, and the two ways to render blocks that implement `RenderBlock`: `render_blocks` for one frame, `voice::phases` for many frames on several threads | `math`, `dsp`, `fixed_index_list`, `pressed_keys`, `control_clock`, `jobs`, `profiling` |
 | `control` | What a host sends any instrument: `ControlMessage` for layer and global parameters, modulation, notes and controllers, with numbers instead of an instrument's names | `param`, `voice` (chord memory), `midi` (clock events) |
 | `param` | How an instrument numbers and describes its parameters: `ParamIndex`, `ParamSpec` (key, label, group, unit or choices, range) and `ParamTable` with lookups by number and by key | nothing |
@@ -33,15 +34,12 @@ Moving files did not make everything clean. These remain:
 
 - **The layer** lives in `synth-prophet/src/rev2/layer.rs`. What it
   plays on its voices is shared: `voice::NotePlayer`. What remains is the
-  Rev2's: its patch and parameters, its sequencers, when the arpeggiator takes
-  the keys, and its effects.
+  Rev2's: its patch and parameters, what it does with its patterns, when the arpeggiator
+  takes the keys, and its effects.
 - **The engine** in `synth-prophet/src/rev2/engine.rs` has one or two layers,
   named A and B in the patch and the control messages. The shared voice code
   takes up to 8 layers: each needs a player, a `LayerZone` and at least one
   whole block of the pool.
-- **The sequencers** in `rev2/sequencer/` are generic in spirit apart from
-  three ties: a gated track's destination is a Rev2 `ModDestination`, sequence
-  messages carry the Rev2 `LayerId`, and slew time uses a Prophet time curve.
 - **The effect blocks' tuning.** The Rev2's effect list, knob curves and
   clock sync are in `rev2/effects.rs`, but some blocks still fix values the
   Rev2 chose: the reverb's delay tunings, the phaser's six stages and

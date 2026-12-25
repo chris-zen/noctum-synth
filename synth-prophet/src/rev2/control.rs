@@ -1,8 +1,7 @@
 //! Host-to-engine control messages.
 //!
-//! Most of them are the shared [`ControlMessage`], whose numbers this module
-//! turns into the Rev2's own enums and back. The sequencers have messages of
-//! their own until there is a sequencer that instruments share.
+//! They are the shared [`ControlMessage`], whose numbers this module turns into
+//! the Rev2's own enums and back.
 
 use synth_core::{
     control::{
@@ -14,92 +13,27 @@ use synth_core::{
 
 use crate::rev2::{
     DedicatedModSource, GlobalParam, LayerId, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
-    ModMatrixSlot, ModRoute, ModSource, ParamId, SequenceClear, SequenceUpdate,
-    SequencerRecordCommand, sequencer::model::SequencerTransportCommand,
+    ModMatrixSlot, ModRoute, ModSource, ParamId,
 };
 
-/// Everything a host can send the Rev2.
-///
-/// [`SynthEngineWithMemory::handle_control`] takes whatever turns into one: a
-/// [`ControlMessage`], a [`GlobalParam`] or a [`SequencerMessage`].
-///
-/// [`SynthEngineWithMemory::handle_control`]: crate::rev2::SynthEngineWithMemory::handle_control
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Rev2Message {
-    Control(ControlMessage),
-    Sequencer(SequencerMessage),
+/// Whether the message changes which layers play or which one is edited.
+pub fn is_layer_setup(message: &ControlMessage) -> bool {
+    matches!(message, ControlMessage::SetEditLayer(_))
+        || GlobalParam::from_message(message).is_some_and(GlobalParam::is_in_program)
 }
 
-impl Rev2Message {
-    /// The layer the message is addressed to, if it is for one.
-    pub const fn target(&self) -> Option<LayerTarget> {
-        match self {
-            Self::Control(message) => message.target(),
-            Self::Sequencer(
-                SequencerMessage::SetSequence { target, .. }
-                | SequencerMessage::SetSequencerTransport { target, .. }
-                | SequencerMessage::SetSequencerRunning { target, .. }
-                | SequencerMessage::SequencerRecord { target, .. }
-                | SequencerMessage::ClearSequence { target, .. },
-            ) => Some(*target),
-        }
+/// Whether the message changes something that a program stores.
+pub fn changes_program(message: &ControlMessage) -> bool {
+    match message {
+        ControlMessage::SetParam { .. }
+        | ControlMessage::SetUnisonChord { .. }
+        | ControlMessage::SetModulation { .. }
+        | ControlMessage::SetModulationSource { .. }
+        | ControlMessage::SetModulationDestination { .. }
+        | ControlMessage::SetModulationAmount { .. }
+        | ControlMessage::EditPattern { .. } => true,
+        _ => GlobalParam::from_message(message).is_some_and(GlobalParam::is_in_program),
     }
-
-    /// The global parameter that the message changes, if it is one.
-    pub fn global_param(&self) -> Option<GlobalParam> {
-        match self {
-            Self::Control(message) => GlobalParam::from_message(message),
-            Self::Sequencer(_) => None,
-        }
-    }
-
-    /// Whether the message changes which layers play or which one is edited.
-    pub fn is_layer_setup(&self) -> bool {
-        matches!(self, Self::Control(ControlMessage::SetEditLayer(_)))
-            || self.global_param().is_some_and(GlobalParam::is_in_program)
-    }
-
-    /// Whether the message changes something that a program stores.
-    pub fn changes_program(&self) -> bool {
-        match self {
-            Self::Control(message) => match message {
-                ControlMessage::SetParam { .. }
-                | ControlMessage::SetUnisonChord { .. }
-                | ControlMessage::SetModulation { .. }
-                | ControlMessage::SetModulationSource { .. }
-                | ControlMessage::SetModulationDestination { .. }
-                | ControlMessage::SetModulationAmount { .. } => true,
-                _ => self.global_param().is_some_and(GlobalParam::is_in_program),
-            },
-            Self::Sequencer(message) => matches!(
-                message,
-                SequencerMessage::SetSequence { .. } | SequencerMessage::ClearSequence { .. }
-            ),
-        }
-    }
-}
-
-/// Control of a layer's gated and polyphonic sequencers.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum SequencerMessage {
-    SetSequence {
-        target: LayerTarget,
-        update: SequenceUpdate,
-    },
-    SetSequencerTransport {
-        target: LayerTarget,
-        command: SequencerTransportCommand,
-    },
-    /// Convenience transport control used by UI and Rev2 play/stop NRPN paths.
-    SetSequencerRunning { target: LayerTarget, running: bool },
-    SequencerRecord {
-        target: LayerTarget,
-        command: SequencerRecordCommand,
-    },
-    ClearSequence {
-        target: LayerTarget,
-        section: SequenceClear,
-    },
 }
 
 /// One independently addressable field of a modulation route.
@@ -167,24 +101,6 @@ impl ModulationParam {
 /// A number that names nothing the Rev2 has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnknownIndex;
-
-impl From<ControlMessage> for Rev2Message {
-    fn from(message: ControlMessage) -> Self {
-        Self::Control(message)
-    }
-}
-
-impl From<SequencerMessage> for Rev2Message {
-    fn from(message: SequencerMessage) -> Self {
-        Self::Sequencer(message)
-    }
-}
-
-impl From<GlobalParam> for Rev2Message {
-    fn from(param: GlobalParam) -> Self {
-        Self::Control(param.into())
-    }
-}
 
 impl From<LayerId> for LayerIndex {
     fn from(layer: LayerId) -> Self {
@@ -366,11 +282,5 @@ mod tests {
             ModulationParam::from_message(&ControlMessage::AllNotesOff),
             None
         );
-    }
-
-    /// The Micro keeps two queues of 32 in its fast memory.
-    #[test]
-    fn a_message_is_no_larger_than_before_it_was_shared() {
-        assert!(size_of::<Rev2Message>() <= 32);
     }
 }

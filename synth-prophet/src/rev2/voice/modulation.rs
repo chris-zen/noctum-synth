@@ -1,25 +1,28 @@
-use synth_core::voice::block_layout::VoicesVecF32;
+use synth_core::{
+    sequencer::{MAX_ROWS, ParamTarget, Pattern, PatternRow},
+    voice::block_layout::VoicesVecF32,
+};
 use synth_placement::audio_rate;
 
 use crate::rev2::{
-    GatedDestination, ModSource, ModulationParam, SequencerType,
+    ModSource, ModulationParam,
     patch::{
         AuxEnvelopeParams, DedicatedModSlot, DedicatedModSource, LFO_COUNT, LayerPatch, LfoParams,
         MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute,
     },
-    sequencer::model::GATED_TRACK_COUNT,
+    units::SEQUENCED_PITCH_SEMITONES,
     voice::{VoiceDriver, param_mod},
 };
 
 const MAX_COMPILED_MOD_ROUTES: usize =
-    LFO_COUNT + 1 + MOD_MATRIX_FREE_SLOT_COUNT + DedicatedModSource::COUNT + GATED_TRACK_COUNT;
+    LFO_COUNT + 1 + MOD_MATRIX_FREE_SLOT_COUNT + DedicatedModSource::COUNT + MAX_ROWS;
 
 pub struct PatchModulation {
     matrix: ModMatrix,
     lfo_patch: [LfoParams; LFO_COUNT],
     aux: AuxEnvelopeParams,
-    gated_destinations: [GatedDestination; GATED_TRACK_COUNT],
-    gated_enabled: bool,
+    /// The parameter rows of the pattern, in order.
+    pattern_routes: PatternRoutes,
     plan: ModulationExecutionPlan,
     defer_rebuild: bool,
 }
@@ -30,10 +33,7 @@ impl PatchModulation {
             matrix: patch.mod_matrix.clone(),
             lfo_patch: patch.lfos,
             aux: patch.aux_envelope,
-            gated_destinations: core::array::from_fn(|index| {
-                patch.sequence.gated.tracks[index].destination
-            }),
-            gated_enabled: patch.sequence.sequencer_type == SequencerType::Gated,
+            pattern_routes: PatternRoutes::new(),
             plan: ModulationExecutionPlan::default(),
             defer_rebuild: false,
         };
@@ -62,16 +62,17 @@ impl PatchModulation {
         self.rebuild();
     }
 
-    pub(crate) fn set_gated_enabled(&mut self, enabled: bool) {
-        self.gated_enabled = enabled;
-        self.refresh();
-    }
-
-    pub(crate) fn set_gated_destination(&mut self, track: usize, destination: GatedDestination) {
-        if let Some(slot) = self.gated_destinations.get_mut(track) {
-            *slot = destination;
-            self.refresh();
+    /// Takes what the parameter rows of `pattern` do, and returns whether that
+    /// changed. The first four are also the matrix sources Seq 1 to 4.
+    pub(crate) fn set_pattern(&mut self, pattern: Option<&Pattern>) -> bool {
+        let rows = pattern.map_or(&[][..], |pattern| &pattern.rows[..]);
+        let routes = rows.iter().enumerate().filter_map(PatternRoute::of);
+        if routes.clone().eq(self.pattern_routes.iter().copied()) {
+            return false;
         }
+        self.pattern_routes = routes.collect();
+        self.refresh();
+        true
     }
 
     pub fn set_mod_route(
@@ -123,18 +124,13 @@ impl PatchModulation {
 
     fn rebuild(&mut self) {
         let mut matrix_slots = self.matrix.free_slots;
-        if !self.gated_enabled {
-            for slot in &mut matrix_slots {
-                if is_gated_sequence_source(slot.source) {
-                    slot.enabled = false;
-                }
+        for slot in &mut matrix_slots {
+            if let Some(row) = sequence_source(slot.source)
+                && row >= self.pattern_routes.len()
+            {
+                slot.enabled = false;
             }
         }
-        let gated_destinations = if self.gated_enabled {
-            self.gated_destinations
-        } else {
-            [GatedDestination::Off; GATED_TRACK_COUNT]
-        };
         self.plan = ModulationExecutionPlan::compile(
             lfo_depths(&self.lfo_patch),
             lfo_destinations(&self.lfo_patch),
@@ -142,7 +138,7 @@ impl PatchModulation {
             self.aux.amount,
             matrix_slots,
             self.matrix.dedicated,
-            gated_destinations,
+            &self.pattern_routes,
         );
     }
 
@@ -155,18 +151,48 @@ impl PatchModulation {
     pub(crate) fn test_plan_mut(&mut self) -> &mut ModulationExecutionPlan {
         &mut self.plan
     }
+}
 
-    #[cfg(test)]
-    pub(crate) fn matrix_free_slots(&self) -> &[ModMatrixSlot; MOD_MATRIX_FREE_SLOT_COUNT] {
-        &self.matrix.free_slots
+/// The parameter row, counted among those of the pattern, that `source` is.
+const fn sequence_source(source: ModSource) -> Option<usize> {
+    match source {
+        ModSource::Seq1 => Some(0),
+        ModSource::Seq2 => Some(1),
+        ModSource::Seq3 => Some(2),
+        ModSource::Seq4 => Some(3),
+        _ => None,
     }
 }
 
-const fn is_gated_sequence_source(source: ModSource) -> bool {
-    matches!(
-        source,
-        ModSource::Seq1 | ModSource::Seq2 | ModSource::Seq3 | ModSource::Seq4
-    )
+type PatternRoutes = heapless::Vec<PatternRoute, MAX_ROWS>;
+
+/// What a parameter row of the pattern does.
+#[derive(Clone, Copy, PartialEq)]
+struct PatternRoute {
+    /// Its place in the pattern.
+    row: u8,
+    destination: ModDestination,
+    amount: f32,
+}
+
+impl PatternRoute {
+    /// The route of a parameter row, also of one that moves nothing.
+    fn of((row, settings): (usize, &PatternRow)) -> Option<Self> {
+        let param = settings.settings.param()?;
+        let destination = match param.target {
+            ParamTarget::Destination(destination) => destination.try_into().ok(),
+            ParamTarget::Off | ParamTarget::GlideTime { .. } => None,
+        };
+        Some(Self {
+            row: row as u8,
+            destination: destination.unwrap_or(ModDestination::Off),
+            amount: param.amount.share(),
+        })
+    }
+
+    fn moves_something(&self) -> bool {
+        self.destination != ModDestination::Off && self.amount != 0.0
+    }
 }
 
 impl Default for PatchModulation {
@@ -184,8 +210,8 @@ fn lfo_destinations(params: &[LfoParams; LFO_COUNT]) -> [ModDestination; LFO_COU
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct ModSignalContext {
-    pub performance: super::PerformanceModulation,
+pub(crate) struct ModSignalContext<'a> {
+    pub performance: super::PerformanceModulation<'a>,
     pub velocities: VoicesVecF32,
     pub filter_env: VoicesVecF32,
     pub amp_env: VoicesVecF32,
@@ -240,8 +266,13 @@ impl ModulationExecutionPlan {
         aux_amount: f32,
         matrix_slots: [ModMatrixSlot; MOD_MATRIX_FREE_SLOT_COUNT],
         dedicated_slots: [DedicatedModSlot; DedicatedModSource::COUNT],
-        gated_destinations: [GatedDestination; GATED_TRACK_COUNT],
+        pattern_routes: &PatternRoutes,
     ) -> Self {
+        let pattern_moves = || {
+            pattern_routes
+                .iter()
+                .filter(|route| route.moves_something())
+        };
         let mut plan = Self {
             matrix_amounts: core::array::from_fn(|index| {
                 VoicesVecF32::splat(matrix_slots[index].amount)
@@ -282,10 +313,8 @@ impl ModulationExecutionPlan {
                 note_amount_target(destination);
             }
         }
-        for destination in gated_destinations {
-            if let Some(destination) = destination.modulation() {
-                note_amount_target(destination);
-            }
+        for route in pattern_moves() {
+            note_amount_target(route.destination);
         }
         let matrix_slot_compiles = |slot: &ModMatrixSlot, index: usize| -> bool {
             slot.enabled && (slot.amount != 0.0 || amount_target_mask & (1 << index) != 0)
@@ -300,6 +329,10 @@ impl ModulationExecutionPlan {
             if slot.enabled && slot.amount != 0.0 {
                 plan.active_lfo_mask |= Self::lfo_depth_target_mask(slot.destination);
             }
+        }
+
+        for route in pattern_moves() {
+            plan.active_lfo_mask |= Self::lfo_depth_target_mask(route.destination);
         }
 
         let lfo_sources: [ModSource; LFO_COUNT] = [
@@ -330,8 +363,13 @@ impl ModulationExecutionPlan {
         }
         for (index, slot) in matrix_slots.iter().copied().enumerate() {
             if matrix_slot_compiles(&slot, index) {
+                // A slot of a sequence source is only on if the pattern has the row.
+                let row = sequence_source(slot.source).and_then(|row| pattern_routes.get(row));
                 plan.add_route(CompiledModRoute {
-                    source: CompiledModSource::Standard(slot.source),
+                    source: match row {
+                        Some(route) => CompiledModSource::PatternRow(route.row),
+                        None => CompiledModSource::Standard(slot.source),
+                    },
                     destination: slot.destination,
                     amount: slot.amount,
                     osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
@@ -350,18 +388,14 @@ impl ModulationExecutionPlan {
                 });
             }
         }
-        for (track, destination) in gated_destinations.iter().copied().enumerate() {
-            if let Some(destination) = destination.modulation()
-                && destination != ModDestination::Off
-            {
-                plan.add_route(CompiledModRoute {
-                    source: CompiledModSource::GatedDirect(track as u8),
-                    destination,
-                    amount: 1.0,
-                    osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
-                    matrix_slot: None,
-                });
-            }
+        for route in pattern_moves() {
+            plan.add_route(CompiledModRoute {
+                source: CompiledModSource::PatternDirect(route.row),
+                destination: route.destination,
+                amount: route.amount,
+                osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
+                matrix_slot: None,
+            });
         }
         plan.single_pwm_route = plan.detect_single_pwm_route();
         plan.single_filter_cutoff_route = plan.detect_single_filter_cutoff_route();
@@ -582,21 +616,25 @@ impl CompiledModRoute {
         match self.source {
             CompiledModSource::Standard(source) => block.mod_source_signal(source, context),
             CompiledModSource::AuxSignal => context.aux_signal,
-            CompiledModSource::GatedDirect(track) => {
-                let normalized = context.performance.sequence[usize::from(track)];
-                let value = if matches!(
-                    self.destination,
-                    ModDestination::Osc1Frequency
-                        | ModDestination::Osc2Frequency
-                        | ModDestination::OscAllFrequency
-                ) {
-                    normalized * 125.0 * 0.5 / crate::rev2::units::MATRIX_OSC_FREQ_SEMITONES_AT_FULL
-                } else {
-                    normalized
-                };
-                VoicesVecF32::splat(value)
+            CompiledModSource::PatternRow(row) => {
+                VoicesVecF32::splat(context.performance.rows[usize::from(row)])
+            }
+            CompiledModSource::PatternDirect(row) => {
+                self.sequence_signal(context.performance.rows[usize::from(row)])
             }
         }
+    }
+
+    /// A sequenced value at its destination. A pitch moves in half semitones per
+    /// 125th of the range, whatever the depth of the matrix.
+    fn sequence_signal(self, normalized: f32) -> VoicesVecF32 {
+        let value = if self.destination.is_oscillator_pitch() {
+            normalized * SEQUENCED_PITCH_SEMITONES
+                / crate::rev2::units::MATRIX_OSC_FREQ_SEMITONES_AT_FULL
+        } else {
+            normalized
+        };
+        VoicesVecF32::splat(value)
     }
 
     pub fn destination(self) -> ModDestination {
@@ -612,81 +650,16 @@ impl CompiledModRoute {
 enum CompiledModSource {
     Standard(ModSource),
     AuxSignal,
-    GatedDirect(u8),
+    /// The value of a row of the pattern, as a matrix source.
+    PatternRow(u8),
+    /// The same on the row's own destination.
+    PatternDirect(u8),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rev2::{GatedDestination, LayerPatch, PerformanceModulation};
-
-    #[test]
-    fn direct_gated_pitch_route_scales_raw_steps_by_half_a_semitone() {
-        let mut patch = LayerPatch::default();
-        patch.sequence.sequencer_type = SequencerType::Gated;
-        patch.sequence.gated.tracks[0].destination =
-            GatedDestination::Modulation(ModDestination::Osc1Frequency);
-        let modulation = PatchModulation::new(&patch);
-        let route = modulation.plan().audio_routes()[0];
-        let block = VoiceDriver::new(48_000.0);
-        let mut performance = PerformanceModulation::default();
-        performance.sequence[0] = 14.0 / 125.0;
-        let context = ModSignalContext {
-            performance,
-            velocities: VoicesVecF32::ZERO,
-            filter_env: VoicesVecF32::ZERO,
-            amp_env: VoicesVecF32::ZERO,
-            aux_env: VoicesVecF32::ZERO,
-            aux_signal: VoicesVecF32::ZERO,
-        };
-        // Matrix pitch depth applies after this signal.
-        assert!(
-            (route
-                .signal(
-                    &block,
-                    context,
-                    &[VoicesVecF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT]
-                )
-                .lane(0)
-                * crate::rev2::units::MATRIX_OSC_FREQ_SEMITONES_AT_FULL
-                - 7.0)
-                .abs()
-                < 1.0e-6
-        );
-    }
-
-    #[test]
-    fn polyphonic_selection_excludes_gated_routes() {
-        let mut patch = LayerPatch::default();
-        patch.sequence.sequencer_type = SequencerType::Polyphonic;
-        patch.sequence.gated.tracks[0].destination =
-            GatedDestination::Modulation(ModDestination::Osc1Frequency);
-        let mut modulation = PatchModulation::new(&patch);
-
-        assert!(modulation.plan().audio_routes().is_empty());
-
-        modulation.set_gated_enabled(true);
-        assert_eq!(modulation.plan().audio_routes().len(), 1);
-    }
-
-    #[test]
-    fn polyphonic_selection_excludes_gated_matrix_sources() {
-        let mut patch = LayerPatch::default();
-        patch.sequence.sequencer_type = SequencerType::Polyphonic;
-        patch.mod_matrix.free_slots[0] = ModMatrixSlot {
-            enabled: true,
-            source: ModSource::Seq1,
-            destination: ModDestination::FilterCutoff,
-            amount: 1.0,
-        };
-        let mut modulation = PatchModulation::new(&patch);
-
-        assert!(modulation.plan().audio_routes().is_empty());
-        assert_eq!(modulation.matrix_free_slots()[0].source, ModSource::Seq1);
-
-        modulation.set_gated_enabled(true);
-        assert_eq!(modulation.plan().audio_routes().len(), 1);
-    }
+    use crate::rev2::LayerPatch;
 
     #[test]
     fn envelope_time_destinations_compile_to_param_routes() {

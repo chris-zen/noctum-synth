@@ -7,15 +7,14 @@ publish = false
 description = "Prophet Rev2 voice, patch format, MIDI mapping and sequencers, and Prophet '08 program import, built on synth-core"
 
 [features]
-default = ["wide-4", "filter-all", "reverb-all", "serde", "engine-analog-rev2", "render-phases"]
-serde = ["dep:serde", "synth-core/serde"]
+default = ["wide-4", "filter-all", "reverb-all", "serde", "engine-analog-rev2", "render-phases", "large-patterns"]
+serde = ["dep:serde", "serde/alloc", "synth-core/serde"]
 profiling = ["synth-core/profiling"]
 # Renders a period in phases (sequencer plan, per-block segments, layer
 # effects, master) that an executor can spread over threads. Without it the
 # engine renders one sample at a time through the whole graph, which the Daisy
 # builds keep: the phases need per-block buffers.
 render-phases = []
-sequencer-benchmark = []
 # Source engines (the oscillator section) compiled into the Rev2 voice. They
 # do not select an instrument: the instrument modules are always compiled.
 engine-analog-rev2 = []
@@ -41,6 +40,7 @@ voice-packs-3 = ["synth-core/voice-packs-3"]
 voice-packs-4 = ["synth-core/voice-packs-4"]
 voice-packs-6 = ["synth-core/voice-packs-6"]
 voice-packs-8 = ["synth-core/voice-packs-8"]
+large-patterns = ["synth-core/large-patterns"]
 fast-math = ["synth-core/fast-math"]
 downsampling = ["synth-core/downsampling"]
 downsampling-3-2 = ["synth-core/downsampling-3-2"]

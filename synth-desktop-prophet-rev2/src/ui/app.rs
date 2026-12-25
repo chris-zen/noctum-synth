@@ -11,9 +11,7 @@ use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterType},
 };
-use synth_prophet::rev2::{
-    LayerId, LayerTarget, Patch, SequenceUpdate, SequencerFeedback, SequencerType, SourceEngineKind,
-};
+use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
 
 use synth_desktop_core::{
     computer_keyboard::{ComputerKeyboard, KeyboardNote},
@@ -38,7 +36,8 @@ use crate::{
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
         params::{self, Monitor, ParamsState},
-        sequencer_view::{self, SequencerKey, SequencerViewState},
+        pattern_view::{self, PatternKey, PatternView},
+        sequencer_view,
         settings_view::{self, AudioBaseline},
     },
 };
@@ -64,10 +63,12 @@ pub struct App {
     pub analysis_viewport: DeferredViewport,
     pub main_viewport: RootViewport,
     pub params_state: ParamsState,
-    pub sequencer_state: SequencerViewState,
-    /// Sequencer keys taken from this frame's input.
-    sequencer_keys: Vec<SequencerKey>,
-    pub patch: Patch,
+    pub pattern_view: PatternView,
+    /// Whether this frame's input had the key for play and stop.
+    play_key: bool,
+    /// Keys of the pattern editor, likewise.
+    pattern_keys: Vec<PatternKey>,
+    pub patch: Program,
     pub edit_layer: LayerId,
     pub midi_inputs: MidiInputManager,
     pub patch_mgr: PatchManager,
@@ -163,7 +164,7 @@ impl App {
         params_state.source_engine = source_engine;
         params_state.blep_method = blep_method;
         params_state.measured_bank = measured_bank;
-        let mut patch = Patch::default();
+        let mut patch = Program::default();
         if let Some((restored, loaded_name, baseline, save_name)) = patch_mgr.load_autosave() {
             patch_mgr.restore_autosave_metadata(loaded_name, baseline, save_name);
             patch = restored;
@@ -199,8 +200,9 @@ impl App {
             ),
             main_viewport: RootViewport::from_config(config.main_viewport),
             params_state,
-            sequencer_state: SequencerViewState::default(),
-            sequencer_keys: Vec::new(),
+            pattern_view: PatternView::default(),
+            play_key: false,
+            pattern_keys: Vec::new(),
             patch,
             edit_layer: LayerId::A,
             patch_mgr,
@@ -372,11 +374,11 @@ impl App {
                     .layer_mut(layer)
                     .set_modulation_param(route, parameter);
             }
-            MidiUiUpdate::Sequence { target, update } => {
-                let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
-                    return;
-                };
-                self.patch.layer_mut(layer).sequence.apply(update);
+            MidiUiUpdate::Patterns { layer, edits } => {
+                let bank = self.patch.patterns.layer_mut(layer);
+                for edit in edits {
+                    bank.apply(edit);
+                }
             }
         }
     }
@@ -397,17 +399,16 @@ impl eframe::App for App {
 
     fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
         let main_window = input.viewport_id == egui::ViewportId::ROOT;
-        let typing =
-            main_window && (self.text_field_focused || self.sequencer_state.editing_cell());
+        let typing = main_window && self.text_field_focused;
         if main_window && !typing {
-            // The gated sequencer has no transport.
-            let space = self.patch.layer(self.edit_layer).sequence.sequencer_type
-                == SequencerType::Polyphonic;
-            let arrows = self.active_tab != Tab::Settings;
-            // Only where the grid shows what Backspace erases.
-            let backspace = self.active_tab == Tab::Sequencer;
-            self.sequencer_keys =
-                sequencer_view::take_sequencer_keys(input, space, arrows, backspace);
+            let on_sequencer = self.active_tab == Tab::Sequencer;
+            if on_sequencer {
+                self.pattern_keys = pattern_view::take_keys(input);
+            }
+            // Elsewhere only if there is something to play.
+            if on_sequencer || self.patch.patterns.layer(self.edit_layer).has_rows() {
+                self.play_key = sequencer_view::take_play_key(input);
+            }
         }
         for note in self.keyboard.handle(input, typing) {
             match note {
@@ -429,31 +430,9 @@ impl eframe::App for App {
         } else {
             drop(self.engine.view.drain_audio_blocks());
         }
-        let mut sequencer_feedback = Vec::new();
-        self.engine
-            .view
-            .drain_sequencer_feedback(|feedback| sequencer_feedback.push(feedback));
-        for feedback in sequencer_feedback {
-            self.sequencer_state.apply_feedback(feedback);
-            match feedback {
-                SequencerFeedback::StepChanged { layer, step, value } => {
-                    self.patch.layer_mut(layer).sequence.poly.steps[usize::from(step)] = value;
-                    for (lane, value) in value.lanes.into_iter().enumerate() {
-                        self.engine.control.midi_output().cache_sequence(
-                            LayerTarget::Explicit(layer.into()),
-                            SequenceUpdate::PolyLaneStep {
-                                step,
-                                lane: lane as u8,
-                                value,
-                            },
-                        );
-                    }
-                }
-                SequencerFeedback::RecordOverflow { layer, cursor } => {
-                    eprintln!("Layer {layer:?} sequencer record overflow at step {cursor}");
-                }
-                SequencerFeedback::RecordStatus { .. } => {}
-            }
+        for key in self.engine.view.take_recorded_keys() {
+            self.pattern_view
+                .record_key(key, &mut self.patch, &self.engine.control);
         }
         self.main_viewport.drive(ctx);
 
@@ -482,20 +461,16 @@ impl eframe::App for App {
                 );
                 continue;
             };
-            match self.patch_mgr.write_patch(&name, program.patch()) {
+            let (bank, number, source) = (program.bank(), program.program(), program.source());
+            let patch = program.into_stored().into_program();
+            match self.patch_mgr.write_patch(&name, &patch) {
                 Ok(path) => {
                     saved_any = true;
-                    eprintln!(
-                        "Imported {:?} program to {}",
-                        program.source(),
-                        path.display()
-                    );
+                    eprintln!("Imported {source:?} program to {}", path.display());
                 }
-                Err(err) => eprintln!(
-                    "Failed to import bank {} program {}: {err}",
-                    program.bank(),
-                    program.program()
-                ),
+                Err(err) => {
+                    eprintln!("Failed to import bank {bank} program {number}: {err}");
+                }
             }
         }
         if saved_any {
@@ -527,7 +502,7 @@ impl eframe::App for App {
         let sequencer_active = [LayerId::A, LayerId::B]
             .into_iter()
             .map(|layer| self.engine.view.sequencer_playback_status(layer))
-            .any(|status| status.running || status.active_step.is_some());
+            .any(|status| status.running || status.recording);
         ctx.request_repaint_after(if sequencer_active || self.analysis_viewport.open {
             ACTIVE_REPAINT_INTERVAL
         } else {
@@ -536,7 +511,7 @@ impl eframe::App for App {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        if !self.text_field_focused && !self.sequencer_state.editing_cell() {
+        if !self.text_field_focused {
             let redo = egui::KeyboardShortcut::new(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
                 egui::Key::Z,
@@ -555,13 +530,23 @@ impl eframe::App for App {
                 );
             }
         }
-        self.sequencer_state
-            .finish_cell_edit(ui.ctx(), &mut self.patch, &self.engine.control);
-        for key in std::mem::take(&mut self.sequencer_keys) {
+        for key in std::mem::take(&mut self.pattern_keys) {
             let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
-            self.sequencer_state.handle_key(
+            let copied = self.pattern_view.handle_key(
                 key,
                 &mut self.patch,
+                self.edit_layer,
+                &self.engine.control,
+                playback,
+            );
+            if let Some(text) = copied {
+                ui.ctx().copy_text(text);
+            }
+        }
+        if std::mem::take(&mut self.play_key) {
+            let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
+            sequencer_view::play_or_stop(
+                &self.patch,
                 self.edit_layer,
                 &self.engine.control,
                 playback,
@@ -607,7 +592,7 @@ impl eframe::App for App {
                     &mut self.edit_layer,
                     playback_status,
                     sequencer_playback,
-                    &mut self.sequencer_state,
+                    &mut self.pattern_view,
                     &self.engine.control,
                     &mut self.analysis_viewport.open,
                     &mut self.patch_mgr,
@@ -627,7 +612,7 @@ impl eframe::App for App {
                 let layer_playback = self.engine.view.layer_playback_status();
                 sequencer_view::show(
                     ui,
-                    &mut self.sequencer_state,
+                    &mut self.pattern_view,
                     &mut self.patch,
                     &mut self.edit_layer,
                     &self.engine.control,

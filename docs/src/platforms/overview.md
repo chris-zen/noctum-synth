@@ -16,7 +16,7 @@ each model — voice count, sample rate, physical I/O — are documented in the
 ## Shared architecture
 
 Every platform runs the same instrument crate, `synth-prophet` (built on `synth-core`),
-through the same control protocol — `Rev2Message`
+through the same control protocol — `ControlMessage`
 events fed to `SynthEngine` from an audio interrupt or callback. The libraries
 are `#![no_std]` and does not depend on platform timers, USB stacks, or audio
 drivers. See the [SDK](../instruments/prophet-rev2/host-getting-started.md) for the host contract.

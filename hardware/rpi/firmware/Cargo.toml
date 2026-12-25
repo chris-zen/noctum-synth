@@ -83,10 +83,12 @@ alsa = { workspace = true }
 embedded-graphics = { workspace = true }
 libc = { workspace = true }
 qrcodegen = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 synth-core = { workspace = true }
 synth-parallel = { workspace = true }
 # The parallel render needs the engine in phases, on every board.
-synth-prophet = { workspace = true, features = ["render-phases"] }
+synth-prophet = { workspace = true, features = ["render-phases", "large-patterns", "serde"] }
 synth-prophet-rev2-panel = { workspace = true, features = ["settings"] }
 u8g2-fonts = { workspace = true }
 wmidi = { workspace = true }

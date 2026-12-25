@@ -97,8 +97,7 @@ cutoff note names an audio frequency.
 | Where | Middle C | Range | Source |
 | --- | --- | --- | --- |
 | Split point | C3 | C-2…G8 | Rev2 User's Guide, Split Point `C-2...C8` |
-| Play control, analysis views, MCP tools | C3 | C-2…G8 | Noctum's own readouts, following the split point |
-| Sequencer grid | C5 | C0…G10 | Rev2 User's Guide, polyphonic sequence note `C0 - G10` |
+| Pattern editor, play control, analysis views, MCP tools | C3 | C-2…G8 | Noctum's own readouts, following the split point |
 | Cutoff note | C4 | C-1… | Usual convention (440 Hz = A4), matching the Hz shown beside it |
 | Osc Freq knob | — | C0…C10 | Panel index of the 0–120 setting, not a MIDI note |
 

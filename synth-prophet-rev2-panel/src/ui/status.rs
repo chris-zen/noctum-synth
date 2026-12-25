@@ -2,10 +2,11 @@
 
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use synth_prophet::rev2::{GlobalParam, Rev2Message, master_volume_step};
+use synth_prophet::rev2::{ControlMessage, GlobalParam, changes_program, master_volume_step};
 
 use crate::ui::{
-    nav::{Loaded, Playback},
+    nav::Loaded,
+    pattern::Playback,
     views::status_bar::{MidiLink, StatusBar, meter_segments},
 };
 
@@ -20,8 +21,7 @@ const NO_PROGRAM: u16 = u16::MAX;
 /// Set once what plays differs from the stored program.
 const EDITED: u32 = 1 << 31;
 const RUNNING: u32 = 1;
-const RECORDING: u32 = 2;
-/// The sounding step, plus one so that zero means none, starts at this bit.
+/// The step of the first lane, plus one so that zero means none, starts at this bit.
 const STEP_SHIFT: u32 = 8;
 
 /// Lock-free state shared with the display task. Every writer only stores, so
@@ -40,8 +40,8 @@ pub struct UiStatus {
     load: AtomicU8,
     /// The sequencer of the edit layer.
     playback: AtomicU32,
-    /// The step of each gated track, a byte each, stored as `step` is.
-    gated_steps: AtomicU32,
+    /// The steps of the other lanes, a byte each, stored like the first.
+    lane_steps: AtomicU32,
     /// [`EDITED`], a count of the programs taken, then the bank and program
     /// playing, a byte each.
     program: AtomicU32,
@@ -60,7 +60,7 @@ impl UiStatus {
             peaks: [AtomicU32::new(0), AtomicU32::new(0)],
             load: AtomicU8::new(0),
             playback: AtomicU32::new(0),
-            gated_steps: AtomicU32::new(0),
+            lane_steps: AtomicU32::new(0),
             program: AtomicU32::new(NO_PROGRAM as u32),
             // The engine starts at full volume.
             master_volume: AtomicU32::new(1.0f32.to_bits()),
@@ -90,28 +90,23 @@ impl UiStatus {
     }
 
     pub fn set_playback(&self, playback: Playback) {
-        let mut bits = u32::from(plus_one(playback.step)) << STEP_SHIFT;
+        let [first, others @ ..] = playback.steps;
+        let mut bits = u32::from(plus_one(first)) << STEP_SHIFT;
         if playback.running {
             bits |= RUNNING;
         }
-        if playback.recording {
-            bits |= RECORDING;
-        }
         self.playback.store(bits, Ordering::Relaxed);
-        let gated = playback.gated.map(plus_one);
-        self.gated_steps
-            .store(u32::from_le_bytes(gated), Ordering::Relaxed);
+        self.lane_steps
+            .store(u32::from_le_bytes(others.map(plus_one)), Ordering::Relaxed);
     }
 
     pub fn playback(&self) -> Playback {
         let bits = self.playback.load(Ordering::Relaxed);
-        let step = (bits >> STEP_SHIFT) as u8;
-        let gated = self.gated_steps.load(Ordering::Relaxed).to_le_bytes();
+        let first = (bits >> STEP_SHIFT) as u8;
+        let [second, third, fourth, fifth] = self.lane_steps.load(Ordering::Relaxed).to_le_bytes();
         Playback {
             running: bits & RUNNING != 0,
-            recording: bits & RECORDING != 0,
-            step: step.checked_sub(1),
-            gated: gated.map(|step| step.checked_sub(1)),
+            steps: [first, second, third, fourth, fifth].map(|step| step.checked_sub(1)),
         }
     }
 
@@ -127,12 +122,12 @@ impl UiStatus {
 
     /// Takes note of a command on its way to the engine. Says whether it
     /// changes the patch.
-    pub fn observe(&self, command: impl Into<Rev2Message>) -> bool {
+    pub fn observe(&self, command: impl Into<ControlMessage>) -> bool {
         let command = command.into();
-        if let Some(GlobalParam::MasterVolume(gain)) = command.global_param() {
+        if let Some(GlobalParam::MasterVolume(gain)) = GlobalParam::from_message(&command) {
             self.master_volume.store(gain.to_bits(), Ordering::Relaxed);
         }
-        let changes = command.changes_program();
+        let changes = changes_program(&command);
         if changes {
             self.mark_edited();
         }
@@ -300,7 +295,8 @@ mod tests {
     use synth_prophet::rev2::{GlobalParam, master_volume_from_step};
 
     use crate::ui::{
-        nav::{Loaded, Playback},
+        nav::Loaded,
+        pattern::Playback,
         status::{ACTIVITY_TICKS, LOAD_TICKS, StatusReader, UiStatus},
         views::status_bar::MidiLink,
     };
@@ -371,9 +367,7 @@ mod tests {
 
         let playback = Playback {
             running: true,
-            recording: false,
-            step: Some(63),
-            gated: [Some(0), None, Some(15), Some(7)],
+            steps: [Some(63), Some(0), None, Some(15), Some(7)],
         };
         status.set_playback(playback);
         status.set_program(7, 127);

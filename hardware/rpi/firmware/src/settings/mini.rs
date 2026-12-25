@@ -669,7 +669,7 @@ mod tests {
 	fn first_choice(panel: &mut Panel, tab: i8) -> (Vec<String>, usize, Option<usize>) {
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
-			fn control(&mut self, _: synth_prophet::rev2::Rev2Message) -> bool {
+			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
 				false
 			}
 			fn load_program(&mut self, _: u8, _: u8) -> bool {
@@ -945,7 +945,7 @@ mod tests {
 		// The player browses to another port without applying.
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
-			fn control(&mut self, _: synth_prophet::rev2::Rev2Message) -> bool {
+			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
 				false
 			}
 			fn load_program(&mut self, _: u8, _: u8) -> bool {
@@ -969,7 +969,7 @@ mod tests {
 	fn network_page(panel: &mut Panel) -> (String, usize) {
 		struct NoHost;
 		impl synth_prophet_rev2_panel::Host for NoHost {
-			fn control(&mut self, _: synth_prophet::rev2::Rev2Message) -> bool {
+			fn control(&mut self, _: synth_prophet::rev2::ControlMessage) -> bool {
 				false
 			}
 			fn load_program(&mut self, _: u8, _: u8) -> bool {

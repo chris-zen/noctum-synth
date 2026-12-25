@@ -10,7 +10,8 @@ use crate::{
         program::PROGRAM_DATA_LEN,
     },
     rev2::{
-        GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerPatch, SequencerType,
+        GatedDestination, GatedSequencerMode, GatedStep, LayerId, LayerPatch, LayerSequence,
+        SequencerType,
         sequencer::model::{GATED_STEP_COUNT, GATED_TRACK_COUNT},
         units::{MAX_BPM, MIN_BPM},
     },
@@ -75,7 +76,7 @@ pub struct LayerDecoder<L: Layer> {
 
 impl<L: Layer> LayerDecoder<L> {
     /// Decode one layer from an unpacked Prophet '08 program image.
-    pub fn decode(raw: &[u8; PROGRAM_DATA_LEN]) -> LayerPatch {
+    pub fn decode(raw: &[u8; PROGRAM_DATA_LEN]) -> (LayerPatch, LayerSequence) {
         decode_layer(raw, L::DATA_OFFSET)
     }
 }
@@ -83,7 +84,7 @@ impl<L: Layer> LayerDecoder<L> {
 /// The body of [`LayerDecoder::decode`], outside the generic so that both layers
 /// share one copy of it: it is several kilobytes of the firmware image.
 #[inline(never)]
-fn decode_layer(raw: &[u8; PROGRAM_DATA_LEN], data_offset: usize) -> LayerPatch {
+fn decode_layer(raw: &[u8; PROGRAM_DATA_LEN], data_offset: usize) -> (LayerPatch, LayerSequence) {
     let mut patch = LayerPatch::default();
     for number in 0..=MAX_LAYER_NRPN {
         if let Some(value) = program_nrpn_value(raw, number, data_offset) {
@@ -95,28 +96,30 @@ fn decode_layer(raw: &[u8; PROGRAM_DATA_LEN], data_offset: usize) -> LayerPatch 
             });
         }
     }
-    decode_sequence(raw, data_offset, &mut patch);
+    patch.bpm = f32::from(raw[data_offset + BPM_OFFSET].clamp(MIN_BPM, MAX_BPM));
+    patch.clock_divide = ClockDivision::from_index(usize::from(
+        raw[data_offset + CLOCK_DIVIDE_OFFSET].min(CLOCK_DIVIDE_MAX_INDEX),
+    ));
     patch.glide_enabled = patch.osc1.glide > 0.0 || patch.osc2.glide > 0.0;
-    patch
+    (patch, decode_sequence(raw, data_offset))
 }
 
-fn decode_sequence(raw: &[u8; PROGRAM_DATA_LEN], offset: usize, patch: &mut LayerPatch) {
-    patch.bpm = f32::from(raw[offset + BPM_OFFSET].clamp(MIN_BPM, MAX_BPM));
-    patch.clock_divide = ClockDivision::from_index(usize::from(
-        raw[offset + CLOCK_DIVIDE_OFFSET].min(CLOCK_DIVIDE_MAX_INDEX),
-    ));
-    patch.sequence.sequencer_type = if raw[offset + SEQUENCER_TYPE_OFFSET] == 0 {
-        SequencerType::Polyphonic
-    } else {
-        SequencerType::Gated
+fn decode_sequence(raw: &[u8; PROGRAM_DATA_LEN], offset: usize) -> LayerSequence {
+    let mut sequence = LayerSequence {
+        sequencer_type: if raw[offset + SEQUENCER_TYPE_OFFSET] == 0 {
+            SequencerType::Polyphonic
+        } else {
+            SequencerType::Gated
+        },
+        gated_mode: GatedSequencerMode::from_index(usize::from(
+            raw[offset + GATED_MODE_OFFSET].min(GATED_MODE_MAX_INDEX),
+        )),
+        ..LayerSequence::default()
     };
-    patch.sequence.gated_mode = GatedSequencerMode::from_index(usize::from(
-        raw[offset + GATED_MODE_OFFSET].min(GATED_MODE_MAX_INDEX),
-    ));
 
     for track in 0..GATED_TRACK_COUNT {
         let destination = raw[offset + GATED_DESTINATION_BASE + track];
-        patch.sequence.gated.tracks[track].destination = if destination == 0 {
+        sequence.gated.tracks[track].destination = if destination == 0 {
             GatedDestination::Off
         } else {
             GatedDestination::Modulation(p08_mod_destination(u16::from(destination)))
@@ -124,8 +127,8 @@ fn decode_sequence(raw: &[u8; PROGRAM_DATA_LEN], offset: usize, patch: &mut Laye
 
         for step in 0..GATED_STEP_COUNT {
             let value = raw[offset + GATED_STEP_DATA_BASE + track * GATED_STEP_COUNT + step];
-            patch.sequence.gated.tracks[track].steps[step] =
-                GatedStep::from_rev2_raw(u16::from(value));
+            sequence.gated.tracks[track].steps[step] = GatedStep::from_rev2_raw(u16::from(value));
         }
     }
+    sequence
 }

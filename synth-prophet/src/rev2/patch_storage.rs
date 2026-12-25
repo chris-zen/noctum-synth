@@ -2,9 +2,9 @@
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, EffectParam, EnvId, EnvParam, FilterParam, GatedDestination,
-    GatedStep, LayerMode, LayerParam, LayerPatch, LfoParam, LfoSlot, MAX_SPLIT_POINT, OscParam,
-    OscSlot, ParamId, Patch, PolyNote, PolyVelocity, Rev2Param, SequencerParam, SourceParam,
-    VoiceParam,
+    GatedSequencerMode, GatedStep, LayerMode, LayerParam, LayerPatch, LayerSequence, LfoParam,
+    LfoSlot, MAX_SPLIT_POINT, OscParam, OscSlot, ParamId, Patch, PolyNote, PolyVelocity,
+    ProgramSequences, Rev2Param, SequencerType, SourceParam, StoredProgram, VoiceParam,
     patch::{
         CHORD_MEMORY_CAPACITY, DedicatedModSource, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
         ModSource, PATCH_NAME_CAPACITY,
@@ -19,14 +19,19 @@ const VERSION: u8 = 4;
 const HEADER_LEN: usize = 12;
 /// Parameter order written by this build.
 const PARAM_IDS: &[ParamId] = &PARAM_IDS_V3;
-const PARAM_COUNT: usize = PARAM_IDS.len();
+const PARAM_COUNT: usize = PARAM_IDS.len() + SEQUENCER_SETTINGS;
+/// The sequencer type and the gated mode, which are stored among the parameters
+/// because they were ones.
+const SEQUENCER_SETTINGS: usize = 2;
+/// How many parameters are stored before the sequencer settings.
+const PARAMS_BEFORE_SEQUENCER: usize = 105;
 const SEQUENCE_PAYLOAD_LEN: usize =
     GATED_TRACK_COUNT * (1 + GATED_STEP_COUNT) + POLY_STEP_COUNT * POLY_LANE_COUNT * 2;
 const LAYER_PAYLOAD_LEN: usize = layer_payload_len(VERSION, PARAM_COUNT);
 const PAYLOAD_LEN: usize = payload_len(VERSION, PARAM_COUNT);
 
 /// Bytes one layer takes in a record of `version` that stores `param_count`
-/// parameters. Version 4 added the polyphonic sequence length.
+/// parameters, the sequencer settings included. Version 4 added the polyphonic sequence length.
 const fn layer_payload_len(version: u8, param_count: usize) -> usize {
     param_count * 2
         + MOD_MATRIX_FREE_SLOT_COUNT * 5
@@ -73,9 +78,9 @@ pub enum PatchRecordError {
 pub struct PatchRecord;
 
 impl PatchRecord {
-    /// Encode one complete two-layer patch into a flash slot. Unused bytes remain erased.
+    /// Encode one complete two-layer program into a flash slot. Unused bytes remain erased.
     pub fn encode(
-        patch: &Patch,
+        program: &StoredProgram,
         output: &mut [u8; PATCH_RECORD_SIZE],
     ) -> Result<(), PatchRecordError> {
         output.fill(0xff);
@@ -83,6 +88,7 @@ impl PatchRecord {
         output[4] = VERSION;
         output[5] = PARAM_COUNT as u8;
         output[6..8].copy_from_slice(&(PAYLOAD_LEN as u16).to_le_bytes());
+        let StoredProgram { patch, sequences } = program;
         if patch.split_point > MAX_SPLIT_POINT {
             return Err(PatchRecordError::ValueOutOfRange);
         }
@@ -95,8 +101,8 @@ impl PatchRecord {
             LayerMode::Split => 2,
         });
         cursor.u8(patch.split_point);
-        encode_layer(&patch.layer_a, &mut cursor)?;
-        encode_layer(&patch.layer_b, &mut cursor)?;
+        encode_layer(&patch.layer_a, &sequences.layer_a, &mut cursor)?;
+        encode_layer(&patch.layer_b, &sequences.layer_b, &mut cursor)?;
         if cursor.position() != PAYLOAD_LEN {
             return Err(PatchRecordError::CodecDrift);
         }
@@ -106,10 +112,10 @@ impl PatchRecord {
         Ok(())
     }
 
-    /// Decode one flash slot. A completely erased slot is the default patch.
-    pub fn decode(input: &[u8; PATCH_RECORD_SIZE]) -> Result<Patch, PatchRecordError> {
+    /// Decode one flash slot. A completely erased slot is the default program.
+    pub fn decode(input: &[u8; PATCH_RECORD_SIZE]) -> Result<StoredProgram, PatchRecordError> {
         if Self::is_erased(input) {
-            return Ok(Patch::default());
+            return Ok(StoredProgram::default());
         }
         if input[..4] != MAGIC {
             return Err(PatchRecordError::InvalidMagic);
@@ -118,10 +124,11 @@ impl PatchRecord {
         let Some(ids) = param_ids(version) else {
             return Err(PatchRecordError::UnsupportedVersion);
         };
-        if usize::from(input[5]) != ids.len() {
+        let param_count = usize::from(input[5]);
+        if param_count != ids.len() + SEQUENCER_SETTINGS {
             return Err(PatchRecordError::CodecDrift);
         }
-        let expected_len = payload_len(version, ids.len());
+        let expected_len = payload_len(version, param_count);
         let payload_len = usize::from(u16::from_le_bytes([input[6], input[7]]));
         if payload_len != expected_len || HEADER_LEN + payload_len > PATCH_RECORD_SIZE {
             return Err(PatchRecordError::InvalidLength);
@@ -143,12 +150,18 @@ impl PatchRecord {
         if split_point > MAX_SPLIT_POINT {
             return Err(PatchRecordError::InvalidPayload);
         }
-        let layer_a = decode_layer(&mut cursor, version, ids)?;
-        let layer_b = decode_layer(&mut cursor, version, ids)?;
+        let (layer_a, sequence_a) = decode_layer(&mut cursor, version, ids)?;
+        let (layer_b, sequence_b) = decode_layer(&mut cursor, version, ids)?;
         if cursor.position() != expected_len {
             return Err(PatchRecordError::InvalidLength);
         }
-        Ok(Patch::new(layer_a, layer_b, mode, split_point))
+        Ok(StoredProgram {
+            patch: Patch::new(layer_a, layer_b, mode, split_point),
+            sequences: ProgramSequences {
+                layer_a: sequence_a,
+                layer_b: sequence_b,
+            },
+        })
     }
 
     pub fn is_erased(input: &[u8; PATCH_RECORD_SIZE]) -> bool {
@@ -173,7 +186,11 @@ fn migrate_value(version: u8, id: ParamId, value: f32) -> f32 {
     }
 }
 
-fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), PatchRecordError> {
+fn encode_layer(
+    patch: &LayerPatch,
+    sequence: &LayerSequence,
+    cursor: &mut Writer<'_>,
+) -> Result<(), PatchRecordError> {
     let start = cursor.position();
     let mut index = 0;
     let mut error = None;
@@ -184,6 +201,12 @@ fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), Patch
         if PARAM_IDS.get(index) != Some(&id) {
             error = Some(PatchRecordError::CodecDrift);
             return;
+        }
+        if index == PARAMS_BEFORE_SEQUENCER {
+            // Small whole numbers always fit.
+            for setting in [sequence.sequencer_type.index(), sequence.gated_mode.index()] {
+                cursor.u16(f32_to_f16(setting as f32));
+            }
         }
         match encode_value(value) {
             Ok(value) => cursor.u16(value),
@@ -197,7 +220,7 @@ fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), Patch
     if let Some(error) = error {
         return Err(error);
     }
-    if index != PARAM_COUNT {
+    if index != PARAM_IDS.len() {
         return Err(PatchRecordError::CodecDrift);
     }
 
@@ -222,20 +245,20 @@ fn encode_layer(patch: &LayerPatch, cursor: &mut Writer<'_>) -> Result<(), Patch
     cursor.bytes(chord);
     cursor.zeroes(CHORD_MEMORY_CAPACITY - chord.len());
 
-    for track in patch.sequence.gated.tracks {
+    for track in sequence.gated.tracks {
         cursor.u8(track.destination.rev2_raw() as u8);
         for step in track.steps {
             cursor.u8(step.rev2_raw() as u8);
         }
     }
-    for step in patch.sequence.poly.steps {
+    for step in sequence.poly.steps {
         for lane in step.lanes {
             cursor.u8(lane.note.rev2_raw() as u8);
             cursor.u8(lane.velocity.rev2_raw() as u8);
         }
     }
-    cursor.u8(patch.sequence.poly_length);
-    cursor.u8(patch.sequence.gated_length);
+    cursor.u8(sequence.poly_length);
+    cursor.u8(sequence.gated_length);
     if cursor.position() - start != LAYER_PAYLOAD_LEN {
         return Err(PatchRecordError::CodecDrift);
     }
@@ -246,14 +269,16 @@ fn decode_layer(
     cursor: &mut Reader<'_>,
     version: u8,
     ids: &[ParamId],
-) -> Result<LayerPatch, PatchRecordError> {
+) -> Result<(LayerPatch, LayerSequence), PatchRecordError> {
     let start = cursor.position();
     let mut patch = LayerPatch::default();
-    for id in ids.iter().copied() {
-        let value = f16_to_f32(cursor.u16()?);
-        if !value.is_finite() {
-            return Err(PatchRecordError::NonFiniteValue);
+    let mut sequence = LayerSequence::default();
+    for (index, id) in ids.iter().copied().enumerate() {
+        if index == PARAMS_BEFORE_SEQUENCER {
+            sequence.sequencer_type = SequencerType::from_index(cursor.finite()? as usize);
+            sequence.gated_mode = GatedSequencerMode::from_index(cursor.finite()? as usize);
         }
+        let value = cursor.finite()?;
         patch.set_param(id, migrate_value(version, id, value));
     }
     for slot in &mut patch.mod_matrix.free_slots {
@@ -265,10 +290,7 @@ fn decode_layer(
         }
         slot.source = ModSource::from_index(source);
         slot.destination = ModDestination::from_index(destination);
-        slot.amount = f16_to_f32(cursor.u16()?);
-        if !slot.amount.is_finite() {
-            return Err(PatchRecordError::NonFiniteValue);
-        }
+        slot.amount = cursor.finite()?;
     }
     for slot in &mut patch.mod_matrix.dedicated {
         slot.enabled = cursor.u8()? != 0;
@@ -277,10 +299,7 @@ fn decode_layer(
             return Err(PatchRecordError::InvalidPayload);
         }
         slot.destination = ModDestination::from_index(destination);
-        slot.amount = f16_to_f32(cursor.u16()?);
-        if !slot.amount.is_finite() {
-            return Err(PatchRecordError::NonFiniteValue);
-        }
+        slot.amount = cursor.finite()?;
     }
 
     let name_len = usize::from(cursor.u8()?);
@@ -302,40 +321,40 @@ fn decode_layer(
     let chord = cursor.bytes(CHORD_MEMORY_CAPACITY)?;
     patch.unison_chord = crate::rev2::ChordMemory::from_intervals(&chord[..chord_len]);
 
-    for track in &mut patch.sequence.gated.tracks {
+    for track in &mut sequence.gated.tracks {
         track.destination = GatedDestination::from_rev2_raw(u16::from(cursor.u8()?));
         for step in &mut track.steps {
             *step = GatedStep::from_rev2_raw(u16::from(cursor.u8()?));
         }
     }
-    for step in &mut patch.sequence.poly.steps {
+    for step in &mut sequence.poly.steps {
         for lane in &mut step.lanes {
             lane.note = PolyNote::from_rev2_raw(u16::from(cursor.u8()?));
             lane.velocity = PolyVelocity::from_rev2_raw(u16::from(cursor.u8()?));
         }
     }
-    patch.sequence.poly_length = if version >= 4 {
+    sequence.poly_length = if version >= 4 {
         let length = cursor.u8()?;
         if length == 0 || usize::from(length) > POLY_STEP_COUNT {
             return Err(PatchRecordError::InvalidPayload);
         }
         length
     } else {
-        patch.sequence.poly.implied_length()
+        sequence.poly.implied_length()
     };
-    patch.sequence.gated_length = if version >= 4 {
+    sequence.gated_length = if version >= 4 {
         let length = cursor.u8()?;
         if length == 0 || usize::from(length) > GATED_STEP_COUNT {
             return Err(PatchRecordError::InvalidPayload);
         }
         length
     } else {
-        patch.sequence.gated.implied_length()
+        sequence.gated.implied_length()
     };
-    if cursor.position() - start != layer_payload_len(version, ids.len()) {
+    if cursor.position() - start != layer_payload_len(version, ids.len() + SEQUENCER_SETTINGS) {
         return Err(PatchRecordError::InvalidLength);
     }
-    Ok(patch)
+    Ok((patch, sequence))
 }
 
 struct Writer<'a> {
@@ -395,6 +414,16 @@ impl<'a> Reader<'a> {
     fn u16(&mut self) -> Result<u16, PatchRecordError> {
         let bytes = self.bytes(2)?;
         Ok(u16::from_le_bytes([bytes[0], bytes[1]]))
+    }
+
+    /// The next number of 16 bits.
+    fn finite(&mut self) -> Result<f32, PatchRecordError> {
+        let value = f16_to_f32(self.u16()?);
+        if value.is_finite() {
+            Ok(value)
+        } else {
+            Err(PatchRecordError::NonFiniteValue)
+        }
     }
 
     fn bytes(&mut self, count: usize) -> Result<&'a [u8], PatchRecordError> {
@@ -490,7 +519,7 @@ pub fn crc32(bytes: &[u8]) -> u32 {
 }
 
 /// Parameter order of record versions 2 and 3. Frozen: see [`param_ids`].
-const PARAM_IDS_V3: [ParamId; 109] = [
+const PARAM_IDS_V3: [ParamId; 107] = [
     ParamId::rev2_osc(OscSlot::Osc1, OscParam::Waveform),
     ParamId::rev2_osc(OscSlot::Osc1, OscParam::Enabled),
     ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
@@ -596,8 +625,6 @@ const PARAM_IDS_V3: [ParamId; 109] = [
     ParamId::Arp(ArpParam::Hold),
     ParamId::Arp(ArpParam::BeatSync),
     ParamId::Arp(ArpParam::SustainMode),
-    ParamId::Sequencer(SequencerParam::Type),
-    ParamId::Sequencer(SequencerParam::GatedMode),
     ParamId::Layer(LayerParam::ProgramVolume),
     ParamId::Voice(VoiceParam::AnalogDrift),
 ];
@@ -605,7 +632,7 @@ const PARAM_IDS_V3: [ParamId; 109] = [
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rev2::{DedicatedModSlot, ModMatrixSlot};
+    use crate::rev2::{DedicatedModSlot, LayerId, ModMatrixSlot};
     use rand_core::{Rng, SeedableRng};
     use rand_pcg::Pcg32;
 
@@ -622,7 +649,7 @@ mod tests {
     }
 
     fn assert_patch_close(expected: &LayerPatch, actual: &LayerPatch) {
-        let mut actual_values = [0.0; PARAM_COUNT];
+        let mut actual_values = [0.0; PARAM_IDS.len()];
         let mut count = 0;
         actual.for_each_param(|_, value| {
             actual_values[count] = value;
@@ -635,7 +662,6 @@ mod tests {
         });
         assert_eq!(expected.name, actual.name);
         assert_eq!(expected.unison_chord, actual.unison_chord);
-        assert_eq!(expected.sequence, actual.sequence);
         for (expected, actual) in expected
             .mod_matrix
             .free_slots
@@ -662,7 +688,7 @@ mod tests {
     #[test]
     fn default_patch_round_trips() {
         let mut record = [0; PATCH_RECORD_SIZE];
-        let patch = Patch::default();
+        let patch = StoredProgram::default();
         PatchRecord::encode(&patch, &mut record).unwrap();
         let decoded = PatchRecord::decode(&record).unwrap();
         assert_patch_close(&patch.layer_a, &decoded.layer_a);
@@ -678,7 +704,7 @@ mod tests {
 
     #[test]
     fn version_2_record_migrates_shape_mod_onto_percent_scale() {
-        let mut old_patch = Patch::default();
+        let mut old_patch = StoredProgram::default();
         old_patch.layer_a.osc1.shape_mod = 50.0 / 99.0;
         old_patch.layer_a.osc2.shape_mod = 1.0;
         let mut record = [0; PATCH_RECORD_SIZE];
@@ -692,8 +718,8 @@ mod tests {
 
     #[test]
     fn version_3_record_takes_the_sequence_length_from_its_steps() {
-        let mut old_patch = Patch::default();
-        for step in &mut old_patch.layer_b.sequence.poly.steps[..5] {
+        let mut old_patch = StoredProgram::default();
+        for step in &mut old_patch.sequences.layer_b.poly.steps[..5] {
             step.lanes[0].velocity = PolyVelocity::Rest;
         }
         let mut record = [0; PATCH_RECORD_SIZE];
@@ -701,21 +727,21 @@ mod tests {
         downgrade(&mut record, 3);
 
         let decoded = PatchRecord::decode(&record).unwrap();
-        assert_eq!(decoded.layer_a.sequence.poly_length, 16);
-        assert_eq!(decoded.layer_b.sequence.poly_length, 5);
+        assert_eq!(decoded.sequences.layer_a.poly_length, 16);
+        assert_eq!(decoded.sequences.layer_b.poly_length, 5);
         assert_eq!(
-            decoded.layer_b.sequence.poly,
-            old_patch.layer_b.sequence.poly
+            decoded.sequences.layer_b.poly,
+            old_patch.sequences.layer_b.poly
         );
     }
 
     #[test]
     fn populated_patch_round_trips() {
-        let mut patch = Patch {
+        let mut patch = StoredProgram::from(Patch {
             mode: LayerMode::Split,
             split_point: 72,
             ..Patch::default()
-        };
+        });
         patch.layer_a.name.push_str("Storage test A").unwrap();
         patch.layer_b.name.push_str("Storage test B").unwrap();
         patch.layer_a.unison_chord = crate::rev2::ChordMemory::from_intervals(&[0, 3, 7, 12]);
@@ -723,14 +749,14 @@ mod tests {
         patch.layer_b.filter.cutoff = 8765.0;
         patch.layer_a.osc1.fine_tune = -17.75;
         patch.layer_b.lfos[2].rate_hz = 13.125;
-        patch.layer_a.sequence.sequencer_type = crate::rev2::SequencerType::Polyphonic;
-        patch.layer_a.sequence.gated_mode = crate::rev2::GatedSequencerMode::KeyStep;
-        patch.layer_a.sequence.gated.tracks[1].destination = crate::rev2::GatedDestination::Slew;
-        patch.layer_a.sequence.gated.tracks[0].steps[15] = crate::rev2::GatedStep::Rest;
-        patch.layer_a.sequence.poly_length = 12;
-        patch.layer_b.sequence.poly_length = 64;
-        patch.layer_a.sequence.gated_length = 5;
-        patch.layer_a.sequence.poly.steps[63].lanes[5] = crate::rev2::PolyLaneStep {
+        patch.sequences.layer_a.sequencer_type = crate::rev2::SequencerType::Polyphonic;
+        patch.sequences.layer_a.gated_mode = crate::rev2::GatedSequencerMode::KeyStep;
+        patch.sequences.layer_a.gated.tracks[1].destination = crate::rev2::GatedDestination::Slew;
+        patch.sequences.layer_a.gated.tracks[0].steps[15] = crate::rev2::GatedStep::Rest;
+        patch.sequences.layer_a.poly_length = 12;
+        patch.sequences.layer_b.poly_length = 64;
+        patch.sequences.layer_a.gated_length = 5;
+        patch.sequences.layer_a.poly.steps[63].lanes[5] = crate::rev2::PolyLaneStep {
             note: crate::rev2::PolyNote::Tie,
             velocity: crate::rev2::PolyVelocity::Velocity(127),
         };
@@ -750,6 +776,7 @@ mod tests {
         let decoded = PatchRecord::decode(&record).unwrap();
         assert_patch_close(&patch.layer_a, &decoded.layer_a);
         assert_patch_close(&patch.layer_b, &decoded.layer_b);
+        assert_eq!(patch.sequences, decoded.sequences);
         assert_eq!(decoded.mode, LayerMode::Split);
         assert_eq!(decoded.split_point, 72);
     }
@@ -758,8 +785,9 @@ mod tests {
     fn randomized_patches_round_trip() {
         let mut rng = Pcg32::seed_from_u64(0x5eed_f1a5_1234_5678);
         for _ in 0..128 {
-            let mut patch = Patch::default();
-            for layer in [&mut patch.layer_a, &mut patch.layer_b] {
+            let mut patch = StoredProgram::default();
+            for layer in [LayerId::A, LayerId::B] {
+                let layer = patch.layer_mut(layer);
                 for id in PARAM_IDS.iter().copied() {
                     layer.set_param(id, random_unit(&mut rng) * 510.0 - 10.0);
                 }
@@ -798,7 +826,7 @@ mod tests {
     fn erased_slot_is_default_patch() {
         let erased = [0xff; PATCH_RECORD_SIZE];
         let mut encoded_default = [0; PATCH_RECORD_SIZE];
-        PatchRecord::encode(&Patch::default(), &mut encoded_default).unwrap();
+        PatchRecord::encode(&StoredProgram::default(), &mut encoded_default).unwrap();
         let encoded = PatchRecord::decode(&encoded_default).unwrap();
         let erased = PatchRecord::decode(&erased).unwrap();
         assert_patch_close(&encoded.layer_a, &erased.layer_a);
@@ -808,34 +836,34 @@ mod tests {
     #[test]
     fn corruption_and_versions_are_rejected() {
         let mut record = [0; PATCH_RECORD_SIZE];
-        PatchRecord::encode(&Patch::default(), &mut record).unwrap();
+        PatchRecord::encode(&StoredProgram::default(), &mut record).unwrap();
         record[HEADER_LEN + 7] ^= 1;
         assert!(matches!(
             PatchRecord::decode(&record),
             Err(PatchRecordError::ChecksumMismatch)
         ));
-        PatchRecord::encode(&Patch::default(), &mut record).unwrap();
+        PatchRecord::encode(&StoredProgram::default(), &mut record).unwrap();
         record[4] += 1;
         assert!(matches!(
             PatchRecord::decode(&record),
             Err(PatchRecordError::UnsupportedVersion)
         ));
 
-        PatchRecord::encode(&Patch::default(), &mut record).unwrap();
+        PatchRecord::encode(&StoredProgram::default(), &mut record).unwrap();
         record[5] = record[5].wrapping_add(1);
         assert!(matches!(
             PatchRecord::decode(&record),
             Err(PatchRecordError::CodecDrift)
         ));
 
-        PatchRecord::encode(&Patch::default(), &mut record).unwrap();
+        PatchRecord::encode(&StoredProgram::default(), &mut record).unwrap();
         record[6..8].copy_from_slice(&0_u16.to_le_bytes());
         assert!(matches!(
             PatchRecord::decode(&record),
             Err(PatchRecordError::InvalidLength)
         ));
 
-        PatchRecord::encode(&Patch::default(), &mut record).unwrap();
+        PatchRecord::encode(&StoredProgram::default(), &mut record).unwrap();
         record[HEADER_LEN] = 3;
         let checksum = crc32(&record[HEADER_LEN..HEADER_LEN + PAYLOAD_LEN]);
         record[8..12].copy_from_slice(&checksum.to_le_bytes());
@@ -847,7 +875,7 @@ mod tests {
 
     #[test]
     fn values_outside_binary16_range_are_rejected_before_storage() {
-        let mut patch = Patch::default();
+        let mut patch = StoredProgram::default();
         patch.layer_b.filter.cutoff = f32::MAX;
         let mut record = [0; PATCH_RECORD_SIZE];
         assert_eq!(

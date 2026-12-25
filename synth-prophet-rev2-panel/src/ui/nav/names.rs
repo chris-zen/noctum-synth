@@ -74,7 +74,4 @@ pub(crate) fn dedicated(source: DedicatedModSource) -> &'static str {
     }
 }
 
-pub(crate) const GATED_MODES: [&str; 5] =
-    ["Normal", "No Reset", "No Gate", "No Gate/Reset", "Key Step"];
-
 pub(crate) const SUSTAIN_MODES: [&str; 3] = ["Arp Hold", "Sustain", "Momentary"];

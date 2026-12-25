@@ -1,6 +1,6 @@
 //! Bounded patch changes for the real-time audio task.
 
-use synth_prophet::rev2::Patch;
+use crate::program_queue::NextProgram;
 
 const FADE_BLOCKS: u8 = 3;
 
@@ -13,13 +13,13 @@ enum State {
 }
 
 pub struct PatchTransition {
-    pending: Option<Patch>,
+    pending: Option<NextProgram>,
     state: State,
     gain: f32,
 }
 
 pub struct BlockAction {
-    pub patch: Option<Patch>,
+    pub program: Option<NextProgram>,
     pub render: bool,
 }
 
@@ -34,10 +34,10 @@ impl Default for PatchTransition {
 }
 
 impl PatchTransition {
-    /// Queues the newest complete patch. Repeated updates replace the pending
-    /// snapshot without allocating or lengthening an active fade-out.
-    pub fn enqueue(&mut self, patch: Patch) {
-        self.pending = Some(patch);
+    /// Queues the newest complete program. Repeated updates replace the pending
+    /// one, which is returned, without lengthening an active fade-out.
+    pub fn enqueue(&mut self, program: NextProgram) -> Option<NextProgram> {
+        let replaced = self.pending.replace(program);
         match self.state {
             State::Idle | State::FadeIn { .. } => {
                 self.state = State::FadeOut {
@@ -46,6 +46,7 @@ impl PatchTransition {
             }
             State::FadeOut { .. } | State::Apply => {}
         }
+        replaced
     }
 
     /// Chooses the work for one audio block. Program mutation receives a whole
@@ -53,14 +54,14 @@ impl PatchTransition {
     pub fn begin_block(&mut self) -> BlockAction {
         if self.state != State::Apply {
             return BlockAction {
-                patch: None,
+                program: None,
                 render: true,
             };
         }
 
-        let patch = self.pending.take();
+        let program = self.pending.take();
         self.gain = 0.0;
-        self.state = if patch.is_some() {
+        self.state = if program.is_some() {
             State::FadeIn {
                 remaining: FADE_BLOCKS,
             }
@@ -68,7 +69,7 @@ impl PatchTransition {
             State::Idle
         };
         BlockAction {
-            patch,
+            program,
             render: false,
         }
     }
@@ -124,27 +125,36 @@ impl PatchTransition {
 
 #[cfg(test)]
 mod tests {
+    use std::boxed::Box;
+
     use synth_prophet::rev2::{LayerMode, Patch};
+
+    use crate::program_queue::NextProgram;
 
     use super::PatchTransition;
 
     #[test]
     fn transition_delivers_the_complete_two_layer_program() {
-        let mut program = Patch {
+        let mut split = Patch {
             mode: LayerMode::Split,
             split_point: 71,
             ..Patch::default()
         };
-        program.layer_a.filter.cutoff = 1_000.0;
-        program.layer_b.filter.cutoff = 4_000.0;
+        split.layer_a.filter.cutoff = 1_000.0;
+        split.layer_b.filter.cutoff = 4_000.0;
         let mut transition = PatchTransition::default();
-        transition.enqueue(program);
+        let program = |patch| NextProgram {
+            patch,
+            patterns: Box::leak(Box::default()),
+        };
+        assert!(transition.enqueue(program(Patch::default())).is_none());
+        assert!(transition.enqueue(program(split)).is_some());
         let mut output = [1.0; 96];
 
         let delivered = loop {
             let action = transition.begin_block();
-            if let Some(program) = action.patch {
-                break program;
+            if let Some(program) = action.program {
+                break program.patch;
             }
             transition.finish_block(&mut output, action.render);
         };

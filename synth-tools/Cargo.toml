@@ -6,9 +6,6 @@ license = "MIT"
 publish = false
 description = "Host-side perf, measurement, and measured-bank tooling for synth-core and synth-prophet"
 
-[features]
-sequencer-benchmark = ["synth-prophet/sequencer-benchmark"]
-
 [dependencies]
 synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
@@ -35,11 +32,6 @@ thiserror = "2.0.18"
 
 [dev-dependencies]
 tempfile = "3.27.0"
-
-[[bin]]
-name = "sequencer_runtime_perf"
-path = "src/bin/sequencer_runtime_perf.rs"
-required-features = ["sequencer-benchmark"]
 
 [[bin]]
 name = "measured_bank"

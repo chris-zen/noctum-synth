@@ -10,15 +10,15 @@ use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+    sequencer::{BankEdit, PatternBank, PatternPosition},
 };
 use synth_prophet::{
     program::ProgramData,
     rev2::{
         ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerParam,
         LayerPlaybackStatus, LayerTarget, ModDestination, ModMatrixSlot, ModRoute, ModSource,
-        ModulationParam, ParamId, Patch, Rev2Message, ReverbAlgorithm, SequenceClear,
-        SequenceUpdate, SequencerFeedback, SequencerMessage, SequencerRecordCommand,
-        SourceEngineKind,
+        ModulationParam, ParamId, Patch, Program, ProgramPatterns, RecordedKey, ReverbAlgorithm,
+        SequenceUpdate, SourceEngineKind, StoredProgram, TransportCommand, is_layer_setup,
     },
 };
 
@@ -31,6 +31,8 @@ use crate::midi::MidiOutputHandle;
 const ANALYSIS_AUDIO_QUEUE_CAPACITY: usize = 2048;
 
 const CONTROL_QUEUE_CAPACITY: usize = 256;
+/// Changing patterns with more edits than this would fill much of the queue.
+pub const MAX_PATTERN_EDITS: usize = CONTROL_QUEUE_CAPACITY / 2;
 const FEEDBACK_QUEUE_CAPACITY: usize = 1024;
 const MIDI_UI_QUEUE_CAPACITY: usize = 1024;
 const MIDI_PROGRAM_IMPORT_QUEUE_CAPACITY: usize = 1024;
@@ -49,14 +51,14 @@ pub enum MidiUiUpdate {
         route: ModRoute,
         parameter: ModulationParam,
     },
-    Sequence {
-        target: LayerTarget,
-        update: SequenceUpdate,
+    Patterns {
+        layer: LayerId,
+        edits: Vec<BankEdit>,
     },
     LayerMode(LayerMode),
     SplitPoint(u8),
     EditLayer(LayerId),
-    Program(Box<Patch>),
+    Program(Box<Program>),
 }
 
 /// Snapshot of audio-thread timing metrics, reported roughly once per second.
@@ -75,18 +77,23 @@ pub struct AudioMetrics {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SequencerPlaybackStatus {
     pub running: bool,
-    pub active_step: Option<u8>,
+    /// Where the layer's pattern plays, while it does.
+    pub pattern: Option<PatternPosition>,
+    /// Keys are recorded into the layer's pattern.
+    pub recording: bool,
 }
 
 pub enum FeedbackMessage {
     Metrics(AudioMetrics),
     MidiClock(MidiClockStatus),
     LayerPlayback(LayerPlaybackStatus),
-    Sequencer(SequencerFeedback),
+    RecordedKey(RecordedKey),
     SequencerPlayback {
         layer: LayerId,
         status: SequencerPlaybackStatus,
     },
+    /// Patterns that the audio thread is done with, sent back to be freed here.
+    UsedPatterns(Box<ProgramPatterns>),
 }
 
 pub struct SynthEngineFeedback {
@@ -121,10 +128,18 @@ impl SynthEngineFeedback {
             .is_ok()
     }
 
-    pub fn push_sequencer_feedback(&mut self, feedback: SequencerFeedback) -> bool {
-        self.sender
-            .push(FeedbackMessage::Sequencer(feedback))
-            .is_ok()
+    pub fn push_recorded_key(&mut self, key: RecordedKey) -> bool {
+        self.sender.push(FeedbackMessage::RecordedKey(key)).is_ok()
+    }
+
+    /// Leaves the freeing of `patterns` to the thread that reads the feedback.
+    pub fn return_patterns(&mut self, patterns: Box<ProgramPatterns>) {
+        if let Err(PushError::Full(message)) =
+            self.sender.push(FeedbackMessage::UsedPatterns(patterns))
+        {
+            // Nobody reads the feedback. Freeing it here could block.
+            std::mem::forget(message);
+        }
     }
 
     pub fn push_sequencer_playback(
@@ -147,7 +162,7 @@ pub struct SynthEngineView {
     metrics: Arc<RwLock<Option<AudioMetrics>>>,
     midi_clock: Arc<RwLock<Option<MidiClockStatus>>>,
     layer_playback: Arc<RwLock<LayerPlaybackStatus>>,
-    sequencer_feedback: Arc<Mutex<VecDeque<SequencerFeedback>>>,
+    recorded_keys: Arc<Mutex<VecDeque<RecordedKey>>>,
     sequencer_playback: Arc<RwLock<[SequencerPlaybackStatus; 2]>>,
     feedback_receiver: Arc<Mutex<rtrb::Consumer<FeedbackMessage>>>,
     midi_ui_receiver: Arc<Mutex<rtrb::Consumer<MidiUiUpdate>>>,
@@ -181,19 +196,14 @@ impl SynthEngineView {
                 FeedbackMessage::LayerPlayback(status) => {
                     *self.layer_playback.write() = status;
                 }
-                FeedbackMessage::Sequencer(feedback) => {
-                    let mut queue = self.sequencer_feedback.lock();
-                    if queue.len() >= 64 {
-                        queue.pop_front();
-                    }
-                    queue.push_back(feedback);
-                }
+                FeedbackMessage::RecordedKey(key) => self.recorded_keys.lock().push_back(key),
                 FeedbackMessage::SequencerPlayback { layer, status } => {
                     self.sequencer_playback.write()[match layer {
                         LayerId::A => 0,
                         LayerId::B => 1,
                     }] = status;
                 }
+                FeedbackMessage::UsedPatterns(patterns) => drop(patterns),
             }
         }
     }
@@ -222,11 +232,9 @@ impl SynthEngineView {
         }
     }
 
-    pub fn drain_sequencer_feedback(&self, mut handler: impl FnMut(SequencerFeedback)) {
-        let mut queue = self.sequencer_feedback.lock();
-        while let Some(feedback) = queue.pop_front() {
-            handler(feedback);
-        }
+    /// The keys played since the last call on layers that record.
+    pub fn take_recorded_keys(&self) -> VecDeque<RecordedKey> {
+        std::mem::take(&mut self.recorded_keys.lock())
     }
 
     pub fn sequencer_playback_status(&self, layer: LayerId) -> SequencerPlaybackStatus {
@@ -247,14 +255,16 @@ impl SynthEngineView {
 // `Patch` is sent by value so the audio thread never frees a `Box`.
 #[allow(clippy::large_enum_variant)]
 pub enum AudioCommand {
-    Control(Rev2Message),
-    Program(Patch),
+    Control(ControlMessage),
+    /// The audio thread sends the patterns back with
+    /// [`SynthEngineFeedback::return_patterns`], as it must not free them.
+    Program(Patch, Box<ProgramPatterns>),
 }
 
 type ControlProducer = rtrb::Producer<AudioCommand>;
 type ControlConsumer = rtrb::Consumer<AudioCommand>;
 
-/// Thread-safe handle for sending [`Rev2Message`] values to the audio thread.
+/// Thread-safe handle for sending [`ControlMessage`] values to the audio thread.
 #[derive(Clone)]
 pub struct SynthEngineControl {
     sender: Arc<Mutex<ControlProducer>>,
@@ -403,12 +413,15 @@ impl SynthEngineControl {
             param: param.into(),
             value,
         });
-        self.midi_output.cache_param(target, param, value);
+        let pattern_edits = self.midi_output.receive_param(target, param, value);
         self.send_midi_ui(MidiUiUpdate::Param {
             target,
             param,
             value,
         });
+        if let Some((layer, edits)) = pattern_edits {
+            self.apply_midi_pattern_edits(layer, edits);
+        }
     }
 
     /// Sends one MIDI-originated modulation field to audio and UI.
@@ -428,43 +441,65 @@ impl SynthEngineControl {
         });
     }
 
-    /// Sends one MIDI-originated sequencer field to the cached patch and UI.
+    /// Applies a sequencer change of a real Rev2 to the layer's patterns.
     pub fn set_midi_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
-        self.send(SequencerMessage::SetSequence { target, update });
-        self.midi_output.cache_sequence(target, update);
-        self.send_midi_ui(MidiUiUpdate::Sequence { target, update });
+        if let Some((layer, edits)) = self.midi_output.receive_sequence(target, update) {
+            self.apply_midi_pattern_edits(layer, edits);
+        }
     }
 
-    pub fn set_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
-        let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
+    fn apply_midi_pattern_edits(&self, layer: LayerId, edits: Vec<BankEdit>) {
+        if edits.is_empty() {
             return;
-        };
-        self.send(SequencerMessage::SetSequence {
-            target: LayerTarget::Explicit(layer.into()),
-            update,
-        });
-        self.midi_output.send_sequence(layer, update);
+        }
+        for &edit in &edits {
+            self.send(ControlMessage::EditPattern {
+                target: LayerTarget::Explicit(layer.into()),
+                edit,
+            });
+        }
+        self.send_midi_ui(MidiUiUpdate::Patterns { layer, edits });
     }
 
-    pub fn clear_sequence(&self, target: LayerTarget, section: SequenceClear) {
-        let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
-            return;
-        };
-        self.send(SequencerMessage::ClearSequence {
+    /// Changes the patterns of a layer in the engine, and in a real Rev2 while
+    /// the selected one plays the same there.
+    pub fn edit_pattern(&self, layer: LayerId, edit: BankEdit) {
+        self.send(ControlMessage::EditPattern {
             target: LayerTarget::Explicit(layer.into()),
-            section,
+            edit,
         });
-        self.midi_output.clear_sequence(layer, section);
+        self.midi_output.send_pattern_edit(layer, edit);
+    }
+
+    /// Changes a layer's patterns from `old` to `new`. Returns `false`, with
+    /// nothing done, if that takes so many edits that loading the program again
+    /// is better.
+    pub fn change_patterns(&self, layer: LayerId, old: &PatternBank, new: &PatternBank) -> bool {
+        let mut edits = Vec::new();
+        old.edits_to(new, |edit| edits.push(edit));
+        if edits.len() > MAX_PATTERN_EDITS {
+            return false;
+        }
+        for edit in edits {
+            self.edit_pattern(layer, edit);
+        }
+        true
+    }
+
+    /// Has the keys of a layer recorded into its pattern. They come back from
+    /// [`SynthEngineView::take_recorded_keys`]. MIDI has no message for it.
+    pub fn record_pattern(&self, layer: LayerId, recording: bool) {
+        self.send(ControlMessage::RecordPattern {
+            target: LayerTarget::Explicit(layer.into()),
+            recording,
+        });
     }
 
     pub fn set_sequencer_running(&self, target: LayerTarget, running: bool) {
         let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
             return;
         };
-        self.send(SequencerMessage::SetSequencerRunning {
-            target: LayerTarget::Explicit(layer.into()),
-            running,
-        });
+        self.run_sequencer(LayerTarget::Explicit(layer.into()), running);
         self.midi_output.send_sequencer_running(layer, running);
     }
 
@@ -490,37 +525,18 @@ impl SynthEngineControl {
     }
 
     pub fn set_midi_sequencer_running(&self, target: LayerTarget, running: bool) {
-        self.send(SequencerMessage::SetSequencerRunning { target, running });
+        self.run_sequencer(target, running);
     }
 
-    pub fn sequencer_record_command(&self, target: LayerTarget, command: SequencerRecordCommand) {
-        self.send(SequencerMessage::SequencerRecord { target, command });
-    }
-
-    pub fn set_sequencer_recording(&self, target: LayerTarget, recording: bool) {
-        let Some(layer) = LayerId::from_target(target, self.edit_layer()) else {
-            return;
-        };
-        self.sequencer_record_command(
-            LayerTarget::Explicit(layer.into()),
-            if recording {
-                SequencerRecordCommand::Start
-            } else {
-                SequencerRecordCommand::Stop
-            },
-        );
-        self.midi_output.send_sequencer_recording(layer, recording);
-    }
-
-    pub fn set_midi_sequencer_recording(&self, target: LayerTarget, recording: bool) {
-        self.sequencer_record_command(
+    fn run_sequencer(&self, target: LayerTarget, running: bool) {
+        self.send(ControlMessage::RunSequencer {
             target,
-            if recording {
-                SequencerRecordCommand::Start
+            command: if running {
+                TransportCommand::Start
             } else {
-                SequencerRecordCommand::Stop
+                TransportCommand::Stop
             },
-        );
+        });
     }
 
     pub fn set_filter_oversampling(&self, oversampling: FilterOversampling) {
@@ -712,14 +728,14 @@ impl SynthEngineControl {
         self.analysis_enabled.store(enabled, Ordering::Relaxed);
     }
 
-    pub fn load_program(&self, patch: &Patch) {
+    pub fn load_program(&self, patch: &Program) {
         self.edit_layer.store(0, Ordering::Relaxed);
         self.midi_output.set_master_bpm(patch.layer_a.bpm);
         self.send_program(patch.clone());
-        let _ = self.midi_output.send_patch(patch);
+        let _ = self.midi_output.send_program(patch);
     }
 
-    pub fn load_program_respecting_mute(&self, patch: &Patch, muted: bool) {
+    pub fn load_program_respecting_mute(&self, patch: &Program, muted: bool) {
         self.load_program(patch);
         if muted {
             self.mute_all_layers();
@@ -728,7 +744,12 @@ impl SynthEngineControl {
 
     /// Reloads a program after an audio-session rebind while preserving the
     /// layer currently selected in the desktop UI.
-    pub fn reload_program_preserving_edit(&self, patch: &Patch, edit_layer: LayerId, muted: bool) {
+    pub fn reload_program_preserving_edit(
+        &self,
+        patch: &Program,
+        edit_layer: LayerId,
+        muted: bool,
+    ) {
         self.edit_layer.store(
             match edit_layer {
                 LayerId::A => 0,
@@ -739,7 +760,7 @@ impl SynthEngineControl {
         self.midi_output.set_master_bpm(patch.layer(edit_layer).bpm);
         self.send_program(patch.clone());
         self.send(ControlMessage::SetEditLayer(edit_layer.into()));
-        let _ = self.midi_output.send_patch(patch);
+        let _ = self.midi_output.send_program(patch);
         self.midi_output.send_edit_layer(edit_layer);
         if muted {
             self.mute_all_layers();
@@ -747,18 +768,20 @@ impl SynthEngineControl {
     }
 
     /// Sends a complete program to the selected MIDI output without changing local state.
-    pub fn send_midi_program(&self, program: &Patch) -> bool {
-        self.midi_output.send_patch(program)
+    pub fn send_midi_program(&self, program: &Program) -> bool {
+        self.midi_output.send_program(program)
     }
 
     /// Applies a MIDI edit-buffer dump without echoing it to MIDI output.
     /// Stored-program dumps use the background import queue instead.
-    pub fn load_midi_edit_buffer(&self, patch: &Patch) {
+    pub fn load_midi_edit_buffer(&self, stored: StoredProgram) {
+        let sequences = stored.sequences;
+        let program = stored.into_program();
         self.edit_layer.store(0, Ordering::Relaxed);
-        self.midi_output.set_master_bpm(patch.layer_a.bpm);
-        self.midi_output.cache_patch(patch);
-        self.send_program(patch.clone());
-        self.send_midi_ui(MidiUiUpdate::Program(Box::new(patch.clone())));
+        self.midi_output.set_master_bpm(program.layer_a.bpm);
+        self.midi_output.cache_program(&program, sequences);
+        self.send_program(program.clone());
+        self.send_midi_ui(MidiUiUpdate::Program(Box::new(program)));
     }
 
     pub fn mute_all_layers(&self) {
@@ -772,21 +795,18 @@ impl SynthEngineControl {
             .is_ok()
     }
 
-    fn send(&self, message: impl Into<Rev2Message>) {
+    fn send(&self, message: impl Into<ControlMessage>) {
         let message = message.into();
-        let reliable = message.is_layer_setup()
+        let reliable = is_layer_setup(&message)
             || matches!(
                 message,
-                Rev2Message::Control(
-                    ControlMessage::NoteOn { .. }
-                        | ControlMessage::NoteOff { .. }
-                        | ControlMessage::AllNotesOff
-                        | ControlMessage::SustainPedal { .. }
-                ) | Rev2Message::Sequencer(
-                    SequencerMessage::SetSequence { .. }
-                        | SequencerMessage::SetSequencerRunning { .. }
-                        | SequencerMessage::SequencerRecord { .. }
-                )
+                ControlMessage::NoteOn { .. }
+                    | ControlMessage::NoteOff { .. }
+                    | ControlMessage::AllNotesOff
+                    | ControlMessage::SustainPedal { .. }
+                    | ControlMessage::EditPattern { .. }
+                    | ControlMessage::RecordPattern { .. }
+                    | ControlMessage::RunSequencer { .. }
             );
         let mut pending = AudioCommand::Control(message);
         loop {
@@ -807,8 +827,14 @@ impl SynthEngineControl {
         }
     }
 
-    fn send_program(&self, patch: Patch) {
-        let mut pending = AudioCommand::Program(patch);
+    fn send_program(&self, program: Program) {
+        let Program {
+            patch,
+            mut patterns,
+        } = program;
+        // The audio thread must not allocate memory for an edit.
+        patterns.reserve();
+        let mut pending = AudioCommand::Program(patch, Box::new(patterns));
         loop {
             let result = {
                 let mut sender = self.sender.lock();
@@ -830,6 +856,7 @@ impl SynthEngineControl {
             MidiUiUpdate::LayerMode(_)
                 | MidiUiUpdate::SplitPoint(_)
                 | MidiUiUpdate::EditLayer(_)
+                | MidiUiUpdate::Patterns { .. }
                 | MidiUiUpdate::Program(_)
         );
         let mut pending = update;
@@ -892,7 +919,7 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
         rendered_mask: 0b01,
         degraded: false,
     }));
-    let sequencer_feedback = Arc::new(Mutex::new(VecDeque::new()));
+    let recorded_keys = Arc::new(Mutex::new(VecDeque::new()));
     let sequencer_playback = Arc::new(RwLock::new([SequencerPlaybackStatus::default(); 2]));
     let input_enabled = Arc::new(AtomicBool::new(true));
     let analysis_enabled = Arc::new(AtomicBool::new(false));
@@ -920,7 +947,7 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
             metrics,
             midi_clock,
             layer_playback,
-            sequencer_feedback,
+            recorded_keys,
             sequencer_playback,
             feedback_receiver,
             midi_ui_receiver: Arc::new(Mutex::new(midi_ui_receiver)),
@@ -1007,10 +1034,10 @@ mod tests {
             unison_chord: ChordMemory::from_notes([60, 64, 67]),
             ..Default::default()
         };
-        let program = Patch {
+        let program = Program::from(Patch {
             layer_a: patch.clone(),
             ..Patch::default()
-        };
+        });
         bridge.control.load_program(&program);
         let mut first = None;
         audio.control.drain(|message| {
@@ -1019,7 +1046,7 @@ mod tests {
             }
         });
         match first {
-            Some(AudioCommand::Program(queued)) => {
+            Some(AudioCommand::Program(queued, _)) => {
                 assert_eq!(queued.layer_a.unison_chord, patch.unison_chord)
             }
             _ => panic!("program load must queue one complete program"),
@@ -1041,10 +1068,7 @@ mod tests {
         audio.control.drain(|message| {
             found_note |= matches!(
                 message,
-                AudioCommand::Control(Rev2Message::Control(ControlMessage::NoteOn {
-                    note: 72,
-                    ..
-                }))
+                AudioCommand::Control(ControlMessage::NoteOn { note: 72, .. })
             );
         });
         note_thread.join().unwrap();
@@ -1052,10 +1076,7 @@ mod tests {
         audio.control.drain(|message| {
             found_note |= matches!(
                 message,
-                AudioCommand::Control(Rev2Message::Control(ControlMessage::NoteOn {
-                    note: 72,
-                    ..
-                }))
+                AudioCommand::Control(ControlMessage::NoteOn { note: 72, .. })
             );
         });
         assert!(found_note, "NoteOn must survive a saturated control ring");
@@ -1110,7 +1131,7 @@ mod tests {
             saw_engine_master |= matches!(
                 command,
                 AudioCommand::Control(message)
-                    if matches!(message.global_param(), Some(GlobalParam::MasterVolume(volume)) if volume > 0.0)
+                    if matches!(GlobalParam::from_message(&message), Some(GlobalParam::MasterVolume(volume)) if volume > 0.0)
             );
         });
         assert!(
@@ -1161,10 +1182,10 @@ mod tests {
     #[test]
     fn audio_rebind_reload_preserves_selected_edit_layer_in_command_order() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let patch = Patch {
+        let patch = Program::from(Patch {
             mode: LayerMode::Stack,
             ..Patch::default()
-        };
+        });
 
         bridge
             .control
@@ -1173,86 +1194,19 @@ mod tests {
         assert_eq!(bridge.control.edit_layer(), LayerId::B);
         let mut commands = Vec::new();
         audio.control.drain(|command| commands.push(command));
-        assert!(matches!(commands.first(), Some(AudioCommand::Program(_))));
+        assert!(matches!(commands.first(), Some(AudioCommand::Program(..))));
         assert!(
-            matches!(commands.get(1), Some(AudioCommand::Control(message)) if *message == ControlMessage::SetEditLayer(LayerId::B.into()).into())
+            matches!(commands.get(1), Some(AudioCommand::Control(message)) if *message == ControlMessage::SetEditLayer(LayerId::B.into()))
         );
     }
 
     #[test]
     fn local_patch_load_does_not_generate_midi_ui_updates() {
         let (_audio, bridge) = create_synth_engine_bridge(16);
-        bridge.control.load_program(&Patch::default());
+        bridge.control.load_program(&Program::default());
         let mut updates = 0;
         bridge.view.drain_midi_ui_updates(|_| updates += 1);
         assert_eq!(updates, 0);
-    }
-
-    #[test]
-    fn sequencer_record_feedback_crosses_the_bounded_audio_ui_bridge() {
-        let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let feedback = SequencerFeedback::RecordOverflow {
-            layer: LayerId::B,
-            cursor: 63,
-        };
-        assert!(audio.feedback.push_sequencer_feedback(feedback));
-        bridge.view.drain_feedback();
-        let mut actual = None;
-        bridge
-            .view
-            .drain_sequencer_feedback(|event| actual = Some(event));
-        assert_eq!(actual, Some(feedback));
-    }
-
-    #[test]
-    fn bulk_sequence_clear_uses_one_bounded_audio_command() {
-        let (mut audio, bridge) = create_synth_engine_bridge(16);
-        bridge.control.clear_sequence(
-            LayerTarget::Explicit(LayerId::B.into()),
-            SequenceClear::Polyphonic,
-        );
-        let mut commands = Vec::new();
-        audio.control.drain(|command| commands.push(command));
-        assert_eq!(commands.len(), 1);
-        assert!(matches!(
-            commands[0],
-            AudioCommand::Control(Rev2Message::Sequencer(SequencerMessage::ClearSequence {
-                target: LayerTarget::Explicit(LayerIndex(1)),
-                section: SequenceClear::Polyphonic,
-            }))
-        ));
-    }
-
-    #[test]
-    fn semantic_poly_event_is_one_atomic_audio_command() {
-        let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let value = synth_prophet::rev2::PolyLaneStep {
-            note: synth_prophet::rev2::PolyNote::Tie,
-            velocity: synth_prophet::rev2::PolyVelocity::Velocity(127),
-        };
-        bridge.control.set_sequence(
-            LayerTarget::Explicit(LayerId::A.into()),
-            SequenceUpdate::PolyLaneStep {
-                step: 7,
-                lane: 2,
-                value,
-            },
-        );
-
-        let mut commands = Vec::new();
-        audio.control.drain(|command| commands.push(command));
-        assert_eq!(commands.len(), 1);
-        assert!(matches!(
-            commands[0],
-            AudioCommand::Control(Rev2Message::Sequencer(SequencerMessage::SetSequence {
-                target: LayerTarget::Explicit(LayerIndex(0)),
-                update: SequenceUpdate::PolyLaneStep {
-                    step: 7,
-                    lane: 2,
-                    value: actual,
-                },
-            })) if actual == value
-        ));
     }
 
     #[test]
@@ -1264,12 +1218,10 @@ mod tests {
 
         let mut targets = Vec::new();
         audio.control.drain(|command| {
-            if let AudioCommand::Control(Rev2Message::Sequencer(
-                SequencerMessage::SetSequencerRunning {
-                    target: LayerTarget::Explicit(layer),
-                    running: true,
-                },
-            )) = command
+            if let AudioCommand::Control(ControlMessage::RunSequencer {
+                target: LayerTarget::Explicit(layer),
+                command: TransportCommand::Start,
+            }) = command
             {
                 targets.push(LayerId::try_from(layer).unwrap());
             }
@@ -1281,12 +1233,10 @@ mod tests {
             .set_patch_sequencers_running(LayerMode::Normal, LayerId::B, true);
         targets.clear();
         audio.control.drain(|command| {
-            if let AudioCommand::Control(Rev2Message::Sequencer(
-                SequencerMessage::SetSequencerRunning {
-                    target: LayerTarget::Explicit(layer),
-                    running: true,
-                },
-            )) = command
+            if let AudioCommand::Control(ControlMessage::RunSequencer {
+                target: LayerTarget::Explicit(layer),
+                command: TransportCommand::Start,
+            }) = command
             {
                 targets.push(LayerId::try_from(layer).unwrap());
             }
@@ -1303,15 +1253,11 @@ mod tests {
         bridge
             .control
             .set_sequencer_running(LayerTarget::Explicit(LayerId::B.into()), true);
-        bridge
-            .control
-            .set_sequencer_recording(LayerTarget::Explicit(LayerId::B.into()), true);
 
         let mut saw_mode = false;
         let mut saw_split = false;
         let mut saw_edit = false;
         let mut saw_running = false;
-        let mut saw_recording = false;
         audio.control.drain(|command| match command {
             AudioCommand::Control(message)
                 if message == GlobalParam::LayerMode(LayerMode::Split).into() =>
@@ -1322,22 +1268,16 @@ mod tests {
                 saw_split = true
             }
             AudioCommand::Control(message)
-                if message == ControlMessage::SetEditLayer(LayerId::B.into()).into() =>
+                if message == ControlMessage::SetEditLayer(LayerId::B.into()) =>
             {
                 saw_edit = true
             }
-            AudioCommand::Control(Rev2Message::Sequencer(
-                SequencerMessage::SetSequencerRunning {
-                    target: LayerTarget::Explicit(LayerIndex(1)),
-                    running: true,
-                },
-            )) => saw_running = true,
-            AudioCommand::Control(Rev2Message::Sequencer(SequencerMessage::SequencerRecord {
+            AudioCommand::Control(ControlMessage::RunSequencer {
                 target: LayerTarget::Explicit(LayerIndex(1)),
-                command: SequencerRecordCommand::Start,
-            })) => saw_recording = true,
+                command: TransportCommand::Start,
+            }) => saw_running = true,
             _ => {}
         });
-        assert!(saw_mode && saw_split && saw_edit && saw_running && saw_recording);
+        assert!(saw_mode && saw_split && saw_edit && saw_running);
     }
 }

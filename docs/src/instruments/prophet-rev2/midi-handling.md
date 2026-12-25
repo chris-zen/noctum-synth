@@ -15,7 +15,8 @@ app's existing units, such as hertz and seconds.
 
 NRPN selection and Data Entry state is tracked independently for each MIDI
 channel. Data Increment, Data Decrement, and the null RPN reset are supported.
-Program Edit Buffer SysEx dumps are decoded into the shared `Patch` type. The
+Program Edit Buffer SysEx dumps are decoded into a `StoredProgram`: a `Patch` and the
+Rev2's sequences, which become [patterns](sequencers.md#rev2-sequences). The
 app imports both layers independently, including names, key mode, unison,
 arpeggiator, Glide, effects, modulation, both sequencers, mode, split point, and
 per-oscillator rates. Global device settings remain unsupported. Stored and
@@ -69,8 +70,8 @@ layer all 16 voices; Stack and Split render both layers with eight voices each.
 Unsupported raw fields are zero. Live UI edits use Layer A NRPNs or the
 documented `+2048` Layer B numbers on the selected output channel (1 by default), with NRPN 4190 selecting the
 edit layer. Layer Mode and Split Point use program-global NRPN 163 and 171
-(CC 18 and 39 also accepted on input). Sequencer Play/Stop and Record use
-transient NRPN 180 and 181. Repeated values that quantize to the same Rev2
+(CC 18 and 39 also accepted on input). Sequencer Play/Stop uses transient
+NRPN 180. Repeated values that quantize to the same Rev2
 value are suppressed.
 Parameter changes and patches received from MIDI update the local engine and UI
 without being copied to MIDI output, preventing feedback loops. The desktop and

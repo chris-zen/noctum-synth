@@ -11,8 +11,9 @@ use synth_prophet::rev2::midi::PROGRAM_DATA_SYSEX_LEN;
 use synth_prophet_rev2_panel::UiStatus;
 
 use crate::{
-    audio::{ControlQueue, PatchQueue, PerformanceQueue},
+    audio::{ControlQueue, PerformanceQueue},
     program::ProgramStorageQueue,
+    program_queue::ProgramQueue,
     synth::SynthMidiHandler,
 };
 
@@ -47,7 +48,7 @@ pub fn spawn(
     resources: embassy_daisy::usb::UsbResources,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    patches: &'static PatchQueue,
+    programs: &'static ProgramQueue,
     storage: &'static ProgramStorageQueue,
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
@@ -59,7 +60,7 @@ pub fn spawn(
         resources,
         controls,
         performance,
-        patches,
+        programs,
         storage,
         initial_bank,
         indicator,
@@ -74,7 +75,7 @@ async fn run_task(
     resources: embassy_daisy::usb::UsbResources,
     controls: &'static ControlQueue,
     performance: &'static PerformanceQueue,
-    patches: &'static PatchQueue,
+    programs: &'static ProgramQueue,
     storage: &'static ProgramStorageQueue,
     initial_bank: u8,
     indicator: crate::indicator::Sender<'static>,
@@ -84,7 +85,7 @@ async fn run_task(
     let handler = SynthMidiHandler::new(
         controls,
         performance,
-        patches.sender(),
+        programs,
         indicator,
         storage,
         initial_bank,
@@ -94,7 +95,7 @@ async fn run_task(
         performance.free() >= EVENT_ROOM
             && controls.free() >= EVENT_ROOM
             && storage.free_capacity() >= 1
-            && patches.free_capacity() >= 1
+            && programs.free_capacity() >= 1
     };
     run(resources, handler, room, audio_buffer, ui).await
 }
@@ -385,7 +386,8 @@ mod tests {
     #[test]
     fn decoder_reassembles_full_rev2_edit_buffer() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_prophet::rev2::Patch::default(), &mut message).unwrap();
+        encode::program_edit_buffer(&synth_prophet::rev2::StoredProgram::default(), &mut message)
+            .unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
         let complete = message.len() - 1;
         for chunk in message[..complete].chunks_exact(3) {
@@ -400,7 +402,8 @@ mod tests {
     #[test]
     fn decoder_waits_for_detached_f7_after_usb_end_marker() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_prophet::rev2::Patch::default(), &mut message).unwrap();
+        encode::program_edit_buffer(&synth_prophet::rev2::StoredProgram::default(), &mut message)
+            .unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
         let chunks = message[..message.len() - 1].chunks_exact(3);
         let chunk_count = chunks.len();
@@ -422,7 +425,8 @@ mod tests {
     #[test]
     fn decoder_keeps_single_cin_f_data_byte_in_active_sysex() {
         let mut message = [0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&synth_prophet::rev2::Patch::default(), &mut message).unwrap();
+        encode::program_edit_buffer(&synth_prophet::rev2::StoredProgram::default(), &mut message)
+            .unwrap();
         let mut decoder = Decoder::<_, SYSEX_CAPACITY>::new(DecodedCollector::default());
 
         decoder.handle(MidiEventPacket::new([

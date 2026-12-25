@@ -15,7 +15,7 @@ pub use block_layout::{
     BLOCK_REGISTERS, VOICES_PER_BLOCK, VoicesArrayOf, VoicesVecF32, voice_pan_position,
 };
 pub use lanes::NoteGlide;
-pub use player::{KeyGlide, NotePlayer, PlayerSettings, UnisonSettings};
+pub use player::{KeyGlide, NotePlayer, PlayerSettings, SequenceSlides, UnisonSettings};
 pub use pool::{PoolBlock, VoicePool, VoiceRegion};
 pub use render::{IdleAdvance, RegionFrame, RenderBlock, VoiceSum, WarmBlocks, render_blocks};
 pub use unison::{

@@ -98,7 +98,7 @@ impl<'a> Iterator for SysexMessages<'a> {
 #[cfg(test)]
 mod tests {
     use synth_prophet::rev2::{
-        Patch,
+        StoredProgram,
         midi::{PROGRAM_DATA_SYSEX_LEN, PROGRAM_EDIT_BUFFER_SYSEX_LEN, encode},
     };
 
@@ -174,9 +174,9 @@ mod tests {
 
     #[test]
     fn assembler_reassembles_fragmented_program_data_dump() {
-        let patch = Patch::default();
+        let stored = StoredProgram::default();
         let mut message = vec![0_u8; PROGRAM_DATA_SYSEX_LEN];
-        encode::program_data(1, 9, &patch, &mut message).unwrap();
+        encode::program_data(1, 9, &stored, &mut message).unwrap();
 
         let mut assembler = SysexAssembler::new();
         let mut completed = Vec::new();
@@ -188,9 +188,9 @@ mod tests {
 
     #[test]
     fn assembler_reassembles_fragmented_edit_buffer_dump() {
-        let patch = Patch::default();
+        let stored = StoredProgram::default();
         let mut message = vec![0_u8; PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        encode::program_edit_buffer(&patch, &mut message).unwrap();
+        encode::program_edit_buffer(&stored, &mut message).unwrap();
 
         let mut assembler = SysexAssembler::new();
         let mut completed = Vec::new();

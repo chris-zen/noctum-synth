@@ -13,8 +13,7 @@ guide repeats the ones that matter most and adds recipes.
 
 - **Note names.** C3 = middle C = MIDI 60 (names run C-2 to G8). A name
   written in the common C4 = 60 convention lands one octave high, so pass MIDI
-  numbers when unsure. Only the app's sequencer grid shows MIDI 60 as C5;
-  still say "C3" to the user.
+  numbers when unsure.
 - **Depths are not percentages.**
   - On Filter Cutoff, LFO depth and matrix amount are in semitones: 1.0 is 127
     semitones, so 0.08 is about 10 semitones and 0.5 is 63.5.
@@ -119,7 +118,7 @@ Things to get right:
   which is plenty for a slow sweep.
 - **Silent sources.** "Noise" and "Audio Out" always produce zero. "Off" is
   zero and "DC" is a constant 1. "Seq 1"-"Seq 4" only carry a signal while
-  the gated sequencer is selected.
+  the selected pattern has parameter rows, as a gated sequence has.
 - **LFO clock sync.** `lfoN_clock_sync` uses `lfoN_sync_division`. The labels
   count clock steps per cycle: "32 Steps" is one cycle every 32 steps (slow),
   "1/16 Step" is 16 cycles per step (fast).
@@ -254,8 +253,9 @@ Choosing a delay:
 ### Polyphonic (`set_sequence`)
 
 - 1-64 steps of up to 6 notes. `set_sequence` replaces the whole sequence.
-- Pitches are relative to key 60, so write them as the notes you want to
-  hear and start the transport, or hold C3 (MIDI 60).
+- Write the notes you want to hear and start the transport. Keys do not
+  transpose them.
+- Steps take the layer's `clock_divide` when they are written.
 - Rests: `{}`. Ties: `{"tie": true}`. Chords: several notes in one step.
   `get_sequence` shows a rest as `{"rest": true}`; write it back as `{}`.
 - Each note gates for half a step, so short steps with a pluck sound

@@ -31,7 +31,6 @@ pub enum ParamId {
     Voice(VoiceParam),
     Effect(EffectParam),
     Arp(ArpParam),
-    Sequencer(SequencerParam),
     Layer(LayerParam),
 }
 
@@ -204,8 +203,6 @@ impl ParamId {
         Self::Arp(ArpParam::Hold),
         Self::Arp(ArpParam::BeatSync),
         Self::Arp(ArpParam::SustainMode),
-        Self::Sequencer(SequencerParam::Type),
-        Self::Sequencer(SequencerParam::GatedMode),
         Self::Layer(LayerParam::ProgramVolume),
         Self::Voice(VoiceParam::PitchBendRange),
     ];
@@ -338,10 +335,8 @@ impl ParamId {
             Self::Arp(ArpParam::Hold) => 103,
             Self::Arp(ArpParam::BeatSync) => 104,
             Self::Arp(ArpParam::SustainMode) => 105,
-            Self::Sequencer(SequencerParam::Type) => 106,
-            Self::Sequencer(SequencerParam::GatedMode) => 107,
-            Self::Layer(LayerParam::ProgramVolume) => 108,
-            Self::Voice(VoiceParam::PitchBendRange) => 109,
+            Self::Layer(LayerParam::ProgramVolume) => 106,
+            Self::Voice(VoiceParam::PitchBendRange) => 107,
         }
     }
 
@@ -515,8 +510,6 @@ impl ParamId {
             Self::Arp(ArpParam::Hold) => "Arp Hold",
             Self::Arp(ArpParam::BeatSync) => "Arp Beat Sync",
             Self::Arp(ArpParam::SustainMode) => "Arp Sustain Mode",
-            Self::Sequencer(SequencerParam::Type) => "Sequencer Type",
-            Self::Sequencer(SequencerParam::GatedMode) => "Gated Sequencer Mode",
             Self::Layer(LayerParam::ProgramVolume) => "Program Volume",
             Self::Voice(VoiceParam::PitchBendRange) => "Pitch Bend Range",
         }
@@ -628,12 +621,6 @@ pub enum ArpParam {
     Hold,
     BeatSync,
     SustainMode,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum SequencerParam {
-    Type,
-    GatedMode,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

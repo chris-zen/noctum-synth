@@ -1067,7 +1067,7 @@ mod tests {
                     .set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 0.15);
                 let snapshot = RenderSnapshot {
                     reverb_algorithm: ReverbAlgorithm::default(),
-                    patch,
+                    patch: patch.into(),
                     name: "own".into(),
                     edit_layer: LayerId::A,
                     filter_type: FilterType::default(),

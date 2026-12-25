@@ -9,6 +9,7 @@ pub mod host;
 pub mod mirror;
 pub mod nav;
 pub mod panel;
+pub mod pattern;
 #[cfg(feature = "settings")]
 pub mod settings;
 pub mod status;

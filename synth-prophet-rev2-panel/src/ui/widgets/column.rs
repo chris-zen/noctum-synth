@@ -222,7 +222,14 @@ where
     // As the squares of a shape, closer together when there are many.
     const ROOM: i32 = 72;
     const SQUARES_Y: i32 = 104;
-    canvas.text(Font::Large, format_args!("{text}"), x, BIG_Y, Align::Center, TEXT);
+    canvas.text(
+        Font::Large,
+        format_args!("{text}"),
+        x,
+        BIG_Y,
+        Align::Center,
+        TEXT,
+    );
     if count > 2 {
         let pitch = (ROOM / count as i32).clamp(4, 8);
         let side = if pitch <= 4 { 3 } else { pitch / 2 };

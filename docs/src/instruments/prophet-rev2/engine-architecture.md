@@ -20,10 +20,15 @@ Normal. Micro 4 and Micro 6 do the same with their two voice blocks and two
 effects regions (`layers-2`). A one-layer engine (Micro 1) stores both layers
 but assigns its pool and one effects region to only the selected layer.
 
+The [patterns](sequencers.md#patterns) of a program are not in the engine or in
+the `Patch`. The engine holds a reference to memory of the host, one
+`ProgramPatterns` for both layers, and passes each layer its own `PatternBank` on
+every frame.
+
 ```mermaid
 flowchart TD
     Host["Host control queue"]
-    Control["Rev2Message"]
+    Control["ControlMessage"]
     Engine["SynthEngine"]
     Layer["LayerEngine"]
     Pool["VoicePool"]
@@ -103,14 +108,15 @@ flowchart TD
     Finish --> Out
 ```
 
-1. **Plan.** The polyphonic sequencer, the gated sequencer and the arpeggiator
-   read only their own state, the held keys and the patch; none of them reads
+1. **Plan.** The pattern and the arpeggiator read only their own state, the held keys and the patch; none of them reads
    a voice (`LayerEngine::plan_frame` takes no voice pool, so the compiler
    checks it). Held keys and the patch change only through control messages,
    which a host applies between periods. So the plan runs them ahead and
-   records each event with its frame, and the gated outputs (slew included)
-   of every frame. The per-sample render steps the sequencers the same way
-   (`layer/sequencers.rs`) and applies a frame's events at once.
+   records each event with its frame, and the values of a pattern's parameter rows at the frames where
+   they change. The per-sample render steps the sequencers the same way
+   (`layer/sequencers.rs`) and applies a frame's events at once. Only a change to
+   another pattern needs the voices, for the parameters its rows move. A plan
+   ends before that frame, and the next one starts with the change.
 2. **Segments.** The plan is cut at every event frame. Applying an event
    allocates voices and starts or ends notes, which reads the pool, so it
    happens at the segment's first frame, when every block has rendered exactly

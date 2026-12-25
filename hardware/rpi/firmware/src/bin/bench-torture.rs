@@ -2,7 +2,7 @@
 //! engine's options by cost.
 //!
 //! ```text
-//! bench-torture [--threads N] [torture|sweep|voices|all]      (default: all)
+//! bench-torture [--threads N] [torture|sweep|voices|pattern|all]      (default: all)
 //! ```
 //!
 //! - `torture`: the worst case in each layer mode, at every oversampling value,
@@ -14,6 +14,9 @@
 //!   `REVERB_COST_RANK` in the stress module.
 //! - `voices`: the sweep's baseline with one to sixteen held notes, to see what
 //!   filling another voice block costs.
+//! - `pattern`: the baseline on both layers with held notes, without a pattern
+//!   and with one of six rows by 64 steps that runs in silence, and that pattern
+//!   playing its notes, once and eight times per step.
 //!
 //! Block counts: `NOCTUM_BENCH_TORTURE_BLOCKS` (default 600, enough for one
 //! patch re-application) and `NOCTUM_BENCH_TORTURE_PROFILED_BLOCKS` (200).
@@ -22,10 +25,12 @@ use std::env;
 
 use synth_core::dsp::{FilterOversampling, FilterType};
 use synth_prophet::rev2::stress::{
-	OVERSAMPLING_MATRIX, Torture, TortureMode, for_each_sweep_setting, sweep_baseline,
-	sweep_notes,
+	OVERSAMPLING_MATRIX, TestSteps, Torture, TortureMode, fill_test_patterns, for_each_sweep_setting,
+	sweep_baseline, sweep_notes,
 };
-use synth_prophet::rev2::ControlMessage;
+use synth_prophet::rev2::{
+	ControlMessage, LayerId, LayerMode, LayerTarget, ProgramPatterns, TransportCommand,
+};
 
 use noctum::bench::{
 	RawTiming, budget_ns, flush_stdout, init, measure_driven, new_engine, output_buffer, period_frames,
@@ -74,6 +79,9 @@ fn main() {
 	}
 	if matches!(what.as_str(), "voices" | "all") {
 		run_voices(period, budget);
+	}
+	if matches!(what.as_str(), "pattern" | "all") {
+		run_patterns(period, budget);
 	}
 	println!("Noctum torture benchmark complete");
 }
@@ -156,6 +164,48 @@ fn run_voices(period: u32, budget: u32) {
 		warm_up(&mut engine, &mut output, warmup_blocks(period));
 		let raw = measure_driven(&mut engine, &mut output, measured, budget, |_| {});
 		report_raw_case(&format!("voices-{count}"), &raw, budget);
+		flush_stdout();
+	}
+}
+
+fn run_patterns(period: u32, budget: u32) {
+	let measured = blocks_from("NOCTUM_BENCH_TORTURE_BLOCKS", 600);
+	for (name, steps) in [
+		("pattern-none-held-notes", None),
+		("pattern-silent-held-notes", Some(TestSteps::Silent)),
+		("pattern-6x64-playing", Some(TestSteps::Notes)),
+		("pattern-6x64-repeats", Some(TestSteps::Repeats)),
+		("pattern-6x64-glides", Some(TestSteps::Glides)),
+	] {
+		let mut engine = new_engine();
+		let mut output = output_buffer(period);
+		let mut patch = sweep_baseline();
+		patch.layer_b = patch.layer_a.clone();
+		patch.mode = LayerMode::Stack;
+		match steps {
+			Some(steps) => {
+				let mut patterns = Box::new(ProgramPatterns::default());
+				fill_test_patterns(&mut patterns, steps);
+				engine.apply_patch_with_patterns(patch, Box::leak(patterns));
+				for layer in [LayerId::A, LayerId::B] {
+					engine.handle_control(ControlMessage::RunSequencer {
+						target: LayerTarget::Explicit(layer.into()),
+						command: TransportCommand::Start,
+					});
+				}
+			}
+			None => engine.apply_patch_owned(patch),
+		}
+		warm_up(&mut engine, &mut output, 8);
+		engine.set_filter_oversampling(FilterOversampling::Off);
+		if !steps.is_some_and(TestSteps::play_notes) {
+			for note in &sweep_notes()[..8] {
+				engine.note_on(*note, 0.8);
+			}
+		}
+		warm_up(&mut engine, &mut output, warmup_blocks(period));
+		let raw = measure_driven(&mut engine, &mut output, measured, budget, |_| {});
+		report_raw_case(name, &raw, budget);
 		flush_stdout();
 	}
 }

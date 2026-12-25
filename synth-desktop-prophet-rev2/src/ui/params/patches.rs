@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use synth_prophet::rev2::{LayerId, Patch};
+use synth_prophet::rev2::{LayerId, Program};
 
 use synth_desktop_core::computer_keyboard::ComputerKeyboard;
 
@@ -97,7 +97,7 @@ pub(crate) fn command_row(
 pub(crate) fn patch_control_bar(
     ui: &mut egui::Ui,
     engine: &SynthEngineControl,
-    patch: &mut Patch,
+    patch: &mut Program,
     edit_layer: &mut LayerId,
     patch_mgr: &mut PatchManager,
     midi_output_port: Option<&str>,
@@ -264,7 +264,7 @@ pub(crate) fn patch_control_bar(
                                         && (filter.is_empty() || filter.contains("reset"))
                                         && ui.selectable_label(false, PATCH_RESET_LABEL).clicked()
                                     {
-                                        *patch = Patch::default();
+                                        *patch = Program::default();
                                         *edit_layer = LayerId::A;
                                         engine.load_program_respecting_mute(patch, muted);
                                         patch_mgr.set_loaded_patch("", patch);
@@ -385,6 +385,9 @@ pub(crate) fn patch_control_bar(
                     "Select a MIDI output device in Settings"
                 });
             });
+            if let Some(error) = &patch_mgr.load_error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
             if *history_open {
                 history_panel(ui, history, patch, patch_mgr, *edit_layer, engine, muted);
             }
@@ -394,16 +397,19 @@ pub(crate) fn patch_control_bar(
 fn load_patch_by_name(
     patch_mgr: &mut PatchManager,
     engine: &SynthEngineControl,
-    patch: &mut Patch,
+    patch: &mut Program,
     edit_layer: &mut LayerId,
     name: &str,
     muted: bool,
 ) {
-    if let Some(loaded) = patch_mgr.load_patch(name) {
-        *patch = loaded;
-        *edit_layer = LayerId::A;
-        engine.load_program_respecting_mute(patch, muted);
-        patch_mgr.set_loaded_patch(name, patch);
+    match patch_mgr.load_patch(name) {
+        Ok(loaded) => {
+            *patch = loaded;
+            *edit_layer = LayerId::A;
+            engine.load_program_respecting_mute(patch, muted);
+            patch_mgr.set_loaded_patch(name, patch);
+        }
+        Err(error) => patch_mgr.load_error = Some(error),
     }
 }
 

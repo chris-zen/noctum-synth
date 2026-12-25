@@ -2,21 +2,24 @@ extern crate std;
 
 use std::collections::BTreeSet;
 
+use synth_core::sequencer::{
+    BankEdit, ParamSettings, ParamTarget, Pattern, PatternBank, PatternEdit, Percent, RowKind,
+    RowSettings,
+};
 use synth_prophet::rev2::{
     AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EnvId, EnvParam, FilterParam,
-    GatedDestination, GatedStep, GlobalParam, LayerId, LayerMode, LayerParam, LayerPatch,
-    LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
-    ModulationParam, OscParam, OscSlot, ParamId, PatchName, PolyLaneStep, PolyNote, PolyVelocity,
-    Rev2Message, Rev2Param, SequenceUpdate, SequencerMessage, SequencerParam,
-    SequencerTransportCommand, VoiceParam,
+    GlobalParam, LayerId, LayerMode, LayerParam, LayerPatch, LayerTarget, LfoParam, LfoSlot,
+    ModDestination, ModMatrixSlot, ModRoute, ModSource, ModulationParam, OscParam, OscSlot,
+    ParamId, PatchName, Rev2Param, TransportCommand, VoiceParam,
 };
 
 use crate::ui::{
     examples::EXAMPLES,
     mirror::Snapshot,
-    nav::{Action, Buffers, Input, Instrument, Loaded, Nav, Playback, ViewId, pages::PAGE_COUNT},
+    nav::{Action, Buffers, Input, Instrument, Loaded, Nav, ViewId, pages::PAGE_COUNT},
+    pattern::{PatternCopy, Playback},
     testing::{UNTOUCHED, WIDTH, pixels},
-    views::{frame::View, status_bar::STATUS_BAR_HEIGHT},
+    views::{frame::View, sequencer::Shown, status_bar::STATUS_BAR_HEIGHT},
     widgets::{COLUMNS, column::Widget},
 };
 
@@ -78,17 +81,9 @@ fn walking_to_an_approved_screen_draws_it() {
             then(then(tab(FX_TAB), &[Input::ValueTurn(0, -8)]), &push(1)),
         ),
         ("parameters-misc", tab(19)),
-        ("sequencer-gated-overview", open(SEQUENCER)),
+        ("sequencer-lanes", open(SEQUENCER)),
         (
-            "sequencer-track-1",
-            then(open(SEQUENCER), &[Input::Turn(1)]),
-        ),
-        (
-            "sequencer-track-3",
-            then(open(SEQUENCER), &[Input::Turn(3), Input::ValueTurn(1, 4)]),
-        ),
-        (
-            "sequencer-polyphonic",
+            "sequencer-notes",
             then(then(open(SEQUENCER), &[Input::ValueTurn(2, 1)]), &push(2)),
         ),
         ("view-menu", menu()),
@@ -98,6 +93,10 @@ fn walking_to_an_approved_screen_draws_it() {
         for input in inputs {
             nav.handle(input);
             give_names(&mut nav);
+            if name == "sequencer-notes" {
+                // The synth takes the pattern that was chosen.
+                nav.sequencer.sync(&pattern_copy(&note_pattern(), 1));
+            }
         }
         let example = EXAMPLES
             .iter()
@@ -132,20 +131,12 @@ fn every_view_and_tab_draws_over_the_whole_screen() {
     }
     for view in [PATCHES, LAYERS, MOD_MATRIX, SEQUENCER] {
         open(&mut nav, view);
-        for _ in 0..=4 {
-            check(&mut nav);
-            nav.handle(Input::Turn(1));
-        }
+        check(&mut nav);
     }
     for tab in 0..PAGE_COUNT {
         assert!(seen.contains(&(ViewId::Parameters as u8, tab)), "tab {tab}");
     }
-    for tab in 0..=4 {
-        assert!(
-            seen.contains(&(ViewId::Sequencer as u8, tab)),
-            "track {tab}"
-        );
-    }
+    assert!(seen.contains(&(ViewId::Sequencer as u8, 0)));
     assert!(seen.contains(&(ViewId::Patches as u8, 0)));
     assert!(seen.contains(&(ViewId::Layers as u8, 0)));
     assert!(seen.contains(&(ViewId::Modulation as u8, 0)));
@@ -158,7 +149,7 @@ fn turning_a_knob_asks_the_synth_to_set_the_parameter() {
     let pitch = LayerPatch::default().osc1.frequency + 3.0;
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(message)] if message == ControlMessage::edit_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), pitch).into()
+        [Action::Control(message)] if message == ControlMessage::edit_param(ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch), pitch)
     ));
 
     // At the end of its range a knob asks for nothing.
@@ -176,9 +167,7 @@ fn spinning_covers_more_and_pushing_turns_finely() {
             nav.handle(input);
         }
         match actions(&mut nav)[..] {
-            [Action::Control(Rev2Message::Control(ControlMessage::SetParam { value, .. }))] => {
-                value
-            }
+            [Action::Control(ControlMessage::SetParam { value, .. })] => value,
             _ => panic!("one parameter should have been set"),
         }
     };
@@ -263,7 +252,7 @@ fn each_column_sets_one_field_of_the_route_under_the_cursor() {
         ModulationParam::Amount(-0.12),
     ]) {
         let expected = parameter.message(LayerTarget::Edit, ModRoute::Free(2));
-        assert!(matches!(action, Action::Control(message) if *message == expected.into()));
+        assert!(matches!(action, Action::Control(message) if *message == expected));
     }
     assert_eq!(sent.len(), 3);
     assert_eq!(routes(&nav).2[2], "LFO 1 > Filter Cutoff -12 % on");
@@ -285,7 +274,7 @@ fn a_fixed_source_cannot_be_changed() {
     nav.handle(Input::ValueTurn(1, 10));
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(message)] if message == ModulationParam::Destination(ModDestination::FilterCutoff).message(LayerTarget::Edit, ModRoute::Dedicated(DedicatedModSource::ModWheel)).into()
+        [Action::Control(message)] if message == ModulationParam::Destination(ModDestination::FilterCutoff).message(LayerTarget::Edit, ModRoute::Dedicated(DedicatedModSource::ModWheel))
     ));
     // The list has scrolled by 3.
     assert_eq!(routes(&nav).2[5], "Mod Wheel > Filter Cutoff 0 % on");
@@ -307,7 +296,7 @@ fn the_first_push_switches_a_route_and_the_last_clears_it() {
     push(&mut nav, 0);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(message)] if message == ControlMessage::SetModulation { target: LayerTarget::Edit, slot: ModRoute::Free(0).slot(), route: ModMatrixSlot { enabled: false, source: ModSource::Lfo1, destination: ModDestination::FilterCutoff, amount: 0.5 }.into() }.into()
+        [Action::Control(message)] if message == ControlMessage::SetModulation { target: LayerTarget::Edit, slot: ModRoute::Free(0).slot(), route: ModMatrixSlot { enabled: false, source: ModSource::Lfo1, destination: ModDestination::FilterCutoff, amount: 0.5 }.into() }
     ));
     assert_eq!(routes(&nav).2[0], "LFO 1 > Filter Cutoff +50 % off");
     // A new amount leaves it off.
@@ -324,7 +313,7 @@ fn the_first_push_switches_a_route_and_the_last_clears_it() {
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(message)] if message == ControlMessage::SetModulation { target: LayerTarget::Edit, slot: 0, route: ModMatrixSlot::default().into() }.into()
+        [Action::Control(message)] if message == ControlMessage::SetModulation { target: LayerTarget::Edit, slot: 0, route: ModMatrixSlot::default().into() }
     ));
     assert_eq!(routes(&nav).2[0], "Off > Off 0 % off");
     // An empty route has nothing to switch on.
@@ -550,22 +539,18 @@ fn the_fourth_encoder_of_the_patches_starts_and_stops_the_sequencer() {
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(Rev2Message::Sequencer(
-            SequencerMessage::SetSequencerTransport {
-                command: SequencerTransportCommand::Start,
-                ..
-            }
-        ))]
+        [Action::Control(ControlMessage::RunSequencer {
+            command: TransportCommand::Start,
+            ..
+        })]
     ));
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(Rev2Message::Sequencer(
-            SequencerMessage::SetSequencerTransport {
-                command: SequencerTransportCommand::Stop,
-                ..
-            }
-        ))]
+        [Action::Control(ControlMessage::RunSequencer {
+            command: TransportCommand::Stop,
+            ..
+        })]
     ));
     // What the synth says wins: it was running already.
     nav.set_playback(Playback {
@@ -575,12 +560,10 @@ fn the_fourth_encoder_of_the_patches_starts_and_stops_the_sequencer() {
     push(&mut nav, 3);
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(Rev2Message::Sequencer(
-            SequencerMessage::SetSequencerTransport {
-                command: SequencerTransportCommand::Stop,
-                ..
-            }
-        ))]
+        [Action::Control(ControlMessage::RunSequencer {
+            command: TransportCommand::Stop,
+            ..
+        })]
     ));
 }
 
@@ -592,9 +575,7 @@ fn the_transport_input_works_in_every_view() {
         nav.handle(Input::Transport);
         assert!(matches!(
             actions(&mut nav)[..],
-            [Action::Control(Rev2Message::Sequencer(
-                SequencerMessage::SetSequencerTransport { .. }
-            ))]
+            [Action::Control(ControlMessage::RunSequencer { .. })]
         ));
     }
 }
@@ -616,7 +597,7 @@ fn names_are_asked_for_until_every_row_has_one() {
 }
 
 #[test]
-fn layer_and_sequence_edits_reach_the_synth() {
+fn layer_edits_and_the_pattern_chosen_reach_the_synth() {
     let mut nav = Nav::new(TWO_LAYERS);
     open(&mut nav, LAYERS);
     nav.handle(Input::ValueTurn(0, 1));
@@ -627,92 +608,63 @@ fn layer_and_sequence_edits_reach_the_synth() {
             Action::Control(mode),
             Action::Control(edit),
         ] if mode == GlobalParam::LayerMode(LayerMode::Stack).into()
-            && edit == ControlMessage::SetEditLayer(LayerId::B.into()).into()
+            && edit == ControlMessage::SetEditLayer(LayerId::B.into())
     ));
 
-    let mut layer = LayerPatch::default();
-    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 0.0);
-    nav.sync(&snapshot(layer));
+    nav.sequencer.sync(&pattern_copy(&note_pattern(), 0));
     open(&mut nav, SEQUENCER);
-    nav.handle(Input::Turn(1));
     nav.handle(Input::ValueTurn(2, 9));
     assert!(matches!(
         actions(&mut nav)[..],
-        [Action::Control(Rev2Message::Sequencer(
-            SequencerMessage::SetSequence {
-                update: SequenceUpdate::GatedStep {
-                    track: 0,
-                    step: 0,
-                    value: GatedStep::Value(9),
-                },
-                ..
-            }
-        ))]
+        [Action::Control(ControlMessage::EditPattern {
+            edit: BankEdit::Select {
+                pattern: 1,
+                now: false,
+            },
+            ..
+        })]
     ));
-}
-
-#[test]
-fn a_long_polyphonic_sequence_leaves_the_gated_tracks_in_range() {
-    let mut nav = Nav::new(TWO_LAYERS);
-    let mut layer = LayerPatch::default();
-    layer.sequence.poly_length = 64;
-    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 1.0);
-    nav.sync(&snapshot(layer.clone()));
-    open(&mut nav, SEQUENCER);
-    nav.handle(Input::ValueTurn(3, 40));
-    nav.handle(Input::ValuePress(2));
-    nav.handle(Input::ValueRelease(2));
-    assert!(matches!(
-        actions(&mut nav)[..],
-        [Action::Control(Rev2Message::Sequencer(
-            SequencerMessage::SetSequencerTransport {
-                command: SequencerTransportCommand::Start,
-                ..
-            }
-        ))]
-    ));
-    assert!(nav.set_playback(Playback {
-        running: true,
-        recording: false,
-        step: Some(63),
-        gated: [None; 4],
-    }));
-
-    // Back to the gated tracks, on the last polyphonic step.
-    nav.handle(Input::ValueTurn(2, -1));
-    nav.handle(Input::Turn(1));
     nav.handle(Input::ValueTurn(2, 1));
-    let mut buffers = Buffers::default();
-    pixels(&nav.frame(&mut buffers));
+    assert!(actions(&mut nav).is_empty(), "there is no other pattern");
 }
 
 #[test]
-fn the_gated_screens_follow_each_track_without_the_transport() {
+fn the_sequencer_shows_the_step_that_plays_and_its_sixteen() {
     let mut nav = Nav::new(TWO_LAYERS);
-    let mut layer = LayerPatch::default();
-    layer.set_param(ParamId::Sequencer(SequencerParam::Type), 0.0);
-    nav.sync(&snapshot(layer));
+    let mut pattern = note_pattern();
+    pattern.rows[0].settings.step_count = 40;
+    pattern.rows[0].note_steps_mut()[37].on = true;
+    nav.sequencer.sync(&pattern_copy(&pattern, 0));
     open(&mut nav, SEQUENCER);
-    // Recording left on from the polyphonic sequencer does not hold them.
-    let sounding = |gated| Playback {
-        running: false,
-        recording: true,
-        step: Some(9),
-        gated,
+    let shown = |nav: &Nav| {
+        let mut buffers = Buffers::default();
+        let View::Sequencer(view) = nav.frame(&mut buffers).view else {
+            panic!("not the sequencer");
+        };
+        let Shown::Notes {
+            notes,
+            length,
+            position,
+        } = view.shown
+        else {
+            panic!("no notes");
+        };
+        (notes[5].len(), length, position)
     };
-    nav.set_playback(sounding([None; 4]));
+    assert_eq!(shown(&nav), (1, 40, 0));
+    nav.handle(Input::ValueTurn(3, 21));
+    assert_eq!(shown(&nav), (0, 24, 5));
 
-    // The overview, then the first two tracks, each moved by its own step.
-    for track in [0, 0, 1] {
-        let stopped = pixels(&nav.frame(&mut Buffers::default()));
-        let mut gated = [None; 4];
-        gated[track] = Some(5);
-        nav.set_playback(sounding(gated));
-        assert_ne!(pixels(&nav.frame(&mut Buffers::default())), stopped);
-        nav.set_playback(sounding([None; 4]));
-        assert_eq!(pixels(&nav.frame(&mut Buffers::default())), stopped);
-        nav.handle(Input::Turn(1));
-    }
+    let mut playback = Playback {
+        running: true,
+        ..Playback::default()
+    };
+    playback.steps[0] = Some(36);
+    nav.set_playback(playback);
+    assert_eq!(shown(&nav), (1, 8, 4));
+    // A shorter pattern takes its place.
+    nav.sequencer.sync(&pattern_copy(&gated_pattern(), 0));
+    pixels(&nav.frame(&mut Buffers::default()));
 }
 
 #[test]
@@ -952,7 +904,7 @@ fn a_synced_lfo_rate_is_a_step_list() {
 
 /// The synth of the approved screens: their values, tracks and notes.
 fn approved_synth() -> Nav {
-    const DUMMY: [(ParamId, f32); 39] = [
+    const DUMMY: [(ParamId, f32); 38] = [
         (ParamId::Lfo(LfoSlot::Lfo1, LfoParam::KeySync), 0.0),
         (ParamId::rev2_osc(OscSlot::Osc2, OscParam::Enabled), 1.0),
         (ParamId::rev2_osc(OscSlot::Osc1, OscParam::NoteReset), 0.0),
@@ -991,23 +943,86 @@ fn approved_synth() -> Nav {
         (ParamId::Effect(EffectParam::Param2), 0.45),
         (ParamId::Layer(LayerParam::Bpm), 120.0),
         (ParamId::Layer(LayerParam::ClockDivide), 6.0),
-        (ParamId::Sequencer(SequencerParam::Type), 0.0),
         (ParamId::Voice(VoiceParam::PitchBendRange), 2.04),
     ];
-    const STEPS: [[u8; 16]; 4] = [
-        [
-            40, 70, 30, 55, 100, 127, 80, 20, 60, 90, 35, 75, 110, 50, 65, 25,
-        ],
-        [
-            24, 24, 48, 24, 36, 24, 60, 24, 24, 48, 24, 36, 72, 24, 48, 36,
-        ],
-        [
-            90, 40, 70, 40, 90, 40, 70, 40, 126, 126, 126, 126, 126, 126, 126, 126,
-        ],
-        [126; 16],
+    let mut layer = LayerPatch::default();
+    for (id, value) in DUMMY {
+        layer.set_param(id, value);
+    }
+
+    let mut nav = Nav::new(TWO_LAYERS);
+    nav.sync(&snapshot(layer));
+    nav.sequencer.sync(&pattern_copy(&gated_pattern(), 0));
+    nav.set_loaded(Loaded {
+        count: 1,
+        program: Some((0, 0)),
+        edited: false,
+    });
+    // The sequencer screens look at the fifth step.
+    nav.sequencer.position = 4;
+    nav
+}
+
+/// `pattern` as number `selected`, from 0, of two.
+fn pattern_copy(pattern: &Pattern, selected: u8) -> PatternCopy {
+    let bank = PatternBank::from_patterns([pattern.clone(), pattern.clone()], selected);
+    let mut copy = PatternCopy::new();
+    copy.copy(Some(&bank));
+    copy
+}
+
+/// The lanes of the sequencer screen.
+fn gated_pattern() -> Pattern {
+    // 127 is a step that is off.
+    const LANES: [(ModDestination, &[u8]); 3] = [
+        (
+            ModDestination::FilterCutoff,
+            &[
+                40, 70, 30, 55, 100, 127, 80, 20, 60, 90, 35, 75, 95, 50, 65, 25,
+            ],
+        ),
+        (
+            ModDestination::Osc1Frequency,
+            &[
+                24, 24, 48, 24, 36, 24, 60, 24, 24, 48, 24, 36, 72, 24, 48, 36,
+            ],
+        ),
+        (
+            ModDestination::FilterResonance,
+            &[90, 40, 70, 40, 90, 40, 70, 40],
+        ),
     ];
-    const DESTINATIONS: [usize; 4] = [10, 1, 11, 0];
-    const NOTES: [&[u8]; 16] = [
+    let mut pattern = Pattern::default();
+    let gate = RowSettings {
+        kind: RowKind::Gate,
+        ..RowSettings::default()
+    };
+    insert(&mut pattern, gate);
+    for (step, value) in pattern.rows[0].note_steps_mut().iter_mut().enumerate() {
+        value.on = step != 5 && step != 11;
+    }
+    for (destination, steps) in LANES {
+        let row = insert(
+            &mut pattern,
+            RowSettings {
+                step_count: steps.len() as u8,
+                ..RowSettings::for_param(ParamSettings {
+                    target: ParamTarget::Destination(destination.into()),
+                    ..ParamSettings::default()
+                })
+            },
+        );
+        for (step, &value) in pattern.rows[row].param_steps_mut().iter_mut().zip(steps) {
+            step.on = value != 127;
+            step.value = Percent::from_percent(value.into());
+        }
+    }
+    pattern
+}
+
+/// The notes of the sequencer screen.
+fn note_pattern() -> Pattern {
+    const NOTES: [&[u8]; 12] = [
         &[54],
         &[61],
         &[],
@@ -1020,44 +1035,32 @@ fn approved_synth() -> Nav {
         &[67, 45],
         &[],
         &[63, 44],
-        &[73, 47],
-        &[55],
-        &[60],
-        &[],
     ];
-
-    let mut layer = LayerPatch::default();
-    for (id, value) in DUMMY {
-        layer.set_param(id, value);
-    }
-    for (n, track) in layer.sequence.gated.tracks.iter_mut().enumerate() {
-        if DESTINATIONS[n] > 0 {
-            let destination = ModDestination::from_index(DESTINATIONS[n]);
-            track.destination = GatedDestination::Modulation(destination);
-        }
-        track.steps = STEPS[n].map(|raw| GatedStep::from_rev2_raw(raw.into()));
-    }
-    for (step, notes) in layer.sequence.poly.steps.iter_mut().zip(NOTES) {
-        for (lane, &note) in step.lanes.iter_mut().zip(notes) {
-            *lane = PolyLaneStep {
-                note: PolyNote::Note(note),
-                velocity: PolyVelocity::Velocity(100),
-            };
+    let mut pattern = Pattern::default();
+    for lane in 0..2 {
+        let settings = RowSettings {
+            step_count: 12,
+            ..RowSettings::for_note(60)
+        };
+        let row = insert(&mut pattern, settings);
+        for (step, notes) in pattern.rows[row].note_steps_mut().iter_mut().zip(NOTES) {
+            if let Some(&note) = notes.get(lane) {
+                step.on = true;
+                step.pitch = note as i8 - 60;
+            }
         }
     }
-    layer.sequence.gated_length = 16;
-    layer.sequence.poly_length = 16;
+    pattern
+}
 
-    let mut nav = Nav::new(TWO_LAYERS);
-    nav.sync(&snapshot(layer));
-    nav.set_loaded(Loaded {
-        count: 1,
-        program: Some((0, 0)),
-        edited: false,
+/// Adds a row after the others, and returns its number.
+fn insert(pattern: &mut Pattern, settings: RowSettings) -> usize {
+    let row = pattern.rows.len();
+    pattern.apply(PatternEdit::InsertRow {
+        row: row as u8,
+        settings,
     });
-    // The approved sequencer screens edit the fifth step.
-    nav.sequencer.position = 4;
-    nav
+    row
 }
 
 /// A Micro 6 on the mod matrix, playing `layer`.
@@ -1093,6 +1096,7 @@ fn push(nav: &mut Nav, column: usize) {
 fn snapshot(layer: LayerPatch) -> Snapshot {
     Snapshot {
         layer,
+        pattern: PatternCopy::new(),
         mode: LayerMode::Normal,
         split_point: 60,
         edit_layer: LayerId::A,
@@ -1198,9 +1202,7 @@ fn shift_and_a_control_click_edit_the_other_layer() {
         nav.next_action()
     };
     let edits = |action: Option<Action>| match action {
-        Some(Action::Control(Rev2Message::Control(ControlMessage::SetEditLayer(layer)))) => {
-            LayerId::try_from(layer).ok()
-        }
+        Some(Action::Control(ControlMessage::SetEditLayer(layer))) => LayerId::try_from(layer).ok(),
         _ => None,
     };
 

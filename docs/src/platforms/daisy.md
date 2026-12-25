@@ -271,12 +271,12 @@ Measured in December 2026:
 
 | | Room | `micro-1` | `micro-3` | `micro-4` | `micro-6` |
 | --- | --: | --: | --: | --: | --: |
-| Firmware image | 480 KiB | 320 KiB | 357 KiB | 344 KiB | 364 KiB |
-| ITCM code | 64 KiB | 47 KiB | 51 KiB | 56 KiB | 49 KiB |
-| DTCM variables | 128 KiB | 66 KiB | 68 KiB | 76 KiB | 78 KiB |
-| DTCM left for the stack | | 62 KiB | 60 KiB | 52 KiB | 50 KiB |
+| Firmware image | 480 KiB | 325 KiB | 361 KiB | 346 KiB | 367 KiB |
+| ITCM code | 64 KiB | 47 KiB | 51 KiB | 57 KiB | 50 KiB |
+| DTCM variables | 128 KiB | 67 KiB | 69 KiB | 78 KiB | 80 KiB |
+| DTCM left for the stack | | 61 KiB | 59 KiB | 50 KiB | 48 KiB |
 | D2 transfer buffers | 32 KiB | 14 KiB | 14 KiB | 14 KiB | 14 KiB |
-| D2 code | 256 KiB | 96 KiB | 96 KiB | 96 KiB | 96 KiB |
+| D2 code | 256 KiB | 116 KiB | 116 KiB | 116 KiB | 116 KiB |
 | SDRAM delay buffers | 64 MiB | 375 KiB | 250 KiB | 375 KiB | 375 KiB |
 
 The stack is the tightest. On Micro 4 and Micro 6, less than a quarter of it is
@@ -306,6 +306,10 @@ DEFMT_LOG=debug make my-debug FEATURES_my-debug=fast-math,wide-2,voice-block-2,v
 The firmware then logs parameter changes (`PARAM:`), full queues and audio
 overruns. It writes a `PERF` warning when the audio work takes 85 % or more of
 the time it has. Normal builds log very little.
+
+Add `test-pattern` to check that the largest patterns fit and play. The
+firmware then plays a pattern of six rows by 64 steps on both layers from SDRAM,
+changes the program every ten seconds, and logs how much stack was used.
 
 The board's LED flashes three times at full brightness after an audio overrun.
 The audio then fades out, restarts by itself and fades back in.

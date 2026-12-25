@@ -10,15 +10,20 @@ use core::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+use synth_core::sequencer::PatternBank;
 use synth_prophet::rev2::{
     ControlMessage, FilterParam, LayerId, LayerMode, LayerPatch, MIDI_CC_FILTER_CUTOFF,
-    MIDI_CC_FILTER_RESONANCE, ParamId, Rev2Message, midi_filter_cutoff_hz,
+    MIDI_CC_FILTER_RESONANCE, ParamId, changes_program, is_layer_setup, midi_filter_cutoff_hz,
 };
+
+use crate::ui::pattern::PatternCopy;
 
 /// What the screen shows of the program.
 pub struct Snapshot {
     /// The layer the encoders edit.
     pub layer: LayerPatch,
+    /// The selected pattern of that layer.
+    pub pattern: PatternCopy,
     pub mode: LayerMode,
     pub split_point: u8,
     pub edit_layer: LayerId,
@@ -95,32 +100,28 @@ impl Default for Feed {
 
 impl Feed {
     /// Takes note of a command on its way to the engine.
-    pub fn observe(&mut self, command: impl Into<Rev2Message>) {
+    pub fn observe(&mut self, command: impl Into<ControlMessage>) {
         let command = command.into();
         match command {
-            Rev2Message::Control(ControlMessage::SetParam { param, .. }) => {
-                match ParamId::from_index(param) {
-                    Some(ParamId::Filter(FilterParam::Cutoff)) => self.cutoff = None,
-                    Some(ParamId::Filter(FilterParam::Resonance)) => self.resonance = None,
-                    _ => {}
+            ControlMessage::SetParam { param, .. } => match ParamId::from_index(param) {
+                Some(ParamId::Filter(FilterParam::Cutoff)) => self.cutoff = None,
+                Some(ParamId::Filter(FilterParam::Resonance)) => self.resonance = None,
+                _ => {}
+            },
+            ControlMessage::ControlChange { controller, value } => match controller {
+                MIDI_CC_FILTER_CUTOFF => {
+                    self.cutoff = Some(midi_filter_cutoff_hz(value));
+                    self.dirty = true;
                 }
-            }
-            Rev2Message::Control(ControlMessage::ControlChange { controller, value }) => {
-                match controller {
-                    MIDI_CC_FILTER_CUTOFF => {
-                        self.cutoff = Some(midi_filter_cutoff_hz(value));
-                        self.dirty = true;
-                    }
-                    MIDI_CC_FILTER_RESONANCE => {
-                        self.resonance = Some(value.clamp(0.0, 1.0));
-                        self.dirty = true;
-                    }
-                    _ => {}
+                MIDI_CC_FILTER_RESONANCE => {
+                    self.resonance = Some(value.clamp(0.0, 1.0));
+                    self.dirty = true;
                 }
-            }
+                _ => {}
+            },
             _ => {}
         }
-        self.dirty |= command.changes_program() || command.is_layer_setup();
+        self.dirty |= changes_program(&command) || is_layer_setup(&command);
     }
 
     /// A new program is playing.
@@ -130,17 +131,13 @@ impl Feed {
         self.dirty = true;
     }
 
-    /// The engine changed the program itself, as recording does.
-    pub fn changed(&mut self) {
-        self.dirty = true;
-    }
-
     /// Copies the edit layer into `mirror`, if something changed and the screen
     /// has read the last copy.
     pub fn publish(
         &mut self,
         mirror: &PatchMirror,
         layer: &LayerPatch,
+        patterns: Option<&PatternBank>,
         mode: LayerMode,
         split_point: u8,
         edit_layer: LayerId,
@@ -152,11 +149,13 @@ impl Feed {
         self.dirty = !mirror.write(|slot| {
             let snapshot = slot.get_or_insert_with(|| Snapshot {
                 layer: LayerPatch::default(),
+                pattern: PatternCopy::new(),
                 mode,
                 split_point,
                 edit_layer,
             });
             snapshot.layer.clone_from(layer);
+            snapshot.pattern.copy(patterns);
             snapshot.mode = mode;
             snapshot.split_point = split_point;
             snapshot.edit_layer = edit_layer;
@@ -187,7 +186,7 @@ mod tests {
 
         publish(&mut feed, &mirror, &layer);
         layer.filter.resonance = 0.5;
-        feed.changed();
+        feed.program_changed();
         // The first copy has not been read: the new one waits.
         publish(&mut feed, &mirror, &layer);
         assert_eq!(
@@ -222,7 +221,7 @@ mod tests {
     }
 
     fn publish(feed: &mut Feed, mirror: &PatchMirror, layer: &LayerPatch) {
-        feed.publish(mirror, layer, LayerMode::Normal, 60, LayerId::A);
+        feed.publish(mirror, layer, None, LayerMode::Normal, 60, LayerId::A);
     }
 
     fn resonance_read(mirror: &PatchMirror) -> Option<f32> {

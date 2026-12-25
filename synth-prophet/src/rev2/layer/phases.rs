@@ -4,6 +4,7 @@
 
 use synth_core::{
     dsp::parameter_smoother::ParameterSmoother,
+    sequencer::RowValues,
     voice::{RegionFrame, VoiceRegion, WarmBlocks},
 };
 
@@ -19,7 +20,7 @@ use crate::rev2::{
 #[derive(Clone, Copy)]
 pub(crate) struct LayerVoices<'a, const PACKS: usize> {
     pub region: VoiceRegion,
-    pub performance: PerformanceModulation,
+    pub performance: PerformanceModulation<'static>,
     pub modulation: &'a PatchModulation,
     pub warm: WarmBlocks<'a, PACKS>,
 }
@@ -32,8 +33,13 @@ pub(crate) struct EffectsSection<'a> {
 }
 
 impl<const PACKS: usize> LayerEngine<PACKS> {
-    pub(crate) const fn performance(&self) -> PerformanceModulation {
-        self.performance
+    /// The values of the pattern's rows, if they changed since the last call.
+    pub(crate) fn take_changed_row_values(&mut self) -> Option<&RowValues> {
+        self.pattern.take_changed_values()
+    }
+
+    pub(crate) const fn row_values(&self) -> &RowValues {
+        self.pattern.values()
     }
 
     /// The layer's voice and effect halves, which render side by side.

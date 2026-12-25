@@ -89,7 +89,7 @@ fn write_program(output_dir: &Path, program: &rev2::ProgramData) -> Result<PathB
     let name = rev2_program_filename(
         program.bank,
         program.program,
-        program.patch.layer_a.name.as_str(),
+        program.stored.layer_a.name.as_str(),
     )
     .ok_or_else(|| {
         format!(
@@ -98,8 +98,9 @@ fn write_program(output_dir: &Path, program: &rev2::ProgramData) -> Result<PathB
         )
     })?;
     let path = output_dir.join(format!("{name}.json"));
-    let json = serde_json::to_string_pretty(&PatchFile::from(&program.patch))
-        .map_err(|error| format!("failed to serialize {}: {error}", path.display()))?;
+    let json =
+        serde_json::to_string_pretty(&PatchFile::from(&program.stored.clone().into_program()))
+            .map_err(|error| format!("failed to serialize {}: {error}", path.display()))?;
     fs::write(&path, json)
         .map_err(|error| format!("failed to write {}: {error}", path.display()))?;
     Ok(path)

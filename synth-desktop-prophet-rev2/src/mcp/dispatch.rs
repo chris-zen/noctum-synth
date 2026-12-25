@@ -8,10 +8,13 @@ use std::collections::BTreeSet;
 
 use serde_json::{Map, Value, json};
 
-use synth_core::dsp::{FilterOversampling, FilterType};
+use synth_core::{
+    dsp::{FilterOversampling, FilterType},
+    sequencer::PatternBank,
+};
 use synth_prophet::rev2::{
-    LayerId, LayerMode, LayerPatch, LayerTarget, ModDestination, ModRoute, ModSource, Patch,
-    PatchName, ReverbAlgorithm, SequenceClear,
+    LayerId, LayerMode, LayerPatch, LayerTarget, ModDestination, ModRoute, ModSource, PatchName,
+    Program, ReverbAlgorithm,
 };
 
 use synth_desktop_core::mcp::notes::note_name;
@@ -25,7 +28,7 @@ use crate::{
         },
         buffers::{Buffer, Buffers},
         params::{display_value, layer_params, modulation_routes, route_name},
-        sequence::{SequenceEdit, sequence_json, sequence_updates},
+        sequence::{SequenceEdit, sequence_json},
     },
     patch_store::{PatchManager, is_factory_patch_name, patch_filename},
     render_threads::RenderThreads,
@@ -42,7 +45,7 @@ const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 
 /// App state an operation may read or change.
 pub struct McpContext<'a> {
-    pub patch: &'a mut Patch,
+    pub patch: &'a mut Program,
     pub edit_layer: &'a mut LayerId,
     pub patch_mgr: &'a mut PatchManager,
     pub engine: &'a SynthEngineControl,
@@ -55,7 +58,7 @@ pub struct McpContext<'a> {
     /// Threads offline renders use.
     pub render_threads: RenderThreads,
     pub allow_overwrite: bool,
-    /// Patch files written over MCP this session; they may be saved again freely.
+    /// Program files written over MCP this session; they may be saved again freely.
     pub created_patches: &'a mut BTreeSet<String>,
     /// Working copies the AI edits without the live synth hearing them.
     pub buffers: &'a mut Buffers,
@@ -98,7 +101,7 @@ pub fn handle(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String> {
             amount,
         } => set_modulation(ctx, layer, route, source, destination, amount),
         McpOp::GetSequence { layer } => get_sequence(ctx, layer),
-        McpOp::EditSequence { layer, edit } => edit_sequence(ctx, layer, &edit),
+        McpOp::EditSequence { layer, edit } => edit_sequence(ctx, layer, &edit)?,
         McpOp::Transport { layer, command } => transport(ctx, layer, command),
         McpOp::NoteOn { note, velocity } => {
             ctx.engine.note_on(note, velocity);
@@ -218,7 +221,7 @@ fn set_layer_setup(ctx: &mut McpContext<'_>, setup: &LayerSetup) -> Result<Value
 fn init_patch(ctx: &mut McpContext<'_>, layer: Option<LayerChoice>) -> Value {
     match layer {
         None => {
-            *ctx.patch = Patch::default();
+            *ctx.patch = Program::default();
             *ctx.edit_layer = LayerId::A;
             if let Some(engine) = ctx.engine() {
                 engine.load_program_respecting_mute(ctx.patch, ctx.muted);
@@ -231,6 +234,7 @@ fn init_patch(ctx: &mut McpContext<'_>, layer: Option<LayerChoice>) -> Value {
                 name,
                 ..LayerPatch::default()
             };
+            *ctx.patch.patterns.layer_mut(layer) = PatternBank::default();
             if let Some(engine) = ctx.engine() {
                 engine.reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
             }
@@ -265,10 +269,7 @@ fn list_patches(ctx: &mut McpContext<'_>, filter: Option<&str>) -> Value {
 fn load_patch(ctx: &mut McpContext<'_>, name: &str) -> Result<Value, String> {
     ctx.patch_mgr.refresh();
     let file_name = resolve_patch_name(ctx.patch_mgr, name)?;
-    let loaded = ctx
-        .patch_mgr
-        .load_patch(&file_name)
-        .ok_or_else(|| format!("Patch {file_name:?} could not be read"))?;
+    let loaded = ctx.patch_mgr.load_patch(&file_name)?;
     *ctx.patch = loaded;
     *ctx.edit_layer = LayerId::A;
     ctx.engine
@@ -280,7 +281,7 @@ fn load_patch(ctx: &mut McpContext<'_>, name: &str) -> Result<Value, String> {
 /// The patch stays unsaved, under whatever name was loaded before.
 fn apply_patch(
     ctx: &mut McpContext<'_>,
-    patch: Patch,
+    patch: Program,
     edit_layer: LayerId,
     filter_type: FilterType,
 ) -> Value {
@@ -301,7 +302,7 @@ fn new_patch(
 ) -> Result<Value, String> {
     let target = save_target(ctx, name, false)?;
     if !from_current {
-        *ctx.patch = Patch::default();
+        *ctx.patch = Program::default();
         *ctx.edit_layer = LayerId::A;
         ctx.engine
             .load_program_respecting_mute(ctx.patch, ctx.muted);
@@ -416,40 +417,29 @@ fn set_modulation(
 fn get_sequence(ctx: &McpContext<'_>, layer: LayerChoice) -> Value {
     let layer = layer.resolve(*ctx.edit_layer);
     let patch_layer = ctx.patch.layer(layer);
-    let mut view = sequence_json(&patch_layer.sequence);
+    let bank = ctx.patch.patterns.layer(layer);
+    let mut view = sequence_json(bank, patch_layer.clock_divide);
     view["layer"] = json!(layer_label(layer));
     view["tempo"] = tempo_json(patch_layer);
     view
 }
 
-fn edit_sequence(ctx: &mut McpContext<'_>, layer: LayerChoice, edit: &SequenceEdit) -> Value {
+fn edit_sequence(
+    ctx: &mut McpContext<'_>,
+    layer: LayerChoice,
+    edit: &SequenceEdit,
+) -> Result<Value, String> {
     let layer = layer.resolve(*ctx.edit_layer);
-    let target = LayerTarget::Explicit(layer.into());
-    match edit {
-        SequenceEdit::ClearPoly | SequenceEdit::ClearGated => {
-            let section = if matches!(edit, SequenceEdit::ClearPoly) {
-                SequenceClear::Polyphonic
-            } else {
-                SequenceClear::Gated
-            };
-            let cleared = edit.apply(&ctx.patch.layer(layer).sequence);
-            ctx.patch.layer_mut(layer).sequence = cleared;
-            if let Some(engine) = ctx.engine() {
-                engine.clear_sequence(target, section);
-            }
-        }
-        _ => {
-            let current = ctx.patch.layer(layer).sequence;
-            let next = edit.apply(&current);
-            for update in sequence_updates(&current, &next) {
-                ctx.patch.layer_mut(layer).sequence.apply(update);
-                if let Some(engine) = ctx.engine() {
-                    engine.set_sequence(target, update);
-                }
-            }
-        }
+    let division = ctx.patch.layer(layer).clock_divide;
+    let mut next = ctx.patch.patterns.layer(layer).clone();
+    edit.apply(&mut next, division)?;
+    let current = std::mem::replace(ctx.patch.patterns.layer_mut(layer), next);
+    if let Some(engine) = ctx.engine()
+        && !engine.change_patterns(layer, &current, ctx.patch.patterns.layer(layer))
+    {
+        engine.reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
     }
-    get_sequence(ctx, LayerChoice::from(layer))
+    Ok(get_sequence(ctx, LayerChoice::from(layer)))
 }
 
 fn transport(ctx: &McpContext<'_>, layer: Option<LayerChoice>, command: TransportCommand) -> Value {
@@ -480,10 +470,7 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
         PatchSource::Named(name) => {
             ctx.patch_mgr.refresh();
             let file_name = resolve_patch_name(ctx.patch_mgr, &name)?;
-            let patch = ctx
-                .patch_mgr
-                .load_patch(&file_name)
-                .ok_or_else(|| format!("Patch {file_name:?} could not be read"))?;
+            let patch = ctx.patch_mgr.load_patch(&file_name)?;
             (patch, file_name)
         }
     };
@@ -506,12 +493,11 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
     })
 }
 
-/// Empties both sequencers and turns the arpeggiators off: what is left is the tone.
-fn strip_to_tone(patch: &mut Patch) {
+/// Empties the patterns and turns the arpeggiators off: what is left is the tone.
+fn strip_to_tone(patch: &mut Program) {
     for layer in [LayerId::A, LayerId::B] {
-        let patch_layer = patch.layer_mut(layer);
-        patch_layer.sequence = Default::default();
-        patch_layer.arp.enabled = false;
+        patch.layer_mut(layer).arp.enabled = false;
+        patch.patterns.layer_mut(layer).clear();
     }
 }
 
@@ -522,14 +508,11 @@ fn new_buffer(
 ) -> Result<Value, String> {
     let (mut patch, edit_layer, name) = match from {
         BufferFrom::Current => (ctx.patch.clone(), *ctx.edit_layer, current_name(ctx)),
-        BufferFrom::Init => (Patch::default(), LayerId::A, "init".to_owned()),
+        BufferFrom::Init => (Program::default(), LayerId::A, "init".to_owned()),
         BufferFrom::Named(name) => {
             ctx.patch_mgr.refresh();
             let file_name = resolve_patch_name(ctx.patch_mgr, &name)?;
-            let patch = ctx
-                .patch_mgr
-                .load_patch(&file_name)
-                .ok_or_else(|| format!("Patch {file_name:?} could not be read"))?;
+            let patch = ctx.patch_mgr.load_patch(&file_name)?;
             (patch, LayerId::A, file_name)
         }
     };
@@ -773,7 +756,7 @@ mod tests {
     use synth_core::dsp::{FilterOversampling, FilterType};
     use synth_prophet::rev2::{
         ArpParam, FilterParam, LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId,
-        Patch, PolyNote,
+        Program,
     };
 
     use crate::{
@@ -874,10 +857,7 @@ mod tests {
             layer: LayerChoice::Edit,
             edit: SequenceEdit::Poly(Box::new(poly)),
         });
-        assert_eq!(
-            fixture.patch.layer_a.sequence.poly.steps[0].lanes[0].note,
-            PolyNote::Note(52)
-        );
+        assert_eq!(reply["polyphonic"]["steps"][0]["notes"][0]["note"], 52);
         assert_eq!(reply["polyphonic"]["length"], 1);
         assert!(fixture.drain_commands() >= 1);
 
@@ -885,7 +865,7 @@ mod tests {
             layer: LayerChoice::Edit,
             edit: SequenceEdit::ClearPoly,
         });
-        assert!(fixture.patch.layer_a.sequence.poly.steps[0].is_reset());
+        assert!(!fixture.patch.patterns.layer_a.has_rows());
     }
 
     #[test]
@@ -911,7 +891,7 @@ mod tests {
         assert!(dir.path().join("U10-Tone.json").exists());
         assert_eq!(fixture.patch.layer_a.filter.cutoff, 777.0);
         assert!(!fixture.patch.layer_a.arp.enabled);
-        assert!(fixture.patch.layer_a.sequence.poly.steps[0].is_reset());
+        assert!(!fixture.patch.patterns.layer_a.has_rows());
     }
 
     fn buffer_id(reply: &serde_json::Value) -> String {
@@ -1002,12 +982,12 @@ mod tests {
         assert!(fixture.patch_mgr.is_ai_created("U10-Tone"));
         // The live program keeps its sequence, arpeggiator and loaded name.
         assert!(fixture.patch.layer_a.arp.enabled);
-        assert!(!fixture.patch.layer_a.sequence.poly.steps[0].is_reset());
+        assert!(fixture.patch.patterns.layer_a.has_rows());
         assert_eq!(fixture.patch_mgr.loaded_name, "");
         // The preset on disk has none of them.
         let stored = fixture.patch_mgr.load_patch("U10-Tone").unwrap();
         assert!(!stored.layer_a.arp.enabled);
-        assert!(stored.layer_a.sequence.poly.steps[0].is_reset());
+        assert!(!stored.patterns.layer_a.has_rows());
         assert_eq!(stored.layer_a.filter.cutoff, 777.0);
     }
 
@@ -1148,7 +1128,7 @@ mod tests {
     }
 
     struct Fixture {
-        patch: Patch,
+        patch: Program,
         edit_layer: LayerId,
         patch_mgr: PatchManager,
         audio: SynthEngineAudio,
@@ -1168,7 +1148,7 @@ mod tests {
         fn with_patch_dir(dir: &std::path::Path) -> Self {
             let (audio, bridge) = create_synth_engine_bridge(8);
             Self {
-                patch: Patch::default(),
+                patch: Program::default(),
                 edit_layer: LayerId::A,
                 patch_mgr: PatchManager {
                     save_name: String::new(),
@@ -1178,6 +1158,7 @@ mod tests {
                     config_dir: dir.to_path_buf(),
                     patches_dir: dir.to_path_buf(),
                     ai_created: Default::default(),
+                    load_error: None,
                 },
                 audio,
                 control: bridge.control,

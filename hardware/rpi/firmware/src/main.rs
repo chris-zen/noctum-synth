@@ -16,7 +16,7 @@ use noctum::{
 		self,
 		display::{Companion, Links},
 	},
-	programs::Programs,
+	programs::{PROGRAM_STACK_BYTES, Programs},
 	realtime,
 	settings::{
 		Mini,
@@ -27,14 +27,15 @@ use noctum::{
 use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK};
 use synth_parallel::{ParallelEngine, PoolConfig};
 use synth_prophet::rev2::{
-	GlobalParam, LayerId, LayerMode, LayerTarget, Patch, Rev2Message, SequencerFeedback,
-	SequencerMessage, SynthEngineWithMemory, master_volume_from_step,
+	ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Patch, Program, ProgramPatterns,
+	SynthEngineWithMemory, master_volume_from_step,
 };
 use synth_prophet_rev2_panel::{
 	Host, Panel, PatchMirror, UiStatus,
 	ui::{
 		mirror::Feed,
-		nav::{Input, Instrument, Playback},
+		nav::{Input, Instrument},
+		pattern::Playback,
 		settings::{PageSpec, SettingChange},
 	},
 };
@@ -55,22 +56,44 @@ const ENGINE_STACK_BYTES: usize = 16 * 1024 * 1024;
 const RPI_VOICE_PACKS: usize = VOICE_PACKS;
 const RPI_LAYERS: usize = 2;
 
+type Engine = SynthEngineWithMemory<Box<[f32]>, RPI_VOICE_PACKS, RPI_LAYERS, Box<ProgramPatterns>>;
+
 pub(crate) enum AudioCommand {
-	Control(Rev2Message),
+	Control(ControlMessage),
 	/// A patch from outside, as a MIDI edit buffer or the init patch: it is
 	/// not a stored program.
-	Patch(Box<Patch>),
+	Patch(Loaded),
 	/// A stored program: it plays and is the one the screen marks.
 	Program {
 		bank: u8,
 		program: u8,
-		patch: Box<Patch>,
+		contents: Loaded,
 	},
 	/// Store the patch that plays as this program.
 	Save {
 		bank: u8,
 		program: u8,
 	},
+}
+
+/// A program on its way to the audio thread, made elsewhere: copying patterns
+/// takes that thread too long.
+pub(crate) struct Loaded {
+	patch: Box<Patch>,
+	patterns: Box<ProgramPatterns>,
+	/// For [`Programs::play`].
+	copy: Box<ProgramPatterns>,
+}
+
+impl From<Program> for Loaded {
+	fn from(program: Program) -> Self {
+		let Program { patch, patterns } = program;
+		Self {
+			patch: Box::new(patch),
+			copy: Box::new(patterns.clone()),
+			patterns: Box::new(patterns),
+		}
+	}
 }
 
 pub(crate) static RUNNING: AtomicBool = AtomicBool::new(true);
@@ -156,6 +179,7 @@ fn main() {
 	let midi_programs = programs.clone();
 	thread::Builder::new()
 		.name("noctum-midi".into())
+		.stack_size(PROGRAM_STACK_BYTES)
 		.spawn(move || {
 			if let Err(err) =
 				midi::run_midi_loop(midi_device.as_deref(), midi_tx, remote, &midi_programs)
@@ -265,7 +289,7 @@ impl PanelHost {
 }
 
 impl Host for PanelHost {
-	fn control(&mut self, command: Rev2Message) -> bool {
+	fn control(&mut self, command: ControlMessage) -> bool {
 		let accepted = self
 			.controls
 			.try_send(AudioCommand::Control(command))
@@ -278,11 +302,11 @@ impl Host for PanelHost {
 
 	fn load_program(&mut self, bank: u8, program: u8) -> bool {
 		match self.programs.load(bank, program) {
-			Ok(patch) => self.send(
+			Ok(contents) => self.send(
 				AudioCommand::Program {
 					bank,
 					program,
-					patch: Box::new(patch),
+					contents: contents.into(),
 				},
 				"program load",
 			),
@@ -303,7 +327,7 @@ impl Host for PanelHost {
 
 	fn init_patch(&mut self) -> bool {
 		self.send(
-			AudioCommand::Patch(Box::new(Patch::default())),
+			AudioCommand::Patch(Program::from(Patch::default()).into()),
 			"init patch",
 		)
 	}
@@ -440,7 +464,7 @@ fn run_audio_loop(
 ) -> Result<(), String> {
 	let rate = SAMPLE_RATE;
 	let effects_memory = vec![0.0f32; rate as usize * 4].into_boxed_slice();
-	let engine = SynthEngineWithMemory::<_, RPI_VOICE_PACKS, RPI_LAYERS>::new_with_effects_memory(
+	let engine = Engine::new_with_effects_memory(
 		rate as f32,
 		effects_memory,
 	)
@@ -460,8 +484,6 @@ fn run_audio_loop(
 	let mut next_open = Instant::now();
 	let mut warned_for: Option<AudioOutput> = None;
 	let mut feed = Feed::default();
-	// The step each layer's recording writes next, if it is recording.
-	let mut recording = [None; 2];
 	let mut meter = vec![(0.0f32, 0.0f32); period_frames as usize];
 	let budget_ns = (period_frames as u64 * 1_000_000_000 / rate as u64) as u32;
 
@@ -469,7 +491,13 @@ fn run_audio_loop(
 	engine.handle_control(GlobalParam::MasterVolume(UI.master_volume()));
 
 	if let Some(restored) = programs.restore() {
-		engine.apply_patch_owned(restored.patch);
+		let Loaded {
+			patch,
+			patterns,
+			copy,
+		} = restored.contents.into();
+		engine.apply_patch_with_patterns(*patch, patterns);
+		programs.play(copy);
 		feed.program_changed();
 		match restored.program {
 			Some((bank, program)) => {
@@ -493,16 +521,21 @@ fn run_audio_loop(
 				AudioCommand::Control(control) => {
 					feed.observe(control);
 					unkept |= UI.observe(control);
+					if let ControlMessage::EditPattern { target, edit } = control
+						&& let Some(layer) = LayerId::from_target(target, engine.edit_layer())
+					{
+						programs.edit(layer, edit);
+					}
 					// Stack and Split keep the music on either layer: as on the
 					// desktop, the transport reaches both.
-					if let Rev2Message::Sequencer(SequencerMessage::SetSequencerTransport {
+					if let ControlMessage::RunSequencer {
 						target: LayerTarget::Edit,
 						command,
-					}) = control
+					} = control
 						&& engine.patch().mode != LayerMode::Normal
 					{
 						for layer in [LayerId::A, LayerId::B] {
-							engine.handle_control(SequencerMessage::SetSequencerTransport {
+							engine.handle_control(ControlMessage::RunSequencer {
 								target: LayerTarget::Explicit(layer.into()),
 								command,
 							});
@@ -511,8 +544,8 @@ fn run_audio_loop(
 						engine.handle_control(control);
 					}
 				}
-				AudioCommand::Patch(patch) => {
-					engine.change_program(*patch);
+				AudioCommand::Patch(contents) => {
+					change_program(&mut engine, &programs, contents);
 					feed.program_changed();
 					// It came from MIDI, not from a stored program.
 					UI.clear_program();
@@ -521,16 +554,16 @@ fn run_audio_loop(
 				AudioCommand::Program {
 					bank,
 					program,
-					patch,
+					contents,
 				} => {
-					engine.change_program(*patch);
+					change_program(&mut engine, &programs, contents);
 					feed.program_changed();
 					UI.set_program(bank, program);
 					unkept = true;
 				}
 				AudioCommand::Save { bank, program } => {
 					// What plays now becomes that program, as stored.
-					if programs.save(bank, program, engine.patch().clone(), true) {
+					if programs.save_playing(bank, program, engine.patch().clone()) {
 						UI.set_program(bank, program);
 						unkept = true;
 					}
@@ -550,13 +583,10 @@ fn run_audio_loop(
 			kept_at = Instant::now();
 		}
 		engine.process_interleaved(&mut float_buf, CHANNELS as usize);
-		report_to_panel(
-			&mut engine,
-			&mut feed,
-			&mut recording,
-			&float_buf,
-			&mut meter,
-		);
+		while let Some(patterns) = engine.take_used_patterns() {
+			programs.discard(patterns);
+		}
+		report_to_panel(&engine, &mut feed, &float_buf, &mut meter);
 		UI.add_load(
 			work_started.elapsed().as_nanos().min(u32::MAX.into()) as u32,
 			budget_ns,
@@ -652,31 +682,19 @@ fn run_audio_loop(
 	Ok(())
 }
 
-/// Tells the front panel what the engine just did: voices, level, the
-/// sequencer's place and the edit layer's program.
-fn report_to_panel<Memory: AsRef<[f32]> + AsMut<[f32]>>(
-	engine: &mut SynthEngineWithMemory<Memory, RPI_VOICE_PACKS, RPI_LAYERS>,
-	feed: &mut Feed,
-	recording: &mut [Option<u8>; 2],
-	output: &[f32],
-	meter: &mut [(f32, f32)],
-) {
-	while let Some(feedback) = engine.pop_sequencer_feedback() {
-		match feedback {
-			SequencerFeedback::RecordStatus {
-				layer,
-				recording: active,
-				cursor,
-			} => recording[usize::from(layer == LayerId::B)] = active.then_some(cursor),
-			SequencerFeedback::StepChanged { .. } => {
-				feed.changed();
-				// Recorded notes are part of the program.
-				UI.mark_edited();
-			}
-			SequencerFeedback::RecordOverflow { .. } => {}
-		}
-	}
+fn change_program(engine: &mut Engine, programs: &Programs, contents: Loaded) {
+	let Loaded {
+		patch,
+		patterns,
+		copy,
+	} = contents;
+	engine.change_program_with_patterns(*patch, patterns);
+	programs.play(copy);
+}
 
+/// Tells the front panel what the engine just did: voices, level, the
+/// pattern's place and the edit layer's program.
+fn report_to_panel(engine: &Engine, feed: &mut Feed, output: &[f32], meter: &mut [(f32, f32)]) {
 	UI.set_voices(engine.active_voice_count());
 	UI.set_voice_mask(engine.active_voice_mask());
 	for (frame, pair) in output.chunks_exact(CHANNELS as usize).zip(meter.iter_mut()) {
@@ -685,17 +703,17 @@ fn report_to_panel<Memory: AsRef<[f32]> + AsMut<[f32]>>(
 	UI.add_output(meter);
 
 	let edit = engine.edit_layer();
-	let cursor = recording[usize::from(edit == LayerId::B)];
-	UI.set_playback(Playback {
-		running: engine.sequencer_running(edit),
-		recording: cursor.is_some(),
-		step: cursor.or_else(|| engine.sequencer_active_step(edit)),
-		gated: engine.gated_active_steps(edit),
-	});
+	let patterns = engine.patterns().map(|patterns| patterns.layer(edit));
+	UI.set_playback(Playback::new(
+		engine.sequencer_running(edit),
+		patterns,
+		engine.pattern_position(edit),
+	));
 	let patch = engine.patch();
 	feed.publish(
 		&MIRROR,
 		patch.layer(edit),
+		patterns,
 		patch.mode,
 		patch.split_point,
 		edit,
@@ -875,17 +893,17 @@ mod tests {
 		thread::Builder::new()
 			.stack_size(ENGINE_STACK_BYTES)
 			.spawn(|| {
-				let mut engine = SynthEngineWithMemory::<_, RPI_VOICE_PACKS, RPI_LAYERS>::new_with_effects_memory(
+				let mut engine = Engine::new_with_effects_memory(
 					SAMPLE_RATE as f32,
 					vec![0.0f32; SAMPLE_RATE as usize * 4].into_boxed_slice(),
 				)
 				.unwrap();
-				let (mut feed, mut recording) = (Feed::default(), [None; 2]);
+				let mut feed = Feed::default();
 				let mut output = vec![0.0f32; 128 * CHANNELS as usize];
 				let mut meter = vec![(0.0, 0.0); 128];
 
 				engine.process_interleaved(&mut output, CHANNELS as usize);
-				report_to_panel(&mut engine, &mut feed, &mut recording, &output, &mut meter);
+				report_to_panel(&engine, &mut feed, &output, &mut meter);
 
 				let mut layer_seen = false;
 				assert!(MIRROR.read(|_| layer_seen = true), "no program was published");

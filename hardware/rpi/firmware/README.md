@@ -94,8 +94,8 @@ Two binaries check the hardware without the synth:
 - `encoder-test` (`src/bin/encoder-test/`) prints the encoder lines at rest and
   every turn and press.
 
-The unit tests (`cargo test`) need `libasound` installed, because the package
-builds the ALSA binary too. The panel threads are tested against a recording
+The unit tests (`RUST_MIN_STACK=16777216 cargo test`) need `libasound` installed,
+because the package builds the ALSA binary too. The panel threads are tested against a recording
 bus, with no hardware.
 
 ## On-device DSP benches

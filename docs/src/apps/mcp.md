@@ -96,9 +96,7 @@ removes the host check, so a token is mandatory.
 Notes are MIDI numbers or names, with **C3 = middle C = MIDI 60**, as on the
 Prophet keyboard. This is one octave below the common C4 = 60 convention, so a
 name read with that convention lands an octave high; MIDI numbers are
-unambiguous, and replies that name a note include its number. The app's
-sequencer grid is the exception: it numbers notes as the Rev2 sequencer does, so
-the same note 60 reads C5 there. See
+unambiguous, and replies that name a note include its number. See
 [Note names](../instruments/prophet-rev2/calibrations.md#note-names).
 
 A `layer` argument is `"A"` or `"B"`. When it is omitted, most tools act on the
@@ -122,7 +120,7 @@ Optional arguments are marked with `?`.
 
 The parameter groups are `oscillator_1`, `oscillator_2`, `mixer`, `voicing`,
 `filter`, `filter_envelope`, `amplifier`, `amp_envelope`, `aux_envelope`,
-`lfo_1` to `lfo_4`, `effects`, `clock`, `arpeggiator` and `sequencer`.
+`lfo_1` to `lfo_4`, `effects`, `clock` and `arpeggiator`.
 
 ### Buffers
 
@@ -132,7 +130,7 @@ is ready, so the user's sound changes once and not on every edit.
 
 | Tool | Arguments | Purpose |
 |---|---|---|
-| `new_buffer` | `from?`, `scope?` | Opens a buffer and returns its id (`buf1`, ...). `from` is `"current"` (default), `"init"` or a saved patch name. `scope` is `"program"` (default) or `"tone"`, which starts with empty sequencers and the arpeggiators off. |
+| `new_buffer` | `from?`, `scope?` | Opens a buffer and returns its id (`buf1`, ...). `from` is `"current"` (default), `"init"` or a saved patch name. `scope` is `"program"` (default) or `"tone"`, which starts without patterns and with the arpeggiators off. |
 | `apply_buffer` | `buffer`, `label?` | Replaces the live sound with the buffer. The app's [history](desktop.md#history) records one entry with `label` and keeps the sound it replaced. The buffer stays open. |
 
 `set_params`, `set_modulation`, `clear_modulation`, `set_layer_setup`,
@@ -152,21 +150,26 @@ A buffer is lost after 30 minutes unused or when the app closes.
 |---|---|---|
 | `list_patches` | `filter?` | Stored patch names containing `filter`, ignoring case; at most 200 per reply. |
 | `load_patch` | `name` | Loads a stored patch, discarding unsaved edits. |
-| `new_patch` | `name`, `from?`, `scope?` | Writes a named patch file at once, from the init sound (`"init"`, default) or the current one (`"current"`). `scope: "tone"` first empties both sequencers and turns the arpeggiators off, so the preset holds the sound only; the live sound changes too. |
+| `new_patch` | `name`, `from?`, `scope?` | Writes a named patch file at once, from the init sound (`"init"`, default) or the current one (`"current"`). `scope: "tone"` first removes the patterns and turns the arpeggiators off, so the preset holds the sound only; the live sound changes too. |
 | `save_patch` | `name?`, `overwrite?` | Saves the current sound, by default under the loaded name. |
 
 Factory names (banks `F1`–`F6`) are always refused. Replacing any other existing
 patch needs both `overwrite: true` and the overwrite setting, except for patches
 saved over MCP since the app started.
 
-### Arpeggiator and sequencers
+### Arpeggiator and sequences
+
+These tools write the two kinds of sequence that a Rev2 has. Each goes into a
+[pattern](../instruments/prophet-rev2/sequencers.md#rev2-sequences) of its own. They
+neither change nor replace a pattern that a Rev2 cannot play; `get_sequence` lists
+those under `not_shown`. Steps take the clock divide at the time they are written.
 
 | Tool | Arguments | Purpose |
 |---|---|---|
 | `set_arpeggiator` | `enabled?`, `mode?`, `octaves?` (1–3), `repeats?` (1–3), `hold?`, `bpm?`, `clock_divide?`, `layer?` | Configures the arpeggiator in one call. |
 | `set_sequence` | `steps`, `bpm?`, `clock_divide?`, `layer?` | Replaces the polyphonic sequence with 1–64 steps, which becomes its length. A step is `notes` (up to 6) with `velocity?` or per-note `velocities?`, `{"tie": true}`, or `{}` for a rest. |
 | `set_gated_sequence` | `tracks`, `mode?`, `layer?` | Replaces the listed gated tracks. Each has `track` (1–4), `destination` and `steps` (up to 16 values 0–125 or `"rest"`). The sequence length becomes that of the longest track. |
-| `get_sequence` | `layer?` | Both sequencers of a layer and its tempo. |
+| `get_sequence` | `layer?` | Both sequences of a layer, its tempo and its patterns. |
 | `clear_sequence` | `sequencer`, `layer?` | Empties the `"polyphonic"` or `"gated"` sequence. |
 | `sequencer_transport` | `action`, `layer?` | `"start"` or `"stop"` playback in the app. |
 
@@ -234,8 +237,7 @@ are easy to guess wrong. `describe_synth` returns them as a `semantics` object
 with a `version`, and `synth://guide/semantics` has the same rules as text.
 They cover:
 
-- **note names and layers**: middle C is `C3` (MIDI 60), and only the
-  sequencer grid shows it as `C5`; what `normal`, `stack` and `split` play;
+- **note names and layers**: middle C is `C3` (MIDI 60); what `normal`, `stack` and `split` play;
   `program_volume` (per layer, saved) against `master_volume` (the app's
   output);
 - **modulation**: direct LFO and Env 3 routes against matrix routes, and the
@@ -251,8 +253,9 @@ They cover:
 - **effects**: what `effect_param1` and `effect_param2` do per algorithm, the
   synced delay divisions, and how the three delays differ (mono summing,
   saturating feedback);
-- **sequencers**: half-step gates, ties and rests, no glide on sequenced
-  notes, and the gated sequencer's values, pitch scale, Slew and modes;
+- **patterns and sequencers**: which pattern a tool writes and which one plays,
+  half-step gates, ties and rests, and the gated sequence's values, pitch scale,
+  Slew and modes;
 - **init patch** values, and how to read a **render**.
 
 The numbers that the engine crates (`synth-core`, `synth-prophet`) export are read from them. The others restate

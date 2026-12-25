@@ -11,8 +11,8 @@ use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
     FilterParam, LayerId, LayerMode, LayerParam, LfoParam, LfoSlot, LfoSyncDivision,
     MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
-    SequenceUpdate, SequencerParam, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS,
-    VoiceParam, master_volume_step,
+    SequenceUpdate, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS, VoiceParam,
+    master_volume_step,
     midi::{
         ids::*,
         layer::{Layer, LayerB},
@@ -416,13 +416,6 @@ impl ControllerEncoder {
             ParamId::Arp(ArpParam::Range) => (NRPN_ARP_RANGE, quantize(value, 0.0, 2.0, 2)),
             ParamId::Arp(ArpParam::Repeats) => (NRPN_ARP_REPEATS, quantize(value, 0.0, 2.0, 2)),
             ParamId::Arp(ArpParam::Relatch) => (NRPN_ARP_RELATCH, bool_raw(value)),
-            ParamId::Sequencer(SequencerParam::Type) => (
-                NRPN_SEQUENCER_TYPE,
-                u16::from(quantize(value, 0.0, 1.0, 1) == SequencerType::Gated.index() as u16),
-            ),
-            ParamId::Sequencer(SequencerParam::GatedMode) => {
-                (NRPN_GATED_MODE, quantize(value, 0.0, 4.0, 4))
-            }
             _ => return false,
         };
         let layer_offset = match layer {

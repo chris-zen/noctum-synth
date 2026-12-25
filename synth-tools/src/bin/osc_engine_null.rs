@@ -33,10 +33,9 @@ const NOTES: [u8; 4] = [48, 55, 64, 72];
 
 fn main() {
     let mut args = std::env::args().skip(1);
-    let source = args
-        .next()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx"));
+    let source = args.next().map(PathBuf::from).unwrap_or_else(|| {
+        PathBuf::from("reference/prophet-rev2/factory-programs/Rev2_Programs_v1.0.syx")
+    });
     let sample_rate: f32 = args
         .next()
         .map_or(48_000.0, |v| v.parse().expect("sample rate"));
@@ -56,6 +55,7 @@ fn main() {
         .map(|message| {
             decode::program_data(message)
                 .expect("factory program decodes")
+                .stored
                 .patch
         })
         .map(|patch| {

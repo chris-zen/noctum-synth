@@ -8,7 +8,11 @@
 use std::collections::HashMap;
 use wmidi::MidiMessage;
 
-use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
+use synth_core::{
+    ClockDivision,
+    midi::clock::{MidiClockMode, MidiRealtimeEvent},
+    sequencer::{BankEdit, PatternBank},
+};
 use synth_desktop_core::midi::{
     InputContext, MidiInputEntry, MidiInputFlags, MidiInputPorts, MidiOutputHandle as PortOutput,
     MidiOutputState, PortConnectionState, SharedMidiClockMode,
@@ -18,8 +22,9 @@ use synth_prophet::{
     prophet_08::midi as p08,
     rev2::{
         AmpParam, LayerId, LayerMode, LayerParam, LayerSequence, LayerTarget, ModDestination,
-        ModRoute, ModSource, ModulationParam, ParamId, Patch, SequenceClear, SequenceUpdate,
-        midi as rev2,
+        ModRoute, ModSource, ModulationParam, ParamId, Patch, Program, ProgramSequences,
+        SequenceUpdate, SequencerType, StoredProgram, midi as rev2,
+        sequencer::convert::{pattern_of, replace_sequence, rev2_sequence, write_pattern},
     },
 };
 
@@ -30,8 +35,29 @@ use crate::{engine::SynthEngineControl, patch_store};
 pub struct Rev2Output {
     encoder: rev2::ControllerEncoder,
     last_nrpn_values: HashMap<u16, u16>,
-    desired_patch: Option<Patch>,
+    desired_program: Option<Program>,
+    /// What the device plays of the program's patterns, in the form it stores.
+    sequences: ProgramSequences,
     selected_layer: LayerId,
+}
+
+impl Rev2Output {
+    /// What the device has to change for its sequences to be the layer's
+    /// patterns, and takes it as done.
+    fn take_sequence_updates(&mut self, layer: LayerId) -> Vec<SequenceUpdate> {
+        let Some(program) = self.desired_program.as_ref() else {
+            return Vec::new();
+        };
+        let division = program.layer(layer).clock_divide;
+        let (sequence, misfit) = rev2_sequence(program.patterns.layer(layer), division);
+        if misfit.is_some() {
+            return Vec::new();
+        }
+        let sequence = device_sequence(&sequence);
+        let updates = sequence_updates(self.sequences.layer(layer), &sequence);
+        *self.sequences.layer_mut(layer) = sequence;
+        updates
+    }
 }
 
 type OutputState = MidiOutputState<Rev2Output>;
@@ -49,7 +75,8 @@ impl Default for MidiOutputHandle {
                 Rev2Output {
                     encoder: rev2::ControllerEncoder::default(),
                     last_nrpn_values: HashMap::new(),
-                    desired_patch: None,
+                    desired_program: None,
+                    sequences: ProgramSequences::default(),
                     selected_layer: LayerId::A,
                 },
                 bring_device_up_to_date,
@@ -74,11 +101,14 @@ fn bring_device_up_to_date(state: &mut OutputState) -> bool {
     if !send_output_clock_mode(state) {
         return false;
     }
-    resend_desired_patch(state)
+    resend_desired_program(state)
 }
 
 pub(crate) fn midi_program_import_name(program: &ProgramData) -> Option<String> {
-    let title = program.patch().layer_a.name.as_str();
+    let title = match program {
+        ProgramData::Rev2(program) => program.stored.layer_a.name.as_str(),
+        ProgramData::P08(program) => program.stored.layer_a.name.as_str(),
+    };
     match program {
         ProgramData::Rev2(program) if program.bank < 4 => {
             patch_store::factory_patch_name(program.bank + 1, program.program + 1, title)
@@ -123,14 +153,17 @@ impl MidiOutputHandle {
         send_controller_messages(&mut state, core::slice::from_ref(&message));
     }
 
-    pub fn cached_patch(&self) -> Option<Patch> {
-        self.port.lock().ext.desired_patch.clone()
+    /// The program as a Rev2 stores it.
+    pub fn cached_program(&self) -> Option<StoredProgram> {
+        let state = self.port.lock();
+        let program = state.ext.desired_program.as_ref()?;
+        Some(program.to_stored().0)
     }
 
     pub fn send_param(&self, layer: LayerId, param: ParamId, value: f32) {
         let mut state = self.port.lock();
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            patch.layer_mut(layer).set_param(param, value);
+        if let Some(program) = state.ext.desired_program.as_mut() {
+            program.layer_mut(layer).set_param(param, value);
         }
         if param == ParamId::Amp(AmpParam::PanModMode) {
             state.ext.selected_layer = layer;
@@ -157,6 +190,10 @@ impl MidiOutputHandle {
         } else {
             send_messages(&mut state, &messages[..len]);
         }
+        if param == ParamId::Layer(LayerParam::ClockDivide) {
+            // Patterns may fit now that did not before.
+            send_sequences(&mut state, layer);
+        }
     }
 
     pub fn send_sequencer_running(&self, layer: LayerId, running: bool) {
@@ -174,68 +211,47 @@ impl MidiOutputHandle {
         send_controller_messages(&mut state, &messages[..len]);
     }
 
-    pub fn send_sequencer_recording(&self, layer: LayerId, recording: bool) {
+    /// Follows a change of a layer's patterns.
+    pub fn send_pattern_edit(&self, layer: LayerId, edit: BankEdit) {
         let mut state = self.port.lock();
-        let channel = state.channel();
-        let mut messages = [[0_u8; 3]; 4];
-        let mut len = 0;
-        state
-            .ext
-            .encoder
-            .sequencer_recording(channel, layer, recording, |message| {
-                messages[len] = message;
-                len += 1;
-            });
-        send_controller_messages(&mut state, &messages[..len]);
-    }
-
-    pub fn send_sequence(&self, layer: LayerId, update: SequenceUpdate) {
-        let mut state = self.port.lock();
-        let channel = state.channel();
-        let updates = match state.ext.desired_patch.as_mut() {
-            Some(patch) => apply_for_device(&mut patch.layer_mut(layer).sequence, update),
-            None => vec![update],
-        };
-        for update in updates {
-            let mut messages = [[0_u8; 3]; 8];
-            let mut len = 0;
-            state
-                .ext
-                .encoder
-                .sequence(channel, layer, update, |message| {
-                    messages[len] = message;
-                    len += 1;
-                });
-            send_messages(&mut state, &messages[..len]);
+        if let Some(program) = state.ext.desired_program.as_mut() {
+            program.patterns.layer_mut(layer).apply(edit);
+            send_sequences(&mut state, layer);
         }
     }
 
-    /// Records a sequencer edit the device already has.
-    pub fn cache_sequence(&self, target: LayerTarget, update: SequenceUpdate) {
+    /// Records a sequencer change that the device already has. Returns what it
+    /// changes in the patterns of the layer.
+    pub fn receive_sequence(
+        &self,
+        target: LayerTarget,
+        update: SequenceUpdate,
+    ) -> Option<(LayerId, Vec<BankEdit>)> {
         let mut state = self.port.lock();
-        let Some(layer) = LayerId::from_target(target, state.ext.selected_layer) else {
-            return;
-        };
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            patch.layer_mut(layer).sequence.apply(update);
-        }
-    }
-
-    pub fn clear_sequence(&self, layer: LayerId, section: SequenceClear) {
-        let mut state = self.port.lock();
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            match section {
-                SequenceClear::Gated => {
-                    patch.layer_mut(layer).sequence.gated =
-                        synth_prophet::rev2::GatedSequence::default();
-                }
-                SequenceClear::Polyphonic => {
-                    patch.layer_mut(layer).sequence.poly =
-                        synth_prophet::rev2::PolySequence::default();
-                }
+        let ext = &mut state.ext;
+        let layer = LayerId::from_target(target, ext.selected_layer)?;
+        let program = ext.desired_program.as_mut()?;
+        let division = program.layer(layer).clock_divide;
+        let sequence = ext.sequences.layer_mut(layer);
+        sequence.apply(update);
+        // A Rev2 stores no lengths.
+        sequence.gated_length = sequence.gated.implied_length();
+        sequence.poly_length = sequence.poly.implied_length();
+        let bank = program.patterns.layer_mut(layer);
+        let edits = edits_of(bank, |bank| match update {
+            SequenceUpdate::Type(kind) => select_kind(bank, kind, division),
+            SequenceUpdate::GatedMode(_)
+            | SequenceUpdate::GatedDestination { .. }
+            | SequenceUpdate::GatedStep { .. } => {
+                replace_sequence(sequence, SequencerType::Gated, division, bank);
             }
-        }
-        let _ = resend_desired_patch(&mut state);
+            SequenceUpdate::PolyNote { .. }
+            | SequenceUpdate::PolyVelocity { .. }
+            | SequenceUpdate::PolyLaneStep { .. } => {
+                replace_sequence(sequence, SequencerType::Polyphonic, division, bank);
+            }
+        });
+        Some((layer, edits))
     }
 
     pub fn send_modulation(
@@ -248,8 +264,8 @@ impl MidiOutputHandle {
         amount: f32,
     ) {
         let mut state = self.port.lock();
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            patch
+        if let Some(program) = state.ext.desired_program.as_mut() {
+            program
                 .layer_mut(layer)
                 .set_modulation(route, enabled, source, destination, amount);
         }
@@ -278,16 +294,16 @@ impl MidiOutputHandle {
     pub fn send_edit_layer(&self, layer: LayerId) {
         let mut state = self.port.lock();
         state.ext.selected_layer = layer;
-        if let Some(patch) = state.ext.desired_patch.as_ref() {
-            state.master_bpm = patch.layer(layer).bpm.clamp(30.0, 250.0);
+        if let Some(program) = state.ext.desired_program.as_ref() {
+            state.master_bpm = program.layer(layer).bpm.clamp(30.0, 250.0);
         }
         send_selected_layer(&mut state);
     }
 
     pub fn send_layer_mode(&self, mode: LayerMode) {
         let mut state = self.port.lock();
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            patch.mode = mode;
+        if let Some(program) = state.ext.desired_program.as_mut() {
+            program.mode = mode;
         }
         let channel = state.channel();
         let mut messages = [[0_u8; 3]; 4];
@@ -301,8 +317,8 @@ impl MidiOutputHandle {
 
     pub fn send_split_point(&self, split_point: u8) {
         let mut state = self.port.lock();
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            patch.set_split_point(split_point);
+        if let Some(program) = state.ext.desired_program.as_mut() {
+            program.set_split_point(split_point);
         }
         let channel = state.channel();
         let mut messages = [[0_u8; 3]; 4];
@@ -317,48 +333,73 @@ impl MidiOutputHandle {
         send_messages(&mut state, &messages[..len]);
     }
 
-    pub fn send_patch(&self, patch: &Patch) -> bool {
+    pub fn send_program(&self, program: &Program) -> bool {
         let mut state = self.port.lock();
-        sync_encoder_from_patch(&mut state, patch);
-        state.ext.desired_patch = Some(patch.clone());
+        sync_encoder_from_patch(&mut state, program);
+        state.ext.sequences = device_sequences(&program.to_stored().0.sequences);
+        state.ext.desired_program = Some(program.clone());
         state.ext.selected_layer = LayerId::A;
-        resend_desired_patch(&mut state)
+        resend_desired_program(&mut state)
     }
 
-    pub fn cache_patch(&self, patch: &Patch) {
+    /// Records a program that the device already has, with these sequences.
+    pub fn cache_program(&self, program: &Program, sequences: ProgramSequences) {
         let mut state = self.port.lock();
-        sync_encoder_from_patch(&mut state, patch);
-        state.ext.desired_patch = Some(patch.clone());
+        sync_encoder_from_patch(&mut state, program);
+        state.ext.sequences = device_sequences(&sequences);
+        state.ext.desired_program = Some(program.clone());
         state.ext.selected_layer = LayerId::A;
     }
 
     pub fn cache_edit_layer(&self, layer: LayerId) {
         let mut state = self.port.lock();
         state.ext.selected_layer = layer;
-        if let Some(patch) = state.ext.desired_patch.as_ref() {
-            state.master_bpm = patch.layer(layer).bpm.clamp(30.0, 250.0);
+        if let Some(program) = state.ext.desired_program.as_ref() {
+            state.master_bpm = program.layer(layer).bpm.clamp(30.0, 250.0);
         }
     }
 
     pub fn cache_layer_mode(&self, mode: LayerMode) {
-        if let Some(patch) = self.port.lock().ext.desired_patch.as_mut() {
-            patch.mode = mode;
+        if let Some(program) = self.port.lock().ext.desired_program.as_mut() {
+            program.mode = mode;
         }
     }
 
     pub fn cache_split_point(&self, split_point: u8) {
-        if let Some(patch) = self.port.lock().ext.desired_patch.as_mut() {
-            patch.set_split_point(split_point);
+        if let Some(program) = self.port.lock().ext.desired_program.as_mut() {
+            program.set_split_point(split_point);
         }
     }
 
-    pub fn cache_param(&self, target: LayerTarget, param: ParamId, value: f32) {
+    /// Records a parameter change that the device already has. Returns what it
+    /// changes in the patterns of the layer, if anything: on a Rev2 the clock
+    /// divide is the rate of the sequences.
+    pub fn receive_param(
+        &self,
+        target: LayerTarget,
+        param: ParamId,
+        value: f32,
+    ) -> Option<(LayerId, Vec<BankEdit>)> {
         let mut state = self.port.lock();
-        let Some(layer) = LayerId::from_target(target, state.ext.selected_layer) else {
-            return;
-        };
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            patch.layer_mut(layer).set_param(param, value);
+        let ext = &mut state.ext;
+        let layer = LayerId::from_target(target, ext.selected_layer)?;
+        let mut edits = Vec::new();
+        if let Some(program) = ext.desired_program.as_mut() {
+            let before = program.layer(layer).clock_divide;
+            program.layer_mut(layer).set_param(param, value);
+            let division = program.layer(layer).clock_divide;
+            if division != before {
+                let sequence = ext.sequences.layer(layer);
+                edits = edits_of(program.patterns.layer_mut(layer), |bank| {
+                    for kind in [SequencerType::Gated, SequencerType::Polyphonic] {
+                        if let Some(index) = pattern_of(bank, kind, before)
+                            && let Some(pattern) = bank.get_mut(index)
+                        {
+                            write_pattern(sequence, kind, division, pattern);
+                        }
+                    }
+                });
+            }
         }
         if param == ParamId::Layer(LayerParam::Bpm) && layer == state.ext.selected_layer {
             state.master_bpm = value.clamp(30.0, 250.0);
@@ -368,6 +409,7 @@ impl MidiOutputHandle {
             .ext
             .encoder
             .param_for_layer(channel, layer, param, value, |_| {});
+        (!edits.is_empty()).then_some((layer, edits))
     }
 
     pub fn cache_modulation_param(
@@ -380,8 +422,8 @@ impl MidiOutputHandle {
         let Some(layer) = LayerId::from_target(target, state.ext.selected_layer) else {
             return;
         };
-        if let Some(patch) = state.ext.desired_patch.as_mut() {
-            patch
+        if let Some(program) = state.ext.desired_program.as_mut() {
+            program
                 .layer_mut(layer)
                 .set_modulation_param(route, parameter);
         }
@@ -514,64 +556,105 @@ fn handle_message(
     }
 }
 
-/// Applies `update` to the cached sequence and returns what to tell the device.
-/// A step or length edit can move the end of a sequence as the Rev2 stores it,
-/// so it becomes every step whose Rev2 form changed.
-fn apply_for_device(sequence: &mut LayerSequence, update: SequenceUpdate) -> Vec<SequenceUpdate> {
-    let before = sequence.rev2_poly();
-    let gated_before = sequence.rev2_gated();
-    sequence.apply(update);
-    if matches!(
-        update,
-        SequenceUpdate::GatedStep { .. } | SequenceUpdate::GatedLength(_)
-    ) {
-        let gated = sequence.rev2_gated();
-        let mut changes = Vec::new();
-        for (track, (old, new)) in gated_before.tracks.iter().zip(&gated.tracks).enumerate() {
-            for (step, (old, new)) in old.steps.iter().zip(&new.steps).enumerate() {
-                if old != new {
-                    changes.push(SequenceUpdate::GatedStep {
-                        track: track as u8,
-                        step: step as u8,
-                        value: *new,
-                    });
-                }
-            }
-        }
-        return changes;
-    }
-    if !matches!(
-        update,
-        SequenceUpdate::PolyNote { .. }
-            | SequenceUpdate::PolyVelocity { .. }
-            | SequenceUpdate::PolyLaneStep { .. }
-            | SequenceUpdate::PolyLength(_)
-    ) {
-        return vec![update];
-    }
-    let after = sequence.rev2_poly();
-    let mut changes = Vec::new();
-    for (step, (old, new)) in before.steps.iter().zip(&after.steps).enumerate() {
-        for (lane, (old, new)) in old.lanes.iter().zip(&new.lanes).enumerate() {
-            if old != new {
-                changes.push(SequenceUpdate::PolyLaneStep {
-                    step: step as u8,
-                    lane: lane as u8,
-                    value: *new,
-                });
-            }
-        }
-    }
-    changes
+/// Changes `bank` with `change` and returns the edits that do the same.
+fn edits_of(bank: &mut PatternBank, change: impl FnOnce(&mut PatternBank)) -> Vec<BankEdit> {
+    let before = bank.clone();
+    change(bank);
+    let mut edits = Vec::new();
+    before.edits_to(bank, |edit| edits.push(edit));
+    edits
 }
 
-fn resend_desired_patch(state: &mut OutputState) -> bool {
+/// Selects the pattern of one of the device's sequences, or an empty one.
+fn select_kind(bank: &mut PatternBank, kind: SequencerType, division: ClockDivision) {
+    let patterns = bank.patterns();
+    let empty = || patterns.iter().position(|pattern| pattern.rows.is_empty());
+    let pattern = pattern_of(bank, kind, division)
+        .or_else(|| empty().map(|index| index as u8))
+        .unwrap_or(patterns.len() as u8);
+    if usize::from(pattern) == patterns.len() {
+        bank.apply(BankEdit::Insert { pattern });
+    }
+    bank.apply(BankEdit::Select { pattern, now: true });
+}
+
+/// Tells the device what changed in the sequences that a layer's patterns are
+/// there. While the selected one does not play the same on a Rev2, the device
+/// keeps what it has.
+fn send_sequences(state: &mut OutputState, layer: LayerId) {
+    let channel = state.channel();
+    for update in state.ext.take_sequence_updates(layer) {
+        let mut messages = [[0_u8; 3]; 8];
+        let mut len = 0;
+        state
+            .ext
+            .encoder
+            .sequence(channel, layer, update, |message| {
+                messages[len] = message;
+                len += 1;
+            });
+        send_messages(state, &messages[..len]);
+    }
+}
+
+fn device_sequences(sequences: &ProgramSequences) -> ProgramSequences {
+    ProgramSequences {
+        layer_a: device_sequence(&sequences.layer_a),
+        layer_b: device_sequence(&sequences.layer_b),
+    }
+}
+
+/// A sequence with its lengths in its steps, as a Rev2 stores it.
+fn device_sequence(sequence: &LayerSequence) -> LayerSequence {
+    LayerSequence {
+        gated: sequence.rev2_gated(),
+        poly: sequence.rev2_poly(),
+        ..*sequence
+    }
+}
+
+/// The updates that turn `old` into `new`, both as a Rev2 stores them.
+fn sequence_updates(old: &LayerSequence, new: &LayerSequence) -> Vec<SequenceUpdate> {
+    let mut updates = Vec::new();
+    if old.sequencer_type != new.sequencer_type {
+        updates.push(SequenceUpdate::Type(new.sequencer_type));
+    }
+    if old.gated_mode != new.gated_mode {
+        updates.push(SequenceUpdate::GatedMode(new.gated_mode));
+    }
+    for (track, (old, new)) in (0..).zip(old.gated.tracks.iter().zip(&new.gated.tracks)) {
+        if old.destination != new.destination {
+            updates.push(SequenceUpdate::GatedDestination {
+                track,
+                destination: new.destination,
+            });
+        }
+        for (step, (old, new)) in (0..).zip(old.steps.iter().zip(&new.steps)) {
+            if old != new {
+                let value = *new;
+                updates.push(SequenceUpdate::GatedStep { track, step, value });
+            }
+        }
+    }
+    for (step, (old, new)) in (0..).zip(old.poly.steps.iter().zip(&new.poly.steps)) {
+        for (lane, (old, new)) in (0..).zip(old.lanes.iter().zip(&new.lanes)) {
+            if old != new {
+                let value = *new;
+                updates.push(SequenceUpdate::PolyLaneStep { step, lane, value });
+            }
+        }
+    }
+    updates
+}
+
+fn resend_desired_program(state: &mut OutputState) -> bool {
     if state.connection.is_none() {
         return false;
     }
-    if let Some(patch) = state.ext.desired_patch.as_ref() {
+    if let Some(program) = state.ext.desired_program.as_ref() {
+        let stored = program.to_stored().0;
         let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        let Ok(length) = rev2::encode::program_edit_buffer(patch, &mut message) else {
+        let Ok(length) = rev2::encode::program_edit_buffer(&stored, &mut message) else {
             return false;
         };
         if state
@@ -583,6 +666,7 @@ fn resend_desired_patch(state: &mut OutputState) -> bool {
             return false;
         }
         state.ext.last_nrpn_values.clear();
+        state.ext.sequences = device_sequences(&stored.sequences);
         state.record_echo(&message[..length]);
     }
     send_selected_layer(state);
@@ -709,7 +793,7 @@ fn handle_midi_sysex_message(message: &[u8], control: &SynthEngineControl) {
             ),
         },
         (0x2f, 0x03) => match rev2::decode::program_edit_buffer(message) {
-            Ok(program) => control.load_midi_edit_buffer(&program),
+            Ok(stored) => control.load_midi_edit_buffer(stored),
             Err(err) => eprintln!(
                 "Invalid Rev2 Program Edit Buffer message: {err:?} ({} bytes)",
                 message.len()
@@ -733,7 +817,7 @@ fn handle_midi_sysex_message(message: &[u8], control: &SynthEngineControl) {
             ),
         },
         (0x23, 0x03) => match p08::decode::program_edit_buffer(message) {
-            Ok(patch) => control.load_midi_edit_buffer(&patch),
+            Ok(stored) => control.load_midi_edit_buffer(stored),
             Err(err) => eprintln!(
                 "Invalid Prophet '08 Program Edit Buffer message: {err:?} ({} bytes)",
                 message.len()
@@ -753,13 +837,14 @@ fn respond_rev2_program_dump_request(message: &[u8], control: &SynthEngineContro
     }
     let bank = message[4];
     let program = message[5];
-    let patch = (bank < 4)
+    let stored = (bank < 4)
         .then(|| patch_store::load_factory_slot(bank + 1, program.saturating_add(1)))
         .flatten()
-        .or_else(|| control.midi_output().cached_patch())
+        .map(|program| program.to_stored().0)
+        .or_else(|| control.midi_output().cached_program())
         .unwrap_or_default();
     let mut response = [0_u8; rev2::PROGRAM_DATA_SYSEX_LEN];
-    match rev2::encode::program_data(bank, program, &patch, &mut response) {
+    match rev2::encode::program_data(bank, program, &stored, &mut response) {
         Ok(length) => control.midi_output().send_raw(&response[..length]),
         Err(err) => eprintln!(
             "Failed to encode Rev2 Program Data response for bank {bank} program {program}: {err:?}"
@@ -768,9 +853,9 @@ fn respond_rev2_program_dump_request(message: &[u8], control: &SynthEngineContro
 }
 
 fn respond_rev2_edit_buffer_dump_request(control: &SynthEngineControl) {
-    let patch = control.midi_output().cached_patch().unwrap_or_default();
+    let stored = control.midi_output().cached_program().unwrap_or_default();
     let mut response = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-    match rev2::encode::program_edit_buffer(&patch, &mut response) {
+    match rev2::encode::program_edit_buffer(&stored, &mut response) {
         Ok(length) => control.midi_output().send_raw(&response[..length]),
         Err(err) => eprintln!("Failed to encode Rev2 Program Edit Buffer response: {err:?}"),
     }
@@ -850,9 +935,8 @@ fn dispatch_inbound_update(control: &SynthEngineControl, update: rev2::MidiUpdat
         rev2::MidiUpdate::SequencerRunning { target, running } => {
             control.set_midi_sequencer_running(target, running)
         }
-        rev2::MidiUpdate::SequencerRecording { target, recording } => {
-            control.set_midi_sequencer_recording(target, recording)
-        }
+        // The Rev2 records into its own sequence.
+        rev2::MidiUpdate::SequencerRecording { .. } => {}
     }
 }
 
@@ -887,75 +971,14 @@ fn send_changed_nrpn_messages(
 mod tests {
     use std::sync::Arc;
 
+    use synth_core::sequencer::{NoteStep, PatternEdit};
+
     use super::*;
     use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
     use synth_prophet::rev2::{
-        ControlMessage, EnvId, EnvParam, FilterParam, GlobalParam, LayerIndex, LayerTarget,
-        PolyLaneStep, PolyNote, PolyVelocity, Rev2Message, SequenceUpdate,
+        ControlMessage, EnvId, EnvParam, FilterParam, GatedDestination, GatedStep, GlobalParam,
+        LayerIndex, PolyLaneStep, PolyNote, PolyVelocity,
     };
-
-    #[test]
-    fn gated_length_reaches_the_device_as_reset_steps() {
-        let mut sequence = LayerSequence::default();
-        for track in &mut sequence.gated.tracks {
-            track.steps.fill(synth_prophet::rev2::GatedStep::Rest);
-        }
-        let step = |track, step, value| SequenceUpdate::GatedStep { track, step, value };
-
-        let sent = apply_for_device(&mut sequence, SequenceUpdate::GatedLength(8));
-        let resets =
-            [0, 1, 2, 3].map(|track| step(track, 8, synth_prophet::rev2::GatedStep::Reset));
-        assert_eq!(sent, resets);
-
-        let value = synth_prophet::rev2::GatedStep::Value(5);
-        assert!(apply_for_device(&mut sequence, step(0, 8, value)).is_empty());
-        let sent = apply_for_device(&mut sequence, SequenceUpdate::GatedLength(16));
-        assert_eq!(sent[0], step(0, 8, value));
-        assert_eq!(sent.len(), 4);
-    }
-
-    #[test]
-    fn live_edits_keep_the_device_sequence_ending_at_the_length() {
-        let rest = PolyLaneStep {
-            note: PolyNote::Note(60),
-            velocity: PolyVelocity::Rest,
-        };
-        let note = PolyLaneStep {
-            note: PolyNote::Note(64),
-            velocity: PolyVelocity::Velocity(100),
-        };
-        let mut sequence = LayerSequence {
-            poly_length: 3,
-            ..LayerSequence::default()
-        };
-        sequence.poly.steps[3].lanes[0] = note;
-        let changed = |step, lane, value| SequenceUpdate::PolyLaneStep { step, lane, value };
-
-        // The first note: the empty steps around it become rests and step 4,
-        // past the length, is sent empty.
-        let sent = apply_for_device(&mut sequence, changed(1, 0, note));
-        let end = PolyLaneStep {
-            velocity: PolyVelocity::Reset,
-            ..note
-        };
-        assert_eq!(
-            sent,
-            [
-                changed(0, 0, rest),
-                changed(1, 0, note),
-                changed(2, 0, rest),
-                changed(3, 0, end)
-            ]
-        );
-
-        // A longer sequence brings step 4 back and ends one step later.
-        let sent = apply_for_device(&mut sequence, SequenceUpdate::PolyLength(4));
-        assert_eq!(sent, [changed(3, 0, note)]);
-
-        // A cleared step inside the length goes out as a rest.
-        let sent = apply_for_device(&mut sequence, changed(1, 0, PolyLaneStep::default()));
-        assert_eq!(sent, [changed(1, 0, rest)]);
-    }
 
     fn handle_midi(
         message: &[u8],
@@ -971,7 +994,7 @@ mod tests {
 
     fn stored_program_message(bank: u8, program: u8) -> [u8; rev2::PROGRAM_DATA_SYSEX_LEN] {
         let mut edit = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        rev2::encode::program_edit_buffer(&Patch::default(), &mut edit).unwrap();
+        rev2::encode::program_edit_buffer(&StoredProgram::default(), &mut edit).unwrap();
         let mut message = [0_u8; rev2::PROGRAM_DATA_SYSEX_LEN];
         message[..6].copy_from_slice(&[0xf0, 0x01, 0x2f, 0x02, bank, program]);
         let payload_end = message.len() - 1;
@@ -1006,7 +1029,7 @@ mod tests {
             }));
         }
         assert!(
-            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target: LayerTarget::Explicit(LayerId::A.into()), param: ParamId::Env(EnvId::Filter, EnvParam::Amount).into(), value: 1.0 }.into())
+            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target: LayerTarget::Explicit(LayerId::A.into()), param: ParamId::Env(EnvId::Filter, EnvParam::Amount).into(), value: 1.0 })
         );
         let mut ui_update = None;
         bridge
@@ -1026,7 +1049,7 @@ mod tests {
     fn inbound_layer_mode_and_split_update_engine_and_ui_without_echo() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
         let output = bridge.control.midi_output();
-        output.cache_patch(&Patch::default());
+        output.cache_program(&Program::default(), ProgramSequences::default());
 
         dispatch_inbound_update(
             &bridge.control,
@@ -1059,7 +1082,7 @@ mod tests {
         );
 
         let state = output.lock();
-        let cached = state.ext.desired_patch.as_ref().unwrap();
+        let cached = state.ext.desired_program.as_ref().unwrap();
         assert_eq!(cached.mode, LayerMode::Split);
         assert_eq!(cached.split_point, 72);
         assert!(state.ext.last_nrpn_values.is_empty());
@@ -1079,7 +1102,7 @@ mod tests {
             );
             assert!(matches!(
                 audio.control.0.pop(),
-                Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target, param: ParamId::Filter(FilterParam::Resonance).into(), value: 0.5 }.into()
+                Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target, param: ParamId::Filter(FilterParam::Resonance).into(), value: 0.5 }
             ));
         }
 
@@ -1092,7 +1115,7 @@ mod tests {
             },
         );
         assert!(
-            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target: LayerTarget::Explicit(LayerId::B.into()), param: ParamId::Filter(FilterParam::Resonance).into(), value: 1.0 }.into())
+            matches!(audio.control.0.pop(), Ok(AudioCommand::Control(message)) if message == ControlMessage::SetParam { target: LayerTarget::Explicit(LayerId::B.into()), param: ParamId::Filter(FilterParam::Resonance).into(), value: 1.0 })
         );
     }
 
@@ -1100,19 +1123,22 @@ mod tests {
     fn output_handle_starts_disconnected() {
         let output = MidiOutputHandle::default();
         assert!(!output.is_connected());
-        assert!(!output.send_patch(&Patch::default()));
+        assert!(!output.send_program(&Program::default()));
     }
 
     #[test]
     fn disconnected_output_retains_patch_edits_and_clock_mode() {
         let output = MidiOutputHandle::default();
-        assert!(!output.send_patch(&Patch::default()));
+        assert!(!output.send_program(&Program::default()));
 
         output.send_param(LayerId::A, ParamId::Layer(LayerParam::Bpm), 137.0);
         assert!(output.set_output_clock_mode(MidiClockMode::SlaveNoStartStop));
 
         let state = output.lock();
-        assert_eq!(state.ext.desired_patch.as_ref().unwrap().layer_a.bpm, 137.0);
+        assert_eq!(
+            state.ext.desired_program.as_ref().unwrap().layer_a.bpm,
+            137.0
+        );
         assert_eq!(state.output_clock_mode, MidiClockMode::SlaveNoStartStop);
     }
 
@@ -1194,14 +1220,14 @@ mod tests {
     #[test]
     fn output_cache_tracks_both_layers_topology_and_selected_tempo() {
         let output = MidiOutputHandle::default();
-        let mut patch = Patch::default();
+        let mut patch = Program::default();
         patch.layer_a.bpm = 90.0;
         patch.layer_b.bpm = 150.0;
-        output.cache_patch(&patch);
+        output.cache_program(&patch, ProgramSequences::default());
         output.cache_edit_layer(LayerId::B);
         output.cache_layer_mode(LayerMode::Split);
         output.cache_split_point(72);
-        output.cache_param(
+        output.receive_param(
             LayerTarget::Explicit(LayerId::A.into()),
             ParamId::Filter(FilterParam::Resonance),
             0.25,
@@ -1209,7 +1235,7 @@ mod tests {
         output.send_param(LayerId::B, ParamId::Amp(AmpParam::PanModMode), 1.0);
 
         let state = output.lock();
-        let cached = state.ext.desired_patch.as_ref().unwrap();
+        let cached = state.ext.desired_program.as_ref().unwrap();
         assert_eq!(state.ext.selected_layer, LayerId::B);
         assert_eq!(state.master_bpm, 150.0);
         assert_eq!(cached.mode, LayerMode::Split);
@@ -1222,29 +1248,20 @@ mod tests {
     }
 
     #[test]
-    fn ui_topology_and_sequencer_sends_update_the_output_cache() {
+    fn ui_topology_sends_update_the_output_cache() {
         let output = MidiOutputHandle::default();
-        output.cache_patch(&Patch::default());
+        output.cache_program(&Program::default(), ProgramSequences::default());
 
         output.send_layer_mode(LayerMode::Stack);
         output.send_split_point(72);
         output.send_edit_layer(LayerId::B);
         output.send_sequencer_running(LayerId::B, true);
-        output.send_sequencer_recording(LayerId::B, true);
-        output.send_sequence(
-            LayerId::B,
-            SequenceUpdate::Type(synth_prophet::rev2::SequencerType::Gated),
-        );
 
         let state = output.lock();
-        let cached = state.ext.desired_patch.as_ref().unwrap();
+        let cached = state.ext.desired_program.as_ref().unwrap();
         assert_eq!(cached.mode, LayerMode::Stack);
         assert_eq!(cached.split_point, 72);
         assert_eq!(state.ext.selected_layer, LayerId::B);
-        assert_eq!(
-            cached.layer_b.sequence.sequencer_type,
-            synth_prophet::rev2::SequencerType::Gated
-        );
     }
 
     #[test]
@@ -1302,15 +1319,11 @@ mod tests {
 
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(Rev2Message::Control(
-                ControlMessage::NoteOff { note: 64 }
-            )))
+            Ok(AudioCommand::Control(ControlMessage::NoteOff { note: 64 }))
         ));
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(Rev2Message::Control(
-                ControlMessage::NoteOff { note: 62 }
-            )))
+            Ok(AudioCommand::Control(ControlMessage::NoteOff { note: 62 }))
         ));
         assert_eq!(output.lock().recent_messages.len(), 2);
     }
@@ -1320,7 +1333,7 @@ mod tests {
         let (_audio, bridge) = create_synth_engine_bridge(16);
         let output = MidiOutputHandle::default();
         let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
-        rev2::encode::program_edit_buffer(&Patch::default(), &mut message).unwrap();
+        rev2::encode::program_edit_buffer(&StoredProgram::default(), &mut message).unwrap();
         {
             let mut state = output.lock();
             state.configured_port = Some("loopback".to_owned());
@@ -1347,18 +1360,16 @@ mod tests {
     #[test]
     fn inbound_edit_buffer_updates_engine_and_ui_path() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut program = Patch {
-            mode: synth_prophet::rev2::LayerMode::Stack,
-            ..Default::default()
-        };
+        let mut program = StoredProgram::from(Patch {
+            mode: LayerMode::Stack,
+            ..Patch::default()
+        });
         program.layer_a.filter.resonance = 1.0;
         program.layer_b.filter.resonance = 0.5;
-        program.layer_a.sequence.sequencer_type = synth_prophet::rev2::SequencerType::Polyphonic;
-        program.layer_a.sequence.gated.tracks[0].steps[0] =
-            synth_prophet::rev2::GatedStep::Value(125);
-        program.layer_a.sequence.poly.steps[0].lanes[0].note = synth_prophet::rev2::PolyNote::Tie;
-        program.layer_a.sequence.poly.steps[0].lanes[0].velocity =
-            synth_prophet::rev2::PolyVelocity::Velocity(127);
+        let sequence = &mut program.sequences.layer_a;
+        sequence.sequencer_type = SequencerType::Polyphonic;
+        sequence.gated.tracks[0].steps[0] = GatedStep::Value(125);
+        sequence.poly.steps[0].lanes[0] = NOTE;
         let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         rev2::encode::program_edit_buffer(&program, &mut message).unwrap();
         let mut decoder = rev2::ControllerDecoder::default();
@@ -1366,11 +1377,9 @@ mod tests {
 
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Program(patch))
-                if patch.mode == synth_prophet::rev2::LayerMode::Stack
+            Ok(AudioCommand::Program(patch, patterns))
+                if patterns.layer_a.patterns().len() == 2 && patch.mode == synth_prophet::rev2::LayerMode::Stack
                     && (patch.layer_b.filter.resonance - 0.5).abs() < 0.01
-                    && patch.layer_a.sequence.poly.steps[0].lanes[0].note
-                        == synth_prophet::rev2::PolyNote::Tie
         ));
         let mut ui_program = None;
         bridge.view.drain_midi_ui_updates(|update| {
@@ -1379,17 +1388,153 @@ mod tests {
             }
         });
         let ui_program = ui_program.expect("program UI update");
-        assert_eq!(
-            ui_program.layer_a.sequence.gated.tracks[0].steps[0],
-            synth_prophet::rev2::GatedStep::Value(125)
-        );
-        assert_eq!(
-            ui_program.layer_a.sequence.poly.steps[0].lanes[0].velocity,
-            synth_prophet::rev2::PolyVelocity::Velocity(127)
-        );
+        let bank = &ui_program.patterns.layer_a;
+        assert_eq!(bank.selected_index(), 1);
+        assert_eq!(bank.selected().rows[0].note_steps()[0].velocity, 100);
         assert_eq!(ui_program.mode, synth_prophet::rev2::LayerMode::Stack);
         assert!((ui_program.layer_a.filter.resonance - 1.0).abs() < 0.01);
         assert!((ui_program.layer_b.filter.resonance - 0.5).abs() < 0.01);
+    }
+
+    #[test]
+    fn pattern_edits_reach_the_device_while_they_fit() {
+        let output = MidiOutputHandle::default();
+        let stored = one_note_program();
+        let program = stored.clone().into_program();
+        output.cache_program(&program, stored.sequences);
+        let edit = |edit| {
+            output.send_pattern_edit(LayerId::A, BankEdit::Pattern { pattern: 0, edit });
+            let state = output.lock();
+            state.ext.sequences.layer_a
+        };
+        let steps = program.patterns.layer_a.selected().rows[0].note_steps();
+        let set = |step, value| PatternEdit::SetNoteStep {
+            row: 0,
+            step,
+            value,
+        };
+        let sent = edit(set(1, steps[0]));
+        assert_eq!(sent.poly.steps[1].lanes[0], NOTE);
+        let twice = NoteStep {
+            repeats: 2,
+            ..steps[0]
+        };
+        // What a Rev2 cannot play leaves the device as it is.
+        assert_eq!(edit(set(2, twice)), sent);
+        assert_eq!(edit(set(2, steps[0])).poly.steps[2].lanes[0], NOTE);
+    }
+
+    #[test]
+    fn only_changed_steps_are_sent() {
+        let mut stored = one_note_program();
+        let old = device_sequence(&stored.sequences.layer_a);
+        assert!(sequence_updates(&old, &old).is_empty());
+        let sequence = &mut stored.sequences.layer_a;
+        sequence.poly.steps[2].lanes[0] = NOTE;
+        sequence.gated.tracks[1].destination = GatedDestination::Slew;
+        let new = device_sequence(sequence);
+        let updates = sequence_updates(&old, &new);
+        assert_eq!(updates.len(), 2, "{updates:?}");
+        let mut replayed = old;
+        for update in updates {
+            replayed.apply(update);
+        }
+        assert_eq!(replayed, new);
+    }
+
+    #[test]
+    fn a_change_on_the_device_changes_its_pattern_in_the_engine_and_the_ui() {
+        let (mut audio, bridge) = create_synth_engine_bridge(16);
+        let stored = one_note_program();
+        let program = stored.clone().into_program();
+        let output = bridge.control.midi_output();
+        output.cache_program(&program, stored.sequences);
+        let target = LayerTarget::Explicit(LayerId::A.into());
+        let receive = |update| {
+            dispatch_inbound_update(&bridge.control, update);
+        };
+        receive(rev2::MidiUpdate::Sequence {
+            target,
+            update: SequenceUpdate::PolyLaneStep {
+                step: 1,
+                lane: 0,
+                value: NOTE,
+            },
+        });
+        receive(rev2::MidiUpdate::Param {
+            target,
+            param: ParamId::Layer(LayerParam::ClockDivide),
+            value: ClockDivision::Eighth.index() as f32,
+        });
+
+        let mut played = program.patterns.layer_a.clone();
+        audio.control.drain(|command| {
+            if let AudioCommand::Control(ControlMessage::EditPattern { edit, .. }) = command {
+                played.apply(edit);
+            }
+        });
+        let mut shown = program.patterns.layer_a;
+        bridge.view.drain_midi_ui_updates(|update| {
+            if let MidiUiUpdate::Patterns { edits, .. } = update {
+                for edit in edits {
+                    shown.apply(edit);
+                }
+            }
+        });
+        assert_eq!(played, shown);
+        let (sequence, misfit) = rev2_sequence(&shown, ClockDivision::Eighth);
+        assert_eq!(misfit, None);
+        assert_eq!(sequence.poly.steps[1].lanes[0], NOTE);
+    }
+
+    const NOTE: PolyLaneStep = PolyLaneStep {
+        note: PolyNote::Note(60),
+        velocity: PolyVelocity::Velocity(100),
+    };
+
+    /// Four steps with a note on the first.
+    fn one_note_program() -> StoredProgram {
+        let mut stored = StoredProgram::default();
+        let sequence = &mut stored.sequences.layer_a;
+        sequence.sequencer_type = SequencerType::Polyphonic;
+        sequence.poly_length = 4;
+        sequence.poly.steps[0].lanes[0] = NOTE;
+        stored
+    }
+
+    #[test]
+    fn a_change_on_the_device_leaves_muted_rows() {
+        let step = SequenceUpdate::PolyLaneStep {
+            step: 1,
+            lane: 0,
+            value: NOTE,
+        };
+        let divide = ParamId::Layer(LayerParam::ClockDivide);
+        let target = LayerTarget::Explicit(LayerId::A.into());
+        type Change<'a> = &'a dyn Fn(&MidiOutputHandle) -> Option<(LayerId, Vec<BankEdit>)>;
+        let changes: [Change<'_>; 2] =
+            [&|output| output.receive_sequence(target, step), &|output| {
+                output.receive_param(target, divide, 3.0)
+            }];
+        for change in changes {
+            let mut program = one_note_program().into_program();
+            let pattern = program.patterns.layer_a.selected_mut();
+            let mut muted = pattern.rows[0].clone();
+            muted.settings.muted = true;
+            pattern.rows.push(muted.clone()).unwrap();
+            let output = MidiOutputHandle::default();
+            output.cache_program(&program, program.to_stored().0.sequences);
+
+            let (_, edits) = change(&output).unwrap();
+            let mut bank = program.patterns.layer_a;
+            for edit in edits {
+                assert!(bank.apply(edit));
+            }
+            let rows = &bank.selected().rows;
+            assert_eq!(rows.len(), 2);
+            assert!(rows[1].settings.muted);
+            assert_eq!(rows[1].steps, muted.steps);
+        }
     }
 
     #[test]
@@ -1497,10 +1642,10 @@ mod tests {
         );
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(Rev2Message::Control(
-                ControlMessage::MidiRealtime(MidiRealtimeEvent::TimingClock {
+            Ok(AudioCommand::Control(ControlMessage::MidiRealtime(
+                MidiRealtimeEvent::TimingClock {
                     timestamp_micros: 123_456
-                })
+                }
             )))
         ));
 
@@ -1516,8 +1661,8 @@ mod tests {
         );
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(Rev2Message::Control(
-                ControlMessage::MidiRealtime(MidiRealtimeEvent::Continue)
+            Ok(AudioCommand::Control(ControlMessage::MidiRealtime(
+                MidiRealtimeEvent::Continue
             )))
         ));
     }
@@ -1614,9 +1759,10 @@ mod tests {
         );
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(Rev2Message::Control(
-                ControlMessage::NoteOn { note: 60, .. }
-            )))
+            Ok(AudioCommand::Control(ControlMessage::NoteOn {
+                note: 60,
+                ..
+            }))
         ));
     }
 }

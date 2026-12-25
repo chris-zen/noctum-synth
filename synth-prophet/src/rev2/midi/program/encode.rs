@@ -1,7 +1,7 @@
 //! Rev2 SysEx program dump encode.
 
 use crate::rev2::{
-    MAX_SPLIT_POINT, Patch,
+    MAX_SPLIT_POINT, StoredProgram,
     midi::{
         layer::{LayerA, LayerB, LayerDecoder},
         program::{
@@ -26,7 +26,7 @@ const EDIT_BUFFER_SYSEX_HEADER: [u8; EDIT_BUFFER_PAYLOAD_OFFSET] = [
 pub fn program_data(
     bank: u8,
     program: u8,
-    patch: &Patch,
+    content: &StoredProgram,
     output: &mut [u8],
 ) -> Result<usize, SysexError> {
     if bank > MAX_BANK {
@@ -40,7 +40,7 @@ pub fn program_data(
     }
 
     let mut raw = [0_u8; PROGRAM_DATA_LEN];
-    program_layers(patch, &mut raw);
+    program_layers(content, &mut raw);
     output[..PROGRAM_DATA_PAYLOAD_OFFSET].copy_from_slice(&[
         SYSEX_START,
         SYSEX_MANUFACTURER,
@@ -58,13 +58,16 @@ pub fn program_data(
 }
 
 /// Encode a synthesizer program as a Prophet Rev2 Program Edit Buffer data dump.
-pub fn program_edit_buffer(patch: &Patch, output: &mut [u8]) -> Result<usize, SysexError> {
+pub fn program_edit_buffer(
+    content: &StoredProgram,
+    output: &mut [u8],
+) -> Result<usize, SysexError> {
     if output.len() < PROGRAM_EDIT_BUFFER_SYSEX_LEN {
         return Err(SysexError::OutputTooSmall);
     }
 
     let mut raw = [0_u8; PROGRAM_DATA_LEN];
-    program_layers(patch, &mut raw);
+    program_layers(content, &mut raw);
 
     output[..EDIT_BUFFER_PAYLOAD_OFFSET].copy_from_slice(&EDIT_BUFFER_SYSEX_HEADER);
     pack_program_data(
@@ -75,9 +78,9 @@ pub fn program_edit_buffer(patch: &Patch, output: &mut [u8]) -> Result<usize, Sy
     Ok(PROGRAM_EDIT_BUFFER_SYSEX_LEN)
 }
 
-fn program_layers(program: &Patch, raw: &mut [u8; PROGRAM_DATA_LEN]) {
-    LayerDecoder::<LayerA>::encode(&program.layer_a, raw);
-    LayerDecoder::<LayerB>::encode(&program.layer_b, raw);
+fn program_layers(program: &StoredProgram, raw: &mut [u8; PROGRAM_DATA_LEN]) {
+    LayerDecoder::<LayerA>::encode(&program.patch.layer_a, &program.sequences.layer_a, raw);
+    LayerDecoder::<LayerB>::encode(&program.patch.layer_b, &program.sequences.layer_b, raw);
     raw[LAYER_MODE_OFFSET] = layer_mode_raw(program.mode);
     raw[SPLIT_POINT_OFFSET] = program.split_point.min(MAX_SPLIT_POINT);
 }
