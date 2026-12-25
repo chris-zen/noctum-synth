@@ -260,6 +260,15 @@ repeats; BBD for dark, saturated repeats.
 | No Gate No Reset | no | no |
 | Key Step | no | yes, one step per key press |
 
+## Patch library
+
+- Patches live in folders, and a path is `Folder/Name`. `list_patches` with
+  `folder` and `recursive: false` shows one level at a time.
+- `Factory/` is read-only: save a variation under a path outside it.
+- Ask before reorganizing the user's patches with `move_patch`. It and
+  `delete_patch` never replace or erase a file; `delete_patch` takes only
+  patches an AI created.
+
 ## Init patch
 
 - `init_patch` keeps the patch name.

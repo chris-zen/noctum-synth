@@ -46,9 +46,56 @@ new entry. The label of a merged entry shows the first and the latest value.
 Right-click an entry to keep it for good or to name it. The list keeps the
 latest 200 unstarred entries and is saved between runs in `history.json`.
 
-A patch that the AI created has a **Delete** button in the bar when it is the
-loaded patch. It moves the file to `trash/` after asking, and the program stays
-loaded, unsaved. Your own and the factory patches have no such button.
+A patch passed by in the browser, or with ◀ ▶, enters the history only once you
+edit it or stop on it (close the browser, or rest three seconds after an arrow).
+
+### Patches bar and browser
+
+The bar shows the loaded patch and its folder. ◀ ▶ step through the list it was
+picked from, or through its folder. **Save** writes over your own patch; for a
+factory or unsaved sound it opens **Save As**, which takes a name and a folder
+and can create folders. **Init** starts from the init sound.
+
+Click the patch name, the arrow at the right end of the bar, or press
+Cmd/Ctrl+O to open the browser under the bar. The path at its top shows where
+you are; click any step to go back to it, or the house for the whole library.
+The folders are on the left; the patches on the right are all those in the
+current folder and below. Hover one to see its folder. **Search** looks for every
+word in names and folder paths, there or everywhere; **Factory** and **User**
+filter by origin. Drag the bottom edge of the frame to resize the browser.
+
+Picking a patch loads it at once. The MIDI output receives it after you stay a
+quarter of a second on it. **♪** plays a short note on each pick.
+
+| Key | Does |
+|---|---|
+| Up, Down | Previous, next patch |
+| Left, Right | Previous, next column |
+| PgUp, PgDn | Previous, next page |
+| Enter, or double-click | Close, keeping the patch |
+| Esc | Close, going back to the sound from before |
+| Cmd/Ctrl+F | Search |
+
+While the browser is open these keys do not reach the sequencer. Typing in the
+search box does not play notes.
+
+#### Managing patches
+
+Right-click a patch or a folder:
+
+- **Rename** (or F2) edits the name in place. **Duplicate** copies beside the
+  patch; factory patches offer **Duplicate to...**, which asks for a folder.
+- **Move to...** asks for a folder. You can also drag patches or folders onto a
+  folder or onto a step of the path.
+- **Move to trash** (or Backspace) asks first. A notice then offers **Undo**, and
+  **Trash**, below the folders of the whole library, restores later. The app
+  never erases files.
+- **Show in Finder** opens the file or folder in the system's file manager.
+
+Cmd/Ctrl-click and Shift-click pick several patches to move, copy or trash
+together. **+ New folder** makes a folder inside the current one. No name
+replaces another: a move onto a taken name is refused, and a copy gets a
+number. Factory content can only be copied.
 
 ### Playing from the computer keyboard
 
@@ -272,9 +319,27 @@ rate, theme) are kept in `desktop.json` in the platform config folder. The
 Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
 (MIDI, MCP server, window layout, engine choices), the autosaved patch
 (`patch.json`), saved patches (`patches/`), the history (`history.json`),
-which patches the AI created (`ai_patches.json`), deleted patches (`trash/`)
+which patches the AI created (`library.json`), deleted patches (`trash/`)
 and WAV captures from the MCP server (`captures/`). Settings written by earlier versions are not read; old
 patches can be moved into `prophet-rev2/` by hand.
+
+### Patch folders
+
+The folders under `patches/` are the patch library's folders; you can arrange
+your own there as you like.
+
+| Folder | Contents |
+|---|---|
+| `Factory/Prophet-Rev2/Bank 1`–`Bank 4` | Rev2 factory programs, read-only in the app |
+| `Factory/Prophet-08/Bank 1`, `Bank 2` | Prophet '08 programs, read-only in the app |
+| `Imports/` | Received programs that have no factory slot |
+
+The first start after an update moves factory files that sit directly in
+`patches/` into `Factory/`, and logs each move in `library-migration.json`.
+Builds from before folders see only the files left at the top.
+
+Factory patches are never written over; **Save As** makes a copy in a folder of
+yours.
 
 | OS | Config folder |
 |---|---|

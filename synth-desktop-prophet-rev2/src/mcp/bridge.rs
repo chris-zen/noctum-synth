@@ -117,6 +117,9 @@ pub enum McpOp {
     },
     ListPatches {
         filter: Option<String>,
+        folder: Option<String>,
+        /// Whether the folders below are listed too.
+        recursive: bool,
     },
     LoadPatch {
         name: String,
@@ -130,12 +133,23 @@ pub enum McpOp {
     NewPatch {
         name: String,
         from_current: bool,
-        /// Empties both sequencers and turns the arpeggiators off first.
+        /// Empties the patterns and turns the arpeggiators off first.
         tone_only: bool,
     },
     SavePatch {
         name: Option<String>,
         overwrite: bool,
+    },
+    CreateFolder {
+        path: String,
+    },
+    /// Moves or renames a patch or a folder.
+    MovePatch {
+        from: String,
+        to: String,
+    },
+    DeletePatch {
+        name: String,
     },
     SetModulation {
         layer: LayerChoice,
@@ -169,7 +183,7 @@ pub enum McpOp {
     /// Opens a working copy that the live synth does not hear.
     NewBuffer {
         from: BufferFrom,
-        /// Empties both sequencers and turns the arpeggiators off first.
+        /// Empties the patterns and turns the arpeggiators off first.
         tone_only: bool,
     },
     /// Replaces the live program with a buffer.
@@ -206,6 +220,9 @@ impl McpOp {
             Self::ApplyPatch { .. } => "apply_attempt",
             Self::NewPatch { .. } => "new_patch",
             Self::SavePatch { .. } => "save_patch",
+            Self::CreateFolder { .. } => "create_folder",
+            Self::MovePatch { .. } => "move_patch",
+            Self::DeletePatch { .. } => "delete_patch",
             Self::SetModulation { .. } => "set_modulation",
             Self::GetSequence { .. } => "get_sequence",
             Self::EditSequence { .. } => "set_sequence",

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use synth_desktop_core::{
     config::{ConfigError, SettingsFile, instrument_dir},
+    library::ui::BrowserSettings,
     viewport::WindowGeometry,
 };
 
@@ -32,6 +33,8 @@ pub struct Rev2Config {
     pub monitor: Monitor,
     /// Whether the computer keyboard plays notes.
     pub computer_keyboard: bool,
+    /// Where the patch browser was left.
+    pub browser: BrowserSettings,
 }
 
 pub type Config = SettingsFile<Rev2Config>;

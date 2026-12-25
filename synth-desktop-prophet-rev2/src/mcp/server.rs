@@ -78,8 +78,8 @@ const START_HERE: &str = "Read `semantics` before setting values: it gives the u
 /// `describe_synth` (`semantics`) and `synth://guide/semantics`.
 const INSTRUCTIONS: &str = "\
 Noctum is a Prophet Rev2-style two-layer virtual analog synth running live on the user's computer. \
-These tools edit the patch the user hears, unless you pass a buffer. Only save_patch and \
-new_patch write to disk.
+These tools edit the patch the user hears, unless you pass a buffer. Only save_patch, \
+new_patch and the folder tools write to disk.
 
 Workflow: describe_synth once (parameters plus `semantics`: units, depth scales, effects, \
 sequencers; read it before setting values). For each round of work new_buffer, then edit it with \
@@ -218,20 +218,43 @@ pub struct InitArgs {
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
 pub struct ListPatchesArgs {
-    /// Case-insensitive text the name must contain, e.g. "bass" or "U10".
+    /// Case-insensitive text the path must contain, e.g. "bass" or "Prophet-08".
     #[serde(default)]
     pub filter: Option<String>,
+    /// Folder to list, e.g. "Factory/Prophet-Rev2/Bank 1"; omit for the whole library.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// Also list what is in the folders below (default true).
+    #[serde(default)]
+    pub recursive: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FolderArgs {
+    /// Folder to make, e.g. "Bass/Acid"; missing parents are made too.
+    pub path: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MoveArgs {
+    /// Patch or folder to move: its path, or a patch's bare name if only one
+    /// has it. End with '/' to mean the folder.
+    pub from: String,
+    /// Its new path, a bare name being at the top of the library; or a folder
+    /// ending with '/' to move into it under the same name.
+    pub to: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct NameArgs {
-    /// Patch name as list_patches shows it.
+    /// Patch path as list_patches shows it, or the bare name if only one patch has it.
     pub name: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct NewPatchArgs {
-    /// Name such as "U10-Test1"; letters, digits, '-' and '_' (other characters become '_').
+    /// Name such as "Soft pad", or "Folder/Name"; none of \ : * ? " < > |.
+    /// Missing folders are created.
     pub name: String,
     /// "init" (default) starts from the init patch; "current" keeps the sound being edited.
     #[serde(default)]
@@ -652,7 +675,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Stored patch names. Factory patches are named F<bank>-<NNN>-<title> with banks F1 to F6; they can be loaded but never overwritten."
+        description = "Stored patches, as paths of folders and a name, and the folders with their patch counts. Factory patches are under Factory/ (Prophet-Rev2 and Prophet-08); they can be loaded but never overwritten."
     )]
     async fn list_patches(
         &self,
@@ -660,12 +683,14 @@ impl NoctumTools {
     ) -> Result<CallToolResult, ErrorData> {
         self.run(McpOp::ListPatches {
             filter: args.filter,
+            folder: args.folder,
+            recursive: args.recursive.unwrap_or(true),
         })
         .await
     }
 
     #[tool(
-        description = "Loads a stored patch into the synth, replacing the current sound; unsaved edits are lost. Give the name exactly as list_patches shows it. Factory patches can be loaded."
+        description = "Loads a stored patch into the synth, replacing the current sound; unsaved edits are lost. Give the path as list_patches shows it, or the bare name if only one patch has it. Factory patches can be loaded."
     )]
     async fn load_patch(
         &self,
@@ -675,7 +700,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Writes a new named patch file to disk at once, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. from current copies the sequences and arpeggiator too; scope \"tone\" empties the sequencers and patterns and turns the arpeggiators off first (this changes the live sound as well). Factory names (banks F1 to F6) are refused, and so is the name of an existing patch unless that patch was created over MCP in this session."
+        description = "Writes a new named patch file to disk at once, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. from current copies the sequences and arpeggiator too; scope \"tone\" empties the sequencers and patterns and turns the arpeggiators off first (this changes the live sound as well). Factory/ is refused, and so is the name of an existing patch unless that patch was created over MCP in this session."
     )]
     async fn new_patch(
         &self,
@@ -708,7 +733,7 @@ impl NoctumTools {
     }
 
     #[tool(
-        description = "Saves the current sound. Without a name it saves under the loaded patch's name. Factory names (banks F1 to F6) are always refused. Replacing an existing patch needs overwrite: true and the app setting that allows the AI to overwrite patches; a patch created over MCP in this session can be updated without either."
+        description = "Saves the current sound. Without a name it saves under the loaded patch's name; a name may be \"Folder/Name\". Factory patches are read-only. Replacing an existing patch needs overwrite: true and the app setting that allows the AI to overwrite patches; a patch created over MCP in this session can be updated without either."
     )]
     async fn save_patch(
         &self,
@@ -722,6 +747,40 @@ impl NoctumTools {
             },
         ))
         .await
+    }
+
+    #[tool(
+        description = "Makes a folder for patches. A name may hold spaces, but none of \\ : * ? \" < > |. Factory/ is refused."
+    )]
+    async fn create_folder(
+        &self,
+        Parameters(args): Parameters<FolderArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::CreateFolder { path: args.path }).await
+    }
+
+    #[tool(
+        description = "Moves or renames a patch or a folder. Nothing is replaced: a taken path is refused. Factory content cannot be moved. Moving a patch you did not create, or a folder holding one, needs the app setting that allows the AI to overwrite patches; ask the user first."
+    )]
+    async fn move_patch(
+        &self,
+        Parameters(args): Parameters<MoveArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::MovePatch {
+            from: args.from,
+            to: args.to,
+        })
+        .await
+    }
+
+    #[tool(
+        description = "Moves a patch an AI created to the trash, from which the user can restore it in the app. Patches the user made cannot be deleted from here."
+    )]
+    async fn delete_patch(
+        &self,
+        Parameters(args): Parameters<NameArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::DeletePatch { name: args.name }).await
     }
 
     #[tool(
@@ -1550,6 +1609,9 @@ mod tests {
             "describe_synth",
             "set_params",
             "save_patch",
+            "create_folder",
+            "move_patch",
+            "delete_patch",
             "set_sequence",
             "render_preview",
         ] {
@@ -2043,16 +2105,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut patch = Program::default();
         let mut edit_layer = LayerId::A;
-        let mut patch_mgr = PatchManager {
-            save_name: String::new(),
-            loaded_name: String::new(),
-            baseline: None,
-            patch_names: Vec::new(),
-            config_dir: dir.path().to_path_buf(),
-            patches_dir: dir.path().to_path_buf(),
-            ai_created: Default::default(),
-            load_error: None,
-        };
+        let mut patch_mgr = PatchManager::at(dir.path());
         let mut params_state = ParamsState::default();
         let mut filter_type = FilterType::default();
         let mut created = BTreeSet::new();
@@ -2073,6 +2126,7 @@ mod tests {
                 allow_overwrite: false,
                 created_patches: &mut created,
                 buffers: &mut buffers,
+                changes: &mut Vec::new(),
                 live: true,
             };
             let _ = reply.send(handle(&mut ctx, op));

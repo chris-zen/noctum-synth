@@ -235,8 +235,10 @@ Program Data message, and writes schema version 1 two-layer patch JSON
 (`mode`, `split_point`, `layers.a` / `layers.b`). Filenames follow the desktop
 MIDI import convention (`F1-001-Name.json`, `U1`–`U4` for user banks).
 
-Default `output-dir` is the Noctum patches directory
-(`~/Library/Application Support/Noctum/patches` on macOS).
+With no `output-dir` it writes into the desktop app's patch library
+(`~/Library/Application Support/Noctum/prophet-rev2/patches` on macOS): factory
+banks under `Factory/Prophet-Rev2/Bank 1`–`Bank 4`, user banks under `Imports/`. A given
+`output-dir` gets all files side by side.
 
 ### `retrieve_rev2_program`
 

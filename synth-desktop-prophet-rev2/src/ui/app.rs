@@ -35,7 +35,7 @@ use crate::{
     patch_store::PatchManager,
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
-        params::{self, Monitor, ParamsState},
+        params::{self, LivePatch, Monitor, ParamsState, PatchBrowser},
         pattern_view::{self, PatternKey, PatternView},
         sequencer_view,
         settings_view::{self, AudioBaseline},
@@ -92,6 +92,7 @@ pub struct App {
     /// What the program went through, for going back.
     pub history: History,
     pub history_open: bool,
+    patch_browser: PatchBrowser,
 }
 
 impl App {
@@ -165,8 +166,8 @@ impl App {
         params_state.blep_method = blep_method;
         params_state.measured_bank = measured_bank;
         let mut patch = Program::default();
-        if let Some((restored, loaded_name, baseline, save_name)) = patch_mgr.load_autosave() {
-            patch_mgr.restore_autosave_metadata(loaded_name, baseline, save_name);
+        if let Some((restored, loaded_name, baseline)) = patch_mgr.load_autosave() {
+            patch_mgr.restore_autosave_metadata(&loaded_name, baseline);
             patch = restored;
         }
         let monitor = config.monitor;
@@ -185,6 +186,8 @@ impl App {
         if config.settings.mcp.enabled {
             mcp.apply(&config.settings.mcp, &cc.egui_ctx);
         }
+
+        let patch_browser = PatchBrowser::new(config.browser.clone());
 
         Self {
             engine,
@@ -222,6 +225,7 @@ impl App {
             mcp_buffers: Buffers::default(),
             history: History::load(&crate::config::app_dir().unwrap_or_default()),
             history_open: false,
+            patch_browser,
         }
     }
 
@@ -233,6 +237,7 @@ impl App {
         }
         let sample_rate = self.audio_manager.applied().sample_rate;
         let mut filter_type = self.filter_type.lock();
+        let mut library_changes = Vec::new();
         let mut ctx = McpContext {
             patch: &mut self.patch,
             edit_layer: &mut self.edit_layer,
@@ -248,6 +253,7 @@ impl App {
             allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
             created_patches: &mut self.mcp_created_patches,
             buffers: &mut self.mcp_buffers,
+            changes: &mut library_changes,
             live: true,
         };
         for McpRequest { op, reply } in requests {
@@ -261,6 +267,7 @@ impl App {
                 label.as_deref(),
             );
         }
+        self.patch_browser.library_changed(&library_changes);
     }
 
     fn sync_applied_audio(&mut self) {
@@ -329,6 +336,7 @@ impl App {
         self.config.filter_type = *self.filter_type.lock();
         self.config.monitor = self.monitor;
         self.config.computer_keyboard = self.keyboard.enabled;
+        self.config.browser = self.patch_browser.settings().clone();
         self.config.settings.source_engine_id = self.params_state.source_engine.id().to_owned();
         self.config.settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
         self.config.settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
@@ -393,13 +401,23 @@ impl App {
 
 impl eframe::App for App {
     fn on_exit(&mut self) {
+        // Quitting on a patch is stopping on it.
+        self.patch_browser.keep(&mut self.history);
+        self.history.settle();
+        self.history
+            .observe(&self.patch, &self.patch_mgr.loaded_name, Source::User);
         self.engine.control.midi_output().release_notes();
         self.persist();
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let main_window = input.viewport_id == egui::ViewportId::ROOT;
         let typing = main_window && self.text_field_focused;
+        // The patch browser is on the Parameters tab, and takes the arrows first.
+        if main_window && self.active_tab == Tab::Parameters {
+            self.patch_browser
+                .take_keys(ctx, input, self.text_field_focused);
+        }
         if main_window && !typing {
             let on_sequencer = self.active_tab == Tab::Sequencer;
             if on_sequencer {
@@ -453,7 +471,7 @@ impl eframe::App for App {
             .drain_midi_program_imports(|program| imports.push(program));
         let mut saved_any = false;
         for program in imports {
-            let Some(name) = midi::midi_program_import_name(&program) else {
+            let Some(path) = midi::midi_program_import_path(&program) else {
                 eprintln!(
                     "Failed to import bank {} program {}: unsupported library slot",
                     program.bank(),
@@ -463,10 +481,10 @@ impl eframe::App for App {
             };
             let (bank, number, source) = (program.bank(), program.program(), program.source());
             let patch = program.into_stored().into_program();
-            match self.patch_mgr.write_patch(&name, &patch) {
-                Ok(path) => {
+            match self.patch_mgr.import(&path, &patch) {
+                Ok(written) => {
                     saved_any = true;
-                    eprintln!("Imported {source:?} program to {}", path.display());
+                    eprintln!("Imported {source:?} program to {written}");
                 }
                 Err(err) => {
                     eprintln!("Failed to import bank {bank} program {number}: {err}");
@@ -476,6 +494,18 @@ impl eframe::App for App {
         if saved_any {
             self.patch_mgr.refresh();
         }
+
+        self.patch_browser.tick(
+            ctx,
+            &mut LivePatch {
+                patch: &mut self.patch,
+                edit_layer: &mut self.edit_layer,
+                patch_mgr: &mut self.patch_mgr,
+                engine: &self.engine.control,
+                history: &mut self.history,
+                muted: self.monitor.synth_muted(),
+            },
+        );
 
         if self.last_autosave.elapsed() >= AUTOSAVE_INTERVAL {
             self.persist();
@@ -602,6 +632,7 @@ impl eframe::App for App {
                     &mut self.keyboard,
                     &mut self.history,
                     &mut self.history_open,
+                    &mut self.patch_browser,
                 );
             }
             Tab::Sequencer => {

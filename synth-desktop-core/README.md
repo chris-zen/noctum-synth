@@ -13,6 +13,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `MidiOutputHandle`, and the MIDI clock worker |
 | [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
+| [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
 | [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
 | [`note_name`](src/note_name.rs) | Note number to name |

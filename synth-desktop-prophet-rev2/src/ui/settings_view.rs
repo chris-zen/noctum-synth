@@ -1252,7 +1252,9 @@ fn mcp_permissions(ui: &mut egui::Ui, settings: &mut McpSettings) {
         &mut settings.allow_overwrite_patches,
         "Allow the AI to overwrite existing patches",
     )
-    .on_hover_text("Off: the AI can only create new patches and update ones it created");
+    .on_hover_text(
+        "Off: the AI can only create new patches, and update or move the ones it created",
+    );
 }
 
 /// Whether the access token is shown in clear.

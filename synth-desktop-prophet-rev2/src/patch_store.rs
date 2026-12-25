@@ -1,92 +1,122 @@
+//! The loaded patch, its autosave, and the Rev2's use of the patch library.
+
 use std::{
-    collections::BTreeSet,
     path::{Path, PathBuf},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::Arc,
 };
 
+use synth_desktop_core::library::{
+    ItemKind, LibraryError, LibraryPath, LibraryStore, ResolveError, Snapshot,
+    ui::{Change, Item},
+};
 use synth_prophet::rev2::{PATCH_SCHEMA_VERSION, PatchFile, Program};
 
-use crate::config::app_dir;
+use crate::{config::app_dir, library_migration};
 
-const MODIFIED_SUFFIX: &str = " *";
+const PATCH_EXTENSION: &str = "json";
 const FACTORY_BANK_MIN: u8 = 1;
 const FACTORY_BANK_MAX: u8 = 6;
 const FACTORY_PROGRAM_MIN: u8 = 1;
 const FACTORY_PROGRAM_MAX: u8 = 128;
-/// Names of the patches an AI created, kept beside the patches.
-const AI_PATCHES_FILE: &str = "ai_patches.json";
-/// Where deleted patches go, under the config folder.
-const TRASH_DIR: &str = "trash";
+/// Banks F1 to F4 are the Rev2's; F5 and F6 are the Prophet '08's two.
+const REV2_FACTORY_BANKS: u8 = 4;
+const REV2_FACTORY_FOLDER: &str = "Factory/Prophet-Rev2";
+const P08_FACTORY_FOLDER: &str = "Factory/Prophet-08";
+/// Where received programs without a factory slot go.
+const IMPORTS_FOLDER: &str = "Imports";
 
 pub struct PatchManager {
-    pub save_name: String,
+    /// Library path of the loaded patch; empty for none.
     pub(crate) loaded_name: String,
     pub(crate) baseline: Option<Program>,
-    pub patch_names: Vec<String>,
-    pub(crate) config_dir: PathBuf,
-    pub(crate) patches_dir: PathBuf,
-    /// Patches an AI wrote; only these can be deleted from the app.
-    pub(crate) ai_created: BTreeSet<String>,
+    pub(crate) library: LibraryStore,
+    /// The library as of the last [`Self::refresh`].
+    snapshot: Arc<Snapshot>,
+    /// The list the loaded patch was picked from, for stepping to the next.
+    browse_list: Vec<LibraryPath>,
+    config_dir: PathBuf,
     /// Why the last patch chosen in the app did not load.
     pub load_error: Option<String>,
 }
 
 impl PatchManager {
     pub fn new() -> Self {
-        let config_dir = app_dir().unwrap_or_default();
-        let patches_dir = config_dir.join("patches");
-        let _ = std::fs::create_dir_all(&patches_dir);
-        let patch_names = list_patch_files(&patches_dir);
-        let ai_created = std::fs::read_to_string(config_dir.join(AI_PATCHES_FILE))
-            .ok()
-            .and_then(|text| serde_json::from_str(&text).ok())
-            .unwrap_or_default();
+        match app_dir() {
+            Some(dir) => Self::at(&dir),
+            None => Self::at(Path::new("")),
+        }
+    }
+
+    /// The library in the app folder `config_dir`, migrated if it predates
+    /// folders.
+    pub fn at(config_dir: &Path) -> Self {
+        let mut library = LibraryStore::open(config_dir, PATCH_EXTENSION);
+        if !config_dir.as_os_str().is_empty() {
+            library_migration::migrate(config_dir, &mut library);
+        }
+        let snapshot = Arc::new(library.scan());
         Self {
-            save_name: String::new(),
             loaded_name: String::new(),
             baseline: None,
-            patch_names,
-            config_dir,
-            patches_dir,
-            ai_created,
+            library,
+            snapshot,
+            browse_list: Vec::new(),
+            config_dir: config_dir.to_path_buf(),
             load_error: None,
         }
     }
 
-    pub fn restore_autosave_metadata(
-        &mut self,
-        loaded_name: String,
-        baseline: Option<Program>,
-        save_name: String,
-    ) {
-        self.loaded_name = loaded_name;
-        self.baseline = baseline;
-        self.save_name = strip_modified_suffix(if save_name.is_empty() {
-            self.loaded_name.trim()
-        } else {
-            save_name.trim()
-        })
-        .to_string();
+    pub fn refresh(&mut self) {
+        self.snapshot = Arc::new(self.library.scan());
+    }
+
+    /// Cheap to clone, so a list can be drawn while patches are loaded.
+    pub fn snapshot(&self) -> Arc<Snapshot> {
+        self.snapshot.clone()
+    }
+
+    pub fn restore_autosave_metadata(&mut self, loaded_name: &str, baseline: Option<Program>) {
+        // Autosaves from before folders name a patch without its path.
+        let found = self.snapshot.resolve(loaded_name).ok();
+        self.loaded_name = found.map(LibraryPath::to_string).unwrap_or_default();
+        self.baseline = baseline.filter(|_| !self.loaded_name.is_empty());
     }
 
     /// Puts back the preset name that went with a program from the history. The
     /// baseline is what the file holds now, so the modified mark stays true.
     pub fn restore_loaded_name(&mut self, name: &str, patch: &Program) {
-        match self.load_patch(name).ok().filter(|_| !name.is_empty()) {
-            Some(stored) => {
-                self.loaded_name = name.to_owned();
-                self.save_name = name.to_owned();
-                self.baseline = Some(stored);
+        let found = self.snapshot.resolve(name).ok().map(LibraryPath::to_string);
+        match found.and_then(|path| Some((self.load_patch(&path).ok()?, path))) {
+            Some((stored, path)) => {
+                self.set_loaded_patch(&path, &stored);
             }
             None => self.set_loaded_patch("", patch),
         }
     }
 
-    pub fn set_loaded_patch(&mut self, name: &str, patch: &Program) {
-        self.loaded_name = name.to_string();
-        self.save_name = name.to_string();
+    pub fn set_loaded_patch(&mut self, path: &str, patch: &Program) {
+        self.loaded_name = path.to_string();
         self.load_error = None;
-        self.baseline = (!name.is_empty()).then(|| patch.clone());
+        self.baseline = (!path.is_empty()).then(|| patch.clone());
+    }
+
+    pub fn loaded_path(&self) -> Option<LibraryPath> {
+        LibraryPath::parse(&self.loaded_name)
+            .ok()
+            .filter(|path| !path.is_root())
+    }
+
+    /// Where the user's own saves go by default: beside the loaded patch, or
+    /// the top of the library.
+    pub fn save_folder(&self) -> LibraryPath {
+        self.loaded_path()
+            .filter(|path| !path.is_factory())
+            .map_or_else(LibraryPath::root, |path| path.parent())
+    }
+
+    /// The loaded patch, if Save may write over it: not a factory one.
+    pub fn save_in_place(&self) -> Option<LibraryPath> {
+        self.loaded_path().filter(|path| !path.is_factory())
     }
 
     pub fn is_program_modified(&self, current: &Program) -> bool {
@@ -97,22 +127,83 @@ impl PatchManager {
                 .is_some_and(|baseline| !patches_equal(baseline, current))
     }
 
-    pub fn canonical_save_name(&self) -> String {
-        strip_modified_suffix(self.save_name.trim()).to_string()
+    /// The patch of that path, however its case is written.
+    pub fn existing(&self, path: &LibraryPath) -> Option<&LibraryPath> {
+        self.snapshot
+            .patches()
+            .iter()
+            .find(|found| found.as_str().eq_ignore_ascii_case(path.as_str()))
     }
 
-    pub fn write_patch(&self, name: &str, patch: &Program) -> std::io::Result<PathBuf> {
-        let path = self.patches_dir.join(format!("{name}.json"));
-        let json =
-            serde_json::to_string_pretty(&PatchFile::from(patch)).map_err(std::io::Error::other)?;
-        std::fs::write(&path, json)?;
-        Ok(path)
+    pub fn write_patch(
+        &mut self,
+        path: &LibraryPath,
+        patch: &Program,
+    ) -> Result<LibraryPath, LibraryError> {
+        let written = self.library.write(path, &patch_json(patch)?)?;
+        self.refresh();
+        Ok(written)
     }
 
-    pub fn save_program(&mut self, name: &str, patch: &Program) -> std::io::Result<()> {
-        self.write_patch(name, patch)?;
-        self.set_loaded_patch(name, patch);
-        Ok(())
+    pub fn save_program(
+        &mut self,
+        path: &LibraryPath,
+        patch: &Program,
+    ) -> Result<LibraryPath, LibraryError> {
+        let written = self.write_patch(path, patch)?;
+        self.set_loaded_patch(written.as_str(), patch);
+        Ok(written)
+    }
+
+    /// [`Self::save_program`] from Save As. Replacing another patch makes it
+    /// the user's, whoever made it.
+    pub fn save_as(
+        &mut self,
+        path: &LibraryPath,
+        patch: &Program,
+    ) -> Result<LibraryPath, LibraryError> {
+        let another = path.as_str() != self.loaded_name;
+        let written = self.save_program(path, patch)?;
+        if another {
+            self.library.unmark_ai_made(&written);
+        }
+        Ok(written)
+    }
+
+    pub fn create_folder(&mut self, folder: &LibraryPath) -> Result<LibraryPath, LibraryError> {
+        let created = self.library.create_folder(folder)?;
+        self.refresh();
+        Ok(created)
+    }
+
+    /// Stores a received program. A factory slot is replaced; elsewhere a
+    /// patch of the same name is kept and the new one numbered. Call
+    /// [`Self::refresh`] after the last one.
+    pub fn import(
+        &mut self,
+        path: &LibraryPath,
+        patch: &Program,
+    ) -> Result<LibraryPath, LibraryError> {
+        let json = patch_json(patch)?;
+        if path.is_factory() {
+            return match self.library.write_factory(path, &json) {
+                Err(LibraryError::AlreadyExists(spelled)) => {
+                    self.library.write_factory(&spelled, &json)
+                }
+                written => written,
+            };
+        }
+        let mut target = path.clone();
+        for number in 2.. {
+            if !self.library.exists(ItemKind::Patch, &target) {
+                break;
+            }
+            if self.library.read(&target)? == json {
+                return Ok(target);
+            }
+            target = path.parent().join(&format!("{}_{number}", path.name()))?;
+        }
+        self.library.write(&target, &json)
     }
 
     pub fn save_program_autosave(&self, patch: &Program) {
@@ -121,14 +212,18 @@ impl PatchManager {
             patch: PatchFile::from(patch),
             loaded_name: self.loaded_name.clone(),
             baseline: self.baseline.as_ref().map(PatchFile::from),
-            save_name: self.save_name.clone(),
+            // Read by builds from before the name field became a button.
+            save_name: self
+                .loaded_path()
+                .map(|path| path.name().to_owned())
+                .unwrap_or_default(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&file) {
             let _ = std::fs::write(self.config_dir.join("patch.json"), json);
         }
     }
 
-    pub fn load_autosave(&self) -> Option<(Program, String, Option<Program>, String)> {
+    pub fn load_autosave(&self) -> Option<(Program, String, Option<Program>)> {
         let contents = std::fs::read_to_string(self.config_dir.join("patch.json")).ok()?;
         let file = serde_json::from_str::<AutosaveFile>(&contents).ok()?;
         if file.schema_version > PATCH_SCHEMA_VERSION {
@@ -138,69 +233,89 @@ impl PatchManager {
             file.patch.into_program()?,
             file.loaded_name,
             file.baseline.and_then(PatchFile::into_program),
-            file.save_name,
         ))
     }
 
-    /// Remembers that an AI wrote the patch file `name`.
-    pub fn mark_ai_created(&mut self, name: &str) {
-        if self.ai_created.insert(name.to_owned()) {
-            self.write_ai_created();
+    /// Remembers that an AI wrote this patch.
+    pub fn mark_ai_created(&mut self, path: &LibraryPath) {
+        self.library.mark_ai_made(path);
+    }
+
+    /// Whether the app may delete the patch at `path`: an AI created it.
+    #[cfg(test)]
+    pub fn is_ai_created(&self, path: &str) -> bool {
+        LibraryPath::parse(path).is_ok_and(|path| self.library.is_ai_made(&path))
+    }
+
+    /// Keeps up with a patch or folder that was moved or trashed.
+    pub fn follow(&mut self, change: &Change) {
+        self.browse_list = std::mem::take(&mut self.browse_list)
+            .into_iter()
+            .filter_map(|path| change.follow(&Item::patch(path)))
+            .collect();
+        let Some(loaded) = self.loaded_path() else {
+            return;
+        };
+        match change.follow(&Item::patch(loaded)) {
+            Some(path) => self.loaded_name = path.to_string(),
+            // The program stays, as an unsaved one.
+            None => {
+                self.loaded_name.clear();
+                self.baseline = None;
+            }
         }
     }
 
-    pub fn is_ai_created(&self, name: &str) -> bool {
-        self.ai_created.contains(name)
+    /// The program in the file of `path`, or why it cannot be read.
+    pub fn load_patch(&self, path: &str) -> Result<Program, String> {
+        let read = || {
+            let path = LibraryPath::parse(path).map_err(|error| error.to_string())?;
+            let contents = self
+                .library
+                .read(&path)
+                .map_err(|error| error.to_string())?;
+            parse_patch(&contents)
+        };
+        read().map_err(|reason| format!("Patch {path:?} could not be read: {reason}"))
     }
 
-    fn write_ai_created(&self) {
-        if let Ok(json) = serde_json::to_string_pretty(&self.ai_created) {
-            let _ = std::fs::write(self.config_dir.join(AI_PATCHES_FILE), json);
-        }
+    /// The patch meant by `name`, a path or an unambiguous bare name.
+    pub fn resolve(&self, name: &str) -> Result<LibraryPath, ResolveError> {
+        self.snapshot.resolve(name).cloned()
     }
 
-    /// Moves a patch an AI created into the trash folder instead of erasing it.
-    /// Factory patches and the user's own patches are refused.
-    pub fn trash_patch(&mut self, name: &str) -> std::io::Result<PathBuf> {
-        if is_factory_patch_name(name) || !self.is_ai_created(name) {
-            return Err(std::io::Error::other(
-                "Only patches an AI created can be deleted here",
-            ));
-        }
-        let trash = self.config_dir.join(TRASH_DIR);
-        std::fs::create_dir_all(&trash)?;
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |elapsed| elapsed.as_secs());
-        let target = trash.join(format!("{name}-{stamp}.json"));
-        std::fs::rename(self.patches_dir.join(format!("{name}.json")), &target)?;
-        self.ai_created.remove(name);
-        self.write_ai_created();
-        self.refresh();
-        Ok(target)
+    pub fn set_browse_list(&mut self, list: Vec<LibraryPath>) {
+        self.browse_list = list;
     }
 
-    /// The program in the file of `name`, or why it cannot be read.
-    pub fn load_patch(&self, name: &str) -> Result<Program, String> {
-        load_patch_file(&self.patches_dir.join(format!("{name}.json")))
-            .map_err(|reason| format!("Patch {name:?} could not be read: {reason}"))
-    }
-
-    pub fn refresh(&mut self) {
-        self.patch_names = list_patch_files(&self.patches_dir);
-    }
-
-    pub fn adjacent_patch_name(&self, delta: isize) -> Option<&str> {
-        if self.patch_names.is_empty() {
+    /// The patch `delta` steps from the loaded one in the list it was picked
+    /// from, else in its folder, or in the whole library when none is loaded.
+    pub fn adjacent_patch_name(&self, delta: isize) -> Option<String> {
+        let loaded = self.loaded_path();
+        let listed = loaded
+            .as_ref()
+            .is_some_and(|path| self.browse_list.contains(path));
+        let names: Vec<&LibraryPath> = match &loaded {
+            _ if listed => self.browse_list.iter().collect(),
+            Some(path) => {
+                let folder = path.parent();
+                self.snapshot
+                    .patches()
+                    .iter()
+                    .filter(|found| found.parent() == folder)
+                    .collect()
+            }
+            None => self.snapshot.patches().iter().collect(),
+        };
+        if names.is_empty() {
             return None;
         }
-        let index = self
-            .patch_names
+        let index = names
             .iter()
-            .position(|name| name == self.loaded_name.trim())
+            .position(|path| path.as_str() == self.loaded_name)
             .unwrap_or(0);
-        let next = (index as isize + delta).rem_euclid(self.patch_names.len() as isize) as usize;
-        Some(self.patch_names[next].as_str())
+        let next = (index as isize + delta).rem_euclid(names.len() as isize) as usize;
+        Some(names[next].to_string())
     }
 }
 
@@ -217,12 +332,33 @@ struct AutosaveFile {
     save_name: String,
 }
 
-pub(crate) fn factory_patch_name(bank: u8, program: u8, title: &str) -> Option<String> {
-    Some(format!(
+/// The library folder of factory bank `bank` (1 to 6).
+pub(crate) fn factory_folder(bank: u8) -> Option<LibraryPath> {
+    if !(FACTORY_BANK_MIN..=FACTORY_BANK_MAX).contains(&bank) {
+        return None;
+    }
+    let folder = match bank.checked_sub(REV2_FACTORY_BANKS) {
+        Some(p08 @ 1..) => format!("{P08_FACTORY_FOLDER}/Bank {p08}"),
+        _ => format!("{REV2_FACTORY_FOLDER}/Bank {bank}"),
+    };
+    LibraryPath::parse(&folder).ok()
+}
+
+pub(crate) fn factory_patch_path(bank: u8, program: u8, title: &str) -> Option<LibraryPath> {
+    let name = format!(
         "{}-{}",
         factory_slot_slug(bank, program)?,
         patch_filename(title)
-    ))
+    );
+    factory_folder(bank)?.join(&name).ok()
+}
+
+/// Where a received program without a factory slot is stored.
+pub(crate) fn import_path(title: &str) -> Option<LibraryPath> {
+    LibraryPath::parse(IMPORTS_FOLDER)
+        .ok()?
+        .join(&patch_filename(title))
+        .ok()
 }
 
 pub(crate) fn factory_slot_slug(bank: u8, program: u8) -> Option<String> {
@@ -234,15 +370,17 @@ pub(crate) fn factory_slot_slug(bank: u8, program: u8) -> Option<String> {
     Some(format!("F{bank}-{program:03}"))
 }
 
-/// Whether `name` follows the factory pattern `F<bank 1-6>-<NNN>-...`.
-pub(crate) fn is_factory_patch_name(name: &str) -> bool {
+/// The bank of a name following the factory pattern `F<bank 1-6>-<NNN>`, alone
+/// or followed by `-<title>`.
+pub(crate) fn factory_name_bank(name: &str) -> Option<u8> {
     let bytes = name.as_bytes();
-    bytes.len() >= 7
+    let matches = bytes.len() >= 6
         && bytes[0] == b'F'
         && (b'1'..=b'6').contains(&bytes[1])
         && bytes[2] == b'-'
         && bytes[3..6].iter().all(u8::is_ascii_digit)
-        && bytes[6] == b'-'
+        && bytes.get(6).is_none_or(|&byte| byte == b'-');
+    matches.then(|| bytes[1] - b'0')
 }
 
 pub(crate) fn patch_filename(title: &str) -> String {
@@ -270,34 +408,37 @@ fn sanitize_filename(name: &str) -> String {
 }
 
 pub(crate) fn load_factory_slot(bank: u8, program: u8) -> Option<Program> {
-    let dir = app_dir()
-        .map(|dir| dir.join("patches"))
-        .unwrap_or_else(|| PathBuf::from("patches"));
-    load_factory_slot_from_dir(&dir, bank, program)
+    load_factory_slot_from_dir(&app_dir()?, bank, program)
 }
 
-fn load_factory_slot_from_dir(dir: &Path, bank: u8, program: u8) -> Option<Program> {
+/// Reads the folder alone, so the MIDI thread needs no scan of the library.
+fn load_factory_slot_from_dir(config_dir: &Path, bank: u8, program: u8) -> Option<Program> {
     let slug = factory_slot_slug(bank, program)?;
     let prefix = format!("{slug}-");
-    let path = std::fs::read_dir(dir).ok()?.flatten().find_map(|entry| {
-        let path = entry.path();
-        let stem = path.file_stem()?.to_str()?;
-        (path.extension().and_then(|ext| ext.to_str()) == Some("json")
-            && (stem == slug || stem.starts_with(&prefix)))
-        .then_some(path)
-    })?;
-    load_patch_file(&path).ok()
+    let library = LibraryStore::open(config_dir, PATCH_EXTENSION);
+    let folder = library.file_path(ItemKind::Folder, &factory_folder(bank)?);
+    let path = std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .find_map(|entry| {
+            let path = entry.path();
+            let stem = path.file_stem()?.to_str()?;
+            (path.extension().and_then(|ext| ext.to_str()) == Some(PATCH_EXTENSION)
+                && (stem == slug || stem.starts_with(&prefix)))
+            .then_some(path)
+        })?;
+    parse_patch(&std::fs::read_to_string(path).ok()?).ok()
 }
 
-fn load_patch_file(path: &Path) -> Result<Program, String> {
-    let contents = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
-    let file: PatchFile = serde_json::from_str(&contents).map_err(|error| error.to_string())?;
+fn patch_json(patch: &Program) -> Result<String, LibraryError> {
+    serde_json::to_string_pretty(&PatchFile::from(patch))
+        .map_err(|error| LibraryError::Io(std::io::Error::other(error)))
+}
+
+fn parse_patch(contents: &str) -> Result<Program, String> {
+    let file: PatchFile = serde_json::from_str(contents).map_err(|error| error.to_string())?;
     file.into_program()
         .ok_or_else(|| "this version of the app does not support it".to_owned())
-}
-
-fn strip_modified_suffix(name: &str) -> &str {
-    name.strip_suffix(MODIFIED_SUFFIX).unwrap_or(name)
 }
 
 fn patches_equal(a: &Program, b: &Program) -> bool {
@@ -305,119 +446,125 @@ fn patches_equal(a: &Program, b: &Program) -> bool {
     json(a) == json(b)
 }
 
-fn list_patch_files(dir: &Path) -> Vec<String> {
-    let mut names: Vec<_> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            (path.extension()?.to_str()? == "json")
-                .then(|| path.file_stem()?.to_str().map(str::to_owned))?
-        })
-        .collect();
-    names.sort();
-    names
-}
-
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
+    use tempfile::TempDir;
 
     use synth_core::sequencer::{PatternEdit, RowSettings};
+    use synth_desktop_core::library::{
+        LibraryPath,
+        ui::{Change, Item},
+    };
     use synth_prophet::rev2::{LayerMode, Patch, Program};
 
     use crate::patch_store::{
-        PatchManager, factory_patch_name, load_factory_slot_from_dir, patch_filename, patches_equal,
+        PatchManager, factory_name_bank, factory_patch_path, load_factory_slot_from_dir,
+        patch_filename, patches_equal,
     };
 
     #[test]
     fn manager_tracks_the_full_program_baseline() {
-        let mut manager = PatchManager {
-            save_name: "preset".into(),
-            loaded_name: "preset".into(),
-            baseline: None,
-            patch_names: vec!["preset".into()],
-            config_dir: PathBuf::new(),
-            patches_dir: PathBuf::new(),
-            ai_created: Default::default(),
-            load_error: None,
-        };
+        let (_root, mut manager) = empty();
         let baseline = Program::default();
-        manager.set_loaded_patch("preset", &baseline);
+        manager.set_loaded_patch("Bass/preset", &baseline);
         let mut changed = baseline.clone();
         changed.layer_b.filter.resonance = 0.75;
         assert!(manager.is_program_modified(&changed));
     }
 
     #[test]
-    fn only_patches_an_ai_created_go_to_the_trash() {
-        let root = tempfile::tempdir().unwrap();
-        let patches = root.path().join("patches");
-        std::fs::create_dir_all(&patches).unwrap();
-        let mut manager = PatchManager {
-            save_name: String::new(),
-            loaded_name: String::new(),
-            baseline: None,
-            patch_names: Vec::new(),
-            config_dir: root.path().to_path_buf(),
-            patches_dir: patches.clone(),
-            ai_created: Default::default(),
-            load_error: None,
-        };
+    fn the_loaded_patch_follows_a_move_and_is_unsaved_once_trashed() {
+        let (root, mut manager) = empty();
         let patch = Program::default();
-        manager.write_patch("Mine", &patch).unwrap();
-        manager.write_patch("U10-Idea", &patch).unwrap();
-        manager.mark_ai_created("U10-Idea");
+        manager.write_patch(&path("Ideas/Pad"), &patch).unwrap();
+        manager.set_loaded_patch("Ideas/Pad", &patch);
+        manager.set_browse_list(vec![path("Ideas/Pad"), path("Keys")]);
 
-        assert!(manager.trash_patch("Mine").is_err());
-        assert!(patches.join("Mine.json").exists());
-        let moved = manager.trash_patch("U10-Idea").unwrap();
-        assert!(moved.exists());
-        assert!(!patches.join("U10-Idea.json").exists());
-        assert!(!manager.is_ai_created("U10-Idea"));
-        assert_eq!(manager.patch_names, vec!["Mine".to_owned()]);
+        let folder = Item::folder(path("Ideas"));
+        manager.follow(&Change::Moved {
+            item: folder.clone(),
+            to: path("Kept"),
+        });
+        assert_eq!(manager.loaded_name, "Kept/Pad");
+
+        manager.follow(&Change::Trashed(Item::folder(path("Kept"))));
+        assert_eq!(manager.loaded_name, "");
+        assert!(manager.baseline.is_none());
+
+        manager.mark_ai_created(&path("Ideas/Pad"));
         // The marks are kept in a file, so they survive a restart.
-        manager.write_patch("U11-Again", &patch).unwrap();
-        manager.mark_ai_created("U11-Again");
-        let saved: std::collections::BTreeSet<String> = serde_json::from_str(
-            &std::fs::read_to_string(root.path().join("ai_patches.json")).unwrap(),
-        )
-        .unwrap();
-        assert!(saved.contains("U11-Again"));
+        assert!(PatchManager::at(root.path()).is_ai_created("Ideas/Pad"));
     }
 
     #[test]
-    fn adjacent_patch_navigation_wraps() {
-        let manager = PatchManager {
-            save_name: "a".into(),
-            loaded_name: "a".into(),
-            baseline: None,
-            patch_names: vec!["a".into(), "b".into(), "c".into()],
-            config_dir: PathBuf::new(),
-            patches_dir: PathBuf::new(),
-            ai_created: Default::default(),
-            load_error: None,
-        };
-        assert_eq!(manager.adjacent_patch_name(-1), Some("c"));
-        assert_eq!(manager.adjacent_patch_name(1), Some("b"));
+    fn adjacent_patch_navigation_stays_in_the_folder_and_wraps() {
+        let (_root, mut manager) = empty();
+        let patch = Program::default();
+        for name in ["Bass/a", "Bass/b", "Bass/c", "Seq/d"] {
+            manager.write_patch(&path(name), &patch).unwrap();
+        }
+        manager.set_loaded_patch("Bass/a", &patch);
+        assert_eq!(manager.adjacent_patch_name(-1).as_deref(), Some("Bass/c"));
+        assert_eq!(manager.adjacent_patch_name(1).as_deref(), Some("Bass/b"));
+    }
+
+    #[test]
+    fn save_writes_over_the_users_own_patches_only() {
+        let (_root, mut manager) = empty();
+        let patch = Program::default();
+        assert_eq!(manager.save_in_place(), None);
+        let factory = factory_patch_path(1, 1, "Pad").unwrap();
+        manager.set_loaded_patch(factory.as_str(), &patch);
+        assert_eq!(manager.save_in_place(), None);
+        assert!(manager.save_folder().is_root());
+        manager.set_loaded_patch("Bass/Deep", &patch);
+        assert_eq!(manager.save_in_place(), Some(path("Bass/Deep")));
+        assert_eq!(manager.save_folder(), path("Bass"));
+    }
+
+    #[test]
+    fn replacing_an_ai_patch_by_hand_makes_it_the_users() {
+        let (_root, mut manager) = empty();
+        let patch = Program::default();
+        manager.write_patch(&path("Idea"), &patch).unwrap();
+        manager.mark_ai_created(&path("Idea"));
+        manager.set_loaded_patch("Other", &patch);
+        manager.save_as(&path("Idea"), &patch).unwrap();
+        assert!(!manager.is_ai_created("Idea"));
+    }
+
+    #[test]
+    fn stepping_follows_the_list_the_patch_was_picked_from() {
+        let (_root, mut manager) = empty();
+        let patch = Program::default();
+        manager.set_browse_list(["Bass/a", "Seq/d"].map(path).to_vec());
+        manager.set_loaded_patch("Seq/d", &patch);
+        assert_eq!(manager.adjacent_patch_name(1).as_deref(), Some("Bass/a"));
+    }
+
+    #[test]
+    fn imports_replace_factory_slots_and_number_the_rest() {
+        let (_root, mut manager) = empty();
+        let mut patch = Program::default();
+        let slot = factory_patch_path(5, 1, "Pad").unwrap();
+        assert_eq!(slot.as_str(), "Factory/Prophet-08/Bank 1/F5-001-Pad");
+        manager.import(&slot, &patch).unwrap();
+        let loose = path("Imports/Pad");
+        assert_eq!(manager.import(&loose, &patch).unwrap(), loose);
+        assert_eq!(manager.import(&loose, &patch).unwrap(), loose);
+
+        patch.split_point = 48;
+        assert_eq!(manager.import(&slot, &patch).unwrap(), slot);
+        assert_eq!(
+            manager.import(&loose, &patch).unwrap(),
+            path("Imports/Pad_2")
+        );
+        assert_eq!(manager.load_patch(slot.as_str()).unwrap().split_point, 48);
     }
 
     #[test]
     fn save_load_and_autosave_preserve_full_program_state() {
-        let root =
-            std::env::temp_dir().join(format!("noctum-store-roundtrip-{}", std::process::id()));
-        let patches = root.join("patches");
-        std::fs::create_dir_all(&patches).unwrap();
-        let mut manager = PatchManager {
-            save_name: "draft".into(),
-            loaded_name: String::new(),
-            baseline: None,
-            patch_names: Vec::new(),
-            config_dir: root.clone(),
-            patches_dir: patches,
-            ai_created: Default::default(),
-            load_error: None,
-        };
+        let (_root, mut manager) = empty();
         let mut patch = Program::from(Patch {
             mode: LayerMode::Split,
             split_point: 48,
@@ -435,45 +582,71 @@ mod tests {
             });
         assert!(!patches_equal(&without_rows, &patch));
 
-        manager.save_program("roundtrip", &patch).unwrap();
+        manager
+            .save_program(&path("Mine/roundtrip"), &patch)
+            .unwrap();
         assert!(patches_equal(
-            &manager.load_patch("roundtrip").unwrap(),
+            &manager.load_patch("Mine/roundtrip").unwrap(),
             &patch
         ));
         manager.save_program_autosave(&patch);
-        let (restored, loaded_name, baseline, save_name) = manager.load_autosave().unwrap();
+        let (restored, loaded_name, baseline) = manager.load_autosave().unwrap();
         assert!(patches_equal(&restored, &patch));
-        assert_eq!(loaded_name, "roundtrip");
+        assert_eq!(loaded_name, "Mine/roundtrip");
         assert!(patches_equal(&baseline.unwrap(), &patch));
-        assert_eq!(save_name, "roundtrip");
-        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_patch_that_cannot_be_read_says_why() {
+        let (_root, mut manager) = empty();
+        let broken = path("Mine/broken");
+        manager.library.write(&broken, "{").unwrap();
+        let error = manager.load_patch(broken.as_str()).err().unwrap();
+        assert!(error.contains("Mine/broken"), "{error}");
+    }
+
+    #[test]
+    fn names_from_before_folders_find_their_patch() {
+        let (_root, mut manager) = empty();
+        let patch = Program::default();
+        let factory = factory_patch_path(2, 7, "Pad").unwrap();
+        manager.import(&factory, &patch).unwrap();
+        manager.refresh();
+
+        manager.restore_autosave_metadata("F2-007-Pad", Some(patch.clone()));
+        assert_eq!(manager.loaded_name, factory.as_str());
+        manager.restore_loaded_name("F2-007-Pad", &patch);
+        assert_eq!(manager.loaded_name, factory.as_str());
+        manager.restore_loaded_name("gone", &patch);
+        assert_eq!(manager.loaded_name, "");
     }
 
     #[test]
     fn factory_slot_files_are_found_by_bank_and_program() {
-        let root = std::env::temp_dir().join(format!("noctum-store-{}", std::process::id()));
-        std::fs::create_dir_all(&root).unwrap();
-        let manager = PatchManager {
-            save_name: String::new(),
-            loaded_name: String::new(),
-            baseline: None,
-            patch_names: Vec::new(),
-            config_dir: root.clone(),
-            patches_dir: root.clone(),
-            ai_created: Default::default(),
-            load_error: None,
-        };
+        let (root, mut manager) = empty();
         let patch = Program::from(Patch {
             mode: LayerMode::Stack,
             ..Default::default()
         });
-        let name = factory_patch_name(1, 1, "Init").unwrap();
-        manager.write_patch(&name, &patch).unwrap();
+        let slot = factory_patch_path(1, 1, "Init").unwrap();
+        manager.import(&slot, &patch).unwrap();
         assert_eq!(
-            load_factory_slot_from_dir(&root, 1, 1).unwrap().mode,
+            load_factory_slot_from_dir(root.path(), 1, 1).unwrap().mode,
             LayerMode::Stack
         );
         assert_eq!(patch_filename(""), "Patch");
-        std::fs::remove_dir_all(root).unwrap();
+        assert_eq!(factory_name_bank("F6-128"), Some(6));
+        assert_eq!(factory_name_bank("F7-001-x"), None);
+        assert_eq!(factory_name_bank("F1-0010"), None);
+    }
+
+    fn empty() -> (TempDir, PatchManager) {
+        let root = tempfile::tempdir().unwrap();
+        let manager = PatchManager::at(root.path());
+        (root, manager)
+    }
+
+    fn path(text: &str) -> LibraryPath {
+        LibraryPath::parse(text).unwrap()
     }
 }

@@ -11,6 +11,7 @@ mod lfo;
 mod modulation;
 mod monitor;
 mod oscillators;
+mod patch_browser;
 mod patches;
 mod state;
 mod view;
@@ -18,6 +19,7 @@ mod view;
 pub(crate) use history_panel::step as history_step;
 pub(crate) use layers::{layer_control_bar, layer_index};
 pub use monitor::Monitor;
+pub(crate) use patch_browser::{LivePatch, PatchBrowser};
 pub use state::ParamsState;
 pub use view::show;
 

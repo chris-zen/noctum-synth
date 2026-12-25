@@ -1,18 +1,16 @@
 use eframe::egui;
 
+use synth_desktop_core::{computer_keyboard::ComputerKeyboard, library::LibraryPath};
 use synth_prophet::rev2::{LayerId, Program};
-
-use synth_desktop_core::computer_keyboard::ComputerKeyboard;
 
 use crate::{
     engine::SynthEngineControl,
-    history::History,
-    patch_store::PatchManager,
     ui::{
         params::{
             history_panel::history_panel,
             keyboard::keyboard_selector,
             monitor::{Monitor, monitor_selector},
+            patch_browser::{LivePatch, PatchBrowser},
             state::ParamsState,
         },
         widgets::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE, master_volume},
@@ -20,17 +18,11 @@ use crate::{
 };
 
 const MODIFIED_SUFFIX: &str = " *";
-const PATCH_NAME_FIELD_ID: &str = "patch_name_field";
-const PATCH_LOAD_FILTER_ID: &str = "patch_load_filter";
-const PATCH_LOAD_WAS_OPEN_ID: &str = "patch_load_was_open";
-const PATCH_LOAD_POPUP_WIDTH: f32 = 380.0;
-const PATCH_LOAD_POPUP_HEIGHT: f32 = 440.0;
-const PATCH_LOAD_BANK_FILTER_ID: &str = "patch_load_bank_filter";
-const PATCH_LOAD_BANK_BUTTON_SIZE: egui::Vec2 = egui::vec2(38.0, 22.0);
-const PATCH_LOAD_BUTTON_WIDTH: f32 = 56.0;
-const PATCH_NAME_FIELD_WIDTH: f32 = 200.0;
+const PATCH_NAME_WIDTH: f32 = 300.0;
 const PATCH_TITLE_WIDTH: f32 = 58.0;
-const PATCH_RESET_LABEL: &str = "Reset";
+const FRAME_MARGIN_X: i8 = 10;
+const FRAME_MARGIN_Y: i8 = 8;
+const UNSAVED_NAME: &str = "Unsaved";
 
 pub(crate) fn command_row(
     ui: &mut egui::Ui,
@@ -93,24 +85,28 @@ pub(crate) fn command_row(
     );
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn patch_control_bar(
     ui: &mut egui::Ui,
-    engine: &SynthEngineControl,
-    patch: &mut Program,
-    edit_layer: &mut LayerId,
-    patch_mgr: &mut PatchManager,
+    live: &mut LivePatch<'_>,
+    browser: &mut PatchBrowser,
     midi_output_port: Option<&str>,
-    muted: bool,
-    history: &mut History,
     history_open: &mut bool,
 ) {
     let available_width = ui.available_width();
+    let was_browsing = browser.is_open();
+    browser.apply_shortcut(live);
+    // The browser reaches down to the frame's border.
+    let mut margin = egui::Margin::symmetric(FRAME_MARGIN_X, FRAME_MARGIN_Y);
+    if browser.is_open() {
+        margin.bottom = 0;
+    }
     egui::Frame::group(ui.style())
-        .inner_margin(egui::Margin::symmetric(10, 8))
+        .inner_margin(margin)
         .show(ui, |ui| {
             ui.set_min_width((available_width - 20.0).max(0.0));
             let row_height = ui.spacing().interact_size.y;
+            let button =
+                |text: &'static str| egui::Button::new(text).min_size(egui::vec2(0.0, row_height));
             ui.horizontal_wrapped(|ui| {
                 ui.allocate_ui_with_layout(
                     egui::vec2(PATCH_TITLE_WIDTH, row_height),
@@ -121,323 +117,193 @@ pub(crate) fn patch_control_bar(
                 );
                 ui.separator();
 
-                let has_patches = !patch_mgr.patch_names.is_empty();
-                let prev = ui.add_enabled(
-                    has_patches,
-                    egui::Button::new("◀").min_size(egui::vec2(0.0, row_height)),
-                );
-                if prev.clicked() {
-                    patch_mgr.refresh();
-                    if let Some(name) = patch_mgr.adjacent_patch_name(-1).map(str::to_string) {
-                        load_patch_by_name(patch_mgr, engine, patch, edit_layer, &name, muted);
-                    }
+                let has_patches = !live.patch_mgr.snapshot().patches().is_empty();
+                let previous = ui.add_enabled(has_patches, button("◀"));
+                if previous.on_hover_text("Previous patch").clicked() {
+                    browser.step(live, -1);
                 }
-                prev.on_hover_text("Previous patch");
-                let modified = patch_mgr.is_program_modified(patch);
-                ui.allocate_ui_with_layout(
-                    egui::vec2(PATCH_NAME_FIELD_WIDTH + 16.0, row_height),
-                    egui::Layout::left_to_right(egui::Align::Center),
-                    |ui| {
-                        egui::Frame::NONE
-                            .stroke(ui.visuals().widgets.noninteractive.bg_stroke)
-                            .inner_margin(egui::Margin::symmetric(4, 0))
-                            .corner_radius(2.0)
-                            .show(ui, |ui| {
-                                ui.set_height(row_height);
-                                ui.with_layout(
-                                    egui::Layout::left_to_right(egui::Align::Center),
-                                    |ui| {
-                                        ui.spacing_mut().item_spacing.x = 4.0;
-                                        ui.add_sized(
-                                            [PATCH_NAME_FIELD_WIDTH, row_height],
-                                            egui::TextEdit::singleline(&mut patch_mgr.save_name)
-                                                .id_salt(PATCH_NAME_FIELD_ID)
-                                                .frame(egui::Frame::NONE)
-                                                .margin(egui::Margin::ZERO),
-                                        );
-                                        ui.add_visible(
-                                            modified,
-                                            egui::Label::new(MODIFIED_SUFFIX.trim()),
-                                        );
-                                    },
-                                );
-                            });
-                    },
-                );
-                let next = ui.add_enabled(
-                    has_patches,
-                    egui::Button::new("▶").min_size(egui::vec2(0.0, row_height)),
-                );
-                if next.clicked() {
-                    patch_mgr.refresh();
-                    if let Some(name) = patch_mgr.adjacent_patch_name(1).map(str::to_string) {
-                        load_patch_by_name(patch_mgr, engine, patch, edit_layer, &name, muted);
-                    }
+                if patch_name(ui, live, row_height).clicked() {
+                    browser.toggle(live);
                 }
-                next.on_hover_text("Next patch");
-                let was_open = ui
-                    .data(|data| data.get_temp::<bool>(egui::Id::new(PATCH_LOAD_WAS_OPEN_ID)))
-                    .unwrap_or(false);
-                let load_button = ui.add_sized(
-                    egui::vec2(PATCH_LOAD_BUTTON_WIDTH, row_height),
-                    egui::Button::new("Load"),
-                );
-                let load_popup_open = egui::Popup::menu(&load_button)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .width(PATCH_LOAD_POPUP_WIDTH)
-                    .show(|ui| {
-                        patch_mgr.refresh();
-                        ui.set_min_width(PATCH_LOAD_POPUP_WIDTH);
+                let next = ui.add_enabled(has_patches, button("▶"));
+                if next.on_hover_text("Next patch").clicked() {
+                    browser.step(live, 1);
+                }
+                ui.separator();
 
-                        let filter_id = egui::Id::new(PATCH_LOAD_FILTER_ID);
-                        let mut filter = ui.data_mut(|data| {
-                            data.get_temp_mut_or_default::<String>(filter_id).clone()
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Filter:");
-                            let filter_response = ui.add(
-                                egui::TextEdit::singleline(&mut filter)
-                                    .id(filter_id)
-                                    .hint_text("File name...")
-                                    .desired_width(ui.available_width()),
-                            );
-                            if !was_open {
-                                filter_response.request_focus();
-                            }
-                        });
-                        ui.data_mut(|data| {
-                            *data.get_temp_mut_or_default::<String>(filter_id) = filter
-                        });
-
-                        ui.add_space(4.0);
-                        let bank_id = egui::Id::new(PATCH_LOAD_BANK_FILTER_ID);
-                        let mut selected_bank = ui.data_mut(|data| {
-                            *data.get_temp_mut_or_default::<Option<usize>>(bank_id)
-                        });
-                        ui.horizontal(|ui| {
-                            let labels = ["All", "F1", "F2", "F3", "F4", "F5", "F6", "User"];
-                            for (i, label) in labels.iter().enumerate() {
-                                let bank_value: Option<usize> =
-                                    if i == 0 { None } else { Some(i - 1) };
-                                let selected = selected_bank == bank_value;
-                                if ui
-                                    .add_sized(
-                                        PATCH_LOAD_BANK_BUTTON_SIZE,
-                                        egui::Button::selectable(selected, *label)
-                                            .frame_when_inactive(true),
-                                    )
-                                    .clicked()
-                                {
-                                    selected_bank = bank_value;
-                                }
-                            }
-                        });
-                        ui.data_mut(|data| {
-                            *data.get_temp_mut_or_default::<Option<usize>>(bank_id) = selected_bank
-                        });
-
-                        ui.separator();
-
-                        if patch_mgr.patch_names.is_empty() {
-                            ui.label("No saved patches yet.");
-                        } else {
-                            let current = patch_mgr.canonical_save_name();
-                            let filter = ui.data(|data| {
-                                data.get_temp::<String>(filter_id)
-                                    .map(|value| value.to_ascii_lowercase())
-                                    .unwrap_or_default()
-                            });
-                            let selected_bank = ui.data(|data| {
-                                data.get_temp::<Option<usize>>(egui::Id::new(
-                                    PATCH_LOAD_BANK_FILTER_ID,
-                                ))
-                                .flatten()
-                            });
-                            let mut selected_name = None;
-                            // The popup's room is last frame's size, so without a floor the
-                            // list can only shrink; a click in the filter was enough to do it.
-                            egui::ScrollArea::vertical()
-                                .min_scrolled_height(PATCH_LOAD_POPUP_HEIGHT)
-                                .max_height(PATCH_LOAD_POPUP_HEIGHT)
-                                .show(ui, |ui| {
-                                    if selected_bank.is_none()
-                                        && (filter.is_empty() || filter.contains("reset"))
-                                        && ui.selectable_label(false, PATCH_RESET_LABEL).clicked()
-                                    {
-                                        *patch = Program::default();
-                                        *edit_layer = LayerId::A;
-                                        engine.load_program_respecting_mute(patch, muted);
-                                        patch_mgr.set_loaded_patch("", patch);
-                                        ui.close();
-                                    }
-                                    for name in &patch_mgr.patch_names {
-                                        if !filter.is_empty()
-                                            && !name.to_ascii_lowercase().contains(&filter)
-                                        {
-                                            continue;
-                                        }
-                                        if let Some(bank) = selected_bank {
-                                            if bank < 6 {
-                                                if patch_factory_bank(name) != Some(bank) {
-                                                    continue;
-                                                }
-                                            } else if patch_factory_bank(name).is_some() {
-                                                continue;
-                                            }
-                                        }
-                                        if ui
-                                            .selectable_label(current == *name, name.as_str())
-                                            .clicked()
-                                        {
-                                            selected_name = Some(name.clone());
-                                        }
-                                    }
-                                });
-                            if let Some(name) = selected_name {
-                                ui.close();
-                                load_patch_by_name(
-                                    patch_mgr, engine, patch, edit_layer, &name, muted,
-                                );
-                            } else if !filter.is_empty() || selected_bank.is_some() {
-                                let any_match = patch_mgr.patch_names.iter().any(|name| {
-                                    if !filter.is_empty()
-                                        && !name.to_ascii_lowercase().contains(&filter)
-                                    {
-                                        return false;
-                                    }
-                                    if let Some(bank) = selected_bank {
-                                        if bank < 6 {
-                                            return patch_factory_bank(name) == Some(bank);
-                                        } else {
-                                            return patch_factory_bank(name).is_none();
-                                        }
-                                    }
-                                    true
-                                });
-                                if !any_match {
-                                    ui.label("No matching patches.");
-                                }
-                            }
-                        }
-                    })
-                    .is_some();
-                ui.data_mut(|data| {
-                    data.insert_temp(egui::Id::new(PATCH_LOAD_WAS_OPEN_ID), load_popup_open);
-                });
+                save_buttons(ui, live, browser, row_height);
                 if ui
-                    .add(egui::Button::new("Save").min_size(egui::vec2(0.0, row_height)))
+                    .add(button("Init"))
+                    .on_hover_text("Start from the init sound")
                     .clicked()
                 {
-                    let name = patch_mgr.canonical_save_name();
-                    if !name.is_empty() {
-                        match patch_mgr.save_program(&name, patch) {
-                            Ok(()) => patch_mgr.refresh(),
-                            Err(err) => eprintln!("Failed to save patch {name}: {err}"),
-                        }
-                    }
+                    live.history.observe(
+                        live.patch,
+                        &live.patch_mgr.loaded_name,
+                        crate::history::Source::User,
+                    );
+                    *live.patch = Program::default();
+                    *live.edit_layer = LayerId::A;
+                    live.engine
+                        .load_program_respecting_mute(live.patch, live.muted);
+                    live.patch_mgr.set_loaded_patch("", live.patch);
                 }
-                let loaded_name = patch_mgr.loaded_name.clone();
-                if patch_mgr.is_ai_created(&loaded_name) {
-                    let delete = ui
-                        .add(egui::Button::new("Delete").min_size(egui::vec2(0.0, row_height)))
-                        .on_hover_text("Move this patch, made by the AI, to the trash folder");
-                    egui::Popup::menu(&delete)
-                        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                        .show(|ui| {
-                            ui.label(format!("Move \"{loaded_name}\" to the trash?"));
-                            ui.horizontal(|ui| {
-                                if ui.button("Move to trash").clicked() {
-                                    match patch_mgr.trash_patch(&loaded_name) {
-                                        Ok(_) => patch_mgr.set_loaded_patch("", patch),
-                                        Err(err) => {
-                                            eprintln!("Failed to delete {loaded_name}: {err}")
-                                        }
-                                    }
-                                    ui.close();
-                                }
-                                if ui.button("Cancel").clicked() {
-                                    ui.close();
-                                }
-                            });
-                        });
-                }
-                let send = ui.add_enabled(
-                    midi_output_port.is_some(),
-                    egui::Button::new("Send").min_size(egui::vec2(0.0, row_height)),
-                );
-                if send.clicked() {
-                    let sent = engine.send_midi_program(patch)
-                        || (engine.set_midi_output_port(midi_output_port)
-                            && engine.send_midi_program(patch));
-                    if !sent {
-                        eprintln!("Failed to send Rev2 Program Edit Buffer");
-                    }
-                }
+                ui.separator();
+
+                send_button(ui, live, midi_output_port, row_height);
                 let history_button = ui
                     .add(egui::Button::new("History").selected(*history_open))
                     .on_hover_text("Earlier states of the program, yours and the AI's");
                 if history_button.clicked() {
                     *history_open = !*history_open;
+                    if *history_open {
+                        browser.keep(live.history);
+                    }
                 }
-                send.on_hover_text(if midi_output_port.is_some() {
-                    "Send the current program to the MIDI output as a Rev2 Program Edit Buffer"
-                } else {
-                    "Select a MIDI output device in Settings"
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let open = browser.is_open();
+                    let icon = if open { "⏶" } else { "⏷" };
+                    if ui
+                        .add(button(icon).selected(open))
+                        .on_hover_text("Browse patches. Enter keeps the pick, Esc goes back")
+                        .clicked()
+                    {
+                        browser.toggle(live);
+                    }
                 });
             });
-            if let Some(error) = &patch_mgr.load_error {
+            if let Some(error) = &live.patch_mgr.load_error {
                 ui.colored_label(ui.visuals().error_fg_color, error);
             }
+            // The history and the browser share the room; the last asked for wins.
+            if browser.is_open() && !was_browsing {
+                *history_open = false;
+            }
+            browser.show_panel(ui, live, f32::from(FRAME_MARGIN_X));
             if *history_open {
-                history_panel(ui, history, patch, patch_mgr, *edit_layer, engine, muted);
+                history_panel(
+                    ui,
+                    live.history,
+                    live.patch,
+                    live.patch_mgr,
+                    *live.edit_layer,
+                    live.engine,
+                    live.muted,
+                );
             }
         });
 }
 
-fn load_patch_by_name(
-    patch_mgr: &mut PatchManager,
-    engine: &SynthEngineControl,
-    patch: &mut Program,
-    edit_layer: &mut LayerId,
-    name: &str,
-    muted: bool,
-) {
-    match patch_mgr.load_patch(name) {
-        Ok(loaded) => {
-            *patch = loaded;
-            *edit_layer = LayerId::A;
-            engine.load_program_respecting_mute(patch, muted);
-            patch_mgr.set_loaded_patch(name, patch);
-        }
-        Err(error) => patch_mgr.load_error = Some(error),
+/// The loaded patch and where it is; clicking it opens the browser.
+fn patch_name(ui: &mut egui::Ui, live: &LivePatch<'_>, row_height: f32) -> egui::Response {
+    let loaded = live.patch_mgr.loaded_path();
+    let mut text = match &loaded {
+        Some(path) => bar_name(path),
+        None => match live.patch.layer_a.name.trim() {
+            "" => UNSAVED_NAME.to_owned(),
+            name => name.to_owned(),
+        },
+    };
+    if live.patch_mgr.is_program_modified(live.patch) {
+        text.push_str(MODIFIED_SUFFIX);
+    }
+    let response = ui.add_sized(
+        [PATCH_NAME_WIDTH, row_height],
+        egui::Button::new(text).truncate(),
+    );
+    match &loaded {
+        Some(path) => response.on_hover_text(path.as_str()),
+        None => response.on_hover_text("Not saved in the library"),
     }
 }
 
-fn patch_factory_bank(name: &str) -> Option<usize> {
-    let bytes = name.as_bytes();
-    if bytes.len() < 7 {
-        return None;
+/// A patch's folder and name, leaving out the folders between a top one and
+/// the last.
+fn bar_name(path: &LibraryPath) -> String {
+    let segments: Vec<&str> = path.segments().collect();
+    match segments.as_slice() {
+        [] => String::new(),
+        [name] => (*name).to_owned(),
+        [folder, name] => format!("{folder} › {name}"),
+        [top, .., name] => format!("{top} › … › {name}"),
     }
-    if bytes[0] != b'F' {
-        return None;
+}
+
+fn save_buttons(
+    ui: &mut egui::Ui,
+    live: &mut LivePatch<'_>,
+    browser: &mut PatchBrowser,
+    row_height: f32,
+) {
+    let in_place = live.patch_mgr.save_in_place();
+    let size = egui::vec2(0.0, row_height);
+    let hover = match &in_place {
+        Some(path) => format!("Save over {path}"),
+        None => "Save under a new name".to_owned(),
+    };
+    if ui
+        .add(egui::Button::new("Save").min_size(size))
+        .on_hover_text(hover)
+        .clicked()
+    {
+        match in_place {
+            Some(path) => {
+                if let Err(err) = live.patch_mgr.save_program(&path, live.patch) {
+                    eprintln!("Failed to save patch {path}: {err}");
+                }
+            }
+            None => browser.open_save_as(live.patch, live.patch_mgr),
+        }
     }
-    if !(b'1'..=b'6').contains(&bytes[1]) {
-        return None;
+    if ui
+        .add(egui::Button::new("Save As…").min_size(size))
+        .clicked()
+    {
+        browser.open_save_as(live.patch, live.patch_mgr);
     }
-    if bytes[2] != b'-' {
-        return None;
+}
+
+fn send_button(
+    ui: &mut egui::Ui,
+    live: &LivePatch<'_>,
+    midi_output_port: Option<&str>,
+    row_height: f32,
+) {
+    let engine: &SynthEngineControl = live.engine;
+    let send = ui.add_enabled(
+        midi_output_port.is_some(),
+        egui::Button::new("Send").min_size(egui::vec2(0.0, row_height)),
+    );
+    if send.clicked() {
+        let sent = engine.send_midi_program(live.patch)
+            || (engine.set_midi_output_port(midi_output_port)
+                && engine.send_midi_program(live.patch));
+        if !sent {
+            eprintln!("Failed to send Rev2 Program Edit Buffer");
+        }
     }
-    if !bytes[3].is_ascii_digit() {
-        return None;
+    send.on_hover_text(if midi_output_port.is_some() {
+        "Send the current program to the MIDI output as a Rev2 Program Edit Buffer"
+    } else {
+        "Select a MIDI output device in Settings"
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_desktop_core::library::LibraryPath;
+
+    use crate::ui::params::patches::bar_name;
+
+    #[test]
+    fn the_bar_shows_the_top_folder_and_the_name() {
+        let shown = |path| bar_name(&LibraryPath::parse(path).unwrap());
+        assert_eq!(shown("Pad"), "Pad");
+        assert_eq!(shown("Bass/Deep"), "Bass › Deep");
+        assert_eq!(
+            shown("Factory/Prophet-Rev2/Bank 1/F1-001-Pad"),
+            "Factory › … › F1-001-Pad"
+        );
     }
-    if !bytes[4].is_ascii_digit() {
-        return None;
-    }
-    if !bytes[5].is_ascii_digit() {
-        return None;
-    }
-    if bytes[6] != b'-' {
-        return None;
-    }
-    Some((bytes[1] - b'1') as usize)
 }

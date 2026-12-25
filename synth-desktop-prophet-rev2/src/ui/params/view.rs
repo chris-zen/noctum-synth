@@ -24,6 +24,7 @@ use crate::{
             modulation::modulation_matrix_panel,
             monitor::Monitor,
             oscillators::{oscillators_module, source_engine_combo},
+            patch_browser::{LivePatch, PatchBrowser},
             patches::{command_row, patch_control_bar},
             state::ParamsState,
         },
@@ -56,22 +57,22 @@ pub fn show(
     keyboard: &mut ComputerKeyboard,
     history: &mut History,
     history_open: &mut bool,
+    browser: &mut PatchBrowser,
 ) {
     command_row(ui, engine, analysis_open, state, monitor, keyboard);
 
     ui.add_space(6.0);
 
-    patch_control_bar(
-        ui,
-        engine,
-        patch,
-        edit_layer,
+    let mut live = LivePatch {
+        patch: &mut *patch,
+        edit_layer: &mut *edit_layer,
         patch_mgr,
-        midi_output_port,
-        monitor.synth_muted(),
+        engine,
         history,
-        history_open,
-    );
+        muted: monitor.synth_muted(),
+    };
+    patch_control_bar(ui, &mut live, browser, midi_output_port, history_open);
+    browser.show_dialogs(ui.ctx(), &mut live);
 
     ui.add_space(8.0);
 
