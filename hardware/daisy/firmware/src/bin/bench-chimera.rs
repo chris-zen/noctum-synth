@@ -1,0 +1,164 @@
+//! Times the Chimera engine: every pair of an exciter and a body, with its delay
+//! memory in DTCM and in SDRAM. Results are cycles per sample, of the 10,000
+//! there are at 48 kHz. See PERFORMANCE.md.
+#![no_std]
+#![no_main]
+
+use core::hint::black_box;
+
+use cortex_m::peripheral::DWT;
+use defmt_rtt as _;
+use embassy_daisy::{Board, audio::BLOCK_LENGTH};
+// For the start-up code that copies the audio code to ITCM.
+use noctum_micro as _;
+use panic_probe as _;
+use static_cell::ConstStaticCell;
+use synth_chimera::{
+    BodyEngine, CONTROL_PERIOD, ExciterEngine, ParamId, Patch, SynthEngine, delay_memory_len,
+};
+
+const SAMPLE_RATE_HZ: f32 = 48_000.0;
+/// Room for [`delay_memory_len`] at this rate.
+const MEMORY_SAMPLES: usize = 12_100;
+const WARMUP_BLOCKS: usize = 128;
+const MEASURED_BLOCKS: usize = 512;
+/// Blocks in which a change of engine is over.
+const FADE_BLOCKS: usize = 60;
+
+type Engine<'a> = SynthEngine<&'a mut [f32]>;
+
+static DTCM_MEMORY: ConstStaticCell<[f32; MEMORY_SAMPLES]> =
+    ConstStaticCell::new([0.0; MEMORY_SAMPLES]);
+
+#[cortex_m_rt::entry]
+fn main() -> ! {
+    let mut core = cortex_m::Peripherals::take().expect("Cortex-M peripherals already initialized");
+    core.DCB.enable_trace();
+    core.DWT.enable_cycle_counter();
+    core.SCB.enable_icache();
+    let parts = Board::take().expect("Daisy board already initialized");
+    let mut sdram = parts
+        .sdram
+        .init(&mut core.MPU, &mut core.SCB, &mut core.CPUID)
+        .expect("SDRAM data/address-line test failed");
+    let sdram_memory = sdram
+        .allocate_f32(MEMORY_SAMPLES)
+        .expect("SDRAM allocation failed");
+    let dtcm_memory = DTCM_MEMORY.take();
+    defmt::info!(
+        "Chimera benchmark engine_bytes={} delay_samples={} frames={}",
+        size_of::<Engine<'static>>(),
+        delay_memory_len(SAMPLE_RATE_HZ),
+        BLOCK_LENGTH,
+    );
+
+    for (place, memory) in [("dtcm", &mut dtcm_memory[..]), ("sdram", sdram_memory)] {
+        for exciter in ExciterEngine::ALL {
+            for body in BodyEngine::ALL {
+                run_case(place, memory, exciter, body);
+            }
+        }
+    }
+    defmt::info!("Chimera benchmark complete");
+    loop {
+        cortex_m::asm::wfi();
+    }
+}
+
+fn run_case(place: &str, memory: &mut [f32], exciter: ExciterEngine, body: BodyEngine) {
+    let mut engine =
+        SynthEngine::new(SAMPLE_RATE_HZ, memory).expect("the rate and the memory are valid");
+    let mut patch = Patch::default();
+    patch.exciter.engine = exciter;
+    patch.exciter.contour = 1.0;
+    patch.body.engine = body;
+    patch.body.structure = 0.5;
+    engine.apply_patch(&patch);
+    engine.note_on(48, 1.0);
+    for _ in 0..WARMUP_BLOCKS {
+        render(&mut engine);
+    }
+    let held = measure(&mut engine, MEASURED_BLOCKS, |_, _| {});
+    // Every macro on its way: all coefficients are computed anew each period.
+    let moving = measure(&mut engine, MEASURED_BLOCKS, |engine, block| {
+        let position = (block / 8 % 2) as f32;
+        for id in [
+            ParamId::ExciterColour,
+            ParamId::ExciterShape,
+            ParamId::BodyStructure,
+            ParamId::BodyBrightness,
+            ParamId::BodyDamping,
+        ] {
+            engine.set_param(id, position);
+        }
+    });
+    let strikes = measure(&mut engine, MEASURED_BLOCKS, |engine, block| {
+        engine.note_on(36 + (block % 48) as u8, 1.0);
+    });
+    // Both engines change, so two of each sound.
+    let mut other = patch;
+    other.exciter.engine = match exciter {
+        ExciterEngine::Saw => ExciterEngine::Noise,
+        ExciterEngine::Noise => ExciterEngine::Saw,
+    };
+    other.body.engine = match body {
+        BodyEngine::String => BodyEngine::Modal,
+        BodyEngine::Dry | BodyEngine::Modal => BodyEngine::String,
+    };
+    engine.apply_patch(&other);
+    let change = measure(&mut engine, FADE_BLOCKS, |_, _| {});
+    defmt::info!(
+        "case={}-{} memory={} cycles_per_sample held={} held_max={} moving={} moving_max={} strikes={} strikes_max={} change_max={}",
+        exciter.name(),
+        body.name(),
+        place,
+        held.average,
+        held.maximum,
+        moving.average,
+        moving.maximum,
+        strikes.average,
+        strikes.maximum,
+        change.maximum,
+    );
+}
+
+/// Cycles per sample, of all blocks and of the slowest.
+struct Timing {
+    average: u32,
+    maximum: u32,
+}
+
+/// Times `control` and the rendering of a block together.
+fn measure(
+    engine: &mut Engine<'_>,
+    blocks: usize,
+    mut control: impl FnMut(&mut Engine<'_>, usize),
+) -> Timing {
+    let mut total = 0_u64;
+    let mut maximum = 0;
+    for block in 0..blocks {
+        let start = DWT::cycle_count();
+        control(engine, block);
+        render(engine);
+        let cycles = DWT::cycle_count().wrapping_sub(start);
+        total += u64::from(cycles);
+        maximum = maximum.max(cycles);
+    }
+    let samples = BLOCK_LENGTH as u32;
+    Timing {
+        average: (total / blocks as u64) as u32 / samples,
+        maximum: maximum / samples,
+    }
+}
+
+fn render(engine: &mut Engine<'_>) {
+    const {
+        assert!(
+            BLOCK_LENGTH == CONTROL_PERIOD,
+            "one control update per block"
+        )
+    };
+    let mut frames = [0.0; 2 * BLOCK_LENGTH];
+    engine.process_interleaved(&mut frames, 2);
+    black_box(&frames);
+}

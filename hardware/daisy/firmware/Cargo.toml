@@ -59,12 +59,15 @@ test-pattern = []
 usb-audio-test-tone = []
 usb-audio-raw-test = []
 bench-factory-banks = ["dep:tools-micro"]
+# Times the Chimera engine, which the firmware does not play yet.
+bench-chimera = ["dep:synth-chimera"]
 
 [dependencies]
 embassy-sync.workspace = true
 embedded-graphics = "0.8"
 heapless = "0.9"
 u8g2-fonts = "0.7"
+synth-chimera = { workspace = true, optional = true }
 synth-core.workspace = true
 synth-prophet.workspace = true
 synth-prophet-rev2-panel.workspace = true
@@ -107,6 +110,13 @@ bench = false
 [[bin]]
 name = "bench-dsp"
 path = "src/bin/bench-dsp.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "bench-chimera"
+path = "src/bin/bench-chimera.rs"
+required-features = ["bench-chimera"]
 test = false
 bench = false
 

@@ -947,6 +947,7 @@ dependencies = [
  "lcd-async",
  "panic-probe",
  "static_cell",
+ "synth-chimera",
  "synth-core",
  "synth-prophet",
  "synth-prophet-rev2-panel",
@@ -1278,6 +1279,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "synth-chimera"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "synth-core",
+ "synth-placement",
 ]
 
 [[package]]

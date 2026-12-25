@@ -42,6 +42,7 @@ help:
 	@echo "  make layout-<profile>               what is in fast memory"
 	@echo "  make bench-dsp-<profile>            time the DSP test cases"
 	@echo "  make bench-dsp-profile-<profile>    the same, timing each DSP stage"
+	@echo "  make bench-chimera-<profile>        time the Chimera engine"
 	@echo "  make bench-factory-banks-<profile>  time the factory programs"
 
 OBJCOPY ?= arm-none-eabi-objcopy
@@ -61,7 +62,7 @@ CHECK_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET)
 screen_flag = $(if $(findstring screen,$(FEATURES_$(1))),--screen)
 
 define profile_rules
-.PHONY: $(1) build-$(1) check-$(1) run-$(1) image-$(1) layout-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-factory-banks-$(1)
+.PHONY: $(1) build-$(1) check-$(1) run-$(1) image-$(1) layout-$(1) bench-dsp-$(1) bench-dsp-profile-$(1) bench-chimera-$(1) bench-factory-banks-$(1)
 
 $(1): run-$(1)
 
@@ -113,6 +114,12 @@ bench-dsp-profile-$(1):
 		--no-default-features \
 		--features "$(FEATURES_$(1)),audio-profiling" \
 		--bin bench-dsp
+
+bench-chimera-$(1):
+	cargo run --release -p noctum-micro \
+		--no-default-features \
+		--features "$(FEATURES_$(1)),bench-chimera" \
+		--bin bench-chimera
 
 bench-factory-banks-$(1):
 	$(FIRMWARE_CARGO) run --release -p noctum-micro \
