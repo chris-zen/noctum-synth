@@ -27,13 +27,14 @@ pub fn show(
     engine: &SynthEngineControl,
     layer_playback: LayerPlaybackStatus,
     playback: [SequencerPlaybackStatus; 2],
+    muted: bool,
 ) {
     layer_control_bar(ui, patch, edit_layer, layer_playback, engine);
     ui.add_space(8.0);
     let playback = playback[layer_index(*edit_layer)];
     sequencer_control_bar(ui, view, patch, *edit_layer, engine, playback);
     ui.add_space(8.0);
-    view.show(ui, patch, *edit_layer, engine, playback);
+    view.show(ui, patch, *edit_layer, engine, playback, muted);
 }
 
 pub(crate) fn sequencer_control_bar(

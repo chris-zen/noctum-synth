@@ -1,0 +1,323 @@
+//! The patterns of a layer: choosing one, putting them in order, and adding,
+//! copying and removing them.
+
+use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, pos2, vec2};
+
+use synth_core::sequencer::{BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternPosition};
+use synth_prophet::rev2::{LayerId, SequencerType, sequencer::convert::kind_of};
+
+use crate::{
+    engine::SynthEngineControl,
+    ui::icons::{ICON_WIDTH, Icon, icon_button},
+};
+
+const PATTERN_WIDTH: f32 = 36.0;
+const DROP_MARK: Color32 = Color32::from_rgb(0x5f, 0xb0, 0xe6);
+
+/// The patterns of a layer, with what an edit of them needs.
+pub(super) struct BankEditor<'a> {
+    pub bank: &'a mut PatternBank,
+    pub layer: LayerId,
+    pub engine: &'a SynthEngineControl,
+}
+
+impl BankEditor<'_> {
+    pub fn apply(&mut self, edit: BankEdit) {
+        if self.bank.apply(edit) {
+            self.engine.edit_pattern(self.layer, edit);
+        }
+    }
+
+    pub fn select(&mut self, pattern: u8, now: bool) {
+        if now || pattern != self.bank.selected_index() {
+            self.apply(BankEdit::Select { pattern, now });
+        }
+    }
+
+    /// Puts a copy of `pattern` after the selected one and selects it. Returns
+    /// whether the engine needs the whole program for it.
+    fn paste(&mut self, pattern: &Pattern) -> bool {
+        let before = self.bank.clone();
+        let place = self.bank.selected_index() + 1;
+        if !self.bank.apply(BankEdit::Insert { pattern: place }) {
+            return false;
+        }
+        if let Some(empty) = self.bank.get_mut(place) {
+            *empty = pattern.clone();
+        }
+        self.bank.apply(BankEdit::Select {
+            pattern: place,
+            now: false,
+        });
+        !self.engine.change_patterns(self.layer, &before, self.bank)
+    }
+}
+
+/// Shows the buttons for the selected pattern, and the patterns. Returns whether
+/// the engine needs the whole program for what changed.
+pub(super) fn show(
+    ui: &mut egui::Ui,
+    patterns: &mut BankEditor<'_>,
+    copied: &mut Option<Pattern>,
+    position: Option<PatternPosition>,
+) -> bool {
+    let reload = ui.horizontal(|ui| {
+        let reload = pattern_icons(ui, patterns, copied);
+        ui.separator();
+        reload
+    });
+    ui.horizontal_wrapped(|ui| pattern_tiles(ui, patterns, position));
+    reload.inner
+}
+
+fn pattern_tiles(
+    ui: &mut egui::Ui,
+    patterns: &mut BankEditor<'_>,
+    position: Option<PatternPosition>,
+) {
+    let selected = patterns.bank.selected_index();
+    let playing = position.map(|position| position.pattern);
+    let mut tiles = Vec::with_capacity(patterns.bank.patterns().len());
+    let mut dragged = None;
+    let mut dropped = None;
+    let mut chosen = None;
+    for pattern in 0..patterns.bank.patterns().len() as u8 {
+        let mut name = pattern_name(patterns.bank, pattern).to_owned();
+        if playing == Some(pattern) {
+            name.push_str(" ▶");
+        }
+        let waits = pattern == selected && playing.is_some_and(|playing| playing != selected);
+        if waits {
+            name.push_str(" …");
+        }
+        let tile = egui::Button::selectable(pattern == selected, name)
+            .frame_when_inactive(true)
+            .min_size(vec2(PATTERN_WIDTH, 0.0))
+            .sense(Sense::click_and_drag());
+        let response = ui.add(tile).on_hover_text(if waits {
+            "Waits for the end of the loop, or for a key if each plays a step. Click again to \
+             play it now"
+        } else {
+            "Click to edit and play it, once the loop of the current one ends. Drag to move it"
+        });
+        tiles.push(response.rect);
+        if response.clicked() {
+            chosen = Some((pattern, waits));
+        }
+        if response.dragged() {
+            dragged = Some(pattern);
+        }
+        if response.drag_stopped() {
+            dropped = Some(pattern);
+        }
+    }
+    let full = patterns.bank.is_full();
+    let add = ui
+        .add_enabled(
+            !full,
+            egui::Button::new("+").min_size(vec2(ICON_WIDTH, 0.0)),
+        )
+        .on_hover_text("Add an empty pattern")
+        .on_disabled_hover_text(format!("A layer has up to {MAX_PATTERNS} patterns"));
+
+    let pointer = ui.ctx().pointer_interact_pos();
+    if let (Some(_), Some(pointer)) = (dragged, pointer) {
+        ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        let mark = gap_mark(&tiles, gap_at(&tiles, pointer));
+        ui.painter().rect_filled(mark, 1.0, DROP_MARK);
+    }
+    if let (Some(pattern), Some(pointer)) = (dropped, pointer) {
+        let gap = gap_at(&tiles, pointer) as u8;
+        // Its own place is empty once it is taken away.
+        let to = gap - u8::from(gap > pattern);
+        if to != pattern {
+            patterns.apply(BankEdit::Move { pattern, to });
+        }
+    } else if let Some((pattern, now)) = chosen {
+        patterns.select(pattern, now);
+    } else if add.clicked() {
+        let pattern = patterns.bank.patterns().len() as u8;
+        patterns.apply(BankEdit::Insert { pattern });
+        patterns.select(pattern, false);
+    }
+}
+
+/// The place between the tiles that is nearest to `pointer`: before the tile of
+/// that index, or after the last one.
+fn gap_at(tiles: &[Rect], pointer: egui::Pos2) -> usize {
+    let distance = |rect: &Rect| {
+        // Another line counts more than any distance along the line.
+        let lines = (pointer.y - rect.center().y).abs() / rect.height();
+        (lines.round(), (pointer.x - rect.center().x).abs())
+    };
+    let nearest = tiles.iter().enumerate().min_by(|(_, a), (_, b)| {
+        let ((a_line, a), (b_line, b)) = (distance(a), distance(b));
+        a_line.total_cmp(&b_line).then(a.total_cmp(&b))
+    });
+    nearest.map_or(0, |(index, rect)| {
+        index + usize::from(pointer.x > rect.center().x)
+    })
+}
+
+fn gap_mark(tiles: &[Rect], gap: usize) -> Rect {
+    let (x, tile) = match tiles.get(gap) {
+        Some(tile) => (tile.left() - 4.0, tile),
+        None => match tiles.last() {
+            Some(tile) => (tile.right() + 4.0, tile),
+            None => return Rect::NOTHING,
+        },
+    };
+    Rect::from_center_size(pos2(x, tile.center().y), vec2(3.0, tile.height()))
+}
+
+/// Copy, paste, duplicate and remove, for the selected pattern.
+fn pattern_icons(
+    ui: &mut egui::Ui,
+    patterns: &mut BankEditor<'_>,
+    copied: &mut Option<Pattern>,
+) -> bool {
+    let full = patterns.bank.is_full();
+    let no_room = format!("A layer has up to {MAX_PATTERNS} patterns");
+    let selected = patterns.bank.selected_index();
+    let mut reload = false;
+
+    if icon_button(ui, Icon::Copy, true)
+        .on_hover_text("Copy the pattern, for this layer, the other one or another patch")
+        .clicked()
+    {
+        *copied = Some(patterns.bank.selected().clone());
+    }
+    let paste = icon_button(ui, Icon::Paste, copied.is_some() && !full)
+        .on_hover_text("Paste the copied pattern after this one")
+        .on_disabled_hover_text(if full {
+            &no_room
+        } else {
+            "Copy a pattern first"
+        });
+    if let Some(pattern) = copied.as_ref().filter(|_| paste.clicked()) {
+        reload = patterns.paste(pattern);
+    }
+    if icon_button(ui, Icon::Duplicate, !full)
+        .on_hover_text("Duplicate the pattern")
+        .on_disabled_hover_text(&no_room)
+        .clicked()
+    {
+        patterns.apply(BankEdit::Duplicate { pattern: selected });
+        patterns.select(selected + 1, false);
+    }
+
+    let several = patterns.bank.patterns().len() > 1;
+    let remove = icon_button(ui, Icon::Remove, several)
+        .on_hover_text("Remove the pattern")
+        .on_disabled_hover_text("A layer has at least one pattern");
+    egui::Popup::menu(&remove)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            let pattern = patterns.bank.selected_index();
+            let rows = match patterns.bank.selected().rows.len() {
+                0 => "It is empty".to_owned(),
+                1 => "It has 1 row".to_owned(),
+                rows => format!("It has {rows} rows"),
+            };
+            // A menu leaves the frame of its buttons out.
+            let fill = ui.visuals().widgets.open.weak_bg_fill;
+            let framed = |name| egui::Button::new(name).fill(fill);
+            ui.strong("Remove the selected pattern?");
+            ui.label(rows);
+            ui.horizontal(|ui| {
+                if ui.add(framed("Remove")).clicked() {
+                    patterns.apply(BankEdit::Remove { pattern });
+                    ui.close();
+                }
+                if ui.add(framed("Cancel")).clicked() {
+                    ui.close();
+                }
+            });
+        });
+    reload
+}
+
+/// Which of the Rev2's two sequencers a pattern is like.
+fn pattern_name(bank: &PatternBank, pattern: u8) -> &'static str {
+    match bank.patterns().get(usize::from(pattern)).and_then(kind_of) {
+        Some(SequencerType::Gated) => "Gated",
+        Some(SequencerType::Polyphonic) => "Polyphonic",
+        None => "Empty",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_core::sequencer::{ParamSettings, PatternEdit, RowKind, RowSettings};
+
+    use crate::engine::{AudioCommand, create_synth_engine_bridge};
+    use synth_prophet::rev2::ControlMessage;
+
+    use super::*;
+
+    #[test]
+    fn patterns_are_named_after_the_sequencer_they_are_like() {
+        let mut bank = PatternBank::from(with_rows(0));
+        assert_eq!(pattern_name(&bank, 0), "Empty");
+        bank = PatternBank::from(with_rows(1));
+        assert_eq!(pattern_name(&bank, 0), "Polyphonic");
+        let mut gated = Pattern::default();
+        gated.apply(PatternEdit::InsertRow {
+            row: 0,
+            settings: RowSettings {
+                kind: RowKind::Param(ParamSettings::default()),
+                ..RowSettings::default()
+            },
+        });
+        assert_eq!(pattern_name(&PatternBank::from(gated), 0), "Gated");
+    }
+
+    #[test]
+    fn a_pattern_drops_at_the_nearest_gap_of_the_line_under_the_pointer() {
+        let tile = |x: f32, y: f32| Rect::from_min_size(pos2(x, y), vec2(40.0, 20.0));
+        let tiles = [tile(0.0, 0.0), tile(50.0, 0.0), tile(0.0, 26.0)];
+        for (x, y, gap) in [
+            (-5.0, 10.0, 0),
+            (30.0, 10.0, 1),
+            (60.0, 10.0, 1),
+            (300.0, 10.0, 2),
+            (5.0, 40.0, 2),
+            (300.0, 40.0, 3),
+        ] {
+            assert_eq!(gap_at(&tiles, pos2(x, y)), gap, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn a_pasted_pattern_follows_the_selected_one_here_and_in_the_engine() {
+        let (mut audio, bridge) = create_synth_engine_bridge(1);
+        let mut bank = PatternBank::from_patterns([with_rows(1), with_rows(2)], 0);
+        let mut played = bank.clone();
+        let copied = with_rows(3);
+        let mut editor = BankEditor {
+            bank: &mut bank,
+            layer: LayerId::A,
+            engine: &bridge.control,
+        };
+        assert!(!editor.paste(&copied));
+        let rows: Vec<_> = bank.patterns().iter().map(|it| it.rows.len()).collect();
+        assert_eq!((rows, bank.selected_index()), (vec![1, 3, 2], 1));
+        audio.control.drain(|command| {
+            if let AudioCommand::Control(ControlMessage::EditPattern { edit, .. }) = command {
+                played.apply(edit);
+            }
+        });
+        assert_eq!(played, bank);
+    }
+
+    fn with_rows(count: u8) -> Pattern {
+        let mut pattern = Pattern::default();
+        for row in 0..count {
+            pattern.apply(PatternEdit::InsertRow {
+                row,
+                settings: RowSettings::for_note(36 + row),
+            });
+        }
+        pattern
+    }
+}

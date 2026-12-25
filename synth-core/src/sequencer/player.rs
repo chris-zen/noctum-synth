@@ -4,7 +4,7 @@ use rand_core::{Rng, SeedableRng};
 use rand_pcg::Pcg32;
 
 use crate::sequencer::{
-    bank::{BankEdit, PatternBank},
+    bank::{BankEdit, PatternBank, place_after_move},
     pattern::{
         Direction, KeySettings, MAX_ROWS, NoteStep, ParamStep, ParamTarget, Pattern, PatternEdit,
         PatternRow, RowKind, RowSteps, RunMode, ScaleSettings, StepLength, StepOffset, Transpose,
@@ -530,6 +530,9 @@ impl PatternPlayer {
             BankEdit::Remove { pattern } => {
                 self.switch_now |= pattern == self.playing;
                 self.playing -= u8::from(pattern < self.playing);
+            }
+            BankEdit::Move { pattern, to } => {
+                self.playing = place_after_move(self.playing, pattern, to);
             }
             BankEdit::Select { now, .. } => self.switch_now |= now,
         }
@@ -1606,6 +1609,11 @@ mod tests {
         player.edit_bank(BankEdit::Insert { pattern: 0 });
         assert_eq!(player.playing(), 1);
         assert_eq!(play(&mut player, STEP), []);
+        player.edit_bank(BankEdit::Move { pattern: 1, to: 0 });
+        assert_eq!(player.playing(), 0);
+        player.edit_bank(BankEdit::Move { pattern: 0, to: 1 });
+        assert_eq!(player.playing(), 1);
+        assert_eq!(play(&mut player, STEP), []);
         player.edit_bank(BankEdit::Remove { pattern: 0 });
         assert_eq!(player.playing(), 0);
         assert_eq!(play(&mut player, STEP), []);
@@ -1753,7 +1761,7 @@ mod tests {
 
     #[test]
     fn keys_move_the_notes_from_the_next_one_on_and_stay() {
-        let mut player = with_keys(RunMode::Free, Transpose::Semitones);
+        let mut player = with_keys(RunMode::Free, Transpose::On);
         assert!(!player.takes_keys(), "stopped");
         press(&mut player, 72);
         let _ = player.start();
@@ -1768,7 +1776,7 @@ mod tests {
     #[test]
     fn a_row_with_fixed_notes_ignores_keys_and_the_scale() {
         for fixed in [false, true] {
-            let mut pattern = melody(RunMode::KeyStart { rewind: true }, Transpose::InScale);
+            let mut pattern = melody(RunMode::KeyStart { rewind: true }, Transpose::On);
             pattern.scale = ScaleSettings {
                 scale: Some(Scale {
                     root: 0,

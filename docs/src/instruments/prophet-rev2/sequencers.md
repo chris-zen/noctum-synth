@@ -70,33 +70,30 @@ the patch remembers which it is.
 
 **What starts it**, for each pattern:
 
-| Plays | What happens |
+| Starts with | What happens |
 |---|---|
-| With the transport | Play and Stop, or MIDI Start and Stop |
-| While keys are held | It starts with the first key and stops with the last, whatever the transport does and without waiting for a MIDI clock. A new key starts it again, or goes on with the next step if **New keys restart it** is off. When it stops, the parameter rows hold their values. The sustain pedal does not keep it going |
-| One step per key | Every key plays the next step of all rows; a chord plays one per key. Rates, offsets and the loop do not count, so each row goes round after its own number of steps. Keys that are still held go on with a gate row. Only the start of the transport goes back to the first step. Note lengths, repeats and glides still follow the tempo |
+| Play button | Play and Stop, or MIDI Start and Stop |
+| Held keys | It starts with the first key and stops with the last, whatever the transport does and without waiting for a MIDI clock. A new key starts it again, or goes on with the next step if **New keys restart it** is off. When it stops, the parameter rows hold their values. The sustain pedal does not keep it going |
+| Each key a step | Every key plays the next step of all rows; a chord plays one per key. Rates, offsets and the loop do not count, so each row goes round after its own number of steps. Keys that are still held go on with a gate row. Only the start of the transport goes back to the first step. Note lengths, repeats and glides still follow the tempo |
 
-**What keys do** to the notes of a pattern that runs or that they run:
+**The scale** has a root and one of 15 types, from major to blues. **Fit to scale**
+plays the nearest note of it, the lower of two. The steps keep the notes they had.
+Without it the scale only guides editing.
 
-- **Play normally**: they sound beside it.
-- **Transpose it**: middle C (MIDI 60) is no change, a key above or below moves
-  the notes by as many semitones.
-- **Transpose in the scale**: moves them by as many notes of the scale instead. A
-  note between two of the scale keeps its distance to the one below. Without a
-  scale this is the same as semitones.
+**Keys transpose** makes the keys move the notes of the pattern. Off, they sound
+beside it. Middle C (MIDI 60) is no change, and a key above or below moves the notes
+by as many semitones. With **Fit to scale** on, it moves them by as many notes of the
+scale instead, so that a melody keeps its shape.
 
 Keys that transpose do not sound. The last one pressed counts, from the next note
 on, and stays after it is released, also in another pattern. A new program starts
 without a change.
 
-**The scale** has a root and one of 15 types, from major to blues. **Fit to scale**
-plays the nearest note of it, the lower of two. The steps keep the notes they had.
-
 **With the arpeggiator on**, it depends on what starts the pattern:
 
-- With the transport: the pattern plays and the arpeggiator waits.
-- While keys are held: the arpeggiator plays and the pattern waits.
-- One step per key: both play. Each arpeggiator note plays the next step, and a
+- Play button: the pattern plays and the arpeggiator waits.
+- Held keys: the arpeggiator plays and the pattern waits.
+- Each key a step: both play. Each arpeggiator note plays the next step, and a
   gate row plays that note.
 
 ### Gate row
@@ -233,10 +230,10 @@ sequences.
 | Rest | A step that is off: the parameter holds its value |
 | Reset | The number of steps of the row |
 | Slew on track 2 or 4 | A row that sets the glide time of the row above |
-| Normal | While keys are held, new keys restart it |
-| No Reset | While keys are held, new keys do not restart it |
+| Normal | Held keys, new keys restart it |
+| No Reset | Held keys, new keys do not restart it |
 | No Gate, No Gate / No Reset | The same two, without a gate row |
-| Key Step | One step per key |
+| Key Step | Each key a step |
 
 Clock Divide becomes the rate and the swing of every row. A step of a gated track
 to an oscillator's pitch is still exactly half a semitone.
@@ -294,17 +291,29 @@ Divide, which now sets only the steps of the arpeggiator), Play/Stop and Record.
 
 ### Editing a pattern
 
-The tab shows the layer's selected pattern. **+ Note row**, **+ Parameter row** or
-**+ Gate row** starts an empty one.
+The tab shows the layer's selected pattern. The **+** below the
+rows adds one under the row at the cursor, and asks for its kind: **Note**,
+**Parameter** or **Gate**.
 
 **Record** (or R) in the Sequencer bar records the keys into the pattern, see
-[Recording notes](#recording-notes). The fourth bar has how: the kind of row,
+[Recording notes](#recording-notes). The **Recording** line has how: the kind of row,
 **Replace**, **On the grid**, and **Rest** (-) and **Tie** (=) for a stopped pattern.
 
-The first bar has a button per pattern. An arrowhead marks the one that plays, and
-dots the one that waits; a click on that one starts it at once. **+ Pattern** and
-**Duplicate** add one after the selected pattern and select it. The second bar has
-what starts the pattern, what keys do, and its scale. With a scale, a new note row
+The **Pattern** section has these parts:
+
+- **The icons** copy the selected pattern, paste the copied one after it (also in the
+  other layer or another patch), duplicate it, and remove it after a question.
+- **The patterns**, a button for each, named **Gated**, **Polyphonic** or **Empty**
+  after its rows. A click selects one, and dragging moves it to another place. An
+  arrowhead marks the one that plays, and dots the one that waits; a click on that one
+  starts it at once. **+** adds an empty one at the end.
+- **Playback**: the settings of the selected pattern. What starts it, its
+  loop, its scale, and whether keys transpose it.
+- **Recording**: how the next notes are recorded.
+- Above the rows, how they are shown: what the steps say, **Zoom**, **Fit** and
+  **Follow**. It changes nothing in the pattern.
+
+With a scale, a new note row
 gets its next note, the names of rows outside it are orange, and Shift with Up or
 Down moves a pitch by notes of the scale.
 
@@ -313,14 +322,14 @@ velocity. A longer note also fills the steps it reaches into. An arrowhead marks
 a step that slides. The grid does not draw an offset. A click turns a
 step on; on a step that is on it moves the cursor there, and a second click
 turns the step off. The panels below the grid edit the row and the step at the
-cursor. **Show** chooses what the steps say.
+cursor.
 
 Parameter rows are taller. A bar goes up or down from the middle to the value of a
 step, a step that glides has a slanted line, and a thin line shows the value that
 the steps after it hold. Pitches are shown and changed in half semitones, anything
 else in percent.
 
-**Zoom** sets the width of a sixteenth note and **Show all** fits the pattern to
+**Zoom** sets the width of a sixteenth note and **Fit** fits the pattern to
 the window. With **Follow** the grid scrolls with playback, except for three
 seconds after the cursor moved.
 

@@ -14,6 +14,6 @@ midi-clock-slave c7d4827ddbd4f541
 pattern-rows-edited cefedffbd3239071
 pattern-note-steps 2413f7000436d3dd
 pattern-parameter-rows 7013ff5ecf1a94e9
-pattern-switches-and-keys bfa9a7bdc666b1a9
+pattern-switches-and-keys 5f58ceee3c03a49d
 pattern-full-size f8f5d0ebec5a41d1
 one-layer-unison-gated b9a08b853e8d1b95

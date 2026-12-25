@@ -420,7 +420,7 @@ mod tests {
 
     #[test]
     fn keys_that_transpose_do_not_sound() {
-        let mut layer = with_keys(RunMode::Free, Transpose::Semitones);
+        let mut layer = with_keys(RunMode::Free, Transpose::On);
         press(&mut layer, 48);
         play(&mut layer, 1);
         assert_eq!(sounding(&layer), [48], "stopped, a key is a key");
@@ -442,7 +442,7 @@ mod tests {
         };
         let mut layer = TestLayerEngine::new(SAMPLE_RATE);
         let mut pattern = pattern(&[(60, &[])]);
-        pattern.keys.transpose = Transpose::Semitones;
+        pattern.keys.transpose = Transpose::On;
         layer.apply_patch_with_pattern(&patch, &pattern);
         press(&mut layer, 40);
         transport(&mut layer, TransportCommand::Start);
@@ -464,7 +464,7 @@ mod tests {
             &mut layer,
             PatternEdit::SetKeys(KeySettings {
                 run: RunMode::Free,
-                transpose: Transpose::Semitones,
+                transpose: Transpose::On,
             }),
         );
         press(&mut layer, 40);
@@ -507,7 +507,7 @@ mod tests {
 
     #[test]
     fn the_arpeggiator_takes_the_keys_from_a_pattern_that_needs_them() {
-        let mut layer = with_keys(RunMode::KeyStart { rewind: true }, Transpose::Semitones);
+        let mut layer = with_keys(RunMode::KeyStart { rewind: true }, Transpose::On);
         press(&mut layer, 48);
         play(&mut layer, 1);
         assert_eq!(sounding(&layer), [48], "60 an octave down");
@@ -772,7 +772,7 @@ mod tests {
 
     #[test]
     fn keys_that_transpose_sound_through_the_gate() {
-        let mut layer = with_keys(RunMode::KeyStart { rewind: true }, Transpose::Semitones);
+        let mut layer = with_keys(RunMode::KeyStart { rewind: true }, Transpose::On);
         edit(&mut layer, insert_gate());
         edit(&mut layer, set_on(0));
         press(&mut layer, 67);

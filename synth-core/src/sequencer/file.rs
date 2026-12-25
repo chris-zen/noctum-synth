@@ -710,7 +710,7 @@ mod tests {
         let mut second = Pattern {
             keys: KeySettings {
                 run: RunMode::KeyStart { rewind: false },
-                transpose: Transpose::InScale,
+                transpose: Transpose::On,
             },
             scale: ScaleSettings {
                 scale: Some(Scale {
@@ -735,7 +735,7 @@ mod tests {
         let bank = PatternBank::from_patterns([Pattern::default(), second], 1);
         let json = serde_json::to_string(&bank).unwrap();
         assert_eq!(serde_json::from_str::<PatternBank>(&json).unwrap(), bank);
-        let keys = r#""keys":{"run":"key_start","rewind":false,"transpose":"in_scale"}"#;
+        let keys = r#""keys":{"run":"key_start","rewind":false,"transpose":"on"}"#;
         assert!(json.contains(keys), "{json}");
         let scale = r#""scale":{"root":2,"type":"harmonic_minor","fit":true}"#;
         assert!(json.contains(scale), "{json}");

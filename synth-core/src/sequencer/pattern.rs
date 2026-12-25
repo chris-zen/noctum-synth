@@ -320,34 +320,31 @@ pub enum RunMode {
 pub enum Transpose {
     #[default]
     Off,
-    Semitones,
-    /// By notes of the pattern's scale. Without a scale, by semitones.
-    InScale,
+    /// By semitones, or by notes of the scale if the pattern fits its notes to one.
+    On,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ScaleSettings {
     pub scale: Option<Scale>,
-    /// Plays the nearest note of the scale. The steps stay as they are.
+    /// Plays the nearest note of the scale, and keys transpose by its notes. The
+    /// steps stay as they are.
     pub fit: bool,
 }
 
 impl ScaleSettings {
     /// The note that plays for `note` after `key` was pressed.
     pub fn played_note(&self, note: u8, transpose: Transpose, key: u8) -> u8 {
-        let by_semitones = || {
-            let moved = i16::from(note) + i16::from(key) - i16::from(MIDDLE_C);
-            moved.clamp(0, 127) as u8
-        };
-        let moved = match (transpose, self.scale) {
+        let scale = self.scale.filter(|_| self.fit);
+        let moved = match (transpose, scale) {
             (Transpose::Off, _) => note,
-            (Transpose::InScale, Some(scale)) => scale.transpose(note, key),
-            (Transpose::Semitones | Transpose::InScale, _) => by_semitones(),
+            (Transpose::On, Some(scale)) => scale.transpose(note, key),
+            (Transpose::On, None) => {
+                let moved = i16::from(note) + i16::from(key) - i16::from(MIDDLE_C);
+                moved.clamp(0, 127) as u8
+            }
         };
-        match self.scale {
-            Some(scale) if self.fit => scale.nearest(moved),
-            _ => moved,
-        }
+        scale.map_or(moved, |scale| scale.nearest(moved))
     }
 
     fn bounded(self) -> Self {
@@ -941,7 +938,25 @@ pub enum PatternEdit {
 
 #[cfg(test)]
 mod tests {
+    use crate::sequencer::ScaleKind;
+
     use super::*;
+
+    #[test]
+    fn keys_transpose_by_notes_of_the_scale_only_if_the_notes_fit_it() {
+        let scale = Some(Scale {
+            root: 0,
+            kind: ScaleKind::Major,
+        });
+        let played = |scale: Option<Scale>, fit, transpose, key| {
+            let settings = ScaleSettings { scale, fit };
+            [60, 64, 67].map(|note| settings.played_note(note, transpose, key))
+        };
+        assert_eq!(played(scale, false, Transpose::On, 62), [62, 66, 69]);
+        assert_eq!(played(None, true, Transpose::On, 62), [62, 66, 69]);
+        assert_eq!(played(scale, true, Transpose::On, 62), [62, 65, 69]);
+        assert_eq!(played(scale, true, Transpose::Off, 62), [60, 64, 67]);
+    }
 
     #[test]
     fn an_edit_without_a_place_changes_nothing() {

@@ -143,6 +143,20 @@ impl PatternBank {
                 self.selected = self.selected.min(last);
                 true
             }
+            BankEdit::Move { pattern, to } => {
+                let last = self.list.len() as u8 - 1;
+                if pattern.max(to) > last {
+                    return false;
+                }
+                let (from, place) = (usize::from(pattern), usize::from(to));
+                if from < place {
+                    self.list[from..=place].rotate_left(1);
+                } else {
+                    self.list[place..=from].rotate_right(1);
+                }
+                self.selected = place_after_move(self.selected, pattern, to);
+                true
+            }
             BankEdit::Select { pattern, .. } => {
                 let exists = usize::from(pattern) < self.list.len();
                 if exists {
@@ -244,11 +258,29 @@ pub enum BankEdit {
     Remove {
         pattern: u8,
     },
+    /// Takes the pattern to place `to`. The selection stays with its pattern.
+    Move {
+        pattern: u8,
+        to: u8,
+    },
     /// Chooses the pattern to play: at the end of the loop, or `now`.
     Select {
         pattern: u8,
         now: bool,
     },
+}
+
+/// Where the pattern at `place` is after the one at `from` moved to `to`.
+pub(super) fn place_after_move(place: u8, from: u8, to: u8) -> u8 {
+    if place == from {
+        to
+    } else if from < place && place <= to {
+        place - 1
+    } else if to <= place && place < from {
+        place + 1
+    } else {
+        place
+    }
 }
 
 // A pattern is large. These keep it off the stack of whoever takes an edit.
@@ -311,6 +343,26 @@ mod tests {
         assert_eq!((notes(&bank), bank.selected_index()), ([0, 51].into(), 1));
         assert!(bank.apply(BankEdit::Remove { pattern: 1 }));
         assert_eq!((notes(&bank), bank.selected_index()), ([0].into(), 0));
+    }
+
+    #[test]
+    fn a_moved_pattern_keeps_the_selection_where_it_was() {
+        let count = MAX_PATTERNS.min(4) as u8;
+        let list: Vec<u8> = (0..count).map(|index| 50 + index).collect();
+        for (pattern, to, selected) in (0..count)
+            .flat_map(|from| (0..count).map(move |to| (from, to)))
+            .flat_map(|(from, to)| (0..count).map(move |selected| (from, to, selected)))
+        {
+            let mut bank = bank(&list, selected);
+            assert!(bank.apply(BankEdit::Move { pattern, to }));
+            let mut expected = list.clone();
+            let moved = expected.remove(pattern.into());
+            expected.insert(to.into(), moved);
+            assert_eq!(notes(&bank), expected);
+            let played = notes(&bank)[usize::from(bank.selected_index())];
+            assert_eq!(played, list[usize::from(selected)]);
+            assert!(!bank.apply(BankEdit::Move { pattern, to: count }));
+        }
     }
 
     #[test]

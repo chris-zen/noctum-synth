@@ -927,10 +927,7 @@ mod tests {
         type Change = fn(&mut Pattern);
         let poly: [(Change, Misfit); 8] = [
             (|it| it.keys.run = RunMode::KeyStep, Misfit::RunsWithKeys),
-            (
-                |it| it.keys.transpose = Transpose::Semitones,
-                Misfit::Transpose,
-            ),
+            (|it| it.keys.transpose = Transpose::On, Misfit::Transpose),
             (|it| it.rows[0].settings.step_count = 65, Misfit::StepCount),
             (
                 |it| it.rows[0].settings.direction = Direction::Backward,

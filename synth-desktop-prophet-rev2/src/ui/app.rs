@@ -649,6 +649,7 @@ impl eframe::App for App {
                     &self.engine.control,
                     layer_playback,
                     status,
+                    self.monitor.synth_muted(),
                 );
             }
             Tab::Settings => {

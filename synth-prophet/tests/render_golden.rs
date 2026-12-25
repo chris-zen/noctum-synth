@@ -421,7 +421,10 @@ fn pattern_key_case(exec: Executor) -> RenderHash {
         ..Patch::default()
     };
     let bank = |destinations: [ModDestination; 2]| {
+        // Keys move the first by notes of the scale, the second by semitones.
+        let mut fit = false;
         let patterns = destinations.map(|destination| {
+            fit = !fit;
             let mut pattern = pattern();
             pattern.rows.truncate(3);
             pattern.repeat.length = 3;
@@ -430,7 +433,7 @@ fn pattern_key_case(exec: Executor) -> RenderHash {
                     root: 2,
                     kind: ScaleKind::Minor,
                 }),
-                fit: true,
+                fit,
             };
             pattern.apply(PatternEdit::InsertRow {
                 row: 0,
@@ -462,10 +465,10 @@ fn pattern_key_case(exec: Executor) -> RenderHash {
     }
     let modes = [
         (RunMode::Free, Transpose::Off),
-        (RunMode::KeyStart { rewind: true }, Transpose::Semitones),
+        (RunMode::KeyStart { rewind: true }, Transpose::On),
         (RunMode::KeyStart { rewind: false }, Transpose::Off),
-        (RunMode::KeyStep, Transpose::InScale),
-        (RunMode::Free, Transpose::InScale),
+        (RunMode::KeyStep, Transpose::On),
+        (RunMode::Free, Transpose::On),
     ];
     let mut hash = RenderHash::new();
     for period in 0..2 * SEQUENCER_PERIODS {

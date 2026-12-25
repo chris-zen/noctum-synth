@@ -992,7 +992,7 @@ mod tests {
         take.player.set_recording(&take.bank, false);
         take.edit(PatternEdit::SetKeys(crate::sequencer::KeySettings {
             run: RunMode::KeyStart { rewind: true },
-            transpose: Transpose::Semitones,
+            transpose: Transpose::On,
         }));
         take.play(1);
         assert!(!take.player.is_running());
