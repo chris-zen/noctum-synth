@@ -7,9 +7,10 @@ desktop app for it, involves. The crate map is in the
 [Workspace Map](workspace.md); what is shared is in
 [Shared Parts](shared-parts.md).
 
-**One instrument crate exists today: `synth-prophet`**, with the Prophet Rev2
-and a Prophet '08 program importer. The shared set has not yet been shaped by a
-second instrument, so expect it to change when one arrives.
+Two instrument crates exist: `synth-prophet`, with the Prophet Rev2 and a
+Prophet '08 program importer, and [`synth-chimera`](../../../synth-chimera), a
+small mono synth without a desktop app yet. The shared set was shaped by the
+first and is only starting to be used by the second, so expect it to change.
 
 ## The two kinds of crate
 
@@ -50,8 +51,10 @@ program dump from a Prophet '08 one for hosts that import either.
 
 ## How an instrument crate is organised
 
-`synth-prophet::rev2` is the model. Its names are re-exported flat, so a host
-writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
+`synth-prophet::rev2`, described here, is the model for a large instrument; for
+a small one see [`synth-chimera`](../../../synth-chimera/README.md). The Rev2's
+names are re-exported flat, so a host writes
+`synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 
 | File | Contents |
 | --- | --- |
@@ -135,7 +138,9 @@ instrument is a second crate written by hand:
      sequencer notes on them, with stealing, pedal, glide and unison. A
      monophonic instrument is a unison stack of one voice.
    - `RenderBlock`: `NotePlayer::render` renders a layer one frame at a time,
-     `voice::phases` on several threads.
+     `voice::phases` on several threads. Not needed by an instrument whose
+     voices borrow memory for every sample, which `RenderBlock` cannot hand
+     them: Chimera's engine renders its blocks itself.
 
    Write its own layer, around a `NotePlayer`, and its own engine. `LayerZones`
    says which layers play, on which keys and with which voices, and `KeyRouter`

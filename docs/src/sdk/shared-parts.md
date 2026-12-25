@@ -11,7 +11,7 @@ call them *generic*. For how the crates fit together see the
 | Part | Offers | Needs |
 | --- | --- | --- |
 | `math` | Scalar and SIMD maths, `Vectorised` logical vectors | nothing |
-| `dsp` | Oscillators, filter models, envelopes, LFO, noise, smoothing, limiter, `MasterOutput` (limiter, volume and the guard before the host), and effect blocks (`dsp::effects`) whose settings are samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
+| `dsp` | Oscillators, filter models, envelopes, LFO, exciters and resonators (`dsp::exciter`, `dsp::resonator`) set in hertz and seconds, noise, smoothing, limiter, `MasterOutput` (limiter, volume and the guard before the host), and effect blocks (`dsp::effects`) whose settings are samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
 | `arp` | Arpeggiator and its settings | `pressed_keys`, `step_clock`, `tempo` |
 | `pressed_keys` | Held keys in press order, key-priority modes | nothing |
 | `tempo` | Clock divisions and the default tempo | nothing |

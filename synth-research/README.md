@@ -1,7 +1,6 @@
 # synth-research
 
-Oscillator and voice experiments and offline comparisons, separate from
-production DSP.
+Oscillator experiments and offline comparisons, separate from production DSP.
 The library remains `no_std`; host CLIs stay in `synth-tools`.
 
 Dependency direction:
@@ -21,7 +20,6 @@ against the actual production implementations.
 | Module | Purpose |
 | --- | --- |
 | `registry` | Model IDs, adapters, cases, events, diagnostics, and metrics |
-| `chimera` | Offline prototype of a mono exciter/body voice (saw or noise into a waveguide string or a modal bank), rendered by `synth-tools`' `chimera_render` |
 | `ideal_wavetable` | Generated ideal waveform bank and reference oscillator |
 | `gray_box_oscillator`, `gray_box_profile` | Stateful saw-core experiment and fitted parameters |
 | `target_conditioned_oscillator`, `target_conditioned_profile*` | Phase/filter fitting experiments and v1/v2 profiles |

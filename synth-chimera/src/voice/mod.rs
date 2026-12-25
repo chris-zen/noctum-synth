@@ -1,0 +1,204 @@
+//! One voice: an exciter that drives a body.
+//!
+//! A voice has two slots for exciter engines and two for body engines, with
+//! delay memory for both bodies. One of each plays; the other sounds only while
+//! an engine that was replaced fades out.
+
+mod block;
+mod body;
+mod exciter;
+mod slots;
+
+pub(crate) use block::VoiceBlock;
+
+use synth_core::{
+    dsp::{dc_blocker::DcBlocker, parameter_smoother::ParameterSmoother, soft_limit},
+    math::vector::Vectorised,
+    profiling::RenderContext,
+    voice::NoteStart,
+};
+use synth_placement::{audio_rate, control_rate};
+
+use crate::{
+    macros::MacroSmoother,
+    patch::Patch,
+    voice::{body::BodySection, exciter::ExciterSection},
+};
+
+const LEVEL_SMOOTHING_SECONDS: f32 = 0.005;
+/// A released voice below this level, 100 dB down, ...
+const SILENCE: f32 = 1e-5;
+/// ... for this long is silent. Longer than the period of the lowest note, in
+/// which a short wave passes the end of the string only once.
+const SILENCE_SECONDS: f32 = 0.15;
+
+pub(crate) struct Voice {
+    sample_rate: f32,
+    /// Samples between control updates.
+    control_period: u32,
+    until_control: u32,
+    patch: Patch,
+    macros: MacroSmoother,
+    note: u8,
+    tuning_cents: f32,
+    gate: bool,
+    /// Not rendered: nothing sounds until the next note.
+    silent: bool,
+    quiet_samples: u32,
+    exciter: ExciterSection,
+    body: BodySection,
+    exciter_level: ParameterSmoother,
+    body_level: ParameterSmoother,
+    dc_blocker: DcBlocker<1>,
+}
+
+impl Voice {
+    /// `index` seeds the noise.
+    pub(crate) fn new(sample_rate: f32, index: usize) -> Self {
+        let patch = Patch::default();
+        let level = |value| ParameterSmoother::new(value, sample_rate, LEVEL_SMOOTHING_SECONDS);
+        Self {
+            sample_rate,
+            control_period: 1,
+            until_control: 0,
+            macros: MacroSmoother::new(sample_rate, &patch),
+            note: 60,
+            tuning_cents: 0.0,
+            gate: false,
+            silent: true,
+            quiet_samples: 0,
+            exciter: ExciterSection::new(sample_rate, index, patch.exciter.engine),
+            body: BodySection::new(sample_rate, patch.body.engine),
+            exciter_level: level(patch.exciter.level),
+            body_level: level(patch.body.level),
+            dc_blocker: DcBlocker::new(sample_rate),
+            patch,
+        }
+    }
+
+    /// Delay memory that [`Self::render`] needs, in samples.
+    pub(crate) fn memory_len(sample_rate: f32) -> usize {
+        BodySection::memory_len(sample_rate)
+    }
+
+    pub(crate) fn set_control_period(&mut self, samples: u32) {
+        self.control_period = samples.max(1);
+        self.until_control = 0;
+        self.macros
+            .set_control_rate(self.sample_rate / self.control_period as f32);
+    }
+
+    /// Changes the sound. A sounding voice glides to it from the next control
+    /// update; a silent one starts its next note with it.
+    pub(crate) fn set_patch(&mut self, patch: &Patch) {
+        self.patch = *patch;
+    }
+
+    pub(crate) const fn active_note(&self) -> Option<u8> {
+        if self.gate { Some(self.note) } else { None }
+    }
+
+    pub(crate) const fn is_silent(&self) -> bool {
+        self.silent
+    }
+
+    /// Strikes a note at once, with the patch as it is now. A body that still rings is taken along to the new pitch, as a
+    /// string that is stopped at another fret, or rings out if the patch has
+    /// another one by now.
+    pub(crate) fn strike(&mut self, note: NoteStart) {
+        let ramp_samples = if self.silent {
+            self.wake();
+            0
+        } else {
+            self.control_period
+        };
+        self.note = note.note;
+        self.tuning_cents = note.tuning_cents;
+        self.gate = true;
+        self.macros.snap(&self.patch);
+        self.exciter.prepare_strike(self.patch.exciter.engine);
+        self.body.prepare_strike(self.patch.body.engine);
+        self.apply(ramp_samples);
+        self.exciter.trigger(note.velocity);
+    }
+
+    /// Moves to another pitch without a new strike.
+    pub(crate) fn retune(&mut self, note: u8, tuning_cents: f32) {
+        self.note = note;
+        self.tuning_cents = tuning_cents;
+        self.apply(self.control_period);
+    }
+
+    pub(crate) fn set_tuning_cents(&mut self, tuning_cents: f32) {
+        if self.tuning_cents != tuning_cents {
+            self.tuning_cents = tuning_cents;
+            self.apply(self.control_period);
+        }
+    }
+
+    pub(crate) fn release(&mut self) {
+        if self.gate {
+            self.gate = false;
+            self.exciter.release();
+            self.apply(self.control_period);
+        }
+    }
+
+    /// Renders one sample of a voice that is not silent. `memory` must be the
+    /// same [`Self::memory_len`] samples on every call.
+    #[audio_rate]
+    pub(crate) fn render(&mut self, memory: &mut [f32], ctx: &mut RenderContext<'_>) -> f32 {
+        if self.until_control == 0 {
+            self.until_control = self.control_period;
+            self.macros.advance(&self.patch);
+            self.exciter.request(self.patch.exciter.engine);
+            self.body.request(self.patch.body.engine);
+            self.apply(self.control_period);
+        }
+        self.until_control -= 1;
+
+        let excitation = self
+            .exciter
+            .next(ctx)
+            .scaled(self.exciter_level.next_toward(self.patch.exciter.level));
+        let body = self.body.next(excitation, memory);
+        let sample = self.dc_blocker.process(Vectorised::splat(body)).lane(0);
+        self.detect_silence(sample);
+        soft_limit(sample) * self.body_level.next_toward(self.patch.body.level)
+    }
+
+    /// Clears what is left of the last note and jumps to the levels of the
+    /// patch.
+    fn wake(&mut self) {
+        self.silent = false;
+        self.quiet_samples = 0;
+        self.until_control = self.control_period;
+        self.exciter.reset();
+        self.body.reset_to(self.patch.body.engine);
+        self.exciter_level.snap(self.patch.exciter.level);
+        self.body_level.snap(self.patch.body.level);
+        self.dc_blocker.reset_lane(0);
+    }
+
+    /// Hands the current pitch and macros to the engines, which reach them
+    /// after `ramp_samples`.
+    #[control_rate]
+    fn apply(&mut self, ramp_samples: u32) {
+        let macros = self.macros.value();
+        let semitones = f32::from(self.note) - 69.0 + self.tuning_cents / 100.0;
+        let frequency_hz = 440.0 * libm::exp2f(semitones / 12.0);
+        self.exciter.set(&macros, frequency_hz, ramp_samples);
+        self.body
+            .set(&macros, frequency_hz, !self.gate, ramp_samples);
+    }
+
+    #[inline]
+    fn detect_silence(&mut self, sample: f32) {
+        if self.gate || sample.abs() > SILENCE {
+            self.quiet_samples = 0;
+            return;
+        }
+        self.quiet_samples += 1;
+        self.silent = self.quiet_samples as f32 > SILENCE_SECONDS * self.sample_rate;
+    }
+}

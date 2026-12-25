@@ -7,7 +7,7 @@ cannot name what it cannot depend on.
 | Layer | Crates | Runs on |
 | --- | --- | --- |
 | Sound parts | [`synth-core`](../../../synth-core) | everywhere (`#![no_std]`) |
-| Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`) | everywhere (`#![no_std]`) |
+| Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`), [`synth-chimera`](../../../synth-chimera) | everywhere (`#![no_std]`) |
 | Front panel | [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
 | Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2) | desktop only |
@@ -16,11 +16,13 @@ cannot name what it cannot depend on.
 flowchart TD
     Core["synth-core<br/>sound parts"]
     Prophet["synth-prophet<br/>instruments"]
+    Chimera["synth-chimera<br/>instrument"]
     DCore["synth-desktop-core<br/>desktop host"]
     App["synth-desktop-prophet-rev2<br/>Rev2 app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
     Panel["synth-prophet-rev2-panel<br/>front panel UI"]
     Prophet --> Core
+    Chimera --> Core
     Panel --> Prophet
     FW --> Panel
     App --> Prophet
@@ -67,6 +69,7 @@ own host helpers in
 | --- | --- |
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
 | A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
+| A Chimera parameter, patch, macro law or voice | `synth-chimera` |
 | What a hardware screen shows and its encoders change | `synth-prophet-rev2-panel` |
 | A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-prophet-rev2-panel` draws them with its `settings` feature |
 | Quadrature, debouncing, acceleration, long press | `synth-prophet-rev2-panel` (`encoders`; the UI is `ui`) |
@@ -78,7 +81,7 @@ own host helpers in
 | Timing or measurement tools | `synth-tools` |
 | Firmware for Daisy or Pi | `hardware/` |
 
-`synth-core` and `synth-prophet` also use
+`synth-core` and the instruments also use
 [`synth-placement`](../../../synth-placement), two attributes that mark the code
 with an audio deadline. Mark a new per-sample function with `#[audio_rate]`, and
 a new control-rate one with `#[control_rate]`, so that firmware can put it in

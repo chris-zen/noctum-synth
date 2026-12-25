@@ -4258,6 +4258,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-chimera"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "serde",
+ "serde_json",
+ "synth-core",
+ "synth-placement",
+]
+
+[[package]]
 name = "synth-core"
 version = "0.1.0"
 dependencies = [
@@ -4392,6 +4403,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "synth-analysis",
+ "synth-chimera",
  "synth-core",
  "synth-parallel",
  "synth-prophet",

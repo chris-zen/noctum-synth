@@ -1,0 +1,269 @@
+//! A sound: the engines and macros of the exciter and the body.
+
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
+use crate::param::ParamId;
+
+/// The version [`PatchFile`] writes.
+#[cfg(feature = "serde")]
+pub const PATCH_SCHEMA_VERSION: u8 = 1;
+
+/// A sound as the engine plays it.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Patch {
+    pub exciter: ExciterPatch,
+    pub body: BodyPatch,
+}
+
+impl Patch {
+    /// Value of a parameter, in the unit of its [`ParamId::spec`].
+    pub fn param(&self, id: ParamId) -> f32 {
+        let Self { exciter, body } = self;
+        match id {
+            ParamId::ExciterEngine => position(&ExciterEngine::ALL, exciter.engine),
+            ParamId::ExciterColour => exciter.colour,
+            ParamId::ExciterShape => exciter.shape,
+            ParamId::ExciterContour => exciter.contour,
+            ParamId::ExciterLevel => exciter.level,
+            ParamId::BodyEngine => position(&BodyEngine::ALL, body.engine),
+            ParamId::BodyStructure => body.structure,
+            ParamId::BodyBrightness => body.brightness,
+            ParamId::BodyDamping => body.damping,
+            ParamId::BodyLevel => body.level,
+        }
+    }
+
+    /// Sets a parameter, brought into its range. NaN is ignored.
+    pub fn set_param(&mut self, id: ParamId, value: f32) {
+        if value.is_nan() {
+            return;
+        }
+        let value = id.spec().clamp(value);
+        let Self { exciter, body } = self;
+        match id {
+            ParamId::ExciterEngine => exciter.engine = ExciterEngine::ALL[value as usize],
+            ParamId::ExciterColour => exciter.colour = value,
+            ParamId::ExciterShape => exciter.shape = value,
+            ParamId::ExciterContour => exciter.contour = value,
+            ParamId::ExciterLevel => exciter.level = value,
+            ParamId::BodyEngine => body.engine = BodyEngine::ALL[value as usize],
+            ParamId::BodyStructure => body.structure = value,
+            ParamId::BodyBrightness => body.brightness = value,
+            ParamId::BodyDamping => body.damping = value,
+            ParamId::BodyLevel => body.level = value,
+        }
+    }
+
+    /// The patch with every value in range; the default takes the place of a
+    /// NaN.
+    pub fn validated(&self) -> Self {
+        let mut valid = Self::default();
+        for id in ParamId::ALL {
+            valid.set_param(id, self.param(id));
+        }
+        valid
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExciterPatch {
+    pub engine: ExciterEngine,
+    pub colour: f32,
+    pub shape: f32,
+    pub contour: f32,
+    pub level: f32,
+}
+
+impl Default for ExciterPatch {
+    fn default() -> Self {
+        Self {
+            engine: ExciterEngine::Noise,
+            colour: 0.7,
+            shape: 1.0,
+            contour: 0.1,
+            level: 1.0,
+        }
+    }
+}
+
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BodyPatch {
+    pub engine: BodyEngine,
+    pub structure: f32,
+    pub brightness: f32,
+    pub damping: f32,
+    pub level: f32,
+}
+
+impl Default for BodyPatch {
+    fn default() -> Self {
+        Self {
+            engine: BodyEngine::String,
+            structure: 0.0,
+            brightness: 0.6,
+            damping: 0.35,
+            level: 1.0,
+        }
+    }
+}
+
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExciterEngine {
+    Saw,
+    Noise,
+}
+
+impl ExciterEngine {
+    pub const ALL: [Self; 2] = [Self::Saw, Self::Noise];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Saw => "Saw",
+            Self::Noise => "Noise",
+        }
+    }
+}
+
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BodyEngine {
+    /// No body: the exciter alone.
+    Dry,
+    String,
+    Modal,
+}
+
+impl BodyEngine {
+    pub const ALL: [Self; 3] = [Self::Dry, Self::String, Self::Modal];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Dry => "Dry",
+            Self::String => "String",
+            Self::Modal => "Modal",
+        }
+    }
+}
+
+/// A patch as a file holds it. A field that is missing, as in a file from
+/// before the field existed, gets its default.
+#[cfg(feature = "serde")]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PatchFile {
+    schema_version: u8,
+    #[serde(default)]
+    exciter: ExciterPatch,
+    #[serde(default)]
+    body: BodyPatch,
+}
+
+#[cfg(feature = "serde")]
+impl From<&Patch> for PatchFile {
+    fn from(patch: &Patch) -> Self {
+        Self {
+            schema_version: PATCH_SCHEMA_VERSION,
+            exciter: patch.exciter,
+            body: patch.body,
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl PatchFile {
+    /// The patch, with its values in range, or `None` for a version this
+    /// build does not know.
+    pub fn into_patch(self) -> Option<Patch> {
+        let Self {
+            schema_version,
+            exciter,
+            body,
+        } = self;
+        (schema_version == PATCH_SCHEMA_VERSION).then(|| Patch { exciter, body }.validated())
+    }
+}
+
+fn position<T: PartialEq>(all: &[T], value: T) -> f32 {
+    all.iter()
+        .position(|candidate| *candidate == value)
+        .unwrap_or(0) as f32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_set_parameter_reads_back_and_leaves_the_others() {
+        for id in ParamId::ALL {
+            let default = Patch::default();
+            let mut patch = default;
+            let value = if default.param(id) == 0.0 { 1.0 } else { 0.0 };
+            patch.set_param(id, value);
+            for other in ParamId::ALL {
+                let expected = if other == id {
+                    value
+                } else {
+                    default.param(other)
+                };
+                assert_eq!(patch.param(other), expected, "{id:?} {other:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn values_are_brought_into_range_and_nan_is_ignored() {
+        let mut patch = Patch::default();
+        patch.set_param(ParamId::BodyEngine, f32::INFINITY);
+        assert_eq!(patch.body.engine, BodyEngine::Modal);
+        patch.set_param(ParamId::BodyDamping, -3.0);
+        assert_eq!(patch.body.damping, 0.0);
+        patch.set_param(ParamId::BodyDamping, f32::NAN);
+        assert_eq!(patch.body.damping, 0.0);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_file_round_trips() {
+        let mut patch = Patch::default();
+        for (index, id) in ParamId::ALL.into_iter().enumerate() {
+            patch.set_param(id, index as f32 * 0.09);
+        }
+        let json = serde_json::to_string(&PatchFile::from(&patch)).unwrap();
+        let file: PatchFile = serde_json::from_str(&json).unwrap();
+        assert_eq!(file.into_patch(), Some(patch));
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_file_may_miss_fields_but_not_come_from_the_future() {
+        let read = |json| {
+            serde_json::from_str::<PatchFile>(json)
+                .unwrap()
+                .into_patch()
+        };
+        let patch =
+            read(r#"{"schema_version": 1, "body": {"engine": "modal", "damping": 7.0}}"#).unwrap();
+        let expected = Patch {
+            body: BodyPatch {
+                engine: BodyEngine::Modal,
+                damping: 1.0,
+                ..BodyPatch::default()
+            },
+            ..Patch::default()
+        };
+        assert_eq!(patch, expected);
+        assert_eq!(read(r#"{"schema_version": 2}"#), None);
+    }
+}

@@ -5,7 +5,6 @@
 
 #![no_std]
 
-pub mod chimera;
 mod gray_box_oscillator;
 mod gray_box_profile;
 pub mod ideal_wavetable;

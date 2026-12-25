@@ -1,4 +1,4 @@
-//! Renders the Chimera exciter/body prototype to WAV files.
+//! Renders demos of the Chimera instrument to WAV files.
 //!
 //! Without `--exciter` or `--body` it writes the demo set; with either it
 //! writes one phrase with the macros given.
@@ -7,7 +7,10 @@ use std::{error::Error, fs, path::PathBuf, time::Instant};
 
 use clap::{Parser, ValueEnum};
 
-use synth_research::chimera::{BodyKind, CONTROL_PERIOD, ExciterKind, Patch, Voice};
+use synth_chimera::{
+    BodyEngine, BodyPatch, CONTROL_PERIOD, ExciterEngine, ExciterPatch, ParamId, Patch,
+    SynthEngine, delay_memory_len,
+};
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -24,7 +27,7 @@ const PHRASE: [(u8, f32, f32); 8] = [
 ];
 
 #[derive(Parser)]
-#[command(about = "Render the Chimera exciter/body prototype")]
+#[command(about = "Render demos of the Chimera exciter/body synth")]
 struct Args {
     /// Where the WAV files go.
     #[arg(long, default_value = "target/chimera")]
@@ -61,39 +64,36 @@ enum Body {
     Modal,
 }
 
-/// A macro that moves from one end of its range to the other.
-#[derive(Clone, Copy)]
-enum Sweep {
-    Structure,
-    Brightness,
-    Contour,
-    Damping,
-}
-
 fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     fs::create_dir_all(&args.out)?;
 
     if args.exciter.is_some() || args.body.is_some() {
         let patch = Patch {
-            exciter: match args.exciter.unwrap_or(Exciter::Noise) {
-                Exciter::Saw => ExciterKind::Saw,
-                Exciter::Noise => ExciterKind::Noise,
+            exciter: ExciterPatch {
+                engine: match args.exciter.unwrap_or(Exciter::Noise) {
+                    Exciter::Saw => ExciterEngine::Saw,
+                    Exciter::Noise => ExciterEngine::Noise,
+                },
+                colour: args.colour,
+                shape: args.shape.unwrap_or(match args.exciter {
+                    Some(Exciter::Saw) => 0.0,
+                    _ => 1.0,
+                }),
+                contour: args.contour,
+                level: 1.0,
             },
-            body: match args.body.unwrap_or(Body::String) {
-                Body::Dry => BodyKind::Dry,
-                Body::String => BodyKind::String,
-                Body::Modal => BodyKind::Modal,
+            body: BodyPatch {
+                engine: match args.body.unwrap_or(Body::String) {
+                    Body::Dry => BodyEngine::Dry,
+                    Body::String => BodyEngine::String,
+                    Body::Modal => BodyEngine::Modal,
+                },
+                structure: args.structure,
+                brightness: args.brightness,
+                damping: args.damping,
+                level: 1.0,
             },
-            colour: args.colour,
-            shape: args.shape.unwrap_or(match args.exciter {
-                Some(Exciter::Saw) => 0.0,
-                _ => 1.0,
-            }),
-            contour: args.contour,
-            structure: args.structure,
-            brightness: args.brightness,
-            damping: args.damping,
         };
         return write(&args, "custom", &[(String::from("custom"), patch, None)]);
     }
@@ -105,22 +105,30 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-type Section = (String, Patch, Option<Sweep>);
+/// A name, a sound, and a macro that moves from one end of its range to the
+/// other.
+type Section = (String, Patch, Option<ParamId>);
 
 fn demos() -> Vec<(&'static str, Vec<Section>)> {
-    use BodyKind::{Dry, Modal, String as Str};
-    use ExciterKind::{Noise, Saw};
+    use BodyEngine::{Dry, Modal, String as Str};
+    use ExciterEngine::{Noise, Saw};
 
     let patch =
         |exciter, body, [colour, shape, contour, structure, brightness, damping]: [f32; 6]| Patch {
-            exciter,
-            body,
-            colour,
-            shape,
-            contour,
-            structure,
-            brightness,
-            damping,
+            exciter: ExciterPatch {
+                engine: exciter,
+                colour,
+                shape,
+                contour,
+                level: 1.0,
+            },
+            body: BodyPatch {
+                engine: body,
+                structure,
+                brightness,
+                damping,
+                level: 1.0,
+            },
         };
     let section = |label: &str, patch| (label.to_string(), patch, None);
     let sweep = |label: &str, patch, sweep| (label.to_string(), patch, Some(sweep));
@@ -210,22 +218,22 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 sweep(
                     "modal structure: string to plate",
                     patch(Noise, Modal, [0.7, 1.0, 0.1, 0.0, 0.7, 0.3]),
-                    Sweep::Structure,
+                    ParamId::BodyStructure,
                 ),
                 sweep(
                     "string brightness",
                     patch(Noise, Str, [0.8, 1.0, 0.1, 0.0, 0.0, 0.3]),
-                    Sweep::Brightness,
+                    ParamId::BodyBrightness,
                 ),
                 sweep(
                     "string contour: pluck to bow",
                     patch(Saw, Str, [0.6, 0.0, 0.0, 0.0, 0.6, 0.3]),
-                    Sweep::Contour,
+                    ParamId::ExciterContour,
                 ),
                 sweep(
                     "string damping",
                     patch(Noise, Str, [0.7, 1.0, 0.1, 0.0, 0.6, 0.0]),
-                    Sweep::Damping,
+                    ParamId::BodyDamping,
                 ),
             ],
         ),
@@ -254,59 +262,61 @@ fn write(args: &Args, name: &str, sections: &[Section]) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-fn render(samples: &mut Vec<f32>, patch: Patch, sweep: Option<Sweep>) {
+fn render(samples: &mut Vec<f32>, patch: Patch, sweep: Option<ParamId>) {
     let seconds = |time: f32| (time * SAMPLE_RATE as f32) as usize;
     let repeats = if sweep.is_some() { 2 } else { 1 };
     let total = repeats * PHRASE.iter().map(|n| seconds(n.2)).sum::<usize>();
-    let mut voice = Voice::new(SAMPLE_RATE as f32);
-    voice.set_patch(patch);
+    let mut engine = engine(&patch);
     let mut elapsed = 0;
+    let mut play = |engine: &mut SynthEngine<Vec<f32>>, mut frames: usize| {
+        while frames > 0 {
+            if let Some(id) = sweep {
+                engine.set_param(id, elapsed as f32 / total as f32);
+            }
+            let mut block = [0.0; CONTROL_PERIOD];
+            let block = &mut block[..frames.min(CONTROL_PERIOD)];
+            engine.process_interleaved(block, 1);
+            samples.extend_from_slice(block);
+            elapsed += block.len();
+            frames -= block.len();
+        }
+    };
 
     for &(note, held, length) in PHRASE.iter().cycle().take(repeats * PHRASE.len()) {
-        voice.note_on(note, 0.9);
-        for index in 0..seconds(length) {
-            if index == seconds(held) {
-                voice.note_off();
-            }
-            if let Some(sweep) = sweep
-                && elapsed % CONTROL_PERIOD == 0
-            {
-                let mut moved = patch;
-                let value = elapsed as f32 / total as f32;
-                match sweep {
-                    Sweep::Structure => moved.structure = value,
-                    Sweep::Brightness => moved.brightness = value,
-                    Sweep::Contour => moved.contour = value,
-                    Sweep::Damping => moved.damping = value,
-                }
-                voice.set_patch(moved);
-            }
-            samples.push(voice.render());
-            elapsed += 1;
-        }
+        engine.note_on(note, 0.9);
+        play(&mut engine, seconds(held));
+        engine.note_off(note);
+        play(&mut engine, seconds(length) - seconds(held));
     }
     // Let the last note ring out.
-    samples.extend((0..seconds(0.8)).map(|_| voice.render()));
+    play(&mut engine, seconds(0.8));
 }
 
 /// Host time per sample of each body, to compare them with each other. It says
 /// nothing about cycles on the Daisy.
 fn report_cost() {
-    for body in [BodyKind::Dry, BodyKind::String, BodyKind::Modal] {
-        let mut voice = Voice::new(SAMPLE_RATE as f32);
-        voice.set_patch(Patch {
-            body,
-            contour: 1.0,
-            ..Patch::default()
-        });
-        voice.note_on(48, 1.0);
-        let count = 2_000_000;
+    const FRAMES: usize = 2_000_000;
+    for body in BodyEngine::ALL {
+        let mut patch = Patch::default();
+        patch.body.engine = body;
+        patch.exciter.contour = 1.0;
+        let mut engine = engine(&patch);
+        engine.note_on(48, 1.0);
+        let mut samples = vec![0.0; FRAMES];
         let start = Instant::now();
-        let sum: f32 = (0..count).map(|_| voice.render()).sum();
-        let nanos = start.elapsed().as_nanos() as f64 / f64::from(count);
-        std::hint::black_box(sum);
+        engine.process_interleaved(&mut samples, 1);
+        let nanos = start.elapsed().as_nanos() as f64 / FRAMES as f64;
+        std::hint::black_box(samples);
         println!("host cost, noise into {body:?}: {nanos:.0} ns/sample");
     }
+}
+
+fn engine(patch: &Patch) -> SynthEngine<Vec<f32>> {
+    let sample_rate = SAMPLE_RATE as f32;
+    let memory = vec![0.0; delay_memory_len(sample_rate)];
+    let mut engine = SynthEngine::new(sample_rate, memory).expect("the memory is long enough");
+    engine.apply_patch(patch);
+    engine
 }
 
 fn write_wav(path: &std::path::Path, samples: &[f32]) -> std::io::Result<()> {

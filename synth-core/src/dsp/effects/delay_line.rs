@@ -79,6 +79,30 @@ impl<'a> DelayLine<'a> {
         self.valid_sample(base) * (1.0 - fraction) + self.valid_sample(next) * fraction
     }
 
+    /// Reads `delay_samples`, at least 2, behind the write cursor, with Hermite
+    /// interpolation: for a loop that a wave runs through many times, where
+    /// linear interpolation would dull it.
+    #[audio_rate]
+    pub fn read_hermite(&self, delay_samples: f32) -> f32 {
+        let len = self.samples.len();
+        let delay = delay_samples.clamp(2.0, self.max_delay());
+        let whole = delay as usize;
+        let t = delay - whole as f32;
+        let at = |age: usize| {
+            let position = self.state.index + len - age;
+            self.valid_sample(if position >= len {
+                position - len
+            } else {
+                position
+            })
+        };
+        let (y0, y1, y2, y3) = (at(whole - 1), at(whole), at(whole + 1), at(whole + 2));
+        let c1 = 0.5 * (y2 - y0);
+        let c2 = y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3;
+        let c3 = 0.5 * (y3 - y0) + 1.5 * (y1 - y2);
+        ((c3 * t + c2) * t + c1) * t + y1
+    }
+
     /// Reads between two delays, `fade` of the way from `old` to `new`:
     /// [`crossfade`](super::crossfade) of the two reads. When both delays are
     /// equal, as they are outside a delay-time change, it reads once.
@@ -239,7 +263,7 @@ mod tests {
         math::{F32, TAU},
     };
 
-    use super::{DelayTimeGlide, MAX_GLIDE_SAMPLES_PER_SAMPLE};
+    use super::{DelayLine, DelayLineState, DelayTimeGlide, MAX_GLIDE_SAMPLES_PER_SAMPLE};
 
     extern crate std;
 
@@ -278,6 +302,23 @@ mod tests {
             let delay = glide.retarget(480.0, 48_000.0, 10.0, 48_000.0);
             assert!((previous - delay).abs() <= MAX_GLIDE_SAMPLES_PER_SAMPLE);
             previous = delay;
+        }
+    }
+
+    #[test]
+    fn hermite_reads_a_sine_closely_and_old_memory_as_silence() {
+        let mut memory = [1.0; 64];
+        let mut state = DelayLineState::default();
+        let mut line = DelayLine::new(&mut memory, &mut state).unwrap();
+        assert_eq!(line.read_hermite(7.5), 0.0);
+        let sine = |n: f32| F32(TAU * n / 16.0).sin().as_f32();
+        for n in 0..100 {
+            line.write(sine(n as f32));
+        }
+        for delay in [2.0, 2.25, 17.5, 61.75, 62.0] {
+            let expected = sine(100.0 - delay);
+            let read = line.read_hermite(delay);
+            assert!((read - expected).abs() < 0.01, "{delay}: {read}");
         }
     }
 
