@@ -77,9 +77,10 @@ impl SetupFade {
         self.loads_program
     }
 
-    /// Fades back in without a setup, unless the voices are already reset.
+    /// Fades back in without a setup, unless the voices are already reset or a
+    /// program waits.
     pub fn cancel(&mut self) {
-        if self.is_reset() {
+        if self.is_reset() || self.loads_program {
             return;
         }
         self.state = if self.gain >= 1.0 {
@@ -223,6 +224,18 @@ mod tests {
         fade.cancel();
         fade.request();
         assert_eq!(fade.begin_block(), Some(SetupStep::Configure));
+    }
+
+    #[test]
+    fn a_waiting_program_cannot_be_cancelled() {
+        let mut fade = SetupFade::default();
+        fade.request_program();
+        fade.cancel();
+        assert!(!fade.is_idle() && fade.loads_program());
+        for _ in 0..SETUP_FADE_FRAMES {
+            fade.next_gain();
+        }
+        assert_eq!(fade.begin_block(), Some(SetupStep::ResetAndConfigure));
     }
 
     #[test]

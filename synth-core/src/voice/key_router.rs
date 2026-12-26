@@ -4,16 +4,13 @@
 //! `n` for layer `n`, and the engine passes the message on
 //! ([`layers_in`](crate::voice::layers_in)).
 
-use crate::{
-    midi::ChannelSet,
-    pressed_keys::PressedKeys,
-    voice::LayerZones,
-};
+use crate::{midi::ChannelSet, pressed_keys::PressedKeys, voice::LayerZones};
 
 /// Follows the keys and pedals that are down, and sends each to the layers
 /// whose [zone](LayerZones) has it.
 ///
-/// A key comes up on the layers it was sent to, even if the zones have changed.
+/// A key comes up on the layers it was last sent to. [`Self::set_zones`] sends
+/// every held key anew.
 /// `channels` are those that a message counts for: one for a MIDI message,
 /// [`ChannelSet::ALL`] for keys of no channel.
 pub struct KeyRouter<const LAYERS: usize> {
@@ -77,15 +74,14 @@ impl<const LAYERS: usize> KeyRouter<LAYERS> {
 
     /// Releases a key. Returns the layers that played it.
     ///
-    /// The key also comes up on the other channels that the layers listening to
-    /// `channels` hear.
+    /// The key also comes up on the other channels that only those layers hear.
     pub fn release(&mut self, channels: ChannelSet, note: u8) -> u8 {
         let listeners = self.zones.listeners(channels);
         self.release_from(self.heard_with(channels, listeners), listeners, note)
     }
 
     /// Releases every key, and the pedals, of the layers that listen to
-    /// `channels`.
+    /// `channels`. The engine silences them itself.
     pub fn release_all(&mut self, channels: ChannelSet) {
         let listeners = self.zones.listeners(channels);
         let channels = self.heard_with(channels, listeners);
@@ -125,9 +121,15 @@ impl<const LAYERS: usize> KeyRouter<LAYERS> {
         self.zones.listeners(self.pedals) & self.zones.enabled()
     }
 
-    /// `channels`, and every other one that `listeners` hear.
+    /// `channels`, and every other one that `listeners` hear and no other enabled
+    /// layer does.
     fn heard_with(&self, channels: ChannelSet, listeners: u8) -> ChannelSet {
-        channels.with(self.zones.channels(listeners))
+        let others = self.zones.enabled() & !listeners;
+        let only_listeners = self
+            .zones
+            .channels(listeners)
+            .without(self.zones.channels(others));
+        channels.with(only_listeners)
     }
 
     fn release_from(&mut self, channels: ChannelSet, listeners: u8, note: u8) -> u8 {
@@ -246,6 +248,40 @@ mod tests {
         router.release_all(ChannelSet::ALL);
         assert_eq!(held_notes(&router), []);
         assert_eq!(router.sustained(), 0);
+    }
+
+    #[test]
+    fn a_layer_keeps_a_key_that_another_releases_on_a_shared_channel() {
+        let mut router = KeyRouter::new(zones([KeyRange::ALL; 2], [ONE, ChannelSet::ALL]));
+        for channels in [ONE, TWO] {
+            router.press(channels, 60, 1.0);
+            router.set_pedal(channels, true);
+        }
+        assert_eq!(router.release(TWO, 60), 0b10);
+        assert_eq!(router.set_pedal(TWO, false), 0b10);
+        assert_eq!(held_notes(&router), [(60, 0b01)]);
+        assert_eq!(router.sustained() & 0b01, 0b01);
+        assert_eq!(router.release(ONE, 60), 0b01);
+        assert_eq!(held_notes(&router), []);
+    }
+
+    #[test]
+    fn a_disabled_layer_does_not_join_the_channels_of_others() {
+        let zone = |layer, enabled, channels| LayerZone {
+            enabled,
+            keys: KeyRange::ALL,
+            channels,
+            voices: VoiceRegion::from_packs(layer, 1),
+        };
+        let mut router = KeyRouter::new(LayerZones::new([
+            zone(0, true, ONE),
+            zone(1, false, ChannelSet::ALL),
+            zone(2, true, TWO),
+        ]));
+        router.press(ONE, 60, 1.0);
+        router.press(TWO, 60, 1.0);
+        assert_eq!(router.release(ONE, 60), 0b001);
+        assert_eq!(held_notes(&router), [(60, 0b100)]);
     }
 
     #[test]
