@@ -13,6 +13,7 @@ use synth_core::{
     ClockDivision, MeasuredBankId, VOICE_PACKS,
     control_clock::ControlClock,
     dsp::{FilterOversampling, FilterType, master_output::MasterOutput},
+    handover::Handover,
     midi::{
         ChannelSet, MidiChannel,
         clock::{MidiClockFollower, MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
@@ -104,13 +105,9 @@ pub struct SynthEngineWithMemory<
     voice_pool: VoicePool<PACKS>,
     layers: [LayerEngine<PACKS>; LAYERS],
     patch: Patch,
-    /// The patterns that the layers play, if the program has any.
-    patterns: Option<Patterns>,
-    /// Those of a program that waits for the fade, while
-    /// `fade.loads_program()`.
-    next_patterns: Option<Patterns>,
-    /// Those that nothing plays any more, for the host to take back.
-    used_patterns: heapless::Vec<Patterns, 2>,
+    /// The patterns that the layers play, if the program has any, and those of a
+    /// program that waits for the fade, while `fade.loads_program()`.
+    patterns: Handover<Patterns>,
     edit_layer: LayerId,
     /// The keyboard mode the layers were last set up for. A request that plays
     /// like it leaves it as it is.
@@ -305,9 +302,7 @@ where
                 write_layer(layers.add(index), internal_sample_rate);
             }
             write_default_patch(addr_of_mut!((*this).patch));
-            addr_of_mut!((*this).patterns).write(None);
-            addr_of_mut!((*this).next_patterns).write(None);
-            addr_of_mut!((*this).used_patterns).write(heapless::Vec::new());
+            addr_of_mut!((*this).patterns).write(Handover::default());
             addr_of_mut!((*this).edit_layer).write(LayerId::A);
             let applied = LayerSetup::default();
             addr_of_mut!((*this).applied).write(applied);
@@ -344,8 +339,6 @@ where
             layers: _,
             patch: _,
             patterns: _,
-            next_patterns: _,
-            used_patterns: _,
             edit_layer: _,
             applied: _,
             keys: _,
@@ -577,13 +570,13 @@ where
     fn edit_pattern(&mut self, layer_id: LayerId, edit: BankEdit) {
         if self.fade.loads_program() {
             // The layers still play the program before it.
-            if let Some(patterns) = &mut self.next_patterns {
+            if let Some(patterns) = self.patterns.waiting_mut() {
                 patterns.borrow_mut().layer_mut(layer_id).apply(edit);
             }
             return;
         }
         let index = self.active_layer_index(layer_id);
-        let Some(patterns) = &mut self.patterns else {
+        let Some(patterns) = self.patterns.current_mut() else {
             return;
         };
         let bank = patterns.borrow_mut().layer_mut(layer_id);
@@ -604,7 +597,7 @@ where
         if !recording {
             self.release_recorded_keys(index);
         }
-        if let Some(bank) = patterns_of(&self.patterns, layer_id) {
+        if let Some(bank) = patterns_of(self.patterns.current(), layer_id) {
             self.layers[index].record_pattern(&mut self.voice_pool, bank, recording);
         }
     }
@@ -625,7 +618,7 @@ where
             return;
         }
         let layer = self.program_layer(index);
-        let Some(bank) = patterns_of(&self.patterns, layer) else {
+        let Some(bank) = patterns_of(self.patterns.current(), layer) else {
             return;
         };
         let key = match velocity {
@@ -657,11 +650,11 @@ where
     /// The patterns of the program as edited so far, if it has any.
     pub fn patterns(&self) -> Option<&ProgramPatterns> {
         let patterns = if self.fade.loads_program() {
-            &self.next_patterns
+            self.patterns.waiting()
         } else {
-            &self.patterns
+            self.patterns.current()
         };
-        patterns.as_ref().map(Borrow::borrow)
+        patterns.map(Borrow::borrow)
     }
 
     /// Patterns of an earlier program, which the host may use again.
@@ -669,13 +662,7 @@ where
     /// A host collects them after every program change and render call, until
     /// there are none. What it leaves behind may be dropped here.
     pub fn take_used_patterns(&mut self) -> Option<Patterns> {
-        self.used_patterns.pop()
-    }
-
-    fn retire_patterns(&mut self, patterns: Option<Patterns>) {
-        if let Some(patterns) = patterns {
-            let _ = self.used_patterns.push(patterns);
-        }
+        self.patterns.take_used()
     }
 
     /// The program as edited so far, without its patterns.
@@ -727,27 +714,19 @@ where
         self.patch = next_patch;
         self.edit_layer = LayerId::A;
         if !self.has_rendered_audio {
-            self.replace_patterns(next_patterns);
+            self.patterns.replace(next_patterns);
             self.commit_topology();
             self.fade.finish();
             return;
         }
         if !self.topology_changed() && self.fade.is_idle() {
-            self.replace_patterns(next_patterns);
+            self.patterns.replace(next_patterns);
             self.apply_program_to_layers();
             self.apply_effective_tempos();
             return;
         }
-        let replaced = core::mem::replace(&mut self.next_patterns, next_patterns);
-        self.retire_patterns(replaced);
+        self.patterns.queue(next_patterns);
         self.fade.request_program();
-    }
-
-    /// Lets the layers play other patterns. The caller then loads the program
-    /// into them.
-    fn replace_patterns(&mut self, patterns: Option<Patterns>) {
-        let replaced = core::mem::replace(&mut self.patterns, patterns);
-        self.retire_patterns(replaced);
     }
 
     /// Takes another program while playing: a started sequencer carries on,
@@ -1107,8 +1086,7 @@ where
 
     fn configure_topology(&mut self) {
         if self.fade.loads_program() {
-            let patterns = self.next_patterns.take();
-            self.replace_patterns(patterns);
+            self.patterns.advance();
         }
         self.applied = self.requested_setup();
         self.keys.set_zones(self.applied.zones::<PACKS, LAYERS>());
@@ -1154,7 +1132,7 @@ where
             if self.keys.zones().is_enabled(index) {
                 let layer_id = self.program_layer(index);
                 let patch = self.patch.layer(layer_id);
-                let bank = patterns_of(&self.patterns, layer_id);
+                let bank = patterns_of(self.patterns.current(), layer_id);
                 self.layers[index].apply_patch(&mut self.voice_pool, patch, bank);
             }
         }
@@ -1455,7 +1433,7 @@ where
         let mut mixed_left = 0.0;
         let mut mixed_right = 0.0;
         let applied = self.applied;
-        let patterns = &self.patterns;
+        let patterns = self.patterns.current();
         let patterns = |index| patterns_of(patterns, applied.program_layer::<LAYERS>(index));
         if LAYERS == 1 {
             let (left, right) = Self::render_layer(
@@ -1528,12 +1506,10 @@ where
 }
 
 fn patterns_of<Patterns: Borrow<ProgramPatterns>>(
-    patterns: &Option<Patterns>,
+    patterns: Option<&Patterns>,
     layer_id: LayerId,
 ) -> Option<&PatternBank> {
-    patterns
-        .as_ref()
-        .map(|patterns| patterns.borrow().layer(layer_id))
+    patterns.map(|patterns| patterns.borrow().layer(layer_id))
 }
 
 /// The channels that the end of a note counts for: every one for the host's own

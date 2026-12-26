@@ -30,13 +30,13 @@ says what adding an instrument involves.
 | Module | Offers | Needs |
 |--------|--------|-------|
 | [`math`](src/math) | Scalar and SIMD maths. [`math::vector`](src/math/vector) gives logical vectors of a fixed element count over SIMD registers of any width (`Vectorised`); the voice code is written over it, so a voice block's size is independent of the SIMD width | nothing |
-| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter, and effect blocks ([`dsp::effects`](src/dsp/effects): feedback and swept delays, phaser, [reverbs](src/dsp/effects/reverb/mod.rs) (Schroeder, feedback delay network, plate, hall, spring, convolution), ring modulator, saturator, high-pass) that take their settings in samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
+| [`dsp`](src/dsp) | Oscillators, filter models, envelopes, LFO, noise ([`noise`](src/dsp/noise.rs)), smoothing, limiter, master output, and effect blocks ([`dsp::effects`](src/dsp/effects): feedback and swept delays, phaser, [reverbs](src/dsp/effects/reverb/mod.rs) (Schroeder, feedback delay network, plate, hall, spring, convolution), ring modulator, saturator, high-pass) that take their settings in samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
 | [`arp`](src/arp.rs) | Arpeggiator; owns `ArpMode`, `ArpSustainMode`, `ArpParams` | `pressed_keys`, `step_clock`, `tempo` |
 | [`pressed_keys`](src/pressed_keys.rs) | Held keys in press order; owns `KeyMode` | nothing |
 | [`tempo`](src/tempo.rs) | `ClockDivision`, `DEFAULT_TEMPO_BPM` | nothing |
 | [`step_clock`](src/step_clock.rs) | Step clock for the arpeggiator and sequencers | `tempo` |
 | [`sequencer`](src/sequencer) | Patterns of note and parameter rows: model, edits, scales, playback, recording, file format | `tempo` |
-| [`voice`](src/voice) | Voice-block size (`VOICES_PER_BLOCK`, `VoicesVecF32`) and per-voice note, gate and fade state | `math`, `dsp` |
+| [`voice`](src/voice) | Voice-block size (`VOICES_PER_BLOCK`, `VoicesVecF32`) and per-voice note, gate and fade state; voice pool, note player, and what an engine with layers needs: zones, key routing and the fade around a change | `math`, `dsp`, `fixed_index_list`, `pressed_keys`, `midi` (channels), `control_clock`, `jobs`, `profiling` |
 | [`midi::channel`](src/midi/channel.rs) | `MidiChannel`, and `ChannelSet`, the channels a layer listens to | nothing |
 | [`midi::clock`](src/midi/clock.rs) | MIDI clock follower and clock modes | nothing |
 | [`control`](src/control.rs) | What a host sends any instrument: `ControlMessage`, with numbers instead of an instrument's names | `param`, `voice` (chord memory), `midi` (clock events) |
@@ -44,6 +44,7 @@ says what adding an instrument involves.
 | [`control_clock`](src/control_clock.rs) | Control-rate divisor and tick clock carried in `RenderContext` | nothing |
 | [`profiling`](src/profiling.rs) | `RenderContext`, render stages, profiling hooks | `control_clock` |
 | [`tuning`](src/tuning.rs) | MIDI note → Hz conversion | `math` |
+| [`handover`](src/handover.rs) | Large data that a host lends an engine and gets back | nothing |
 | [`fixed_index_list`](src/fixed_index_list.rs) | Fixed-capacity index list | nothing |
 | [`rate_adapter`](src/rate_adapter.rs) | Full-rate or half-rate rendering | `dsp` |
 

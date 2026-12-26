@@ -11,7 +11,7 @@ call them *generic*. For how the crates fit together see the
 | Part | Offers | Needs |
 | --- | --- | --- |
 | `math` | Scalar and SIMD maths, `Vectorised` logical vectors | nothing |
-| `dsp` | Oscillators, filter models, envelopes, LFO, noise, smoothing, limiter, and effect blocks (`dsp::effects`) whose settings are samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
+| `dsp` | Oscillators, filter models, envelopes, LFO, noise, smoothing, limiter, `MasterOutput` (limiter, volume and the guard before the host), and effect blocks (`dsp::effects`) whose settings are samples, milliseconds, hertz and gains | `math`, `profiling`, `tuning` |
 | `arp` | Arpeggiator and its settings | `pressed_keys`, `step_clock`, `tempo` |
 | `pressed_keys` | Held keys in press order, key-priority modes | nothing |
 | `tempo` | Clock divisions and the default tempo | nothing |
@@ -23,6 +23,7 @@ call them *generic*. For how the crates fit together see the
 | `midi::channel` | `MidiChannel`, and `ChannelSet`, the channels a layer listens to | nothing |
 | `midi::clock` | MIDI clock follower and clock modes | nothing |
 | `control_clock`, `profiling` | Control-rate divisor, `RenderContext`, stage profiling hooks | nothing |
+| `handover` | `Handover`, for large data that a host lends an engine and gets back, such as a program's patterns | nothing |
 | `tuning`, `fixed_index_list`, `rate_adapter` | Note-to-Hz, a fixed-capacity index list, half-rate rendering | `math`, `dsp` |
 
 `arp`, `pressed_keys`, `step_clock`, `rate_adapter` and `voice::lanes` are
@@ -40,7 +41,12 @@ Moving files did not make everything clean. These remain:
 - **The engine** in `synth-prophet/src/rev2/engine.rs` has one or two layers,
   named A and B in the patch and the control messages. The shared voice code
   takes up to 8 layers: each needs a player, a `LayerZone` and at least one
-  whole block of the pool.
+  whole block of the pool. An engine puts `KeyRouter`, `SetupFade`,
+  `MasterOutput` and `Handover` together in plain code, and adds its own
+  handling of messages and its own render function.
+- **Rendering on several threads.** The voice blocks' half is shared
+  (`voice::phases`). What plans a period, and runs the effects beside the
+  voices, is in `rev2/engine/phases.rs`.
 - **The effect blocks' tuning.** The Rev2's effect list, knob curves and
   clock sync are in `rev2/effects.rs`, but some blocks still fix values the
   Rev2 chose: the reverb's delay tunings, the phaser's six stages and

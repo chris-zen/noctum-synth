@@ -140,7 +140,7 @@ instrument is a second crate written by hand:
    Write its own layer, around a `NotePlayer`, and its own engine. `LayerZones`
    says which layers play, on which keys and with which voices, and `KeyRouter`
    which of them each key and pedal reaches. `SetupFade` hides a change of the
-   layers behind a short silence.
+   layers behind a short silence, and `MasterOutput` ends the signal path.
 5. Add its MIDI mapping, and a variant in a program module if hosts should
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and

@@ -25,14 +25,16 @@
 //!   step clock the arpeggiator and instrument sequencers share
 //! - [`sequencer`]: patterns of note rows and their playback
 //! - [`tempo`]: clock divisions and the default tempo
-//! - [`voice`]: voice-block layout and per-lane note state
-//! - [`midi`]: MIDI clock follower
+//! - [`voice`]: voice-block layout, per-lane note state, and how layers share the keys and
+//!   voices
+//! - [`midi`]: MIDI channels and clock follower
 //! - [`control`]: the messages a host sends any instrument
 //! - [`param`]: how an instrument numbers and describes its parameters
 //! - [`rate_adapter`]: full-rate or reduced-rate (1/2, 2/3, 3/4) rendering
 //! - [`control_clock`], [`profiling`]: control-rate clock and render context
 //! - [`jobs`]: the slices of independent jobs an engine hands to a runner,
 //!   serial here or on threads in a host crate
+//! - [`handover`]: large data that a host lends an engine and gets back
 //! - [`tuning`], [`fixed_index_list`]: small helpers
 
 #![no_std]
@@ -71,6 +73,7 @@ pub mod control;
 pub mod control_clock;
 pub mod dsp;
 pub mod fixed_index_list;
+pub mod handover;
 pub mod jobs;
 pub mod math;
 pub mod midi;

@@ -402,7 +402,10 @@ where
         }
         let rendered = self.keys.zones().enabled();
         let banks: [_; LAYERS] = core::array::from_fn(|index| {
-            patterns_of(&self.patterns, self.applied.program_layer::<LAYERS>(index))
+            patterns_of(
+                self.patterns.current(),
+                self.applied.program_layer::<LAYERS>(index),
+            )
         });
         let plan = &mut self.phases.plan;
         plan.events.clear();
