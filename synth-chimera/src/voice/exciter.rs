@@ -142,7 +142,7 @@ impl Exciter {
                 ramp_samples,
                 &mut create_render_context!(),
             ),
-            Self::Noise(noise) => noise.set(&macros.noise()),
+            Self::Noise(noise) => noise.set(&macros.noise(frequency_hz)),
         }
     }
 }

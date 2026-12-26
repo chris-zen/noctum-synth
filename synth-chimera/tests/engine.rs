@@ -95,6 +95,32 @@ fn a_long_random_performance_stays_bounded() {
 }
 
 #[test]
+fn every_strike_of_the_shortest_noise_burst_is_heard() {
+    let mut patch = patch(ExciterEngine::Noise, BodyEngine::String);
+    patch.exciter.shape = 0.0;
+    patch.exciter.contour = 0.0;
+    patch.body.damping = 1.0;
+    for note in [36, 60, 96] {
+        let mut engine = engine(SAMPLE_RATE, &patch);
+        let peaks: Vec<f32> = (0..100)
+            .map(|_| {
+                engine.note_on(note, 1.0);
+                let strike = peak(&render(&mut engine, 0.05));
+                engine.note_off(note);
+                render(&mut engine, 0.5);
+                strike
+            })
+            .collect();
+        let loudest = peak(&peaks);
+        let weakest = peaks.iter().copied().fold(f32::INFINITY, f32::min);
+        assert!(
+            weakest > 0.05 * loudest,
+            "note {note}: {weakest} of {loudest}"
+        );
+    }
+}
+
+#[test]
 fn it_is_as_loud_at_every_sample_rate() {
     for (exciter, body) in combinations() {
         for contour in [0.1, 1.0] {

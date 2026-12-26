@@ -20,6 +20,12 @@ const RELEASED_RING_SECONDS: f32 = 0.4;
 const STRIKE_POSITION: f32 = 0.28;
 /// The stiffness law was tuned as allpass coefficients at this sample rate.
 const STIFFNESS_SAMPLE_RATE: f32 = 48_000.0;
+/// Most that each allpass of a string holds back, in samples of that rate.
+const MAX_STIFFNESS_SAMPLES: f32 = 19.0;
+/// The string takes no more than this share of a period per allpass.
+const STIFF_PERIOD_SHARE: f32 = 8.0;
+/// Fewest grains of noise in a burst, on average, so that no strike is silent.
+const MIN_BURST_GRAINS: f32 = 8.0;
 
 /// The macros at one moment, on their way to those of the patch.
 #[derive(Debug, Clone, Copy)]
@@ -28,6 +34,9 @@ pub(crate) struct Macros {
     pub shape: f32,
     pub contour: f32,
     pub structure: f32,
+    /// Structure as a string's allpasses move, which is what is smoothed: see
+    /// [`stiffness_position`].
+    pub stiffness: f32,
     pub brightness: f32,
     pub damping: f32,
 }
@@ -35,11 +44,9 @@ pub(crate) struct Macros {
 impl Macros {
     pub(crate) fn exciter_envelope(&self, frequency_hz: f32) -> ExciterEnvelopeSettings {
         let contour = self.contour;
-        let burst = exponential(contour, 0.0015, 0.15);
         ExciterEnvelopeSettings {
             attack_seconds: 0.0005 + 0.15 * contour * contour * contour,
-            // At least most of a period, so that it fills a low string.
-            decay_seconds: burst.max(0.7 / frequency_hz),
+            decay_seconds: self.burst_seconds(frequency_hz),
             release_seconds: EXCITER_RELEASE_SECONDS,
             sustain: ((contour - 0.5) * 2.0).max(0.0),
         }
@@ -53,20 +60,21 @@ impl Macros {
         }
     }
 
-    pub(crate) fn noise(&self) -> NoiseExciterSettings {
+    pub(crate) fn noise(&self, frequency_hz: f32) -> NoiseExciterSettings {
+        // A short burst of sparse grains would often hold none.
+        let sparsest = (MIN_BURST_GRAINS / self.burst_seconds(frequency_hz)).max(200.0);
         NoiseExciterSettings {
-            grains_per_second: exponential(self.shape, 200.0, 48_000.0),
+            grains_per_second: exponential(self.shape, sparsest, 48_000.0),
             cutoff_hz: self.exciter_cutoff_hz(),
         }
     }
 
     pub(crate) fn string(&self, frequency_hz: f32, released: bool) -> WaveguideStringSettings {
-        let stiffness = 0.9 * self.structure;
         WaveguideStringSettings {
             frequency_hz,
             // From one octave above the note to eight.
             cutoff_hz: frequency_hz * exponential(self.brightness, 2.0, 256.0),
-            dispersion_seconds: (1.0 + stiffness) / (1.0 - stiffness) / STIFFNESS_SAMPLE_RATE,
+            dispersion_seconds: self.dispersion_seconds(frequency_hz),
             ring_seconds: self.ring_seconds(released),
         }
     }
@@ -80,6 +88,24 @@ impl Macros {
             gain_slope: 1.0 - self.brightness,
             strike_position: STRIKE_POSITION,
         }
+    }
+
+    fn burst_seconds(&self, frequency_hz: f32) -> f32 {
+        // At least most of a period, so that it fills a low string.
+        exponential(self.contour, 0.0015, 0.15).max(0.7 / frequency_hz)
+    }
+
+    /// Even steps of this are even steps of what is heard. A high note has room
+    /// for less, which the whole knob then covers.
+    fn dispersion_seconds(&self, frequency_hz: f32) -> f32 {
+        let flexible = 1.0 / STIFFNESS_SAMPLE_RATE;
+        let stiffest = (MAX_STIFFNESS_SAMPLES / STIFFNESS_SAMPLE_RATE)
+            .min(1.0 / (STIFF_PERIOD_SHARE * frequency_hz))
+            .max(flexible);
+        // Back from `stiffness_position`.
+        let share = 2.0 * self.stiffness
+            / (MAX_STIFFNESS_SAMPLES + 1.0 - (MAX_STIFFNESS_SAMPLES - 1.0) * self.stiffness);
+        flexible + share * (stiffest - flexible)
     }
 
     fn exciter_cutoff_hz(&self) -> f32 {
@@ -99,7 +125,7 @@ impl Macros {
 /// Moves the macros towards those of the patch at the control rate, so that a
 /// jump of a knob is a quick glide.
 pub(crate) struct MacroSmoother {
-    smoothers: [ParameterSmoother; 6],
+    smoothers: [ParameterSmoother; 7],
 }
 
 impl MacroSmoother {
@@ -130,13 +156,21 @@ impl MacroSmoother {
     }
 
     pub(crate) fn value(&self) -> Macros {
-        let [colour, shape, contour, structure, brightness, damping] =
-            self.smoothers.each_ref().map(ParameterSmoother::value);
+        let [
+            colour,
+            shape,
+            contour,
+            structure,
+            stiffness,
+            brightness,
+            damping,
+        ] = self.smoothers.each_ref().map(ParameterSmoother::value);
         Macros {
             colour,
             shape,
             contour,
             structure,
+            stiffness,
             brightness,
             damping,
         }
@@ -144,16 +178,24 @@ impl MacroSmoother {
 }
 
 /// In the order of the fields of [`Macros`].
-fn targets(patch: &Patch) -> [f32; 6] {
+fn targets(patch: &Patch) -> [f32; 7] {
     let Patch { exciter, body } = patch;
     [
         exciter.colour,
         exciter.shape,
         exciter.contour,
         body.structure,
+        stiffness_position(body.structure),
         body.brightness,
         body.damping,
     ]
+}
+
+/// The allpass coefficient that `structure` asks of a low string, from 0 to 1.
+/// A jump of the knob glides evenly in this, and clicks if it glides in the
+/// knob itself.
+fn stiffness_position(structure: f32) -> f32 {
+    (MAX_STIFFNESS_SAMPLES + 1.0) * structure / (2.0 + (MAX_STIFFNESS_SAMPLES - 1.0) * structure)
 }
 
 /// From `start` at 0 to `end` at 1 by equal ratios.
