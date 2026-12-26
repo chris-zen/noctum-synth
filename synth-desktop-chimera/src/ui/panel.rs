@@ -1,0 +1,248 @@
+//! The playing panel: an exciter and a body column, each an engine selector and
+//! four knobs, in the order the Micro's four encoders will use.
+
+use eframe::egui;
+
+use synth_chimera::{ParamId, Patch};
+use synth_core::param::ParamKind;
+use synth_desktop_core::widgets::{framed_selectable, knob};
+
+use crate::{
+    engine::EngineControl,
+    midi::{KNOBS, MidiState},
+};
+
+/// One column of the panel.
+struct Module {
+    title: &'static str,
+    engine: ParamId,
+    knobs: [ParamId; 4],
+}
+
+const MODULES: [Module; 2] = [
+    Module {
+        title: "Exciter",
+        engine: ParamId::ExciterEngine,
+        knobs: [KNOBS[0], KNOBS[1], KNOBS[2], KNOBS[3]],
+    },
+    Module {
+        title: "Body",
+        engine: ParamId::BodyEngine,
+        knobs: [KNOBS[4], KNOBS[5], KNOBS[6], KNOBS[7]],
+    },
+];
+
+/// Draws both columns, and sends what the user changes to the engine.
+pub fn show(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl, midi: &MidiState) {
+    let map = midi.map();
+    let learning = midi.learning();
+    ui.columns(MODULES.len(), |columns| {
+        for (ui, module) in columns.iter_mut().zip(&MODULES) {
+            ui.group(|ui| {
+                ui.set_width(ui.available_width());
+                ui.heading(module.title);
+                engine_selector(ui, module.engine, patch, control);
+                ui.add_space(8.0);
+                ui.columns(module.knobs.len(), |knobs| {
+                    for (ui, &id) in knobs.iter_mut().zip(&module.knobs) {
+                        ui.vertical_centered(|ui| {
+                            param_knob(ui, id, patch, control);
+                            let text = match map.controller(id) {
+                                _ if learning == Some(id) => "turn…".to_owned(),
+                                Some(cc) => format!("CC {cc}"),
+                                None => "no CC".to_owned(),
+                            };
+                            if ui
+                                .selectable_label(learning == Some(id), text)
+                                .on_hover_text("Click, then turn a knob of your controller")
+                                .clicked()
+                            {
+                                midi.learn((learning != Some(id)).then_some(id));
+                            }
+                        });
+                    }
+                });
+            });
+        }
+    });
+}
+
+fn engine_selector(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &EngineControl) {
+    let ParamKind::Choice { count, label } = id.spec().kind else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        for choice in 0..count {
+            let value = choice as f32;
+            if framed_selectable(ui, patch.param(id) == value, label(choice)).clicked() {
+                patch.set_param(id, value);
+                control.set_param(id, value);
+            }
+        }
+    });
+}
+
+fn param_knob(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &EngineControl) {
+    let spec = id.spec();
+    let mut value = patch.param(id);
+    // The column already says which level it is.
+    let label = match id {
+        ParamId::ExciterLevel | ParamId::BodyLevel => "Level",
+        _ => spec.label,
+    };
+    if knob(
+        ui,
+        label,
+        &mut value,
+        spec.min..=spec.max,
+        Patch::default().param(id),
+        0.0,
+        egui::Id::new(("chimera_knob", id)),
+    ) {
+        patch.set_param(id, value);
+        control.set_param(id, value);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_chimera::{BodyEngine, ExciterEngine};
+
+    use super::*;
+    use crate::{
+        engine::{EngineAudio, create_engine_bridge},
+        midi::CcMap,
+    };
+
+    /// What the default window leaves the panel beside the meters.
+    const SCREEN: egui::Vec2 = egui::vec2(768.0, 400.0);
+
+    /// The panel, driven frame by frame, with an engine at the other end.
+    struct Panel {
+        ctx: egui::Context,
+        patch: Patch,
+        control: EngineControl,
+        audio: EngineAudio,
+        midi: MidiState,
+        engine: synth_chimera::SynthEngine<Vec<f32>>,
+        texts: Vec<(String, egui::Pos2)>,
+        time: f64,
+    }
+
+    impl Panel {
+        fn new() -> Self {
+            let (audio, bridge) = create_engine_bridge();
+            let memory = vec![0.0; synth_chimera::delay_memory_len(48_000.0)];
+            let mut panel = Self {
+                ctx: egui::Context::default(),
+                patch: Patch::default(),
+                midi: MidiState::new(bridge.control.clone(), CcMap::default()),
+                control: bridge.control,
+                audio,
+                engine: synth_chimera::SynthEngine::new(48_000.0, memory).unwrap(),
+                texts: Vec::new(),
+                time: 0.0,
+            };
+            panel.frame(Vec::new());
+            panel
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.35;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let output = self.ctx.run_ui(input, |ui| {
+                egui::CentralPanel::default().show_inside(ui, |ui| {
+                    show(ui, &mut self.patch, &self.control, &self.midi);
+                });
+            });
+            self.texts = output
+                .shapes
+                .iter()
+                .filter_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) => Some((
+                        text.galley.text().to_owned(),
+                        text.visual_bounding_rect().center(),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            while let Ok(message) = self.audio.control.pop() {
+                self.engine.handle_control(message);
+            }
+        }
+
+        /// Where `text` is drawn; `nth` counts from the left.
+        fn find(&self, text: &str, nth: usize) -> egui::Pos2 {
+            let mut found: Vec<_> = self
+                .texts
+                .iter()
+                .filter(|(shown, _)| shown == text)
+                .map(|(_, pos)| *pos)
+                .collect();
+            found.sort_by(|a, b| a.x.total_cmp(&b.x));
+            found[nth]
+        }
+
+        fn drag(&mut self, from: egui::Pos2, by: egui::Vec2) {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![egui::Event::PointerMoved(from)]);
+            self.frame(vec![button(from, true)]);
+            self.frame(vec![egui::Event::PointerMoved(from + by)]);
+            self.frame(vec![button(from + by, false)]);
+            self.frame(Vec::new());
+        }
+    }
+
+    #[test]
+    fn every_knob_reaches_the_engine() {
+        let knobs = [
+            ("Colour", 0),
+            ("Shape", 0),
+            ("Contour", 0),
+            ("Level", 0),
+            ("Structure", 0),
+            ("Brightness", 0),
+            ("Damping", 0),
+            ("Level", 1),
+        ];
+        for (id, (label, nth)) in KNOBS.into_iter().zip(knobs) {
+            let mut panel = Panel::new();
+            // The knob sits above its label.
+            let knob = panel.find(label, nth) - egui::vec2(0.0, 20.0);
+            let before = panel.patch;
+            // Whichever end it starts at, one of the two directions moves it.
+            panel.drag(knob, egui::vec2(0.0, 40.0));
+            if panel.patch == before {
+                panel.drag(knob, egui::vec2(0.0, -40.0));
+            }
+
+            assert_ne!(panel.patch.param(id), before.param(id), "{id:?}");
+            assert_eq!(panel.engine.patch(), &panel.patch, "{id:?}");
+            for other in ParamId::ALL.into_iter().filter(|other| *other != id) {
+                assert_eq!(panel.patch.param(other), before.param(other), "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_selectors_reach_the_engine() {
+        let mut panel = Panel::new();
+        for name in ["Saw", "Modal"] {
+            let at = panel.find(name, 0);
+            panel.drag(at, egui::Vec2::ZERO);
+        }
+
+        assert_eq!(panel.engine.patch().exciter.engine, ExciterEngine::Saw);
+        assert_eq!(panel.engine.patch().body.engine, BodyEngine::Modal);
+    }
+}

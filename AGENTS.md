@@ -12,6 +12,7 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
 | [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
 | [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
+| [`synth-desktop-chimera/`](synth-desktop-chimera) | Chimera desktop app |
 | [`synth-tools/`](synth-tools) | Host-only binaries |
 | [`synth-capture/`](synth-capture) | Host MIDI/audio capture + extraction |
 | [`synth-research/`](synth-research) | Oscillator experiments and reference models |

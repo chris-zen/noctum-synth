@@ -5,7 +5,6 @@
 //! to the Rev2: the render closure, MIDI handling, the panels and the MCP tools.
 
 mod audio_render;
-mod cli;
 mod config;
 mod engine;
 mod history;
@@ -16,11 +15,9 @@ mod patch_store;
 mod render_threads;
 mod ui;
 
-use synth_desktop_core::config::DesktopSettings;
+use synth_desktop_core::{cli::Args, config::DesktopSettings};
 
-use crate::{
-    audio_render::start_audio, cli::Args, engine::create_synth_engine_bridge, ui::app::APP_TITLE,
-};
+use crate::{audio_render::start_audio, engine::create_synth_engine_bridge, ui::app::APP_TITLE};
 
 fn main() -> eframe::Result {
     let Args {

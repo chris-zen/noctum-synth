@@ -9,7 +9,8 @@ swapped. `#![no_std]`.
 [ Exciter ] -> [ Body ] -> [ Amp ]
 ```
 
-There is no desktop app yet. `synth-tools`' `chimera_render` writes WAV demos.
+[`synth-desktop-chimera`](../synth-desktop-chimera) is its desktop app.
+`synth-tools`' `chimera_render` writes WAV demos.
 
 | File | Contents |
 | --- | --- |

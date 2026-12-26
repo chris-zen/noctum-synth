@@ -2,7 +2,7 @@
 
 The desktop host shared by every instrument app. It opens audio devices and
 MIDI ports, draws the analysis views, handles the windows and the config
-folder, and carries the MCP transport. It never names an instrument and does
+folder, draws the knobs, reads the command line, and carries the MCP transport. It never names an instrument and does
 not depend on [`synth-prophet`](../synth-prophet): Cargo enforces that, the same
 way it keeps [`synth-core`](../synth-core) from naming one.
 *Layer: desktop host. See the [workspace map](../docs/src/sdk/workspace.md).*
@@ -17,6 +17,9 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
 | [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
 | [`note_name`](src/note_name.rs) | Note number to name |
+| [`widgets`](src/widgets.rs) | The knob with its typed value readout, and framed selectable buttons |
+| [`computer_keyboard`](src/computer_keyboard.rs) | Notes from the computer keyboard |
+| [`cli`](src/cli.rs) | The command line: `--config` and the port and device arguments |
 
 ## What an instrument app supplies
 

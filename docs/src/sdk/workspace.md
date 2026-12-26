@@ -10,7 +10,7 @@ cannot name what it cannot depend on.
 | Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`), [`synth-chimera`](../../../synth-chimera) | everywhere (`#![no_std]`) |
 | Front panel | [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
-| Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2) | desktop only |
+| Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2), [`synth-desktop-chimera`](../../../synth-desktop-chimera) | desktop only |
 
 ```mermaid
 flowchart TD
@@ -19,6 +19,7 @@ flowchart TD
     Chimera["synth-chimera<br/>instrument"]
     DCore["synth-desktop-core<br/>desktop host"]
     App["synth-desktop-prophet-rev2<br/>Rev2 app"]
+    ChimeraApp["synth-desktop-chimera<br/>Chimera app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
     Panel["synth-prophet-rev2-panel<br/>front panel UI"]
     Prophet --> Core
@@ -27,6 +28,8 @@ flowchart TD
     FW --> Panel
     App --> Prophet
     App --> DCore
+    ChimeraApp --> Chimera
+    ChimeraApp --> DCore
     FW --> Prophet
     Parallel["synth-parallel<br/>worker pool (host)"]
     Parallel --> Core
@@ -76,6 +79,8 @@ own host helpers in
 | The Micro's screen bus, pins and tasks | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
 | A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
+| The Chimera panel, its settings or MIDI mapping | `synth-desktop-chimera` |
+| Knobs that every app draws | `synth-desktop-core` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `synth-parallel` |
 | Timing or measurement tools | `synth-tools` |

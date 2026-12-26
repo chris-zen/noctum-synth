@@ -4284,6 +4284,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-desktop-chimera"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "egui",
+ "parking_lot",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "synth-chimera",
+ "synth-core",
+ "synth-desktop-core",
+]
+
+[[package]]
 name = "synth-desktop-core"
 version = "0.1.0"
 dependencies = [
@@ -4292,6 +4307,7 @@ dependencies = [
  "directories",
  "eframe",
  "egui",
+ "egui_knob",
  "fastrand",
  "getrandom 0.3.4",
  "hound",

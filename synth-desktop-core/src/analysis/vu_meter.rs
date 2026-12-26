@@ -8,7 +8,7 @@ pub(crate) const DB_FLOOR: f32 = -60.0;
 pub(crate) const DB_CEIL: f32 = 0.0;
 const ZONE_YELLOW_DB: f32 = -18.0;
 const ZONE_RED_DB: f32 = -6.0;
-pub(crate) const VU_WIDTH: f32 = 132.0;
+pub const VU_WIDTH: f32 = 132.0;
 const DB_SCALE_W: f32 = 28.0;
 const LABEL_GAP: f32 = 10.0;
 
@@ -174,7 +174,7 @@ fn fill_meter_bar(
     }
 }
 
-pub(crate) fn draw_vu_meter(ui: &mut egui::Ui, state: &mut VuMeterState) {
+pub fn draw_vu_meter(ui: &mut egui::Ui, state: &mut VuMeterState) {
     let available = ui.available_size();
     let (rect, response) = ui.allocate_exact_size(available, egui::Sense::click());
     let response = response.on_hover_text("Click to reset peak holds");

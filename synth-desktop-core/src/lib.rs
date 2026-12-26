@@ -2,7 +2,8 @@
 //!
 //! This crate never names an instrument. It opens audio devices and MIDI
 //! ports, draws the analysis views, handles the windows and the config
-//! folder, keeps the patch library, plays notes from the computer keyboard,
+//! folder, keeps the patch library, plays notes from the computer keyboard, draws
+//! the knobs, reads the command line,
 //! and carries the MCP transport. An instrument app depends on it
 //! and supplies what is specific to the instrument: a render closure for the
 //! audio thread ([`audio::AudioManager::start`]), a handler for each MIDI
@@ -11,6 +12,7 @@
 pub mod analysis;
 pub mod audio;
 mod audio_workgroup;
+pub mod cli;
 pub mod computer_keyboard;
 pub mod config;
 pub mod library;
@@ -18,3 +20,4 @@ pub mod mcp;
 pub mod midi;
 pub mod note_name;
 pub mod viewport;
+pub mod widgets;
