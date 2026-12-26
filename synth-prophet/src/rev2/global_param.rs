@@ -9,12 +9,12 @@ use synth_core::{
     ControlMessage, MAX_CONTROL_DIVISOR, MeasuredBankId,
     control::GlobalParamIndex,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType, effects::ReverbAlgorithm},
-    midi::clock::MidiClockMode,
+    midi::{MidiChannel, clock::MidiClockMode},
     param::{ParamIndex, ParamKind, ParamSpec, ParamTable, ParamUnit},
 };
 
 use crate::rev2::{
-    LayerMode, SourceEngineKind,
+    LayerId, LayerMode, SourceEngineKind,
     program::{MAX_SPLIT_POINT, MIN_SPLIT_POINT},
 };
 
@@ -49,6 +49,44 @@ pub enum GlobalParam {
     SourceEngine(SourceEngineKind),
     BlepMethod(BandlimitingMethod),
     MeasuredBank(MeasuredBankId),
+    /// Plays each layer from a MIDI channel of its own, or `None` for the
+    /// keyboard mode of the program.
+    MultiMode(Option<MultiMode>),
+}
+
+/// The Rev2's Multi Mode: layer A plays from one MIDI channel and layer B from
+/// the next, each on every key with half the voices. The keyboard mode of the
+/// program does nothing meanwhile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MultiMode {
+    base: MidiChannel,
+}
+
+impl MultiMode {
+    /// Layer A on channel `base` and layer B on the one after it, which is
+    /// channel 1 after channel 16.
+    pub const fn new(base: MidiChannel) -> Self {
+        Self { base }
+    }
+
+    /// The channel of layer A.
+    pub const fn base(self) -> MidiChannel {
+        self.base
+    }
+
+    pub const fn channel(self, layer: LayerId) -> MidiChannel {
+        match layer {
+            LayerId::A => self.base,
+            LayerId::B => self.base.next(),
+        }
+    }
+
+    /// The layer that plays from `channel`, if one does.
+    pub fn layer(self, channel: MidiChannel) -> Option<LayerId> {
+        [LayerId::A, LayerId::B]
+            .into_iter()
+            .find(|&layer| self.channel(layer) == channel)
+    }
 }
 
 impl GlobalParam {
@@ -67,6 +105,7 @@ impl GlobalParam {
             Self::SourceEngine(_) => 10,
             Self::BlepMethod(_) => 11,
             Self::MeasuredBank(_) => 12,
+            Self::MultiMode(_) => 13,
         })
     }
 
@@ -90,6 +129,9 @@ impl GlobalParam {
             Self::SourceEngine(engine) => engine.index() as f32,
             Self::BlepMethod(method) => position(BandlimitingMethod::ALL, method),
             Self::MeasuredBank(bank) => position(&MEASURED_BANKS, bank),
+            Self::MultiMode(multi_mode) => {
+                multi_mode.map_or(0.0, |multi_mode| f32::from(multi_mode.base().number()))
+            }
         }
     }
 
@@ -125,6 +167,11 @@ impl GlobalParam {
             10 => Self::SourceEngine(SourceEngineKind::from_index(whole)?),
             11 => Self::BlepMethod(BandlimitingMethod::ALL[whole]),
             12 => Self::MeasuredBank(MEASURED_BANKS[whole]),
+            13 => Self::MultiMode(
+                whole
+                    .checked_sub(1)
+                    .map(|index| MultiMode::new(MidiChannel::from_index(index as u8))),
+            ),
             _ => return None,
         })
     }
@@ -164,7 +211,7 @@ fn position<T: Copy + PartialEq>(all: &[T], value: T) -> f32 {
 /// Every global parameter, at the position of its [`GlobalParam::index`].
 pub static GLOBAL_PARAMS: ParamTable = ParamTable::new(&SPECS);
 
-const GLOBAL_PARAM_COUNT: usize = 13;
+const GLOBAL_PARAM_COUNT: usize = 14;
 
 const fn row(
     index: u16,
@@ -244,6 +291,12 @@ static SPECS: [ParamSpec; GLOBAL_PARAM_COUNT] = [
     choice(10, "source_engine", "Source Engine", "oscillators", SourceEngineKind::KIND_COUNT, SourceEngineKind::name_of_index, "How the oscillators make their sound. An engine this build leaves out is ignored."),
     choice(11, "blep_method", "BLEP Method", "oscillators", BandlimitingMethod::ALL.len(), |index| BandlimitingMethod::ALL[index].name(), "How the analog engines keep aliasing down."),
     choice(12, "measured_bank", "Measured Bank", "oscillators", MEASURED_BANKS.len(), |index| MEASURED_BANKS[index].name(), "The instrument whose waveforms the measured engine plays."),
+    choice(13, "multi_mode", "Multi Mode", "keyboard", MULTI_MODE_LABELS.len(), |index| MULTI_MODE_LABELS[index], "Plays layer A from the chosen MIDI channel and layer B from the next, each with half the voices, instead of the layer mode."),
+];
+
+const MULTI_MODE_LABELS: [&str; 1 + MidiChannel::COUNT as usize] = [
+    "Off", "Ch 1+2", "Ch 2+3", "Ch 3+4", "Ch 4+5", "Ch 5+6", "Ch 6+7", "Ch 7+8", "Ch 8+9",
+    "Ch 9+10", "Ch 10+11", "Ch 11+12", "Ch 12+13", "Ch 13+14", "Ch 14+15", "Ch 15+16", "Ch 16+1",
 ];
 
 fn layer_mode_label(index: usize) -> &'static str {
@@ -284,6 +337,10 @@ mod tests {
                 .map(GlobalParam::BlepMethod),
         );
         all.extend(MEASURED_BANKS.map(GlobalParam::MeasuredBank));
+        all.push(GlobalParam::MultiMode(None));
+        all.extend((0..16).map(|index| {
+            GlobalParam::MultiMode(Some(MultiMode::new(MidiChannel::from_index(index))))
+        }));
         all
     }
 
@@ -311,6 +368,8 @@ mod tests {
                 GlobalParam::SourceEngine(engine) => Some(engine.name()),
                 GlobalParam::BlepMethod(method) => Some(method.name()),
                 GlobalParam::MeasuredBank(bank) => Some(bank.name()),
+                // Has its own test.
+                GlobalParam::MultiMode(_) => continue,
                 _ => None,
             };
             assert_eq!(label, name, "{param:?}");
@@ -319,6 +378,24 @@ mod tests {
             for index in 0..spec.choice_count() {
                 assert!(!spec.choice_label(index).unwrap().is_empty());
             }
+        }
+    }
+
+    #[test]
+    fn multi_mode_names_the_channels_of_its_layers() {
+        let label = |multi_mode| {
+            let param = GlobalParam::MultiMode(multi_mode);
+            GLOBAL_PARAMS.specs()[usize::from(param.index().0)].choice_label(param.value() as usize)
+        };
+        assert_eq!(label(None), Some("Off"));
+        for index in 0..16 {
+            let multi_mode = MultiMode::new(MidiChannel::from_index(index));
+            let [a, b] = [LayerId::A, LayerId::B].map(|layer| multi_mode.channel(layer));
+            let name = std::format!("Ch {}+{}", a.number(), b.number());
+            assert_eq!(label(Some(multi_mode)), Some(name.as_str()));
+            assert_eq!(multi_mode.layer(a), Some(LayerId::A));
+            assert_eq!(multi_mode.layer(b), Some(LayerId::B));
+            assert_eq!(multi_mode.layer(b.next()), None);
         }
     }
 

@@ -4,9 +4,12 @@ use serde::{Deserialize, Serialize};
 use synth_core::{
     MeasuredBankId,
     dsp::{FilterOversampling, FilterType},
-    midi::clock::{MidiClockMode, MidiTransportState},
+    midi::{
+        MidiChannel,
+        clock::{MidiClockMode, MidiTransportState},
+    },
 };
-use synth_prophet::rev2::{ReverbAlgorithm, SourceEngineKind};
+use synth_prophet::rev2::{LayerId, MultiMode, ReverbAlgorithm, SourceEngineKind};
 
 use synth_desktop_core::{
     audio::{self, AppliedAudioConfig},
@@ -50,6 +53,30 @@ fn midi_channel_picker(ui: &mut egui::Ui, port: &str, channel: &mut Option<u8>) 
         .on_hover_text("MIDI channel this input listens on");
 }
 
+/// Picker for Multi Mode by the MIDI channel of layer A, from 0.
+fn multi_mode_picker(ui: &mut egui::Ui, channel: &mut Option<u8>) {
+    let label = |channel: Option<u8>| match channel {
+        Some(channel) => {
+            let multi_mode = MultiMode::new(MidiChannel::from_index(channel));
+            let [a, b] = [LayerId::A, LayerId::B].map(|layer| multi_mode.channel(layer).number());
+            format!("A on {a}, B on {b}")
+        }
+        None => "Off".to_owned(),
+    };
+    egui::ComboBox::from_id_salt("multi_mode")
+        .selected_text(label(*channel))
+        .show_ui(ui, |ui| {
+            for choice in std::iter::once(None).chain((0..MIDI_CHANNELS).map(Some)) {
+                ui.selectable_value(channel, choice, label(choice));
+            }
+        })
+        .response
+        .on_hover_text(
+            "Plays each layer from its own MIDI channel with half the voices, \
+             in place of Normal, Stack and Split",
+        );
+}
+
 /// Picker for the MIDI channel (zero-based in `channel`) that outgoing messages use.
 fn midi_output_channel_picker(ui: &mut egui::Ui, channel: &mut u8) {
     egui::ComboBox::from_id_salt("midi_output_channel")
@@ -71,6 +98,10 @@ fn midi_output_channel_picker(ui: &mut egui::Ui, channel: &mut u8) {
 pub struct Settings {
     #[serde(default)]
     pub midi: MidiSettings,
+    /// The MIDI channel of layer A in Multi Mode, from 0, with layer B on the
+    /// next; `None` is off.
+    #[serde(default)]
+    pub multi_mode_channel: Option<u8>,
     #[serde(default)]
     pub filter_oversampling: FilterOversampling,
     /// Threads that render the synth, applied when the audio restarts.
@@ -98,6 +129,11 @@ pub struct Settings {
 }
 
 impl Settings {
+    pub fn multi_mode(&self) -> Option<MultiMode> {
+        self.multi_mode_channel
+            .map(|channel| MultiMode::new(MidiChannel::from_index(channel)))
+    }
+
     /// What the render closure is built from, next to the device settings.
     pub fn engine_options(&self, filter_type: FilterType) -> EngineOptions {
         EngineOptions {
@@ -112,6 +148,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             midi: MidiSettings::default(),
+            multi_mode_channel: None,
             filter_oversampling: FilterOversampling::Auto,
             render_threads: RenderThreads::AUTO,
             two_pole_self_oscillation: false,
@@ -190,6 +227,7 @@ pub fn show(
     let previous_clock_source = settings.midi.clock_source.clone();
     let previous_output_clock_mode = settings.midi.output_clock_mode;
     let previous_output_channel = settings.midi.output_channel;
+    let previous_multi_mode = settings.multi_mode();
     let midi_input_ports = list_input_ports();
     let midi_output_ports = list_output_ports();
     midi_inputs.refresh_available_ports();
@@ -226,6 +264,7 @@ pub fn show(
                 ui,
                 full_width,
                 &mut settings.midi,
+                &mut settings.multi_mode_channel,
                 midi_inputs,
                 control,
                 &midi_input_ports,
@@ -294,6 +333,9 @@ pub fn show(
     if settings.midi.output_clock_mode != previous_output_clock_mode {
         control.set_midi_output_clock_mode(settings.midi.output_clock_mode);
     }
+    if settings.multi_mode() != previous_multi_mode {
+        control.set_multi_mode(settings.multi_mode());
+    }
     if settings.midi.output_channel != previous_output_channel {
         control
             .midi_output()
@@ -307,6 +349,7 @@ fn midi_settings_panel(
     ui: &mut egui::Ui,
     width: f32,
     midi: &mut MidiSettings,
+    multi_mode_channel: &mut Option<u8>,
     midi_inputs: &mut midi::MidiInputManager,
     control: &SynthEngineControl,
     midi_input_ports: &[String],
@@ -390,7 +433,20 @@ fn midi_settings_panel(
                                                     clock = !clock;
                                                     clock_change = Some(clock);
                                                 }
-                                                midi_channel_picker(ui, port, &mut entry.channel);
+                                                ui.add_enabled_ui(
+                                                    multi_mode_channel.is_none(),
+                                                    |ui| {
+                                                        midi_channel_picker(
+                                                            ui,
+                                                            port,
+                                                            &mut entry.channel,
+                                                        );
+                                                    },
+                                                )
+                                                .response
+                                                .on_disabled_hover_text(
+                                                    "Multi Mode sets the channels",
+                                                );
                                             });
                                         }
                                     },
@@ -473,6 +529,10 @@ fn midi_settings_panel(
                 .num_columns(2)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
+                    ui.strong("Multi Mode");
+                    multi_mode_picker(ui, multi_mode_channel);
+                    ui.end_row();
+
                     ui.strong("MIDI Clock");
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;

@@ -19,7 +19,9 @@ use crate::rev2::{
 /// Whether the message changes which layers play or which one is edited.
 pub fn is_layer_setup(message: &ControlMessage) -> bool {
     matches!(message, ControlMessage::SetEditLayer(_))
-        || GlobalParam::from_message(message).is_some_and(GlobalParam::is_in_program)
+        || GlobalParam::from_message(message).is_some_and(|param| {
+            param.is_in_program() || matches!(param, GlobalParam::MultiMode(_))
+        })
 }
 
 /// Whether the message changes something that a program stores.

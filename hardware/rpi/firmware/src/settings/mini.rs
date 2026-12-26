@@ -19,8 +19,8 @@ use crate::{
 		midi::{self, Port},
 		network::{self, Address, Code, Credentials},
 		pages::{
-			ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, FILTER_OVERSAMPLING, MIDI, NETWORK,
-			OUTPUT, OUTPUTS, PATCHES, PORT, REBOOT, REMOTE, REMOTE_CHANNEL, REMOTE_ENABLED,
+			ADDRESS, AUDIO, AUTOLOAD, CHANNEL, DISCONNECT, FILTER_OVERSAMPLING, MIDI,
+			MULTI_MODE, NETWORK, OUTPUT, OUTPUTS, PATCHES, PORT, REBOOT, REMOTE, REMOTE_CHANNEL, REMOTE_ENABLED,
 			REMOTE_PORT, SETUP_CODE, SWITCH, SYSTEM,
 		},
 		store::{Store, Stored},
@@ -92,6 +92,7 @@ struct Shown {
 	port: Option<Option<String>>,
 	audio: Option<AudioOutput>,
 	channel: Option<Option<u8>>,
+	multi_mode: Option<bool>,
 	remote: Option<bool>,
 	/// The ports the remote's page lists.
 	remote_ports: Option<Vec<String>>,
@@ -134,6 +135,7 @@ impl Mini {
 		);
 		midi::select_port(stored.midi_port.clone());
 		midi::select_channel(stored.midi_channel);
+		midi::select_multi_mode(stored.multi_mode.unwrap_or(false));
 		midi::select_remote(stored.remote.unwrap_or(true));
 		midi::select_remote_port(stored.remote_port.clone());
 		midi::select_remote_channel(stored.remote_channel);
@@ -213,6 +215,7 @@ impl Mini {
 		self.show_audio(panel);
 		self.show_oversampling(panel);
 		self.show_channel(panel);
+		self.show_multi_mode(panel);
 		self.show_remote(panel);
 		self.show_autoload(panel);
 		self.keep_bank(panel);
@@ -227,6 +230,7 @@ impl Mini {
 			(AUDIO, FILTER_OVERSAMPLING) => self.choose_oversampling(value),
 			(MIDI, PORT) => self.choose_port(value),
 			(MIDI, CHANNEL) => self.choose_channel(value),
+			(MIDI, MULTI_MODE) => self.choose_multi_mode(value),
 			(PATCHES, AUTOLOAD) => self.choose_autoload(value),
 			(REMOTE, REMOTE_ENABLED) => self.choose_remote(value),
 			(REMOTE, REMOTE_PORT) => self.choose_remote_port(value),
@@ -286,6 +290,16 @@ impl Mini {
 		};
 		midi::select_channel(channel);
 		self.stored.midi_channel = channel;
+		self.save()
+	}
+
+	fn choose_multi_mode(&mut self, value: usize) -> bool {
+		if value >= SWITCH.len() {
+			return false;
+		}
+		let on = value == 1;
+		midi::select_multi_mode(on);
+		self.stored.multi_mode = Some(on);
 		self.save()
 	}
 
@@ -474,6 +488,14 @@ impl Mini {
 			// The parameters' MIDI Ch. shows and chooses the same one.
 			panel.set_midi_channel(index);
 			self.shown.channel = Some(channel);
+		}
+	}
+
+	fn show_multi_mode(&mut self, panel: &mut Panel) {
+		let on = self.stored.multi_mode.unwrap_or(false);
+		if self.shown.multi_mode != Some(on) {
+			panel.set_active(usize::from(MIDI), usize::from(MULTI_MODE), usize::from(on));
+			self.shown.multi_mode = Some(on);
 		}
 	}
 
@@ -818,6 +840,17 @@ mod tests {
 		assert_eq!(midi::selected_channel(), None);
 		assert!(!mini.change(change(MIDI, PORT, 3)), "no such port");
 		assert!(!mini.change(change(MIDI, CHANNEL, 17)), "no such channel");
+
+		assert_eq!(midi::multi_mode(), None);
+		assert!(mini.change(change(MIDI, MULTI_MODE, 1)));
+		let base = || midi::multi_mode().map(|multi_mode| multi_mode.base().number());
+		assert_eq!(base(), Some(1), "from the first channel while it is all");
+		assert!(mini.change(change(MIDI, CHANNEL, 10)));
+		assert_eq!(base(), Some(10));
+		assert_eq!(Store::at(path.clone()).load().multi_mode, Some(true));
+		assert!(mini.change(change(MIDI, MULTI_MODE, 0)));
+		assert!(mini.change(change(MIDI, CHANNEL, 0)));
+		assert_eq!(midi::multi_mode(), None);
 		std::fs::remove_file(path).unwrap();
 	}
 

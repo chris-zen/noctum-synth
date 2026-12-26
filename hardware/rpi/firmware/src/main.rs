@@ -20,11 +20,12 @@ use noctum::{
 	realtime,
 	settings::{
 		Mini,
+		midi as midi_settings,
 		pages::{CHANNEL, MIDI, PAGES},
 		store::Store,
 	},
 };
-use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK};
+use synth_core::{VOICE_PACKS, VOICES_PER_BLOCK, midi::MidiChannel};
 use synth_parallel::{ParallelEngine, PoolConfig};
 use synth_prophet::rev2::{
 	ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Patch, Program, ProgramPatterns,
@@ -60,6 +61,8 @@ type Engine = SynthEngineWithMemory<Box<[f32]>, RPI_VOICE_PACKS, RPI_LAYERS, Box
 
 pub(crate) enum AudioCommand {
 	Control(ControlMessage),
+	/// A message that came in on a MIDI channel.
+	OnChannel(MidiChannel, ControlMessage),
 	/// A patch from outside, as a MIDI edit buffer or the init patch: it is
 	/// not a stored program.
 	Patch(Loaded),
@@ -517,8 +520,12 @@ fn run_audio_loop(
 	while RUNNING.load(Ordering::Relaxed) {
 		let work_started = Instant::now();
 		while let Ok(msg) = control_rx.try_recv() {
+			let channel = match msg {
+				AudioCommand::OnChannel(channel, _) => Some(channel),
+				_ => None,
+			};
 			match msg {
-				AudioCommand::Control(control) => {
+				AudioCommand::Control(control) | AudioCommand::OnChannel(_, control) => {
 					feed.observe(control);
 					unkept |= UI.observe(control);
 					if let ControlMessage::EditPattern { target, edit } = control
@@ -526,13 +533,14 @@ fn run_audio_loop(
 					{
 						programs.edit(layer, edit);
 					}
-					// Stack and Split keep the music on either layer: as on the
-					// desktop, the transport reaches both.
+					// Stack, Split and Multi Mode keep the music on either layer:
+					// as on the desktop, the transport reaches both.
 					if let ControlMessage::RunSequencer {
 						target: LayerTarget::Edit,
 						command,
 					} = control
-						&& engine.patch().mode != LayerMode::Normal
+						&& (engine.patch().mode != LayerMode::Normal
+							|| engine.multi_mode().is_some())
 					{
 						for layer in [LayerId::A, LayerId::B] {
 							engine.handle_control(ControlMessage::RunSequencer {
@@ -540,6 +548,8 @@ fn run_audio_loop(
 								command,
 							});
 						}
+					} else if let Some(channel) = channel {
+						engine.handle_channel_control(channel, control);
 					} else {
 						engine.handle_control(control);
 					}
@@ -570,6 +580,8 @@ fn run_audio_loop(
 				}
 			}
 		}
+		// Does nothing while it stays the same.
+		engine.set_multi_mode(midi_settings::multi_mode());
 		let wanted = oversampling::selected();
 		if oversampled != Some(wanted) {
 			engine.handle_control(GlobalParam::FilterOversampling(wanted));

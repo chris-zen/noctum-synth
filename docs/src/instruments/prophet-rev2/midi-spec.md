@@ -21,7 +21,7 @@ official Sequential factory sound banks into hardware program memory.
 ## Protocol Overview
 
 The synth accepts five categories of MIDI input. Channel messages are accepted
-on any channel; System Real-Time messages have no MIDI channel.
+on any channel, unless [Multi Mode](#multi-mode) is on; System Real-Time messages have no MIDI channel.
 
 | Protocol | Purpose |
 |---|---|
@@ -130,6 +130,24 @@ Standard channel voice messages are supported:
 | Note Off | Voice release |
 | Pitch Bend | 14-bit, normalised to −1.0 to +1.0 |
 | Channel Pressure / Poly Key Pressure | 7-bit, normalised to 0.0 to 1.0 |
+
+## Multi Mode
+
+Multi Mode plays the two layers from two MIDI channels: layer A from the base
+channel and layer B from the next one (channel 1 follows 16). It is a setting of
+the synth, not of the program. The desktop app and the Mini have it; the Micro
+does not.
+
+- Each layer has half of the voices and the whole keyboard. The program's
+  Normal, Stack or Split mode is ignored, but kept.
+- Notes, pitch bend, wheels, pressure and the pedal reach only the layer of
+  their channel. Other channels are ignored.
+- CC and NRPN edits change the layer of their channel. NRPNs with a Layer B
+  number keep their layer.
+- All Notes Off ends the notes of its channel's layer only.
+
+Unlike on a Prophet Rev2, a Program Change does not load a program into one
+layer.
 
 ## Special CC Handlers
 
@@ -636,7 +654,7 @@ Layer B NRPNs use the documented Layer A number plus 2048.
 
 The following Prophet Rev2 systems are not implemented by this synth:
 
-- Global settings (tuning, MIDI channel, pedal config, etc.)
+- Global settings (tuning, pedal config, etc.), except [Multi Mode](#multi-mode)
 - Program memory management (save, rename, bank copy)
 - Alternate tunings
 

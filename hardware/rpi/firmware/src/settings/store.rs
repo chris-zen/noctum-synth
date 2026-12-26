@@ -25,6 +25,8 @@ pub struct Stored {
 	pub midi_port: Option<String>,
 	/// From 0; `None` listens to every channel.
 	pub midi_channel: Option<u8>,
+	/// Whether each layer plays from a channel of its own; `None` is off.
+	pub multi_mode: Option<bool>,
 	/// Whether Noctum Remote is on; `None` is on.
 	pub remote: Option<bool>,
 	/// The remote's port; `None` is the synth's.
@@ -55,6 +57,13 @@ impl Stored {
 				"midi_port" if !value.is_empty() => stored.midi_port = Some(value.into()),
 				"midi_channel" => {
 					stored.midi_channel = value.parse().ok().filter(|&channel| channel < 16);
+				}
+				"multi_mode" => {
+					stored.multi_mode = match value {
+						"on" => Some(true),
+						"off" => Some(false),
+						_ => None,
+					};
 				}
 				"remote" => {
 					stored.remote = match value {
@@ -100,6 +109,13 @@ impl Stored {
 		}
 		if let Some(channel) = self.midi_channel {
 			text += &format!("midi_channel={channel}\n");
+		}
+		if let Some(on) = self.multi_mode {
+			text += if on {
+				"multi_mode=on\n"
+			} else {
+				"multi_mode=off\n"
+			};
 		}
 		if let Some(on) = self.remote {
 			text += if on { "remote=on\n" } else { "remote=off\n" };
@@ -172,6 +188,7 @@ mod tests {
 			audio_output: Some(AudioOutput::Usb),
 			midi_port: Some("Keystation49".into()),
 			midi_channel: Some(9),
+			multi_mode: Some(true),
 			remote: Some(false),
 			remote_port: Some("SL MkIII".into()),
 			remote_channel: Some(15),

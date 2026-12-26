@@ -65,7 +65,7 @@ writes `synth_prophet::rev2::{SynthEngine, ControlMessage, ParamId, Patch}`.
 | `layer.rs`, `layer/pattern.rs`, `layer/sequencers.rs`, `layer/phases.rs` | `LayerEngine`: one layer's patch, parameters, arpeggiator and patterns around a shared `NotePlayer`, which plays its notes on its region of the shared `VoicePool`; its pattern and arpeggiator stepped one frame at a time without the voices, and what the render phases read from it. |
 | `control.rs`, `global_param.rs` | What hosts send: the shared `ControlMessage`, whose numbers are turned into the Rev2's enums and back; `GlobalParam` and `GLOBAL_PARAMS`, the parameters of the whole instrument. |
 | `effects.rs` | The effect section: `EffectType`, `EffectParams`, the mix and the two effect knobs mapped onto the blocks in `synth_core::dsp::effects`, and clock sync for the delays. |
-| `engine/layer_setup.rs` | The keyboard modes (Normal, Stack, Split) as `LayerZones`: which layers play, on which keys, with which voices. |
+| `engine/layer_setup.rs` | The keyboard modes (Normal, Stack, Split) and Multi Mode as `LayerZones`: which layers play, on which keys and MIDI channels, with which voices. |
 | `engine.rs`, `engine/phases.rs` | `SynthEngine`: layers, effects memory, MIDI clock, limiter, rendering: one sample at a time, or in phases whose voice and effects chains a `JobRunner` runs, possibly on several threads (feature `render-phases`; see [Engine Architecture](../instruments/prophet-rev2/engine-architecture.md#rendering-a-period)). |
 
 `prophet_08` contains only `midi/`. It is not an instrument: it decodes a

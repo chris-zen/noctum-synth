@@ -18,7 +18,10 @@ use synth_core::{
         DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
         lookahead_limiter::LookaheadLimiter, parameter_smoother::ParameterSmoother,
     },
-    midi::clock::{MidiClockFollower, MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+    midi::{
+        ChannelSet, MidiChannel,
+        clock::{MidiClockFollower, MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+    },
     pressed_keys::PressedKeys,
     profiling::RenderContext,
     rate_adapter::RateAdapter,
@@ -30,8 +33,8 @@ use synth_core::{
 use crate::rev2::engine::phases::{RenderPhases, SerialExecutor};
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GlobalParam, LayerId, LayerMode, LayerParam,
-    LayerTarget, ModRoute, ModulationParam, ParamId, Patch, ProgramPatterns, RecordedKey,
-    ReverbAlgorithm, TransportCommand,
+    LayerTarget, ModRoute, ModulationParam, MultiMode, ParamId, Patch, ProgramPatterns,
+    RecordedKey, ReverbAlgorithm, TransportCommand,
     engine::layer_setup::LayerSetup,
     layer::{ActiveNotes, LayerEngine, VoicePool},
     voice::SourceEngineKind,
@@ -215,7 +218,11 @@ pub struct SynthEngineWithMemory<
     /// The layers each held key was sent to, bit `n` for `layers[n]`.
     route_mask: [u8; 128],
     physical_keys: PressedKeys,
-    sustain_pressed: bool,
+    /// The channels each of them is held on.
+    key_channels: [ChannelSet; 128],
+    /// The channels whose sustain pedal is down.
+    sustain_channels: ChannelSet,
+    multi_mode: Option<MultiMode>,
     filter_oversampling: FilterOversampling,
     filter_type: FilterType,
     two_pole_self_oscillation: bool,
@@ -413,7 +420,9 @@ where
             addr_of_mut!((*this).staged_topology_commit).write(false);
             addr_of_mut!((*this).route_mask).write([0; 128]);
             addr_of_mut!((*this).physical_keys).write(PressedKeys::default());
-            addr_of_mut!((*this).sustain_pressed).write(false);
+            addr_of_mut!((*this).key_channels).write([ChannelSet::NONE; 128]);
+            addr_of_mut!((*this).sustain_channels).write(ChannelSet::NONE);
+            addr_of_mut!((*this).multi_mode).write(None);
             addr_of_mut!((*this).filter_oversampling).write(FilterOversampling::default());
             addr_of_mut!((*this).filter_type).write(FilterType::default());
             addr_of_mut!((*this).two_pole_self_oscillation).write(false);
@@ -458,7 +467,9 @@ where
             staged_topology_commit: _,
             route_mask: _,
             physical_keys: _,
-            sustain_pressed: _,
+            key_channels: _,
+            sustain_channels: _,
+            multi_mode: _,
             filter_oversampling: _,
             filter_type: _,
             two_pole_self_oscillation: _,
@@ -482,11 +493,24 @@ where
 
     /// Applies a single control or performance message.
     ///
+    /// Playing reaches every layer that has the key. While each layer has its
+    /// own MIDI channel ([`GlobalParam::MultiMode`]) it reaches the edited one,
+    /// except for what ends notes: that reaches them all.
+    ///
     /// A message is ignored when it carries a NaN value or names a parameter,
     /// layer, global parameter, or modulation slot, source or destination that the Rev2
     /// does not have.
     pub fn handle_control(&mut self, msg: impl Into<ControlMessage>) {
-        let msg = msg.into();
+        self.handle_from(None, msg.into());
+    }
+
+    /// As [`Self::handle_control`], for a message that came in on a MIDI
+    /// channel. Playing reaches the layers that listen to it.
+    pub fn handle_channel_control(&mut self, channel: MidiChannel, msg: impl Into<ControlMessage>) {
+        self.handle_from(Some(channel), msg.into());
+    }
+
+    fn handle_from(&mut self, channel: Option<MidiChannel>, msg: ControlMessage) {
         if msg.carries_nan() {
             return;
         }
@@ -565,22 +589,42 @@ where
                 }
             }
             ControlMessage::MidiRealtime(event) => self.handle_midi_realtime(event),
-            ControlMessage::NoteOn { note, velocity } => self.route_note_on(note, velocity),
-            ControlMessage::NoteOff { note } => self.route_note_off(note),
-            ControlMessage::AllNotesOff => self.clear_all_notes(),
+            ControlMessage::NoteOn { note, velocity } if velocity > 0.0 => {
+                self.route_note_on(self.playing_channels(channel), note, velocity);
+            }
+            ControlMessage::NoteOn { note, .. } | ControlMessage::NoteOff { note } => {
+                self.route_note_off(releasing_channels(channel), note);
+            }
+            ControlMessage::AllNotesOff => self.clear_notes(releasing_channels(channel)),
             ControlMessage::PitchBend { .. }
             | ControlMessage::ModWheel { .. }
             | ControlMessage::Pressure { .. }
             | ControlMessage::ControlChange {
                 controller: 2 | 4 | 11,
                 ..
-            } => self.for_each_layer_state(|layer, pool| layer.handle_control(pool, msg)),
+            } => {
+                // A layer that does not play keeps up with the wheels too.
+                let listeners = self.zones.listeners(self.playing_channels(channel));
+                self.send_to_layers(listeners, msg);
+            }
             ControlMessage::SustainPedal { pressed } => {
-                self.sustain_pressed = pressed;
-                self.fan_out_performance(|layer, pool| layer.handle_control(pool, msg));
+                let channels = if pressed {
+                    self.playing_channels(channel)
+                } else {
+                    releasing_channels(channel)
+                };
+                let listeners = self.zones.listeners(channels);
+                self.sustain_channels = if pressed {
+                    self.sustain_channels.with(channels)
+                } else {
+                    self.sustain_channels
+                        .without(channels.with(self.zones.channels(listeners)))
+                };
+                self.send_to_layers(listeners & self.zones.enabled(), msg);
             }
             ControlMessage::ControlChange { .. } => {
-                self.fan_out_performance(|layer, pool| layer.handle_control(pool, msg));
+                let listeners = self.zones.listeners(self.playing_channels(channel));
+                self.send_to_layers(listeners & self.zones.enabled(), msg);
             }
         }
     }
@@ -612,6 +656,37 @@ where
             GlobalParam::SourceEngine(engine) => self.set_source_engine(engine),
             GlobalParam::BlepMethod(method) => self.set_blep_method(method),
             GlobalParam::MeasuredBank(bank) => self.set_measured_bank(bank),
+            GlobalParam::MultiMode(multi_mode) => self.set_multi_mode(multi_mode),
+        }
+    }
+
+    /// Gives each layer a MIDI channel of its own, or none with `None`. Held
+    /// notes end, as their keys may come up on a channel that no layer hears.
+    pub fn set_multi_mode(&mut self, multi_mode: Option<MultiMode>) {
+        if self.multi_mode == multi_mode {
+            return;
+        }
+        self.clear_notes(ChannelSet::ALL);
+        self.multi_mode = multi_mode;
+        self.request_topology_change();
+    }
+
+    pub fn multi_mode(&self) -> Option<MultiMode> {
+        self.multi_mode
+    }
+
+    /// The channels that playing on `channel` counts for: every one for the
+    /// host's own keys, unless each layer has a channel.
+    fn playing_channels(&self, channel: Option<MidiChannel>) -> ChannelSet {
+        channel
+            .or_else(|| self.requested_setup().local_channel::<LAYERS>())
+            .map_or(ChannelSet::ALL, ChannelSet::only)
+    }
+
+    /// Passes `msg` to `layers`, bit `n` for `layers[n]`.
+    fn send_to_layers(&mut self, layers: u8, msg: ControlMessage) {
+        for index in layers_in(layers) {
+            self.layers[index].handle_control(&mut self.voice_pool, msg);
         }
     }
 
@@ -1011,22 +1086,6 @@ where
         }
     }
 
-    fn fan_out_performance(
-        &mut self,
-        f: impl FnMut(&mut LayerEngine<PACKS>, &mut VoicePool<PACKS>),
-    ) {
-        self.for_each_active_layer(f);
-    }
-
-    fn for_each_layer_state(
-        &mut self,
-        mut f: impl FnMut(&mut LayerEngine<PACKS>, &mut VoicePool<PACKS>),
-    ) {
-        for layer in &mut self.layers {
-            f(layer, &mut self.voice_pool);
-        }
-    }
-
     fn set_target_param(&mut self, target: LayerTarget, param: ParamId, value: f32) {
         // The patch and the running voices must agree, so both get the value
         // the patch stores.
@@ -1107,6 +1166,7 @@ where
             mode: self.patch.mode,
             split_point: self.patch.split_point,
             selected: self.edit_layer,
+            multi_mode: self.multi_mode,
         }
     }
 
@@ -1188,15 +1248,13 @@ where
         self.route_mask.fill(0);
         let held = self.physical_keys.clone();
         for (note, velocity) in held.iter() {
-            let mask = self.zones.layers_for_note(note);
+            let channels = self.key_channels[note as usize];
+            let mask = self.zones.layers_for_note(channels, note);
             self.route_mask[note as usize] = mask;
             self.send_restored_note_on(mask, note, velocity);
         }
-        if self.sustain_pressed {
-            self.fan_out_performance(|layer, pool| {
-                layer.handle_control(pool, ControlMessage::SustainPedal { pressed: true })
-            });
-        }
+        let sustained = self.zones.listeners(self.sustain_channels) & self.zones.enabled();
+        self.send_to_layers(sustained, ControlMessage::SustainPedal { pressed: true });
     }
 
     /// Loads the program into the layers that play.
@@ -1235,47 +1293,65 @@ where
         }
     }
 
-    fn route_note_on(&mut self, note: u8, velocity: f32) {
+    fn route_note_on(&mut self, channels: ChannelSet, note: u8, velocity: f32) {
         if note >= 128 {
             return;
         }
-        if velocity <= 0.0 {
-            self.route_note_off(note);
-            return;
-        }
         self.physical_keys.press(note, velocity);
+        let held_on = &mut self.key_channels[note as usize];
+        *held_on = held_on.with(channels);
         // Between the two blocks of a staged commit the key is only recorded:
         // the second block starts every held key.
         if self.transition.state == TransitionState::Configure {
             return;
         }
-        let mask = self.zones.layers_for_note(note);
-        self.route_mask[note as usize] = mask;
+        let mask = self.zones.layers_for_note(channels, note);
+        self.route_mask[note as usize] |= mask;
         self.send_note_on(mask, note, velocity.clamp(0.0, 1.0));
     }
 
-    fn route_note_off(&mut self, note: u8) {
+    fn route_note_off(&mut self, channels: ChannelSet, note: u8) {
         if note >= 128 {
             return;
         }
-        self.physical_keys.release(note);
-        let mask = core::mem::take(&mut self.route_mask[note as usize]);
+        let listeners = self.zones.listeners(channels);
+        let mask = self.release_key(channels, listeners, note);
         self.send_note_off(mask, note);
     }
 
-    fn clear_all_notes(&mut self) {
-        for index in 0..LAYERS {
+    /// Forgets that `note` is held on `channels`, and on the others that their
+    /// `listeners` hear. Returns the layers that it played on.
+    fn release_key(&mut self, channels: ChannelSet, listeners: u8, note: u8) -> u8 {
+        let held_on = &mut self.key_channels[note as usize];
+        *held_on = held_on.without(channels.with(self.zones.channels(listeners)));
+        if held_on.is_empty() {
+            self.physical_keys.release(note);
+        }
+        let route = &mut self.route_mask[note as usize];
+        let mask = *route & listeners;
+        *route &= !listeners;
+        mask
+    }
+
+    /// Ends every note of the layers that listen to `channels`.
+    fn clear_notes(&mut self, channels: ChannelSet) {
+        let listeners = self.zones.listeners(channels);
+        for index in layers_in(listeners) {
             self.release_recorded_keys(index);
         }
-        self.for_each_active_layer(|layer, pool| {
-            layer.handle_control(pool, ControlMessage::AllNotesOff)
-        });
-        for layer in &mut self.layers {
-            layer.clear_note_state();
+        self.send_to_layers(
+            listeners & self.zones.enabled(),
+            ControlMessage::AllNotesOff,
+        );
+        for index in layers_in(listeners) {
+            self.layers[index].clear_note_state();
         }
-        self.physical_keys.clear();
-        self.sustain_pressed = false;
-        self.route_mask.fill(0);
+        for note in 0..128 {
+            self.release_key(channels, listeners, note);
+        }
+        self.sustain_channels = self
+            .sustain_channels
+            .without(channels.with(self.zones.channels(listeners)));
     }
 
     pub fn playback_status(&self) -> LayerPlaybackStatus {
@@ -1655,6 +1731,12 @@ fn patterns_of<Patterns: Borrow<ProgramPatterns>>(
 }
 
 /// The indices of the bits set in `mask`, lowest first.
+/// The channels that the end of a note counts for: every one for the host's own
+/// keys, as the layer they played may no longer be the edited one.
+fn releasing_channels(channel: Option<MidiChannel>) -> ChannelSet {
+    channel.map_or(ChannelSet::ALL, ChannelSet::only)
+}
+
 fn layers_in(mask: u8) -> impl Iterator<Item = usize> {
     (0..u8::BITS as usize).filter(move |index| mask & (1 << index) != 0)
 }
@@ -1677,7 +1759,10 @@ mod tests {
     use synth_core::dsp::FilterType;
     use synth_core::{
         ClockDivision, DEFAULT_SAMPLE_RATE, DEFAULT_TEMPO_BPM, VOICE_PACKS,
-        midi::clock::{MidiClockMode, MidiRealtimeEvent, MidiTransportState},
+        midi::{
+            ChannelSet, MidiChannel,
+            clock::{MidiClockMode, MidiRealtimeEvent, MidiTransportState},
+        },
         sequencer::{BankEdit, KeyEvent, NoteStep, PatternEdit, RowSettings, StepLength},
     };
 
@@ -1685,7 +1770,7 @@ mod tests {
         AmpParam, AuxEnvParam, ControlMessage, DedicatedModSource, EffectParam, EffectType, EnvId,
         EnvParam, FilterParam, GlobalParam, LayerId, LayerMode, LayerParam, LayerPatch,
         LayerTarget, LfoParam, LfoSlot, ModDestination, ModMatrixSlot, ModRoute, ModSource,
-        OscParam, OscSlot, ParamId, Patch, ProgramPatterns, Rev2Param, SynthEngine,
+        MultiMode, OscParam, OscSlot, ParamId, Patch, ProgramPatterns, Rev2Param, SynthEngine,
         SynthEngineWithMemory, TransportCommand, engine::EngineInitError,
     };
 
@@ -2163,7 +2248,7 @@ mod tests {
         assert!(settle.iter().all(|sample| sample.is_finite()));
 
         assert!(engine.physical_keys.is_empty());
-        assert!(!engine.sustain_pressed);
+        assert!(engine.sustain_channels.is_empty());
         assert_eq!(engine.route_mask, [0; 128]);
     }
 
@@ -2439,8 +2524,8 @@ mod tests {
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Split));
         engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
         engine.process(&mut [0.0; 64]);
-        assert_eq!(engine.zones.layers_for_note(47), 0b01);
-        assert_eq!(engine.zones.layers_for_note(48), 0b10);
+        assert_eq!(engine.zones.layers_for_note(ChannelSet::ALL, 47), 0b01);
+        assert_eq!(engine.zones.layers_for_note(ChannelSet::ALL, 48), 0b10);
     }
 
     #[test]
@@ -2471,6 +2556,136 @@ mod tests {
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
         assert!(engine.transition.is_idle());
+    }
+
+    const CHANNEL_A: MidiChannel = MidiChannel::from_index(4);
+    const CHANNEL_B: MidiChannel = MidiChannel::from_index(5);
+
+    fn multi_mode_engine() -> SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2> {
+        let mut engine = playing_two_layer_engine(LayerMode::Normal);
+        engine.handle_control(GlobalParam::MultiMode(Some(MultiMode::new(CHANNEL_A))));
+        finish_topology_transition(&mut engine);
+        assert_eq!(voices(&engine), [0, 0], "held notes end");
+        engine
+    }
+
+    fn voices(engine: &SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2>) -> [usize; 2] {
+        [LayerId::A, LayerId::B].map(|layer| engine.layer_active_voice_count(layer))
+    }
+
+    fn note_on(note: u8) -> ControlMessage {
+        ControlMessage::NoteOn {
+            note,
+            velocity: 1.0,
+        }
+    }
+
+    #[test]
+    fn each_channel_plays_and_releases_its_own_layer_in_multi_mode() {
+        let mut engine = multi_mode_engine();
+        assert_eq!(engine.playback_status().rendered_mask, 0b11);
+        engine.handle_channel_control(CHANNEL_A, note_on(60));
+        assert_eq!(voices(&engine), [1, 0]);
+        engine.handle_channel_control(CHANNEL_B, note_on(60));
+        assert_eq!(voices(&engine), [1, 1]);
+        engine.handle_channel_control(CHANNEL_B.next(), note_on(61));
+        assert_eq!(engine.route_mask[61], 0);
+
+        engine.handle_channel_control(CHANNEL_A, ControlMessage::NoteOff { note: 60 });
+        assert_eq!(engine.route_mask[60], 0b10, "layer B holds the same key");
+        engine.handle_channel_control(
+            CHANNEL_B,
+            ControlMessage::NoteOn {
+                note: 60,
+                velocity: 0.0,
+            },
+        );
+        assert_eq!(engine.route_mask[60], 0);
+        assert!(!engine.physical_keys.iter().any(|(note, _)| note == 60));
+    }
+
+    #[test]
+    fn wheels_and_pedals_reach_only_the_layer_of_their_channel() {
+        let mut engine = multi_mode_engine();
+        engine.handle_channel_control(CHANNEL_B, ControlMessage::PitchBend { value: 0.5 });
+        let bend = |engine: &SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2>, layer: usize| {
+            engine.layers[layer].pitch_bend()
+        };
+        assert_eq!([bend(&engine, 0), bend(&engine, 1)], [0.0, 0.5]);
+
+        let pedal = |pressed| ControlMessage::SustainPedal { pressed };
+        engine.handle_channel_control(CHANNEL_A, pedal(true));
+        engine.handle_channel_control(CHANNEL_B, pedal(true));
+        engine.handle_channel_control(CHANNEL_A, pedal(false));
+        assert_eq!(engine.sustain_channels, ChannelSet::only(CHANNEL_B));
+
+        for channel in [CHANNEL_A, CHANNEL_B] {
+            engine.handle_channel_control(channel, note_on(60));
+        }
+        engine.handle_channel_control(CHANNEL_B, ControlMessage::AllNotesOff);
+        assert_eq!(engine.route_mask[60], 0b01);
+        assert!(engine.sustain_channels.is_empty());
+        engine.all_notes_off();
+        assert_eq!(engine.route_mask, [0; 128]);
+        assert!(engine.physical_keys.is_empty());
+    }
+
+    #[test]
+    fn keys_without_a_channel_play_the_edited_layer_in_multi_mode() {
+        let mut engine = multi_mode_engine();
+        engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
+        assert!(engine.transition.is_idle());
+        engine.note_on(60, 1.0);
+        assert_eq!(voices(&engine), [0, 1]);
+        engine.handle_control(ControlMessage::SetEditLayer(LayerId::A.into()));
+        engine.note_off(60);
+        assert_eq!(engine.route_mask[60], 0, "released where it was played");
+    }
+
+    #[test]
+    fn held_keys_come_back_on_their_own_layer_after_a_program_change() {
+        let mut engine = multi_mode_engine();
+        engine.handle_control(GlobalParam::MultiMode(None));
+        engine.process(&mut [0.0; 2]);
+        engine.handle_control(GlobalParam::MultiMode(Some(MultiMode::new(CHANNEL_A))));
+        // The fade still runs, with every layer on every channel or on its own.
+        engine.handle_channel_control(CHANNEL_A, note_on(60));
+        engine.handle_channel_control(CHANNEL_B, note_on(64));
+        engine.change_program(Patch {
+            mode: LayerMode::Stack,
+            ..Patch::default()
+        });
+        finish_topology_transition(&mut engine);
+        assert_eq!([engine.route_mask[60], engine.route_mask[64]], [0b01, 0b10]);
+        assert_eq!(voices(&engine), [1, 1]);
+    }
+
+    #[test]
+    fn a_channel_changes_nothing_outside_multi_mode() {
+        for mode in [LayerMode::Normal, LayerMode::Stack, LayerMode::Split] {
+            let render = |channels: Option<[MidiChannel; 2]>| {
+                let mut engine = playing_two_layer_engine(mode);
+                let mut send = |index: usize, message: ControlMessage| match channels {
+                    Some(channels) => engine.handle_channel_control(channels[index], message),
+                    None => engine.handle_control(message),
+                };
+                send(0, note_on(64));
+                send(1, ControlMessage::SustainPedal { pressed: true });
+                send(1, note_on(48));
+                send(1, ControlMessage::NoteOff { note: 64 });
+                send(0, ControlMessage::ModWheel { value: 0.4 });
+                send(0, ControlMessage::SustainPedal { pressed: false });
+                let mut output = [0.0; 512];
+                engine.process(&mut output);
+                assert_eq!(engine.route_mask[64], 0);
+                output
+            };
+            assert_eq!(
+                render(None),
+                render(Some([CHANNEL_A, CHANNEL_B])),
+                "{mode:?}"
+            );
+        }
     }
 
     fn playing_two_layer_engine(

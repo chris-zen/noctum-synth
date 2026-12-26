@@ -20,6 +20,9 @@ pub const FILTER_OVERSAMPLING: u8 = 1;
 pub const PORT: u8 = 0;
 /// The MIDI page's channel, whose options are [`CHANNELS`].
 pub const CHANNEL: u8 = 1;
+/// The MIDI page's switch, whose options are [`SWITCH`]: layer A on the channel
+/// above and layer B on the next.
+pub const MULTI_MODE: u8 = 2;
 /// The remote page's switch, whose options are [`SWITCH`].
 pub const REMOTE_ENABLED: u8 = 0;
 /// The remote page's port, whose options are "Auto" and the ports there are.
@@ -82,6 +85,13 @@ pub static PAGES: [PageSpec; 6] = [
 				label: "Channel",
 				kind: ItemKind::Value {
 					options: &CHANNELS,
+					apply: Apply::Now,
+				},
+			},
+			ItemSpec {
+				label: "Multi Mode",
+				kind: ItemKind::Value {
+					options: &SWITCH,
 					apply: Apply::Now,
 				},
 			},

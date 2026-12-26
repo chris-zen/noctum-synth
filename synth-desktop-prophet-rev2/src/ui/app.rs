@@ -137,6 +137,7 @@ impl App {
         engine
             .control
             .set_midi_clock_mode(config.settings.midi.clock_mode);
+        engine.control.set_multi_mode(config.settings.multi_mode());
         engine
             .control
             .set_midi_output_clock_mode(config.settings.midi.output_clock_mode);
@@ -324,6 +325,9 @@ impl App {
             self.engine
                 .control
                 .set_midi_clock_mode(self.config.settings.midi.clock_mode);
+            self.engine
+                .control
+                .set_multi_mode(self.config.settings.multi_mode());
         }
     }
 

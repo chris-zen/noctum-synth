@@ -1,11 +1,12 @@
-//! Which keys and voices each layer of an instrument has.
+//! Which keys, MIDI channels and voices each layer of an instrument has.
 //!
-//! A [`LayerZone`] says whether a layer plays, on which keys, and with which
-//! voices. Keyboard modes are setups of the same zones: two layers on all keys
+//! A [`LayerZone`] says whether a layer plays, on which keys and channels, and
+//! with which voices. Keyboard modes are setups of the same zones: two layers on all keys
 //! are a stack, two on neighbouring key ranges a split, and one enabled layer
-//! with every voice is the plain mode of a single sound.
+//! with every voice is the plain mode of a single sound. Layers on channels of
+//! their own are separate instruments that share the voices.
 
-use crate::voice::VoiceRegion;
+use crate::{midi::ChannelSet, voice::VoiceRegion};
 
 /// The keys from a first one up to, and without, an end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,6 +36,8 @@ pub struct LayerZone {
     pub enabled: bool,
     /// The keys that reach the layer. Layers may share keys.
     pub keys: KeyRange,
+    /// The MIDI channels the layer listens to. Layers may share channels.
+    pub channels: ChannelSet,
     /// The layer's part of the voice pool.
     pub voices: VoiceRegion,
 }
@@ -80,9 +83,33 @@ impl<const LAYERS: usize> LayerZones<LAYERS> {
         self.enabled & (1 << layer) != 0
     }
 
-    /// The enabled layers that `note` reaches, bit `n` for layer `n`.
-    pub fn layers_for_note(&self, note: u8) -> u8 {
-        self.enabled & mask_of(&self.zones, |zone| zone.keys.contains(note))
+    /// The enabled layers that `note` reaches when it comes from `channels`, bit
+    /// `n` for layer `n`.
+    #[inline(never)]
+    pub fn layers_for_note(&self, channels: ChannelSet, note: u8) -> u8 {
+        self.enabled
+            & mask_of(&self.zones, |zone| {
+                zone.keys.contains(note) && zone.channels.meets(channels)
+            })
+    }
+
+    /// The layers that listen to one of `channels`, bit `n` for layer `n`,
+    /// disabled ones too.
+    #[inline(never)]
+    pub fn listeners(&self, channels: ChannelSet) -> u8 {
+        mask_of(&self.zones, |zone| zone.channels.meets(channels))
+    }
+
+    /// Every channel that one of `layers` listens to, bit `n` for layer `n`.
+    #[inline(never)]
+    pub fn channels(&self, layers: u8) -> ChannelSet {
+        self.zones
+            .iter()
+            .enumerate()
+            .filter(|(layer, _)| layers & (1 << layer) != 0)
+            .fold(ChannelSet::NONE, |channels, (_, zone)| {
+                channels.with(zone.channels)
+            })
     }
 
     /// The voices of `layer`.
@@ -110,6 +137,7 @@ fn voices_are_in_order(zones: &[LayerZone]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::midi::MidiChannel;
 
     #[test]
     fn a_key_range_holds_its_first_key_and_not_its_end() {
@@ -133,10 +161,30 @@ mod tests {
         assert_eq!(zones.enabled(), 0b0111);
         assert!(zones.is_enabled(2));
         assert!(!zones.is_enabled(3));
-        assert_eq!(zones.layers_for_note(20), 0b0011);
-        assert_eq!(zones.layers_for_note(50), 0b0111);
-        assert_eq!(zones.layers_for_note(60), 0b0101);
-        assert_eq!(zones.layers_for_note(72), 0b0001);
+        assert_eq!(zones.layers_for_note(ChannelSet::ALL, 20), 0b0011);
+        assert_eq!(zones.layers_for_note(ChannelSet::ALL, 50), 0b0111);
+        assert_eq!(zones.layers_for_note(ChannelSet::ALL, 60), 0b0101);
+        assert_eq!(zones.layers_for_note(ChannelSet::ALL, 72), 0b0001);
+    }
+
+    #[test]
+    fn a_note_reaches_the_layers_that_listen_to_its_channel() {
+        let [first, second, third] =
+            [0, 1, 2].map(|index| ChannelSet::only(MidiChannel::from_index(index)));
+        let on = |channels, zone| LayerZone { channels, ..zone };
+        let zones = LayerZones::new([
+            on(first, zone(true, KeyRange::ALL, 0, 1)),
+            on(first.with(second), zone(true, KeyRange::new(60, 128), 1, 1)),
+            on(second, zone(false, KeyRange::ALL, 2, 1)),
+        ]);
+        assert_eq!(zones.layers_for_note(first, 60), 0b011);
+        assert_eq!(zones.layers_for_note(first, 59), 0b001);
+        assert_eq!(zones.layers_for_note(second, 60), 0b010);
+        assert_eq!(zones.layers_for_note(third, 60), 0);
+        assert_eq!(zones.layers_for_note(ChannelSet::ALL, 60), 0b011);
+        assert_eq!(zones.listeners(second), 0b110, "disabled ones too");
+        assert_eq!(zones.channels(0b101), first.with(second));
+        assert_eq!(zones.channels(0), ChannelSet::NONE);
     }
 
     #[test]
@@ -159,6 +207,7 @@ mod tests {
         LayerZone {
             enabled,
             keys,
+            channels: ChannelSet::ALL,
             voices: VoiceRegion::from_packs(start_pack, pack_count),
         }
     }

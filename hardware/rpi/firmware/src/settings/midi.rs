@@ -11,10 +11,14 @@ use std::{
 	},
 };
 
+use synth_core::midi::MidiChannel;
+use synth_prophet::rev2::MultiMode;
+
 /// `Omni` in [`CHANNEL`]; the channels 1 to 16 are 1 to 16.
 const OMNI: u8 = 0;
 
 static CHANNEL: AtomicU8 = AtomicU8::new(OMNI);
+static MULTI_MODE: AtomicBool = AtomicBool::new(false);
 static PORT: Mutex<Option<String>> = Mutex::new(None);
 static GENERATION: AtomicU32 = AtomicU32::new(0);
 
@@ -107,6 +111,18 @@ pub fn selected_channel() -> Option<u8> {
 		OMNI => None,
 		channel => Some(channel - 1),
 	}
+}
+
+/// Plays layer A from the selected channel, or channel 1 while that is all of
+/// them, and layer B from the next.
+pub fn select_multi_mode(enabled: bool) {
+	MULTI_MODE.store(enabled, Ordering::Relaxed);
+}
+
+pub fn multi_mode() -> Option<MultiMode> {
+	MULTI_MODE
+		.load(Ordering::Relaxed)
+		.then(|| MultiMode::new(MidiChannel::from_index(selected_channel().unwrap_or(0))))
 }
 
 /// Whether the front panel answers to Noctum Remote ([`crate::remote`]).

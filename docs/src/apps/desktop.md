@@ -133,6 +133,12 @@ to the output use that channel. SysEx patch sends and Timing Clock are not
 channel messages and are unaffected, and messages an input forwards keep their
 own channel.
 
+**Multi Mode** plays each layer from its own channel: layer A from the channel
+you pick, layer B from the next one, on every input. The channel pickers of the
+inputs and the patch's layer mode have no effect while it is on. The computer
+keyboard plays the layer being edited. See
+[Multi Mode](../instruments/prophet-rev2/midi-spec.md#multi-mode).
+
 **MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
 selected MIDI output at 24 pulses per quarter note. Slave takes tempo from the
 MIDI input marked as the clock source and shows the live effective BPM in the

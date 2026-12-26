@@ -23,18 +23,26 @@ pub(crate) fn layer_control_bar(
                 ui.strong("Layers");
                 ui.separator();
                 ui.label("Mode");
+                let multi_mode = engine.multi_mode();
                 for (mode, label) in [
                     (LayerMode::Normal, "Normal"),
                     (LayerMode::Stack, "Stack"),
                     (LayerMode::Split, "Split"),
                 ] {
+                    let button = egui::Button::selectable(patch.mode == mode, label);
                     if ui
-                        .add(egui::Button::selectable(patch.mode == mode, label))
+                        .add_enabled(multi_mode.is_none(), button)
+                        .on_disabled_hover_text("Multi Mode is on in the MIDI settings")
                         .clicked()
                     {
                         patch.mode = mode;
                         engine.set_layer_mode(mode);
                     }
+                }
+                if let Some(multi_mode) = multi_mode {
+                    let [a, b] =
+                        [LayerId::A, LayerId::B].map(|layer| multi_mode.channel(layer).number());
+                    ui.label(format!("Multi: A on channel {a}, B on {b}"));
                 }
 
                 ui.separator();
@@ -53,7 +61,8 @@ pub(crate) fn layer_control_bar(
                 ui.separator();
                 ui.label("Split");
                 let mut split_point = i32::from(patch.split_point);
-                let split = ui.add_enabled_ui(patch.mode == LayerMode::Split, |ui| {
+                let splits = patch.mode == LayerMode::Split && multi_mode.is_none();
+                let split = ui.add_enabled_ui(splits, |ui| {
                     ui.add_sized(
                         [140.0, 18.0],
                         egui::Slider::new(&mut split_point, 0..=i32::from(MAX_SPLIT_POINT))

@@ -164,6 +164,11 @@ impl<const PACKS: usize> LayerEngine<PACKS> {
         self.update_routing_transition(pool, was_active);
     }
 
+    #[cfg(test)]
+    pub(crate) fn pitch_bend(&self) -> f32 {
+        self.performance.pitch_bend
+    }
+
     pub(crate) fn assign_region(&mut self, region: VoiceRegion) {
         self.player.set_region(region);
     }

@@ -47,6 +47,13 @@ help:
 OBJCOPY ?= arm-none-eabi-objcopy
 FIRMWARE_ELF = target/$(TARGET)/release/noctum-micro
 
+# Panic messages hold the path of their source file. Without the folders above
+# the repository and above each crate, the Micro 6 image is several KB smaller,
+# and its size does not depend on where the repository is.
+CRATES_DIR := $(wildcard $(or $(CARGO_HOME),$(HOME)/.cargo)/registry/src/*)
+SHORT_PATHS = $(foreach dir,$(REPO_ROOT) $(CRATES_DIR),"--remap-path-prefix=$(dir)/=",)
+FIRMWARE_CARGO = cargo --config 'target.$(TARGET).rustflags=[$(SHORT_PATHS)]'
+
 # Fails when code landed in the wrong memory
 # (firmware/tools-host/src/bin/check-layout.rs).
 CHECK_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
@@ -72,7 +79,7 @@ image-$(1): build-$(1)
 	@echo "  dfu-util -a 0 -s 0x90040000:leave -D target/image/$(1)/noctum-micro.bin -d ,0483:df11"
 
 build-$(1):
-	cargo build --release -p noctum-micro \
+	$(FIRMWARE_CARGO) build --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))" \
 		--target $(TARGET)
@@ -83,32 +90,32 @@ layout-$(1): build-$(1)
 	$$(CHECK_LAYOUT) $(call screen_flag,$(1)) --calls
 
 check-$(1):
-	cargo check --release -p noctum-micro \
+	$(FIRMWARE_CARGO) check --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))" \
 		--target $(TARGET)
 
 run-$(1): build-$(1)
-	cargo run --release -p noctum-micro \
+	$(FIRMWARE_CARGO) run --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))"
 
 bench-dsp-$(1):
 	NOCTUM_BENCH_CONTROL_DIVISOR="$(BENCH_CONTROL_DIVISOR)" \
-	cargo run --release -p noctum-micro \
+	$(FIRMWARE_CARGO) run --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1))" \
 		--bin bench-dsp
 
 bench-dsp-profile-$(1):
 	NOCTUM_BENCH_CONTROL_DIVISOR="$(BENCH_CONTROL_DIVISOR)" \
-	cargo run --release -p noctum-micro \
+	$(FIRMWARE_CARGO) run --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1)),audio-profiling" \
 		--bin bench-dsp
 
 bench-factory-banks-$(1):
-	cargo run --release -p noctum-micro \
+	$(FIRMWARE_CARGO) run --release -p noctum-micro \
 		--no-default-features \
 		--features "$(FEATURES_$(1)),audio-profiling,bench-factory-banks" \
 		--bin bench-factory-banks

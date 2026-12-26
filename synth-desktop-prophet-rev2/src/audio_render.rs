@@ -176,6 +176,9 @@ impl Renderer {
                 }
                 _ => self.engine.handle_control(message),
             },
+            AudioCommand::OnChannel(channel, message) => {
+                self.engine.handle_channel_control(channel, message);
+            }
         });
 
         if let Some(oversampling) = pending_oversampling {

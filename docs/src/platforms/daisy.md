@@ -263,7 +263,8 @@ It cannot know that a new function should have been marked. Look for that with
 on/off and error handling are expected there. Something that runs for every
 sample is not.
 
-A plain `cargo build` skips the check.
+A plain `cargo build` skips the check. It also keeps full source paths in the
+panic messages, which makes the image several KB larger: use `make` for Micro 6.
 
 ### How full it is
 

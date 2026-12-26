@@ -73,7 +73,7 @@ pub use effects::{
 pub use engine::{
     EngineInitError, LayerPlaybackStatus, MIN_SAMPLE_RATE, SynthEngine, SynthEngineWithMemory,
 };
-pub use global_param::{GLOBAL_PARAMS, GlobalParam};
+pub use global_param::{GLOBAL_PARAMS, GlobalParam, MultiMode};
 pub use layer::{
     ActiveNotes, LayerEngine, MIDI_CC_FILTER_CUTOFF, MIDI_CC_FILTER_RESONANCE, VoicePool,
     midi_filter_cutoff_hz,

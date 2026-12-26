@@ -9,7 +9,10 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, AtomicUsize, Ordering};
 use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-    midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+    midi::{
+        MidiChannel,
+        clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+    },
     sequencer::{BankEdit, PatternBank, PatternPosition},
 };
 use synth_prophet::{
@@ -17,8 +20,9 @@ use synth_prophet::{
     rev2::{
         ChordMemory, ControlMessage, GlobalParam, LayerId, LayerMode, LayerParam,
         LayerPlaybackStatus, LayerTarget, ModDestination, ModMatrixSlot, ModRoute, ModSource,
-        ModulationParam, ParamId, Patch, Program, ProgramPatterns, RecordedKey, ReverbAlgorithm,
-        SequenceUpdate, SourceEngineKind, StoredProgram, TransportCommand, is_layer_setup,
+        ModulationParam, MultiMode, ParamId, Patch, Program, ProgramPatterns, RecordedKey,
+        ReverbAlgorithm, SequenceUpdate, SourceEngineKind, StoredProgram, TransportCommand,
+        is_layer_setup,
     },
 };
 
@@ -256,6 +260,8 @@ impl SynthEngineView {
 #[allow(clippy::large_enum_variant)]
 pub enum AudioCommand {
     Control(ControlMessage),
+    /// A message that came in on a MIDI channel.
+    OnChannel(MidiChannel, ControlMessage),
     /// The audio thread sends the patterns back with
     /// [`SynthEngineFeedback::return_patterns`], as it must not free them.
     Program(Patch, Box<ProgramPatterns>),
@@ -277,9 +283,22 @@ pub struct SynthEngineControl {
     output_muted: Arc<AtomicBool>,
     held_notes: Arc<Mutex<[bool; 128]>>,
     edit_layer: Arc<AtomicU8>,
+    multi_mode: Arc<Mutex<Option<MultiMode>>>,
 }
 
 impl SynthEngineControl {
+    /// Plays each layer from a MIDI channel of its own, or none with `None`.
+    pub fn set_multi_mode(&self, multi_mode: Option<MultiMode>) {
+        *self.multi_mode.lock() = multi_mode;
+        // The engine ends the notes, as their keys may no longer be heard.
+        *self.held_notes.lock() = [false; 128];
+        self.send(GlobalParam::MultiMode(multi_mode));
+    }
+
+    pub fn multi_mode(&self) -> Option<MultiMode> {
+        *self.multi_mode.lock()
+    }
+
     pub fn edit_layer(&self) -> LayerId {
         if self.edit_layer.load(Ordering::Relaxed) == 0 {
             LayerId::A
@@ -505,7 +524,7 @@ impl SynthEngineControl {
 
     /// Starts or stops the sequencers that are audible in the current patch
     /// topology. Dual-layer presets may keep their musical sequence on either
-    /// layer, so Stack and Split transport addresses both layers.
+    /// layer, so Stack, Split and Multi Mode transport addresses both layers.
     pub fn set_patch_sequencers_running(
         &self,
         mode: LayerMode,
@@ -513,10 +532,10 @@ impl SynthEngineControl {
         running: bool,
     ) {
         match mode {
-            LayerMode::Normal => {
+            LayerMode::Normal if self.multi_mode().is_none() => {
                 self.set_sequencer_running(LayerTarget::Explicit(edit_layer.into()), running)
             }
-            LayerMode::Stack | LayerMode::Split => {
+            _ => {
                 for layer in [LayerId::A, LayerId::B] {
                     self.set_sequencer_running(LayerTarget::Explicit(layer.into()), running);
                 }
@@ -650,19 +669,33 @@ impl SynthEngineControl {
     /// Plays a MIDI-originated note on the engine only; MIDI forwarding is what
     /// decides whether the output gets it.
     pub fn midi_note_on(&self, note: u8, velocity: f32) {
-        if note < 128 && velocity > 0.0 {
-            self.held_notes.lock()[usize::from(note)] = true;
-        } else if note < 128 {
-            self.held_notes.lock()[usize::from(note)] = false;
-        }
-        self.send(ControlMessage::NoteOn { note, velocity });
+        let message = ControlMessage::NoteOn { note, velocity };
+        self.track_held_note(&message);
+        self.send(message);
     }
 
     pub fn midi_note_off(&self, note: u8) {
-        if note < 128 {
-            self.held_notes.lock()[usize::from(note)] = false;
+        let message = ControlMessage::NoteOff { note };
+        self.track_held_note(&message);
+        self.send(message);
+    }
+
+    /// Plays what came in on a MIDI channel, on the engine only: notes, wheels,
+    /// pedals and other controllers.
+    pub fn play_on_channel(&self, channel: MidiChannel, message: ControlMessage) {
+        self.track_held_note(&message);
+        self.send_command(AudioCommand::OnChannel(channel, message));
+    }
+
+    fn track_held_note(&self, message: &ControlMessage) {
+        let (note, held) = match *message {
+            ControlMessage::NoteOn { note, velocity } => (note, velocity > 0.0),
+            ControlMessage::NoteOff { note } => (note, false),
+            _ => return,
+        };
+        if let Some(slot) = self.held_notes.lock().get_mut(usize::from(note)) {
+            *slot = held;
         }
-        self.send(ControlMessage::NoteOff { note });
     }
 
     pub fn all_notes_off(&self) {
@@ -693,26 +726,6 @@ impl SynthEngineControl {
             target: LayerTarget::Explicit(self.edit_layer().into()),
             chord,
         });
-    }
-
-    pub fn pitch_bend(&self, value: f32) {
-        self.send(ControlMessage::PitchBend { value });
-    }
-
-    pub fn mod_wheel(&self, value: f32) {
-        self.send(ControlMessage::ModWheel { value });
-    }
-
-    pub fn pressure(&self, value: f32) {
-        self.send(ControlMessage::Pressure { value });
-    }
-
-    pub fn sustain_pedal(&self, pressed: bool) {
-        self.send(ControlMessage::SustainPedal { pressed });
-    }
-
-    pub fn control_change(&self, controller: u8, value: f32) {
-        self.send(ControlMessage::ControlChange { controller, value });
     }
 
     pub fn set_midi_output_port(&self, port_name: Option<&str>) -> bool {
@@ -811,8 +824,15 @@ impl SynthEngineControl {
     }
 
     fn send(&self, message: impl Into<ControlMessage>) {
-        let message = message.into();
-        let reliable = is_layer_setup(&message)
+        self.send_command(AudioCommand::Control(message.into()));
+    }
+
+    fn send_command(&self, command: AudioCommand) {
+        let (AudioCommand::Control(message) | AudioCommand::OnChannel(_, message)) = &command
+        else {
+            return;
+        };
+        let reliable = is_layer_setup(message)
             || matches!(
                 message,
                 ControlMessage::NoteOn { .. }
@@ -823,7 +843,7 @@ impl SynthEngineControl {
                     | ControlMessage::RecordPattern { .. }
                     | ControlMessage::RunSequencer { .. }
             );
-        let mut pending = AudioCommand::Control(message);
+        let mut pending = command;
         loop {
             let result = {
                 let mut sender = self.sender.lock();
@@ -954,6 +974,7 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
             output_muted: Arc::new(AtomicBool::new(false)),
             held_notes: Arc::new(Mutex::new([false; 128])),
             edit_layer,
+            multi_mode: Arc::default(),
         },
         view: SynthEngineView {
             active_voices: active_voices.clone(),

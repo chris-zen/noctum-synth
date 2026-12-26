@@ -5,8 +5,9 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use synth_core::midi::MidiChannel;
 use synth_prophet::rev2::{
-	ControlMessage, GlobalParam, TransportCommand, midi as rev2,
+	ControlMessage, GlobalParam, LayerId, TransportCommand, midi as rev2,
 };
 use wmidi::MidiMessage;
 
@@ -315,9 +316,25 @@ fn drain_midi(
 					pending.drain(..used);
 					continue;
 				}
-				if heard(&msg, midi::selected_channel()) {
-					message_to_controls(msg, decoder, |control| {
-						let _ = tx.try_send(AudioCommand::Control(control));
+				let channel = msg
+					.channel()
+					.map(|channel| MidiChannel::from_index(channel.index()));
+				// Multi Mode says itself which channels play.
+				let multi_mode = midi::multi_mode();
+				let layer = multi_mode
+					.zip(channel)
+					.and_then(|(multi_mode, channel)| multi_mode.layer(channel));
+				let heard = if multi_mode.is_some() {
+					channel.is_none() || layer.is_some()
+				} else {
+					heard(&msg, midi::selected_channel())
+				};
+				if heard {
+					message_to_controls(msg, decoder, layer, |control| {
+						let _ = tx.try_send(match channel {
+							Some(channel) => AudioCommand::OnChannel(channel, control),
+							None => AudioCommand::Control(control),
+						});
 					});
 				}
 				pending.drain(..used);
@@ -341,16 +358,20 @@ fn heard(message: &MidiMessage<'_>, listening: Option<u8>) -> bool {
 	}
 }
 
+/// `layer` is the one that the message's channel plays, if it plays only one.
 fn message_to_controls(
 	message: MidiMessage<'_>,
 	decoder: &mut rev2::ControllerDecoder,
+	layer: Option<LayerId>,
 	mut emit: impl FnMut(ControlMessage),
 ) {
 	if let MidiMessage::ControlChange(channel, controller, value) = message {
 		let controller = u8::from(controller);
 		let value = u8::from(value);
 		if !matches!(controller, 1 | 64 | 120 | 123) {
-			if decoder.control_change(channel.index(), controller, value, |update| match update {
+			if decoder.control_change(channel.index(), controller, value, |update| match layer
+				.map_or(update, |layer| update.for_layer(layer))
+			{
 				rev2::MidiUpdate::Param {
 					target,
 					param,

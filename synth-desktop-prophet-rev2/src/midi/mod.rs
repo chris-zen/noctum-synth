@@ -10,7 +10,10 @@ use wmidi::MidiMessage;
 
 use synth_core::{
     ClockDivision,
-    midi::clock::{MidiClockMode, MidiRealtimeEvent},
+    midi::{
+        MidiChannel,
+        clock::{MidiClockMode, MidiRealtimeEvent},
+    },
     sequencer::{BankEdit, PatternBank},
 };
 use synth_desktop_core::{
@@ -24,9 +27,9 @@ use synth_prophet::{
     program::ProgramData,
     prophet_08::midi as p08,
     rev2::{
-        AmpParam, LayerId, LayerMode, LayerParam, LayerSequence, LayerTarget, ModDestination,
-        ModRoute, ModSource, ModulationParam, ParamId, Patch, Program, ProgramSequences,
-        SequenceUpdate, SequencerType, StoredProgram, midi as rev2,
+        AmpParam, ControlMessage, LayerId, LayerMode, LayerParam, LayerSequence, LayerTarget,
+        ModDestination, ModRoute, ModSource, ModulationParam, ParamId, Patch, Program,
+        ProgramSequences, SequenceUpdate, SequencerType, StoredProgram, midi as rev2,
         sequencer::convert::{pattern_of, replace_sequence, rev2_sequence, write_pattern},
     },
 };
@@ -555,9 +558,23 @@ fn handle_message(
         return;
     }
 
-    if flags.control() && flags.accepts_channel(message) {
+    if !flags.control() {
+        return;
+    }
+    // Multi Mode says itself which channels play, on every input.
+    let heard = match control.multi_mode() {
+        Some(_) => layer_of(message, control).is_some(),
+        None => flags.accepts_channel(message),
+    };
+    if heard {
         handle_midi_control(message, control, decoder);
     }
+}
+
+/// The layer that a channel message is for in Multi Mode.
+fn layer_of(message: &[u8], control: &SynthEngineControl) -> Option<LayerId> {
+    let channel = MidiChannel::from_index(*message.first()?);
+    control.multi_mode()?.layer(channel)
 }
 
 /// Changes `bank` with `change` and returns the edits that do the same.
@@ -878,36 +895,59 @@ fn handle_midi_control(
         }
     };
 
+    let Some(channel) = msg.channel() else {
+        return;
+    };
+    let layer = layer_of(message, control);
+    let play = |played| control.play_on_channel(MidiChannel::from_index(channel.index()), played);
+
     match msg {
         MidiMessage::NoteOn(_, note, velocity) => {
             let note = u8::from(note);
             let velocity = u8::from(velocity);
-            if velocity > 0 {
-                control.midi_note_on(note, velocity as f32 / 127.0);
+            play(if velocity > 0 {
+                ControlMessage::NoteOn {
+                    note,
+                    velocity: velocity as f32 / 127.0,
+                }
             } else {
-                control.midi_note_off(note);
-            }
+                ControlMessage::NoteOff { note }
+            });
         }
-        MidiMessage::NoteOff(_, note, _) => control.midi_note_off(u8::from(note)),
-        MidiMessage::PitchBendChange(_, bend) => {
-            let value = u16::from(bend) as f32 / 16_383.0 * 2.0 - 1.0;
-            control.pitch_bend(value);
-        }
+        MidiMessage::NoteOff(_, note, _) => play(ControlMessage::NoteOff {
+            note: u8::from(note),
+        }),
+        MidiMessage::PitchBendChange(_, bend) => play(ControlMessage::PitchBend {
+            value: u16::from(bend) as f32 / 16_383.0 * 2.0 - 1.0,
+        }),
         MidiMessage::PolyphonicKeyPressure(_, _, pressure)
-        | MidiMessage::ChannelPressure(_, pressure) => {
-            control.pressure(u8::from(pressure) as f32 / 127.0);
-        }
+        | MidiMessage::ChannelPressure(_, pressure) => play(ControlMessage::Pressure {
+            value: u8::from(pressure) as f32 / 127.0,
+        }),
         MidiMessage::ControlChange(channel, controller, value) => {
             let controller = u8::from(controller);
             let value = u8::from(value);
             match controller {
-                1 => control.mod_wheel(value as f32 / 127.0),
-                64 => control.sustain_pedal(value >= 64),
+                1 => play(ControlMessage::ModWheel {
+                    value: value as f32 / 127.0,
+                }),
+                64 => play(ControlMessage::SustainPedal {
+                    pressed: value >= 64,
+                }),
+                // The other layer plays on.
+                120 | 123 if layer.is_some() => play(ControlMessage::AllNotesOff),
                 120 | 123 => control.all_notes_off(),
                 _ if decoder.control_change(channel.index(), controller, value, |update| {
+                    let update = match layer {
+                        Some(layer) => update.for_layer(layer),
+                        None => update,
+                    };
                     dispatch_inbound_update(control, update);
                 }) => {}
-                _ => control.control_change(controller, value as f32 / 127.0),
+                _ => play(ControlMessage::ControlChange {
+                    controller,
+                    value: value as f32 / 127.0,
+                }),
             }
         }
         _ => {}
@@ -980,8 +1020,8 @@ mod tests {
     use super::*;
     use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
     use synth_prophet::rev2::{
-        ControlMessage, EnvId, EnvParam, FilterParam, GatedDestination, GatedStep, GlobalParam,
-        LayerIndex, PolyLaneStep, PolyNote, PolyVelocity,
+        EnvId, EnvParam, FilterParam, GatedDestination, GatedStep, GlobalParam, LayerIndex,
+        MultiMode, PolyLaneStep, PolyNote, PolyVelocity,
     };
 
     fn handle_midi(
@@ -1323,11 +1363,17 @@ mod tests {
 
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::NoteOff { note: 64 }))
+            Ok(AudioCommand::OnChannel(
+                _,
+                ControlMessage::NoteOff { note: 64 }
+            ))
         ));
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::NoteOff { note: 62 }))
+            Ok(AudioCommand::OnChannel(
+                _,
+                ControlMessage::NoteOff { note: 62 }
+            ))
         ));
         assert_eq!(output.lock().recent_messages.len(), 2);
     }
@@ -1763,8 +1809,54 @@ mod tests {
         );
         assert!(matches!(
             audio.control.0.pop(),
-            Ok(AudioCommand::Control(ControlMessage::NoteOn {
-                note: 60,
+            Ok(AudioCommand::OnChannel(
+                _,
+                ControlMessage::NoteOn { note: 60, .. }
+            ))
+        ));
+    }
+
+    #[test]
+    fn multi_mode_gives_each_channel_its_layer_on_every_input() {
+        let (mut audio, bridge) = create_synth_engine_bridge(16);
+        let mut decoder = rev2::ControllerDecoder::default();
+        // The input's own channel does not count.
+        let mut entry = MidiInputEntry::new("test input");
+        entry.channel = Some(0);
+        let flags = MidiInputFlags::from_entry(&entry, false);
+        let base = MidiChannel::from_index(3);
+        bridge.control.set_multi_mode(Some(MultiMode::new(base)));
+        assert!(audio.control.0.pop().is_ok(), "the engine is told");
+
+        let mut receive = |message: &[u8]| {
+            handle_message(
+                flags.as_ref(),
+                0,
+                message,
+                "test input",
+                &bridge.control,
+                &mut decoder,
+                &MidiOutputHandle::default(),
+                &shared_clock_mode(MidiClockMode::Off),
+            );
+            audio.control.0.pop().ok()
+        };
+        for channel in [base, base.next()] {
+            for message in [[0x90, 60, 100], [0xb0, 64, 127], [0xb0, 123, 0]] {
+                let bytes = [message[0] | channel.index(), message[1], message[2]];
+                assert!(matches!(
+                    receive(&bytes),
+                    Some(AudioCommand::OnChannel(from, _)) if from == channel
+                ));
+            }
+        }
+        assert!(receive(&[0x90, 60, 100]).is_none());
+
+        // Cutoff, which sets a parameter of the layer that is not edited.
+        assert!(matches!(
+            receive(&[0xb0 | base.next().index(), 102, 64]),
+            Some(AudioCommand::Control(ControlMessage::SetParam {
+                target: LayerTarget::Explicit(LayerIndex(1)),
                 ..
             }))
         ));

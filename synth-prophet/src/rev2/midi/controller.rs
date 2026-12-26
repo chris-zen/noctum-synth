@@ -48,6 +48,31 @@ pub enum MidiUpdate {
     },
 }
 
+impl MidiUpdate {
+    /// The same change, for `layer` if it was for the one being edited. One that
+    /// names its layer keeps it.
+    #[must_use]
+    pub fn for_layer(mut self, layer: LayerId) -> Self {
+        match &mut self {
+            Self::Param { target, .. }
+            | Self::Modulation { target, .. }
+            | Self::Sequence { target, .. }
+            | Self::SequencerRunning { target, .. }
+            | Self::SequencerRecording { target, .. } => {
+                if *target == LayerTarget::Edit {
+                    *target = LayerTarget::Explicit(layer.into());
+                }
+            }
+            Self::MasterVolume(_)
+            | Self::MidiClockMode(_)
+            | Self::LayerMode(_)
+            | Self::SplitPoint(_)
+            | Self::EditLayer(_) => {}
+        }
+        self
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct NrpnChannelState {
     number_msb: Option<u8>,

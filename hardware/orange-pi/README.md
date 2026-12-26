@@ -425,9 +425,12 @@ everything that waits. The MIDI channel applies as you turn. The buttons of the
 System tab and the Wi-Fi disconnect button open a dialog on the first push: push the second encoder to confirm, anything else cancels.
 A small square marks the choice in use.
 
+**Multi Mode**, on the MIDI tab, plays layer A from the chosen MIDI channel and
+layer B from the next one. With no channel chosen (Omni), they are 1 and 2.
+
 What you choose is kept in `/data/config/noctum-settings` (`NOCTUM_SETTINGS`
 names another file), one `key=value` line each: `audio_output=onboard|usb`,
-`midi_port=<card id>`, `midi_channel=0..15`. The file wins over
+`midi_port=<card id>`, `midi_channel=0..15`, `multi_mode=on|off`. The file wins over
 `NOCTUM_AUDIO_OUTPUT` and `/etc/noctum-env`; `NOCTUM_MIDI_DEVICE` (a fixed
 device path) wins over the stored port. Delete the file to go back to the
 image's defaults. The MIDI choices apply even when the panel does not start.

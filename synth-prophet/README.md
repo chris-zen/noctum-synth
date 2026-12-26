@@ -30,7 +30,7 @@ instrument would be another crate next to this one (see
 | [`control.rs`](src/rev2/control.rs) | The Rev2's enums to and from the numbers of the shared `ControlMessage` |
 | [`global_param.rs`](src/rev2/global_param.rs) | `GlobalParam`: layer mode, split point, volume, filter model and other parameters of the whole instrument, described by `GLOBAL_PARAMS` |
 | [`engine.rs`](src/rev2/engine.rs) | `SynthEngine`: top-level render loop and master volume |
-| [`engine/layer_setup.rs`](src/rev2/engine/layer_setup.rs) | Normal, Stack and Split as the layers' zones: keys and voices |
+| [`engine/layer_setup.rs`](src/rev2/engine/layer_setup.rs) | Normal, Stack, Split and Multi Mode as the layers' zones: keys, MIDI channels and voices |
 | [`patterns.rs`](src/rev2/patterns.rs) | `ProgramPatterns`: the patterns of both layers, in memory of the host |
 | [`layer/pattern.rs`](src/rev2/layer/pattern.rs) | The layer's patterns (`synth_core::sequencer`): their notes, keys, edits and switches, and what their parameter rows move |
 | [`layer/sequencers.rs`](src/rev2/layer/sequencers.rs) | The layer's pattern and arpeggiator one frame at a time: their events, planned without the voices, then applied to them (both renders) |
