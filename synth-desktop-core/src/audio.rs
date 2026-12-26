@@ -360,14 +360,10 @@ fn run_audio_thread<O, S, R, Rebind, Build>(
                                         session = Some(recovered);
                                     }
                                     Err(recover_err) => {
-                                        *applied.write() = AppliedAudioConfig {
-                                            applying: false,
-                                            error: Some(format!(
-                                                "{err}; recovery failed: {recover_err}"
-                                            )),
-                                            generation,
-                                            ..applied.read().clone()
-                                        };
+                                        report_failure(
+                                            &applied,
+                                            format!("{err}; recovery failed: {recover_err}"),
+                                        );
                                     }
                                 }
                             }
@@ -395,12 +391,10 @@ fn run_audio_thread<O, S, R, Rebind, Build>(
                                 session = Some(recovered);
                             }
                             Err(recover_err) => {
-                                *applied.write() = AppliedAudioConfig {
-                                    applying: false,
-                                    error: Some(format!("{err}; recovery failed: {recover_err}")),
-                                    generation,
-                                    ..applied.read().clone()
-                                };
+                                report_failure(
+                                    &applied,
+                                    format!("{err}; recovery failed: {recover_err}"),
+                                );
                             }
                         }
                     }
@@ -477,14 +471,12 @@ fn run_audio_thread<O, S, R, Rebind, Build>(
                                                     break;
                                                 }
                                                 Err(recover_err) => {
-                                                    *applied.write() = AppliedAudioConfig {
-                                                        applying: false,
-                                                        error: Some(format!(
+                                                    report_failure(
+                                                        &applied,
+                                                        format!(
                                                             "{err}; recovery failed: {recover_err}"
-                                                        )),
-                                                        generation,
-                                                        ..applied.read().clone()
-                                                    };
+                                                        ),
+                                                    );
                                                     break;
                                                 }
                                             }
@@ -514,14 +506,10 @@ fn run_audio_thread<O, S, R, Rebind, Build>(
                                             break;
                                         }
                                         Err(recover_err) => {
-                                            *applied.write() = AppliedAudioConfig {
-                                                applying: false,
-                                                error: Some(format!(
-                                                    "{err}; recovery failed: {recover_err}"
-                                                )),
-                                                generation,
-                                                ..applied.read().clone()
-                                            };
+                                            report_failure(
+                                                &applied,
+                                                format!("{err}; recovery failed: {recover_err}"),
+                                            );
                                             break;
                                         }
                                     }
@@ -562,6 +550,14 @@ fn run_audio_thread<O, S, R, Rebind, Build>(
         }
     }
 }
+/// Records why there is no audio, keeping what else is known of the last session.
+fn report_failure(applied: &RwLock<AppliedAudioConfig>, error: String) {
+    // One guard: reading inside an assignment to `write()` would deadlock.
+    let mut applied = applied.write();
+    applied.applying = false;
+    applied.error = Some(error);
+}
+
 struct SessionInfo {
     sample_rate: u32,
     sample_rate_setting: Option<u32>,
