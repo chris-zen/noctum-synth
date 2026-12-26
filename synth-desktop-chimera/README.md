@@ -11,7 +11,7 @@ cargo run --release -p synth-desktop-chimera
 It takes `[--config <dir>] [midi-port] [audio-output]`, as the
 Rev2 app does, less its audio input, which Chimera never opens. The audio device is the one in `desktop.json`, shared with the
 other apps; the rest is in `chimera/config.json`, including the sound as last
-left. There are no patches to save or load yet.
+left.
 
 ## Panel
 
@@ -26,6 +26,39 @@ use. Double-click a knob to reset it, or type into its value.
 **Scope** opens the oscilloscope and spectrum analyser. **Audio and MIDI**
 chooses the output device, the sample rate and the MIDI inputs. Until that
 choice is changed, the app listens to every MIDI input port there is at start.
+
+## Patches
+
+**Save** writes over the loaded patch, or asks for a name if there is none, and
+**Save as…** always asks. A `*` after the name marks unsaved changes.
+**Patches** (Cmd+O) opens the browser: clicking a patch, or stepping with the
+arrows, plays it at once. Enter keeps it; Esc goes back to the sound from before.
+Folders, search, rename, duplicate and trash work as in the Rev2 app.
+
+A patch is a JSON file with the extension `.chimera` under `chimera/patches/`.
+A field that a file does not have gets its default.
+
+## MCP server
+
+**MCP** shows the server's settings; it is off until enabled. It listens on port
+7412, so the Rev2 app's server (7411) can run at the same time.
+
+```bash
+claude mcp add --transport http noctum-chimera http://127.0.0.1:7412/mcp
+```
+
+| Tool | Does |
+| --- | --- |
+| `describe_synth` | What the synth is and every parameter |
+| `get_patch`, `set_params` | Read and change the live sound |
+| `list_patches`, `load_patch`, `save_patch` | The patch library |
+| `play_note` | Plays on the live synth |
+| `render_preview` | Renders offline and measures, with a spectrogram; `save_wav` keeps the audio in `chimera/captures/` |
+
+`save_patch` replaces only patches saved through these tools since the app
+started, unless **Allow the AI to overwrite patches** is ticked and the call asks
+to. To open the server to the network, or require a token, set `allow_lan` and
+`auth_token` under `mcp` in `chimera/config.json`.
 
 ## MIDI
 
@@ -54,4 +87,6 @@ change the octave, and `C` and `V` the velocity.
 | [`audio_render.rs`](src/audio_render.rs) | The render closure; it allocates nothing, which a test checks |
 | [`engine.rs`](src/engine.rs) | Queues between the UI, MIDI and audio threads |
 | [`midi.rs`](src/midi.rs) | Notes, the CC map and learning |
+| [`patches.rs`](src/patches.rs) | The patch files, on the shared library |
+| [`mcp/`](src/mcp) | The server's tools, what they do to the app, and offline renders |
 | [`ui/`](src/ui) | The window, the playing panel and the settings |

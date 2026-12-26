@@ -6,17 +6,19 @@ use synth_chimera::PatchFile;
 use synth_desktop_core::{
     analysis::real_time::RealTimeViewConfig,
     config::{ConfigError, SettingsFile, instrument_dir},
+    library::ui::BrowserSettings,
+    mcp::McpSettings,
     midi::MidiInputEntry,
     viewport::WindowGeometry,
 };
 
-use crate::midi::CcMap;
+use crate::{mcp, midi::CcMap};
 
 /// Folder under the config root that holds everything of this app.
-const INSTRUMENT: &str = "chimera";
+pub const INSTRUMENT: &str = "chimera";
 const CONFIG_FILE: &str = "config.json";
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChimeraConfig {
     /// The MIDI inputs chosen; `None` until the choice is first changed, which
@@ -26,12 +28,35 @@ pub struct ChimeraConfig {
     /// The sound and volume as last left.
     pub patch: Option<PatchFile>,
     pub master_volume: Option<f32>,
+    /// The patch the sound last left came from.
+    pub loaded_patch: Option<String>,
+    pub browser: BrowserSettings,
+    pub mcp: McpSettings,
     pub main_viewport: Option<WindowGeometry>,
     pub scope_open: bool,
     pub scope_viewport: Option<WindowGeometry>,
     pub scope: RealTimeViewConfig,
     /// Whether the computer keyboard plays notes.
     pub computer_keyboard: bool,
+}
+
+impl Default for ChimeraConfig {
+    fn default() -> Self {
+        Self {
+            midi_inputs: None,
+            cc_map: CcMap::default(),
+            patch: None,
+            master_volume: None,
+            loaded_patch: None,
+            browser: BrowserSettings::default(),
+            mcp: mcp::default_settings(),
+            main_viewport: None,
+            scope_open: false,
+            scope_viewport: None,
+            scope: RealTimeViewConfig::default(),
+            computer_keyboard: false,
+        }
+    }
 }
 
 pub type Config = SettingsFile<ChimeraConfig>;

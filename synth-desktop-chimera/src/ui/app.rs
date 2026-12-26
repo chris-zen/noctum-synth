@@ -1,6 +1,8 @@
 //! The application window.
 
 use std::{
+    collections::BTreeSet,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -15,7 +17,7 @@ use synth_desktop_core::{
         vu_meter::{self, VU_WIDTH, VuMeterState},
     },
     computer_keyboard::{ComputerKeyboard, KeyboardNote},
-    config::{DesktopSettings, SettingsFile},
+    config::{DesktopSettings, SettingsFile, instrument_dir},
     midi::{MidiInputEntry, MidiInputPorts, list_input_ports},
     note_name::NoteNaming,
     viewport::{DeferredViewport, RootViewport},
@@ -24,11 +26,17 @@ use synth_desktop_core::{
 
 use crate::{
     audio_render::{AudioManager, audio_config},
-    config::Config,
+    config::{Config, INSTRUMENT},
     engine::EngineBridge,
+    mcp::{
+        McpServerManager,
+        dispatch::{McpContext, dispatch},
+    },
     midi::{MidiState, UiUpdate},
+    patches::Patches,
     ui::{
-        panel,
+        browser::{Live, PatchBrowser},
+        mcp_settings, panel,
         settings::{self, Devices},
     },
 };
@@ -36,6 +44,8 @@ use crate::{
 const SAVE_INTERVAL: Duration = Duration::from_secs(30);
 const REPAINT_INTERVAL: Duration = Duration::from_millis(16);
 const DEFAULT_VOLUME: f32 = 1.0;
+/// The height the window is given so that the browser fits under the panel.
+const BROWSING_HEIGHT: f32 = 700.0;
 
 pub struct App {
     bridge: EngineBridge,
@@ -59,6 +69,12 @@ pub struct App {
     config: Config,
     desktop: SettingsFile<DesktopSettings>,
     last_save: Instant,
+    patches: Patches,
+    browser: PatchBrowser,
+    mcp: McpServerManager,
+    mcp_shown: bool,
+    /// Patches saved through MCP since the app started.
+    mcp_created: BTreeSet<String>,
 }
 
 impl App {
@@ -92,7 +108,23 @@ impl App {
         let mut scope = RealTimeState::default();
         config.scope.apply_to(&mut scope);
 
+        // Without a config folder the library is beside the app.
+        let dir = instrument_dir(INSTRUMENT);
+        let mut patches = Patches::open(dir.as_deref().unwrap_or(Path::new("")));
+        if let Some(name) = &config.loaded_patch {
+            patches.reopen(name);
+        }
+        let mut mcp = McpServerManager::new();
+        if config.mcp.enabled {
+            mcp.apply(&config.mcp, &cc.egui_ctx);
+        }
+
         let mut app = Self {
+            patches,
+            browser: PatchBrowser::new(config.browser.clone()),
+            mcp,
+            mcp_shown: false,
+            mcp_created: BTreeSet::new(),
             patch: config
                 .patch
                 .clone()
@@ -168,6 +200,8 @@ impl App {
         self.config.patch = Some(PatchFile::from(&self.patch));
         self.config.master_volume = Some(self.master_volume);
         self.config.cc_map = self.midi.map();
+        self.config.loaded_patch = self.patches.loaded().map(ToString::to_string);
+        self.config.browser = self.browser.settings().clone();
         self.config.computer_keyboard = self.keyboard.enabled;
         self.config.main_viewport = self.main_viewport.geometry();
         self.config.scope_open = self.scope_viewport.open;
@@ -176,6 +210,67 @@ impl App {
         self.config.save();
         self.desktop.save();
         self.last_save = Instant::now();
+    }
+
+    /// The sound, the library and the engine, for what changes all three.
+    fn live(&mut self) -> (&mut PatchBrowser, Live<'_>) {
+        (
+            &mut self.browser,
+            Live {
+                patch: &mut self.patch,
+                patches: &mut self.patches,
+                control: &self.bridge.control,
+            },
+        )
+    }
+
+    fn handle_mcp_requests(&mut self) {
+        for request in self.mcp.take_requests() {
+            let mut ctx = McpContext {
+                patch: &mut self.patch,
+                patches: &mut self.patches,
+                control: &self.bridge.control,
+                sample_rate: self.sample_rate as u32,
+                allow_overwrite: self.config.mcp.allow_overwrite_patches,
+                created: &mut self.mcp_created,
+            };
+            // A client that gave up no longer listens.
+            let _ = request.reply.send(dispatch(&mut ctx, request.op));
+        }
+    }
+
+    fn patch_bar(&mut self, ui: &mut egui::Ui) {
+        let name = match self.patches.loaded() {
+            Some(path) if self.patches.is_modified(&self.patch) => format!("{path} *"),
+            Some(path) => path.to_string(),
+            None => "Unsaved sound".to_owned(),
+        };
+        ui.horizontal(|ui| {
+            let mut open = self.browser.is_open();
+            let clicked = ui
+                .toggle_value(&mut open, "Patches")
+                .on_hover_text("Cmd+O")
+                .changed();
+            let save = ui.button("Save").clicked();
+            let save_as = ui.button("Save as…").clicked();
+            ui.strong(name);
+            if let Some(error) = &self.browser.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            let (browser, mut live) = self.live();
+            if clicked {
+                browser.toggle(&mut live);
+                if browser.is_open() {
+                    make_room(ui.ctx());
+                }
+            }
+            if save {
+                browser.save(&mut live);
+            }
+            if save_as {
+                browser.open_save_as(live.patches);
+            }
+        });
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
@@ -209,6 +304,7 @@ impl App {
             }
             ui.separator();
             ui.toggle_value(&mut self.scope_viewport.open, "Scope");
+            ui.toggle_value(&mut self.mcp_shown, "MCP");
             let mut shown = self.devices.is_some();
             if ui.toggle_value(&mut shown, "Audio and MIDI").changed() {
                 self.devices = shown.then(Devices::list);
@@ -246,8 +342,11 @@ impl eframe::App for App {
         self.save();
     }
 
-    fn raw_input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         let typing = input.viewport_id == egui::ViewportId::ROOT && self.text_field_focused;
+        if input.viewport_id == egui::ViewportId::ROOT {
+            self.browser.take_keys(ctx, input, self.text_field_focused);
+        }
         for note in self.keyboard.handle(input, typing) {
             match note {
                 KeyboardNote::On { note, velocity } => self.bridge.control.note_on(note, velocity),
@@ -268,6 +367,9 @@ impl eframe::App for App {
                 UiUpdate::Learnt => self.save(),
             }
         }
+
+        self.handle_mcp_requests();
+        self.browser.tick(&self.bridge.control);
 
         let mut blocks = std::collections::VecDeque::new();
         self.bridge.drain_audio_blocks(|block| {
@@ -300,15 +402,36 @@ impl eframe::App for App {
                 )),
             };
         });
+        let (browser, mut live) = self.live();
+        if browser.apply_shortcut(&mut live) {
+            make_room(ui.ctx());
+        }
+        browser.show_panel(ui, &mut live);
         egui::Panel::right("meters")
             .exact_size(VU_WIDTH)
             .show_inside(ui, |ui| vu_meter::draw_vu_meter(ui, &mut self.vu));
         egui::CentralPanel::default().show_inside(ui, |ui| {
+            self.patch_bar(ui);
             self.top_bar(ui);
             self.settings(ui);
+            if self.mcp_shown && mcp_settings::show(ui, &mut self.config.mcp, &mut self.mcp) {
+                self.save();
+            }
             ui.separator();
             panel::show(ui, &mut self.patch, &self.bridge.control, &self.midi);
         });
+        let (browser, mut live) = self.live();
+        browser.show_dialogs(ui.ctx(), &mut live);
         self.text_field_focused = ui.ctx().text_edit_focused();
+    }
+}
+
+fn make_room(ctx: &egui::Context) {
+    let size = ctx.content_rect().size();
+    if size.y < BROWSING_HEIGHT {
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(
+            size.x,
+            BROWSING_HEIGHT,
+        )));
     }
 }

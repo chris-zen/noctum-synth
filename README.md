@@ -72,6 +72,8 @@ claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
 ```
 
 See [AI Sound Design (MCP)](docs/src/apps/mcp.md) for the tools and options.
+Chimera has a smaller server of its own, on another port: see
+[`synth-desktop-chimera`](synth-desktop-chimera/README.md#mcp-server).
 
 ## Documentation
 

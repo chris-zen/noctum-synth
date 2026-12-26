@@ -6,7 +6,9 @@
 mod audio_render;
 mod config;
 mod engine;
+mod mcp;
 mod midi;
+mod patches;
 mod ui;
 
 use synth_desktop_core::{cli::Args, config::DesktopSettings, viewport::main_viewport_builder};
@@ -18,7 +20,7 @@ use crate::{
 };
 
 const APP_TITLE: &str = "Noctum Chimera";
-const DEFAULT_WINDOW_SIZE: [f32; 2] = [900.0, 460.0];
+const DEFAULT_WINDOW_SIZE: [f32; 2] = [900.0, 700.0];
 
 fn main() -> eframe::Result {
     let Args {

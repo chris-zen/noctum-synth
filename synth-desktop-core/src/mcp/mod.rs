@@ -5,6 +5,7 @@
 //! token. The tools themselves belong to the instrument app.
 
 pub mod analysis;
+pub mod captures;
 pub mod notes;
 pub mod profile;
 pub mod references;

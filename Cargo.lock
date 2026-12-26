@@ -4290,12 +4290,16 @@ dependencies = [
  "eframe",
  "egui",
  "parking_lot",
+ "rmcp",
  "rtrb",
+ "schemars",
  "serde",
  "serde_json",
  "synth-chimera",
  "synth-core",
  "synth-desktop-core",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

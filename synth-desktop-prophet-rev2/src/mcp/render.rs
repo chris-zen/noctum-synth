@@ -13,7 +13,7 @@ use synth_prophet::rev2::{
     SynthEngineWithMemory, TransportCommand,
 };
 
-use synth_desktop_core::mcp::analysis::Rendered;
+use synth_desktop_core::mcp::{analysis::Rendered, captures};
 
 use crate::{config::app_dir, mcp::bridge::RenderSnapshot};
 
@@ -23,8 +23,6 @@ const BLOCK_FRAMES: usize = 48;
 const EFFECT_SECONDS_PER_LAYER: usize = 6;
 /// The engine needs a deep stack; tokio workers do not have one.
 const RENDER_STACK_BYTES: usize = 32 * 1024 * 1024;
-/// WAV captures kept on disk; older ones are deleted.
-const KEPT_CAPTURES: usize = 20;
 
 type RenderEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
 
@@ -141,50 +139,7 @@ pub fn save_wav(rendered: &Rendered, label: &str) -> Result<PathBuf, String> {
     let dir = app_dir()
         .map(|dir| dir.join("captures"))
         .ok_or("No configuration folder for captures")?;
-    std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_millis())
-        .unwrap_or_default();
-    let path = dir.join(format!(
-        "{stamp}-{}.wav",
-        crate::patch_store::patch_filename(label)
-    ));
-    let spec = hound::WavSpec {
-        channels: 2,
-        sample_rate: rendered.sample_rate,
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    };
-    let mut writer = hound::WavWriter::create(&path, spec).map_err(|error| error.to_string())?;
-    for (left, right) in rendered.left.iter().zip(&rendered.right) {
-        writer
-            .write_sample(*left)
-            .map_err(|error| error.to_string())?;
-        writer
-            .write_sample(*right)
-            .map_err(|error| error.to_string())?;
-    }
-    writer.finalize().map_err(|error| error.to_string())?;
-    prune_captures(&dir);
-    Ok(path)
-}
-
-fn prune_captures(dir: &std::path::Path) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    let mut wavs: Vec<PathBuf> = entries
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|extension| extension == "wav"))
-        .collect();
-    // Names start with a millisecond timestamp, so they sort oldest first.
-    wavs.sort();
-    let excess = wavs.len().saturating_sub(KEPT_CAPTURES);
-    for path in &wavs[..excess] {
-        let _ = std::fs::remove_file(path);
-    }
+    captures::save_wav(rendered, &dir, &crate::patch_store::patch_filename(label))
 }
 
 #[derive(Debug, Clone, Copy)]

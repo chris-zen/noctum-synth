@@ -1,0 +1,474 @@
+//! The MCP tools, served over the shared transport.
+
+use std::{io, time::Duration};
+
+use rmcp::{
+    ErrorData, ServerHandler,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    tool, tool_handler, tool_router,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use synth_chimera::{ParamId, Patch};
+use synth_core::param::ParamKind;
+use synth_desktop_core::{
+    config::instrument_dir,
+    mcp::{
+        McpSettings, RunningServer,
+        analysis::{analyse, base64, spectrogram_png},
+        captures,
+        notes::{note_name, parse_note},
+    },
+};
+
+use crate::{
+    config::INSTRUMENT,
+    mcp::{
+        McpBridge, SERVER_NAME,
+        dispatch::{McpOp, McpReply, param_json, parse_key},
+        render::{RenderNote, render},
+    },
+};
+
+/// Longest note `play_note` holds.
+const MAX_NOTE_MS: u64 = 10_000;
+const DEFAULT_NOTE_MS: u64 = 800;
+/// Most notes one call plays or renders.
+const MAX_NOTES: usize = 64;
+/// Silence added after the last note so that its ring is heard.
+const RENDER_TAIL_S: f32 = 1.5;
+const DEFAULT_RENDER_NOTE: u8 = 48;
+const DEFAULT_RENDER_NOTE_S: f32 = 1.0;
+const DEFAULT_VELOCITY: u8 = 100;
+
+const INSTRUCTIONS: &str = "\
+Noctum Chimera is a mono synth running live on the user's computer: an exciter (saw or noise) \
+drives a body (string, modal or none). These tools change the sound the user hears. Only \
+save_patch writes to disk.
+
+Workflow: describe_synth once, then set_params, check with render_preview, play_note so the user \
+hears it, and save_patch when they are happy.
+
+Notes are MIDI numbers or names with C3 = middle C = MIDI 60.";
+
+const GUIDE: &str = "\
+Signal flow: exciter, then body, then output. The synth is mono: the last key sounds. There is \
+no modulation, pitch bend, glide or effect yet.
+Each module has an engine, three macros from 0 to 1 and a level. What a macro does depends on \
+the engine; see each description.
+exciter_contour near 0 is a pluck or a strike; near 1 it sustains while the key is held, like \
+bow or breath.
+body_engine Dry passes the exciter through, which shows what the exciter alone does.
+render_preview renders offline at full volume (the app's volume knob does not apply) and does \
+not sound through the speakers.";
+
+/// Binds the port now (so errors reach the settings) and serves the tools on a
+/// background thread.
+pub fn start(settings: &McpSettings, bridge: McpBridge) -> io::Result<RunningServer> {
+    synth_desktop_core::mcp::start(
+        settings,
+        ChimeraTools::new(bridge, settings.render_limit_seconds()),
+    )
+}
+
+#[derive(Clone)]
+pub struct ChimeraTools {
+    bridge: McpBridge,
+    max_render_seconds: f32,
+    tool_router: ToolRouter<Self>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ParamValue {
+    Number(f64),
+    /// The name of an engine.
+    Name(String),
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Note {
+    Number(u8),
+    Name(String),
+}
+
+impl Note {
+    fn midi(&self) -> Result<u8, String> {
+        match self {
+            Self::Number(number) => parse_note(&json!(number)),
+            Self::Name(name) => parse_note(&json!(name)),
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SetParamsArgs {
+    /// Parameter key to value, e.g. {"body_engine": "Modal", "body_damping": 0.3}.
+    pub params: std::collections::BTreeMap<String, ParamValue>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct ListPatchesArgs {
+    /// Only patches whose path contains this.
+    #[serde(default)]
+    pub filter: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct LoadPatchArgs {
+    /// Path such as "Bass/Thud", or a name only one patch has.
+    pub name: String,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct SavePatchArgs {
+    /// "Folder/Name" or "Name"; omit to save over the loaded patch.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Needed to replace a patch that was not saved through these tools.
+    #[serde(default)]
+    pub overwrite: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PlayNoteArgs {
+    /// Notes started together; as the synth is mono, the last one sounds.
+    pub notes: Vec<Note>,
+    /// 1-127.
+    #[serde(default)]
+    pub velocity: Option<u8>,
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+pub struct TimedNote {
+    pub note: Note,
+    /// 1-127.
+    #[serde(default)]
+    pub velocity: Option<u8>,
+    #[serde(default)]
+    pub start_s: f32,
+    #[serde(default)]
+    pub length_s: Option<f32>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+pub struct RenderPreviewArgs {
+    /// A saved patch to render; omit for the live sound.
+    #[serde(default)]
+    pub patch: Option<String>,
+    /// Notes to play; omit for one second of C2.
+    #[serde(default)]
+    pub notes: Vec<TimedNote>,
+    /// Omit to end 1.5 s after the last note.
+    #[serde(default)]
+    pub duration_s: Option<f32>,
+    /// Attach a spectrogram image (default true).
+    #[serde(default)]
+    pub spectrogram: Option<bool>,
+    /// Also keep the audio as a WAV file and report its path.
+    #[serde(default)]
+    pub save_wav: bool,
+}
+
+#[tool_router]
+impl ChimeraTools {
+    fn new(bridge: McpBridge, max_render_seconds: f32) -> Self {
+        Self {
+            bridge,
+            max_render_seconds,
+            tool_router: Self::tool_router(),
+        }
+    }
+
+    #[tool(
+        description = "Call once first: what the synth is and every parameter with its range, \
+                       choices, default and meaning."
+    )]
+    async fn describe_synth(&self) -> Result<CallToolResult, ErrorData> {
+        Ok(json_result(&describe()))
+    }
+
+    #[tool(description = "The live sound: its patch name and every parameter.")]
+    async fn get_patch(&self) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::GetPatch).await
+    }
+
+    #[tool(
+        description = "Sets parameters of the live sound, all or none of them. Engines are set \
+                       by name; values outside a range are clamped."
+    )]
+    async fn set_params(
+        &self,
+        Parameters(args): Parameters<SetParamsArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        match parse_params(&args) {
+            Ok(values) => self.run(McpOp::SetParams(values)).await,
+            Err(error) => Ok(error_result(error)),
+        }
+    }
+
+    #[tool(description = "The saved patches.")]
+    async fn list_patches(
+        &self,
+        Parameters(args): Parameters<ListPatchesArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::ListPatches {
+            filter: args.filter,
+        })
+        .await
+    }
+
+    #[tool(description = "Makes a saved patch the live sound, replacing unsaved changes.")]
+    async fn load_patch(
+        &self,
+        Parameters(args): Parameters<LoadPatchArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::LoadPatch { name: args.name }).await
+    }
+
+    #[tool(description = "Saves the live sound as a patch. Save only when the user wants it.")]
+    async fn save_patch(
+        &self,
+        Parameters(args): Parameters<SavePatchArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        self.run(McpOp::SavePatch {
+            name: args.name,
+            overwrite: args.overwrite,
+        })
+        .await
+    }
+
+    #[tool(description = "Plays notes on the live synth, through the user's speakers.")]
+    async fn play_note(
+        &self,
+        Parameters(args): Parameters<PlayNoteArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let notes: Result<Vec<u8>, String> = args.notes.iter().map(Note::midi).collect();
+        let notes = match notes {
+            Ok(notes) if !notes.is_empty() && notes.len() <= MAX_NOTES => notes,
+            Ok(_) => return Ok(error_result(format!("Give 1-{MAX_NOTES} notes"))),
+            Err(error) => return Ok(error_result(error)),
+        };
+        let velocity = velocity(args.velocity);
+        let duration = args.duration_ms.unwrap_or(DEFAULT_NOTE_MS).min(MAX_NOTE_MS);
+        for &note in &notes {
+            if let Err(error) = self.bridge.call(McpOp::NoteOn { note, velocity }).await {
+                return Ok(error_result(error));
+            }
+        }
+        // A task of its own, so that a cancelled call leaves no note hanging.
+        let bridge = self.bridge.clone();
+        let held = notes.clone();
+        let release = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(duration)).await;
+            for note in held {
+                bridge.call(McpOp::NoteOff { note }).await?;
+            }
+            Ok::<(), String>(())
+        });
+        match release.await {
+            Ok(Ok(())) => Ok(json_result(&json!({
+                "played": notes.iter().map(|&note| note_name(note)).collect::<Vec<_>>(),
+                "duration_ms": duration,
+            }))),
+            Ok(Err(error)) => Ok(error_result(error)),
+            Err(error) => Ok(error_result(format!("The note was not released: {error}"))),
+        }
+    }
+
+    #[tool(
+        description = "Renders a sound offline and measures it: levels, envelope, spectrum, \
+                       pitch and onsets, with a spectrogram image. The envelope numbers describe \
+                       the whole render, so with several notes read the onsets and the image."
+    )]
+    async fn render_preview(
+        &self,
+        Parameters(args): Parameters<RenderPreviewArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let (notes, duration_s) = match render_request(&args, self.max_render_seconds) {
+            Ok(request) => request,
+            Err(error) => return Ok(error_result(error)),
+        };
+        let name = args.patch.filter(|name| !name.trim().is_empty());
+        let (patch, name, sample_rate) = match self.bridge.call(McpOp::Snapshot { name }).await {
+            Ok(McpReply::Snapshot {
+                patch,
+                name,
+                sample_rate,
+            }) => (patch, name, sample_rate),
+            Ok(McpReply::Json(_)) => return Ok(error_result("Unexpected reply")),
+            Err(error) => return Ok(error_result(error)),
+        };
+        let want_image = args.spectrogram.unwrap_or(true);
+        let save = args.save_wav;
+        let task = tokio::task::spawn_blocking(move || {
+            let rendered = render(&patch, sample_rate, &notes, duration_s)?;
+            let mut report = analyse(&rendered);
+            let image = want_image
+                .then(|| spectrogram_png(&rendered.mono(), sample_rate as f32))
+                .flatten();
+            if save {
+                let saved = instrument_dir(INSTRUMENT)
+                    .ok_or_else(|| "No configuration folder for captures".to_owned())
+                    .and_then(|dir| {
+                        captures::save_wav(&rendered, &dir.join("captures"), "preview")
+                    });
+                report["wav_file"] = match saved {
+                    Ok(path) => json!(path.display().to_string()),
+                    Err(error) => json!(format!("not saved: {error}")),
+                };
+            }
+            report["patch"] = json!(name);
+            report["played"] = json!(
+                notes
+                    .iter()
+                    .map(|note| json!({
+                        "name": note_name(note.note),
+                        "start_s": note.start_s,
+                        "length_s": note.length_s,
+                    }))
+                    .collect::<Vec<_>>()
+            );
+            Ok::<_, String>((report, image))
+        });
+        let (report, image) = match task.await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => return Ok(error_result(error)),
+            Err(error) => return Ok(error_result(format!("Render failed: {error}"))),
+        };
+        let mut result = json_result(&report);
+        if let Some(png) = image {
+            result
+                .content
+                .push(ContentBlock::image(base64(&png), "image/png"));
+        }
+        Ok(result)
+    }
+
+    async fn run(&self, op: McpOp) -> Result<CallToolResult, ErrorData> {
+        Ok(match self.bridge.call(op).await {
+            Ok(McpReply::Json(value)) => json_result(&value),
+            Ok(McpReply::Snapshot { .. }) => error_result("Unexpected reply"),
+            Err(error) => error_result(error),
+        })
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for ChimeraTools {
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(SERVER_NAME, env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
+    }
+}
+
+fn describe() -> Value {
+    let default = Patch::default();
+    let params: Vec<Value> = ParamId::ALL
+        .into_iter()
+        .map(|id| {
+            let spec = id.spec();
+            let mut param = json!({
+                "key": spec.key,
+                "group": spec.group,
+                "label": spec.label,
+                "default": param_json(id, default.param(id)),
+                "description": spec.description,
+            });
+            match spec.kind {
+                ParamKind::Choice { count, label } => {
+                    param["choices"] = json!((0..count).map(label).collect::<Vec<_>>());
+                }
+                _ => {
+                    param["min"] = json!(spec.min);
+                    param["max"] = json!(spec.max);
+                }
+            }
+            param
+        })
+        .collect();
+    json!({ "guide": GUIDE, "parameters": params })
+}
+
+fn parse_params(args: &SetParamsArgs) -> Result<Vec<(ParamId, f32)>, String> {
+    args.params
+        .iter()
+        .map(|(key, value)| {
+            let id = parse_key(key)?;
+            let spec = id.spec();
+            let value = match value {
+                ParamValue::Number(number) if number.is_finite() => spec.clamp(*number as f32),
+                ParamValue::Name(name) => spec
+                    .choice_index(name)
+                    .map(|index| index as f32)
+                    .ok_or_else(|| format!("{key} cannot be {name:?}"))?,
+                ParamValue::Number(number) => return Err(format!("{key} cannot be {number}")),
+            };
+            Ok((id, value))
+        })
+        .collect()
+}
+
+fn velocity(midi: Option<u8>) -> f32 {
+    f32::from(midi.unwrap_or(DEFAULT_VELOCITY).clamp(1, 127)) / 127.0
+}
+
+/// The notes and the length of a render.
+fn render_request(
+    args: &RenderPreviewArgs,
+    max_seconds: f32,
+) -> Result<(Vec<RenderNote>, f32), String> {
+    if args.notes.len() > MAX_NOTES {
+        return Err(format!("At most {MAX_NOTES} notes"));
+    }
+    let mut notes = args
+        .notes
+        .iter()
+        .map(|timed| {
+            let length_s = timed.length_s.unwrap_or(DEFAULT_RENDER_NOTE_S);
+            if !(timed.start_s >= 0.0 && length_s > 0.0) {
+                return Err("Notes need start_s >= 0 and length_s > 0".to_owned());
+            }
+            Ok(RenderNote {
+                note: timed.note.midi()?,
+                velocity: velocity(timed.velocity),
+                start_s: timed.start_s,
+                length_s,
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    if notes.is_empty() {
+        notes.push(RenderNote {
+            note: DEFAULT_RENDER_NOTE,
+            velocity: velocity(None),
+            start_s: 0.0,
+            length_s: DEFAULT_RENDER_NOTE_S,
+        });
+    }
+    let end = notes
+        .iter()
+        .map(|note| note.start_s + note.length_s)
+        .fold(0.0_f32, f32::max);
+    let duration = args.duration_s.unwrap_or(end + RENDER_TAIL_S);
+    if !(duration > 0.0 && duration <= max_seconds) {
+        return Err(format!(
+            "A render is 0 to {max_seconds} s long, not {duration} s"
+        ));
+    }
+    Ok((notes, duration))
+}
+
+fn json_result(value: &Value) -> CallToolResult {
+    CallToolResult::structured(value.clone())
+}
+
+fn error_result(message: impl Into<String>) -> CallToolResult {
+    CallToolResult::error(vec![ContentBlock::text(message.into())])
+}

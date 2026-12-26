@@ -15,7 +15,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
-| [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
+| [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, the analysis types the tools return, and WAV captures of renders |
 | [`note_name`](src/note_name.rs) | Note number to name |
 | [`widgets`](src/widgets.rs) | The knob with its typed value readout, and framed selectable buttons |
 | [`computer_keyboard`](src/computer_keyboard.rs) | Notes from the computer keyboard |
