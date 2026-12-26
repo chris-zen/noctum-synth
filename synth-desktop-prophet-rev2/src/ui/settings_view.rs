@@ -420,7 +420,9 @@ fn midi_settings_panel(
                                             let enabled = !unavailable;
                                             ui.add_enabled_ui(enabled, |ui| {
                                                 ui.toggle_value(&mut entry.forward, "Forward");
-                                                ui.toggle_value(&mut entry.patches, "Patches");
+                                                ui.toggle_value(&mut entry.patches, "Patches").on_hover_text(
+                                                    "Loads programs from this input: Bank Select and Program Change on its channel, and SysEx",
+                                                );
                                                 ui.toggle_value(&mut entry.control, "Control");
                                                 let mut clock = clock_selected;
                                                 if ui

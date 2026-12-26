@@ -200,6 +200,8 @@ impl History {
             patch: patch.clone(),
             loaded_name: loaded_name.to_owned(),
         });
+        // Loading a patch over its own edits must not merge with them.
+        self.last_change = None;
     }
 
     /// Stops listening: the program as it is now is recorded like any other.

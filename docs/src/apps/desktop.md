@@ -127,6 +127,12 @@ from the chosen channel; with All it listens on every channel, as before.
 System messages are not channel messages: SysEx patches, clock, and Forward
 are not filtered by channel. Changing the channel releases held notes.
 
+**Patches** lets an input load programs: with a SysEx dump, or with
+[Bank Select and Program Change](../instruments/prophet-rev2/midi-spec.md#program-change-on-the-desktop)
+on its channel, which pick a patch from the Rev2 factory banks of the library.
+**Control** has no effect on these. One undo brings back what a Program Change
+replaced.
+
 The selected MIDI output has a channel picker (**1** to **16**, default 1) on its
 row. Notes the app plays (computer keyboard, MCP), NRPN, and controller messages
 to the output use that channel. SysEx patch sends and Timing Clock are not
@@ -136,7 +142,9 @@ own channel.
 **Multi Mode** plays each layer from its own channel: layer A from the channel
 you pick, layer B from the next one, on every input. The channel pickers of the
 inputs and the patch's layer mode have no effect while it is on. The computer
-keyboard plays the layer being edited. See
+keyboard plays the layer being edited. A Program Change then loads only the layer
+of its channel. The result is a mix of two patches, so it shows as modified and
+Save asks for a new name. See
 [Multi Mode](../instruments/prophet-rev2/midi-spec.md#multi-mode).
 
 **MIDI Clock** can be Off, Slave, or Master. Master sends Timing Clock on the
@@ -161,6 +169,10 @@ feedback to the UI and analysis view. Parameter changes decoded from MIDI are
 also copied into a second bounded queue. The UI drains that queue once per
 frame to mirror the same value in its controls without sending it back to the
 engine a second time.
+
+A MIDI Program Change needs a file from the library. The MIDI callback passes it
+to a thread of its own, which reads the patch and then sends it to both queues, so
+notes keep playing meanwhile.
 
 ```mermaid
 flowchart LR

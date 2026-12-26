@@ -356,6 +356,18 @@ impl App {
                 self.patch = *program;
                 self.edit_layer = LayerId::A;
             }
+            MidiUiUpdate::ProgramChange(loaded) => self.patch_browser.show_midi_program(
+                &mut LivePatch {
+                    patch: &mut self.patch,
+                    edit_layer: &mut self.edit_layer,
+                    patch_mgr: &mut self.patch_mgr,
+                    engine: &self.engine.control,
+                    history: &mut self.history,
+                    muted: self.monitor.synth_muted(),
+                },
+                *loaded,
+            ),
+            MidiUiUpdate::ProgramChangeFailed(error) => self.patch_mgr.load_error = Some(error),
             MidiUiUpdate::EditLayer(layer) => self.select_edit_layer(layer),
             MidiUiUpdate::LayerMode(mode) => self.patch.mode = mode,
             MidiUiUpdate::SplitPoint(split_point) => self.patch.set_split_point(split_point),

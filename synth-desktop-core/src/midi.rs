@@ -154,7 +154,7 @@ impl MidiInputFlags {
         self.control.load(Ordering::Relaxed)
     }
 
-    /// Whether this input acts on SysEx (patch dumps).
+    /// Whether this input loads programs: Program Change and SysEx dumps.
     pub fn patches(&self) -> bool {
         self.patches.load(Ordering::Relaxed)
     }

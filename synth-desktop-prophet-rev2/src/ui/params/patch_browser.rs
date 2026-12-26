@@ -16,10 +16,10 @@ use synth_desktop_core::library::{
         SaveDialogAction, take_browser_keys,
     },
 };
-use synth_prophet::rev2::{LayerId, Program};
+use synth_prophet::rev2::{LayerId, Program, midi::ProgramTarget};
 
 use crate::{
-    engine::SynthEngineControl,
+    engine::{MidiProgram, SynthEngineControl},
     history::{History, Source},
     patch_store::PatchManager,
 };
@@ -129,6 +129,39 @@ impl PatchBrowser {
         if let Some(path) = live.patch_mgr.adjacent_patch_name(delta) {
             self.load(live, &path);
         }
+    }
+
+    /// Shows what a MIDI Program Change loaded; the engine plays it already. The
+    /// MIDI output is not sent it, nor a patch from before that still waits for
+    /// that, as the answer to either could start a loop.
+    pub fn show_midi_program(&mut self, live: &mut LivePatch<'_>, loaded: MidiProgram) {
+        let MidiProgram {
+            target,
+            path,
+            program,
+        } = loaded;
+        live.record();
+        self.release_preview(live.engine);
+        self.send_at = None;
+        match target {
+            ProgramTarget::Whole => {
+                *live.patch = program;
+                *live.edit_layer = LayerId::A;
+                if live.patch_mgr.existing(&path).is_none() {
+                    live.patch_mgr.refresh();
+                }
+                live.patch_mgr.set_loaded_patch(path.as_str(), live.patch);
+            }
+            ProgramTarget::Layer(layer) => {
+                let before = live.patch.clone();
+                *live.patch.layer_mut(layer) = program.patch.layer_a;
+                *live.patch.patterns.layer_mut(layer) = program.patterns.layer_a;
+                live.patch_mgr.set_mixed(before);
+            }
+        }
+        live.history
+            .audition(live.patch, &live.patch_mgr.loaded_name);
+        self.settle_at = (!self.is_open()).then(|| Instant::now() + STEP_REST);
     }
 
     /// The browser, at the bottom of a frame with `margin` at its sides.
@@ -327,4 +360,200 @@ impl Before {
 /// Whether the time at `at` has come; if so it is cleared.
 fn due(at: &mut Option<Instant>, now: Instant) -> bool {
     at.take_if(|at| *at <= now).is_some()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use eframe::egui;
+    use tempfile::TempDir;
+
+    use synth_core::sequencer::{PatternEdit, RowSettings};
+    use synth_desktop_core::library::LibraryPath;
+    use synth_prophet::rev2::{LayerId, LayerMode, Patch, Program, midi::ProgramTarget};
+
+    use crate::{
+        engine::{MidiProgram, SynthEngineBridge, create_synth_engine_bridge},
+        history::{History, Source},
+        patch_store::PatchManager,
+        ui::params::{
+            history_panel,
+            patch_browser::{LivePatch, PatchBrowser},
+        },
+    };
+
+    const MINE: &str = "Mine/Bass";
+    const FACTORY: &str = "Factory/Prophet-Rev2/Bank 1/F1-001-Pad";
+
+    #[test]
+    fn a_whole_program_by_midi_is_the_loaded_patch() {
+        let mut app = Fixture::new();
+        app.edit_layer = LayerId::B;
+        app.show(ProgramTarget::Whole);
+
+        assert_eq!(app.patch_mgr.loaded_name, FACTORY);
+        assert_eq!(app.edit_layer, LayerId::A);
+        assert_eq!(app.patch.mode, LayerMode::Split);
+        assert!(!app.patch_mgr.is_program_modified(&app.patch));
+    }
+
+    #[test]
+    fn a_layer_by_midi_leaves_the_rest_and_save_asks_for_a_name() {
+        let mut app = Fixture::new();
+        app.edit_layer = LayerId::B;
+        app.patch.layer_a.filter.cutoff = 321.0;
+        let before = app.patch.clone();
+        app.show(ProgramTarget::Layer(LayerId::B));
+
+        assert_eq!(app.patch.layer_b.filter.resonance, 0.9);
+        assert!(app.patch.patterns.layer_b.has_rows());
+        assert_eq!(app.patch.layer_a.filter.cutoff, 321.0);
+        assert_eq!(app.patch.patterns.layer_a, before.patterns.layer_a);
+        assert_eq!(app.patch.mode, before.mode);
+        assert_eq!(app.edit_layer, LayerId::B);
+
+        assert!(app.patch_mgr.is_program_modified(&app.patch));
+        assert_eq!(app.patch_mgr.save_in_place(), None);
+
+        // Also after a restart.
+        app.patch_mgr.save_program_autosave(&app.patch);
+        let mut again = PatchManager::at(app.root.path());
+        let (patch, name, baseline) = again.load_autosave().unwrap();
+        again.restore_autosave_metadata(&name, baseline);
+        assert!(again.is_program_modified(&patch));
+        assert_eq!(again.save_in_place(), None);
+    }
+
+    #[test]
+    fn one_undo_brings_back_the_edits_that_a_program_change_replaced() {
+        let targets = [ProgramTarget::Whole, ProgramTarget::Layer(LayerId::A)];
+        for target in targets {
+            let mut app = Fixture::new();
+            app.patch.layer_a.filter.cutoff = 321.0;
+            // Several changes in a row count as one, like browsing.
+            app.show(target);
+            app.show(ProgramTarget::Layer(LayerId::B));
+            app.undo();
+            assert_eq!(app.patch.layer_a.filter.cutoff, 321.0);
+            assert_eq!(app.patch.mode, LayerMode::Normal);
+            assert_eq!(app.patch_mgr.loaded_name, MINE);
+            assert!(app.patch_mgr.is_program_modified(&app.patch));
+        }
+    }
+
+    #[test]
+    fn one_undo_brings_back_an_edit_of_the_same_program() {
+        let mut app = Fixture::new();
+        app.show(ProgramTarget::Whole);
+        app.history.settle();
+        app.look();
+        app.patch.layer_a.filter.cutoff = 321.0;
+        app.look();
+        app.show(ProgramTarget::Whole);
+        assert_ne!(app.patch.layer_a.filter.cutoff, 321.0);
+        app.undo();
+        assert_eq!(app.patch.layer_a.filter.cutoff, 321.0);
+    }
+
+    #[test]
+    fn a_patch_waiting_to_be_sent_is_not_sent_after_a_program_change() {
+        let mut app = Fixture::new();
+        app.browser.send_at = Some(Instant::now());
+        app.show(ProgramTarget::Whole);
+        std::thread::sleep(Duration::from_millis(1));
+        app.with_live(|browser, live| browser.tick(&egui::Context::default(), live));
+        assert!(app.bridge.control.midi_output().cached_program().is_none());
+    }
+
+    /// The parts of the app that hold the live program, with the patch
+    /// [`MINE`] loaded.
+    struct Fixture {
+        root: TempDir,
+        bridge: SynthEngineBridge,
+        patch: Program,
+        edit_layer: LayerId,
+        patch_mgr: PatchManager,
+        history: History,
+        browser: PatchBrowser,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            let root = tempfile::tempdir().unwrap();
+            let mut patch_mgr = PatchManager::at(root.path());
+            let patch = Program::default();
+            let mine = LibraryPath::parse(MINE).unwrap();
+            patch_mgr.save_program(&mine, &patch).unwrap();
+            let factory = LibraryPath::parse(FACTORY).unwrap();
+            patch_mgr.import(&factory, &stored()).unwrap();
+            let mut app = Self {
+                root,
+                bridge: create_synth_engine_bridge(1).1,
+                patch,
+                edit_layer: LayerId::A,
+                patch_mgr,
+                history: History::default(),
+                browser: PatchBrowser::default(),
+            };
+            app.look();
+            app
+        }
+
+        fn show(&mut self, target: ProgramTarget) {
+            let loaded = MidiProgram {
+                target,
+                path: LibraryPath::parse(FACTORY).unwrap(),
+                program: stored(),
+            };
+            self.with_live(|browser, live| browser.show_midi_program(live, loaded));
+            self.look();
+        }
+
+        /// What the app does once per frame.
+        fn look(&mut self) {
+            self.history
+                .observe(&self.patch, &self.patch_mgr.loaded_name, Source::User);
+        }
+
+        fn undo(&mut self) {
+            history_panel::step(
+                &mut self.history,
+                false,
+                &mut self.patch,
+                &mut self.patch_mgr,
+                self.edit_layer,
+                &self.bridge.control,
+                false,
+            );
+        }
+
+        fn with_live(&mut self, act: impl FnOnce(&mut PatchBrowser, &mut LivePatch<'_>)) {
+            act(
+                &mut self.browser,
+                &mut LivePatch {
+                    patch: &mut self.patch,
+                    edit_layer: &mut self.edit_layer,
+                    patch_mgr: &mut self.patch_mgr,
+                    engine: &self.bridge.control,
+                    history: &mut self.history,
+                    muted: false,
+                },
+            );
+        }
+    }
+
+    fn stored() -> Program {
+        let mut program = Program::from(Patch {
+            mode: LayerMode::Split,
+            ..Patch::default()
+        });
+        program.layer_a.filter.resonance = 0.9;
+        let pattern = program.patterns.layer_a.selected_mut();
+        pattern.apply(PatternEdit::InsertRow {
+            row: 0,
+            settings: RowSettings::default(),
+        });
+        program
+    }
 }
