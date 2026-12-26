@@ -1839,6 +1839,21 @@ mod tests {
         (block, modulation)
     }
 
+    fn the_cutoff_moves(patch: &LayerPatch) -> bool {
+        let (mut block, modulation) = test_block(1_000.0, patch);
+        block.note_on(0, 60, 1.0, false);
+        (0..1_000).any(|_| {
+            voice_block_next(&mut block, &modulation);
+            let context = ModSignalContext {
+                aux_signal: block.last_param_signals.aux_signal,
+                ..param_test_context()
+            };
+            let mut voice = VoiceModulation::default();
+            block.apply_voice_routes_for_test(&modulation, &mut voice, context);
+            voice.filter_cutoff.lanes.lane(0).abs() > 1.0
+        })
+    }
+
     fn stereo_rms(voices: &mut TestLayerEngine, frames: usize) -> (f32, f32) {
         let mut left_sum = 0.0;
         let mut right_sum = 0.0;
@@ -2165,6 +2180,90 @@ mod tests {
         let expected = modulation_step_reference(&mut reference, &reference_modulation, context);
         assert_lanes_equal(compiled.lfos()[1].output(), reference.lfos()[1].output());
         assert_modulation_equal(&actual, &expected);
+    }
+
+    #[test]
+    fn whatever_moves_the_amount_of_an_lfo_at_zero_makes_it_heard() {
+        let mut patch = LayerPatch::default();
+        patch.lfos[0].rate_hz = 5.0;
+        patch.lfos[0].destination = ModDestination::FilterCutoff;
+        patch.lfos[1].rate_hz = 3.0;
+        assert!(!the_cutoff_moves(&patch));
+
+        for target in [ModDestination::Lfo1Amount, ModDestination::LfoAllAmount] {
+            let mut by_slot = patch.clone();
+            by_slot.mod_matrix.free_slots[0] = ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Dc,
+                destination: target,
+                amount: 0.8,
+            };
+            assert!(the_cutoff_moves(&by_slot), "a slot on {target:?}");
+
+            let mut by_lfo = patch.clone();
+            by_lfo.lfos[1].depth = 0.8;
+            by_lfo.lfos[1].destination = target;
+            assert!(the_cutoff_moves(&by_lfo), "LFO 2 on {target:?}");
+
+            let mut by_envelope = patch.clone();
+            by_envelope.aux_envelope.amount = 0.8;
+            by_envelope.aux_envelope.destination = target;
+            assert!(the_cutoff_moves(&by_envelope), "envelope 3 on {target:?}");
+        }
+
+        // LFO 2 is at zero too, and opened by a slot.
+        let mut by_opened_lfo = patch.clone();
+        by_opened_lfo.lfos[1].destination = ModDestination::Lfo1Amount;
+        assert!(!the_cutoff_moves(&by_opened_lfo));
+        by_opened_lfo.mod_matrix.free_slots[0] = ModMatrixSlot {
+            enabled: true,
+            source: ModSource::Dc,
+            destination: ModDestination::Lfo2Amount,
+            amount: 0.8,
+        };
+        assert!(the_cutoff_moves(&by_opened_lfo));
+
+        // Its own output is zero, so it cannot open itself.
+        let mut by_itself = patch.clone();
+        by_itself.lfos[0].destination = ModDestination::LfoAllAmount;
+        assert!(!PatchModulation::new(&by_itself).plan().any_modulation());
+    }
+
+    #[test]
+    fn whatever_moves_the_amount_of_envelope_3_at_zero_makes_it_heard() {
+        let mut patch = LayerPatch::default();
+        patch.aux_envelope.destination = ModDestination::FilterCutoff;
+        patch.aux_envelope.sustain = 1.0;
+        patch.lfos[0].rate_hz = 5.0;
+        assert!(!the_cutoff_moves(&patch));
+
+        for target in [ModDestination::Env3Amount, ModDestination::EnvAllAmount] {
+            let slot = ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Dc,
+                destination: target,
+                amount: 0.8,
+            };
+            let mut by_slot = patch.clone();
+            by_slot.mod_matrix.free_slots[0] = slot;
+            assert!(the_cutoff_moves(&by_slot), "a slot on {target:?}");
+
+            let mut by_lfo = patch.clone();
+            by_lfo.lfos[0].depth = 0.8;
+            by_lfo.lfos[0].destination = target;
+            assert!(the_cutoff_moves(&by_lfo), "LFO 1 on {target:?}");
+
+            // The slot opens envelope 3, which opens LFO 1.
+            let mut in_turn = by_slot.clone();
+            in_turn.aux_envelope.destination = ModDestination::Lfo1Amount;
+            in_turn.lfos[0].destination = ModDestination::FilterCutoff;
+            assert!(the_cutoff_moves(&in_turn), "in turn, from {target:?}");
+        }
+
+        // Its own output is zero, so it cannot open itself.
+        let mut by_itself = patch.clone();
+        by_itself.aux_envelope.destination = ModDestination::Env3Amount;
+        assert!(!PatchModulation::new(&by_itself).plan().any_modulation());
     }
 
     #[test]

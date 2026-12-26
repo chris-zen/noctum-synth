@@ -60,13 +60,6 @@ const fn envelope_all_time(kind: EnvelopeTimeKind) -> Option<ParamDestination> {
     Some(ParamDestination::EnvAllTime(kind))
 }
 
-pub(crate) fn matrix_amount_slot(destination: ModDestination) -> Option<u8> {
-    match param_destination(destination)? {
-        ParamDestination::MatrixAmount(slot) => Some(slot),
-        _ => None,
-    }
-}
-
 pub(crate) fn is_modulatable_param(id: ParamId) -> bool {
     matches!(
         id,
