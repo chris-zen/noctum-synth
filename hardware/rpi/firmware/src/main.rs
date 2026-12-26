@@ -72,6 +72,11 @@ pub(crate) enum AudioCommand {
 		program: u8,
 		contents: Loaded,
 	},
+	/// Layer A of a stored program, for one layer: the other one stays.
+	LayerProgram {
+		layer: LayerId,
+		contents: Loaded,
+	},
 	/// Store the patch that plays as this program.
 	Save {
 		bank: u8,
@@ -84,8 +89,18 @@ pub(crate) enum AudioCommand {
 pub(crate) struct Loaded {
 	patch: Box<Patch>,
 	patterns: Box<ProgramPatterns>,
-	/// For [`Programs::play`].
+	/// For [`Programs::play`] or [`Programs::play_layer`].
 	copy: Box<ProgramPatterns>,
+}
+
+impl Loaded {
+	/// A program of which only layer A is to be loaded, into one layer.
+	fn for_layer(mut program: Program) -> Self {
+		// The engine must free and allocate no memory for them.
+		program.patterns.layer_b.clear();
+		program.patterns.reserve();
+		program.into()
+	}
 }
 
 impl From<Program> for Loaded {
@@ -571,6 +586,11 @@ fn run_audio_loop(
 					UI.set_program(bank, program);
 					unkept = true;
 				}
+				AudioCommand::LayerProgram { layer, contents } => {
+					load_layer(&mut engine, &programs, layer, contents);
+					feed.program_changed();
+					unkept = true;
+				}
 				AudioCommand::Save { bank, program } => {
 					// What plays now becomes that program, as stored.
 					if programs.save_playing(bank, program, engine.patch().clone()) {
@@ -595,9 +615,7 @@ fn run_audio_loop(
 			kept_at = Instant::now();
 		}
 		engine.process_interleaved(&mut float_buf, CHANNELS as usize);
-		while let Some(patterns) = engine.take_used_patterns() {
-			programs.discard(patterns);
-		}
+		discard_used(&mut engine, &programs);
 		report_to_panel(&engine, &mut feed, &float_buf, &mut meter);
 		UI.add_load(
 			work_started.elapsed().as_nanos().min(u32::MAX.into()) as u32,
@@ -700,8 +718,30 @@ fn change_program(engine: &mut Engine, programs: &Programs, contents: Loaded) {
 		patterns,
 		copy,
 	} = contents;
-	engine.change_program_with_patterns(*patch, patterns);
+	engine.change_program_with_patterns((*patch).clone(), patterns);
 	programs.play(copy);
+	programs.discard(patch);
+	discard_used(engine, programs);
+}
+
+/// What plays is then a mix of two programs: the one shown counts as edited.
+fn load_layer(engine: &mut Engine, programs: &Programs, layer: LayerId, contents: Loaded) {
+	let Loaded {
+		patch,
+		patterns,
+		copy,
+	} = contents;
+	engine.change_layer_program(layer, &patch.layer_a, patterns);
+	programs.play_layer(layer, copy);
+	programs.discard(patch);
+	discard_used(engine, programs);
+	UI.mark_edited();
+}
+
+fn discard_used(engine: &mut Engine, programs: &Programs) {
+	while let Some(patterns) = engine.take_used_patterns() {
+		programs.discard(patterns);
+	}
 }
 
 /// Tells the front panel what the engine just did: voices, level, the
@@ -882,6 +922,8 @@ fn install_signal_handlers(can_switch_output: bool) {
 
 #[cfg(test)]
 mod tests {
+	use synth_core::sequencer::BankEdit;
+
 	use super::*;
 
 	#[test]
@@ -921,6 +963,77 @@ mod tests {
 				assert!(MIRROR.read(|_| layer_seen = true), "no program was published");
 				assert!(layer_seen);
 				assert!(!UI.playback().running);
+			})
+			.unwrap()
+			.join()
+			.unwrap();
+	}
+
+	#[test]
+	fn a_layer_load_is_saved_and_restored_as_the_mix_that_plays() {
+		thread::Builder::new()
+			.stack_size(ENGINE_STACK_BYTES)
+			.spawn(|| {
+				let dir = env::temp_dir().join(format!("noctum-layer-{}", process::id()));
+				let programs = Programs::open(dir.clone());
+				let mut engine = Engine::new_with_effects_memory(
+					SAMPLE_RATE as f32,
+					vec![0.0f32; SAMPLE_RATE as usize * 4].into_boxed_slice(),
+				)
+				.unwrap();
+				let program = |name: &str, pattern: usize| {
+					let mut patch = Patch::default();
+					for layer in [&mut patch.layer_a, &mut patch.layer_b] {
+						layer.name.clear();
+						layer.name.push_str(name).unwrap();
+					}
+					let mut program = Program::from(patch);
+					for bank in [LayerId::A, LayerId::B] {
+						for _ in 0..pattern {
+							let edit = BankEdit::Insert { pattern: 1 };
+							assert!(program.patterns.layer_mut(bank).apply(edit));
+						}
+					}
+					program
+				};
+				let playing = program("Old", 1);
+				let other = program("New", 2);
+				change_program(&mut engine, &programs, playing.clone().into());
+				UI.set_program(0, 0);
+				let mut output = vec![0.0f32; 128 * CHANNELS as usize];
+				engine.process_interleaved(&mut output, CHANNELS as usize);
+
+				load_layer(
+					&mut engine,
+					&programs,
+					LayerId::B,
+					Loaded::for_layer(other.clone()),
+				);
+				assert_eq!(UI.program().program, Some((0, 0)));
+				assert!(UI.program().edited);
+
+				let mut mix = playing;
+				mix.patch.layer_b = other.patch.layer_a.clone();
+				mix.patterns.layer_b = other.patterns.layer_a.clone();
+				assert_eq!(engine.patterns().unwrap(), &mix.patterns);
+
+				assert!(programs.save_playing(1, 2, engine.patch().clone()));
+				programs.remember(engine.patch().clone(), Some((0, 0)), true);
+				let until = Instant::now() + Duration::from_secs(5);
+				let restored = loop {
+					if let Some(restored) = programs.restore().filter(|r| r.edited) {
+						break restored;
+					}
+					assert!(Instant::now() < until, "nothing was kept");
+					thread::sleep(Duration::from_millis(5));
+				};
+				let saved = programs.load(1, 2).unwrap();
+				for kept in [saved, restored.contents] {
+					assert_eq!(kept.patterns, mix.patterns);
+					assert_eq!(kept.layer_a.name.as_str(), "Old");
+					assert_eq!(kept.layer_b.name.as_str(), "New");
+				}
+				std::fs::remove_dir_all(dir).unwrap();
 			})
 			.unwrap()
 			.join()

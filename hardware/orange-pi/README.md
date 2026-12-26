@@ -481,10 +481,21 @@ Parameters > MISC > Master sets the output level of the whole synth, the same
 one as MIDI CC 7. The level is kept across restarts, and at -24 dB or lower the status bar shows
 it in place of the meters.
 
+### Programs by MIDI
+
+Bank Select (CC 0 or CC 32, values 0 to 7) and then Program Change load a stored
+program, on the channel the Mini listens to, as choosing it in the Patches view
+does. Without a Bank Select, the bank is the last one chosen by MIDI, or the one
+of the program that played at start. A bank chosen in the Patches view does not
+change it.
+
+With Multi Mode on, each of the two channels has its own bank, and a Program
+Change loads layer A of the program into that channel's layer. The program on
+screen is then marked as edited: saving it stores the mix of both layers that
+plays.
+
 ### What does not work yet
 
-- **Programs by MIDI program change.** Bank select and program change messages
-  are not followed yet; programs are loaded from the Patches view.
 - **Shift key** (PI5) is not read.
 - Not checked by hand on the board yet: the encoders, and how the screen looks
   while the synth plays at full polyphony.

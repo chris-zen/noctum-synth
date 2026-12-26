@@ -60,6 +60,11 @@ enum Job {
 	},
 	/// The patterns of another program play.
 	Play(Box<ProgramPatterns>),
+	/// Layer A of these patterns plays on `layer`; the other layer's stay.
+	PlayLayer {
+		layer: LayerId,
+		patterns: Box<ProgramPatterns>,
+	},
 	Edit { layer: LayerId, edit: BankEdit },
 	Remember {
 		patch: Box<Patch>,
@@ -67,7 +72,7 @@ enum Job {
 		edited: bool,
 	},
 	/// Frees memory that the audio thread is done with.
-	Discard(Box<ProgramPatterns>),
+	Discard(Box<dyn Send>),
 }
 
 /// Where the player left off.
@@ -135,6 +140,10 @@ impl Programs {
 						}
 						Job::Play(patterns) => {
 							playing = patterns;
+							continue;
+						}
+						Job::PlayLayer { layer, patterns } => {
+							*playing.layer_mut(layer) = patterns.layer_a;
 							continue;
 						}
 						Job::Edit { layer, edit } => {
@@ -238,6 +247,11 @@ impl Programs {
 		let _ = self.jobs.send(Job::Play(patterns));
 	}
 
+	/// Tells that layer A of `patterns` plays on `layer` from now on.
+	pub fn play_layer(&self, layer: LayerId, patterns: Box<ProgramPatterns>) {
+		let _ = self.jobs.send(Job::PlayLayer { layer, patterns });
+	}
+
 	/// Tells that the patterns that play were edited.
 	pub fn edit(&self, layer: LayerId, edit: BankEdit) {
 		let _ = self.jobs.send(Job::Edit { layer, edit });
@@ -254,15 +268,30 @@ impl Programs {
 		let _ = self.jobs.send(job);
 	}
 
-	/// Frees patterns that no longer play, in the background.
-	pub fn discard(&self, patterns: Box<ProgramPatterns>) {
-		let _ = self.jobs.send(Job::Discard(patterns));
+	/// Frees, in the background, memory that the audio thread is done with.
+	pub fn discard<T: Send + 'static>(&self, used: Box<T>) {
+		let _ = self.jobs.send(Job::Discard(used));
 	}
 
 	/// What was playing when the Mini was last running, if it was kept and is
 	/// readable.
 	pub fn restore(&self) -> Option<Restored> {
 		let contents = self.files.read_program(EDIT_FILE).ok()?;
+		let (program, edited) = self.last();
+		Some(Restored {
+			contents,
+			program,
+			edited,
+		})
+	}
+
+	/// The bank of the program that played when last kept, or the first.
+	pub fn last_bank(&self) -> u8 {
+		self.last().0.map_or(0, |(bank, _)| bank)
+	}
+
+	/// The program that played when last kept, and whether it was edited.
+	fn last(&self) -> (Option<(u8, u8)>, bool) {
 		let marker = fs::read_to_string(self.files.dir.join(LAST_FILE)).unwrap_or_default();
 		let mut words = marker.split_whitespace();
 		let program = match (
@@ -272,11 +301,7 @@ impl Programs {
 			(Some(bank), Some(program)) if valid(bank, program) => Some((bank, program)),
 			_ => None,
 		};
-		Some(Restored {
-			contents,
-			program,
-			edited: words.next() == Some("edited"),
-		})
+		(program, words.next() == Some("edited"))
 	}
 
 	/// The next program written since the last call.

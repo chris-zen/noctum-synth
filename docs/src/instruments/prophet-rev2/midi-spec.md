@@ -147,8 +147,9 @@ does not.
 - All Notes Off ends the notes of its channel's layer only.
 
 The engine can load a program into one layer, as a Prophet Rev2 does for a Program
-Change in Multi Mode: layer A of the program goes to the channel's layer. The apps do not
-answer the message yet.
+Change in Multi Mode: layer A of the program goes to the channel's layer. The Mini does so,
+with a Bank Select of its own on each channel; the desktop app does not answer the message
+yet.
 
 ## Special CC Handlers
 
