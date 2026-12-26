@@ -25,7 +25,7 @@ use synth_core::{
     profiling::RenderContext,
     rate_adapter::RateAdapter,
     sequencer::{BankEdit, KeyEvent, MAX_ROWS, PatternBank, PatternPosition},
-    voice::{KeyRouter, layers_in},
+    voice::{KeyRouter, SetupFade, SetupStep, layers_in},
 };
 
 #[cfg(feature = "render-phases")]
@@ -48,7 +48,6 @@ pub mod phases;
 /// This models the Prophet's calibrated voice/output summing gain without
 /// changing gain dynamically with the number of active voices.
 const MIX_BUS_GAIN: f32 = 0.55;
-const TOPOLOGY_FADE_SAMPLES: usize = 256;
 
 /// Synthesis engine with inline effects storage.
 pub type SynthEngine<const PACKS: usize = VOICE_PACKS, const FX_SAMPLES: usize = 48_000> =
@@ -86,98 +85,6 @@ pub struct LayerPlaybackStatus {
     pub degraded: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum TransitionState {
-    Idle,
-    FadeOut,
-    Apply,
-    /// Second silent block of a staged commit: the pool is reset and waits for
-    /// the program and the held keys.
-    Configure,
-    FadeIn,
-}
-
-#[derive(Clone, Copy)]
-struct TopologyTransition {
-    state: TransitionState,
-    gain: f32,
-    /// A program waits for the silence to be loaded, so the fade must finish
-    /// even if the layers stay as they are.
-    loads_program: bool,
-}
-
-impl Default for TopologyTransition {
-    fn default() -> Self {
-        Self {
-            state: TransitionState::Idle,
-            gain: 1.0,
-            loads_program: false,
-        }
-    }
-}
-
-impl TopologyTransition {
-    fn request(&mut self) {
-        if !self.needs_apply() {
-            self.state = TransitionState::FadeOut;
-        }
-    }
-
-    fn request_program(&mut self) {
-        self.loads_program = true;
-        self.request();
-    }
-
-    fn cancel(&mut self) {
-        // A reset pool must still be configured.
-        if self.state == TransitionState::Configure {
-            return;
-        }
-        self.state = if self.gain >= 1.0 {
-            TransitionState::Idle
-        } else {
-            TransitionState::FadeIn
-        };
-    }
-
-    const fn needs_apply(&self) -> bool {
-        matches!(
-            self.state,
-            TransitionState::Apply | TransitionState::Configure
-        )
-    }
-
-    const fn is_idle(&self) -> bool {
-        matches!(self.state, TransitionState::Idle)
-    }
-
-    fn advance(&mut self) {
-        let step = 1.0 / TOPOLOGY_FADE_SAMPLES as f32;
-        match self.state {
-            TransitionState::Idle => self.gain = 1.0,
-            TransitionState::FadeOut => {
-                self.gain = (self.gain - step).max(0.0);
-                if self.gain == 0.0 {
-                    self.state = TransitionState::Apply;
-                }
-            }
-            TransitionState::Apply | TransitionState::Configure => {}
-            TransitionState::FadeIn => {
-                self.gain = (self.gain + step).min(1.0);
-                if self.gain == 1.0 {
-                    self.state = TransitionState::Idle;
-                }
-            }
-        }
-    }
-
-    fn begin_fade_in(&mut self) {
-        self.gain = 0.0;
-        self.state = TransitionState::FadeIn;
-        self.loads_program = false;
-    }
-}
-
 /// Owns all voices and renders stereo audio from [`ControlMessage`] input.
 ///
 /// Construct with [`SynthEngine::new`], apply control messages with
@@ -203,7 +110,7 @@ pub struct SynthEngineWithMemory<
     /// The patterns that the layers play, if the program has any.
     patterns: Option<Patterns>,
     /// Those of a program that waits for the fade, while
-    /// `transition.loads_program`.
+    /// `fade.loads_program()`.
     next_patterns: Option<Patterns>,
     /// Those that nothing plays any more, for the host to take back.
     used_patterns: heapless::Vec<Patterns, 2>,
@@ -213,8 +120,8 @@ pub struct SynthEngineWithMemory<
     applied: LayerSetup,
     /// The held keys and pedals, and the zones that `applied` gives the layers.
     keys: KeyRouter<LAYERS>,
-    transition: TopologyTransition,
-    staged_topology_commit: bool,
+    /// Silences the output while the layers change.
+    fade: SetupFade,
     multi_mode: Option<MultiMode>,
     filter_oversampling: FilterOversampling,
     filter_type: FilterType,
@@ -409,8 +316,7 @@ where
             let applied = LayerSetup::default();
             addr_of_mut!((*this).applied).write(applied);
             addr_of_mut!((*this).keys).write(KeyRouter::new(applied.zones::<PACKS, LAYERS>()));
-            addr_of_mut!((*this).transition).write(TopologyTransition::default());
-            addr_of_mut!((*this).staged_topology_commit).write(false);
+            addr_of_mut!((*this).fade).write(SetupFade::default());
             addr_of_mut!((*this).multi_mode).write(None);
             addr_of_mut!((*this).filter_oversampling).write(FilterOversampling::default());
             addr_of_mut!((*this).filter_type).write(FilterType::default());
@@ -452,8 +358,7 @@ where
             edit_layer: _,
             applied: _,
             keys: _,
-            transition: _,
-            staged_topology_commit: _,
+            fade: _,
             multi_mode: _,
             filter_oversampling: _,
             filter_type: _,
@@ -680,7 +585,7 @@ where
     /// Edits the patterns of a layer of the program. A program without patterns has nowhere
     /// to put the edit.
     fn edit_pattern(&mut self, layer_id: LayerId, edit: BankEdit) {
-        if self.transition.loads_program {
+        if self.fade.loads_program() {
             // The layers still play the program before it.
             if let Some(patterns) = &mut self.next_patterns {
                 patterns.borrow_mut().layer_mut(layer_id).apply(edit);
@@ -761,7 +666,7 @@ where
 
     /// The patterns of the program as edited so far, if it has any.
     pub fn patterns(&self) -> Option<&ProgramPatterns> {
-        let patterns = if self.transition.loads_program {
+        let patterns = if self.fade.loads_program() {
             &self.next_patterns
         } else {
             &self.patterns
@@ -804,7 +709,7 @@ where
     /// Applies a complete two-layer program without patterns and resets the audition layer to A.
     ///
     /// Setup before the first rendered sample is immediate. Live topology changes
-    /// use the bounded transition so voice-pool reconstruction happens silently.
+    /// use the bounded fade so voice-pool reconstruction happens silently.
     pub fn apply_patch(&mut self, patch: &Patch) {
         self.apply_patch_owned(patch.clone());
     }
@@ -834,10 +739,10 @@ where
         if !self.has_rendered_audio {
             self.replace_patterns(next_patterns);
             self.commit_topology();
-            self.transition = TopologyTransition::default();
+            self.fade.finish();
             return;
         }
-        if !self.topology_changed() && self.transition.is_idle() {
+        if !self.topology_changed() && self.fade.is_idle() {
             self.replace_patterns(next_patterns);
             self.apply_program_to_layers();
             self.apply_effective_tempos();
@@ -845,7 +750,7 @@ where
         }
         let replaced = core::mem::replace(&mut self.next_patterns, next_patterns);
         self.retire_patterns(replaced);
-        self.transition.request_program();
+        self.fade.request_program();
     }
 
     /// Lets the layers play other patterns. The caller then loads the program
@@ -873,7 +778,7 @@ where
         self.sequencer_restart = true;
         self.load_program(patch, patterns);
         // A change of layers is applied later, by `configure_topology`.
-        if self.transition.is_idle() {
+        if self.fade.is_idle() {
             self.restart_sequencer();
         }
     }
@@ -1161,10 +1066,10 @@ where
     }
 
     fn request_topology_change(&mut self) {
-        if self.topology_changed() || self.transition.loads_program {
-            self.transition.request();
+        if self.topology_changed() || self.fade.loads_program() {
+            self.fade.request();
         } else {
-            self.transition.cancel();
+            self.fade.cancel();
         }
     }
 
@@ -1172,7 +1077,22 @@ where
     /// the first resets the voice pool, the second applies the program and
     /// restores the held keys. For hosts whose block cannot hold both.
     pub fn set_staged_topology_commit(&mut self, staged: bool) {
-        self.staged_topology_commit = staged;
+        self.fade.set_staged(staged);
+    }
+
+    /// Does what a silent block is for.
+    fn set_up_layers(&mut self, step: SetupStep) {
+        match step {
+            SetupStep::Reset => self.reset_for_topology(),
+            SetupStep::Configure => {
+                self.configure_topology();
+                self.fade.fade_in();
+            }
+            SetupStep::ResetAndConfigure => {
+                self.commit_topology();
+                self.fade.fade_in();
+            }
+        }
     }
 
     fn commit_topology(&mut self) {
@@ -1196,7 +1116,7 @@ where
     }
 
     fn configure_topology(&mut self) {
-        if self.transition.loads_program {
+        if self.fade.loads_program() {
             let patterns = self.next_patterns.take();
             self.replace_patterns(patterns);
         }
@@ -1271,7 +1191,7 @@ where
     fn route_note_on(&mut self, channels: ChannelSet, note: u8, velocity: f32) {
         // Between the two blocks of a staged commit the key is only recorded:
         // the second block starts every held key.
-        if self.transition.state == TransitionState::Configure {
+        if self.fade.is_reset() {
             self.keys.hold(channels, note, velocity);
             return;
         }
@@ -1461,9 +1381,7 @@ where
 
     /// The start of a period: the MIDI clock, and a pending topology change,
     /// which takes the whole period in silence. Returns whether the period
-    /// still has to be rendered. The per-sample render below does the same
-    /// inline; it is kept as it was so the Daisy builds' code does not change.
-    #[cfg(feature = "render-phases")]
+    /// still has to be rendered.
     #[inline(always)]
     fn begin_period(&mut self, buffer: &mut [f32], channels: usize) -> bool {
         if channels == 0 {
@@ -1473,21 +1391,8 @@ where
 
         self.midi_clock.advance(buffer.len() / channels);
 
-        if self.transition.needs_apply() {
-            match self.transition.state {
-                TransitionState::Apply if self.staged_topology_commit => {
-                    self.reset_for_topology();
-                    self.transition.state = TransitionState::Configure;
-                }
-                TransitionState::Configure => {
-                    self.configure_topology();
-                    self.transition.begin_fade_in();
-                }
-                _ => {
-                    self.commit_topology();
-                    self.transition.begin_fade_in();
-                }
-            }
+        if let Some(step) = self.fade.begin_block() {
+            self.set_up_layers(step);
             buffer.fill(0.0);
             return false;
         }
@@ -1503,29 +1408,7 @@ where
         channels: usize,
         ctx: &mut RenderContext<'_>,
     ) {
-        if channels == 0 {
-            buffer.fill(0.0);
-            return;
-        }
-
-        self.midi_clock.advance(buffer.len() / channels);
-
-        if self.transition.needs_apply() {
-            match self.transition.state {
-                TransitionState::Apply if self.staged_topology_commit => {
-                    self.reset_for_topology();
-                    self.transition.state = TransitionState::Configure;
-                }
-                TransitionState::Configure => {
-                    self.configure_topology();
-                    self.transition.begin_fade_in();
-                }
-                _ => {
-                    self.commit_topology();
-                    self.transition.begin_fade_in();
-                }
-            }
-            buffer.fill(0.0);
+        if !self.begin_period(buffer, channels) {
             return;
         }
 
@@ -1582,7 +1465,7 @@ where
     #[cfg(not(feature = "render-phases"))]
     fn next(&mut self, ctx: &mut RenderContext<'_>) -> (f32, f32) {
         self.has_rendered_audio = true;
-        if self.transition.needs_apply() {
+        if self.fade.is_silent() {
             return (0.0, 0.0);
         }
 
@@ -1621,8 +1504,7 @@ where
 
         synth_core::profiler_begin!(ctx, RenderStage::MasterOutput);
         let (left, right) = self.output_limiter.next(mixed_left, mixed_right);
-        self.transition.advance();
-        let gain = self.master_volume.render_audio() * self.transition.gain;
+        let gain = self.master_volume.render_audio() * self.fade.next_gain();
         let output = (output_sample(left * gain), output_sample(right * gain));
         synth_core::profiler_end!(ctx, RenderStage::MasterOutput);
         output
@@ -1693,6 +1575,7 @@ mod tests {
     use synth_core::dsp::FilterOversampling;
     #[cfg(feature = "filter-all")]
     use synth_core::dsp::FilterType;
+    use synth_core::voice::SETUP_FADE_FRAMES;
     use synth_core::{
         ClockDivision, DEFAULT_SAMPLE_RATE, DEFAULT_TEMPO_BPM, VOICE_PACKS,
         midi::{
@@ -1737,7 +1620,7 @@ mod tests {
     ) where
         Memory: AsRef<[f32]> + AsMut<[f32]>,
     {
-        let mut output = [0.0; super::TOPOLOGY_FADE_SAMPLES * 4];
+        let mut output = [0.0; SETUP_FADE_FRAMES * 4];
         engine.process(&mut output);
         engine.process(&mut output);
         engine.process(&mut output);
@@ -2127,7 +2010,7 @@ mod tests {
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Split));
         engine.handle_control(GlobalParam::SplitPoint(72));
 
-        assert!(engine.transition.is_idle());
+        assert!(engine.fade.is_idle());
         assert_eq!(engine.active_voice_count(), voice_count);
         assert!(engine.playback_status().degraded);
         assert_eq!(engine.playback_status().mode, LayerMode::Split);
@@ -2275,7 +2158,7 @@ mod tests {
             ];
 
             switched.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
-            assert!(switched.transition.is_idle());
+            assert!(switched.fade.is_idle());
             assert_eq!(switched.playback_status().edit_layer, LayerId::B);
             assert_eq!(switched.playback_status().rendered_mask, 0b11);
             assert_eq!(
@@ -2408,7 +2291,7 @@ mod tests {
             engine.note_on(60, 1.0);
             engine.process(&mut [0.0; 2]);
             engine.apply_patch(patch);
-            assert!(engine.transition.is_idle());
+            assert!(engine.fade.is_idle());
             let mut output = [0.0; 512];
             engine.process(&mut output);
             output
@@ -2431,7 +2314,7 @@ mod tests {
             let render = |change: fn(&mut SynthEngineWithMemory<[f32; 64], VOICE_PACKS, 2>)| {
                 let mut engine = playing_two_layer_engine(mode);
                 change(&mut engine);
-                assert!(engine.transition.is_idle(), "{mode:?}");
+                assert!(engine.fade.is_idle(), "{mode:?}");
                 let mut output = [0.0; 512];
                 engine.process(&mut output);
                 output
@@ -2458,7 +2341,7 @@ mod tests {
         let mut engine = playing_two_layer_engine(LayerMode::Normal);
         engine.handle_control(GlobalParam::SplitPoint(48));
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Split));
-        engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
+        engine.process(&mut [0.0; SETUP_FADE_FRAMES * 4]);
         engine.process(&mut [0.0; 64]);
         assert_eq!(
             engine.keys.zones().layers_for_note(ChannelSet::ALL, 47),
@@ -2474,7 +2357,7 @@ mod tests {
     fn moving_the_split_point_in_split_fades() {
         let mut engine = playing_two_layer_engine(LayerMode::Split);
         engine.handle_control(GlobalParam::SplitPoint(48));
-        assert!(!engine.transition.is_idle());
+        assert!(!engine.fade.is_idle());
     }
 
     #[test]
@@ -2488,16 +2371,16 @@ mod tests {
         engine.apply_patch(&patch);
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
         engine.handle_control(GlobalParam::SplitPoint(48));
-        engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
+        engine.process(&mut [0.0; SETUP_FADE_FRAMES * 4]);
         engine.process(&mut [0.0; 64]);
         assert_eq!(engine.layers[0].program_volume(), 0.2);
 
         // Once loaded, a mode change can be taken back again.
-        engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
-        assert!(engine.transition.is_idle());
+        engine.process(&mut [0.0; SETUP_FADE_FRAMES * 4]);
+        assert!(engine.fade.is_idle());
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Stack));
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
-        assert!(engine.transition.is_idle());
+        assert!(engine.fade.is_idle());
     }
 
     const CHANNEL_A: MidiChannel = MidiChannel::from_index(4);
@@ -2580,7 +2463,7 @@ mod tests {
     fn keys_without_a_channel_play_the_edited_layer_in_multi_mode() {
         let mut engine = multi_mode_engine();
         engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
-        assert!(engine.transition.is_idle());
+        assert!(engine.fade.is_idle());
         engine.note_on(60, 1.0);
         assert_eq!(voices(&engine), [0, 1]);
         engine.handle_control(ControlMessage::SetEditLayer(LayerId::A.into()));
@@ -2666,11 +2549,11 @@ mod tests {
         let mut single = engine();
         let mut staged = engine();
         staged.set_staged_topology_commit(true);
-        let mut fade = [0.0; super::TOPOLOGY_FADE_SAMPLES * 4];
+        let mut fade = [0.0; SETUP_FADE_FRAMES * 4];
         for engine in [&mut single, &mut staged] {
             engine.handle_control(ControlMessage::SetEditLayer(LayerId::B.into()));
             engine.process(&mut fade);
-            assert!(engine.transition.needs_apply());
+            assert!(engine.fade.is_silent());
         }
 
         let mut block = [1.0; 64];
@@ -2680,7 +2563,7 @@ mod tests {
         single.note_on(64, 1.0);
         staged.note_on(64, 1.0);
         // Restoring the previous selection can no longer cancel the commit.
-        assert!(staged.transition.needs_apply());
+        assert!(staged.fade.is_silent());
         assert_eq!(staged.layer_active_voice_count(LayerId::B), 0);
         block = [1.0; 64];
         staged.process(&mut block);
@@ -2718,12 +2601,12 @@ mod tests {
                 engine.note_on(48, 1.0);
                 engine.process(&mut [0.0; 2]);
                 engine.handle_control(GlobalParam::LayerMode(to));
-                engine.process(&mut [0.0; super::TOPOLOGY_FADE_SAMPLES * 4]);
-                assert!(engine.transition.needs_apply());
+                engine.process(&mut [0.0; SETUP_FADE_FRAMES * 4]);
+                assert!(engine.fade.is_silent());
                 // The first silent block, then a key pressed before the second.
                 engine.process(&mut [0.0; 64]);
                 // Only the staged engine still has its second block to run.
-                assert_eq!(engine.transition.needs_apply(), staged);
+                assert_eq!(engine.fade.is_silent(), staged);
                 engine.note_on(72, 1.0);
                 engine
             };
@@ -2762,10 +2645,10 @@ mod tests {
         engine.apply_patch(&patch);
         assert_eq!(engine.playback_status().rendered_mask, 0b01);
 
-        let mut fade = [0.0; super::TOPOLOGY_FADE_SAMPLES * 4];
+        let mut fade = [0.0; SETUP_FADE_FRAMES * 4];
         engine.process(&mut fade);
         assert_eq!(engine.playback_status().rendered_mask, 0b01);
-        assert!(engine.transition.needs_apply());
+        assert!(engine.fade.is_silent());
 
         let mut apply_block = [1.0; 64];
         engine.process(&mut apply_block);
@@ -2788,17 +2671,11 @@ mod tests {
         engine.process(&mut [0.0; 64]);
 
         engine.handle_control(GlobalParam::LayerMode(LayerMode::Normal));
-        assert!(matches!(
-            engine.transition.state,
-            super::TransitionState::FadeIn
-        ));
+        assert!(!engine.fade.is_silent() && !engine.fade.is_idle());
 
-        let mut output = [0.0; super::TOPOLOGY_FADE_SAMPLES * 2];
+        let mut output = [0.0; SETUP_FADE_FRAMES * 2];
         engine.process(&mut output);
-        assert!(matches!(
-            engine.transition.state,
-            super::TransitionState::Idle
-        ));
+        assert!(engine.fade.is_idle());
         assert_eq!(engine.playback_status().rendered_mask, 0b01);
         assert_eq!(engine.layer_active_voice_count(LayerId::A), 1);
         assert_eq!(engine.layer_active_voice_count(LayerId::B), 0);

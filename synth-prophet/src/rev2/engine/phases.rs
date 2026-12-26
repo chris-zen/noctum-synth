@@ -400,10 +400,10 @@ where
         let frames = frames.min(PLAN_FRAMES);
         // The topology fade can end inside the period; the per-sample render
         // is silent from the frame after it, without running the layers.
-        let mut transition = self.transition;
+        let mut fade = self.fade;
         let mut live = 0;
-        while live < frames && !transition.needs_apply() {
-            transition.advance();
+        while live < frames && !fade.is_silent() {
+            fade.next_gain();
             live += 1;
         }
         let rendered = self.keys.zones().enabled();
@@ -592,8 +592,7 @@ where
             };
             synth_core::profiler_begin!(ctx, RenderStage::MasterOutput);
             let (left, right) = self.output_limiter.next(mixed_left, mixed_right);
-            self.transition.advance();
-            let gain = self.master_volume.render_audio() * self.transition.gain;
+            let gain = self.master_volume.render_audio() * self.fade.next_gain();
             let output = (output_sample(left * gain), output_sample(right * gain));
             synth_core::profiler_end!(ctx, RenderStage::MasterOutput);
             self.phases.output[output_offset + segment.start + frame] = output;

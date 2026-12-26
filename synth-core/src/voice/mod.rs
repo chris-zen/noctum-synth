@@ -8,6 +8,7 @@ pub mod phases;
 pub mod player;
 pub mod pool;
 pub mod render;
+pub mod setup_fade;
 pub mod unison;
 pub mod zone;
 
@@ -20,6 +21,7 @@ pub use lanes::NoteGlide;
 pub use player::{KeyGlide, NotePlayer, PlayerSettings, SequenceSlides, UnisonSettings};
 pub use pool::{PoolBlock, VoicePool, VoiceRegion};
 pub use render::{IdleAdvance, RegionFrame, RenderBlock, VoiceSum, WarmBlocks, render_blocks};
+pub use setup_fade::{SETUP_FADE_FRAMES, SetupFade, SetupStep};
 pub use unison::{
     CHORD_MEMORY_CAPACITY, ChordMemory, UnisonLanes, UnisonNote, UnisonVoicing, unison_detune_cents,
 };
