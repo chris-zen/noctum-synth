@@ -23,7 +23,7 @@ instrument would be another crate next to this one (see
 | [`patch.rs`](src/rev2/patch.rs), [`program.rs`](src/rev2/program.rs) | `LayerPatch`, the two-layer `Patch`, `Program` with patterns, `StoredProgram` with a Rev2's sequences, modulation sources, destinations and matrix |
 | [`patch_storage.rs`](src/rev2/patch_storage.rs) | Compact, versioned patch records for non-volatile storage |
 | [`units.rs`](src/rev2/units.rs) | Prophet unit conversions (cutoff, envelope times) and SysEx packing |
-| [`midi/`](src/rev2/midi) | CC and NRPN codec, program SysEx to and from `StoredProgram` |
+| [`midi/`](src/rev2/midi) | CC and NRPN codec, program SysEx to and from `StoredProgram`, and what a Bank Select and Program Change load |
 | [`sequencer/`](src/rev2/sequencer) | The two sequences of a Rev2 program, and their conversion to and from patterns |
 | [`voice/`](src/rev2/voice) | Per-block signal chain: `VoiceDriver`, `VoiceBlock`, modulation, source engines, filter, amplifier, pan, envelopes, LFOs |
 | [`layer.rs`](src/rev2/layer.rs) | `LayerEngine`: a layer's patch, arpeggiator, patterns and effects around the shared `NotePlayer` |

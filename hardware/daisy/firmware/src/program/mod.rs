@@ -1,6 +1,5 @@
-//! MIDI program storage, bank selection, and boot bring-up.
+//! MIDI program storage and boot bring-up.
 
-pub mod selection;
 pub mod store;
 
 #[cfg(target_arch = "arm")]

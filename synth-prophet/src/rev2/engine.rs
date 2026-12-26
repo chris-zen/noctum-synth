@@ -30,7 +30,7 @@ use synth_core::{dsp::master_output::write_frame, profiling::RenderStage};
 use crate::rev2::engine::phases::{RenderPhases, SerialExecutor};
 use crate::rev2::{
     ControlMessage, EffectParam, EffectType, GlobalParam, LayerId, LayerMode, LayerParam,
-    LayerTarget, ModRoute, ModulationParam, MultiMode, ParamId, Patch, ProgramPatterns,
+    LayerPatch, LayerTarget, ModRoute, ModulationParam, MultiMode, ParamId, Patch, ProgramPatterns,
     RecordedKey, ReverbAlgorithm, TransportCommand,
     engine::layer_setup::LayerSetup,
     layer::{ActiveNotes, LayerEngine, VoicePool},
@@ -129,8 +129,10 @@ pub struct SynthEngineWithMemory<
     /// The transport was last started rather than stopped, whether or not the
     /// program that plays has a sequence to run.
     sequencer_wanted: bool,
-    /// A program change whose sequencer is still to be taken back to step 1.
-    sequencer_restart: bool,
+    /// The program's layers that were changed and whose sequencer is still to be
+    /// started from step 1 when the layers are set up: bit 0 for A and bit 1
+    /// for B.
+    sequencer_restarts: u8,
     /// Each can become a row, so there is no use for more.
     recorded_keys: heapless::Deque<RecordedKey, MAX_ROWS>,
     source_engine: SourceEngineKind,
@@ -319,7 +321,7 @@ where
             addr_of_mut!((*this).control_clock).write(ControlClock::every_sample());
             addr_of_mut!((*this).has_rendered_audio).write(false);
             addr_of_mut!((*this).sequencer_wanted).write(false);
-            addr_of_mut!((*this).sequencer_restart).write(false);
+            addr_of_mut!((*this).sequencer_restarts).write(0);
             addr_of_mut!((*this).recorded_keys).write(heapless::Deque::new());
             addr_of_mut!((*this).source_engine).write(SourceEngineKind::default_engine());
             addr_of_mut!((*this).blep_method).write(synth_core::dsp::DEFAULT_BANDLIMITING_METHOD);
@@ -354,7 +356,7 @@ where
             control_clock: _,
             has_rendered_audio: _,
             sequencer_wanted: _,
-            sequencer_restart: _,
+            sequencer_restarts: _,
             recorded_keys: _,
             source_engine: _,
             blep_method: _,
@@ -743,23 +745,89 @@ where
         self.take_program(patch, Some(patterns));
     }
 
-    fn take_program(&mut self, patch: Patch, patterns: Option<Patterns>) {
-        self.sequencer_restart = true;
-        self.load_program(patch, patterns);
-        // A change of layers is applied later, by `configure_topology`.
-        if self.fade.is_idle() {
-            self.restart_sequencer();
+    /// Loads layer A of a program into `layer` while playing, and leaves the
+    /// other layer, the keyboard mode and the edit selection as they are. A
+    /// started sequencer carries on in `layer`, from the first step.
+    ///
+    /// `patch` is the program's layer A. Its patterns are layer A's of
+    /// `patterns`: they are swapped with those that `layer` had, and `patterns`
+    /// goes straight to [`Self::take_used_patterns`].
+    ///
+    /// Only if the program that plays has no patterns yet, the engine keeps
+    /// `patterns` and empties the other layer's in it. With `large-patterns`
+    /// that frees memory, unless the host emptied `patterns.layer_b` before.
+    pub fn change_layer_program(
+        &mut self,
+        layer: LayerId,
+        patch: &LayerPatch,
+        mut patterns: Patterns,
+    ) {
+        let next = self.patch.layer_mut(layer);
+        next.clone_from(patch);
+        next.validate();
+        patterns.borrow_mut().layer_a.validate_settings();
+
+        let waits = self.fade.loads_program();
+        let program = if waits {
+            self.patterns.waiting_mut()
+        } else {
+            self.patterns.current_mut()
+        };
+        if let Some(program) = program {
+            core::mem::swap(
+                program.borrow_mut().layer_mut(layer),
+                &mut patterns.borrow_mut().layer_a,
+            );
+            self.patterns.give_back(patterns);
+        } else {
+            patterns.borrow_mut().keep_layer_a_as(layer);
+            if waits {
+                self.patterns.queue(Some(patterns));
+            } else {
+                self.patterns.replace(Some(patterns));
+            }
+        }
+
+        if self.fade.awaits_setup() {
+            // The setup stops every sequencer.
+            self.sequencer_restarts |= layer_bit(layer);
+        }
+        // A program that waits is loaded whole by the setup.
+        if !waits && let Some(index) = self.active_layer_index(layer) {
+            self.apply_program_to_layer(index);
+            self.apply_effective_tempo(index);
+            self.start_wanted_sequencer(index);
         }
     }
 
-    fn restart_sequencer(&mut self) {
-        if !core::mem::take(&mut self.sequencer_restart) {
-            return;
+    fn take_program(&mut self, patch: Patch, patterns: Option<Patterns>) {
+        self.sequencer_restarts = layer_bit(LayerId::A) | layer_bit(LayerId::B);
+        self.load_program(patch, patterns);
+        // A change of layers is applied later, by `configure_topology`.
+        if self.fade.is_idle() {
+            self.restart_sequencers();
         }
+    }
+
+    /// Starts the sequencers of the changed layers from step 1, if the transport
+    /// is on.
+    fn restart_sequencers(&mut self) {
+        let restarts = core::mem::take(&mut self.sequencer_restarts);
+        for index in 0..LAYERS {
+            if self.keys.zones().is_enabled(index)
+                && restarts & layer_bit(self.program_layer(index)) != 0
+            {
+                self.start_wanted_sequencer(index);
+            }
+        }
+    }
+
+    fn start_wanted_sequencer(&mut self, index: usize) {
         if self.sequencer_wanted {
-            self.run_sequencers(TransportCommand::Start);
+            let layer = &mut self.layers[index];
+            layer.set_transport(&mut self.voice_pool, TransportCommand::Start);
             let pulses_to_skip = self.midi_clock.pulses_before_sixteenth().unwrap_or(0);
-            self.for_each_active_layer(|layer, _| layer.start_pattern_on_beat(pulses_to_skip));
+            layer.start_pattern_on_beat(pulses_to_skip);
         }
     }
 
@@ -1001,18 +1069,20 @@ where
     }
 
     fn apply_effective_tempos(&mut self) {
-        if let Some(external) = self.external_tempo() {
-            self.apply_common_tempo(external);
-            return;
-        }
         for index in 0..LAYERS {
-            if !self.keys.zones().is_enabled(index) {
-                continue;
+            if self.keys.zones().is_enabled(index) {
+                self.apply_effective_tempo(index);
             }
+        }
+    }
+
+    fn apply_effective_tempo(&mut self, index: usize) {
+        let bpm = self.external_tempo().unwrap_or_else(|| {
             let bpm = self.patch.layer(self.program_layer(index)).bpm;
             self.layers[index].set_local_tempo_bpm(bpm);
-            self.layers[index].set_tempo_bpm(&mut self.voice_pool, bpm);
-        }
+            bpm
+        });
+        self.layers[index].set_tempo_bpm(&mut self.voice_pool, bpm);
     }
 
     /// The keyboard mode that the program and the edit selection ask for.
@@ -1039,6 +1109,9 @@ where
             self.fade.request();
         } else {
             self.fade.cancel();
+            if !self.fade.awaits_setup() {
+                self.sequencer_restarts = 0;
+            }
         }
     }
 
@@ -1103,7 +1176,7 @@ where
         self.for_each_active_layer(|layer, _| layer.set_external_clock(external));
         let oversampling = self.filter_oversampling;
         self.for_each_active_layer(|layer, pool| layer.set_filter_oversampling(pool, oversampling));
-        self.restart_sequencer();
+        self.restart_sequencers();
         let filter_type = self.filter_type;
         self.for_each_active_layer(|layer, pool| layer.set_filter_type(pool, filter_type));
         let two_pole_self_oscillation = self.two_pole_self_oscillation;
@@ -1130,12 +1203,16 @@ where
     fn apply_program_to_layers(&mut self) {
         for index in 0..LAYERS {
             if self.keys.zones().is_enabled(index) {
-                let layer_id = self.program_layer(index);
-                let patch = self.patch.layer(layer_id);
-                let bank = patterns_of(self.patterns.current(), layer_id);
-                self.layers[index].apply_patch(&mut self.voice_pool, patch, bank);
+                self.apply_program_to_layer(index);
             }
         }
+    }
+
+    fn apply_program_to_layer(&mut self, index: usize) {
+        let layer_id = self.program_layer(index);
+        let patch = self.patch.layer(layer_id);
+        let bank = patterns_of(self.patterns.current(), layer_id);
+        self.layers[index].apply_patch(&mut self.voice_pool, patch, bank);
     }
 
     fn send_note_on(&mut self, mask: u8, note: u8, velocity: f32) {
@@ -1510,6 +1587,14 @@ fn patterns_of<Patterns: Borrow<ProgramPatterns>>(
     layer_id: LayerId,
 ) -> Option<&PatternBank> {
     patterns.map(|patterns| patterns.borrow().layer(layer_id))
+}
+
+/// The place of a program's layer in a mask of both.
+const fn layer_bit(layer: LayerId) -> u8 {
+    match layer {
+        LayerId::A => 1 << 0,
+        LayerId::B => 1 << 1,
+    }
 }
 
 /// The channels that the end of a note counts for: every one for the host's own

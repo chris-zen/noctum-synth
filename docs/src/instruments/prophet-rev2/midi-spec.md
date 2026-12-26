@@ -146,8 +146,9 @@ does not.
   number keep their layer.
 - All Notes Off ends the notes of its channel's layer only.
 
-Unlike on a Prophet Rev2, a Program Change does not load a program into one
-layer.
+The engine can load a program into one layer, as a Prophet Rev2 does for a Program
+Change in Multi Mode: layer A of the program goes to the channel's layer. The apps do not
+answer the message yet.
 
 ## Special CC Handlers
 

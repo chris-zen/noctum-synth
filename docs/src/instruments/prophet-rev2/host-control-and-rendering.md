@@ -103,6 +103,35 @@ reference, so loading a program never copies a pattern or builds one on the stac
 A host that changes programs needs three `ProgramPatterns`: one that plays, one
 that fades in, and one to prepare the next program in.
 
+### A program for one layer
+
+`change_layer_program(layer, patch, patterns)` loads layer A of a program into `layer`.
+The other layer plays on as if nothing had happened, and the keyboard mode, split point
+and edited layer stay. There is no fade. A started sequencer carries on in `layer`
+from the first step.
+
+`patterns` holds the program's patterns, of which only layer A's are used. The engine
+swaps them with those that `layer` had, so `take_used_patterns` returns the same
+`ProgramPatterns` right after the call. If the program that plays has no patterns at all,
+the engine keeps `patterns` instead, and empties the other layer's: with
+`large-patterns`, call `patterns.layer_b.clear()` beforehand, so that this frees no
+memory in the audio code.
+
+The engine has room for two used `ProgramPatterns`, so collect them after every load.
+
+### Bank Select and Program Change
+
+`midi::ProgramChanges` tells a host what to load. `bank_select` takes CC 0 and CC 32, and
+`program_change` returns the bank, the program and a `ProgramTarget`:
+
+- `Whole`, without Multi Mode: load the program with `change_program_with_patterns`.
+- `Layer(layer)`, in Multi Mode: load its layer A with `change_layer_program`.
+- It returns `None` for a channel that plays no layer.
+
+In Multi Mode each channel has its own bank. Both functions take the current `MultiMode`, as
+the setting belongs to the host. A host without Multi Mode can use `midi::ProgramSelection`,
+the bank selection alone, as the Micro does.
+
 `midi::clock::MidiClockStatus` reports configured and effective modes, live state, learned
 and effective BPM, transport state, and pulse position. Hosts must timestamp
 Timing Clock at receipt using a monotonic microsecond clock. The core derives

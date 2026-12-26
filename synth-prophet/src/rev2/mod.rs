@@ -17,7 +17,8 @@
 //! - [`patch_storage`] — compact patch records for non-volatile storage
 //! - [`units`] — conversions between Prophet panel values and engine units,
 //!   and SysEx packing; also used by [`crate::prophet_08`]
-//! - [`midi`] — CC and NRPN codec, program SysEx to and from [`Patch`]
+//! - [`midi`] — CC and NRPN codec, program SysEx to and from [`Patch`], bank
+//!   and program selection
 //! - [`sequencer`] — gated and polyphonic sequencers
 //! - [`voice`] — the voice chain: [`VoiceDriver`], [`VoiceBlock`], modulation,
 //!   source engines, and the filter, amplifier, pan, envelope and LFO wrappers

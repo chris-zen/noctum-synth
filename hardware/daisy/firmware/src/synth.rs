@@ -13,7 +13,7 @@ use synth_prophet_rev2_panel::UiStatus;
 
 use crate::{
     midi_control::{message_to_controls, realtime_to_control},
-    program::{ProgramStorageQueue, ProgramStorageRequest, selection::ProgramSelection},
+    program::{ProgramStorageQueue, ProgramStorageRequest},
     program_queue::ProgramQueue,
 };
 
@@ -23,7 +23,7 @@ pub struct SynthMidiHandler<'a> {
     programs: &'a ProgramQueue,
     indicator: crate::indicator::Sender<'a>,
     storage: &'a ProgramStorageQueue,
-    program_selection: ProgramSelection,
+    program_selection: rev2::ProgramSelection,
     ui: &'a UiStatus,
     decoder: rev2::ControllerDecoder,
     #[cfg(feature = "diagnostics")]
@@ -46,7 +46,7 @@ impl<'a> SynthMidiHandler<'a> {
             programs,
             indicator,
             storage,
-            program_selection: ProgramSelection::new(initial_bank),
+            program_selection: rev2::ProgramSelection::new(initial_bank),
             ui,
             decoder: rev2::ControllerDecoder::default(),
             #[cfg(feature = "diagnostics")]

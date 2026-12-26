@@ -1,5 +1,6 @@
 //! Power-loss-safe indexed program storage for Daisy QSPI NOR flash.
 
+pub use synth_prophet::rev2::midi::BANK_COUNT;
 use synth_prophet::rev2::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError, StoredProgram};
 
 pub trait ProgramFlash {
@@ -27,7 +28,6 @@ impl ProgramFlash for embassy_daisy::qspi::QspiFlash {
     }
 }
 
-pub const BANK_COUNT: u8 = 8;
 pub const PROGRAMS_PER_BANK: u8 = 128;
 pub const SLOT_COUNT: usize = BANK_COUNT as usize * PROGRAMS_PER_BANK as usize;
 pub const SECTOR_SIZE: usize = 4096;

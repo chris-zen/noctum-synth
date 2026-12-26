@@ -13,6 +13,7 @@ mod ids;
 mod layer;
 mod map;
 pub mod program;
+mod selection;
 
 #[cfg(test)]
 mod tests;
@@ -24,3 +25,4 @@ pub use program::{
     ProgramData, REQUEST_EDIT_BUFFER_SYSEX_LEN, REQUEST_PROGRAM_SYSEX_LEN, SysexError,
 };
 pub use program::{decode, encode, request};
+pub use selection::{BANK_COUNT, ProgramChange, ProgramChanges, ProgramSelection, ProgramTarget};

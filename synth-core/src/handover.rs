@@ -58,6 +58,12 @@ impl<T> Handover<T> {
         self.replace(waiting);
     }
 
+    /// Returns `data` to the host, which lent it only to have something taken
+    /// out of it.
+    pub fn give_back(&mut self, data: T) {
+        self.retire(Some(data));
+    }
+
     /// Something that is no longer used, for the host to take back.
     pub fn take_used(&mut self) -> Option<T> {
         self.used.pop()
@@ -97,6 +103,19 @@ mod tests {
         handover.queue(Some(2));
         assert_eq!(handover.take_used(), Some(1));
         assert_eq!(handover.waiting(), Some(&2));
+    }
+
+    #[test]
+    fn data_that_is_given_back_leaves_the_rest_in_use() {
+        let mut handover = Handover::default();
+        handover.replace(Some(1));
+        handover.queue(Some(2));
+        handover.give_back(3);
+        assert_eq!(handover.take_used(), Some(3));
+        assert_eq!(
+            (handover.current(), handover.waiting()),
+            (Some(&1), Some(&2))
+        );
     }
 
     #[test]

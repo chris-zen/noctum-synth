@@ -58,6 +58,19 @@ impl ProgramPatterns {
         }
     }
 
+    /// Moves layer A's patterns to `layer` and leaves the other layer without
+    /// any.
+    pub(crate) fn keep_layer_a_as(&mut self, layer: LayerId) {
+        let other = match layer {
+            LayerId::A => &mut self.layer_b,
+            LayerId::B => {
+                core::mem::swap(&mut self.layer_a, &mut self.layer_b);
+                &mut self.layer_a
+            }
+        };
+        other.clear();
+    }
+
     /// Whether neither layer has anything in its patterns.
     pub fn is_empty(&self) -> bool {
         self.layer_a.is_empty() && self.layer_b.is_empty()

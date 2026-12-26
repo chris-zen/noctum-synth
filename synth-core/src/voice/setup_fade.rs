@@ -106,6 +106,12 @@ impl SetupFade {
         matches!(self.state, State::Idle)
     }
 
+    /// Whether the layers are still to be set up. After it, while the output
+    /// fades in, they are already as they will stay.
+    pub const fn awaits_setup(&self) -> bool {
+        matches!(self.state, State::FadeOut | State::Silent | State::Reset)
+    }
+
     /// What to do in this block instead of rendering it, or `None` to render.
     ///
     /// After it has configured the layers, the engine calls [`Self::fade_in`].
@@ -198,16 +204,18 @@ mod tests {
     fn a_staged_setup_takes_two_blocks() {
         let mut fade = silenced(true);
         assert_eq!(fade.begin_block(), Some(SetupStep::Reset));
-        assert!(fade.is_reset() && fade.is_silent());
+        assert!(fade.is_reset() && fade.is_silent() && fade.awaits_setup());
         assert_eq!(fade.begin_block(), Some(SetupStep::Configure));
         fade.fade_in();
-        assert!(!fade.is_silent());
+        assert!(!fade.is_silent() && !fade.awaits_setup());
     }
 
     #[test]
     fn a_cancelled_fade_returns_from_where_it_was() {
         let mut fade = SetupFade::default();
+        assert!(!fade.awaits_setup());
         fade.request();
+        assert!(fade.awaits_setup());
         fade.cancel();
         assert!(fade.is_idle(), "nothing had faded yet");
         fade.request();
