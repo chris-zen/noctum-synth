@@ -140,7 +140,10 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             | ControlMessage::PitchBend { .. }
             | ControlMessage::ModWheel { .. }
             | ControlMessage::Pressure { .. }
-            | ControlMessage::ControlChange { .. } => {}
+            | ControlMessage::ControlChange { .. }
+            | ControlMessage::EditPattern { .. }
+            | ControlMessage::RunSequencer { .. }
+            | ControlMessage::RecordPattern { .. } => {}
         }
     }
 
