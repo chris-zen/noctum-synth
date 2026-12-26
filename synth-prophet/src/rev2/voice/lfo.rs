@@ -98,10 +98,6 @@ impl Lfo {
         self.engine.set_key_sync(key_sync);
     }
 
-    pub fn output_uniform_value(&self) -> Option<f32> {
-        self.last_output.uniform_value()
-    }
-
     pub fn effective_rate_hz(&self, tempo_bpm: f32, clock_division: ClockDivision) -> f32 {
         if self.clock_sync {
             self.sync_division

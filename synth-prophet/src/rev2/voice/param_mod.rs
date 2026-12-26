@@ -60,10 +60,6 @@ const fn envelope_all_time(kind: EnvelopeTimeKind) -> Option<ParamDestination> {
     Some(ParamDestination::EnvAllTime(kind))
 }
 
-pub(crate) fn is_param_destination(destination: ModDestination) -> bool {
-    param_destination(destination).is_some()
-}
-
 pub(crate) fn matrix_amount_slot(destination: ModDestination) -> Option<u8> {
     match param_destination(destination)? {
         ParamDestination::MatrixAmount(slot) => Some(slot),
@@ -199,7 +195,6 @@ pub(crate) struct ParamModulation {
     pub envelope_time: [VoicesVecF32; EnvelopeTimeTarget::COUNT],
     pub env_all_time: [VoicesVecF32; EnvelopeTimeKind::COUNT],
     pub matrix_amounts: [VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
-    pub matrix_amount_mask: u8,
     pub osc_slop: VoicesVecF32,
 }
 
@@ -218,7 +213,6 @@ impl ParamModulation {
         envelope_time: [VoicesVecF32::ZERO; EnvelopeTimeTarget::COUNT],
         env_all_time: [VoicesVecF32::ZERO; EnvelopeTimeKind::COUNT],
         matrix_amounts: [VoicesVecF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT],
-        matrix_amount_mask: 0,
         osc_slop: VoicesVecF32::ZERO,
     };
 
@@ -234,7 +228,7 @@ impl ParamModulation {
             }
             Some(ParamDestination::EnvAllTime(kind)) => self.env_all_time[kind.index()] += signal,
             Some(ParamDestination::MatrixAmount(slot)) => {
-                self.accumulate_matrix_amount(slot as usize, signal)
+                self.matrix_amounts[usize::from(slot)] += signal
             }
             Some(ParamDestination::OscSlop) => self.osc_slop += signal,
             None => {}
@@ -258,11 +252,6 @@ impl ParamModulation {
                 )
             }),
         }
-    }
-
-    fn accumulate_matrix_amount(&mut self, slot: usize, signal: VoicesVecF32) {
-        self.matrix_amounts[slot] += signal;
-        self.matrix_amount_mask |= 1 << slot;
     }
 }
 

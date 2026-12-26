@@ -55,12 +55,12 @@ use envelopes::VoiceEnvelopes;
 use filter::FilterControl;
 use keyboard_pitch::KeyboardPitch;
 use lfo::Lfo;
-use modulation::{ModSignalContext, OscFreqPitchScale};
+use modulation::{ModSignalContext, OscFreqPitchScale, RouteStage};
 #[cfg(test)]
 use pan::Pan;
 use param_mod::{
     EnvelopeTimeTarget, ParamBases, ParamModulation, PreviousParamSignals, ResolvedParams,
-    is_modulatable_param, matrix_amount_slot,
+    is_modulatable_param,
 };
 use shaper_control::{ShaperController, ShaperSignals};
 use shaper_stage::ShaperTerms;
@@ -87,13 +87,6 @@ const NOTE_NUMBER_MOD_SPAN: f32 = 128.0;
 const LFO_SEED_ROLE_BASE: usize = 8;
 /// Short smooth release used before replacing an audible voice (SynthLab precedent).
 const VOICE_STEAL_SHUTDOWN_SECONDS: f32 = 0.005;
-
-fn effective_matrix_amounts(
-    base: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
-    param: &ParamModulation,
-) -> [VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT] {
-    core::array::from_fn(|index| base[index] + param.matrix_amounts[index])
-}
 
 /// Provisional Rev2-16 physical-voice pan pattern.
 ///
@@ -750,7 +743,7 @@ impl VoiceDriver {
         let (param_mod, matrix_amounts): (
             &ParamModulation,
             &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
-        ) = if plan.param_count > 0 {
+        ) = if plan.has_param_routes() {
             let param_context = ModSignalContext {
                 performance,
                 velocities,
@@ -784,7 +777,7 @@ impl VoiceDriver {
         let (aux_env, aux_signal) = self.aux.next_signal(velocities, self.aux_amount.value());
         let (filter_env, amp) = self.envelopes.next();
         let lifecycle_gain = self.lanes.next_lifecycle_gain();
-        if plan.param_count > 0 {
+        if plan.has_param_routes() {
             self.last_param_signals = PreviousParamSignals {
                 filter_env,
                 amp_env: amp,
@@ -803,17 +796,13 @@ impl VoiceDriver {
             aux_signal,
         };
         let pitch_bend = VoicesVecF32::splat(performance.pitch_bend * self.pitch_bend_range);
-        let mut audio_modulation = AudioModulation::default();
-        audio_modulation.oscillators.slop = param_mod.osc_slop;
-        audio_modulation.oscillators.osc1_frequency_semitones = pitch_bend;
-        audio_modulation.oscillators.osc2_frequency_semitones = pitch_bend;
-        if plan.any_modulation {
+        let mut voice_modulation = VoiceModulation::default();
+        voice_modulation.oscillators.slop = param_mod.osc_slop;
+        voice_modulation.oscillators.osc1_frequency_semitones = pitch_bend;
+        voice_modulation.oscillators.osc2_frequency_semitones = pitch_bend;
+        if plan.any_modulation() {
             synth_core::profiler_begin!(ctx, RenderStage::LfoControlRouting);
-            let lfo_control = if plan.control_count == 0 {
-                LfoControlModulation::default()
-            } else {
-                self.evaluate_lfo_control_routes(modulation, context, matrix_amounts)
-            };
+            let lfo_control = self.evaluate_lfo_routes(modulation, context, matrix_amounts);
             synth_core::profiler_end!(ctx, RenderStage::LfoControlRouting);
 
             synth_core::profiler_begin!(ctx, RenderStage::LfoGeneration);
@@ -821,37 +810,16 @@ impl VoiceDriver {
             synth_core::profiler_end!(ctx, RenderStage::LfoGeneration);
 
             synth_core::profiler_begin!(ctx, RenderStage::AudioModulationRouting);
-            if let Some(route) = plan.single_pwm_route {
-                audio_modulation.oscillators.osc1_shape = self.lfos[route.lfo_index as usize]
-                    .output()
-                    * VoicesVecF32::splat(route.amount);
-            } else if let Some(route) = plan.single_filter_cutoff_route {
-                let index = route.lfo_index as usize;
-                let scale = route.amount * LFO_CUTOFF_DEPTH_SEMITONES;
-                if let Some(output) = self.lfos[index].output_uniform_value() {
-                    audio_modulation.filter_cutoff.set_uniform(output * scale);
-                } else {
-                    audio_modulation
-                        .filter_cutoff
-                        .add(self.lfos[index].output() * VoicesVecF32::splat(scale));
-                }
-            } else {
-                self.apply_audio_modulation_routes(
-                    modulation,
-                    &mut audio_modulation,
-                    context,
-                    matrix_amounts,
-                );
-            }
+            self.apply_voice_routes(modulation, &mut voice_modulation, context, matrix_amounts);
             synth_core::profiler_end!(ctx, RenderStage::AudioModulationRouting);
         }
         (self.last_effect_modulation, self.last_effect_lanes) =
-            self.sounding_lane_effect_modulation(audio_modulation.effects);
+            self.sounding_lane_effect_modulation(voice_modulation.effects);
         synth_core::profiler_end!(ctx, RenderStage::EnvelopesAndModulation);
 
         let keyboard = self.pitch.advance().then(|| self.pitch.semitones());
         self.source
-            .update_control(keyboard, &audio_modulation.oscillators, ctx);
+            .update_control(keyboard, &voice_modulation.oscillators, ctx);
 
         synth_core::profiler_begin!(ctx, RenderStage::AmplifierAndPan);
         let signals = ShaperSignals {
@@ -861,12 +829,12 @@ impl VoiceDriver {
             velocities,
             lifecycle_gain,
             pan_positions: self.lanes.pan_positions(),
-            cutoff_semitones: audio_modulation.filter_cutoff.lanes,
-            cutoff_uniform_semitones: audio_modulation.filter_cutoff.uniform,
-            resonance: audio_modulation.filter_resonance,
-            audio_mod: audio_modulation.filter_audio_mod,
-            amp_gain: audio_modulation.amp_gain,
-            pan: audio_modulation.pan,
+            cutoff_semitones: voice_modulation.filter_cutoff.lanes,
+            cutoff_uniform_semitones: voice_modulation.filter_cutoff.uniform,
+            resonance: voice_modulation.filter_resonance,
+            audio_mod: voice_modulation.filter_audio_mod,
+            amp_gain: voice_modulation.amp_gain,
+            pan: voice_modulation.pan,
         };
         self.shaper.resolve(&signals);
         synth_core::profiler_end!(ctx, RenderStage::AmplifierAndPan);
@@ -881,26 +849,23 @@ impl VoiceDriver {
     }
 
     #[audio_rate]
-    fn evaluate_lfo_control_routes(
+    fn evaluate_lfo_routes(
         &self,
         modulation: &PatchModulation,
         context: ModSignalContext,
         matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
     ) -> LfoControlModulation {
         let mut lfo_control = LfoControlModulation::default();
-        for route in modulation.plan().control_routes() {
-            if route.is_inactive(matrix_amounts) {
-                continue;
+        for route in modulation.plan().routes(RouteStage::Lfos) {
+            if let Some(signal) = route.signal(self, context, matrix_amounts) {
+                lfo_control.apply(route.destination(), signal);
             }
-            let signal = route.signal(self, context, matrix_amounts);
-            lfo_control.apply(route.destination(), signal);
         }
         lfo_control
     }
 
-    /// Evaluates param routes and returns their deltas plus the matrix amounts
-    /// opened by Mod N Amount routes. Amount routes run first against base
-    /// amounts so sibling param routes see opened amounts on the same sample.
+    /// Evaluates what moves the free slots' amounts, then what moves other
+    /// parameters with those amounts. Returns both.
     fn evaluate_param_routes(
         &self,
         modulation: &PatchModulation,
@@ -908,34 +873,17 @@ impl VoiceDriver {
     ) -> (ParamModulation, [VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT]) {
         let plan = modulation.plan();
         let mut param = ParamModulation::default();
-        for route in plan.param_routes() {
-            if matrix_amount_slot(route.destination()).is_none() {
-                continue;
+        for route in plan.routes(RouteStage::MatrixAmounts) {
+            if let Some(signal) = route.signal(self, context, &plan.matrix_amounts) {
+                param.accumulate(route.destination(), signal);
             }
-            if route.is_inactive(&plan.matrix_amounts) {
-                continue;
-            }
-            param.accumulate(
-                route.destination(),
-                route.signal(self, context, &plan.matrix_amounts),
-            );
         }
-        let matrix_amounts = if param.matrix_amount_mask != 0 {
-            effective_matrix_amounts(&plan.matrix_amounts, &param)
-        } else {
-            plan.matrix_amounts
-        };
-        for route in plan.param_routes() {
-            if matrix_amount_slot(route.destination()).is_some() {
-                continue;
+        let matrix_amounts =
+            core::array::from_fn(|slot| plan.matrix_amounts[slot] + param.matrix_amounts[slot]);
+        for route in plan.routes(RouteStage::Params) {
+            if let Some(signal) = route.signal(self, context, &matrix_amounts) {
+                param.accumulate(route.destination(), signal);
             }
-            if route.is_inactive(&matrix_amounts) {
-                continue;
-            }
-            param.accumulate(
-                route.destination(),
-                route.signal(self, context, &matrix_amounts),
-            );
         }
         (param, matrix_amounts)
     }
@@ -1054,7 +1002,7 @@ impl VoiceDriver {
     ) {
         match mode {
             IdleAdvance::Cold => {
-                if !modulation.plan().any_modulation || !ctx.control_tick() {
+                if !modulation.plan().any_modulation() || !ctx.control_tick() {
                     return;
                 }
                 let context = ModSignalContext {
@@ -1065,12 +1013,8 @@ impl VoiceDriver {
                     aux_env: VoicesVecF32::ZERO,
                     aux_signal: VoicesVecF32::ZERO,
                 };
-                let lfo_control = if modulation.plan().control_count == 0 {
-                    LfoControlModulation::default()
-                } else {
-                    let matrix_amounts = &modulation.plan().matrix_amounts;
-                    self.evaluate_lfo_control_routes(modulation, context, matrix_amounts)
-                };
+                let matrix_amounts = &modulation.plan().matrix_amounts;
+                let lfo_control = self.evaluate_lfo_routes(modulation, context, matrix_amounts);
                 self.advance_lfos(lfo_control, modulation);
             }
             IdleAdvance::Warm => {
@@ -1423,22 +1367,31 @@ impl VoiceDriver {
         }
     }
 
-    fn apply_audio_modulation_routes(
+    fn apply_voice_routes(
         &self,
         patch_modulation: &PatchModulation,
-        modulation: &mut AudioModulation,
+        modulation: &mut VoiceModulation,
         context: ModSignalContext,
         matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
     ) {
-        for route in patch_modulation.plan().audio_routes() {
-            if route.is_inactive(matrix_amounts) {
-                continue;
+        let plan = patch_modulation.plan();
+        if let Some((lfo, amount)) = plan.single_lfo_to_cutoff() {
+            // The loop below multiplies in another order, which rounds to
+            // another cutoff.
+            let depth = VoicesVecF32::splat(amount * LFO_CUTOFF_DEPTH_SEMITONES);
+            modulation
+                .filter_cutoff
+                .add(self.lfos[lfo].output() * depth);
+            return;
+        }
+        for route in plan.routes(RouteStage::Voice) {
+            if let Some(signal) = route.signal(self, context, matrix_amounts) {
+                modulation.apply_destination(
+                    route.destination(),
+                    signal,
+                    route.osc_freq_pitch_scale(),
+                );
             }
-            modulation.apply_destination(
-                route.destination(),
-                route.signal(self, context, matrix_amounts),
-                route.osc_freq_pitch_scale(),
-            );
         }
     }
 
@@ -1644,13 +1597,13 @@ impl VoiceDriver {
         self.lfos[index].effective_rate_hz(self.tempo_bpm, self.clock_division)
     }
 
-    fn evaluate_lfo_control_routes_for_test(
+    fn evaluate_lfo_routes_for_test(
         &self,
         modulation: &PatchModulation,
         context: ModSignalContext,
     ) -> LfoControlModulation {
         let matrix_amounts = &modulation.plan().matrix_amounts;
-        self.evaluate_lfo_control_routes(modulation, context, matrix_amounts)
+        self.evaluate_lfo_routes(modulation, context, matrix_amounts)
     }
 
     fn advance_lfos_for_test(
@@ -1676,19 +1629,19 @@ impl VoiceDriver {
             aux_env: VoicesVecF32::ZERO,
             aux_signal: VoicesVecF32::ZERO,
         };
-        let mut audio = AudioModulation::default();
-        self.apply_audio_modulation_routes_for_test(modulation, &mut audio, context);
+        let mut audio = VoiceModulation::default();
+        self.apply_voice_routes_for_test(modulation, &mut audio, context);
         audio.oscillators.osc1_frequency_semitones.lane(0)
     }
 
-    fn apply_audio_modulation_routes_for_test(
+    fn apply_voice_routes_for_test(
         &self,
         patch_modulation: &PatchModulation,
-        modulation: &mut AudioModulation,
+        modulation: &mut VoiceModulation,
         context: ModSignalContext,
     ) {
         let matrix_amounts = &patch_modulation.plan().matrix_amounts;
-        self.apply_audio_modulation_routes(patch_modulation, modulation, context, matrix_amounts);
+        self.apply_voice_routes(patch_modulation, modulation, context, matrix_amounts);
     }
 
     #[cfg(test)]
@@ -1753,9 +1706,9 @@ impl LfoControlModulation {
     }
 }
 
-/// Audio-rate destinations assembled while evaluating modulation routes.
+/// What the routes of [`RouteStage::Voice`] add up to.
 #[derive(Default)]
-struct AudioModulation {
+struct VoiceModulation {
     oscillators: OscillatorModulation,
     filter_cutoff: PreparedCutoffModulation,
     filter_resonance: VoicesVecF32,
@@ -1774,7 +1727,7 @@ struct LaneEffectModulation {
     param2: VoicesVecF32,
 }
 
-impl AudioModulation {
+impl VoiceModulation {
     fn apply_destination(
         &mut self,
         destination: ModDestination,
@@ -1854,12 +1807,6 @@ impl Default for PreparedCutoffModulation {
 }
 
 impl PreparedCutoffModulation {
-    #[inline(always)]
-    fn set_uniform(&mut self, value: f32) {
-        self.lanes = VoicesVecF32::splat(value);
-        self.uniform = Some(value);
-    }
-
     #[inline(always)]
     fn add(&mut self, contribution: VoicesVecF32) {
         self.lanes += contribution;
@@ -2043,11 +1990,11 @@ mod tests {
         block: &mut VoiceBlock,
         patch_modulation: &PatchModulation,
         context: ModSignalContext,
-    ) -> AudioModulation {
-        let control = block.evaluate_lfo_control_routes_for_test(patch_modulation, context);
+    ) -> VoiceModulation {
+        let control = block.evaluate_lfo_routes_for_test(patch_modulation, context);
         block.advance_lfos_for_test(control, patch_modulation);
-        let mut modulation = AudioModulation::default();
-        block.apply_audio_modulation_routes_for_test(patch_modulation, &mut modulation, context);
+        let mut modulation = VoiceModulation::default();
+        block.apply_voice_routes_for_test(patch_modulation, &mut modulation, context);
         modulation
     }
 
@@ -2055,11 +2002,12 @@ mod tests {
         block: &mut VoiceBlock,
         patch_modulation: &PatchModulation,
         context: ModSignalContext,
-    ) -> AudioModulation {
+    ) -> VoiceModulation {
         let mut control = LfoControlModulation::default();
         let matrix_amounts = &patch_modulation.plan().matrix_amounts;
-        for route in patch_modulation.plan().control_routes() {
+        for route in patch_modulation.plan().routes(RouteStage::Lfos) {
             let signal = route.signal(block, context, matrix_amounts);
+            let signal = signal.unwrap_or(VoicesVecF32::ZERO);
             control.apply(route.destination(), signal);
         }
         let base_rates = lfo::base_rates(&block.lfos);
@@ -2073,9 +2021,10 @@ mod tests {
             lfo.apply_engine_depth(depth);
             lfo.generate();
         }
-        let mut modulation = AudioModulation::default();
-        for route in patch_modulation.plan().audio_routes() {
+        let mut modulation = VoiceModulation::default();
+        for route in patch_modulation.plan().routes(RouteStage::Voice) {
             let signal = route.signal(block, context, matrix_amounts);
+            let signal = signal.unwrap_or(VoicesVecF32::ZERO);
             modulation.apply_destination(route.destination(), signal, route.osc_freq_pitch_scale());
         }
         modulation
@@ -2088,7 +2037,7 @@ mod tests {
         );
     }
 
-    fn assert_modulation_equal(actual: &AudioModulation, expected: &AudioModulation) {
+    fn assert_modulation_equal(actual: &VoiceModulation, expected: &VoiceModulation) {
         assert_lanes_equal(
             actual.oscillators.osc1_frequency_semitones,
             expected.oscillators.osc1_frequency_semitones,
@@ -2205,7 +2154,10 @@ mod tests {
         reference_modulation.set_lfo_destination(1, ModDestination::Osc1ShapeMod);
         compiled.refresh_lfo_engines();
         reference.refresh_lfo_engines();
-        assert_eq!(compiled_modulation.plan().audio_count, 1);
+        assert_eq!(
+            compiled_modulation.plan().routes(RouteStage::Voice).len(),
+            1
+        );
         assert_eq!(compiled_modulation.plan().active_lfo_mask & 0b11, 0b11);
 
         let context = modulation_context(64);
@@ -2216,37 +2168,41 @@ mod tests {
     }
 
     #[test]
-    fn single_pwm_fast_path_requires_exactly_one_lfo_to_osc1_shape_route() {
+    fn a_lone_lfo_route_to_the_cutoff_keeps_its_rounding() {
         let (mut block, mut patch_modulation) = test_block(48_000.0, &LayerPatch::default());
         block.set_lfo_depth(0, 1.0);
+        block.set_lfo_rate_hz(0, 7.0);
         patch_modulation.set_lfo_depth(0, 1.0);
         patch_modulation.set_mod_route(
             ModRoute::Free(0),
             true,
             ModSource::Lfo1,
-            ModDestination::Osc1ShapeMod,
+            ModDestination::FilterCutoff,
             0.49,
         );
-        let route = patch_modulation
-            .plan()
-            .single_pwm_route
-            .expect("single PWM route should compile to the fast path");
-        assert_eq!(route.lfo_index, 0);
-        assert_eq!(route.amount.to_bits(), 0.49f32.to_bits());
+        for sample in 0..64 {
+            let context = modulation_context(sample);
+            let modulation = modulation_step_compiled(&mut block, &patch_modulation, context);
+            let depth = VoicesVecF32::splat(0.49 * LFO_CUTOFF_DEPTH_SEMITONES);
+            assert_lanes_equal(
+                modulation.filter_cutoff.lanes,
+                VoicesVecF32::ZERO + block.lfos()[0].output() * depth,
+            );
+        }
 
         patch_modulation.set_mod_route(
             ModRoute::Free(1),
             true,
             ModSource::ModWheel,
-            ModDestination::FilterCutoff,
+            ModDestination::Pan,
             0.5,
         );
-        assert!(patch_modulation.plan().single_pwm_route.is_none());
+        assert_eq!(patch_modulation.plan().single_lfo_to_cutoff(), None);
     }
 
     #[test]
     fn lfo_dedicated_osc_freq_scale_reaches_one_octave_at_amount_96() {
-        let mut modulation = AudioModulation::default();
+        let mut modulation = VoiceModulation::default();
         modulation.apply_destination(
             ModDestination::Osc1Frequency,
             VoicesVecF32::splat(96.0 / 127.0),
@@ -2268,7 +2224,7 @@ mod tests {
         patch_modulation.set_lfo_destination(0, ModDestination::Osc1Frequency);
         let route = patch_modulation
             .plan()
-            .audio_routes()
+            .routes(RouteStage::Voice)
             .iter()
             .find(|route| route.destination() == ModDestination::Osc1Frequency)
             .expect("dedicated LFO route");
@@ -2334,13 +2290,13 @@ mod tests {
         block.set_lfo_depth(0, 1.0);
         let route = patch_modulation
             .plan()
-            .audio_routes()
+            .routes(RouteStage::Voice)
             .iter()
             .find(|route| route.destination() == ModDestination::Osc1Frequency)
             .expect("matrix LFO route");
         assert_eq!(route.osc_freq_pitch_scale(), OscFreqPitchScale::Matrix);
 
-        let mut modulation = AudioModulation::default();
+        let mut modulation = VoiceModulation::default();
         modulation.apply_destination(
             ModDestination::Osc1Frequency,
             VoicesVecF32::splat(24.0 / 127.0),
@@ -3357,12 +3313,11 @@ mod tests {
         let mut context = param_test_context();
         context.velocities = VoicesVecF32::splat(1.0);
 
-        let (param, amounts) = block.evaluate_param_routes(&modulation, context);
-        assert!(param.matrix_amount_mask & 1 != 0);
+        let (_, amounts) = block.evaluate_param_routes(&modulation, context);
         assert!((amounts[0].lane(0) - 0.5).abs() < 1.0e-6);
 
-        let mut lfo_modulation = AudioModulation::default();
-        block.apply_audio_modulation_routes(&modulation, &mut lfo_modulation, context, &amounts);
+        let mut lfo_modulation = VoiceModulation::default();
+        block.apply_voice_routes(&modulation, &mut lfo_modulation, context, &amounts);
         let cutoff = lfo_modulation.filter_cutoff.lanes.lane(0);
         assert!(
             (cutoff - 0.5 * LFO_CUTOFF_DEPTH_SEMITONES).abs() < 1.0e-4,
@@ -3531,8 +3486,8 @@ mod tests {
         context.velocities = ascending_velocities();
 
         let (_, amounts) = block.evaluate_param_routes(&modulation, context);
-        let mut audio = AudioModulation::default();
-        block.apply_audio_modulation_routes(&modulation, &mut audio, context, &amounts);
+        let mut audio = VoiceModulation::default();
+        block.apply_voice_routes(&modulation, &mut audio, context, &amounts);
 
         let velocities = context.velocities.into_array::<VOICES_PER_BLOCK>();
         let cutoff = audio.filter_cutoff.lanes.into_array::<VOICES_PER_BLOCK>();

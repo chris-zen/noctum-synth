@@ -7,15 +7,25 @@ use synth_placement::audio_rate;
 use crate::rev2::{
     ModSource, ModulationParam,
     patch::{
-        AuxEnvelopeParams, DedicatedModSlot, DedicatedModSource, LFO_COUNT, LayerPatch, LfoParams,
-        MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute,
+        AuxEnvelopeParams, DedicatedModSource, LFO_COUNT, LayerPatch, LfoParams,
+        MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModRoute,
     },
     units::SEQUENCED_PITCH_SEMITONES,
     voice::{VoiceDriver, param_mod},
 };
 
+const LFO_SOURCES: [ModSource; LFO_COUNT] = [
+    ModSource::Lfo1,
+    ModSource::Lfo2,
+    ModSource::Lfo3,
+    ModSource::Lfo4,
+];
+
+/// The LFOs' own destinations, envelope 3, the matrix and the pattern's rows.
 const MAX_COMPILED_MOD_ROUTES: usize =
     LFO_COUNT + 1 + MOD_MATRIX_FREE_SLOT_COUNT + DedicatedModSource::COUNT + MAX_ROWS;
+
+type CompiledModRoutes = heapless::Vec<CompiledModRoute, MAX_COMPILED_MOD_ROUTES>;
 
 pub struct PatchModulation {
     matrix: ModMatrix,
@@ -29,16 +39,20 @@ pub struct PatchModulation {
 
 impl PatchModulation {
     pub fn new(patch: &LayerPatch) -> Self {
-        let mut this = Self {
+        let pattern_routes = PatternRoutes::new();
+        Self {
             matrix: patch.mod_matrix.clone(),
             lfo_patch: patch.lfos,
             aux: patch.aux_envelope,
-            pattern_routes: PatternRoutes::new(),
-            plan: ModulationExecutionPlan::default(),
+            plan: ModulationExecutionPlan::compile(
+                &patch.lfos,
+                &patch.aux_envelope,
+                &patch.mod_matrix,
+                &pattern_routes,
+            ),
+            pattern_routes,
             defer_rebuild: false,
-        };
-        this.rebuild();
-        this
+        }
     }
 
     pub(crate) fn plan(&self) -> &ModulationExecutionPlan {
@@ -123,27 +137,16 @@ impl PatchModulation {
     }
 
     fn rebuild(&mut self) {
-        let mut matrix_slots = self.matrix.free_slots;
-        for slot in &mut matrix_slots {
-            if let Some(row) = sequence_source(slot.source)
-                && row >= self.pattern_routes.len()
-            {
-                slot.enabled = false;
-            }
-        }
         self.plan = ModulationExecutionPlan::compile(
-            lfo_depths(&self.lfo_patch),
-            lfo_destinations(&self.lfo_patch),
-            self.aux.destination,
-            self.aux.amount,
-            matrix_slots,
-            self.matrix.dedicated,
+            &self.lfo_patch,
+            &self.aux,
+            &self.matrix,
             &self.pattern_routes,
         );
     }
 
     #[cfg(test)]
-    pub(crate) fn test_matrix_slot(&self, index: usize) -> ModMatrixSlot {
+    pub(crate) fn test_matrix_slot(&self, index: usize) -> crate::rev2::ModMatrixSlot {
         self.matrix.free_slots[index]
     }
 
@@ -189,24 +192,12 @@ impl PatternRoute {
             amount: param.amount.share(),
         })
     }
-
-    fn moves_something(&self) -> bool {
-        self.destination != ModDestination::Off && self.amount != 0.0
-    }
 }
 
 impl Default for PatchModulation {
     fn default() -> Self {
         Self::new(&LayerPatch::default())
     }
-}
-
-fn lfo_depths(params: &[LfoParams; LFO_COUNT]) -> [f32; LFO_COUNT] {
-    core::array::from_fn(|index| params[index].depth)
-}
-
-fn lfo_destinations(params: &[LfoParams; LFO_COUNT]) -> [ModDestination; LFO_COUNT] {
-    core::array::from_fn(|index| params[index].destination)
 }
 
 #[derive(Clone, Copy)]
@@ -219,339 +210,246 @@ pub(crate) struct ModSignalContext<'a> {
     pub aux_signal: VoicesVecF32,
 }
 
-#[derive(Clone, Copy)]
+/// The routes of a patch in the order they run, worked out when it changes and
+/// shared by all voice blocks of the layer.
 pub(crate) struct ModulationExecutionPlan {
-    pub control_routes: [CompiledModRoute; MAX_COMPILED_MOD_ROUTES],
-    pub audio_routes: [CompiledModRoute; MAX_COMPILED_MOD_ROUTES],
-    pub param_routes: [CompiledModRoute; MAX_COMPILED_MOD_ROUTES],
-    pub control_count: u8,
-    pub audio_count: u8,
-    pub param_count: u8,
+    /// Grouped by [`RouteStage`]. Those without a destination come last: they
+    /// move nothing, but keep the LFOs running.
+    routes: CompiledModRoutes,
+    /// Where each stage ends in `routes`.
+    stage_ends: [u8; RouteStage::COUNT],
+    /// The amounts of the free slots, before routes move them.
+    pub matrix_amounts: [VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
+    /// The LFOs whose output is needed.
     pub active_lfo_mask: u8,
     pub rate_target_mask: u8,
     pub depth_target_mask: u8,
-    pub total_route_count: u8,
-    pub matrix_amounts: [VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
-    pub single_pwm_route: Option<SinglePwmRoute>,
-    pub single_filter_cutoff_route: Option<SingleFilterCutoffRoute>,
-    pub any_modulation: bool,
-}
-
-impl Default for ModulationExecutionPlan {
-    fn default() -> Self {
-        Self {
-            control_routes: [CompiledModRoute::EMPTY; MAX_COMPILED_MOD_ROUTES],
-            audio_routes: [CompiledModRoute::EMPTY; MAX_COMPILED_MOD_ROUTES],
-            param_routes: [CompiledModRoute::EMPTY; MAX_COMPILED_MOD_ROUTES],
-            control_count: 0,
-            audio_count: 0,
-            param_count: 0,
-            active_lfo_mask: 0,
-            rate_target_mask: 0,
-            depth_target_mask: 0,
-            total_route_count: 0,
-            matrix_amounts: [VoicesVecF32::ZERO; MOD_MATRIX_FREE_SLOT_COUNT],
-            single_pwm_route: None,
-            single_filter_cutoff_route: None,
-            any_modulation: false,
-        }
-    }
 }
 
 impl ModulationExecutionPlan {
     fn compile(
-        lfo_base_depths: [f32; LFO_COUNT],
-        lfo_destinations: [ModDestination; LFO_COUNT],
-        aux_destination: ModDestination,
-        aux_amount: f32,
-        matrix_slots: [ModMatrixSlot; MOD_MATRIX_FREE_SLOT_COUNT],
-        dedicated_slots: [DedicatedModSlot; DedicatedModSource::COUNT],
+        lfos: &[LfoParams; LFO_COUNT],
+        aux: &AuxEnvelopeParams,
+        matrix: &ModMatrix,
         pattern_routes: &PatternRoutes,
     ) -> Self {
-        let pattern_moves = || {
-            pattern_routes
-                .iter()
-                .filter(|route| route.moves_something())
-        };
         let mut plan = Self {
-            matrix_amounts: core::array::from_fn(|index| {
-                VoicesVecF32::splat(matrix_slots[index].amount)
-            }),
-            ..Default::default()
+            routes: CompiledModRoutes::new(),
+            stage_ends: [0; RouteStage::COUNT],
+            matrix_amounts: matrix
+                .free_slots
+                .map(|slot| VoicesVecF32::splat(slot.amount)),
+            active_lfo_mask: 0,
+            rate_target_mask: 0,
+            depth_target_mask: 0,
         };
+        let mut routes = enabled_routes(matrix, pattern_routes);
 
-        for (index, depth) in lfo_base_depths.iter().enumerate() {
-            if *depth != 0.0 {
+        // A route does nothing at a zero amount, unless another one moves it.
+        let mut moved_slots = 0u8;
+        let mut note_moved_slot = |amount: f32, destination: ModDestination| {
+            if amount != 0.0
+                && let Some(slot) = param_mod::matrix_amount_slot(destination)
+            {
+                moved_slots |= 1 << slot;
+            }
+        };
+        for lfo in lfos {
+            note_moved_slot(lfo.depth, lfo.destination);
+        }
+        note_moved_slot(aux.amount, aux.destination);
+        for route in &routes {
+            note_moved_slot(route.amount, route.destination);
+        }
+        routes.retain(|route| {
+            let is_moved = |slot: u8| moved_slots & (1 << slot) != 0;
+            route.amount != 0.0 || route.matrix_slot.is_some_and(is_moved)
+        });
+
+        for (index, lfo) in lfos.iter().enumerate() {
+            if lfo.depth != 0.0 {
                 plan.active_lfo_mask |= 1 << index;
             }
         }
-
-        // A free slot whose amount is targeted by a Mod N Amount route must
-        // compile even while its base amount is zero, or the route can never
-        // be opened by modulation.
-        let mut amount_target_mask = 0u8;
-        let mut note_amount_target = |destination: ModDestination| {
-            if let Some(target) = param_mod::matrix_amount_slot(destination) {
-                amount_target_mask |= 1 << target;
-            }
-        };
-        for slot in matrix_slots {
-            if slot.enabled && slot.amount != 0.0 {
-                note_amount_target(slot.destination);
-            }
-        }
-        for slot in dedicated_slots {
-            if slot.enabled && slot.amount != 0.0 {
-                note_amount_target(slot.destination);
-            }
-        }
-        if aux_amount != 0.0 {
-            note_amount_target(aux_destination);
-        }
-        for (index, destination) in lfo_destinations.iter().copied().enumerate() {
-            if lfo_base_depths[index] != 0.0 {
-                note_amount_target(destination);
-            }
-        }
-        for route in pattern_moves() {
-            note_amount_target(route.destination);
-        }
-        let matrix_slot_compiles = |slot: &ModMatrixSlot, index: usize| -> bool {
-            slot.enabled && (slot.amount != 0.0 || amount_target_mask & (1 << index) != 0)
-        };
-
-        for (index, slot) in matrix_slots.iter().enumerate() {
-            if matrix_slot_compiles(slot, index) {
-                plan.active_lfo_mask |= Self::lfo_depth_target_mask(slot.destination);
-            }
-        }
-        for slot in dedicated_slots {
-            if slot.enabled && slot.amount != 0.0 {
-                plan.active_lfo_mask |= Self::lfo_depth_target_mask(slot.destination);
-            }
+        for route in &routes {
+            plan.active_lfo_mask |= lfo_depth_target_mask(route.destination);
         }
 
-        for route in pattern_moves() {
-            plan.active_lfo_mask |= Self::lfo_depth_target_mask(route.destination);
-        }
-
-        let lfo_sources: [ModSource; LFO_COUNT] = [
-            ModSource::Lfo1,
-            ModSource::Lfo2,
-            ModSource::Lfo3,
-            ModSource::Lfo4,
-        ];
-        for (index, destination) in lfo_destinations.iter().copied().enumerate() {
-            if destination != ModDestination::Off && plan.active_lfo_mask & (1 << index) != 0 {
-                plan.add_route(CompiledModRoute {
-                    source: CompiledModSource::Standard(lfo_sources[index]),
-                    destination,
-                    amount: 1.0,
+        for (index, lfo) in lfos.iter().enumerate() {
+            if lfo.destination != ModDestination::Off && plan.active_lfo_mask & (1 << index) != 0 {
+                plan.add(CompiledModRoute {
                     osc_freq_pitch_scale: OscFreqPitchScale::Lfo,
-                    matrix_slot: None,
+                    ..CompiledModRoute::new(
+                        CompiledModSource::Standard(LFO_SOURCES[index]),
+                        lfo.destination,
+                        1.0,
+                    )
                 });
             }
         }
-        if aux_destination != ModDestination::Off && aux_amount != 0.0 {
-            plan.add_route(CompiledModRoute {
-                source: CompiledModSource::AuxSignal,
-                destination: aux_destination,
-                amount: 1.0,
-                osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
-                matrix_slot: None,
-            });
+        if aux.destination != ModDestination::Off && aux.amount != 0.0 {
+            plan.add(CompiledModRoute::new(
+                CompiledModSource::AuxSignal,
+                aux.destination,
+                1.0,
+            ));
         }
-        for (index, slot) in matrix_slots.iter().copied().enumerate() {
-            if matrix_slot_compiles(&slot, index) {
-                // A slot of a sequence source is only on if the pattern has the row.
-                let row = sequence_source(slot.source).and_then(|row| pattern_routes.get(row));
-                plan.add_route(CompiledModRoute {
-                    source: match row {
-                        Some(route) => CompiledModSource::PatternRow(route.row),
-                        None => CompiledModSource::Standard(slot.source),
-                    },
-                    destination: slot.destination,
-                    amount: slot.amount,
-                    osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
-                    matrix_slot: Some(index as u8),
-                });
-            }
+        for route in routes {
+            plan.add(route);
         }
-        for (index, slot) in dedicated_slots.iter().copied().enumerate() {
-            if slot.enabled && slot.amount != 0.0 {
-                plan.add_route(CompiledModRoute {
-                    source: CompiledModSource::Standard(DedicatedModSource::ALL[index].source()),
-                    destination: slot.destination,
-                    amount: slot.amount,
-                    osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
-                    matrix_slot: None,
-                });
-            }
-        }
-        for route in pattern_moves() {
-            plan.add_route(CompiledModRoute {
-                source: CompiledModSource::PatternDirect(route.row),
-                destination: route.destination,
-                amount: route.amount,
-                osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
-                matrix_slot: None,
-            });
-        }
-        plan.single_pwm_route = plan.detect_single_pwm_route();
-        plan.single_filter_cutoff_route = plan.detect_single_filter_cutoff_route();
-        plan.any_modulation = plan.total_route_count > 0 || plan.active_lfo_mask != 0;
         plan
     }
 
-    pub fn control_routes(&self) -> &[CompiledModRoute] {
-        &self.control_routes[..self.control_count as usize]
+    /// Whether the LFOs have to run.
+    pub fn any_modulation(&self) -> bool {
+        !self.routes.is_empty() || self.active_lfo_mask != 0
     }
 
-    pub fn audio_routes(&self) -> &[CompiledModRoute] {
-        &self.audio_routes[..self.audio_count as usize]
+    pub fn has_param_routes(&self) -> bool {
+        self.stage_ends[RouteStage::Params as usize] > 0
     }
 
-    pub fn param_routes(&self) -> &[CompiledModRoute] {
-        &self.param_routes[..self.param_count as usize]
+    pub fn routes(&self, stage: RouteStage) -> &[CompiledModRoute] {
+        let stage = stage as usize;
+        let start = if stage == 0 {
+            0
+        } else {
+            self.stage_ends[stage - 1]
+        };
+        &self.routes[usize::from(start)..usize::from(self.stage_ends[stage])]
     }
 
-    fn add_route(&mut self, route: CompiledModRoute) {
-        self.total_route_count += 1;
-        if let CompiledModSource::Standard(source) = route.source {
-            self.active_lfo_mask |= Self::lfo_source_mask(source);
-        }
-        self.rate_target_mask |= Self::lfo_rate_target_mask(route.destination);
-        self.depth_target_mask |= Self::lfo_depth_target_mask(route.destination);
-
-        if Self::is_lfo_control_destination(route.destination) {
-            let index = self.control_count as usize;
-            self.control_routes[index] = route;
-            self.control_count += 1;
-        } else if Self::is_audio_destination(route.destination) {
-            let index = self.audio_count as usize;
-            self.audio_routes[index] = route;
-            self.audio_count += 1;
-        } else if param_mod::is_param_destination(route.destination) {
-            let index = self.param_count as usize;
-            self.param_routes[index] = route;
-            self.param_count += 1;
-        }
-    }
-
-    fn detect_single_pwm_route(&self) -> Option<SinglePwmRoute> {
-        if self.total_route_count != 1
-            || self.control_count != 0
-            || self.audio_count != 1
-            || self.param_count != 0
-        {
+    /// The LFO and the amount of the only route, if it goes from an LFO to the
+    /// filter cutoff.
+    pub fn single_lfo_to_cutoff(&self) -> Option<(usize, f32)> {
+        let [route] = self.routes.as_slice() else {
             return None;
-        }
-        let route = self.audio_routes[0];
-        if route.destination != ModDestination::Osc1ShapeMod {
-            return None;
-        }
+        };
         let CompiledModSource::Standard(source) = route.source else {
             return None;
         };
-        let lfo_index = match source {
-            ModSource::Lfo1 => 0,
-            ModSource::Lfo2 => 1,
-            ModSource::Lfo3 => 2,
-            ModSource::Lfo4 => 3,
-            _ => return None,
-        };
-        Some(SinglePwmRoute {
-            lfo_index,
-            amount: route.amount,
-        })
-    }
-
-    fn detect_single_filter_cutoff_route(&self) -> Option<SingleFilterCutoffRoute> {
-        if self.total_route_count != 1
-            || self.control_count != 0
-            || self.audio_count != 1
-            || self.param_count != 0
-        {
-            return None;
-        }
-        let route = self.audio_routes[0];
         if route.destination != ModDestination::FilterCutoff {
             return None;
         }
-        let CompiledModSource::Standard(source) = route.source else {
-            return None;
+        Some((lfo_index(source)?, route.amount))
+    }
+
+    /// Puts `route` after the others of its stage.
+    fn add(&mut self, route: CompiledModRoute) {
+        if let CompiledModSource::Standard(source) = route.source
+            && let Some(index) = lfo_index(source)
+        {
+            self.active_lfo_mask |= 1 << index;
+        }
+        self.rate_target_mask |= lfo_rate_target_mask(route.destination);
+        self.depth_target_mask |= lfo_depth_target_mask(route.destination);
+
+        let position = match RouteStage::of(route.destination) {
+            Some(stage) => {
+                let position = self.stage_ends[stage as usize];
+                for end in &mut self.stage_ends[stage as usize..] {
+                    *end += 1;
+                }
+                usize::from(position)
+            }
+            None => self.routes.len(),
         };
-        let lfo_index = match source {
-            ModSource::Lfo1 => 0,
-            ModSource::Lfo2 => 1,
-            ModSource::Lfo3 => 2,
-            ModSource::Lfo4 => 3,
-            _ => return None,
-        };
-        Some(SingleFilterCutoffRoute {
-            lfo_index,
-            amount: route.amount,
-        })
+        let added = self.routes.insert(position, route);
+        debug_assert!(added.is_ok());
     }
+}
 
-    fn lfo_source_mask(source: ModSource) -> u8 {
-        match source {
-            ModSource::Lfo1 => 1 << 0,
-            ModSource::Lfo2 => 1 << 1,
-            ModSource::Lfo3 => 1 << 2,
-            ModSource::Lfo4 => 1 << 3,
-            _ => 0,
+/// The routes of one kind of destination. Each stage sees what the ones before
+/// it changed.
+#[derive(Clone, Copy)]
+pub(crate) enum RouteStage {
+    /// The amounts of the free slots.
+    MatrixAmounts,
+    /// Envelope settings and oscillator slop.
+    Params,
+    /// The rates and depths of the LFOs.
+    Lfos,
+    /// Oscillators, filter, amplifier and effects.
+    Voice,
+}
+
+impl RouteStage {
+    const COUNT: usize = 4;
+
+    fn of(destination: ModDestination) -> Option<Self> {
+        if destination == ModDestination::Off {
+            None
+        } else if param_mod::matrix_amount_slot(destination).is_some() {
+            Some(Self::MatrixAmounts)
+        } else if param_mod::param_destination(destination).is_some() {
+            Some(Self::Params)
+        } else if lfo_rate_target_mask(destination) | lfo_depth_target_mask(destination) != 0 {
+            Some(Self::Lfos)
+        } else {
+            Some(Self::Voice)
         }
     }
+}
 
-    fn lfo_rate_target_mask(destination: ModDestination) -> u8 {
-        match destination {
-            ModDestination::Lfo1Frequency => 1 << 0,
-            ModDestination::Lfo2Frequency => 1 << 1,
-            ModDestination::Lfo3Frequency => 1 << 2,
-            ModDestination::Lfo4Frequency => 1 << 3,
-            ModDestination::LfoAllFrequency => 0b1111,
-            _ => 0,
-        }
+/// What the matrix and the pattern's rows switch on, also at a zero amount.
+fn enabled_routes(matrix: &ModMatrix, pattern_routes: &PatternRoutes) -> CompiledModRoutes {
+    let free = matrix
+        .free_slots
+        .iter()
+        .enumerate()
+        .filter(|(_, slot)| slot.enabled)
+        .filter_map(|(index, slot)| {
+            let source = match sequence_source(slot.source) {
+                // Nothing if the pattern does not have the row.
+                Some(row) => CompiledModSource::PatternRow(pattern_routes.get(row)?.row),
+                None => CompiledModSource::Standard(slot.source),
+            };
+            Some(CompiledModRoute {
+                matrix_slot: Some(index as u8),
+                ..CompiledModRoute::new(source, slot.destination, slot.amount)
+            })
+        });
+    let dedicated = DedicatedModSource::ALL
+        .iter()
+        .zip(&matrix.dedicated)
+        .filter(|(_, slot)| slot.enabled)
+        .map(|(source, slot)| {
+            let source = CompiledModSource::Standard(source.source());
+            CompiledModRoute::new(source, slot.destination, slot.amount)
+        });
+    let rows = pattern_routes
+        .iter()
+        .filter(|route| route.destination != ModDestination::Off)
+        .map(|route| {
+            let source = CompiledModSource::PatternDirect(route.row);
+            CompiledModRoute::new(source, route.destination, route.amount)
+        });
+    free.chain(dedicated).chain(rows).collect()
+}
+
+fn lfo_index(source: ModSource) -> Option<usize> {
+    LFO_SOURCES.iter().position(|lfo| *lfo == source)
+}
+
+fn lfo_rate_target_mask(destination: ModDestination) -> u8 {
+    match destination {
+        ModDestination::Lfo1Frequency => 1 << 0,
+        ModDestination::Lfo2Frequency => 1 << 1,
+        ModDestination::Lfo3Frequency => 1 << 2,
+        ModDestination::Lfo4Frequency => 1 << 3,
+        ModDestination::LfoAllFrequency => 0b1111,
+        _ => 0,
     }
+}
 
-    fn lfo_depth_target_mask(destination: ModDestination) -> u8 {
-        match destination {
-            ModDestination::Lfo1Amount => 1 << 0,
-            ModDestination::Lfo2Amount => 1 << 1,
-            ModDestination::Lfo3Amount => 1 << 2,
-            ModDestination::Lfo4Amount => 1 << 3,
-            ModDestination::LfoAllAmount => 0b1111,
-            _ => 0,
-        }
-    }
-
-    fn is_lfo_control_destination(destination: ModDestination) -> bool {
-        Self::lfo_rate_target_mask(destination) != 0
-            || Self::lfo_depth_target_mask(destination) != 0
-    }
-
-    fn is_audio_destination(destination: ModDestination) -> bool {
-        matches!(
-            destination,
-            ModDestination::Osc1Frequency
-                | ModDestination::Osc2Frequency
-                | ModDestination::OscAllFrequency
-                | ModDestination::OscMix
-                | ModDestination::NoiseLevel
-                | ModDestination::SubOscLevel
-                | ModDestination::Osc1ShapeMod
-                | ModDestination::Osc2ShapeMod
-                | ModDestination::OscAllShapeMod
-                | ModDestination::FilterCutoff
-                | ModDestination::FilterResonance
-                | ModDestination::FilterAudioMod
-                | ModDestination::Vca
-                | ModDestination::Pan
-                | ModDestination::FxMix
-                | ModDestination::FxParam1
-                | ModDestination::FxParam2
-        )
+fn lfo_depth_target_mask(destination: ModDestination) -> u8 {
+    match destination {
+        ModDestination::Lfo1Amount => 1 << 0,
+        ModDestination::Lfo2Amount => 1 << 1,
+        ModDestination::Lfo3Amount => 1 << 2,
+        ModDestination::Lfo4Amount => 1 << 3,
+        ModDestination::LfoAllAmount => 0b1111,
+        _ => 0,
     }
 }
 
@@ -577,42 +475,37 @@ pub(crate) struct CompiledModRoute {
     destination: ModDestination,
     amount: f32,
     osc_freq_pitch_scale: OscFreqPitchScale,
+    /// The free slot it comes from, whose amount other routes can move.
     matrix_slot: Option<u8>,
 }
 
 impl CompiledModRoute {
-    const EMPTY: Self = Self {
-        source: CompiledModSource::Standard(ModSource::Off),
-        destination: ModDestination::Off,
-        amount: 0.0,
-        osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
-        matrix_slot: None,
-    };
+    fn new(source: CompiledModSource, destination: ModDestination, amount: f32) -> Self {
+        Self {
+            source,
+            destination,
+            amount,
+            osc_freq_pitch_scale: OscFreqPitchScale::Matrix,
+            matrix_slot: None,
+        }
+    }
 
+    /// The source times the amount, or `None` while that is zero in all voices.
     #[audio_rate]
     pub fn signal(
         self,
         block: &VoiceDriver,
         context: ModSignalContext,
         matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
-    ) -> VoicesVecF32 {
-        self.raw_signal(block, context) * self.effective_amount(matrix_amounts)
+    ) -> Option<VoicesVecF32> {
+        let amount = match self.matrix_slot {
+            Some(slot) => matrix_amounts[usize::from(slot)],
+            None => VoicesVecF32::splat(self.amount),
+        };
+        (amount != VoicesVecF32::ZERO).then(|| self.source_signal(block, context) * amount)
     }
 
-    pub fn effective_amount(
-        self,
-        matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT],
-    ) -> VoicesVecF32 {
-        self.matrix_slot
-            .map(|slot| matrix_amounts[slot as usize])
-            .unwrap_or(VoicesVecF32::splat(self.amount))
-    }
-
-    pub fn is_inactive(self, matrix_amounts: &[VoicesVecF32; MOD_MATRIX_FREE_SLOT_COUNT]) -> bool {
-        self.effective_amount(matrix_amounts) == VoicesVecF32::ZERO
-    }
-
-    fn raw_signal(self, block: &VoiceDriver, context: ModSignalContext) -> VoicesVecF32 {
+    fn source_signal(self, block: &VoiceDriver, context: ModSignalContext) -> VoicesVecF32 {
         match self.source {
             CompiledModSource::Standard(source) => block.mod_source_signal(source, context),
             CompiledModSource::AuxSignal => context.aux_signal,
@@ -659,7 +552,7 @@ enum CompiledModSource {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::rev2::LayerPatch;
+    use crate::rev2::{LayerPatch, ModMatrixSlot};
 
     #[test]
     fn envelope_time_destinations_compile_to_param_routes() {
@@ -671,11 +564,65 @@ mod tests {
             amount: -1.0,
         };
         let modulation = PatchModulation::new(&patch);
-        assert_eq!(modulation.plan().param_routes().len(), 1);
+        assert_eq!(modulation.plan().routes(RouteStage::Params).len(), 1);
         assert_eq!(
-            modulation.plan().param_routes()[0].destination(),
+            modulation.plan().routes(RouteStage::Params)[0].destination(),
             ModDestination::Env3Attack
         );
+    }
+
+    #[test]
+    fn routes_keep_the_order_of_the_patch_inside_their_stage() {
+        let mut patch = LayerPatch::default();
+        let destinations = [
+            ModDestination::Pan,
+            ModDestination::Lfo1Frequency,
+            ModDestination::Off,
+            ModDestination::Env3Attack,
+            ModDestination::FilterCutoff,
+            ModDestination::Mod1Amount,
+            ModDestination::OscSlop,
+            ModDestination::LfoAllAmount,
+        ];
+        for (slot, destination) in patch.mod_matrix.free_slots.iter_mut().zip(destinations) {
+            *slot = ModMatrixSlot {
+                enabled: true,
+                source: ModSource::Dc,
+                destination,
+                amount: 0.5,
+            };
+        }
+        patch.mod_matrix.dedicated[0].enabled = true;
+        patch.mod_matrix.dedicated[0].destination = ModDestination::Pan;
+        patch.mod_matrix.dedicated[0].amount = 0.5;
+
+        let modulation = PatchModulation::new(&patch);
+        for (stage, expected) in [
+            (RouteStage::MatrixAmounts, &[ModDestination::Mod1Amount][..]),
+            (
+                RouteStage::Params,
+                &[ModDestination::Env3Attack, ModDestination::OscSlop],
+            ),
+            (
+                RouteStage::Lfos,
+                &[ModDestination::Lfo1Frequency, ModDestination::LfoAllAmount],
+            ),
+            (
+                RouteStage::Voice,
+                &[
+                    ModDestination::Pan,
+                    ModDestination::FilterCutoff,
+                    ModDestination::Pan,
+                ],
+            ),
+        ] {
+            let routes = modulation.plan().routes(stage).iter();
+            assert!(
+                routes
+                    .map(|route| route.destination())
+                    .eq(expected.iter().copied())
+            );
+        }
     }
 
     #[test]
@@ -694,11 +641,14 @@ mod tests {
             amount: 0.5,
         };
         let modulation = PatchModulation::new(&patch);
-        assert_eq!(modulation.plan().audio_routes().len(), 1);
-        assert_eq!(modulation.plan().audio_routes()[0].matrix_slot, Some(0));
-        assert_eq!(modulation.plan().param_routes().len(), 1);
+        assert_eq!(modulation.plan().routes(RouteStage::Voice).len(), 1);
         assert_eq!(
-            modulation.plan().param_routes()[0].destination(),
+            modulation.plan().routes(RouteStage::Voice)[0].matrix_slot,
+            Some(0)
+        );
+        assert_eq!(modulation.plan().routes(RouteStage::MatrixAmounts).len(), 1);
+        assert_eq!(
+            modulation.plan().routes(RouteStage::MatrixAmounts)[0].destination(),
             ModDestination::Mod1Amount
         );
     }
@@ -713,8 +663,8 @@ mod tests {
             amount: 0.0,
         };
         let modulation = PatchModulation::new(&patch);
-        assert!(modulation.plan().audio_routes().is_empty());
-        assert!(!modulation.plan().any_modulation);
+        assert!(modulation.plan().routes(RouteStage::Voice).is_empty());
+        assert!(!modulation.plan().any_modulation());
     }
 
     #[test]
@@ -743,7 +693,7 @@ mod tests {
 
         assert!(!patch.mod_matrix.free_slots[0].enabled);
         assert!(!patch.mod_matrix.dedicated[0].enabled);
-        assert!(!modulation.plan().any_modulation);
+        assert!(!modulation.plan().any_modulation());
     }
 
     #[test]
@@ -759,16 +709,4 @@ mod tests {
         );
         assert!(patch.mod_matrix.free_slots[0].enabled);
     }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SinglePwmRoute {
-    pub lfo_index: u8,
-    pub amount: f32,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) struct SingleFilterCutoffRoute {
-    pub lfo_index: u8,
-    pub amount: f32,
 }
