@@ -9,15 +9,10 @@ use synth_placement::audio_rate;
 
 #[cfg(feature = "profiling")]
 use synth_core::RenderProfiler;
-#[cfg(not(feature = "render-phases"))]
-use synth_core::profiling::RenderStage;
 use synth_core::{
     ClockDivision, MeasuredBankId, VOICE_PACKS,
     control_clock::ControlClock,
-    dsp::{
-        DEFAULT_PARAMETER_SMOOTHING_SECONDS, FilterOversampling, FilterType,
-        lookahead_limiter::LookaheadLimiter, parameter_smoother::ParameterSmoother,
-    },
+    dsp::{FilterOversampling, FilterType, master_output::MasterOutput},
     midi::{
         ChannelSet, MidiChannel,
         clock::{MidiClockFollower, MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
@@ -27,6 +22,8 @@ use synth_core::{
     sequencer::{BankEdit, KeyEvent, MAX_ROWS, PatternBank, PatternPosition},
     voice::{KeyRouter, SetupFade, SetupStep, layers_in},
 };
+#[cfg(not(feature = "render-phases"))]
+use synth_core::{dsp::master_output::write_frame, profiling::RenderStage};
 
 #[cfg(feature = "render-phases")]
 use crate::rev2::engine::phases::{RenderPhases, SerialExecutor};
@@ -128,8 +125,7 @@ pub struct SynthEngineWithMemory<
     two_pole_self_oscillation: bool,
     filter_output_saturation: bool,
     midi_clock: MidiClockFollower,
-    output_limiter: LookaheadLimiter,
-    master_volume: ParameterSmoother,
+    master_output: MasterOutput,
     rate_adapter: RateAdapter,
     control_clock: ControlClock,
     has_rendered_audio: bool,
@@ -323,12 +319,7 @@ where
             addr_of_mut!((*this).two_pole_self_oscillation).write(false);
             addr_of_mut!((*this).filter_output_saturation).write(false);
             addr_of_mut!((*this).midi_clock).write(MidiClockFollower::new(sample_rate));
-            addr_of_mut!((*this).output_limiter).write(LookaheadLimiter::new(internal_sample_rate));
-            addr_of_mut!((*this).master_volume).write(ParameterSmoother::new(
-                1.0,
-                internal_sample_rate,
-                DEFAULT_PARAMETER_SMOOTHING_SECONDS,
-            ));
+            addr_of_mut!((*this).master_output).write(MasterOutput::new(internal_sample_rate));
             addr_of_mut!((*this).rate_adapter).write(RateAdapter::default());
             addr_of_mut!((*this).control_clock).write(ControlClock::every_sample());
             addr_of_mut!((*this).has_rendered_audio).write(false);
@@ -365,8 +356,7 @@ where
             two_pole_self_oscillation: _,
             filter_output_saturation: _,
             midi_clock: _,
-            output_limiter: _,
-            master_volume: _,
+            master_output: _,
             rate_adapter: _,
             control_clock: _,
             has_rendered_audio: _,
@@ -524,7 +514,7 @@ where
                 self.patch.set_split_point(split_point);
                 self.request_topology_change();
             }
-            GlobalParam::MasterVolume(volume) => self.master_volume.set_target(volume),
+            GlobalParam::MasterVolume(volume) => self.master_output.set_volume(volume),
             GlobalParam::MidiClockMode(mode) => self.set_midi_clock_mode(mode),
             GlobalParam::ReverbAlgorithm(algorithm) => self.set_reverb_algorithm(algorithm),
             GlobalParam::FilterType(filter_type) => self.set_filter_type(filter_type),
@@ -832,7 +822,7 @@ where
     }
 
     pub fn master_volume(&self) -> f32 {
-        self.master_volume.target()
+        self.master_output.volume()
     }
 
     pub fn handle_midi_realtime(&mut self, event: MidiRealtimeEvent) {
@@ -1110,7 +1100,7 @@ where
             block.set_blep_method(self.blep_method);
             block.set_measured_bank(self.measured_bank);
         }
-        self.output_limiter.reset();
+        self.master_output.reset();
         self.rate_adapter = RateAdapter::default();
         self.control_clock.reset();
     }
@@ -1239,7 +1229,7 @@ where
     /// Whether the final linked output limiter is currently reducing gain or
     /// holding a recent over-ceiling peak.
     pub fn output_limiter_engaged(&self) -> bool {
-        self.output_limiter.is_engaged()
+        self.master_output.is_limiting()
     }
 
     pub fn layer_active_voice_count(&self, layer: LayerId) -> usize {
@@ -1420,15 +1410,8 @@ where
                 self.control_clock.advance();
                 self.rate_adapter.submit(rendered);
             }
-            let (left, right) = self.rate_adapter.output();
+            write_frame(frame, self.rate_adapter.output());
             self.rate_adapter.advance();
-            if channels == 1 {
-                frame[0] = (0.5 * (left + right)).clamp(-1.0, 1.0);
-            } else {
-                for (channel, sample) in frame.iter_mut().enumerate() {
-                    *sample = if channel % 2 == 0 { left } else { right };
-                }
-            }
         }
         // Never leave what the host had in the buffer: it may be old audio.
         frames.into_remainder().fill(0.0);
@@ -1503,9 +1486,9 @@ where
         }
 
         synth_core::profiler_begin!(ctx, RenderStage::MasterOutput);
-        let (left, right) = self.output_limiter.next(mixed_left, mixed_right);
-        let gain = self.master_volume.render_audio() * self.fade.next_gain();
-        let output = (output_sample(left * gain), output_sample(right * gain));
+        let output = self
+            .master_output
+            .next(mixed_left, mixed_right, self.fade.next_gain());
         synth_core::profiler_end!(ctx, RenderStage::MasterOutput);
         output
     }
@@ -1557,17 +1540,6 @@ fn patterns_of<Patterns: Borrow<ProgramPatterns>>(
 /// keys, as the layer they played may no longer be the edited one.
 fn releasing_channels(channel: Option<MidiChannel>) -> ChannelSet {
     channel.map_or(ChannelSet::ALL, ChannelSet::only)
-}
-
-/// Final guard before the host: full scale at most, and silence in place of a
-/// NaN, which `clamp` would pass through to the converter.
-#[inline(always)]
-fn output_sample(sample: f32) -> f32 {
-    if sample.is_nan() {
-        0.0
-    } else {
-        sample.clamp(-1.0, 1.0)
-    }
 }
 
 #[cfg(test)]
@@ -1826,14 +1798,6 @@ mod tests {
             assert!(buffer.iter().all(|sample| sample.is_finite()), "{bad}");
             assert!(left_rms(&buffer) > 0.001, "{bad}");
         }
-    }
-
-    #[test]
-    fn output_guard_silences_nan_and_limits_everything_else() {
-        assert_eq!(super::output_sample(f32::NAN), 0.0);
-        assert_eq!(super::output_sample(f32::INFINITY), 1.0);
-        assert_eq!(super::output_sample(f32::NEG_INFINITY), -1.0);
-        assert_eq!(super::output_sample(0.25), 0.25);
     }
 
     #[test]

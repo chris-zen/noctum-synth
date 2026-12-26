@@ -9,6 +9,7 @@ pub mod envelope;
 pub mod filter;
 pub mod lfo;
 pub mod lookahead_limiter;
+pub mod master_output;
 pub mod noise;
 pub mod oscillator;
 pub mod parameter_smoother;

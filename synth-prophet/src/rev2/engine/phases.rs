@@ -35,6 +35,7 @@ use core::borrow::BorrowMut;
 
 use synth_core::{
     control_clock::ControlClock,
+    dsp::master_output::write_frame,
     jobs::{Chain, JobRunner, PhasedEngine},
     profiling::{RenderContext, RenderStage},
     sequencer::{GLIDE_FRAMES, MAX_ROWS, PatternBank, RowValues},
@@ -49,7 +50,7 @@ use crate::rev2::{
     voice::{PatchModulation, PerformanceModulation, VoiceBlock, VoiceControl},
 };
 
-use super::{MIX_BUS_GAIN, SynthEngineWithMemory, output_sample, patterns_of};
+use super::{MIX_BUS_GAIN, SynthEngineWithMemory, patterns_of};
 
 /// Runs every chain on the calling thread.
 pub use synth_core::jobs::SerialJobs as SerialExecutor;
@@ -339,15 +340,8 @@ where
                     let next = rendered.next().copied().unwrap_or_default();
                     self.rate_adapter.submit(next);
                 }
-                let (left, right) = self.rate_adapter.output();
+                write_frame(frame, self.rate_adapter.output());
                 self.rate_adapter.advance();
-                if channels == 1 {
-                    frame[0] = (0.5 * (left + right)).clamp(-1.0, 1.0);
-                } else {
-                    for (channel, sample) in frame.iter_mut().enumerate() {
-                        *sample = if channel % 2 == 0 { left } else { right };
-                    }
-                }
             }
         }
         // Never leave what the host had in the buffer: it may be old audio.
@@ -591,9 +585,9 @@ where
                 mixed
             };
             synth_core::profiler_begin!(ctx, RenderStage::MasterOutput);
-            let (left, right) = self.output_limiter.next(mixed_left, mixed_right);
-            let gain = self.master_volume.render_audio() * self.fade.next_gain();
-            let output = (output_sample(left * gain), output_sample(right * gain));
+            let output = self
+                .master_output
+                .next(mixed_left, mixed_right, self.fade.next_gain());
             synth_core::profiler_end!(ctx, RenderStage::MasterOutput);
             self.phases.output[output_offset + segment.start + frame] = output;
             self.control_clock.advance();
