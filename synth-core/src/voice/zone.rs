@@ -118,6 +118,11 @@ impl<const LAYERS: usize> LayerZones<LAYERS> {
     }
 }
 
+/// The layers set in `mask`, bit `n` for layer `n`, lowest first.
+pub fn layers_in(mask: u8) -> impl Iterator<Item = usize> {
+    (0..u8::BITS as usize).filter(move |index| mask & (1 << index) != 0)
+}
+
 fn mask_of(zones: &[LayerZone], test: impl Fn(&LayerZone) -> bool) -> u8 {
     zones.iter().enumerate().fold(0, |mask, (layer, zone)| {
         mask | (u8::from(test(zone)) << layer)

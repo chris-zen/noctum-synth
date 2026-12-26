@@ -406,7 +406,7 @@ where
             transition.advance();
             live += 1;
         }
-        let rendered = self.zones.enabled();
+        let rendered = self.keys.zones().enabled();
         let banks: [_; LAYERS] = core::array::from_fn(|index| {
             patterns_of(&self.patterns, self.applied.program_layer::<LAYERS>(index))
         });
@@ -493,7 +493,7 @@ where
         ctx: &mut RenderContext<'_>,
         runner: &mut impl JobRunner,
     ) {
-        let rendered = self.zones.enabled();
+        let rendered = self.keys.zones().enabled();
         let clock = self.control_clock;
         let memory = self.effects_memory.as_mut();
         let half = memory.len() / LAYERS;
@@ -576,7 +576,7 @@ where
         output_offset: usize,
         ctx: &mut RenderContext<'_>,
     ) {
-        let rendered = self.zones.enabled();
+        let rendered = self.keys.zones().enabled();
         for frame in 0..segment.frames {
             let (mixed_left, mixed_right) = if LAYERS == 1 {
                 self.phases.layer_output[0][frame]
