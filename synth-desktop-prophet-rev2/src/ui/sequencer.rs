@@ -193,7 +193,9 @@ impl SequencerHost for Rev2Sequencer<'_> {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::sequencer::{BankEdit, ParamSettings, PatternEdit, RowKind, RowSettings};
+    use synth_core::sequencer::{
+        BankEdit, ParamSettings, PatternEdit, PatternName, RowKind, RowSettings,
+    };
     use synth_desktop_core::sequencer::{PatternKey, PatternView, SequencerHost};
     use synth_prophet::rev2::ControlMessage;
 
@@ -219,13 +221,22 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_the_patterns_reaches_the_engine_as_edits() {
+    fn a_pasted_pattern_reaches_the_engine_as_edits() {
         let (mut audio, bridge) = create_synth_engine_bridge(1);
         let mut patch = Program::default();
+        patch.patterns.layer_a.apply(with_row(0));
         let mut played = patch.patterns.clone();
         let mut host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
         let before = host.bank(0).clone();
-        host.bank_mut(0).apply(with_row(0));
+        let mut pasted = before.selected().clone();
+        pasted.name = PatternName::new("Bass");
+        let bank = host.bank_mut(0);
+        bank.apply(BankEdit::Insert { pattern: 1 });
+        *bank.get_mut(1).unwrap() = pasted;
+        bank.apply(BankEdit::Select {
+            pattern: 1,
+            now: false,
+        });
         assert!(host.send_change(0, &before));
         drain(&mut audio, &mut played);
         assert_eq!(played, patch.patterns);
