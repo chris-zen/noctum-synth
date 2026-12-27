@@ -13,7 +13,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`audio`](src/audio.rs) | Device lists, the output and input streams on the cpal thread, channel-pair routing, and `AudioManager`, which restarts a session when the device settings change |
 | [`render`](src/render.rs) | What surrounds an instrument in the audio callback: `HostRenderer` with the input mix, the capture for the analysis, output routing and timing, and `RenderBridge`, the UI's side of it. `Monitor` is the choice of what the speakers play |
 | [`host`](src/host.rs) | What the app and an instrument tell each other: `HostState` with the settings, the audio session, the tab, the source and the master volume, `InstrumentInfo`, `EngineStatus` and `WindowSettings` |
-| [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `InputReceiver` (an instrument at one of them), `MidiOutputHandle`, and the MIDI clock worker |
+| [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `InputReceiver` (an instrument at one of them), `route` (what it hears of a message and what goes on to its hardware), `MidiOutputHandle`, which ends what the device holds before its messages are cut off, and the MIDI clock worker |
 | [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
@@ -40,9 +40,12 @@ parameters so the audio thread pays for no `dyn` call:
   host keeps `options` with the device settings and hands it back untouched.
 - **MIDI.** `MidiInputPorts::sync` takes a factory that makes one handler per
   port. The handler gets raw bytes and gives them to an `InputReceiver` of the
-  instrument that plays, with `InputContext::deliver`: that obeys the Clock and
-  Forward switches, and the instrument decodes the rest. `MidiOutputState<X>` keeps
-  the instrument's own state in `X`.
+  instrument that plays, with `InputContext::deliver`. That obeys the switches and the
+  channel of the input, passes on what is forwarded, and gives the instrument its
+  clock, patches and controls to decode. For this the instrument says in `Listening`
+  which channels its parts have and which SysEx is its own. `sync` and `tick` return
+  `InputChanges`: the inputs whose notes the instrument has to end on its output.
+  `MidiOutputState<X>` keeps the instrument's own state in `X`.
 - **MCP.** Answers to `mcp::op::McpOp`, on the UI thread. The names and values in it
   are as the client wrote them; the instrument checks them and says what it would
   have accepted. The tools are the app's: `mcp::manager::McpServerManager` serves any

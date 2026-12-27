@@ -156,7 +156,11 @@ the audio to be started again. The app plays one instrument at a time. It has no
 way to choose one yet, because there is only the Rev2.
 The app also holds the MIDI inputs, in `synth-desktop/src/midi.rs`. Each open port
 has a receiver of every instrument and gives a message to that of the one that
-plays, on the thread of the port. The MIDI output is the instrument's own.
+plays, on the thread of the port. Where a message goes is decided in
+`synth_desktop_core::midi::route`, the same for every instrument; the receiver only
+says which channels its parts have and which SysEx is its own. The MIDI output is the
+instrument's own. It remembers what the hardware holds, and the instrument closes it
+with `connect(None)`, which ends all of that first.
 
 The MCP tools are the app's, in `synth-desktop/src/mcp/`, and the same for every
 instrument. A call becomes an `McpOp` with the names and values the client wrote. The
@@ -170,8 +174,8 @@ The panels follow the [Desktop UI Style Guide](desktop-ui.md).
 
 Settings follow the same line. What is about the computer or the window is the
 app's and lives in `desktop.json`: audio, MIDI, the MCP server, the theme. In it the
-instrument has a MIDI output of its own, by its folder
-(`InstrumentInfo::folder`). Everything else lives in that folder.
+instrument has a MIDI output of its own, with its channel and the input its hardware
+sends on, by its folder (`InstrumentInfo::folder`). Everything else lives in that folder.
 On the Settings page the app draws its part first; `settings_tab` of the instrument
 draws the rest, with the panels and lists of `synth_desktop_core::settings`.
 The layout is described once, in

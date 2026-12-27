@@ -130,7 +130,8 @@ The desktop app loads from the factory banks of its library, on every input with
 - Reading the patch takes a few milliseconds. Send the message a little before the notes and
   controllers that need the new program: a parameter change that arrives before
   the program has loaded is replaced by it.
-- Nothing is sent to the MIDI output, apart from what an input forwards.
+- Nothing is sent to the MIDI output, apart from what an input forwards, which goes
+  out on the output's channel.
 
 ## Performance Messages
 

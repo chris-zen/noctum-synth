@@ -146,10 +146,11 @@ On an interface with more than two channels, the list beside the devices under
 captured (1+2, 3+4, and so on). The synth plays only on the chosen output pair.
 Each choice is saved per device. A mono input feeds both sides.
 
-Each selected MIDI input has a channel picker (**All**, or **1** to **16**). The synth plays notes, pitch bend, pressure, and controllers only
-from the chosen channel; with All it listens on every channel, as before.
-System messages are not channel messages: SysEx patches, clock, and Forward
-are not filtered by channel. Changing the channel releases held notes.
+Each selected MIDI input has a channel picker (**All**, or **1** to **16**). The
+synth plays notes, pitch bend, pressure, and controllers only from the chosen
+channel, and **Forward** passes on only those; with All it listens on every channel.
+SysEx patches and clock have no channel and are not filtered by it. Changing the
+channel releases held notes.
 
 **Patches** lets an input load programs: with a SysEx dump, or with
 [Bank Select and Program Change](../instruments/prophet-rev2/midi-spec.md#program-change-on-the-desktop)
@@ -159,9 +160,33 @@ replaced.
 
 The selected MIDI output has a channel picker (**1** to **16**, default 1) on its
 row. Notes the app plays (computer keyboard, MCP), NRPN, and controller messages
-to the output use that channel. SysEx patch sends and Timing Clock are not
-channel messages and are unaffected, and messages an input forwards keep their
-own channel.
+to the output use that channel, and so do the messages an input forwards. SysEx
+patch sends and Timing Clock are not channel messages and are unaffected.
+
+**Forward** passes what an input plays on to the selected output. **Own Input** says
+which input the synth on that output has of its own: the port where its keys and
+knobs come in. Nothing from there is sent back to it, even with Forward on, or it
+would play everything twice. While none is chosen, the app takes an input with the
+same name as the output, unless Forward is on for it. Choosing **None** keeps it at
+none.
+
+| What comes in | The app hears it | Sent to the output with Forward on |
+| --- | --- | --- |
+| Notes, wheels, pressure, pedals, controllers, NRPN | With **Control** | Moved to the output's channel |
+| Bank Select and Program Change | With **Patches** | Moved to the output's channel |
+| The same, on a channel the input does not listen to | No | No |
+| The same, in Multi Mode | From the two channels of the layers | Layer A's on the output's channel, layer B's on the next; after 16 comes 1 |
+| SysEx | With **Patches** | Only that of the Rev2 or the Prophet '08 |
+| Clock, Start, Continue and Stop | From the clock source, as Slave | From the clock source, unless the app is Master |
+| Other system messages | No | As they are |
+| Anything from the synth's own input | As above | No |
+
+The app remembers what a forwarded key, pedal or wheel holds on the output. It ends
+it there, with note offs, the pedal up, the wheels at rest and a Stop if a Start was
+passed on, when the message that would do so can no longer arrive: on another output
+or output channel, when Forward or the input is switched off, when its device goes
+away, with **Stop All**, and when the app closes. A key that you or another input
+still holds plays on when only one input is cut off.
 
 **Multi Mode** plays each layer from its own channel: layer A from the channel
 you pick, layer B from the next one, on every input. The channel pickers of the
