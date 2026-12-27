@@ -479,7 +479,7 @@ struct Origin {
 /// takes permissions away from the AI.
 fn open_index(path: PathBuf) -> SettingsFile<LibraryIndex> {
     SettingsFile::load(path.clone()).unwrap_or_else(|error| {
-        eprintln!("Library index set aside, {}: {error}", path.display());
+        eprintln!("Library index set aside: {error}");
         let _ = std::fs::rename(&path, path.with_extension("json.bad"));
         SettingsFile::new(path, LibraryIndex::default())
     })

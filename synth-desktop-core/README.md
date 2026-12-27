@@ -58,7 +58,8 @@ one instrument. `DesktopSettings` (audio device, stereo pairs, sample rate,
 theme) is saved in `desktop.json` at the root. `MidiSettings` is a type for each
 instrument to keep in its own file, because each instrument listens to its own
 controllers. `SettingsFile<T>` reads and writes a JSON file; entries this build
-cannot read stay in the file as they were.
+cannot read or has no field for stay in the file as they were. A file that is no
+JSON is an error, and is not written over. Only the user can read what it writes.
 
 ## Tests
 
