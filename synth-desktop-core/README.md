@@ -11,6 +11,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | Module | Contents |
 | --- | --- |
 | [`audio`](src/audio.rs) | Device lists, the output and input streams on the cpal thread, channel-pair routing, and `AudioManager`, which restarts a session when the device settings change |
+| [`render`](src/render.rs) | What surrounds an instrument in the audio callback: `HostRenderer` with the input mix, the capture for the analysis, output routing and timing, and `RenderBridge`, the UI's side of it. `Monitor` is the choice of what the speakers play |
 | [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `MidiOutputHandle`, and the MIDI clock worker |
 | [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
@@ -31,11 +32,12 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 The host runs code it does not know through closures, passed as generic
 parameters so the audio thread pays for no `dyn` call:
 
-- **Audio.** `AudioManager::start` takes a `rebind` closure, which creates what
-  the audio thread needs before each session, and a `build` closure, which turns
-  that plus the device's sample rate and the app's own `options` into the render
-  closure `FnMut(&mut AudioBuffers)`. The host keeps `options` with the device
-  settings and hands it back untouched.
+- **Audio.** `render::start` takes a `rebind` closure, which creates what the
+  instrument needs on the audio thread before each session, and a `build` closure,
+  which turns that plus the device's sample rate and the app's own `options` into
+  the instrument's renderer. That is a type with the `Render` trait: `prepare`
+  takes the queued messages, `render` fills the mix, `finish` reports back. The
+  host keeps `options` with the device settings and hands it back untouched.
 - **MIDI.** `MidiInputPorts::sync` takes a factory that makes one handler per
   port. A handler receives raw bytes. `MidiOutputState<X>` keeps the app's own
   state in `X`.

@@ -2,7 +2,7 @@
 //!
 //! The Rev2 engine from `synth-prophet` runs on the audio thread, on top of the
 //! generic host in `synth-desktop-core`. This crate supplies what is specific
-//! to the Rev2: the render closure, MIDI handling, the panels and the MCP tools.
+//! to the Rev2: the renderer, MIDI handling, the panels and the MCP tools.
 
 mod audio_render;
 mod config;
@@ -16,7 +16,7 @@ mod patch_store;
 mod render_threads;
 mod ui;
 
-use synth_desktop_core::{cli::Args, config::DesktopSettings};
+use synth_desktop_core::{cli::Args, config::DesktopSettings, render::RenderBridge};
 
 use crate::{audio_render::start_audio, engine::create_synth_engine_bridge, ui::app::APP_TITLE};
 
@@ -41,6 +41,7 @@ fn main() -> eframe::Result {
     }
 
     let (engine_audio, engine_bridge) = create_synth_engine_bridge(synth_core::VOICE_COUNT);
+    let render_bridge = RenderBridge::new();
 
     let config = match config::load() {
         Ok(config) => config,
@@ -66,7 +67,12 @@ fn main() -> eframe::Result {
         audio_config.input_pair = desktop.input_pair_for(Some(&device));
         audio_config.input_device = Some(device);
     }
-    let audio_manager = start_audio(engine_bridge.clone(), engine_audio, audio_config);
+    let audio_manager = start_audio(
+        &render_bridge,
+        engine_bridge.clone(),
+        engine_audio,
+        audio_config,
+    );
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app-icon.png"))
         .expect("app icon png is valid");
@@ -84,6 +90,7 @@ fn main() -> eframe::Result {
             Ok(Box::new(ui::app::App::new(
                 cc,
                 engine_bridge,
+                render_bridge,
                 audio_manager,
                 midi_port,
                 config,

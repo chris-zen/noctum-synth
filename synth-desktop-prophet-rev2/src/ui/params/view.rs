@@ -7,6 +7,7 @@ use synth_desktop_core::{
         ModulePanelPart, control_cell, equal_height_columns, equal_height_row, module_panel,
         module_panel_with_header, module_panel_with_width,
     },
+    render::Monitor,
 };
 use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, VoiceParam};
 
@@ -23,7 +24,6 @@ use crate::{
             layers::{layer_control_bar, layer_index},
             lfo::lfo_module,
             modulation::modulation_matrix_panel,
-            monitor::Monitor,
             oscillators::{oscillators_module, source_engine_combo},
             patches::{command_row, patch_control_bar},
             state::ParamsState,

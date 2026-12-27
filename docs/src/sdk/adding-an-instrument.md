@@ -115,6 +115,7 @@ instrument.
 ```text
 synth-desktop-core/src/          shared; names no instrument
 ├── audio.rs, midi.rs            devices, streams, ports, MIDI clock
+├── render.rs                    input mix, analysis capture and timing around an instrument
 ├── analysis/, viewport.rs       oscilloscope, spectrum, VU meter, windows
 ├── config.rs                    config root, desktop settings, MIDI settings type
 ├── library/, patches/           patch files, live patch, patch bar, browser, history
@@ -123,16 +124,16 @@ synth-desktop-core/src/          shared; names no instrument
 └── mcp/                         MCP transport, note names, analysis types
 
 synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
-├── audio_render.rs, engine.rs   the Rev2 engine as the render closure
+├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer
 ├── midi/, mcp/                  Rev2 MIDI handling, Rev2 MCP tools
 └── ui/, patch_*.rs              panels, Settings page, patch format, store, player
 ```
 
 `synth-desktop-core` cannot depend on `synth-prophet`, so it cannot name the
-Rev2 either. It runs the instrument's code through closures: a render closure
-for the audio thread, a handler per MIDI input port, and an rmcp service for
-the tools. Its patches it knows through two traits, used as type parameters:
-`PatchFormat` (the files) and `PatchPlayer` (how to sound one). A second instrument gets its own app crate, `synth-desktop-<name>`,
+Rev2 either. It runs the instrument's code through type parameters: a renderer
+with the `Render` trait for the audio thread, a handler closure per MIDI input
+port, and an rmcp service for the tools. Its patches it knows through two more
+traits: `PatchFormat` (the files) and `PatchPlayer` (how to sound one). A second instrument gets its own app crate, `synth-desktop-<name>`,
 which reuses the host as it is and brings its own panels.
 Those panels follow the [Desktop UI Style Guide](desktop-ui.md).
 

@@ -10,7 +10,9 @@
 //! produces the audio-thread side of the application each time a session is
 //! (re)started, and one that builds the render closure from it once the
 //! device's sample rate is known. The render closure is a concrete type passed
-//! generically, so the audio callback calls it directly.
+//! generically, so the audio callback calls it directly. An instrument starts
+//! through [`crate::render`], which adds the input mix, the capture for the
+//! analysis and the timing.
 //!
 //! The file is organised in two parts:
 //!   1. **Stream setup** — all the `cpal` device/stream plumbing, in flow order.

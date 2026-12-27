@@ -16,7 +16,7 @@ Usage, views and threading are in the book:
 
 | Path | Contents |
 | --- | --- |
-| [`src/audio_render.rs`](src/audio_render.rs) | The render closure: Rev2 engine, input mix, analysis taps, timing |
+| [`src/audio_render.rs`](src/audio_render.rs) | The Rev2 engine as the desktop host's renderer: commands in, audio and playback state out |
 | [`src/engine.rs`](src/engine.rs) | Bridge between the UI and the audio thread |
 | [`src/midi/`](src/midi) | Rev2 MIDI handling on top of the host's ports |
 | [`src/ui/`](src/ui) | Panels, Settings page, sequencer view, Rev2 analysis views |

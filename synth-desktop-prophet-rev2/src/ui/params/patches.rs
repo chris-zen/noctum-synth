@@ -3,6 +3,7 @@ use eframe::egui;
 use synth_desktop_core::{
     computer_keyboard::ComputerKeyboard,
     patches::bar::patch_bar,
+    render::Monitor,
     widgets::master::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE},
 };
 use synth_prophet::rev2::Program;
@@ -11,11 +12,7 @@ use crate::{
     engine::SynthEngineControl,
     patch_player::{PatchDeck, Rev2Player},
     ui::{
-        params::{
-            keyboard::keyboard_selector,
-            monitor::{Monitor, monitor_selector},
-            state::ParamsState,
-        },
+        params::{keyboard::keyboard_selector, monitor::monitor_selector, state::ParamsState},
         widgets::master_volume,
     },
 };

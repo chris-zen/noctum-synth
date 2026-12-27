@@ -34,6 +34,7 @@ use synth_desktop_core::{
     library::{LibraryPath, ui::BrowserSettings},
     midi::MidiInputEntry,
     patches::history::Source,
+    render::{AudioMetrics, Monitor},
 };
 use synth_prophet::rev2::{
     EffectType, GlideMode, LayerId, LayerMode, LayerPatch, LayerPlaybackStatus, ModDestination,
@@ -42,8 +43,7 @@ use synth_prophet::rev2::{
 
 use crate::{
     engine::{
-        AudioMetrics, SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge,
-        create_synth_engine_bridge,
+        SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge, create_synth_engine_bridge,
     },
     mcp::McpServerManager,
     midi::MidiInputManager,
@@ -53,7 +53,7 @@ use crate::{
     render_threads::RenderThreads,
     ui::{
         app::{Tab, status_bar, tab_bar},
-        params::{self, Monitor, ParamsState},
+        params::{self, ParamsState},
         pattern_view::PatternView,
         sequencer_view,
         settings_view::{self, AudioBaseline, Machine, Settings},

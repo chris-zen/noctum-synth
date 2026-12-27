@@ -19,13 +19,14 @@ use synth_desktop_core::{
     library::{ItemKind, LibraryPath},
     midi::MidiInputEntry,
     patches::history::Source,
+    render::{AudioMetrics, Monitor, RenderBridge},
     viewport::{DeferredViewport, RootViewport},
 };
 
 use crate::{
     audio_render::AudioManager,
     config::Config,
-    engine::{AudioMetrics, MidiUiUpdate, SynthEngineBridge},
+    engine::{MidiUiUpdate, SynthEngineBridge},
     mcp::{
         McpServerManager,
         bridge::McpRequest,
@@ -38,7 +39,7 @@ use crate::{
     patch_store,
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},
-        params::{self, Monitor, ParamsState},
+        params::{self, ParamsState},
         pattern_view::{self, PatternKey, PatternView},
         sequencer_view,
         settings_view::{self, AudioBaseline},
@@ -60,6 +61,8 @@ pub enum Tab {
 
 pub struct App {
     pub engine: SynthEngineBridge,
+    /// The host's part of the audio callback: input, analysis blocks, times.
+    render: RenderBridge,
     pub active_tab: Tab,
     pub theme_dark: bool,
     pub analysis: Arc<Mutex<AnalysisState>>,
@@ -101,6 +104,7 @@ impl App {
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         engine: SynthEngineBridge,
+        render: RenderBridge,
         audio_manager: AudioManager,
         midi_port: Option<String>,
         mut config: Config,
@@ -150,10 +154,8 @@ impl App {
         engine
             .control
             .set_midi_output_port(config.settings.midi.output_port.as_deref());
-        engine
-            .control
-            .set_input_enabled(config.monitor.input_enabled());
-        engine.control.set_analysis_enabled(config.analysis_open);
+        render.set_input_enabled(config.monitor.input_enabled());
+        render.set_analysis_enabled(config.analysis_open);
 
         let mut analysis = AnalysisState::default();
         config.analysis.apply_to(&mut analysis);
@@ -192,6 +194,7 @@ impl App {
 
         Self {
             engine,
+            render,
             active_tab: config.active_tab,
             theme_dark,
             analysis: Arc::new(Mutex::new(analysis)),
@@ -446,16 +449,15 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.engine
-            .control
+        self.render
             .set_analysis_enabled(self.analysis_viewport.open);
         self.sync_applied_audio();
         self.engine.view.drain_feedback();
         if self.analysis_viewport.open {
-            let audio_blocks = self.engine.view.drain_audio_blocks();
+            let audio_blocks = self.render.drain_audio_blocks();
             analysis::feed_real_time_audio(&mut self.analysis.lock(), audio_blocks);
         } else {
-            drop(self.engine.view.drain_audio_blocks());
+            drop(self.render.drain_audio_blocks());
         }
         for key in self.engine.view.take_recorded_keys() {
             self.pattern_view
@@ -608,7 +610,7 @@ impl eframe::App for App {
 
         let active = self.engine.view.active_voices();
         let total = self.engine.view.total_voices();
-        let metrics = self.engine.view.metrics();
+        let metrics = self.render.metrics();
 
         status_bar(ui, active, total, metrics);
 
@@ -635,6 +637,7 @@ impl eframe::App for App {
                     &mut self.monitor,
                     &mut self.keyboard,
                 );
+                self.render.set_input_enabled(self.monitor.input_enabled());
             }
             Tab::Sequencer => {
                 let status = [

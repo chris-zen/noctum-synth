@@ -20,7 +20,6 @@ use crate::engine::SynthEngineControl;
 #[cfg(test)]
 pub(crate) use effects::effects_module;
 pub(crate) use layers::{layer_control_bar, layer_index};
-pub use monitor::Monitor;
 pub use state::ParamsState;
 pub use view::show;
 

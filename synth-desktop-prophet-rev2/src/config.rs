@@ -5,12 +5,11 @@ use serde::{Deserialize, Serialize};
 use synth_desktop_core::{
     config::{ConfigError, SettingsFile, instrument_dir},
     library::ui::BrowserSettings,
+    render::Monitor,
     viewport::WindowGeometry,
 };
 
-use crate::ui::{
-    analysis::config::AnalysisConfig, app::Tab, params::Monitor, settings_view::Settings,
-};
+use crate::ui::{analysis::config::AnalysisConfig, app::Tab, settings_view::Settings};
 
 /// Folder under the config root that holds everything of this app.
 pub const INSTRUMENT: &str = "prophet-rev2";
