@@ -11,7 +11,7 @@
 //! Nothing drawn comes from this machine: the hardware lists, voice metrics and
 //! history times are fixed here, and the patch library is a temporary folder.
 
-use std::{fmt::Write as _, fs, path::PathBuf};
+use std::{fmt::Write as _, fs, net::SocketAddr, path::PathBuf};
 
 use eframe::egui::{
     self, Color32, Rect, Shape,
@@ -32,8 +32,8 @@ use synth_desktop_core::{
     library::LibraryPath, midi::MidiInputEntry,
 };
 use synth_prophet::rev2::{
-    EffectType, GlideMode, LayerId, LayerMode, LayerPlaybackStatus, ModDestination, MultiMode,
-    Program, SourceEngineKind,
+    EffectType, GlideMode, LayerId, LayerMode, LayerPatch, LayerPlaybackStatus, ModDestination,
+    MultiMode, Program, SourceEngineKind,
 };
 
 use crate::{
@@ -59,6 +59,7 @@ const WIDTHS: [f32; 2] = [900.0, 1300.0];
 /// Tall enough that the Parameters page never scrolls.
 const PARAMS_HEIGHT: f32 = 2600.0;
 const SEQUENCER_HEIGHT: f32 = 1400.0;
+const EFFECTS_HEIGHT: f32 = 600.0;
 /// The Settings lists grow with the window, so this one has a usual height.
 const SETTINGS_HEIGHT: f32 = 1500.0;
 /// Frames for row heights and animations to settle.
@@ -111,12 +112,27 @@ fn parameters_with_the_matrix_and_browser_open_match() {
             page.state.source_engine = source_engine("analog-rev2");
             page.filter_type = FilterType::OtaLite;
             page.patch.mode = LayerMode::Stack;
+            use_mod_routes(&mut page.patch.layer_a);
             screen.settle(|ui| page.show(ui));
             // The last one is the matrix's; the patch bar has the same mark.
             screen.click("▶", |ui| page.show(ui));
             screen.click("⏷", |ui| page.show(ui));
         },
     );
+}
+
+/// One effect of each pair of knob names that the pages above do not draw.
+#[test]
+fn effects_with_the_other_knobs_match() {
+    check("effects", Tab::Parameters, EFFECTS_HEIGHT, |screen| {
+        let mut page = EffectsPage::new();
+        // The knobs of every effect have the same ids, and this page has five
+        // sets of them; egui would paint a warning over them.
+        screen
+            .ctx
+            .options_mut(|options| options.warn_on_id_clash = false);
+        screen.settle(|ui| page.show(ui));
+    });
 }
 
 #[test]
@@ -170,6 +186,20 @@ fn settings_with_devices_chosen_match() {
             page.configure();
             screen.settle(|ui| page.show(ui));
             screen.click("Connect an AI client", |ui| page.show(ui));
+        },
+    );
+}
+
+#[test]
+fn settings_with_the_server_running_match() {
+    check(
+        "settings-serving",
+        Tab::Settings,
+        SETTINGS_HEIGHT,
+        |screen| {
+            let mut page = SettingsPage::new();
+            page.serve();
+            screen.settle(|ui| page.show(ui));
         },
     );
 }
@@ -518,6 +548,7 @@ impl ParamsPage {
         layer.effects.effect_type = EffectType::from_index(1);
         layer.effects.enabled = true;
         layer.arp.enabled = true;
+        use_mod_routes(layer);
         self.state.selected_lfo = 2;
         self.state.selected_mod_route = 9;
         self.state.source_engine = source_engine("measured-rev2");
@@ -560,6 +591,59 @@ impl ParamsPage {
             &mut self.history_open,
             &mut self.browser,
         );
+    }
+}
+
+/// Free slot 2 and the third dedicated source, neither of them selected.
+fn use_mod_routes(layer: &mut LayerPatch) {
+    layer.mod_matrix.free_slots[1].enabled = true;
+    layer.mod_matrix.dedicated[2].enabled = true;
+}
+
+/// The effects module alone, once for each effect.
+struct EffectsPage {
+    engine: Engine,
+    state: ParamsState,
+    layers: [LayerPatch; 5],
+}
+
+impl EffectsPage {
+    fn new() -> Self {
+        let layers = [
+            EffectType::Chorus,
+            EffectType::Reverb,
+            EffectType::RingMod,
+            EffectType::Distortion,
+            EffectType::HighPassFilter,
+        ]
+        .map(|effect_type| {
+            let mut layer = Program::default().layer_a.clone();
+            layer.effects.enabled = true;
+            layer.effects.effect_type = effect_type;
+            layer.effects.mix = 0.5;
+            layer.effects.param1 = 0.3;
+            layer.effects.param2 = 0.8;
+            layer
+        });
+        Self {
+            engine: Engine::new(),
+            state: ParamsState::default(),
+            layers,
+        }
+    }
+
+    fn show(&mut self, ui: &mut egui::Ui) {
+        for layer in &mut self.layers {
+            ui.push_id(layer.effects.effect_type.index(), |ui| {
+                params::effects_module(
+                    ui,
+                    &mut self.state,
+                    layer,
+                    &self.engine.bridge.control,
+                    true,
+                );
+            });
+        }
     }
 }
 
@@ -718,6 +802,12 @@ impl SettingsPage {
         self.desktop.audio_device = Some("Fixture Speakers".into());
         self.desktop.audio_input = Some("Unplugged Mixer".into());
         self.desktop.sample_rate = Some(48_000);
+    }
+
+    fn serve(&mut self) {
+        self.settings.mcp.enabled = true;
+        let address = SocketAddr::from(([127, 0, 0, 1], self.settings.mcp.port));
+        self.mcp.pretend_running(&self.settings.mcp, address);
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {

@@ -19,6 +19,8 @@ use synth_prophet::rev2::{LayerPatch, ParamId};
 
 use crate::engine::SynthEngineControl;
 
+#[cfg(test)]
+pub(crate) use effects::effects_module;
 pub(crate) use history_panel::step as history_step;
 pub(crate) use layers::{layer_control_bar, layer_index};
 pub use monitor::Monitor;

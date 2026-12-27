@@ -106,6 +106,17 @@ impl McpServerManager {
         &self.status
     }
 
+    /// Reads as serving `settings` at `address`, without opening a port.
+    #[cfg(test)]
+    pub(crate) fn pretend_running(
+        &mut self,
+        settings: &McpSettings,
+        address: std::net::SocketAddr,
+    ) {
+        self.applied = Some(settings.clone());
+        self.status = McpStatus::Running(address);
+    }
+
     /// Every queued tool request, in arrival order.
     pub fn take_requests(&self) -> Vec<McpRequest> {
         self.requests.try_iter().collect()

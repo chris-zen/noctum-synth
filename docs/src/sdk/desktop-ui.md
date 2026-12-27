@@ -209,6 +209,8 @@ Where the Rev2 app differs from the guide today. Do not copy these.
 | Colours written as numbers | Pattern editor and list, oscillator and filter design views, some marks in the analysis views |
 | Defaults and ranges written again at each knob | Parameter panels |
 | Knobs have no hover text | Parameter panels |
+| Double-click resets only Shape Mod and the stepped knobs: `egui_knob` does not report the reset as a change | The other knobs, Master included |
+| Checkboxes for on and off outside Settings | Sequencer and Analysis |
 | Keys, Stop All, Analysis and Master only on the first tab | Window |
 | Settings of the Rev2 sit among those of the app | Settings |
 | Failed saves and sends are printed to the console | Patches bar |

@@ -62,7 +62,7 @@ line [19.0 108.0 864.0 0.0] n 2 from 19.0 108.0 to 883.0 108.0 mean 451.0 108.0 
 rect [19.0 114.0 864.0 18.0] fill #005c80ff stroke 0.0 #00000000 Outside round [2, 2, 2, 2]
 text [25.0 115.5 25.0 15.0] #54545499@13.0 "now"
 text [89.0 115.5 22.4 15.0] #54545499@13.0 "You"
-text [209.0 115.5 369.2 15.0] #c0deffff@13.0 "A filter.cutoff, B arp.enabled, B effects.effect_type and 10 more"
+text [209.0 115.5 369.2 15.0] #c0deffff@13.0 "A filter.cutoff, B arp.enabled, B effects.effect_type and 12 more"
 text [25.0 136.5 25.0 15.0] #54545499@13.0 "now"
 text [89.0 136.5 84.3 15.0] #54545499@13.0 "AI: set_params"
 text [209.0 136.5 79.2 15.0] #8c8c8cff@13.0 "Darker  [kept]"
@@ -501,7 +501,7 @@ text [867.6 1026.5 13.4 15.0] #b4b4b4ff@13.0 "▶"
 line [9.0 1053.0 886.0 0.0] n 2 from 9.0 1053.0 to 895.0 1053.0 mean 452.0 1053.0 stroke 1.0 #3c3c3cff
 rect [19.0 1071.0 28.0 26.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [29.3 1076.5 7.3 15.0] #b4b4b4ff@13.0 "1"
-rect [55.0 1071.0 28.0 26.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [55.0 1071.0 28.0 26.0] fill #00375aff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [65.3 1076.5 7.3 15.0] #b4b4b4ff@13.0 "2"
 rect [91.0 1071.0 28.0 26.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [101.3 1076.5 7.3 15.0] #b4b4b4ff@13.0 "3"
@@ -520,7 +520,7 @@ rect [321.0 1071.0 74.3 26.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [
 text [325.0 1076.5 66.3 15.0] #b4b4b4ff@13.0 "Mod Wheel"
 rect [403.3 1071.0 58.2 26.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [407.3 1076.5 50.2 15.0] #c0deffff@13.0 "Pressure"
-rect [469.5 1071.0 47.2 26.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [469.5 1071.0 47.2 26.0] fill #00375aff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [473.5 1076.5 39.2 15.0] #b4b4b4ff@13.0 "Breath"
 rect [524.7 1071.0 54.4 26.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
 text [528.7 1076.5 46.4 15.0] #b4b4b4ff@13.0 "Velocity"
