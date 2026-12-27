@@ -8,6 +8,9 @@ use crate::widgets::KNOB_SIZE;
 pub const CONTROL_CELL_W: f32 = 46.0;
 pub const CONTROL_CELL_H: f32 = 64.0;
 pub const CONTROL_GAP: f32 = 12.0;
+/// From this width of a page on, two modules fit side by side.
+pub const WIDE_LAYOUT_MIN_WIDTH: f32 = 860.0;
+pub const ARP_PANEL_WIDTH: f32 = 260.0;
 
 #[derive(Clone, Copy)]
 pub enum ModulePanelPart {
@@ -71,6 +74,83 @@ pub fn module_panel_with_header(
         .response;
 
     (response.rect.height() - pad_added).max(0.0)
+}
+
+/// Two modules side by side with equal heights, or one over the other in a narrow
+/// window. `add` draws the module 0 or 1.
+pub fn module_pair(
+    ui: &mut egui::Ui,
+    id: impl std::hash::Hash,
+    titles: [&str; 2],
+    mut add: impl FnMut(usize, ModulePanelPart, &mut egui::Ui),
+) {
+    if ui.available_width() >= WIDE_LAYOUT_MIN_WIDTH {
+        equal_height_columns(ui, id, 2, |columns, min_height| {
+            let mut height = 0.0_f32;
+            for (index, column) in columns.iter_mut().enumerate() {
+                let module =
+                    module_panel_with_header(column, titles[index], min_height, |part, ui| {
+                        add(index, part, ui);
+                    });
+                height = height.max(module);
+            }
+            height
+        });
+    } else {
+        for (index, title) in titles.into_iter().enumerate() {
+            if index > 0 {
+                ui.add_space(8.0);
+            }
+            module_panel_with_header(ui, title, 0.0, |part, ui| add(index, part, ui));
+        }
+    }
+}
+
+/// The modules that close a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClosingModule {
+    Arpeggiator,
+    Effects,
+    /// What is left of the instrument, under a title of its own.
+    Last,
+}
+
+/// The arpeggiator, the effects and a last module of `last_width`, on one row of
+/// equal heights, or one over the other in a narrow window. `add` draws each, and is
+/// told whether the module has the whole width.
+pub fn closing_row(
+    ui: &mut egui::Ui,
+    last_title: &str,
+    last_width: f32,
+    mut add: impl FnMut(ClosingModule, &mut egui::Ui, bool),
+) {
+    // Room for the effects as wide as the arpeggiator.
+    if ui.available_width() >= 2.0 * ARP_PANEL_WIDTH + last_width + 16.0 {
+        equal_height_row(ui, "closing_row", |ui, min_height| {
+            let spacing = ui.spacing().item_spacing.x;
+            let effects_width = ui.available_width() - ARP_PANEL_WIDTH - last_width - 2.0 * spacing;
+            let mut height = 0.0_f32;
+            for (module, width, title) in [
+                (ClosingModule::Arpeggiator, ARP_PANEL_WIDTH, "Arpeggiator"),
+                (ClosingModule::Effects, effects_width, "Effects"),
+                (ClosingModule::Last, last_width, last_title),
+            ] {
+                let drawn = module_panel_with_width(ui, width, title, min_height, |ui| {
+                    add(module, ui, false);
+                });
+                height = height.max(drawn);
+            }
+            height
+        });
+    } else {
+        module_panel(ui, "Arpeggiator", |ui| {
+            add(ClosingModule::Arpeggiator, ui, true);
+        });
+        ui.add_space(8.0);
+        module_panel(ui, "Effects", |ui| add(ClosingModule::Effects, ui, true));
+        ui.add_space(8.0);
+        module_panel(ui, last_title, |ui| add(ClosingModule::Last, ui, true));
+    }
 }
 
 pub fn equal_height_columns(

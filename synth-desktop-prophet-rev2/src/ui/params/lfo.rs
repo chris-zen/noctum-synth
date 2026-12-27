@@ -4,6 +4,7 @@ use synth_core::dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ};
 use synth_desktop_core::{
     layout::{control_cell, fixed_panel_scroll},
     theme,
+    widgets::shape::shape_selector,
 };
 use synth_prophet::rev2::{
     LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ParamId,
@@ -21,7 +22,6 @@ use crate::{
 };
 
 const LFO_PANEL_WIDTH: f32 = 400.0;
-const LFO_SHAPE_BUTTON_SIZE: egui::Vec2 = egui::vec2(78.0, 22.0);
 const LFO_SYNC_BUTTON_SIZE: egui::Vec2 = egui::vec2(72.0, 22.0);
 const LFO_INDEX_BUTTON_SIZE: egui::Vec2 = egui::vec2(34.0, 28.0);
 
@@ -151,26 +151,12 @@ fn lfo_shape_selector(
     engine: &SynthEngineControl,
 ) {
     let index = state.selected_lfo;
-    ui.label(egui::RichText::new("Shape").strong());
-    ui.add_space(4.0);
-    ui.vertical(|ui| {
-        for (waveform, name) in ["Triangle", "Sawtooth", "Rev Saw", "Square", "Random"]
-            .iter()
-            .enumerate()
-        {
-            if framed_selectable_sized(
-                ui,
-                LFO_SHAPE_BUTTON_SIZE,
-                layer.lfos[index].waveform.index() == waveform,
-                *name,
-            )
-            .clicked()
-            {
-                layer.lfos[index].waveform = LfoWaveform::from_index(waveform);
-                apply_param(layer, engine, lfo_waveform_param(index), waveform as f32);
-            }
-        }
-    });
+    let names = ["Triangle", "Sawtooth", "Rev Saw", "Square", "Random"];
+    let selected = layer.lfos[index].waveform.index();
+    if let Some(waveform) = shape_selector(ui, &names, selected) {
+        layer.lfos[index].waveform = LfoWaveform::from_index(waveform);
+        apply_param(layer, engine, lfo_waveform_param(index), waveform as f32);
+    }
 }
 
 fn lfo_destination_selector(

@@ -3,6 +3,7 @@ use eframe::egui;
 use synth_desktop_core::{
     layout::{ModulePanelPart, fixed_panel_scroll, module_panel_with_header},
     theme,
+    widgets::{amount::amount_drag, choice::choice_combo},
 };
 use synth_prophet::rev2::{DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource};
 
@@ -175,7 +176,7 @@ fn free_mod_route_row(
         changed = true;
     }
     ui.add_space(8.0);
-    changed |= mod_amount_control(ui, &mut layer.mod_matrix.free_slots[index].amount);
+    changed |= amount_drag(ui, &mut layer.mod_matrix.free_slots[index].amount);
 
     if changed {
         send_free_mod_route(layer, engine, index);
@@ -212,7 +213,7 @@ fn dedicated_mod_route_row(
         changed = true;
     }
     ui.add_space(8.0);
-    changed |= mod_amount_control(ui, &mut layer.mod_matrix.dedicated[index].amount);
+    changed |= amount_drag(ui, &mut layer.mod_matrix.dedicated[index].amount);
 
     if changed {
         send_dedicated_mod_route(layer, engine, index);
@@ -263,21 +264,11 @@ fn mod_source_combo(
 ) -> bool {
     let mut changed = false;
     ui.add_enabled_ui(enabled, |ui| {
-        egui::ComboBox::from_id_salt(id)
-            .width(150.0)
-            .selected_text(source.name())
-            .show_ui(ui, |ui| {
-                for option in ModSource::ALL {
-                    if ui
-                        .selectable_label(*source == option, option.name())
-                        .clicked()
-                    {
-                        *source = option;
-                        changed = true;
-                        ui.close();
-                    }
-                }
-            });
+        if let Some(chosen) = choice_combo(ui, id, 150.0, *source, ModSource::ALL, ModSource::name)
+        {
+            *source = chosen;
+            changed = true;
+        }
     });
     changed
 }
@@ -296,37 +287,18 @@ fn mod_destination_combo(
     id: impl std::hash::Hash,
     destination: &mut ModDestination,
 ) -> bool {
-    let mut changed = false;
-    egui::ComboBox::from_id_salt(id)
-        .width(180.0)
-        .selected_text(destination.name())
-        .show_ui(ui, |ui| {
-            for option in ModDestination::ALL {
-                if ui
-                    .selectable_label(*destination == option, option.name())
-                    .clicked()
-                {
-                    *destination = option;
-                    changed = true;
-                    ui.close();
-                }
-            }
-        });
-    changed
-}
-
-fn mod_amount_control(ui: &mut egui::Ui, amount: &mut f32) -> bool {
-    ui.horizontal(|ui| {
-        ui.label("Amount");
-        ui.add(
-            egui::DragValue::new(amount)
-                .range(-1.0..=1.0)
-                .speed(0.01)
-                .fixed_decimals(2),
-        )
-        .changed()
-    })
-    .inner
+    let chosen = choice_combo(
+        ui,
+        id,
+        180.0,
+        *destination,
+        ModDestination::ALL,
+        ModDestination::name,
+    );
+    if let Some(chosen) = chosen {
+        *destination = chosen;
+    }
+    chosen.is_some()
 }
 
 fn send_free_mod_route(layer: &mut LayerPatch, engine: &SynthEngineControl, index: usize) {

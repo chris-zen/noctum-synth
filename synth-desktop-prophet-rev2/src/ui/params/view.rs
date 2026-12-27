@@ -3,8 +3,8 @@ use eframe::egui;
 use synth_core::dsp::FilterType;
 use synth_desktop_core::{
     layout::{
-        ModulePanelPart, control_cell, equal_height_columns, equal_height_row, module_panel,
-        module_panel_with_header, module_panel_with_width,
+        ClosingModule, ModulePanelPart, closing_row, control_cell, equal_height_columns,
+        module_pair, module_panel_with_header,
     },
     sequencer::{PatternView, sequencer_control_bar},
 };
@@ -32,11 +32,7 @@ use crate::{
     },
 };
 
-const WIDE_LAYOUT_MIN_WIDTH: f32 = 860.0;
-const ARP_PANEL_WIDTH: f32 = 260.0;
 const MISC_PANEL_WIDTH: f32 = 100.0;
-/// Room for Arpeggiator, Effects (as wide as Arpeggiator) and Misc on one row.
-const ARP_EFFECTS_MISC_MIN_WIDTH: f32 = 2.0 * ARP_PANEL_WIDTH + MISC_PANEL_WIDTH + 16.0;
 
 #[allow(clippy::too_many_arguments)]
 pub fn show(
@@ -98,41 +94,19 @@ pub fn show(
 
             ui.add_space(8.0);
 
-            if ui.available_width() >= WIDE_LAYOUT_MIN_WIDTH {
-                equal_height_columns(ui, "filter_amp_row", 2, |columns, min_height| {
-                    let filter_h = module_panel_with_header(
-                        &mut columns[0],
-                        "Low-Pass Filter",
-                        min_height,
-                        |part, ui| match part {
-                            ModulePanelPart::HeaderRight => {
-                                filter_model_combo(ui, filter_type, engine)
-                            }
-                            ModulePanelPart::Contents => filter_module(ui, layer, engine),
-                        },
-                    );
-                    let amp_h = module_panel_with_header(
-                        &mut columns[1],
-                        "Amplifier",
-                        min_height,
-                        |part, ui| {
-                            if matches!(part, ModulePanelPart::Contents) {
-                                amplifier_module(ui, layer, engine);
-                            }
-                        },
-                    );
-                    filter_h.max(amp_h)
-                });
-            } else {
-                module_panel_with_header(ui, "Low-Pass Filter", 0.0, |part, ui| match part {
-                    ModulePanelPart::HeaderRight => filter_model_combo(ui, filter_type, engine),
-                    ModulePanelPart::Contents => filter_module(ui, layer, engine),
-                });
-                ui.add_space(8.0);
-                module_panel(ui, "Amplifier", |ui| {
-                    amplifier_module(ui, layer, engine);
-                });
-            }
+            module_pair(
+                ui,
+                "filter_amp_row",
+                ["Low-Pass Filter", "Amplifier"],
+                |module, part, ui| match (module, part) {
+                    (0, ModulePanelPart::HeaderRight) => {
+                        filter_model_combo(ui, filter_type, engine)
+                    }
+                    (0, ModulePanelPart::Contents) => filter_module(ui, layer, engine),
+                    (_, ModulePanelPart::Contents) => amplifier_module(ui, layer, engine),
+                    _ => {}
+                },
+            );
 
             ui.add_space(8.0);
 
@@ -166,40 +140,20 @@ pub fn show(
 
             ui.add_space(8.0);
 
-            if ui.available_width() >= ARP_EFFECTS_MISC_MIN_WIDTH {
-                equal_height_row(ui, "arp_effects_misc_row", |ui, min_height| {
-                    let spacing = ui.spacing().item_spacing.x;
-                    let effects_width =
-                        ui.available_width() - ARP_PANEL_WIDTH - MISC_PANEL_WIDTH - 2.0 * spacing;
-
-                    let arp_h = module_panel_with_width(
-                        ui,
-                        ARP_PANEL_WIDTH,
-                        "Arpeggiator",
-                        min_height,
-                        |ui| arpeggiator_module(ui, layer, engine, false),
-                    );
-                    let effects_h =
-                        module_panel_with_width(ui, effects_width, "Effects", min_height, |ui| {
-                            effects_module(ui, state, layer, engine, false);
-                        });
-                    let misc_h =
-                        module_panel_with_width(ui, MISC_PANEL_WIDTH, "Misc", min_height, |ui| {
-                            misc_module(ui, layer, engine)
-                        });
-                    arp_h.max(effects_h).max(misc_h)
-                });
-            } else {
-                module_panel(ui, "Arpeggiator", |ui| {
-                    arpeggiator_module(ui, layer, engine, true);
-                });
-                ui.add_space(8.0);
-                module_panel(ui, "Effects", |ui| {
-                    effects_module(ui, state, layer, engine, true);
-                });
-                ui.add_space(8.0);
-                module_panel(ui, "Misc", |ui| misc_module(ui, layer, engine));
-            }
+            closing_row(
+                ui,
+                "Misc",
+                MISC_PANEL_WIDTH,
+                |module, ui, single_row| match module {
+                    ClosingModule::Arpeggiator => {
+                        arpeggiator_module(ui, layer, engine, single_row);
+                    }
+                    ClosingModule::Effects => {
+                        effects_module(ui, state, layer, engine, single_row);
+                    }
+                    ClosingModule::Last => misc_module(ui, layer, engine),
+                },
+            );
 
             ui.add_space(8.0);
         });

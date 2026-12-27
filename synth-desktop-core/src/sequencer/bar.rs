@@ -16,6 +16,27 @@ pub fn sequencer_control_bar(
     host: &mut impl SequencerHost,
     layer: usize,
 ) {
+    control_bar(ui, "Sequencer", |ui| {
+        tempo(ui, host, layer);
+        arpeggiator_division(ui, host, layer);
+        ui.separator();
+        let running = host.playback(layer).running;
+        let label = if running { "Stop" } else { "Play" };
+        let button = egui::Button::new(label).min_size(egui::vec2(TRANSPORT_BUTTON_WIDTH, 0.0));
+        if ui.add(button).clicked() {
+            play_or_stop(host, layer);
+        }
+        view.record_button(ui, host, layer);
+        if let Some(notice) = host.notice(layer) {
+            ui.separator();
+            ui.colored_label(ui.visuals().warn_fg_color, notice.text)
+                .on_hover_text(notice.explanation);
+        }
+    });
+}
+
+/// The frame of a bar with tempo: its title, a line, then what `add` draws.
+pub fn control_bar(ui: &mut egui::Ui, title: &str, add: impl FnOnce(&mut egui::Ui)) {
     let available_width = ui.available_width();
     egui::Frame::group(ui.style())
         .inner_margin(egui::Margin::symmetric(10, 8))
@@ -23,24 +44,9 @@ pub fn sequencer_control_bar(
             // Both margins and both borders, so the bars line up on the right.
             ui.set_min_width((available_width - 22.0).max(0.0));
             ui.horizontal_wrapped(|ui| {
-                section_label(ui, "Sequencer", ui.spacing().interact_size.y);
+                section_label(ui, title, ui.spacing().interact_size.y);
                 ui.separator();
-                tempo(ui, host, layer);
-                arpeggiator_division(ui, host, layer);
-                ui.separator();
-                let running = host.playback(layer).running;
-                let label = if running { "Stop" } else { "Play" };
-                let button =
-                    egui::Button::new(label).min_size(egui::vec2(TRANSPORT_BUTTON_WIDTH, 0.0));
-                if ui.add(button).clicked() {
-                    play_or_stop(host, layer);
-                }
-                view.record_button(ui, host, layer);
-                if let Some(notice) = host.notice(layer) {
-                    ui.separator();
-                    ui.colored_label(ui.visuals().warn_fg_color, notice.text)
-                        .on_hover_text(notice.explanation);
-                }
+                add(ui);
             });
         });
 }
@@ -73,26 +79,34 @@ pub fn take_play_key(input: &mut egui::RawInput) -> bool {
 }
 
 fn tempo(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usize) {
+    let tempo = host.tempo(layer);
+    if let (_, Some(bpm)) = tempo_drag(ui, tempo) {
+        host.set_bpm(layer, bpm);
+    }
+}
+
+/// `BPM` and its number, held while a MIDI clock is followed. Returns it with the
+/// tempo the user set, if any.
+pub fn tempo_drag(ui: &mut egui::Ui, tempo: Tempo) -> (egui::Response, Option<f32>) {
     ui.label("BPM");
     let Tempo {
         mut bpm,
         follows_clock,
-    } = host.tempo(layer);
-    let bpm_response = ui.add_enabled(
+    } = tempo;
+    let response = ui.add_enabled(
         !follows_clock,
         egui::DragValue::new(&mut bpm)
             .range(30.0..=250.0)
             .speed(0.5)
             .fixed_decimals(0),
     );
-    if !follows_clock && bpm_response.changed() {
-        host.set_bpm(layer, bpm);
-    }
-    bpm_response.on_hover_text(if follows_clock {
+    let set = (!follows_clock && response.changed()).then_some(bpm);
+    let response = response.on_hover_text(if follows_clock {
         "Effective BPM estimated from MIDI clock; switch MIDI Clock away from Slave to edit"
     } else {
         "Beats per minute (30–250)"
     });
+    (response, set)
 }
 
 fn arpeggiator_division(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer: usize) {
@@ -100,7 +114,20 @@ fn arpeggiator_division(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer:
         return;
     };
     let help = "Steps of the arpeggiator. Each row of a pattern has its own rate";
-    ui.label("Arp Div").on_hover_text(help);
+    if let Some(division) = division_combo(ui, "Arp Div", help, current) {
+        host.set_arp_division(layer, division);
+    }
+}
+
+/// `label` and the length of a clock step. Returns the one the user chose, if any.
+pub fn division_combo(
+    ui: &mut egui::Ui,
+    label: &str,
+    help: &str,
+    current: ClockDivision,
+) -> Option<ClockDivision> {
+    ui.label(label).on_hover_text(help);
+    let mut chosen = None;
     egui::ComboBox::from_id_salt("sequencer_bar_clock_divide")
         .width(72.0)
         .selected_text(current.name())
@@ -110,13 +137,14 @@ fn arpeggiator_division(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer:
                     .selectable_label(current == division, division.name())
                     .clicked()
                 {
-                    host.set_arp_division(layer, division);
+                    chosen = Some(division);
                     ui.close();
                 }
             }
         })
         .response
         .on_hover_text(help);
+    chosen
 }
 
 fn section_label(ui: &mut egui::Ui, label: &str, height: f32) {

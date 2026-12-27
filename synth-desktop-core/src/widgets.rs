@@ -1,11 +1,15 @@
 //! Knobs and buttons that any instrument panel can use. They know nothing of
 //! parameters or engines: a caller reacts to the returned change.
 
+pub mod amount;
+pub mod arpeggiator;
+pub mod choice;
 pub mod dial;
 pub mod discrete;
 pub mod log_hz;
 pub mod master;
 pub mod note;
+pub mod shape;
 pub mod toggle;
 pub mod units;
 
@@ -13,7 +17,8 @@ use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},
 };
-use egui_knob::{Knob, KnobStyle};
+
+use crate::widgets::dial::{dial, dial_label};
 
 pub const KNOB_SIZE: f32 = 32.0;
 pub const KNOB_FONT_SIZE: f32 = 11.0;
@@ -39,34 +44,10 @@ pub fn knob(
     let min = *range.start();
     let max = *range.end();
     let text_color = ui.visuals().text_color();
-    let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
-    let accent = ui.visuals().selection.bg_fill;
-    let mut knob_value = *value;
     let format_fn = format_knob_value(min - display_offset, max - display_offset);
 
-    ui.spacing_mut().item_spacing.y = 0.0;
-
-    let response = ui.add(
-        Knob::new(&mut knob_value, min, max, KnobStyle::Wiper)
-            .with_size(KNOB_SIZE)
-            .with_stroke_width(2.0)
-            .with_colors(knob_color, accent, text_color)
-            .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
-            .with_double_click_reset(reset_value)
-            .with_background_arc(true)
-            .with_show_filled_segments(true),
-    );
-    if response.changed() {
-        *value = knob_value;
-    }
-
-    ui.add_space(KNOB_LABEL_OVERLAP);
-
-    ui.label(
-        egui::RichText::new(label)
-            .font(egui::FontId::proportional(KNOB_FONT_SIZE))
-            .color(text_color),
-    );
+    let response = knob_dial(ui, value, range, reset_value);
+    dial_label(ui, label);
 
     let font_id = egui::FontId::proportional(KNOB_FONT_SIZE);
 
@@ -100,33 +81,9 @@ pub fn knob_custom(
     let min = *range.start();
     let max = *range.end();
     let text_color = ui.visuals().text_color();
-    let knob_color = ui.visuals().widgets.inactive.fg_stroke.color;
-    let accent = ui.visuals().selection.bg_fill;
-    let mut knob_value = *value;
 
-    ui.spacing_mut().item_spacing.y = 0.0;
-
-    let response = ui.add(
-        Knob::new(&mut knob_value, min, max, KnobStyle::Wiper)
-            .with_size(KNOB_SIZE)
-            .with_stroke_width(2.0)
-            .with_colors(knob_color, accent, text_color)
-            .with_sweep_range(KNOB_SWEEP_START, KNOB_SWEEP_RANGE)
-            .with_double_click_reset(reset_value)
-            .with_background_arc(true)
-            .with_show_filled_segments(true),
-    );
-    if response.changed() {
-        *value = knob_value;
-    }
-
-    ui.add_space(KNOB_LABEL_OVERLAP);
-
-    ui.label(
-        egui::RichText::new(label())
-            .font(egui::FontId::proportional(KNOB_FONT_SIZE))
-            .color(text_color),
-    );
+    let response = knob_dial(ui, value, range, reset_value);
+    dial_label(ui, &label());
 
     let current = *value;
     let edited = knob_text_edit(
@@ -144,6 +101,22 @@ pub fn knob_custom(
     );
 
     edited || response.changed()
+}
+
+/// The dial of a knob. It writes `value` only when the user turns it: a dial that
+/// is left alone would round the value to its own steps.
+fn knob_dial(
+    ui: &mut egui::Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    reset_value: f32,
+) -> egui::Response {
+    let mut knob_value = *value;
+    let response = dial(ui, &mut knob_value, range, reset_value);
+    if response.changed() {
+        *value = knob_value;
+    }
+    response
 }
 
 pub fn framed_selectable<'a>(

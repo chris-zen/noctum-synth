@@ -7,6 +7,9 @@
 //! [`take_play_key`], before egui sees them, and then done with
 //! [`PatternView::handle_key`] and [`play_or_stop`].
 //!
+//! An instrument without patterns builds its bar of tempo from [`control_bar`],
+//! [`tempo_drag`] and [`division_combo`], so that it looks the same.
+//!
 //! The patterns themselves are [`synth_core::sequencer`]'s. The host is a
 //! generic parameter of the views, so nothing is called through `dyn`.
 
@@ -25,7 +28,9 @@ use synth_core::{
 };
 
 pub use crate::sequencer::{
-    bar::{play_or_stop, sequencer_control_bar, take_play_key},
+    bar::{
+        control_bar, division_combo, play_or_stop, sequencer_control_bar, take_play_key, tempo_drag,
+    },
     view::{PatternKey, PatternView, take_keys},
 };
 
