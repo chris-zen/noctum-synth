@@ -25,6 +25,8 @@ pub struct FakeHost {
     /// Take every change for too large to send by edits.
     pub refuses_changes: bool,
     pub reloaded: Vec<usize>,
+    /// How many edits were sent.
+    pub sent: usize,
     pub recorded: Vec<(usize, bool)>,
     pub run: Vec<(usize, bool)>,
 }
@@ -43,6 +45,7 @@ impl SequencerHost for FakeHost {
     }
 
     fn send_edit(&mut self, layer: usize, edit: BankEdit) {
+        self.sent += 1;
         self.played[layer].apply(edit);
     }
 

@@ -5,7 +5,7 @@ use eframe::egui;
 
 use synth_core::ClockDivision;
 
-use crate::sequencer::{PatternView, SequencerHost, Tempo};
+use crate::sequencer::{PatternView, SequencerHost, Tempo, picker};
 
 const TRANSPORT_BUTTON_WIDTH: f32 = 72.0;
 const SECTION_LABEL_WIDTH: f32 = 72.0;
@@ -15,6 +15,17 @@ pub fn sequencer_control_bar(
     view: &mut PatternView,
     host: &mut impl SequencerHost,
     layer: usize,
+) {
+    control_bar_with_picker(ui, view, host, layer, true);
+}
+
+/// [`sequencer_control_bar`], with or without the drop-down of patterns.
+pub(super) fn control_bar_with_picker(
+    ui: &mut egui::Ui,
+    view: &mut PatternView,
+    host: &mut impl SequencerHost,
+    layer: usize,
+    with_picker: bool,
 ) {
     control_bar(ui, "Sequencer", |ui| {
         tempo(ui, host, layer);
@@ -27,6 +38,10 @@ pub fn sequencer_control_bar(
             play_or_stop(host, layer);
         }
         view.record_button(ui, host, layer);
+        if with_picker {
+            ui.separator();
+            picker::show(ui, host, layer);
+        }
         if let Some(notice) = host.notice(layer) {
             ui.separator();
             ui.colored_label(ui.visuals().warn_fg_color, notice.text)
@@ -204,6 +219,17 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(texts, ["Sequencer", "BPM", "120", "Play", "Record"]);
+        assert_eq!(
+            texts,
+            [
+                "Sequencer",
+                "BPM",
+                "120",
+                "Play",
+                "Record",
+                "Pattern",
+                "Empty"
+            ]
+        );
     }
 }

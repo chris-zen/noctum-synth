@@ -15,6 +15,7 @@
 
 mod bar;
 mod list;
+mod picker;
 #[cfg(test)]
 mod test_host;
 mod view;
@@ -44,7 +45,8 @@ pub fn sequencer_tab(
     host: &mut impl SequencerHost,
     layer: usize,
 ) {
-    sequencer_control_bar(ui, view, host, layer);
+    // The list of patterns is below, so the bar needs no picker.
+    bar::control_bar_with_picker(ui, view, host, layer, false);
     ui.add_space(8.0);
     view.show(ui, host, layer);
 }

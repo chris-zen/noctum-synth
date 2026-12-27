@@ -19,7 +19,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
 | [`patches`](src/patches) | `PatchDeck`, the live patch with its library, history and browser: stepping, browsing, Init, Save As, undo, redo and the history list, and `patch_bar`, the bar that shows it and says why a save, a library action or an instrument's button failed. Under them `PatchStore` (loaded patch, saving, importing, the autosave `patch.json`) and `History` (`history.json`) |
-| [`sequencer`](src/sequencer) | The pattern editor with its list of patterns, and the bar with tempo and transport. An instrument with a sequencer implements `SequencerHost` |
+| [`sequencer`](src/sequencer) | The pattern editor with its list of patterns, and the bar with tempo, transport and, away from that list, a choice of pattern. An instrument with a sequencer implements `SequencerHost` |
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
 | [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and icon buttons |
 | [`midi_learn`](src/midi_learn.rs) | The CC map of an instrument's knobs, and the menu of a knob where a controller is learnt or forgotten |

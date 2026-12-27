@@ -88,24 +88,16 @@ fn pattern_tiles(
     let mut dropped = None;
     let mut chosen = None;
     for pattern in 0..patterns.bank().patterns().len() as u8 {
-        let shown = &patterns.bank().patterns()[usize::from(pattern)];
-        let mut name = pattern_name(patterns.host, shown).to_owned();
-        if playing == Some(pattern) {
-            name.push_str(" ▶");
-        }
-        let waits = pattern == selected && playing.is_some_and(|playing| playing != selected);
-        if waits {
-            name.push_str(" …");
-        }
-        let tile = egui::Button::selectable(pattern == selected, name)
+        let PatternMarks { text, waits } = PatternMarks::new(patterns, pattern, playing);
+        let tile = egui::Button::selectable(pattern == selected, text)
             .frame_when_inactive(true)
             .min_size(vec2(PATTERN_WIDTH, 0.0))
             .sense(Sense::click_and_drag());
+        let help = pattern_help(waits);
         let response = ui.add(tile).on_hover_text(if waits {
-            "Waits for the end of the loop, or for a key if each plays a step. Click again to \
-             play it now"
+            help.to_owned()
         } else {
-            "Click to edit and play it, once the loop of the current one ends. Drag to move it"
+            format!("{help}. Drag to move it")
         });
         tiles.push(response.rect);
         if response.clicked() {
@@ -277,6 +269,43 @@ fn name_field(
         }
     }
     response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
+}
+
+/// How a pattern reads where one is chosen: its name, with `▶` while it plays
+/// and `…` while it waits to.
+pub(super) struct PatternMarks {
+    pub text: String,
+    pub waits: bool,
+}
+
+impl PatternMarks {
+    pub fn new(
+        patterns: &BankEditor<'_, impl SequencerHost>,
+        pattern: u8,
+        playing: Option<u8>,
+    ) -> Self {
+        let selected = patterns.bank().selected_index();
+        let shown = &patterns.bank().patterns()[usize::from(pattern)];
+        let mut text = pattern_name(patterns.host, shown).to_owned();
+        if playing == Some(pattern) {
+            text.push_str(" ▶");
+        }
+        let waits = pattern == selected && playing.is_some_and(|playing| playing != selected);
+        if waits {
+            text.push_str(" …");
+        }
+        Self { text, waits }
+    }
+}
+
+/// The hover text of a pattern that can be chosen.
+pub(super) fn pattern_help(waits: bool) -> &'static str {
+    if waits {
+        "Waits for the end of the loop, or for a key if each plays a step. Click again to play \
+         it now"
+    } else {
+        "Click to edit and play it, once the loop of the current one ends"
+    }
 }
 
 /// The name that the user gave a pattern, or else the instrument's for it.

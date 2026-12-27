@@ -191,7 +191,8 @@ what holds its patterns and plays them: the layers and their pattern banks, edit
 to pass on, record and run, playback, tempo, what a parameter row can move and
 how long it glides. The patterns are `synth_core::sequencer`'s. The host is a
 type parameter too. `sequencer_tab` draws the transport bar and the editor, and
-`sequencer_control_bar` draws the bar alone on another page. Without a sequencer
+`sequencer_control_bar` draws the bar alone on another page, with a drop-down
+that chooses the pattern. Without a sequencer
 the app leaves the tab out, and opens Sound instead if the tab was the saved one.
 
 The panels follow the [Desktop UI Style Guide](desktop-ui.md).
