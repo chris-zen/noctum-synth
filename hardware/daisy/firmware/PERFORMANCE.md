@@ -306,7 +306,8 @@ A test that repeats 6 s of Chimera had a sample that differed in five of its rep
 present code, which writes in runs, seems to meet it more often. On the host the same code
 always gives the same output, with old memory full of NaN too.
 
-The SDRAM runs at 120 MHz, half of the bus clock (`embassy-daisy/src/clocks.rs` sets no
-clock of its own for it). At 100 MHz the test without a synth found nothing in 18
-minutes, which is too short to be sure. The clock is the Rev2 firmware's too, so it has
-not been changed.
+The SDRAM then ran at 120 MHz, half of the bus clock. At 100 MHz the test without a synth
+found nothing in 2 h 26 min, against 6 wrong words in 30 minutes at 120 MHz right after.
+libDaisy also runs it at 100 MHz, so `embassy-daisy/src/clocks.rs` now does, for all
+firmware. The benchmarks have not been rerun at this clock: timings in this guide were
+taken at 120 MHz.
