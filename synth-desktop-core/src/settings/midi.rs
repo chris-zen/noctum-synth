@@ -5,7 +5,7 @@ use eframe::egui;
 use synth_core::midi::clock::{MidiClockMode, MidiClockStatus, MidiTransportState};
 
 use crate::{
-    config::MidiSettings,
+    config::{MidiSettings, OwnInput},
     midi::{PortConnectionState, list_input_ports, list_output_ports, merged_port_list},
     settings::{COLUMN_HEADER_HEIGHT, SEPARATOR_WIDTH, column},
     theme,
@@ -13,6 +13,8 @@ use crate::{
 
 /// Number of MIDI channels.
 const MIDI_CHANNELS: u8 = 16;
+/// Room for the names of most devices.
+const OWN_INPUT_WIDTH: f32 = 160.0;
 
 /// The ports of this machine, and which of them the app listens to.
 #[derive(Default)]
@@ -79,6 +81,7 @@ pub fn midi_panel(
                 let configured_inputs: Vec<String> =
                     midi.inputs.iter().map(|entry| entry.port.clone()).collect();
                 let merged_inputs = merged_port_list(&ports.inputs, &configured_inputs);
+                let own_input = midi.output(instrument).own_input;
 
                 column(
                     ui,
@@ -123,7 +126,17 @@ pub fn midi_panel(
                                         {
                                             let enabled = !unavailable;
                                             ui.add_enabled_ui(enabled, |ui| {
-                                                ui.toggle_value(&mut entry.forward, "Forward");
+                                                let forward =
+                                                    ui.toggle_value(&mut entry.forward, "Forward");
+                                                if own_input.port() == Some(port.as_str()) {
+                                                    forward.on_hover_text(
+                                                        "This is the synth's own input: nothing is sent back to it",
+                                                    );
+                                                } else {
+                                                    forward.on_hover_text(
+                                                        "Passes what this input plays on to the MIDI output, on its channel",
+                                                    );
+                                                }
                                                 ui.toggle_value(&mut entry.patches, "Patches").on_hover_text(
                                                     "Loads programs from this input: Bank Select and Program Change on its channel, and SysEx",
                                                 );
@@ -320,10 +333,65 @@ pub fn midi_panel(
                         }
                     });
                     ui.end_row();
+
+                    ui.strong("Own Input");
+                    ui.horizontal(|ui| {
+                        own_input_picker(ui, midi, instrument, &ports.inputs);
+                        let explanation = "Where the synth's own keys and knobs come in. Nothing from there is sent back to it";
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(explanation).weak()).truncate(),
+                        );
+                    });
+                    ui.end_row();
                 });
         });
     });
     connect_output
+}
+
+/// Picker for the input that the synth on the output has of its own, from those in
+/// use and the `available` ones. One that was not in use is from then on.
+fn own_input_picker(
+    ui: &mut egui::Ui,
+    midi: &mut MidiSettings,
+    instrument: &str,
+    available: &[String],
+) {
+    const NONE: &str = "None";
+    let own_input = midi.output(instrument).own_input;
+    let mut choice = None;
+    let in_use: Vec<String> = midi.inputs.iter().map(|entry| entry.port.clone()).collect();
+    let chosen = own_input.port().unwrap_or(NONE).to_owned();
+    let is_heard = own_input.port().is_none() || in_use.contains(&chosen);
+    let text = if is_heard {
+        egui::RichText::new(&chosen)
+    } else {
+        egui::RichText::new(&chosen).color(theme::unavailable(ui.visuals()))
+    };
+    let picker = egui::ComboBox::from_id_salt("midi_own_input")
+        .selected_text(text)
+        .width(OWN_INPUT_WIDTH)
+        .truncate()
+        .show_ui(ui, |ui| {
+            // Also chosen by a click while there is none yet, so that none is guessed.
+            if ui.selectable_label(chosen == NONE, NONE).clicked() {
+                choice = Some(OwnInput::None);
+            }
+            for port in merged_port_list(available, &in_use) {
+                if ui.selectable_label(chosen == port, &port).clicked() {
+                    midi.add_input(port.clone());
+                    choice = Some(OwnInput::Port(port));
+                }
+            }
+        });
+    if !is_heard {
+        picker
+            .response
+            .on_hover_text("Not one of the input devices in use, so nothing of it is heard");
+    }
+    if let Some(choice) = choice {
+        midi.output_mut(instrument).own_input = choice;
+    }
 }
 
 /// Widths of the MIDI input and output columns. Each input row carries a channel

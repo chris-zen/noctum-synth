@@ -16,7 +16,7 @@ use eframe::egui;
 use synth_core::midi::clock::MidiClockMode;
 use synth_desktop_core::{
     computer_keyboard::ComputerKeyboard,
-    config::{DesktopSettings, SettingsFile},
+    config::{DesktopSettings, OwnInput, SettingsFile},
     host::{EngineStatus, HostState, InstrumentInfo, Tab},
     layout_record::{self, Screen},
     mcp::McpStatus,
@@ -204,7 +204,34 @@ fn an_instrument_without_a_midi_output_shows_none() {
     let shows = |text: &str| screen.texts().iter().any(|(shown, _)| shown == text);
     assert!(shows("Fixture Keys") && shows("MIDI Clock"));
     assert!(!shows("Fixture Synth") && !shows("None (disconnect)"));
-    assert!(!shows("MIDI Output Clock"));
+    assert!(!shows("MIDI Output Clock") && !shows("Own Input"));
+}
+
+#[test]
+fn the_own_input_of_the_synth_is_listened_to() {
+    let mut screen = settings_screen();
+    let mut page = SettingsPage::new();
+    page.configure();
+    let settings = |page: &SettingsPage| page.host.desktop.midi.clone();
+    let own_input = |page: &SettingsPage| settings(page).output(Rev2::INFO.folder).own_input;
+    screen.settle(|ui| page.show(ui));
+    assert_eq!(own_input(&page).port(), Some("Fixture Keys"));
+    let inputs = settings(&page).inputs.len();
+
+    // The name in the picker, then the last one in its list.
+    page.click(&mut screen, "Fixture Keys");
+    page.click(&mut screen, "Fixture Pads");
+    assert_eq!(own_input(&page).port(), Some("Fixture Pads"));
+    assert_eq!(settings(&page).inputs.len(), inputs + 1);
+
+    page.click(&mut screen, "Fixture Pads");
+    page.click(&mut screen, "None");
+    assert_eq!(own_input(&page), OwnInput::None);
+    assert_eq!(
+        settings(&page).inputs.len(),
+        inputs + 1,
+        "it is still heard"
+    );
 }
 
 #[test]
@@ -362,7 +389,9 @@ impl SettingsPage {
         desktop.midi.inputs = ["Fixture Keys", "Unplugged Controller"]
             .map(MidiInputEntry::new)
             .into();
-        desktop.midi.output_mut(Rev2::INFO.folder).port = Some("Fixture Synth".into());
+        let output = desktop.midi.output_mut(Rev2::INFO.folder);
+        output.port = Some("Fixture Synth".into());
+        output.own_input = OwnInput::Port("Fixture Keys".into());
         desktop.midi.clock_mode = MidiClockMode::Slave;
         desktop.mcp.enabled = true;
         desktop.mcp.allow_lan = true;
