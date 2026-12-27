@@ -40,7 +40,7 @@ instrument on one platform with a voice count.
 | `synth-prophet-rev2-panel` | The Prophet Rev2 hardware front panel's UI, `#![no_std]`, built on `synth-panel` |
 | `synth-chimera-panel` | Chimera's hardware front panel UI, `#![no_std]`, built on `synth-panel` |
 | `synth-desktop-core` | What every instrument in the desktop app shares |
-| `synth-desktop-prophet-rev2` | The Rev2 in the desktop app: panels, MIDI, MCP tools, a library |
+| `synth-desktop-prophet-rev2` | The Rev2 in the desktop app: panels, MIDI, patches, a library |
 | `synth-desktop` | Noctum, the desktop app around the instruments |
 | `synth-chimera`, `synth-desktop-chimera` | Chimera, a mono exciter and resonator synth (working name), and its desktop app |
 | `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |

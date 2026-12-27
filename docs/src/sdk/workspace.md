@@ -87,9 +87,9 @@ own host helpers in
 | A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-prophet-rev2-panel` draws them with its `settings` feature |
 | Quadrature, debouncing, acceleration, long press | `synth-prophet-rev2-panel` (`encoders`; the UI is `ui`) |
 | The Micro's screen bus, pins and tasks | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
-| Audio devices, MIDI ports and their settings, patches and history, knobs, the config folder, the MCP transport | `synth-desktop-core` |
-| A Rev2 panel, its sequencer view, its own settings or an MCP tool | `synth-desktop-prophet-rev2` |
-| The window, its top bar and status bar, which instrument the MIDI inputs play, the order of a frame, the command line | `synth-desktop` |
+| Audio devices, MIDI ports and their settings, patches and history, knobs, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `synth-desktop-core` |
+| A Rev2 panel, its sequencer view, its own settings, or what an MCP tool does to it | `synth-desktop-prophet-rev2` |
+| The window, its top bar and status bar, which instrument the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `synth-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `synth-parallel` |
 | Timing or measurement tools | `synth-tools` |

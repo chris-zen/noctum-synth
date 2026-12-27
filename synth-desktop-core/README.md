@@ -3,8 +3,8 @@
 What every instrument in the desktop app shares. It opens audio devices and
 MIDI ports, draws the analysis views, handles the windows and the config
 folder, keeps the live patch with its library and history, and carries
-the MCP transport. It never names an instrument and does
-not depend on [`synth-prophet`](../synth-prophet): Cargo enforces that, the same
+the MCP transport and what its tools can ask of an instrument. It never names one
+and does not depend on [`synth-prophet`](../synth-prophet): Cargo enforces that, the same
 way it keeps [`synth-core`](../synth-core) from naming one.
 *Layer: desktop host. See the [workspace map](../docs/src/sdk/workspace.md).*
 
@@ -23,7 +23,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings` with its `MidiSettings`, and the settings file reader |
 | [`settings`](src/settings) | The panels of the Settings page for MIDI, audio, the MCP server and the theme, and the panel and list an instrument draws its own with |
-| [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, and the analysis types the tools return |
+| [`mcp`](src/mcp) | MCP server settings and the Streamable HTTP transport; `manager`, which starts and stops the server and holds the queue to the UI thread; `op`, what the tools ask of an instrument (`McpOp`, `McpReply`); note names, references with their attempts, and the analysis types the tools return |
 | [`note_name`](src/note_name.rs) | Note number to name |
 | [`layout_record`](src/layout_record.rs), [`allocations`](src/allocations.rs) | For tests, with the feature `test-support`: pages drawn without a window and compared with a record, and a count of allocations. `AudioManager::offline` runs an app without a sound card, and `midi::offline` with MIDI devices that the test plays |
 
@@ -43,8 +43,10 @@ parameters so the audio thread pays for no `dyn` call:
   instrument that plays, with `InputContext::deliver`: that obeys the Clock and
   Forward switches, and the instrument decodes the rest. `MidiOutputState<X>` keeps
   the instrument's own state in `X`.
-- **MCP.** `mcp::start` serves any rmcp service on the configured port; the
-  instrument writes the tools.
+- **MCP.** Answers to `mcp::op::McpOp`, on the UI thread. The names and values in it
+  are as the client wrote them; the instrument checks them and says what it would
+  have accepted. The tools are the app's: `mcp::manager::McpServerManager` serves any
+  rmcp service on the configured port, with a queue for any type of operation.
 - **Patches.** A `PatchFormat`: the patch, the serde type its files hold, its
   title and how the history names its values. A `PatchPlayer`: how the engine
   and the MIDI output take a patch the deck loads, restores or reverts.

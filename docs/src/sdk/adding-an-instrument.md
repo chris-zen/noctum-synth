@@ -123,12 +123,12 @@ synth-desktop-core/src/          shared; names no instrument
 ├── library/, patches/           patch files, live patch, patch bar, browser, history
 ├── widgets.rs, layout.rs        knobs and toggles, module frames
 ├── icons.rs, theme.rs           icon buttons, colours by role
-└── mcp/                         MCP transport, note names, analysis types
+└── mcp/                         MCP transport and queue, McpOp, note names, analysis types
 
 synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
 ├── instrument.rs                Rev2: what the app calls on the UI thread
 ├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer, and its queues
-├── midi/, mcp/                  Rev2 MIDI decoding and output, Rev2 MCP tools
+├── midi/, mcp/                  Rev2 MIDI decoding and output, what MCP tools do to it
 └── ui/, patch_*.rs              panels, its own settings, patch format, store, player
 
 synth-desktop/src/               depends on both; the binary
@@ -136,13 +136,14 @@ synth-desktop/src/               depends on both; the binary
 ├── app.rs, ui/                  the window: bars, Settings page, analysis, saving
 ├── instrument.rs                enum Instrument, for the UI thread
 ├── midi.rs                      the MIDI inputs, and who hears them
+├── mcp/                         the MCP server: tools, references, Guide and Snapshot
 └── engine.rs                    enums RenderOptions and Renderer, for the audio thread
 ```
 
 `synth-desktop-core` cannot depend on `synth-prophet`, so it cannot name the
 Rev2 either. It runs the instrument's code through type parameters: a renderer
-with the `Render` trait for the audio thread, an `InputReceiver` per MIDI input
-port, and an rmcp service for the tools. Its patches it knows through two more
+with the `Render` trait for the audio thread and an `InputReceiver` per MIDI input
+port. Its patches it knows through two more
 traits: `PatchFormat` (the files) and `PatchPlayer` (how to sound one).
 
 A second instrument gets a library of its own, `synth-desktop-<name>`, with a
@@ -156,6 +157,15 @@ way to choose one yet, because there is only the Rev2.
 The app also holds the MIDI inputs, in `synth-desktop/src/midi.rs`. Each open port
 has a receiver of every instrument and gives a message to that of the one that
 plays, on the thread of the port. The MIDI output is the instrument's own.
+
+The MCP tools are the app's, in `synth-desktop/src/mcp/`, and the same for every
+instrument. A call becomes an `McpOp` with the names and values the client wrote. The
+UI thread hands it to the instrument once a frame, after `tick`, and the instrument
+checks it, does it and answers with JSON, or with an error that says what it would
+have accepted. What it does not have it refuses. Two enums hold what the server's
+threads need without the UI thread: `Guide` describes the parameters, and `Snapshot`
+is a copy of the sound that renders on an engine of its own.
+
 The panels follow the [Desktop UI Style Guide](desktop-ui.md).
 
 Settings follow the same line. What is about the computer or the window is the

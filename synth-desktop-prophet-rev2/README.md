@@ -2,7 +2,7 @@
 
 The Prophet Rev2 in the desktop app, as a library: the Rev2 engine on the audio
 thread, MIDI in and out, the parameter panels, the sequencer, patch storage and
-the MCP tools for AI sound design. The window around it and the binary are
+what the MCP tools for AI sound design do. The window around it and the binary are
 [`synth-desktop`](../synth-desktop); everything that names no instrument lives in
 [`synth-desktop-core`](../synth-desktop-core).
 *Layer: instrument in the desktop app. See the [workspace map](../docs/src/sdk/workspace.md).*
@@ -22,7 +22,7 @@ Usage, views and threading are in the book:
 | [`src/engine.rs`](src/engine.rs) | Bridge between the UI and the audio thread |
 | [`src/midi/`](src/midi) | What the Rev2 makes of the messages of the app's MIDI inputs, and its MIDI output |
 | [`src/ui/`](src/ui) | Panels, the Rev2's part of the Settings page, sequencer view, Rev2 analysis views |
-| [`src/mcp/`](src/mcp) | MCP tools, rendering and sound-design guides |
+| [`src/mcp/`](src/mcp) | What the MCP tools do to the Rev2: checking names and values, changing the live patch, the library or a buffer, offline renders, hints for a comparison, and the guides. The tools themselves are in [`synth-desktop`](../synth-desktop/src/mcp) |
 | [`src/patch_format.rs`](src/patch_format.rs) | What a Rev2 patch is to the desktop host: its file, its title, its history labels |
 | [`src/patch_player.rs`](src/patch_player.rs) | How the engine, MIDI output and layer on screen take a patch of the desktop host's deck, and a Program Change for one layer |
 | [`src/patch_store.rs`](src/patch_store.rs) | Opens the desktop host's patch store; factory banks and the library names of received programs |

@@ -2,7 +2,7 @@
 //!
 //! The server and its tools are the app's. What reads or edits the live patch, its
 //! library or a buffer comes to [`Rev2::mcp`](crate::Rev2::mcp) on the UI thread:
-//! [`answer`] checks what the client wrote, and [`dispatch`] applies it through the
+//! `answer` checks what the client wrote, and `dispatch` applies it through the
 //! same code paths the knobs use. The rest needs no live patch, and runs on the
 //! server's threads: [`describe()`], the guides, and a [`RenderSnapshot`], which
 //! renders on an engine of its own and never touches the live one.

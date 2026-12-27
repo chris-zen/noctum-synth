@@ -185,7 +185,7 @@ those under `not_shown`. Steps take the clock divide at the time they are writte
 
 | Tool | Arguments | Purpose |
 |---|---|---|
-| `play_note` | `notes`, `velocity?`, `duration_ms?` | Plays 1–16 notes through the speakers for the user (default 800 ms, at most 10 s). |
+| `play_note` | `notes`, `velocity?`, `duration_ms?` | Plays 1–16 notes through the speakers for the user (default 800 ms, at most 10 s). They also end when the server stops. |
 | `all_notes_off` | none | Silences every note. |
 | `render_preview` | `source?`, `notes?`, `use_sequencer?`, `duration_s?`, `spectrogram?`, `save_wav?` | Offline render with measurements and a spectrogram (see below). |
 

@@ -12,7 +12,8 @@ cargo run --release -p synth-desktop
 ```
 
 Usage, views and threading are in the book:
-[Desktop application](../docs/src/apps/desktop.md).
+[Desktop application](../docs/src/apps/desktop.md) and
+[AI Sound Design (MCP)](../docs/src/apps/mcp.md).
 
 | Path | Contents |
 | --- | --- |
@@ -20,11 +21,12 @@ Usage, views and threading are in the book:
 | [`src/instrument.rs`](src/instrument.rs) | `enum Instrument`: what the app asks of an instrument on the UI thread |
 | [`src/engine.rs`](src/engine.rs) | The same for the audio thread: which engine a session builds, and the queues to each |
 | [`src/midi.rs`](src/midi.rs) | The MIDI inputs, which stay open whichever instrument plays, and the way from them into each instrument |
+| [`src/mcp/`](src/mcp) | The MCP server: its tools with their arguments and descriptions, the references and attempts, and the enums `Guide` and `Snapshot` for what an instrument says and renders without the UI thread |
 | [`src/ui/`](src/ui) | Top bar, status bar, Settings page and analysis window |
 | [`src/cli.rs`](src/cli.rs) | Command line |
 
-To add an instrument, add a variant to the enums in `instrument.rs` and
-`engine.rs`; the compiler lists the rest. Its receiver for the MIDI inputs goes into
+To add an instrument, add a variant to the enums in `instrument.rs`, `engine.rs`
+and `mcp/`; the compiler lists the rest. Its receiver for the MIDI inputs goes into
 `InstrumentInputs` in `midi.rs`.
 
 ## Tests
@@ -41,3 +43,10 @@ must neither allocate nor free. The bars and the app's settings are compared wit
 [`src/midi_tests.rs`](src/midi_tests.rs) plays MIDI devices that are not there: what
 comes in, what the engine and the UI make of it and what goes out is compared with
 the records in `src/midi_records/`.
+
+[`src/mcp_tests.rs`](src/mcp_tests.rs) is an MCP client of the whole app, on a free
+port and with a folder of its own. What clients are told (tools, argument schemas,
+instructions, resources, prompts) and the answers to the calls in
+`src/mcp_records/calls.txt` are compared with the other records there. After a change
+that is meant, `UPDATE_LAYOUT_RECORDS=1` writes them again, as it does the drawing
+records.
