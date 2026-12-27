@@ -7,10 +7,10 @@
 mod audio_render;
 mod config;
 mod engine;
-mod history;
 mod library_migration;
 mod mcp;
 mod midi;
+mod patch_format;
 mod patch_store;
 mod render_threads;
 mod ui;

@@ -3,12 +3,14 @@ use eframe::egui;
 use synth_desktop_core::{
     computer_keyboard::ComputerKeyboard,
     library::LibraryPath,
+    patches::{PatchFormat, history::Source},
     widgets::master::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE},
 };
 use synth_prophet::rev2::{LayerId, Program};
 
 use crate::{
     engine::SynthEngineControl,
+    patch_format::Rev2Patches,
     ui::{
         params::{
             history_panel::history_panel,
@@ -141,11 +143,8 @@ pub(crate) fn patch_control_bar(
                     .on_hover_text("Start from the init sound")
                     .clicked()
                 {
-                    live.history.observe(
-                        live.patch,
-                        &live.patch_mgr.loaded_name,
-                        crate::history::Source::User,
-                    );
+                    live.history
+                        .observe(live.patch, &live.patch_mgr.loaded_name, Source::User);
                     *live.patch = Program::default();
                     *live.edit_layer = LayerId::A;
                     live.engine
@@ -204,7 +203,7 @@ fn patch_name(ui: &mut egui::Ui, live: &LivePatch<'_>, row_height: f32) -> egui:
     let loaded = live.patch_mgr.loaded_path();
     let mut text = match &loaded {
         Some(path) => bar_name(path),
-        None => match live.patch.layer_a.name.trim() {
+        None => match Rev2Patches::title(live.patch).trim() {
             "" => UNSAVED_NAME.to_owned(),
             name => name.to_owned(),
         },

@@ -2,7 +2,7 @@
 
 The desktop host shared by every instrument app. It opens audio devices and
 MIDI ports, draws the analysis views, handles the windows and the config
-folder, draws the knobs, reads the command line, and carries the MCP transport. It never names an instrument and does
+folder, keeps the history of the live patch, and carries the MCP transport. It never names an instrument and does
 not depend on [`synth-prophet`](../synth-prophet): Cargo enforces that, the same
 way it keeps [`synth-core`](../synth-core) from naming one.
 *Layer: desktop host. See the [workspace map](../docs/src/sdk/workspace.md).*
@@ -14,6 +14,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
+| [`patches`](src/patches) | `PatchFormat`, what an instrument says about its patches, and the history of the live one, with undo, redo and `history.json` |
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
 | [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and the icon buttons of a pattern editor |
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
@@ -39,6 +40,8 @@ parameters so the audio thread pays for no `dyn` call:
   state in `X`.
 - **MCP.** `mcp::start` serves any rmcp service on the configured port; the
   app writes the tools.
+- **Patches.** A `PatchFormat`: the patch, the serde type its files hold, its
+  title and how the history names its values.
 - **Panels.** The app draws its own parameter panels and Settings page with
   egui, using the views above.
 

@@ -9,18 +9,21 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use synth_desktop_core::library::{
-    LibraryPath,
-    ui::{
-        Browser, BrowserAction, BrowserKey, BrowserSettings, Change, Item, Manager, SaveDialog,
-        SaveDialogAction, take_browser_keys,
+use synth_desktop_core::{
+    library::{
+        LibraryPath,
+        ui::{
+            Browser, BrowserAction, BrowserKey, BrowserSettings, Change, Item, Manager, SaveDialog,
+            SaveDialogAction, take_browser_keys,
+        },
     },
+    patches::{PatchFormat, history::Source},
 };
 use synth_prophet::rev2::{LayerId, Program, midi::ProgramTarget};
 
 use crate::{
     engine::{MidiProgram, SynthEngineControl},
-    history::{History, Source},
+    patch_format::{History, Rev2Patches},
     patch_store::PatchManager,
 };
 
@@ -197,7 +200,7 @@ impl PatchBrowser {
         patch_mgr.refresh();
         let name = match patch_mgr.loaded_path() {
             Some(path) => path.name().to_owned(),
-            None => patch.layer_a.name.trim().to_owned(),
+            None => Rev2Patches::title(patch).trim().to_owned(),
         };
         self.save_dialog = Some(SaveDialog::new(&name, patch_mgr.save_folder()));
     }
@@ -370,12 +373,12 @@ mod tests {
     use tempfile::TempDir;
 
     use synth_core::sequencer::{PatternEdit, RowSettings};
-    use synth_desktop_core::library::LibraryPath;
+    use synth_desktop_core::{library::LibraryPath, patches::history::Source};
     use synth_prophet::rev2::{LayerId, LayerMode, Patch, Program, midi::ProgramTarget};
 
     use crate::{
         engine::{MidiProgram, SynthEngineBridge, create_synth_engine_bridge},
-        history::{History, Source},
+        patch_format::History,
         patch_store::PatchManager,
         ui::params::{
             history_panel,

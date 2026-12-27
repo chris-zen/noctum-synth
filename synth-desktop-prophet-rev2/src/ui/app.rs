@@ -17,6 +17,7 @@ use synth_desktop_core::{
     computer_keyboard::{ComputerKeyboard, KeyboardNote},
     config::{DesktopSettings, SettingsFile},
     midi::MidiInputEntry,
+    patches::history::Source,
     viewport::{DeferredViewport, RootViewport},
 };
 
@@ -24,7 +25,6 @@ use crate::{
     audio_render::AudioManager,
     config::Config,
     engine::{AudioMetrics, MidiUiUpdate, SynthEngineBridge},
-    history::{History, Source},
     mcp::{
         McpServerManager,
         bridge::McpRequest,
@@ -32,6 +32,7 @@ use crate::{
         dispatch::{self, McpContext},
     },
     midi::{self, MidiInputManager},
+    patch_format::History,
     patch_store::PatchManager,
     ui::{
         analysis::{self, AnalysisState, config::AnalysisConfig},

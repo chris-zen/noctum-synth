@@ -5,15 +5,17 @@ use std::{
     sync::Arc,
 };
 
-use synth_desktop_core::library::{
-    ItemKind, LibraryError, LibraryPath, LibraryStore, ResolveError, Snapshot,
-    ui::{Change, Item},
+use synth_desktop_core::{
+    library::{
+        ItemKind, LibraryError, LibraryPath, LibraryStore, ResolveError, Snapshot,
+        ui::{Change, Item},
+    },
+    patches::PatchFormat,
 };
-use synth_prophet::rev2::{PATCH_SCHEMA_VERSION, PatchFile, Program};
+use synth_prophet::rev2::{PatchFile, Program};
 
-use crate::{config::app_dir, library_migration};
+use crate::{config::app_dir, library_migration, patch_format::Rev2Patches};
 
-const PATCH_EXTENSION: &str = "json";
 const FACTORY_BANK_MIN: u8 = 1;
 const FACTORY_BANK_MAX: u8 = 6;
 const FACTORY_PROGRAM_MIN: u8 = 1;
@@ -50,7 +52,7 @@ impl PatchManager {
     /// The library in the app folder `config_dir`, migrated if it predates
     /// folders.
     pub fn at(config_dir: &Path) -> Self {
-        let mut library = LibraryStore::open(config_dir, PATCH_EXTENSION);
+        let mut library = LibraryStore::open(config_dir, Rev2Patches::EXTENSION);
         if !config_dir.as_os_str().is_empty() {
             library_migration::migrate(config_dir, &mut library);
         }
@@ -133,7 +135,7 @@ impl PatchManager {
     pub fn is_program_modified(&self, current: &Program) -> bool {
         self.baseline
             .as_ref()
-            .is_some_and(|baseline| !patches_equal(baseline, current))
+            .is_some_and(|baseline| !Rev2Patches::same(baseline, current))
     }
 
     /// The patch of that path, however its case is written.
@@ -217,10 +219,10 @@ impl PatchManager {
 
     pub fn save_program_autosave(&self, patch: &Program) {
         let file = AutosaveFile {
-            schema_version: PATCH_SCHEMA_VERSION,
-            patch: PatchFile::from(patch),
+            schema_version: Rev2Patches::SCHEMA_VERSION,
+            patch: Rev2Patches::to_file(patch),
             loaded_name: self.loaded_name.clone(),
-            baseline: self.baseline.as_ref().map(PatchFile::from),
+            baseline: self.baseline.as_ref().map(Rev2Patches::to_file),
             // Read by builds from before the name field became a button.
             save_name: self
                 .loaded_path()
@@ -235,13 +237,13 @@ impl PatchManager {
     pub fn load_autosave(&self) -> Option<(Program, String, Option<Program>)> {
         let contents = std::fs::read_to_string(self.config_dir.join("patch.json")).ok()?;
         let file = serde_json::from_str::<AutosaveFile>(&contents).ok()?;
-        if file.schema_version > PATCH_SCHEMA_VERSION {
+        if file.schema_version > Rev2Patches::SCHEMA_VERSION {
             return None;
         }
         Some((
-            file.patch.into_program()?,
+            Rev2Patches::from_file(file.patch)?,
             file.loaded_name,
-            file.baseline.and_then(PatchFile::into_program),
+            file.baseline.and_then(Rev2Patches::from_file),
         ))
     }
 
@@ -283,7 +285,7 @@ impl PatchManager {
                 .library
                 .read(&path)
                 .map_err(|error| error.to_string())?;
-            parse_patch(&contents)
+            Rev2Patches::parse(&contents)
         };
         read().map_err(|reason| format!("Patch {path:?} could not be read: {reason}"))
     }
@@ -438,11 +440,11 @@ fn read_factory_slot_from_dir(
         .ok_or_else(|| format!("there is no factory bank {bank} program {program}"))?;
     let path = find_factory_slot(config_dir, bank, &slug)
         .ok_or_else(|| format!("the library has no patch {slug}"))?;
-    let library = LibraryStore::open(config_dir, PATCH_EXTENSION);
+    let library = LibraryStore::open(config_dir, Rev2Patches::EXTENSION);
     let patch = library
         .read(&path)
         .map_err(|error| error.to_string())
-        .and_then(|contents| parse_patch(&contents))
+        .and_then(|contents| Rev2Patches::parse(&contents))
         .map_err(|reason| format!("patch {path} could not be read: {reason}"))?;
     Ok((path, patch))
 }
@@ -450,33 +452,22 @@ fn read_factory_slot_from_dir(
 fn find_factory_slot(config_dir: &Path, bank: u8, slug: &str) -> Option<LibraryPath> {
     let prefix = format!("{slug}-");
     let folder = factory_folder(bank)?;
-    let library = LibraryStore::open(config_dir, PATCH_EXTENSION);
+    let library = LibraryStore::open(config_dir, Rev2Patches::EXTENSION);
     std::fs::read_dir(library.file_path(ItemKind::Folder, &folder))
         .ok()?
         .flatten()
         .find_map(|entry| {
             let path = entry.path();
             let stem = path.file_stem()?.to_str()?;
-            (path.extension().and_then(|ext| ext.to_str()) == Some(PATCH_EXTENSION)
+            (path.extension().and_then(|ext| ext.to_str()) == Some(Rev2Patches::EXTENSION)
                 && (stem == slug || stem.starts_with(&prefix)))
             .then(|| folder.join(stem).ok())?
         })
 }
 
 fn patch_json(patch: &Program) -> Result<String, LibraryError> {
-    serde_json::to_string_pretty(&PatchFile::from(patch))
+    serde_json::to_string_pretty(&Rev2Patches::to_file(patch))
         .map_err(|error| LibraryError::Io(std::io::Error::other(error)))
-}
-
-fn parse_patch(contents: &str) -> Result<Program, String> {
-    let file: PatchFile = serde_json::from_str(contents).map_err(|error| error.to_string())?;
-    file.into_program()
-        .ok_or_else(|| "this version of the app does not support it".to_owned())
-}
-
-fn patches_equal(a: &Program, b: &Program) -> bool {
-    let json = |program: &Program| serde_json::to_string(&PatchFile::from(program)).ok();
-    json(a) == json(b)
 }
 
 #[cfg(test)]
@@ -484,15 +475,21 @@ mod tests {
     use tempfile::TempDir;
 
     use synth_core::sequencer::{PatternEdit, RowSettings};
-    use synth_desktop_core::library::{
-        LibraryPath,
-        ui::{Change, Item},
+    use synth_desktop_core::{
+        library::{
+            LibraryPath,
+            ui::{Change, Item},
+        },
+        patches::PatchFormat,
     };
     use synth_prophet::rev2::{LayerMode, Patch, Program};
 
-    use crate::patch_store::{
-        PatchManager, factory_name_bank, factory_patch_path, patch_filename, patches_equal,
-        read_factory_slot_from_dir,
+    use crate::{
+        patch_format::Rev2Patches,
+        patch_store::{
+            PatchManager, factory_name_bank, factory_patch_path, patch_filename,
+            read_factory_slot_from_dir,
+        },
     };
 
     #[test]
@@ -613,20 +610,20 @@ mod tests {
                 row: 0,
                 settings: RowSettings::default(),
             });
-        assert!(!patches_equal(&without_rows, &patch));
+        assert!(!Rev2Patches::same(&without_rows, &patch));
 
         manager
             .save_program(&path("Mine/roundtrip"), &patch)
             .unwrap();
-        assert!(patches_equal(
+        assert!(Rev2Patches::same(
             &manager.load_patch("Mine/roundtrip").unwrap(),
             &patch
         ));
         manager.save_program_autosave(&patch);
         let (restored, loaded_name, baseline) = manager.load_autosave().unwrap();
-        assert!(patches_equal(&restored, &patch));
+        assert!(Rev2Patches::same(&restored, &patch));
         assert_eq!(loaded_name, "Mine/roundtrip");
-        assert!(patches_equal(&baseline.unwrap(), &patch));
+        assert!(Rev2Patches::same(&baseline.unwrap(), &patch));
     }
 
     #[test]

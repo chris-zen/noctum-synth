@@ -12,7 +12,7 @@ use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, Pro
 
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
-    history::History,
+    patch_format::History,
     patch_store::PatchManager,
     ui::{
         params::{

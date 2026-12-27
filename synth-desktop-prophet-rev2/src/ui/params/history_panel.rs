@@ -5,11 +5,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use eframe::egui;
 
 use synth_core::sequencer::BankEdit;
+use synth_desktop_core::patches::history::{Entry, Restored, Source};
 use synth_prophet::rev2::{LayerId, PatchFile, Program};
 
 use crate::{
     engine::{MAX_PATTERN_EDITS, SynthEngineControl},
-    history::{Entry, History, Restored, Source},
+    patch_format::History,
     patch_store::PatchManager,
 };
 
@@ -23,7 +24,7 @@ fn load_program(
     edit_layer: LayerId,
     engine: &SynthEngineControl,
     muted: bool,
-    restored: Restored,
+    restored: Restored<Program>,
 ) {
     let previous = std::mem::replace(patch, restored.patch);
     patch_mgr.restore_loaded_name(&restored.loaded_name, patch);

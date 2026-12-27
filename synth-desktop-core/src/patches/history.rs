@@ -1,11 +1,11 @@
-//! What the live program went through, so that any earlier state can be got back.
+//! What the live patch went through, so that any earlier state can be got back.
 //!
-//! The app watches the program once per frame. A change becomes an entry, and
-//! changes that continue the previous one merge into it: the same values moved
-//! again by the same side (you or the AI), without a pause. An entry holds the
-//! whole program as it was after the change, so the one before it is how the
-//! program was before. Going back to an entry deletes nothing; the next change
-//! is added at the end.
+//! The app shows [`History`] the patch once per frame. A change becomes an
+//! entry, and changes that continue the previous one merge into it: the same
+//! values moved again by the same side (you or the AI), without a pause. An
+//! entry holds the whole patch as it was after the change, so the one before it
+//! is how the patch was before. Going back to an entry deletes nothing; the next
+//! change is added at the end.
 
 use std::{
     path::{Path, PathBuf},
@@ -15,13 +15,13 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use synth_prophet::rev2::{PatchFile, Program};
+use crate::patches::PatchFormat;
 
 /// Entries kept besides the pinned ones.
 pub const MAX_UNPINNED: usize = 200;
 /// A change this long after the previous one starts a new entry.
 const MERGE_WINDOW: Duration = Duration::from_secs(10);
-/// A change of more values than this is a program being replaced.
+/// A change of more values than this is a patch being replaced.
 const BULK_CHANGES: usize = 24;
 /// Stop counting differences here.
 const DIFF_LIMIT: usize = 64;
@@ -51,7 +51,7 @@ pub struct Entry {
     /// Pinned entries are never dropped.
     #[serde(default)]
     pub pinned: bool,
-    /// The program after the change, as compact patch-file JSON.
+    /// The patch after the change, as compact patch-file JSON.
     patch: String,
     /// Name of the loaded preset at that moment, as the name field showed it.
     #[serde(default)]
@@ -69,19 +69,10 @@ struct Run {
     first_from: String,
 }
 
-/// A state to go back to: the program and the preset name that went with it.
-pub struct Restored {
-    pub patch: Program,
+/// A state to go back to: the patch and the preset name that went with it.
+pub struct Restored<P> {
+    pub patch: P,
     pub loaded_name: String,
-}
-
-impl Entry {
-    /// The program as it was after this entry's change.
-    pub fn patch(&self) -> Option<Program> {
-        serde_json::from_str::<PatchFile>(&self.patch)
-            .ok()?
-            .into_program()
-    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,34 +83,35 @@ struct HistoryFile {
 }
 
 /// What [`History::audition`] was given.
-struct Auditioned {
+struct Auditioned<P> {
     json: String,
-    patch: Program,
+    patch: P,
     loaded_name: String,
 }
 
-pub struct History {
+/// The history of one instrument's live patch.
+pub struct History<F: PatchFormat> {
     entries: Vec<Entry>,
     next_id: u64,
-    /// Index of the entry the program was moved back to; `None` at the end.
+    /// Index of the entry the patch was moved back to; `None` at the end.
     cursor: Option<usize>,
-    /// The program as of the last look.
+    /// The patch as of the last look.
     head: String,
     head_value: Option<Value>,
     last_change: Option<Instant>,
     dirty: bool,
     path: Option<PathBuf>,
     /// A patch loaded to be listened to, not recorded unless it is edited.
-    auditioned: Option<Auditioned>,
+    auditioned: Option<Auditioned<F::Patch>>,
 }
 
-impl Default for History {
+impl<F: PatchFormat> Default for History<F> {
     fn default() -> Self {
         Self::empty(None)
     }
 }
 
-impl History {
+impl<F: PatchFormat> History<F> {
     fn empty(path: Option<PathBuf>) -> Self {
         Self {
             entries: Vec::new(),
@@ -184,7 +176,7 @@ impl History {
         &self.entries
     }
 
-    /// Index of the entry the program is at.
+    /// Index of the entry the patch is at.
     pub fn current(&self) -> Option<usize> {
         self.cursor
             .or_else(|| self.entries.len().checked_sub(1))
@@ -194,8 +186,8 @@ impl History {
     /// Notes that `patch` was loaded to be listened to, as when browsing: the
     /// next looks skip it while it stays as it was loaded. Once edited, it is
     /// recorded as loaded, then as changed. Another audition forgets it.
-    pub fn audition(&mut self, patch: &Program, loaded_name: &str) {
-        self.auditioned = to_json(patch).map(|json| Auditioned {
+    pub fn audition(&mut self, patch: &F::Patch, loaded_name: &str) {
+        self.auditioned = to_json::<F>(patch).map(|json| Auditioned {
             json,
             patch: patch.clone(),
             loaded_name: loaded_name.to_owned(),
@@ -204,20 +196,20 @@ impl History {
         self.last_change = None;
     }
 
-    /// Stops listening: the program as it is now is recorded like any other.
+    /// Stops listening: the patch as it is now is recorded like any other.
     pub fn settle(&mut self) {
         self.auditioned = None;
     }
 
-    /// Records the program if it differs from the last look.
-    pub fn observe(&mut self, patch: &Program, loaded_name: &str, source: Source) -> bool {
+    /// Records the patch if it differs from the last look.
+    pub fn observe(&mut self, patch: &F::Patch, loaded_name: &str, source: Source) -> bool {
         self.observe_labelled(patch, loaded_name, source, None)
     }
 
     /// As [`Self::observe`], with a label the client gave; such an entry never merges.
     pub fn observe_labelled(
         &mut self,
-        patch: &Program,
+        patch: &F::Patch,
         loaded_name: &str,
         source: Source,
         label: Option<&str>,
@@ -234,14 +226,14 @@ impl History {
 
     fn observe_at(
         &mut self,
-        patch: &Program,
+        patch: &F::Patch,
         loaded_name: &str,
         source: Source,
         label_given: Option<&str>,
         now: Instant,
         unix: u64,
     ) -> bool {
-        let Some(json) = to_json(patch) else {
+        let Some(json) = to_json::<F>(patch) else {
             return false;
         };
         if let Some(auditioned) = &self.auditioned {
@@ -326,7 +318,7 @@ impl History {
         } else if merge {
             let last = self.entries.last_mut().expect("checked above");
             let run = last.run.as_ref().expect("checked above");
-            last.label = label_of(&changes, Some(&run.first_from));
+            last.label = label_of::<F>(&changes, Some(&run.first_from));
             last.at = unix;
             last.patch = json.clone();
             last.loaded_name = loaded_name.to_owned();
@@ -336,8 +328,8 @@ impl History {
                 .map_or_else(String::new, |change| change.from.clone());
             let label = match label_given {
                 Some(given) => given.to_owned(),
-                None if bulk => bulk_label(&before, &value),
-                None => label_of(&changes, None),
+                None if bulk => bulk_label::<F>(&self.head, patch),
+                None => label_of::<F>(&changes, None),
             };
             let run = (!bulk && label_given.is_none()).then_some(Run { paths, first_from });
             self.push(source, label, json.clone(), loaded_name, unix, run);
@@ -392,15 +384,15 @@ impl History {
         }
     }
 
-    /// Moves back (or forward) to the entry `id` and returns its program to load.
-    pub fn go_to(&mut self, id: u64) -> Option<Restored> {
+    /// Moves back (or forward) to the entry `id` and returns its patch to load.
+    pub fn go_to(&mut self, id: u64) -> Option<Restored<F::Patch>> {
         let index = self.entries.iter().position(|entry| entry.id == id)?;
         self.go_to_index(index)
     }
 
-    fn go_to_index(&mut self, index: usize) -> Option<Restored> {
+    fn go_to_index(&mut self, index: usize) -> Option<Restored<F::Patch>> {
         let entry = self.entries.get(index)?;
-        let patch = entry.patch()?;
+        let patch = F::parse(&entry.patch).ok()?;
         self.head = entry.patch.clone();
         self.head_value = None;
         self.cursor = (index + 1 != self.entries.len()).then_some(index);
@@ -411,14 +403,14 @@ impl History {
         })
     }
 
-    /// The program one entry before the current one.
-    pub fn undo(&mut self) -> Option<Restored> {
+    /// The patch one entry before the current one.
+    pub fn undo(&mut self) -> Option<Restored<F::Patch>> {
         let current = self.current()?;
         self.go_to_index(current.checked_sub(1)?)
     }
 
-    /// The program one entry after the current one.
-    pub fn redo(&mut self) -> Option<Restored> {
+    /// The patch one entry after the current one.
+    pub fn redo(&mut self) -> Option<Restored<F::Patch>> {
         let current = self.current()?;
         self.go_to_index(current + 1)
     }
@@ -443,8 +435,8 @@ fn source_for_start() -> Source {
     Source::User
 }
 
-fn to_json(patch: &Program) -> Option<String> {
-    serde_json::to_string(&PatchFile::from(patch)).ok()
+fn to_json<F: PatchFormat>(patch: &F::Patch) -> Option<String> {
+    serde_json::to_string(&F::to_file(patch)).ok()
 }
 
 fn unix_now() -> u64 {
@@ -518,28 +510,21 @@ fn show(value: &Value) -> String {
     }
 }
 
-/// `layers.a.filter.cutoff` as `A filter.cutoff`.
-fn readable(path: &str) -> String {
-    match path.strip_prefix("layers.") {
-        Some(rest) => match rest.split_once('.') {
-            Some((layer, tail)) => format!("{} {tail}", layer.to_ascii_uppercase()),
-            None => rest.to_owned(),
-        },
-        None => path.to_owned(),
-    }
-}
-
-fn label_of(changes: &[Change], first_from: Option<&str>) -> String {
+fn label_of<F: PatchFormat>(changes: &[Change], first_from: Option<&str>) -> String {
     match changes {
         [] => "Changed".into(),
         [one] => format!(
             "{}: {} -> {}",
-            readable(&one.path),
+            F::value_name(&one.path),
             first_from.unwrap_or(&one.from),
             one.to
         ),
         many => {
-            let names: Vec<String> = many.iter().take(3).map(|c| readable(&c.path)).collect();
+            let names: Vec<String> = many
+                .iter()
+                .take(3)
+                .map(|c| F::value_name(&c.path))
+                .collect();
             let more = many.len().saturating_sub(3);
             if more == 0 {
                 names.join(", ")
@@ -550,16 +535,14 @@ fn label_of(changes: &[Change], first_from: Option<&str>) -> String {
     }
 }
 
-fn bulk_label(before: &Value, after: &Value) -> String {
-    let name = |value: &Value| {
-        value["layers"]["a"]["name"]
-            .as_str()
-            .map(str::to_owned)
-            .filter(|name| !name.is_empty())
-    };
-    match (name(before), name(after)) {
-        (old, Some(new)) if old.as_deref() != Some(new.as_str()) => format!("Loaded {new}"),
-        _ => "Program replaced".into(),
+/// For a change too large to list, from the patch file `before` to `after`.
+fn bulk_label<F: PatchFormat>(before: &str, after: &F::Patch) -> String {
+    let before = F::parse(before).ok();
+    let new = F::title(after);
+    if !new.is_empty() && before.as_ref().map(F::title) != Some(new) {
+        format!("Loaded {new}")
+    } else {
+        "Program replaced".into()
     }
 }
 
@@ -567,25 +550,17 @@ fn bulk_label(before: &Value, after: &Value) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use synth_core::sequencer::{PatternEdit, PatternName, RowSettings};
-    use synth_prophet::rev2::Program;
+    use serde::{Deserialize, Serialize};
 
-    use crate::history::{History, MAX_UNPINNED, Source};
-
-    fn with_cutoff(patch: &Program, cutoff: f32) -> Program {
-        let mut next = patch.clone();
-        next.layer_a.filter.cutoff = cutoff;
-        next
-    }
-
-    fn observe(history: &mut History, patch: &Program, source: Source, at: Instant, unix: u64) {
-        history.observe_at(patch, "", source, None, at, unix);
-    }
+    use crate::patches::{
+        PatchFormat,
+        history::{History, MAX_UNPINNED, Source},
+    };
 
     #[test]
     fn the_first_look_records_the_program_at_start() {
-        let mut history = History::default();
-        let patch = Program::default();
+        let mut history = History::<TestPatches>::default();
+        let patch = Patch::default();
         assert!(history.observe(&patch, "", Source::User));
         assert!(!history.observe(&patch, "", Source::User));
         assert_eq!(history.entries().len(), 1);
@@ -594,10 +569,10 @@ mod tests {
 
     #[test]
     fn moving_one_value_again_merges_and_keeps_the_first_value() {
-        let mut history = History::default();
+        let mut history = History::<TestPatches>::default();
         let start = Instant::now();
-        let base = Program::default();
-        let first_cutoff = base.layer_a.filter.cutoff;
+        let base = Patch::default();
+        let first_cutoff = base.cutoff;
         observe(&mut history, &base, Source::User, start, 100);
         let mut at = start;
         for step in 1..=5 {
@@ -607,61 +582,16 @@ mod tests {
         }
         assert_eq!(history.entries().len(), 2);
         let label = &history.entries()[1].label;
-        assert!(label.starts_with("A filter.cutoff: "), "{label}");
+        assert!(label.starts_with("cutoff: "), "{label}");
         assert!(label.contains(&format!("{first_cutoff}")), "{label}");
         assert!(label.ends_with("-> 1000"), "{label}");
     }
 
     #[test]
-    fn undo_and_redo_bring_back_the_patterns() {
-        let mut history = History::default();
-        let start = Instant::now();
-        let empty = Program::default();
-        observe(&mut history, &empty, Source::User, start, 1);
-        let mut with_row = empty.clone();
-        with_row
-            .patterns
-            .layer_b
-            .selected_mut()
-            .apply(PatternEdit::InsertRow {
-                row: 0,
-                settings: RowSettings::default(),
-            });
-        let later = start + Duration::from_secs(5);
-        observe(&mut history, &with_row, Source::User, later, 6);
-        assert_eq!(history.entries().len(), 2);
-        assert_eq!(history.undo().unwrap().patch.patterns, empty.patterns);
-        assert_eq!(history.redo().unwrap().patch.patterns, with_row.patterns);
-    }
-
-    #[test]
-    fn a_change_with_a_label_is_an_entry_of_its_own() {
-        let mut history = History::default();
-        let now = Instant::now();
-        let mut patch = Program::default();
-        observe(&mut history, &patch, Source::User, now, 1);
-        for (name, label) in [("A", Some("first")), ("B", Some("second")), ("C", None)] {
-            for part in PatternName::new(name).parts() {
-                let pattern = patch.patterns.layer_a.selected_mut();
-                pattern.apply(PatternEdit::SetNamePart(part));
-            }
-            history.observe_at(&patch, "", Source::User, label, now, 1);
-        }
-        assert_eq!(history.entries().len(), 4);
-        assert_eq!(history.entries()[1].label, "first");
-        assert_eq!(history.entries()[2].label, "second");
-        let undone = history.undo().unwrap().patch;
-        assert_eq!(
-            undone.patterns.layer_a.selected().name,
-            PatternName::new("B")
-        );
-    }
-
-    #[test]
     fn a_knob_brought_back_to_where_it_started_leaves_no_entry() {
-        let mut history = History::default();
+        let mut history = History::<TestPatches>::default();
         let start = Instant::now();
-        let base = Program::default();
+        let base = Patch::default();
         observe(&mut history, &base, Source::User, start, 100);
         observe(
             &mut history,
@@ -690,18 +620,18 @@ mod tests {
     #[test]
     fn another_value_another_source_or_a_pause_starts_a_new_entry() {
         let start = Instant::now();
-        let base = Program::default();
+        let base = Patch::default();
         let moved = with_cutoff(&base, 900.0);
         let mut other = moved.clone();
-        other.layer_a.filter.resonance = 0.9;
+        other.resonance = 0.9;
 
-        let mut history = History::default();
+        let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
         observe(&mut history, &moved, Source::User, start, 1);
         observe(&mut history, &other, Source::User, start, 1);
         assert_eq!(history.entries().len(), 3, "another value");
 
-        let mut history = History::default();
+        let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
         observe(&mut history, &moved, Source::User, start, 1);
         let again = with_cutoff(&base, 1200.0);
@@ -714,7 +644,7 @@ mod tests {
         );
         assert_eq!(history.entries().len(), 3, "another source");
 
-        let mut history = History::default();
+        let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
         observe(&mut history, &moved, Source::User, start, 1);
         observe(
@@ -730,22 +660,19 @@ mod tests {
     #[test]
     fn going_back_keeps_later_entries_and_the_next_change_goes_at_the_end() {
         let start = Instant::now();
-        let base = Program::default();
-        let mut history = History::default();
+        let base = Patch::default();
+        let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
         let one = with_cutoff(&base, 800.0);
         observe(&mut history, &one, Source::User, start, 1);
         let mut two = one.clone();
-        two.layer_a.filter.resonance = 0.8;
+        two.resonance = 0.8;
         observe(&mut history, &two, Source::User, start, 1);
 
         let back = history.undo().expect("an earlier entry");
         let back_patch = back.patch.clone();
-        assert_eq!(back_patch.layer_a.filter.cutoff, 800.0);
-        assert_eq!(
-            back_patch.layer_a.filter.resonance,
-            base.layer_a.filter.resonance
-        );
+        assert_eq!(back_patch.cutoff, 800.0);
+        assert_eq!(back_patch.resonance, base.resonance);
         assert_eq!(history.entries().len(), 3);
         assert!(
             !history.observe(&back.patch, "", Source::User),
@@ -754,7 +681,7 @@ mod tests {
         assert_eq!(history.current(), Some(1));
 
         let redone = history.redo().expect("a later entry");
-        assert_eq!(redone.patch.layer_a.filter.resonance, 0.8);
+        assert_eq!(redone.patch.resonance, 0.8);
         assert_eq!(history.current(), Some(2));
 
         history.undo();
@@ -762,7 +689,7 @@ mod tests {
         let mut edited = history
             .undo()
             .map_or_else(|| base.clone(), |restored| restored.patch);
-        edited.layer_a.filter.cutoff = 333.0;
+        edited.cutoff = 333.0;
         assert!(history.observe(&edited, "", Source::User));
         assert_eq!(history.entries().len(), 4);
         assert_eq!(history.current(), Some(3));
@@ -771,25 +698,13 @@ mod tests {
     #[test]
     fn replacing_the_program_is_one_entry_named_after_the_new_patch() {
         let start = Instant::now();
-        let base = Program::default();
-        let mut history = History::default();
+        let base = Patch::default();
+        let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
-        let mut loaded = Program::default();
-        let patch = &mut loaded.patch;
-        for layer in [&mut patch.layer_a, &mut patch.layer_b] {
-            layer.filter.cutoff = 300.0;
-            layer.filter.resonance = 0.3;
-            layer.filter.eg_attack = 0.4;
-            layer.filter.eg_decay = 0.5;
-            layer.filter.eg_release = 0.6;
-            layer.osc_mix = 0.5;
-            layer.sub_osc_level = 0.5;
-            layer.noise_level = 0.2;
-            layer.program_volume = 0.5;
-            for (index, slot) in layer.mod_matrix.free_slots.iter_mut().enumerate() {
-                slot.amount = 0.1 + index as f32 * 0.05;
-            }
-        }
+        let loaded = Patch {
+            levels: [0.5; LEVELS],
+            ..Patch::default()
+        };
         observe(
             &mut history,
             &loaded,
@@ -803,16 +718,34 @@ mod tests {
     }
 
     #[test]
+    fn a_patch_replaced_by_one_of_another_name_is_named_after_it() {
+        let start = Instant::now();
+        let mut history = History::<TestPatches>::default();
+        observe(&mut history, &Patch::default(), Source::User, start, 1);
+        let mut brass = Patch {
+            name: "Brass".into(),
+            levels: [0.5; LEVELS],
+            ..Patch::default()
+        };
+        observe(&mut history, &brass, Source::User, start, 1);
+        assert_eq!(history.entries()[1].label, "Loaded Brass");
+        // The same name again is not news.
+        brass.levels = [0.7; LEVELS];
+        observe(&mut history, &brass, Source::User, start, 1);
+        assert_eq!(history.entries()[2].label, "Program replaced");
+    }
+
+    #[test]
     fn the_oldest_unpinned_entries_go_first_and_pinned_ones_stay() {
         let start = Instant::now();
-        let base = Program::default();
-        let mut history = History::default();
+        let base = Patch::default();
+        let mut history = History::<TestPatches>::default();
         observe(&mut history, &base, Source::User, start, 1);
         let first = history.entries()[0].id;
         history.set_pinned(first, true);
         for step in 0..(MAX_UNPINNED + 20) {
             let mut patch = base.clone();
-            patch.layer_a.filter.cutoff = 100.0 + step as f32;
+            patch.cutoff = 100.0 + step as f32;
             let at = start + Duration::from_secs(20 * (step as u64 + 1));
             observe(&mut history, &patch, Source::User, at, 1);
         }
@@ -828,8 +761,8 @@ mod tests {
     #[test]
     fn an_entry_keeps_the_preset_name_that_was_loaded_with_it() {
         let start = Instant::now();
-        let base = Program::default();
-        let mut history = History::default();
+        let base = Patch::default();
+        let mut history = History::<TestPatches>::default();
         history.observe_at(&base, "Deep", Source::User, None, start, 1);
         history.observe_at(
             &with_cutoff(&base, 800.0),
@@ -857,25 +790,25 @@ mod tests {
     #[test]
     fn labels_from_older_files_lose_the_glyphs_the_font_lacks() {
         let dir = tempfile::tempdir().unwrap();
-        let mut history = History::load(dir.path());
+        let mut history = History::<TestPatches>::load(dir.path());
         observe(
             &mut history,
-            &Program::default(),
+            &Patch::default(),
             Source::User,
             Instant::now(),
             1,
         );
-        history.entries[0].label = "A filter.cutoff: 1 \u{2192} 2".into();
+        history.entries[0].label = "cutoff: 1 \u{2192} 2".into();
         history.dirty = true;
         history.save();
-        let again = History::load(dir.path());
-        assert_eq!(again.entries()[0].label, "A filter.cutoff: 1 -> 2");
+        let again = History::<TestPatches>::load(dir.path());
+        assert_eq!(again.entries()[0].label, "cutoff: 1 -> 2");
     }
 
     #[test]
     fn an_auditioned_patch_is_recorded_only_once_edited_or_settled_on() {
-        let mut history = History::default();
-        let start = Program::default();
+        let mut history = History::<TestPatches>::default();
+        let start = Patch::default();
         let now = Instant::now();
         observe(&mut history, &start, Source::User, now, 0);
         let first = with_cutoff(&start, 500.0);
@@ -902,8 +835,8 @@ mod tests {
     fn the_history_survives_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let start = Instant::now();
-        let base = Program::default();
-        let mut history = History::load(dir.path());
+        let base = Patch::default();
+        let mut history = History::<TestPatches>::load(dir.path());
         observe(&mut history, &base, Source::User, start, 1);
         observe(
             &mut history,
@@ -916,11 +849,76 @@ mod tests {
         history.set_name(id, "darker");
         history.save();
 
-        let mut again = History::load(dir.path());
+        let mut again = History::<TestPatches>::load(dir.path());
         assert_eq!(again.entries().len(), 2);
         assert_eq!(again.entries()[1].name.as_deref(), Some("darker"));
         assert_eq!(again.entries()[1].source, Source::Ai("set_params".into()));
         let restored = again.go_to(id).expect("entry loads");
-        assert_eq!(restored.patch.layer_a.filter.cutoff, 700.0);
+        assert_eq!(restored.patch.cutoff, 700.0);
+    }
+
+    /// More values than a change can move and still be listed.
+    const LEVELS: usize = 30;
+
+    #[derive(Clone, Serialize, Deserialize)]
+    struct Patch {
+        name: String,
+        cutoff: f32,
+        resonance: f32,
+        levels: [f32; LEVELS],
+    }
+
+    impl Default for Patch {
+        fn default() -> Self {
+            Self {
+                name: String::new(),
+                cutoff: 2000.0,
+                resonance: 0.0,
+                levels: [0.0; LEVELS],
+            }
+        }
+    }
+
+    /// A patch that is its own file.
+    enum TestPatches {}
+
+    impl PatchFormat for TestPatches {
+        type Patch = Patch;
+        type File = Patch;
+
+        const EXTENSION: &'static str = "test";
+        const SCHEMA_VERSION: u8 = 1;
+
+        fn to_file(patch: &Patch) -> Patch {
+            patch.clone()
+        }
+
+        fn from_file(file: Patch) -> Option<Patch> {
+            Some(file)
+        }
+
+        fn title(patch: &Patch) -> &str {
+            &patch.name
+        }
+
+        fn value_name(path: &str) -> String {
+            path.to_owned()
+        }
+    }
+
+    fn with_cutoff(patch: &Patch, cutoff: f32) -> Patch {
+        let mut next = patch.clone();
+        next.cutoff = cutoff;
+        next
+    }
+
+    fn observe(
+        history: &mut History<TestPatches>,
+        patch: &Patch,
+        source: Source,
+        at: Instant,
+        unix: u64,
+    ) {
+        history.observe_at(patch, "", source, None, at, unix);
     }
 }

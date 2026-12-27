@@ -29,7 +29,7 @@ use synth_core::{
 };
 use synth_desktop_core::{
     audio::AppliedAudioConfig, computer_keyboard::ComputerKeyboard, config::DesktopSettings,
-    library::LibraryPath, midi::MidiInputEntry,
+    library::LibraryPath, midi::MidiInputEntry, patches::history::Source,
 };
 use synth_prophet::rev2::{
     EffectType, GlideMode, LayerId, LayerMode, LayerPatch, LayerPlaybackStatus, ModDestination,
@@ -41,9 +41,9 @@ use crate::{
         AudioMetrics, SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge,
         create_synth_engine_bridge,
     },
-    history::{History, Source},
     mcp::McpServerManager,
     midi::MidiInputManager,
+    patch_format::History,
     patch_store::PatchManager,
     render_threads::RenderThreads,
     ui::{
