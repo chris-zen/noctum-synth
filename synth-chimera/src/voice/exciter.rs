@@ -13,7 +13,7 @@ use synth_placement::{audio_rate, control_rate};
 
 use crate::{
     macros::Macros,
-    patch::{BodyEngine, ExciterEngine},
+    patch::{ExciterEngine, ResonatorEngine},
     voice::slots::{Entrance, SlotInput, Slots},
 };
 
@@ -108,18 +108,18 @@ impl ExciterSection {
         }
     }
 
-    /// `body` is the engine that this drives.
+    /// `resonator` is the engine that this drives.
     pub(super) fn set(
         &mut self,
         macros: &Macros,
         frequency_hz: f32,
-        body: BodyEngine,
+        resonator: ResonatorEngine,
         ramp_samples: u32,
     ) {
         self.envelope
             .set(&macros.exciter_envelope(frequency_hz), ramp_samples);
         self.engines
-            .for_each(|exciter| exciter.set(macros, frequency_hz, body, ramp_samples));
+            .for_each(|exciter| exciter.set(macros, frequency_hz, resonator, ramp_samples));
     }
 
     /// Starts the envelope from silence, or strikes the mallet. What the note
@@ -129,8 +129,10 @@ impl ExciterSection {
         self.gate = true;
         self.tail = self.drive;
         self.envelope.trigger(velocity);
-        if let Exciter::Mallet(mallet) = self.engines.playing_mut() {
-            mallet.strike(velocity);
+        match self.engines.playing_mut() {
+            Exciter::Mallet(mallet) => mallet.strike(velocity),
+            Exciter::Noise(noise) => noise.strike(),
+            _ => {}
         }
     }
 
@@ -231,38 +233,44 @@ impl Exciter {
         }
     }
 
-    fn set(&mut self, macros: &Macros, frequency_hz: f32, body: BodyEngine, ramp_samples: u32) {
+    fn set(
+        &mut self,
+        macros: &Macros,
+        frequency_hz: f32,
+        resonator: ResonatorEngine,
+        ramp_samples: u32,
+    ) {
         match self {
             Self::Saw(saw) => saw.set(
-                &macros.saw(frequency_hz, body),
+                &macros.saw(frequency_hz, resonator),
                 ramp_samples,
                 &mut create_render_context!(),
             ),
             Self::Noise(noise) => noise.set(&macros.noise(frequency_hz), ramp_samples),
-            other => other.set_of_the_others(macros, frequency_hz, body, ramp_samples),
+            other => other.set_of_the_others(macros, frequency_hz, resonator, ramp_samples),
         }
     }
 
-    /// As [`Self::next_of_the_others`]: inlined, these crowd the body's code.
+    /// As [`Self::next_of_the_others`]: inlined, these crowd the resonator's code.
     #[inline(never)]
     #[control_rate]
     fn set_of_the_others(
         &mut self,
         macros: &Macros,
         frequency_hz: f32,
-        body: BodyEngine,
+        resonator: ResonatorEngine,
         ramp_samples: u32,
     ) {
         match self {
             Self::Mallet(mallet) => {
-                mallet.set(&macros.mallet(frequency_hz, body), ramp_samples);
+                mallet.set(&macros.mallet(frequency_hz, resonator), ramp_samples);
             }
-            Self::Fm(fm) => fm.set(&macros.fm(frequency_hz, body), ramp_samples),
+            Self::Fm(fm) => fm.set(&macros.fm(frequency_hz, resonator), ramp_samples),
             Self::Wavetable(wavetable) => {
-                wavetable.set(&macros.wavetable(frequency_hz, body), ramp_samples);
+                wavetable.set(&macros.wavetable(frequency_hz, resonator), ramp_samples);
             }
             Self::Additive(additive) => {
-                additive.set(&macros.additive(frequency_hz, body), ramp_samples);
+                additive.set(&macros.additive(frequency_hz, resonator), ramp_samples);
             }
             Self::Saw(_) | Self::Noise(_) => {}
         }

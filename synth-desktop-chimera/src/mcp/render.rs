@@ -85,7 +85,7 @@ pub fn render(
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{BodyEngine, ExciterEngine, ModDestination, ModSlot, ModSource};
+    use synth_chimera::{ExciterEngine, ModDestination, ModSlot, ModSource, ResonatorEngine};
 
     use super::*;
 
@@ -138,8 +138,8 @@ mod tests {
     fn a_render_is_what_the_engine_plays() {
         let mut patch = Patch::default();
         patch.exciter.engine = ExciterEngine::Saw;
-        patch.body.engine = BodyEngine::Modal;
-        patch.body.structure = 0.4;
+        patch.resonator.engine = ResonatorEngine::Modal;
+        patch.resonator.structure = 0.4;
         let note = RenderNote {
             note: 45,
             velocity: 0.8,

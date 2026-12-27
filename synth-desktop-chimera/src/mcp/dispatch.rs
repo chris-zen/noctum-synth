@@ -42,7 +42,7 @@ pub enum McpOp {
 pub enum McpReply {
     Json(Value),
     Snapshot {
-        patch: Patch,
+        patch: Box<Patch>,
         name: String,
         sample_rate: u32,
     },
@@ -115,7 +115,7 @@ pub fn dispatch(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String>
                 None => (*ctx.patch, "current".to_owned()),
             };
             return Ok(McpReply::Snapshot {
-                patch,
+                patch: Box::new(patch),
                 name,
                 sample_rate: ctx.sample_rate,
             });
@@ -210,7 +210,7 @@ pub fn parse_key(key: &str) -> Result<ParamId, String> {
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::BodyEngine;
+    use synth_chimera::ResonatorEngine;
 
     use super::*;
     use crate::engine::{EngineAudio, create_engine_bridge};
@@ -268,11 +268,11 @@ mod tests {
         let mut app = App::new();
 
         let reply = app
-            .run(McpOp::SetParams(vec![(ParamId::BodyEngine, 2.0)]))
+            .run(McpOp::SetParams(vec![(ParamId::ResonatorEngine, 2.0)]))
             .unwrap();
 
-        assert_eq!(reply["params"]["body_engine"], "Modal");
-        assert_eq!(app.patch.body.engine, BodyEngine::Modal);
+        assert_eq!(reply["params"]["resonator_engine"], "Modal");
+        assert_eq!(app.patch.resonator.engine, ResonatorEngine::Modal);
         assert!(app.audio.control.pop().is_ok());
     }
 
@@ -295,10 +295,10 @@ mod tests {
     #[test]
     fn a_saved_patch_loads_back() {
         let mut app = App::new();
-        app.run(McpOp::SetParams(vec![(ParamId::BodyDamping, 0.9)]))
+        app.run(McpOp::SetParams(vec![(ParamId::ResonatorDamping, 0.9)]))
             .unwrap();
         app.save("Bass/Thud", false).unwrap();
-        app.run(McpOp::SetParams(vec![(ParamId::BodyDamping, 0.1)]))
+        app.run(McpOp::SetParams(vec![(ParamId::ResonatorDamping, 0.1)]))
             .unwrap();
 
         let reply = app
@@ -307,7 +307,7 @@ mod tests {
             })
             .unwrap();
 
-        assert_eq!(app.patch.body.damping, 0.9);
+        assert_eq!(app.patch.resonator.damping, 0.9);
         assert_eq!(reply["name"], "Bass/Thud");
         assert_eq!(reply["modified"], false);
     }

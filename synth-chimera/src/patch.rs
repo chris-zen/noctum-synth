@@ -1,4 +1,4 @@
-//! A sound: the engines and macros of the exciter and the body, what modulates
+//! A sound: the engines and macros of the exciter and the resonator, what modulates
 //! them, the arpeggiator and the effects.
 
 #[cfg(feature = "serde")]
@@ -6,10 +6,14 @@ use serde::{Deserialize, Serialize};
 use synth_core::{
     arp::ArpMode,
     dsp::lfo::LfoWaveform,
-    tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
+    tempo::{ClockDivision, DEFAULT_TEMPO_BPM, LfoSyncDivision},
 };
 
-use crate::param::{MOD_SLOT_PARAMS, ParamId};
+use crate::{
+    macros::lfo_rate_hz,
+    models::{ExciterModels, ResonatorModels},
+    param::ParamId,
+};
 
 /// Routes of the modulation matrix.
 pub const MOD_SLOTS: usize = 8;
@@ -22,7 +26,7 @@ pub const PATCH_SCHEMA_VERSION: u8 = 1;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Patch {
     pub exciter: ExciterPatch,
-    pub body: BodyPatch,
+    pub resonator: ResonatorPatch,
     pub play: PlayPatch,
     pub lfo: LfoPatch,
     pub envelope: ModEnvelopePatch,
@@ -43,7 +47,7 @@ impl Patch {
     /// The sound of a new patch.
     pub const DEFAULT: Self = Self {
         exciter: ExciterPatch::DEFAULT,
-        body: BodyPatch::DEFAULT,
+        resonator: ResonatorPatch::DEFAULT,
         play: PlayPatch::DEFAULT,
         lfo: LfoPatch::DEFAULT,
         envelope: ModEnvelopePatch::DEFAULT,
@@ -58,7 +62,7 @@ impl Patch {
     pub fn param(&self, id: ParamId) -> f32 {
         let Self {
             exciter,
-            body,
+            resonator,
             play,
             lfo,
             envelope,
@@ -86,17 +90,19 @@ impl Patch {
             ParamId::ExciterShape => exciter.shape,
             ParamId::ExciterContour => exciter.contour,
             ParamId::ExciterLevel => exciter.level,
-            ParamId::BodyEngine => position(&BodyEngine::ALL, body.engine),
-            ParamId::BodyStructure => body.structure,
-            ParamId::BodyBrightness => body.brightness,
-            ParamId::BodyDamping => body.damping,
-            ParamId::BodyLevel => body.level,
+            ParamId::ResonatorEngine => position(&ResonatorEngine::ALL, resonator.engine),
+            ParamId::ResonatorStructure => resonator.structure,
+            ParamId::ResonatorBrightness => resonator.brightness,
+            ParamId::ResonatorDamping => resonator.damping,
+            ParamId::ResonatorLevel => resonator.level,
             ParamId::PlayGlide => play.glide,
             ParamId::PlayLegato => f32::from(u8::from(play.legato)),
             ParamId::PlayDamper => play.damper,
             ParamId::LfoRate => lfo.rate,
             ParamId::LfoWave => lfo.wave.index() as f32,
-            ParamId::LfoSync => f32::from(u8::from(lfo.key_sync)),
+            ParamId::LfoRetrigger => f32::from(u8::from(lfo.key_sync)),
+            ParamId::LfoClockSync => f32::from(u8::from(lfo.clock_sync)),
+            ParamId::LfoSyncDivision => lfo.sync_division.index() as f32,
             ParamId::EnvelopeAttack => envelope.attack,
             ParamId::EnvelopeDecay => envelope.decay,
             ParamId::EnvelopeSustain => envelope.sustain,
@@ -117,8 +123,10 @@ impl Patch {
             ParamId::ReverbMix => reverb.mix,
             ParamId::ReverbDecay => reverb.decay,
             ParamId::ReverbTone => reverb.tone,
-            // Answered above.
-            _ => 0.0,
+            // Those of the matrix are answered above.
+            _ => (exciter.models.param(id))
+                .or_else(|| resonator.models.param(id))
+                .unwrap_or(0.0),
         }
     }
 
@@ -130,7 +138,7 @@ impl Patch {
         let value = id.spec().clamp(value);
         let Self {
             exciter,
-            body,
+            resonator,
             play,
             lfo,
             envelope,
@@ -155,17 +163,21 @@ impl Patch {
             ParamId::ExciterShape => exciter.shape = value,
             ParamId::ExciterContour => exciter.contour = value,
             ParamId::ExciterLevel => exciter.level = value,
-            ParamId::BodyEngine => body.engine = BodyEngine::ALL[value as usize],
-            ParamId::BodyStructure => body.structure = value,
-            ParamId::BodyBrightness => body.brightness = value,
-            ParamId::BodyDamping => body.damping = value,
-            ParamId::BodyLevel => body.level = value,
+            ParamId::ResonatorEngine => resonator.engine = ResonatorEngine::ALL[value as usize],
+            ParamId::ResonatorStructure => resonator.structure = value,
+            ParamId::ResonatorBrightness => resonator.brightness = value,
+            ParamId::ResonatorDamping => resonator.damping = value,
+            ParamId::ResonatorLevel => resonator.level = value,
             ParamId::PlayGlide => play.glide = value,
             ParamId::PlayLegato => play.legato = value >= 0.5,
             ParamId::PlayDamper => play.damper = value,
             ParamId::LfoRate => lfo.rate = value,
             ParamId::LfoWave => lfo.wave = LfoWaveform::from_index(value as usize),
-            ParamId::LfoSync => lfo.key_sync = value >= 0.5,
+            ParamId::LfoRetrigger => lfo.key_sync = value >= 0.5,
+            ParamId::LfoClockSync => lfo.clock_sync = value >= 0.5,
+            ParamId::LfoSyncDivision => {
+                lfo.sync_division = LfoSyncDivision::from_index(value as usize);
+            }
             ParamId::EnvelopeAttack => envelope.attack = value,
             ParamId::EnvelopeDecay => envelope.decay = value,
             ParamId::EnvelopeSustain => envelope.sustain = value,
@@ -186,8 +198,11 @@ impl Patch {
             ParamId::ReverbMix => reverb.mix = value,
             ParamId::ReverbDecay => reverb.decay = value,
             ParamId::ReverbTone => reverb.tone = value,
-            // Set above: every other one is in a slot.
-            _ => debug_assert!(MOD_SLOT_PARAMS.iter().flatten().any(|other| *other == id)),
+            _ => {
+                let is_set =
+                    exciter.models.set_param(id, value) || resonator.models.set_param(id, value);
+                debug_assert!(is_set, "{id:?}");
+            }
         }
     }
 
@@ -210,6 +225,7 @@ pub struct ExciterPatch {
     pub shape: f32,
     pub contour: f32,
     pub level: f32,
+    pub models: ExciterModels,
 }
 
 impl ExciterPatch {
@@ -219,6 +235,7 @@ impl ExciterPatch {
         shape: 1.0,
         contour: 0.1,
         level: 1.0,
+        models: ExciterModels::DEFAULT,
     };
 }
 
@@ -230,25 +247,27 @@ impl Default for ExciterPatch {
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct BodyPatch {
-    pub engine: BodyEngine,
+pub struct ResonatorPatch {
+    pub engine: ResonatorEngine,
     pub structure: f32,
     pub brightness: f32,
     pub damping: f32,
     pub level: f32,
+    pub models: ResonatorModels,
 }
 
-impl BodyPatch {
+impl ResonatorPatch {
     pub const DEFAULT: Self = Self {
-        engine: BodyEngine::String,
+        engine: ResonatorEngine::String,
         structure: 0.0,
         brightness: 0.6,
         damping: 0.35,
         level: 1.0,
+        models: ResonatorModels::DEFAULT,
     };
 }
 
-impl Default for BodyPatch {
+impl Default for ResonatorPatch {
     fn default() -> Self {
         Self::DEFAULT
     }
@@ -288,6 +307,10 @@ pub struct LfoPatch {
     pub wave: LfoWaveform,
     /// Whether every strike starts it anew.
     pub key_sync: bool,
+    /// Whether [`Self::sync_division`] at the tempo takes the place of `rate`.
+    pub clock_sync: bool,
+    /// Length of a cycle in steps of [`ClockPatch::divide`].
+    pub sync_division: LfoSyncDivision,
 }
 
 impl LfoPatch {
@@ -295,7 +318,18 @@ impl LfoPatch {
         rate: 0.7,
         wave: LfoWaveform::Triangle,
         key_sync: true,
+        clock_sync: false,
+        sync_division: LfoSyncDivision::Step1,
     };
+
+    /// Cycles per second at a tempo, which [`ClockPatch`] divides into steps.
+    pub fn hertz(&self, tempo_bpm: f32, divide: ClockDivision) -> f32 {
+        if self.clock_sync {
+            self.sync_division.rate_hz(tempo_bpm, divide)
+        } else {
+            lfo_rate_hz(self.rate)
+        }
+    }
 }
 
 impl Default for LfoPatch {
@@ -339,7 +373,7 @@ pub struct ModSlot {
     /// From -1 to 1. To a macro, the share of its range that a full source
     /// adds; to the pitch, see
     /// [`pitch_mod_semitones`](crate::pitch_mod_semitones). To the level it is
-    /// a depth below the Body Level: above 0 the source opens the level from
+    /// a depth below the Resonator Level: above 0 the source opens the level from
     /// `1 - amount` to all of it, below 0 the source takes it down.
     pub amount: f32,
 }
@@ -421,9 +455,12 @@ pub enum ModDestination {
     ExciterColour,
     ExciterShape,
     ExciterContour,
-    BodyStructure,
-    BodyBrightness,
-    BodyDamping,
+    #[cfg_attr(feature = "serde", serde(alias = "body_structure"))]
+    ResonatorStructure,
+    #[cfg_attr(feature = "serde", serde(alias = "body_brightness"))]
+    ResonatorBrightness,
+    #[cfg_attr(feature = "serde", serde(alias = "body_damping"))]
+    ResonatorDamping,
     Pitch,
     Level,
 }
@@ -435,9 +472,9 @@ impl ModDestination {
         Self::ExciterColour,
         Self::ExciterShape,
         Self::ExciterContour,
-        Self::BodyStructure,
-        Self::BodyBrightness,
-        Self::BodyDamping,
+        Self::ResonatorStructure,
+        Self::ResonatorBrightness,
+        Self::ResonatorDamping,
         Self::Pitch,
         Self::Level,
     ];
@@ -447,9 +484,9 @@ impl ModDestination {
             Self::ExciterColour => "Colour",
             Self::ExciterShape => "Shape",
             Self::ExciterContour => "Contour",
-            Self::BodyStructure => "Structure",
-            Self::BodyBrightness => "Brightness",
-            Self::BodyDamping => "Damping",
+            Self::ResonatorStructure => "Structure",
+            Self::ResonatorBrightness => "Brightness",
+            Self::ResonatorDamping => "Damping",
             Self::Pitch => "Pitch",
             Self::Level => "Level",
         }
@@ -491,14 +528,14 @@ impl Default for ArpPatch {
     }
 }
 
-/// The tempo of the arpeggiator and of a delay that follows it.
+/// The tempo of the arpeggiator, and of an LFO and a delay that follow it.
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ClockPatch {
     /// From 30 to 250. MIDI clock takes its place while the instrument follows
     /// one.
     pub bpm: f32,
-    /// The length of an arpeggiator step.
+    /// The length of a step of the arpeggiator, in which a synced LFO counts.
     pub divide: ClockDivision,
 }
 
@@ -710,8 +747,8 @@ impl ExciterEngine {
     serde(rename_all = "snake_case")
 )]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BodyEngine {
-    /// No body: the exciter alone.
+pub enum ResonatorEngine {
+    /// No resonator: the exciter alone.
     Dry,
     String,
     Modal,
@@ -722,7 +759,7 @@ pub enum BodyEngine {
     Tube,
 }
 
-impl BodyEngine {
+impl ResonatorEngine {
     /// A new engine goes at the end: a parameter value is a place in this list.
     pub const ALL: [Self; 6] = [
         Self::Dry,
@@ -753,8 +790,9 @@ pub struct PatchFile {
     schema_version: u8,
     #[serde(default)]
     exciter: ExciterPatch,
-    #[serde(default)]
-    body: BodyPatch,
+    // `body` in files from before it had this name.
+    #[serde(default, alias = "body")]
+    resonator: ResonatorPatch,
     #[serde(default)]
     play: PlayPatch,
     #[serde(default)]
@@ -812,7 +850,7 @@ impl From<&Patch> for PatchFile {
         Self {
             schema_version: PATCH_SCHEMA_VERSION,
             exciter: patch.exciter,
-            body: patch.body,
+            resonator: patch.resonator,
             play: patch.play,
             lfo: patch.lfo,
             envelope: patch.envelope,
@@ -833,7 +871,7 @@ impl PatchFile {
         let Self {
             schema_version,
             exciter,
-            body,
+            resonator,
             play,
             lfo,
             envelope,
@@ -846,7 +884,7 @@ impl PatchFile {
         (schema_version == PATCH_SCHEMA_VERSION).then(|| {
             Patch {
                 exciter,
-                body,
+                resonator,
                 play,
                 lfo,
                 envelope,
@@ -861,7 +899,8 @@ impl PatchFile {
     }
 }
 
-fn position<T: PartialEq>(all: &[T], value: T) -> f32 {
+/// The place of `value` in the list of its choices.
+pub(crate) fn position<T: PartialEq>(all: &[T], value: T) -> f32 {
     all.iter()
         .position(|candidate| *candidate == value)
         .unwrap_or(0) as f32
@@ -899,12 +938,15 @@ mod tests {
     #[test]
     fn values_are_brought_into_range_and_nan_is_ignored() {
         let mut patch = Patch::default();
-        patch.set_param(ParamId::BodyEngine, f32::INFINITY);
-        assert_eq!(patch.body.engine, *BodyEngine::ALL.last().unwrap());
-        patch.set_param(ParamId::BodyDamping, -3.0);
-        assert_eq!(patch.body.damping, 0.0);
-        patch.set_param(ParamId::BodyDamping, f32::NAN);
-        assert_eq!(patch.body.damping, 0.0);
+        patch.set_param(ParamId::ResonatorEngine, f32::INFINITY);
+        assert_eq!(
+            patch.resonator.engine,
+            *ResonatorEngine::ALL.last().unwrap()
+        );
+        patch.set_param(ParamId::ResonatorDamping, -3.0);
+        assert_eq!(patch.resonator.damping, 0.0);
+        patch.set_param(ParamId::ResonatorDamping, f32::NAN);
+        assert_eq!(patch.resonator.damping, 0.0);
     }
 
     #[cfg(feature = "serde")]
@@ -930,11 +972,11 @@ mod tests {
             patch.set_param(ParamId::ExciterEngine, value as f32);
             assert_eq!(patch.exciter.engine.name(), engine);
         }
-        let names: [_; BodyEngine::ALL.len()] =
+        let names: [_; ResonatorEngine::ALL.len()] =
             ["Dry", "String", "Modal", "Filter", "Comb", "Tube"];
         for (value, engine) in names.into_iter().enumerate() {
-            patch.set_param(ParamId::BodyEngine, value as f32);
-            assert_eq!(patch.body.engine.name(), engine);
+            patch.set_param(ParamId::ResonatorEngine, value as f32);
+            assert_eq!(patch.resonator.engine.name(), engine);
         }
     }
 
@@ -948,9 +990,9 @@ mod tests {
             let json = serde_json::to_string(&engine).unwrap();
             assert_eq!(json, serde_json::to_string(name).unwrap());
         }
-        let names: [_; BodyEngine::ALL.len()] =
+        let names: [_; ResonatorEngine::ALL.len()] =
             ["dry", "string", "modal", "filter", "comb", "tube"];
-        for (engine, name) in BodyEngine::ALL.into_iter().zip(names) {
+        for (engine, name) in ResonatorEngine::ALL.into_iter().zip(names) {
             let json = serde_json::to_string(&engine).unwrap();
             assert_eq!(json, serde_json::to_string(name).unwrap());
         }
@@ -976,9 +1018,9 @@ mod tests {
             "exciter_colour",
             "exciter_shape",
             "exciter_contour",
-            "body_structure",
-            "body_brightness",
-            "body_damping",
+            "resonator_structure",
+            "resonator_brightness",
+            "resonator_damping",
             "pitch",
             "level",
         ];
@@ -1014,12 +1056,13 @@ mod tests {
                 .into_patch()
         };
         let patch =
-            read(r#"{"schema_version": 1, "body": {"engine": "modal", "damping": 7.0}}"#).unwrap();
+            read(r#"{"schema_version": 1, "resonator": {"engine": "modal", "damping": 7.0}}"#)
+                .unwrap();
         let expected = Patch {
-            body: BodyPatch {
-                engine: BodyEngine::Modal,
+            resonator: ResonatorPatch {
+                engine: ResonatorEngine::Modal,
                 damping: 1.0,
-                ..BodyPatch::default()
+                ..ResonatorPatch::default()
             },
             ..Patch::default()
         };

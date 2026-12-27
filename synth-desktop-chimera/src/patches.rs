@@ -154,7 +154,7 @@ fn to_json(patch: &Patch) -> Result<String, LibraryError> {
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{BodyEngine, ExciterEngine, ParamId};
+    use synth_chimera::{ExciterEngine, ParamId, ResonatorEngine};
 
     use super::*;
 
@@ -188,15 +188,15 @@ mod tests {
         let mut patches = Patches::open(dir.path());
         std::fs::write(
             dir.path().join("patches/Old.chimera"),
-            r#"{"schema_version": 1, "body": {"engine": "modal"}}"#,
+            r#"{"schema_version": 1, "resonator": {"engine": "modal"}}"#,
         )
         .unwrap();
         patches.refresh();
 
         let loaded = patches.load(&path("Old")).unwrap();
 
-        assert_eq!(loaded.body.engine, BodyEngine::Modal);
-        assert_eq!(loaded.body.damping, Patch::default().body.damping);
+        assert_eq!(loaded.resonator.engine, ResonatorEngine::Modal);
+        assert_eq!(loaded.resonator.damping, Patch::default().resonator.damping);
         assert_eq!(loaded.exciter, Patch::default().exciter);
     }
 
@@ -247,7 +247,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut patches = Patches::open(dir.path());
         let mine = Patch {
-            body: synth_chimera::BodyPatch {
+            resonator: synth_chimera::ResonatorPatch {
                 damping: 0.9,
                 ..Default::default()
             },

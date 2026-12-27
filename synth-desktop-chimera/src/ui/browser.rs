@@ -269,7 +269,7 @@ impl PatchBrowser {
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{BodyEngine, delay_memory_len};
+    use synth_chimera::{ResonatorEngine, delay_memory_len};
 
     use super::*;
     use crate::engine::{EngineAudio, create_engine_bridge};
@@ -308,7 +308,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut patches = Patches::open(dir.path());
         let mut saved = Patch::default();
-        saved.body.engine = BodyEngine::Modal;
+        saved.resonator.engine = ResonatorEngine::Modal;
         let path = LibraryPath::parse("Bell").unwrap();
         patches.save(&path, &saved).unwrap();
         patches.restore_state((None, None));

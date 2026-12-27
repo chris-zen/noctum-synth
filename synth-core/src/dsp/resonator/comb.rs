@@ -1,4 +1,4 @@
-//! Comb body: two delay lines side by side, each with a lowpass in its feedback.
+//! Comb resonator: two delay lines side by side, each with a lowpass in its feedback.
 //! Together they beat, or ring as an interval.
 
 use synth_placement::{audio_rate, control_rate};
@@ -31,6 +31,10 @@ pub struct CombSettings {
     pub frequency_hz: f32,
     /// Frequency of the second comb over that of the first.
     pub ratio: f32,
+    /// Whether a wave comes back upside down: the combs then have odd partials
+    /// only, of the same notes. One too high for a second partial stays as it
+    /// is.
+    pub inverts: bool,
     /// Corner of the lowpass that a wave meets once per round.
     pub cutoff_hz: f32,
     /// Seconds for the fundamentals to fall by 60 dB. Less with a cutoff close to
@@ -51,6 +55,9 @@ pub struct CombResonator {
     /// How much of a fade between two lengths passes per sample.
     fade_step: f32,
     settings: Option<CombSettings>,
+    /// Settings that turn the wave over, or back, and wait for the end of a fade,
+    /// and the ramp to them.
+    waiting: Option<(CombSettings, u32)>,
     combs: [Comb; 2],
     gains: InputGains<LinearRamp>,
     second_level: LinearRamp,
@@ -68,6 +75,7 @@ impl CombResonator {
             longest: 0.5 * sample_rate / lowest_hz,
             fade_step: 1.0 / (LENGTH_FADE_SECONDS * sample_rate),
             settings: None,
+            waiting: None,
             combs: [Comb::new(), Comb::new()],
             gains: InputGains::default(),
             second_level: LinearRamp::new(0.0),
@@ -86,11 +94,20 @@ impl CombResonator {
     /// first settings always jump.
     #[control_rate]
     pub fn set(&mut self, settings: &CombSettings, ramp_samples: u32) {
+        self.waiting = None;
         if self.settings == Some(*settings) && ramp_samples > 0 {
             return;
         }
-        let ramp_samples = self.settings.map_or(0, |_| ramp_samples);
-        self.settings = Some(*settings);
+        let before = self.settings.replace(*settings);
+        let ramp_samples = before.map_or(0, |_| ramp_samples);
+        // A comb fades from one round to another, not from one to two.
+        let turns = before.is_some_and(|before| before.inverts != settings.inverts);
+        if ramp_samples > 0 && turns && self.is_fading() {
+            self.waiting = Some((*settings, ramp_samples));
+            // Until then it counts as one that has not turned.
+            self.settings = before;
+            return;
+        }
         let ratios = [1.0, settings.ratio];
         let fade_samples = (LENGTH_FADE_SECONDS * self.sample_rate) as u32;
         let [first, _] = core::array::from_fn(|index| {
@@ -112,6 +129,20 @@ impl CombResonator {
             -libm::expm1f(-core::f32::consts::TAU * highpass_hz / self.sample_rate);
     }
 
+    fn is_fading(&self) -> bool {
+        self.combs.iter().any(|comb| comb.old_share > 0.0)
+    }
+
+    #[inline(never)]
+    #[control_rate]
+    fn set_waiting(&mut self) {
+        if !self.is_fading()
+            && let Some((settings, ramp_samples)) = self.waiting.take()
+        {
+            self.set(&settings, ramp_samples);
+        }
+    }
+
     /// Silences the combs. Their memory need not be cleared, and may have been
     /// used by something else in between.
     pub fn clear(&mut self) {
@@ -130,6 +161,9 @@ impl CombResonator {
         let [first, second] = &mut self.combs;
         let first = first.next(input, lower, self.fade_step);
         let second = second.next(input, upper, self.fade_step);
+        if self.waiting.is_some() {
+            self.set_waiting();
+        }
         OUTPUT_GAIN * (first + self.second_level.next() * second)
     }
 }
@@ -265,13 +299,14 @@ impl CombTuning {
         let period = sample_rate / frequency_hz;
         let (sin, _, angle) = rotation(frequency_hz, sample_rate);
         let lowpass = LoopLowpass::new(settings.cutoff_hz, sample_rate, sin, angle);
-        let (length, sign) = if period > longest {
+        let has_room = 0.5 * period - lowpass.delay >= MIN_DELAY_SAMPLES + 0.5;
+        let (length, sign) = if period > longest || (settings.inverts && has_room) {
             (0.5 * period, -1.0)
         } else {
             (period, 1.0)
         };
         let around = length - lowpass.delay;
-        let has_allpass = period < SHORT_PERIOD_SAMPLES;
+        let has_allpass = length < SHORT_PERIOD_SAMPLES;
         let (delay, allpass_coefficient) = if has_allpass {
             delay_with_allpass(around, angle)
         } else {
@@ -404,6 +439,68 @@ mod tests {
         }
     }
 
+    /// Also when it turns again before the fade is over.
+    #[test]
+    fn a_wave_that_turns_over_has_odd_partials_only_and_does_not_click() {
+        for sample_rate in SAMPLE_RATES {
+            for frequency_hz in [11.0, 27.5, 440.0, 1_760.0, 4_186.0, 11_175.0] {
+                let settings = CombSettings {
+                    inverts: true,
+                    ratio: 1.5,
+                    ..settings(frequency_hz)
+                };
+                let samples = struck(&settings, sample_rate);
+                let cents = cents_off(&samples, frequency_hz, sample_rate);
+                assert!(
+                    cents.abs() <= 3.0,
+                    "{sample_rate} {frequency_hz} Hz: {cents} cents"
+                );
+            }
+        }
+        let turned = CombSettings {
+            inverts: true,
+            ..settings(200.0)
+        };
+        let samples = struck(&turned, 48_000.0);
+        // Half a period later the wave is upside down.
+        let (mut same, mut power) = (0.0, 0.0);
+        for pair in samples[4_800..].windows(121) {
+            same += pair[0] * pair[120];
+            power += pair[0] * pair[0];
+        }
+        assert!(same < -0.95 * power, "{same} {power}");
+
+        let mut comb = CombResonator::new(48_000.0, LOWEST_HZ);
+        let mut memory = memory(48_000.0);
+        let drive = Drive {
+            burst: 0.0,
+            held: 0.5,
+        };
+        let mut samples = Vec::new();
+        for index in 0..48_000 {
+            let turns = [20_000, 20_096, 20_128, 30_000];
+            let is_over = turns.iter().filter(|turn| **turn <= index).count() % 2 == 1;
+            if index % 32 == 0 {
+                let settings = CombSettings {
+                    cutoff_hz: 400.0,
+                    inverts: is_over,
+                    ..settings(200.0)
+                };
+                comb.set(&settings, 32);
+            }
+            let turn = core::f32::consts::TAU * 200.0 * index as f32 / 48_000.0;
+            samples.push(comb.next(Excitation::tonal(libm::sinf(turn), drive), &mut memory));
+        }
+        let step = |range: core::ops::Range<usize>| {
+            samples[range]
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0_f32, f32::max)
+        };
+        let (before, change) = (step(15_000..20_000), step(20_000..48_000));
+        assert!(change < 1.5 * before, "{change}, {before}");
+    }
+
     #[test]
     fn an_offset_does_not_stay() {
         let mut comb = CombResonator::new(48_000.0, LOWEST_HZ);
@@ -458,6 +555,7 @@ mod tests {
         CombSettings {
             frequency_hz,
             ratio: 1.0,
+            inverts: false,
             cutoff_hz: 32.0 * frequency_hz,
             ring_seconds: 5.0,
             driven_ring_seconds: 5.0,

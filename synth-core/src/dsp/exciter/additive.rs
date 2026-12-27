@@ -31,6 +31,8 @@ const RUN: usize = 8;
 /// below at a low rate. Partials fade out over the last tenth below it.
 const HIGHEST_HZ: f32 = 20_000.0;
 const HIGHEST_SHARE: f32 = 0.45;
+/// How much stronger the partials that a balance leaves get at most.
+const BALANCE_BOOST: f32 = 0.5;
 /// Amplitude of the first partial: a saw from -1 to 1 has `2 / (π n)`.
 const LEVEL: f32 = 2.0 / PI;
 /// Level of each partial of a saw.
@@ -52,6 +54,12 @@ pub struct AdditiveExciterSettings {
     /// partial `n` is at `n sqrt((1 + B n²) / (1 + B))` times the first one. 0
     /// is harmonic.
     pub inharmonicity: f32,
+    /// How many partials there are, from 1 to [`AdditiveExciter::PARTIALS`]. The
+    /// last one of a number that is not whole is as much weaker.
+    pub partials: f32,
+    /// From -1 to 1: below 0 the even partials fall away, above it the odd ones
+    /// but the first, and those that stay get a little stronger.
+    pub balance: f32,
     /// Noise that comes and goes with the wave, from 0 to 1: see
     /// [`ScrapedSignal`].
     pub scrape: f32,
@@ -84,6 +92,9 @@ pub struct AdditiveExciter {
 }
 
 impl AdditiveExciter {
+    /// The most there are.
+    pub const PARTIALS: usize = PARTIALS;
+
     /// Seeds the scrape for `voice`, so that voices do not sound the same.
     pub fn new_seeded(sample_rate: f32, voice: usize) -> Self {
         Self {
@@ -91,6 +102,8 @@ impl AdditiveExciter {
             settings: AdditiveExciterSettings {
                 frequency_hz: 0.0,
                 inharmonicity: 0.0,
+                partials: PARTIALS as f32,
+                balance: 0.0,
                 scrape: 0.0,
                 tone: ToneSettings {
                     cutoff_hz: 0.0,
@@ -162,9 +175,12 @@ impl AdditiveExciter {
         let AdditiveExciterSettings {
             frequency_hz,
             inharmonicity,
+            partials,
+            balance,
             tone,
             ..
         } = self.settings;
+        let [odd, even] = balance_gains(balance);
         let highest = HIGHEST_HZ.min(HIGHEST_SHARE * self.sample_rate);
         let frequency_hz = frequency_hz.clamp(0.0, highest);
         let stretch = inharmonicity.max(0.0);
@@ -194,9 +210,15 @@ impl AdditiveExciter {
             } else {
                 ((highest - hertz) * fade).min(1.0)
             };
-            if room <= 0.0 {
+            let share = (partials - audible as f32).min(1.0);
+            if room <= 0.0 || (share <= 0.0 && audible > 0) {
                 break;
             }
+            let weight = match audible {
+                0 => 1.0,
+                index if index % 2 == 0 => share * odd,
+                _ => share * even,
+            };
             let half = if stretch > 0.0 {
                 Phasor::at(ratio * first)
             } else {
@@ -211,7 +233,7 @@ impl AdditiveExciter {
             let response = top * inverse_root(top * (1.0 + above * above));
             // The oscillator swings wider the higher it is, by 1 over the
             // cosine.
-            let target = SAW[audible] * room * response * half.cos;
+            let target = SAW[audible] * room * weight * response * half.cos;
             self.target[audible] = target;
             self.step[audible] = (target - self.amplitude[audible]) * per_run;
             // The new coefficient moves the sum that sets the level.
@@ -311,6 +333,17 @@ impl AdditiveExciter {
     }
 }
 
+/// Gains of the odd partials above the first and of the even ones.
+fn balance_gains(balance: f32) -> [f32; 2] {
+    let balance = balance.clamp(-1.0, 1.0);
+    let (falls, stays) = (1.0 - balance.abs(), 1.0 + BALANCE_BOOST * balance.abs());
+    if balance > 0.0 {
+        [falls, stays]
+    } else {
+        [stays, falls]
+    }
+}
+
 /// An angle as its cosine and sine.
 #[derive(Clone, Copy)]
 struct Phasor {
@@ -373,6 +406,8 @@ mod tests {
     const SETTINGS: AdditiveExciterSettings = AdditiveExciterSettings {
         frequency_hz: 440.0,
         inharmonicity: 0.0,
+        partials: PARTIALS as f32,
+        balance: 0.0,
         scrape: 0.0,
         // Everything passes.
         tone: ToneSettings {
@@ -417,6 +452,34 @@ mod tests {
         let tenth = 4_400.0 * (2.0_f32 / 1.01).sqrt();
         assert!((level(&samples, tenth, 48_000.0) - LEVEL / 10.0).abs() < 0.005);
         assert!(level(&samples, 4_400.0, 48_000.0) < 0.005);
+    }
+
+    #[test]
+    fn there_are_as_many_partials_as_asked_and_the_balance_takes_every_other_one() {
+        let levels = |partials, balance| {
+            let settings = AdditiveExciterSettings {
+                partials,
+                balance,
+                ..SETTINGS
+            };
+            let samples = play(48_000.0, &settings);
+            [1, 2, 3, 4, 5, 6].map(|n| {
+                let level = level(&samples, 440.0 * n as f32, 48_000.0);
+                level * n as f32 / LEVEL
+            })
+        };
+        let close = |levels: [f32; 6], expected: [f32; 6]| {
+            let is_close = levels
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 0.02);
+            assert!(is_close, "{levels:?} for {expected:?}");
+        };
+        close(levels(1.0, 0.0), [1.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
+        close(levels(4.5, 0.0), [1.0, 1.0, 1.0, 1.0, 0.5, 0.0]);
+        close(levels(28.0, -1.0), [1.0, 0.0, 1.5, 0.0, 1.5, 0.0]);
+        close(levels(28.0, 1.0), [1.0, 1.5, 0.0, 1.5, 0.0, 1.5]);
+        close(levels(28.0, 0.5), [1.0, 1.25, 0.5, 1.25, 0.5, 1.25]);
     }
 
     #[test]

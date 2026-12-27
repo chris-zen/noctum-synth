@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
-description = "Chimera, a mono synth whose exciter engine drives a swappable body, built on synth-core"
+description = "Chimera, a mono synth whose exciter engine drives a swappable resonator, built on synth-core"
 
 [features]
 default = ["wide-4", "filter-all", "serde"]
@@ -23,7 +23,7 @@ voice-block-2 = ["synth-core/voice-block-2"]
 voice-block-1 = ["synth-core/voice-block-1"]
 fast-math = ["synth-core/fast-math"]
 oscillator-polyblep = ["synth-core/oscillator-polyblep"]
-# The filter body needs the first of these in any case.
+# The filter resonator needs the first of these in any case.
 filter-ota-lite = ["synth-core/filter-ota-lite"]
 filter-all = ["synth-core/filter-all"]
 

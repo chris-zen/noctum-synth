@@ -5,14 +5,60 @@
     "colour": 0.03125,
     "shape": 0.046875,
     "contour": 0.0625,
-    "level": 0.078125
+    "level": 0.078125,
+    "models": {
+      "saw": {
+        "scrape": 0.578125,
+        "width": 0.59375
+      },
+      "noise": {
+        "density": 0.609375
+      },
+      "mallet": {
+        "weight": -0.625
+      },
+      "fm": {
+        "fine": 0.640625,
+        "feedback": 0.65625
+      },
+      "wavetable": {
+        "bank": "sparse",
+        "detune": 0.671875
+      },
+      "additive": {
+        "partials": 0.6875,
+        "odd_even": -0.703125
+      }
+    }
   },
-  "body": {
+  "resonator": {
     "engine": "dry",
     "structure": 0.109375,
     "brightness": 0.125,
     "damping": 0.140625,
-    "level": 0.15625
+    "level": 0.15625,
+    "models": {
+      "string": {
+        "strike": 0.71875,
+        "pickup": 0.734375
+      },
+      "modal": {
+        "strike": -0.75,
+        "pickup": 0.765625
+      },
+      "filter": {
+        "mode": "band",
+        "drive": 0.78125
+      },
+      "comb": {
+        "polarity": "negative",
+        "tuning": -0.796875
+      },
+      "tube": {
+        "breath": 0.8125,
+        "reed": -0.828125
+      }
+    }
   },
   "play": {
     "glide": 0.171875,
@@ -22,7 +68,9 @@
   "lfo": {
     "rate": 0.21875,
     "wave": "Square",
-    "key_sync": false
+    "key_sync": false,
+    "clock_sync": true,
+    "sync_division": "Steps2"
   },
   "envelope": {
     "attack": 0.265625,
@@ -33,7 +81,7 @@
   "modulation": [
     {
       "source": "envelope",
-      "destination": "body_structure",
+      "destination": "resonator_structure",
       "amount": -0.609375
     },
     {
@@ -48,7 +96,7 @@
     },
     {
       "source": "lfo",
-      "destination": "body_damping",
+      "destination": "resonator_damping",
       "amount": 0.75
     },
     {
@@ -58,7 +106,7 @@
     },
     {
       "source": "envelope",
-      "destination": "body_brightness",
+      "destination": "resonator_brightness",
       "amount": 0.84375
     },
     {
@@ -68,7 +116,7 @@
     },
     {
       "source": "velocity",
-      "destination": "body_structure",
+      "destination": "resonator_structure",
       "amount": 0.9375
     }
   ],

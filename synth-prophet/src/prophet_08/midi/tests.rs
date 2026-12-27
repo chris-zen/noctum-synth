@@ -12,8 +12,8 @@ use crate::{
     },
     rev2::{
         EnvId, EnvParam, GatedDestination, GatedSequencerMode, GatedStep, LfoParam, LfoSlot,
-        LfoSyncDivision, ModDestination, OscParam, OscSlot, ParamId, SequencerType, VoiceParam,
-        midi::SysexError,
+        LfoSyncDivision, LfoSyncRaw, ModDestination, OscParam, OscSlot, ParamId, SequencerType,
+        VoiceParam, midi::SysexError,
     },
 };
 

@@ -2,7 +2,7 @@
 //! macro settings, and how much each part of a macro's travel changes.
 //!
 //! Loudness is that of the loudest 100 ms of a note, K-weighted as in ITU-R
-//! BS.1770. With `--max-spread` it fails if all sounds with a body together
+//! BS.1770. With `--max-spread` it fails if all sounds with a resonator together
 //! spread wider than that, so that a script can check it.
 
 use std::{
@@ -16,7 +16,9 @@ use clap::Parser;
 use num_complex::Complex64;
 use rustfft::FftPlanner;
 
-use synth_chimera::{BodyEngine, ExciterEngine, ParamId, Patch, SynthEngine, delay_memory_len};
+use synth_chimera::{
+    ExciterEngine, ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
+};
 
 /// The weighting filters are for this rate.
 const SAMPLE_RATE: usize = 48_000;
@@ -33,15 +35,15 @@ const MACROS: [ParamId; 6] = [
     ParamId::ExciterColour,
     ParamId::ExciterShape,
     ParamId::ExciterContour,
-    ParamId::BodyStructure,
-    ParamId::BodyBrightness,
-    ParamId::BodyDamping,
+    ParamId::ResonatorStructure,
+    ParamId::ResonatorBrightness,
+    ParamId::ResonatorDamping,
 ];
 
 #[derive(Parser)]
 #[command(about = "Report the loudness of the Chimera synth over notes and macros")]
 struct Args {
-    /// Fail if the sounds with a body, of all engines together, spread wider
+    /// Fail if the sounds with a resonator, of all engines together, spread wider
     /// than this, in dB.
     #[arg(long)]
     max_spread: Option<f64>,
@@ -51,13 +53,13 @@ fn main() -> ExitCode {
     let args = Args::parse();
     let mut combinations = Vec::new();
     for exciter in ExciterEngine::ALL {
-        for body in BodyEngine::ALL {
+        for resonator in ResonatorEngine::ALL {
             for (name, contour) in CONTOURS {
                 let mut patch = Patch::default();
                 patch.exciter.engine = exciter;
                 patch.exciter.contour = contour;
-                patch.body.engine = body;
-                let title = format!("{} into {}, {name}", exciter.name(), body.name());
+                patch.resonator.engine = resonator;
+                let title = format!("{} into {}, {name}", exciter.name(), resonator.name());
                 combinations.push((title, patch));
             }
         }
@@ -71,18 +73,18 @@ fn main() -> ExitCode {
         results.map(|report| report.expect("no panic")).collect()
     });
     let mut widest = 0.0_f64;
-    let mut with_body = Range::EMPTY;
+    let mut with_resonator = Range::EMPTY;
     for ((title, patch), (text, range)) in combinations.iter().zip(reports) {
         println!("\n## {title}\n\n{text}");
-        if patch.body.engine != BodyEngine::Dry {
+        if patch.resonator.engine != ResonatorEngine::Dry {
             widest = widest.max(range.spread());
-            with_body = with_body.with(range.low).with(range.high);
+            with_resonator = with_resonator.with(range.low).with(range.high);
         }
     }
-    println!("\nWidest spread of one combination with a body: {widest:.1} dB");
-    println!("All with a body: {with_body}");
+    println!("\nWidest spread of one combination with a resonator: {widest:.1} dB");
+    println!("All with a resonator: {with_resonator}");
     match args.max_spread {
-        Some(limit) if with_body.spread() > limit => {
+        Some(limit) if with_resonator.spread() > limit => {
             eprintln!("wider than {limit} dB");
             ExitCode::FAILURE
         }

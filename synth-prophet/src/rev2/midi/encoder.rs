@@ -9,7 +9,7 @@ use synth_core::{
 
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
-    FilterParam, LayerId, LayerMode, LayerParam, LfoParam, LfoSlot, LfoSyncDivision,
+    FilterParam, LayerId, LayerMode, LayerParam, LfoParam, LfoSlot, LfoSyncDivision, LfoSyncRaw,
     MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource, OscParam, OscSlot, ParamId, Rev2Param,
     SequenceUpdate, SequencerType, SourceParam, UNISON_DETUNE_MAX_CENTS, VoiceParam,
     master_volume_step,

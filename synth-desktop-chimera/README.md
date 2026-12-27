@@ -1,7 +1,7 @@
 # synth-desktop-chimera
 
 The desktop app of [Chimera](../synth-chimera), a mono synth in which an exciter
-drives a body. It plays in real time from a MIDI controller or the computer
+drives a resonator. It plays in real time from a MIDI controller or the computer
 keyboard. *Layer: instrument apps. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ```bash
@@ -15,7 +15,7 @@ left.
 
 ## Panel
 
-| Exciter | Body |
+| Exciter | Resonator |
 | --- | --- |
 | Engine: Saw, Noise, Mallet, FM, Wavetable, Additive | Engine: Dry, String, Modal, Filter, Comb, Tube |
 | Colour, Shape, Contour, Level | Structure, Brightness, Damping, Level |
@@ -23,14 +23,24 @@ left.
 Under them, **Play** has Glide, Damper and Legato: see
 [Playing](../synth-chimera/README.md#playing).
 
-**Arp** turns the [arpeggiator](../synth-chimera/README.md#arpeggiator-and-midi-clock)
-on. **Arpeggiator** unfolds its mode, octaves, repeats, Hold and Relatch, the BPM
-and the length of a step. While the app follows MIDI clock, the BPM shows that
-clock's tempo and cannot be changed. **Effects** unfolds the
-[delay and the reverb](../synth-chimera/README.md#effects); each is off while its
-Mix is 0.
+**More** unfolds the settings that only the chosen engines have, under their
+columns: see [Settings of each engine](../synth-chimera/README.md#settings-of-each-engine).
+FM Fine and Comb Tuning are shown in semitones (`st`) and Wavetable Detune in
+cents, and can be typed so; for the first two, `ct` after a number means cents.
 
-**Modulation** unfolds the LFO (Rate, wave, Retrigger), the envelope (Attack,
+**Clock** is what the arpeggiator, a synced LFO and a synced delay
+[share](../synth-chimera/README.md#clock): the BPM; the Division, which is a step
+of the arpeggiator and what the length of the LFO counts in; and the Source of
+the tempo, Internal or the MIDI clock of an input. While a MIDI clock is followed,
+the BPM shows its tempo and cannot be changed.
+
+**Arp** turns the [arpeggiator](../synth-chimera/README.md#arpeggiator) on.
+**Arpeggiator** unfolds its mode, range, repeats, Hold and Relatch.
+**Effects** unfolds the [delay and the reverb](../synth-chimera/README.md#effects);
+each is off while its Mix is 0.
+
+**Modulation** unfolds the LFO (Rate, wave, Retrigger, and Clock Sync with its
+Length in steps, which then replaces the Rate), the envelope (Attack,
 Decay, Sustain, Release) and the eight routes: see
 [Modulation](../synth-chimera/README.md#modulation). Rates and times are shown in
 Hz, ms and s and can be typed. Double-click an amount to zero it.
@@ -39,7 +49,7 @@ The knobs of each column are in the order that the Micro's four encoders will
 use. Double-click a knob to reset it, or type into its value.
 
 **Scope** opens the oscilloscope and spectrum analyser. **Audio and MIDI**
-chooses the output device, the sample rate, the MIDI inputs and the MIDI clock.
+chooses the output device, the sample rate and the MIDI inputs.
 Until the choice of inputs is changed, the app listens to every MIDI input port
 there is at start.
 
@@ -88,7 +98,7 @@ to. To open the server to the network, or require a token, set `allow_lan` and
 | --- | --- |
 | Note on and off | Plays; the last key sounds |
 | CC 70 to 73 | Exciter Colour, Shape, Contour, Level |
-| CC 74 to 77 | Body Structure, Brightness, Damping, Level |
+| CC 74 to 77 | Resonator Structure, Brightness, Damping, Level |
 | CC 78, 79 | Glide, Damper |
 | CC 68 | Legato |
 | CC 1 | Mod wheel, a [modulation](../synth-chimera/README.md#modulation) source |
@@ -99,14 +109,15 @@ to. To open the server to the network, or require a token, set `allow_lan` and
 | CC 123 | All notes off |
 | CC 120 | All sound off: all notes off, with the echoes and the reverb cut at once |
 | CC 121 | Lifts the pedal, centres the pitch wheel, lowers the mod wheel and lets go of the aftertouch |
-| Timing clock | Sets the tempo, from the chosen input while **MIDI clock** is Slave |
+| Timing clock | Sets the tempo, from the input that is the **Source** in the Clock row |
 
-**MIDI clock** is Off or Slave, as in the Rev2 app, and Slave takes the clock of
-one input, chosen next to it. Start, Stop and Continue do nothing. The choice is
-kept in `chimera/config.json`, not in patches.
+The clock of one input at a time is followed. Start, Stop and Continue do nothing.
+The choice is kept in `chimera/config.json`, not in patches.
 
 To give a knob another controller, click the CC number under it, then turn a
-knob of the controller. **Default CCs** restores the table above; it is also
+knob of the controller. The settings under **More**, knobs and lists, have none (`no CC`)
+until they are given one so; it then turns that setting whatever engine is chosen. A
+setting that goes out of view before a controller moves stops waiting for it. **Default CCs** restores the table above; it is also
 what gives Glide and Damper theirs if the app has been used before they existed.
 A knob whose controller has got a fixed meaning since, as CC 68 has, loses it.
 The mod wheel and aftertouch move only what a route gives them. The LFO and

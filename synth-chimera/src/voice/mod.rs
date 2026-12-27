@@ -1,14 +1,14 @@
-//! One voice: an exciter that drives a body.
+//! One voice: an exciter that drives a resonator.
 //!
-//! A voice has two slots for exciter engines and two for body engines, with
-//! delay memory for both bodies. One of each plays; the other sounds only while
+//! A voice has two slots for exciter engines and two for resonator engines, with
+//! delay memory for both resonators. One of each plays; the other sounds only while
 //! an engine that was replaced fades out. Its modulator moves the macros, the
 //! pitch and the level once per control period.
 
 mod block;
-mod body;
 mod exciter;
 mod modulation;
+mod resonator;
 mod slots;
 
 pub(crate) use block::VoiceBlock;
@@ -27,7 +27,7 @@ use synth_placement::{audio_rate, control_rate};
 use crate::{
     macros::{MacroSmoother, filter_knock, glide_seconds},
     patch::{ExciterPatch, ModDestination, Patch},
-    voice::{body::BodySection, exciter::ExciterSection, modulation::Modulator},
+    voice::{exciter::ExciterSection, modulation::Modulator, resonator::ResonatorSection},
 };
 
 const LEVEL_SMOOTHING_SECONDS: f32 = 0.005;
@@ -65,17 +65,17 @@ pub(crate) struct Voice {
     quiet_samples: u32,
     /// Ramp of an [`Self::apply`] that waits for the next sample. However many
     /// notes start or end before it, the coefficients are computed once: each
-    /// time takes a sixth of a block with a modal body.
+    /// time takes a sixth of a block with a modal resonator.
     pending_ramp: Option<u32>,
     #[cfg(test)]
     applies: u32,
     exciter_level: ParameterSmoother,
-    body_level: ParameterSmoother,
-    /// What the modulation leaves of the body level.
+    resonator_level: ParameterSmoother,
+    /// What the modulation leaves of the resonator level.
     level_gain: f32,
     dc_blocker: DcBlocker<1>,
     exciter: ExciterSection,
-    body: BodySection,
+    resonator: ResonatorSection,
     /// Last: only the control rate reads it.
     modulator: Modulator,
 }
@@ -103,9 +103,9 @@ impl Voice {
             #[cfg(test)]
             applies: 0,
             exciter: ExciterSection::new(sample_rate, index, patch.exciter.engine),
-            body: BodySection::new(sample_rate, patch.body.engine),
+            resonator: ResonatorSection::new(sample_rate, patch.resonator.engine),
             exciter_level: level(patch.exciter.level),
-            body_level: level(patch.body.level),
+            resonator_level: level(patch.resonator.level),
             level_gain: 1.0,
             dc_blocker: DcBlocker::new(sample_rate),
             modulator: Modulator::new(sample_rate, index, &patch),
@@ -115,7 +115,7 @@ impl Voice {
 
     /// Delay memory that [`Self::render`] needs, in samples.
     pub(crate) const fn memory_len(sample_rate: f32) -> usize {
-        BodySection::memory_len(sample_rate)
+        ResonatorSection::memory_len(sample_rate)
     }
 
     pub(crate) fn set_control_period(&mut self, samples: u32) {
@@ -134,6 +134,11 @@ impl Voice {
         self.patch = *patch;
     }
 
+    /// Sets the tempo in beats per minute, which a clock-synced LFO runs at.
+    pub(crate) fn set_tempo(&mut self, bpm: f32) {
+        self.modulator.set_tempo(&self.patch, bpm);
+    }
+
     pub(crate) const fn active_note(&self) -> Option<u8> {
         if self.gate { Some(self.note) } else { None }
     }
@@ -142,9 +147,10 @@ impl Voice {
         self.silent
     }
 
-    /// Strikes a note from the next sample, with the patch as it is now. A body that still
-    /// rings is taken along to the new pitch, as a string that is stopped at
-    /// another fret, or rings out if the patch has another one by now.
+    /// Strikes a note from the next sample, with the patch as it is now. A
+    /// resonator that still rings is taken along to the new pitch, as a string
+    /// that is stopped at another fret, or rings out if the patch has another one
+    /// by now.
     pub(crate) fn strike(&mut self, note: NoteStart) {
         let was_silent = self.silent;
         let ramp_samples = if was_silent {
@@ -163,18 +169,18 @@ impl Voice {
         self.modulator.strike(&self.patch, note.velocity);
         self.level_gain = self.modulator.level_gain();
         if was_silent {
-            self.body_level
-                .snap(self.patch.body.level * self.level_gain);
+            self.resonator_level
+                .snap(self.patch.resonator.level * self.level_gain);
         }
         // Engines that another change is about to replace still need settings.
         if !(self.exciter.plays(self.patch.exciter.engine)
-            && self.body.plays(self.patch.body.engine))
+            && self.resonator.plays(self.patch.resonator.engine))
         {
             self.apply_pending();
         }
         self.macros.snap(&self.patch);
         self.exciter.prepare_strike(self.patch.exciter.engine);
-        self.body.prepare_strike(self.patch.body.engine);
+        self.resonator.prepare_strike(self.patch.resonator.engine);
         self.schedule_apply(ramp_samples);
         self.exciter.trigger(note.velocity);
         let ExciterPatch {
@@ -185,7 +191,7 @@ impl Voice {
         } = self.patch.exciter;
         let contour_offset = self.modulator.offsets()[ModDestination::ExciterContour as usize];
         let contour = (contour + contour_offset).clamp(0.0, 1.0);
-        self.body
+        self.resonator
             .strike(note.velocity * level * filter_knock(engine, contour));
     }
 
@@ -233,6 +239,16 @@ impl Voice {
         self.silent = true;
     }
 
+    /// Lets one sample pass in which the voice is silent.
+    #[audio_rate]
+    pub(crate) fn rest(&mut self) {
+        if self.until_control == 0 {
+            self.until_control = self.control_period;
+            self.modulator.rest(&self.patch);
+        }
+        self.until_control -= 1;
+    }
+
     /// Renders one sample of a voice that is not silent. `memory` must be the
     /// same [`Self::memory_len`] samples on every call.
     #[audio_rate]
@@ -245,7 +261,7 @@ impl Voice {
             self.modulator.advance(&self.patch, self.velocity);
             self.level_gain = self.modulator.level_gain();
             self.exciter.request(self.patch.exciter.engine);
-            self.body.request(self.patch.body.engine);
+            self.resonator.request(self.patch.resonator.engine);
             self.schedule_apply(self.control_period);
         }
         self.until_control -= 1;
@@ -255,11 +271,14 @@ impl Voice {
             .exciter
             .next(ctx)
             .scaled(self.exciter_level.next_toward(self.patch.exciter.level));
-        let body = self.body.next(excitation, memory);
-        let sample = self.dc_blocker.process(Vectorised::splat(body)).lane(0);
+        let resonance = self.resonator.next(excitation, memory);
+        let sample = self
+            .dc_blocker
+            .process(Vectorised::splat(resonance))
+            .lane(0);
         self.detect_silence(sample);
-        let level = self.patch.body.level * self.level_gain;
-        soft_limit(sample) * self.body_level.next_toward(level)
+        let level = self.patch.resonator.level * self.level_gain;
+        soft_limit(sample) * self.resonator_level.next_toward(level)
     }
 
     /// Changes the note; the pitch follows at once or glides from where it is. A
@@ -287,9 +306,13 @@ impl Voice {
     fn wake(&mut self) {
         self.silent = false;
         self.quiet_samples = 0;
-        self.until_control = self.control_period;
+        // An LFO that runs on would lose what has passed of the period, and drift
+        // off the beat from note to note.
+        if !modulation::runs_on(&self.patch) {
+            self.until_control = self.control_period;
+        }
         self.exciter.reset();
-        self.body.reset_to(self.patch.body.engine);
+        self.resonator.reset_to(self.patch.resonator.engine);
         self.exciter_level.snap(self.patch.exciter.level);
         self.bend.snap(self.bend_target);
         self.modulator.wake(&self.patch);
@@ -330,10 +353,14 @@ impl Voice {
                 (semitones + pitch_offset).clamp(lowest.min(semitones), highest.max(semitones));
         }
         let frequency_hz = 440.0 * libm::exp2f(semitones / 12.0);
-        self.exciter
-            .set(&macros, frequency_hz, self.patch.body.engine, ramp_samples);
+        self.exciter.set(
+            &macros,
+            frequency_hz,
+            self.patch.resonator.engine,
+            ramp_samples,
+        );
         let exciter = self.patch.exciter.engine;
-        self.body
+        self.resonator
             .set(&macros, frequency_hz, !self.gate, exciter, ramp_samples);
     }
 

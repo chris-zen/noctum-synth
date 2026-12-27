@@ -1,4 +1,4 @@
-//! Modal body: a bank of decaying sine resonators, one per mode of the object.
+//! Modal resonator: a bank of decaying sine resonators, one per mode of the object.
 
 use synth_placement::{audio_rate, control_rate};
 
@@ -86,6 +86,11 @@ pub struct ModalSettings {
     pub gain_slope: f32,
     /// Where the object is struck, along its length from 0 to 1.
     pub strike_position: f32,
+    /// How much of a pickup at `pickup_position` is heard in place of the whole
+    /// object, from 0 to 1. As a new strike position, it is for what comes in
+    /// from then on: the modes that ring keep their levels.
+    pub pickup: f32,
+    pub pickup_position: f32,
     /// Time constant of the bursts that drive the modes. A longer one adds up
     /// for longer, which the bank makes up for.
     pub burst_seconds: f32,
@@ -131,6 +136,14 @@ impl ModalResonator {
         // Radians per sample between the modes of a string.
         let spacing = TAU * settings.frequency_hz / self.sample_rate;
         let (mut tonal_power, mut noise_power) = (0.0, 0.0);
+        let mut heard = [1.0; MODES];
+        if settings.pickup > 0.0 {
+            listen_at(
+                settings.pickup_position,
+                settings.pickup.min(1.0),
+                &mut heard,
+            );
+        }
 
         for (index, mode) in self.modes.iter_mut().enumerate() {
             let ratio = lower[index] * F32(upper[index] / lower[index]).powf(F32(blend)).as_f32();
@@ -153,7 +166,7 @@ impl ModalResonator {
                 .as_f32()
                 .abs();
             let gain = if is_audible {
-                (MIN_STRIKE + swing) / F32(ratio).powf(F32(settings.gain_slope)).0
+                heard[index] * (MIN_STRIKE + swing) / F32(ratio).powf(F32(settings.gain_slope)).0
             } else {
                 0.0
             };
@@ -275,6 +288,21 @@ struct InputGains {
     noise_held: f32,
 }
 
+/// How much of each mode a pickup at `position` hears, as far as it takes the
+/// `share` of the whole object. A mode moves there by the sine of a multiple of the
+/// same angle, which comes from the two before it: a sine per mode would be dear.
+#[inline(never)]
+#[control_rate]
+fn listen_at(position: f32, share: f32, heard: &mut [f32; MODES]) {
+    let (sin, cos) = F32(PI * position).accurate_sin_cos();
+    let (mut swing, cosine) = (sin.as_f32(), cos.as_f32());
+    let mut before = 0.0;
+    for level in heard {
+        *level = 1.0 + share * (MIN_STRIKE + swing.abs() - 1.0);
+        (swing, before) = (2.0 * cosine * swing - before, swing);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::dsp::resonator::testing::{SAMPLE_RATES, cents_off, strike};
@@ -289,6 +317,8 @@ mod tests {
         damping_slope: 0.6,
         gain_slope: 0.4,
         strike_position: 0.28,
+        pickup: 0.0,
+        pickup_position: 0.5,
         burst_seconds: 0.001,
     };
 
@@ -313,6 +343,51 @@ mod tests {
                         "{sample_rate} {frequency_hz} Hz object {object}: {cents} cents"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_pickup_in_the_middle_hardly_has_the_even_modes() {
+        let levels = |pickup| {
+            let mut modal = ModalResonator::new(48_000.0);
+            modal.set(&ModalSettings { pickup, ..SETTINGS }, 0);
+            [0, 1, 2, 3].map(|index| modal.modes[index].gains.noise_burst)
+        };
+        let ([one, two, three, four], alone) = (levels(1.0), levels(0.0));
+        assert!(two / one < 0.2 * alone[1] / alone[0]);
+        assert!(four / three < 0.2 * alone[3] / alone[2]);
+        assert!((three / one) / (alone[2] / alone[0]) > 0.99);
+    }
+
+    #[test]
+    fn a_pickup_hears_each_mode_as_far_as_it_moves_there() {
+        for pickup_position in [0.06, 0.21, 0.5] {
+            let levels = |pickup| {
+                let mut modal = ModalResonator::new(96_000.0);
+                let settings = ModalSettings {
+                    frequency_hz: 30.0,
+                    pickup,
+                    pickup_position,
+                    ..SETTINGS
+                };
+                modal.set(&settings, 0);
+                modal.modes.map(|mode| mode.gains.noise_burst)
+            };
+            let (with, alone) = (levels(1.0), levels(0.0));
+            let heard = |index: usize| {
+                let turn = PI * pickup_position * (index + 1) as f32;
+                MIN_STRIKE + libm::sinf(turn).abs()
+            };
+            // The make-up gain is the same for all.
+            let scale = with[0] / alone[0] / heard(0);
+            for index in 0..MODES {
+                let found = with[index] / alone[index] / scale;
+                assert!(
+                    (found - heard(index)).abs() < 0.002,
+                    "{pickup_position} {index}: {found}, not {}",
+                    heard(index)
+                );
             }
         }
     }

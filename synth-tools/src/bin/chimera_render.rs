@@ -1,7 +1,8 @@
 //! Renders demos of the Chimera instrument to WAV files.
 //!
-//! Without `--exciter`, `--body` or `--route` it writes the demo set; with any
-//! of them it writes one phrase with the macros and routes given. With
+//! Without `--exciter`, `--resonator`, `--route`, `--set` or `--sweep` it writes the
+//! demo set; with any of them it writes one phrase with the macros, routes and
+//! settings given. With
 //! `--factory` it writes a file for each factory patch, at the level it plays.
 
 use std::{error::Error, fs, path::PathBuf, time::Instant};
@@ -9,11 +10,12 @@ use std::{error::Error, fs, path::PathBuf, time::Instant};
 use clap::{Parser, ValueEnum};
 
 use synth_chimera::{
-    ArpMode, ArpPatch, BodyEngine, BodyPatch, CONTROL_PERIOD, ClockDivision, DelayPatch, DelaySync,
-    ExciterEngine, ExciterPatch, FACTORY_PATCHES, LfoPatch, LfoWaveform, MOD_SLOTS, ModDestination,
-    ModEnvelopePatch, ModSlot, ModSource, ParamId, Patch, ReverbPatch, SynthEngine,
-    delay_memory_len,
+    ArpMode, ArpPatch, CONTROL_PERIOD, ClockDivision, DelayPatch, DelaySync, ExciterEngine,
+    ExciterPatch, FACTORY_PATCHES, LfoPatch, LfoSyncDivision, LfoWaveform, MOD_SLOTS,
+    ModDestination, ModEnvelopePatch, ModSlot, ModSource, PARAMS, ParamId, Patch, ResonatorEngine,
+    ResonatorPatch, ReverbPatch, SynthEngine, delay_memory_len,
 };
+use synth_core::param::ParamKind;
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -30,18 +32,18 @@ const PHRASE: [(u8, f32, f32); 8] = [
 ];
 
 #[derive(Parser)]
-#[command(about = "Render demos of the Chimera exciter/body synth")]
+#[command(about = "Render demos of the Chimera exciter/resonator synth")]
 struct Args {
     /// Where the WAV files go.
     #[arg(long, default_value = "target/chimera")]
     out: PathBuf,
     /// Render the factory patches into `factory/` under `--out`.
-    #[arg(long, conflicts_with_all = ["exciter", "body", "route"])]
+    #[arg(long, conflicts_with_all = ["exciter", "resonator", "route", "set", "sweep"])]
     factory: bool,
     #[arg(long)]
     exciter: Option<Exciter>,
     #[arg(long)]
-    body: Option<Body>,
+    resonator: Option<Resonator>,
     #[arg(long, default_value_t = 0.7)]
     colour: f32,
     /// Defaults to 0 for a saw and 1 for the others.
@@ -59,6 +61,14 @@ struct Args {
     /// be repeated. Names are those of the panel without spaces.
     #[arg(long, value_parser = route)]
     route: Vec<ModSlot>,
+    /// Any parameter by its key, such as `saw_scrape=0.5` or `filter_mode=band`;
+    /// may be repeated. It goes over the options above.
+    #[arg(long, value_parser = setting)]
+    set: Vec<(ParamId, f32)>,
+    /// A parameter, by its key, that goes over its range while the phrase plays
+    /// twice.
+    #[arg(long, value_parser = parameter)]
+    sweep: Option<ParamId>,
     /// LFO rate from 0 to 1 (0.05 to 30 Hz).
     #[arg(long, default_value_t = 0.7)]
     lfo_rate: f32,
@@ -81,7 +91,7 @@ enum Exciter {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum Body {
+enum Resonator {
     Dry,
     String,
     Modal,
@@ -97,13 +107,17 @@ fn main() -> Result<(), Box<dyn Error>> {
     if args.factory {
         return render_factory(&args);
     }
-    if args.exciter.is_some() || args.body.is_some() || !args.route.is_empty() {
+    if args.exciter.is_some()
+        || args.resonator.is_some()
+        || args.sweep.is_some()
+        || !(args.route.is_empty() && args.set.is_empty())
+    {
         if args.route.len() > MOD_SLOTS {
             return Err(format!("at most {MOD_SLOTS} routes").into());
         }
         let mut modulation = [ModSlot::default(); MOD_SLOTS];
         modulation[..args.route.len()].copy_from_slice(&args.route);
-        let patch = Patch {
+        let mut patch = Patch {
             lfo: LfoPatch {
                 rate: args.lfo_rate,
                 ..LfoPatch::default()
@@ -124,25 +138,28 @@ fn main() -> Result<(), Box<dyn Error>> {
                     _ => 1.0,
                 }),
                 contour: args.contour,
-                level: 1.0,
+                ..ExciterPatch::default()
             },
-            body: BodyPatch {
-                engine: match args.body.unwrap_or(Body::String) {
-                    Body::Dry => BodyEngine::Dry,
-                    Body::String => BodyEngine::String,
-                    Body::Modal => BodyEngine::Modal,
-                    Body::Filter => BodyEngine::Filter,
-                    Body::Comb => BodyEngine::Comb,
-                    Body::Tube => BodyEngine::Tube,
+            resonator: ResonatorPatch {
+                engine: match args.resonator.unwrap_or(Resonator::String) {
+                    Resonator::Dry => ResonatorEngine::Dry,
+                    Resonator::String => ResonatorEngine::String,
+                    Resonator::Modal => ResonatorEngine::Modal,
+                    Resonator::Filter => ResonatorEngine::Filter,
+                    Resonator::Comb => ResonatorEngine::Comb,
+                    Resonator::Tube => ResonatorEngine::Tube,
                 },
                 structure: args.structure,
                 brightness: args.brightness,
                 damping: args.damping,
-                level: 1.0,
+                ..ResonatorPatch::default()
             },
             ..Patch::default()
         };
-        let sweep = None;
+        for &(id, value) in &args.set {
+            patch.set_param(id, value);
+        }
+        let sweep = args.sweep.map(Sweep::Param);
         return write(&args, "custom", &[(String::from("custom"), patch, sweep)]);
     }
 
@@ -172,6 +189,29 @@ const CHORD_SECONDS: f32 = 2.0;
 /// The longest that echoes and reverb are waited for after a section.
 const MOST_TAIL_SECONDS: f32 = 8.0;
 
+fn parameter(key: &str) -> Result<ParamId, String> {
+    PARAMS
+        .from_key(key)
+        .and_then(|spec| ParamId::from_index(spec.index))
+        .ok_or_else(|| format!("no parameter {key:?}"))
+}
+
+fn setting(text: &str) -> Result<(ParamId, f32), String> {
+    let (key, value) = text.split_once('=').ok_or("a setting is key=value")?;
+    let id = parameter(key)?;
+    let named = match id.spec().kind {
+        ParamKind::Choice { count, label } => {
+            (0..count).find(|choice| label(*choice).eq_ignore_ascii_case(value))
+        }
+        _ => None,
+    };
+    let value = match named {
+        Some(choice) => choice as f32,
+        None => value.parse().map_err(|_| format!("no value {value:?}"))?,
+    };
+    Ok((id, value))
+}
+
 fn route(text: &str) -> Result<ModSlot, String> {
     let plain = |name: &str| name.replace([' ', '_', '-'], "").to_lowercase();
     let mut parts = text.split(':');
@@ -199,26 +239,30 @@ fn route(text: &str) -> Result<ModSlot, String> {
 }
 
 fn demos() -> Vec<(&'static str, Vec<Section>)> {
-    use BodyEngine::{Comb, Dry, Filter, Modal, String as Str, Tube};
     use ExciterEngine::{Additive, Fm, Mallet, Noise, Saw, Wavetable};
+    use ResonatorEngine::{Comb, Dry, Filter, Modal, String as Str, Tube};
 
     let patch =
-        |exciter, body, [colour, shape, contour, structure, brightness, damping]: [f32; 6]| Patch {
-            exciter: ExciterPatch {
-                engine: exciter,
-                colour,
-                shape,
-                contour,
-                level: 1.0,
-            },
-            body: BodyPatch {
-                engine: body,
-                structure,
-                brightness,
-                damping,
-                level: 1.0,
-            },
-            ..Patch::default()
+        |exciter, resonator, [colour, shape, contour, structure, brightness, damping]: [f32; 6]| {
+            Patch {
+                exciter: ExciterPatch {
+                    engine: exciter,
+                    colour,
+                    shape,
+                    contour,
+                    level: 1.0,
+                    ..ExciterPatch::default()
+                },
+                resonator: ResonatorPatch {
+                    engine: resonator,
+                    structure,
+                    brightness,
+                    damping,
+                    level: 1.0,
+                    ..ResonatorPatch::default()
+                },
+                ..Patch::default()
+            }
         };
     let section = |label: &str, patch| (label.to_string(), patch, None);
     let sweep = |label: &str, patch, id| (label.to_string(), patch, Some(Sweep::Param(id)));
@@ -273,6 +317,15 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
     };
     let reverberated = |mut patch: Patch, mix, decay, tone| {
         patch.reverb = ReverbPatch { mix, decay, tone };
+        patch
+    };
+    // The routes, the LFO's wave and its length in steps. It runs on under the
+    // notes, so that a cycle may span several.
+    let synced = |patch: Patch, routes: &[(ModSource, ModDestination, f32)], wave, length| {
+        let mut patch = modulated(patch, routes, (wave, 0.7), (0.0, 0.6));
+        patch.lfo.key_sync = false;
+        patch.lfo.clock_sync = true;
+        patch.lfo.sync_division = length;
         patch
     };
     let pluck = patch(Noise, Str, [0.75, 1.0, 0.1, 0.0, 0.6, 0.3]);
@@ -363,12 +416,12 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 sweep(
                     "modal structure: string to plate",
                     patch(Noise, Modal, [0.7, 1.0, 0.1, 0.0, 0.7, 0.3]),
-                    ParamId::BodyStructure,
+                    ParamId::ResonatorStructure,
                 ),
                 sweep(
                     "string brightness",
                     patch(Noise, Str, [0.8, 1.0, 0.1, 0.0, 0.0, 0.3]),
-                    ParamId::BodyBrightness,
+                    ParamId::ResonatorBrightness,
                 ),
                 sweep(
                     "string contour: pluck to bow",
@@ -378,7 +431,7 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 sweep(
                     "string damping",
                     patch(Noise, Str, [0.7, 1.0, 0.1, 0.0, 0.6, 0.0]),
-                    ParamId::BodyDamping,
+                    ParamId::ResonatorDamping,
                 ),
             ],
         ),
@@ -533,17 +586,17 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 sweep(
                     "structure: second resonance over the harmonics",
                     patch(Saw, Filter, [0.8, 0.0, 0.9, 0.0, 0.9, 0.3]),
-                    ParamId::BodyStructure,
+                    ParamId::ResonatorStructure,
                 ),
                 sweep(
                     "brightness",
                     patch(Saw, Filter, [0.8, 0.0, 0.9, 0.5, 0.0, 0.5]),
-                    ParamId::BodyBrightness,
+                    ParamId::ResonatorBrightness,
                 ),
                 sweep(
                     "damping: from a whistle to a plain lowpass",
                     patch(Wavetable, Filter, [0.7, 0.3, 0.9, 0.4, 0.8, 0.0]),
-                    ParamId::BodyDamping,
+                    ParamId::ResonatorDamping,
                 ),
             ],
         ),
@@ -570,12 +623,12 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 sweep(
                     "structure: unison to octave",
                     patch(Noise, Comb, [0.7, 1.0, 0.15, 0.0, 0.7, 0.25]),
-                    ParamId::BodyStructure,
+                    ParamId::ResonatorStructure,
                 ),
                 sweep(
                     "damping",
                     patch(Fm, Comb, [0.5, 1.0, 0.2, 0.25, 0.7, 0.0]),
-                    ParamId::BodyDamping,
+                    ParamId::ResonatorDamping,
                 ),
             ],
         ),
@@ -606,19 +659,19 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 sweep(
                     "structure: widening to narrowing",
                     patch(Wavetable, Tube, [0.7, 1.0, 0.2, 0.0, 0.7, 0.3]),
-                    ParamId::BodyStructure,
+                    ParamId::ResonatorStructure,
                 ),
                 sweep(
                     "damping: from a tone to breath",
                     patch(Noise, Tube, [0.6, 1.0, 1.0, 0.0, 0.7, 0.0]),
-                    ParamId::BodyDamping,
+                    ParamId::ResonatorDamping,
                 ),
             ],
         ),
         ("13-modulation", {
             use ModDestination::{
-                BodyBrightness, BodyDamping, BodyStructure, ExciterColour, ExciterContour,
-                ExciterShape, Level, Pitch,
+                ExciterColour, ExciterContour, ExciterShape, Level, Pitch, ResonatorBrightness,
+                ResonatorDamping, ResonatorStructure,
             };
             use ModSource::{Aftertouch, Envelope, Lfo, ModWheel};
             let calm = (LfoWaveform::Triangle, 0.72);
@@ -658,7 +711,7 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                     "envelope swells the level",
                     modulated(
                         patch(Additive, Comb, [0.6, 1.0, 0.9, 0.25, 0.6, 0.3]),
-                        &[(Envelope, Level, 1.0), (Envelope, BodyBrightness, 0.3)],
+                        &[(Envelope, Level, 1.0), (Envelope, ResonatorBrightness, 0.3)],
                         calm,
                         (0.65, 0.6),
                     ),
@@ -667,7 +720,7 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                     "LFO turns a plate over",
                     modulated(
                         patch(Noise, Modal, [0.6, 0.7, 0.9, 0.7, 0.6, 0.3]),
-                        &[(Lfo, BodyStructure, 0.3)],
+                        &[(Lfo, ResonatorStructure, 0.3)],
                         (LfoWaveform::Triangle, 0.45),
                         times,
                     ),
@@ -676,7 +729,7 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                     "random colour and damping",
                     modulated(
                         patch(Wavetable, Str, [0.5, 0.3, 0.9, 0.0, 0.6, 0.4]),
-                        &[(Lfo, ExciterColour, 0.4), (Lfo, BodyDamping, 0.3)],
+                        &[(Lfo, ExciterColour, 0.4), (Lfo, ResonatorDamping, 0.3)],
                         (LfoWaveform::SampleAndHold, 0.82),
                         times,
                     ),
@@ -696,7 +749,7 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                         patch(Saw, Str, [0.2, 0.0, 0.2, 0.0, 0.2, 0.3]),
                         &[
                             (ModWheel, ExciterColour, 0.6),
-                            (ModWheel, BodyBrightness, 0.7),
+                            (ModWheel, ResonatorBrightness, 0.7),
                             (ModWheel, ExciterContour, 0.7),
                         ],
                         calm,
@@ -709,8 +762,8 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                     modulated(
                         patch(Noise, Tube, [0.3, 1.0, 1.0, 0.5, 0.4, 0.55]),
                         &[
-                            (Aftertouch, BodyDamping, -0.4),
-                            (Aftertouch, BodyBrightness, 0.4),
+                            (Aftertouch, ResonatorDamping, -0.4),
+                            (Aftertouch, ResonatorBrightness, 0.4),
                             (Aftertouch, ExciterColour, 0.3),
                         ],
                         calm,
@@ -796,6 +849,126 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 ),
             ]
         }),
+        ("16-lfo-sync", {
+            use ClockDivision::{Eighth, Sixteenth};
+            let chords = |label: &str, patch| played(label, patch, Some(Sweep::Chords));
+            let run = arpeggiated(
+                patch(Saw, Filter, [0.6, 0.0, 0.3, 0.2, 0.7, 0.4]),
+                ArpMode::Up,
+                2,
+                1,
+                Sixteenth,
+            );
+            let held = patch(Wavetable, Comb, [0.6, 0.6, 1.0, 0.25, 0.6, 0.5]);
+            vec![
+                chords(
+                    "sixteenths, a triangle over a bar on Structure",
+                    synced(
+                        run,
+                        &[(ModSource::Lfo, ModDestination::ResonatorStructure, 0.4)],
+                        LfoWaveform::Triangle,
+                        LfoSyncDivision::Steps16,
+                    ),
+                ),
+                chords(
+                    "the same with a new random value every step",
+                    synced(
+                        run,
+                        &[(ModSource::Lfo, ModDestination::ResonatorStructure, 0.4)],
+                        LfoWaveform::SampleAndHold,
+                        LfoSyncDivision::Step1,
+                    ),
+                ),
+                chords(
+                    "held notes gated in eighths, dotted delay",
+                    delayed(
+                        synced(
+                            arpeggiated(held, ArpMode::Assign, 1, 1, Eighth),
+                            &[(ModSource::Lfo, ModDestination::Level, 1.0)],
+                            LfoWaveform::Square,
+                            LfoSyncDivision::Step1,
+                        ),
+                        0.35,
+                        0.0,
+                        DelaySync::EighthDotted,
+                        0.4,
+                        0.5,
+                    ),
+                ),
+            ]
+        }),
+        ("17-engine-settings", {
+            let with = |mut patch: Patch, settings: &[(ParamId, f32)]| {
+                for &(id, value) in settings {
+                    patch.set_param(id, value);
+                }
+                patch
+            };
+            let bowed = patch(Saw, Str, [0.6, 0.0, 0.9, 0.0, 0.6, 0.3]);
+            let saw = patch(Saw, Filter, [0.8, 0.0, 0.9, 0.3, 0.8, 0.4]);
+            let blown = patch(Noise, Tube, [0.6, 1.0, 1.0, 0.0, 0.7, 0.3]);
+            let wave = patch(Wavetable, Dry, [0.6, 0.0, 0.9, 0.0, 0.0, 0.0]);
+            let additive = patch(Additive, Str, [0.7, 1.0, 0.9, 0.0, 0.7, 0.3]);
+            vec![
+                sweep("bow noise", bowed, ParamId::SawScrape),
+                sweep("saw width", saw, ParamId::SawWidth),
+                sweep(
+                    "noise density",
+                    patch(Noise, Modal, [0.7, 1.0, 0.9, 0.333, 0.6, 0.3]),
+                    ParamId::NoiseDensity,
+                ),
+                sweep("mallet weight", bell, ParamId::MalletWeight),
+                sweep(
+                    "FM fine",
+                    patch(Fm, Str, [0.5, 1.0, 0.9, 0.0, 0.7, 0.3]),
+                    ParamId::FmFine,
+                ),
+                sweep(
+                    "FM feedback",
+                    patch(Fm, Dry, [0.5, 1.0, 0.9, 0.0, 0.0, 0.0]),
+                    ParamId::FmFeedback,
+                ),
+                sweep(
+                    "wavetable bank Sweep, over Shape",
+                    with(wave, &[(ParamId::WavetableBank, 1.0)]),
+                    ParamId::ExciterShape,
+                ),
+                sweep(
+                    "wavetable bank Sparse, over Shape",
+                    with(wave, &[(ParamId::WavetableBank, 2.0)]),
+                    ParamId::ExciterShape,
+                ),
+                sweep(
+                    "wavetable detune",
+                    with(wave, &[(ParamId::ExciterShape, 1.0)]),
+                    ParamId::WavetableDetune,
+                ),
+                sweep("additive partials", additive, ParamId::AdditivePartials),
+                sweep("additive odd/even", additive, ParamId::AdditiveOddEven),
+                sweep("string strike", pluck, ParamId::StringStrike),
+                sweep("string pickup", pluck, ParamId::StringPickup),
+                sweep("modal strike", bell, ParamId::ModalStrike),
+                sweep("modal pickup", bell, ParamId::ModalPickup),
+                section("filter, low", saw),
+                section("filter, band", with(saw, &[(ParamId::FilterMode, 1.0)])),
+                section("filter, high", with(saw, &[(ParamId::FilterMode, 2.0)])),
+                sweep("filter drive", saw, ParamId::FilterDrive),
+                section(
+                    "comb, negative",
+                    with(
+                        patch(Noise, Comb, [0.75, 1.0, 0.1, 0.0, 0.6, 0.3]),
+                        &[(ParamId::CombPolarity, 1.0)],
+                    ),
+                ),
+                sweep(
+                    "comb tuning",
+                    patch(Saw, Comb, [0.7, 0.0, 0.2, 0.75, 0.7, 0.3]),
+                    ParamId::CombTuning,
+                ),
+                sweep("tube breath", blown, ParamId::TubeBreath),
+                sweep("tube reed", blown, ParamId::TubeReed),
+            ]
+        }),
     ]
 }
 
@@ -854,7 +1027,10 @@ fn render(args: &Args, samples: &mut Vec<f32>, patch: Patch, sweep: Option<Sweep
         while frames > 0 {
             let position = elapsed as f32 / total as f32;
             match sweep {
-                Some(Sweep::Param(id)) => engine.set_param(id, position),
+                Some(Sweep::Param(id)) => {
+                    let spec = id.spec();
+                    engine.set_param(id, spec.min + position * (spec.max - spec.min));
+                }
                 Some(Sweep::ModWheel) => engine.mod_wheel(position),
                 Some(Sweep::Aftertouch) => engine.pressure(position),
                 Some(Sweep::Chords) | None => {}
@@ -898,13 +1074,13 @@ fn render(args: &Args, samples: &mut Vec<f32>, patch: Patch, sweep: Option<Sweep
     }
 }
 
-/// Host time per sample of each body, to compare them with each other. It says
+/// Host time per sample of each resonator, to compare them with each other. It says
 /// nothing about cycles on the Daisy.
 fn report_cost() {
     const FRAMES: usize = 2_000_000;
-    for body in BodyEngine::ALL {
+    for resonator in ResonatorEngine::ALL {
         let mut patch = Patch::default();
-        patch.body.engine = body;
+        patch.resonator.engine = resonator;
         patch.exciter.contour = 1.0;
         let mut engine = engine(&patch);
         engine.note_on(48, 1.0);
@@ -913,7 +1089,7 @@ fn report_cost() {
         engine.process_interleaved(&mut samples, 1);
         let nanos = start.elapsed().as_nanos() as f64 / FRAMES as f64;
         std::hint::black_box(samples);
-        println!("host cost, noise into {body:?}: {nanos:.0} ns/sample");
+        println!("host cost, noise into {resonator:?}: {nanos:.0} ns/sample");
     }
 }
 

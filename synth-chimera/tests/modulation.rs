@@ -4,8 +4,8 @@
 mod common;
 
 use synth_chimera::{
-    BodyEngine, ExciterEngine, LfoWaveform, MOD_SLOT_PARAMS, ModDestination, ModSlot, ModSource,
-    ParamId, Patch,
+    ExciterEngine, LfoWaveform, MOD_SLOT_PARAMS, ModDestination, ModSlot, ModSource, ParamId,
+    Patch, ResonatorEngine,
 };
 use synth_core::{
     ControlMessage,
@@ -66,12 +66,18 @@ fn a_standing_source_does_what_the_knob_does() {
         (ModDestination::ExciterColour, ParamId::ExciterColour),
         (ModDestination::ExciterShape, ParamId::ExciterShape),
         (ModDestination::ExciterContour, ParamId::ExciterContour),
-        (ModDestination::BodyStructure, ParamId::BodyStructure),
-        (ModDestination::BodyBrightness, ParamId::BodyBrightness),
-        (ModDestination::BodyDamping, ParamId::BodyDamping),
-        (ModDestination::Level, ParamId::BodyLevel),
+        (
+            ModDestination::ResonatorStructure,
+            ParamId::ResonatorStructure,
+        ),
+        (
+            ModDestination::ResonatorBrightness,
+            ParamId::ResonatorBrightness,
+        ),
+        (ModDestination::ResonatorDamping, ParamId::ResonatorDamping),
+        (ModDestination::Level, ParamId::ResonatorLevel),
     ];
-    for (exciter, body) in combinations() {
+    for (exciter, resonator) in combinations() {
         for (index, (destination, id)) in knobs.into_iter().enumerate() {
             let source = STANDING[index % STANDING.len()];
             // The level can only go down from the top.
@@ -82,7 +88,7 @@ fn a_standing_source_does_what_the_knob_does() {
             };
             let mut base = base();
             base.exciter.engine = exciter;
-            base.body.engine = body;
+            base.resonator.engine = resonator;
             let mut turned = base;
             turned.set_param(id, base.param(id) + amount * knob_way(destination));
             let route = routed(&base, source, destination, amount);
@@ -99,7 +105,7 @@ fn a_standing_source_does_what_the_knob_does() {
                 .fold(0.0, f32::max);
             assert!(
                 difference <= 0.01 * peak(&by_knob),
-                "{exciter:?} {body:?} {source:?} to {destination:?}: {difference} of {}",
+                "{exciter:?} {resonator:?} {source:?} to {destination:?}: {difference} of {}",
                 peak(&by_knob)
             );
         }
@@ -129,7 +135,7 @@ fn every_source_takes_the_pitch_up_an_octave() {
 #[test]
 fn the_envelope_drops_the_pitch_and_the_lfo_swings_it() {
     // A sine by itself, whose rising zeros count its periods.
-    let mut sine = patch(ExciterEngine::Fm, BodyEngine::Dry);
+    let mut sine = patch(ExciterEngine::Fm, ResonatorEngine::Dry);
     sine.exciter.colour = 0.0;
     sine.exciter.contour = 1.0;
 
@@ -163,8 +169,8 @@ fn the_envelope_drops_the_pitch_and_the_lfo_swings_it() {
 /// So old patches sound the same, whatever the wheel does.
 #[test]
 fn without_a_route_the_wheel_and_pressure_change_nothing() {
-    for (exciter, body) in combinations() {
-        let patch = patch(exciter, body);
+    for (exciter, resonator) in combinations() {
+        let patch = patch(exciter, resonator);
         let play = |controllers: bool| {
             let mut engine = engine(SAMPLE_RATE, &patch);
             engine.note_on(45, 0.6);
@@ -175,7 +181,7 @@ fn without_a_route_the_wheel_and_pressure_change_nothing() {
             samples.extend(render(&mut engine, 0.2));
             samples
         };
-        assert_eq!(play(false), play(true), "{exciter:?} {body:?}");
+        assert_eq!(play(false), play(true), "{exciter:?} {resonator:?}");
     }
 }
 
@@ -188,27 +194,30 @@ fn moving_a_controller_or_a_route_does_not_click() {
         ExciterEngine::Fm,
         ExciterEngine::Additive,
     ];
-    for (exciter, body) in combinations().filter(|(exciter, _)| exciters.contains(exciter)) {
+    for (exciter, resonator) in combinations().filter(|(exciter, _)| exciters.contains(exciter)) {
         for destination in ModDestination::ALL {
             // Every mode sweeps to its new frequency, some by several octaves,
             // so the sound itself gets rough, as it does for the knob.
-            if body == BodyEngine::Modal && destination == ModDestination::BodyStructure {
+            if resonator == ResonatorEngine::Modal
+                && destination == ModDestination::ResonatorStructure
+            {
                 continue;
             }
             // So does the second resonance of the filter.
-            let sweeps = body == BodyEngine::Filter && destination == ModDestination::BodyStructure;
-            let mut patch = patch(exciter, body);
+            let sweeps = resonator == ResonatorEngine::Filter
+                && destination == ModDestination::ResonatorStructure;
+            let mut patch = patch(exciter, resonator);
             patch.exciter.colour = 0.0;
             patch.exciter.shape = 0.0;
             patch.exciter.contour = 1.0;
-            patch.body.level = 0.8;
+            patch.resonator.level = 0.8;
             let patch = routed(&patch, ModSource::ModWheel, destination, 0.0);
             let amount = MOD_SLOT_PARAMS[0][2];
             // Towards where there is room: these knobs stand at 0.
             let amount_to = match destination {
                 ModDestination::ExciterColour
                 | ModDestination::ExciterShape
-                | ModDestination::BodyStructure => 1.0,
+                | ModDestination::ResonatorStructure => 1.0,
                 ModDestination::Pitch => 0.4,
                 _ => -0.5,
             };
@@ -233,7 +242,7 @@ fn moving_a_controller_or_a_route_does_not_click() {
                 let start = samples.len() - 2;
                 change(&mut engine);
                 samples.extend(render(&mut engine, 0.05));
-                let name = || format!("{exciter:?} {body:?} {destination:?} step {step}");
+                let name = || format!("{exciter:?} {resonator:?} {destination:?} step {step}");
                 if sweeps {
                     assert_no_spike(&samples[start - 960..], SAMPLE_RATE, name);
                     continue;
@@ -264,9 +273,9 @@ fn moving_a_controller_or_a_route_does_not_click() {
 #[test]
 fn long_random_runs_with_every_destination_moving_do_not_blow_up() {
     let mut random = Random(5);
-    for (run, (exciter, body)) in combinations().enumerate() {
+    for (run, (exciter, resonator)) in combinations().enumerate() {
         let sample_rate = SAMPLE_RATES[run % SAMPLE_RATES.len()];
-        random_run(exciter, body, sample_rate, 250, &mut random);
+        random_run(exciter, resonator, sample_rate, 250, &mut random);
     }
 }
 
@@ -275,15 +284,15 @@ fn long_random_runs_with_every_destination_moving_do_not_blow_up() {
 #[test]
 fn the_pitch_of_the_outermost_notes_stays_within_the_delay_memory() {
     for sample_rate in SAMPLE_RATES {
-        for (exciter, body) in combinations() {
+        for (exciter, resonator) in combinations() {
             for (note, bend, amount) in [(0, -1.0, -1.0), (127, 1.0, 1.0), (0, 0.0, 1.0)] {
-                let base = patch(exciter, body);
+                let base = patch(exciter, resonator);
                 let patch = routed(&base, ModSource::Velocity, ModDestination::Pitch, amount);
                 let mut engine = engine(sample_rate, &patch);
                 engine.pitch_bend(bend);
                 engine.note_on(note, 1.0);
                 let samples = render(&mut engine, 0.3);
-                assert!(peak(&samples) <= 1.0, "{exciter:?} {body:?} {note}");
+                assert!(peak(&samples) <= 1.0, "{exciter:?} {resonator:?} {note}");
             }
         }
     }
@@ -357,7 +366,7 @@ fn messages_set_routes_by_number_and_bad_ones_are_ignored() {
     engine.handle_control(set(2, route(false, 4, 6, 1.0)));
     expected.modulation[0] = ModSlot {
         source: ModSource::Lfo,
-        destination: ModDestination::BodyStructure,
+        destination: ModDestination::ResonatorStructure,
         amount: -0.5,
     };
     expected.modulation[2].source = ModSource::Off;
@@ -389,14 +398,14 @@ fn the_wheel_and_pressure_messages_move_their_sources() {
 /// A saw into a string with every macro in the middle, with room for each to
 /// move both ways.
 fn base() -> Patch {
-    let mut patch = patch(ExciterEngine::Saw, BodyEngine::String);
+    let mut patch = patch(ExciterEngine::Saw, ResonatorEngine::String);
     patch.exciter.colour = 0.5;
     patch.exciter.shape = 0.5;
     patch.exciter.contour = 0.7;
-    patch.body.structure = 0.3;
-    patch.body.brightness = 0.5;
-    patch.body.damping = 0.4;
-    patch.body.level = 0.7;
+    patch.resonator.structure = 0.3;
+    patch.resonator.brightness = 0.5;
+    patch.resonator.damping = 0.4;
+    patch.resonator.level = 0.7;
     patch.envelope.sustain = 0.5;
     patch
 }
@@ -438,7 +447,7 @@ fn full_controllers(engine: &mut TestEngine) {
 /// How far the knob goes for one of the offset of `destination`.
 fn knob_way(destination: ModDestination) -> f32 {
     match destination {
-        // The level is a share of the Body Level, which is 0.7.
+        // The level is a share of the Resonator Level, which is 0.7.
         ModDestination::Level => 0.7,
         _ => 1.0,
     }
@@ -447,13 +456,13 @@ fn knob_way(destination: ModDestination) -> f32 {
 /// Notes, bends and controllers by chance, with a route to every destination.
 fn random_run(
     exciter: ExciterEngine,
-    body: BodyEngine,
+    resonator: ResonatorEngine,
     sample_rate: f32,
     steps: usize,
     random: &mut Random,
 ) {
-    let mut patch = patch(exciter, body);
-    patch.body.damping = 0.0;
+    let mut patch = patch(exciter, resonator);
+    patch.resonator.damping = 0.0;
     patch.play.damper = 0.0;
     for (slot, destination) in patch.modulation.iter_mut().zip(ModDestination::ALL) {
         *slot = ModSlot {
@@ -495,12 +504,15 @@ fn random_run(
         let loudest = peak(&samples);
         assert!(
             loudest <= 1.0,
-            "{exciter:?} {body:?} at {sample_rate} Hz, step {step}: {loudest}"
+            "{exciter:?} {resonator:?} at {sample_rate} Hz, step {step}: {loudest}"
         );
     }
     engine.handle_control(ControlMessage::AllNotesOff);
     engine.set_param(ParamId::PlayDamper, 1.0);
     // The envelope may hold the damping down, but not the damper.
     render(&mut engine, 3.0);
-    assert!(!engine.is_sounding(), "{exciter:?} {body:?} still sounds");
+    assert!(
+        !engine.is_sounding(),
+        "{exciter:?} {resonator:?} still sounds"
+    );
 }

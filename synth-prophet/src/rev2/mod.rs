@@ -65,6 +65,7 @@ pub use synth_core::{
     control::{ControlMessage, LayerIndex, LayerTarget, TransportCommand},
     dsp::effects::ReverbAlgorithm,
     param::{ParamIndex, ParamKind, ParamSpec, ParamTable, ParamUnit},
+    tempo::LfoSyncDivision,
     voice::VoiceRegion,
 };
 
@@ -87,7 +88,7 @@ pub use param_id::{
 pub use param_spec::{PARAM_COUNT, PARAMS};
 pub use patch::{
     AmplifierParams, AuxEnvelopeParams, ChordMemory, DedicatedModSlot, DedicatedModSource,
-    FilterParams, GlideMode, LFO_COUNT, LayerPatch, LfoParams, LfoSyncDivision,
+    FilterParams, GlideMode, LFO_COUNT, LayerPatch, LfoParams, LfoSyncRaw,
     MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, ModMatrix, ModMatrixSlot, ModRoute, ModSource,
     OscillatorPatch, PanModMode, PatchName, UNISON_DETUNE_MAX_CENTS, UnisonMode,
 };

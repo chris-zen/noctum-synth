@@ -266,7 +266,7 @@ mod tests {
         assert!(!programs.contains(Program::User(9)));
 
         let mut patch = FACTORY_PATCHES[1].patch;
-        patch.body.damping = 0.123;
+        patch.resonator.damping = 0.123;
         assert!(programs.ask_for_save(|| true));
         programs.save(9, &patch, Program::Factory(1));
         assert_eq!(programs.unfinished_saves(), 1);

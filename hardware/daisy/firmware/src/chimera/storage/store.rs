@@ -706,7 +706,7 @@ mod tests {
     fn numbered(number: u32) -> NamedPatch {
         let mut patch = Patch::DEFAULT;
         patch.clock.bpm = 30.0 + number as f32 / 16.0;
-        patch.body.damping = (number % 7) as f32 / 7.0;
+        patch.resonator.damping = (number % 7) as f32 / 7.0;
         named(&std::format!("Patch {number}"), patch)
     }
 

@@ -289,7 +289,8 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         }
     }
 
-    /// Beats per minute that the arpeggiator and a synced delay run at.
+    /// Beats per minute that the arpeggiator, a synced LFO and a synced delay run
+    /// at.
     pub fn tempo_bpm(&self) -> f32 {
         self.tempo_bpm
     }
@@ -511,6 +512,9 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         if tempo != self.tempo_bpm {
             self.tempo_bpm = tempo;
             self.arp.set_tempo_bpm(tempo);
+            for block in self.pool.blocks_mut() {
+                block.set_tempo(tempo);
+            }
         }
         self.send_effects();
     }

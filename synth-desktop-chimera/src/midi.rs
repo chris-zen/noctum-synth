@@ -14,9 +14,26 @@ use synth_desktop_core::midi::InputContext;
 
 use crate::engine::EngineControl;
 
-/// The controller of each knob, by the knob's parameter key.
+/// The controller of each knob, by the knob's parameter key. The settings that only
+/// one engine has get one when they learn it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "BTreeMap<String, u8>")]
 pub struct CcMap(BTreeMap<String, u8>);
+
+/// Reads a config from before the resonator had its name: it was the body.
+impl From<BTreeMap<String, u8>> for CcMap {
+    fn from(map: BTreeMap<String, u8>) -> Self {
+        let renamed = |key: String| match key.strip_prefix("body_") {
+            Some(knob) => format!("resonator_{knob}"),
+            None => key,
+        };
+        Self(
+            map.into_iter()
+                .map(|(key, cc)| (renamed(key), cc))
+                .collect(),
+        )
+    }
+}
 
 impl Default for CcMap {
     fn default() -> Self {
@@ -36,7 +53,7 @@ impl CcMap {
     }
 
     fn knob(&self, controller: u8) -> Option<ParamId> {
-        KNOBS
+        ParamId::ALL
             .into_iter()
             .find(|id| self.controller(*id) == Some(controller))
     }
@@ -170,8 +187,11 @@ fn ui_update(message: &ControlMessage) -> Option<UiUpdate> {
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::midi::{
-        ALL_NOTES_OFF, ALL_SOUND_OFF, LEGATO_PEDAL, MOD_WHEEL, RESET_CONTROLLERS, SUSTAIN_PEDAL,
+    use synth_chimera::{
+        FilterMode, Patch,
+        midi::{
+            ALL_NOTES_OFF, ALL_SOUND_OFF, LEGATO_PEDAL, MOD_WHEEL, RESET_CONTROLLERS, SUSTAIN_PEDAL,
+        },
     };
     use synth_core::{
         control::LayerTarget,
@@ -234,17 +254,51 @@ mod tests {
     #[test]
     fn a_learnt_controller_moves_to_the_knob() {
         let (midi, mut audio) = state();
-        midi.learn(Some(ParamId::BodyDamping));
+        midi.learn(Some(ParamId::ResonatorDamping));
         midi.handle(&[0xb0, SUSTAIN_PEDAL, 127]);
-        assert_eq!(midi.learning(), Some(ParamId::BodyDamping));
+        assert_eq!(midi.learning(), Some(ParamId::ResonatorDamping));
 
         midi.handle(&[0xb0, 70, 0]);
 
         assert_eq!(midi.learning(), None);
-        assert_eq!(midi.map().controller(ParamId::BodyDamping), Some(70));
+        assert_eq!(midi.map().controller(ParamId::ResonatorDamping), Some(70));
         assert_eq!(midi.map().controller(ParamId::ExciterColour), None);
         assert!(midi.take_updates().contains(&UiUpdate::Learnt));
         assert_eq!(sent(&mut audio).len(), 2);
+    }
+
+    /// A setting of an engine learns a controller as a knob does, over its range.
+    #[test]
+    fn a_setting_of_an_engine_learns_a_controller() {
+        let (midi, mut audio) = state();
+        midi.learn(Some(ParamId::TubeReed));
+        midi.handle(&[0xb0, 90, 0]);
+        midi.handle(&[0xb0, 90, 127]);
+        let updates = midi.take_updates();
+        for value in [-1.0, 1.0] {
+            assert!(updates.contains(&UiUpdate::Param(ParamId::TubeReed, value)));
+        }
+        assert_eq!(sent(&mut audio).len(), 2);
+        let saved = serde_json::to_string(&midi.map()).unwrap();
+        let map: CcMap = serde_json::from_str(&saved).unwrap();
+        assert_eq!(map.controller(ParamId::TubeReed), Some(90));
+
+        // A choice goes through its list.
+        midi.learn(Some(ParamId::FilterMode));
+        let mut patch = Patch::default();
+        for (value, mode) in [
+            (0, FilterMode::Low),
+            (64, FilterMode::Band),
+            (127, FilterMode::High),
+        ] {
+            midi.handle(&[0xb0, 91, value]);
+            let [ControlMessage::SetParam { param, value, .. }] = sent(&mut audio)[..] else {
+                panic!("no parameter");
+            };
+            assert_eq!(param, ParamId::FilterMode.into());
+            patch.set_param(ParamId::FilterMode, value);
+            assert_eq!(patch.resonator.models.filter.mode, mode);
+        }
     }
 
     #[test]
@@ -277,6 +331,16 @@ mod tests {
     }
 
     #[test]
+    fn a_saved_map_that_calls_the_resonator_body_keeps_its_controllers() {
+        let old = r#"{"body_damping": 21, "body_level": 22, "exciter_shape": 23}"#;
+        let map: CcMap = serde_json::from_str(old).unwrap();
+        assert_eq!(map.controller(ParamId::ResonatorDamping), Some(21));
+        assert_eq!(map.controller(ParamId::ResonatorLevel), Some(22));
+        assert_eq!(map.controller(ParamId::ExciterShape), Some(23));
+        assert!(!serde_json::to_string(&map).unwrap().contains("body"));
+    }
+
+    #[test]
     fn a_reset_lets_go_of_the_wheels_the_pressure_and_the_pedal() {
         let (midi, mut audio) = state();
         midi.handle(&[0xb0, RESET_CONTROLLERS, 0]);
@@ -294,7 +358,7 @@ mod tests {
     #[test]
     fn the_wheel_and_both_aftertouches_reach_the_engine() {
         let (midi, mut audio) = state();
-        midi.learn(Some(ParamId::BodyDamping));
+        midi.learn(Some(ParamId::ResonatorDamping));
         midi.handle(&[0xb0, MOD_WHEEL, 127]);
         midi.handle(&[0xd3, 127]);
         midi.handle(&[0xa0, 60, 0]);
@@ -310,7 +374,7 @@ mod tests {
                 ControlMessage::Pressure { value: 0.0 },
             ]
         );
-        assert_eq!(midi.learning(), Some(ParamId::BodyDamping));
+        assert_eq!(midi.learning(), Some(ParamId::ResonatorDamping));
     }
 
     #[test]

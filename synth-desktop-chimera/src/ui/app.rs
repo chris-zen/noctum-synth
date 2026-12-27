@@ -37,7 +37,8 @@ use crate::{
     patches::Patches,
     ui::{
         browser::{Live, PatchBrowser},
-        mcp_settings, panel,
+        mcp_settings,
+        panel::{self, Clock},
         settings::{self, Devices},
     },
 };
@@ -168,19 +169,33 @@ impl App {
     }
 
     /// Drops a clock mode the app does not offer, and a clock source that is
-    /// not one of the inputs.
+    /// not one of the inputs, for the patch's tempo.
     fn normalize_clock(&mut self) {
-        if self.config.clock_mode.receives_clock() {
-            self.config.clock_mode = MidiClockMode::Slave;
-        } else {
-            self.config.clock_mode = MidiClockMode::Off;
-        }
         let inputs = &self.midi_inputs;
-        self.config.clock_source = self
-            .config
-            .clock_source
-            .take()
-            .filter(|source| inputs.iter().any(|entry| entry.port == *source));
+        let source = self.clock_source().map(ToOwned::to_owned);
+        self.config.clock_source =
+            source.filter(|source| inputs.iter().any(|entry| entry.port == *source));
+        self.config.clock_mode = clock_mode(self.config.clock_source.as_deref());
+    }
+
+    /// The input whose MIDI clock is followed; `None` for the patch's tempo.
+    fn clock_source(&self) -> Option<&str> {
+        let source = self.config.clock_source.as_deref();
+        source.filter(|_| self.config.clock_mode.receives_clock())
+    }
+
+    fn follow_clock(&mut self, source: Option<String>) {
+        self.config.clock_mode = clock_mode(source.as_deref());
+        self.config.clock_source = source;
+        self.sync_midi();
+        self.restart_clock();
+    }
+
+    /// The engine starts over, so that the tempo of the old source goes.
+    fn restart_clock(&self) {
+        let control = &self.bridge.control;
+        control.set_midi_clock_mode(MidiClockMode::Off);
+        control.set_midi_clock_mode(self.config.clock_mode);
     }
 
     fn sync_midi(&mut self) {
@@ -363,21 +378,14 @@ impl App {
         });
         if changed {
             self.config.midi_inputs = Some(self.midi_inputs.clone());
+            let mode = self.config.clock_mode;
             self.normalize_clock();
             self.sync_midi();
+            if mode != self.config.clock_mode {
+                self.restart_clock();
+            }
             // What an input that was just dropped held would hang.
             self.bridge.control.let_go();
-        }
-        let mode = self.config.clock_mode;
-        let mut source = self.config.clock_source.clone();
-        let mut chosen = mode;
-        if settings::clock_settings(ui, &mut chosen, &mut source, &self.midi_inputs) {
-            self.config.clock_mode = chosen;
-            self.config.clock_source = source;
-            self.sync_midi();
-            // The engine starts over, so that the tempo of the old source goes.
-            self.bridge.control.set_midi_clock_mode(MidiClockMode::Off);
-            self.bridge.control.set_midi_clock_mode(chosen);
         }
     }
 }
@@ -470,13 +478,25 @@ impl eframe::App for App {
                         self.save();
                     }
                     ui.separator();
-                    let clock = self
-                        .config
-                        .clock_mode
-                        .receives_clock()
-                        .then(|| self.bridge.tempo_bpm());
-                    if panel::show(ui, &mut self.patch, &self.bridge.control, &self.midi, clock) {
+                    let source = self.clock_source().map(ToOwned::to_owned);
+                    let mut clock = Clock {
+                        followed_bpm: source.is_some().then(|| self.bridge.tempo_bpm()),
+                        source: source.clone(),
+                        inputs: &self.midi_inputs,
+                    };
+                    let opened = panel::show(
+                        ui,
+                        &mut self.patch,
+                        &self.bridge.control,
+                        &self.midi,
+                        &mut clock,
+                    );
+                    let chosen = clock.source;
+                    if opened {
                         make_room(ui.ctx());
+                    }
+                    if chosen != source {
+                        self.follow_clock(chosen);
                     }
                 });
         });
@@ -493,6 +513,15 @@ fn send_sound(control: &EngineControl, patch: &Patch, volume: f32, clock_mode: M
     }
     control.set_master_volume(volume);
     control.set_midi_clock_mode(clock_mode);
+}
+
+/// Follows `source` if there is one.
+fn clock_mode(source: Option<&str>) -> MidiClockMode {
+    if source.is_some() {
+        MidiClockMode::Slave
+    } else {
+        MidiClockMode::Off
+    }
 }
 
 fn make_room(ctx: &egui::Context) {

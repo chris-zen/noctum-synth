@@ -33,7 +33,7 @@ use synth_core::{
     math::F32,
     profiling::{RenderContext, RenderStage},
     sequencer::{MAX_ROWS, RowValues},
-    tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
+    tempo::{ClockDivision, DEFAULT_TEMPO_BPM, LfoSyncDivision},
     voice::{
         BLOCK_REGISTERS, IdleAdvance, NoteGlide, NoteStart, PoolBlock, RenderBlock, UnisonLanes,
         VOICES_PER_BLOCK, VoiceLanes, VoiceSum, VoicesArrayOf, VoicesVecF32,
@@ -44,10 +44,7 @@ use synth_core::{
 use crate::rev2::{
     AmpParam, AuxEnvParam, EffectModulation, EnvId, EnvParam, GlideMode, LayerParam, LfoParam,
     ModSource, ParamId, VoiceParam,
-    patch::{
-        LFO_COUNT, LayerPatch, LfoSyncDivision, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination,
-        PanModMode,
-    },
+    patch::{LFO_COUNT, LayerPatch, MOD_MATRIX_FREE_SLOT_COUNT, ModDestination, PanModMode},
 };
 use aux_env::AuxEnv;
 use envelopes::VoiceEnvelopes;

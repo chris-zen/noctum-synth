@@ -1,11 +1,11 @@
 use synth_core::{
     dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ},
-    tempo::ClockDivision,
+    tempo::{ClockDivision, LfoSyncDivision},
     voice::block_layout::{BLOCK_REGISTERS, VoicesVecF32},
 };
 use synth_placement::audio_rate;
 
-use crate::rev2::patch::{LFO_COUNT, LfoParams, LfoSyncDivision, ModDestination};
+use crate::rev2::patch::{LFO_COUNT, LfoParams, ModDestination};
 
 pub struct Lfo {
     engine: synth_core::dsp::lfo::Lfo<BLOCK_REGISTERS>,

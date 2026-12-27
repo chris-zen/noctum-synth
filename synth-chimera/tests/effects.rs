@@ -3,7 +3,7 @@
 mod common;
 
 use synth_chimera::{
-    BodyEngine, DelaySync, ExciterEngine, ParamId, Patch, SynthEngine, delay_memory_len,
+    DelaySync, ExciterEngine, ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
     delay_time_seconds,
 };
 use synth_core::ControlMessage;
@@ -17,7 +17,7 @@ const SAMPLE_RATE: f32 = 48_000.0;
 
 /// A short blow with nothing to ring.
 fn click() -> Patch {
-    let mut patch = patch(ExciterEngine::Mallet, BodyEngine::Dry);
+    let mut patch = patch(ExciterEngine::Mallet, ResonatorEngine::Dry);
     patch.envelope.release = 0.0;
     patch
 }
@@ -59,8 +59,8 @@ fn onsets(samples: &[f32]) -> Vec<f32> {
 /// With both mixes at 0 the other settings of the effects change nothing.
 #[test]
 fn effects_that_are_off_leave_the_sound_as_it_was() {
-    for (exciter, body) in combinations() {
-        let dry = patch(exciter, body);
+    for (exciter, resonator) in combinations() {
+        let dry = patch(exciter, resonator);
         let mut set = dry;
         set.delay.time = 0.1;
         set.delay.feedback = 1.0;
@@ -69,7 +69,7 @@ fn effects_that_are_off_leave_the_sound_as_it_was() {
         set.reverb.tone = 1.0;
         set.clock.bpm = 200.0;
         let play = |patch| play(&mut engine(SAMPLE_RATE, patch), 0.3);
-        assert_eq!(play(&dry), play(&set), "{exciter:?} {body:?}");
+        assert_eq!(play(&dry), play(&set), "{exciter:?} {resonator:?}");
     }
 }
 
@@ -196,7 +196,7 @@ fn the_reverb_is_stereo_and_mono_takes_the_mean() {
 
 #[test]
 fn turning_the_mixes_down_does_not_click() {
-    let mut patch = patch(ExciterEngine::Saw, BodyEngine::String);
+    let mut patch = patch(ExciterEngine::Saw, ResonatorEngine::String);
     patch.delay.mix = 1.0;
     patch.delay.time = 0.3;
     patch.reverb.mix = 1.0;
@@ -216,12 +216,12 @@ fn turning_the_mixes_down_does_not_click() {
 fn the_loudest_effects_stay_within_range() {
     let mut random = Random(5);
     for sample_rate in SAMPLE_RATES {
-        for (exciter, body) in combinations() {
+        for (exciter, resonator) in combinations() {
             let memory = vec![f32::NAN; delay_memory_len(sample_rate)];
             let mut engine = SynthEngine::new(sample_rate, memory).unwrap();
-            let mut patch = patch(exciter, body);
-            patch.body.damping = 0.0;
-            patch.body.level = 1.0;
+            let mut patch = patch(exciter, resonator);
+            patch.resonator.damping = 0.0;
+            patch.resonator.level = 1.0;
             patch.exciter.level = 1.0;
             patch.delay.mix = 1.0;
             patch.delay.feedback = 1.0;
@@ -243,7 +243,7 @@ fn the_loudest_effects_stay_within_range() {
             }
             assert!(
                 loudest > 0.05 && loudest <= 1.0,
-                "{exciter:?} {body:?} {sample_rate}: {loudest}"
+                "{exciter:?} {resonator:?} {sample_rate}: {loudest}"
             );
         }
     }
@@ -252,8 +252,8 @@ fn the_loudest_effects_stay_within_range() {
 /// A voice alone is not touched by the rounding off that the effects bring.
 #[test]
 fn a_little_reverb_adds_little() {
-    for (exciter, body) in combinations() {
-        let dry = patch(exciter, body);
+    for (exciter, resonator) in combinations() {
+        let dry = patch(exciter, resonator);
         let mut wet = dry;
         wet.reverb.mix = 0.01;
         let play = |patch| play(&mut engine(SAMPLE_RATE, patch), 0.3);
@@ -261,7 +261,7 @@ fn a_little_reverb_adds_little() {
         let added: Vec<f32> = dry.iter().zip(&wet).map(|(a, b)| a - b).collect();
         assert!(
             level(&added) < level(&dry) - 30.0,
-            "{exciter:?} {body:?}: {} beside {}",
+            "{exciter:?} {resonator:?}: {} beside {}",
             level(&added),
             level(&dry)
         );
@@ -270,7 +270,7 @@ fn a_little_reverb_adds_little() {
 
 #[test]
 fn all_sound_off_cuts_the_voice_and_the_tails() {
-    let mut patch = patch(ExciterEngine::Saw, BodyEngine::Modal);
+    let mut patch = patch(ExciterEngine::Saw, ResonatorEngine::Modal);
     patch.delay.mix = 1.0;
     patch.delay.time = 1.0;
     patch.delay.feedback = 1.0;

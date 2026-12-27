@@ -2,16 +2,19 @@
 //! resonates it, and both can be swapped.
 //!
 //! ```text
-//! [ Exciter ] -> [ Body ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
+//! [ Exciter ] -> [ Resonator ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
 //! ```
 //!
 //! "Chimera" is a working name. Each of the two modules has an engine selector,
-//! three macros from 0 to 1 and a level. An LFO, an envelope, velocity, the mod
-//! wheel and aftertouch move the macros, the pitch and the level through
-//! [`MOD_SLOTS`] routes. An arpeggiator plays the held keys, at its own tempo or
-//! MIDI clock's, and a delay and a reverb are off until a patch turns them up.
-//! [`PARAMS`] lists it all. What a macro does in hertz and
-//! seconds is decided here (`macros`); the engines themselves are in
+//! three macros from 0 to 1 and a level; each engine has one or two settings of
+//! its own besides ([`ExciterModels`], [`ResonatorModels`]). An LFO, an
+//! envelope, velocity, the mod wheel and aftertouch move the macros, the pitch
+//! and the level through [`MOD_SLOTS`] routes. An arpeggiator plays the held
+//! keys. It runs at one tempo with the LFO and the delay where these are synced:
+//! the patch's or MIDI clock's. The delay and a reverb are off until a patch
+//! turns them up.
+//! [`PARAMS`] lists it all. What a macro does in hertz and seconds is decided
+//! here (`macros`); the engines themselves are in
 //! [`synth_core::dsp::exciter`] and [`synth_core::dsp::resonator`].
 //!
 //! # Quick start
@@ -36,6 +39,7 @@ mod factory;
 mod global_param;
 mod macros;
 pub mod midi;
+mod models;
 mod param;
 mod patch;
 mod record;
@@ -45,18 +49,32 @@ pub use engine::{CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, 
 pub use factory::{FACTORY_PATCHES, FactoryPatch};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use macros::{
-    delay_feedback, delay_time_seconds, delay_tone_hz, envelope_seconds, lfo_rate_hz,
-    pitch_mod_semitones, reverb_decay_seconds, reverb_tone_hz,
+    comb_tuning_semitones, delay_feedback, delay_time_seconds, delay_tone_hz, envelope_seconds,
+    fm_fine_semitones, lfo_rate_hz, pitch_mod_semitones, reverb_decay_seconds, reverb_tone_hz,
+    wavetable_detune_cents,
+};
+pub use models::{
+    AdditiveModel, CombModel, CombPolarity, ExciterModels, FilterMode, FilterModel, FmModel,
+    MalletModel, NoiseModel, PositionModel, ResonatorModels, SawModel, TubeModel, WavetableBank,
+    WavetableModel,
 };
 pub use param::{MOD_SLOT_PARAMS, PARAMS, ParamId};
 pub use patch::{
-    ArpPatch, BodyEngine, BodyPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine,
-    ExciterPatch, LfoPatch, MOD_SLOTS, ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch,
-    PlayPatch, ReverbPatch, lfo_wave_name,
+    ArpPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine, ExciterPatch, LfoPatch, MOD_SLOTS,
+    ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayPatch, ResonatorEngine,
+    ResonatorPatch, ReverbPatch, lfo_wave_name,
 };
 #[cfg(feature = "serde")]
 pub use patch::{PATCH_SCHEMA_VERSION, PatchFile};
 pub use record::{
     NamedPatch, PATCH_NAME_CAPACITY, PatchName, RECORD_LEN, RECORD_VERSION, RecordError,
 };
-pub use synth_core::{arp::ArpMode, dsp::lfo::LfoWaveform, tempo::ClockDivision};
+pub use synth_core::{
+    arp::ArpMode,
+    dsp::lfo::LfoWaveform,
+    tempo::{ClockDivision, LfoSyncDivision},
+};
+
+/// Just below MIDI note 0 with the pitch wheel all the way down. Every
+/// delay-based resonator has memory for this period.
+const LOWEST_HZ: f32 = 7.2;

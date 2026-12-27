@@ -25,7 +25,7 @@ pub struct ChimeraConfig {
     /// The MIDI inputs chosen; `None` until the choice is first changed, which
     /// listens to every port there is.
     pub midi_inputs: Option<Vec<MidiInputEntry>>,
-    /// Whether the tempo comes from MIDI clock: off or slave.
+    /// Whether the tempo comes from MIDI clock: off or slave, by `clock_source`.
     pub clock_mode: MidiClockMode,
     /// The input port whose clock is followed.
     pub clock_source: Option<String>,

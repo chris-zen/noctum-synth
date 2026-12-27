@@ -4,11 +4,15 @@ use synth_core::{
     arp::ArpMode,
     dsp::lfo::LfoWaveform,
     param::{ParamIndex, ParamKind, ParamSpec, ParamTable, ParamUnit},
-    tempo::ClockDivision,
+    tempo::{ClockDivision, LfoSyncDivision},
 };
 
-use crate::patch::{
-    BodyEngine, DelaySync, ExciterEngine, MOD_SLOTS, ModDestination, ModSource, lfo_wave_name,
+use crate::{
+    models::{CombPolarity, FilterMode, WavetableBank},
+    patch::{
+        DelaySync, ExciterEngine, MOD_SLOTS, ModDestination, ModSource, ResonatorEngine,
+        lfo_wave_name,
+    },
 };
 
 /// A parameter that a [`Patch`](crate::Patch) stores.
@@ -19,17 +23,17 @@ pub enum ParamId {
     ExciterShape,
     ExciterContour,
     ExciterLevel,
-    BodyEngine,
-    BodyStructure,
-    BodyBrightness,
-    BodyDamping,
-    BodyLevel,
+    ResonatorEngine,
+    ResonatorStructure,
+    ResonatorBrightness,
+    ResonatorDamping,
+    ResonatorLevel,
     PlayGlide,
     PlayLegato,
     PlayDamper,
     LfoRate,
     LfoWave,
-    LfoSync,
+    LfoRetrigger,
     EnvelopeAttack,
     EnvelopeDecay,
     EnvelopeSustain,
@@ -74,6 +78,28 @@ pub enum ParamId {
     Mod8Source,
     Mod8Destination,
     Mod8Amount,
+    LfoClockSync,
+    LfoSyncDivision,
+    SawScrape,
+    SawWidth,
+    NoiseDensity,
+    MalletWeight,
+    FmFine,
+    FmFeedback,
+    WavetableBank,
+    WavetableDetune,
+    AdditivePartials,
+    AdditiveOddEven,
+    StringStrike,
+    StringPickup,
+    ModalStrike,
+    ModalPickup,
+    FilterMode,
+    FilterDrive,
+    CombPolarity,
+    CombTuning,
+    TubeBreath,
+    TubeReed,
 }
 
 /// The source, destination and amount of each route of the matrix.
@@ -89,23 +115,23 @@ pub const MOD_SLOT_PARAMS: [[ParamId; 3]; MOD_SLOTS] = {
 
 impl ParamId {
     /// Every parameter in index order.
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 82] = [
         Self::ExciterEngine,
         Self::ExciterColour,
         Self::ExciterShape,
         Self::ExciterContour,
         Self::ExciterLevel,
-        Self::BodyEngine,
-        Self::BodyStructure,
-        Self::BodyBrightness,
-        Self::BodyDamping,
-        Self::BodyLevel,
+        Self::ResonatorEngine,
+        Self::ResonatorStructure,
+        Self::ResonatorBrightness,
+        Self::ResonatorDamping,
+        Self::ResonatorLevel,
         Self::PlayGlide,
         Self::PlayLegato,
         Self::PlayDamper,
         Self::LfoRate,
         Self::LfoWave,
-        Self::LfoSync,
+        Self::LfoRetrigger,
         Self::EnvelopeAttack,
         Self::EnvelopeDecay,
         Self::EnvelopeSustain,
@@ -150,13 +176,35 @@ impl ParamId {
         Self::Mod8Source,
         Self::Mod8Destination,
         Self::Mod8Amount,
+        Self::LfoClockSync,
+        Self::LfoSyncDivision,
+        Self::SawScrape,
+        Self::SawWidth,
+        Self::NoiseDensity,
+        Self::MalletWeight,
+        Self::FmFine,
+        Self::FmFeedback,
+        Self::WavetableBank,
+        Self::WavetableDetune,
+        Self::AdditivePartials,
+        Self::AdditiveOddEven,
+        Self::StringStrike,
+        Self::StringPickup,
+        Self::ModalStrike,
+        Self::ModalPickup,
+        Self::FilterMode,
+        Self::FilterDrive,
+        Self::CombPolarity,
+        Self::CombTuning,
+        Self::TubeBreath,
+        Self::TubeReed,
     ];
 
     /// The route of the matrix that the parameter is of, from 0, and which of
     /// its three it is.
     pub(crate) fn mod_slot(self) -> Option<(usize, usize)> {
         let index = (self as usize).checked_sub(Self::Mod1Source as usize)?;
-        Some((index / 3, index % 3))
+        (index < 3 * MOD_SLOTS).then_some((index / 3, index % 3))
     }
 
     pub const fn index(self) -> ParamIndex {
@@ -182,7 +230,10 @@ impl From<ParamId> for ParamIndex {
 /// Every [`ParamId`], described for hosts.
 pub static PARAMS: ParamTable = ParamTable::new(&SPECS);
 
-static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
+static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots(FIRST_SPECS, LAST_SPECS);
+
+/// The parameters before the routes of the matrix.
+const FIRST_SPECS: [ParamSpec; ParamId::Mod1Source as usize] = [
     choice(
         ParamId::ExciterEngine,
         "exciter_engine",
@@ -190,7 +241,7 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
         EXCITER,
         ExciterEngine::ALL.len(),
         |index| ExciterEngine::ALL[index].name(),
-        "The engine that sets the body in motion.",
+        "The engine that sets the resonator in motion.",
     ),
     amount(
         ParamId::ExciterColour,
@@ -218,44 +269,44 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
         "exciter_level",
         "Exciter Level",
         EXCITER,
-        "How hard the exciter drives the body; a string driven hard compresses.",
+        "How hard the exciter drives the resonator; a string driven hard compresses.",
     ),
     choice(
-        ParamId::BodyEngine,
-        "body_engine",
-        "Body",
-        BODY,
-        BodyEngine::ALL.len(),
-        |index| BodyEngine::ALL[index].name(),
+        ParamId::ResonatorEngine,
+        "resonator_engine",
+        "Resonator",
+        RESONATOR,
+        ResonatorEngine::ALL.len(),
+        |index| ResonatorEngine::ALL[index].name(),
         "The engine that resonates; Dry passes the exciter through.",
     ),
     amount(
-        ParamId::BodyStructure,
-        "body_structure",
+        ParamId::ResonatorStructure,
+        "resonator_structure",
         "Structure",
-        BODY,
+        RESONATOR,
         "String: from flexible to stiff. Modal: from string through bar and drum skin to plate. Filter: takes the second resonance from the octave up over the harmonics. Comb: takes the second comb from unison over a slow beat, a minor third and a fifth to the octave. Tube: from a bore that widens over a straight one, with odd partials only, to one that narrows and is hollow; between those the partials are not harmonic. With all but the filter and the tube, the saw, FM, wavetable and additive exciters also scrape more, to reach partials that are not harmonic.",
     ),
     amount(
-        ParamId::BodyBrightness,
-        "body_brightness",
+        ParamId::ResonatorBrightness,
+        "resonator_brightness",
         "Brightness",
-        BODY,
+        RESONATOR,
         "How strongly and how long the high partials ring. Filter: how much of the second resonance is heard and for how long, and how gentle its slope is.",
     ),
     amount(
-        ParamId::BodyDamping,
-        "body_damping",
+        ParamId::ResonatorDamping,
+        "resonator_damping",
         "Damping",
-        BODY,
+        RESONATOR,
         "From a ring of 12 seconds to a muted one. Filter: also takes the second resonance from a whistle to a plain lowpass. Tube: with a long noise, from a steady blown tone to mere breath.",
     ),
     amount(
-        ParamId::BodyLevel,
-        "body_level",
-        "Body Level",
-        BODY,
-        "Level of the body in the output.",
+        ParamId::ResonatorLevel,
+        "resonator_level",
+        "Resonator Level",
+        RESONATOR,
+        "Level of the resonator in the output.",
     ),
     amount(
         ParamId::PlayGlide,
@@ -279,14 +330,14 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
         "play_damper",
         "Damper",
         PLAY,
-        "How soon a released key ends the note: 0 lets the body ring on, 1 chokes it.",
+        "How soon a released key ends the note: 0 lets the resonator ring on, 1 chokes it.",
     ),
     amount(
         ParamId::LfoRate,
         "lfo_rate",
         "LFO Rate",
         LFO,
-        "Speed of the LFO, from 0.05 to 30 Hz by equal ratios; 0.7 is 4.4 Hz.",
+        "Speed of the LFO, from 0.05 to 30 Hz by equal ratios; 0.7 is 4.4 Hz. Used when lfo_clock_sync is off.",
     ),
     choice(
         ParamId::LfoWave,
@@ -300,8 +351,8 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
     ParamSpec {
         kind: ParamKind::Toggle,
         ..amount(
-            ParamId::LfoSync,
-            "lfo_sync",
+            ParamId::LfoRetrigger,
+            "lfo_retrigger",
             "LFO Retrigger",
             LFO,
             "On: every strike starts the LFO anew. Off: it runs on from note to note.",
@@ -340,7 +391,7 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
         "arp_enabled",
         "Arpeggiator",
         ARPEGGIATOR,
-        "Plays the held keys one after another, a step of clock_divide at bpm each.",
+        "Plays the held keys one after another, each for a step of clock_divide at bpm.",
     ),
     choice(
         ParamId::ArpMode,
@@ -392,17 +443,17 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
             "bpm",
             "BPM",
             CLOCK,
-            "Tempo of the arpeggiator and of a synced delay. While the instrument follows MIDI clock, that sets the tempo.",
+            "Tempo of the arpeggiator, a synced LFO and a synced delay. While the instrument follows MIDI clock, that sets the tempo.",
         )
     },
     choice(
         ParamId::ClockDivide,
         "clock_divide",
-        "Arp Division",
+        "Division",
         CLOCK,
         ClockDivision::ALL.len(),
         |index| ClockDivision::from_index(index).name(),
-        "Step length of the arpeggiator relative to the beat.",
+        "Length of a clock step relative to the beat: a step of the arpeggiator, and what the length of a synced LFO counts in.",
     ),
     amount(
         ParamId::DelayMix,
@@ -462,11 +513,177 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = with_slots([
         REVERB,
         "Lowpass in the tail, from 1 to 12 kHz by equal ratios.",
     ),
-]);
+];
+
+/// Those after them, which came later.
+const LAST_SPECS: [ParamSpec; ParamId::ALL.len() - ParamId::LfoClockSync as usize] = [
+    toggle(
+        ParamId::LfoClockSync,
+        "lfo_clock_sync",
+        "LFO Clock Sync",
+        LFO,
+        "On: a cycle of the LFO lasts lfo_sync_division, at the tempo of bpm or MIDI clock, in place of lfo_rate.",
+    ),
+    choice(
+        ParamId::LfoSyncDivision,
+        "lfo_sync_division",
+        "LFO Length",
+        LFO,
+        LfoSyncDivision::ALL.len(),
+        |index| LfoSyncDivision::from_index(index).name(),
+        "Length of a cycle of the LFO in steps of clock_divide when lfo_clock_sync is on. With steps of an eighth, 8 Steps is a bar and 2 Steps a quarter note.",
+    ),
+    amount(
+        ParamId::SawScrape,
+        "saw_scrape",
+        "Saw Scrape",
+        EXCITER,
+        "Saw exciter only. Noise of the bow on the wave: 0 is what the resonator asks for (none for most), 1 the most. The scrape reaches partials of a stiff or metallic resonator that a harmonic wave passes by.",
+    ),
+    amount(
+        ParamId::SawWidth,
+        "saw_width",
+        "Saw Width",
+        EXCITER,
+        "Saw exciter only. 0 is the plain wave; up to 0.25 it turns into a square (hollow, odd partials), and from there the pulse narrows to a nasal one. A triangle (exciter_shape) becomes a trapezoid.",
+    ),
+    amount(
+        ParamId::NoiseDensity,
+        "noise_density",
+        "Noise Density",
+        EXCITER,
+        "Noise exciter only. 1 is as dense as exciter_shape asks for; lower thins the grains out, to single drops and crackle at 0. A strike always has one grain, so no pluck is silent.",
+    ),
+    bipolar(
+        ParamId::MalletWeight,
+        "mallet_weight",
+        "Mallet Weight",
+        EXCITER,
+        "Mallet exciter only. Above 0 a heavier mallet: a longer, duller and stronger blow, with slower bounces and a slower roll. Below 0 a light one: short, bright and quick.",
+    ),
+    bipolar(
+        ParamId::FmFine,
+        "fm_fine",
+        "FM Fine",
+        EXCITER,
+        "FM exciter only. Detunes the modulator by the cube of this in semitones, up to one either way: 0.35 is 4 cents, a slow beat; 1 is clangorous.",
+    ),
+    amount(
+        ParamId::FmFeedback,
+        "fm_feedback",
+        "FM Feedback",
+        EXCITER,
+        "FM exciter only. How far the modulator modulates itself: from a sine towards a saw, which fills the spectrum up. Heard as far as exciter_colour, the index, is up; high notes get less.",
+    ),
+    choice(
+        ParamId::WavetableBank,
+        "wavetable_bank",
+        "Wavetable Bank",
+        EXCITER,
+        WavetableBank::ALL.len(),
+        |index| WavetableBank::ALL[index].name(),
+        "Wavetable exciter only. The row of waves that exciter_shape goes through. Mixed: glass, vowels, pulse, organ, sine, square, saw. Sweep: a resonance that climbs over the harmonics, as a filter sweep. Sparse: wide gaps between the partials, from powers of four to every third one; hollow and metallic but in tune.",
+    ),
+    amount(
+        ParamId::WavetableDetune,
+        "wavetable_detune",
+        "Wavetable Detune",
+        EXCITER,
+        "Wavetable exciter only. A second copy of the wave, 30 cents times the square of this apart, one as far below the note as the other is above. 0 is one copy, 0.4 a gentle chorus, 1 a wide beat, which a resonator with a long ring answers less.",
+    ),
+    amount(
+        ParamId::AdditivePartials,
+        "additive_partials",
+        "Additive Partials",
+        EXCITER,
+        "Additive exciter only. How many partials there are: from the first alone at 0 to all 28 at 1, more slowly at the low end.",
+    ),
+    bipolar(
+        ParamId::AdditiveOddEven,
+        "additive_odd_even",
+        "Additive Odd/Even",
+        EXCITER,
+        "Additive exciter only. Balance of the partials: -1 leaves the odd ones (hollow, as a clarinet), 0 all, 1 the even ones beside the first (an octave brighter).",
+    ),
+    bipolar(
+        ParamId::StringStrike,
+        "string_strike",
+        "String Strike",
+        RESONATOR,
+        "String resonator only. Where the string is struck or bowed: 0 is the place that goes with exciter_colour, 1 the very end (thin, bright), -1 the middle (hollow, no even partials).",
+    ),
+    amount(
+        ParamId::StringPickup,
+        "string_pickup",
+        "String Pickup",
+        RESONATOR,
+        "String resonator only. Where the string is heard: 0 is the bridge, with every partial. Up to 0.25 a pickup near the end takes its place, thin and nasal; from there it moves to the middle, round and hollow, at 1.",
+    ),
+    bipolar(
+        ParamId::ModalStrike,
+        "modal_strike",
+        "Modal Strike",
+        RESONATOR,
+        "Modal resonator only. Where the object is struck, as string_strike.",
+    ),
+    amount(
+        ParamId::ModalPickup,
+        "modal_pickup",
+        "Modal Pickup",
+        RESONATOR,
+        "Modal resonator only. Where the object is heard, as string_pickup. A change is for what comes in from then on: modes that ring keep their levels.",
+    ),
+    choice(
+        ParamId::FilterMode,
+        "filter_mode",
+        "Filter Mode",
+        RESONATOR,
+        FilterMode::ALL.len(),
+        |index| FilterMode::ALL[index].name(),
+        "Filter resonator only. What passes beside the resonances: Low what is below them, Band what is around them, High what is above.",
+    ),
+    amount(
+        ParamId::FilterDrive,
+        "filter_drive",
+        "Filter Drive",
+        RESONATOR,
+        "Filter resonator only. Saturation of what comes out of the filters: warm at 0.3, distorted and louder in the tail at 1. The tuning stays; high notes get less.",
+    ),
+    choice(
+        ParamId::CombPolarity,
+        "comb_polarity",
+        "Comb Polarity",
+        RESONATOR,
+        CombPolarity::ALL.len(),
+        |index| CombPolarity::ALL[index].name(),
+        "Comb resonator only. Positive: every partial. Negative: odd partials only, at the same pitch; hollow.",
+    ),
+    bipolar(
+        ParamId::CombTuning,
+        "comb_tuning",
+        "Comb Tuning",
+        RESONATOR,
+        "Comb resonator only. Moves the second comb from the interval of resonator_structure by 12 semitones times the cube of this: 0.44 is a semitone up, 0.84 a fifth, 1 an octave.",
+    ),
+    bipolar(
+        ParamId::TubeBreath,
+        "tube_breath",
+        "Tube Breath",
+        RESONATOR,
+        "Tube resonator only. Air that is heard beside the tone: -1 hardly any, 0 the usual, 1 a lot. With the noise exciter it is that of a long noise (exciter_contour above 0.5); with a wave it is a hiss on it. The mallet has none.",
+    ),
+    bipolar(
+        ParamId::TubeReed,
+        "tube_reed",
+        "Tube Reed",
+        RESONATOR,
+        "Tube resonator only. Stiffness of the reed: -1 soft, speaks with little breath, reedy and loud; 1 stiff, needs more breath and is pure, almost a sine. Heard with a long noise (exciter_contour above 0.5), which is what blows the reed.",
+    ),
+];
 
 const SOURCE_DESCRIPTION: &str = "What moves the destination of this route; Off turns the route off. LFO, the modulation Envelope, the key's Velocity, the Mod Wheel (CC 1) or Aftertouch.";
-const DESTINATION_DESCRIPTION: &str = "What this route moves: a macro of the exciter (Colour, Shape, Contour) or the body (Structure, Brightness, Damping), the Pitch or the Level.";
-const AMOUNT_DESCRIPTION: &str = "How far, from -1 to 1. To a macro: the share of its range that a full source adds. To the pitch: 24 semitones times the cube, so 0.35 is about a semitone and 0.2 a gentle vibrato. To the level: a depth below Body Level; above 0 the source opens it from 1 minus the amount up to full, below 0 the source turns it down.";
+const DESTINATION_DESCRIPTION: &str = "What this route moves: a macro of the exciter (Colour, Shape, Contour) or the resonator (Structure, Brightness, Damping), the Pitch or the Level.";
+const AMOUNT_DESCRIPTION: &str = "How far, from -1 to 1. To a macro: the share of its range that a full source adds. To the pitch: 24 semitones times the cube, so 0.35 is about a semitone and 0.2 a gentle vibrato. To the level: a depth below Resonator Level; above 0 the source opens it from 1 minus the amount up to full, below 0 the source turns it down.";
 
 const SLOT_KEYS: [[&str; 3]; MOD_SLOTS] = [
     ["mod1_source", "mod1_destination", "mod1_amount"],
@@ -490,11 +707,12 @@ const SLOT_LABELS: [[&str; 3]; MOD_SLOTS] = [
     ["Mod 8 Source", "Mod 8 Destination", "Mod 8 Amount"],
 ];
 
-/// `first`, followed by the three parameters of each route of the matrix.
-const fn with_slots<const FIRST: usize>(
+/// `first`, the three parameters of each route of the matrix, and `last`.
+const fn with_slots<const FIRST: usize, const LAST: usize>(
     first: [ParamSpec; FIRST],
+    last: [ParamSpec; LAST],
 ) -> [ParamSpec; ParamId::ALL.len()] {
-    assert!(FIRST + 3 * MOD_SLOTS == ParamId::ALL.len());
+    assert!(FIRST + 3 * MOD_SLOTS + LAST == ParamId::ALL.len());
     let mut specs = [first[0]; ParamId::ALL.len()];
     let mut index = 0;
     while index < FIRST {
@@ -530,11 +748,16 @@ const fn with_slots<const FIRST: usize>(
         };
         slot += 1;
     }
+    let mut index = 0;
+    while index < LAST {
+        specs[FIRST + 3 * MOD_SLOTS + index] = last[index];
+        index += 1;
+    }
     specs
 }
 
 const EXCITER: &str = "exciter";
-const BODY: &str = "body";
+const RESONATOR: &str = "resonator";
 const PLAY: &str = "play";
 const LFO: &str = "lfo";
 const ENVELOPE: &str = "envelope";
@@ -584,6 +807,21 @@ const fn amount(
         max: 1.0,
         description,
         hidden: false,
+    }
+}
+
+/// From -1 to 1, with 0 in the middle.
+const fn bipolar(
+    id: ParamId,
+    key: &'static str,
+    label: &'static str,
+    group: &'static str,
+    description: &'static str,
+) -> ParamSpec {
+    ParamSpec {
+        kind: ParamKind::Continuous(ParamUnit::Bipolar),
+        min: -1.0,
+        ..amount(id, key, label, group, description)
     }
 }
 

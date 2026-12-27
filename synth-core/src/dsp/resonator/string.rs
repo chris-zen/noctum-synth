@@ -49,6 +49,11 @@ pub struct WaveguideStringSettings {
     /// Where the string is plucked or bowed, along its length from 0 to 0.5. The
     /// partials that do not move there are missing.
     pub strike_position: f32,
+    /// How much of a pickup is heard in place of the bridge, from 0 to 1. The
+    /// bridge has every partial; a pickup lacks those that do not move at it.
+    pub pickup: f32,
+    /// Where the pickup is, as `strike_position`.
+    pub pickup_position: f32,
 }
 
 pub struct WaveguideString {
@@ -63,6 +68,7 @@ pub struct WaveguideString {
     echo_delay: LinearRamp,
     old_echo_delay: f32,
     echo_level: LinearRamp,
+    pickup: Pickup,
     lowpass: f32,
     lowpass_coefficient: LinearRamp,
     stiffness: LinearRamp,
@@ -86,6 +92,7 @@ impl WaveguideString {
             echo_delay: LinearRamp::new(MIN_DELAY_SAMPLES),
             old_echo_delay: MIN_DELAY_SAMPLES,
             echo_level: LinearRamp::new(1.0),
+            pickup: Pickup::new(),
             lowpass: 0.0,
             lowpass_coefficient: LinearRamp::new(1.0),
             stiffness: LinearRamp::new(0.0),
@@ -151,6 +158,10 @@ impl WaveguideString {
         let note_level = 2.0 * F32(0.5 * echo_delay * angle).sin().as_f32();
         let echo_level = 1.0 / F32(core::f32::consts::SQRT_2 * note_level).sqrt().as_f32();
         self.echo_level.set_target(echo_level, ramp_samples);
+        let has_pickup = settings.pickup > 0.0 || self.pickup.is_heard();
+        if has_pickup {
+            self.pickup.set(settings, period, angle, ramp_samples);
+        }
 
         let current = self.delay.value();
         if ramp_samples == 0 {
@@ -163,6 +174,7 @@ impl WaveguideString {
             self.delay.set_target(delay, 0);
             self.old_echo_delay = self.echo_delay.value();
             self.echo_delay.set_target(echo_delay, 0);
+            self.pickup.jump();
         } else {
             self.delay.set_target(delay, ramp_samples);
             self.echo_delay.set_target(echo_delay, ramp_samples);
@@ -201,7 +213,14 @@ impl WaveguideString {
             return soft_limit(input);
         };
         let mut wave = line.read_hermite(self.delay.next());
-        let mut echo = line.read(self.echo_delay.next());
+        let echo_delay = self.echo_delay.next();
+        let mut echo = line.read(echo_delay);
+        let missing = if self.pickup.is_heard() {
+            let old = (self.old_share, self.old_echo_delay);
+            self.pickup.missing(&line, echo_delay, old)
+        } else {
+            0.0
+        };
         if self.old_share > 0.0 {
             echo += self.old_share * (line.read(self.old_echo_delay) - echo);
             let old = line.read_hermite(self.old_delay);
@@ -221,7 +240,99 @@ impl WaveguideString {
         line.write(sample);
         // Heard at the strike instead of struck there, which is the same: the
         // string is linear until it is driven hard.
-        self.echo_level.next() * (sample - echo)
+        let bridge = self.echo_level.next() * (sample - echo);
+        if self.pickup.is_heard() {
+            self.pickup.heard(bridge, self.echo_level.value() * missing)
+        } else {
+            bridge
+        }
+    }
+}
+
+/// What is heard at a place along the string: the wave at the bridge less the one
+/// that has been to the place and back, which comes later.
+struct Pickup {
+    share: LinearRamp,
+    level: LinearRamp,
+    delay: LinearRamp,
+    /// The delay before a change of length.
+    old_delay: f32,
+}
+
+impl Pickup {
+    fn new() -> Self {
+        Self {
+            share: LinearRamp::new(0.0),
+            level: LinearRamp::new(1.0),
+            delay: LinearRamp::new(MIN_DELAY_SAMPLES),
+            old_delay: MIN_DELAY_SAMPLES,
+        }
+    }
+
+    #[inline(always)]
+    fn is_heard(&self) -> bool {
+        self.share.value() > 0.0 || self.share.is_moving()
+    }
+
+    #[inline(never)]
+    #[control_rate]
+    fn set(
+        &mut self,
+        settings: &WaveguideStringSettings,
+        period: f32,
+        angle: f32,
+        ramp_samples: u32,
+    ) {
+        let position = settings.pickup_position.clamp(0.0, 0.5);
+        let delay = (position * period).max(MIN_DELAY_SAMPLES);
+        let share = settings.pickup.clamp(0.0, 1.0);
+        // As with the strike: between the level of the note and that of all
+        // partials together.
+        let half = F32(0.5 * delay * angle).sin().as_f32();
+        let left = 1.0 - share;
+        let note = left * left + 4.0 * share * half * half;
+        let all = 1.0 + share * share;
+        let level = 1.0
+            / F32(F32((note * all).max(1e-4)).sqrt().as_f32())
+                .sqrt()
+                .as_f32();
+        // It sets out from where it is to be.
+        let delay_samples = if self.is_heard() { ramp_samples } else { 0 };
+        self.delay.set_target(delay, delay_samples);
+        self.share.set_target(share, ramp_samples);
+        self.level.set_target(level, ramp_samples);
+    }
+
+    /// The string changes its length at once.
+    fn jump(&mut self) {
+        if self.is_heard() {
+            self.old_delay = self.delay.value();
+        }
+    }
+
+    /// What the place takes away, before its level: the wave that comes from there,
+    /// less its own echo of the strike. `old` is the share of the length before and
+    /// the delay of that echo then.
+    #[inline(never)]
+    #[audio_rate]
+    fn missing(
+        &mut self,
+        line: &DelayLine<'_>,
+        echo_delay: f32,
+        (old_share, old_echo_delay): (f32, f32),
+    ) -> f32 {
+        let between =
+            |delay: f32, echo_delay: f32| line.read(delay) - line.read(delay + echo_delay);
+        let mut missing = between(self.delay.next(), echo_delay);
+        if old_share > 0.0 {
+            missing += old_share * (between(self.old_delay, old_echo_delay) - missing);
+        }
+        missing
+    }
+
+    #[inline(always)]
+    fn heard(&mut self, bridge: f32, missing: f32) -> f32 {
+        self.level.next() * (bridge - self.share.next() * missing)
     }
 }
 
@@ -363,6 +474,46 @@ mod tests {
             driven_ring_seconds: 5.0,
             burst_seconds: 0.001,
             strike_position: 0.25,
+            pickup: 0.0,
+            pickup_position: 0.25,
+        }
+    }
+
+    /// The partials that do not move at the pickup are gone; the note stays, about
+    /// as loud and in tune.
+    #[test]
+    fn a_pickup_lacks_the_partials_that_do_not_move_there() {
+        let play = |frequency_hz, pickup, pickup_position| {
+            let mut string = WaveguideString::new(48_000.0);
+            let settings = WaveguideStringSettings {
+                strike_position: 0.13,
+                pickup,
+                pickup_position,
+                ..settings(frequency_hz)
+            };
+            string.set(&settings, 0);
+            let mut memory = vec![0.0; WaveguideString::memory_len(48_000.0, LOWEST_HZ)];
+            strike(48_000.0, |input| string.next(input, &mut memory))
+        };
+        let level = |samples: &[f32], hertz: f32| {
+            let step = f64::from(TAU * hertz / 48_000.0);
+            let (mut real, mut imaginary) = (0.0, 0.0);
+            for (index, sample) in samples[..24_000].iter().enumerate() {
+                real += f64::from(*sample) * libm::cos(step * index as f64);
+                imaginary += f64::from(*sample) * libm::sin(step * index as f64);
+            }
+            libm::hypot(real, imaginary)
+        };
+        let bridge = play(110.0, 0.0, 0.25);
+        for (position, missing, present) in [(0.5, 2.0, 3.0), (0.25, 4.0, 3.0)] {
+            let heard = play(110.0, 1.0, position);
+            let over = |n: f32| level(&heard, 110.0 * n) / level(&bridge, 110.0 * n);
+            assert!(over(missing) < 0.1 * over(present), "{position}");
+            assert!((0.6..1.7).contains(&over(1.0)), "{position}: {}", over(1.0));
+        }
+        for frequency_hz in [41.2, 440.0, 4_186.0] {
+            let cents = cents_off(&play(frequency_hz, 1.0, 0.1), frequency_hz, 48_000.0);
+            assert!(cents.abs() <= 3.0, "{frequency_hz} Hz: {cents} cents");
         }
     }
 }

@@ -6,13 +6,14 @@ swapped. `#![no_std]`.
 *Layer: instruments. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ```text
-[ Exciter ] -> [ Body ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
+[ Exciter ] -> [ Resonator ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
 ```
 
 An LFO, an envelope, velocity, the mod wheel and aftertouch [modulate](#modulation)
 the macros, the pitch and the level. An
-[arpeggiator](#arpeggiator-and-midi-clock) plays the held keys, and the
-[delay and reverb](#effects) are off until a patch turns them up.
+[arpeggiator](#arpeggiator) plays the held keys. It shares one [clock](#clock)
+with the LFO and the delay, and the [delay and reverb](#effects) are off until a
+patch turns them up.
 
 [`synth-desktop-chimera`](../synth-desktop-chimera) is its desktop app, and
 [`chimera-micro`](../hardware/daisy/firmware/README.md#chimera) its firmware for
@@ -25,9 +26,10 @@ the Daisy.
 | [`param.rs`](src/param.rs), [`global_param.rs`](src/global_param.rs) | `ParamId` and `PARAMS`, the parameters of a patch; `GlobalParam` and `GLOBAL_PARAMS`, those of the instrument |
 | [`midi.rs`](src/midi.rs) | What MIDI messages mean to it, for every host: [the table](../synth-desktop-chimera/README.md#midi) |
 | [`patch.rs`](src/patch.rs) | `Patch`, and `PatchFile`, its versioned file form (feature `serde`) |
+| [`models.rs`](src/models.rs) | The [settings](#settings-of-each-engine) that only one engine has, and which engine has which |
 | [`factory.rs`](src/factory.rs) | `FACTORY_PATCHES`, the [sounds that come with it](#factory-patches) |
 | [`macros.rs`](src/macros.rs) | What the 0 to 1 of a knob means in hertz and seconds, and its smoothing |
-| [`voice/`](src/voice) | The scalar voice: exciter and body sections, engine changes, modulation, silence detection |
+| [`voice/`](src/voice) | The scalar voice: exciter and resonator sections, engine changes, modulation, silence detection |
 | [`effects.rs`](src/effects.rs) | The delay and the reverb after the voice, their memory and their tails |
 
 The engines are in `synth_core::dsp::exciter` (saw, noise, mallet, FM,
@@ -46,7 +48,7 @@ one goes at the end of the list.
 | Noise | Lowpass, then treble boost | Dust to white noise | Burst to breath |
 | Mallet | Hardness: a blow from most of a period to 0.12 ms | Rough head that crackles to smooth | One blow, more and more bounces, then from halfway a roll while the key is held |
 | FM | Modulation index 0 to 8, and the lowpass | Ratio 1.41, 3.5, 3, 2, 1 | Burst to held tone |
-| Wavetable | Lowpass, then treble boost | Through eight waves: glass, "ee", "ah", narrow pulse, organ, near sine, square, saw | Burst to held tone |
+| Wavetable | Lowpass, then treble boost | Through eight waves: glass, "ee", "ah", narrow pulse, organ, near sine, square, saw (or another bank) | Burst to held tone |
 | Additive | The same response, partial by partial | Stretched partials (a bell's) to harmonic ones | Burst to held tone |
 
 The **mallet** is a mass on a Hertzian contact of exponent 5/2 with the loss of
@@ -63,10 +65,10 @@ at every rate, against 0 dB without the limit (`synth-core`'s
 than the index, whose partials rise and fall as it grows.
 
 The **wavetable** reads our own spectra, which `synth-core`'s build script turns
-into tables: eight waves, each in nine mip levels of half the harmonics of the
+into tables: three [banks](#settings-of-each-engine) of eight waves, each in nine mip levels of half the harmonics of the
 one before, from 256. The level that plays has nothing above half the sample
 rate, and a new level fades in over a control period. All partials start at
-phase 0, so a table holds half a period: 29 kB of 16-bit samples in all, read as
+phase 0, so a table holds half a period: 29 kB of 16-bit samples a bank, read as
 a Catmull-Rom spline. What is at no harmonic stays 50 dB under the wave
 (`little_of_the_waves_folds_back`).
 
@@ -78,7 +80,7 @@ stretch apart as on a stiff string, up to `B` = 0.02. Partials fade out before
 nothing above 1.1 kHz at 41 Hz. A new frequency comes at once, a new level in
 steps of 8 samples.
 
-## Bodies
+## Resonators
 
 As with exciters, a new one goes at the end of the list. Dry passes the exciter
 through.
@@ -95,14 +97,14 @@ The **filter** is two of `synth-core`'s OTA four-pole lowpasses side by side. Th
 first is tuned to ring at the note, for a time in seconds: the resonance and the
 corner are computed from where the poles must be, which keeps it in tune at every
 rate and ring. What the exciter has below a resonance passes too, so it keeps
-more of the exciter than the other bodies do. How far a burst of noise moves one
+more of the exciter than the other resonators do. How far a burst of noise moves one
 narrow resonance is up to chance, by 20 dB and more, so a pluck with noise also
 knocks: a short thud, the same each time. The second resonance rings for 3 to 90%
 of the time that the first does, by Brightness: a strike leaves nothing to hear of
 one that ends at once, however loud it is.
 
 The **comb** is two feedback delays side by side, each with a lowpass and half of
-the delay memory of the body. It has no strike position and no stiffness. A note
+the delay memory of the resonator. It has no strike position and no stiffness. A note
 below 14.4 Hz is too long for half of the memory: its delay is half a period and
 turns the wave upside down, which is in tune but has odd partials only.
 
@@ -133,13 +135,67 @@ makes few partials. In a scan of 127,000 strikes over the macros, notes 40 to 12
 and two velocities, another partial was more than 10 dB over the note after a
 second in 16, for a moment. Most were soft notes that were still building up.
 
+## Settings of each engine
+
+Beside the macros, which every engine has, each engine has up to two settings of
+its own. A patch keeps those of all engines, and only those of the chosen ones do
+anything. At their defaults each engine sounds as it did before there were
+settings, bit for bit. The keys start with the engine: `saw_scrape`, `comb_tuning`.
+
+| Engine | Setting | Default | From one end to the other |
+| --- | --- | --- | --- |
+| Saw | Scrape | 0 | Bow noise on the wave: what the resonator asks for, to the most |
+| | Width | 0 | A second copy of the wave turned over: none, a square at 0.25, a pulse of 6% of the period at 1 |
+| Noise | Density | 1 | Grains thinned out 256 times, to those of Shape. A strike always has one |
+| Mallet | Weight | 0 | Light (a quarter of the contact time, quick bounces) to heavy (four times) |
+| FM | Fine | 0 | The modulator a semitone down to one up, by the cube: 0.35 is 4 cents |
+| | Feedback | 0 | The modulator from a sine towards a saw |
+| Wavetable | Bank | Mixed | Mixed; Sweep, a resonance that climbs over the harmonics; Sparse, wide gaps between harmonics |
+| | Detune | 0 | A second copy, up to 30 cents apart, by the square |
+| Additive | Partials | 1 | 1 to 28, by the cube |
+| | Odd/Even | 0 | Only the odd partials, all, the first and the even ones |
+| String, Modal | Strike | 0 | The middle, the place that goes with Colour, the end |
+| | Pickup | 0 | The bridge, the end (from 0.25), the middle |
+| Filter | Mode | Low | What passes beside the resonances: Low, Band, High |
+| | Drive | 0 | Saturation after the filters, up to 18 dB |
+| Comb | Polarity | Positive | Every partial, or Negative: odd ones only, at the same pitch |
+| | Tuning | 0 | The second comb an octave down to one up from the interval of Structure, by the cube |
+| Tube | Breath | 0 | Air in the tone: an eighth, to three times the usual |
+| | Reed | 0 | Soft and reedy to stiff and nearly a sine |
+
+They are smoothed over 20 ms, a choice of Filter Mode or Bank fades over 10 ms (over
+20 with Detune up: one copy of the wave after the other, which costs less at a time),
+and Comb Polarity between two lengths of its delays. No route of the modulation
+reaches them.
+
+- **Aliasing.** The second edge of the saw is band-limited as the first is. FM
+  Feedback (Tomisawa's, with the mean of two samples) takes from the room that the
+  index has, so what folds back stays at -48 dB. Drive uses first-order antiderivative
+  antialiasing, after Parker, Zavalishin and Le Bivic, and goes down for notes
+  above a few kHz. What folds back of a sine is 40 dB under it. Of the brightest
+  waves, high notes at full Drive, Colour, Structure and Brightness, it is 32 dB under
+  the whole, most of it above 20 kHz (`the_drive_folds_little_of_a_bright_wave_back`);
+  without Drive such a sound has 47 dB.
+- **Tuning.** No setting moves the note of a resonator: struck, all stay within a
+  cent over 7 notes and 3 sample rates. A blown tube stays within 6 cents with
+  every reed, and within 8 as measured with the most breath, whose noise blurs it.
+- **Reed and Breath** are heard when Noise blows the tube, with Contour above
+  about 0.5. With a wave, held as long, Breath is a hiss on it, over the same range;
+  with the mallet it does nothing.
+- **Pickup on the modal resonator** is part of what goes into each mode, so a mode
+  that rings keeps its level when the pickup moves.
+- **Loudness.** A setting over its range moves the loudness by less than 10 dB,
+  and by less than 15 dB with noise, whose few grains hit a resonance by chance
+  (`tests/models.rs`). The mallet's weight and most of its loudness go apart; two
+  detuned waves miss a resonance that rings for long.
+
 ## Modulation
 
 Eight routes, each a source, a destination and an amount from -1 to 1.
 
 | Source | Range |
 | --- | --- |
-| LFO | Triangle and Random from -1 to 1; Saw, Reverse Saw and Square from 0 to 1. 0.05 to 30 Hz; with Retrigger every strike starts it anew |
+| LFO | Triangle and Random from -1 to 1; Saw, Reverse Saw and Square from 0 to 1. 0.05 to 30 Hz, or a length [at the tempo](#clock); with Retrigger every strike starts it anew |
 | Envelope | 0 to 1: an ADSR of its own, times from 1 ms to 10 s, started by every strike (not by a legato key) |
 | Velocity | 0 to 1, of the key |
 | Mod Wheel | 0 to 1, CC 1 |
@@ -149,7 +205,7 @@ Eight routes, each a source, a destination and an amount from -1 to 1.
 | --- | --- |
 | Colour, Shape, Contour, Structure, Brightness, Damping | Adds `amount x source` to the knob, within 0 to 1. Routes add up |
 | Pitch | `24 x amount³` semitones for a full source: 0.2 is a vibrato of 0.2, 0.35 about a semitone, 0.79 an octave. No further than the pitch wheel takes the lowest and highest MIDI note |
-| Level | A depth below Body Level. Above 0 the source opens the level from `1 - amount` to all of it (an envelope swell, a wheel for volume); below 0 it takes it down. A triangle or random LFO swings over the whole depth. Two routes multiply |
+| Level | A depth below Resonator Level. Above 0 the source opens the level from `1 - amount` to all of it (an envelope swell, a wheel for volume); below 0 it takes it down. A triangle or random LFO swings over the whole depth. Two routes multiply |
 
 The modulation is added to the macros *after* their 5 ms smoothing, not to the
 patch, so a fast LFO or envelope is not dulled. It runs once per control period
@@ -160,12 +216,35 @@ aftertouch change nothing, so patches from before sound the same, bit for bit.
 
 There is one source per route: the wheel cannot scale the depth of the LFO.
 
-## Arpeggiator and MIDI clock
+## Clock
+
+One clock for all that has a rhythm, as on the Rev2: `bpm`, 30 to 250, and
+`clock_divide`, the length of a step (an eighth by default, any of the Rev2's 13
+divisions).
+
+| Follows it | How |
+| --- | --- |
+| Arpeggiator | A step each |
+| LFO, with `lfo_clock_sync` on | A cycle lasts `lfo_sync_division`: one of the Rev2's 16 lengths from 32 steps to a sixteenth of a step. With steps of an eighth, 8 Steps is a bar. Swing leaves its speed alone |
+| Delay, with `delay_sync` not Off | A note value at the tempo, whatever the step is |
+
+LFO sync is off by default, and `lfo_rate` counts then. A synced LFO starts with
+every strike if Retrigger is on, so with the arpeggiator on, one cycle spans
+several notes only with Retrigger off. Then it also runs on while nothing sounds
+and keeps its place in the beat between notes. It is not aligned to where the beat
+of a MIDI clock is, only to its tempo.
+
+With the global parameter `MidiClockMode` in a slave mode, the tempo is learnt
+from the MIDI clock that the host passes on, for all three. The arpeggiator counts
+its ticks, so it waits while none come; the LFO and the delay go on at the last
+tempo. MIDI Start, Stop and Continue do nothing: there is no sequencer to start.
+Ticks that come while no key is down do not pile up into steps.
+
+## Arpeggiator
 
 The arpeggiator is `synth_core::arp`, the Rev2's: Up, Down, Up-Down, Assign (the
 order of the keys) and Random over one to three octaves, each note once to three
-times, a step of `clock_divide` (an eighth by default, any of the Rev2's
-divisions) at `bpm`. A step releases the last note and strikes the next, with the
+times, one for each step of the [clock](#clock). A step releases the last note and strikes the next, with the
 velocity of its key; there is no gate length. The first key starts it at once.
 
 - **Hold** plays on after the keys are up, and so does the sustain pedal while it
@@ -176,12 +255,6 @@ velocity of its key; there is no gate length. The first key starts it at once.
   does nothing with Hold on.)
 - Turned on while keys are down, it takes them over; turned off, it gives them
   back.
-
-With the global parameter `MidiClockMode` in a slave mode, the tempo is learnt
-from the MIDI clock that the host passes on and the arpeggiator counts its ticks,
-so it waits while none come. A synced delay takes the same tempo. MIDI Start,
-Stop and Continue do nothing: there is no sequencer to start. Ticks that come
-while no key is down do not pile up into steps.
 
 ## Effects
 
@@ -212,7 +285,7 @@ Nothing allocates. The host gives the engine one buffer,
 
 | Part | Holds | At 48 kHz |
 | --- | --- | --- |
-| Voice | Two bodies tuned to the lowest MIDI note with the pitch wheel down | 53 kB |
+| Voice | Two resonators tuned to the lowest MIDI note with the pitch wheel down | 53 kB |
 | Delay | 2 s | 384 kB |
 | Reverb | 0.4 s for the lines of the network | 77 kB |
 
@@ -222,6 +295,31 @@ off, and none of it is cleared on the audio thread. The engine itself takes 12 k
 
 ## Cost on the Daisy
 
+The figures below are from before the engines had
+[settings of their own](#settings-of-each-engine), and have not been measured again.
+At their defaults the settings add a few tests per sample, too little to see on a
+desktop CPU. What they add when turned up is an **estimate**, from the instructions
+of the Daisy's code and the times of its build shape on a desktop CPU:
+
+| | Adds, cycles per sample |
+| --- | --- |
+| Filter Drive | 200 to 250 |
+| Wavetable Detune | 200 to 250, and 500 to 600 in all while a new Bank fades in |
+| String Pickup | 150 to 250 |
+| Saw Width | 100 to 200 |
+| Filter Mode, other than Low | about 100 |
+| The others | under 50 each |
+
+So with Detune or Width up, the wavetable and the saw exciter are further over
+their share. The worst case there is, engines and effect knobs all moving, would go
+from 8,148 to about 8,500, and to 9,200 at the very most: with a pulse that gives way
+to a detuned wavetable or the other way round, a new Bank, and a string with its
+Pickup up. The firmware's audio task keeps 9,375 free for that and for its
+copies ([`PERFORMANCE.md`](../hardware/daisy/firmware/PERFORMANCE.md#chimera-firmware)),
+which needs a measurement. `bench-chimera` has cases for all of it: each
+pair with every setting at its end, and the choices changing with the engines
+(`memory=sdram+fx+settings`), and each setting by itself (`case=setting-…`).
+
 Cycles per sample at 48 kHz, of 10,000, measured on a Daisy Seed on 2026-12-26
 with `make -C hardware/daisy bench-chimera-micro-1`: one voice, delay memory in
 SDRAM, blocks of 32 frames. Each figure is the average over 512 blocks, except
@@ -229,12 +327,12 @@ where it says slowest block. With the effects off:
 
 | | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Arpeggiated, slowest | Modulated, slowest | Modulated, four notes every block, slowest | Both engines changing, slowest |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Noise, no body | 423 | 543 | 476 | 605 | 568 | 451 | 681 | 4,649 |
-| Saw, no body | 804 | 964 | 893 | 997 | 947 | 884 | 1,119 | 4,986 |
-| Mallet, no body | 472 | 748 | 685 | 814 | 725 | 666 | 899 | 4,779 |
-| FM, no body | 645 | 772 | 695 | 828 | 822 | 696 | 915 | 4,888 |
-| Wavetable, no body | 626 | 742 | 778 | 907 | 864 | 654 | 992 | 4,866 |
-| Additive, no body | 674 | 947 | 812 | 940 | 918 | 867 | 1,095 | 4,987 |
+| Noise, no resonator | 423 | 543 | 476 | 605 | 568 | 451 | 681 | 4,649 |
+| Saw, no resonator | 804 | 964 | 893 | 997 | 947 | 884 | 1,119 | 4,986 |
+| Mallet, no resonator | 472 | 748 | 685 | 814 | 725 | 666 | 899 | 4,779 |
+| FM, no resonator | 645 | 772 | 695 | 828 | 822 | 696 | 915 | 4,888 |
+| Wavetable, no resonator | 626 | 742 | 778 | 907 | 864 | 654 | 992 | 4,866 |
+| Additive, no resonator | 674 | 947 | 812 | 940 | 918 | 867 | 1,095 | 4,987 |
 | Noise into string | 1,011 | 1,378 | 1,384 | 1,517 | 1,373 | 1,093 | 1,601 | 5,528 |
 | Saw into string | 1,412 | 1,842 | 1,796 | 1,936 | 1,781 | 1,543 | 2,063 | 5,874 |
 | Mallet into string | 1,053 | 1,436 | 1,588 | 1,698 | 1,609 | 1,332 | 1,863 | 5,582 |
@@ -270,12 +368,12 @@ With the delay and the reverb on, both mixes at half:
 
 | | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Arpeggiated, slowest | Modulated, slowest | Modulated, four notes every block, slowest | Both engines changing, slowest | Effect knobs moving too, slowest |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Noise, no body | 2,093 | 2,256 | 2,334 | 2,302 | 2,279 | 2,153 | 2,367 | 6,258 | 6,636 |
-| Saw, no body | 2,496 | 2,700 | 2,806 | 2,718 | 2,669 | 2,615 | 2,832 | 6,585 | 6,960 |
-| Mallet, no body | 2,161 | 2,443 | 2,568 | 2,498 | 2,398 | 2,351 | 2,588 | 6,386 | 6,689 |
-| FM, no body | 2,353 | 2,509 | 2,610 | 2,556 | 2,530 | 2,413 | 2,630 | 6,507 | 6,861 |
-| Wavetable, no body | 2,397 | 2,558 | 2,779 | 2,723 | 2,648 | 2,469 | 2,804 | 6,497 | 6,843 |
-| Additive, no body | 2,382 | 2,703 | 2,712 | 2,672 | 2,643 | 2,593 | 2,810 | 6,612 | 6,956 |
+| Noise, no resonator | 2,093 | 2,256 | 2,334 | 2,302 | 2,279 | 2,153 | 2,367 | 6,258 | 6,636 |
+| Saw, no resonator | 2,496 | 2,700 | 2,806 | 2,718 | 2,669 | 2,615 | 2,832 | 6,585 | 6,960 |
+| Mallet, no resonator | 2,161 | 2,443 | 2,568 | 2,498 | 2,398 | 2,351 | 2,588 | 6,386 | 6,689 |
+| FM, no resonator | 2,353 | 2,509 | 2,610 | 2,556 | 2,530 | 2,413 | 2,630 | 6,507 | 6,861 |
+| Wavetable, no resonator | 2,397 | 2,558 | 2,779 | 2,723 | 2,648 | 2,469 | 2,804 | 6,497 | 6,843 |
+| Additive, no resonator | 2,382 | 2,703 | 2,712 | 2,672 | 2,643 | 2,593 | 2,810 | 6,612 | 6,956 |
 | Noise into string | 2,610 | 2,999 | 3,187 | 3,129 | 3,000 | 2,727 | 3,217 | 7,136 | 7,555 |
 | Saw into string | 3,013 | 3,449 | 3,609 | 3,543 | 3,412 | 3,166 | 3,668 | 7,473 | 7,856 |
 | Mallet into string | 2,691 | 3,082 | 3,390 | 3,354 | 3,226 | 2,939 | 3,448 | 7,188 | 7,582 |
@@ -307,7 +405,7 @@ With the delay and the reverb on, both mixes at half:
 | Wavetable into tube | 3,004 | 3,499 | 3,779 | 3,818 | 3,586 | 3,138 | 3,901 | 7,667 | 7,987 |
 | Additive into tube | 2,991 | 3,642 | 3,703 | 3,725 | 3,517 | 3,287 | 3,804 | 7,779 | 8,132 |
 
-A change is to every pair with another exciter and another body, with the macros
+A change is to every pair with another exciter and another resonator, with the macros
 still, moving and modulated. Modulated is a route to every destination: a fast
 LFO to the six macros and the pitch, the envelope to the level. Arpeggiated is
 four keys over three octaves at 250 BPM and the shortest step. The last column
@@ -321,55 +419,55 @@ screen.
 Notes that start or end between two samples cost the coefficients of one: the
 voice computes them when it renders the next sample.
 
-A modal body costs twice as much while its macros move, by a knob or by the
+A modal resonator costs twice as much while its macros move, by a knob or by the
 modulation, since every mode's coefficients are computed again each 32 samples.
 An LFO moves them for as long as a note sounds, so this is what such a patch
 costs, not a passing peak. If that is needed back, keep the mode ratios and their
 logarithms while Structure stands still.
 
-With no body a modulated engine stays within 200 cycles of the held one.
+With no resonator a modulated engine stays within 200 cycles of the held one.
 
 ### Budget for new engines
 
 At most 8,000 cycles for the audio of a block, so that the rest is left for USB,
 MIDI and the screen: 1,700 of them for effects, 6,300 for the voice.
 The voice is at its most expensive while both engines change, when two exciters
-and two bodies run. So the limits are such that two of each fit, with the modal
-body as one of the two bodies:
+and two resonators run. So the limits are such that two of each fit, with the modal
+resonator as one of the two resonators:
 
 | Per engine, cycles per sample, slowest block | At most | Today |
 | --- | --- | --- |
-| Exciter: its case with no body | 900 | saw, 997; additive, 947; wavetable, 907 |
-| Body: what it adds to that | 1,300 | comb, 1,285; tube, 1,267; string, 939; filter, 586 |
-| Modal body alone may add | 3,200 | 3,287 |
+| Exciter: its case with no resonator | 900 | saw, 997; additive, 947; wavetable, 907 |
+| Resonator: what it adds to that | 1,300 | comb, 1,285; tube, 1,267; string, 939; filter, 586 |
+| Modal resonator alone may add | 3,200 | 3,287 |
 
 `2 x 900 + 3,200 + 1,300 = 6,300`. The most expensive engines there are add up
 to `2 x 997 + 3,287 + 1,285 = 6,566` on paper; measured, the voice takes at most
 6,155. The saw and additive exciters are over with their macros moving,
 arpeggiated or with four notes in every block, the wavetable only with the
 notes; with a route to every destination and four notes they take up to 1,119. A
-second body as expensive as the modal one would first need a change of engine to
+second resonator as expensive as the modal one would first need a change of engine to
 cost less. The effects take up to 1,740 of their 1,700 in a slowest block, and
 the audio in all stays under 8,000 unless the effects' knobs turn while both
-engines change (8,148). A body must also fit the delay memory there is now. An
+engines change (8,148). A resonator must also fit the delay memory there is now. An
 engine is in budget when `bench-chimera` says so on the board, not by a desktop
 figure.
 
-The saw, additive and wavetable exciters, the comb and the modal body are at
+The saw, additive and wavetable exciters, the comb and the modal resonator are at
 their limits or over, and all of it depends on how the compiler lays out the
 voice, which moved figures of engines that did not change by up to 100 cycles.
 So after adding an engine, compare the whole table, not only its rows. Four
 things keep the rest near what it was: what a new engine runs stays out of line,
-engines are built out of line, the body section calls its engines without a
+engines are built out of line, the resonator section calls its engines without a
 closure (the compiler may put one in slow memory, for 60 cycles a sample), and
 the sections and slots of the voice hold their engines last
 ([`exciter.rs`](src/voice/exciter.rs), [`slots.rs`](src/voice/slots.rs)).
 
 ## Loudness
 
-The macros change the sound, not the level: a body makes up for how long a burst
+The macros change the sound, not the level: a resonator makes up for how long a burst
 is, how long it rings itself, how many modes it has and how far the exciter is
-filtered. With a body, notes 24 to 96 with one macro at a time across its range
+filtered. With a resonator, notes 24 to 96 with one macro at a time across its range
 stay within 23 dB for each pair of engines, struck or held, and within 25 dB for
 all of them together (loudest 100 ms, K-weighted). Most of that is what a short,
 dull or very low note loses by nature. A damper only takes away: the exciter does
@@ -383,7 +481,7 @@ cargo run --release -p synth-tools --bin chimera_loudness -- --max-spread 25
 ## Factory patches
 
 `FACTORY_PATCHES` are 22 patches in the folders Bass, Lead, Wind, Keys, Pluck,
-Mallet, Pad and Arp, with every exciter and every body in at least one. They are
+Mallet, Pad and Arp, with every exciter and every resonator in at least one. They are
 constants of the crate, so a host needs neither files nor `serde` to have them;
 the desktop app writes them into its library's read-only `Factory` folder.
 
@@ -410,6 +508,10 @@ The parameter list and the patch format of version 1 are frozen as of
   file holds it;
 - the fields of a patch file, and `schema_version` 1.
 
+Before anything had been released, two names were changed on the same day: the
+resonator was called the body (a file with the old names still loads), and the
+key of LFO Retrigger was `lfo_sync`.
+
 What may still change without a new version: a new parameter at the end of
 `ParamId`, whose default leaves every older patch sounding as before, and a new
 choice at the end of its list. A file from before has neither and gets the
@@ -418,7 +520,7 @@ choice that the build does not know: unknown fields are passed over, an unknown
 choice fails the load. Anything else, such as another meaning, range or default
 of a parameter, takes a new `schema_version` and code that reads version 1.
 
-A host without files stores a `NamedPatch`: `encode` makes 268 bytes of the name
+A host without files stores a `NamedPatch`: `encode` makes 356 bytes of the name
 and every parameter in the order of `ParamId`, and `decode` reads them back by the
 same rules. The layout is in [`src/record.rs`](src/record.rs) and is frozen too; the
 Daisy firmware keeps its user patches so.
@@ -431,10 +533,10 @@ and seconds, and the engines, may still be refined.
 
 ## Engine changes
 
-A voice has two slots for bodies, each with its own delay memory. When the
+A voice has two slots for resonators, each with its own delay memory. When the
 engine changes under a held note, the two crossfade in 30 ms. When a note
 starts on another engine, that engine is heard in full at once, and the old
-body fades out alone.
+resonator fades out alone.
 
 ## Playing
 
@@ -443,14 +545,14 @@ body fades out alone.
 | Velocity | Louder over about 20 dB; a soft key is also duller: a lower Colour, or for the mallet a longer contact |
 | Glide | Up to 2 seconds from key to key, at an even speed in semitones |
 | Legato | Off: every key strikes. On: a key pressed while another is held moves the pitch without a strike, and only then does it glide |
-| Damper | How long a released body rings: 12 seconds at 0, 0.4 by default, 0.05 at 1 |
+| Damper | How long a released resonator rings: 12 seconds at 0, 0.4 by default, 0.05 at 1 |
 | Pitch bend | Two semitones either way |
-| Strike position | From near the middle with a low Colour to near the end with a high one, for the string and the modal body |
+| Strike position | From near the middle with a low Colour to near the end with a high one, for the string and the modal resonator; [Strike](#settings-of-each-engine) moves it from there |
 
 ## Not there yet
 
-A sequencer: pattern messages are ignored. The LFO does not follow the tempo, and
-the modulation reaches no setting of the arpeggiator or the effects.
+A sequencer: pattern messages are ignored. The modulation reaches no
+setting of the arpeggiator, the effects or of a single engine.
 
 ## Tests
 

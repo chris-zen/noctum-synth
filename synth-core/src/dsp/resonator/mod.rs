@@ -1,4 +1,4 @@
-//! Bodies that ring when an [exciter](crate::dsp::exciter) drives them.
+//! Resonators that ring when an [exciter](crate::dsp::exciter) drives them.
 //!
 //! A resonator takes one [`Excitation`](crate::dsp::exciter::Excitation) per
 //! sample and is tuned in hertz, with its ring as the seconds its fundamental
@@ -15,7 +15,7 @@ mod tube;
 
 pub use comb::{CombResonator, CombSettings};
 #[cfg(feature = "filter-ota-lite")]
-pub use filter::{FilterPeak, FilterResonator, FilterResonatorSettings};
+pub use filter::{FilterMode, FilterPeak, FilterResonator, FilterResonatorSettings};
 pub use modal::{ModalObject, ModalResonator, ModalSettings};
 pub use string::{WaveguideString, WaveguideStringSettings};
 pub use tube::{TubeResonator, TubeSettings};

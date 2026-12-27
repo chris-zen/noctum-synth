@@ -26,6 +26,13 @@ impl VoiceBlock {
         }
     }
 
+    /// Sets the tempo in beats per minute.
+    pub(crate) fn set_tempo(&mut self, bpm: f32) {
+        for voice in &mut self.voices {
+            voice.set_tempo(bpm);
+        }
+    }
+
     pub(crate) fn set_pitch_bend(&mut self, semitones: f32) {
         for voice in &mut self.voices {
             voice.set_pitch_bend(semitones);
@@ -62,7 +69,9 @@ impl VoiceBlock {
         let memories = memory.chunks_exact_mut(memory_per_voice);
         let mut output = 0.0;
         for (voice, memory) in self.voices.iter_mut().zip(memories) {
-            if !voice.is_silent() {
+            if voice.is_silent() {
+                voice.rest();
+            } else {
                 output += voice.render(memory, ctx);
             }
         }
@@ -94,7 +103,7 @@ impl PoolBlock for VoiceBlock {
     fn set_pan_positions(&mut self, _: VoicesArrayOf<f32>) {}
 }
 
-/// Every way to start a note is a strike: a body that rings is not faded out
+/// Every way to start a note is a strike: a resonator that rings is not faded out
 /// first, so no note ever waits.
 impl VoiceLanes for VoiceBlock {
     fn active_note(&self, lane: usize) -> Option<u8> {

@@ -1,4 +1,4 @@
-//! Tube body: a bore of two cylinders, closed by a reed at one end and open at the
+//! Tube resonator: a bore of two cylinders, closed by a reed at one end and open at the
 //! other, as a digital waveguide (Smith; McIntyre, Schumacher and Woodhouse).
 
 use synth_placement::{audio_rate, control_rate};
@@ -68,6 +68,11 @@ pub struct TubeSettings {
     /// cents off the note at most. Set it to 0 for a tonal excitation, which would
     /// beat with that.
     pub reed: f32,
+    /// How much of a held noise is heard as such, over what there is at 1.
+    pub air: f32,
+    /// From -1, a soft reed that little breath closes and that is reedy, over 0
+    /// to 1, a stiff one that takes more breath and is purer.
+    pub stiffness: f32,
 }
 
 pub struct TubeResonator {
@@ -269,7 +274,8 @@ impl TubeResonator {
             Reed::SINGLE_ACTION
         } else {
             Reed::ACTION
-        };
+        }
+        .with_stiffness(tuning.stiffness);
     }
 
     fn jumps_to(&self, tuning: &TubeTuning) -> bool {
@@ -332,6 +338,30 @@ struct Action {
     by_wave: f32,
     /// ... and by the size of the wave, which makes none.
     by_size: f32,
+    /// Breath with which it does half of what it can.
+    half_pressure: f32,
+}
+
+impl Action {
+    fn with_stiffness(self, stiffness: f32) -> Self {
+        if stiffness == 0.0 {
+            return self;
+        }
+        // Of the softest and the stiffest reed.
+        let times = |softest: f32, stiffest: f32| {
+            let end = if stiffness < 0.0 { softest } else { stiffest };
+            F32(end).powf(F32(stiffness.abs().min(1.0))).as_f32()
+        };
+        // What it closes by less with the wave, it does by its size.
+        let by_wave = self.by_wave * times(1.0, 0.3);
+        Self {
+            opening: self.opening * times(0.72, 1.6),
+            bias: self.bias * times(1.8, 0.3),
+            by_wave,
+            by_size: self.by_size + 0.75 * (self.by_wave - by_wave),
+            half_pressure: self.half_pressure * times(0.4, 2.0),
+        }
+    }
 }
 
 impl Reed {
@@ -340,6 +370,7 @@ impl Reed {
         bias: 0.3,
         by_wave: 1.0,
         by_size: 0.0,
+        half_pressure: Self::HALF_PRESSURE,
     };
     /// A single cylinder loses as little of the third partial as of the note, and
     /// would add it up until it drowned the note: most of the action is by size,
@@ -350,6 +381,7 @@ impl Reed {
         bias: 0.0,
         by_wave: 0.25,
         by_size: 0.75 * 0.75,
+        half_pressure: Self::HALF_PRESSURE,
     };
     /// How much it adds to a small wave at most.
     const GAIN: f32 = 0.3;
@@ -413,8 +445,8 @@ impl Reed {
         let band = a1 * first + a2 * input;
         let low = second + a2 * first + a3 * input;
         self.states = [2.0 * band - first, 2.0 * low - second];
-        let blown = self.pressure / (self.pressure + Self::HALF_PRESSURE);
         let action = &self.action;
+        let blown = self.pressure / (self.pressure + action.half_pressure);
         let opening = action.opening * blown + 1e-6;
         let scale = Self::WIDTH / opening;
         let moved = (scale * band).clamp(-Self::SHUT, Self::SHUT);
@@ -440,6 +472,7 @@ struct TubeTuning {
     offset_coefficient: f32,
     half_turn: f32,
     reed_strength: f32,
+    stiffness: f32,
 }
 
 impl TubeTuning {
@@ -514,6 +547,7 @@ impl TubeTuning {
             round_samples / period,
         );
         gains.noise_held *= if path.is_single { SINGLE_AIR } else { AIR };
+        gains.noise_held *= settings.air;
         let highpass_hz = (HIGHPASS_SHARE * frequency_hz).max(LOWEST_HIGHPASS_HZ);
         Self {
             path,
@@ -529,6 +563,7 @@ impl TubeTuning {
                 settings.reed,
                 1.0 - lowpass.gain * feedback * inner_loss,
             ),
+            stiffness: settings.stiffness,
         }
     }
 }
@@ -635,20 +670,26 @@ mod tests {
     fn breath_makes_it_speak_in_tune_and_it_stops_with_the_breath() {
         for sample_rate in SAMPLE_RATES {
             for frequency_hz in [65.0, 220.0, 880.0, 3_000.0, 7_000.0] {
-                for flare in [1.0 / 3.0, 1.0, 3.0] {
+                for (flare, stiffness) in [1.0 / 3.0, 1.0, 3.0]
+                    .into_iter()
+                    .flat_map(|flare| [-1.0, 0.0, 1.0].map(|stiffness| (flare, stiffness)))
+                {
                     // Low notes lose more per round than the reed adds with less.
                     let ring_seconds = (440.0_f32 / frequency_hz).clamp(0.5, 2.0);
                     let [(alone, _), (blown, after)] = [0.0, 1.0].map(|reed| {
                         let settings = TubeSettings {
                             flare,
                             reed,
+                            stiffness,
                             ring_seconds,
                             driven_ring_seconds: ring_seconds,
                             ..settings(frequency_hz)
                         };
                         blow(&settings, sample_rate)
                     });
-                    let name = std::format!("{sample_rate} {frequency_hz} Hz, flare {flare}");
+                    let name = std::format!(
+                        "{sample_rate} {frequency_hz} Hz, flare {flare}, stiffness {stiffness}"
+                    );
                     let cents = cents_off(&blown, frequency_hz, sample_rate);
                     assert!(cents.abs() <= 6.0, "{name}: {cents} cents");
                     // In short stretches, over which a few cents do not count.
@@ -694,6 +735,8 @@ mod tests {
                             driven_ring_seconds: 0.01 * libm::powf(2_000.0, ends(random.next())),
                             burst_seconds: 0.0001 * libm::powf(5_000.0, random.next()),
                             reed: ends(random.next()),
+                            air: 3.0 * random.next(),
+                            stiffness: 2.0 * ends(random.next()) - 1.0,
                         };
                         let mut level = || 2.0 * ends(random.next());
                         drive = Excitation {
@@ -875,6 +918,8 @@ mod tests {
             driven_ring_seconds: 5.0,
             burst_seconds: 0.001,
             reed: 0.0,
+            air: 1.0,
+            stiffness: 0.0,
         }
     }
 

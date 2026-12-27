@@ -5,18 +5,26 @@
 
 use std::ops::{Deref, DerefMut};
 
-use synth_chimera::{BodyEngine, ExciterEngine, Patch, SynthEngine, delay_memory_len};
+use synth_chimera::{
+    ExciterEngine, GlobalParam, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
+};
+use synth_core::{
+    ControlMessage,
+    midi::clock::{MidiClockMode, MidiRealtimeEvent},
+};
 
-pub fn combinations() -> impl Iterator<Item = (ExciterEngine, BodyEngine)> {
-    ExciterEngine::ALL
-        .into_iter()
-        .flat_map(|exciter| BodyEngine::ALL.into_iter().map(move |body| (exciter, body)))
+pub fn combinations() -> impl Iterator<Item = (ExciterEngine, ResonatorEngine)> {
+    ExciterEngine::ALL.into_iter().flat_map(|exciter| {
+        ResonatorEngine::ALL
+            .into_iter()
+            .map(move |resonator| (exciter, resonator))
+    })
 }
 
-pub fn patch(exciter: ExciterEngine, body: BodyEngine) -> Patch {
+pub fn patch(exciter: ExciterEngine, resonator: ResonatorEngine) -> Patch {
     let mut patch = Patch::default();
     patch.exciter.engine = exciter;
-    patch.body.engine = body;
+    patch.resonator.engine = resonator;
     patch
 }
 
@@ -47,6 +55,37 @@ impl Deref for TestEngine {
 impl DerefMut for TestEngine {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.engine
+    }
+}
+
+/// An engine at 48 kHz that follows MIDI clock, and time in microseconds for its ticks.
+pub struct Clocked {
+    pub engine: TestEngine,
+    micros: u64,
+}
+
+impl Clocked {
+    pub fn new(patch: &Patch) -> Self {
+        let mut engine = engine(48_000.0, patch);
+        engine.handle_control(GlobalParam::MidiClockMode(MidiClockMode::Slave));
+        Self { engine, micros: 0 }
+    }
+
+    /// Ticks at `bpm` for `seconds`, rendering between them.
+    pub fn run(&mut self, bpm: f32, seconds: f32) -> Vec<f32> {
+        let interval = 60.0 / (24.0 * bpm);
+        let ticks = (seconds / interval).round() as usize;
+        let mut samples = Vec::new();
+        for _ in 0..ticks {
+            self.micros += (interval * 1e6) as u64;
+            self.engine.handle_control(ControlMessage::MidiRealtime(
+                MidiRealtimeEvent::TimingClock {
+                    timestamp_micros: self.micros,
+                },
+            ));
+            samples.extend(render(&mut self.engine, interval));
+        }
+        samples
     }
 }
 

@@ -4,8 +4,8 @@
 mod common;
 
 use synth_chimera::{
-    BodyEngine, ExciterEngine, FACTORY_PATCHES, FactoryPatch, ModDestination, ModSlot, ModSource,
-    ParamId, Patch,
+    ExciterEngine, FACTORY_PATCHES, FactoryPatch, ModDestination, ModSlot, ModSource, ParamId,
+    Patch, ResonatorEngine,
 };
 
 use common::{TestEngine, engine, peak, render};
@@ -79,13 +79,16 @@ fn biquad(samples: impl Iterator<Item = f64>, b: [f64; 3], a: [f64; 2]) -> Vec<f
 }
 
 #[test]
-fn every_exciter_and_body_has_a_patch_and_some_use_the_rest() {
+fn every_exciter_and_resonator_has_a_patch_and_some_use_the_rest() {
     let patches = || FACTORY_PATCHES.iter().map(|factory| factory.patch);
     for engine in ExciterEngine::ALL {
         assert!(patches().any(|p| p.exciter.engine == engine), "{engine:?}");
     }
-    for engine in BodyEngine::ALL {
-        assert!(patches().any(|p| p.body.engine == engine), "{engine:?}");
+    for engine in ResonatorEngine::ALL {
+        assert!(
+            patches().any(|p| p.resonator.engine == engine),
+            "{engine:?}"
+        );
     }
     assert!(patches().any(|p| p.modulation.iter().any(|slot| slot.amount != 0.0)));
     assert!(patches().any(|p| p.arp.enabled));
@@ -120,7 +123,7 @@ fn every_patch_sounds_about_as_loud_as_the_others() {
     let mut levels = Vec::new();
     for FactoryPatch { path, patch } in &FACTORY_PATCHES {
         let notes = NOTES.map(|note| loudness(patch, note));
-        // The mean over the notes: a body rings some louder than others.
+        // The mean over the notes: a resonator rings some louder than others.
         let level = notes.iter().sum::<f64>() / notes.len() as f64;
         println!("{path:<22} {level:6.1} LUFS  {notes:5.1?}");
         for (note, level) in NOTES.into_iter().zip(notes) {

@@ -26,10 +26,10 @@ pub const KNOBS: [ParamId; 10] = [
     ParamId::ExciterShape,
     ParamId::ExciterContour,
     ParamId::ExciterLevel,
-    ParamId::BodyStructure,
-    ParamId::BodyBrightness,
-    ParamId::BodyDamping,
-    ParamId::BodyLevel,
+    ParamId::ResonatorStructure,
+    ParamId::ResonatorBrightness,
+    ParamId::ResonatorDamping,
+    ParamId::ResonatorLevel,
     ParamId::PlayGlide,
     ParamId::PlayDamper,
 ];
@@ -237,7 +237,7 @@ mod tests {
             assert!(is_reserved(controller));
             // No knob can take it.
             let mut messages = Vec::new();
-            let knob = |_| Some(ParamId::BodyDamping);
+            let knob = |_| Some(ParamId::ResonatorDamping);
             decode(&[0xb0, controller, value], knob, |m| messages.push(m));
             assert_eq!(messages, [expected]);
         }

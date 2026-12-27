@@ -3,34 +3,49 @@
 use synth_core::{
     dsp::{
         exciter::{
-            AdditiveExciterSettings, ExciterEnvelopeSettings, FmExciterSettings,
+            AdditiveExciter, AdditiveExciterSettings, ExciterEnvelopeSettings, FmExciterSettings,
             MalletExciterSettings, NoiseExciterSettings, SawExciterSettings, ToneSettings,
             WavetableExciterSettings,
         },
-        parameter_smoother::ParameterSmoother,
+        parameter_smoother::{ParameterSmoother, smoothing_coefficient},
         resonator::{
-            CombSettings, FilterPeak, FilterResonatorSettings, ModalObject, ModalSettings,
+            self, CombSettings, FilterPeak, FilterResonatorSettings, ModalObject, ModalSettings,
             TubeSettings, WaveguideStringSettings,
         },
     },
     math::F32,
 };
 
-use crate::patch::{BodyEngine, ExciterEngine, ModDestination, Patch};
+use crate::{
+    LOWEST_HZ,
+    models::{
+        AdditiveModel, CombModel, CombPolarity, FilterMode, FilterModel, FmModel, Models,
+        PositionModel, SawModel, WavetableModel,
+    },
+    patch::{ExciterEngine, ModDestination, Patch, ResonatorEngine},
+};
 
 /// 60 dB as a natural logarithm of an amplitude.
 const SIXTY_DECIBELS: f32 = 3.0 * core::f32::consts::LN_10;
 const SMOOTHING_SECONDS: f32 = 0.005;
+/// The same for the settings of one engine, which go further.
+const MODEL_SMOOTHING_SECONDS: f32 = 0.02;
 /// Time constant of the exciter's end after the key is released.
 const EXCITER_RELEASE_SECONDS: f32 = 0.05;
 /// How much of Colour the softest key takes away.
 const SOFT_DULLNESS: f32 = 0.35;
 const LONGEST_RING_SECONDS: f32 = 12.0;
 const SHORTEST_RING_SECONDS: f32 = 0.05;
-/// Where a body is struck, along its length: near the middle with a dull exciter
+/// Where a resonator is struck, along its length: near the middle with a dull exciter
 /// and near the end with a bright one.
 const DULL_STRIKE_POSITION: f32 = 0.42;
 const BRIGHT_STRIKE_POSITION: f32 = 0.18;
+/// The ends of the travel of the strike, and of the pickup.
+const MIDDLE_POSITION: f32 = 0.5;
+const END_STRIKE_POSITION: f32 = 0.05;
+const END_PICKUP_POSITION: f32 = 0.06;
+/// Share of a knob in which what it brings in comes to its full level.
+const ENTRANCE: f32 = 0.25;
 /// Longest glide between two keys.
 const LONGEST_GLIDE_SECONDS: f32 = 2.0;
 /// The stiffness law was tuned as allpass coefficients at this sample rate.
@@ -45,6 +60,21 @@ const THICK_STRING_HZ: f32 = 261.6;
 const STIFF_PERIOD_SHARE: f32 = 8.0;
 /// Fewest grains of noise in a burst, on average, so that no strike is silent.
 const MIN_BURST_GRAINS: f32 = 8.0;
+
+/// Width of the narrowest pulse of the saw, in periods.
+const NARROWEST_WIDTH: f32 = 0.06;
+/// What is left of the grains of the noise at the lowest density: some for each
+/// second.
+const THINNEST_NOISE: f32 = 1.0 / 256.0;
+/// Distance of the two copies of the wavetable at most.
+const MOST_DETUNE_CENTS: f32 = 30.0;
+
+/// What the heaviest mallet does over the usual one, and the usual one over the
+/// lightest: how long it touches, how strong its blow is, and how slow it bounces
+/// and rolls.
+const HEAVY_CONTACT: f32 = 4.0;
+const HEAVY_LEVEL: f32 = 1.5;
+const HEAVY_SLOWNESS: f32 = 1.8;
 
 /// Corner of the exciter's lowpass at full Colour, for all but high notes. By then
 /// it lets everything through and boosts what is above.
@@ -69,7 +99,7 @@ const LONGEST_CONTACT_PERIODS: f32 = 1.0;
 /// Peak of a blow at a string, which takes in no more of a short one.
 const STRING_BLOW_LEVEL: f32 = 1.2;
 /// Elsewhere a blow of this length peaks at 1 and a shorter one higher, by the
-/// root of the ratio, so that a body rings about as loud with a hard head as
+/// root of the ratio, so that a resonator rings about as loud with a hard head as
 /// with a soft one.
 const BLOW_REFERENCE_SECONDS: f32 = 0.00015;
 /// Blows of a bouncing mallet add up more in one resonance than in many.
@@ -94,7 +124,7 @@ const FM_RATIOS: [f32; 5] = [1.41, 3.5, 3.0, 2.0, 1.0];
 /// the tenth is then more than half an octave above its harmonic.
 const MOST_INHARMONICITY: f32 = 0.02;
 
-/// How far above the note the filter body's second resonance is at either end of
+/// How far above the note the filter resonator's second resonance is at either end of
 /// Structure, and how far up it stays for a high note.
 const PEAK_RATIO: (f32, f32) = (2.0, 20.0);
 const HIGHEST_PEAK_HZ: f32 = 14_000.0;
@@ -111,9 +141,9 @@ const PEAK_RING_CURVE: f32 = 0.6;
 const PEAK_LEVEL: (f32, f32) = (0.3, 1.6);
 /// How much of the second filter the softest key takes away.
 const SOFT_PEAK_LOSS: f32 = 0.7;
-/// Level of the noise exciter in the filter body, before Colour takes away.
+/// Level of the noise exciter in the filter resonator, before Colour takes away.
 const FILTERED_NOISE_LEVEL: f32 = 1.5;
-/// Level of the knock of a pluck with noise into the filter body.
+/// Level of the knock of a pluck with noise into the filter resonator.
 const KNOCK_LEVEL: f32 = 0.6;
 
 /// Ratios of the second comb to the first at even steps of Structure: in unison,
@@ -121,6 +151,15 @@ const KNOCK_LEVEL: f32 = 0.6;
 const COMB_RATIOS: [f32; 5] = [1.0, 1.004, 1.2, 1.5, 2.0];
 /// Highest that the second comb goes above the note.
 const HIGHEST_COMB_HZ: f32 = 14_000.0;
+
+/// How far Tuning takes the second comb at most.
+const COMB_TUNING_SEMITONES: f32 = 12.0;
+
+/// Gain into the saturation after the filters at full Drive.
+const MOST_DRIVE: f32 = 8.0;
+
+/// Air in the tube at either end of Breath, over the usual.
+const TUBE_AIR: (f32, f32) = (0.125, 3.0);
 
 /// Flares of the tube at even steps of Structure: a bore that widens, a plain
 /// cylinder and one that narrows, each more hollow than the one before. The
@@ -165,6 +204,24 @@ pub fn pitch_mod_semitones(amount: f32) -> f32 {
     PITCH_MOD_SEMITONES * amount * amount * amount
 }
 
+/// How far the modulator of the FM exciter is from its ratio at an `fm_fine` from -1
+/// to 1.
+pub fn fm_fine_semitones(fine: f32) -> f32 {
+    fine * fine * fine
+}
+
+/// How far apart the two copies of the wavetable exciter are at a
+/// `wavetable_detune` from 0 to 1.
+pub fn wavetable_detune_cents(detune: f32) -> f32 {
+    MOST_DETUNE_CENTS * detune * detune
+}
+
+/// How far the second comb is from the interval of Structure at a `comb_tuning`
+/// from -1 to 1.
+pub fn comb_tuning_semitones(tuning: f32) -> f32 {
+    COMB_TUNING_SEMITONES * tuning * tuning * tuning
+}
+
 /// The time between echoes at a `delay_time` from 0 to 1, without clock sync.
 pub fn delay_time_seconds(time: f32) -> f32 {
     exponential(time, DELAY_SECONDS.0, DELAY_SECONDS.1)
@@ -205,6 +262,7 @@ pub(crate) struct Macros {
     pub damper: f32,
     /// That of the key, from 0 to 1. It is not smoothed.
     pub velocity: f32,
+    pub models: Models,
 }
 
 impl Macros {
@@ -219,10 +277,16 @@ impl Macros {
         moved(&mut self.colour, offset(ModDestination::ExciterColour));
         moved(&mut self.shape, offset(ModDestination::ExciterShape));
         moved(&mut self.contour, offset(ModDestination::ExciterContour));
-        moved(&mut self.brightness, offset(ModDestination::BodyBrightness));
-        moved(&mut self.damping, offset(ModDestination::BodyDamping));
+        moved(
+            &mut self.brightness,
+            offset(ModDestination::ResonatorBrightness),
+        );
+        moved(&mut self.damping, offset(ModDestination::ResonatorDamping));
         let structure = self.structure;
-        moved(&mut self.structure, offset(ModDestination::BodyStructure));
+        moved(
+            &mut self.structure,
+            offset(ModDestination::ResonatorStructure),
+        );
         if self.structure != structure {
             // By as much as the law says, so that nothing jumps where the
             // smoothed knob is still on its way.
@@ -241,25 +305,34 @@ impl Macros {
         }
     }
 
-    /// `body` is the engine that the saw drives.
-    pub(crate) fn saw(&self, frequency_hz: f32, body: BodyEngine) -> SawExciterSettings {
+    /// `resonator` is the engine that the saw drives.
+    pub(crate) fn saw(&self, frequency_hz: f32, resonator: ResonatorEngine) -> SawExciterSettings {
+        let SawModel { scrape, width } = self.models.exciter.saw;
+        let usual = self.scrape(resonator);
         SawExciterSettings {
             frequency_hz,
             shape: self.shape,
+            pulse: (width / ENTRANCE).min(1.0),
+            width: exponential(width, 0.5, NARROWEST_WIDTH),
             tone: self.tone(frequency_hz),
-            scrape: self.scrape(body),
+            scrape: usual + scrape * (1.0 - usual),
         }
     }
 
-    /// `body` is the engine that the operators drive. Velocity is left to the
+    /// `resonator` is the engine that the operators drive. Velocity is left to the
     /// lowpass: a lower index is not a duller sound at every frequency.
-    pub(crate) fn fm(&self, frequency_hz: f32, body: BodyEngine) -> FmExciterSettings {
+    pub(crate) fn fm(&self, frequency_hz: f32, resonator: ResonatorEngine) -> FmExciterSettings {
         let tone = self.tone(frequency_hz);
+        let FmModel { fine, feedback } = self.models.exciter.fm;
         FmExciterSettings {
             frequency_hz,
-            ratio: between_steps(&FM_RATIOS, self.shape),
+            ratio: transposed(
+                between_steps(&FM_RATIOS, self.shape),
+                fm_fine_semitones(fine),
+            ),
             index: MOST_INDEX * self.colour * self.colour,
-            scrape: self.scrape(body),
+            feedback,
+            scrape: self.scrape(resonator),
             // No boost: the index already makes the partials.
             tone: ToneSettings {
                 treble: tone.treble.min(1.0),
@@ -268,50 +341,85 @@ impl Macros {
         }
     }
 
-    /// `body` is the engine that the wavetable drives.
+    /// `resonator` is the engine that the wavetable drives.
     pub(crate) fn wavetable(
         &self,
         frequency_hz: f32,
-        body: BodyEngine,
+        resonator: ResonatorEngine,
     ) -> WavetableExciterSettings {
+        let WavetableModel { bank, detune } = self.models.exciter.wavetable;
         WavetableExciterSettings {
             frequency_hz,
+            bank: bank as usize,
             position: self.shape,
-            scrape: self.scrape(body),
+            detune: transposed(1.0, wavetable_detune_cents(detune) / 100.0),
+            second: (detune / ENTRANCE).min(1.0),
+            scrape: self.scrape(resonator),
             tone: self.tone(frequency_hz),
         }
     }
 
-    /// `body` is the engine that the partials drive.
-    pub(crate) fn additive(&self, frequency_hz: f32, body: BodyEngine) -> AdditiveExciterSettings {
+    /// `resonator` is the engine that the partials drive.
+    pub(crate) fn additive(
+        &self,
+        frequency_hz: f32,
+        resonator: ResonatorEngine,
+    ) -> AdditiveExciterSettings {
         // Harmonic at 1, as the other engines are plain there.
         let stretched = 1.0 - self.shape;
+        let AdditiveModel { partials, odd_even } = self.models.exciter.additive;
+        let above_first = (AdditiveExciter::PARTIALS - 1) as f32;
         AdditiveExciterSettings {
             frequency_hz,
             inharmonicity: MOST_INHARMONICITY * stretched * stretched,
-            scrape: self.scrape(body),
+            partials: 1.0 + above_first * partials * partials * partials,
+            balance: odd_even,
+            scrape: self.scrape(resonator),
             tone: self.tone(frequency_hz),
         }
     }
 
-    /// `body` is the engine that the mallet strikes.
-    pub(crate) fn mallet(&self, frequency_hz: f32, body: BodyEngine) -> MalletExciterSettings {
+    /// `resonator` is the engine that the mallet strikes.
+    pub(crate) fn mallet(
+        &self,
+        frequency_hz: f32,
+        resonator: ResonatorEngine,
+    ) -> MalletExciterSettings {
         let period = 1.0 / frequency_hz;
         let softest = (SOFTEST_CONTACT_PERIODS * period).min(SOFTEST_CONTACT_SECONDS);
         let hardest = (HARDEST_CONTACT_PERIODS * period)
             .max(HARDEST_CONTACT_SECONDS)
             .min(softest);
-        let contact_seconds = exponential(self.colour, softest, hardest);
-        let level = match body {
-            BodyEngine::String | BodyEngine::Comb | BodyEngine::Tube => STRING_BLOW_LEVEL,
-            BodyEngine::Filter => FILTER_BLOW_LEVEL * blow_level(contact_seconds),
-            BodyEngine::Dry | BodyEngine::Modal => blow_level(contact_seconds),
+        let mut contact_seconds = exponential(self.colour, softest, hardest);
+        let weight = self.models.exciter.mallet.weight;
+        let (mut strength, mut slowness, mut longer) = (1.0, 1.0, 1.0);
+        if weight != 0.0 {
+            let usual = contact_seconds;
+            contact_seconds = (usual * exponential(weight, 1.0, HEAVY_CONTACT))
+                .clamp(HARDEST_CONTACT_SECONDS.min(softest), softest);
+            longer = contact_seconds / usual;
+            strength = exponential(weight, 1.0, HEAVY_LEVEL);
+            slowness = exponential(weight, 1.0, HEAVY_SLOWNESS);
+        }
+        // A string takes in more of a longer blow: most of that is made up for.
+        let string_level = if longer == 1.0 {
+            STRING_BLOW_LEVEL
+        } else {
+            STRING_BLOW_LEVEL * F32(longer).powf(F32(-0.75)).as_f32()
         };
+        let level = strength
+            * match resonator {
+                ResonatorEngine::String | ResonatorEngine::Comb | ResonatorEngine::Tube => {
+                    string_level
+                }
+                ResonatorEngine::Filter => FILTER_BLOW_LEVEL * blow_level(contact_seconds),
+                ResonatorEngine::Dry | ResonatorEngine::Modal => blow_level(contact_seconds),
+            };
         // One blow, then more and more bounces, then a roll.
         let bounce = (2.0 * self.contour).min(1.0);
         let roll = ((self.contour - 0.5) * 2.0).max(0.0);
-        let roll_hz = ROLL_HZ.0 + roll * (ROLL_HZ.1 - ROLL_HZ.0);
-        // Blows that come while the body still rings add up in it.
+        let roll_hz = (ROLL_HZ.0 + roll * (ROLL_HZ.1 - ROLL_HZ.0)) / slowness;
+        // Blows that come while the resonator still rings add up in it.
         let rung = roll_hz * self.ring_seconds(false) / (2.0 * SIXTY_DECIBELS);
         MalletExciterSettings {
             contact_seconds,
@@ -320,24 +428,27 @@ impl Macros {
                 .min(SOFTEST_CONTACT_SECONDS),
             roughness: 1.0 - self.shape,
             rebound: MOST_REBOUND * bounce * F32(bounce).sqrt().as_f32(),
-            bounce_seconds: BOUNCE_SECONDS,
+            bounce_seconds: BOUNCE_SECONDS * slowness,
             roll_hz,
             roll_speed: MOST_ROLL_SPEED * roll / F32(rung.max(1.0)).sqrt().as_f32(),
             highpass_hz: (MALLET_HIGHPASS_SHARE * frequency_hz).min(MOST_MALLET_HIGHPASS_HZ),
         }
     }
 
-    fn scrape(&self, body: BodyEngine) -> f32 {
-        match body {
+    fn scrape(&self, resonator: ResonatorEngine) -> f32 {
+        match resonator {
             // The filters let every partial of a wave through that they reach.
-            BodyEngine::Dry | BodyEngine::Filter => 0.0,
-            BodyEngine::Tube => TUBE_BREATH,
-            BodyEngine::String | BodyEngine::Modal | BodyEngine::Comb => self.stiffness,
+            ResonatorEngine::Dry | ResonatorEngine::Filter => 0.0,
+            // The tube weighs it by its air.
+            ResonatorEngine::Tube => TUBE_BREATH,
+            ResonatorEngine::String | ResonatorEngine::Modal | ResonatorEngine::Comb => {
+                self.stiffness
+            }
         }
     }
 
-    /// Time constant of a burst of `exciter`, which a body makes up for.
-    // A body asks for it while its macros move: what most exciters need stays
+    /// Time constant of a burst of `exciter`, which a resonator makes up for.
+    // A resonator asks for it while its macros move: what most exciters need stays
     // inline, and the mallet's stays out of their way.
     #[inline(always)]
     fn exciter_burst_seconds(&self, frequency_hz: f32, exciter: ExciterEngine) -> f32 {
@@ -351,24 +462,31 @@ impl Macros {
         }
     }
 
-    /// A blow is a burst of its own, as long as it touches. The body does not
+    /// A blow is a burst of its own, as long as it touches. The resonator does not
     /// change how long that is.
     #[inline(never)]
     fn mallet_burst_seconds(&self, frequency_hz: f32) -> f32 {
-        self.mallet(frequency_hz, BodyEngine::Modal)
+        self.mallet(frequency_hz, ResonatorEngine::Modal)
             .contact_at(self.velocity)
     }
 
     pub(crate) fn noise(&self, frequency_hz: f32) -> NoiseExciterSettings {
         // A short burst of sparse grains would often hold none.
         let sparsest = (MIN_BURST_GRAINS / self.burst_seconds(frequency_hz)).max(200.0);
+        let mut grains_per_second = exponential(self.shape, sparsest, 48_000.0);
+        let density = self.models.exciter.noise.density;
+        let is_thinned = density < 1.0;
+        if is_thinned {
+            grains_per_second *= exponential(density, THINNEST_NOISE, 1.0);
+        }
         NoiseExciterSettings {
-            grains_per_second: exponential(self.shape, sparsest, 48_000.0),
+            grains_per_second,
             tone: self.tone(frequency_hz),
+            strikes: is_thinned,
         }
     }
 
-    /// `exciter` is the engine that drives the body.
+    /// `exciter` is the engine that drives the resonator.
     pub(crate) fn string(
         &self,
         frequency_hz: f32,
@@ -376,6 +494,7 @@ impl Macros {
         exciter: ExciterEngine,
     ) -> WaveguideStringSettings {
         let ring_seconds = self.ring_seconds(released);
+        let PositionModel { strike, pickup } = self.models.resonator.string;
         WaveguideStringSettings {
             frequency_hz,
             cutoff_hz: self.string_cutoff_hz(frequency_hz, ring_seconds),
@@ -383,7 +502,9 @@ impl Macros {
             ring_seconds,
             driven_ring_seconds: self.ring_seconds(false),
             burst_seconds: self.exciter_burst_seconds(frequency_hz, exciter),
-            strike_position: self.strike_position(),
+            strike_position: self.strike_position(strike),
+            pickup: (pickup / ENTRANCE).min(1.0),
+            pickup_position: pickup_position(pickup),
         }
     }
 
@@ -393,6 +514,7 @@ impl Macros {
         released: bool,
         exciter: ExciterEngine,
     ) -> ModalSettings {
+        let PositionModel { strike, pickup } = self.models.resonator.modal;
         ModalSettings {
             frequency_hz,
             object: self.structure * (ModalObject::ALL.len() - 1) as f32,
@@ -400,7 +522,9 @@ impl Macros {
             driven_ring_seconds: self.ring_seconds(false),
             damping_slope: 1.2 - self.brightness,
             gain_slope: 1.0 - self.brightness,
-            strike_position: self.strike_position(),
+            strike_position: self.strike_position(strike),
+            pickup: (pickup / ENTRANCE).min(1.0),
+            pickup_position: pickup_position(pickup),
             burst_seconds: self.exciter_burst_seconds(frequency_hz, exciter),
         }
     }
@@ -424,6 +548,7 @@ impl Macros {
         let peak_ring = |seconds: f32| (ring_share * seconds).max(shortest).min(longest);
         let ring_seconds = self.ring_seconds(released);
         let driven_ring_seconds = self.ring_seconds(false);
+        let FilterModel { mode, drive } = self.models.resonator.filter;
         FilterResonatorSettings {
             peaks: [
                 FilterPeak {
@@ -442,6 +567,13 @@ impl Macros {
                 },
             ],
             treble: self.brightness * self.brightness,
+            mode: match mode {
+                FilterMode::Low => resonator::FilterMode::Low,
+                FilterMode::Band => resonator::FilterMode::Band,
+                FilterMode::High => resonator::FilterMode::High,
+            },
+            // Even steps of what is heard.
+            drive: MOST_DRIVE * drive * (0.4 + 0.6 * drive),
             burst_seconds: self.exciter_burst_seconds(frequency_hz, exciter),
             noise_level: match exciter {
                 ExciterEngine::Noise => {
@@ -462,9 +594,14 @@ impl Macros {
     ) -> CombSettings {
         let ring_seconds = self.ring_seconds(released);
         let highest = (HIGHEST_COMB_HZ / frequency_hz).max(1.0);
+        let CombModel { polarity, tuning } = self.models.resonator.comb;
+        let interval = between_steps(&COMB_RATIOS, self.structure);
         CombSettings {
             frequency_hz,
-            ratio: between_steps(&COMB_RATIOS, self.structure).min(highest),
+            ratio: transposed(interval, comb_tuning_semitones(tuning))
+                .min(highest)
+                .max((LOWEST_HZ / frequency_hz).min(1.0)),
+            inverts: polarity == CombPolarity::Negative,
             cutoff_hz: self.string_cutoff_hz(frequency_hz, ring_seconds),
             ring_seconds,
             driven_ring_seconds: self.ring_seconds(false),
@@ -494,6 +631,20 @@ impl Macros {
                 ExciterEngine::Noise if !released => 1.0,
                 _ => 0.0,
             },
+            air: self.tube_air(),
+            stiffness: self.models.resonator.tube.reed,
+        }
+    }
+
+    /// Over the usual one.
+    fn tube_air(&self) -> f32 {
+        let breath = self.models.resonator.tube.breath;
+        if breath < 0.0 {
+            exponential(-breath, 1.0, TUBE_AIR.0)
+        } else if breath > 0.0 {
+            exponential(breath, 1.0, TUBE_AIR.1)
+        } else {
+            1.0
         }
     }
 
@@ -518,8 +669,16 @@ impl Macros {
         flexible + share * (stiffest - flexible)
     }
 
-    fn strike_position(&self) -> f32 {
-        DULL_STRIKE_POSITION + self.colour * (BRIGHT_STRIKE_POSITION - DULL_STRIKE_POSITION)
+    /// `strike` is that of the engine, from -1, the middle, to 1, the end.
+    fn strike_position(&self, strike: f32) -> f32 {
+        let usual =
+            DULL_STRIKE_POSITION + self.colour * (BRIGHT_STRIKE_POSITION - DULL_STRIKE_POSITION);
+        let goal = if strike > 0.0 {
+            END_STRIKE_POSITION
+        } else {
+            MIDDLE_POSITION
+        };
+        usual + strike.abs() * (goal - usual)
     }
 
     /// Colour as a soft key leaves it: duller, as a soft strike of a mallet or a
@@ -563,7 +722,7 @@ impl Macros {
     }
 }
 
-/// How hard a strike of `exciter` knocks at the filter body: noise needs that
+/// How hard a strike of `exciter` knocks at the filter resonator: noise needs that
 /// for a level to count on, less the more it is a breath.
 pub(crate) fn filter_knock(exciter: ExciterEngine, contour: f32) -> f32 {
     match exciter {
@@ -576,6 +735,8 @@ pub(crate) fn filter_knock(exciter: ExciterEngine, contour: f32) -> f32 {
 /// jump of a knob is a quick glide.
 pub(crate) struct MacroSmoother {
     smoothers: [ParameterSmoother; 8],
+    models: Models,
+    model_share: f32,
 }
 
 impl MacroSmoother {
@@ -583,6 +744,8 @@ impl MacroSmoother {
         Self {
             smoothers: targets(patch)
                 .map(|value| ParameterSmoother::new(value, control_rate, SMOOTHING_SECONDS)),
+            models: models(patch),
+            model_share: smoothing_coefficient(control_rate, MODEL_SMOOTHING_SECONDS),
         }
     }
 
@@ -590,12 +753,14 @@ impl MacroSmoother {
         for smoother in &mut self.smoothers {
             smoother.set_sample_rate(control_rate);
         }
+        self.model_share = smoothing_coefficient(control_rate, MODEL_SMOOTHING_SECONDS);
     }
 
     pub(crate) fn snap(&mut self, patch: &Patch) {
         for (smoother, target) in self.smoothers.iter_mut().zip(targets(patch)) {
             smoother.snap(target);
         }
+        self.models = models(patch);
     }
 
     /// Advances by one control update.
@@ -603,6 +768,7 @@ impl MacroSmoother {
         for (smoother, target) in self.smoothers.iter_mut().zip(targets(patch)) {
             smoother.next_toward(target);
         }
+        self.models.approach(&models(patch), self.model_share);
     }
 
     pub(crate) fn value(&self, velocity: f32) -> Macros {
@@ -626,7 +792,15 @@ impl MacroSmoother {
             damping,
             damper,
             velocity,
+            models: self.models,
         }
+    }
+}
+
+fn models(patch: &Patch) -> Models {
+    Models {
+        exciter: patch.exciter.models,
+        resonator: patch.resonator.models,
     }
 }
 
@@ -634,7 +808,7 @@ impl MacroSmoother {
 fn targets(patch: &Patch) -> [f32; 8] {
     let Patch {
         exciter,
-        body,
+        resonator,
         play,
         ..
     } = patch;
@@ -642,10 +816,10 @@ fn targets(patch: &Patch) -> [f32; 8] {
         exciter.colour,
         exciter.shape,
         exciter.contour,
-        body.structure,
-        stiffness_position(body.structure),
-        body.brightness,
-        body.damping,
+        resonator.structure,
+        stiffness_position(resonator.structure),
+        resonator.brightness,
+        resonator.damping,
         play.damper,
     ]
 }
@@ -664,6 +838,20 @@ fn between_steps<const STEPS: usize>(steps: &[f32; STEPS], position: f32) -> f32
     let way = position - first as f32;
     let eased = way * way * (3.0 - 2.0 * way);
     steps[first] + eased * (steps[first + 1] - steps[first])
+}
+
+/// Where a pickup is at a knob from 0, the end, to 1, the middle.
+fn pickup_position(pickup: f32) -> f32 {
+    END_PICKUP_POSITION + pickup * (MIDDLE_POSITION - END_PICKUP_POSITION)
+}
+
+/// `ratio`, and that many semitones above. It is exact for none.
+fn transposed(ratio: f32, semitones: f32) -> f32 {
+    if semitones == 0.0 {
+        ratio
+    } else {
+        ratio * libm::exp2f(semitones / 12.0)
+    }
 }
 
 /// Peak of a blow at anything but a string.
@@ -706,10 +894,11 @@ mod tests {
     #[test]
     fn colour_hardens_the_mallet_and_raises_the_index() {
         let at = |colour| Macros { colour, ..macros() };
-        let [soft, hard] = [0.0, 1.0].map(|colour| at(colour).mallet(220.0, BodyEngine::Modal));
+        let [soft, hard] =
+            [0.0, 1.0].map(|colour| at(colour).mallet(220.0, ResonatorEngine::Modal));
         assert!(soft.contact_seconds > 10.0 * hard.contact_seconds);
-        assert_eq!(at(0.0).fm(220.0, BodyEngine::Dry).index, 0.0);
-        assert!(at(1.0).fm(220.0, BodyEngine::Dry).index > 7.0);
+        assert_eq!(at(0.0).fm(220.0, ResonatorEngine::Dry).index, 0.0);
+        assert!(at(1.0).fm(220.0, ResonatorEngine::Dry).index > 7.0);
     }
 
     #[test]
@@ -719,7 +908,7 @@ mod tests {
                 contour,
                 ..macros()
             }
-            .mallet(220.0, BodyEngine::String)
+            .mallet(220.0, ResonatorEngine::String)
         });
         assert_eq!((one.rebound, one.roll_speed), (0.0, 0.0));
         assert_eq!((bouncing.rebound, bouncing.roll_speed), (MOST_REBOUND, 0.0));
@@ -740,7 +929,7 @@ mod tests {
     fn shape_stretches_the_additive_partials_from_its_harmonic_end() {
         let at = |shape| {
             let macros = Macros { shape, ..macros() };
-            macros.additive(220.0, BodyEngine::Dry).inharmonicity
+            macros.additive(220.0, ResonatorEngine::Dry).inharmonicity
         };
         assert_eq!(at(1.0), 0.0);
         assert!(at(0.5) > 0.001 && at(0.0) > 3.0 * at(0.5));
@@ -771,7 +960,7 @@ mod tests {
     }
 
     #[test]
-    fn a_damper_shortens_the_ring_but_not_what_the_body_takes_in() {
+    fn a_damper_shortens_the_ring_but_not_what_the_resonator_takes_in() {
         let choked = Macros {
             damper: 1.0,
             ..macros()
@@ -864,9 +1053,13 @@ mod tests {
                 stiffness: stiffness_position(structure),
                 ..macros()
             };
-            assert_eq!(macros.saw(220.0, BodyEngine::Tube).scrape, TUBE_BREATH);
-            assert_eq!(macros.saw(220.0, BodyEngine::Filter).scrape, 0.0);
-            assert_eq!(macros.saw(220.0, BodyEngine::Comb).scrape, structure);
+            assert_eq!(macros.saw(220.0, ResonatorEngine::Tube).scrape, TUBE_BREATH);
+            // The tube itself weighs it by the breath.
+            let mut blown = macros;
+            blown.models.resonator.tube.breath = 1.0;
+            assert_eq!(blown.saw(220.0, ResonatorEngine::Tube).scrape, TUBE_BREATH);
+            assert_eq!(macros.saw(220.0, ResonatorEngine::Filter).scrape, 0.0);
+            assert_eq!(macros.saw(220.0, ResonatorEngine::Comb).scrape, structure);
         }
         for exciter in ExciterEngine::ALL {
             let reed = |released| macros().tube(220.0, released, exciter).reed;

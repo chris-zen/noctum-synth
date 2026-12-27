@@ -16,7 +16,7 @@ const SCRAPE_GAIN: f32 = 2.0;
 
 /// A sample of a periodic exciter, in the parts that a resonator weighs apart.
 ///
-/// The partials of a wave miss most modes of a body that is not harmonic; the
+/// The partials of a wave miss most modes of a resonator that is not harmonic; the
 /// scrape sets them in motion too.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ScrapedSignal {

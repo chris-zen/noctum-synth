@@ -1,12 +1,12 @@
 # Chimera
 
 Chimera (a working name) is a mono synth of two halves. An **exciter** sets
-something in motion, and a **body** resonates it. Each half has an engine to
-choose and the same few knobs, so any exciter can drive any body.
+something in motion, and a **resonator** resonates it. Each half has an engine to
+choose and the same few knobs, so any exciter can drive any resonator.
 
 ```mermaid
 flowchart LR
-    E[Exciter] --> B[Body] --> A[Amp] --> D[Delay] --> R[Reverb]
+    E[Exciter] --> B[Resonator] --> A[Amp] --> D[Delay] --> R[Reverb]
 ```
 
 It runs in the [Chimera app](../../apps/chimera.md). On a Daisy
@@ -22,27 +22,48 @@ only if it is built to.
 | Noise | From sparse dust to white noise |
 | Mallet | A blow, soft or hard, that can bounce and roll |
 | FM | Two sine operators |
-| Wavetable | Eight waves, one morphing into the next |
+| Wavetable | Three banks of eight waves, one morphing into the next |
 | Additive | Sine partials, harmonic or stretched like a bell's |
 
 Its knobs are **Colour** (how bright), **Shape** (the engine's own character),
 **Contour** (from a short burst to a sound that lasts while the key is held) and
-**Level** (how hard it drives the body).
+**Level** (how hard it drives the resonator).
 
-## Body
+## Resonator
 
 | Engine | What it is |
 | --- | --- |
-| Dry | No body: the exciter alone |
+| Dry | No resonator: the exciter alone |
 | String | A string, flexible to stiff |
 | Modal | A string, bar, drum skin or plate |
-| Filter | Two resonant low-pass filters |
+| Filter | Two resonant filters |
 | Comb | Two delays in unison or apart by an interval |
 | Tube | A wind instrument's bore; with noise it is blown |
 
 Its knobs are **Structure** (the object's shape), **Brightness** (how strongly
 and long the high partials ring), **Damping** (from a long ring to a muted one)
 and **Level**.
+
+## Settings of each engine
+
+Each engine also has one or two settings that no other has. They start where they
+change nothing.
+
+| Exciter | Settings |
+| --- | --- |
+| Saw | **Scrape** (bow noise), **Width** (to a square and a narrow pulse) |
+| Noise | **Density** (from single drops to a wash) |
+| Mallet | **Weight** (light and quick to heavy and slow) |
+| FM | **Fine** (detunes the modulator), **Feedback** (fills up the spectrum) |
+| Wavetable | **Bank** (Mixed, Sweep, Sparse), **Detune** (a second copy) |
+| Additive | **Partials** (how many), **Odd/Even** (their balance) |
+
+| Resonator | Settings |
+| --- | --- |
+| String, Modal | **Strike** and **Pickup** (where it is hit and where it is heard) |
+| Filter | **Mode** (Low, Band, High), **Drive** |
+| Comb | **Polarity** (Negative is hollow), **Tuning** (of the second delay) |
+| Tube | **Breath** (air in the tone), **Reed** (soft and reedy to stiff and pure) |
 
 ## Playing
 
@@ -54,10 +75,13 @@ louder and brighter.
 
 One LFO, one envelope, velocity, the mod wheel and aftertouch go through eight
 routes to the six engine knobs, the pitch and the level. The arpeggiator has the
-[Prophet Rev2](../prophet-rev2/overview.md)'s modes and clock divisions, but
-Relatch differs: with Hold or the pedal, a new chord replaces the held notes. A
-delay and a reverb follow the voice; each is off while its mix is zero. There is
+[Prophet Rev2](../prophet-rev2/overview.md)'s modes, but Relatch differs: with
+Hold or the pedal, a new chord replaces the held notes. A delay and a reverb follow the voice; each is off while its mix is zero. There is
 no sequencer.
+
+The arpeggiator, the LFO and the delay can run at one tempo, the patch's or that
+of a MIDI clock. A clock division sets the step of the arpeggiator, and a synced
+LFO's length counts in those steps, as on the Rev2.
 
 ## Factory patches
 

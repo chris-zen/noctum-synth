@@ -3,7 +3,7 @@
 mod common;
 
 use synth_chimera::{
-    ArpMode, BodyEngine, ClockDivision, ExciterEngine, GlobalParam, ParamId, Patch,
+    ArpMode, ClockDivision, ExciterEngine, GlobalParam, ParamId, Patch, ResonatorEngine,
 };
 use synth_core::{
     ControlMessage,
@@ -11,7 +11,7 @@ use synth_core::{
     tuning::midi_to_hz,
 };
 
-use crate::common::{TestEngine, engine, patch, peak, render};
+use crate::common::{Clocked, TestEngine, engine, patch, peak, render};
 
 const SAMPLE_RATE: f32 = 48_000.0;
 /// An eighth at 120 BPM.
@@ -19,7 +19,7 @@ const STEP: f32 = 0.25;
 const KEYS: [u8; 3] = [60, 64, 67];
 
 fn arp_patch() -> Patch {
-    let mut patch = patch(ExciterEngine::Saw, BodyEngine::Dry);
+    let mut patch = patch(ExciterEngine::Saw, ResonatorEngine::Dry);
     // Bowed, so that a note sounds for as long as its step.
     patch.exciter.contour = 1.0;
     patch.arp.enabled = true;
@@ -200,37 +200,6 @@ fn keys_pressed_while_it_plays_stay_held_when_it_is_turned_off() {
     release(&mut engine, &[60, 64]);
     render(&mut engine, 1.0);
     assert!(!engine.is_sounding());
-}
-
-/// An engine that follows MIDI clock, and time in microseconds for its ticks.
-struct Clocked {
-    engine: TestEngine,
-    micros: u64,
-}
-
-impl Clocked {
-    fn new(patch: &Patch) -> Self {
-        let mut engine = arp_engine(patch);
-        engine.handle_control(GlobalParam::MidiClockMode(MidiClockMode::Slave));
-        Self { engine, micros: 0 }
-    }
-
-    /// Ticks at `bpm` for `seconds`, rendering between them.
-    fn run(&mut self, bpm: f32, seconds: f32) -> Vec<f32> {
-        let interval = 60.0 / (24.0 * bpm);
-        let ticks = (seconds / interval).round() as usize;
-        let mut samples = Vec::new();
-        for _ in 0..ticks {
-            self.micros += (interval * 1e6) as u64;
-            self.engine.handle_control(ControlMessage::MidiRealtime(
-                MidiRealtimeEvent::TimingClock {
-                    timestamp_micros: self.micros,
-                },
-            ));
-            samples.extend(render(&mut self.engine, interval));
-        }
-        samples
-    }
 }
 
 #[test]

@@ -10,8 +10,8 @@ use crate::{
     prophet_08::midi::ids::*,
     rev2::{
         AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EnvId, EnvParam, FilterParam,
-        LayerParam, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ModRoute, ModSource,
-        ModulationParam, OscParam, OscSlot, ParamId, Rev2Param, VoiceParam,
+        LayerParam, LfoParam, LfoSlot, LfoSyncDivision, LfoSyncRaw, ModDestination, ModRoute,
+        ModSource, ModulationParam, OscParam, OscSlot, ParamId, Rev2Param, VoiceParam,
         units::{
             FILTER_CUTOFF_RAW_MAX, attack_decay_seconds, cutoff_raw_to_hz, key_track_from_raw,
             release_seconds, shape_mod_from_raw,

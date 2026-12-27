@@ -331,6 +331,11 @@ impl<const N: usize> AnalogOscillator<N> {
         crate::profiler_end!(ctx, RenderStage::OscillatorControl);
     }
 
+    /// Where each element is in its cycle, from 0 to 1, at the next sample.
+    pub fn phase(&self) -> VecF32<N> {
+        self.phase
+    }
+
     /// Current effective normalized phase increment, including drift.
     pub fn phase_increment(&self) -> VecF32<N> {
         self.phase_inc

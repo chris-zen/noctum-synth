@@ -1,4 +1,4 @@
-//! What the bodies with a wave that runs round a delay line share: the string,
+//! What the resonators with a wave that runs round a delay line share: the string,
 //! the comb and the tube.
 
 use synth_placement::control_rate;

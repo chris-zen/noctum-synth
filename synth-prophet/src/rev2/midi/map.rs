@@ -10,7 +10,7 @@ use synth_core::{
 use crate::rev2::{
     AmpParam, ArpParam, AuxEnvParam, DedicatedModSource, EffectParam, EffectType, EnvId, EnvParam,
     FilterParam, GatedDestination, GatedSequencerMode, GatedStep, LayerMode, LayerParam, LfoParam,
-    LfoSlot, LfoSyncDivision, MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource,
+    LfoSlot, LfoSyncDivision, LfoSyncRaw, MAX_SPLIT_POINT, ModDestination, ModRoute, ModSource,
     ModulationParam, OscParam, OscSlot, ParamId, PolyNote, PolyVelocity, Rev2Param, SequenceUpdate,
     SequencerType, VoiceParam, master_volume_from_step,
     midi::{ids::*, program::layer_mode_from_raw},

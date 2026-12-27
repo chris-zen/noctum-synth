@@ -1,4 +1,4 @@
-//! The body module of a voice: the engines, each with a slot of delay memory.
+//! The resonator module of a voice: the engines, each with a slot of delay memory.
 
 use synth_core::dsp::{
     exciter::Excitation,
@@ -7,43 +7,41 @@ use synth_core::dsp::{
 use synth_placement::{audio_rate, control_rate};
 
 use crate::{
+    LOWEST_HZ,
     macros::Macros,
-    patch::{BodyEngine, ExciterEngine},
+    patch::{ExciterEngine, ResonatorEngine},
     voice::slots::{Entrance, Slots},
 };
 
-/// Level of the exciter without a body.
+/// Level of the exciter without a resonator.
 const DRY_GAIN: f32 = 0.5;
-/// Just below MIDI note 0 with the pitch wheel all the way down. Every
-/// delay-based body has memory for this period.
-const LOWEST_HZ: f32 = 7.2;
 
-pub(super) struct BodySection {
+pub(super) struct ResonatorSection {
     sample_rate: f32,
-    engines: Slots<Body>,
+    engines: Slots<Resonator>,
 }
 
-impl BodySection {
-    pub(super) fn new(sample_rate: f32, engine: BodyEngine) -> Self {
-        let body = || Body::new(engine, sample_rate);
+impl ResonatorSection {
+    pub(super) fn new(sample_rate: f32, engine: ResonatorEngine) -> Self {
+        let resonator = || Resonator::new(engine, sample_rate);
         Self {
             sample_rate,
-            engines: Slots::new(sample_rate, body(), body()),
+            engines: Slots::new(sample_rate, resonator(), resonator()),
         }
     }
 
-    /// Two slots, so that any two bodies can ring at once.
+    /// Two slots, so that any two resonators can ring at once.
     pub(super) const fn memory_len(sample_rate: f32) -> usize {
         2 * WaveguideString::memory_len(sample_rate, LOWEST_HZ)
     }
 
-    pub(super) fn plays(&self, engine: BodyEngine) -> bool {
+    pub(super) fn plays(&self, engine: ResonatorEngine) -> bool {
         self.engines.playing().engine() == engine
     }
 
     /// Fades to `engine`, once a change that is under way is over. Settings
     /// must follow.
-    pub(super) fn request(&mut self, engine: BodyEngine) {
+    pub(super) fn request(&mut self, engine: ResonatorEngine) {
         if self.engines.playing().engine() != engine && !self.engines.is_fading() {
             self.change_to(engine, Entrance::CrossFade);
         }
@@ -51,14 +49,14 @@ impl BodySection {
 
     /// Out of line, as the exciter's.
     #[inline(never)]
-    fn change_to(&mut self, engine: BodyEngine, entrance: Entrance) {
+    fn change_to(&mut self, engine: ResonatorEngine, entrance: Entrance) {
         self.engines
-            .change_to(Body::new(engine, self.sample_rate), entrance);
+            .change_to(Resonator::new(engine, self.sample_rate), entrance);
     }
 
-    /// Changes to `engine` for a note that starts now; the body before it rings
+    /// Changes to `engine` for a note that starts now; the resonator before it rings
     /// out. Settings must follow.
-    pub(super) fn prepare_strike(&mut self, engine: BodyEngine) {
+    pub(super) fn prepare_strike(&mut self, engine: ResonatorEngine) {
         if self.engines.playing().engine() != engine {
             self.change_to(engine, Entrance::Struck);
         } else {
@@ -69,18 +67,19 @@ impl BodySection {
     /// Strikes the engine that plays, besides what the exciter does. `knock` is
     /// for a filter.
     pub(super) fn strike(&mut self, knock: f32) {
-        if let Body::Filter(filter) = self.engines.playing_mut() {
+        if let Resonator::Filter(filter) = self.engines.playing_mut() {
             filter.knock(knock);
         }
     }
 
     /// Changes to a silent `engine`.
     #[inline(never)]
-    pub(super) fn reset_to(&mut self, engine: BodyEngine) {
-        self.engines.replace(Body::new(engine, self.sample_rate));
+    pub(super) fn reset_to(&mut self, engine: ResonatorEngine) {
+        self.engines
+            .replace(Resonator::new(engine, self.sample_rate));
     }
 
-    /// `exciter` is the engine that drives the body.
+    /// `exciter` is the engine that drives the resonator.
     pub(super) fn set(
         &mut self,
         macros: &Macros,
@@ -89,13 +88,13 @@ impl BodySection {
         exciter: ExciterEngine,
         ramp_samples: u32,
     ) {
-        self.engines.for_each(|body| match body {
-            Body::Dry => {}
-            Body::String(string) => {
+        self.engines.for_each(|resonator| match resonator {
+            Resonator::Dry => {}
+            Resonator::String(string) => {
                 let settings = macros.string(frequency_hz, released, exciter);
                 string.set(&settings, ramp_samples);
             }
-            Body::Modal(modal) => {
+            Resonator::Modal(modal) => {
                 let settings = macros.modal(frequency_hz, released, exciter);
                 modal.set(&settings, ramp_samples);
             }
@@ -110,9 +109,9 @@ impl BodySection {
         }
         let slot = self.engines.playing_slot();
         match self.engines.playing_mut() {
-            Body::Dry => DRY_GAIN * excitation.sum(),
-            Body::String(string) => string.next(excitation, slot_memory(memory, slot)),
-            Body::Modal(modal) => modal.next(excitation),
+            Resonator::Dry => DRY_GAIN * excitation.sum(),
+            Resonator::String(string) => string.next(excitation, slot_memory(memory, slot)),
+            Resonator::Modal(modal) => modal.next(excitation),
             other => other.next_of_the_others(excitation, slot_memory(memory, slot)),
         }
     }
@@ -122,14 +121,14 @@ impl BodySection {
     #[inline(never)]
     #[audio_rate]
     fn next_of_both(&mut self, excitation: Excitation, memory: &mut [f32]) -> f32 {
-        self.engines.render(|body, input| {
-            // The input fades too: an abrupt start would ring in the body.
+        self.engines.render(|resonator, input| {
+            // The input fades too: an abrupt start would ring in the resonator.
             let excitation = if input.plays_note {
                 excitation.scaled(input.gain)
             } else {
                 Excitation::default()
             };
-            input.gain * body.next(excitation, slot_memory(memory, input.slot))
+            input.gain * resonator.next(excitation, slot_memory(memory, input.slot))
         })
     }
 }
@@ -145,7 +144,7 @@ fn slot_memory(memory: &mut [f32], slot: usize) -> &mut [f32] {
     clippy::large_enum_variant,
     reason = "it lives in a voice, never moved"
 )]
-enum Body {
+enum Resonator {
     Dry,
     String(WaveguideString),
     Modal(ModalResonator),
@@ -154,7 +153,7 @@ enum Body {
     Tube(TubeResonator),
 }
 
-impl Body {
+impl Resonator {
     /// Out of line: the closure that calls it cannot be marked for fast memory.
     #[inline(never)]
     #[audio_rate]
@@ -207,25 +206,25 @@ impl Body {
         }
     }
 
-    fn new(engine: BodyEngine, sample_rate: f32) -> Self {
+    fn new(engine: ResonatorEngine, sample_rate: f32) -> Self {
         match engine {
-            BodyEngine::Dry => Self::Dry,
-            BodyEngine::String => Self::String(WaveguideString::new(sample_rate)),
-            BodyEngine::Modal => Self::Modal(ModalResonator::new(sample_rate)),
-            BodyEngine::Filter => Self::Filter(FilterResonator::new(sample_rate)),
-            BodyEngine::Comb => Self::Comb(CombResonator::new(sample_rate, LOWEST_HZ)),
-            BodyEngine::Tube => Self::Tube(TubeResonator::new(sample_rate)),
+            ResonatorEngine::Dry => Self::Dry,
+            ResonatorEngine::String => Self::String(WaveguideString::new(sample_rate)),
+            ResonatorEngine::Modal => Self::Modal(ModalResonator::new(sample_rate)),
+            ResonatorEngine::Filter => Self::Filter(FilterResonator::new(sample_rate)),
+            ResonatorEngine::Comb => Self::Comb(CombResonator::new(sample_rate, LOWEST_HZ)),
+            ResonatorEngine::Tube => Self::Tube(TubeResonator::new(sample_rate)),
         }
     }
 
-    const fn engine(&self) -> BodyEngine {
+    const fn engine(&self) -> ResonatorEngine {
         match self {
-            Self::Dry => BodyEngine::Dry,
-            Self::String(_) => BodyEngine::String,
-            Self::Modal(_) => BodyEngine::Modal,
-            Self::Filter(_) => BodyEngine::Filter,
-            Self::Comb(_) => BodyEngine::Comb,
-            Self::Tube(_) => BodyEngine::Tube,
+            Self::Dry => ResonatorEngine::Dry,
+            Self::String(_) => ResonatorEngine::String,
+            Self::Modal(_) => ResonatorEngine::Modal,
+            Self::Filter(_) => ResonatorEngine::Filter,
+            Self::Comb(_) => ResonatorEngine::Comb,
+            Self::Tube(_) => ResonatorEngine::Tube,
         }
     }
 }
@@ -247,18 +246,18 @@ mod tests {
     /// So low that its wave fills most of the memory of a slot.
     const NOTE_HZ: f32 = 16.0;
 
-    /// A change is the sum of the old body on its way out and the new one on its
-    /// way in. Each of those alone comes from a change to or from no body, which
+    /// A change is the sum of the old resonator on its way out and the new one on its
+    /// way in. Each of those alone comes from a change to or from no resonator, which
     /// has no memory that another one could write into.
     #[test]
-    fn two_bodies_in_a_change_leave_each_other_alone() {
-        for from in BodyEngine::ALL {
-            let leaving = change(from, BodyEngine::Dry);
-            for to in BodyEngine::ALL.into_iter().filter(|to| *to != from) {
-                let entering = change(BodyEngine::Dry, to);
+    fn two_resonators_in_a_change_leave_each_other_alone() {
+        for from in ResonatorEngine::ALL {
+            let leaving = change(from, ResonatorEngine::Dry);
+            for to in ResonatorEngine::ALL.into_iter().filter(|to| *to != from) {
+                let entering = change(ResonatorEngine::Dry, to);
                 let both = change(from, to);
                 for (index, sample) in both.iter().enumerate() {
-                    // The two that have no body pass the wave once in all.
+                    // The two that have no resonator pass the wave once in all.
                     let expected = leaving[index] + entering[index] - DRY_GAIN * wave(index);
                     assert!(
                         (sample - expected).abs() < 1e-3,
@@ -270,10 +269,10 @@ mod tests {
     }
 
     /// Half a second of `from`, then as much of a change to `to`.
-    fn change(from: BodyEngine, to: BodyEngine) -> Vec<f32> {
+    fn change(from: ResonatorEngine, to: ResonatorEngine) -> Vec<f32> {
         let macros = MacroSmoother::new(1_500.0, &Patch::default()).value(1.0);
-        let mut section = BodySection::new(SAMPLE_RATE, from);
-        let mut memory = vec![0.0; BodySection::memory_len(SAMPLE_RATE)];
+        let mut section = ResonatorSection::new(SAMPLE_RATE, from);
+        let mut memory = vec![0.0; ResonatorSection::memory_len(SAMPLE_RATE)];
         let held = Drive {
             burst: 0.0,
             held: 1.0,

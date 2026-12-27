@@ -11,7 +11,7 @@ use synth_core::dsp::{
 use synth_placement::control_rate;
 
 use crate::{
-    macros::{ModOffsets, envelope_seconds, lfo_rate_hz, pitch_mod_semitones},
+    macros::{ModOffsets, envelope_seconds, pitch_mod_semitones},
     patch::{ModDestination, ModSlot, ModSource, Patch},
 };
 
@@ -28,6 +28,7 @@ const LFO_RANDOM_ROLE: usize = 7;
 pub(super) struct Modulator {
     lfo: Lfo<1>,
     lfo_value: f32,
+    tempo_bpm: f32,
     envelope: DadsrEnvelope<1>,
     envelope_value: f32,
     wheel: ParameterSmoother,
@@ -53,6 +54,7 @@ impl Modulator {
         let mut modulator = Self {
             lfo,
             lfo_value: 0.0,
+            tempo_bpm: patch.clock.bpm,
             envelope: DadsrEnvelope::analog(control_rate),
             envelope_value: 0.0,
             wheel: smoother(),
@@ -82,7 +84,7 @@ impl Modulator {
         if old.modulation != new.modulation {
             self.routed = is_routed(new);
         }
-        if old.lfo != new.lfo {
+        if old.lfo != new.lfo || old.clock.divide != new.clock.divide {
             self.set_lfo(new);
         }
         if old.envelope != new.envelope {
@@ -91,6 +93,20 @@ impl Modulator {
         self.changed |= old.modulation != new.modulation
             || old.envelope != new.envelope
             || old.lfo.wave != new.lfo.wave;
+    }
+
+    /// Sets the tempo of a clock-synced LFO: the patch's, or MIDI clock's.
+    pub(super) fn set_tempo(&mut self, patch: &Patch, bpm: f32) {
+        self.tempo_bpm = bpm;
+        self.set_lfo(patch);
+    }
+
+    /// Advances by one control period of a silent voice.
+    pub(super) fn rest(&mut self, patch: &Patch) {
+        if runs_on(patch) {
+            // A note that starts now finds it where it is.
+            self.lfo_value = self.lfo.render_audio().lane(0);
+        }
     }
 
     pub(super) fn set_mod_wheel(&mut self, amount: f32) {
@@ -174,7 +190,7 @@ impl Modulator {
         &self.offsets
     }
 
-    /// What is left of the body level, from 0 to 1.
+    /// What is left of the resonator level, from 0 to 1.
     pub(super) fn level_gain(&self) -> f32 {
         (1.0 + self.offsets[ModDestination::Level as usize]).clamp(0.0, 1.0)
     }
@@ -218,7 +234,8 @@ impl Modulator {
     }
 
     fn set_lfo(&mut self, patch: &Patch) {
-        self.lfo.set_rate_hz(lfo_rate_hz(patch.lfo.rate));
+        self.lfo
+            .set_rate_hz(patch.lfo.hertz(self.tempo_bpm, patch.clock.divide));
         self.lfo.set_waveform(patch.lfo.wave);
         self.lfo.set_key_sync(patch.lfo.key_sync);
     }
@@ -235,6 +252,12 @@ impl Modulator {
     }
 }
 
+/// Whether the LFO goes on from note to note, through silence: a clock-synced one
+/// keeps its place in the beat, unless the keys start it.
+pub(super) fn runs_on(patch: &Patch) -> bool {
+    patch.lfo.clock_sync && !patch.lfo.key_sync
+}
+
 fn is_routed(patch: &Patch) -> bool {
     patch.modulation.iter().any(ModSlot::is_active)
 }
@@ -246,6 +269,8 @@ fn residue_fall(control_rate: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    use crate::macros::lfo_rate_hz;
+
     use super::*;
 
     const CONTROL_RATE: f32 = 1_500.0;
@@ -310,12 +335,12 @@ mod tests {
 
     #[test]
     fn routes_add_up_and_two_to_the_level_multiply() {
-        let mut patch = routed(ModSource::ModWheel, ModDestination::BodyDamping, 0.25);
+        let mut patch = routed(ModSource::ModWheel, ModDestination::ResonatorDamping, 0.25);
         patch.modulation[1] = patch.modulation[0];
         patch.modulation[2] = slot(ModSource::ModWheel, ModDestination::Level, -0.5);
         patch.modulation[7] = slot(ModSource::Velocity, ModDestination::Level, -0.5);
         let offsets = offsets_of_a_held_note(&patch);
-        assert!((offsets[ModDestination::BodyDamping as usize] - 0.5).abs() < 1e-3);
+        assert!((offsets[ModDestination::ResonatorDamping as usize] - 0.5).abs() < 1e-3);
         assert!((offsets[ModDestination::Level as usize] + 0.75).abs() < 1e-3);
     }
 

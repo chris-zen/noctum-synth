@@ -4,7 +4,9 @@
 //! The wave is `sin(c + I sin(m))`. It has partials at `carrier + n modulator`
 //! for every whole `n`, and about `I + 1` of them on each side are strong. A
 //! whole ratio of the two frequencies gives a harmonic sound, another one bells
-//! and clangs.
+//! and clangs. The modulator may also modulate itself, after Tomisawa, with the
+//! mean of its last two samples: its sine then leans over towards a saw, which
+//! fills the spectrum up.
 //!
 //! Partials above half the sample rate would fold back among the others. The
 //! index is therefore held down where they would reach there, which dulls high
@@ -37,6 +39,12 @@ const LEVEL: f32 = 0.8;
 const LOCK_SECONDS: f32 = 0.01;
 /// A ratio this close to a whole number counts as one.
 const WHOLE_RATIO: f32 = 1e-4;
+/// How far the modulator moves its own phase at most, in radians. From 1 on, its
+/// sine would lean over all the way and break up into noise.
+const MOST_FEEDBACK: f32 = 0.75;
+/// Multiples of the modulator's frequency that must fit below the highest one,
+/// beyond the margin, for all of the feedback.
+const FEEDBACK_ROOM: f32 = 24.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FmExciterSettings {
@@ -47,6 +55,9 @@ pub struct FmExciterSettings {
     /// How far the modulator moves the phase of the carrier, in radians: 0 is a
     /// sine alone.
     pub index: f32,
+    /// How far the modulator modulates itself, from 0 to 1. Little of it is left
+    /// where the partials would pass half the sample rate.
+    pub feedback: f32,
     /// Noise that comes and goes with the wave, from 0 to 1: see
     /// [`ScrapedSignal`].
     pub scrape: f32,
@@ -68,6 +79,10 @@ pub struct FmExciter {
     pull_samples: u32,
     /// The index in turns.
     depth: LinearRamp,
+    /// How far the modulator moves itself, in turns for the sum of its last two
+    /// samples, and those.
+    feedback: LinearRamp,
+    before: [f32; 2],
     tone: Tone,
     scrape: Scrape,
     has_settings: bool,
@@ -85,6 +100,8 @@ impl FmExciter {
             pull: 0.0,
             pull_samples: 0,
             depth: LinearRamp::new(0.0),
+            feedback: LinearRamp::new(0.0),
+            before: [0.0; 2],
             tone: Tone::new(),
             scrape: Scrape::new_seeded(sample_rate, voice, 2),
             has_settings: false,
@@ -104,9 +121,17 @@ impl FmExciter {
         self.carrier_step = carrier_hz / self.sample_rate;
         self.modulator_step = modulator_hz / self.sample_rate;
         self.lock(settings.ratio);
-        let index = settings
-            .index
-            .clamp(0.0, index_limit(carrier_hz, modulator_hz, highest));
+        let mut most = index_limit(carrier_hz, modulator_hz, highest);
+        let mut feedback = 0.0;
+        if settings.feedback > 0.0 {
+            feedback = MOST_FEEDBACK * settings.feedback.min(1.0) * (most / FEEDBACK_ROOM).min(1.0);
+            // The steepest part of the sine that leans over, and with it the
+            // spread of the partials, grows by this.
+            most = index_limit(carrier_hz, modulator_hz / (1.0 - feedback), highest);
+        }
+        // Half of it for each of the two samples.
+        self.feedback.set_target(0.5 * feedback / TAU, ramp_samples);
+        let index = settings.index.clamp(0.0, most);
         self.depth.set_target(index / TAU, ramp_samples);
         self.tone
             .set(&settings.tone, self.sample_rate, ramp_samples);
@@ -140,12 +165,21 @@ impl FmExciter {
         self.carrier = 0.0;
         self.modulator = 0.0;
         self.pull_samples = 0;
+        self.before = [0.0; 2];
     }
 
     #[audio_rate]
     #[allow(clippy::should_implement_trait, reason = "never ends")]
     pub fn next(&mut self) -> ScrapedSignal {
-        let modulation = self.depth.next() * sine(self.modulator);
+        let modulator = if self.feedback.value() > 0.0 || self.feedback.is_moving() {
+            let [one, two] = self.before;
+            let modulator = sine(self.modulator + self.feedback.next() * (one + two));
+            self.before = [modulator, one];
+            modulator
+        } else {
+            sine(self.modulator)
+        };
+        let modulation = self.depth.next() * modulator;
         let wave = LEVEL * sine(self.carrier + modulation);
         self.carrier = wrap(self.carrier + self.carrier_step);
         let mut step = self.modulator_step;
@@ -203,6 +237,7 @@ mod tests {
         frequency_hz: 440.0,
         ratio: 1.0,
         index: 0.0,
+        feedback: 0.0,
         scrape: 0.0,
         // Everything passes.
         tone: ToneSettings {
@@ -232,6 +267,23 @@ mod tests {
         assert!(second < 0.001 && third < 0.001, "{second} {third}");
         let [_, second, third] = at(2.0);
         assert!(second > 0.3 && third > 0.2, "{second} {third}");
+    }
+
+    #[test]
+    fn feedback_adds_partials_and_no_pitch() {
+        let at = |feedback| {
+            let settings = FmExciterSettings {
+                index: 1.0,
+                feedback,
+                ..SETTINGS
+            };
+            let samples = play(48_000.0, &settings);
+            [1, 2, 3, 6, 10].map(|n| level(&samples, 440.0 * n as f32, 48_000.0))
+        };
+        let (without, with) = (at(0.0), at(1.0));
+        assert!(with[3] > 10.0 * without[3], "{with:?} {without:?}");
+        assert!(with[4] > 100.0 * without[4], "{with:?} {without:?}");
+        assert!(with[0] > 0.3, "{with:?}");
     }
 
     #[test]
@@ -265,7 +317,10 @@ mod tests {
             // With 534 and 1055, partials reach closest to half a low rate.
             for frequency_hz in [110.0, 534.0, 997.0, 1_055.0, 2_003.0, 4_001.0, 8_009.0] {
                 // Close to the ratios of the instrument, and exact in `f32`.
-                for ratio in [1.0, 1.406_25, 2.0, 3.0, 3.343_75, 3.5] {
+                for (ratio, feedback) in [1.0, 1.406_25, 2.0, 3.0, 3.343_75, 3.5]
+                    .into_iter()
+                    .flat_map(|ratio| [0.0, 0.3, 0.6, 1.0].map(|feedback| (ratio, feedback)))
+                {
                     // A whole number of periods of both fits the measurement, and
                     // the phases are exact.
                     let steps = (frequency_hz * PERIOD as f32 / sample_rate / 32.0).round() * 32.0;
@@ -274,13 +329,14 @@ mod tests {
                         frequency_hz,
                         ratio,
                         index: 8.0,
+                        feedback,
                         ..SETTINGS
                     };
                     let folded = folded(sample_rate, &settings);
                     worst = worst.max(folded);
                     assert!(
                         folded < -48.0,
-                        "{sample_rate} {frequency_hz} Hz ratio {ratio}: {folded} dB"
+                        "{sample_rate} {frequency_hz} Hz ratio {ratio} feedback {feedback}: {folded} dB"
                     );
                 }
             }
@@ -296,10 +352,15 @@ mod tests {
     fn folded(sample_rate: f32, settings: &FmExciterSettings) -> f32 {
         let mut fm = FmExciter::new_seeded(sample_rate, 0);
         fm.set(settings, 0);
+        // The feedback takes a few samples to settle.
+        for _ in 0..PERIOD {
+            fm.next();
+        }
         let mut left: Vec<f64> = (0..PERIOD).map(|_| f64::from(fm.next().wave)).collect();
         // Take out the partials that belong there.
         let modulator = settings.ratio * settings.frequency_hz;
-        let mut partials: Vec<f32> = (-40..=40)
+        let most = if settings.feedback > 0.0 { 400 } else { 40 };
+        let mut partials: Vec<f32> = (-most..=most)
             .map(|n| (settings.frequency_hz + n as f32 * modulator).abs())
             .filter(|hz| *hz < 0.5 * sample_rate)
             .collect();

@@ -6,10 +6,13 @@
 
 use synth_core::{arp::ArpMode, dsp::lfo::LfoWaveform, tempo::ClockDivision};
 
-use crate::patch::{
-    ArpPatch, BodyEngine, BodyPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine,
-    ExciterPatch, LfoPatch, MOD_SLOTS, ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch,
-    PlayPatch, ReverbPatch,
+use crate::{
+    models::{ExciterModels, ResonatorModels},
+    patch::{
+        ArpPatch, ClockPatch, DelayPatch, DelaySync, ExciterEngine, ExciterPatch, LfoPatch,
+        MOD_SLOTS, ModDestination, ModEnvelopePatch, ModSlot, ModSource, Patch, PlayPatch,
+        ResonatorEngine, ResonatorPatch, ReverbPatch,
+    },
 };
 
 /// A sound that comes with the instrument.
@@ -33,10 +36,10 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Bass/Round Bass",
         patch: Patch {
             exciter: exciter(ExciterEngine::Saw, 0.5, 0.0, 0.1, 1.0),
-            body: body(BodyEngine::String, 0.1, 0.45, 0.42, 0.85),
+            resonator: resonator(ResonatorEngine::String, 0.1, 0.45, 0.42, 0.85),
             modulation: routes(&[route(
                 ModSource::Velocity,
-                ModDestination::BodyBrightness,
+                ModDestination::ResonatorBrightness,
                 0.2,
             )]),
             ..Patch::DEFAULT
@@ -46,7 +49,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Bass/Rubber Bass",
         patch: Patch {
             exciter: exciter(ExciterEngine::Fm, 0.25, 1.0, 0.7, 1.0),
-            body: body(BodyEngine::Filter, 0.0, 0.45, 0.4, 1.0),
+            resonator: resonator(ResonatorEngine::Filter, 0.0, 0.45, 0.4, 1.0),
             play: glide(0.2, 0.62),
             envelope: envelope(0.0, 0.57, 0.0, 0.4),
             modulation: routes(&[
@@ -60,14 +63,18 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Lead/Glide Lead",
         patch: Patch {
             exciter: exciter(ExciterEngine::Saw, 0.65, 0.15, 0.85, 1.0),
-            body: body(BodyEngine::Filter, 0.2, 0.55, 0.35, 0.72),
+            resonator: resonator(ResonatorEngine::Filter, 0.2, 0.55, 0.35, 0.72),
             play: glide(0.25, 0.7),
             lfo: lfo(0.74, LfoWaveform::Triangle, true),
             envelope: envelope(0.0, 0.7, 0.2, 0.5),
             modulation: routes(&[
                 route(ModSource::Lfo, ModDestination::Pitch, 0.18),
-                route(ModSource::Envelope, ModDestination::BodyBrightness, 0.25),
-                route(ModSource::ModWheel, ModDestination::BodyStructure, 0.5),
+                route(
+                    ModSource::Envelope,
+                    ModDestination::ResonatorBrightness,
+                    0.25,
+                ),
+                route(ModSource::ModWheel, ModDestination::ResonatorStructure, 0.5),
             ]),
             delay: delay(0.25, DelaySync::EighthDotted, 0.4, 0.55),
             ..Patch::DEFAULT
@@ -77,7 +84,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Lead/Vowel Lead",
         patch: Patch {
             exciter: exciter(ExciterEngine::Wavetable, 0.75, 0.2, 0.85, 1.0),
-            body: body(BodyEngine::Dry, 0.0, 0.6, 0.35, 1.0),
+            resonator: resonator(ResonatorEngine::Dry, 0.0, 0.6, 0.35, 1.0),
             play: glide(0.15, 0.62),
             lfo: lfo(0.45, LfoWaveform::Triangle, false),
             modulation: routes(&[
@@ -94,9 +101,13 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Wind/Hollow Reed",
         patch: Patch {
             exciter: exciter(ExciterEngine::Noise, 0.6, 1.0, 0.75, 1.0),
-            body: body(BodyEngine::Tube, 0.5, 0.6, 0.25, 1.0),
+            resonator: resonator(ResonatorEngine::Tube, 0.5, 0.6, 0.25, 1.0),
             modulation: routes(&[
-                route(ModSource::Aftertouch, ModDestination::BodyBrightness, 0.3),
+                route(
+                    ModSource::Aftertouch,
+                    ModDestination::ResonatorBrightness,
+                    0.3,
+                ),
                 route(ModSource::ModWheel, ModDestination::ExciterColour, 0.3),
             ]),
             reverb: reverb(0.2, 0.45, 0.55),
@@ -107,12 +118,16 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Wind/Breath Flute",
         patch: Patch {
             exciter: exciter(ExciterEngine::Noise, 0.5, 1.0, 0.8, 1.0),
-            body: body(BodyEngine::Tube, 0.0, 0.45, 0.3, 1.0),
+            resonator: resonator(ResonatorEngine::Tube, 0.0, 0.45, 0.3, 1.0),
             lfo: lfo(0.72, LfoWaveform::Triangle, true),
             envelope: envelope(0.65, 0.6, 1.0, 0.4),
             modulation: routes(&[
                 route(ModSource::Lfo, ModDestination::Pitch, 0.15),
-                route(ModSource::Envelope, ModDestination::BodyBrightness, 0.15),
+                route(
+                    ModSource::Envelope,
+                    ModDestination::ResonatorBrightness,
+                    0.15,
+                ),
             ]),
             reverb: reverb(0.3, 0.55, 0.55),
             ..Patch::DEFAULT
@@ -122,7 +137,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Keys/Tine Keys",
         patch: Patch {
             exciter: exciter(ExciterEngine::Fm, 0.4, 1.0, 0.2, 1.0),
-            body: body(BodyEngine::String, 0.0, 0.55, 0.3, 0.67),
+            resonator: resonator(ResonatorEngine::String, 0.0, 0.55, 0.3, 0.67),
             play: glide(0.0, 0.75),
             modulation: routes(&[route(
                 ModSource::Velocity,
@@ -137,7 +152,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Keys/Stiff Piano",
         patch: Patch {
             exciter: exciter(ExciterEngine::Additive, 0.7, 0.85, 0.15, 1.0),
-            body: body(BodyEngine::String, 0.35, 0.6, 0.25, 0.74),
+            resonator: resonator(ResonatorEngine::String, 0.35, 0.6, 0.25, 0.74),
             play: glide(0.0, 0.7),
             reverb: reverb(0.15, 0.45, 0.6),
             ..Patch::DEFAULT
@@ -147,7 +162,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Keys/Soft Organ",
         patch: Patch {
             exciter: exciter(ExciterEngine::Additive, 0.55, 1.0, 1.0, 1.0),
-            body: body(BodyEngine::Dry, 0.0, 0.6, 0.35, 1.0),
+            resonator: resonator(ResonatorEngine::Dry, 0.0, 0.6, 0.35, 1.0),
             lfo: lfo(0.75, LfoWaveform::Triangle, false),
             modulation: routes(&[
                 route(ModSource::Lfo, ModDestination::Level, 0.2),
@@ -161,11 +176,11 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Keys/Pulse Clav",
         patch: Patch {
             exciter: exciter(ExciterEngine::Wavetable, 0.75, 0.43, 0.1, 1.0),
-            body: body(BodyEngine::Comb, 0.0, 0.6, 0.5, 1.0),
+            resonator: resonator(ResonatorEngine::Comb, 0.0, 0.6, 0.5, 1.0),
             play: glide(0.0, 0.85),
             modulation: routes(&[route(
                 ModSource::Velocity,
-                ModDestination::BodyBrightness,
+                ModDestination::ResonatorBrightness,
                 0.25,
             )]),
             ..Patch::DEFAULT
@@ -175,7 +190,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Pluck/Nylon Pluck",
         patch: Patch {
             exciter: exciter(ExciterEngine::Noise, 0.55, 0.9, 0.12, 1.0),
-            body: body(BodyEngine::String, 0.0, 0.55, 0.3, 1.0),
+            resonator: resonator(ResonatorEngine::String, 0.0, 0.55, 0.3, 1.0),
             play: glide(0.0, 0.55),
             reverb: reverb(0.15, 0.4, 0.55),
             ..Patch::DEFAULT
@@ -185,7 +200,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Pluck/Chorus Harp",
         patch: Patch {
             exciter: exciter(ExciterEngine::Noise, 0.65, 0.8, 0.1, 1.0),
-            body: body(BodyEngine::Comb, 0.25, 0.6, 0.2, 0.8),
+            resonator: resonator(ResonatorEngine::Comb, 0.25, 0.6, 0.2, 0.8),
             play: glide(0.0, 0.45),
             reverb: reverb(0.25, 0.55, 0.55),
             ..Patch::DEFAULT
@@ -195,7 +210,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Mallet/Marimba",
         patch: Patch {
             exciter: exciter(ExciterEngine::Mallet, 0.4, 0.9, 0.0, 1.0),
-            body: body(BodyEngine::Modal, 0.33, 0.45, 0.5, 1.0),
+            resonator: resonator(ResonatorEngine::Modal, 0.33, 0.45, 0.5, 1.0),
             play: glide(0.0, 0.5),
             modulation: routes(&[route(
                 ModSource::Velocity,
@@ -210,7 +225,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Mallet/Rolled Bar",
         patch: Patch {
             exciter: exciter(ExciterEngine::Mallet, 0.5, 0.8, 0.85, 1.0),
-            body: body(BodyEngine::Modal, 0.33, 0.5, 0.35, 0.7),
+            resonator: resonator(ResonatorEngine::Modal, 0.33, 0.5, 0.35, 0.7),
             modulation: routes(&[
                 route(ModSource::ModWheel, ModDestination::ExciterContour, -0.6),
                 route(ModSource::Aftertouch, ModDestination::ExciterColour, 0.3),
@@ -223,7 +238,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Mallet/Temple Bell",
         patch: Patch {
             exciter: exciter(ExciterEngine::Mallet, 0.6, 1.0, 0.0, 1.0),
-            body: body(BodyEngine::Modal, 0.9, 0.65, 0.12, 1.0),
+            resonator: resonator(ResonatorEngine::Modal, 0.9, 0.65, 0.12, 1.0),
             play: glide(0.0, 0.2),
             reverb: reverb(0.35, 0.65, 0.6),
             ..Patch::DEFAULT
@@ -233,7 +248,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Mallet/Octave Pan",
         patch: Patch {
             exciter: exciter(ExciterEngine::Mallet, 0.7, 1.0, 0.0, 1.0),
-            body: body(BodyEngine::Comb, 1.0, 0.6, 0.3, 1.0),
+            resonator: resonator(ResonatorEngine::Comb, 1.0, 0.6, 0.3, 1.0),
             play: glide(0.0, 0.55),
             delay: delay(0.22, DelaySync::Eighth, 0.35, 0.5),
             ..Patch::DEFAULT
@@ -243,7 +258,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Pad/Bowed Glass",
         patch: Patch {
             exciter: exciter(ExciterEngine::Wavetable, 0.5, 0.05, 0.9, 1.0),
-            body: body(BodyEngine::Modal, 0.0, 0.55, 0.15, 0.6),
+            resonator: resonator(ResonatorEngine::Modal, 0.0, 0.55, 0.15, 0.6),
             play: glide(0.2, 0.35),
             lfo: lfo(0.35, LfoWaveform::Triangle, false),
             envelope: envelope(0.7, 0.6, 1.0, 0.7),
@@ -259,12 +274,16 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Pad/Slow Sweep",
         patch: Patch {
             exciter: exciter(ExciterEngine::Saw, 0.8, 0.0, 1.0, 1.0),
-            body: body(BodyEngine::Filter, 0.3, 0.75, 0.75, 0.38),
+            resonator: resonator(ResonatorEngine::Filter, 0.3, 0.75, 0.75, 0.38),
             play: glide(0.3, 0.4),
             lfo: lfo(0.2, LfoWaveform::Triangle, false),
             modulation: routes(&[
-                route(ModSource::Lfo, ModDestination::BodyStructure, 0.35),
-                route(ModSource::ModWheel, ModDestination::BodyBrightness, 0.35),
+                route(ModSource::Lfo, ModDestination::ResonatorStructure, 0.35),
+                route(
+                    ModSource::ModWheel,
+                    ModDestination::ResonatorBrightness,
+                    0.35,
+                ),
             ]),
             delay: delay(0.2, DelaySync::Half, 0.45, 0.45),
             reverb: reverb(0.35, 0.65, 0.5),
@@ -275,7 +294,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Arp/String Run",
         patch: Patch {
             exciter: exciter(ExciterEngine::Saw, 0.65, 0.0, 0.1, 1.0),
-            body: body(BodyEngine::String, 0.0, 0.55, 0.45, 0.53),
+            resonator: resonator(ResonatorEngine::String, 0.0, 0.55, 0.45, 0.53),
             arp: arp(ArpMode::Up, 2),
             clock: clock(112.0, ClockDivision::Sixteenth),
             delay: delay(0.28, DelaySync::EighthDotted, 0.45, 0.5),
@@ -287,7 +306,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Arp/Glass Steps",
         patch: Patch {
             exciter: exciter(ExciterEngine::Fm, 0.45, 0.25, 0.15, 1.0),
-            body: body(BodyEngine::Modal, 0.33, 0.5, 0.45, 1.0),
+            resonator: resonator(ResonatorEngine::Modal, 0.33, 0.5, 0.45, 1.0),
             play: glide(0.0, 0.6),
             arp: arp(ArpMode::UpDown, 2),
             clock: clock(96.0, ClockDivision::Eighth),
@@ -299,9 +318,13 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Arp/Random Drops",
         patch: Patch {
             exciter: exciter(ExciterEngine::Mallet, 0.65, 1.0, 0.0, 1.0),
-            body: body(BodyEngine::Tube, 1.0, 0.55, 0.45, 0.85),
+            resonator: resonator(ResonatorEngine::Tube, 1.0, 0.55, 0.45, 0.85),
             lfo: lfo(0.62, LfoWaveform::SampleAndHold, true),
-            modulation: routes(&[route(ModSource::Lfo, ModDestination::BodyBrightness, 0.3)]),
+            modulation: routes(&[route(
+                ModSource::Lfo,
+                ModDestination::ResonatorBrightness,
+                0.3,
+            )]),
             arp: arp(ArpMode::Random, 3),
             clock: clock(100.0, ClockDivision::Eighth),
             delay: delay(0.3, DelaySync::Quarter, 0.45, 0.55),
@@ -313,7 +336,7 @@ pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
         path: "Arp/Comb Pulse",
         patch: Patch {
             exciter: exciter(ExciterEngine::Noise, 0.75, 0.8, 0.2, 1.0),
-            body: body(BodyEngine::Comb, 0.75, 0.55, 0.4, 1.0),
+            resonator: resonator(ResonatorEngine::Comb, 0.75, 0.55, 0.4, 1.0),
             play: glide(0.0, 0.7),
             arp: arp(ArpMode::Assign, 1),
             clock: clock(124.0, ClockDivision::Sixteenth),
@@ -336,22 +359,24 @@ const fn exciter(
         shape,
         contour,
         level,
+        models: ExciterModels::DEFAULT,
     }
 }
 
-const fn body(
-    engine: BodyEngine,
+const fn resonator(
+    engine: ResonatorEngine,
     structure: f32,
     brightness: f32,
     damping: f32,
     level: f32,
-) -> BodyPatch {
-    BodyPatch {
+) -> ResonatorPatch {
+    ResonatorPatch {
         engine,
         structure,
         brightness,
         damping,
         level,
+        models: ResonatorModels::DEFAULT,
     }
 }
 
@@ -370,6 +395,7 @@ const fn lfo(rate: f32, wave: LfoWaveform, key_sync: bool) -> LfoPatch {
         rate,
         wave,
         key_sync,
+        ..LfoPatch::DEFAULT
     }
 }
 

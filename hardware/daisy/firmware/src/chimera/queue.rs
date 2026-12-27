@@ -200,14 +200,14 @@ mod tests {
             let value = step as f32 / 1_000.0;
             queue.send(bend(value));
             queue.send(knob(ParamId::ExciterColour, value));
-            queue.send(knob(ParamId::BodyDamping, value));
+            queue.send(knob(ParamId::ResonatorDamping, value));
         }
         assert_eq!(
             drain(&queue),
             [
                 bend(0.999),
                 knob(ParamId::ExciterColour, 0.999),
-                knob(ParamId::BodyDamping, 0.999)
+                knob(ParamId::ResonatorDamping, 0.999)
             ]
         );
     }
@@ -281,7 +281,7 @@ mod tests {
             queue.send(ON);
         }
         assert!(!queue.send(ON));
-        queue.send(knob(ParamId::BodyLevel, 0.5));
+        queue.send(knob(ParamId::ResonatorLevel, 0.5));
         assert_eq!(drain(&queue), [ON; QUEUE_CAPACITY]);
     }
 

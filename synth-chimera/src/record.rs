@@ -121,9 +121,9 @@ mod tests {
     #[test]
     fn the_layout_is_frozen() {
         let record = named("Ab").encode();
-        assert_eq!(record[..4], [1, 2, 60, 0]);
+        assert_eq!(record[..4], [1, 2, 82, 0]);
         assert_eq!(record[4..8], *b"Ab\0\0");
-        assert_eq!(record.len(), 28 + 4 * 60);
+        assert_eq!(record.len(), 28 + 4 * 82);
         // The tempo is the 27th parameter.
         let tempo: [u8; 4] = record[28 + 4 * 26..][..4].try_into().unwrap();
         assert_eq!(f32::from_le_bytes(tempo), Patch::DEFAULT.clock.bpm);
@@ -132,16 +132,16 @@ mod tests {
     #[test]
     fn a_record_with_fewer_values_gets_defaults_for_the_rest() {
         let mut stored = named("Old");
-        stored.patch.body.damping = 0.9;
+        stored.patch.resonator.damping = 0.9;
         stored.patch.reverb.mix = 0.7;
         let mut record = stored.encode();
         // Up to and with the damping.
-        let count = ParamId::BodyDamping as u8 + 1;
+        let count = ParamId::ResonatorDamping as u8 + 1;
         record[2] = count;
         let end = VALUES_OFFSET + VALUE_LEN * usize::from(count);
 
         let read = NamedPatch::decode(&record[..end]).unwrap();
-        assert_eq!(read.patch.body.damping, 0.9);
+        assert_eq!(read.patch.resonator.damping, 0.9);
         assert_eq!(read.patch.reverb.mix, Patch::DEFAULT.reverb.mix);
     }
 

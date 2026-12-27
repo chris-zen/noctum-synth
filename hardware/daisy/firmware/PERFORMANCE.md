@@ -68,8 +68,8 @@ make -C hardware/daisy bench-dsp-profile-micro-4 BENCH_CONTROL_DIVISOR=2
 
 `make -C hardware/daisy bench-chimera-micro-1` times the
 [Chimera](../../../synth-chimera) engine, in cycles per sample, with its delay
-memory in SDRAM: with its delay and reverb off, then on, and each of the two by
-itself.
+memory in SDRAM: with its delay and reverb off, then on, then with the settings
+of every engine turned up too; and each effect and each setting by itself.
 
 `micro-1` targets are also available. These commands run the ELF on the connected
 board using the configured runner. For direct Cargo use, from `hardware/daisy/`:
@@ -213,15 +213,23 @@ plays a note and then three keys with wheel, pressure and bend.
 
 No block was late. The last row is the limit to watch: 17,000 cycles are left.
 
-A block takes events for 45,000 cycles at most and one more, and a program change only as
-its first. What is left covers the dearest rendering, 8,148 cycles a sample. A
+A block takes events for 20,000 cycles at most and one more, and a program change only as
+its first; events that do not fit wait for the next block. It was 45,000 when the
+table was measured, so a flood of messages takes longer now. What is left, 300,000
+cycles, is for the dearest rendering and the copies to codec and USB. A
 budget from what recent blocks took, as the Rev2 firmware has it, let the bursts run
 to 113%: after a light program it does not see that this very block will be dearer.
 
+The times are from before the engines had settings of their own. Those take the
+dearest rendering from 8,148 cycles a sample to an estimated 9,200 at the very most
+([estimate](../../../synth-chimera/README.md#cost-on-the-daisy)), which is
+294,000 a block. Run `bench-chimera-micro-1` and the self-test again, and set
+`WORST_RENDER_CYCLES` in [`chimera/audio.rs`](src/chimera/audio.rs) by what they say.
+
 | Memory | Used |
 | --- | --- |
-| AXI SRAM, code and tables | 225 kB with the ITCM code's copy, of 512 KiB |
-| ITCM | 47 kB of 64 KiB |
+| AXI SRAM, code and tables | 330 kB with the ITCM code's copy, of 512 KiB; 87 kB of it the wavetables |
+| ITCM | 56 KiB of 64 KiB |
 | DTCM, statics | 25 kB of 128 KiB, 12 kB of it the engine |
 | Stack, the rest of DTCM | 39 kB of 105 kB at start, 6.7 kB while playing |
 | SDRAM | 514 kB of 64 MiB for delays, about 30 kB for user patches |
