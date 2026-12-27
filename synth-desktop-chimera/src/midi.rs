@@ -531,7 +531,7 @@ mod tests {
         std::iter::from_fn(|| audio.commands.pop().ok())
             .map(|command| match command {
                 EngineCommand::Control(message) => message,
-                EngineCommand::Patch(_) => panic!("a patch"),
+                EngineCommand::Patch(_) | EngineCommand::Program(..) => panic!("a patch"),
             })
             .collect()
     }

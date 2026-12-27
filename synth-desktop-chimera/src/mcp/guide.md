@@ -15,6 +15,15 @@ for duration_ms, so an arpeggio is heard for that long. When the app follows MID
 that tempo replaces bpm on the live synth; render_preview always uses bpm, and give it a
 duration_s to hear more of a long tail.
 
+A patch has patterns, and the selected one plays when the sequencer runs. set_sequence
+writes its notes: one a step (the synth is mono), a tie or a rest. set_gated_sequence has up
+to 4 tracks beside them. The destination is a key from track_destinations, or Off. A step is
+0 to 125, or "rest" to keep the value before it. It adds to the knob, 125 as much as the
+knob's whole range, so set the knob low to hear it move. There are no modes. The steps last
+clock_divide as it was when the tool wrote them; changing that later moves only the
+arpeggiator. Both kinds start and stop together. get_sequence shows the selected pattern,
+and says so if the user drew notes that these tools cannot show.
+
 Modulation is 8 routes, mod1 to mod8, each a source (Off, LFO, Envelope, Velocity, Mod
 Wheel, Aftertouch), a destination (Colour, Shape, Contour, Structure, Brightness,
 Damping, Pitch, Level) and an amount from -1 to 1, which adds to the knob. For the pitch

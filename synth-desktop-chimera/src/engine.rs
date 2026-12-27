@@ -6,34 +6,63 @@ use std::sync::{
 };
 
 use parking_lot::Mutex;
-use rtrb::RingBuffer;
+use rtrb::{PushError, RingBuffer};
 
-use synth_chimera::{GlobalParam, ParamId, Patch, midi::ALL_SOUND_OFF};
+use synth_chimera::{GlobalParam, ParamId, Patch, Program, midi::ALL_SOUND_OFF};
 use synth_core::{
     ControlMessage,
-    control::LayerTarget,
+    control::{LayerTarget, TransportCommand},
     midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+    sequencer::{BankEdit, KeyEvent, PatternBank},
 };
-use synth_desktop_core::queue::push_waiting;
+use synth_desktop_core::{queue::push_waiting, sequencer::SequencerPlaybackStatus};
 
 const COMMAND_QUEUE_CAPACITY: usize = 256;
+/// Changing patterns with more edits than this would fill much of the queue.
+const MAX_PATTERN_EDITS: usize = COMMAND_QUEUE_CAPACITY / 2;
 /// Enough for a window that is not drawn for a while.
-const CLOCK_QUEUE_CAPACITY: usize = 64;
+const FEEDBACK_QUEUE_CAPACITY: usize = 1024;
 
 /// What goes to the engine. A patch goes by value, so that the audio thread frees
-/// nothing.
+/// nothing, and patterns come back as [`Feedback::UsedPatterns`].
 #[derive(Debug, Clone, PartialEq)]
 #[allow(clippy::large_enum_variant)]
 pub enum EngineCommand {
     Control(ControlMessage),
+    /// Another sound, under the patterns that play.
     Patch(Patch),
+    Program(Patch, Box<PatternBank>),
+}
+
+/// What the engine reports.
+#[derive(Debug)]
+pub enum Feedback {
+    /// What it makes of the MIDI clock, when that changed.
+    Clock(MidiClockStatus),
+    /// What the sequencer does, when that changed.
+    Playback(SequencerPlaybackStatus),
+    /// A key played while it records.
+    RecordedKey(KeyEvent),
+    /// Patterns that it is done with, to be freed by whoever reads this.
+    UsedPatterns(Box<PatternBank>),
 }
 
 /// The audio thread's side of an [`EngineBridge`], for one session.
 pub struct EngineAudio {
     pub(crate) commands: rtrb::Consumer<EngineCommand>,
-    pub(crate) clock: rtrb::Producer<MidiClockStatus>,
+    pub(crate) feedback: rtrb::Producer<Feedback>,
     pub(crate) active_voices: Arc<AtomicUsize>,
+}
+
+impl EngineAudio {
+    /// Leaves the freeing of `patterns` to the thread that reads the feedback.
+    pub(crate) fn return_patterns(&mut self, patterns: Box<PatternBank>) {
+        if let Err(PushError::Full(message)) = self.feedback.push(Feedback::UsedPatterns(patterns))
+        {
+            // Nobody reads the feedback. Freeing it here could block.
+            std::mem::forget(message);
+        }
+    }
 }
 
 /// The UI's side: [`EngineControl`] plays the engine, and the rest is what it
@@ -41,7 +70,7 @@ pub struct EngineAudio {
 #[derive(Clone)]
 pub struct EngineBridge {
     pub(crate) control: EngineControl,
-    clock: Arc<Mutex<rtrb::Consumer<MidiClockStatus>>>,
+    feedback: Arc<Mutex<rtrb::Consumer<Feedback>>>,
     active_voices: Arc<AtomicUsize>,
 }
 
@@ -49,12 +78,12 @@ impl EngineBridge {
     /// A bridge that no engine reads yet: [`Self::rebind`] gives the end for one.
     pub fn new() -> Self {
         let (sender, _) = RingBuffer::new(1);
-        let (_, clock) = RingBuffer::new(1);
+        let (_, feedback) = RingBuffer::new(1);
         Self {
             control: EngineControl {
                 sender: Arc::new(Mutex::new(sender)),
             },
-            clock: Arc::new(Mutex::new(clock)),
+            feedback: Arc::new(Mutex::new(feedback)),
             active_voices: Arc::default(),
         }
     }
@@ -63,20 +92,20 @@ impl EngineBridge {
     /// them. What was sent before is lost.
     pub fn rebind(&self) -> EngineAudio {
         let (sender, commands) = RingBuffer::new(COMMAND_QUEUE_CAPACITY);
-        let (clock, clock_receiver) = RingBuffer::new(CLOCK_QUEUE_CAPACITY);
+        let (feedback, feedback_receiver) = RingBuffer::new(FEEDBACK_QUEUE_CAPACITY);
         *self.control.sender.lock() = sender;
-        *self.clock.lock() = clock_receiver;
+        *self.feedback.lock() = feedback_receiver;
         EngineAudio {
             commands,
-            clock,
+            feedback,
             active_voices: self.active_voices.clone(),
         }
     }
 
-    /// What the engine makes of the MIDI clock, if that changed since the last call.
-    pub(crate) fn take_clock(&self) -> Option<MidiClockStatus> {
-        let mut clock = self.clock.lock();
-        std::iter::from_fn(|| clock.pop().ok()).last()
+    /// What the engine reported since the last call.
+    pub(crate) fn take_feedback(&self) -> Vec<Feedback> {
+        let mut feedback = self.feedback.lock();
+        std::iter::from_fn(|| feedback.pop().ok()).collect()
     }
 
     pub(crate) fn active_voices(&self) -> usize {
@@ -97,7 +126,13 @@ pub struct EngineControl {
 }
 
 impl EngineControl {
-    /// Plays another patch; a note that sounds fades to it.
+    /// Plays another program. If the sequencer runs, it starts on the new patterns.
+    pub fn play_program(&self, program: &Program) {
+        let patterns = Box::new(program.patterns.clone());
+        self.queue(EngineCommand::Program(program.patch, patterns), true);
+    }
+
+    /// Changes the sound alone; a note that sounds fades to it, and a pattern plays on.
     pub fn play_patch(&self, patch: &Patch) {
         self.queue(EngineCommand::Patch(*patch), true);
     }
@@ -107,6 +142,47 @@ impl EngineControl {
             target: LayerTarget::Edit,
             param: id.into(),
             value,
+        });
+    }
+
+    pub fn edit_pattern(&self, edit: BankEdit) {
+        self.send(ControlMessage::EditPattern {
+            target: LayerTarget::Edit,
+            edit,
+        });
+    }
+
+    /// Brings the patterns from `old` to `new`, and a running one plays on. Returns
+    /// `false`, with nothing done, if that takes so many edits that playing the program
+    /// again is better.
+    pub fn change_patterns(&self, old: &PatternBank, new: &PatternBank) -> bool {
+        let mut edits = Vec::new();
+        old.edits_to(new, |edit| edits.push(edit));
+        if edits.len() > MAX_PATTERN_EDITS {
+            return false;
+        }
+        for edit in edits {
+            self.edit_pattern(edit);
+        }
+        true
+    }
+
+    /// Has the keys recorded, which come back as [`Feedback::RecordedKey`].
+    pub fn record_pattern(&self, recording: bool) {
+        self.send(ControlMessage::RecordPattern {
+            target: LayerTarget::Edit,
+            recording,
+        });
+    }
+
+    pub fn run_sequencer(&self, running: bool) {
+        self.send(ControlMessage::RunSequencer {
+            target: LayerTarget::Edit,
+            command: if running {
+                TransportCommand::Start
+            } else {
+                TransportCommand::Stop
+            },
         });
     }
 

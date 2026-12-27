@@ -117,11 +117,12 @@ descriptions that clients get. On [Chimera](chimera.md):
 
 - There are no layers: a `layer`, a layer mode, a split point or a filter model is refused.
   `set_layer_setup` sets the `master_volume` only.
-- There is no sequencer yet: `set_sequence`, `set_gated_sequence`, `get_sequence`,
-  `clear_sequence`, `sequencer_transport` and `use_sequencer` are refused, and the error
-  says to use the arpeggiator or the timed notes of `render_preview`.
+- `set_sequence` writes one note a step. `set_gated_sequence` takes no `mode`, up to 64
+  steps, and as `destination` the key of a parameter that a pattern can move, which
+  `describe_synth` lists; its tracks play together with the notes, with no key held.
+  Notes that these tools cannot show stay: `set_sequence` then writes a new pattern.
 - `set_modulation` takes slots 1–8 with a `source`. None has a fixed source.
-- `scope: "tone"` turns the arpeggiator off.
+- `scope: "tone"` removes the patterns and turns the arpeggiator off.
 - `describe_synth` has the parameter groups `exciter`, `resonator`, `play`, `lfo`,
   `envelope`, `arpeggiator`, `clock`, `delay`, `reverb` and `modulation`, and its rules
   as one text under `semantics`.

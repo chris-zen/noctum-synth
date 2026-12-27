@@ -10,8 +10,8 @@ use crate::mcp::render::RenderSnapshot;
 impl RenderSnapshot {
     /// Suggestions for this patch, which was the candidate.
     pub fn hints(&self, difference: &Difference) -> Vec<String> {
-        phrases(suggestions(difference, &self.patch), |key| {
-            value_of(&self.patch, key)
+        phrases(suggestions(difference, &self.program), |key| {
+            value_of(&self.program, key)
         })
     }
 }

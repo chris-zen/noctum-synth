@@ -9,20 +9,22 @@ use synth_chimera::{GlobalParam, SynthEngine, delay_memory_len};
 use synth_core::{
     ControlMessage,
     midi::clock::{MidiClockFollower, MidiClockStatus},
+    sequencer::PatternBank,
 };
-use synth_desktop_core::{audio::RenderSetup, render::Render};
+use synth_desktop_core::{audio::RenderSetup, render::Render, sequencer::SequencerPlaybackStatus};
 
-use crate::engine::{EngineAudio, EngineCommand};
+use crate::engine::{EngineAudio, EngineCommand, Feedback};
 
 /// Renders the synth on the audio thread.
 pub struct Renderer {
     engine_audio: EngineAudio,
-    engine: SynthEngine<Box<[f32]>>,
+    engine: SynthEngine<Box<[f32]>, Box<PatternBank>>,
     /// Hears the clock that the engine hears, whose own follower tells nothing but
     /// the tempo.
     clock: MidiClockFollower,
     /// The last that the UI was told.
     reported_clock: Option<MidiClockStatus>,
+    reported_playback: SequencerPlaybackStatus,
 }
 
 impl Renderer {
@@ -30,12 +32,14 @@ impl Renderer {
     pub fn new(engine_audio: EngineAudio, setup: &RenderSetup) -> Result<Self, String> {
         let sample_rate = setup.sample_rate;
         let memory = vec![0.0; delay_memory_len(sample_rate)].into_boxed_slice();
-        let engine = SynthEngine::new(sample_rate, memory).map_err(|error| error.to_string())?;
+        let engine =
+            SynthEngine::with_patterns(sample_rate, memory).map_err(|error| error.to_string())?;
         Ok(Self {
             engine_audio,
             engine,
             clock: MidiClockFollower::new(sample_rate),
             reported_clock: None,
+            reported_playback: SequencerPlaybackStatus::default(),
         })
     }
 
@@ -65,6 +69,14 @@ impl Render for Renderer {
                     self.engine.handle_control(message);
                 }
                 EngineCommand::Patch(patch) => self.engine.apply_patch(&patch),
+                EngineCommand::Program(patch, patterns) => {
+                    self.engine.apply_patch(&patch);
+                    self.engine.set_patterns(Some(patterns));
+                    // Several programs may come in one callback.
+                    while let Some(used) = self.engine.take_used_patterns() {
+                        self.engine_audio.return_patterns(used);
+                    }
+                }
             }
         }
     }
@@ -78,9 +90,24 @@ impl Render for Renderer {
         self.engine_audio
             .active_voices
             .store(self.engine.active_voice_count(), Ordering::Relaxed);
+        let feedback = &mut self.engine_audio.feedback;
+        while !feedback.is_full()
+            && let Some(key) = self.engine.pop_recorded_key()
+        {
+            let _ = feedback.push(Feedback::RecordedKey(key));
+        }
         let clock = self.clock.status(self.engine.tempo_bpm());
-        if self.reported_clock != Some(clock) && self.engine_audio.clock.push(clock).is_ok() {
+        if self.reported_clock != Some(clock) && feedback.push(Feedback::Clock(clock)).is_ok() {
             self.reported_clock = Some(clock);
+        }
+        let playback = SequencerPlaybackStatus {
+            running: self.engine.sequencer_running(),
+            pattern: self.engine.pattern_position(),
+            recording: self.engine.pattern_recording(),
+        };
+        if self.reported_playback != playback && feedback.push(Feedback::Playback(playback)).is_ok()
+        {
+            self.reported_playback = playback;
         }
     }
 }
@@ -89,15 +116,22 @@ impl Render for Renderer {
 mod tests {
     use rtrb::RingBuffer;
 
-    use synth_chimera::{ParamId, Patch};
-    use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
+    use synth_chimera::{ParamId, Patch, Program};
+    use synth_core::{
+        midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
+        sequencer::KeyEvent,
+    };
     use synth_desktop_core::{
         allocations::{self, CountingAllocator},
         audio::{AudioBuffers, MAX_AUDIO_BUF, RenderSetup},
         render::{HostRenderer, RenderBridge},
     };
 
-    use crate::{audio_render::Renderer, engine::EngineBridge};
+    use crate::{
+        audio_render::Renderer,
+        engine::{EngineBridge, Feedback},
+        test_engine::with_note,
+    };
 
     const SAMPLE_RATE: f32 = 48_000.0;
 
@@ -127,6 +161,14 @@ mod tests {
             if round % 2 == 1 {
                 bridge.control.play_patch(&patch);
             }
+            if round % 3 == 1 {
+                let mut program = with_note(48, usize::from(round % 4));
+                program.patch = patch;
+                bridge.control.play_program(&program);
+                bridge.control.play_program(&program);
+                bridge.control.record_pattern(round % 2 == 0);
+                bridge.control.run_sequencer(round % 5 != 0);
+            }
             bridge.control.note_on(36 + round, 0.9);
             bridge.control.note_off(35 + round);
             if round % 7 == 6 {
@@ -154,6 +196,7 @@ mod tests {
             let before = allocations::on_this_thread();
             renderer.fill(&mut buffers);
             calls += allocations::on_this_thread() - before;
+            drop(bridge.take_feedback());
             peak = output
                 .iter()
                 .fold(peak, |peak, sample| peak.max(sample.abs()));
@@ -167,17 +210,17 @@ mod tests {
         let (mut renderer, bridge, _host) = renderer();
         bridge.control.set_param(ParamId::Bpm, 97.0);
         play(&mut renderer);
-        let status = bridge.take_clock().unwrap();
+        let status = last_clock(&bridge).unwrap();
         assert_eq!((status.effective_bpm, status.live), (97.0, false));
         play(&mut renderer);
-        assert_eq!(bridge.take_clock(), None);
+        assert_eq!(last_clock(&bridge), None);
 
         bridge.control.set_midi_clock_mode(MidiClockMode::Slave);
         for tick in 0..6 {
             bridge.control.midi_realtime(clock(tick * 20_000));
         }
         play(&mut renderer);
-        let status = bridge.take_clock().unwrap();
+        let status = last_clock(&bridge).unwrap();
         assert!(status.live);
         assert_eq!(status.learned_bpm, Some(125.0));
         assert_eq!(status.effective_bpm, 125.0);
@@ -186,8 +229,43 @@ mod tests {
         for _ in 0..200 {
             play(&mut renderer);
         }
-        let status = bridge.take_clock().unwrap();
+        let status = last_clock(&bridge).unwrap();
         assert_eq!((status.effective_bpm, status.live), (125.0, false));
+    }
+
+    #[test]
+    fn what_the_sequencer_does_and_the_keys_it_records_are_reported() {
+        let (mut renderer, bridge, _host) = renderer();
+        bridge.control.play_program(&Program::default());
+        bridge.control.play_program(&with_note(48, 0));
+        bridge.control.record_pattern(true);
+        bridge.control.run_sequencer(true);
+        play(&mut renderer);
+        bridge.control.note_on(50, 1.0);
+        play(&mut renderer);
+        let feedback = bridge.take_feedback();
+        let playback = feedback.iter().rev().find_map(|message| match message {
+            Feedback::Playback(status) => Some(*status),
+            _ => None,
+        });
+        let playback = playback.unwrap();
+        assert!(playback.running && playback.recording && playback.pattern.is_some());
+        let is_press = |message: &Feedback| {
+            matches!(
+                message,
+                Feedback::RecordedKey(KeyEvent::Press { note: 50, .. })
+            )
+        };
+        assert!(feedback.iter().any(is_press));
+        let used = |message: &&Feedback| matches!(message, Feedback::UsedPatterns(_));
+        assert_eq!(feedback.iter().filter(used).count(), 1);
+
+        bridge.control.panic();
+        play(&mut renderer);
+        let stopped = bridge.take_feedback();
+        let is_stop =
+            |message: &Feedback| matches!(message, Feedback::Playback(status) if !status.running);
+        assert!(stopped.iter().any(is_stop));
     }
 
     #[test]
@@ -210,6 +288,15 @@ mod tests {
             workgroup: None,
         };
         assert!(Renderer::new(EngineBridge::new().rebind(), &setup).is_err());
+    }
+
+    fn last_clock(bridge: &EngineBridge) -> Option<MidiClockStatus> {
+        let clocks = bridge.take_feedback().into_iter();
+        let mut clocks = clocks.filter_map(|message| match message {
+            Feedback::Clock(status) => Some(status),
+            _ => None,
+        });
+        clocks.next_back()
     }
 
     fn clock(timestamp_micros: u64) -> MidiRealtimeEvent {

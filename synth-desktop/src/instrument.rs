@@ -280,7 +280,7 @@ impl Instrument {
     pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
         match self {
             Self::Rev2(rev2) => rev2.tick(ctx, host),
-            Self::Chimera(chimera) => chimera.tick(host),
+            Self::Chimera(chimera) => chimera.tick(ctx, host),
         }
     }
 
@@ -345,11 +345,10 @@ impl Instrument {
 
     /// Do what the keys of [`Self::take_keys`] ask for, before the page is drawn,
     /// so that this frame shows it. Those of the patch browser wait for its panel.
-    pub fn apply_keys(&mut self, ctx: &egui::Context) {
+    pub fn apply_keys(&mut self, ctx: &egui::Context, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.apply_keys(ctx),
-            // It has keys of the patch browser alone.
-            Self::Chimera(_) => {}
+            Self::Chimera(chimera) => chimera.apply_keys(ctx, host),
         }
     }
 
@@ -365,7 +364,7 @@ impl Instrument {
     pub fn sequencer_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.sequencer_tab(ui, host),
-            Self::Chimera(_) => {}
+            Self::Chimera(chimera) => chimera.sequencer_tab(ui, host),
         }
     }
 

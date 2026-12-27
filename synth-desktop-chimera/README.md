@@ -19,7 +19,7 @@ How to play it is in the book: [Chimera in the app](../docs/src/apps/chimera.md)
 | [`src/engine.rs`](src/engine.rs) | Queues between the UI, MIDI and audio threads |
 | [`src/midi.rs`](src/midi.rs) | Notes, the CC map and what learns from it |
 | [`src/output.rs`](src/output.rs) | `Control`, which plays the engine and the hardware on the MIDI output, and what that is told |
-| [`src/ui/`](src/ui) | The Sound page ([`panel.rs`](src/ui/panel.rs) lays it out, [`controls.rs`](src/ui/controls.rs) ties each control to its parameter), and Chimera's part of the Settings page |
+| [`src/ui/`](src/ui) | The Sound page ([`panel.rs`](src/ui/panel.rs) lays it out, [`controls.rs`](src/ui/controls.rs) ties each control to its parameter), Chimera as the host of the sequencer views ([`sequencer.rs`](src/ui/sequencer.rs)), and its part of the Settings page |
 | [`src/patch_format.rs`](src/patch_format.rs), [`src/patch_player.rs`](src/patch_player.rs) | What a patch is to the desktop host's deck, and how the engine takes one |
 | [`src/patch_store.rs`](src/patch_store.rs) | The library with the factory patches, and the live patch as an older build left it |
 | [`src/mcp/`](src/mcp) | What the MCP tools do to Chimera, its description and guides, and offline renders |

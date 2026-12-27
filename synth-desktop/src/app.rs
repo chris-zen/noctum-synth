@@ -471,7 +471,7 @@ impl eframe::App for App {
                 self.instrument.undo(&self.host);
             }
         }
-        self.instrument.apply_keys(ui.ctx());
+        self.instrument.apply_keys(ui.ctx(), &self.host);
 
         let used = top_bar(
             ui,

@@ -5,7 +5,7 @@
 app has for every instrument, such as the bars, the patch browser, the history, the
 devices and the computer keyboard, works as described there; this page is about the rest.
 
-Chimera has no sequencer and no analysis views of its own yet. The [MCP tools](mcp.md)
+Chimera has no analysis views of its own yet. The [MCP tools](mcp.md)
 work on it while it is selected; [Instruments](mcp.md#instruments) says which of them it
 refuses.
 
@@ -13,8 +13,9 @@ refuses.
 
 The page goes the way the sound does, and everything is always on it.
 
-**Clock** is at the top: what the arpeggiator, a synced LFO and a synced delay
-[share](../../../synth-chimera/README.md#clock). The Division is a step of the
+The [Sequencer bar](#sequencer) is at the top, with the tempo that the arpeggiator, the
+patterns, a synced LFO and a synced delay
+[share](../../../synth-chimera/README.md#clock). **Arp Div** is a step of the
 arpeggiator and what the length of the LFO counts in. While **MIDI Clock** in Settings
 is Slave and a clock comes in, the BPM shows its tempo and cannot be changed.
 
@@ -41,6 +42,22 @@ are read with their units (`250 ms`, `2 s`, `5 Hz`, `3 kHz`). FM Fine and Comb T
 are in semitones (`st`) and Wavetable Detune in cents; for the first two, `ct` after a
 number means cents.
 
+## Sequencer
+
+A patch has patterns, written and recorded with the same
+[editor](../instruments/prophet-rev2/sequencers.md#desktop-editor) as the Rev2's. The
+Sequencer view and the bar at the top of Sound play the same ones, and Space plays and stops.
+What is Chimera's own:
+
+- There is one layer, and it is mono: of the notes that start together, one sounds.
+- A row of values moves one of the ten knobs of the table below, the rate of the LFO, the
+  amount of a route, or the mix of the delay or the reverb. It
+  adds to where the knob stands, and the knob on the page does not move.
+- Patterns are saved with the patch and are part of its history. A patch without any is
+  the same file as before; a version of the app from before the sequencer does not open one
+  that has them.
+- A Chimera on the MIDI output has no sequencer, and is sent nothing that a pattern plays.
+
 ## MIDI
 
 Chimera hears the inputs of the app, on the channels chosen there.
@@ -60,7 +77,7 @@ Chimera hears the inputs of the app, on the channels chosen there.
 | CC 123 | All notes off |
 | CC 120 | All sound off: all notes off, with the echoes and the reverb cut at once |
 | CC 121 | Lifts the pedal, centres the pitch wheel, lowers the mod wheel and lets go of the aftertouch |
-| Timing clock | Sets the tempo, from the clock source of the app. Start, Stop and Continue do nothing |
+| Timing clock | Sets the tempo, from the clock source of the app. Start and Continue play the pattern and Stop stops it, unless **MIDI Clock** is Slave No S/S |
 
 To give a knob another controller, right-click it, choose **MIDI Learn** and turn a
 knob of the controller. The menu also shows the controller the knob has, to **Forget**

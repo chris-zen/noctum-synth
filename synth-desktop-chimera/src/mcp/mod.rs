@@ -10,6 +10,7 @@ pub(crate) mod answer;
 mod describe;
 mod hints;
 mod render;
+mod sequence;
 
 pub use describe::{SEMANTICS_GUIDE, SOUND_DESIGN_GUIDE, describe, parameters};
 pub use render::RenderSnapshot;

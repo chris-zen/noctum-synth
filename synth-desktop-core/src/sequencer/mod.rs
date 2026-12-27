@@ -94,6 +94,11 @@ pub trait SequencerHost {
         None
     }
 
+    /// The hover text of that step.
+    fn arp_division_help(&self) -> &'static str {
+        "Steps of the arpeggiator. Each row of a pattern has its own rate"
+    }
+
     /// Called only where [`Self::arp_division`] has one.
     fn set_arp_division(&mut self, _layer: usize, _division: ClockDivision) {}
 

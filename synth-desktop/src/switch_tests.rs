@@ -216,7 +216,7 @@ fn the_tab_and_the_analysis_view_come_back_with_the_instrument() {
     app.show_analysis(false);
     app.switch(Chimera);
     app.show_analysis(true);
-    assert_eq!(app.app.host.tab, Tab::Sound);
+    assert_eq!(app.app.host.tab, Tab::Sequencer);
     assert!(app.shows("Real Time") && !app.shows("Osc Design"));
     app.show_analysis(false);
     app.switch(Rev2);

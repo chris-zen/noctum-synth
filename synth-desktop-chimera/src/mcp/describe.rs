@@ -6,13 +6,15 @@ use serde_json::{Value, json};
 use synth_chimera::{ModDestination, ModSource, PARAMS, ParamId, Patch};
 use synth_desktop_core::mcp::params;
 
+use crate::mcp::sequence;
+
 /// What the parameters mean and how they work together, served as a resource.
 pub const SEMANTICS_GUIDE: &str = include_str!("guide.md");
 /// Recipes, served as a resource.
 pub const SOUND_DESIGN_GUIDE: &str = include_str!("sound_design_guide.md");
 
 /// Bumped when a rule of [`SEMANTICS_GUIDE`] changes meaning, so clients can tell.
-const SEMANTICS_VERSION: u32 = 1;
+const SEMANTICS_VERSION: u32 = 2;
 
 /// First thing `describe_synth` says. The descriptions of the tools are the same for
 /// every instrument, with names and depths of another one.
@@ -44,9 +46,9 @@ pub fn describe(groups: Option<&[String]>) -> Result<Value, String> {
     description["modulation_destinations"] = json!(ModDestination::ALL.map(ModDestination::name));
     description["modulation_slots"] = json!("1-8, each with any source");
     description["tools"] = json!({
-        "no_sequencer": "set_sequence, set_gated_sequence, get_sequence, clear_sequence, \
-            sequencer_transport and use_sequencer of render_preview are refused; use \
-            set_arpeggiator",
+        "sequencer": "set_sequence writes one note a step, and set_gated_sequence up to 4 \
+            tracks that move parameters; both play together in the selected pattern",
+        "track_destinations": sequence::target_keys(),
         "no_layers": "leave out layer everywhere; set_layer_setup takes master_volume only",
     });
     description["notes"] = json!(

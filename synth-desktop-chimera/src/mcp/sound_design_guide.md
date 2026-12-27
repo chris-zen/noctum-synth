@@ -40,7 +40,13 @@ new_buffer takes the path of a patch. These show what the engines do together:
 
 Use set_arpeggiator with the mode, the octaves, the tempo and the step. Hold a chord in
 render_preview for some seconds and read the onsets. `play_damper` high keeps fast steps apart.
-There is no sequencer yet: for a line of your own, give render_preview the notes with their times.
+
+## Patterns
+
+set_sequence writes a line of your own, one note a step, at `bpm` and `clock_divide`.
+set_gated_sequence adds tracks that move parameters with it, such as a `resonator_damping`
+that opens every fourth step. Hear them with use_sequencer in render_preview, and start
+them on the live synth with sequencer_transport. A pattern is saved with the patch.
 
 ## Reading a render
 

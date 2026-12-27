@@ -314,7 +314,7 @@ pub(super) fn places_id() -> egui::Id {
 }
 
 #[cfg_attr(not(test), expect(unused_variables, reason = "only the tests look"))]
-pub fn drawn(ui: &egui::Ui, id: ParamId, control: &egui::Response) {
+fn drawn(ui: &egui::Ui, id: ParamId, control: &egui::Response) {
     #[cfg(test)]
     ui.data_mut(|data| {
         let places: &mut Vec<(ParamId, egui::Rect)> = data.get_temp_mut_or_default(places_id());

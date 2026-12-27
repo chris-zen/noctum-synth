@@ -7,7 +7,7 @@
 //! ([`crate::midi::CcMap`]) does not count.
 
 use synth_chimera::{
-    ParamId, Patch,
+    ParamId, Patch, Program,
     midi::{ALL_SOUND_OFF, FIRST_KNOB, KNOBS, LEGATO_PEDAL, VOLUME},
 };
 use synth_core::midi::clock::MidiClockMode;
@@ -55,6 +55,13 @@ pub struct Control {
 }
 
 impl Control {
+    /// The hardware gets the sound: it has no sequencer.
+    pub fn play_program(&self, program: &Program) {
+        self.engine.play_program(program);
+        self.send_patch(program);
+    }
+
+    /// Changes the sound alone, and a pattern plays on.
     pub fn play_patch(&self, patch: &Patch) {
         self.engine.play_patch(patch);
         self.send_patch(patch);

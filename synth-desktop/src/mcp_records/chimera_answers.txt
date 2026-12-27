@@ -59,15 +59,34 @@
 > set_layer_setup {"filter_model":"vintage"}
   failed Chimera has no filter models. Its filter is a resonator: with set_params, set resonator_engine to Filter, and see filter_mode and filter_drive.
 > set_sequence {"bpm":111,"steps":[{"notes":["E2"]}]}
-  failed Chimera has no sequencer yet. Its arpeggiator plays held keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line of your own, give render_preview its notes with start_s and length_s.
+  {"bpm":111.0,"clock_divide":"1/8","length":1,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"E2","note":52,"velocity":100}]}],"tracks":[]}
 > set_gated_sequence {"tracks":[{"destination":"Pan","steps":[1],"track":1}]}
-  failed Chimera has no sequencer yet. Its arpeggiator plays held keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line of your own, give render_preview its notes with start_s and length_s.
+  failed Track 1: Chimera's patterns cannot move "Pan"; options are Off, exciter_colour, exciter_shape, exciter_contour, exciter_level, resonator_structure, resonator_brightness, resonator_damping, resonator_level, play_glide, play_damper, lfo_rate, mod1_amount, mod2_amount, mod3_amount, mod4_amount, mod5_amount, mod6_amount, mod7_amount, mod8_amount, delay_mix, reverb_mix
 > get_sequence {}
-  failed Chimera has no sequencer yet. Its arpeggiator plays held keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line of your own, give render_preview its notes with start_s and length_s.
+  {"bpm":111.0,"clock_divide":"1/8","length":1,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"E2","note":52,"velocity":100}]}],"tracks":[]}
 > clear_sequence {"sequencer":"both"}
-  failed Chimera has no sequencer yet. Its arpeggiator plays held keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line of your own, give render_preview its notes with start_s and length_s.
+  failed sequencer must be "polyphonic", for the notes, or "gated", for the tracks that move parameters; got "both"
+> set_sequence {"clock_divide":"1/8","steps":[{"notes":["C2"],"velocity":110},{"tie":true},{},{"notes":["G2"]}]}
+  {"bpm":111.0,"clock_divide":"1/8","length":4,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"C2","note":48,"velocity":110}]},{"tie":true},{"rest":true},{"notes":[{"name":"G2","note":55,"velocity":100}]}],"tracks":[]}
+> set_sequence {"steps":[{"notes":["C2","G2"]}]}
+  failed Step 1: Chimera plays one note at a time, got 2
+> set_gated_sequence {"tracks":[{"destination":"resonator_damping","steps":[0,125,"rest"],"track":1}]}
+  {"bpm":111.0,"clock_divide":"1/8","length":4,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"C2","note":48,"velocity":110}]},{"tie":true},{"rest":true},{"notes":[{"name":"G2","note":55,"velocity":100}]}],"tracks":[{"destination":"resonator_damping","steps":[0.0,125.0,"rest"],"track":1}]}
+> set_gated_sequence {"mode":"Normal","tracks":[{"destination":"Off","steps":[1],"track":1}]}
+  failed Chimera has no modes: its tracks play with the notes of set_sequence. Leave out mode.
+> get_sequence {}
+  {"bpm":111.0,"clock_divide":"1/8","length":4,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"C2","note":48,"velocity":110}]},{"tie":true},{"rest":true},{"notes":[{"name":"G2","note":55,"velocity":100}]}],"tracks":[{"destination":"resonator_damping","steps":[0.0,125.0,"rest"],"track":1}]}
+> render_preview {"duration_s":1.5,"use_sequencer":true}
+  {"amplitude_modulation":null,"duration_s":1.5,"envelope":{"attack_10_90_s":0.015,"decay_to_minus_12db_s":0.125,"end_level_db":-136.69,"note":"points are [time_s, max RMS dBFS] over equal slices of the render","peak_db":-16.501,"points_s_db":[[0.0,-16.501],[0.06,-20.43],[0.125,-26.749],[0.185,-30.101],[0.25,-34.682],[0.31,-82.166],[0.375,-118.66],[0.435,-130.07],[0.5,-142.48],[0.56,-180.0],[0.625,-180.0],[0.685,-180.0],[0.75,-180.0],[0.81,-16.859],[0.875,-21.761],[0.935,-26.148],[1.0,-42.137],[1.06,-18.681],[1.125,-65.228],[1.185,-77.477],[1.25,-89.895],[1.31,-101.36],[1.375,-113.77],[1.435,-125.23]],"release_to_minus_40db_s":null,"sustain_level_db_rel_peak":null,"time_to_peak_s":0.015},"levels":{"clipped_samples":0,"crest_factor_db":24.436,"dc_offset":3.5353e-6,"non_finite_samples":0,"peak_dbfs":-3.5494,"rms_dbfs":-27.985,"silent":false},"max_voices":1,"onsets":{"count":3,"events":[{"pitch":{"cents_off":14.25,"confidence":0.97089,"hz":131.89,"midi":48,"note":"C2"},"time_s":0.0},{"pitch":{"cents_off":12.194,"confidence":0.9455,"hz":197.38,"midi":55,"note":"G2"},"time_s":0.8},{"pitch":{"cents_off":-1.292,"confidence":0.5036,"hz":130.72,"midi":48,"note":"C2"},"time_s":1.07}],"rhythm":{"interval_spread_s":0.265,"mean_interval_s":0.535,"notes_per_minute":112.15},"truncated":false},"output_limiter_engaged":false,"patch":"","pitch":{"cents_off":7.309,"confidence":0.86975,"hz":131.37,"midi":48,"note":"C2"},"played":[],"sample_rate":48000,"sequencer_running":true,"spectrum":{"band_energy_percent":{"air_10khz_up":0.16432,"bass_60_250hz":3.5154,"high_4_10khz":34.13,"low_mid_250_1khz":17.955,"mid_1_4khz":44.158,"sub_20_60hz":0.067796},"centroid_hz":3222.6,"flatness":0.021222,"note":"flatness near 0 is tonal, near 1 noise-like; centroid tracks brightness","rolloff_85_hz":5343.8,"strongest_partials":[{"db_rel":0.0,"hz":787.18},{"db_rel":-1.8384,"hz":1710.8},{"db_rel":-3.6067,"hz":3423.6},{"db_rel":-4.0013,"hz":2564.0},{"db_rel":-4.4096,"hz":130.45},{"db_rel":-4.853,"hz":394.18},{"db_rel":-5.2791,"hz":4736.1},{"db_rel":-5.3896,"hz":2762.6}]},"stereo":{"balance_db_left_minus_right":0.0,"correlation":1.0,"note":"correlation 1 is mono, near 0 very wide; side_to_mid below -30 dB is effectively mono","side_to_mid_db":-220.59}}
+  "image/png" Some(42680)
 > sequencer_transport {"action":"start"}
-  failed Chimera has no sequencer yet. Its arpeggiator plays held keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line of your own, give render_preview its notes with start_s and length_s.
+  {"running":true}
+> sequencer_transport {"action":"stop"}
+  {"running":false}
+> clear_sequence {"sequencer":"polyphonic"}
+  {"bpm":111.0,"clock_divide":"1/8","length":0,"pattern":1,"patterns":1,"steps":[],"tracks":[{"destination":"resonator_damping","steps":[0.0,125.0,"rest"],"track":1}]}
+> clear_sequence {"sequencer":"gated"}
+  {"bpm":111.0,"clock_divide":"1/8","length":0,"pattern":1,"patterns":1,"steps":[],"tracks":[]}
 > play_note {"duration_ms":1,"notes":["C3"],"velocity":90}
   {"duration_ms":1,"played":[{"name":"C3","note":60}]}
 > all_notes_off {}
@@ -127,7 +146,7 @@
 > set_layer_setup {"buffer":"buf1","mode":"stack"}
   failed Chimera has no layers: one patch is the whole sound. Leave out layer, mode, split_point and edit_layer. master_volume can be set.
 > set_sequence {"bpm":88,"buffer":"buf1","steps":[{"notes":["A1"]}]}
-  failed Chimera has no sequencer yet. Its arpeggiator plays held keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line of your own, give render_preview its notes with start_s and length_s.
+  {"bpm":88.0,"buffer":"buf1","clock_divide":"1/8","length":1,"pattern":1,"patterns":1,"steps":[{"notes":[{"name":"A1","note":45,"velocity":100}]}],"tracks":[]}
 > get_patch {"buffer":"buf1","groups":["envelope","arpeggiator"]}
   {"buffer":"buf1","name":"Factory/Bass/Round Bass","params":{"arp_enabled":true,"arp_hold":false,"arp_mode":"Up","arp_range":"1 Oct","arp_relatch":false,"arp_repeats":"1x","env_attack":0.4,"env_decay":0.6,"env_release":0.5,"env_sustain":0.0}}
 > get_patch {"buffer":"buf3","groups":["arpeggiator"]}
@@ -159,7 +178,8 @@
 > apply_attempt {"attempt":"try1"}
   failed No attempt "try1"; list_attempts shows them
 > render_preview {"use_sequencer":true}
-  failed Chimera has no sequencer yet. Its arpeggiator plays held keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line of your own, give render_preview its notes with start_s and length_s.
+  {"amplitude_modulation":null,"duration_s":6.0,"envelope":{"attack_10_90_s":0.0,"decay_to_minus_12db_s":null,"end_level_db":-180.0,"note":"points are [time_s, max RMS dBFS] over equal slices of the render","peak_db":-180.0,"points_s_db":[[0.0,-180.0],[0.25,-180.0],[0.5,-180.0],[0.75,-180.0],[1.0,-180.0],[1.25,-180.0],[1.5,-180.0],[1.75,-180.0],[2.0,-180.0],[2.25,-180.0],[2.5,-180.0],[2.75,-180.0],[3.0,-180.0],[3.25,-180.0],[3.5,-180.0],[3.75,-180.0],[4.0,-180.0],[4.25,-180.0],[4.5,-180.0],[4.75,-180.0],[5.0,-180.0],[5.25,-180.0],[5.5,-180.0],[5.75,-180.0]],"release_to_minus_40db_s":null,"sustain_level_db_rel_peak":null,"time_to_peak_s":0.0},"levels":{"clipped_samples":0,"crest_factor_db":0.0,"dc_offset":0.0,"non_finite_samples":0,"peak_dbfs":-180.0,"rms_dbfs":-180.0,"silent":true},"max_voices":1,"onsets":{"count":0,"events":[],"rhythm":null,"truncated":false},"output_limiter_engaged":false,"patch":"Factory/Bass/Round Bass","pitch":null,"played":[],"sample_rate":48000,"sequencer_running":true,"spectrum":null,"stereo":{"balance_db_left_minus_right":0.0,"correlation":1.0,"note":"correlation 1 is mono, near 0 very wide; side_to_mid below -30 dB is effectively mono","side_to_mid_db":0.0}}
+  "image/png" Some(1196)
 > render_preview {"source":"Nobody"}
   failed No patch named "Nobody"; use list_patches to see what is stored
 > select_instrument {"instrument":"chimera"}
@@ -177,11 +197,15 @@ history
   {"Ai":"clear_modulation"} "modulation[7].amount, modulation[7].destination, modulation[7].source" ""
   {"Ai":"set_arpeggiator"} "arp.enabled, arp.mode, arp.range and 1 more" ""
   {"Ai":"set_arpeggiator"} "arp.range: 2 -> 3" ""
-  {"Ai":"new_patch"} "arp.enabled, arp.mode, arp.range and 10 more" "Folder/Tone"
+  {"Ai":"set_sequence"} "clock.bpm, patterns, schema_version" ""
+  {"Ai":"set_sequence"} "patterns.list[0].loop.length, patterns.list[0].rows[0].note, patterns.list[0].rows[0].step_count and 3 more" ""
+  {"Ai":"set_gated_sequence"} "patterns.list[0].rows: ... -> ..." ""
+  {"Ai":"clear_sequence"} "patterns.list[0].rows: ... -> ..." ""
+  {"Ai":"new_patch"} "arp.enabled, arp.mode, arp.range and 12 more" "Folder/Tone"
   {"Ai":"set_params"} "exciter.level: 1 -> 0.5" "Folder/Saved"
   {"Ai":"load_patch"} "exciter.colour, exciter.engine, exciter.level and 8 more" "Factory/Bass/Round Bass"
   {"Ai":"apply_buffer"} "slower" "Factory/Bass/Round Bass"
-  {"Ai":"init_patch"} "arp.enabled, envelope.attack, exciter.colour and 6 more" "Factory/Bass/Round Bass"
+  {"Ai":"init_patch"} "arp.enabled, clock.bpm, envelope.attack and 9 more" "Factory/Bass/Round Bass"
 library
   patches/Factory/Arp/Comb Pulse.chimera
   patches/Factory/Arp/Glass Steps.chimera

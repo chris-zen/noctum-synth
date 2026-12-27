@@ -32,7 +32,16 @@ set_sequence {"steps": [{"notes": ["E2"]}], "bpm": 111}
 set_gated_sequence {"tracks": [{"track": 1, "destination": "Pan", "steps": [1]}]}
 get_sequence {}
 clear_sequence {"sequencer": "both"}
+set_sequence {"steps": [{"notes": ["C2"], "velocity": 110}, {"tie": true}, {}, {"notes": ["G2"]}], "clock_divide": "1/8"}
+set_sequence {"steps": [{"notes": ["C2", "G2"]}]}
+set_gated_sequence {"tracks": [{"track": 1, "destination": "resonator_damping", "steps": [0, 125, "rest"]}]}
+set_gated_sequence {"mode": "Normal", "tracks": [{"track": 1, "destination": "Off", "steps": [1]}]}
+get_sequence {}
+render_preview {"use_sequencer": true, "duration_s": 1.5}
 sequencer_transport {"action": "start"}
+sequencer_transport {"action": "stop"}
+clear_sequence {"sequencer": "polyphonic"}
+clear_sequence {"sequencer": "gated"}
 play_note {"notes": ["C3"], "velocity": 90, "duration_ms": 1}
 all_notes_off {}
 new_patch {"name": "Mine"}

@@ -1,7 +1,7 @@
-//! What a Chimera patch is to the desktop host: a [`Patch`], kept as a
+//! What a Chimera patch is to the desktop host: a [`Program`], kept as a
 //! [`PatchFile`].
 
-use synth_chimera::{PATCH_SCHEMA_VERSION, Patch, PatchFile};
+use synth_chimera::{PATCH_SCHEMA_VERSION, PatchFile, Program};
 use synth_desktop_core::patches::{PatchFormat, history, store};
 
 /// The history of the live patch.
@@ -14,26 +14,26 @@ pub type PatchStore = store::PatchStore<ChimeraPatches>;
 pub enum ChimeraPatches {}
 
 impl PatchFormat for ChimeraPatches {
-    type Patch = Patch;
+    type Patch = Program;
     type File = PatchFile;
 
     const EXTENSION: &'static str = "chimera";
     const SCHEMA_VERSION: u8 = PATCH_SCHEMA_VERSION;
 
-    fn to_file(patch: &Patch) -> PatchFile {
+    fn to_file(patch: &Program) -> PatchFile {
         PatchFile::from(patch)
     }
 
-    fn from_file(file: PatchFile) -> Option<Patch> {
-        file.into_patch()
+    fn from_file(file: PatchFile) -> Option<Program> {
+        file.into_program()
     }
 
-    fn same(a: &Patch, b: &Patch) -> bool {
+    fn same(a: &Program, b: &Program) -> bool {
         a == b
     }
 
     /// A patch has no name but that of its file.
-    fn title(_patch: &Patch) -> &str {
+    fn title(_patch: &Program) -> &str {
         ""
     }
 
@@ -44,7 +44,7 @@ impl PatchFormat for ChimeraPatches {
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{ExciterEngine, ParamId, Patch};
+    use synth_chimera::{ExciterEngine, ParamId, Program};
     use synth_desktop_core::patches::{PatchFormat, history::Source};
 
     use crate::patch_format::{ChimeraPatches, History};
@@ -52,7 +52,7 @@ mod tests {
     #[test]
     fn a_change_is_labelled_with_its_value() {
         let mut history = History::default();
-        let mut patch = Patch::default();
+        let mut patch = Program::default();
         history.observe(&patch, "", Source::User);
         let before = patch.resonator.damping;
         patch.set_param(ParamId::ResonatorDamping, 0.75);
@@ -69,7 +69,7 @@ mod tests {
         for resonator in ["resonator", "body"] {
             let text = format!(r#"{{"schema_version": 1, "{resonator}": {{"engine": "modal"}}}}"#);
             let loaded = ChimeraPatches::parse(&text).unwrap();
-            let mut expected = Patch::default();
+            let mut expected = Program::default();
             expected.resonator.engine = synth_chimera::ResonatorEngine::Modal;
             assert_eq!(loaded, expected);
         }
@@ -84,12 +84,12 @@ mod tests {
     /// The files hold an engine by its name.
     #[test]
     fn every_value_and_engine_loads_back() {
-        let mut moved = Patch::default();
+        let mut moved = Program::default();
         for (index, id) in ParamId::ALL.into_iter().enumerate() {
             moved.set_param(id, index as f32 * 0.09);
         }
         let engines = ExciterEngine::ALL.map(|engine| {
-            let mut patch = Patch::default();
+            let mut patch = Program::default();
             patch.exciter.engine = engine;
             patch
         });

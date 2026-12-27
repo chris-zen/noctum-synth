@@ -8,25 +8,31 @@
 
 use serde_json::{Map, Value, json};
 
-use synth_chimera::{MOD_SLOTS, ModDestination, ModSlot, ModSource, PARAMS, ParamId, Patch};
+use synth_chimera::{
+    MOD_SLOTS, ModDestination, ModSlot, ModSource, PARAMS, ParamId, Patch, Program,
+};
 use synth_core::param::ParamSpec;
 use synth_desktop_core::mcp::{
     BULK_EDIT_THRESHOLD, FALLBACK_SAMPLE_RATE,
     buffers::{Buffer, Buffers},
     library::LibraryTools,
     notes::note_name,
-    op::{ArpeggiatorInput, BufferFrom, LayerSetupInput, McpOp, McpReply, PatchSource},
+    op::{
+        ArpeggiatorInput, BufferFrom, LayerSetupInput, McpOp, McpReply, PatchSource,
+        TransportCommand,
+    },
     params::{display_value, normalize, parse_groups, parse_params},
     round_sig,
 };
 
-use crate::{mcp::render::RenderSnapshot, output::Control, patch_format::ChimeraPatches};
+use crate::{
+    mcp::{render::RenderSnapshot, sequence},
+    output::Control,
+    patch_format::ChimeraPatches,
+};
 
 const NO_LAYERS: &str = "Chimera has no layers: one patch is the whole sound. Leave out layer, \
     mode, split_point and edit_layer.";
-pub(super) const NO_SEQUENCER: &str = "Chimera has no sequencer yet. Its arpeggiator plays held \
-    keys: set_arpeggiator, then play_note or render_preview with the notes of a chord. For a line \
-    of your own, give render_preview its notes with start_s and length_s.";
 const NO_FILTER_MODELS: &str = "Chimera has no filter models. Its filter is a resonator: with \
     set_params, set resonator_engine to Filter, and see filter_mode and filter_drive.";
 const NOT_IN_A_BUFFER: &str = "That tool works on the live synth only";
@@ -35,7 +41,7 @@ pub type Reply = McpReply<RenderSnapshot>;
 
 /// What of the app an operation may read or change.
 pub struct McpContext<'a> {
-    pub patch: &'a mut Patch,
+    pub program: &'a mut Program,
     pub library: LibraryTools<'a, ChimeraPatches>,
     /// The engine and the hardware.
     pub control: &'a Control,
@@ -45,7 +51,7 @@ pub struct McpContext<'a> {
     /// 0 while the audio device has not reported one.
     pub sample_rate: u32,
     /// Working copies that the live synth does not hear.
-    pub buffers: &'a mut Buffers<Patch>,
+    pub buffers: &'a mut Buffers<Program>,
 }
 
 pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
@@ -53,28 +59,32 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
         return Err(NO_LAYERS.to_owned());
     }
     let json = match op {
-        McpOp::GetSequence { .. }
-        | McpOp::SetSequence { .. }
-        | McpOp::SetGatedSequence { .. }
-        | McpOp::ClearSequence { .. }
-        | McpOp::Transport { .. } => return Err(NO_SEQUENCER.to_owned()),
+        McpOp::Transport { command, .. } => {
+            let running = command == TransportCommand::Start;
+            ctx.control.engine.run_sequencer(running);
+            json!({ "running": running })
+        }
         McpOp::GetPatch { groups, .. } => {
             let mut summary = summary(ctx);
-            describe_patch(&mut summary, ctx.patch, groups.as_deref())?;
+            describe_patch(&mut summary, ctx.program, groups.as_deref())?;
             summary
         }
         McpOp::InitPatch { .. } => {
-            play(ctx, Patch::default());
+            play(ctx, Program::default());
             summary(ctx)
         }
         McpOp::GetModulation { .. }
         | McpOp::SetParams { .. }
         | McpOp::SetModulation { .. }
         | McpOp::ClearModulation { .. }
-        | McpOp::SetArpeggiator { .. } => {
-            let mut patch = *ctx.patch;
-            let reply = edit(&mut patch, op)?;
-            play_changes(ctx, patch);
+        | McpOp::SetArpeggiator { .. }
+        | McpOp::GetSequence { .. }
+        | McpOp::SetSequence { .. }
+        | McpOp::SetGatedSequence { .. }
+        | McpOp::ClearSequence { .. } => {
+            let mut program = ctx.program.clone();
+            let reply = edit(&mut program, op)?;
+            play_changes(ctx, program);
             reply
         }
         McpOp::SetLayerSetup(setup) => set_layer_setup(ctx, &setup)?,
@@ -86,9 +96,9 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
             .library
             .list(filter.as_deref(), folder.as_deref(), recursive)?,
         McpOp::LoadPatch { name } => {
-            let (path, patch) = ctx.library.read(&name)?;
-            play(ctx, patch);
-            ctx.library.store.set_loaded_patch(&path, &patch);
+            let (path, program) = ctx.library.read(&name)?;
+            play(ctx, program);
+            ctx.library.store.set_loaded_patch(&path, ctx.program);
             summary(ctx)
         }
         McpOp::NewPatch {
@@ -97,15 +107,15 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
             tone_only,
         } => {
             let path = ctx.library.save_target(&name, false)?;
-            let patch = match (from_current, tone_only) {
-                (false, _) => Patch::default(),
-                (true, true) => tone_of(*ctx.patch),
-                (true, false) => *ctx.patch,
+            let program = match (from_current, tone_only) {
+                (false, _) => Program::default(),
+                (true, true) => tone_of(ctx.program.clone()),
+                (true, false) => ctx.program.clone(),
             };
-            if patch != *ctx.patch {
-                play(ctx, patch);
+            if program != *ctx.program {
+                play(ctx, program);
             }
-            ctx.library.save(&path, ctx.patch)?;
+            ctx.library.save(&path, ctx.program)?;
             summary(ctx)
         }
         McpOp::SavePatch { name, overwrite } => {
@@ -114,7 +124,7 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
                 return Err("The current patch has no name yet; pass a name to save it".into());
             }
             let path = ctx.library.save_target(&name, overwrite)?;
-            ctx.library.save(&path, ctx.patch)?;
+            ctx.library.save(&path, ctx.program)?;
             summary(ctx)
         }
         McpOp::CreateFolder { path } => ctx.library.create_folder(&path)?,
@@ -138,9 +148,9 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
         McpOp::NewBuffer { from, tone_only } => new_buffer(ctx, from, tone_only)?,
         McpOp::ApplyBuffer { buffer, .. } => {
             let taken = ctx.buffers.take(&buffer)?;
-            let patch = taken.sound;
+            let program = taken.sound.clone();
             ctx.buffers.put(&buffer, taken);
-            let mut summary = apply_patch(ctx, patch);
+            let mut summary = apply_program(ctx, program);
             summary["applied_buffer"] = json!(buffer);
             summary
         }
@@ -156,36 +166,41 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
     Ok(McpReply::Json(json))
 }
 
-/// Makes `patch` the live one, unsaved, under whatever name was loaded before.
-pub fn apply_patch(ctx: &mut McpContext<'_>, patch: Patch) -> Value {
-    play(ctx, patch);
+/// Makes `program` the live one, unsaved, under whatever name was loaded before.
+pub fn apply_program(ctx: &mut McpContext<'_>, program: Program) -> Value {
+    play(ctx, program);
     summary(ctx)
 }
 
-fn play(ctx: &mut McpContext<'_>, patch: Patch) {
-    *ctx.patch = patch;
-    ctx.control.play_patch(&patch);
+fn play(ctx: &mut McpContext<'_>, program: Program) {
+    ctx.control.play_program(&program);
+    *ctx.program = program;
 }
 
-/// Makes `patch`, which came of the live one, the live one.
-fn play_changes(ctx: &mut McpContext<'_>, patch: Patch) {
+/// Makes `program`, which came of the live one, the live one. A pattern plays on.
+fn play_changes(ctx: &mut McpContext<'_>, program: Program) {
+    let engine = &ctx.control.engine;
+    if !engine.change_patterns(&ctx.program.patterns, &program.patterns) {
+        return play(ctx, program);
+    }
     let changed: Vec<ParamId> = ParamId::ALL
         .into_iter()
-        .filter(|id| patch.param(*id) != ctx.patch.param(*id))
+        .filter(|id| program.param(*id) != ctx.program.param(*id))
         .collect();
     if changed.len() >= BULK_EDIT_THRESHOLD {
-        return play(ctx, patch);
+        ctx.control.play_patch(&program);
+    } else {
+        for id in changed {
+            ctx.control.set_param(id, program.param(id));
+        }
     }
-    *ctx.patch = patch;
-    for id in changed {
-        ctx.control.set_param(id, patch.param(id));
-    }
+    *ctx.program = program;
 }
 
-/// Does `op` to the patch of a buffer, or saves it.
+/// Does `op` to the sound of a buffer, or saves it.
 fn in_buffer(
     ctx: &mut McpContext<'_>,
-    buffer: &mut Buffer<Patch>,
+    buffer: &mut Buffer<Program>,
     op: McpOp,
 ) -> Result<Value, String> {
     match op {
@@ -195,22 +210,22 @@ fn in_buffer(
             Ok(reply)
         }
         McpOp::InitPatch { .. } => {
-            buffer.sound = Patch::default();
+            buffer.sound = Program::default();
             Ok(json!({ "name": buffer.name }))
         }
         McpOp::GetModulation { .. }
         | McpOp::SetParams { .. }
         | McpOp::SetModulation { .. }
         | McpOp::ClearModulation { .. }
-        | McpOp::SetArpeggiator { .. } => edit(&mut buffer.sound, op),
+        | McpOp::SetArpeggiator { .. }
+        | McpOp::GetSequence { .. }
+        | McpOp::SetSequence { .. }
+        | McpOp::SetGatedSequence { .. }
+        | McpOp::ClearSequence { .. } => edit_copy(&mut buffer.sound, op),
         McpOp::SetLayerSetup(setup) => {
             check_layer_setup(&setup)?;
             Err("master_volume is the app's and not in a buffer; leave out buffer to set it".into())
         }
-        McpOp::GetSequence { .. }
-        | McpOp::SetSequence { .. }
-        | McpOp::SetGatedSequence { .. }
-        | McpOp::ClearSequence { .. } => Err(NO_SEQUENCER.to_owned()),
         McpOp::SavePatch { name, overwrite } => {
             let name = name
                 .filter(|name| !name.trim().is_empty())
@@ -226,10 +241,44 @@ fn in_buffer(
     }
 }
 
-/// Reads or changes the parameters of `patch`. If something in `op` is wrong, nothing
-/// changes.
-fn edit(patch: &mut Patch, op: McpOp) -> Result<Value, String> {
+/// As [`edit`], but if something in `op` is wrong, nothing changes.
+fn edit_copy(program: &mut Program, op: McpOp) -> Result<Value, String> {
+    let mut edited = program.clone();
+    let reply = edit(&mut edited, op)?;
+    *program = edited;
+    Ok(reply)
+}
+
+/// Reads or changes `program`, which is of no use after an error.
+fn edit(program: &mut Program, op: McpOp) -> Result<Value, String> {
+    let patch = &mut program.patch;
     match op {
+        McpOp::GetSequence { .. } => Ok(sequence::describe(program)),
+        McpOp::SetSequence {
+            steps,
+            bpm,
+            clock_divide,
+            ..
+        } => {
+            let clock = arpeggiator_params(ArpeggiatorInput {
+                bpm,
+                clock_divide,
+                ..ArpeggiatorInput::default()
+            });
+            if !clock.is_empty() {
+                set_params(patch, &clock)?;
+            }
+            sequence::set_notes(program, &steps)?;
+            Ok(sequence::describe(program))
+        }
+        McpOp::SetGatedSequence { mode, tracks, .. } => {
+            sequence::set_tracks(program, mode.as_deref(), &tracks)?;
+            Ok(sequence::describe(program))
+        }
+        McpOp::ClearSequence { sequencer, .. } => {
+            sequence::clear(program, &sequencer)?;
+            Ok(sequence::describe(program))
+        }
         McpOp::GetModulation { .. } => Ok(json!({ "routes": routes(patch) })),
         McpOp::SetParams { params, .. } => set_params(patch, &params),
         McpOp::SetModulation {
@@ -340,18 +389,18 @@ fn new_buffer(
     from: BufferFrom,
     tone_only: bool,
 ) -> Result<Value, String> {
-    let (mut patch, name) = match from {
-        BufferFrom::Current => (*ctx.patch, current_name(ctx)),
-        BufferFrom::Init => (Patch::default(), "init".to_owned()),
+    let (mut program, name) = match from {
+        BufferFrom::Current => (ctx.program.clone(), current_name(ctx)),
+        BufferFrom::Init => (Program::default(), "init".to_owned()),
         BufferFrom::Named(name) => {
-            let (path, patch) = ctx.library.read(&name)?;
-            (patch, path)
+            let (path, program) = ctx.library.read(&name)?;
+            (program, path)
         }
     };
     if tone_only {
-        patch = tone_of(patch);
+        program = tone_of(program);
     }
-    let id = ctx.buffers.create(Buffer::new(patch, name.clone()));
+    let id = ctx.buffers.create(Buffer::new(program, name.clone()));
     Ok(json!({
         "buffer": id,
         "from": name,
@@ -360,25 +409,26 @@ fn new_buffer(
     }))
 }
 
-/// The patch without its arpeggio.
-fn tone_of(mut patch: Patch) -> Patch {
-    patch.arp.enabled = false;
-    patch
+/// The sound without its arpeggio and its patterns.
+fn tone_of(mut program: Program) -> Program {
+    program.arp.enabled = false;
+    program.patterns = Default::default();
+    program
 }
 
 fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnapshot, String> {
-    let (patch, name) = match source {
-        PatchSource::Current => (*ctx.patch, current_name(ctx)),
+    let (program, name) = match source {
+        PatchSource::Current => (ctx.program.clone(), current_name(ctx)),
         PatchSource::Named(name) => match ctx.buffers.peek(name.trim()) {
             Some(buffer) => (buffer.sound, format!("{} ({})", buffer.name, name.trim())),
             None => {
-                let (path, patch) = ctx.library.read(&name)?;
-                (patch, path)
+                let (path, program) = ctx.library.read(&name)?;
+                (program, path)
             }
         },
     };
     Ok(RenderSnapshot {
-        patch,
+        program,
         name,
         sample_rate: if ctx.sample_rate > 0 {
             ctx.sample_rate
@@ -392,7 +442,7 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
 fn summary(ctx: &McpContext<'_>) -> Value {
     json!({
         "name": current_name(ctx),
-        "modified": ctx.library.store.is_modified(ctx.patch),
+        "modified": ctx.library.store.is_modified(ctx.program),
         "master_volume": round_sig(*ctx.master_volume),
     })
 }

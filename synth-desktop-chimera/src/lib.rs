@@ -20,6 +20,8 @@ mod output;
 mod patch_format;
 mod patch_player;
 mod patch_store;
+#[cfg(test)]
+mod test_engine;
 #[cfg(feature = "test-support")]
 mod test_support;
 mod ui;

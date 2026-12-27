@@ -3,18 +3,23 @@
 
 use serde_json::{Map, Value, json};
 
-use synth_chimera::{Patch, SynthEngine, delay_memory_len};
+use synth_chimera::{Program, SynthEngine, delay_memory_len};
+use synth_core::{
+    ControlMessage,
+    control::{LayerTarget, TransportCommand},
+    sequencer::PatternBank,
+};
 use synth_desktop_core::mcp::{
     analysis::Rendered,
     render::{RenderNote, RenderRequest},
 };
 
-use crate::mcp::answer::{NO_SEQUENCER, values};
+use crate::mcp::{answer::values, sequence};
 
 /// A copy of a sound, to render it on another thread and to keep it with an attempt.
 #[derive(Debug, Clone)]
 pub struct RenderSnapshot {
-    pub patch: Patch,
+    pub program: Program,
     /// What the patch or buffer is called. The live one may have no name.
     pub name: String,
     pub sample_rate: u32,
@@ -35,10 +40,7 @@ impl RenderSnapshot {
 
     /// Plays `request` with this sound, at full volume.
     pub fn render(&self, request: &RenderRequest) -> Result<Rendered, String> {
-        if request.run_sequencer {
-            return Err(NO_SEQUENCER.to_owned());
-        }
-        render(&self.patch, self.sample_rate, request)
+        render(&self.program, self.sample_rate, request)
     }
 
     /// Choices of the engine that are no parameters, for the report of an attempt.
@@ -48,23 +50,40 @@ impl RenderSnapshot {
 
     /// The parameters that `after` has different, with both values.
     pub fn changes_to(&self, after: &Self) -> Vec<Value> {
-        let new = values(&after.patch, None);
-        values(&self.patch, None)
+        let new = values(&after.program, None);
+        let mut changes: Vec<_> = values(&self.program, None)
             .into_iter()
             .filter(|(key, old)| new[key] != *old)
             .map(|(key, old)| json!({ "param": key, "from": old, "to": new[&key] }))
-            .collect()
+            .collect();
+        if self.program.patterns != after.program.patterns {
+            let [from, to] = [self, after].map(|side| sequence::describe(&side.program));
+            changes.push(json!({ "param": "sequence", "from": from, "to": to }));
+        }
+        changes
     }
 }
 
-fn render(patch: &Patch, sample_rate: u32, request: &RenderRequest) -> Result<Rendered, String> {
+fn render(
+    program: &Program,
+    sample_rate: u32,
+    request: &RenderRequest,
+) -> Result<Rendered, String> {
     let rate = sample_rate as f32;
     let memory = vec![0.0; delay_memory_len(rate)];
-    let mut engine = SynthEngine::new(rate, memory)
+    let mut engine = SynthEngine::<_, Box<PatternBank>>::with_patterns(rate, memory)
         .map_err(|error| format!("Could not build the render engine: {error}"))?;
-    engine.apply_patch(patch);
+    engine.apply_patch(program);
+    engine.set_patterns(Some(Box::new(program.patterns.clone())));
     engine.mod_wheel(request.controllers.mod_wheel);
     engine.pressure(request.controllers.aftertouch);
+
+    if request.run_sequencer {
+        engine.handle_control(ControlMessage::RunSequencer {
+            target: LayerTarget::Edit,
+            command: TransportCommand::Start,
+        });
+    }
 
     let notes = &request.notes;
     let total = (request.duration_s.max(0.0) * rate).ceil() as usize;
@@ -116,19 +135,22 @@ fn render(patch: &Patch, sample_rate: u32, request: &RenderRequest) -> Result<Re
 #[cfg(test)]
 mod tests {
     use synth_chimera::{
-        ExciterEngine, ModDestination, ModSlot, ModSource, Patch, ResonatorEngine, SynthEngine,
-        delay_memory_len,
+        ExciterEngine, ModDestination, ModSlot, ModSource, Patch, Program, ResonatorEngine,
+        SynthEngine, delay_memory_len,
     };
     use synth_desktop_core::mcp::render::{Controllers, RenderNote, RenderRequest};
 
-    use crate::mcp::render::{RenderSnapshot, render};
+    use crate::{
+        mcp::render::{RenderSnapshot, render},
+        test_engine::with_note,
+    };
 
     #[test]
     fn every_exciter_renders_a_sound() {
         for engine in ExciterEngine::ALL {
             let mut patch = Patch::default();
             patch.exciter.engine = engine;
-            let rendered = render(&patch, 48_000, &one_note(48, 0.5)).unwrap();
+            let rendered = render(&patch.into(), 48_000, &one_note(48, 0.5)).unwrap();
             let peak = rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()));
             assert!(peak > 0.05, "{engine:?}: {peak}");
         }
@@ -148,7 +170,7 @@ mod tests {
                     controllers,
                     ..one_note(48, 0.3)
                 };
-                let rendered = render(&patch, 48_000, &request).unwrap();
+                let rendered = render(&patch.into(), 48_000, &request).unwrap();
                 rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()))
             };
             let full = Controllers {
@@ -167,7 +189,7 @@ mod tests {
         patch.resonator.engine = ResonatorEngine::Modal;
         patch.resonator.structure = 0.4;
 
-        let rendered = render(&patch, 48_000, &one_note(45, 0.5)).unwrap();
+        let rendered = render(&patch.into(), 48_000, &one_note(45, 0.5)).unwrap();
 
         // The same, in callbacks as the live app makes them.
         let memory = vec![0.0; delay_memory_len(48_000.0)];
@@ -194,12 +216,29 @@ mod tests {
         assert_eq!(rendered.right, played);
         assert!(played.iter().any(|sample| sample.abs() > 0.01));
     }
+
+    #[test]
+    fn a_render_plays_the_pattern_only_if_asked_to() {
+        let program = with_note(48, 2);
+        let peak = |run_sequencer| {
+            let request = RenderRequest {
+                notes: Vec::new(),
+                run_sequencer,
+                ..one_note(48, 1.0)
+            };
+            let rendered = render(&program, 48_000, &request).unwrap();
+            rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()))
+        };
+        assert_eq!(peak(false), 0.0);
+        assert!(peak(true) > 0.05);
+    }
+
     #[test]
     fn a_change_is_listed_with_both_values() {
         let before = snapshot("Bass/Round Bass");
         let mut after = before.clone();
-        after.patch.resonator.damping = 0.5;
-        after.patch.play.legato = true;
+        after.program.resonator.damping = 0.5;
+        after.program.play.legato = true;
         let changes = before.changes_to(&after);
         let listed: Vec<String> = changes.iter().map(ToString::to_string).collect();
         assert_eq!(
@@ -219,7 +258,7 @@ mod tests {
 
     fn snapshot(name: &str) -> RenderSnapshot {
         RenderSnapshot {
-            patch: Patch::default(),
+            program: Program::default(),
             name: name.to_owned(),
             sample_rate: 48_000,
         }

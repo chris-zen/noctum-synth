@@ -12,6 +12,14 @@ impl EngineAudio {
                     "patch {:?} {:?} damping {:.2}",
                     patch.exciter.engine, patch.resonator.engine, patch.resonator.damping
                 ),
+                EngineCommand::Program(patch, patterns) => format!(
+                    "program {:?} {:?} damping {:.2}, {} pattern(s) with {} row(s)",
+                    patch.exciter.engine,
+                    patch.resonator.engine,
+                    patch.resonator.damping,
+                    patterns.patterns().len(),
+                    patterns.selected().rows.len(),
+                ),
             })
             .collect()
     }

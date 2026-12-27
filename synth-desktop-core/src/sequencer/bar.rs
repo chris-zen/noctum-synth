@@ -128,7 +128,7 @@ fn arpeggiator_division(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer:
     let Some(current) = host.arp_division(layer) else {
         return;
     };
-    let help = "Steps of the arpeggiator. Each row of a pattern has its own rate";
+    let help = host.arp_division_help();
     if let Some(division) = division_combo(ui, "Arp Div", help, current).inner {
         host.set_arp_division(layer, division);
     }

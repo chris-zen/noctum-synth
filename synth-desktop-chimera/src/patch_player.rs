@@ -1,6 +1,6 @@
 //! How Chimera plays the patches of the desktop host's deck.
 
-use synth_chimera::{ParamId, Patch};
+use synth_chimera::{ParamId, Patch, Program};
 use synth_desktop_core::patches::{PatchPlayer, deck};
 
 use crate::{output::Control, patch_format::ChimeraPatches};
@@ -33,28 +33,37 @@ fn holds_notes(patch: &Patch) -> bool {
     patch.arp.enabled && patch.arp.hold
 }
 
-impl PatchPlayer<Patch> for ChimeraPlayer<'_> {
+impl PatchPlayer<Program> for ChimeraPlayer<'_> {
     type View = ();
 
     fn view(&self) {}
 
-    fn play(&mut self, patch: &Patch) {
-        self.holds = holds_notes(patch);
-        self.control.engine.play_patch(patch);
+    fn play(&mut self, program: &Program) {
+        self.holds = holds_notes(program);
+        self.control.engine.play_program(program);
     }
 
-    fn send(&mut self, patch: &Patch) {
-        self.control.send_patch(patch);
+    fn send(&mut self, program: &Program) {
+        self.control.send_patch(program);
     }
 
-    fn restore(&mut self, _from: &Patch, to: &Patch) {
-        self.play(to);
-        self.send(to);
+    /// A pattern plays on through this, if there are few changes to it.
+    fn restore(&mut self, from: &Program, to: &Program) {
+        let engine = &self.control.engine;
+        if !engine.change_patterns(&from.patterns, &to.patterns) {
+            self.play(to);
+        } else if from.patch != to.patch {
+            self.holds = holds_notes(to);
+            engine.play_patch(to);
+        }
+        if from.patch != to.patch {
+            self.send(to);
+        }
     }
 
-    fn revert(&mut self, patch: &Patch, (): ()) {
-        self.play(patch);
-        self.send(patch);
+    fn revert(&mut self, program: &Program, (): ()) {
+        self.play(program);
+        self.send(program);
     }
 
     /// On the engine alone: the hardware does not have the patch yet.
@@ -84,7 +93,7 @@ mod tests {
     use eframe::egui;
     use tempfile::TempDir;
 
-    use synth_chimera::{Patch, SynthEngine, delay_memory_len};
+    use synth_chimera::{ParamId, Patch, Program};
     use synth_desktop_core::{
         config::Entries,
         library::ui::BrowserSettings,
@@ -92,18 +101,17 @@ mod tests {
     };
 
     use crate::{
-        engine::{EngineAudio, EngineBridge, EngineCommand},
-        output::{Control, output},
         patch_format::History,
         patch_player::{ChimeraPlayer, PatchDeck},
         patch_store,
+        test_engine::{Played, with_note},
     };
 
     #[test]
     fn the_preview_of_a_held_arpeggio_ends() {
         let mut played = Played::new();
         let control = played.control();
-        let mut held = Patch::default();
+        let mut held = Program::default();
         held.arp.enabled = true;
         held.arp.hold = true;
 
@@ -116,7 +124,7 @@ mod tests {
         player.preview_note(false);
         played.play();
         assert!(!played.engine.is_sounding());
-        assert_eq!(played.engine.patch(), &held);
+        assert_eq!(played.engine.patch(), &held.patch);
     }
 
     #[test]
@@ -124,7 +132,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut deck = deck(&dir);
         deck.patch.arp.enabled = true;
-        let before = deck.patch;
+        let before = deck.patch.clone();
 
         let mut played = Played::new();
         let control = played.control();
@@ -135,7 +143,7 @@ mod tests {
         assert_ne!(saved, before);
         assert_eq!(deck.patch, saved);
         played.play();
-        assert_eq!(played.engine.patch(), &saved);
+        assert_eq!(played.engine.patch(), &saved.patch);
 
         // Esc, as the browser hears it.
         let ctx = egui::Context::default();
@@ -151,13 +159,13 @@ mod tests {
         };
         deck.take_keys(&ctx, &mut input, false);
         let _ = ctx.run_ui(input, |ui| {
-            patch_bar(ui, &mut deck, &mut player, Patch::default, |_, _, _| None);
+            patch_bar(ui, &mut deck, &mut player, Program::default, |_, _, _| None);
         });
         assert!(!deck.is_browsing());
         assert_eq!(deck.patch, before);
         assert_eq!(deck.store.loaded_path(), None);
         played.play();
-        assert_eq!(played.engine.patch(), &before);
+        assert_eq!(played.engine.patch(), &before.patch);
     }
 
     #[test]
@@ -165,19 +173,42 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut deck = deck(&dir);
         deck.record();
-        let before = deck.patch;
+        let before = deck.patch.clone();
         deck.patch.resonator.damping = 0.9;
-        let after = deck.patch;
+        let after = deck.patch.clone();
 
         let mut played = Played::new();
         let control = played.control();
         let mut player = ChimeraPlayer::new(&control, &deck.patch, false);
         deck.undo(&mut player);
         played.play();
-        assert_eq!((&deck.patch, played.engine.patch()), (&before, &before));
+        assert_eq!(
+            (&deck.patch, played.engine.patch()),
+            (&before, &before.patch)
+        );
         deck.redo(&mut player);
         played.play();
-        assert_eq!((&deck.patch, played.engine.patch()), (&after, &after));
+        assert_eq!((&deck.patch, played.engine.patch()), (&after, &after.patch));
+    }
+
+    /// A program that is played again starts its pattern again.
+    #[test]
+    fn a_pattern_plays_on_through_undo() {
+        let mut played = Played::new();
+        let control = played.control();
+        let before = with_note(48, 0);
+        let mut after = with_note(48, 3);
+        after.set_param(ParamId::ResonatorDamping, 0.9);
+        control.play_program(&before);
+        control.engine.run_sequencer(true);
+        played.take();
+        played.engine.process_interleaved(&mut [0.0; 9_000], 1);
+        let mut player = ChimeraPlayer::new(&control, &before, false);
+        player.restore(&before, &after);
+        played.take();
+        assert_eq!(played.engine.pattern_position().unwrap().steps[0], Some(1));
+        assert_eq!(played.engine.patterns(), Some(&after.patterns));
+        assert_eq!(played.engine.patch(), &after.patch);
     }
 
     fn deck(dir: &TempDir) -> PatchDeck {
@@ -185,45 +216,7 @@ mod tests {
             patch_store::open(dir.path(), &Entries::new()),
             History::load(dir.path()),
             BrowserSettings::default(),
-            Patch::default(),
+            Program::default(),
         )
-    }
-
-    /// An engine at the other end of the queue.
-    struct Played {
-        bridge: EngineBridge,
-        audio: EngineAudio,
-        engine: SynthEngine<Vec<f32>>,
-    }
-
-    impl Played {
-        fn new() -> Self {
-            let bridge = EngineBridge::new();
-            let memory = vec![0.0; delay_memory_len(48_000.0)];
-            Self {
-                audio: bridge.rebind(),
-                bridge,
-                engine: SynthEngine::new(48_000.0, memory).unwrap(),
-            }
-        }
-
-        fn control(&self) -> Control {
-            Control {
-                engine: self.bridge.control.clone(),
-                output: output(),
-            }
-        }
-
-        fn play(&mut self) {
-            while let Ok(command) = self.audio.commands.pop() {
-                match command {
-                    EngineCommand::Control(message) => self.engine.handle_control(message),
-                    EngineCommand::Patch(patch) => self.engine.apply_patch(&patch),
-                }
-            }
-            // Long enough for any note to die away.
-            let mut output = vec![0.0; 48_000 * 4];
-            self.engine.process_interleaved(&mut output, 1);
-        }
     }
 }

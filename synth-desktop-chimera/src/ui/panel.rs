@@ -1,18 +1,17 @@
-//! Chimera's Sound tab: the clock, then the modules in the order of the sound, the
+//! The modules of Chimera's Sound tab in the order of the sound, the
 //! exciter and the resonator, the modulators and their routes, and last the
 //! arpeggiator, the effects and how the keys play.
 
 use eframe::egui;
 
 use synth_chimera::{MOD_SLOT_PARAMS, ParamId, Patch, midi::KNOBS};
-use synth_core::{ClockDivision, param::ParamKind};
+use synth_core::param::ParamKind;
 use synth_desktop_core::{
     layout::{
         CONTROL_CELL_H, CONTROL_CELL_W, CONTROL_GAP, ClosingModule, ModulePanelPart, closing_row,
         control_cell, control_cell_sized, control_rows, fixed_panel_scroll, module_pair,
         module_panel, strong_label_column,
     },
-    sequencer::{Tempo, control_bar, division_combo, tempo_drag},
     widgets::{
         arpeggiator::{ArpCell, TOGGLE_SIZE, WIDE_TOGGLE_SIZE, arpeggiator_rows},
         modulation::slot_button,
@@ -20,11 +19,7 @@ use synth_desktop_core::{
     },
 };
 
-use crate::{
-    midi::MidiInput,
-    output::Control,
-    ui::controls::{Controls, drawn},
-};
+use crate::{midi::MidiInput, output::Control, ui::controls::Controls};
 
 const ENGINE_LIST_WIDTH: f32 = 110.0;
 const ROUTE_LIST_WIDTH: f32 = 104.0;
@@ -40,7 +35,7 @@ const SETTINGS_HEIGHT: f32 = CONTROL_CELL_H + 4.0;
 /// Two knobs in their frame.
 const PLAY_WIDTH: f32 = 128.0;
 
-/// Draws the page, and sends what the user changes to the engine. `followed_bpm` is
+/// Draws them, and sends what the user changes to the engine. `followed_bpm` is
 /// the tempo of the MIDI clock while one is followed, in place of the patch's.
 pub fn show(
     ui: &mut egui::Ui,
@@ -50,8 +45,6 @@ pub fn show(
     followed_bpm: Option<f32>,
 ) {
     let mut controls = Controls::new(patch, control, midi);
-    clock_bar(ui, &mut controls, followed_bpm);
-    ui.add_space(8.0);
     ui.spacing_mut().scroll.fade.strength = 0.0;
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
@@ -65,32 +58,6 @@ pub fn show(
             closing(ui, &mut controls);
         });
     controls.stop_unseen_learning();
-}
-
-/// The tempo and the step that the arpeggiator, the LFO and the delay share.
-fn clock_bar(ui: &mut egui::Ui, controls: &mut Controls<'_>, followed_bpm: Option<f32>) {
-    control_bar(ui, "Clock", |ui| {
-        let tempo = Tempo {
-            bpm: followed_bpm.unwrap_or(controls.patch.clock.bpm),
-            follows_clock: followed_bpm.is_some(),
-        };
-        let (number, set) = tempo_drag(ui, tempo);
-        if let Some(bpm) = set {
-            controls.send(ParamId::Bpm, bpm);
-        }
-        drawn(ui, ParamId::Bpm, &number);
-        let help = ParamId::ClockDivide.spec().description;
-        let division = division_combo(ui, "Division", help, controls.patch.clock.divide);
-        let chosen = division.inner.and_then(|chosen| {
-            ClockDivision::ALL
-                .iter()
-                .position(|&division| division == chosen)
-        });
-        if let Some(index) = chosen {
-            controls.send(ParamId::ClockDivide, index as f32);
-        }
-        drawn(ui, ParamId::ClockDivide, &division.response);
-    });
 }
 
 /// The exciter and the resonator: the engine, its four knobs in the order of the
@@ -301,13 +268,14 @@ fn play(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
 mod tests {
     use std::collections::BTreeMap;
 
-    use synth_chimera::{ClockDivision, ExciterEngine, ResonatorEngine};
+    use synth_chimera::{ExciterEngine, ResonatorEngine};
 
     use super::*;
     use crate::{
-        engine::{EngineAudio, EngineBridge, EngineCommand},
+        engine::{EngineAudio, EngineBridge},
         midi::CcMap,
         output::output,
+        test_engine::{TestEngine, take_commands, test_engine},
         ui::controls::places_id,
     };
 
@@ -317,7 +285,8 @@ mod tests {
     fn every_visible_parameter_is_on_the_page_and_moves() {
         for id in ParamId::ALL {
             let spec = id.spec();
-            if spec.hidden {
+            // The sequencer bar has those of the clock.
+            if spec.hidden || matches!(id, ParamId::Bpm | ParamId::ClockDivide) {
                 continue;
             }
             let mut panel = Panel::new();
@@ -352,7 +321,8 @@ mod tests {
         for width in [520.0, 620.0, SCREEN.x] {
             for (exciter, resonator, synced) in engine_states() {
                 let mut panel = Panel::new();
-                panel.screen.x = width;
+                // Tall enough for the whole page, however its rows wrap.
+                panel.screen = egui::vec2(width, 2.0 * SCREEN.y);
                 panel.set_engines(exciter, resonator);
                 panel.patch.lfo.clock_sync = synced;
                 panel.settle();
@@ -415,7 +385,8 @@ mod tests {
         for id in ParamId::ALL {
             let mut panel = Panel::new();
             panel.show_state_of(id);
-            if !panel.is_knob(id) {
+            // The tempo is in the sequencer bar.
+            if !panel.is_knob(id) || id == ParamId::Bpm {
                 continue;
             }
             let spec = id.spec();
@@ -525,17 +496,6 @@ mod tests {
         panel.find("= 1 beat, 1.50 Hz");
     }
 
-    /// The tempo of a followed MIDI clock shows and cannot be dragged.
-    #[test]
-    fn a_followed_clock_holds_the_tempo() {
-        let mut panel = Panel::new();
-        panel.followed_bpm = Some(97.0);
-        panel.settle();
-        panel.find("97");
-        panel.drag(panel.place(ParamId::Bpm).center(), egui::vec2(40.0, 0.0));
-        assert_eq!(panel.patch.clock.bpm, 120.0);
-    }
-
     #[test]
     fn a_synced_delay_holds_its_time() {
         let mut panel = Panel::new();
@@ -548,13 +508,6 @@ mod tests {
         assert_eq!(panel.engine.patch(), &panel.patch);
     }
 
-    #[test]
-    fn the_clock_step_reaches_the_engine() {
-        let mut panel = Panel::new();
-        panel.choose(ParamId::ClockDivide, "1/16");
-        assert_eq!(panel.engine.patch().clock.divide, ClockDivision::Sixteenth);
-    }
-
     /// The panel, driven frame by frame, with an engine at the other end.
     struct Panel {
         ctx: egui::Context,
@@ -562,7 +515,7 @@ mod tests {
         control: Control,
         audio: EngineAudio,
         midi: MidiInput,
-        engine: synth_chimera::SynthEngine<Vec<f32>>,
+        engine: TestEngine,
         texts: Vec<Text>,
         time: f64,
         /// The tempo of the MIDI clock, if it is followed.
@@ -582,7 +535,6 @@ mod tests {
             let bridge = EngineBridge::new();
             let audio = bridge.rebind();
             let output = output();
-            let memory = vec![0.0; synth_chimera::delay_memory_len(48_000.0)];
             let mut panel = Self {
                 ctx: egui::Context::default(),
                 patch: Patch::default(),
@@ -592,7 +544,7 @@ mod tests {
                     output,
                 },
                 audio,
-                engine: synth_chimera::SynthEngine::new(48_000.0, memory).unwrap(),
+                engine: test_engine(),
                 texts: Vec::new(),
                 time: 0.0,
                 followed_bpm: None,
@@ -643,12 +595,7 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            while let Ok(command) = self.audio.commands.pop() {
-                match command {
-                    EngineCommand::Control(message) => self.engine.handle_control(message),
-                    EngineCommand::Patch(patch) => self.engine.apply_patch(&patch),
-                }
-            }
+            take_commands(&mut self.audio, &mut self.engine);
         }
 
         /// Where each parameter is drawn.
@@ -704,7 +651,7 @@ mod tests {
                     id,
                     ParamId::ArpRange | ParamId::ArpRepeats | ParamId::LfoSyncDivision
                 ),
-                _ => !is_amount(id) && id != ParamId::Bpm,
+                _ => !is_amount(id),
             }
         }
 
@@ -727,7 +674,7 @@ mod tests {
                     }
                 }
                 _ => {
-                    let by = if is_amount(id) || id == ParamId::Bpm {
+                    let by = if is_amount(id) {
                         egui::vec2(40.0, 0.0)
                     } else {
                         // Far enough for a knob with few steps.

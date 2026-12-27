@@ -195,7 +195,7 @@ fn a_client_selects_an_instrument_and_works_on_it() {
 
         let described = client.call("describe_synth", json!({}));
         assert!(described["parameters"]["resonator"].is_array());
-        assert_eq!(described["semantics"]["version"], 1);
+        assert_eq!(described["semantics"]["version"], 2);
         for (uri, part) in [
             (
                 "synth://guide/semantics",
