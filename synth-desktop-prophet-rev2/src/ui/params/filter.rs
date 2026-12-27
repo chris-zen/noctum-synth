@@ -7,6 +7,7 @@ use synth_core::dsp::{
         DEFAULT_SUSTAIN_LEVEL, MIN_TIME_SECONDS,
     },
 };
+use synth_desktop_core::widgets::units::{format_seconds_display, parse_seconds_text};
 use synth_prophet::rev2::{
     EnvId, EnvParam, FilterParam, LayerPatch, ParamId,
     units::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
@@ -19,9 +20,8 @@ use crate::{
             CONTROL_CELL_H, CONTROL_CELL_W, apply_param, control_cell, fixed_panel_scroll,
         },
         widgets::{
-            format_seconds_display, framed_selectable, param_knob_bipolar, param_knob_f32,
-            param_knob_f32_custom, param_knob_filter_cutoff, param_knob_filter_key_amount,
-            parse_seconds_text,
+            framed_selectable, param_knob_bipolar, param_knob_f32, param_knob_f32_custom,
+            param_knob_filter_cutoff, param_knob_filter_key_amount,
         },
     },
 };

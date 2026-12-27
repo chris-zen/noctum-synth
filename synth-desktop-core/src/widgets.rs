@@ -1,6 +1,14 @@
 //! Knobs and buttons that any instrument panel can use. They know nothing of
 //! parameters or engines: a caller reacts to the returned change.
 
+pub mod dial;
+pub mod discrete;
+pub mod log_hz;
+pub mod master;
+pub mod note;
+pub mod toggle;
+pub mod units;
+
 use eframe::egui::{
     self,
     text::{CCursor, CCursorRange},

@@ -1,6 +1,10 @@
 use eframe::egui;
 
-use synth_desktop_core::{computer_keyboard::ComputerKeyboard, library::LibraryPath};
+use synth_desktop_core::{
+    computer_keyboard::ComputerKeyboard,
+    library::LibraryPath,
+    widgets::master::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE},
+};
 use synth_prophet::rev2::{LayerId, Program};
 
 use crate::{
@@ -13,7 +17,7 @@ use crate::{
             patch_browser::{LivePatch, PatchBrowser},
             state::ParamsState,
         },
-        widgets::{MASTER_KNOB_SIZE, MASTER_KNOB_STROKE, master_volume},
+        widgets::master_volume,
     },
 };
 
