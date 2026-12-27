@@ -7,7 +7,7 @@ publish = false
 description = "Chimera, a mono synth whose exciter engine drives a swappable resonator, built on synth-core"
 
 [features]
-default = ["wide-4", "filter-all", "serde"]
+default = ["wide-4", "filter-all", "serde", "large-patterns"]
 serde = ["dep:serde", "synth-core/serde"]
 profiling = ["synth-core/profiling"]
 
@@ -21,6 +21,7 @@ voice-block-4 = ["synth-core/voice-block-4"]
 voice-block-3 = ["synth-core/voice-block-3"]
 voice-block-2 = ["synth-core/voice-block-2"]
 voice-block-1 = ["synth-core/voice-block-1"]
+large-patterns = ["synth-core/large-patterns"]
 fast-math = ["synth-core/fast-math"]
 oscillator-polyblep = ["synth-core/oscillator-polyblep"]
 # The filter resonator needs the first of these in any case.

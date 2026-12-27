@@ -4,7 +4,8 @@
 //! ends too. Each pair is played held, with its macros moving,
 //! with notes every block, while its engines change, with an LFO and an
 //! envelope that move every destination of the modulation, and by the
-//! arpeggiator, also while its engines change. Results are cycles per sample, of the
+//! arpeggiator, also while its engines change, and by a full pattern that moves
+//! parameters while they do. Results are cycles per sample, of the
 //! 10,000 there are at 48 kHz, and a hash of all that was rendered: a change that only
 //! makes the engine faster keeps it. See PERFORMANCE.md.
 #![no_std]
@@ -20,7 +21,15 @@ use noctum_micro as _;
 use panic_probe as _;
 use synth_chimera::{
     CONTROL_PERIOD, ClockDivision, ExciterEngine, LfoWaveform, ModDestination, ModSlot, ModSource,
-    ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len,
+    ParamId, Patch, ResonatorEngine, SynthEngine, delay_memory_len, pattern_target_index,
+};
+use synth_core::{
+    ControlMessage,
+    control::{LayerTarget, TransportCommand},
+    sequencer::{
+        MAX_ROWS, NoteStep, ParamSettings, ParamStep, ParamTarget, Pattern, PatternBank,
+        PatternEdit, Percent, RowSettings,
+    },
 };
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
@@ -52,6 +61,10 @@ fn main() -> ! {
     let memory = sdram
         .allocate_f32(MEMORY_SAMPLES)
         .expect("SDRAM allocation failed");
+    let mut patterns = sdram
+        .allocate::<PatternBank>()
+        .expect("SDRAM pattern allocation failed")
+        .write(PatternBank::from_patterns([full_pattern()], 0));
     defmt::info!(
         "Chimera benchmark engine_bytes={} delay_samples={} frames={}",
         size_of::<Engine<'static>>(),
@@ -67,7 +80,8 @@ fn main() -> ! {
         for exciter in ExciterEngine::ALL {
             for resonator in ResonatorEngine::ALL {
                 if is_wanted(&[exciter.name(), resonator.name(), place]) {
-                    run_case(place, memory, effects, settings, exciter, resonator);
+                    let pair = (exciter, resonator);
+                    patterns = run_case(place, memory, patterns, effects, settings, pair);
                 }
             }
         }
@@ -170,16 +184,59 @@ fn engine_settings() -> impl Iterator<Item = ParamId> {
     exciters.into_iter().chain(resonators).flatten().copied()
 }
 
-/// `settings` puts the settings that only one engine has, of every engine, at the
+/// A row of parameter steps for each second row, and one of notes for each other, all
+/// steps on, the notes as often as they go.
+fn full_pattern() -> Pattern {
+    let mut pattern = Pattern::default();
+    let targets = [
+        ParamId::ResonatorDamping,
+        ParamId::ExciterColour,
+        ParamId::ResonatorBrightness,
+        ParamId::DelayMix,
+    ];
+    for row in 0..MAX_ROWS as u8 {
+        let target = targets[usize::from(row / 2) % targets.len()];
+        let settings = if row % 2 == 0 {
+            RowSettings::for_note(40 + row)
+        } else {
+            RowSettings::for_param(ParamSettings {
+                target: ParamTarget::Destination(pattern_target_index(target)),
+                ..ParamSettings::default()
+            })
+        };
+        pattern.apply(PatternEdit::InsertRow { row, settings });
+        for step in 0..16 {
+            pattern.apply(if row % 2 == 0 {
+                let value = NoteStep {
+                    on: true,
+                    repeats: 8,
+                    ..NoteStep::default()
+                };
+                PatternEdit::SetNoteStep { row, step, value }
+            } else {
+                let value = ParamStep {
+                    on: true,
+                    glide: true,
+                    value: Percent::from_percent(if step % 2 == 0 { 40.0 } else { -40.0 }),
+                    ..ParamStep::default()
+                };
+                PatternEdit::SetParamStep { row, step, value }
+            });
+        }
+    }
+    pattern
+}
+
+/// Gives the patterns back. `settings` puts the settings that only one engine has, of every engine, at the
 /// ends where they cost the most.
 fn run_case(
     place: &str,
     memory: &mut [f32],
+    patterns: &'static mut PatternBank,
     effects: bool,
     settings: bool,
-    exciter: ExciterEngine,
-    resonator: ResonatorEngine,
-) {
+    (exciter, resonator): (ExciterEngine, ResonatorEngine),
+) -> &'static mut PatternBank {
     let mut engine =
         SynthEngine::new(SAMPLE_RATE_HZ, memory).expect("the rate and the memory are valid");
     let mut patch = Patch::default();
@@ -317,8 +374,32 @@ fn run_case(
         change_arpeggio_max = change.maximum.max(change_arpeggio_max);
         hash = hash.rotate_left(1) ^ change.hash;
     }
+    // And under the pattern. Its hash is one of its own, so that the other still
+    // compares with that of a build from before there were patterns.
+    engine.all_notes_off();
+    let mut sequenced = patch;
+    sequenced.clock.bpm = 250.0;
+    engine.set_patterns(Some(patterns));
+    engine.apply_patch(&sequenced);
+    engine.handle_control(ControlMessage::RunSequencer {
+        target: LayerTarget::Edit,
+        command: TransportCommand::Start,
+    });
+    let pattern = measure(&mut engine, MEASURED_BLOCKS, |_, _| {});
+    let mut pattern_hash = pattern.hash;
+    let mut change_pattern_max = 0;
+    for other in other_pairs(&sequenced, settings) {
+        let change = measure_change(&mut engine, &sequenced, &other, |engine, block| {
+            move_macros(engine, block);
+            if effects {
+                move_effects(engine, block);
+            }
+        });
+        change_pattern_max = change.maximum.max(change_pattern_max);
+        pattern_hash = pattern_hash.rotate_left(1) ^ change.hash;
+    }
     defmt::info!(
-        "case={}-{} memory={} cycles_per_sample held={} held_max={} moving={} moving_max={} strikes={} strikes_max={} chords_max={} change_max={} change_moving_max={} modulated={} modulated_max={} modulated_chords_max={} change_modulated_max={} moving_effects_max={} arp_max={} change_effects_max={} change_arp_max={} hash={=u32:08x}",
+        "case={}-{} memory={} cycles_per_sample held={} held_max={} moving={} moving_max={} strikes={} strikes_max={} chords_max={} change_max={} change_moving_max={} modulated={} modulated_max={} modulated_chords_max={} change_modulated_max={} moving_effects_max={} arp_max={} change_effects_max={} change_arp_max={} hash={=u32:08x} pattern={} pattern_max={} change_pattern_max={} pattern_hash={=u32:08x}",
         exciter.name(),
         resonator.name(),
         place,
@@ -340,7 +421,15 @@ fn run_case(
         change_max[3],
         change_arpeggio_max,
         hash,
+        pattern.average,
+        pattern.maximum,
+        change_pattern_max,
+        pattern_hash,
     );
+    engine.set_patterns(None);
+    engine
+        .take_used_patterns()
+        .expect("the engine had the patterns")
 }
 
 /// `patch` with another exciter and another resonator, every such pair. With `settings`

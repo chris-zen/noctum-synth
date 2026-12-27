@@ -11,7 +11,9 @@
 //! envelope, velocity, the mod wheel and aftertouch move the macros, the pitch
 //! and the level through [`MOD_SLOTS`] routes. An arpeggiator plays the held
 //! keys. It runs at one tempo with the LFO and the delay where these are synced:
-//! the patch's or MIDI clock's. The delay and a reverb are off until a patch
+//! the patch's or MIDI clock's. A pattern sequencer plays notes and moves parameters
+//! ([`PATTERN_TARGETS`]); its patterns are not part of a [`Patch`]
+//! ([`SynthEngine::set_patterns`]). The delay and a reverb are off until a patch
 //! turns them up.
 //! [`PARAMS`] lists it all. What a macro does in hertz and seconds is decided
 //! here (`macros`); the engines themselves are in
@@ -42,6 +44,8 @@ pub mod midi;
 mod models;
 mod param;
 mod patch;
+mod pattern_target;
+mod program;
 mod record;
 mod voice;
 
@@ -66,6 +70,8 @@ pub use patch::{
 };
 #[cfg(feature = "serde")]
 pub use patch::{PATCH_SCHEMA_VERSION, PatchFile};
+pub use pattern_target::{PATTERN_TARGETS, pattern_target, pattern_target_index};
+pub use program::Program;
 pub use record::{
     NamedPatch, PATCH_NAME_CAPACITY, PatchName, RECORD_LEN, RECORD_VERSION, RecordError,
 };

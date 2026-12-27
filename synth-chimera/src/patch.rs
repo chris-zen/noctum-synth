@@ -3,12 +3,16 @@
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "serde")]
+use synth_core::sequencer::PatternBank;
 use synth_core::{
     arp::ArpMode,
     dsp::lfo::LfoWaveform,
     tempo::{ClockDivision, DEFAULT_TEMPO_BPM, LfoSyncDivision},
 };
 
+#[cfg(feature = "serde")]
+use crate::program::Program;
 use crate::{
     macros::lfo_rate_hz,
     models::{ExciterModels, ResonatorModels},
@@ -18,9 +22,14 @@ use crate::{
 /// Routes of the modulation matrix.
 pub const MOD_SLOTS: usize = 8;
 
-/// The version [`PatchFile`] writes.
+/// The version [`PatchFile`] writes of a sound without patterns.
 #[cfg(feature = "serde")]
 pub const PATCH_SCHEMA_VERSION: u8 = 1;
+
+/// The version of a file with patterns. Earlier builds refuse it, where they would drop
+/// the patterns.
+#[cfg(feature = "serde")]
+const PATTERNS_SCHEMA_VERSION: u8 = 2;
 
 /// A sound as the engine plays it.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -809,6 +818,8 @@ pub struct PatchFile {
     delay: DelayPatch,
     #[serde(default)]
     reverb: ReverbPatch,
+    #[serde(default, skip_serializing_if = "PatternBank::is_empty")]
+    patterns: PatternBank,
 }
 
 /// Reads up to [`MOD_SLOTS`] routes: those that a file lacks stay off.
@@ -859,15 +870,33 @@ impl From<&Patch> for PatchFile {
             clock: patch.clock,
             delay: patch.delay,
             reverb: patch.reverb,
+            patterns: PatternBank::default(),
         }
     }
 }
 
 #[cfg(feature = "serde")]
+impl From<&Program> for PatchFile {
+    fn from(program: &Program) -> Self {
+        let mut file = Self::from(&program.patch);
+        if !program.patterns.is_empty() {
+            file.schema_version = PATTERNS_SCHEMA_VERSION;
+            file.patterns.clone_from(&program.patterns);
+        }
+        file
+    }
+}
+
+#[cfg(feature = "serde")]
 impl PatchFile {
-    /// The patch, with its values in range, or `None` for a version this
-    /// build does not know.
+    /// The patch without its patterns, see [`Self::into_program`].
     pub fn into_patch(self) -> Option<Patch> {
+        self.into_program().map(|program| program.patch)
+    }
+
+    /// The patch and its patterns, with their values in range, or `None` for a version
+    /// this build does not know.
+    pub fn into_program(self) -> Option<Program> {
         let Self {
             schema_version,
             exciter,
@@ -880,9 +909,17 @@ impl PatchFile {
             clock,
             delay,
             reverb,
+            mut patterns,
         } = self;
-        (schema_version == PATCH_SCHEMA_VERSION).then(|| {
-            Patch {
+        if !matches!(
+            schema_version,
+            PATCH_SCHEMA_VERSION | PATTERNS_SCHEMA_VERSION
+        ) {
+            return None;
+        }
+        patterns.validate();
+        Some(Program {
+            patch: Patch {
                 exciter,
                 resonator,
                 play,
@@ -894,7 +931,8 @@ impl PatchFile {
                 delay,
                 reverb,
             }
-            .validated()
+            .validated(),
+            patterns,
         })
     }
 }
@@ -909,6 +947,9 @@ pub(crate) fn position<T: PartialEq>(all: &[T], value: T) -> f32 {
 #[cfg(test)]
 mod tests {
     extern crate std;
+
+    #[cfg(feature = "serde")]
+    use synth_core::sequencer::{PatternEdit, RowSettings};
 
     use super::*;
 
@@ -1067,6 +1108,27 @@ mod tests {
             ..Patch::default()
         };
         assert_eq!(patch, expected);
-        assert_eq!(read(r#"{"schema_version": 2}"#), None);
+        assert_eq!(read(r#"{"schema_version": 3}"#), None);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn patterns_are_in_a_file_only_if_there_are_any() {
+        let json = |program: &Program| serde_json::to_string(&PatchFile::from(program)).unwrap();
+        let mut program = Program::default();
+        assert_eq!(
+            json(&program),
+            serde_json::to_string(&PatchFile::from(&program.patch)).unwrap()
+        );
+        program
+            .patterns
+            .selected_mut()
+            .apply(PatternEdit::InsertRow {
+                row: 0,
+                settings: RowSettings::for_note(50),
+            });
+        let file: PatchFile = serde_json::from_str(&json(&program)).unwrap();
+        assert_eq!(file.schema_version, PATTERNS_SCHEMA_VERSION);
+        assert_eq!(file.into_program(), Some(program));
     }
 }

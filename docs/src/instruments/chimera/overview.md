@@ -71,15 +71,17 @@ The last key pressed sounds. There are Glide, Legato, a Damper for released
 keys, pitch bend of two semitones and the sustain pedal. Velocity makes a key
 louder and brighter.
 
-## Modulation, arpeggiator and effects
+## Modulation, arpeggiator, sequencer and effects
 
 One LFO, one envelope, velocity, the mod wheel and aftertouch go through eight
 routes to the six engine knobs, the pitch and the level. The arpeggiator has the
 [Prophet Rev2](../prophet-rev2/overview.md)'s modes, but Relatch differs: with
-Hold or the pedal, a new chord replaces the held notes. A delay and a reverb follow the voice; each is off while its mix is zero. There is
-no sequencer.
+Hold or the pedal, a new chord replaces the held notes. A delay and a reverb follow the voice; each is off while its mix is zero.
 
-The arpeggiator, the LFO and the delay can run at one tempo, the patch's or that
+The sequencer has the Rev2's patterns. Their rows play notes and move the ten
+knobs, the LFO's rate, the amounts of the routes and the mixes of the effects.
+
+The arpeggiator, the sequencer, the LFO and the delay can run at one tempo, the patch's or that
 of a MIDI clock. A clock division sets the step of the arpeggiator, and a synced
 LFO's length counts in those steps, as on the Rev2.
 
@@ -88,5 +90,6 @@ LFO's length counts in those steps, as on the Rev2.
 22 patches come with it, in the folders Bass, Lead, Wind, Keys, Pluck, Mallet,
 Pad and Arp.
 
-The exact ranges, the engines and the patch format, which is frozen at version 1,
+The exact ranges, the engines and the patch format, which is frozen at version 1
+(2 with patterns),
 are in the [`synth-chimera` README](../../../../synth-chimera/README.md).

@@ -11,8 +11,8 @@ swapped. `#![no_std]`.
 
 An LFO, an envelope, velocity, the mod wheel and aftertouch [modulate](#modulation)
 the macros, the pitch and the level. An
-[arpeggiator](#arpeggiator) plays the held keys. It shares one [clock](#clock)
-with the LFO and the delay, and the [delay and reverb](#effects) are off until a
+[arpeggiator](#arpeggiator) plays the held keys, and a [sequencer](#sequencer) plays
+patterns. They share one [clock](#clock) with the LFO and the delay, and the [delay and reverb](#effects) are off until a
 patch turns them up.
 
 [`synth-desktop-chimera`](../synth-desktop-chimera) is its desktop app, and
@@ -23,9 +23,11 @@ the Daisy.
 | File | Contents |
 | --- | --- |
 | [`engine.rs`](src/engine.rs) | `SynthEngine`: `ControlMessage`s and notes in, audio out, around the shared `NotePlayer` (the last key plays; it strikes, or with Legato moves the pitch) |
+| [`engine/pattern.rs`](src/engine/pattern.rs), [`pattern_target.rs`](src/pattern_target.rs) | The [sequencer](#sequencer) on that voice, and the parameters that its patterns can move |
 | [`param.rs`](src/param.rs), [`global_param.rs`](src/global_param.rs) | `ParamId` and `PARAMS`, the parameters of a patch; `GlobalParam` and `GLOBAL_PARAMS`, those of the instrument |
 | [`midi.rs`](src/midi.rs) | What MIDI messages mean to it, for every host: [the table](../synth-desktop-chimera/README.md#midi) |
 | [`patch.rs`](src/patch.rs) | `Patch`, and `PatchFile`, its versioned file form (feature `serde`) |
+| [`program.rs`](src/program.rs) | `Program`, a patch with its patterns |
 | [`models.rs`](src/models.rs) | The [settings](#settings-of-each-engine) that only one engine has, and which engine has which |
 | [`factory.rs`](src/factory.rs) | `FACTORY_PATCHES`, the [sounds that come with it](#factory-patches) |
 | [`macros.rs`](src/macros.rs) | What the 0 to 1 of a knob means in hertz and seconds, and its smoothing |
@@ -225,6 +227,7 @@ divisions).
 | Follows it | How |
 | --- | --- |
 | Arpeggiator | A step each |
+| Sequencer | Its steps have note values of their own, whatever the step is |
 | LFO, with `lfo_clock_sync` on | A cycle lasts `lfo_sync_division`: one of the Rev2's 16 lengths from 32 steps to a sixteenth of a step. With steps of an eighth, 8 Steps is a bar. Swing leaves its speed alone |
 | Delay, with `delay_sync` not Off | A note value at the tempo, whatever the step is |
 
@@ -235,9 +238,9 @@ and keeps its place in the beat between notes. It is not aligned to where the be
 of a MIDI clock is, only to its tempo.
 
 With the global parameter `MidiClockMode` in a slave mode, the tempo is learnt
-from the MIDI clock that the host passes on, for all three. The arpeggiator counts
-its ticks, so it waits while none come; the LFO and the delay go on at the last
-tempo. MIDI Start, Stop and Continue do nothing: there is no sequencer to start.
+from the MIDI clock that the host passes on, for all of them. The arpeggiator and the
+sequencer count its ticks, so they wait while none come; the LFO and the delay go on at the last
+tempo. MIDI Start, Stop and Continue run the sequencer, except in the mode without them.
 Ticks that come while no key is down do not pile up into steps.
 
 ## Arpeggiator
@@ -257,6 +260,29 @@ Steps fall on the start of a control period of 32 samples, so up to 0.7 ms early
   does nothing with Hold on.)
 - Turned on while keys are down, it takes them over; turned off, it gives them
   back.
+
+## Sequencer
+
+The patterns are `synth_core::sequencer`'s, the Rev2's: rows of notes, a gate row for
+the held keys, and rows that move a parameter. As the voice is mono, the last note
+that starts sounds, and after it a held key sounds again.
+
+- **Patterns are apart from the patch.** `SynthEngine::set_patterns` hands over a
+  `PatternBank`, `apply_patch` leaves it alone, and `take_used_patterns` gives the old
+  ones back, so the audio thread frees nothing.
+- **What a row can move**: the ten knobs, the LFO's rate, the amounts of the eight
+  routes and the mixes of the delay and the reverb (`PATTERN_TARGETS`), besides the
+  pattern's own glide. A row holds its target by the number of the parameter. A step at
+  100% with the row at 100% moves it by its whole range; rows on the same one add up.
+- **It lies over the patch**: `SynthEngine::patch` does not change, and when the
+  pattern stops the sound is the patch's again.
+- **With the arpeggiator on**, a pattern that runs free makes it wait and has the keys
+  sound as they are. With a pattern that keys run, the arpeggiator keeps the keys, and
+  its notes step a pattern that plays a step for each key.
+- Steps fall on the start of a control period, as the arpeggiator's do.
+
+In a patch file the patterns are under `patterns`, only if there are any. Such a file
+has version 2, which earlier builds refuse; all others stay at version 1.
 
 ## Effects
 
@@ -550,7 +576,7 @@ resonator fades out alone.
 
 ## Not there yet
 
-A sequencer: pattern messages are ignored. The modulation reaches no
+The Daisy firmware and its panel have no patterns to play yet. The modulation reaches no
 setting of the arpeggiator, the effects or of a single engine.
 
 ## Tests

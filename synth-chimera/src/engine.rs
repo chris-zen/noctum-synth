@@ -1,14 +1,18 @@
 //! The instrument: notes and parameters in, audio out.
 
-use core::fmt;
+mod pattern;
+
+use core::{borrow::BorrowMut, fmt};
 
 use synth_core::{
     ControlMessage, KeyMode,
     arp::{ArpEngine, ArpEvent, ArpParams},
-    control::ModulationRoute,
+    control::{ModulationRoute, TransportCommand},
     dsp::{SOFT_LIMIT_CEILING, parameter_smoother::ParameterSmoother},
+    handover::Handover,
     midi::clock::{MidiClockFollower, MidiClockMode, MidiRealtimeEvent},
     pressed_keys::PressedKeys,
+    sequencer::{KeyEvent, MAX_ROWS, PatternBank, PatternPlayer},
     tempo::ClockDivision,
     voice::{KeyGlide, NotePlayer, PlayerSettings, UnisonSettings, UnisonVoicing, VoicePool},
 };
@@ -16,10 +20,11 @@ use synth_placement::audio_rate;
 
 use crate::{
     effects::{self, Effects},
+    engine::pattern::{PatternRoutes, RECORDED_KEYS},
     global_param::GlobalParam,
     macros::{
-        DELAY_SECONDS, delay_feedback, delay_time_seconds, delay_tone_hz, reverb_decay_seconds,
-        reverb_tone_hz,
+        DELAY_SECONDS, delay_feedback, delay_time_seconds, delay_tone_hz, glide_seconds,
+        reverb_decay_seconds, reverb_tone_hz,
     },
     midi::ALL_SOUND_OFF,
     param::{MOD_SLOT_PARAMS, ParamId},
@@ -78,11 +83,15 @@ impl core::error::Error for EngineInitError {}
 /// on one thread: a host sends its messages through a queue of its own and
 /// applies them on the audio thread between calls of
 /// [`Self::process_interleaved`].
-pub struct SynthEngine<Memory> {
+///
+/// `Patterns` is how the host hands over the patterns of the sequencer, which are large:
+/// a reference to memory of its own, or a `Box`. [`Self::with_patterns`] makes an engine
+/// for another type than the default one.
+pub struct SynthEngine<Memory, Patterns = &'static mut PatternBank> {
     memory: Memory,
     memory_per_voice: usize,
     pool: VoicePool<VoiceBlock, PACKS>,
-    player: NotePlayer<PACKS, 0>,
+    player: NotePlayer<PACKS, MAX_ROWS>,
     patch: Patch,
     volume: ParameterSmoother,
     effects: Effects,
@@ -94,11 +103,22 @@ pub struct SynthEngine<Memory> {
     /// The arpeggiator's settings, as last given to it.
     arp_params: ArpParams,
     arp_divide: ClockDivision,
+    /// The arpeggiator is on and no pattern that runs free makes it wait.
+    arp_has_keys: bool,
     /// The note that the arpeggiator plays.
     arp_note: Option<u8>,
-    /// Samples until the arpeggiator plays what falls due in the control period
-    /// after them.
-    until_arp: usize,
+    pattern: PatternPlayer,
+    patterns: Handover<Patterns>,
+    /// What the pattern that plays moves.
+    routes: PatternRoutes,
+    /// Keys that only transpose the pattern, one bit each.
+    silent_keys: u128,
+    recorded_keys: heapless::Deque<KeyEvent, RECORDED_KEYS>,
+    /// Those of them whose release is still to come.
+    recorded_down: u128,
+    /// Samples until the arpeggiator and the pattern play what falls due in the control
+    /// period after them.
+    until_period: usize,
     clock: MidiClockFollower,
     /// Beats per minute in use: the patch's, or MIDI clock's.
     tempo_bpm: f32,
@@ -107,9 +127,20 @@ pub struct SynthEngine<Memory> {
 }
 
 impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
-    /// An engine with the default patch. `memory` may hold anything, and more
-    /// than [`delay_memory_len`] samples of it are not used.
-    pub fn new(sample_rate: f32, mut memory: Memory) -> Result<Self, EngineInitError> {
+    /// An engine with the default patch and no patterns. `memory` may hold anything, and
+    /// more than [`delay_memory_len`] samples of it are not used.
+    pub fn new(sample_rate: f32, memory: Memory) -> Result<Self, EngineInitError> {
+        Self::with_patterns(sample_rate, memory)
+    }
+}
+
+impl<Memory, Patterns> SynthEngine<Memory, Patterns>
+where
+    Memory: AsMut<[f32]>,
+    Patterns: BorrowMut<PatternBank>,
+{
+    /// As [`SynthEngine::new`], for any type of patterns.
+    pub fn with_patterns(sample_rate: f32, mut memory: Memory) -> Result<Self, EngineInitError> {
         if !(sample_rate.is_finite() && sample_rate >= MIN_SAMPLE_RATE) {
             return Err(EngineInitError::InvalidSampleRate(sample_rate));
         }
@@ -133,6 +164,8 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         let mut arp = ArpEngine::new(sample_rate);
         arp.set_clock_division(patch.clock.divide);
         arp.set_tempo_bpm(patch.clock.bpm);
+        let mut pattern = PatternPlayer::new(sample_rate, glide_seconds);
+        pattern.set_tempo_bpm(patch.clock.bpm);
         let mut engine = Self {
             memory,
             memory_per_voice: Voice::memory_len(sample_rate),
@@ -146,8 +179,15 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             arp,
             arp_params: ArpParams::default(),
             arp_divide: patch.clock.divide,
+            arp_has_keys: false,
             arp_note: None,
-            until_arp: 0,
+            pattern,
+            patterns: Handover::default(),
+            routes: PatternRoutes::new(),
+            silent_keys: 0,
+            recorded_keys: heapless::Deque::new(),
+            recorded_down: 0,
+            until_period: 0,
             clock: MidiClockFollower::new(sample_rate),
             tempo_bpm: patch.clock.bpm,
             effects_from: None,
@@ -157,7 +197,7 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
     }
 
     /// Applies a message at once. Numbers the instrument does not have, NaN
-    /// values, and messages for parts it does not have (patterns) are ignored.
+    /// values, and messages for parts it does not have are ignored.
     /// There is one layer, so any target means it.
     pub fn handle_control(&mut self, message: impl Into<ControlMessage>) {
         let message = message.into();
@@ -207,16 +247,18 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             }
             ControlMessage::SetUnisonChord { .. }
             | ControlMessage::SetEditLayer(_)
-            | ControlMessage::ControlChange { .. }
-            | ControlMessage::EditPattern { .. }
-            | ControlMessage::RunSequencer { .. }
-            | ControlMessage::RecordPattern { .. } => {}
+            | ControlMessage::ControlChange { .. } => {}
+            ControlMessage::EditPattern { edit, .. } => self.edit_pattern(edit),
+            ControlMessage::RunSequencer { command, .. } => self.run_pattern(command),
+            ControlMessage::RecordPattern { recording, .. } => self.record_pattern(recording),
         }
     }
 
-    /// Presses a key. With the arpeggiator on, the key joins what it plays.
+    /// Presses a key. With the arpeggiator on, the key joins what it plays, unless a
+    /// pattern makes it wait.
     pub fn note_on(&mut self, note: u8, velocity: f32) {
-        if self.arp_params.enabled {
+        self.record_press(note, velocity);
+        if self.arp_has_keys {
             // With Relatch, the first key of a chord takes the place of the
             // notes that Hold or the pedal keeps.
             if self.patch.arp.relatch && self.arp_keys.is_empty() {
@@ -226,29 +268,31 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             }
             self.arp_keys.press(note, velocity);
         } else {
-            self.player.note_on(&mut self.pool, note, velocity);
+            self.press_key(note, velocity);
         }
     }
 
     pub fn note_off(&mut self, note: u8) {
-        if self.arp_params.enabled {
+        self.record_release(note);
+        if self.arp_has_keys {
             self.arp_keys.release(note);
             self.arp.note_off(note);
             // Of a key that went down and up between two buffers, the first step.
             // Many such keys would have the next one play them all at once.
             self.arp.drop_missed_steps();
         } else {
-            self.player.note_off(&mut self.pool, note);
+            self.release_key(note);
         }
     }
 
-    /// Releases every key, and what the pedal and the arpeggiator hold. Notes,
-    /// echoes and reverberation die away as they do.
+    /// Releases every key, and what the pedal and the arpeggiator hold, and stops the
+    /// pattern. Notes, echoes and reverberation die away as they do.
     pub fn all_notes_off(&mut self) {
         self.arp_keys.clear();
         self.arp.all_notes_off();
         self.arp_note = None;
         self.player.all_notes_off(&mut self.pool);
+        self.silence_pattern();
     }
 
     /// Does what [`Self::all_notes_off`] does and cuts off at once all that
@@ -266,18 +310,20 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
     /// what that plays, as its Hold does.
     pub fn sustain_pedal(&mut self, pressed: bool) {
         self.pedal = pressed;
-        if self.arp_params.enabled {
-            self.send_arp();
-        } else {
+        self.send_arp();
+        if !self.arp_has_keys {
             self.player.set_sustain_pedal(&mut self.pool, pressed);
+            self.follow_released_keys();
         }
     }
 
-    /// Selects where the tempo comes from. Only the slave modes follow MIDI
-    /// clock; MIDI Start and Stop do nothing here.
+    /// Selects where the tempo comes from. Only the slave modes follow MIDI clock, and
+    /// of these one has MIDI Start and Stop run the pattern.
     pub fn set_midi_clock_mode(&mut self, mode: MidiClockMode) {
         if self.clock.set_mode(mode) {
-            self.arp.set_external_clock(mode.receives_clock());
+            let external = self.clock.mode().receives_clock();
+            self.arp.set_external_clock(external);
+            self.pattern.set_external_clock(external);
             self.send_tempo();
         }
     }
@@ -292,6 +338,12 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         self.player.active_voice_count(&self.pool)
     }
 
+    /// The note that is held, by a key, the arpeggiator or a pattern. One that only dies
+    /// away is not.
+    pub fn held_note(&self) -> Option<u8> {
+        self.player.lowest_active_note(&self.pool)
+    }
+
     /// Takes a MIDI clock message.
     pub fn midi_realtime(&mut self, event: MidiRealtimeEvent) {
         if matches!(event, MidiRealtimeEvent::TimingClock { .. })
@@ -299,10 +351,21 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         {
             self.arp.midi_clock_tick();
             self.arp.drop_missed_steps();
+            self.pattern.midi_clock_tick();
+        }
+        if self.clock.mode().receives_start_stop() {
+            match event {
+                MidiRealtimeEvent::Start => self.run_pattern(TransportCommand::Start),
+                MidiRealtimeEvent::Continue => self.run_pattern(TransportCommand::Continue),
+                MidiRealtimeEvent::Stop => self.run_pattern(TransportCommand::Stop),
+                MidiRealtimeEvent::TimingClock { .. } => {}
+            }
         }
         if self.clock.handle(event).is_some() {
             self.send_tempo();
         }
+        let pulses = self.clock.pulses_before_sixteenth().unwrap_or(0);
+        self.pattern.set_pulses_before_beat(pulses);
     }
 
     /// Beats per minute that the arpeggiator, a synced LFO and a synced delay run
@@ -377,7 +440,8 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         }
     }
 
-    /// Changes the whole sound; a note that sounds fades to it.
+    /// Changes the whole sound; a note that sounds fades to it. The patterns stay: see
+    /// [`Self::set_patterns`].
     pub fn apply_patch(&mut self, patch: &Patch) {
         self.patch = patch.validated();
         self.send_patch();
@@ -388,10 +452,12 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         &self.patch
     }
 
-    /// Whether a note, an echo or the reverb still sounds. If not, the output
-    /// is exactly silent.
+    /// Whether a note, an echo or the reverb still sounds, or a pattern plays. If not,
+    /// the output is exactly silent.
     pub fn is_sounding(&self) -> bool {
-        self.player.active_voice_count(&self.pool) > 0 || self.effects.is_ringing()
+        self.pattern.is_running()
+            || self.player.active_voice_count(&self.pool) > 0
+            || self.effects.is_ringing()
     }
 
     /// Fills `buffer` with frames of `channels` samples, within ±1. The samples
@@ -408,31 +474,18 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         let whole_frames = buffer.len() / channels * channels;
         let (mut frames, remainder) = buffer.split_at_mut(whole_frames);
         remainder.fill(0.0);
-        while self.arp_params.enabled && !frames.is_empty() {
-            if self.until_arp == 0 {
-                self.until_arp = CONTROL_PERIOD;
-                self.advance_arp();
+        while self.plays_by_itself() && !frames.is_empty() {
+            if self.until_period == 0 {
+                self.until_period = CONTROL_PERIOD;
+                self.advance_period();
             }
-            let samples = self.until_arp.min(frames.len() / channels);
+            let samples = self.until_period.min(frames.len() / channels);
             let (due, rest) = frames.split_at_mut(samples * channels);
-            self.until_arp -= samples;
+            self.until_period -= samples;
             self.render(due, channels);
             frames = rest;
         }
         self.render(frames, channels);
-    }
-
-    /// Plays the notes that start and end within a control period, all at its start:
-    /// less than a millisecond early. Within one, each would have the voice compute
-    /// all its coefficients again, which takes a block on the Daisy over its limit
-    /// while engines change.
-    #[audio_rate]
-    fn advance_arp(&mut self) {
-        for _ in 0..CONTROL_PERIOD {
-            if let Some(event) = self.arp.advance(1) {
-                self.play_arp(event);
-            }
-        }
     }
 
     /// Fills whole frames, for which no note starts or ends.
@@ -460,17 +513,24 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
     fn play_arp(&mut self, event: ArpEvent) {
         match event {
             ArpEvent::Step(note) => {
-                if let Some(last) = self.arp_note.replace(note) {
-                    self.player.note_off(&mut self.pool, last);
-                }
+                self.end_arp_note();
+                self.arp_note = Some(note);
                 let velocity = self.arp.current_velocity();
-                self.player.note_on(&mut self.pool, note, velocity);
-            }
-            ArpEvent::Release(_) => {
-                if let Some(last) = self.arp_note.take() {
-                    self.player.note_off(&mut self.pool, last);
+                // Its notes are the keys of a pattern that plays a step for each.
+                if self.pattern.steps_with_keys() {
+                    self.press_key(note, velocity);
+                } else {
+                    self.player.note_on(&mut self.pool, note, velocity);
                 }
             }
+            ArpEvent::Release(_) => self.end_arp_note(),
+        }
+    }
+
+    fn end_arp_note(&mut self) {
+        if let Some(last) = self.arp_note.take() {
+            // The pattern may be another one by now than when the note began.
+            self.release_key(last);
         }
     }
 
@@ -482,7 +542,8 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
 
     /// Gives the voice and the player of notes the patch's settings.
     fn send_voice(&mut self) {
-        let PlayPatch { glide, legato, .. } = self.patch.play;
+        let sound = self.sound();
+        let PlayPatch { glide, legato, .. } = sound.play;
         let settings = &mut self.player.settings;
         (settings.key_mode, settings.glide) = match (legato, glide > 0.0) {
             (false, false) => (KeyMode::LastRetrigger, KeyGlide::Off),
@@ -491,7 +552,7 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             (true, true) => (KeyMode::Last, KeyGlide::Legato),
         };
         for block in self.pool.blocks_mut() {
-            block.set_patch(&self.patch);
+            block.set_patch(&sound);
         }
     }
 
@@ -515,40 +576,46 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         if params == self.arp_params {
             return;
         }
-        let was_on = self.arp_params.enabled;
         self.arp_params = params;
-        match (was_on, self.arp_params.enabled) {
-            (false, true) => {
-                // It takes over the keys that are down.
-                self.arp_keys.clear();
-                for (note, velocity) in self.player.keys_down() {
-                    self.arp_keys.press(note, velocity);
-                }
-                self.player.set_sustain_pedal(&mut self.pool, false);
-                self.player.all_notes_off(&mut self.pool);
-                self.arp.set_params(&self.arp_params);
-                for (note, velocity) in self.arp_keys.iter() {
-                    self.arp.note_on(note, velocity);
-                }
-            }
-            (true, false) => {
-                // It gives them back.
-                self.arp.set_params(&self.arp_params);
-                if let Some(last) = self.arp_note.take() {
-                    self.player.note_off(&mut self.pool, last);
-                }
-                for (note, velocity) in self.arp_keys.iter() {
-                    self.player.note_on(&mut self.pool, note, velocity);
-                }
-                self.arp_keys.clear();
-                self.player.set_sustain_pedal(&mut self.pool, self.pedal);
-            }
-            _ => {
-                self.arp.set_params(&self.arp_params);
-                // As in `note_off`: this may have let the last notes go.
-                self.arp.drop_missed_steps();
-            }
+        self.arp.set_params(&self.arp_params);
+        self.route_keys();
+        if self.arp_has_keys {
+            // As in `note_off`: this may have let the last notes go.
+            self.arp.drop_missed_steps();
         }
+    }
+
+    /// Gives the keys to the arpeggiator, or takes them back for the player and the
+    /// pattern, if they are not where they belong.
+    fn route_keys(&mut self) {
+        let arp_has_keys = self.arp_params.enabled && !self.sequence_active();
+        if arp_has_keys == self.arp_has_keys {
+            return;
+        }
+        if arp_has_keys {
+            self.take_keys_from_pattern();
+            self.arp_keys.clear();
+            for (note, velocity) in self.player.keys_down() {
+                self.arp_keys.press(note, velocity);
+            }
+            self.player.set_sustain_pedal(&mut self.pool, false);
+            self.player.all_notes_off(&mut self.pool);
+            for (note, velocity) in self.arp_keys.iter() {
+                self.arp.note_on(note, velocity);
+            }
+            self.arp_has_keys = true;
+        } else {
+            self.arp.all_notes_off();
+            self.end_arp_note();
+            for (note, velocity) in self.arp_keys.iter() {
+                self.player.note_on(&mut self.pool, note, velocity);
+            }
+            self.arp_keys.clear();
+            self.player.set_sustain_pedal(&mut self.pool, self.pedal);
+            self.arp_has_keys = false;
+            self.give_keys_to_pattern();
+        }
+        self.follow_gate();
     }
 
     /// Takes the tempo from MIDI clock or the patch, and gives it to what runs
@@ -562,6 +629,7 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
         if tempo != self.tempo_bpm {
             self.tempo_bpm = tempo;
             self.arp.set_tempo_bpm(tempo);
+            self.pattern.set_tempo_bpm(tempo);
             for block in self.pool.blocks_mut() {
                 block.set_tempo(tempo);
             }
@@ -572,7 +640,7 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
     /// Works out the effects' settings, if what they follow from has changed:
     /// every knob of the patch comes this way.
     fn send_effects(&mut self) {
-        let (delay, reverb) = (self.patch.delay, self.patch.reverb);
+        let Patch { delay, reverb, .. } = self.sound();
         let from = Some((delay, reverb, self.tempo_bpm));
         if from == self.effects_from {
             return;
@@ -620,9 +688,16 @@ fn write_stereo(frame: &mut [f32], left: f32, right: f32) {
 mod tests {
     extern crate std;
 
-    use std::{vec, vec::Vec};
+    use std::{boxed::Box, vec, vec::Vec};
 
-    use crate::patch::{ExciterEngine, ResonatorEngine};
+    use synth_core::sequencer::{
+        NoteStep, ParamSettings, ParamStep, ParamTarget, Pattern, PatternEdit, Percent, RowSettings,
+    };
+
+    use crate::{
+        patch::{ExciterEngine, ResonatorEngine},
+        pattern_target::pattern_target_index,
+    };
 
     use super::*;
 
@@ -667,7 +742,67 @@ mod tests {
         assert!(notes.len() > 100, "{} notes", notes.len());
     }
 
-    fn applies(engine: &mut SynthEngine<Vec<f32>>) -> u32 {
+    /// The same for a pattern, whose steps move parameters besides.
+    #[test]
+    fn pattern_steps_cost_no_coefficients_of_their_own() {
+        let mut patches = [Patch::default(); 2];
+        patches[1].exciter.engine = ExciterEngine::Additive;
+        patches[1].resonator.engine = ResonatorEngine::Modal;
+        let mut pattern = Pattern::default();
+        for row in 0..4 {
+            let settings = RowSettings::for_note(40 + row);
+            pattern.apply(PatternEdit::InsertRow { row, settings });
+            for step in 0..16 {
+                let value = NoteStep {
+                    on: true,
+                    repeats: 8,
+                    ..NoteStep::default()
+                };
+                pattern.apply(PatternEdit::SetNoteStep { row, step, value });
+            }
+        }
+        let settings = RowSettings::for_param(ParamSettings {
+            target: ParamTarget::Destination(pattern_target_index(ParamId::ResonatorDamping)),
+            ..ParamSettings::default()
+        });
+        pattern.apply(PatternEdit::InsertRow { row: 4, settings });
+        for step in 0..16 {
+            let value = ParamStep {
+                on: true,
+                glide: true,
+                value: Percent::from_percent(f32::from(step) * 6.0 - 45.0),
+                ..ParamStep::default()
+            };
+            let edit = PatternEdit::SetParamStep {
+                row: 4,
+                step,
+                value,
+            };
+            assert!(pattern.apply(edit));
+        }
+
+        let memory: Vec<f32> = vec![0.0; delay_memory_len(SAMPLE_RATE)];
+        let mut engine = SynthEngine::<_, Box<PatternBank>>::with_patterns(SAMPLE_RATE, memory);
+        let engine = engine.as_mut().unwrap();
+        engine.set_param(ParamId::Bpm, 247.0);
+        engine.set_patterns(Some(Box::new(PatternBank::from_patterns([pattern], 0))));
+        engine.run_pattern(TransportCommand::Start);
+        let mut buffer = [0.0; CONTROL_PERIOD];
+        for block in 0..3_000 {
+            let is_change = block % 60 == 0;
+            if is_change {
+                let patch = patches[block / 60 % 2];
+                engine.apply_patch(&patch);
+            }
+            let before = applies(engine);
+            engine.process_interleaved(&mut buffer, 1);
+            let most = if is_change { 2 } else { 1 };
+            let count = applies(engine) - before;
+            assert!(count <= most, "{count} times in block {block}");
+        }
+    }
+
+    fn applies<Patterns>(engine: &mut SynthEngine<Vec<f32>, Patterns>) -> u32 {
         engine.pool.blocks_mut()[0].applies()
     }
 }

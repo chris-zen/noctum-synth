@@ -74,7 +74,7 @@ of every engine turned up too; and each effect and each setting by itself.
 have all of those words: an exciter, a resonator, a place, `setting`, or `effect`
 and `none`, `delay`, `reverb` or `both`. Each case ends with a `hash` of all that it
 rendered: when it is the same before and after a change, so is the sound on the
-board, to the last bit. If one case differs, run it again before looking for the reason in the
+board, to the last bit. The pattern's cases have a `pattern_hash` of their own. If one case differs, run it again before looking for the reason in the
 code: the SDRAM of the board that was measured flips a bit [now and then](#bit-errors-in-sdram).
 
 `micro-1` targets are also available. These commands run the ELF on the connected
