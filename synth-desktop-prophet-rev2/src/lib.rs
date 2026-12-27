@@ -1,0 +1,31 @@
+//! The Prophet Rev2 in the desktop app.
+//!
+//! [`Rev2`] is the instrument: its live patch with library and history, its
+//! panels, its MIDI ports, its MCP tools and its settings. The app shows it in a
+//! window and calls it on the UI thread. [`Renderer`] is its engine from
+//! `synth-prophet` on the audio thread, and [`SynthEngineBridge`] the queues
+//! between the two. All of it is built on the generic host in
+//! `synth-desktop-core`.
+//!
+//! The order at the start: [`load_config`], then the audio with a [`Renderer`]
+//! from the bridge and [`Rev2Config::engine_options`], then [`Rev2::new`], which
+//! opens the MIDI ports and plays the patch as it was left.
+
+mod audio_render;
+mod config;
+mod engine;
+mod instrument;
+mod library_migration;
+mod mcp;
+mod midi;
+mod patch_format;
+mod patch_player;
+mod patch_store;
+mod render_threads;
+mod ui;
+
+pub use audio_render::{EngineOptions, Renderer};
+pub use config::{Config, Rev2Config, load as load_config};
+pub use engine::{SynthEngineAudio, SynthEngineBridge};
+pub use instrument::Rev2;
+pub use ui::analysis::AnalysisViews;

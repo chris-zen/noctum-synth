@@ -15,9 +15,9 @@
 pub mod analysis;
 pub mod audio;
 mod audio_workgroup;
-pub mod cli;
 pub mod computer_keyboard;
 pub mod config;
+pub mod host;
 pub mod icons;
 pub mod layout;
 #[cfg(feature = "layout-record")]

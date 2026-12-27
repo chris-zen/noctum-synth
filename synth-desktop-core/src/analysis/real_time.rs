@@ -68,7 +68,7 @@ impl Default for RealTimeState {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct RealTimeViewConfig {
     pub oscilloscope: OscilloscopeViewConfig,
     pub fft: FftViewConfig,

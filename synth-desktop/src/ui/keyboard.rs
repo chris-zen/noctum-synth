@@ -1,17 +1,17 @@
 use eframe::egui;
 
-use synth_desktop_core::computer_keyboard::{ComputerKeyboard, OCTAVES, VELOCITY_STEPS, velocity};
-
-use crate::ui::{
-    params::monitor::SEGMENT_GAP,
+use synth_desktop_core::{
+    computer_keyboard::{ComputerKeyboard, OCTAVES, VELOCITY_STEPS, velocity},
     widgets::{framed_selectable, framed_selectable_sized},
 };
+
+use crate::ui::source::SEGMENT_GAP;
 
 const OCTAVE_WIDTH: f32 = 34.0;
 const VELOCITY_WIDTH: f32 = 56.0;
 
 /// Segmented control for the computer keyboard: on/off, octave and velocity.
-pub(crate) fn keyboard_selector(ui: &mut egui::Ui, keyboard: &mut ComputerKeyboard) {
+pub fn keyboard_selector(ui: &mut egui::Ui, keyboard: &mut ComputerKeyboard) {
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.x = SEGMENT_GAP;
         let height = ui.spacing().interact_size.y;

@@ -33,7 +33,6 @@ pub struct ParamsState {
     pub selected_lfo: usize,
     pub selected_mod_route: usize,
     effect_runtime_params: [EffectRuntimeParams; EFFECT_TYPE_COUNT],
-    pub master_volume: f32,
 }
 
 impl Default for ParamsState {
@@ -45,7 +44,6 @@ impl Default for ParamsState {
             selected_lfo: 0,
             selected_mod_route: 0,
             effect_runtime_params: [EffectRuntimeParams::default(); EFFECT_TYPE_COUNT],
-            master_volume: 1.0,
         }
     }
 }

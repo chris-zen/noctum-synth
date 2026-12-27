@@ -1,0 +1,847 @@
+//! [`Rev2`]: the instrument as the desktop app sees it.
+
+use std::{collections::BTreeSet, path::Path, sync::Arc};
+
+use eframe::egui;
+use parking_lot::Mutex;
+
+use synth_core::{
+    MeasuredBankId,
+    dsp::{BandlimitingMethod, FilterType},
+};
+use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
+
+use synth_desktop_core::{
+    computer_keyboard::KeyboardNote,
+    host::{EngineStatus, HostState, InstrumentInfo, Tab, WindowSettings},
+    library::{ItemKind, LibraryPath},
+    midi::MidiInputEntry,
+    patches::history::Source,
+};
+
+use crate::{
+    audio_render::EngineOptions,
+    config::{Config, Rev2Config},
+    engine::{MidiUiUpdate, SequencerPlaybackStatus, SynthEngineBridge},
+    mcp::{
+        McpServerManager,
+        bridge::McpRequest,
+        buffers::Buffers,
+        dispatch::{self, McpContext},
+    },
+    midi::{self, MidiInputManager},
+    patch_format::History,
+    patch_player::{self, PatchDeck, Rev2Player},
+    patch_store,
+    render_threads::RenderThreads,
+    ui::{
+        analysis::{self, AnalysisViews, DesignState},
+        params::{self, ParamsState},
+        pattern_view::{self, PatternKey, PatternView},
+        sequencer_view, settings_view,
+    },
+};
+
+/// The Prophet Rev2 on the UI thread. The app calls its methods in the order of
+/// a frame: [`Self::take_keys`], [`Self::tick`], [`Self::undo`] or
+/// [`Self::redo`], [`Self::apply_keys`], then the page of the tab.
+pub struct Rev2 {
+    engine: SynthEngineBridge,
+    config: Config,
+    /// The live program with its library, history and browser.
+    deck: PatchDeck,
+    /// The last received program that could not be stored, and what the patch bar
+    /// was told, to take that back once it is stored.
+    failed_import: Option<(LibraryPath, String)>,
+    edit_layer: LayerId,
+    params_state: ParamsState,
+    pattern_view: PatternView,
+    /// Whether this frame's input had the key for play and stop.
+    play_key: bool,
+    /// Keys of the pattern editor, likewise.
+    pattern_keys: Vec<PatternKey>,
+    filter_type: Arc<Mutex<FilterType>>,
+    design: Arc<Mutex<DesignState>>,
+    /// Render threads of the audio session, which change with the next one.
+    threads_in_use: RenderThreads,
+    midi_inputs: MidiInputManager,
+    mcp: McpServerManager,
+    /// Patches the MCP server created this session; it may save them again.
+    mcp_created_patches: BTreeSet<String>,
+    /// Working copies the AI edits and compares before applying one.
+    mcp_buffers: Buffers,
+}
+
+impl Rev2 {
+    pub const INFO: InstrumentInfo = InstrumentInfo {
+        name: "Prophet Rev2",
+        sequencer: true,
+        analysis_tabs: analysis::TABS,
+    };
+
+    /// Opens the patches beside the settings file of `config`, the MIDI ports and
+    /// the MCP server, and plays the patch as it was left. `midi_port` is one more
+    /// input than the settings have.
+    ///
+    /// Start the audio with `engine` first: what this plays waits in its queue.
+    pub fn new(
+        ctx: &egui::Context,
+        engine: SynthEngineBridge,
+        mut config: Config,
+        midi_port: Option<String>,
+        host: &HostState,
+    ) -> Self {
+        let filter_type = Arc::new(Mutex::new(config.filter_type));
+        let midi_inputs = open_midi(&engine, &mut config, midi_port);
+
+        let mut design = DesignState::default();
+        config.analysis.apply_to(&mut design);
+
+        let dir = config.path().parent().unwrap_or(Path::new(""));
+        let deck = PatchDeck::new(
+            patch_store::open_at(dir),
+            History::load(dir),
+            config.browser.clone(),
+            Program::default(),
+        );
+        let mut params_state = ParamsState::default();
+        let (source_engine, blep_method, measured_bank) = restore_oscillator_selection(&config);
+        params_state.source_engine = source_engine;
+        params_state.blep_method = blep_method;
+        params_state.measured_bank = measured_bank;
+        engine
+            .control
+            .load_program_respecting_mute(&deck.patch, host.synth_muted());
+        engine
+            .control
+            .set_reverb_algorithm(config.settings.reverb_algorithm);
+        engine.control.set_blep_method(blep_method);
+        engine.control.set_measured_bank(measured_bank);
+        engine.control.set_source_engine(source_engine);
+
+        let mut mcp = McpServerManager::new();
+        if config.settings.mcp.enabled {
+            mcp.apply(&config.settings.mcp, ctx);
+        }
+
+        Self {
+            engine,
+            deck,
+            failed_import: None,
+            edit_layer: LayerId::A,
+            params_state,
+            pattern_view: PatternView::default(),
+            play_key: false,
+            pattern_keys: Vec::new(),
+            filter_type,
+            design: Arc::new(Mutex::new(design)),
+            threads_in_use: config.settings.render_threads,
+            midi_inputs,
+            config,
+            mcp,
+            mcp_created_patches: BTreeSet::new(),
+            mcp_buffers: Buffers::default(),
+        }
+    }
+
+    /// The engine that the present settings ask for.
+    pub fn engine_options(&self) -> EngineOptions {
+        self.config
+            .settings
+            .engine_options(*self.filter_type.lock())
+    }
+
+    /// Brings the engine of a new audio session to the live patch and the
+    /// settings, and sends the patch to the MIDI output again.
+    pub fn audio_started(&mut self, host: &HostState) {
+        let settings = &self.config.settings;
+        self.threads_in_use = settings.render_threads;
+        let control = &self.engine.control;
+        control.all_notes_off();
+        control.reload_program_preserving_edit(
+            &self.deck.patch,
+            self.edit_layer,
+            host.synth_muted(),
+        );
+        if !host.synth_muted() {
+            control.set_master_volume_audio_only(host.master_volume);
+        }
+        control.set_filter_oversampling(settings.filter_oversampling);
+        control.set_control_divisor(settings.control_divisor);
+        control.set_reverb_algorithm(settings.reverb_algorithm);
+        control.set_two_pole_self_oscillation(settings.two_pole_self_oscillation);
+        control.set_filter_output_saturation(settings.filter_output_saturation);
+        control.set_filter_type(*self.filter_type.lock());
+        control.set_source_engine(self.params_state.source_engine);
+        control.set_blep_method(self.params_state.blep_method);
+        control.set_measured_bank(self.params_state.measured_bank);
+        control.set_midi_clock_mode(settings.midi.clock_mode);
+        control.set_multi_mode(settings.multi_mode());
+    }
+
+    /// Plays a note of the computer keyboard, here and on the MIDI output.
+    pub fn note(&self, note: KeyboardNote) {
+        match note {
+            KeyboardNote::On { note, velocity } => self.engine.control.note_on(note, velocity),
+            KeyboardNote::Off { note } => self.engine.control.note_off(note),
+        }
+    }
+
+    /// Ends every note, here and on the MIDI output.
+    pub fn stop_all(&self) {
+        self.engine.control.all_notes_off();
+    }
+
+    /// Takes the master volume that the user just set, and sends it to the MIDI
+    /// output. While muted it changes nothing that sounds.
+    pub fn master_volume_changed(&self, host: &HostState) {
+        if host.synth_muted() {
+            self.engine.control.set_master_volume_audio_only(0.0);
+        } else {
+            self.engine.control.set_master_volume(host.master_volume);
+        }
+    }
+
+    /// Falls silent or plays again, after the user chose what to hear. The MIDI
+    /// output is not told.
+    pub fn mute_changed(&self, host: &HostState) {
+        let control = &self.engine.control;
+        if host.synth_muted() {
+            control.mute_all_layers();
+        } else {
+            control.set_output_muted(false);
+            control.set_master_volume_audio_only(host.master_volume);
+        }
+    }
+
+    pub fn status(&self) -> EngineStatus {
+        let view = &self.engine.view;
+        EngineStatus {
+            active_voices: view.active_voices(),
+            total_voices: view.total_voices(),
+            sequencing: self
+                .sequencer_playback()
+                .iter()
+                .any(|status| status.running || status.recording),
+        }
+    }
+
+    /// Takes the keys that have a use on `host.tab` from the input of the main
+    /// window, before anything else reads them. `typing` is whether a text field
+    /// has the keyboard.
+    pub fn take_keys(
+        &mut self,
+        ctx: &egui::Context,
+        input: &mut egui::RawInput,
+        typing: bool,
+        host: &HostState,
+    ) {
+        // The patch browser is on the Sound tab, and takes the arrows first.
+        if host.tab == Tab::Sound {
+            self.deck.take_keys(ctx, input, typing);
+        }
+        if typing {
+            return;
+        }
+        let on_sequencer = host.tab == Tab::Sequencer;
+        if on_sequencer {
+            self.pattern_keys = pattern_view::take_keys(input);
+        }
+        // Elsewhere only if there is something to play.
+        if on_sequencer || self.deck.patch.patterns.layer(self.edit_layer).has_rows() {
+            self.play_key = sequencer_view::take_play_key(input);
+        }
+    }
+
+    /// Once a frame, before anything is drawn. The order matters: what the
+    /// engine and MIDI report changes the patch, then the history looks at it,
+    /// then the MCP tools change it under their own names. The MIDI output sends
+    /// last what all of that left to send.
+    pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
+        self.engine.view.drain_feedback();
+        for key in self.engine.view.take_recorded_keys() {
+            self.pattern_view
+                .record_key(key, &mut self.deck.patch, &self.engine.control);
+        }
+
+        let mut midi_updates = Vec::new();
+        self.engine
+            .view
+            .drain_midi_ui_updates(|update| midi_updates.push(update));
+        for update in midi_updates {
+            self.apply_midi_ui_update(update, host);
+        }
+        if !self.pattern_view.is_drawing(ctx) {
+            self.deck
+                .record_labelled(self.pattern_view.take_change().as_deref());
+        }
+        self.handle_mcp_requests(host);
+        self.import_programs();
+
+        let (deck, mut player) = self.player(host);
+        deck.tick(ctx, &mut player);
+
+        self.midi_inputs.tick();
+        self.engine.control.midi_output().tick();
+
+        if host.synth_muted() {
+            self.engine.control.mute_all_layers();
+        }
+    }
+
+    pub fn undo(&mut self, host: &HostState) {
+        let (deck, mut player) = self.player(host);
+        deck.undo(&mut player);
+    }
+
+    pub fn redo(&mut self, host: &HostState) {
+        let (deck, mut player) = self.player(host);
+        deck.redo(&mut player);
+    }
+
+    /// Does what the keys of [`Self::take_keys`] are for, so that this frame
+    /// already shows it.
+    pub fn apply_keys(&mut self, ctx: &egui::Context) {
+        for key in std::mem::take(&mut self.pattern_keys) {
+            let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
+            let copied = self.pattern_view.handle_key(
+                key,
+                &mut self.deck.patch,
+                self.edit_layer,
+                &self.engine.control,
+                playback,
+            );
+            if let Some(text) = copied {
+                ctx.copy_text(text);
+            }
+        }
+        if std::mem::take(&mut self.play_key) {
+            let playback = self.engine.view.sequencer_playback_status(self.edit_layer);
+            sequencer_view::play_or_stop(
+                &self.deck.patch,
+                self.edit_layer,
+                &self.engine.control,
+                playback,
+            );
+        }
+    }
+
+    pub fn sound_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
+        let sequencer_playback = self.sequencer_playback();
+        params::show(
+            ui,
+            &mut self.params_state,
+            &mut self.deck,
+            &mut self.edit_layer,
+            self.engine.view.layer_playback_status(),
+            sequencer_playback,
+            &mut self.pattern_view,
+            &self.engine.control,
+            &mut self.filter_type.lock(),
+            self.config.settings.midi.output_port.as_deref(),
+            host.synth_muted(),
+        );
+    }
+
+    pub fn sequencer_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
+        let sequencer_playback = self.sequencer_playback();
+        sequencer_view::show(
+            ui,
+            &mut self.pattern_view,
+            &mut self.deck.patch,
+            &mut self.edit_layer,
+            &self.engine.control,
+            self.engine.view.layer_playback_status(),
+            sequencer_playback,
+            host.synth_muted(),
+        );
+    }
+
+    /// The whole Settings tab, with the app's part of it: MIDI, audio, the MCP
+    /// server and the theme.
+    pub fn settings_tab(&mut self, ui: &mut egui::Ui, host: &mut HostState) {
+        let filter_type = *self.filter_type.lock();
+        let save_now = settings_view::show(
+            ui,
+            &mut self.config.settings,
+            host,
+            self.threads_in_use,
+            filter_type,
+            &self.engine.control,
+            &mut self.midi_inputs,
+            &mut self.mcp,
+        );
+        if save_now {
+            self.config.save();
+            host.desktop.save();
+        }
+    }
+
+    /// The views of [`InstrumentInfo::analysis_tabs`].
+    pub fn analysis_views(&self) -> AnalysisViews {
+        AnalysisViews {
+            state: self.design.clone(),
+            filter_type: self.filter_type.clone(),
+            control: self.engine.control.clone(),
+        }
+    }
+
+    /// Keeps how the window is for [`Rev2Config::window_settings`], from the next
+    /// [`Self::save`] on.
+    pub fn remember_window(&mut self, window: WindowSettings) {
+        self.config.set_window_settings(window);
+    }
+
+    /// Writes what changed of the settings, the live patch and the history.
+    pub fn save(&mut self) {
+        self.config.analysis.set_design(&self.design.lock());
+        self.config.filter_type = *self.filter_type.lock();
+        self.config.browser = self.deck.browser_settings().clone();
+        let settings = &mut self.config.settings;
+        settings.source_engine_id = self.params_state.source_engine.id().to_owned();
+        settings.measured_bank_id = self.params_state.measured_bank.id().to_owned();
+        settings.blep_method_id = Some(self.params_state.blep_method.id().to_owned());
+        self.config.save();
+        self.deck.persist();
+    }
+
+    /// Before the last [`Self::save`]: stops on the patch that is being browsed,
+    /// and ends the notes on the MIDI output.
+    pub fn close(&mut self) {
+        // Quitting on a patch is stopping on it.
+        self.deck.keep_browsed();
+        self.deck.history.settle();
+        self.deck.record();
+        self.engine.control.midi_output().release_notes();
+    }
+
+    fn sequencer_playback(&self) -> [SequencerPlaybackStatus; 2] {
+        [LayerId::A, LayerId::B].map(|layer| self.engine.view.sequencer_playback_status(layer))
+    }
+
+    /// The deck, and what plays its patches.
+    fn player(&mut self, host: &HostState) -> (&mut PatchDeck, Rev2Player<'_>) {
+        (
+            &mut self.deck,
+            Rev2Player {
+                engine: &self.engine.control,
+                edit_layer: &mut self.edit_layer,
+                muted: host.synth_muted(),
+            },
+        )
+    }
+
+    fn apply_midi_ui_update(&mut self, update: MidiUiUpdate, host: &mut HostState) {
+        match update {
+            MidiUiUpdate::Program(program) => {
+                self.deck.patch = *program;
+                self.edit_layer = LayerId::A;
+            }
+            MidiUiUpdate::ProgramChange(loaded) => patch_player::show_midi_program(
+                &mut self.deck,
+                &mut Rev2Player {
+                    engine: &self.engine.control,
+                    edit_layer: &mut self.edit_layer,
+                    muted: host.synth_muted(),
+                },
+                *loaded,
+            ),
+            MidiUiUpdate::ProgramChangeFailed(error) => self.deck.store.last_error = Some(error),
+            MidiUiUpdate::EditLayer(layer) => self.edit_layer = layer,
+            MidiUiUpdate::LayerMode(mode) => self.deck.patch.mode = mode,
+            MidiUiUpdate::SplitPoint(split_point) => self.deck.patch.set_split_point(split_point),
+            MidiUiUpdate::MasterVolume(volume) => {
+                if !host.synth_muted() {
+                    host.master_volume = volume.clamp(0.0, 1.0);
+                }
+            }
+            MidiUiUpdate::Param {
+                target,
+                param,
+                value,
+            } => {
+                let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
+                    return;
+                };
+                self.deck.patch.layer_mut(layer).set_param(param, value);
+            }
+            MidiUiUpdate::Modulation {
+                target,
+                route,
+                parameter,
+            } => {
+                let Some(layer) = LayerId::from_target(target, self.edit_layer) else {
+                    return;
+                };
+                self.deck
+                    .patch
+                    .layer_mut(layer)
+                    .set_modulation_param(route, parameter);
+            }
+            MidiUiUpdate::Patterns { layer, edits } => {
+                let bank = self.deck.patch.patterns.layer_mut(layer);
+                for edit in edits {
+                    bank.apply(edit);
+                }
+            }
+        }
+    }
+
+    /// Answers queued MCP tool calls against the live patch.
+    fn handle_mcp_requests(&mut self, host: &mut HostState) {
+        let requests = self.mcp.take_requests();
+        if requests.is_empty() {
+            return;
+        }
+        let mut filter_type = self.filter_type.lock();
+        let mut library_changes = Vec::new();
+        let mut ctx = McpContext {
+            patch: &mut self.deck.patch,
+            edit_layer: &mut self.edit_layer,
+            patch_mgr: &mut self.deck.store,
+            engine: &self.engine.control,
+            params_state: &mut self.params_state,
+            filter_type: &mut filter_type,
+            muted: host.synth_muted(),
+            master_volume: &mut host.master_volume,
+            filter_oversampling: self.config.settings.filter_oversampling,
+            reverb_algorithm: self.config.settings.reverb_algorithm,
+            sample_rate: host.audio.sample_rate,
+            render_threads: self.config.settings.render_threads,
+            allow_overwrite: self.config.settings.mcp.allow_overwrite_patches,
+            created_patches: &mut self.mcp_created_patches,
+            buffers: &mut self.mcp_buffers,
+            changes: &mut library_changes,
+            live: true,
+        };
+        for McpRequest { op, reply } in requests {
+            let tool = op.tool();
+            let label = op.label().map(str::to_owned);
+            let _ = reply.send(dispatch::handle(&mut ctx, op));
+            self.deck.history.observe_labelled(
+                ctx.patch,
+                ctx.patch_mgr.loaded_name(),
+                Source::Ai(tool.to_owned()),
+                label.as_deref(),
+            );
+        }
+        self.deck.library_changed(&library_changes);
+    }
+
+    /// Stores the programs that arrived by MIDI for the library.
+    fn import_programs(&mut self) {
+        let mut imports = Vec::new();
+        self.engine
+            .view
+            .drain_midi_program_imports(|program| imports.push(program));
+        let mut saved_any = false;
+        for program in imports {
+            let Some(path) = midi::midi_program_import_path(&program) else {
+                self.deck.store.last_error = Some(format!(
+                    "Could not import bank {} program {}: the library has no place for it",
+                    program.bank(),
+                    program.program()
+                ));
+                continue;
+            };
+            let source = program.source();
+            let patch = program.into_stored().into_program();
+            match self.deck.store.import(&path, &patch) {
+                Ok(written) => {
+                    saved_any = true;
+                    if self
+                        .failed_import
+                        .take_if(|(at, _)| *at == path)
+                        .is_some_and(|(_, told)| self.deck.store.last_error.as_ref() == Some(&told))
+                    {
+                        self.deck.store.last_error = None;
+                    }
+                    eprintln!("Imported {source:?} program to {written}");
+                }
+                Err(err) => {
+                    let library = &self.deck.store.library;
+                    let why = library.failure("import", ItemKind::Patch, &path, &err);
+                    // A dump brings many, and the bar has room for the last.
+                    eprintln!("{why}");
+                    self.failed_import = Some((path, why.clone()));
+                    self.deck.store.last_error = Some(why);
+                }
+            }
+        }
+        if saved_any {
+            self.deck.store.refresh();
+        }
+    }
+}
+
+/// Opens the ports that the settings name, and sets what is about MIDI in the
+/// engine.
+fn open_midi(
+    engine: &SynthEngineBridge,
+    config: &mut Config,
+    midi_port: Option<String>,
+) -> MidiInputManager {
+    let control = &engine.control;
+    let mut midi_inputs = MidiInputManager::new(control.clone(), control.midi_output());
+    let multi_mode = config.settings.multi_mode();
+    let settings = &mut config.settings.midi;
+    if let Some(port) = midi_port
+        && !settings.inputs.iter().any(|entry| entry.port == port)
+    {
+        settings.inputs.push(MidiInputEntry::new(port));
+    }
+    settings.normalize();
+    midi_inputs.sync(
+        &settings.inputs,
+        settings.clock_source.as_deref(),
+        settings.clock_mode,
+    );
+    control.set_midi_clock_mode(settings.clock_mode);
+    control.set_multi_mode(multi_mode);
+    control.set_midi_output_clock_mode(settings.output_clock_mode);
+    control.midi_output().set_channel(settings.output_channel);
+    control.set_midi_output_port(settings.output_port.as_deref());
+    midi_inputs
+}
+
+fn restore_oscillator_selection(
+    config: &Rev2Config,
+) -> (SourceEngineKind, BandlimitingMethod, MeasuredBankId) {
+    let engine =
+        SourceEngineKind::from_id(&config.settings.source_engine_id).unwrap_or_else(|| {
+            let fallback = SourceEngineKind::default_engine();
+            eprintln!(
+                "Unknown or unavailable oscillator engine {:?}; using {}",
+                config.settings.source_engine_id,
+                fallback.id()
+            );
+            fallback
+        });
+    let bank = MeasuredBankId::from_id(&config.settings.measured_bank_id).unwrap_or_else(|| {
+        let fallback = MeasuredBankId::ALL[0].1;
+        eprintln!(
+            "Unknown measured bank {:?}; using {}",
+            config.settings.measured_bank_id,
+            fallback.id()
+        );
+        fallback
+    });
+    let blep_method = config
+        .settings
+        .blep_method_id
+        .as_deref()
+        .and_then(BandlimitingMethod::from_id)
+        .unwrap_or_else(|| {
+            if let Some(id) = config.settings.blep_method_id.as_deref() {
+                eprintln!(
+                    "Unknown BLEP method {id:?}; using {}",
+                    BandlimitingMethod::ALL[0].id()
+                );
+            }
+            BandlimitingMethod::ALL[0]
+        });
+    (engine, blep_method, bank)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use eframe::egui;
+    use tempfile::TempDir;
+
+    use synth_core::sequencer::{BankEdit, PatternEdit, RowSettings};
+    use synth_desktop_core::{
+        audio::AppliedAudioConfig,
+        config::{DesktopSettings, SettingsFile},
+        host::{HostState, Tab},
+        render::Monitor,
+    };
+    use synth_prophet::rev2::GlobalParam;
+
+    use crate::{
+        config::Config,
+        engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge},
+        instrument::Rev2,
+    };
+
+    #[test]
+    fn the_master_volume_of_the_hardware_moves_that_of_the_app() {
+        let mut app = Fixture::new();
+        app.control().set_midi_master_volume(0.25);
+        app.tick();
+        assert_eq!(app.host.master_volume, 0.25);
+
+        // Sent before the mute, read after it.
+        app.control().set_midi_master_volume(0.5);
+        app.listen_to(Monitor::External);
+        app.tick();
+        assert_eq!(app.host.master_volume, 0.25);
+    }
+
+    #[test]
+    fn a_master_volume_set_while_muted_is_only_remembered() {
+        let mut app = Fixture::new();
+        app.listen_to(Monitor::Off);
+        app.host.master_volume = 0.5;
+        app.rev2.master_volume_changed(&app.host);
+        app.tick();
+        let volumes = app.engine_volumes();
+        assert!(!volumes.is_empty());
+        assert!(volumes.iter().all(|&volume| volume == 0.0), "{volumes:?}");
+
+        app.listen_to(Monitor::Synth);
+        assert_eq!(app.engine_volumes(), [0.5]);
+        app.host.master_volume = 0.75;
+        app.rev2.master_volume_changed(&app.host);
+        assert_eq!(app.engine_volumes(), [0.75]);
+    }
+
+    #[test]
+    fn a_new_audio_session_gets_the_volume_of_the_app() {
+        let mut app = Fixture::new();
+        app.host.master_volume = 0.5;
+        app.restart_audio();
+        assert_eq!(app.engine_volumes(), [0.5]);
+
+        app.host.monitor = Monitor::External;
+        app.restart_audio();
+        assert_eq!(app.engine_volumes(), [0.0]);
+    }
+
+    #[test]
+    fn space_plays_where_there_is_something_to_play() {
+        let mut app = Fixture::new();
+        assert!(app.space_is_left(Tab::Sound, false));
+        assert!(!app.space_is_left(Tab::Sequencer, false));
+        assert!(app.space_is_left(Tab::Sequencer, true));
+
+        app.rev2
+            .deck
+            .patch
+            .patterns
+            .layer_a
+            .apply(BankEdit::Pattern {
+                pattern: 0,
+                edit: PatternEdit::InsertRow {
+                    row: 0,
+                    settings: RowSettings::default(),
+                },
+            });
+        for tab in [Tab::Sound, Tab::Sequencer, Tab::Settings] {
+            assert!(!app.space_is_left(tab, false));
+            assert!(app.space_is_left(tab, true));
+        }
+    }
+
+    #[test]
+    fn what_was_saved_comes_back() {
+        let mut app = Fixture::new();
+        app.rev2.deck.patch.layer_a.filter.cutoff = 321.0;
+        *app.rev2.filter_type.lock() = synth_core::dsp::FilterType::PassThrough;
+        let mut window = app.rev2.config.window_settings();
+        window.tab = Tab::Settings;
+        window.monitor = Monitor::Both;
+        app.rev2.remember_window(window);
+        app.rev2.close();
+        app.rev2.save();
+
+        let (dir, again) = (app.dir.path().to_owned(), Fixture::open(app.dir));
+        assert_eq!(again.rev2.deck.patch.layer_a.filter.cutoff, 321.0);
+        let window = again.rev2.config.window_settings();
+        assert!(window.tab == Tab::Settings && window.monitor == Monitor::Both);
+        assert_eq!(
+            again.rev2.engine_options().filter_type,
+            synth_core::dsp::FilterType::PassThrough
+        );
+        assert!(dir.join("history.json").exists());
+    }
+
+    /// The instrument as the app holds it, with its files in a temporary folder
+    /// and the audio thread's end of its queues.
+    struct Fixture {
+        dir: TempDir,
+        ctx: egui::Context,
+        host: HostState,
+        audio: SynthEngineAudio,
+        rev2: Rev2,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self::open(tempfile::tempdir().unwrap())
+        }
+
+        fn open(dir: TempDir) -> Self {
+            let ctx = egui::Context::default();
+            let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
+            let host = HostState::new(desktop, AppliedAudioConfig::default());
+            let bridge = SynthEngineBridge::new();
+            let audio = bridge.rebind();
+            let config = Config::load(dir.path().join("config.json")).unwrap();
+            let rev2 = Rev2::new(&ctx, bridge, config, None, &host);
+            let mut app = Self {
+                dir,
+                ctx,
+                host,
+                audio,
+                rev2,
+            };
+            app.engine_volumes();
+            app
+        }
+
+        fn control(&self) -> &crate::engine::SynthEngineControl {
+            &self.rev2.engine.control
+        }
+
+        fn tick(&mut self) {
+            self.rev2.tick(&self.ctx, &mut self.host);
+        }
+
+        fn listen_to(&mut self, monitor: Monitor) {
+            self.host.monitor = monitor;
+            self.rev2.mute_changed(&self.host);
+        }
+
+        fn restart_audio(&mut self) {
+            self.audio = self.rev2.engine.rebind();
+            self.rev2.audio_started(&self.host);
+        }
+
+        /// The master volumes that reached the engine since the last call.
+        fn engine_volumes(&mut self) -> Vec<f32> {
+            let mut volumes = Vec::new();
+            self.audio.control.drain(|command| {
+                if let AudioCommand::Control(message) = command
+                    && let Some(GlobalParam::MasterVolume(volume)) =
+                        GlobalParam::from_message(&message)
+                {
+                    volumes.push(volume);
+                }
+            });
+            volumes
+        }
+
+        /// Whether the space bar goes on to the page, instead of starting the
+        /// sequencer.
+        fn space_is_left(&mut self, tab: Tab, typing: bool) -> bool {
+            self.host.tab = tab;
+            let mut input = egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::Space,
+                    physical_key: Some(egui::Key::Space),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            };
+            self.rev2
+                .take_keys(&self.ctx, &mut input, typing, &self.host);
+            let left = !input.events.is_empty();
+            assert_eq!(std::mem::take(&mut self.rev2.play_key), !left);
+            left
+        }
+    }
+}

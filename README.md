@@ -40,7 +40,8 @@ instrument on one platform with a voice count.
 | `synth-prophet-rev2-panel` | The Prophet Rev2 hardware front panel's UI, `#![no_std]`, built on `synth-panel` |
 | `synth-chimera-panel` | Chimera's hardware front panel UI, `#![no_std]`, built on `synth-panel` |
 | `synth-desktop-core` | Desktop host shared by every instrument app |
-| `synth-desktop-prophet-rev2` | The Rev2 desktop app |
+| `synth-desktop-prophet-rev2` | The Rev2 in the desktop app: panels, MIDI, MCP tools, a library |
+| `synth-desktop` | Noctum, the desktop app around the instruments |
 | `synth-chimera`, `synth-desktop-chimera` | Chimera, a mono exciter and resonator synth (working name), and its desktop app |
 | `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |
 | `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi and Orange Pi images and firmware |
@@ -52,7 +53,7 @@ says which crate to change for what.
 
 ```bash
 cargo build --release
-cargo run --release -p synth-desktop-prophet-rev2
+cargo run --release -p synth-desktop
 ```
 
 Settings, the autosaved patch and saved patches live in the platform config
@@ -60,11 +61,11 @@ folder (layout: [Desktop Application](docs/src/apps/desktop.md#where-files-are-k
 without them sharing state, give each its own folder:
 
 ```bash
-cargo run --release -p synth-desktop-prophet-rev2 -- --config /tmp/noctum-feature-a
+cargo run --release -p synth-desktop -- --config /tmp/noctum-feature-a
 ```
 
 `--config` can be combined with the optional MIDI port, audio output and audio
-input arguments: `synth-desktop-prophet-rev2 [--config <dir>] [midi-port] [audio-output] [audio-input]`.
+input arguments: `synth-desktop [--config <dir>] [midi-port] [audio-output] [audio-input]`.
 
 To design sounds with an AI client, enable **Settings → MCP server** and
 connect, for example, Claude Code:

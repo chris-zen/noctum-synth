@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering};
 
 use synth_core::{
-    MeasuredBankId,
+    MeasuredBankId, VOICE_COUNT,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
     midi::{
         MidiChannel,
@@ -895,16 +895,36 @@ impl SynthEngineControlReceiver {
 }
 
 /// UI/MIDI-facing half of the engine bridge (control sender + state view).
+/// Clones share it. It outlives the audio sessions.
 #[derive(Clone)]
 pub struct SynthEngineBridge {
-    pub control: SynthEngineControl,
-    pub view: SynthEngineView,
+    pub(crate) control: SynthEngineControl,
+    pub(crate) view: SynthEngineView,
+}
+
+impl SynthEngineBridge {
+    /// A bridge that no engine reads yet: [`Self::rebind`] gives the end for one.
+    pub fn new() -> Self {
+        create_synth_engine_bridge(VOICE_COUNT).1
+    }
+
+    /// Makes new queues for a new audio session and returns the engine's end of
+    /// them. What was sent before is lost.
+    pub fn rebind(&self) -> SynthEngineAudio {
+        rebind_audio_channels(self)
+    }
+}
+
+impl Default for SynthEngineBridge {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 /// Audio-thread half of the engine bridge (control receiver + feedback sender).
 pub struct SynthEngineAudio {
-    pub control: SynthEngineControlReceiver,
-    pub feedback: SynthEngineFeedback,
+    pub(crate) control: SynthEngineControlReceiver,
+    pub(crate) feedback: SynthEngineFeedback,
 }
 
 /// Creates the control ring buffer and UI-facing engine bridge.

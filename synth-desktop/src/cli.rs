@@ -1,20 +1,19 @@
-//! The command line every instrument app shares.
-
 use std::path::PathBuf;
 
 const CONFIG_FLAG: &str = "--config";
 
-/// Command line of an instrument app:
+/// Command line of `synth-desktop`:
 ///
 /// ```text
-/// <app> [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
+/// synth-desktop [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
 /// ```
 ///
 /// `--config` may appear anywhere, as `--config <dir>` or `--config=<dir>`.
 /// An empty positional argument counts as not given.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Args {
-    /// Config root, holding `desktop.json` and a folder per instrument,
+    /// Config root, holding `desktop.json` and the `prophet-rev2/` folder with
+    /// `config.json`, the autosaved `patch.json`, `patches/` and `captures/`,
     /// instead of the platform's config folder.
     pub config_dir: Option<PathBuf>,
     pub midi_port: Option<String>,

@@ -79,3 +79,19 @@ pub fn master_volume(ui: &mut egui::Ui, label: &str, value: &mut f32, edit_id: e
     );
     changed
 }
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui;
+
+    use crate::widgets::master::master_volume;
+
+    #[test]
+    fn an_idle_knob_does_not_change_the_bits_of_its_value() {
+        let mut value = 0.08661418_f32;
+        egui::__run_test_ui(|ui| {
+            assert!(!master_volume(ui, "Master", &mut value, egui::Id::new("m")));
+        });
+        assert_eq!(value.to_bits(), 0.08661418_f32.to_bits());
+    }
+}

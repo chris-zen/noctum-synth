@@ -79,7 +79,7 @@ impl FftState {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct FftViewConfig {
     pub fft_size: usize,
     pub window_type: usize,

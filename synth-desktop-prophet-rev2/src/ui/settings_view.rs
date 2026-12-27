@@ -12,8 +12,9 @@ use synth_core::{
 use synth_prophet::rev2::{LayerId, MultiMode, ReverbAlgorithm, SourceEngineKind};
 
 use synth_desktop_core::{
-    audio::{self, AppliedAudioConfig},
+    audio,
     config::{DesktopSettings, MidiSettings},
+    host::HostState,
     mcp::{MAX_RENDER_SECONDS_LIMIT, MIN_PORT, McpSettings, McpStatus, generate_token},
     midi::{
         MidiInputEntry, PortConnectionState, list_input_ports, list_output_ports, merged_port_list,
@@ -22,10 +23,7 @@ use synth_desktop_core::{
 };
 
 use crate::{
-    audio_render::{AudioConfig, AudioManager, EngineOptions},
-    engine::SynthEngineControl,
-    mcp::McpServerManager,
-    midi,
+    audio_render::EngineOptions, engine::SynthEngineControl, mcp::McpServerManager, midi,
     render_threads::RenderThreads,
 };
 
@@ -92,9 +90,9 @@ fn midi_output_channel_picker(ui: &mut egui::Ui, channel: &mut u8) {
         .on_hover_text("MIDI channel this output sends on");
 }
 
-/// Choices of the Rev2 app, kept in `prophet-rev2/config.json`. The audio
-/// device and theme are shared by every instrument and live in `desktop.json`
-/// (see [`synth_desktop_core::config::DesktopSettings`]).
+/// The choices on the Settings tab that are in
+/// `prophet-rev2/config.json`. The audio device and theme are shared by every
+/// instrument and live in `desktop.json` (see [`DesktopSettings`]).
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -181,40 +179,15 @@ const SEPARATOR_WIDTH: f32 = 8.0;
 /// Stands in for the access token while it is hidden.
 const TOKEN_MASK: &str = "********";
 
-/// Snapshot of the audio settings currently in use by the live audio session.
-#[derive(Clone)]
-pub struct AudioBaseline {
-    pub audio_device: Option<String>,
-    pub output_pair: u16,
-    pub audio_input: Option<String>,
-    pub input_pair: u16,
-    pub sample_rate: Option<u32>,
-    pub render_threads: RenderThreads,
-}
-
-impl AudioBaseline {
-    pub fn from_settings(desktop: &DesktopSettings, settings: &Settings) -> Self {
-        Self {
-            audio_device: desktop.audio_device.clone(),
-            output_pair: desktop.output_pair(),
-            audio_input: desktop.audio_input.clone(),
-            input_pair: desktop.input_pair(),
-            sample_rate: desktop.sample_rate,
-            render_threads: settings.render_threads,
-        }
-    }
-}
-
-/// Draws the Settings tab. Returns true when settings changed in a way that
-/// should be saved right away (the MCP server was applied).
+/// Draws the Settings tab. `threads_in_use` are the render threads of the audio
+/// session. Returns true when settings changed in a way that should be saved
+/// right away (the MCP server was applied).
 #[allow(clippy::too_many_arguments)]
 pub fn show(
     ui: &mut egui::Ui,
     settings: &mut Settings,
-    desktop: &mut DesktopSettings,
-    baseline: &AudioBaseline,
-    applied: &AppliedAudioConfig,
-    audio_manager: &AudioManager,
+    host: &mut HostState,
+    threads_in_use: RenderThreads,
     filter_type: FilterType,
     control: &crate::engine::SynthEngineControl,
     midi_inputs: &mut midi::MidiInputManager,
@@ -227,15 +200,13 @@ pub fn show(
     let previous_multi_mode = settings.multi_mode();
     midi_inputs.refresh_available_ports();
     control.midi_output().refresh_available_ports();
-    let machine = Machine::query(desktop);
+    let machine = Machine::query(&host.desktop);
 
     let save_now = page(
         ui,
         settings,
-        desktop,
-        baseline,
-        applied,
-        &|config| audio_manager.apply(config),
+        host,
+        threads_in_use,
         filter_type,
         control,
         midi_inputs,
@@ -308,10 +279,8 @@ impl Machine {
 pub(crate) fn page(
     ui: &mut egui::Ui,
     settings: &mut Settings,
-    desktop: &mut DesktopSettings,
-    baseline: &AudioBaseline,
-    applied: &AppliedAudioConfig,
-    apply: &impl Fn(AudioConfig),
+    host: &mut HostState,
+    threads_in_use: RenderThreads,
     filter_type: FilterType,
     control: &SynthEngineControl,
     midi_inputs: &mut midi::MidiInputManager,
@@ -319,13 +288,7 @@ pub(crate) fn page(
     machine: &Machine,
 ) -> bool {
     let mut save_now = false;
-    let output_pending = desktop.audio_device != baseline.audio_device
-        || desktop.output_pair() != baseline.output_pair;
-    let input_pending =
-        desktop.audio_input != baseline.audio_input || desktop.input_pair() != baseline.input_pair;
-    let rate_pending = desktop.sample_rate != baseline.sample_rate;
-    let threads_pending = settings.render_threads != baseline.render_threads;
-    let audio_pending = output_pending || input_pending || rate_pending || threads_pending;
+    let audio_pending = host.audio_pending() || settings.render_threads != threads_in_use;
 
     let overhead_id = egui::Id::new("settings_page_overhead");
     let measured_overhead = ui.data(|data| data.get_temp::<f32>(overhead_id));
@@ -353,11 +316,8 @@ pub(crate) fn page(
                 ui,
                 full_width,
                 audio_pending,
-                applied,
-                desktop,
+                host,
                 settings,
-                filter_type,
-                apply,
                 machine,
                 list_heights.audio,
             );
@@ -379,7 +339,7 @@ pub(crate) fn page(
             mcp_panel(ui, full_width, &mut settings.mcp, mcp, &mut save_now);
             ui.add_space(PANEL_SPACING);
 
-            general_panel(ui, full_width, desktop);
+            general_panel(ui, full_width, &mut host.desktop);
         });
 
     // Everything on the page except the lists, as laid out this frame. The next
@@ -818,14 +778,14 @@ fn audio_settings_panel(
     ui: &mut egui::Ui,
     width: f32,
     pending: bool,
-    applied: &AppliedAudioConfig,
-    desktop: &mut DesktopSettings,
+    host: &mut HostState,
     settings: &mut Settings,
-    filter_type: FilterType,
-    apply: &impl Fn(AudioConfig),
     machine: &Machine,
     list_height: f32,
 ) {
+    let applying = host.audio.applying;
+    let desktop: &mut DesktopSettings = &mut host.desktop;
+    let restart = &mut host.restart_audio;
     let frame = egui::Frame::group(ui.style());
     let content_width = (width - frame.total_margin().sum().x).max(0.0);
     ui.set_width(width);
@@ -836,16 +796,16 @@ fn audio_settings_panel(
             ui.horizontal(|ui| {
                 ui.strong("Audio");
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let reconnect_enabled = !applied.applying;
+                    let reconnect_enabled = !applying;
                     if ui
                         .add_enabled(reconnect_enabled, egui::Button::new("Reconnect"))
                         .clicked()
                     {
-                        apply(desktop.audio_config(settings.engine_options(filter_type)));
+                        *restart = true;
                     }
 
-                    let enabled = pending && !applied.applying;
-                    let label = if applied.applying {
+                    let enabled = pending && !applying;
+                    let label = if applying {
                         "Applying..."
                     } else {
                         "Apply changes"
@@ -855,7 +815,7 @@ fn audio_settings_panel(
                         button = button.fill(theme::apply(ui.visuals()));
                     }
                     if ui.add_enabled(enabled, button).clicked() {
-                        apply(desktop.audio_config(settings.engine_options(filter_type)));
+                        *restart = true;
                     }
                 });
             });

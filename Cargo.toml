@@ -1,5 +1,7 @@
 [workspace]
-members = ["synth-analysis", "synth-chimera", "synth-chimera-panel", "synth-core", "synth-panel", "synth-prophet-rev2-panel", "synth-placement", "synth-parallel", "synth-prophet", "synth-research", "synth-desktop-core", "synth-desktop-chimera", "synth-desktop-prophet-rev2", "synth-tools", "synth-capture"]
+members = ["synth-analysis", "synth-chimera", "synth-chimera-panel", "synth-core", "synth-panel", "synth-prophet-rev2-panel", "synth-placement", "synth-parallel", "synth-prophet", "synth-research", "synth-desktop", "synth-desktop-core", "synth-desktop-prophet-rev2", "synth-tools", "synth-capture"]
+# It joins the workspace when it becomes a part of `synth-desktop`.
+exclude = ["synth-desktop-chimera"]
 resolver = "2"
 
 [workspace.package]

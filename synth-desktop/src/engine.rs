@@ -1,0 +1,170 @@
+//! The instruments' engines on the audio thread.
+//!
+//! One plays at a time: the audio configuration carries the options of one
+//! instrument ([`RenderOptions`]), and each audio session builds that engine
+//! ([`Renderer`]). To play another instrument, apply a configuration with its
+//! options.
+//!
+//! Every instrument has queues of its own to its engine, made anew for each
+//! session ([`EngineLinks`]). A session gets the ends of all of them and drops
+//! those of the engines it does not build, so what is sent to an engine that
+//! does not play is dropped instead of waited for.
+
+use synth_desktop_core::{
+    audio::{AudioConfig, AudioManager, RenderSetup},
+    render::{self, Render, RenderBridge},
+};
+use synth_desktop_prophet_rev2 as rev2;
+
+/// Starts the audio thread. `host` and `links` get new queues whenever a session
+/// starts, now and after each [`AudioManager::apply`].
+pub fn start_audio(
+    host: &RenderBridge,
+    links: EngineLinks,
+    initial: AudioConfig<RenderOptions>,
+) -> AudioManager<RenderOptions> {
+    render::start(
+        host,
+        links.rebind(),
+        initial,
+        move || links.rebind(),
+        EngineEnds::build,
+    )
+}
+
+/// Which engine to build, and its choices that need a new session.
+#[derive(Clone)]
+pub enum RenderOptions {
+    Rev2(rev2::EngineOptions),
+}
+
+/// The UI's side of the queues to every engine, playing or not.
+#[derive(Clone, Default)]
+pub struct EngineLinks {
+    pub rev2: rev2::SynthEngineBridge,
+}
+
+impl EngineLinks {
+    fn rebind(&self) -> EngineEnds {
+        EngineEnds {
+            rev2: self.rev2.rebind(),
+        }
+    }
+}
+
+/// The audio thread's side of [`EngineLinks`], for one session.
+struct EngineEnds {
+    rev2: rev2::SynthEngineAudio,
+}
+
+impl EngineEnds {
+    fn build(self, setup: &RenderSetup, options: &RenderOptions) -> Result<Renderer, String> {
+        match options {
+            RenderOptions::Rev2(options) => {
+                rev2::Renderer::new(self.rev2, setup, options).map(Renderer::Rev2)
+            }
+        }
+    }
+}
+
+/// The engine that plays. It adds one `match` to each of the three calls per
+/// callback.
+enum Renderer {
+    Rev2(rev2::Renderer),
+}
+
+impl Render for Renderer {
+    fn prepare(&mut self, frames: usize) {
+        match self {
+            Self::Rev2(renderer) => renderer.prepare(frames),
+        }
+    }
+
+    fn render(&mut self, mix: &mut [f32], channels: usize) {
+        match self {
+            Self::Rev2(renderer) => renderer.render(mix, channels),
+        }
+    }
+
+    fn finish(&mut self) {
+        match self {
+            Self::Rev2(renderer) => renderer.finish(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use eframe::egui;
+
+    use synth_desktop_core::{
+        audio::{AppliedAudioConfig, AudioBuffers, RenderSetup},
+        computer_keyboard::KeyboardNote,
+        config::{DesktopSettings, SettingsFile},
+        host::HostState,
+        render::{HostRenderer, RenderBridge},
+    };
+    use synth_desktop_prophet_rev2::{self as rev2, Rev2};
+
+    use crate::{
+        engine::{EngineLinks, Renderer},
+        instrument::Instrument,
+    };
+
+    const SAMPLE_RATE: f32 = 48_000.0;
+
+    #[test]
+    fn the_engine_built_for_an_instrument_plays_its_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        let links = EngineLinks::default();
+        let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
+        let host = HostState::new(desktop, AppliedAudioConfig::default());
+        let config = rev2::Config::load(dir.path().join("config.json")).unwrap();
+        let mut instrument = Instrument::Rev2(Rev2::new(
+            &egui::Context::default(),
+            links.rev2.clone(),
+            config,
+            None,
+            &host,
+        ));
+        let bridge = RenderBridge::new();
+
+        // The second session plays on as the first did.
+        for _ in 0..2 {
+            let mut renderer = start_session(&links, &bridge, &instrument);
+            instrument.audio_started(&host);
+            assert_eq!(peak(&mut renderer), 0.0);
+            instrument.note(KeyboardNote::On {
+                note: 60,
+                velocity: 1.0,
+            });
+            assert!(peak(&mut renderer) > 0.01);
+            instrument.stop_all();
+        }
+    }
+
+    fn start_session(
+        links: &EngineLinks,
+        bridge: &RenderBridge,
+        instrument: &Instrument,
+    ) -> HostRenderer<Renderer> {
+        let setup = RenderSetup {
+            sample_rate: SAMPLE_RATE,
+            workgroup: None,
+        };
+        let options = instrument.render_options();
+        let renderer = links.rebind().build(&setup, &options).unwrap();
+        HostRenderer::new(bridge.rebind(), SAMPLE_RATE, renderer)
+    }
+
+    /// The loudest sample of the next tenth of a second.
+    fn peak(renderer: &mut HostRenderer<Renderer>) -> f32 {
+        let mut output = vec![0.0; 960];
+        (0..10).fold(0.0, |peak, _| {
+            renderer.fill(&mut AudioBuffers::new(&mut output, 2, (0, 1), None));
+            output.iter().fold(peak, |peak: f32, x| peak.max(x.abs()))
+        })
+    }
+}

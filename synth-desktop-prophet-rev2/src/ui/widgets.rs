@@ -18,7 +18,6 @@ use synth_desktop_core::{
         discrete::discrete_knob,
         knob, knob_custom, knob_text_edit, knob_value_edit,
         log_hz::log_hz_knob,
-        master,
         note::note_knob,
         toggle::toggle_sized,
         units::{format_hz_with_unit, parse_hz_text},
@@ -309,18 +308,6 @@ pub fn param_toggle_sized(
     }
 }
 
-pub fn master_volume(
-    ui: &mut egui::Ui,
-    value: &mut f32,
-    engine: &SynthEngineControl,
-    echo_midi: bool,
-) {
-    let edit_id = egui::Id::new("knob_txt_master_volume");
-    if master::master_volume(ui, "Master", value, edit_id) && echo_midi {
-        engine.set_master_volume(*value);
-    }
-}
-
 pub fn param_knob_note(
     ui: &mut egui::Ui,
     label: &str,
@@ -382,13 +369,7 @@ mod tests {
         let mut envelope = 1.0635071_f32;
         let mut frequency = 0.26123878_f32;
         let mut note = 61.23457_f32;
-        let mut master = 0.08661418_f32;
-        let expected = [
-            envelope.to_bits(),
-            frequency.to_bits(),
-            note.to_bits(),
-            master.to_bits(),
-        ];
+        let expected = [envelope.to_bits(), frequency.to_bits(), note.to_bits()];
 
         egui::__run_test_ui(|ui| {
             param_knob_f32(
@@ -419,16 +400,10 @@ mod tests {
                 ParamId::rev2_osc(OscSlot::Osc1, OscParam::Pitch),
                 &bridge.control,
             );
-            master_volume(ui, &mut master, &bridge.control, true);
         });
 
         assert_eq!(
-            [
-                envelope.to_bits(),
-                frequency.to_bits(),
-                note.to_bits(),
-                master.to_bits(),
-            ],
+            [envelope.to_bits(), frequency.to_bits(), note.to_bits(),],
             expected
         );
     }

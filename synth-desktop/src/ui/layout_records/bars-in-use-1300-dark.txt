@@ -1,0 +1,37 @@
+rect [0.0 0.0 1300.0 33.0] fill #1b1b1bff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+rect [8.0 6.0 74.7 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [12.0 7.5 66.7 15.0] #c0deffff@13.0 "Parameters"
+text [94.7 7.5 61.3 15.0] #b4b4b4ff@13.0 "Sequencer"
+text [172.0 7.5 47.4 15.0] #b4b4b4ff@13.0 "Settings"
+line [0.0 32.5 1300.0 0.0] n 2 from 0.0 32.5 to 1300.0 32.5 mean 650.0 32.5 stroke 1.0 #3c3c3cff clip [0.0 0.0 1300.0 200.0]
+rect [0.0 178.0 1300.0 22.0] fill #1b1b1bff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+text [8.0 181.5 70.3 15.0] #8c8c8cff@13.0 "Voices: 3/16"
+line [89.3 180.0 0.0 18.0] n 2 from 89.3 180.0 to 89.3 198.0 mean 89.3 189.0 stroke 1.0 #3c3c3cff
+text [100.3 181.5 410.4 15.0] #8c8c8cff@13.0 "cb 1.25/2.50ms  render 1.00/2.00ms  deadline 5.33ms  over 1/2 of 1000"
+line [0.0 178.5 1300.0 0.0] n 2 from 0.0 178.5 to 1300.0 178.5 mean 650.0 178.5 stroke 1.0 #3c3c3cff clip [0.0 0.0 1300.0 200.0]
+rect [0.0 33.0 1300.0 145.0] fill #1b1b1bff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+rect [8.0 44.5 54.0 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [12.0 46.0 46.0 15.0] #b4b4b4ff@13.0 "Analysis"
+line [73.0 41.0 0.0 25.0] n 2 from 73.0 41.0 to 73.0 66.0 mean 73.0 53.5 stroke 1.0 #3c3c3cff
+rect [84.0 44.5 52.8 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [88.0 46.0 44.8 15.0] #b4b4b4ff@13.0 "Stop All"
+line [147.8 41.0 0.0 25.0] n 2 from 147.8 41.0 to 147.8 66.0 mean 147.8 53.5 stroke 1.0 #3c3c3cff
+rect [158.8 44.5 34.6 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [162.8 46.0 26.6 15.0] #c0deffff@13.0 "Keys"
+rect [194.5 44.5 34.0 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [203.8 46.0 15.3 15.0] #b4b4b4ff@13.0 "C3"
+rect [229.5 44.5 56.0 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [237.8 46.0 39.4 15.0] #b4b4b4ff@13.0 "Vel 0.8"
+text [1027.0 46.5 37.3 14.0] #8c8c8cff@12.0 "Master"
+circle 1080.8 53.5 r 10.3 fill #1b1b1b26 stroke 0.0 #00000000
+circle 1080.8 53.5 r 11.0 fill #00000000 stroke 1.5 #b4b4b4ff
+line [1077.3 47.3 3.6 6.2] n 2 from 1080.8 53.5 to 1077.3 47.3 mean 1079.1 50.4 stroke 1.8 #005c80ff
+text [1107.1 46.5 36.6 14.0] #8c8c8cff@12.0 "-8.0 dB"
+rect [1157.3 44.5 27.8 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1161.3 46.0 19.8 15.0] #b4b4b4ff@13.0 "Off"
+rect [1186.2 44.5 40.7 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1190.2 46.0 32.7 15.0] #b4b4b4ff@13.0 "Synth"
+rect [1227.9 44.5 26.7 18.0] fill #3c3c3cff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1231.9 46.0 18.7 15.0] #b4b4b4ff@13.0 "Ext"
+rect [1255.6 44.5 36.2 18.0] fill #005c80ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1259.6 46.0 28.2 15.0] #c0deffff@13.0 "Both"

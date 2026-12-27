@@ -24,14 +24,6 @@ const IMPORTS_FOLDER: &str = "Imports";
 
 pub type PatchManager = PatchStore<Rev2Patches>;
 
-/// The library in the app folder.
-pub(crate) fn open() -> PatchManager {
-    match app_dir() {
-        Some(dir) => open_at(&dir),
-        None => open_at(Path::new("")),
-    }
-}
-
 /// The library in the app folder `config_dir`, migrated if it predates folders.
 pub(crate) fn open_at(config_dir: &Path) -> PatchManager {
     PatchStore::open(config_dir, library_migration::migrate)

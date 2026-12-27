@@ -1,4 +1,4 @@
-//! Draws the three tabs without a window and compares what was painted with the
+//! Draws the pages of the three tabs without a window and compares what was painted with the
 //! records in `layout_records/`, by [`synth_desktop_core::layout_record`].
 //!
 //! After an intended change, rewrite the records and review their diff:
@@ -7,10 +7,14 @@
 //! UPDATE_LAYOUT_RECORDS=1 cargo test -p synth-desktop-prophet-rev2 layout_record
 //! ```
 //!
-//! Nothing drawn comes from this machine: the hardware lists, voice metrics and
-//! history times are fixed here, and the patch library is a temporary folder.
+//! Nothing drawn comes from this machine: the hardware lists and history times
+//! are fixed here, and the patch library is a temporary folder.
 
-use std::{fs, net::SocketAddr, path::Path};
+use std::{
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use eframe::egui;
 use tempfile::TempDir;
@@ -25,13 +29,12 @@ use synth_core::{
 };
 use synth_desktop_core::{
     audio::AppliedAudioConfig,
-    computer_keyboard::ComputerKeyboard,
-    config::DesktopSettings,
+    config::{DesktopSettings, SettingsFile},
+    host::HostState,
     layout_record::{self, Screen},
     library::{LibraryPath, ui::BrowserSettings},
     midi::MidiInputEntry,
     patches::history::Source,
-    render::{AudioMetrics, Monitor},
 };
 use synth_prophet::rev2::{
     EffectType, GlideMode, LayerId, LayerMode, LayerPatch, LayerPlaybackStatus, ModDestination,
@@ -49,20 +52,20 @@ use crate::{
     patch_store,
     render_threads::RenderThreads,
     ui::{
-        app::{Tab, status_bar, tab_bar},
         params::{self, ParamsState},
         pattern_view::PatternView,
         sequencer_view,
-        settings_view::{self, AudioBaseline, Machine, Settings},
+        settings_view::{self, Machine, Settings},
     },
 };
 
-/// Tall enough that the Parameters page never scrolls.
-const PARAMS_HEIGHT: f32 = 2600.0;
-const SEQUENCER_HEIGHT: f32 = 1400.0;
-const EFFECTS_HEIGHT: f32 = 600.0;
+/// Heights of the pages, without the bars of the app around them. This one is
+/// tall enough that the Sound page never scrolls.
+const PARAMS_HEIGHT: f32 = 2511.0;
+const SEQUENCER_HEIGHT: f32 = 1345.0;
+const EFFECTS_HEIGHT: f32 = 545.0;
 /// The Settings lists grow with the window, so this one has a usual height.
-const SETTINGS_HEIGHT: f32 = 1500.0;
+const SETTINGS_HEIGHT: f32 = 1445.0;
 const RECORDS_DIR: &str = "src/ui/layout_records";
 
 #[test]
@@ -166,10 +169,8 @@ fn check(case: &str, height: f32, draw: impl Fn(&mut Screen)) {
     layout_record::check(&dir, case, height, draw);
 }
 
-/// The bars of the app around one tab.
-fn window(ui: &mut egui::Ui, mut tab: Tab, page: impl FnOnce(&mut egui::Ui)) {
-    tab_bar(ui, &mut tab);
-    status_bar(ui, 3, VOICE_COUNT, Some(metrics()));
+/// The panel that the app gives a page, without its bars.
+fn panel(ui: &mut egui::Ui, page: impl FnOnce(&mut egui::Ui)) {
     egui::CentralPanel::default().show_inside(ui, page);
 }
 
@@ -200,11 +201,8 @@ struct ParamsPage {
     playback: LayerPlaybackStatus,
     sequencer: [SequencerPlaybackStatus; 2],
     pattern_view: PatternView,
-    analysis_open: bool,
     filter_type: FilterType,
     output_port: Option<&'static str>,
-    monitor: Monitor,
-    keyboard: ComputerKeyboard,
 }
 
 impl ParamsPage {
@@ -232,11 +230,8 @@ impl ParamsPage {
             },
             sequencer: Default::default(),
             pattern_view: PatternView::default(),
-            analysis_open: false,
             filter_type: FilterType::OtaCascade,
             output_port: None,
-            monitor: Monitor::default(),
-            keyboard: ComputerKeyboard::new(false),
         }
     }
 
@@ -266,12 +261,8 @@ impl ParamsPage {
         self.state.selected_mod_route = 9;
         self.state.source_engine = source_engine("measured-rev2");
         self.state.measured_bank = MeasuredBankId::ALL[0].1;
-        self.state.master_volume = 0.4;
         self.filter_type = FilterType::OtaLite;
         self.output_port = Some("Fixture Out");
-        self.monitor = Monitor::Both;
-        self.keyboard = ComputerKeyboard::new(true);
-        self.analysis_open = true;
         self.sequencer[1] = SequencerPlaybackStatus {
             running: true,
             pattern: None,
@@ -286,7 +277,7 @@ impl ParamsPage {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {
-        window(ui, Tab::Parameters, |ui| {
+        panel(ui, |ui| {
             params::show(
                 ui,
                 &mut self.state,
@@ -296,11 +287,9 @@ impl ParamsPage {
                 self.sequencer,
                 &mut self.pattern_view,
                 &self.engine.bridge.control,
-                &mut self.analysis_open,
                 &mut self.filter_type,
                 self.output_port,
-                &mut self.monitor,
-                &mut self.keyboard,
+                false,
             )
         });
     }
@@ -345,7 +334,7 @@ impl EffectsPage {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {
-        window(ui, Tab::Parameters, |ui| {
+        panel(ui, |ui| {
             for layer in &mut self.layers {
                 ui.push_id(layer.effects.effect_type.index(), |ui| {
                     params::effects_module(
@@ -436,7 +425,7 @@ impl SequencerPage {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {
-        window(ui, Tab::Sequencer, |ui| {
+        panel(ui, |ui| {
             sequencer_view::show(
                 ui,
                 &mut self.view,
@@ -459,8 +448,7 @@ impl SequencerPage {
 struct SettingsPage {
     engine: Engine,
     settings: Settings,
-    desktop: DesktopSettings,
-    baseline: AudioBaseline,
+    host: HostState,
     midi_inputs: MidiInputManager,
     mcp: McpServerManager,
     machine: Machine,
@@ -472,12 +460,11 @@ impl SettingsPage {
         let control = &engine.bridge.control;
         let midi_inputs = MidiInputManager::new(control.clone(), control.midi_output());
         let settings = Settings::default();
-        let desktop = DesktopSettings::default();
+        let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
         Self {
-            baseline: AudioBaseline::from_settings(&desktop, &settings),
             engine,
             settings,
-            desktop,
+            host: HostState::new(desktop, AppliedAudioConfig::default()),
             midi_inputs,
             mcp: McpServerManager::new(),
             machine: Machine {
@@ -515,9 +502,9 @@ impl SettingsPage {
         self.settings.mcp.enabled = true;
         self.settings.mcp.allow_lan = true;
         self.settings.mcp.auth_token = "fixture-token".into();
-        self.desktop.audio_device = Some("Fixture Speakers".into());
-        self.desktop.audio_input = Some("Unplugged Mixer".into());
-        self.desktop.sample_rate = Some(48_000);
+        self.host.desktop.audio_device = Some("Fixture Speakers".into());
+        self.host.desktop.audio_input = Some("Unplugged Mixer".into());
+        self.host.desktop.sample_rate = Some(48_000);
     }
 
     fn serve(&mut self) {
@@ -528,15 +515,13 @@ impl SettingsPage {
 
     fn show(&mut self, ui: &mut egui::Ui) {
         // The theme box shows the theme that is drawn.
-        self.desktop.dark_theme = ui.visuals().dark_mode;
-        window(ui, Tab::Settings, |ui| {
+        self.host.desktop.dark_theme = ui.visuals().dark_mode;
+        panel(ui, |ui| {
             settings_view::page(
                 ui,
                 &mut self.settings,
-                &mut self.desktop,
-                &self.baseline,
-                &AppliedAudioConfig::default(),
-                &|_| {},
+                &mut self.host,
+                RenderThreads::AUTO,
                 FilterType::OtaCascade,
                 &self.engine.bridge.control,
                 &mut self.midi_inputs,
@@ -571,19 +556,6 @@ fn fixed_history(dir: &TempDir, patch: &Program) -> History {
     }
     fs::write(&path, file.to_string()).unwrap();
     History::load(dir.path())
-}
-
-fn metrics() -> AudioMetrics {
-    AudioMetrics {
-        callback_avg_ms: 1.25,
-        callback_max_ms: 2.5,
-        render_avg_ms: 1.0,
-        render_max_ms: 2.0,
-        deadline_ms: 5.33,
-        overruns: 1,
-        render_overruns: 2,
-        callbacks: 1000,
-    }
 }
 
 fn source_engine(id: &str) -> SourceEngineKind {

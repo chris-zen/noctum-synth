@@ -1,13 +1,9 @@
 use eframe::egui;
 
 use synth_core::dsp::FilterType;
-use synth_desktop_core::{
-    computer_keyboard::ComputerKeyboard,
-    layout::{
-        ModulePanelPart, control_cell, equal_height_columns, equal_height_row, module_panel,
-        module_panel_with_header, module_panel_with_width,
-    },
-    render::Monitor,
+use synth_desktop_core::layout::{
+    ModulePanelPart, control_cell, equal_height_columns, equal_height_row, module_panel,
+    module_panel_with_header, module_panel_with_width,
 };
 use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, VoiceParam};
 
@@ -25,7 +21,7 @@ use crate::{
             lfo::lfo_module,
             modulation::modulation_matrix_panel,
             oscillators::{oscillators_module, source_engine_combo},
-            patches::{command_row, patch_control_bar},
+            patches::patch_control_bar,
             state::ParamsState,
         },
         pattern_view::PatternView,
@@ -49,20 +45,14 @@ pub fn show(
     sequencer_playback: [SequencerPlaybackStatus; 2],
     pattern_view: &mut PatternView,
     engine: &SynthEngineControl,
-    analysis_open: &mut bool,
     filter_type: &mut FilterType,
     midi_output_port: Option<&str>,
-    monitor: &mut Monitor,
-    keyboard: &mut ComputerKeyboard,
+    muted: bool,
 ) {
-    command_row(ui, engine, analysis_open, state, monitor, keyboard);
-
-    ui.add_space(6.0);
-
     let mut player = Rev2Player {
         engine,
         edit_layer: &mut *edit_layer,
-        muted: monitor.synth_muted(),
+        muted,
     };
     patch_control_bar(ui, deck, &mut player, midi_output_port);
     deck.show_dialogs(ui.ctx());

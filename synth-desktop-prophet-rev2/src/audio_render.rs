@@ -1,8 +1,8 @@
 //! The Prophet Rev2 side of the audio callback.
 //!
-//! [`start_audio`] hands [`synth_desktop_core::render`] a renderer that owns the
-//! synth engine on the audio thread, drains the control queue, and reports what
-//! plays to the UI. The input mix, the capture for the analysis and the timing
+//! [`Renderer`] is what [`synth_desktop_core::render`] runs on the audio thread:
+//! it owns the synth engine, drains the control queue, and reports what plays to
+//! the UI. The input mix, the capture for the analysis and the timing
 //! around it are the host's.
 
 use synth_core::{
@@ -14,15 +14,12 @@ use synth_parallel::ParallelEngine;
 use synth_prophet::rev2::{GlobalParam, ProgramPatterns, SynthEngineWithMemory};
 
 use synth_desktop_core::{
-    audio::{self, RenderSetup, log_audio},
-    render::{self, Render, RenderBridge},
+    audio::{RenderSetup, log_audio},
+    render::Render,
 };
 
 use crate::{
-    engine::{
-        AudioCommand, SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge,
-        rebind_audio_channels,
-    },
+    engine::{AudioCommand, SequencerPlaybackStatus, SynthEngineAudio},
     render_threads::RenderThreads,
 };
 
@@ -37,32 +34,13 @@ pub struct EngineOptions {
     pub render_threads: RenderThreads,
 }
 
-pub type AudioConfig = audio::AudioConfig<EngineOptions>;
-pub type AudioManager = audio::AudioManager<EngineOptions>;
-
-/// Starts the audio thread with the Rev2 engine as its renderer.
-pub fn start_audio(
-    host: &RenderBridge,
-    bridge: SynthEngineBridge,
-    engine_audio: SynthEngineAudio,
-    initial: AudioConfig,
-) -> AudioManager {
-    render::start(
-        host,
-        engine_audio,
-        initial,
-        move || rebind_audio_channels(&bridge),
-        Renderer::new,
-    )
-}
-
 type Engine = SynthEngineWithMemory<Box<[f32]>, VOICE_PACKS, 2, Box<ProgramPatterns>>;
 
 /// Renders the synth on the audio thread and reports what plays to the UI.
 ///
 /// The callback's thread belongs to the audio system. It is the conductor of
 /// the engine's workers, which take over its real-time constraint.
-struct Renderer {
+pub struct Renderer {
     engine_audio: SynthEngineAudio,
     engine: ParallelEngine<Engine>,
     /// Frames of the callback whose constraint the workers have; 0 before the
@@ -74,7 +52,8 @@ struct Renderer {
 }
 
 impl Renderer {
-    fn new(
+    /// The engine that reads `engine_audio`, for one audio session.
+    pub fn new(
         engine_audio: SynthEngineAudio,
         setup: &RenderSetup,
         EngineOptions {

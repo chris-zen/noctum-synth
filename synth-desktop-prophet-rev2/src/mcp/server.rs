@@ -2108,6 +2108,7 @@ mod tests {
         let mut patch_mgr = patch_store::open_at(dir.path());
         let mut params_state = ParamsState::default();
         let mut filter_type = FilterType::default();
+        let mut master_volume = 1.0;
         let mut created = BTreeSet::new();
         let mut buffers = crate::mcp::buffers::Buffers::default();
         for McpRequest { op, reply } in requests {
@@ -2118,6 +2119,7 @@ mod tests {
                 engine: &bridge.control,
                 params_state: &mut params_state,
                 filter_type: &mut filter_type,
+                master_volume: &mut master_volume,
                 muted: false,
                 filter_oversampling: FilterOversampling::Auto,
                 reverb_algorithm: Default::default(),

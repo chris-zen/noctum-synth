@@ -1,13 +1,14 @@
 # synth-desktop-prophet-rev2
 
-The Prophet Rev2 desktop app: the Rev2 engine on the audio thread, MIDI in and
-out, the parameter panels, the sequencer, patch storage and the MCP tools for
-AI sound design. Everything that does not name the Rev2 lives in
+The Prophet Rev2 in the desktop app, as a library: the Rev2 engine on the audio
+thread, MIDI in and out, the parameter panels, the sequencer, patch storage and
+the MCP tools for AI sound design. The window around it and the binary are
+[`synth-desktop`](../synth-desktop); everything that names no instrument lives in
 [`synth-desktop-core`](../synth-desktop-core).
-*Layer: instrument app. See the [workspace map](../docs/src/sdk/workspace.md).*
+*Layer: instrument in the desktop app. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ```bash
-cargo run --release -p synth-desktop-prophet-rev2
+cargo run --release -p synth-desktop
 ```
 
 Usage, views and threading are in the book:
@@ -16,6 +17,7 @@ Usage, views and threading are in the book:
 
 | Path | Contents |
 | --- | --- |
+| [`src/instrument.rs`](src/instrument.rs) | `Rev2`: what the app calls, and in what order |
 | [`src/audio_render.rs`](src/audio_render.rs) | The Rev2 engine as the desktop host's renderer: commands in, audio and playback state out |
 | [`src/engine.rs`](src/engine.rs) | Bridge between the UI and the audio thread |
 | [`src/midi/`](src/midi) | Rev2 MIDI handling on top of the host's ports |

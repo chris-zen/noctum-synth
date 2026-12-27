@@ -1,28 +1,27 @@
+//! The Rev2's own views in the analysis window: how its oscillators and filters
+//! are designed.
+
 pub mod config;
 pub mod filter_design;
 pub mod osc_design;
 
-use std::collections::VecDeque;
+use std::sync::Arc;
 
 use eframe::egui;
+use parking_lot::Mutex;
 
 use synth_core::dsp::FilterType;
-
-use synth_desktop_core::{
-    analysis::real_time::{self, RealTimeState},
-    audio::AudioBlock,
-};
 
 use crate::{
     engine::SynthEngineControl,
     ui::analysis::{filter_design::FilterDesignState, osc_design::OscillatorViewState},
 };
 
-// ---------------------------------------------------------------------------
-// State
-// ---------------------------------------------------------------------------
+/// The names of the views, in the order of [`AnalysisViews::show`].
+pub(crate) const TABS: &[&str] = &["Osc Design", "Filter Design"];
 
-#[derive(Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+/// Which view was open, as `config.json` keeps it. The first is the app's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum AnalysisTab {
     #[default]
     RealTime,
@@ -30,50 +29,50 @@ pub enum AnalysisTab {
     FilterDesign,
 }
 
-pub struct AnalysisState {
-    pub active_tab: AnalysisTab,
-    pub real_time: RealTimeState,
+impl AnalysisTab {
+    const ALL: [Self; 3] = [Self::RealTime, Self::OscDesign, Self::FilterDesign];
+
+    pub fn index(self) -> usize {
+        self as usize
+    }
+
+    /// The first for an index that has none.
+    pub fn from_index(index: usize) -> Self {
+        Self::ALL.get(index).copied().unwrap_or_default()
+    }
+}
+
+#[derive(Default)]
+pub struct DesignState {
     pub osc_design: OscillatorViewState,
     pub filter_design: FilterDesignState,
 }
 
-impl Default for AnalysisState {
-    fn default() -> Self {
-        Self {
-            active_tab: AnalysisTab::RealTime,
-            real_time: RealTimeState::default(),
-            osc_design: OscillatorViewState::default(),
-            filter_design: FilterDesignState::default(),
-        }
-    }
+/// Draws the views in the analysis window, which has a life of its own: egui
+/// calls it back outside the frame of the main window, so this shares what it
+/// needs with [`crate::Rev2`]. Clones show the same.
+#[derive(Clone)]
+pub struct AnalysisViews {
+    pub(crate) state: Arc<Mutex<DesignState>>,
+    pub(crate) filter_type: Arc<Mutex<FilterType>>,
+    pub(crate) control: SynthEngineControl,
 }
 
-pub fn feed_real_time_audio(state: &mut AnalysisState, audio_blocks: VecDeque<AudioBlock>) {
-    real_time::feed_audio(&mut state.real_time, audio_blocks);
-}
-
-pub fn show(
-    ui: &mut egui::Ui,
-    state: &mut AnalysisState,
-    control: &SynthEngineControl,
-    filter_type: &mut FilterType,
-) {
-    ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.active_tab, AnalysisTab::RealTime, "Real Time");
-        ui.selectable_value(&mut state.active_tab, AnalysisTab::OscDesign, "Osc Design");
-        ui.selectable_value(
-            &mut state.active_tab,
-            AnalysisTab::FilterDesign,
-            "Filter Design",
-        );
-    });
-    ui.separator();
-
-    match state.active_tab {
-        AnalysisTab::RealTime => real_time::show(ui, &mut state.real_time),
-        AnalysisTab::OscDesign => osc_design::show(ui, &mut state.osc_design),
-        AnalysisTab::FilterDesign => {
-            filter_design::show(ui, &mut state.filter_design, control, filter_type)
+impl AnalysisViews {
+    /// `tab` counts the names of [`crate::Rev2::INFO`] from 0.
+    pub fn show(&self, ui: &mut egui::Ui, tab: usize) {
+        let mut state = self.state.lock();
+        match tab {
+            0 => osc_design::show(ui, &mut state.osc_design),
+            _ => {
+                let mut filter_type = self.filter_type.lock();
+                filter_design::show(
+                    ui,
+                    &mut state.filter_design,
+                    &self.control,
+                    &mut filter_type,
+                );
+            }
         }
     }
 }

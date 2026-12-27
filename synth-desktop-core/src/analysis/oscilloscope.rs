@@ -79,7 +79,7 @@ pub(crate) enum OscilloscopeDisplayMode {
 // Config
 // ---------------------------------------------------------------------------
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct OscilloscopeViewConfig {
     pub timebase_ms: f32,
     pub trigger_level: f32,

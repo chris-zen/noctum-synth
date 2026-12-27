@@ -57,6 +57,8 @@ pub struct McpContext<'a> {
     pub engine: &'a SynthEngineControl,
     pub params_state: &'a mut ParamsState,
     pub filter_type: &'a mut FilterType,
+    /// The app's volume.
+    pub master_volume: &'a mut f32,
     pub muted: bool,
     pub filter_oversampling: FilterOversampling,
     pub reverb_algorithm: ReverbAlgorithm,
@@ -223,11 +225,11 @@ fn set_layer_setup(ctx: &mut McpContext<'_>, setup: &LayerSetup) -> Result<Value
         }
     }
     if let Some(volume) = setup.master_volume {
-        ctx.params_state.master_volume = volume.clamp(0.0, 1.0);
+        *ctx.master_volume = volume.clamp(0.0, 1.0);
         if !ctx.muted
             && let Some(engine) = ctx.engine()
         {
-            engine.set_master_volume(ctx.params_state.master_volume);
+            engine.set_master_volume(*ctx.master_volume);
         }
     }
     Ok(patch_summary(ctx))
@@ -802,6 +804,7 @@ fn run_on_buffer(
         return Err("That tool works on the live synth only".to_owned());
     }
     let mut params_state = ctx.params_state.clone();
+    let mut master_volume = *ctx.master_volume;
     let mut no_buffers = Buffers::default();
     let mut inner = McpContext {
         patch: &mut buffer.patch,
@@ -810,6 +813,7 @@ fn run_on_buffer(
         engine: ctx.engine,
         params_state: &mut params_state,
         filter_type: &mut buffer.filter_type,
+        master_volume: &mut master_volume,
         muted: ctx.muted,
         filter_oversampling: ctx.filter_oversampling,
         reverb_algorithm: ctx.reverb_algorithm,
@@ -881,7 +885,7 @@ fn patch_summary(ctx: &McpContext<'_>) -> Value {
             "B": patch.layer_b.name.as_str(),
         },
         "filter_model": ctx.filter_type.name(),
-        "master_volume": ctx.params_state.master_volume,
+        "master_volume": *ctx.master_volume,
     })
 }
 
@@ -1534,6 +1538,7 @@ mod tests {
         control: crate::engine::SynthEngineControl,
         params_state: ParamsState,
         filter_type: FilterType,
+        master_volume: f32,
         allow_overwrite: bool,
         created: BTreeSet<String>,
         buffers: Buffers,
@@ -1560,6 +1565,7 @@ mod tests {
                 control: bridge.control,
                 params_state: ParamsState::default(),
                 filter_type: FilterType::default(),
+                master_volume: 1.0,
                 allow_overwrite: false,
                 created: BTreeSet::new(),
                 buffers: Buffers::default(),
@@ -1576,6 +1582,7 @@ mod tests {
                 engine: &self.control,
                 params_state: &mut self.params_state,
                 filter_type: &mut self.filter_type,
+                master_volume: &mut self.master_volume,
                 muted: false,
                 filter_oversampling: FilterOversampling::Auto,
                 reverb_algorithm: Default::default(),

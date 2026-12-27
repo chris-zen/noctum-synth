@@ -1,0 +1,24 @@
+[package]
+name = "synth-desktop"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Noctum, the desktop app: one window for every instrument, with its audio session, top bar and analysis"
+
+[features]
+default = ["engine-all"]
+engine-analog-rev2 = ["synth-desktop-prophet-rev2/engine-analog-rev2"]
+engine-measured-rev2 = ["synth-desktop-prophet-rev2/engine-measured-rev2"]
+engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
+
+[dependencies]
+synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0" }
+synth-desktop-prophet-rev2 = { path = "../synth-desktop-prophet-rev2", version = "0.1.0", default-features = false }
+
+eframe = "0.34"
+parking_lot = "0.12"
+
+[dev-dependencies]
+synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0", features = ["layout-record"] }
+tempfile = "3.27.0"

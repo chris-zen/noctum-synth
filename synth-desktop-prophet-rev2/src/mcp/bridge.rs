@@ -2,7 +2,7 @@
 //!
 //! The UI thread owns the authoritative [`Program`], so every read or edit of the
 //! live synth travels as an [`McpRequest`] and is answered through a oneshot
-//! channel once `App::logic` has handled it.
+//! channel once `Rev2::tick` has handled it.
 
 use std::{sync::mpsc::Sender, time::Duration};
 

@@ -1,203 +1,192 @@
-rect [0.0 0.0 1300.0 33.0] fill #f8f8f8ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
-text [12.0 7.5 66.7 15.0] #3c3c3cff@13.0 "Parameters"
-text [94.7 7.5 61.3 15.0] #3c3c3cff@13.0 "Sequencer"
-rect [168.0 6.0 55.4 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [172.0 7.5 47.4 15.0] #00537dff@13.0 "Settings"
-line [0.0 32.5 1300.0 0.0] n 2 from 0.0 32.5 to 1300.0 32.5 mean 650.0 32.5 stroke 1.0 #bebebeff clip [0.0 0.0 1300.0 1500.0]
-rect [0.0 1478.0 1300.0 22.0] fill #f8f8f8ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
-text [8.0 1481.5 70.3 15.0] #505050ff@13.0 "Voices: 3/16"
-line [89.3 1480.0 0.0 18.0] n 2 from 89.3 1480.0 to 89.3 1498.0 mean 89.3 1489.0 stroke 1.0 #bebebeff
-text [100.3 1481.5 410.4 15.0] #505050ff@13.0 "cb 1.25/2.50ms  render 1.00/2.00ms  deadline 5.33ms  over 1/2 of 1000"
-line [0.0 1478.5 1300.0 0.0] n 2 from 0.0 1478.5 to 1300.0 1478.5 mean 650.0 1478.5 stroke 1.0 #bebebeff clip [0.0 0.0 1300.0 1500.0]
-rect [0.0 33.0 1300.0 1445.0] fill #f8f8f8ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
-rect [8.0 41.0 1284.0 353.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [15.0 48.0 26.8 15.0] #000000ff@13.0 "MIDI"
-line [15.0 69.0 1270.0 0.0] n 2 from 15.0 69.0 to 1285.0 69.0 mean 650.0 69.0 stroke 1.0 #bebebeff
-text [15.0 75.0 77.8 15.0] #000000ff@13.0 "Input Devices"
-line [15.0 96.0 772.5 0.0] n 2 from 15.0 96.0 to 787.5 96.0 mean 401.3 96.0 stroke 1.0 #bebebeff
-rect [15.0 102.0 78.3 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [19.0 103.5 70.3 15.0] #dc5050ff@13.0 "Fixture Keys"
-text [735.2 103.5 48.3 15.0] #1e1e1e80@13.0 "Forward"
-rect [669.8 102.0 53.4 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [673.8 103.5 45.4 15.0] #002a3f80@13.0 "Patches"
-rect [610.2 102.0 51.7 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [614.2 103.5 43.7 15.0] #002a3f80@13.0 "Control"
-text [566.9 103.5 31.2 15.0] #1e1e1e80@13.0 "Clock"
-rect [506.9 102.0 48.0 18.0] fill #3a3a3a40 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [539.0 107.9 9.8 6.3] n 3 from 539.0 107.9 to 543.9 114.2 mean 543.9 110.0 closed true fill #0f0f0f40 stroke 0.0 #00000000
-text [510.9 103.5 15.0 15.0] #0f0f0f40@13.0 "All"
-rect [15.0 123.0 134.1 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [19.0 124.5 126.1 15.0] #dc5050ff@13.0 "Unplugged Controller"
-text [735.2 124.5 48.3 15.0] #1e1e1e80@13.0 "Forward"
-rect [669.8 123.0 53.4 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [673.8 124.5 45.4 15.0] #002a3f80@13.0 "Patches"
-rect [610.2 123.0 51.7 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [614.2 124.5 43.7 15.0] #002a3f80@13.0 "Control"
-text [566.9 124.5 31.2 15.0] #1e1e1e80@13.0 "Clock"
-rect [506.9 123.0 48.0 18.0] fill #3a3a3a40 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [539.0 128.9 9.8 6.3] n 3 from 539.0 128.9 to 543.9 135.2 mean 543.9 131.0 closed true fill #0f0f0f40 stroke 0.0 #00000000
-text [510.9 124.5 15.0 15.0] #0f0f0f40@13.0 "All"
-text [19.0 145.5 71.2 15.0] #3c3c3cff@13.0 "Fixture Pads"
-line [798.5 75.0 0.0 230.5] n 2 from 798.5 75.0 to 798.5 305.5 mean 798.5 190.3 stroke 1.0 #bebebeff
-text [809.5 75.0 84.1 15.0] #000000ff@13.0 "Output Device"
-line [809.5 96.0 473.5 0.0] n 2 from 809.5 96.0 to 1283.0 96.0 mean 1046.3 96.0 stroke 1.0 #bebebeff
-rect [810.0 102.0 84.4 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [814.0 103.5 76.4 15.0] #dc5050ff@13.0 "Fixture Synth"
-rect [1235.5 102.0 48.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [1267.6 107.9 9.8 6.3] n 3 from 1267.6 107.9 to 1272.5 114.2 mean 1272.5 110.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [1239.5 103.5 7.3 15.0] #3c3c3cff@13.0 "1"
-text [814.0 124.5 105.0 15.0] #3c3c3cff@13.0 "None (disconnect)"
-line [15.0 311.5 1270.0 0.0] n 2 from 15.0 311.5 to 1285.0 311.5 mean 650.0 311.5 stroke 1.0 #bebebeff
-text [15.0 323.0 66.6 15.0] #000000ff@13.0 "Multi Mode"
-rect [129.5 321.5 105.1 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [218.7 327.4 9.8 6.3] n 3 from 218.7 327.4 to 223.6 333.7 mean 223.6 329.4 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [133.5 323.0 79.1 15.0] #3c3c3cff@13.0 "A on 1, B on 2"
-text [15.0 347.0 61.0 15.0] #000000ff@13.0 "MIDI Clock"
-text [133.5 347.0 19.8 15.0] #3c3c3cff@13.0 "Off"
-text [165.3 347.0 40.4 15.0] #3c3c3cff@13.0 "Master"
-rect [213.8 345.5 38.0 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [217.8 347.0 30.0 15.0] #00537dff@13.0 "Slave"
-line [258.8 345.5 0.0 18.0] n 2 from 258.8 345.5 to 258.8 363.5 mean 258.8 354.5 stroke 1.0 #bebebeff
-text [265.8 347.0 118.6 15.0] #30303099@13.0 "Select a clock source"
-text [15.0 371.0 106.5 15.0] #000000ff@13.0 "MIDI Output Clock"
-rect [129.5 369.5 27.8 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [133.5 371.0 19.8 15.0] #00537dff@13.0 "Off"
-text [165.3 371.0 40.4 15.0] #1e1e1e80@13.0 "Master"
-text [217.8 371.0 30.0 15.0] #3c3c3cff@13.0 "Slave"
-text [259.8 371.0 59.8 15.0] #1e1e1e80@13.0 "Slave Thru"
-text [331.5 371.0 70.8 15.0] #3c3c3cff@13.0 "Slave No S/S"
-rect [8.0 409.5 1284.0 478.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [15.0 418.0 34.0 15.0] #000000ff@13.0 "Audio"
-rect [1215.4 416.5 69.6 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [1219.4 418.0 61.6 15.0] #3c3c3cff@13.0 "Reconnect"
-rect [1115.9 416.5 91.5 18.0] fill #2864b4ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [1119.9 418.0 83.5 15.0] #3c3c3cff@13.0 "Apply changes"
-line [15.0 440.5 1270.0 0.0] n 2 from 15.0 440.5 to 1285.0 440.5 mean 650.0 440.5 stroke 1.0 #bebebeff
-text [15.0 446.5 84.1 15.0] #000000ff@13.0 "Output Device"
-line [15.0 467.5 459.0 0.0] n 2 from 15.0 467.5 to 474.0 467.5 mean 244.5 467.5 stroke 1.0 #bebebeff
-rect [15.0 474.0 103.7 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [19.0 475.5 95.7 15.0] #00537dff@13.0 "Fixture Speakers"
-line [401.0 473.5 0.0 407.0] n 2 from 401.0 473.5 to 401.0 880.5 mean 401.0 677.0 stroke 1.0 #bebebeff
-rect [412.0 474.0 30.0 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [416.0 475.5 22.0 15.0] #00537dff@13.0 "1+2"
-rect [412.0 495.0 30.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [416.0 496.5 22.0 15.0] #3c3c3cff@13.0 "3+4"
-line [485.0 446.5 0.0 434.0] n 2 from 485.0 446.5 to 485.0 880.5 mean 485.0 663.5 stroke 1.0 #bebebeff
-text [496.0 446.5 72.3 15.0] #000000ff@13.0 "Input Device"
-line [496.0 467.5 459.0 0.0] n 2 from 496.0 467.5 to 955.0 467.5 mean 725.5 467.5 stroke 1.0 #bebebeff
-rect [496.0 474.0 107.9 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [500.0 475.5 99.9 15.0] #dc5050ff@13.0 "Unplugged Mixer"
-rect [496.0 495.0 89.4 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [500.0 496.5 81.4 15.0] #3c3c3cff@13.0 "Fixture Line In"
-rect [496.0 516.0 98.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [500.0 517.5 90.8 15.0] #3c3c3cff@13.0 "None (disabled)"
-line [882.0 473.5 0.0 407.0] n 2 from 882.0 473.5 to 882.0 880.5 mean 882.0 677.0 stroke 1.0 #bebebeff
-rect [893.0 474.0 30.0 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [897.0 475.5 22.0 15.0] #00537dff@13.0 "1+2"
-line [966.0 446.5 0.0 434.0] n 2 from 966.0 446.5 to 966.0 880.5 mean 966.0 663.5 stroke 1.0 #bebebeff
-text [977.0 446.5 72.3 15.0] #000000ff@13.0 "Sample Rate"
-line [977.0 467.5 160.0 0.0] n 2 from 977.0 467.5 to 1137.0 467.5 mean 1057.0 467.5 stroke 1.0 #bebebeff
-text [981.0 475.5 83.6 15.0] #3c3c3cff@13.0 "Device default"
-text [981.0 496.5 54.5 15.0] #3c3c3cff@13.0 "44100 Hz"
-rect [977.0 516.0 62.5 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [981.0 517.5 54.5 15.0] #00537dff@13.0 "48000 Hz"
-text [981.0 538.5 54.5 15.0] #3c3c3cff@13.0 "88200 Hz"
-text [981.0 559.5 54.5 15.0] #3c3c3cff@13.0 "96000 Hz"
-text [981.0 580.5 61.9 15.0] #3c3c3cff@13.0 "192000 Hz"
-line [1148.0 446.5 0.0 434.0] n 2 from 1148.0 446.5 to 1148.0 880.5 mean 1148.0 663.5 stroke 1.0 #bebebeff
-text [1159.0 446.5 91.3 15.0] #000000ff@13.0 "Render Threads"
-line [1159.0 467.5 120.0 0.0] n 2 from 1159.0 467.5 to 1279.0 467.5 mean 1219.0 467.5 stroke 1.0 #bebebeff
-rect [1159.0 474.0 36.3 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [1163.0 475.5 28.3 15.0] #00537dff@13.0 "Auto"
-text [1163.0 496.5 48.9 15.0] #3c3c3cff@13.0 "1 (serial)"
-text [1163.0 517.5 7.3 15.0] #3c3c3cff@13.0 "2"
-text [1163.0 538.5 7.3 15.0] #3c3c3cff@13.0 "3"
-text [1163.0 559.5 7.3 15.0] #3c3c3cff@13.0 "4"
-rect [8.0 902.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [15.0 911.0 113.7 15.0] #000000ff@13.0 "Filter Oversampling"
-line [15.0 933.5 301.0 0.0] n 2 from 15.0 933.5 to 316.0 933.5 mean 165.5 933.5 stroke 1.0 #bebebeff
-rect [15.0 940.0 36.3 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [19.0 941.5 28.3 15.0] #00537dff@13.0 "Auto"
-text [19.0 962.5 19.8 15.0] #3c3c3cff@13.0 "Off"
-text [19.0 983.5 13.8 15.0] #3c3c3cff@13.0 "2x"
-text [19.0 1004.5 13.8 15.0] #3c3c3cff@13.0 "4x"
-rect [331.0 902.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [338.0 911.0 75.8 15.0] #000000ff@13.0 "Filter Voicing"
-line [338.0 933.5 301.0 0.0] n 2 from 338.0 933.5 to 639.0 933.5 mean 488.5 933.5 stroke 1.0 #bebebeff
-text [356.0 941.5 122.6 15.0] #3c3c3cff@13.0 "2-pole self-oscillation"
-rect [338.0 942.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [341.0 945.0 8.0 8.0] n 3 from 341.0 949.0 to 349.0 945.0 mean 345.0 949.0 closed false fill #00000000 stroke 1.0 #3c3c3cff
-text [356.0 962.5 104.6 15.0] #3c3c3cff@13.0 "Output saturation"
-rect [338.0 963.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-rect [654.0 902.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [661.0 911.0 102.2 15.0] #000000ff@13.0 "Reverb Algorithm"
-line [661.0 933.5 301.0 0.0] n 2 from 661.0 933.5 to 962.0 933.5 mean 811.5 933.5 stroke 1.0 #bebebeff
-rect [661.0 940.0 67.2 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [665.0 941.5 59.2 15.0] #00537dff@13.0 "Schroeder"
-text [665.0 962.5 35.4 15.0] #3c3c3cff@13.0 "FDN 4"
-text [665.0 983.5 35.4 15.0] #3c3c3cff@13.0 "FDN 8"
-text [665.0 1004.5 42.7 15.0] #3c3c3cff@13.0 "FDN 16"
-text [665.0 1025.5 29.8 15.0] #3c3c3cff@13.0 "Plate"
-text [665.0 1046.5 22.3 15.0] #3c3c3cff@13.0 "Hall"
-text [665.0 1067.5 37.1 15.0] #3c3c3cff@13.0 "Spring"
-text [665.0 1088.5 70.5 15.0] #3c3c3cff@13.0 "Convolution"
-rect [977.0 902.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [984.0 911.0 96.6 15.0] #000000ff@13.0 "Modulation Rate"
-line [984.0 933.5 301.0 0.0] n 2 from 984.0 933.5 to 1285.0 933.5 mean 1134.5 933.5 stroke 1.0 #bebebeff
-rect [984.0 940.0 77.2 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [988.0 941.5 69.2 15.0] #00537dff@13.0 "Sample rate"
-text [988.0 962.5 87.1 15.0] #3c3c3cff@13.0 "Sample rate / 2"
-text [988.0 983.5 87.1 15.0] #3c3c3cff@13.0 "Sample rate / 4"
-text [988.0 1004.5 87.1 15.0] #3c3c3cff@13.0 "Sample rate / 8"
-text [988.0 1025.5 94.4 15.0] #3c3c3cff@13.0 "Sample rate / 16"
-text [988.0 1046.5 94.4 15.0] #3c3c3cff@13.0 "Sample rate / 32"
-text [988.0 1067.5 94.4 15.0] #3c3c3cff@13.0 "Sample rate / 64"
-text [988.0 1088.5 101.8 15.0] #3c3c3cff@13.0 "Sample rate / 128"
-rect [8.0 1165.0 1284.0 217.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [15.0 1173.5 167.8 15.0] #000000ff@13.0 "MCP server (AI sound design)"
-rect [1193.5 1172.0 91.5 18.0] fill #2864b4ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [1197.5 1173.5 83.5 15.0] #3c3c3cff@13.0 "Apply changes"
-text [1136.5 1173.5 49.0 15.0] #505050ff@13.0 "Stopped"
-circle 1124.5 1181.0 r 4.0 fill #30303099 stroke 0.0 #00000000
-line [15.0 1196.0 1270.0 0.0] n 2 from 15.0 1196.0 to 1285.0 1196.0 mean 650.0 1196.0 stroke 1.0 #bebebeff
-text [33.0 1203.5 107.8 15.0] #3c3c3cff@13.0 "Enable MCP server"
-rect [15.0 1204.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [18.0 1207.0 8.0 8.0] n 3 from 18.0 1211.0 to 26.0 1207.0 mean 22.0 1211.0 closed false fill #00000000 stroke 1.0 #3c3c3cff
-text [15.0 1224.5 25.2 15.0] #505050ff@13.0 "Port"
-rect [115.6 1223.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [120.9 1224.5 29.3 15.0] #3c3c3cff@13.0 "7411"
-text [15.0 1249.0 75.1 15.0] #505050ff@13.0 "Access token"
-rect [115.6 1247.5 220.0 19.0] fill #ffffffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [119.6 1249.5 60.8 15.0] #3c3c3cff@13.0 "•••••••••••••"
-text [347.6 1249.5 31.8 15.0] #3c3c3cff@13.0 "Show"
-rect [391.3 1248.0 61.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [395.3 1249.5 53.8 15.0] #3c3c3cff@13.0 "Generate"
-rect [461.2 1248.0 37.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [465.2 1249.5 29.8 15.0] #3c3c3cff@13.0 "Clear"
-text [15.0 1273.5 88.6 15.0] #505050ff@13.0 "Longest render"
-rect [115.6 1272.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [124.0 1273.5 14.7 15.0] #3c3c3cff@13.0 "20"
-text [138.6 1273.5 8.5 15.0] #3c3c3cff@13.0 " s"
-text [557.0 1203.5 224.7 15.0] #3c3c3cff@13.0 "Allow other computers on the network"
-rect [539.0 1204.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [542.0 1207.0 8.0 8.0] n 3 from 542.0 1211.0 to 550.0 1207.0 mean 546.0 1211.0 closed false fill #00000000 stroke 1.0 #3c3c3cff
-text [539.0 1223.0 446.8 15.0] #dc5050ff@13.0 "Anyone on the network who has the token can change and save your patches."
-text [557.0 1242.5 240.6 15.0] #3c3c3cff@13.0 "Allow the AI to overwrite existing patches"
-rect [539.0 1243.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-path [21.0 1303.0 6.0 6.0] n 3 from 21.0 1303.0 to 24.0 1309.0 mean 24.0 1305.0 closed true fill #3c3c3cff stroke 0.0 #00000000
-text [33.0 1298.5 114.8 15.0] #3c3c3cff@13.0 "Connect an AI client"
-rect [33.0 1318.0 81.1 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [37.0 1319.5 73.1 15.0] #00537dff@13.0 "Claude Code"
-text [126.1 1319.5 36.7 15.0] #3c3c3cff@13.0 "Codex"
-text [178.8 1319.5 61.1 15.0] #3c3c3cff@13.0 "Gemini CLI"
-text [255.9 1319.5 62.3 15.0] #3c3c3cff@13.0 "OpenCode"
-text [33.0 1340.5 100.7 15.0] #505050ff@13.0 "Run in a terminal:"
-rect [141.7 1339.0 37.2 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
-text [145.7 1340.5 29.2 15.0] #3c3c3cff@13.0 "Copy"
-text [33.0 1360.0 829.6 15.0] #505050ff@13.0mono "claude mcp add --transport http noctum http://127.0.0.1:7411/mcp --header \"Authorization: Bearer ********\""
-line [24.0 1318.0 0.0 55.0] n 2 from 24.0 1318.0 to 24.0 1373.0 mean 24.0 1345.5 stroke 1.0 #bebebeff
-rect [8.0 1397.0 1284.0 73.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
-text [15.0 1405.5 45.0 15.0] #000000ff@13.0 "General"
-line [15.0 1428.0 1270.0 0.0] n 2 from 15.0 1428.0 to 1285.0 1428.0 mean 650.0 1428.0 stroke 1.0 #bebebeff
-text [33.0 1435.5 67.9 15.0] #3c3c3cff@13.0 "Dark theme"
-rect [15.0 1436.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [0.0 0.0 1300.0 1445.0] fill #f8f8f8ff stroke 0.0 #00000000 Inside round [0, 0, 0, 0]
+rect [8.0 8.0 1284.0 353.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [15.0 15.0 26.8 15.0] #000000ff@13.0 "MIDI"
+line [15.0 36.0 1270.0 0.0] n 2 from 15.0 36.0 to 1285.0 36.0 mean 650.0 36.0 stroke 1.0 #bebebeff
+text [15.0 42.0 77.8 15.0] #000000ff@13.0 "Input Devices"
+line [15.0 63.0 772.5 0.0] n 2 from 15.0 63.0 to 787.5 63.0 mean 401.3 63.0 stroke 1.0 #bebebeff
+rect [15.0 69.0 78.3 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [19.0 70.5 70.3 15.0] #dc5050ff@13.0 "Fixture Keys"
+text [735.2 70.5 48.3 15.0] #1e1e1e80@13.0 "Forward"
+rect [669.8 69.0 53.4 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [673.8 70.5 45.4 15.0] #002a3f80@13.0 "Patches"
+rect [610.2 69.0 51.7 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [614.2 70.5 43.7 15.0] #002a3f80@13.0 "Control"
+text [566.9 70.5 31.2 15.0] #1e1e1e80@13.0 "Clock"
+rect [506.9 69.0 48.0 18.0] fill #3a3a3a40 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [539.0 74.9 9.8 6.3] n 3 from 539.0 74.9 to 543.9 81.2 mean 543.9 77.0 closed true fill #0f0f0f40 stroke 0.0 #00000000
+text [510.9 70.5 15.0 15.0] #0f0f0f40@13.0 "All"
+rect [15.0 90.0 134.1 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [19.0 91.5 126.1 15.0] #dc5050ff@13.0 "Unplugged Controller"
+text [735.2 91.5 48.3 15.0] #1e1e1e80@13.0 "Forward"
+rect [669.8 90.0 53.4 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [673.8 91.5 45.4 15.0] #002a3f80@13.0 "Patches"
+rect [610.2 90.0 51.7 18.0] fill #48698080 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [614.2 91.5 43.7 15.0] #002a3f80@13.0 "Control"
+text [566.9 91.5 31.2 15.0] #1e1e1e80@13.0 "Clock"
+rect [506.9 90.0 48.0 18.0] fill #3a3a3a40 stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [539.0 95.9 9.8 6.3] n 3 from 539.0 95.9 to 543.9 102.2 mean 543.9 98.0 closed true fill #0f0f0f40 stroke 0.0 #00000000
+text [510.9 91.5 15.0 15.0] #0f0f0f40@13.0 "All"
+text [19.0 112.5 71.2 15.0] #3c3c3cff@13.0 "Fixture Pads"
+line [798.5 42.0 0.0 230.5] n 2 from 798.5 42.0 to 798.5 272.5 mean 798.5 157.3 stroke 1.0 #bebebeff
+text [809.5 42.0 84.1 15.0] #000000ff@13.0 "Output Device"
+line [809.5 63.0 473.5 0.0] n 2 from 809.5 63.0 to 1283.0 63.0 mean 1046.3 63.0 stroke 1.0 #bebebeff
+rect [810.0 69.0 84.4 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [814.0 70.5 76.4 15.0] #dc5050ff@13.0 "Fixture Synth"
+rect [1235.5 69.0 48.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [1267.6 74.9 9.8 6.3] n 3 from 1267.6 74.9 to 1272.5 81.2 mean 1272.5 77.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [1239.5 70.5 7.3 15.0] #3c3c3cff@13.0 "1"
+text [814.0 91.5 105.0 15.0] #3c3c3cff@13.0 "None (disconnect)"
+line [15.0 278.5 1270.0 0.0] n 2 from 15.0 278.5 to 1285.0 278.5 mean 650.0 278.5 stroke 1.0 #bebebeff
+text [15.0 290.0 66.6 15.0] #000000ff@13.0 "Multi Mode"
+rect [129.5 288.5 105.1 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [218.7 294.4 9.8 6.3] n 3 from 218.7 294.4 to 223.6 300.7 mean 223.6 296.4 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [133.5 290.0 79.1 15.0] #3c3c3cff@13.0 "A on 1, B on 2"
+text [15.0 314.0 61.0 15.0] #000000ff@13.0 "MIDI Clock"
+text [133.5 314.0 19.8 15.0] #3c3c3cff@13.0 "Off"
+text [165.3 314.0 40.4 15.0] #3c3c3cff@13.0 "Master"
+rect [213.8 312.5 38.0 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [217.8 314.0 30.0 15.0] #00537dff@13.0 "Slave"
+line [258.8 312.5 0.0 18.0] n 2 from 258.8 312.5 to 258.8 330.5 mean 258.8 321.5 stroke 1.0 #bebebeff
+text [265.8 314.0 118.6 15.0] #30303099@13.0 "Select a clock source"
+text [15.0 338.0 106.5 15.0] #000000ff@13.0 "MIDI Output Clock"
+rect [129.5 336.5 27.8 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [133.5 338.0 19.8 15.0] #00537dff@13.0 "Off"
+text [165.3 338.0 40.4 15.0] #1e1e1e80@13.0 "Master"
+text [217.8 338.0 30.0 15.0] #3c3c3cff@13.0 "Slave"
+text [259.8 338.0 59.8 15.0] #1e1e1e80@13.0 "Slave Thru"
+text [331.5 338.0 70.8 15.0] #3c3c3cff@13.0 "Slave No S/S"
+rect [8.0 376.5 1284.0 478.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [15.0 385.0 34.0 15.0] #000000ff@13.0 "Audio"
+rect [1215.4 383.5 69.6 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1219.4 385.0 61.6 15.0] #3c3c3cff@13.0 "Reconnect"
+rect [1115.9 383.5 91.5 18.0] fill #2864b4ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1119.9 385.0 83.5 15.0] #3c3c3cff@13.0 "Apply changes"
+line [15.0 407.5 1270.0 0.0] n 2 from 15.0 407.5 to 1285.0 407.5 mean 650.0 407.5 stroke 1.0 #bebebeff
+text [15.0 413.5 84.1 15.0] #000000ff@13.0 "Output Device"
+line [15.0 434.5 459.0 0.0] n 2 from 15.0 434.5 to 474.0 434.5 mean 244.5 434.5 stroke 1.0 #bebebeff
+rect [15.0 441.0 103.7 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [19.0 442.5 95.7 15.0] #00537dff@13.0 "Fixture Speakers"
+line [401.0 440.5 0.0 407.0] n 2 from 401.0 440.5 to 401.0 847.5 mean 401.0 644.0 stroke 1.0 #bebebeff
+rect [412.0 441.0 30.0 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [416.0 442.5 22.0 15.0] #00537dff@13.0 "1+2"
+rect [412.0 462.0 30.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [416.0 463.5 22.0 15.0] #3c3c3cff@13.0 "3+4"
+line [485.0 413.5 0.0 434.0] n 2 from 485.0 413.5 to 485.0 847.5 mean 485.0 630.5 stroke 1.0 #bebebeff
+text [496.0 413.5 72.3 15.0] #000000ff@13.0 "Input Device"
+line [496.0 434.5 459.0 0.0] n 2 from 496.0 434.5 to 955.0 434.5 mean 725.5 434.5 stroke 1.0 #bebebeff
+rect [496.0 441.0 107.9 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [500.0 442.5 99.9 15.0] #dc5050ff@13.0 "Unplugged Mixer"
+rect [496.0 462.0 89.4 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [500.0 463.5 81.4 15.0] #3c3c3cff@13.0 "Fixture Line In"
+rect [496.0 483.0 98.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [500.0 484.5 90.8 15.0] #3c3c3cff@13.0 "None (disabled)"
+line [882.0 440.5 0.0 407.0] n 2 from 882.0 440.5 to 882.0 847.5 mean 882.0 644.0 stroke 1.0 #bebebeff
+rect [893.0 441.0 30.0 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [897.0 442.5 22.0 15.0] #00537dff@13.0 "1+2"
+line [966.0 413.5 0.0 434.0] n 2 from 966.0 413.5 to 966.0 847.5 mean 966.0 630.5 stroke 1.0 #bebebeff
+text [977.0 413.5 72.3 15.0] #000000ff@13.0 "Sample Rate"
+line [977.0 434.5 160.0 0.0] n 2 from 977.0 434.5 to 1137.0 434.5 mean 1057.0 434.5 stroke 1.0 #bebebeff
+text [981.0 442.5 83.6 15.0] #3c3c3cff@13.0 "Device default"
+text [981.0 463.5 54.5 15.0] #3c3c3cff@13.0 "44100 Hz"
+rect [977.0 483.0 62.5 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [981.0 484.5 54.5 15.0] #00537dff@13.0 "48000 Hz"
+text [981.0 505.5 54.5 15.0] #3c3c3cff@13.0 "88200 Hz"
+text [981.0 526.5 54.5 15.0] #3c3c3cff@13.0 "96000 Hz"
+text [981.0 547.5 61.9 15.0] #3c3c3cff@13.0 "192000 Hz"
+line [1148.0 413.5 0.0 434.0] n 2 from 1148.0 413.5 to 1148.0 847.5 mean 1148.0 630.5 stroke 1.0 #bebebeff
+text [1159.0 413.5 91.3 15.0] #000000ff@13.0 "Render Threads"
+line [1159.0 434.5 120.0 0.0] n 2 from 1159.0 434.5 to 1279.0 434.5 mean 1219.0 434.5 stroke 1.0 #bebebeff
+rect [1159.0 441.0 36.3 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1163.0 442.5 28.3 15.0] #00537dff@13.0 "Auto"
+text [1163.0 463.5 48.9 15.0] #3c3c3cff@13.0 "1 (serial)"
+text [1163.0 484.5 7.3 15.0] #3c3c3cff@13.0 "2"
+text [1163.0 505.5 7.3 15.0] #3c3c3cff@13.0 "3"
+text [1163.0 526.5 7.3 15.0] #3c3c3cff@13.0 "4"
+rect [8.0 869.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [15.0 878.0 113.7 15.0] #000000ff@13.0 "Filter Oversampling"
+line [15.0 900.5 301.0 0.0] n 2 from 15.0 900.5 to 316.0 900.5 mean 165.5 900.5 stroke 1.0 #bebebeff
+rect [15.0 907.0 36.3 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [19.0 908.5 28.3 15.0] #00537dff@13.0 "Auto"
+text [19.0 929.5 19.8 15.0] #3c3c3cff@13.0 "Off"
+text [19.0 950.5 13.8 15.0] #3c3c3cff@13.0 "2x"
+text [19.0 971.5 13.8 15.0] #3c3c3cff@13.0 "4x"
+rect [331.0 869.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [338.0 878.0 75.8 15.0] #000000ff@13.0 "Filter Voicing"
+line [338.0 900.5 301.0 0.0] n 2 from 338.0 900.5 to 639.0 900.5 mean 488.5 900.5 stroke 1.0 #bebebeff
+text [356.0 908.5 122.6 15.0] #3c3c3cff@13.0 "2-pole self-oscillation"
+rect [338.0 909.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [341.0 912.0 8.0 8.0] n 3 from 341.0 916.0 to 349.0 912.0 mean 345.0 916.0 closed false fill #00000000 stroke 1.0 #3c3c3cff
+text [356.0 929.5 104.6 15.0] #3c3c3cff@13.0 "Output saturation"
+rect [338.0 930.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+rect [654.0 869.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [661.0 878.0 102.2 15.0] #000000ff@13.0 "Reverb Algorithm"
+line [661.0 900.5 301.0 0.0] n 2 from 661.0 900.5 to 962.0 900.5 mean 811.5 900.5 stroke 1.0 #bebebeff
+rect [661.0 907.0 67.2 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [665.0 908.5 59.2 15.0] #00537dff@13.0 "Schroeder"
+text [665.0 929.5 35.4 15.0] #3c3c3cff@13.0 "FDN 4"
+text [665.0 950.5 35.4 15.0] #3c3c3cff@13.0 "FDN 8"
+text [665.0 971.5 42.7 15.0] #3c3c3cff@13.0 "FDN 16"
+text [665.0 992.5 29.8 15.0] #3c3c3cff@13.0 "Plate"
+text [665.0 1013.5 22.3 15.0] #3c3c3cff@13.0 "Hall"
+text [665.0 1034.5 37.1 15.0] #3c3c3cff@13.0 "Spring"
+text [665.0 1055.5 70.5 15.0] #3c3c3cff@13.0 "Convolution"
+rect [977.0 869.5 315.0 247.5] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [984.0 878.0 96.6 15.0] #000000ff@13.0 "Modulation Rate"
+line [984.0 900.5 301.0 0.0] n 2 from 984.0 900.5 to 1285.0 900.5 mean 1134.5 900.5 stroke 1.0 #bebebeff
+rect [984.0 907.0 77.2 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [988.0 908.5 69.2 15.0] #00537dff@13.0 "Sample rate"
+text [988.0 929.5 87.1 15.0] #3c3c3cff@13.0 "Sample rate / 2"
+text [988.0 950.5 87.1 15.0] #3c3c3cff@13.0 "Sample rate / 4"
+text [988.0 971.5 87.1 15.0] #3c3c3cff@13.0 "Sample rate / 8"
+text [988.0 992.5 94.4 15.0] #3c3c3cff@13.0 "Sample rate / 16"
+text [988.0 1013.5 94.4 15.0] #3c3c3cff@13.0 "Sample rate / 32"
+text [988.0 1034.5 94.4 15.0] #3c3c3cff@13.0 "Sample rate / 64"
+text [988.0 1055.5 101.8 15.0] #3c3c3cff@13.0 "Sample rate / 128"
+rect [8.0 1132.0 1284.0 217.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [15.0 1140.5 167.8 15.0] #000000ff@13.0 "MCP server (AI sound design)"
+rect [1193.5 1139.0 91.5 18.0] fill #2864b4ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [1197.5 1140.5 83.5 15.0] #3c3c3cff@13.0 "Apply changes"
+text [1136.5 1140.5 49.0 15.0] #505050ff@13.0 "Stopped"
+circle 1124.5 1148.0 r 4.0 fill #30303099 stroke 0.0 #00000000
+line [15.0 1163.0 1270.0 0.0] n 2 from 15.0 1163.0 to 1285.0 1163.0 mean 650.0 1163.0 stroke 1.0 #bebebeff
+text [33.0 1170.5 107.8 15.0] #3c3c3cff@13.0 "Enable MCP server"
+rect [15.0 1171.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [18.0 1174.0 8.0 8.0] n 3 from 18.0 1178.0 to 26.0 1174.0 mean 22.0 1178.0 closed false fill #00000000 stroke 1.0 #3c3c3cff
+text [15.0 1191.5 25.2 15.0] #505050ff@13.0 "Port"
+rect [115.6 1190.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [120.9 1191.5 29.3 15.0] #3c3c3cff@13.0 "7411"
+text [15.0 1216.0 75.1 15.0] #505050ff@13.0 "Access token"
+rect [115.6 1214.5 220.0 19.0] fill #ffffffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [119.6 1216.5 60.8 15.0] #3c3c3cff@13.0 "•••••••••••••"
+text [347.6 1216.5 31.8 15.0] #3c3c3cff@13.0 "Show"
+rect [391.3 1215.0 61.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [395.3 1216.5 53.8 15.0] #3c3c3cff@13.0 "Generate"
+rect [461.2 1215.0 37.8 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [465.2 1216.5 29.8 15.0] #3c3c3cff@13.0 "Clear"
+text [15.0 1240.5 88.6 15.0] #505050ff@13.0 "Longest render"
+rect [115.6 1239.0 40.0 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [124.0 1240.5 14.7 15.0] #3c3c3cff@13.0 "20"
+text [138.6 1240.5 8.5 15.0] #3c3c3cff@13.0 " s"
+text [557.0 1170.5 224.7 15.0] #3c3c3cff@13.0 "Allow other computers on the network"
+rect [539.0 1171.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [542.0 1174.0 8.0 8.0] n 3 from 542.0 1178.0 to 550.0 1174.0 mean 546.0 1178.0 closed false fill #00000000 stroke 1.0 #3c3c3cff
+text [539.0 1190.0 446.8 15.0] #dc5050ff@13.0 "Anyone on the network who has the token can change and save your patches."
+text [557.0 1209.5 240.6 15.0] #3c3c3cff@13.0 "Allow the AI to overwrite existing patches"
+rect [539.0 1210.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+path [21.0 1270.0 6.0 6.0] n 3 from 21.0 1270.0 to 24.0 1276.0 mean 24.0 1272.0 closed true fill #3c3c3cff stroke 0.0 #00000000
+text [33.0 1265.5 114.8 15.0] #3c3c3cff@13.0 "Connect an AI client"
+rect [33.0 1285.0 81.1 18.0] fill #90d1ffff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [37.0 1286.5 73.1 15.0] #00537dff@13.0 "Claude Code"
+text [126.1 1286.5 36.7 15.0] #3c3c3cff@13.0 "Codex"
+text [178.8 1286.5 61.1 15.0] #3c3c3cff@13.0 "Gemini CLI"
+text [255.9 1286.5 62.3 15.0] #3c3c3cff@13.0 "OpenCode"
+text [33.0 1307.5 100.7 15.0] #505050ff@13.0 "Run in a terminal:"
+rect [141.7 1306.0 37.2 18.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]
+text [145.7 1307.5 29.2 15.0] #3c3c3cff@13.0 "Copy"
+text [33.0 1327.0 829.6 15.0] #505050ff@13.0mono "claude mcp add --transport http noctum http://127.0.0.1:7411/mcp --header \"Authorization: Bearer ********\""
+line [24.0 1285.0 0.0 55.0] n 2 from 24.0 1285.0 to 24.0 1340.0 mean 24.0 1312.5 stroke 1.0 #bebebeff
+rect [8.0 1364.0 1284.0 73.0] fill #00000000 stroke 1.0 #bebebeff Inside round [2, 2, 2, 2]
+text [15.0 1372.5 45.0 15.0] #000000ff@13.0 "General"
+line [15.0 1395.0 1270.0 0.0] n 2 from 15.0 1395.0 to 1285.0 1395.0 mean 650.0 1395.0 stroke 1.0 #bebebeff
+text [33.0 1402.5 67.9 15.0] #3c3c3cff@13.0 "Dark theme"
+rect [15.0 1403.0 14.0 14.0] fill #e6e6e6ff stroke 0.0 #00000000 Inside round [2, 2, 2, 2]

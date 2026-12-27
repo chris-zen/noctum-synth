@@ -100,7 +100,7 @@ impl Default for AudioBlock {
 // Audio manager
 // ============================================================================
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AudioConfig<O> {
     pub output_device: Option<String>,
     /// Stereo pair played on the output device; 0 is outputs 1+2.

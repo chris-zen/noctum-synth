@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 publish = false
-description = "Desktop application for the Prophet Rev2 instrument: egui UI, MIDI, real-time audio, and an MCP server"
+description = "The Prophet Rev2 instrument for the desktop app: its engine as the audio renderer, panels, MIDI, patches and MCP tools"
 
 [features]
 default = ["engine-all"]
