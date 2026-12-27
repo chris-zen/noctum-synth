@@ -249,6 +249,46 @@ impl<O: Clone + Send + 'static> AudioManager<O> {
     }
 }
 
+#[cfg(feature = "test-support")]
+impl<O> AudioManager<O> {
+    /// A manager without a device or an audio thread, for tests: who holds the
+    /// [`OfflineAudio`] takes the place of both.
+    pub fn offline() -> (Self, OfflineAudio<O>) {
+        let (request_tx, requests) = mpsc::channel();
+        let applied = Arc::new(RwLock::new(AppliedAudioConfig::default()));
+        let audio = OfflineAudio {
+            requests,
+            applied: applied.clone(),
+        };
+        let manager = Self {
+            request_tx,
+            applied,
+        };
+        (manager, audio)
+    }
+}
+
+/// The other side of an [`AudioManager::offline`].
+#[cfg(feature = "test-support")]
+pub struct OfflineAudio<O> {
+    requests: mpsc::Receiver<AudioConfig<O>>,
+    applied: Arc<RwLock<AppliedAudioConfig>>,
+}
+
+#[cfg(feature = "test-support")]
+impl<O> OfflineAudio<O> {
+    /// The oldest configuration that was applied and not taken yet.
+    pub fn take_request(&self) -> Option<AudioConfig<O>> {
+        self.requests.try_recv().ok()
+    }
+
+    /// Makes [`AudioManager::applied`] answer with `applied` from now on. A new
+    /// session has a new generation.
+    pub fn report(&self, applied: AppliedAudioConfig) {
+        *self.applied.write() = applied;
+    }
+}
+
 #[allow(dead_code)]
 struct AudioSession(Option<cpal::Stream>, cpal::Stream);
 

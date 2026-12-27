@@ -1,0 +1,409 @@
+//! The whole app without a window or a sound card: the tests draw its frames,
+//! click and type in it, and run the audio callback themselves.
+
+use std::{path::PathBuf, thread::sleep, time::Duration};
+
+use eframe::{
+    App as _,
+    egui::{self, Key, Modifiers},
+};
+use rtrb::RingBuffer;
+use tempfile::TempDir;
+
+use synth_desktop_core::{
+    allocations::{self, CountingAllocator},
+    audio::{AppliedAudioConfig, AudioBuffers, AudioManager, OfflineAudio},
+    config::SettingsFile,
+    layout_record::Screen,
+    render::{HostRenderer, RenderBridge},
+};
+use synth_desktop_prophet_rev2 as rev2;
+
+use crate::{
+    app::App,
+    engine::{EngineLinks, RenderOptions, Renderer, start_offline},
+    open_app,
+};
+
+const SAMPLE_RATE: u32 = 48_000;
+/// Tall enough that every control of a page is inside the window.
+const WINDOW: egui::Vec2 = egui::vec2(1300.0, 2700.0);
+const TABS: [&str; 3] = ["Sound", "Sequencer", "Settings"];
+/// What the audio input brings, so that it is heard when nothing else is.
+const INPUT_LEVEL: f32 = 0.001;
+const AUDIBLE: f32 = 0.01;
+/// Frames of the callbacks of [`Noctum::play`]. One is longer than a block of the
+/// analysis.
+const PERIODS: [usize; 5] = [128, 441, 64, 1500, 512];
+/// A mute fades, for less than this many plays.
+const FADED_BY: usize = 6;
+const SILENT_BY: usize = 90;
+/// The note of the key D on the computer keyboard.
+const RECORDED_ROW: &str = "E3";
+
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+#[test]
+fn the_audio_callback_allocates_and_frees_nothing() {
+    // On one thread everything the engine does is counted; on two, what it takes
+    // to share the work.
+    for threads in [1, 2] {
+        let mut app = Noctum::open(folder_with(threads));
+        let step = |app: &mut Noctum, what: &str| {
+            let heard = app.play();
+            assert_eq!(heard.allocations, 0, "{what}, {threads} threads");
+            heard.peak
+        };
+        step(&mut app, "the patch at the start");
+
+        // Patterns, drawn and recorded.
+        app.click_bar("Keys");
+        app.click_bar("Sequencer");
+        app.click("+");
+        app.click("Note");
+        app.press(Key::Enter);
+        step(&mut app, "a new row");
+        app.press(Key::Space);
+        assert!(step(&mut app, "a pattern that plays") > AUDIBLE);
+        for key in [Key::ArrowRight, Key::Enter, Key::ArrowRight, Key::Enter] {
+            app.press(key);
+            step(&mut app, "steps of a pattern that plays");
+        }
+        app.press(Key::R);
+        app.key(Key::D, true);
+        step(&mut app, "a key that is recorded");
+        app.key(Key::D, false);
+        app.press(Key::R);
+        step(&mut app, "the end of a recording");
+
+        // Undo takes back the recorded note, then its row.
+        for (shift, row_is_there) in [(false, true), (false, false), (true, true)] {
+            app.shortcut(Key::Z, shift);
+            step(&mut app, "undo and redo");
+            app.settle();
+            assert_eq!(app.shows(RECORDED_ROW), row_is_there);
+        }
+
+        // Patches.
+        app.click_bar("Sound");
+        app.key(Key::A, true);
+        app.click("Init");
+        step(&mut app, "the Init patch");
+        app.click("Stack");
+        app.key(Key::S, true);
+        assert!(step(&mut app, "two layers") > AUDIBLE);
+
+        // The host's part.
+        app.click_bar("Analysis");
+        step(&mut app, "analysis");
+        assert!(!app.render.drain_audio_blocks().is_empty());
+        for source in ["Both", "Ext", "Off", "Synth"] {
+            app.click_bar(source);
+            step(&mut app, source);
+        }
+        app.click_bar("Analysis");
+        app.click_bar("Stop All");
+        // Long enough for the times to be reported.
+        sleep(Duration::from_millis(1_050));
+        step(&mut app, "Stop All");
+        assert!(app.render.metrics().is_some(), "no report was counted");
+    }
+}
+
+#[test]
+fn every_tab_plays_until_stop_all() {
+    let mut app = Noctum::open(new_folder());
+    app.click_bar("Keys");
+    for tab in TABS {
+        app.click_bar(tab);
+        app.key(Key::A, true);
+        assert!(app.play().peak > AUDIBLE, "{tab}");
+        app.settle();
+        assert!(!app.shows("Voices: 0/16"), "{tab}");
+        app.key(Key::A, false);
+    }
+
+    app.key(Key::A, true);
+    app.click_bar("Stop All");
+    app.play_until_silent();
+    app.settle();
+    assert!(app.shows("Voices: 0/16"));
+}
+
+#[test]
+fn a_source_without_the_synth_is_silent_until_it_is_back() {
+    let mut app = Noctum::open(new_folder());
+    app.click_bar("Keys");
+    app.key(Key::A, true);
+    for (source, synth, input) in [
+        ("Ext", false, true),
+        ("Both", true, true),
+        ("Off", false, false),
+        ("Synth", true, false),
+    ] {
+        app.click_bar(source);
+        for _ in 0..FADED_BY {
+            app.play();
+        }
+        let peak = app.play().peak;
+        assert_eq!(peak > AUDIBLE, synth, "{source}: {peak}");
+        assert_eq!(peak > 0.0, synth || input, "{source}: {peak}");
+    }
+}
+
+#[test]
+fn the_app_opens_as_it_was_left() {
+    let mut app = Noctum::open(new_folder());
+    app.click_bar("Keys");
+    app.click("Stack");
+    app.click_bar("Both");
+    app.click_bar("Settings");
+    app.click("Dark theme");
+    // Not on Settings, which lists the devices of this computer.
+    app.click_bar("Sequencer");
+    app.click_bar("Analysis");
+    app.click("Osc Design");
+    let left = app.texts();
+    let dir = app.quit();
+    let saved = files(&dir);
+
+    let mut app = Noctum::open(dir);
+    app.settle();
+    assert_eq!(app.texts(), left);
+    assert!(!app.screen.ctx.global_style().visuals.dark_mode);
+    // The patch has both layers.
+    app.key(Key::A, true);
+    assert!(app.play().peak > AUDIBLE);
+    app.settle();
+    assert!(app.shows("Voices: 2/16"), "{:?}", app.texts());
+    app.key(Key::A, false);
+
+    // Nothing changed, so nothing in the files does.
+    assert_eq!(files(&app.quit()), saved);
+}
+
+#[test]
+fn a_new_audio_session_plays_the_sound_as_it_is() {
+    let mut app = Noctum::open(new_folder());
+    app.click_bar("Keys");
+    app.click("Stack");
+    app.click_bar("Settings");
+    app.click("Reconnect");
+    assert!(app.audio.take_request().is_some());
+    assert!(app.audio.take_request().is_none());
+
+    // The second one falls back to the settings from before.
+    for error in [None, Some("no such device".to_owned())] {
+        app.start_session(error);
+        app.settle();
+        app.key(Key::A, true);
+        assert!(app.play().peak > AUDIBLE);
+        app.settle();
+        assert!(app.shows("Voices: 2/16"), "{:?}", app.texts());
+        app.key(Key::A, false);
+    }
+}
+
+/// What the callbacks of [`Noctum::play`] did.
+struct Heard {
+    peak: f32,
+    allocations: usize,
+}
+
+/// The app with its files in a temporary folder, and the audio thread's side of
+/// its queues.
+struct Noctum {
+    dir: TempDir,
+    screen: Screen,
+    app: App,
+    frame: eframe::Frame,
+    links: EngineLinks,
+    render: RenderBridge,
+    audio: OfflineAudio<RenderOptions>,
+    options: RenderOptions,
+    renderer: HostRenderer<Renderer>,
+    generation: u64,
+}
+
+impl Noctum {
+    fn open(dir: TempDir) -> Self {
+        let screen = Screen::new(WINDOW, true);
+        let cc = eframe::CreationContext::_new_kittest(screen.ctx.clone());
+        let config = rev2::Config::load(dir.path().join("prophet-rev2/config.json")).unwrap();
+        let desktop = SettingsFile::load(dir.path().join("desktop.json")).unwrap();
+        let links = EngineLinks::default();
+        let render = RenderBridge::new();
+        let (manager, audio) = AudioManager::offline();
+        let options = RenderOptions::Rev2(config.engine_options());
+        let renderer = start_offline(&render, &links, SAMPLE_RATE as f32, &options);
+        let app = open_app(
+            &cc,
+            links.clone(),
+            manager,
+            render.clone(),
+            config,
+            desktop,
+            None,
+        );
+        let mut noctum = Self {
+            dir,
+            screen,
+            app,
+            frame: eframe::Frame::_new_kittest(),
+            links,
+            render,
+            audio,
+            options,
+            renderer,
+            generation: 0,
+        };
+        noctum.report_session(None);
+        noctum.settle();
+        noctum
+    }
+
+    /// Closes the app, and returns the folder with what it saved.
+    fn quit(mut self) -> TempDir {
+        self.app.on_exit();
+        self.dir
+    }
+
+    /// Replaces the audio session, as the audio thread does. `error` is why it
+    /// has the settings from before.
+    fn start_session(&mut self, error: Option<String>) {
+        let rate = SAMPLE_RATE as f32;
+        self.renderer = start_offline(&self.render, &self.links, rate, &self.options);
+        self.report_session(error);
+    }
+
+    fn report_session(&mut self, error: Option<String>) {
+        self.generation += 1;
+        self.audio.report(AppliedAudioConfig {
+            sample_rate: SAMPLE_RATE,
+            error,
+            generation: self.generation,
+            ..Default::default()
+        });
+    }
+
+    fn settle(&mut self) {
+        let (app, frame) = (&mut self.app, &mut self.frame);
+        self.screen.settle(|ui| draw(app, frame, ui));
+    }
+
+    /// Clicks the last text that reads `text`.
+    fn click(&mut self, text: &str) {
+        let (app, frame) = (&mut self.app, &mut self.frame);
+        self.screen.click(text, |ui| draw(app, frame, ui));
+    }
+
+    /// Clicks the first text that reads `text`, which is that of the top bar.
+    fn click_bar(&mut self, text: &str) {
+        let (app, frame) = (&mut self.app, &mut self.frame);
+        self.screen.click_first(text, |ui| draw(app, frame, ui));
+    }
+
+    fn press(&mut self, key: Key) {
+        self.key(key, true);
+        self.key(key, false);
+    }
+
+    fn key(&mut self, key: Key, pressed: bool) {
+        self.key_event(key, pressed, Modifiers::NONE);
+    }
+
+    fn shortcut(&mut self, key: Key, shift: bool) {
+        let modifiers = Modifiers {
+            shift,
+            ..Modifiers::COMMAND
+        };
+        self.key_event(key, true, modifiers);
+        self.key_event(key, false, modifiers);
+    }
+
+    fn key_event(&mut self, key: Key, pressed: bool, modifiers: Modifiers) {
+        let mut input = egui::RawInput {
+            modifiers,
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed,
+                repeat: false,
+                modifiers,
+            }],
+            ..Default::default()
+        };
+        self.app.raw_input_hook(&self.screen.ctx, &mut input);
+        let (app, frame) = (&mut self.app, &mut self.frame);
+        self.screen
+            .frame(input.events, &mut |ui| draw(app, frame, ui));
+    }
+
+    /// Runs the callbacks of a twentieth of a second, with sizes that a device may
+    /// use and sound at the input.
+    fn play(&mut self) -> Heard {
+        let mut heard = Heard {
+            peak: 0.0,
+            allocations: 0,
+        };
+        for frames in PERIODS {
+            let mut output = vec![0.0; frames * 2];
+            let (mut input, mut captured) = RingBuffer::new(output.len());
+            while input.push(INPUT_LEVEL).is_ok() {}
+            let mut buffers = AudioBuffers::new(&mut output, 2, (0, 1), Some(&mut captured));
+            let before = allocations::on_this_thread();
+            self.renderer.fill(&mut buffers);
+            heard.allocations += allocations::on_this_thread() - before;
+            heard.peak = output.iter().fold(heard.peak, |peak, x| peak.max(x.abs()));
+        }
+        heard
+    }
+
+    /// Waits for the release and the effects of what played.
+    fn play_until_silent(&mut self) {
+        let silent = (0..SILENT_BY).any(|_| self.play().peak == 0.0);
+        assert!(silent, "still heard after five seconds");
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.screen.texts().iter().any(|(shown, _)| shown == text)
+    }
+
+    fn texts(&self) -> Vec<String> {
+        let texts = self.screen.texts().iter();
+        texts.map(|(text, _)| text.clone()).collect()
+    }
+}
+
+fn draw(app: &mut App, frame: &mut eframe::Frame, ui: &mut egui::Ui) {
+    app.logic(&ui.ctx().clone(), frame);
+    app.ui(ui, frame);
+}
+
+fn new_folder() -> TempDir {
+    folder_with(1)
+}
+
+/// A folder with settings that take little time to render.
+fn folder_with(render_threads: usize) -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let rev2 = dir.path().join("prophet-rev2");
+    std::fs::create_dir(&rev2).unwrap();
+    let config = format!(
+        r#"{{"settings":{{"filter_oversampling":"off","render_threads":{render_threads}}}}}"#
+    );
+    std::fs::write(rev2.join("config.json"), config).unwrap();
+    dir
+}
+
+/// The settings files in `dir` and what they hold.
+fn files(dir: &TempDir) -> Vec<(PathBuf, String)> {
+    ["desktop.json", "prophet-rev2/config.json"]
+        .map(|name| {
+            let path = dir.path().join(name);
+            let contents = std::fs::read_to_string(&path).unwrap();
+            (path, contents)
+        })
+        .to_vec()
+}

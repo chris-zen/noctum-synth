@@ -210,17 +210,13 @@ impl Render for Renderer {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        alloc::{GlobalAlloc, Layout, System},
-        cell::Cell,
-        thread::sleep,
-        time::Duration,
-    };
+    use std::{thread::sleep, time::Duration};
 
     use rtrb::RingBuffer;
 
     use synth_core::dsp::{FilterOversampling, FilterType};
     use synth_desktop_core::{
+        allocations::{self, CountingAllocator},
         audio::{AudioBuffers, MAX_AUDIO_BUF, RenderSetup},
         library::LibraryPath,
         render::{HostRenderer, Render, RenderBridge},
@@ -239,28 +235,8 @@ mod tests {
 
     const SAMPLE_RATE: f32 = 48_000.0;
 
-    thread_local! {
-        static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
-    }
-
-    /// The system allocator, counting what each thread asks of it.
-    struct Counting;
-
-    // SAFETY: every call goes on to the system allocator unchanged.
-    unsafe impl GlobalAlloc for Counting {
-        unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
-            unsafe { System.alloc(layout) }
-        }
-
-        unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-            ALLOCATIONS.set(ALLOCATIONS.get() + 1);
-            unsafe { System.dealloc(ptr, layout) }
-        }
-    }
-
     #[global_allocator]
-    static ALLOCATOR: Counting = Counting;
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
 
     #[test]
     fn a_callback_allocates_and_frees_nothing() {
@@ -282,7 +258,7 @@ mod tests {
             let mut small = vec![0.0_f32; 128 * 2];
 
             let mut peak = 0.0_f32;
-            let mut allocations = 0;
+            let mut calls = 0;
             for round in 0..24_u32 {
                 match round % 8 {
                     0 => bridge.control.load_program_unsent(&Program {
@@ -317,14 +293,14 @@ mod tests {
                     &mut small
                 };
                 let mut buffers = AudioBuffers::new(output, 2, (0, 1), Some(&mut captured));
-                let before = ALLOCATIONS.get();
+                let before = allocations::on_this_thread();
                 renderer.fill(&mut buffers);
-                allocations += ALLOCATIONS.get() - before;
+                calls += allocations::on_this_thread() - before;
                 peak = output
                     .iter()
                     .fold(peak, |peak, sample| peak.max(sample.abs()));
             }
-            assert_eq!(allocations, 0, "{threads} threads");
+            assert_eq!(calls, 0, "{threads} threads");
             assert!(peak > 0.11, "nothing but the input sounded");
             assert!(!host.drain_audio_blocks().is_empty());
             assert!(host.metrics().is_some());

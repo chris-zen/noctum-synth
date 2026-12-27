@@ -31,5 +31,7 @@ To add an instrument, add a variant to the enums in `instrument.rs` and
 cargo test -p synth-desktop
 ```
 
-The bars are compared with the drawing records in `src/ui/layout_records/`. Each
-instrument records its own pages.
+[`src/app_tests.rs`](src/app_tests.rs) runs the whole app without a window or a
+sound card: it draws frames, clicks and types, and runs the audio callback, which
+must neither allocate nor free. The bars are compared with the drawing records in
+`src/ui/layout_records/`; each instrument records its own pages.

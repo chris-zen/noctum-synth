@@ -3,7 +3,7 @@
 //! mark. A change of layout or colour fails the test.
 //!
 //! For the tests of the crates that draw, which switch on the feature
-//! `layout-record` in their dev-dependencies. [`check`] draws one case at the
+//! `test-support` in their dev-dependencies. [`check`] draws one case at the
 //! narrowest and at a usual width, in both themes. Nothing drawn may come from
 //! the machine: give the page fixed lists, times and folders.
 //!
@@ -108,14 +108,24 @@ impl Screen {
     }
 
     /// Clicks the last text reading `text`, then moves the pointer away.
-    pub fn click(&mut self, text: &str, mut page: impl FnMut(&mut egui::Ui)) {
-        let pos = self
-            .texts
-            .iter()
-            .rfind(|(shown, _)| shown == text)
-            .unwrap_or_else(|| panic!("{text:?} is not drawn"))
-            .1
-            .center();
+    pub fn click(&mut self, text: &str, page: impl FnMut(&mut egui::Ui)) {
+        let place = self.texts.iter().rfind(|(shown, _)| shown == text);
+        self.click_place(text, place.map(|(_, area)| area.center()), page);
+    }
+
+    /// Clicks the first one: that of the bars, if the page has it too.
+    pub fn click_first(&mut self, text: &str, page: impl FnMut(&mut egui::Ui)) {
+        let place = self.texts.iter().find(|(shown, _)| shown == text);
+        self.click_place(text, place.map(|(_, area)| area.center()), page);
+    }
+
+    fn click_place(
+        &mut self,
+        text: &str,
+        place: Option<egui::Pos2>,
+        mut page: impl FnMut(&mut egui::Ui),
+    ) {
+        let pos = place.unwrap_or_else(|| panic!("{text:?} is not drawn"));
         for pressed in [true, false] {
             let events = vec![
                 egui::Event::PointerMoved(pos),
@@ -137,7 +147,8 @@ impl Screen {
         &self.texts
     }
 
-    fn frame(&mut self, events: Vec<egui::Event>, page: &mut impl FnMut(&mut egui::Ui)) {
+    /// Draws one frame with `events`, half a second after the last.
+    pub fn frame(&mut self, events: Vec<egui::Event>, page: &mut impl FnMut(&mut egui::Ui)) {
         self.time += 0.5;
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, self.size)),

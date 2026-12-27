@@ -20,5 +20,6 @@ eframe = "0.34"
 parking_lot = "0.12"
 
 [dev-dependencies]
-synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0", features = ["layout-record"] }
+synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0", features = ["test-support"] }
+rtrb = "0.3"
 tempfile = "3.27.0"

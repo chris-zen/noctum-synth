@@ -12,6 +12,8 @@
 //! ([`patches`]), its own buttons of the patch bar, its panels, and its MCP
 //! tools.
 
+#[cfg(feature = "test-support")]
+pub mod allocations;
 pub mod analysis;
 pub mod audio;
 mod audio_workgroup;
@@ -20,7 +22,7 @@ pub mod config;
 pub mod host;
 pub mod icons;
 pub mod layout;
-#[cfg(feature = "layout-record")]
+#[cfg(feature = "test-support")]
 pub mod layout_record;
 pub mod library;
 pub mod mcp;

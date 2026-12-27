@@ -16,6 +16,9 @@ use synth_desktop_core::{
 };
 use synth_desktop_prophet_rev2 as rev2;
 
+#[cfg(test)]
+use synth_desktop_core::render::HostRenderer;
+
 /// Starts the audio thread. `host` and `links` get new queues whenever a session
 /// starts, now and after each [`AudioManager::apply`].
 pub fn start_audio(
@@ -30,6 +33,22 @@ pub fn start_audio(
         move || links.rebind(),
         EngineEnds::build,
     )
+}
+
+/// Starts a session without a device: the test calls the renderer itself.
+#[cfg(test)]
+pub fn start_offline(
+    host: &RenderBridge,
+    links: &EngineLinks,
+    sample_rate: f32,
+    options: &RenderOptions,
+) -> HostRenderer<Renderer> {
+    let setup = RenderSetup {
+        sample_rate,
+        workgroup: None,
+    };
+    let renderer = links.rebind().build(&setup, options).unwrap();
+    HostRenderer::new(host.rebind(), sample_rate, renderer)
 }
 
 /// Which engine to build, and its choices that need a new session.
@@ -69,7 +88,7 @@ impl EngineEnds {
 
 /// The engine that plays. It adds one `match` to each of the three calls per
 /// callback.
-enum Renderer {
+pub enum Renderer {
     Rev2(rev2::Renderer),
 }
 
@@ -100,7 +119,7 @@ mod tests {
     use eframe::egui;
 
     use synth_desktop_core::{
-        audio::{AudioBuffers, RenderSetup},
+        audio::AudioBuffers,
         computer_keyboard::KeyboardNote,
         config::{DesktopSettings, SettingsFile},
         host::HostState,
@@ -109,7 +128,7 @@ mod tests {
     use synth_desktop_prophet_rev2::{self as rev2, Rev2};
 
     use crate::{
-        engine::{EngineLinks, Renderer},
+        engine::{EngineLinks, Renderer, start_offline},
         instrument::Instrument,
     };
 
@@ -133,7 +152,8 @@ mod tests {
 
         // The second session plays on as the first did.
         for _ in 0..2 {
-            let mut renderer = start_session(&links, &bridge, &instrument);
+            let options = instrument.render_options();
+            let mut renderer = start_offline(&bridge, &links, SAMPLE_RATE, &options);
             instrument.audio_started(&host);
             assert_eq!(peak(&mut renderer), 0.0);
             instrument.note(KeyboardNote::On {
@@ -143,20 +163,6 @@ mod tests {
             assert!(peak(&mut renderer) > 0.01);
             instrument.stop_all();
         }
-    }
-
-    fn start_session(
-        links: &EngineLinks,
-        bridge: &RenderBridge,
-        instrument: &Instrument,
-    ) -> HostRenderer<Renderer> {
-        let setup = RenderSetup {
-            sample_rate: SAMPLE_RATE,
-            workgroup: None,
-        };
-        let options = instrument.render_options();
-        let renderer = links.rebind().build(&setup, &options).unwrap();
-        HostRenderer::new(bridge.rebind(), SAMPLE_RATE, renderer)
     }
 
     /// The loudest sample of the next tenth of a second.

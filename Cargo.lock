@@ -4302,6 +4302,7 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "parking_lot",
+ "rtrb",
  "synth-desktop-core",
  "synth-desktop-prophet-rev2",
  "tempfile",
