@@ -34,12 +34,14 @@ use crate::{
 
 pub const APP_TITLE: &str = "Noctum";
 const AUTOSAVE_INTERVAL: Duration = Duration::from_secs(30);
+/// How soon a lower volume is saved, at the latest.
+const VOLUME_SAVE_INTERVAL: Duration = Duration::from_secs(1);
 const ACTIVE_REPAINT_INTERVAL: Duration = Duration::from_millis(16);
 const IDLE_REPAINT_INTERVAL: Duration = Duration::from_millis(33);
 
 pub struct App {
     instrument: Instrument,
-    host: HostState,
+    pub(crate) host: HostState,
     audio_manager: AudioManager<RenderOptions>,
     /// The host's part of the audio callback: input, analysis blocks, times.
     render: RenderBridge,
@@ -51,6 +53,7 @@ pub struct App {
     /// Whether a text field of the main window has keyboard focus.
     text_field_focused: bool,
     last_autosave: Instant,
+    last_volume_save: Instant,
 }
 
 impl App {
@@ -94,6 +97,7 @@ impl App {
             render,
             text_field_focused: false,
             last_autosave: Instant::now(),
+            last_volume_save: Instant::now(),
         }
     }
 
@@ -121,6 +125,7 @@ impl App {
             computer_keyboard: self.keyboard.enabled,
         };
         drop(analysis);
+        self.host.desktop.master_volume = self.host.master_volume;
         let folder = self.instrument.info().folder;
         self.host
             .desktop
@@ -128,6 +133,19 @@ impl App {
             .get_or_insert_with(|| folder.to_owned());
         self.instrument.save();
         self.host.desktop.save();
+    }
+
+    /// Does not leave a lower volume to the autosave: after a crash the app would
+    /// start louder than it was.
+    fn save_lower_volume(&mut self) {
+        let volume = self.host.master_volume;
+        if volume < self.host.desktop.master_volume
+            && self.last_volume_save.elapsed() >= VOLUME_SAVE_INTERVAL
+        {
+            self.host.desktop.master_volume = volume;
+            self.host.desktop.save();
+            self.last_volume_save = Instant::now();
+        }
     }
 
     /// Passes on what the user did in the top bar.
@@ -194,6 +212,7 @@ impl eframe::App for App {
             self.persist();
             self.last_autosave = Instant::now();
         }
+        self.save_lower_volume();
 
         let analysis = self.analysis.clone();
         let info = self.instrument.info();

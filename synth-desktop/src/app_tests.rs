@@ -196,6 +196,31 @@ fn the_app_opens_as_it_was_left() {
     assert_eq!(files(&app.quit()), saved);
 }
 
+#[test]
+fn the_app_starts_no_louder_than_it_was() {
+    let mut app = Noctum::open(new_folder());
+    app.click_bar("Keys");
+    app.app.host.master_volume = 0.25;
+    app.settle();
+    let mut app = Noctum::open(app.quit());
+    app.key(Key::A, true);
+    let quiet = app.play().peak;
+    app.key(Key::A, false);
+    app.play_until_silent();
+
+    // As the hardware on the MIDI output may set it. A crash follows.
+    app.app.host.master_volume = 0.125;
+    sleep(Duration::from_millis(1_050));
+    app.settle();
+    let mut app = Noctum::open(app.dir);
+    app.key(Key::A, true);
+    let quieter = app.play().peak;
+    assert!(
+        quieter > 0.0 && quieter < quiet * 0.75,
+        "{quieter} after {quiet}"
+    );
+}
+
 /// The Rev2's file had all of it before the app had settings of its own.
 #[test]
 fn the_app_opens_as_an_older_build_was_left() {

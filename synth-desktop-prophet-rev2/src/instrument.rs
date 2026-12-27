@@ -91,6 +91,12 @@ impl Rev2 {
         host: &HostState,
     ) -> Self {
         let filter_type = Arc::new(Mutex::new(config.filter_type));
+        // Before a MIDI port can play the first note.
+        if !host.synth_muted() {
+            engine
+                .control
+                .set_master_volume_audio_only(host.master_volume);
+        }
         let midi_inputs = open_midi(&engine, &config, &host.desktop.midi);
 
         let mut design = DesignState::default();
@@ -689,6 +695,27 @@ mod tests {
     }
 
     #[test]
+    fn the_first_thing_the_engine_gets_is_the_volume_of_the_app() {
+        let ctx = egui::Context::default();
+        for (monitor, volume) in [(Monitor::Synth, 0.25), (Monitor::Off, 0.0)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut settings = DesktopSettings {
+                master_volume: 0.25,
+                ..DesktopSettings::default()
+            };
+            settings.window.monitor = monitor;
+            let host = HostState::new(SettingsFile::new(PathBuf::new(), settings));
+            let bridge = SynthEngineBridge::new();
+            let mut audio = bridge.rebind();
+            let _rev2 = Rev2::new(&ctx, bridge, crate::load_config(dir.path()).unwrap(), &host);
+
+            let volumes = volumes(&mut audio);
+            assert!(!volumes.is_empty());
+            assert!(volumes.iter().all(|&set| set == volume), "{volumes:?}");
+        }
+    }
+
+    #[test]
     fn a_new_audio_session_gets_the_volume_of_the_app() {
         let mut app = Fixture::new();
         app.host.master_volume = 0.5;
@@ -843,16 +870,7 @@ mod tests {
 
         /// The master volumes that reached the engine since the last call.
         fn engine_volumes(&mut self) -> Vec<f32> {
-            let mut volumes = Vec::new();
-            self.audio.control.drain(|command| {
-                if let AudioCommand::Control(message) = command
-                    && let Some(GlobalParam::MasterVolume(volume)) =
-                        GlobalParam::from_message(&message)
-                {
-                    volumes.push(volume);
-                }
-            });
-            volumes
+            volumes(&mut self.audio)
         }
 
         /// Whether the space bar goes on to the page, instead of starting the
@@ -875,5 +893,17 @@ mod tests {
             assert_eq!(std::mem::take(&mut self.rev2.play_key), !left);
             left
         }
+    }
+
+    fn volumes(audio: &mut SynthEngineAudio) -> Vec<f32> {
+        let mut volumes = Vec::new();
+        audio.control.drain(|command| {
+            if let AudioCommand::Control(message) = command
+                && let Some(GlobalParam::MasterVolume(volume)) = GlobalParam::from_message(&message)
+            {
+                volumes.push(volume);
+            }
+        });
+        volumes
     }
 }

@@ -23,7 +23,7 @@ the views Sound, Sequencer and Settings, and what you may need on any of them:
 - **Keys** plays notes from the
   [computer keyboard](#playing-from-the-computer-keyboard).
 - **Master** is the volume. A change also goes to the MIDI output, and a volume that
-  comes in by MIDI moves it. It is not saved: the app starts at 0 dB.
+  comes in by MIDI moves it. The app starts with the volume that was last set.
 - **Off / Synth / Ext / Both** chooses what the speakers play: nothing, the synth,
   the audio input, or both. The hardware on the MIDI output keeps its volume.
 
@@ -355,7 +355,7 @@ synth-desktop [--config <dir>] [midi-port] [audio-output-device] [audio-input-de
 
 The settings of the app are kept in `desktop.json` in the platform config folder:
 audio devices, stereo pairs, sample rate, MIDI inputs and clock, the MIDI output of
-each instrument, the MCP server with its access token, the theme, and how the
+each instrument, the MCP server with its access token, the master volume, the theme, and how the
 window was left (its place, the view, the source, **Keys** and the analysis). Only
 your user account can read the settings files.
 

@@ -323,6 +323,8 @@ pub struct DesktopSettings {
     /// Stereo pair captured from each input device, by device name.
     pub audio_input_pairs: BTreeMap<String, u16>,
     pub sample_rate: Option<u32>,
+    /// From 0 to 1, as it was last set: the app starts no louder.
+    pub master_volume: f32,
     pub midi: MidiSettings,
     pub mcp: McpSettings,
     pub dark_theme: bool,
@@ -341,6 +343,7 @@ impl Default for DesktopSettings {
             audio_input: None,
             audio_input_pairs: BTreeMap::new(),
             sample_rate: None,
+            master_volume: 1.0,
             midi: MidiSettings::default(),
             mcp: McpSettings::default(),
             dark_theme: true,
@@ -370,6 +373,7 @@ impl DesktopSettings {
         let mut file = SettingsFile::<Self>::from_entries(path, entries)?;
         file.backup = Some(backup);
         file.midi.normalize();
+        file.master_volume = file.master_volume.clamp(0.0, 1.0);
         Ok(file)
     }
 
@@ -787,6 +791,15 @@ mod tests {
     }
 
     #[test]
+    fn the_master_volume_is_never_out_of_range() {
+        let root = tempfile::tempdir().unwrap();
+        for (saved, loaded) in [(0.25, 0.25), (-1.0, 0.0), (7.0, 1.0)] {
+            let settings = load(root.path(), json!({ "master_volume": saved }));
+            assert_eq!(settings.master_volume, loaded);
+        }
+    }
+
+    #[test]
     fn a_damaged_file_is_reported_and_left_alone() {
         for broken in [DESKTOP_FILE, DESKTOP_BACKUP] {
             let root = tempfile::tempdir().unwrap();
@@ -914,6 +927,7 @@ mod tests {
             audio_input: Some("Line In".into()),
             audio_input_pairs: BTreeMap::from([("Line In".into(), 2)]),
             sample_rate: Some(96_000),
+            master_volume: 0.25,
             midi,
             mcp: McpSettings {
                 auth_token: generate_token(),

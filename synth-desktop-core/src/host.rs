@@ -16,9 +16,6 @@ use crate::{
     viewport::WindowGeometry,
 };
 
-/// The app starts loud: the volume is not saved.
-const INITIAL_MASTER_VOLUME: f32 = 1.0;
-
 /// What the app shows of an instrument before asking it anything.
 pub struct InstrumentInfo {
     pub name: &'static str,
@@ -64,7 +61,8 @@ pub enum NewSession {
 /// The state of the app, as an instrument sees it.
 pub struct HostState {
     /// The settings of the app, saved in `desktop.json`. Its
-    /// [`DesktopSettings::window`] is how the app was left, not how it is.
+    /// [`DesktopSettings::window`] and volume are how the app was left, not how it
+    /// is.
     pub desktop: SettingsFile<DesktopSettings>,
     /// The audio session: its sample rate, whether a new one is being started,
     /// and why the last one did not start.
@@ -91,10 +89,10 @@ impl HostState {
             audio_in_use: desktop.audio_config(()),
             tab: desktop.window.tab,
             monitor: desktop.window.monitor,
+            master_volume: desktop.master_volume,
             desktop,
             audio: AppliedAudioConfig::default(),
             restart_audio: false,
-            master_volume: INITIAL_MASTER_VOLUME,
         }
     }
 
