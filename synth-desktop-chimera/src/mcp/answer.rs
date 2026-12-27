@@ -11,6 +11,7 @@ use serde_json::{Map, Value, json};
 use synth_chimera::{MOD_SLOTS, ModDestination, ModSlot, ModSource, PARAMS, ParamId, Patch};
 use synth_core::param::ParamSpec;
 use synth_desktop_core::mcp::{
+    BULK_EDIT_THRESHOLD, FALLBACK_SAMPLE_RATE,
     buffers::{Buffer, Buffers},
     library::LibraryTools,
     notes::note_name,
@@ -20,12 +21,6 @@ use synth_desktop_core::mcp::{
 };
 
 use crate::{mcp::render::RenderSnapshot, output::Control, patch_format::ChimeraPatches};
-
-/// Edits of at least this many parameters go to the engine as one patch: its queue
-/// drops single ones when it is full.
-const BULK_EDIT_THRESHOLD: usize = 24;
-/// Sample rate offline renders use when the audio device has not reported one.
-const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 
 const NO_LAYERS: &str = "Chimera has no layers: one patch is the whole sound. Leave out layer, \
     mode, split_point and edit_layer.";

@@ -26,8 +26,8 @@ use synth_prophet::{
     },
 };
 
-use synth_desktop_core::library::LibraryPath;
 pub use synth_desktop_core::sequencer::SequencerPlaybackStatus;
+use synth_desktop_core::{library::LibraryPath, queue::push_waiting};
 
 use crate::midi::MidiOutputHandle;
 
@@ -901,28 +901,6 @@ impl SynthEngineControl {
             push_waiting(&self.midi_ui_sender, update);
         } else {
             let _ = self.midi_ui_sender.lock().push(update);
-        }
-    }
-}
-
-/// Queues `item`, waiting for room while somebody reads the queue. Without a
-/// reader, as after an audio session that failed to start, a full queue drops
-/// it: the next session gets the whole sound again.
-fn push_waiting<T>(sender: &Mutex<rtrb::Producer<T>>, item: T) {
-    let mut pending = item;
-    loop {
-        let (result, abandoned) = {
-            let mut sender = sender.lock();
-            (sender.push(pending), sender.is_abandoned())
-        };
-        match result {
-            Err(PushError::Full(item)) if !abandoned => {
-                pending = item;
-                // The lock is free here, so that a new audio session can replace
-                // the queue meanwhile.
-                std::thread::yield_now();
-            }
-            _ => return,
         }
     }
 }

@@ -54,6 +54,11 @@ pub const MIN_PORT: u16 = 1024;
 pub const ENDPOINT_PATH: &str = "/mcp";
 /// Default upper bound for one offline render.
 pub const DEFAULT_MAX_RENDER_SECONDS: u32 = 20;
+/// Edits of at least this many parameters go to the engine as a whole patch, instead
+/// of one message each.
+pub const BULK_EDIT_THRESHOLD: usize = 24;
+/// Sample rate of offline renders when the audio device has not reported one.
+pub const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 /// Absolute ceiling for the render-length setting.
 pub const MAX_RENDER_SECONDS_LIMIT: u32 = 60;
 

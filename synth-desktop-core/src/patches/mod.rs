@@ -10,7 +10,7 @@ pub mod history;
 mod history_list;
 pub mod store;
 #[cfg(test)]
-mod test_patches;
+pub(crate) mod test_patches;
 
 use serde::{Serialize, de::DeserializeOwned};
 

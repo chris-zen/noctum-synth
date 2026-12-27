@@ -6,7 +6,7 @@ use std::sync::{
 };
 
 use parking_lot::Mutex;
-use rtrb::{PushError, RingBuffer};
+use rtrb::RingBuffer;
 
 use synth_chimera::{GlobalParam, ParamId, Patch, midi::ALL_SOUND_OFF};
 use synth_core::{
@@ -14,6 +14,7 @@ use synth_core::{
     control::LayerTarget,
     midi::clock::{MidiClockMode, MidiClockStatus, MidiRealtimeEvent},
 };
+use synth_desktop_core::queue::push_waiting;
 
 const COMMAND_QUEUE_CAPACITY: usize = 256;
 /// Enough for a window that is not drawn for a while.
@@ -166,23 +167,10 @@ impl EngineControl {
     }
 
     fn queue(&self, command: EngineCommand, reliable: bool) {
-        let mut pending = command;
-        loop {
-            let (result, abandoned) = {
-                let mut sender = self.sender.lock();
-                (sender.push(pending), sender.is_abandoned())
-            };
-            match result {
-                // Nobody will make room without an audio session that has this
-                // engine. The next one gets the whole sound.
-                Err(PushError::Full(command)) if reliable && !abandoned => {
-                    pending = command;
-                    // The lock is free here, so that a new audio session can
-                    // replace a queue that nobody reads any more.
-                    std::thread::yield_now();
-                }
-                _ => return,
-            }
+        if reliable {
+            push_waiting(&self.sender, command);
+        } else {
+            let _ = self.sender.lock().push(command);
         }
     }
 }

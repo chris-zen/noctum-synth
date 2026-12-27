@@ -25,6 +25,11 @@ How to play it is in the book: [Chimera in the app](../docs/src/apps/chimera.md)
 | [`src/mcp/`](src/mcp) | What the MCP tools do to Chimera, its description and guides, and offline renders |
 | [`src/config.rs`](src/config.rs) | The settings file |
 
+## MIDI
+
+The messages Chimera answers to and sends are in the book:
+[MIDI](../docs/src/apps/chimera.md#midi).
+
 ## Where files are kept
 
 ```text

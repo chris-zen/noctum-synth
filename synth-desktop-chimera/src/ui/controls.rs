@@ -250,7 +250,7 @@ pub fn label(id: ParamId) -> &'static str {
         ParamId::ExciterLevel | ParamId::ResonatorLevel => "Level",
         ParamId::LfoRate | ParamId::LfoSyncDivision => "Freq",
         ParamId::LfoClockSync => "Clk Sync",
-        // What the Prophet calls the same.
+        // The name that other instruments have for it.
         ParamId::LfoRetrigger => "Key Sync",
         ParamId::EnvelopeAttack => "Attack",
         ParamId::EnvelopeDecay => "Decay",

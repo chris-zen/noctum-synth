@@ -31,6 +31,7 @@ pub mod midi;
 pub mod midi_learn;
 pub mod note_name;
 pub mod patches;
+pub mod queue;
 pub mod render;
 pub mod sequencer;
 pub mod settings;

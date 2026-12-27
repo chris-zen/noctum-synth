@@ -15,7 +15,7 @@ pub const SOUND_DESIGN_GUIDE: &str = include_str!("sound_design_guide.md");
 const SEMANTICS_VERSION: u32 = 1;
 
 /// First thing `describe_synth` says. The descriptions of the tools are the same for
-/// every instrument, with names and depths of the Prophet Rev2.
+/// every instrument, with names and depths of another one.
 const START_HERE: &str = "Chimera is a mono synth of an exciter that sets a resonator in motion, \
     with one patch for the whole sound. Read `semantics` before setting values: it says what the \
     macros do in each engine and how far a modulation route goes. The parameter names, depths and \

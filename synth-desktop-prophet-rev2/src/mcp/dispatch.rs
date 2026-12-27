@@ -18,6 +18,7 @@ use synth_prophet::rev2::{
 use synth_desktop_core::{
     library::LibraryPath,
     mcp::{
+        BULK_EDIT_THRESHOLD, FALLBACK_SAMPLE_RATE,
         buffers::{Buffer, Buffers},
         library::LibraryTools,
         notes::note_name,
@@ -38,12 +39,6 @@ use crate::{
     render_threads::RenderThreads,
     ui::params::ParamsState,
 };
-
-/// Edits of at least this many parameters reload the whole program at once
-/// instead of queueing one engine message each.
-const BULK_EDIT_THRESHOLD: usize = 24;
-/// Sample rate offline renders use when the audio device has not reported one.
-const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 
 /// App state an operation may read or change.
 pub struct McpContext<'a> {

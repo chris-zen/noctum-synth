@@ -39,17 +39,17 @@ impl Hint {
         self,
         value_of: impl Fn(&str) -> Option<(&'static ParamSpec, f32)>,
     ) -> Option<String> {
-        let described = |key: &str, verb: &str, room: &dyn Fn(&ParamSpec, f32) -> bool| {
+        let described = |key: &str, verb: &str, room: fn(&ParamSpec, f32) -> bool| {
             let (spec, value) = value_of(key)?;
             let now = display_value(spec, value);
             let now = now.as_str().map_or_else(|| now.to_string(), str::to_owned);
             room(spec, value).then(|| format!("{verb} {key} (now {now})"))
         };
         match self {
-            Self::Raise(key) => described(key, "raise", &|spec, value| value < spec.max),
-            Self::Lower(key) => described(key, "lower", &|spec, value| value > spec.min),
+            Self::Raise(key) => described(key, "raise", |spec, value| value < spec.max),
+            Self::Lower(key) => described(key, "lower", |spec, value| value > spec.min),
             Self::Set(key, why) => {
-                described(key, "change", &|_, _| true).map(|text| format!("{text}: {why}"))
+                described(key, "change", |_, _| true).map(|text| format!("{text}: {why}"))
             }
             Self::Do(text) => Some(text),
         }

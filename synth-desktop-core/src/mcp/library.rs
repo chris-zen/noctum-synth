@@ -153,7 +153,7 @@ impl<F: PatchFormat> LibraryTools<'_, F> {
         if trimmed.is_empty() {
             return Err("Folder path must not be empty".into());
         }
-        let path = new_path(&self.store.snapshot(), trimmed)?;
+        let path = new_path::<F>(&self.store.snapshot(), trimmed)?;
         let created = self
             .store
             .create_folder(&path)
@@ -184,7 +184,7 @@ impl<F: PatchFormat> LibraryTools<'_, F> {
             Some(folder) => folder_path(&snapshot, folder)?
                 .join(item.path.name())
                 .map_err(|error| error.to_string())?,
-            None => new_path(&snapshot, to)?,
+            None => new_path::<F>(&snapshot, to)?,
         };
         let destination = self
             .store
@@ -260,15 +260,23 @@ fn named_path<F: PatchFormat>(store: &PatchStore<F>, name: &str) -> Result<Libra
     if let Some(found) = as_given.and_then(|path| store.existing(&path).cloned()) {
         return Ok(found);
     }
-    new_path(&store.snapshot(), name)
+    new_path::<F>(&store.snapshot(), name)
 }
 
 /// The path for something new, in the folder [`folder_path`] gives.
-fn new_path(snapshot: &Snapshot, name: &str) -> Result<LibraryPath, String> {
+fn new_path<F: PatchFormat>(snapshot: &Snapshot, name: &str) -> Result<LibraryPath, String> {
     let (folder, leaf) = name.rsplit_once('/').unwrap_or(("", name));
     folder_path(snapshot, folder)?
-        .join(leaf.trim().trim_end_matches(".json"))
+        .join(without_extension::<F>(leaf))
         .map_err(|error| error.to_string())
+}
+
+/// `name` without the extension of a patch file, which a client may write.
+fn without_extension<F: PatchFormat>(name: &str) -> &str {
+    let name = name.trim();
+    name.strip_suffix(F::EXTENSION)
+        .and_then(|name| name.strip_suffix('.'))
+        .unwrap_or(name)
 }
 
 /// The folder `name` means, taking those that exist as they are spelled.
@@ -348,7 +356,7 @@ fn made_by_ai<F: PatchFormat>(store: &PatchStore<F>, snapshot: &Snapshot, item: 
 
 /// Finds a stored patch by its path or unambiguous name, ignoring case.
 fn resolve_name<F: PatchFormat>(store: &PatchStore<F>, name: &str) -> Result<String, String> {
-    let trimmed = name.trim().trim_end_matches(".json");
+    let trimmed = without_extension::<F>(name);
     store
         .resolve(trimmed)
         .map(|path| path.to_string())
@@ -370,4 +378,18 @@ fn resolve_name<F: PatchFormat>(store: &PatchStore<F>, name: &str) -> Result<Str
 fn quoted(paths: &[LibraryPath]) -> String {
     let names: Vec<&str> = paths.iter().map(LibraryPath::as_str).collect();
     format!("{names:?}")
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{mcp::library::without_extension, patches::test_patches::TestPatches};
+
+    #[test]
+    fn a_name_loses_the_extension_of_its_own_format_only() {
+        let stem = without_extension::<TestPatches>;
+        assert_eq!(stem(" Bells/One.test "), "Bells/One");
+        assert_eq!(stem("One.json"), "One.json");
+        assert_eq!(stem("Contest"), "Contest");
+        assert_eq!(stem("One"), "One");
+    }
 }
