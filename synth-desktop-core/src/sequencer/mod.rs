@@ -1,8 +1,22 @@
-//! What the sequencer views and an instrument tell each other: an instrument
-//! with a sequencer implements [`SequencerHost`].
+//! The pattern sequencer's views: the pattern editor with the list of patterns,
+//! and the bar with tempo and transport.
+//!
+//! An instrument with a sequencer implements [`SequencerHost`] on whatever holds
+//! its patterns and plays them, and keeps one [`PatternView`]. [`sequencer_tab`]
+//! draws the two. Its keys are taken from the input with [`take_keys`] and
+//! [`take_play_key`], before egui sees them, and then done with
+//! [`PatternView::handle_key`] and [`play_or_stop`].
 //!
 //! The patterns themselves are [`synth_core::sequencer`]'s. The host is a
 //! generic parameter of the views, so nothing is called through `dyn`.
+
+mod bar;
+mod list;
+#[cfg(test)]
+mod test_host;
+mod view;
+
+use eframe::egui;
 
 use synth_core::{
     ClockDivision,
@@ -10,8 +24,25 @@ use synth_core::{
     sequencer::{BankEdit, Pattern, PatternBank, PatternPosition},
 };
 
+pub use crate::sequencer::{
+    bar::{play_or_stop, sequencer_control_bar, take_play_key},
+    view::{PatternKey, PatternView, take_keys},
+};
+
 /// Layers that an instrument can have at most.
 pub const MAX_LAYERS: usize = 4;
+
+/// Draws the bar with tempo and transport, and the pattern editor below it.
+pub fn sequencer_tab(
+    ui: &mut egui::Ui,
+    view: &mut PatternView,
+    host: &mut impl SequencerHost,
+    layer: usize,
+) {
+    sequencer_control_bar(ui, view, host, layer);
+    ui.add_space(8.0);
+    view.show(ui, host, layer);
+}
 
 /// The patterns of an instrument's layers and what plays them, as the sequencer
 /// views see them. A layer is meant by its place in [`Self::layer_names`].

@@ -10,7 +10,7 @@ use synth_core::{
     sequencer::{BankEdit, Pattern, PatternBank},
 };
 use synth_desktop_core::sequencer::{
-    Destination, Notice, SequencerHost, SequencerPlaybackStatus, Tempo,
+    Destination, Notice, PatternView, SequencerHost, SequencerPlaybackStatus, Tempo, sequencer_tab,
 };
 use synth_prophet::rev2::{
     LayerId, LayerParam, LayerPlaybackStatus, ModDestination, ParamId, Program, SequencerType,
@@ -20,11 +20,7 @@ use synth_prophet::rev2::{
 
 use crate::{
     engine::SynthEngineControl,
-    ui::{
-        params::{layer_control_bar, layer_index},
-        pattern_view::PatternView,
-        sequencer_view::sequencer_control_bar,
-    },
+    ui::params::{layer_control_bar, layer_index},
 };
 
 /// In the order of [`layer_index`].
@@ -45,9 +41,7 @@ pub fn show(
     ui.add_space(8.0);
     let layer = layer_index(*edit_layer);
     let mut host = Rev2Sequencer::new(patch, engine, playback).muted(muted);
-    sequencer_control_bar(ui, view, &mut host, layer);
-    ui.add_space(8.0);
-    view.show(ui, &mut host, layer);
+    sequencer_tab(ui, view, &mut host, layer);
 }
 
 /// The patterns of the live program, and the engine and MIDI output that play
@@ -194,5 +188,102 @@ impl SequencerHost for Rev2Sequencer<'_> {
             text: "Pattern not sent to MIDI",
             explanation: format!("A Prophet Rev2 cannot play it exactly: {}", misfit.reason()),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_core::sequencer::{BankEdit, ParamSettings, PatternEdit, RowKind, RowSettings};
+    use synth_desktop_core::sequencer::{PatternKey, PatternView, SequencerHost};
+    use synth_prophet::rev2::ControlMessage;
+
+    use crate::engine::{AudioCommand, SynthEngineAudio, create_synth_engine_bridge};
+
+    use super::*;
+
+    #[test]
+    fn edits_of_the_editor_reach_the_patch_and_the_engine_on_their_layer() {
+        let (mut audio, bridge) = create_synth_engine_bridge(1);
+        let mut patch = Program::default();
+        patch.patterns.layer_b.apply(with_row(0));
+        let mut played = patch.patterns.clone();
+        let mut view = PatternView::default();
+        let mut host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
+        for key in [PatternKey::Toggle, PatternKey::Change(1), PatternKey::Mute] {
+            view.handle_key(key, &mut host, 1);
+        }
+        let row = &patch.patterns.layer_b.selected().rows[0];
+        assert!(row.note_steps()[0].on && row.settings.muted);
+        drain(&mut audio, &mut played);
+        assert_eq!(played, patch.patterns);
+    }
+
+    #[test]
+    fn a_change_of_the_patterns_reaches_the_engine_as_edits() {
+        let (mut audio, bridge) = create_synth_engine_bridge(1);
+        let mut patch = Program::default();
+        let mut played = patch.patterns.clone();
+        let mut host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
+        let before = host.bank(0).clone();
+        host.bank_mut(0).apply(with_row(0));
+        assert!(host.send_change(0, &before));
+        drain(&mut audio, &mut played);
+        assert_eq!(played, patch.patterns);
+    }
+
+    #[test]
+    fn patterns_without_a_name_have_that_of_the_sequencer_they_are_like() {
+        let (_audio, bridge) = create_synth_engine_bridge(1);
+        let mut patch = Program::default();
+        let host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
+        let mut pattern = Pattern::default();
+        assert_eq!(host.unnamed_pattern(&pattern), "Empty");
+        pattern.apply(PatternEdit::InsertRow {
+            row: 0,
+            settings: RowSettings {
+                kind: RowKind::Param(ParamSettings::default()),
+                ..RowSettings::default()
+            },
+        });
+        assert_eq!(host.unnamed_pattern(&pattern), "Gated");
+        pattern.apply(PatternEdit::InsertRow {
+            row: 1,
+            settings: RowSettings::for_note(36),
+        });
+        assert_eq!(host.unnamed_pattern(&pattern), "Polyphonic");
+    }
+
+    #[test]
+    fn a_parameter_row_moves_every_destination_and_only_pitches_count_semitones() {
+        let (_audio, bridge) = create_synth_engine_bridge(1);
+        let mut patch = Program::default();
+        let host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
+        let offered: Vec<_> = host.destinations().collect();
+        assert_eq!(offered.len(), ModDestination::ALL.len() - 1);
+        let pitches: Vec<_> = offered
+            .into_iter()
+            .filter_map(|index| host.destination(index))
+            .filter(|destination| destination.semitones.is_some())
+            .map(|destination| destination.name)
+            .collect();
+        assert_eq!(pitches, ["Osc 1 Freq", "Osc 2 Freq", "Osc All Freq"]);
+    }
+
+    fn with_row(pattern: u8) -> BankEdit {
+        let edit = PatternEdit::InsertRow {
+            row: 0,
+            settings: RowSettings::for_note(36),
+        };
+        BankEdit::Pattern { pattern, edit }
+    }
+
+    /// Applies to `played` the pattern edits that reached the engine.
+    fn drain(audio: &mut SynthEngineAudio, played: &mut synth_prophet::rev2::ProgramPatterns) {
+        audio.control.drain(|command| {
+            if let AudioCommand::Control(ControlMessage::EditPattern { target, edit }) = command {
+                let layer = LayerId::from_target(target, LayerId::A).unwrap();
+                played.layer_mut(layer).apply(edit);
+            }
+        });
     }
 }

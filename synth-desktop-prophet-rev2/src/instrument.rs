@@ -20,6 +20,7 @@ use synth_desktop_core::{
     mcp::op::McpOp,
     midi::InputChanges,
     patches::history::Source,
+    sequencer::{PatternKey, PatternView, play_or_stop, take_keys, take_play_key},
     settings::MidiState,
 };
 
@@ -42,9 +43,8 @@ use crate::{
     ui::{
         analysis::{self, AnalysisViews, DesignState},
         params::{self, ParamsState, layer_index},
-        pattern_view::{self, PatternKey, PatternView},
         sequencer::{self, Rev2Sequencer},
-        sequencer_view, settings_view,
+        settings_view,
     },
 };
 
@@ -283,11 +283,11 @@ impl Rev2 {
         }
         let on_sequencer = host.tab == Tab::Sequencer;
         if on_sequencer {
-            self.pattern_keys = pattern_view::take_keys(input);
+            self.pattern_keys = take_keys(input);
         }
         // Elsewhere only if there is something to play.
         if on_sequencer || self.deck.patch.patterns.layer(self.edit_layer).has_rows() {
-            self.play_key = sequencer_view::take_play_key(input);
+            self.play_key = take_play_key(input);
         }
     }
 
@@ -357,7 +357,7 @@ impl Rev2 {
         if std::mem::take(&mut self.play_key) {
             let playback = self.sequencer_playback();
             let mut host = Rev2Sequencer::new(&mut self.deck.patch, &self.engine.control, playback);
-            sequencer_view::play_or_stop(&mut host, layer);
+            play_or_stop(&mut host, layer);
         }
     }
 

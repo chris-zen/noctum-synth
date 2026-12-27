@@ -1,11 +1,11 @@
-//! The bar with tempo and transport.
+//! The bar with tempo and transport, above the pattern editor and wherever else
+//! an instrument wants it, and the space bar that plays and stops.
 
 use eframe::egui;
 
 use synth_core::ClockDivision;
-use synth_desktop_core::sequencer::{SequencerHost, Tempo};
 
-use crate::ui::pattern_view::PatternView;
+use crate::sequencer::{PatternView, SequencerHost, Tempo};
 
 const TRANSPORT_BUTTON_WIDTH: f32 = 72.0;
 const SECTION_LABEL_WIDTH: f32 = 72.0;
@@ -131,6 +131,8 @@ fn section_label(ui: &mut egui::Ui, label: &str, height: f32) {
 
 #[cfg(test)]
 mod tests {
+    use crate::sequencer::test_host::FakeHost;
+
     use super::*;
 
     #[test]
@@ -157,5 +159,24 @@ mod tests {
         input.events = vec![space(true)];
         assert!(!take_play_key(&mut input));
         assert!(input.events.is_empty());
+    }
+
+    #[test]
+    fn an_instrument_without_an_arpeggiator_has_no_division_in_the_bar() {
+        let ctx = egui::Context::default();
+        let mut view = PatternView::default();
+        let mut host = FakeHost::default();
+        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            sequencer_control_bar(ui, &mut view, &mut host, 0);
+        });
+        let texts: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|clipped| match &clipped.shape {
+                egui::Shape::Text(text) => Some(text.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, ["Sequencer", "BPM", "120", "Play", "Record"]);
     }
 }

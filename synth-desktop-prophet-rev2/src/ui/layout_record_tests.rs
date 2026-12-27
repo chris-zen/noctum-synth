@@ -27,6 +27,7 @@ use synth_desktop_core::{
     layout_record::{self, Screen},
     library::{LibraryPath, ui::BrowserSettings},
     patches::history::Source,
+    sequencer::PatternView,
 };
 use synth_prophet::rev2::{
     EffectType, GlideMode, LayerId, LayerMode, LayerPatch, LayerPlaybackStatus, ModDestination,
@@ -43,7 +44,6 @@ use crate::{
     render_threads::RenderThreads,
     ui::{
         params::{self, ParamsState},
-        pattern_view::PatternView,
         sequencer,
         settings_view::{self, Settings},
     },

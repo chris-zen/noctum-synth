@@ -6,7 +6,8 @@ use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 use synth_core::sequencer::{
     BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternEdit, PatternName, PatternPosition,
 };
-use synth_desktop_core::{
+
+use crate::{
     icons::{ICON_WIDTH, Icon, icon_button},
     sequencer::SequencerHost,
 };
@@ -289,38 +290,23 @@ fn pattern_name<'a>(host: &impl SequencerHost, pattern: &'a Pattern) -> &'a str 
 
 #[cfg(test)]
 mod tests {
-    use synth_core::sequencer::{ParamSettings, RowKind, RowSettings};
+    use synth_core::sequencer::RowSettings;
 
-    use crate::{
-        engine::{AudioCommand, create_synth_engine_bridge},
-        ui::sequencer::Rev2Sequencer,
-    };
-    use synth_prophet::rev2::{ControlMessage, Program};
+    use crate::sequencer::test_host::FakeHost;
 
     use super::*;
 
     #[test]
-    fn patterns_without_a_name_have_that_of_the_sequencer_they_are_like() {
-        let (_audio, bridge) = create_synth_engine_bridge(1);
-        let mut patch = Program::default();
-        let host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
-        let pattern_name = |pattern: &Pattern| pattern_name(&host, pattern).to_owned();
-        assert_eq!(pattern_name(&with_rows(0)), "Empty");
-        let mut poly = with_rows(1);
-        assert_eq!(pattern_name(&poly), "Polyphonic");
-        poly.name = PatternName::new(" Bass ");
-        assert_eq!(pattern_name(&poly), "Bass");
-        poly.name = PatternName::new("  ");
-        assert_eq!(pattern_name(&poly), "Polyphonic");
-        let mut gated = Pattern::default();
-        gated.apply(PatternEdit::InsertRow {
-            row: 0,
-            settings: RowSettings {
-                kind: RowKind::Param(ParamSettings::default()),
-                ..RowSettings::default()
-            },
-        });
-        assert_eq!(pattern_name(&gated), "Gated");
+    fn a_pattern_without_a_name_has_the_one_the_instrument_gives_it() {
+        let host = FakeHost::default();
+        let name = |pattern: &Pattern| pattern_name(&host, pattern).to_owned();
+        assert_eq!(name(&with_rows(0)), "Empty");
+        let mut pattern = with_rows(1);
+        assert_eq!(name(&pattern), "Pattern");
+        pattern.name = PatternName::new(" Bass ");
+        assert_eq!(name(&pattern), "Bass");
+        pattern.name = PatternName::new("  ");
+        assert_eq!(name(&pattern), "Pattern");
     }
 
     #[test]
@@ -340,29 +326,41 @@ mod tests {
     }
 
     #[test]
-    fn a_pasted_pattern_follows_the_selected_one_here_and_in_the_engine() {
-        let (mut audio, bridge) = create_synth_engine_bridge(1);
-        let mut patch = Program::default();
-        patch.patterns.layer_a = PatternBank::from_patterns([with_rows(1), with_rows(2)], 0);
-        let mut played = patch.patterns.layer_a.clone();
+    fn a_pasted_pattern_follows_the_selected_one_here_and_in_what_plays() {
+        let mut host = host_with_two_patterns();
         let mut copied = with_rows(3);
         copied.name = PatternName::new("Bass");
-        let mut host = Rev2Sequencer::new(&mut patch, &bridge.control, Default::default());
         let mut editor = BankEditor {
             host: &mut host,
             layer: 0,
         };
         assert!(!editor.paste(&copied));
-        let bank = &patch.patterns.layer_a;
+        let bank = &host.banks[0];
         let rows: Vec<_> = bank.patterns().iter().map(|it| it.rows.len()).collect();
         assert_eq!((rows, bank.selected_index()), (vec![1, 3, 2], 1));
         assert_eq!(bank.selected().name, copied.name);
-        audio.control.drain(|command| {
-            if let AudioCommand::Control(ControlMessage::EditPattern { edit, .. }) = command {
-                played.apply(edit);
-            }
-        });
-        assert_eq!(&played, bank);
+        assert_eq!(&host.played[0], bank);
+    }
+
+    #[test]
+    fn a_paste_too_large_for_edits_asks_for_everything_to_be_sent_again() {
+        let mut host = host_with_two_patterns();
+        host.refuses_changes = true;
+        let played = host.played[0].clone();
+        let mut editor = BankEditor {
+            host: &mut host,
+            layer: 0,
+        };
+        assert!(editor.paste(&with_rows(3)));
+        assert_eq!(host.played[0], played);
+        assert_eq!(host.banks[0].patterns().len(), 3);
+    }
+
+    fn host_with_two_patterns() -> FakeHost {
+        let mut host = FakeHost::default();
+        host.banks[0] = PatternBank::from_patterns([with_rows(1), with_rows(2)], 0);
+        host.played = host.banks.clone();
+        host
     }
 
     fn with_rows(count: u8) -> Pattern {

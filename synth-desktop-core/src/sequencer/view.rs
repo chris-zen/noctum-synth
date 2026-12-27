@@ -2,7 +2,8 @@
 //! the selected one, and the settings of the row and the step at the cursor.
 //!
 //! The mouse and the keyboard share the cursor, and every edit is a
-//! [`BankEdit`] that changes the patch here and the patterns that play.
+//! [`BankEdit`] that changes the host's patterns and is sent on to what plays
+//! them.
 
 use std::ops::{Range, RangeInclusive};
 
@@ -18,13 +19,15 @@ use synth_core::sequencer::{
     Scale, ScaleKind, ScaleSettings, StepLength, StepOffset, Swing, Transpose,
     pattern::MAX_REPEATS, place_after_move,
 };
-use synth_desktop_core::{
+
+use crate::{
     icons::{Icon, menu_item},
     note_name::NoteNaming,
-    sequencer::{MAX_LAYERS, SequencerHost},
+    sequencer::{
+        MAX_LAYERS, SequencerHost,
+        list::{self, BankEditor, DROP_MARK},
+    },
 };
-
-use crate::ui::pattern_list::{self, BankEditor, DROP_MARK};
 
 const HEADER_WIDTH: f32 = 200.0;
 const MUTE_WIDTH: f32 = 28.0;
@@ -275,7 +278,7 @@ impl PatternView {
         host.record(layer, !recording);
     }
 
-    pub fn record_button(
+    pub(super) fn record_button(
         &mut self,
         ui: &mut egui::Ui,
         host: &mut impl SequencerHost,
@@ -448,7 +451,7 @@ impl PatternView {
                 host: &mut *host,
                 layer,
             };
-            pattern_list::show(ui, &mut patterns, &mut self.copied_pattern, position)
+            list::show(ui, &mut patterns, &mut self.copied_pattern, position)
         });
         if reload.inner {
             host.reload(layer);
@@ -2025,7 +2028,7 @@ struct ParamCell {
 
 /// A setting of a note step, for the grid to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum StepValue {
+enum StepValue {
     Velocity,
     Pitch,
     Length,
@@ -2479,14 +2482,12 @@ fn signed(value: f32) -> String {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::sequencer::{NoteValue, RateFeel};
-    use synth_desktop_core::sequencer::SequencerPlaybackStatus;
-    use synth_prophet::rev2::{ControlMessage, ModDestination, Program};
-
-    use crate::{
-        engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge},
-        ui::sequencer::Rev2Sequencer,
+    use synth_core::{
+        control::ModDestinationIndex,
+        sequencer::{NoteValue, RateFeel},
     };
+
+    use crate::sequencer::test_host::{CUTOFF, FakeHost, PAN, PITCH};
 
     use super::*;
 
@@ -2537,7 +2538,7 @@ mod tests {
         assert_eq!(view.pattern().rows[1].note_steps()[3], expected);
         view.keys(&[PatternKey::Mute]);
         assert!(view.pattern().rows[1].settings.muted);
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
@@ -2573,11 +2574,11 @@ mod tests {
         view.frame(Vec::new());
         assert_eq!(view.pattern().rows[0].note_steps()[0], note);
 
-        view.insert_param(1, ModDestination::FilterCutoff);
-        view.insert_param(2, ModDestination::Osc1Frequency);
+        view.insert_param(1, CUTOFF);
+        view.insert_param(2, PITCH);
         for row in [1, 2] {
             view.view.cursor[0] = Cursor { row, step: 0 };
-            // The values of a gated track of the Rev2.
+            // The values of a sequencer that counts them in 125ths.
             for value in 0..=125_u8 {
                 let percent = f32::from(value) * 100.0 / 125.0;
                 let step = ParamStep {
@@ -2605,12 +2606,12 @@ mod tests {
         let mut view = View::with_rows(1);
         view.edit_bank(BankEdit::Insert { pattern: 1 });
         view.keys(&[PatternKey::Pattern(1), PatternKey::Pattern(1)]);
-        assert_eq!(view.patch.patterns.layer_a.selected_index(), 1);
+        assert_eq!(view.host.banks[0].selected_index(), 1);
         // The keys now edit that one, which has no rows.
         view.keys(&[PatternKey::Toggle, PatternKey::Pattern(-1)]);
         view.keys(&[PatternKey::Toggle]);
         assert!(view.pattern().rows[0].note_steps()[0].on);
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
@@ -2677,13 +2678,13 @@ mod tests {
         assert!(step(&view, 3), "only selected");
         view.click(1, 3);
         assert!(!step(&view, 3));
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
     fn keys_edit_the_value_of_a_parameter_step() {
         let mut view = View::with_rows(1);
-        view.insert_param(1, ModDestination::FilterCutoff);
+        view.insert_param(1, CUTOFF);
         view.keys(&[
             PatternKey::Row(1),
             PatternKey::Toggle,
@@ -2719,19 +2720,19 @@ mod tests {
             view.pattern().rows[1].param_steps()[1],
             ParamStep::default()
         );
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
     fn a_pitch_changes_and_shows_in_half_semitones() {
         for amount in [100.0, 50.0, -30.0] {
             let settings = RowSettings::for_param(ParamSettings {
-                target: ParamTarget::Destination(ModDestination::Osc1Frequency.into()),
+                target: ParamTarget::Destination(PITCH),
                 amount: Percent::from_percent(amount),
                 ..ParamSettings::default()
             });
-            let mut view = View::with_rows(0);
-            let full = full_semitones(&view.host(), &settings);
+            let view = View::with_rows(0);
+            let full = full_semitones(&view.host, &settings);
             let mut step = ParamStep::default();
             let mut shown = Vec::new();
             for _ in 0..24 {
@@ -2746,7 +2747,7 @@ mod tests {
     #[test]
     fn changing_a_parameter_step_with_a_key_turns_it_on() {
         let mut view = View::with_rows(0);
-        view.insert_param(0, ModDestination::FilterCutoff);
+        view.insert_param(0, CUTOFF);
         view.keys(&[
             PatternKey::Change(1),
             PatternKey::Step(1),
@@ -2757,7 +2758,7 @@ mod tests {
         assert!(steps[0].on);
         assert_eq!(steps[0].value, Percent::from_percent(5.0));
         assert!(steps[1].glide && !steps[1].on, "turned off again");
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
@@ -2777,7 +2778,7 @@ mod tests {
                 .iter()
                 .all(|step| step.on && step.value == Percent::ZERO)
         );
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
@@ -2815,13 +2816,13 @@ mod tests {
         ];
         view.drag(&path, Modifiers::NONE);
         assert_eq!(notes(&view), [37, 36, 38, 39]);
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
     fn a_fast_stroke_draws_every_step_between() {
         let mut view = View::with_rows(1);
-        view.insert_param(1, ModDestination::FilterCutoff);
+        view.insert_param(1, CUTOFF);
         view.frame(Vec::new());
         // From the lowest value of step 1 to the highest of step 11.
         let path = [view.step_pos(1, 0, 0.0), view.step_pos(1, 10, 1.0)];
@@ -2845,7 +2846,7 @@ mod tests {
         let steps = view.pattern().rows[1].param_steps();
         assert!(steps[..5].iter().all(|step| step.value == Percent::MAX));
         assert_eq!(view.pattern().rows[0].note_steps()[0], NoteStep::default());
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
@@ -2856,7 +2857,7 @@ mod tests {
             view.pattern_mut().rows[0].note_steps_mut()[step].on = true;
         }
         view.pattern_mut().rows[0].note_steps_mut()[4].length = StepLength::from_steps(3.0);
-        view.played = view.patch.patterns.layer_a.clone();
+        view.host.played[0] = view.host.banks[0].clone();
         view.frame(Vec::new());
         let path = [view.step_pos(0, 0, 1.0), view.step_pos(0, 3, 1.0)];
         view.drag(&path, Modifiers::SHIFT);
@@ -2868,7 +2869,7 @@ mod tests {
         assert_eq!(on, [1, 4]);
         assert_eq!((steps[0].velocity, steps[1].velocity), (100, 127));
         assert!((62..=66).contains(&steps[4].velocity), "{:?}", steps[4]);
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
@@ -2911,8 +2912,8 @@ mod tests {
     fn the_settings_of_every_kind_of_row_fit_a_small_window() {
         let mut view = View::with_rows(1);
         view.screen = vec2(900.0, 760.0);
-        view.insert_param(1, ModDestination::FilterCutoff);
-        view.insert_param(2, ModDestination::Osc1Frequency);
+        view.insert_param(1, CUTOFF);
+        view.insert_param(2, PITCH);
         for row in 0..3 {
             view.view.cursor[0] = Cursor { row, step: 0 };
             view.frame(Vec::new());
@@ -2924,7 +2925,7 @@ mod tests {
     #[test]
     fn a_click_finds_the_step_among_rows_of_both_heights() {
         let mut view = View::with_rows(1);
-        view.insert_param(0, ModDestination::Pan);
+        view.insert_param(0, PAN);
         view.frame(Vec::new());
         view.click(1, 3);
         assert!(view.pattern().rows[1].note_steps()[3].on);
@@ -2987,7 +2988,8 @@ mod tests {
         view.keys(&[PatternKey::Rest]);
         assert_eq!(view.view.cursor[0].step, 0, "not recording");
         view.keys(&[PatternKey::Record]);
-        view.playback.recording = true;
+        assert_eq!(view.host.recorded, [(0, true)]);
+        view.host.playback[0].recording = true;
         view.keys(&[PatternKey::Rest]);
         view.chord(&[48, 52]);
         view.keys(&[PatternKey::Tie]);
@@ -3005,7 +3007,7 @@ mod tests {
         view.view.replace = true;
         view.keys(&[PatternKey::Step(-1), PatternKey::Rest]);
         assert_eq!(on(&view, 0), [(1, 2.0)]);
-        assert_eq!(view.played(), view.patch.patterns.layer_a);
+        assert_eq!(view.played(), view.host.banks[0]);
     }
 
     #[test]
@@ -3014,7 +3016,7 @@ mod tests {
         for row in &mut view.pattern_mut().rows {
             row.settings.kind = RowKind::note(36);
         }
-        view.playback.recording = true;
+        view.host.playback[0].recording = true;
         view.chord(&[127]);
         assert!(view.view.lost_note);
         view.chord(&[36]);
@@ -3042,13 +3044,8 @@ mod tests {
     struct View {
         ctx: egui::Context,
         view: PatternView,
-        patch: Program,
-        audio: SynthEngineAudio,
-        bridge: SynthEngineBridge,
+        host: FakeHost,
         time: f64,
-        /// The patterns of the engine, from the edits it was sent.
-        played: PatternBank,
-        playback: SequencerPlaybackStatus,
         screen: egui::Vec2,
         /// How far the last frame reached to the right.
         right: f32,
@@ -3056,60 +3053,47 @@ mod tests {
 
     impl View {
         fn with_rows(count: usize) -> Self {
-            let (audio, bridge) = crate::engine::create_synth_engine_bridge(1);
-            let mut patch = Program::default();
+            let mut host = FakeHost::default();
             for row in 0..count {
-                patch
-                    .patterns
-                    .layer_a
-                    .selected_mut()
-                    .apply(PatternEdit::InsertRow {
-                        row: row as u8,
-                        settings: RowSettings::for_note(36 + row as u8),
-                    });
+                host.banks[0].selected_mut().apply(PatternEdit::InsertRow {
+                    row: row as u8,
+                    settings: RowSettings::for_note(36 + row as u8),
+                });
             }
+            host.played = host.banks.clone();
             Self {
                 ctx: egui::Context::default(),
                 view: PatternView::default(),
-                played: patch.patterns.layer_a.clone(),
-                patch,
-                audio,
-                bridge,
+                host,
                 time: 0.0,
-                playback: SequencerPlaybackStatus::default(),
                 screen: SCREEN,
                 right: 0.0,
             }
         }
 
-        /// Adds a parameter row, here and in the engine.
-        fn insert_param(&mut self, row: u8, destination: ModDestination) {
+        /// Adds a parameter row, here and in what plays.
+        fn insert_param(&mut self, row: u8, destination: ModDestinationIndex) {
             let settings = RowSettings::for_param(ParamSettings {
-                target: ParamTarget::Destination(destination.into()),
+                target: ParamTarget::Destination(destination),
                 ..ParamSettings::default()
             });
             let edit = PatternEdit::InsertRow { row, settings };
-            self.played.selected_mut().apply(edit);
+            self.host.played[0].selected_mut().apply(edit);
             self.pattern_mut().apply(edit);
         }
 
-        /// Edits the patterns, here and in the engine.
+        /// Edits the patterns, here and in what plays.
         fn edit_bank(&mut self, edit: BankEdit) {
-            self.played.apply(edit);
-            self.patch.patterns.layer_a.apply(edit);
+            self.host.played[0].apply(edit);
+            self.host.banks[0].apply(edit);
         }
 
         fn pattern(&self) -> &Pattern {
-            self.patch.patterns.layer_a.selected()
+            self.host.banks[0].selected()
         }
 
         fn pattern_mut(&mut self) -> &mut Pattern {
-            self.patch.patterns.layer_a.selected_mut()
-        }
-
-        fn host(&mut self) -> Rev2Sequencer<'_> {
-            let playback = [self.playback; 2];
-            Rev2Sequencer::new(&mut self.patch, &self.bridge.control, playback)
+            self.host.banks[0].selected_mut()
         }
 
         fn cursor(&self) -> Cursor {
@@ -3118,9 +3102,7 @@ mod tests {
 
         fn keys(&mut self, keys: &[PatternKey]) {
             for key in keys {
-                let mut host =
-                    Rev2Sequencer::new(&mut self.patch, &self.bridge.control, [self.playback; 2]);
-                self.view.handle_key(*key, &mut host, 0);
+                self.view.handle_key(*key, &mut self.host, 0);
             }
         }
 
@@ -3135,20 +3117,12 @@ mod tests {
                 .iter()
                 .map(|&note| KeyEvent::Release { note, tick: 0 });
             for key in press.chain(release) {
-                let mut host =
-                    Rev2Sequencer::new(&mut self.patch, &self.bridge.control, [self.playback; 2]);
-                self.view.record_key(&mut host, 0, key);
+                self.view.record_key(&mut self.host, 0, key);
             }
         }
 
-        fn played(&mut self) -> PatternBank {
-            let played = &mut self.played;
-            self.audio.control.drain(|command| {
-                if let AudioCommand::Control(ControlMessage::EditPattern { edit, .. }) = command {
-                    played.apply(edit);
-                }
-            });
-            played.clone()
+        fn played(&self) -> PatternBank {
+            self.host.played[0].clone()
         }
 
         /// Draws a frame and returns how many shapes it has.
@@ -3170,9 +3144,7 @@ mod tests {
                 ..Default::default()
             };
             self.ctx.run_ui(input, |ui| {
-                let mut host =
-                    Rev2Sequencer::new(&mut self.patch, &self.bridge.control, [self.playback; 2]);
-                self.view.show(ui, &mut host, 0);
+                self.view.show(ui, &mut self.host, 0);
                 self.right = self.view.right;
             })
         }

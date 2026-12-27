@@ -1,9 +1,12 @@
 use eframe::egui;
 
 use synth_core::dsp::FilterType;
-use synth_desktop_core::layout::{
-    ModulePanelPart, control_cell, equal_height_columns, equal_height_row, module_panel,
-    module_panel_with_header, module_panel_with_width,
+use synth_desktop_core::{
+    layout::{
+        ModulePanelPart, control_cell, equal_height_columns, equal_height_row, module_panel,
+        module_panel_with_header, module_panel_with_width,
+    },
+    sequencer::{PatternView, sequencer_control_bar},
 };
 use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, VoiceParam};
 
@@ -24,9 +27,7 @@ use crate::{
             patches::patch_control_bar,
             state::ParamsState,
         },
-        pattern_view::PatternView,
         sequencer::Rev2Sequencer,
-        sequencer_view::sequencer_control_bar,
         widgets::param_knob_f32,
     },
 };
