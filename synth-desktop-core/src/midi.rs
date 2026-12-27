@@ -8,6 +8,7 @@
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod offline;
+pub mod route;
 
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection, SendError};
 use parking_lot::{Mutex, MutexGuard};
