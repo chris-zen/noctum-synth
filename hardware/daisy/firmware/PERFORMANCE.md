@@ -193,3 +193,40 @@ control/render comparison; its profiling and production runs are distinguished.
 When changing timing boundaries, feature gates, reporting intervals, or benchmark
 commands, update this guide and keep the discovery links in root `AGENTS.md`, the
 firmware README, and the Daisy hardware guide intact.
+
+## Chimera firmware
+
+`make -C hardware/daisy self-test-chimera`, 2026-12-26, Daisy Seed 1.1. Whole
+block of the audio task: queue, engine with effects, copy to the codec and USB
+audio, with interrupts above it. The budget is 320,000 cycles. Each factory patch
+plays a note and then three keys with wheel, pressure and bend.
+
+| | Average | Slowest block |
+| --- | --- | --- |
+| Idle | 1.0% | 1.2% |
+| Factory patches, the lightest (Rubber Bass) | 11% | 21% |
+| Factory patches, the heaviest (Glass Steps, Bowed Glass) | 34% | 54% |
+| 20,000 MIDI messages in 369 ms | 39% | 48% |
+| 150 saves in 3.1 s under Glass Steps, the last eight with an erase of 300 ms | 36% | 66% |
+| Two program changes among 192 notes and knobs at once, after 4 s of Rubber Bass | 38% | 89% |
+| A new program every 20 ms, all ten knobs jumping every 5 ms, a note each time | 48% | 95% |
+
+No block was late. The last row is the limit to watch: 17,000 cycles are left.
+
+A block takes events for 45,000 cycles at most and one more, and a program change only as
+its first. What is left covers the dearest rendering, 8,148 cycles a sample. A
+budget from what recent blocks took, as the Rev2 firmware has it, let the bursts run
+to 113%: after a light program it does not see that this very block will be dearer.
+
+| Memory | Used |
+| --- | --- |
+| AXI SRAM, code and tables | 225 kB with the ITCM code's copy, of 512 KiB |
+| ITCM | 47 kB of 64 KiB |
+| DTCM, statics | 25 kB of 128 KiB, 12 kB of it the engine |
+| Stack, the rest of DTCM | 39 kB of 105 kB at start, 6.7 kB while playing |
+| SDRAM | 514 kB of 64 MiB for delays, about 30 kB for user patches |
+
+The stack's peak is building the engine, before audio starts.
+
+The voice's 53 kB of delay memory was also tried in DTCM. Factory patches
+changed by 3% at most either way and the slowest blocks not at all, so it stays in SDRAM.

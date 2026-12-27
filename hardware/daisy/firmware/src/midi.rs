@@ -1,7 +1,7 @@
 //! USB-MIDI transport and its application-facing event boundary.
 
 use embassy_daisy::usb::{
-    Builder, Config, EndpointError,
+    Builder, Config, EndpointError, Suspension,
     midi::{Decoder, MessageHandler, MidiClass, MidiEventHandler, MidiEventPacket},
 };
 use embassy_executor::{InterruptExecutor, SendSpawner};
@@ -43,6 +43,21 @@ const EVENT_ROOM: usize = 2;
 const ROOM_WAIT_LIMIT_MS: u64 = 5_000;
 
 static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+
+/// What tells the computer one instrument from another. Constants, so that they
+/// take no room in the task.
+pub(crate) trait UsbIdentity {
+    const PRODUCT_ID: u16;
+    /// At most 63 characters, or [`CONTROL_BUFFER_SIZE`] is too small.
+    const PRODUCT: &'static str;
+}
+
+struct Rev2Identity;
+
+impl UsbIdentity for Rev2Identity {
+    const PRODUCT_ID: u16 = DEVELOPMENT_PID;
+    const PRODUCT: &'static str = PRODUCT;
+}
 
 pub fn spawn(
     resources: embassy_daisy::usb::UsbResources,
@@ -91,20 +106,20 @@ async fn run_task(
         initial_bank,
         ui,
     );
-    let room = || {
+    let room = |_: &MidiEventPacket| {
         performance.free() >= EVENT_ROOM
             && controls.free() >= EVENT_ROOM
             && storage.free_capacity() >= 1
             && programs.free_capacity() >= 1
     };
-    run(resources, handler, room, audio_buffer, ui).await
+    run::<Rev2Identity, _>(resources, handler, room, audio_buffer, ui).await
 }
 
 /// Holds the USB OUT endpoint (the host sees NAKs) until every queue has room.
 ///
 /// Returns `false` when the guard expired: the consumer is considered stalled
 /// and later events are decoded without waiting until room appears again.
-async fn wait_for_room(room: &impl Fn() -> bool) -> bool {
+pub(crate) async fn wait_for_room(room: &impl Fn() -> bool) -> bool {
     use embassy_futures::select::{Either, select};
     use embassy_time::{Duration, Instant, Timer};
 
@@ -119,26 +134,32 @@ async fn wait_for_room(room: &impl Fn() -> bool) -> bool {
     true
 }
 
-async fn run<H>(
+/// The USB device: MIDI in, each event passed to `handler` once there is `room`
+/// for it, and the audio of `audio_buffer`.
+pub(crate) async fn run<I, H>(
     resources: embassy_daisy::usb::UsbResources,
     handler: H,
-    room: impl Fn() -> bool,
+    room: impl Fn(&MidiEventPacket) -> bool,
     audio_buffer: &'static crate::usb_audio::UsbAudioBuffer,
     ui: &'static UiStatus,
 ) -> !
 where
+    I: UsbIdentity,
     H: MessageHandler,
 {
     use embassy_daisy::usb::audio::{
         AudioConfig, Channel, HostBinding, InputTerminalType, Microphone, SampleWidth,
         State as AudioState,
     };
-    use embassy_futures::join::join3;
+    use embassy_futures::{
+        join::join3,
+        select::{Either, select},
+    };
 
     let mut endpoint_out_buffer = [0u8; 256];
     let driver = resources.driver(&mut endpoint_out_buffer);
 
-    let mut config = Config::new(DEVELOPMENT_VID, DEVELOPMENT_PID);
+    let mut config = Config::new(DEVELOPMENT_VID, I::PRODUCT_ID);
     // Embassy enables interface association descriptors by default. The USB-IF
     // IAD convention requires this class triplet on the device descriptor;
     // MidiClass supplies the Audio/MIDI class values on its own interfaces.
@@ -149,7 +170,7 @@ where
     config.device_sub_class = 0x02;
     config.device_protocol = 0x01;
     config.manufacturer = Some(MANUFACTURER);
-    config.product = Some(PRODUCT);
+    config.product = Some(I::PRODUCT);
     config.serial_number = None;
     config.device_release = if cfg!(feature = "usb-audio-raw-test") {
         0x00f0
@@ -165,6 +186,9 @@ where
     // String descriptors are UTF-16LE with a two-byte header. Keep enough
     // room for the complete product string, not only an EP0 packet.
     let mut control_buffer = [0u8; CONTROL_BUFFER_SIZE];
+
+    let suspension = Suspension::new();
+    let mut suspension_handler = &suspension;
 
     // Class state must outlive the builder because the builder stores its
     // control handler until `build` transfers that handler into the device.
@@ -191,6 +215,7 @@ where
         &mut msos_descriptor,
         &mut control_buffer,
     );
+    builder.handler(&mut suspension_handler);
     let mut class = MidiClass::new(&mut builder, 1, 1, 64);
     let mut audio_stream = match audio_config {
         Ok(config) => Some(Microphone::new(&mut builder, &mut audio_state, config)),
@@ -211,23 +236,35 @@ where
         loop {
             class.wait_connection().await;
             decoder.reset();
+            suspension.forget();
             ui.set_midi_connected(true);
             crate::diagnostics::emit(crate::diagnostics::Event::UsbMidiConnected);
 
             loop {
-                match class.read_packet(&mut packet).await {
+                // What has arrived comes first: it was sent before the bus fell
+                // silent.
+                let read = select(class.read_packet(&mut packet), suspension.wait());
+                let received = match read.await {
+                    Either::First(received) => received,
+                    Either::Second(()) => {
+                        decoder.disconnected();
+                        continue;
+                    }
+                };
+                match received {
                     Ok(length) => {
                         ui.midi_activity();
                         let complete = length - length % 4;
                         for event in packet[..complete].chunks_exact(4) {
+                            let event =
+                                MidiEventPacket::new([event[0], event[1], event[2], event[3]]);
+                            let room = || room(&event);
                             if room() {
                                 consumer_stalled = false;
                             } else if !consumer_stalled && !wait_for_room(&room).await {
                                 consumer_stalled = true;
                             }
-                            decoder.handle(MidiEventPacket::new([
-                                event[0], event[1], event[2], event[3],
-                            ]));
+                            decoder.handle(event);
                         }
                         let trailing = length - complete;
                         if trailing != 0 {
@@ -239,7 +276,7 @@ where
                         }
                     }
                     Err(EndpointError::Disabled) => {
-                        decoder.reset();
+                        decoder.disconnected();
                         ui.set_midi_connected(false);
                         crate::diagnostics::emit(crate::diagnostics::Event::UsbMidiDisconnected);
                         break;

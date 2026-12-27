@@ -58,6 +58,10 @@ pub trait MessageHandler {
     fn decode_error(&mut self, cable: u8, error: DecodeError) {
         let _ = (cable, error);
     }
+
+    /// The host has gone or sleeps: the messages that would end what it started, such as
+    /// a note, will not come.
+    fn disconnected(&mut self) {}
 }
 
 /// Synchronous boundary for raw USB-MIDI event packets.
@@ -96,6 +100,12 @@ impl<H: MessageHandler, const SYSEX_CAPACITY: usize> Decoder<H, SYSEX_CAPACITY> 
     /// Discard a partially assembled SysEx message after disconnect or reset.
     pub fn reset(&mut self) {
         self.sysex_len = 0;
+    }
+
+    /// [`Self::reset`], and tells the handler that the host has gone.
+    pub fn disconnected(&mut self) {
+        self.reset();
+        self.handler.disconnected();
     }
 
     fn deliver(&mut self, cable: u8, bytes: &[u8]) {

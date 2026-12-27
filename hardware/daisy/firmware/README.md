@@ -18,6 +18,111 @@ Profiles (`micro-1`, `-3`, `-4`, `-6`): [Makefile](../Makefile). Filter defaults
 | On-target factory-bank layout + flash | [`tools-micro/`](tools-micro) |
 | Host compress and screen pictures | [`tools-host/`](tools-host) |
 | Factory bench | `bench-factory-banks` → `make bench-factory-banks-<profile>` |
+| Chimera | [`src/bin/chimera-micro.rs`](src/bin/chimera-micro.rs), [`src/chimera/`](src/chimera) → `make chimera` |
+
+## Chimera
+
+`chimera-micro` is a firmware of its own for
+[Chimera](../../../synth-chimera): mono, at 48 kHz, from USB MIDI to the codec
+and USB audio. It has no screen and no encoders yet. From
+`hardware/daisy/`:
+
+| Command | Does |
+| --- | --- |
+| `make chimera` | Builds it, loads it with a debug probe and runs it |
+| `make chimera CHIMERA_STORAGE=write` | The same, and it may store user patches in the flash |
+| `make build-chimera`, `make check-chimera` | Builds, or only compiles |
+| `make layout-chimera` | What its code in fast memory calls outside it |
+| `make self-test-chimera` | Runs it on the board and lets it check itself |
+| `make test-chimera` | The tests of `src/chimera` that run on the computer |
+
+**It leaves the installed firmware alone.** The probe loads it into RAM, so the
+Rev2 firmware and its programs stay, and are back after the next power-up. It
+only reads the QSPI flash, unless built with `CHIMERA_STORAGE=write`. The build fails
+if anything would be loaded elsewhere, or if code that writes to the flash is linked
+without that (`check-layout --standalone`). There is no image for the bootloader.
+
+**MIDI.** The computer sees `Chimera (development)`, `0xC0DE:0xCAFF`. It listens
+to all channels and reads messages [as the desktop
+app](../../../synth-desktop-chimera/README.md#midi) with its default
+controllers. Program Change picks a program of the bank: 0 is the factory, with
+programs 0 to 21, and 1 the user's, with 128 slots. Bank Select is controller 0 or 32.
+The SysEx message `F0 7D 43 48 01 slot F7` stores the sound in a user slot, under
+the name of the program it was made from. MIDI clock is followed
+from its first tick until half a second passes without one. When the USB bus falls
+silent, since the cable is out or the computer sleeps, all notes are released.
+
+**From MIDI to audio** there is one queue, in order. Positions of a wheel or a knob
+that follow each other are merged. A block takes only as many events as leave time for
+the dearest rendering there is, and a program change starts a block. While the queue
+is nearly full the USB reader waits, and the computer with it. If audio stands still for 5 s, messages are lost, and
+then all notes are released at that place, so none hangs.
+
+**User patches** ([`src/chimera/storage/`](src/chimera/storage)) are in `0x540000`
+to `0x5D0000` of the QSPI flash, apart from everything the Rev2 firmware and its
+tools use; [`src/flash.rs`](src/flash.rs) has the map, and the build fails if two parts
+overlap. At start they are all read into RAM, so a program change does not wait for
+the flash and keeps its place between the notes.
+
+- Nothing is written at start. The first save or, two seconds after it, the first
+  program change makes the store. The last program comes back at the next start.
+- A patch has a sector of 4 KiB to itself, with a version, a number that counts up
+  and checksums. Its next version goes to another sector, so a power cut leaves
+  the old one or the new one.
+- A sector is erased only if it has a valid header of ours, or if the journal says
+  that we were about to rewrite it. A sector with anything else in it is passed over;
+  if that is the journal's place, saves are refused.
+- Writing is a task of the thread, below audio and USB. A save takes 5 ms into an
+  empty sector and up to 0.3 s if it has to erase. The slot plays the new sound at
+  once. Four saves can wait; only a fifth holds up the MIDI behind it. If one fails,
+  the log says so and the slot has the old patch again.
+
+The tests cut power in every operation of a save, in 30 ways each. **It has never written
+to a real flash chip.** To try that, copy the flash first, and keep the copy
+somewhere outside this folder too; the board needs a USB cable for MIDI:
+
+```sh
+make flash-dump                              # flash-dumps/flash-<CRC-32>.bin, 8 MiB
+make chimera CHIMERA_STORAGE=write
+# In another terminal, from the root of the repository:
+cargo run --release -p synth-capture --bin micro-stress -- chimera-save --program 3 --device Chimera
+```
+
+The log says `saved user patch 3`. After `make chimera` again it says `1 user
+patches`, and `micro-stress program --bank 1 --program 3` plays it.
+
+`make flash-dump` again shows whether anything else changed. It checks the copy
+against the checksum that the board computed, and never writes over an earlier one:
+a flash with other contents gets another name. To bring a copy back, all but the
+bootloader, start the bootloader's DFU mode and write it from `0x40000` on. **This has
+not been tried**:
+
+```sh
+dd if=flash-dumps/flash-<CRC-32>.bin of=target/restore.bin bs=4096 skip=64
+dfu-util -a 0 -s 0x90040000:leave -D target/restore.bin -d ,0483:df11
+```
+
+**The self-test** sends MIDI into the firmware's own decoder, with the codec
+silent: every factory patch, 20,000 messages at full speed, a new program every
+20 ms with all knobs moving, bursts with program changes after a quiet time, All
+Sound Off, MIDI clock, and 150 saves under a held
+chord. Those go to a simulated flash in SDRAM that is as slow as the chip can be; the real
+one is only read. It logs load, peak and stack, and `make` fails if a block is late, a
+note hangs, less than a quarter of the stack stays free or the real flash has
+changed. It needs no USB cable.
+
+With a USB cable,
+[`micro-stress`](../../../synth-capture/src/bin/micro-stress.rs) plays it from the
+computer and records its USB audio:
+
+```sh
+make chimera CHIMERA_FEATURES=fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,chimera,chimera-silent-codec,diagnostics
+cargo run --release -p synth-capture --bin micro-stress -- release-flood --device Chimera
+```
+
+`chimera-silent-codec` keeps the speakers quiet; `diagnostics` logs load and stack
+every 10 s. Measured on 2026-12-26: see
+[the performance guide](PERFORMANCE.md#chimera-firmware).
 
 ## Front panel
 

@@ -3,35 +3,10 @@
 pub use synth_prophet::rev2::midi::BANK_COUNT;
 use synth_prophet::rev2::{PATCH_RECORD_SIZE, PatchRecord, PatchRecordError, StoredProgram};
 
-pub trait ProgramFlash {
-    type Error;
-
-    fn read(&mut self, address: u32, output: &mut [u8]) -> Result<(), Self::Error>;
-    fn erase_sector(&mut self, address: u32) -> Result<(), Self::Error>;
-    fn program(&mut self, address: u32, data: &[u8]) -> Result<(), Self::Error>;
-}
-
-#[cfg(target_arch = "arm")]
-impl ProgramFlash for embassy_daisy::qspi::QspiFlash {
-    type Error = embassy_daisy::qspi::FlashError;
-
-    fn read(&mut self, address: u32, output: &mut [u8]) -> Result<(), Self::Error> {
-        embassy_daisy::qspi::QspiFlash::read(self, address, output)
-    }
-
-    fn erase_sector(&mut self, address: u32) -> Result<(), Self::Error> {
-        embassy_daisy::qspi::QspiFlash::erase_sector(self, address)
-    }
-
-    fn program(&mut self, address: u32, data: &[u8]) -> Result<(), Self::Error> {
-        embassy_daisy::qspi::QspiFlash::program(self, address, data)
-    }
-}
+use crate::flash::{PAGE_SIZE, ProgramFlash, SECTOR_SIZE};
 
 pub const PROGRAMS_PER_BANK: u8 = 128;
 pub const SLOT_COUNT: usize = BANK_COUNT as usize * PROGRAMS_PER_BANK as usize;
-pub const SECTOR_SIZE: usize = 4096;
-pub const PAGE_SIZE: usize = 256;
 pub const PATCH_BLOCK_COUNT: usize = SLOT_COUNT + 1;
 pub const CATALOG_A_ADDRESS: u32 = 0x000c_0000;
 pub const CATALOG_B_ADDRESS: u32 = CATALOG_A_ADDRESS + SECTOR_SIZE as u32;
@@ -39,15 +14,6 @@ pub const PROGRAMS_ADDRESS: u32 = CATALOG_B_ADDRESS + SECTOR_SIZE as u32;
 pub const SLOT_STRIDE: usize = SECTOR_SIZE;
 pub const STORAGE_END: u32 = PROGRAMS_ADDRESS + (PATCH_BLOCK_COUNT * SECTOR_SIZE) as u32;
 
-/// Where a bootloader install keeps the code that runs from D2 SRAM, between
-/// the program storage and the factory bank.
-pub const D2_IMAGE_ADDRESS: u32 = 0x0050_0000;
-const D2_IMAGE_CAPACITY: u32 = 256 * 1024;
-
-const QSPI_SIZE_BYTES: u32 = 8 * 1024 * 1024;
-const FACTORY_BANK_SIZE: u32 = 512 * 2346;
-const FACTORY_BANK_SECTORS: u32 = FACTORY_BANK_SIZE.div_ceil(SECTOR_SIZE as u32);
-const FACTORY_BANK_ADDRESS: u32 = QSPI_SIZE_BYTES - FACTORY_BANK_SECTORS * SECTOR_SIZE as u32;
 const INVALID_BLOCK: u16 = u16::MAX;
 
 const _: () = {
@@ -56,18 +22,6 @@ const _: () = {
     assert!(PROGRAMS_ADDRESS % SECTOR_SIZE as u32 == 0);
     assert!(PATCH_RECORD_SIZE + BLOCK_HEADER_LEN <= SECTOR_SIZE);
     assert!(PATCH_BLOCK_COUNT < INVALID_BLOCK as usize);
-    assert!(STORAGE_END <= D2_IMAGE_ADDRESS);
-    assert!(D2_IMAGE_ADDRESS + D2_IMAGE_CAPACITY <= FACTORY_BANK_ADDRESS);
-    assert!(STORAGE_END <= FACTORY_BANK_ADDRESS);
-    assert!(STORAGE_END <= QSPI_SIZE_BYTES);
-};
-
-#[cfg(target_arch = "arm")]
-const _: () = {
-    assert!(CATALOG_A_ADDRESS == embassy_daisy::qspi::APPLICATION_RESERVED_END);
-    assert!(SECTOR_SIZE as u32 == embassy_daisy::qspi::SECTOR_SIZE);
-    assert!(PAGE_SIZE == embassy_daisy::qspi::PAGE_SIZE);
-    assert!(QSPI_SIZE_BYTES == embassy_daisy::qspi::SIZE_BYTES);
 };
 
 const BLOCK_MAGIC: [u8; 4] = *b"NMBK";

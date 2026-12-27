@@ -16,6 +16,11 @@ path = "src/bin/factory-banks-compress.rs"
 name = "seal-image"
 path = "src/bin/seal-image.rs"
 
+# Checks and keeps a copy of the QSPI flash (`make flash-dump`).
+[[bin]]
+name = "keep-flash-dump"
+path = "src/bin/keep-flash-dump.rs"
+
 [dependencies]
 tools-micro = { path = "../tools-micro" }
 flate2 = "1"

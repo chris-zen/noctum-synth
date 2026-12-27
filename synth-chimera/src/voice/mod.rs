@@ -114,7 +114,7 @@ impl Voice {
     }
 
     /// Delay memory that [`Self::render`] needs, in samples.
-    pub(crate) fn memory_len(sample_rate: f32) -> usize {
+    pub(crate) const fn memory_len(sample_rate: f32) -> usize {
         BodySection::memory_len(sample_rate)
     }
 

@@ -178,7 +178,7 @@ impl EngineControl {
     /// Queues a message. A full queue drops a parameter change, but notes and
     /// the pedal wait for room, so that no note hangs, and so do the wheels and
     /// the aftertouch, which must come back to rest.
-    fn send(&self, message: ControlMessage) {
+    pub(crate) fn send(&self, message: ControlMessage) {
         let reliable = !matches!(
             message,
             ControlMessage::SetParam { .. } | ControlMessage::SetGlobalParam { .. }

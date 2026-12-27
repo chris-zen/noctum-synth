@@ -25,13 +25,22 @@ FEATURES_micro-4 = fast-math,wide-2,voice-block-2,voice-packs-2,layers-2,downsam
 # 6 voices, DSP at 24 kHz, two layers of 3 voices.
 FEATURES_micro-6 = fast-math,wide-3,voice-block-3,voice-packs-2,layers-2,downsampling,filter-ota-lite,engine-analog-fast,reverb-fdn4,screen
 
+# Chimera (firmware/src/chimera), an instrument of its own with its own binary.
+# Its name keeps it out of the profiles, which are Rev2 firmware.
+CHIMERA_FEATURES ?= fast-math,wide-1,voice-block-1,voice-packs-1,filter-ota-lite,engine-analog-rev2,reverb-fdn8,chimera
+
+# `make chimera CHIMERA_STORAGE=write` builds it so that it stores user patches in
+# the QSPI flash, in a region of its own. Otherwise it only reads them.
+CHIMERA_STORAGE ?= read
+
 # Every FEATURES_* variable, including one given on the command line.
 PROFILES := $(sort $(patsubst FEATURES_%,%,$(filter FEATURES_%,$(.VARIABLES))))
 
 # ── Targets ─────────────────────────────────────────
 # Do not list pattern-stem targets (build-micro-4, …) in .PHONY: Make 4.4+
 # treats those as empty explicit rules and skips the pattern recipes.
-.PHONY: help factory-banks-flash clean
+.PHONY: help factory-banks-flash flash-dump clean
+.PHONY: chimera build-chimera check-chimera run-chimera layout-chimera self-test-chimera test-chimera
 
 help:
 	@echo "Profiles: $(PROFILES)"
@@ -44,6 +53,13 @@ help:
 	@echo "  make bench-dsp-profile-<profile>    the same, timing each DSP stage"
 	@echo "  make bench-chimera-<profile>        time the Chimera engine"
 	@echo "  make bench-factory-banks-<profile>  time the factory programs"
+	@echo "  make flash-dump                     copy the QSPI flash to a new file in flash-dumps/"
+	@echo "Chimera, which runs from RAM and only reads the flash:"
+	@echo "  make chimera                        build, load with a probe and run"
+	@echo "  make chimera CHIMERA_STORAGE=write  the same, and it may store patches in flash"
+	@echo "  make build-chimera, check-chimera, layout-chimera"
+	@echo "  make self-test-chimera              run on the board and check itself, silently"
+	@echo "  make test-chimera                   tests on the computer"
 
 OBJCOPY ?= arm-none-eabi-objcopy
 FIRMWARE_ELF = target/$(TARGET)/release/noctum-micro
@@ -130,6 +146,50 @@ endef
 
 $(foreach p,$(PROFILES),$(eval $(call profile_rules,$(p))))
 
+# ── Chimera ─────────────────────────────────────────
+# There is no image target: the bootloader's place in QSPI flash is the Rev2
+# firmware's. Every run goes through the layout check, which fails if anything
+# would be loaded outside RAM, or if anything that writes to the flash is linked
+# without CHIMERA_STORAGE=write.
+ifeq ($(CHIMERA_STORAGE),write)
+CHIMERA_ALL_FEATURES = $(CHIMERA_FEATURES),chimera-storage-write
+CHIMERA_WRITES = --writes-flash
+else ifeq ($(CHIMERA_STORAGE),read)
+CHIMERA_ALL_FEATURES = $(CHIMERA_FEATURES)
+else
+$(error CHIMERA_STORAGE is read or write)
+endif
+CHIMERA_ELF = target/$(TARGET)/release/chimera-micro
+CHIMERA_CARGO = --release -p noctum-micro --bin chimera-micro \
+	--no-default-features --target $(TARGET)
+CHIMERA_LAYOUT = cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
+	--bin check-layout -- $(CHIMERA_ELF) firmware/memory-bootloader-sram.x --standalone
+
+chimera: run-chimera
+
+build-chimera:
+	$(FIRMWARE_CARGO) build $(CHIMERA_CARGO) --features "$(CHIMERA_ALL_FEATURES)"
+	$(CHIMERA_LAYOUT) $(CHIMERA_WRITES)
+
+check-chimera:
+	$(FIRMWARE_CARGO) check $(CHIMERA_CARGO) --features "$(CHIMERA_ALL_FEATURES)"
+
+run-chimera: build-chimera
+	$(FIRMWARE_CARGO) run $(CHIMERA_CARGO) --features "$(CHIMERA_ALL_FEATURES)"
+
+layout-chimera: build-chimera
+	$(CHIMERA_LAYOUT) $(CHIMERA_WRITES) --calls
+
+# Never writes to the flash, whatever CHIMERA_STORAGE is.
+self-test-chimera:
+	$(FIRMWARE_CARGO) build $(CHIMERA_CARGO) --features "$(CHIMERA_FEATURES),chimera-self-test"
+	$(CHIMERA_LAYOUT)
+	$(FIRMWARE_CARGO) run $(CHIMERA_CARGO) --features "$(CHIMERA_FEATURES),chimera-self-test"
+
+test-chimera:
+	cargo test -p noctum-micro --lib --target $(HOST_TARGET) \
+		--no-default-features --features "$(CHIMERA_FEATURES)" chimera
+
 $(FACTORY_ZLIB): $(FACTORY_SYX)
 	mkdir -p $(dir $@)
 	cargo run --release -p tools-host --target $(HOST_TARGET) \
@@ -139,6 +199,17 @@ factory-banks-flash: $(FACTORY_ZLIB)
 	cargo run --release -p tools-micro \
 		--features flash \
 		--bin factory-banks-flash
+
+# All 8 MiB of the QSPI flash as a file, by way of the SDRAM. It only reads. The
+# word behind them is their checksum. The file is named after that, so that no copy
+# takes the place of an earlier one, and is outside what `cargo clean` deletes.
+FLASH_DUMPS ?= flash-dumps
+
+flash-dump:
+	cargo run --release -p tools-micro --bin flash-dump
+	probe-rs read --chip STM32H750IB --format binary --output target/flash-dump.raw b32 0xC0000000 2097153
+	cargo run --quiet --release -p tools-host --target $(HOST_TARGET) \
+		--bin keep-flash-dump -- target/flash-dump.raw $(FLASH_DUMPS)
 
 clean:
 	rm -f $(FACTORY_ZLIB)

@@ -35,8 +35,10 @@ mod engine;
 mod factory;
 mod global_param;
 mod macros;
+pub mod midi;
 mod param;
 mod patch;
+mod record;
 mod voice;
 
 pub use engine::{CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, delay_memory_len};
@@ -54,4 +56,7 @@ pub use patch::{
 };
 #[cfg(feature = "serde")]
 pub use patch::{PATCH_SCHEMA_VERSION, PatchFile};
+pub use record::{
+    NamedPatch, PATCH_NAME_CAPACITY, PatchName, RECORD_LEN, RECORD_VERSION, RecordError,
+};
 pub use synth_core::{arp::ArpMode, dsp::lfo::LfoWaveform, tempo::ClockDivision};

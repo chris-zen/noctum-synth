@@ -5,10 +5,13 @@ extern crate std;
 
 #[cfg(target_arch = "arm")]
 pub mod audio;
+#[cfg(feature = "chimera")]
+pub mod chimera;
 pub mod control_budget;
 pub mod control_queue;
 #[cfg(target_arch = "arm")]
 pub mod diagnostics;
+pub mod flash;
 #[cfg(target_arch = "arm")]
 pub mod indicator;
 #[cfg(target_arch = "arm")]

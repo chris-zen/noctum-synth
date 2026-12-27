@@ -1,0 +1,151 @@
+//! Renders Chimera on an interrupt executor above everything but the DMA and
+//! USB interrupts, one block of the codec at a time.
+
+use core::mem::MaybeUninit;
+
+use cortex_m::peripheral::DWT;
+use embassy_daisy::audio::{Audio, AudioResources, BLOCK_LENGTH, Block, Error as AudioError};
+use embassy_executor::{InterruptExecutor, SpawnError};
+use embassy_futures::yield_now;
+use embassy_stm32::interrupt;
+use embassy_time::Timer;
+
+use synth_chimera::{SynthEngine, delay_memory_len};
+
+use crate::{
+    audio::{BLOCK_CYCLE_BUDGET, QUEUE_SPACE, SAMPLE_RATE_HZ, copy_output, fade_stereo_to_silence},
+    chimera::{
+        meter::{BlockReport, Meter},
+        player::{BLOCK_SAMPLES, Player},
+        program::{Program, Programs},
+        queue::EventQueue,
+    },
+    fatal, indicator,
+    usb_audio::UsbAudioBuffer,
+};
+
+/// Samples of SDRAM that [`init_player`] takes. All of it goes there: the data
+/// cache makes up for that, and having the voice's tenth in DTCM gains nothing.
+pub const DELAY_SAMPLES: usize = delay_memory_len(SAMPLE_RATE_HZ);
+
+/// What rendering takes at its most: 8,148 cycles a sample in `bench-chimera`,
+/// while both engines and all knobs change, and the copies to codec and USB.
+const WORST_RENDER_CYCLES: u32 = 275_000;
+/// What the events of a block may take before the last of them. Fixed, and not
+/// what recent blocks have left: a program or a note among the events can make
+/// this very block's rendering several times dearer than theirs was.
+const EVENT_CYCLES: u32 = BLOCK_CYCLE_BUDGET - WORST_RENDER_CYCLES;
+
+static EXECUTOR: InterruptExecutor = InterruptExecutor::new();
+
+pub type HardwarePlayer = Player<'static, &'static mut [f32]>;
+
+/// What the audio task shares with the others.
+#[derive(Clone, Copy)]
+pub struct Links {
+    pub events: &'static EventQueue,
+    pub usb_audio: &'static UsbAudioBuffer,
+    pub meter: &'static Meter,
+    pub indicator: indicator::Sender<'static>,
+}
+
+/// Builds the player in `slot`. That takes several times its size of stack, so
+/// call it early.
+#[inline(never)]
+pub fn init_player(
+    slot: &'static mut MaybeUninit<HardwarePlayer>,
+    delay_memory: &'static mut [f32],
+    programs: &'static Programs<'static>,
+    program: Program,
+) -> &'static mut HardwarePlayer {
+    match SynthEngine::new(SAMPLE_RATE_HZ, delay_memory) {
+        Ok(engine) => slot.write(Player::new(engine, programs, program)),
+        Err(_) => fatal("Chimera's delay memory is too short"),
+    }
+}
+
+pub fn spawn(
+    resources: AudioResources,
+    player: &'static mut HardwarePlayer,
+    links: Links,
+) -> Result<(), SpawnError> {
+    EXECUTOR
+        .start(interrupt::I2C3_EV)
+        .spawn(run_task(resources, player, links)?);
+    Ok(())
+}
+
+#[embassy_executor::task]
+async fn run_task(
+    resources: AudioResources,
+    player: &'static mut HardwarePlayer,
+    links: Links,
+) -> ! {
+    const { assert!(BLOCK_SAMPLES == 2 * BLOCK_LENGTH) };
+
+    let mut audio = match Audio::output(resources) {
+        Ok(audio) => audio,
+        Err(error) => unavailable(error).await,
+    };
+    yield_now().await;
+
+    let mut output: Block = [(0.0, 0.0); BLOCK_LENGTH];
+    let mut samples = [0.0; BLOCK_SAMPLES];
+    if let Err(error) = audio.start(&output).await {
+        unavailable(error).await;
+    }
+
+    loop {
+        if let Err(error) = audio.transfer(&output).await {
+            links.meter.xrun();
+            links.indicator.notify_xrun();
+            fade_stereo_to_silence(&mut output);
+            // The first two have set themselves right again.
+            if !matches!(
+                error,
+                AudioError::SaiReceive(_) | AudioError::SaiTransmit(_)
+            ) {
+                Timer::after_millis(1).await;
+            }
+            continue;
+        }
+
+        let started = DWT::cycle_count();
+        let events = player.take_events(links.events, || {
+            DWT::cycle_count().wrapping_sub(started) < EVENT_CYCLES
+        });
+        if events > 0 {
+            QUEUE_SPACE.signal(());
+        }
+        player.render(&mut samples);
+        copy_output(&samples, &mut output);
+        links.usb_audio.push_block(&output);
+        if cfg!(feature = "chimera-silent-codec") {
+            output.fill((0.0, 0.0));
+        }
+        let finished = DWT::cycle_count();
+        links.meter.block(&BlockReport {
+            cycles: finished.wrapping_sub(started),
+            budget: BLOCK_CYCLE_BUDGET,
+            events,
+            samples: &samples,
+            is_sounding: player.engine().is_sounding(),
+            tempo_bpm: player.engine().tempo_bpm(),
+        });
+    }
+}
+
+async fn unavailable(error: AudioError) -> ! {
+    defmt::error!("no audio: {=str}", error.category());
+    loop {
+        Timer::after_secs(3_600).await;
+    }
+}
+
+// I2C3 is not used by the Daisy BSP; its event vector runs this executor. The
+// Rev2 firmware's are I2C4's.
+#[allow(non_snake_case)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn I2C3_EV() {
+    unsafe { EXECUTOR.on_interrupt() }
+}

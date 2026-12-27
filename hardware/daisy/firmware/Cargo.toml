@@ -59,8 +59,19 @@ test-pattern = []
 usb-audio-test-tone = []
 usb-audio-raw-test = []
 bench-factory-banks = ["dep:tools-micro"]
-# Times the Chimera engine, which the firmware does not play yet.
+# Times the Chimera engine.
 bench-chimera = ["dep:synth-chimera"]
+# The Chimera firmware (src/bin/chimera-micro.rs and src/chimera). The Rev2
+# firmware neither needs it nor changes with it.
+chimera = ["dep:synth-chimera"]
+# Gives the codec silence, and USB audio and the meter what the engine plays: for
+# tests that nobody should have to hear.
+chimera-silent-codec = ["chimera"]
+# Lets the Chimera firmware write user patches to the QSPI flash, in a region of
+# its own. Without it the flash is only read.
+chimera-storage-write = ["chimera"]
+# Makes the Chimera firmware play and check itself. It writes to a flash in SDRAM.
+chimera-self-test = ["chimera-silent-codec"]
 
 [dependencies]
 embassy-sync.workspace = true
@@ -76,6 +87,8 @@ tools-micro = { path = "tools-micro", optional = true }
 
 [dev-dependencies]
 critical-section = { version = "1.2", features = ["std"] }
+# Where the factory bank is.
+tools-micro = { path = "tools-micro" }
 
 [target.'cfg(target_arch = "arm")'.dependencies]
 cortex-m.workspace = true
@@ -110,6 +123,13 @@ bench = false
 [[bin]]
 name = "bench-dsp"
 path = "src/bin/bench-dsp.rs"
+test = false
+bench = false
+
+[[bin]]
+name = "chimera-micro"
+path = "src/bin/chimera-micro.rs"
+required-features = ["chimera"]
 test = false
 bench = false
 

@@ -6,7 +6,11 @@ use core::ptr::{addr_of, addr_of_mut, read_volatile};
 use cortex_m::peripheral::SCB;
 use embassy_daisy::qspi::QspiFlash;
 
-use crate::{program::store::D2_IMAGE_ADDRESS, start_up::D2_SEAL};
+use crate::{
+    // Not a CRC from the code that gets loaded here.
+    flash::{D2_IMAGE_ADDRESS, crc32},
+    start_up::D2_SEAL,
+};
 
 unsafe extern "C" {
     static mut __sd2: u32;
@@ -50,13 +54,4 @@ pub fn load_d2(qspi: &mut QspiFlash, scb: &mut SCB) -> Result<(), &'static str> 
         return Err("the D2 code is missing");
     }
     Ok(())
-}
-
-/// The CRC-32 of zlib, here because the other one is part of what gets loaded.
-fn crc32(bytes: &[u8]) -> u32 {
-    !bytes.iter().fold(!0, |crc, &byte| {
-        (0..8).fold(crc ^ u32::from(byte), |crc, _| {
-            (crc >> 1) ^ (0xEDB8_8320 & 0u32.wrapping_sub(crc & 1))
-        })
-    })
 }

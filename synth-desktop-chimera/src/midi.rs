@@ -5,37 +5,14 @@ use std::{collections::BTreeMap, sync::Arc};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use synth_chimera::ParamId;
-use synth_core::midi::clock::MidiRealtimeEvent;
+use synth_chimera::{
+    GlobalParam, ParamId,
+    midi::{FIRST_KNOB, KNOBS, decode, is_reserved, realtime},
+};
+use synth_core::ControlMessage;
 use synth_desktop_core::midi::InputContext;
 
 use crate::engine::EngineControl;
-
-const MOD_WHEEL: u8 = 1;
-const SUSTAIN_PEDAL: u8 = 64;
-const LEGATO_PEDAL: u8 = 68;
-const VOLUME: u8 = 7;
-const ALL_SOUND_OFF: u8 = 120;
-const RESET_CONTROLLERS: u8 = 121;
-const ALL_NOTES_OFF: u8 = 123;
-/// Controller of the first knob in the default map, the one many small
-/// controllers give their first knob.
-const FIRST_KNOB: u8 = 70;
-
-/// The parameters that a controller can turn: the knobs, in the order of the
-/// panel.
-pub const KNOBS: [ParamId; 10] = [
-    ParamId::ExciterColour,
-    ParamId::ExciterShape,
-    ParamId::ExciterContour,
-    ParamId::ExciterLevel,
-    ParamId::BodyStructure,
-    ParamId::BodyBrightness,
-    ParamId::BodyDamping,
-    ParamId::BodyLevel,
-    ParamId::PlayGlide,
-    ParamId::PlayDamper,
-];
 
 /// The controller of each knob, by the knob's parameter key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,31 +45,6 @@ impl CcMap {
     fn assign(&mut self, id: ParamId, controller: u8) {
         self.0.retain(|_, taken| *taken != controller);
         self.0.insert(id.spec().key.to_owned(), controller);
-    }
-}
-
-/// Whether `controller` has a fixed meaning and cannot be learnt.
-fn is_reserved(controller: u8) -> bool {
-    matches!(
-        controller,
-        MOD_WHEEL | VOLUME | SUSTAIN_PEDAL | LEGATO_PEDAL | ALL_SOUND_OFF..=127
-    )
-}
-
-/// The 14 bits of the pitch wheel as -1 to 1, with 0 exactly in the middle.
-fn bend_amount(position: i16) -> f32 {
-    let offset = f32::from(position - 8_192);
-    offset / if offset > 0.0 { 8_191.0 } else { 8_192.0 }
-}
-
-/// The MIDI clock or transport message that `message` is, if it is one.
-fn realtime(message: &[u8], timestamp_micros: u64) -> Option<MidiRealtimeEvent> {
-    match message {
-        [0xf8] => Some(MidiRealtimeEvent::TimingClock { timestamp_micros }),
-        [0xfa] => Some(MidiRealtimeEvent::Start),
-        [0xfb] => Some(MidiRealtimeEvent::Continue),
-        [0xfc] => Some(MidiRealtimeEvent::Stop),
-        _ => None,
     }
 }
 
@@ -171,79 +123,60 @@ impl MidiState {
         }
     }
 
-    /// The synth is mono, so polyphonic aftertouch counts as that of the
-    /// channel.
     fn handle(&self, message: &[u8]) {
-        let (status, first, second) = match *message {
-            // Channel aftertouch has one byte of data.
-            [status, pressure] if status & 0xf0 == 0xd0 => (status, pressure, 0),
-            [status, first, second] if status & 0xf0 != 0xd0 => (status, first, second),
-            _ => return,
-        };
-        if first > 127 || second > 127 {
-            return;
+        if let [status, controller, value] = *message
+            && status & 0xf0 == 0xb0
+            && value <= 127
+            && controller <= 127
+        {
+            self.assign_learnt(controller);
         }
-        match status & 0xf0 {
-            0x90 if second > 0 => self.control.note_on(first, f32::from(second) / 127.0),
-            0x80 | 0x90 => self.control.note_off(first),
-            0xa0 => self.control.pressure(f32::from(second) / 127.0),
-            0xb0 => self.controller(first, second),
-            0xd0 => self.control.pressure(f32::from(first) / 127.0),
-            0xe0 => {
-                let position = i16::from(first) | i16::from(second) << 7;
-                self.control.pitch_bend(bend_amount(position));
+        let knob = |controller| self.shared.lock().map.knob(controller);
+        decode(message, knob, |message| {
+            if let Some(update) = ui_update(&message) {
+                self.shared.lock().updates.push(update);
             }
-            _ => {}
-        }
+            self.control.send(message);
+        });
     }
 
-    fn controller(&self, controller: u8, value: u8) {
-        let amount = f32::from(value) / 127.0;
-        match controller {
-            MOD_WHEEL => self.control.mod_wheel(amount),
-            SUSTAIN_PEDAL => self.control.sustain_pedal(value >= 64),
-            LEGATO_PEDAL => {
-                let value = f32::from(u8::from(value >= 64));
-                self.shared
-                    .lock()
-                    .updates
-                    .push(UiUpdate::Param(ParamId::PlayLegato, value));
-                self.control.set_param(ParamId::PlayLegato, value);
-            }
-            ALL_SOUND_OFF => self.control.all_sound_off(),
-            ALL_NOTES_OFF => self.control.all_notes_off(),
-            RESET_CONTROLLERS => self.control.reset_controllers(),
-            VOLUME => {
-                self.control.set_master_volume(amount);
-                self.shared
-                    .lock()
-                    .updates
-                    .push(UiUpdate::MasterVolume(amount));
-            }
-            _ => {
-                let mut shared = self.shared.lock();
-                if !is_reserved(controller)
-                    && let Some(id) = shared.learning.take()
-                {
-                    shared.map.assign(id, controller);
-                    shared.updates.push(UiUpdate::Learnt);
-                }
-                let Some(id) = shared.map.knob(controller) else {
-                    return;
-                };
-                let spec = id.spec();
-                let value = spec.min + amount * (spec.max - spec.min);
-                shared.updates.push(UiUpdate::Param(id, value));
-                drop(shared);
-                self.control.set_param(id, value);
+    /// Gives `controller` to the knob that waits for one.
+    fn assign_learnt(&self, controller: u8) {
+        let mut shared = self.shared.lock();
+        if !is_reserved(controller)
+            && let Some(id) = shared.learning.take()
+        {
+            shared.map.assign(id, controller);
+            shared.updates.push(UiUpdate::Learnt);
+        }
+    }
+}
+
+/// What the UI is to show of `message`.
+fn ui_update(message: &ControlMessage) -> Option<UiUpdate> {
+    match *message {
+        ControlMessage::SetParam { param, value, .. } => {
+            ParamId::from_index(param).map(|id| UiUpdate::Param(id, value))
+        }
+        ControlMessage::SetGlobalParam { param, value } => {
+            match GlobalParam::from_index(param, value) {
+                Some(GlobalParam::MasterVolume(volume)) => Some(UiUpdate::MasterVolume(volume)),
+                _ => None,
             }
         }
+        _ => None,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use synth_core::{ControlMessage, control::LayerTarget, midi::clock::MidiClockMode};
+    use synth_chimera::midi::{
+        ALL_NOTES_OFF, ALL_SOUND_OFF, LEGATO_PEDAL, MOD_WHEEL, RESET_CONTROLLERS, SUSTAIN_PEDAL,
+    };
+    use synth_core::{
+        control::LayerTarget,
+        midi::clock::{MidiClockMode, MidiRealtimeEvent},
+    };
     use synth_desktop_core::midi::{MidiInputEntry, MidiInputFlags, SharedMidiClockMode};
 
     use super::*;

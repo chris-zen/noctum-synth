@@ -19,6 +19,12 @@ required-features = ["flash"]
 test = false
 bench = false
 
+[[bin]]
+name = "flash-dump"
+path = "src/bin/flash-dump.rs"
+test = false
+bench = false
+
 [features]
 flash = ["dep:miniz_oxide"]
 

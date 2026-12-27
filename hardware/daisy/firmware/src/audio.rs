@@ -379,7 +379,7 @@ fn emit_control_diagnostics(command: &ControlMessage) {
 #[inline(always)]
 fn emit_control_diagnostics(_command: &ControlMessage) {}
 
-fn fade_stereo_to_silence(output: &mut [(f32, f32)]) {
+pub(crate) fn fade_stereo_to_silence(output: &mut [(f32, f32)]) {
     let Some(&(left, right)) = output.last() else {
         return;
     };
@@ -408,7 +408,7 @@ fn queue_profile(snapshot: profiling::Snapshot) {
     });
 }
 
-fn copy_output(interleaved: &[f32; BLOCK_LENGTH * 2], output: &mut Block) {
+pub(crate) fn copy_output(interleaved: &[f32; BLOCK_LENGTH * 2], output: &mut Block) {
     for (frame, samples) in output.iter_mut().zip(interleaved.chunks_exact(2)) {
         *frame = (samples[0], samples[1]);
     }

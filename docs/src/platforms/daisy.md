@@ -60,6 +60,15 @@ Other things you can do with a profile:
 
 `make` on its own lists the profiles and commands.
 
+### Chimera
+
+`make chimera` builds and runs [Chimera](../instruments/chimera/overview.md)
+instead, with a debug probe. It runs from RAM and only reads the flash: the
+installed firmware and your programs are back after the next power-up. It plays
+from USB MIDI and has no screen yet. `make chimera CHIMERA_STORAGE=write` lets it
+store patches in a part of the flash that nothing else uses. More in the
+[firmware README](../../../hardware/daisy/firmware/README.md#chimera).
+
 ### Upload over USB, without a probe
 
 ```sh
@@ -291,7 +300,14 @@ free at start-up.
 | `0x040000` | The firmware image (`noctum-micro.bin`) |
 | `0x0C0000` | Your programs and their index |
 | `0x500000` | The D2 code (`noctum-micro-d2.bin`), 256 KiB |
+| `0x540000` | Chimera patches, 576 KiB |
+| `0x5D0000` | Nothing |
 | `0x6DA000` | The factory bank for benchmarks, to the end |
+
+The list that the build checks is in
+[`firmware/src/flash.rs`](../../../hardware/daisy/firmware/src/flash.rs).
+`make flash-dump` copies the whole chip to a new file in `flash-dumps/` with a debug
+probe, without writing to it.
 
 These are positions inside the flash chip. Add `0x90000000` to get the address
 `dfu-util` wants.

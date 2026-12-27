@@ -20,6 +20,13 @@ pub struct FactoryPatch {
     pub patch: Patch,
 }
 
+impl FactoryPatch {
+    /// The name without the folder.
+    pub fn name(&self) -> &'static str {
+        self.path.rsplit('/').next().unwrap_or(self.path)
+    }
+}
+
 /// Every factory patch, folder by folder.
 pub static FACTORY_PATCHES: [FactoryPatch; 22] = [
     FactoryPatch {

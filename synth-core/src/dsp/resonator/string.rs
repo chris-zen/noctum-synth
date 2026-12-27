@@ -98,7 +98,7 @@ impl WaveguideString {
 
     /// Delay memory, in samples, for notes down to `lowest_hz`. With less, low
     /// notes play sharp.
-    pub fn memory_len(sample_rate: f32, lowest_hz: f32) -> usize {
+    pub const fn memory_len(sample_rate: f32, lowest_hz: f32) -> usize {
         (sample_rate / lowest_hz) as usize + READ_MARGIN
     }
 

@@ -3,9 +3,21 @@
 //! Sends one scenario as fast as the USB link accepts it, waits for release
 //! tails, then records the device's USB audio and reports its level. A level
 //! well above the noise floor after every note was released means a stuck note.
+//! Leave four seconds between two runs: macOS keeps the capture open for a while,
+//! and a capture opened after that replays what the last one had still buffered.
 //!
 //! usage: micro-stress <scenario> [--repeat N] [--settle-ms MS] [--device SUBSTR] [--syx FILE]
-//! scenarios: release-flood, sustain-flood, bend-flood, nrpn-dump, patch-flood, silence
+//!     [--bank N] [--program N]
+//! scenarios: release-flood, sustain-flood, bend-flood, nrpn-dump, patch-flood, silence,
+//! hold, panic, clock, program, chimera-save
+//!
+//! `hold` strikes a note and leaves it down, so that the level shows whether the
+//! device is heard at all; `panic` ends it with All Sound Off. `clock` sends MIDI
+//! clock at 150 beats per minute for four seconds under a held key.
+//!
+//! `program` chooses `--program` of `--bank`. `chimera-save` asks the Chimera
+//! firmware to store its sound in the user slot `--program`: this writes to the
+//! flash if that firmware was built to.
 //!
 //! `patch-flood` holds a chord and sends 32 Program Edit Buffer dumps made from
 //! the Program Data dumps in `--syx` (RAM only: nothing is written to flash).
@@ -33,6 +45,12 @@ fn main() {
     );
     let device = option("--device").unwrap_or_else(|| DEFAULT_DEVICE.to_string());
     let syx = option("--syx");
+    let number = |name: &str| -> u8 {
+        let number = option(name).map_or(0, |value| value.parse().expect(name));
+        assert!(number < 128, "{name} is 0 to 127");
+        number
+    };
+    let (bank, program) = (number("--bank"), number("--program"));
 
     let mut midi = open_midi(&device);
     let started = Instant::now();
@@ -45,6 +63,15 @@ fn main() {
             "nrpn-dump" => nrpn_dump(&mut midi),
             "patch-flood" => patch_flood(&mut midi, syx.as_deref().unwrap_or_else(|| usage())),
             "silence" => 0,
+            "hold" => send(&mut midi, &[0x90, 48, 100]),
+            "panic" => send(&mut midi, &[0xb0, 120, 0]),
+            "clock" => clock(&mut midi),
+            "program" => {
+                send(&mut midi, &[0xb0, 0, bank])
+                    + send(&mut midi, &[0xb0, 32, 0])
+                    + send(&mut midi, &[0xc0, program])
+            }
+            "chimera-save" => send(&mut midi, &[0xf0, 0x7d, 0x43, 0x48, 0x01, program, 0xf7]),
             _ => usage(),
         };
     }
@@ -62,7 +89,7 @@ fn main() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: micro-stress <release-flood|sustain-flood|bend-flood|nrpn-dump|patch-flood|silence> [--repeat N] [--settle-ms MS] [--device SUBSTR] [--syx FILE]"
+        "usage: micro-stress <release-flood|sustain-flood|bend-flood|nrpn-dump|patch-flood|silence|hold|panic|clock|program|chimera-save> [--repeat N] [--settle-ms MS] [--device SUBSTR] [--syx FILE] [--bank N] [--program N]"
     );
     std::process::exit(2)
 }
@@ -86,6 +113,18 @@ fn open_midi(device: &str) -> MidiOutputConnection {
 fn send(midi: &mut MidiOutputConnection, bytes: &[u8]) -> usize {
     midi.send(bytes).expect("MIDI send");
     1
+}
+
+fn clock(midi: &mut MidiOutputConnection) -> usize {
+    const TICKS: u32 = 240;
+    let mut sent = send(midi, &[0x90, 48, 100]);
+    let started = Instant::now();
+    for tick in 0..TICKS {
+        let due = started + Duration::from_micros(u64::from(tick) * 16_667);
+        std::thread::sleep(due.saturating_duration_since(Instant::now()));
+        sent += send(midi, &[0xf8]);
+    }
+    sent + send(midi, &[0x80, 48, 0])
 }
 
 /// Chords struck and released with bend and pressure interleaved, no pauses.

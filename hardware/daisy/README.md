@@ -12,6 +12,7 @@ This directory contains the Daisy-based implementation of Noctum.
 The local Cargo workspace currently supports Daisy Seed 1.1 audio at 48 kHz
 with 32-frame blocks. The four
 instruments are profiles in the [Makefile](Makefile): `make micro-4` builds and
-runs one, and `make` alone lists them. See the package READMEs
+runs one, and `make` alone lists them. `make chimera` runs
+[another instrument](firmware/README.md#chimera), from RAM. See the package READMEs
 and the [Daisy Seed](../../docs/src/platforms/daisy.md) guide for API and
 flashing details.

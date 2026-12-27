@@ -14,13 +14,16 @@ the macros, the pitch and the level. An
 [arpeggiator](#arpeggiator-and-midi-clock) plays the held keys, and the
 [delay and reverb](#effects) are off until a patch turns them up.
 
-[`synth-desktop-chimera`](../synth-desktop-chimera) is its desktop app.
+[`synth-desktop-chimera`](../synth-desktop-chimera) is its desktop app, and
+[`chimera-micro`](../hardware/daisy/firmware/README.md#chimera) its firmware for
+the Daisy.
 `synth-tools`' `chimera_render` writes WAV demos.
 
 | File | Contents |
 | --- | --- |
 | [`engine.rs`](src/engine.rs) | `SynthEngine`: `ControlMessage`s and notes in, audio out, around the shared `NotePlayer` (the last key plays; it strikes, or with Legato moves the pitch) |
 | [`param.rs`](src/param.rs), [`global_param.rs`](src/global_param.rs) | `ParamId` and `PARAMS`, the parameters of a patch; `GlobalParam` and `GLOBAL_PARAMS`, those of the instrument |
+| [`midi.rs`](src/midi.rs) | What MIDI messages mean to it, for every host: [the table](../synth-desktop-chimera/README.md#midi) |
 | [`patch.rs`](src/patch.rs) | `Patch`, and `PatchFile`, its versioned file form (feature `serde`) |
 | [`factory.rs`](src/factory.rs) | `FACTORY_PATCHES`, the [sounds that come with it](#factory-patches) |
 | [`macros.rs`](src/macros.rs) | What the 0 to 1 of a knob means in hertz and seconds, and its smoothing |
@@ -213,7 +216,8 @@ Nothing allocates. The host gives the engine one buffer,
 | Delay | 2 s | 384 kB |
 | Reverb | 0.4 s for the lines of the network | 77 kB |
 
-On the Daisy it is in SDRAM. The effects keep their part whether they are on or
+On the Daisy it is in SDRAM. Having the voice's part in DTCM was measured there
+and gains nothing: 3% at most, and nothing in the slowest blocks. The effects keep their part whether they are on or
 off, and none of it is cleared on the audio thread. The engine itself takes 12 kB.
 
 ## Cost on the Daisy
@@ -413,6 +417,11 @@ defaults. A file from after loads in an older build as long as it holds no
 choice that the build does not know: unknown fields are passed over, an unknown
 choice fails the load. Anything else, such as another meaning, range or default
 of a parameter, takes a new `schema_version` and code that reads version 1.
+
+A host without files stores a `NamedPatch`: `encode` makes 268 bytes of the name
+and every parameter in the order of `ParamId`, and `decode` reads them back by the
+same rules. The layout is in [`src/record.rs`](src/record.rs) and is frozen too; the
+Daisy firmware keeps its user patches so.
 
 `tests/freeze.rs` holds the list
 ([`params-v1.txt`](tests/golden/params-v1.txt)) and a patch with no value at its

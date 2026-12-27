@@ -22,6 +22,7 @@ use crate::{
         DELAY_SECONDS, delay_feedback, delay_time_seconds, delay_tone_hz, reverb_decay_seconds,
         reverb_tone_hz,
     },
+    midi::ALL_SOUND_OFF,
     param::{MOD_SLOT_PARAMS, ParamId},
     patch::{DelayPatch, ModDestination, ModSlot, ModSource, Patch, PlayPatch, ReverbPatch},
     voice::{Voice, VoiceBlock},
@@ -31,10 +32,6 @@ use crate::{
 pub const CONTROL_PERIOD: usize = 32;
 /// The lowest sample rate [`SynthEngine::new`] takes, in hertz.
 pub const MIN_SAMPLE_RATE: f32 = 8_000.0;
-
-/// The controller of All Sound Off, which [`ControlMessage::ControlChange`]
-/// takes for [`SynthEngine::all_sound_off`].
-const ALL_SOUND_OFF: u8 = 120;
 
 /// Voices that play a note: the instrument is mono.
 const VOICES: usize = 1;
@@ -51,7 +48,7 @@ const EFFECTS_CEILING: f32 = 0.999 / OUTPUT_GAIN;
 /// Samples of delay memory that [`SynthEngine::new`] needs at `sample_rate`:
 /// 514 kB of `f32` at 48 kHz, of which the voice's 53 kB come first and the
 /// delay and the reverb after it.
-pub fn delay_memory_len(sample_rate: f32) -> usize {
+pub const fn delay_memory_len(sample_rate: f32) -> usize {
     VOICES * Voice::memory_len(sample_rate) + effects::memory_len(sample_rate)
 }
 
@@ -397,10 +394,8 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             if self.arp_params.enabled {
                 self.step_arp();
             }
-            let (voice_memory, effect_memory) = self
-                .memory
-                .as_mut()
-                .split_at_mut(VOICES * self.memory_per_voice);
+            let memory = self.memory.as_mut();
+            let (voice_memory, effect_memory) = memory.split_at_mut(VOICES * self.memory_per_voice);
             let [block] = self.pool.blocks_mut();
             let voices = block.render(voice_memory, self.memory_per_voice, ctx);
             let gain = OUTPUT_GAIN * self.volume.render_audio();

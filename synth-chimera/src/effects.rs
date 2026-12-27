@@ -31,16 +31,16 @@ const KNEE: f32 = 1.5;
 
 /// Samples of memory for the delay: its longest time and the two that
 /// interpolation reads beyond it.
-fn delay_len(sample_rate: f32) -> usize {
+const fn delay_len(sample_rate: f32) -> usize {
     (DELAY_SECONDS.1 * sample_rate) as usize + 4
 }
 
-fn reverb_len(sample_rate: f32) -> usize {
+const fn reverb_len(sample_rate: f32) -> usize {
     (REVERB_MEMORY_SECONDS * sample_rate) as usize
 }
 
 /// Samples of memory that [`Effects::process`] is to be given.
-pub(crate) fn memory_len(sample_rate: f32) -> usize {
+pub(crate) const fn memory_len(sample_rate: f32) -> usize {
     delay_len(sample_rate) + reverb_len(sample_rate)
 }
 

@@ -7,15 +7,12 @@ use eframe::egui;
 
 use synth_chimera::{
     MOD_SLOT_PARAMS, ParamId, Patch, delay_time_seconds, envelope_seconds, lfo_rate_hz,
-    reverb_decay_seconds,
+    midi::KNOBS, reverb_decay_seconds,
 };
 use synth_core::param::ParamKind;
 use synth_desktop_core::widgets::{framed_selectable, knob, knob_custom};
 
-use crate::{
-    engine::EngineControl,
-    midi::{KNOBS, MidiState},
-};
+use crate::{engine::EngineControl, midi::MidiState};
 
 /// One column of the panel.
 struct Module {

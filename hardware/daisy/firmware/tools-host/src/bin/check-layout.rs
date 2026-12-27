@@ -4,13 +4,23 @@
 //! It fails when:
 //! - code with an audio deadline can call into D2 SRAM;
 //! - a name rule of the `.d2` section matches no function any more;
-//! - ITCM is nearly empty, so the marked functions did not land there.
+//! - ITCM is nearly empty, so the marked functions did not land there;
+//! - a firmware that writes the QSPI flash does not have [`WRITE_ENABLE`]: then
+//!   the check of those that must not would see nothing;
+//! - the debug probe would load a part of it anywhere but into AXI SRAM, and so
+//!   write flash.
+//!
+//! `--standalone` is for a firmware that runs from RAM alone. It has no D2 code,
+//! so no rule has to match, and it fails if it does. It also fails if anything
+//! that writes to the QSPI flash is linked, unless `--writes-flash` says that
+//! the build is meant to.
 //!
 //! `--calls` also lists the functions that ITCM code calls outside ITCM. A new
 //! per-sample helper without `#[audio_rate]` shows up there. Calls through
 //! pointers are not followed.
 //!
-//! usage: check-layout <elf> <linker script> [--screen] [--calls]
+//! usage: check-layout <elf> <linker script>
+//!     [--screen | --standalone [--writes-flash]] [--calls]
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -19,6 +29,7 @@ use std::{
 };
 
 const ITCM_END: u32 = 0x0001_0000;
+const AXI_SRAM: std::ops::Range<u32> = 0x2400_0000..0x2408_0000;
 const D2_CODE: std::ops::Range<u32> = 0x3000_8000..0x3004_8000;
 const ITCM_MINIMUM: u32 = 16 * 1024;
 const ITCM_SIZE: u32 = 64 * 1024;
@@ -30,8 +41,19 @@ const SCREEN_RULES: [&str; 5] = [
     "embedded_graphics",
     "lcd_async",
 ];
+/// The one function of the QSPI driver that every change of the flash goes
+/// through. It is never inlined, unlike those that call it.
+const WRITE_ENABLE: &str = "9QspiFlash12write_enable";
 /// The linker's jump stubs carry their target's name behind this.
 const THUNK: &str = "__Thumbv7ABSLongThunk_";
+
+#[derive(Clone, Copy)]
+enum Kind {
+    /// The Rev2 firmware, part of which runs from D2 and comes from flash.
+    Installed { screen: bool },
+    /// Runs from what the probe loads into RAM, alone.
+    Standalone { writes_flash: bool },
+}
 
 struct Function {
     address: u32,
@@ -42,11 +64,22 @@ struct Function {
 fn main() -> ExitCode {
     let arguments: Vec<String> = env::args().skip(1).collect();
     let [elf, script, flags @ ..] = arguments.as_slice() else {
-        eprintln!("usage: check-layout <elf> <linker script> [--screen] [--calls]");
+        eprintln!(
+            "usage: check-layout <elf> <linker script> [--screen | --standalone [--writes-flash]] [--calls]"
+        );
         return ExitCode::FAILURE;
     };
     let flag = |name: &str| flags.iter().any(|flag| flag == name);
-    match check(elf, script, flag("--screen"), flag("--calls")) {
+    let kind = if flag("--standalone") {
+        Kind::Standalone {
+            writes_flash: flag("--writes-flash"),
+        }
+    } else {
+        Kind::Installed {
+            screen: flag("--screen"),
+        }
+    };
+    match check(elf, script, kind, flag("--calls")) {
         Ok(problems) if problems.is_empty() => ExitCode::SUCCESS,
         Ok(problems) => {
             for problem in problems {
@@ -62,7 +95,7 @@ fn main() -> ExitCode {
 }
 
 /// The problems found in `elf`, after printing how full ITCM is.
-fn check(elf: &str, script: &str, screen: bool, list_calls: bool) -> Result<Vec<String>, String> {
+fn check(elf: &str, script: &str, kind: Kind, list_calls: bool) -> Result<Vec<String>, String> {
     let functions = read_functions(elf)?;
     let script = fs::read_to_string(script).map_err(|error| format!("{script}: {error}"))?;
     let used = itcm_bytes(elf)?;
@@ -85,10 +118,36 @@ fn check(elf: &str, script: &str, screen: bool, list_calls: bool) -> Result<Vec<
             readable(&caller)
         ));
     }
-    for rule in unmatched_d2_rules(&script, &functions, screen) {
-        problems.push(format!(
-            "the D2 rule `{rule}` matches nothing: was the code renamed?"
-        ));
+    for address in loads_outside_ram(elf)? {
+        problems.push(format!("the probe would load {address:#010x}, not RAM"));
+    }
+    let writers = functions_that_write_flash(&functions);
+    let may_write = !matches!(
+        kind,
+        Kind::Standalone {
+            writes_flash: false
+        }
+    );
+    if may_write && writers.is_empty() {
+        problems.push("nothing writes the flash: was `write_enable` renamed or inlined?".into());
+    } else if !may_write {
+        for name in writers {
+            problems.push(format!("{} writes the flash", readable(name)));
+        }
+    }
+    match kind {
+        Kind::Installed { screen } => {
+            for rule in unmatched_d2_rules(&script, &functions, screen) {
+                problems.push(format!(
+                    "the D2 rule `{rule}` matches nothing: was the code renamed?"
+                ));
+            }
+        }
+        Kind::Standalone { .. } => {
+            for name in functions_in_d2(&functions) {
+                problems.push(format!("{} is in D2", readable(name)));
+            }
+        }
     }
     if list_calls {
         for name in calls_leaving_itcm(&functions) {
@@ -114,6 +173,53 @@ fn itcm_bytes(elf: &str) -> Result<u32, String> {
     let line = sections.lines().find(|line| line.starts_with(".itcm "));
     let size = line.and_then(|line| line.split_whitespace().nth(1)?.parse().ok());
     size.ok_or_else(|| "no .itcm section".into())
+}
+
+/// Where the segments that hold something are loaded, for those outside RAM.
+fn loads_outside_ram(elf: &str) -> Result<Vec<u32>, String> {
+    let headers = run("arm-none-eabi-readelf", &["-lW", elf])?;
+    let segments = parse_load_segments(&headers);
+    if segments.is_empty() {
+        return Err("no segments to load".into());
+    }
+    let is_outside = |&(address, size): &(u32, u32)| {
+        size > 0 && !(AXI_SRAM.start <= address && size <= AXI_SRAM.end.saturating_sub(address))
+    };
+    let outside = segments.into_iter().filter(is_outside);
+    Ok(outside.map(|(address, _)| address).collect())
+}
+
+/// Physical address and size in the file of every `LOAD` segment, from lines
+/// such as `LOAD 0x010298 0x24000298 0x24000298 0x42784 0x42784 R E 0x10000`.
+fn parse_load_segments(headers: &str) -> Vec<(u32, u32)> {
+    let hex = |field: &str| u32::from_str_radix(field.trim_start_matches("0x"), 16).ok();
+    headers
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            (fields.next()? == "LOAD").then_some(())?;
+            let address = hex(fields.nth(2)?)?;
+            Some((address, hex(fields.next()?)?))
+        })
+        .collect()
+}
+
+/// Functions in D2, which an installed firmware reads from flash.
+fn functions_in_d2(functions: &BTreeMap<String, Function>) -> Vec<&str> {
+    let in_d2 = |function: &&Function| D2_CODE.contains(&function.address);
+    let names = functions.values().filter(in_d2);
+    names.map(|function| function.name.as_str()).collect()
+}
+
+/// [`WRITE_ENABLE`] and the functions that call it, whatever the driver's own
+/// ones were inlined into.
+fn functions_that_write_flash(functions: &BTreeMap<String, Function>) -> Vec<&str> {
+    let is_writer = |function: &&Function| {
+        let mut names = function.calls.iter().chain([&function.name]);
+        names.any(|name| name.contains(WRITE_ENABLE))
+    };
+    let writers = functions.values().filter(is_writer);
+    writers.map(|function| function.name.as_str()).collect()
 }
 
 /// Every function by name, with the functions it calls directly.
@@ -282,4 +388,56 @@ fn readable(name: &str) -> String {
         .replace("$u20$", " ")
         .replace("$C$", ",")
         .replace("..", "::")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HEADERS: &str = "\
+Program Headers:
+  Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
+  LOAD           0x010000 0x30000000 0x30000000 0x00000 0x03640 RW  0x10000
+  LOAD           0x010298 0x24000298 0x24000298 0x42784 0x42784 R E 0x10000
+  LOAD           0x070020 0x00000020 0x24055120 0x0b9d8 0x0b9d8 R E 0x10000
+  GNU_STACK      0x000000 0x00000000 0x00000000 0x00000 0x00000 RW  0";
+
+    #[test]
+    fn load_segments_are_read_by_physical_address_and_file_size() {
+        assert_eq!(
+            parse_load_segments(HEADERS),
+            [
+                (0x3000_0000, 0),
+                (0x2400_0298, 0x4_2784),
+                (0x2405_5120, 0xb9d8)
+            ]
+        );
+    }
+
+    #[test]
+    fn code_in_d2_and_code_that_writes_the_flash_are_found() {
+        const WRITE_ENABLE: &str = "_ZN13embassy_daisy4qspi9QspiFlash12write_enable17h0E";
+        let calling = |address, name: &str, calls: &[&str]| {
+            let function = Function {
+                address,
+                name: name.into(),
+                calls: calls.iter().map(|call| (*call).into()).collect(),
+            };
+            (function.name.clone(), function)
+        };
+        let function = |address, name| calling(address, name, &[]);
+        let functions = BTreeMap::from([
+            function(0x2400_1000, "main"),
+            function(0x3000_9000, "draw"),
+            function(0x2400_2000, "_ZN13embassy_daisy4qspi9QspiFlash4read17h0E"),
+            function(0x2400_3000, WRITE_ENABLE),
+            // The driver's `erase_sector` was inlined into it.
+            calling(0x2400_4000, "wake", &[WRITE_ENABLE]),
+        ]);
+        assert_eq!(functions_in_d2(&functions), ["draw"]);
+        assert_eq!(
+            functions_that_write_flash(&functions),
+            [WRITE_ENABLE, "wake"]
+        );
+    }
 }

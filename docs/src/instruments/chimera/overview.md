@@ -9,8 +9,10 @@ flowchart LR
     E[Exciter] --> B[Body] --> A[Amp] --> D[Delay] --> R[Reverb]
 ```
 
-It runs in the [Chimera app](../../apps/chimera.md). There is no hardware
-version yet.
+It runs in the [Chimera app](../../apps/chimera.md). On a Daisy
+Seed it can be [tried with a debug probe](../../platforms/daisy.md#chimera): it
+plays from USB MIDI, without a screen. It can store your patches, but does so
+only if it is built to.
 
 ## Exciter
 

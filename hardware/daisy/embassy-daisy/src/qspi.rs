@@ -65,6 +65,11 @@ impl QspiFlash {
         id
     }
 
+    /// Ends a deep power-down, which is all that reading needs. Writes nothing.
+    pub fn wake(&mut self) {
+        self.release_deep_power_down();
+    }
+
     /// Clear protection and deep-power-down before catalog or program I/O.
     pub fn prepare_storage(&mut self) -> u8 {
         self.release_deep_power_down();
@@ -132,6 +137,10 @@ impl QspiFlash {
         Ok(())
     }
 
+    /// The chip ignores every erase, program or status write that this does not
+    /// come right before. It is never inlined, so that its symbol shows whether a
+    /// firmware can change the flash: `check-layout` looks for it.
+    #[inline(never)]
     fn write_enable(&mut self) {
         self.driver
             .blocking_command(transfer(0x06, None, QspiWidth::NONE));

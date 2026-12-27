@@ -33,7 +33,7 @@ impl BodySection {
     }
 
     /// Two slots, so that any two bodies can ring at once.
-    pub(super) fn memory_len(sample_rate: f32) -> usize {
+    pub(super) const fn memory_len(sample_rate: f32) -> usize {
         2 * WaveguideString::memory_len(sample_rate, LOWEST_HZ)
     }
 
