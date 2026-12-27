@@ -23,6 +23,8 @@ mod patch_format;
 mod patch_player;
 mod patch_store;
 mod render_threads;
+#[cfg(feature = "test-support")]
+mod test_support;
 mod ui;
 
 pub use audio_render::{EngineOptions, Renderer};

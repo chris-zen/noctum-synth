@@ -4306,6 +4306,7 @@ dependencies = [
  "synth-core",
  "synth-desktop-core",
  "synth-desktop-prophet-rev2",
+ "synth-prophet",
  "tempfile",
 ]
 

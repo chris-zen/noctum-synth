@@ -9,7 +9,7 @@ use synth_desktop_core::{
 };
 use synth_prophet::rev2::Program;
 
-use crate::{config::app_dir, library_migration, patch_format::Rev2Patches};
+use crate::{library_migration, patch_format::Rev2Patches};
 
 const FACTORY_BANK_MIN: u8 = 1;
 const FACTORY_BANK_MAX: u8 = 6;
@@ -104,20 +104,10 @@ fn sanitize_filename(name: &str) -> String {
     output.trim_end_matches('_').to_string()
 }
 
-pub(crate) fn load_factory_slot(bank: u8, program: u8) -> Option<Program> {
-    let (_, patch) = read_factory_slot(bank, program).ok()?;
-    Some(patch)
-}
-
-/// The patch in a factory slot and its path, or why there is none. `bank` and
-/// `program` count from 1.
-pub(crate) fn read_factory_slot(bank: u8, program: u8) -> Result<(LibraryPath, Program), String> {
-    let config_dir = app_dir().ok_or("there is no folder for the library")?;
-    read_factory_slot_from_dir(&config_dir, bank, program)
-}
-
-/// Reads the folder alone, so the MIDI thread needs no scan of the library.
-fn read_factory_slot_from_dir(
+/// The patch in a factory slot of the library in `config_dir` and its path, or why
+/// there is none. `bank` and `program` count from 1. Reads the folder alone, so
+/// the MIDI thread needs no scan of the library.
+pub(crate) fn read_factory_slot(
     config_dir: &Path,
     bank: u8,
     program: u8,
@@ -163,7 +153,7 @@ mod tests {
         patch_format::Rev2Patches,
         patch_store::{
             PatchManager, factory_name_bank, factory_patch_path, open_at, patch_filename,
-            read_factory_slot_from_dir,
+            read_factory_slot,
         },
     };
 
@@ -220,10 +210,10 @@ mod tests {
         manager.import(&slot, &patch).unwrap();
         let p08 = factory_patch_path(5, 1, "Pad").unwrap();
         assert_eq!(p08.as_str(), "Factory/Prophet-08/Bank 1/F5-001-Pad");
-        let (found, stored) = read_factory_slot_from_dir(root.path(), 1, 1).unwrap();
+        let (found, stored) = read_factory_slot(root.path(), 1, 1).unwrap();
         assert_eq!(found, slot);
         assert_eq!(stored.mode, LayerMode::Stack);
-        assert!(read_factory_slot_from_dir(root.path(), 1, 2).is_err());
+        assert!(read_factory_slot(root.path(), 1, 2).is_err());
         assert_eq!(patch_filename(""), "Patch");
         assert_eq!(factory_name_bank("F6-128"), Some(6));
         assert_eq!(factory_name_bank("F7-001-x"), None);

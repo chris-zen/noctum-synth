@@ -11,6 +11,9 @@ default = ["engine-all"]
 engine-analog-rev2 = ["synth-prophet/engine-analog-rev2"]
 engine-measured-rev2 = ["synth-prophet/engine-measured-rev2"]
 engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
+# Lets the tests of the app read the queues (src/test_support.rs). For
+# dev-dependencies.
+test-support = []
 
 [dependencies]
 synth-analysis = { path = "../synth-analysis", version = "0.1.0" }

@@ -194,6 +194,11 @@ impl SynthEngineView {
         }
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn has_midi_ui_updates(&self) -> bool {
+        !self.midi_ui_receiver.lock().is_empty()
+    }
+
     /// The keys played since the last call on layers that record.
     pub fn take_recorded_keys(&self) -> VecDeque<RecordedKey> {
         std::mem::take(&mut self.recorded_keys.lock())

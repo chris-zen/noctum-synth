@@ -7,7 +7,11 @@
 
 mod program_change;
 
-use std::{collections::HashMap, sync::mpsc::Sender};
+use std::{
+    collections::HashMap,
+    path::Path,
+    sync::{Arc, mpsc::Sender},
+};
 use wmidi::MidiMessage;
 
 use synth_core::{
@@ -478,13 +482,16 @@ pub struct MidiInputManager {
     control: SynthEngineControl,
     output: MidiOutputHandle,
     program_loader: Sender<rev2::ProgramChange>,
+    folder: Arc<Path>,
 }
 
 impl MidiInputManager {
-    pub fn new(control: SynthEngineControl, output: MidiOutputHandle) -> Self {
+    /// `folder` is the Rev2's, for programs of its library.
+    pub fn new(control: SynthEngineControl, output: MidiOutputHandle, folder: &Path) -> Self {
         Self {
             ports: MidiInputPorts::new(),
-            program_loader: start_loader(control.clone()),
+            program_loader: start_loader(control.clone(), folder.to_owned()),
+            folder: folder.into(),
             control,
             output,
         }
@@ -512,9 +519,9 @@ impl MidiInputManager {
     /// Makes the handler of a port that connects.
     fn connector(&self) -> impl Fn(InputContext) -> InputHandler + use<> {
         let (control, output) = (self.control.clone(), self.output.clone());
-        let loader = self.program_loader.clone();
+        let (loader, folder) = (self.program_loader.clone(), self.folder.clone());
         move |context| {
-            let programs = ProgramInput::new(loader.clone());
+            let programs = ProgramInput::new(loader.clone(), folder.clone());
             Box::new(input_handler(
                 context,
                 control.clone(),
@@ -604,7 +611,7 @@ fn handle_message(
 
     if message.first() == Some(&0xf0) {
         if flags.patches() {
-            handle_midi_sysex(message, control, decoder);
+            handle_midi_sysex(message, control, programs);
         }
         return;
     }
@@ -832,11 +839,7 @@ fn send_output_clock_mode(state: &mut OutputState) -> bool {
     send_messages(state, &messages[..len]);
     state.connection.is_some()
 }
-fn handle_midi_sysex(
-    message: &[u8],
-    control: &SynthEngineControl,
-    _decoder: &mut rev2::ControllerDecoder,
-) {
+fn handle_midi_sysex(message: &[u8], control: &SynthEngineControl, programs: &ProgramInput) {
     let mut remaining = message;
     while let Some(start) = remaining.iter().position(|byte| *byte == 0xf0) {
         remaining = &remaining[start..];
@@ -847,12 +850,16 @@ fn handle_midi_sysex(
             );
             return;
         };
-        handle_midi_sysex_message(&remaining[..=end], control);
+        handle_midi_sysex_message(&remaining[..=end], control, programs);
         remaining = &remaining[end + 1..];
     }
 }
 
-fn handle_midi_sysex_message(message: &[u8], control: &SynthEngineControl) {
+fn handle_midi_sysex_message(
+    message: &[u8],
+    control: &SynthEngineControl,
+    programs: &ProgramInput,
+) {
     let Some(model) = message.get(2) else {
         eprintln!("Unsupported SysEx message");
         return;
@@ -881,7 +888,7 @@ fn handle_midi_sysex_message(message: &[u8], control: &SynthEngineControl) {
             ),
         },
         (0x2f, rev2::program::REQUEST_PROGRAM_COMMAND) => {
-            respond_rev2_program_dump_request(message, control);
+            respond_rev2_program_dump_request(message, control, programs);
         }
         (0x2f, rev2::program::REQUEST_EDIT_BUFFER_COMMAND) => {
             respond_rev2_edit_buffer_dump_request(control);
@@ -908,7 +915,11 @@ fn handle_midi_sysex_message(message: &[u8], control: &SynthEngineControl) {
     }
 }
 
-fn respond_rev2_program_dump_request(message: &[u8], control: &SynthEngineControl) {
+fn respond_rev2_program_dump_request(
+    message: &[u8],
+    control: &SynthEngineControl,
+    programs: &ProgramInput,
+) {
     if message.len() != rev2::REQUEST_PROGRAM_SYSEX_LEN {
         eprintln!(
             "Invalid Rev2 Request Program Dump message ({} bytes)",
@@ -919,7 +930,7 @@ fn respond_rev2_program_dump_request(message: &[u8], control: &SynthEngineContro
     let bank = message[4];
     let program = message[5];
     let stored = (bank < 4)
-        .then(|| patch_store::load_factory_slot(bank + 1, program.saturating_add(1)))
+        .then(|| programs.factory_slot(bank + 1, program.saturating_add(1)))
         .flatten()
         .map(|program| program.to_stored().0)
         .or_else(|| control.midi_output().cached_program())
@@ -1073,7 +1084,7 @@ fn send_changed_nrpn_messages(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::{Arc, mpsc::channel};
+    use std::sync::mpsc::channel;
 
     use synth_core::sequencer::{NoteStep, PatternEdit};
 
@@ -1090,10 +1101,15 @@ mod tests {
         decoder: &mut rev2::ControllerDecoder,
     ) {
         if message.first() == Some(&0xf0) {
-            handle_midi_sysex(message, control, decoder);
+            handle_midi_sysex(message, control, &no_programs());
             return;
         }
         handle_midi_control(message, control, decoder);
+    }
+
+    /// An input whose library is empty.
+    fn no_programs() -> ProgramInput {
+        ProgramInput::new(channel().0, Path::new("").into())
     }
 
     fn stored_program_message(bank: u8, program: u8) -> [u8; rev2::PROGRAM_DATA_SYSEX_LEN] {
@@ -1386,7 +1402,7 @@ mod tests {
                 "clock source",
                 &bridge.control,
                 &mut decoder,
-                &mut ProgramInput::new(channel().0),
+                &mut no_programs(),
                 &output,
                 &shared_clock_mode(mode),
             );
@@ -1417,7 +1433,7 @@ mod tests {
                 "Arturia MiniLab mkII",
                 &bridge.control,
                 &mut decoder,
-                &mut ProgramInput::new(channel().0),
+                &mut no_programs(),
                 &output,
                 &shared_clock_mode(MidiClockMode::Off),
             );
@@ -1460,7 +1476,7 @@ mod tests {
             "loopback",
             &bridge.control,
             &mut decoder,
-            &mut ProgramInput::new(channel().0),
+            &mut no_programs(),
             &output,
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1725,7 +1741,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
-            &mut ProgramInput::new(channel().0),
+            &mut no_programs(),
             &MidiOutputHandle::default(),
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1751,7 +1767,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
-            &mut ProgramInput::new(channel().0),
+            &mut no_programs(),
             &MidiOutputHandle::default(),
             &clock,
         );
@@ -1771,7 +1787,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
-            &mut ProgramInput::new(channel().0),
+            &mut no_programs(),
             &MidiOutputHandle::default(),
             &clock,
         );
@@ -1802,7 +1818,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
-            &mut ProgramInput::new(channel().0),
+            &mut no_programs(),
             &MidiOutputHandle::default(),
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1830,7 +1846,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
-            &mut ProgramInput::new(channel().0),
+            &mut no_programs(),
             &MidiOutputHandle::default(),
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1872,7 +1888,7 @@ mod tests {
             "test input",
             &bridge.control,
             &mut decoder,
-            &mut ProgramInput::new(channel().0),
+            &mut no_programs(),
             &output,
             &shared_clock_mode(MidiClockMode::Off),
         );
@@ -1905,7 +1921,7 @@ mod tests {
                 "test input",
                 &bridge.control,
                 &mut decoder,
-                &mut ProgramInput::new(channel().0),
+                &mut no_programs(),
                 &MidiOutputHandle::default(),
                 &shared_clock_mode(MidiClockMode::Off),
             );

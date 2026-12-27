@@ -100,12 +100,12 @@ impl Rev2 {
                 .control
                 .set_master_volume_audio_only(host.master_volume);
         }
-        let midi_inputs = open_midi(&engine, &config, &host.desktop.midi);
+        let dir = config.path().parent().unwrap_or(Path::new(""));
+        let midi_inputs = open_midi(&engine, &config, dir, &host.desktop.midi);
 
         let mut design = DesignState::default();
         config.analysis.apply_to(&mut design);
 
-        let dir = config.path().parent().unwrap_or(Path::new(""));
         let deck = PatchDeck::new(
             patch_store::open_at(dir),
             History::load(dir),
@@ -646,10 +646,11 @@ impl Rev2 {
 fn open_midi(
     engine: &SynthEngineBridge,
     config: &Config,
+    dir: &Path,
     settings: &MidiSettings,
 ) -> MidiInputManager {
     let control = &engine.control;
-    let mut midi_inputs = MidiInputManager::new(control.clone(), control.midi_output());
+    let mut midi_inputs = MidiInputManager::new(control.clone(), control.midi_output(), dir);
     midi_inputs.sync(
         &settings.inputs,
         settings.clock_source.as_deref(),
@@ -717,6 +718,7 @@ mod tests {
     use synth_desktop_core::{
         config::{DesktopSettings, SettingsFile},
         host::{HostState, NewSession, Tab},
+        midi::offline::OfflinePorts,
         render::Monitor,
     };
     use synth_prophet::rev2::GlobalParam;
@@ -919,6 +921,7 @@ mod tests {
         }
 
         fn open(dir: TempDir) -> Self {
+            OfflinePorts::install();
             let ctx = egui::Context::default();
             let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
             let host = HostState::new(desktop);

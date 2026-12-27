@@ -5,7 +5,11 @@
 //! meanwhile it loads only the last one for each target.
 
 use std::{
-    sync::mpsc::{Receiver, Sender, channel},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        mpsc::{Receiver, Sender, channel},
+    },
     thread,
 };
 
@@ -30,18 +34,27 @@ pub fn chooses_program(message: &[u8]) -> bool {
     matches!(message, [0xb0..=0xbf, 0 | 32, _] | [0xc0..=0xcf, _])
 }
 
-/// The bank selection of one input.
+/// The programs of the library, as one input asks for them.
 pub struct ProgramInput {
     changes: ProgramChanges,
     loader: Sender<ProgramChange>,
+    folder: Arc<Path>,
 }
 
 impl ProgramInput {
-    pub fn new(loader: Sender<ProgramChange>) -> Self {
+    /// `loader` loads from the library in the Rev2's `folder` too.
+    pub fn new(loader: Sender<ProgramChange>, folder: Arc<Path>) -> Self {
         Self {
             changes: ProgramChanges::new(FIRST_BANK),
             loader,
+            folder,
         }
+    }
+
+    /// The program in a factory slot, which counts from 1.
+    pub fn factory_slot(&self, bank: u8, program: u8) -> Option<Program> {
+        let (_, program) = patch_store::read_factory_slot(&self.folder, bank, program).ok()?;
+        Some(program)
     }
 
     /// Takes a message that [`chooses_program`].
@@ -64,13 +77,15 @@ impl ProgramInput {
     }
 }
 
-/// Starts the thread that loads the programs sent to it. It ends when nothing
-/// can send to it any more.
-pub fn start_loader(control: SynthEngineControl) -> Sender<ProgramChange> {
+/// Starts the thread that loads the programs sent to it from the library in the
+/// Rev2's `folder`. It ends when nothing can send to it any more.
+pub fn start_loader(control: SynthEngineControl, folder: PathBuf) -> Sender<ProgramChange> {
     let (sender, changes) = channel();
     let started = thread::Builder::new()
         .name("midi-programs".to_owned())
-        .spawn(move || run_loader(&changes, &control, read_program));
+        .spawn(move || {
+            run_loader(&changes, &control, |change| read_program(&folder, change));
+        });
     if let Err(error) = started {
         eprintln!("MIDI Program Change is off, its thread did not start: {error}");
     }
@@ -115,15 +130,15 @@ fn replaces(later: ProgramTarget, earlier: ProgramTarget) -> bool {
 
 /// The library has no user banks, so banks 0 to 3, which are a Rev2's user
 /// banks, are its factory banks too, like 4 to 7.
-fn read_program(change: ProgramChange) -> Result<(LibraryPath, Program), String> {
+fn read_program(folder: &Path, change: ProgramChange) -> Result<(LibraryPath, Program), String> {
     let bank = change.bank % REV2_FACTORY_BANKS + 1;
-    patch_store::read_factory_slot(bank, change.program + 1)
+    patch_store::read_factory_slot(folder, bank, change.program + 1)
         .map_err(|error| format!("MIDI Program Change: {error}"))
 }
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc::channel;
+    use std::{path::Path, sync::mpsc::channel};
 
     use synth_core::{
         midi::{MidiChannel, clock::MidiClockMode},
@@ -287,7 +302,7 @@ mod tests {
         bridge.control.set_multi_mode(multi_mode);
         audio.control.drain(drop);
         let (sender, changes) = channel();
-        let mut programs = ProgramInput::new(sender);
+        let mut programs = ProgramInput::new(sender, Path::new("").into());
         for message in messages {
             handle_message(
                 &MidiInputFlags::from_entry(entry, false),

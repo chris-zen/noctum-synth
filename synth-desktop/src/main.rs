@@ -11,6 +11,8 @@ mod app_tests;
 mod cli;
 mod engine;
 mod instrument;
+#[cfg(test)]
+mod midi_tests;
 mod ui;
 
 use std::path::Path;

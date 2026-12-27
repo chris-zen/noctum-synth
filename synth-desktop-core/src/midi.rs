@@ -5,7 +5,10 @@
 //! [`MidiOutputHandle`], which keeps the application's own output state (`X`)
 //! next to the connection so both sit under one lock.
 
-use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
+#[cfg(any(test, feature = "test-support"))]
+pub mod offline;
+
+use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection, SendError};
 use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -19,6 +22,9 @@ use std::{
 };
 
 use synth_core::midi::clock::MidiClockMode;
+
+#[cfg(any(test, feature = "test-support"))]
+use crate::midi::offline::{OfflineInput, OfflineOutput, OfflinePorts};
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
 const NOTE_ON: u8 = 0x90;
@@ -76,6 +82,10 @@ pub fn merged_port_list(available: &[String], configured: &[String]) -> Vec<Stri
 }
 
 pub fn list_input_ports() -> Vec<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(ports) = OfflinePorts::installed() {
+        return ports.names();
+    }
     let Ok(midi_in) = MidiInput::new("noctum-list") else {
         return Vec::new();
     };
@@ -87,6 +97,10 @@ pub fn list_input_ports() -> Vec<String> {
 }
 
 pub fn list_output_ports() -> Vec<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(ports) = OfflinePorts::installed() {
+        return ports.names();
+    }
     let Ok(midi_out) = MidiOutput::new("noctum-output-list") else {
         return Vec::new();
     };
@@ -200,8 +214,16 @@ impl SharedMidiClockMode {
 
 struct ManagedInput {
     #[allow(dead_code)]
-    connection: MidiInputConnection<()>,
+    connection: InputConnection,
     flags: Arc<MidiInputFlags>,
+}
+
+/// An open input port, which closes when this is dropped.
+#[allow(dead_code)]
+enum InputConnection {
+    Port(MidiInputConnection<()>),
+    #[cfg(any(test, feature = "test-support"))]
+    Offline(OfflineInput),
 }
 
 /// Keeps the configured input ports connected.
@@ -357,10 +379,23 @@ impl MidiInputPorts {
         port_name: &str,
         flags: Arc<MidiInputFlags>,
         connect: &impl Fn(InputContext) -> H,
-    ) -> Option<MidiInputConnection<()>>
+    ) -> Option<InputConnection>
     where
         H: FnMut(u64, &[u8]) + Send + 'static,
     {
+        let handler = || {
+            connect(InputContext {
+                port: port_name.to_owned(),
+                flags,
+                clock_mode: self.clock_mode.clone(),
+            })
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(ports) = OfflinePorts::installed() {
+            return ports
+                .open_input(port_name, handler)
+                .map(InputConnection::Offline);
+        }
         let mut midi_in = MidiInput::new("noctum").ok()?;
         midi_in.ignore(Ignore::None);
         let ports = midi_in.ports();
@@ -371,11 +406,7 @@ impl MidiInputPorts {
                 .map(|name| name.to_lowercase().contains(&filter_lower))
                 .unwrap_or(false)
         })?;
-        let mut handler = connect(InputContext {
-            port: port_name.to_owned(),
-            flags,
-            clock_mode: self.clock_mode.clone(),
-        });
+        let mut handler = handler();
         midi_in
             .connect(
                 port,
@@ -384,6 +415,7 @@ impl MidiInputPorts {
                 (),
             )
             .ok()
+            .map(InputConnection::Port)
     }
 }
 
@@ -391,10 +423,46 @@ impl MidiInputPorts {
 // Output
 // ============================================================================
 
+/// An open output port, which closes when this is dropped.
+pub enum OutputConnection {
+    Port(MidiOutputConnection),
+    #[cfg(any(test, feature = "test-support"))]
+    Offline(OfflineOutput),
+}
+
+impl OutputConnection {
+    /// Opens the first port whose name has `filter` in it, in any case.
+    fn open(filter: &str) -> Option<Self> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(ports) = OfflinePorts::installed() {
+            return ports.open_output(filter).map(Self::Offline);
+        }
+        let midi_out = MidiOutput::new("noctum-output").ok()?;
+        let ports = midi_out.ports();
+        let filter_lower = filter.to_lowercase();
+        let port = ports.iter().find(|port| {
+            midi_out
+                .port_name(port)
+                .map(|name| name.to_lowercase().contains(&filter_lower))
+                .unwrap_or(false)
+        })?;
+        let connection = midi_out.connect(port, "noctum-midi-output").ok()?;
+        Some(Self::Port(connection))
+    }
+
+    pub fn send(&mut self, message: &[u8]) -> Result<(), SendError> {
+        match self {
+            Self::Port(connection) => connection.send(message),
+            #[cfg(any(test, feature = "test-support"))]
+            Self::Offline(connection) => connection.send(message),
+        }
+    }
+}
+
 /// Output connection and everything that has to change with it, plus the
 /// application's own state `ext`.
 pub struct MidiOutputState<X> {
-    pub connection: Option<MidiOutputConnection>,
+    pub connection: Option<OutputConnection>,
     pub configured_port: Option<String>,
     available_ports: Vec<String>,
     last_tick: Instant,
@@ -548,22 +616,7 @@ impl<X> MidiOutputHandle<X> {
             state.clear();
             return true;
         };
-        let Ok(midi_out) = MidiOutput::new("noctum-output") else {
-            state.clear();
-            return false;
-        };
-        let ports = midi_out.ports();
-        let filter_lower = filter.to_lowercase();
-        let Some(port) = ports.iter().find(|port| {
-            midi_out
-                .port_name(port)
-                .map(|name| name.to_lowercase().contains(&filter_lower))
-                .unwrap_or(false)
-        }) else {
-            state.clear();
-            return false;
-        };
-        let Ok(connection) = midi_out.connect(port, "noctum-midi-output") else {
+        let Some(connection) = OutputConnection::open(filter) else {
             state.clear();
             return false;
         };

@@ -8,8 +8,9 @@ description = "Desktop host shared by every instrument app: audio devices, MIDI 
 
 [features]
 # What the tests of the desktop crates share: drawing without a window
-# (src/layout_record.rs), an audio manager without a device (src/audio.rs) and a
-# count of allocations (src/allocations.rs). For dev-dependencies.
+# (src/layout_record.rs), an audio manager without a device (src/audio.rs), MIDI
+# ports without devices (src/midi/offline.rs) and a count of allocations
+# (src/allocations.rs). For dev-dependencies.
 test-support = []
 
 [dependencies]

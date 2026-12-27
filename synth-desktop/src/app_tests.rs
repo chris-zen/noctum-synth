@@ -15,6 +15,7 @@ use synth_desktop_core::{
     audio::{AppliedAudioConfig, AudioBuffers, AudioManager, OfflineAudio},
     host::Tab,
     layout_record::Screen,
+    midi::offline::OfflinePorts,
     render::{HostRenderer, Monitor, RenderBridge},
 };
 
@@ -327,6 +328,7 @@ struct Noctum {
 
 impl Noctum {
     fn open(dir: TempDir) -> Self {
+        OfflinePorts::install();
         let screen = Screen::new(WINDOW, true);
         let cc = eframe::CreationContext::_new_kittest(screen.ctx.clone());
         let (config, desktop) = load_settings(dir.path()).unwrap();

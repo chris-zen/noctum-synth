@@ -47,7 +47,8 @@ pub fn check(dir: &Path, case: &str, height: f32, draw: impl Fn(&mut Screen)) {
     );
 }
 
-fn compare(dir: &Path, name: &str, drawn: &str) -> Result<(), String> {
+/// Compares `drawn`, any text, with the record `name` in `dir`, or writes it there.
+pub fn compare(dir: &Path, name: &str, drawn: &str) -> Result<(), String> {
     let path = dir.join(name);
     if std::env::var_os(UPDATE_VARIABLE).is_some() {
         fs::create_dir_all(dir).unwrap();
