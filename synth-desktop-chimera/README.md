@@ -20,6 +20,9 @@ left.
 | Engine: Saw, Noise | Engine: Dry, String, Modal |
 | Colour, Shape, Contour, Level | Structure, Brightness, Damping, Level |
 
+Under them, **Play** has Glide, Damper and Legato: see
+[Playing](../synth-chimera/README.md#playing).
+
 The knobs of each column are in the order that the Micro's four encoders will
 use. Double-click a knob to reset it, or type into its value.
 
@@ -67,13 +70,20 @@ to. To open the server to the network, or require a token, set `allow_lan` and
 | Note on and off | Plays; the last key sounds |
 | CC 70 to 73 | Exciter Colour, Shape, Contour, Level |
 | CC 74 to 77 | Body Structure, Brightness, Damping, Level |
+| CC 78, 79 | Glide, Damper |
+| CC 68 | Legato |
+| Pitch bend | Two semitones either way |
 | CC 64 | Sustain pedal |
 | CC 7 | Volume |
 | CC 120, 123 | All notes off |
+| CC 121 | Lifts the pedal and centres the pitch wheel |
 
 To give a knob another controller, click the CC number under it, then turn a
-knob of the controller. **Default CCs** restores the table above. Pitch bend,
-the mod wheel and aftertouch do nothing yet.
+knob of the controller. **Default CCs** restores the table above; it is also
+what gives Glide and Damper theirs if the app has been used before they existed.
+A knob whose controller has got a fixed meaning since, as CC 68 has, loses it.
+The mod wheel and aftertouch do nothing yet. When an input goes away, its notes,
+pedal and wheel are let go, as **All notes off** does.
 
 ## Computer keyboard
 

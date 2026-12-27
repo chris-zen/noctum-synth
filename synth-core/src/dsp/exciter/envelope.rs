@@ -2,7 +2,10 @@
 
 use synth_placement::{audio_rate, control_rate};
 
-use crate::dsp::{exciter::Drive, linear_ramp::LinearRamp};
+use crate::{
+    dsp::{exciter::Drive, linear_ramp::LinearRamp},
+    math::F32,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ExciterEnvelopeSettings {
@@ -12,8 +15,19 @@ pub struct ExciterEnvelopeSettings {
     pub decay_seconds: f32,
     /// Time constant of the held part's fall after release.
     pub release_seconds: f32,
-    /// Level of the held part, from 0 to 1. The burst takes the rest.
+    /// Level of the held part, from 0 to 1. The burst takes the rest of the power.
     pub sustain: f32,
+}
+
+impl ExciterEnvelopeSettings {
+    /// Time constant of a burst with no attack that is as strong as this one.
+    pub fn burst_seconds(&self) -> f32 {
+        let attack = self.attack_seconds / self.decay_seconds;
+        if attack < 1e-3 {
+            return self.decay_seconds;
+        }
+        self.decay_seconds * -libm::expm1f(-attack) / attack
+    }
 }
 
 /// Renders the gains of the burst and held parts of one voice.
@@ -23,6 +37,7 @@ pub struct ExciterEnvelope {
     decay: f32,
     release: f32,
     sustain: LinearRamp,
+    burst_level: f32,
     velocity: f32,
     attack: f32,
     burst: f32,
@@ -38,6 +53,7 @@ impl ExciterEnvelope {
             decay: 0.0,
             release: 0.0,
             sustain: LinearRamp::new(0.0),
+            burst_level: 1.0,
             velocity: 0.0,
             attack: 0.0,
             burst: 0.0,
@@ -55,6 +71,7 @@ impl ExciterEnvelope {
         self.release = self.fall_per_sample(settings.release_seconds);
         self.sustain
             .set_target(settings.sustain.clamp(0.0, 1.0), ramp_samples);
+        self.burst_level = burst_level(self.sustain.value());
     }
 
     /// Starts a note, from silence even if one still sounds.
@@ -73,7 +90,10 @@ impl ExciterEnvelope {
     #[audio_rate]
     #[allow(clippy::should_implement_trait, reason = "never ends")]
     pub fn next(&mut self) -> Drive {
-        let sustain = self.sustain.next();
+        if self.sustain.is_moving() {
+            self.burst_level = burst_level(self.sustain.next());
+        }
+        let sustain = self.sustain.value();
         self.attack = (self.attack + self.attack_step).min(1.0);
         self.burst *= self.decay;
         let (target, approach) = if self.gate {
@@ -84,7 +104,7 @@ impl ExciterEnvelope {
         self.held = target + (self.held - target) * approach;
         let level = self.velocity * self.attack;
         Drive {
-            burst: level * self.burst * (1.0 - sustain),
+            burst: level * self.burst * self.burst_level,
             held: level * self.held,
         }
     }
@@ -93,6 +113,10 @@ impl ExciterEnvelope {
     fn fall_per_sample(&self, seconds: f32) -> f32 {
         libm::expf(-1.0 / (seconds * self.sample_rate).max(1e-3))
     }
+}
+
+fn burst_level(sustain: f32) -> f32 {
+    F32((1.0 - sustain * sustain).max(0.0)).sqrt().as_f32()
 }
 
 #[cfg(test)]

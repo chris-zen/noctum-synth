@@ -14,8 +14,9 @@ use crate::{
 
 /// Level of the exciter without a body.
 const DRY_GAIN: f32 = 0.5;
-/// Just below MIDI note 0. Every delay-based body has memory for this period.
-const LOWEST_HZ: f32 = 8.0;
+/// Just below MIDI note 0 with the pitch wheel all the way down. Every
+/// delay-based body has memory for this period.
+const LOWEST_HZ: f32 = 7.2;
 
 pub(super) struct BodySection {
     sample_rate: f32,
@@ -73,7 +74,9 @@ impl BodySection {
             Body::String(string) => {
                 string.set(&macros.string(frequency_hz, released), ramp_samples);
             }
-            Body::Modal(modal) => modal.set(&macros.modal(frequency_hz, released)),
+            Body::Modal(modal) => {
+                modal.set(&macros.modal(frequency_hz, released), ramp_samples);
+            }
         });
     }
 

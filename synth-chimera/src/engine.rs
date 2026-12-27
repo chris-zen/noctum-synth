@@ -5,14 +5,14 @@ use core::fmt;
 use synth_core::{
     ControlMessage, KeyMode, create_render_context,
     dsp::{SOFT_LIMIT_CEILING, parameter_smoother::ParameterSmoother},
-    voice::{NotePlayer, PlayerSettings, UnisonSettings, UnisonVoicing, VoicePool},
+    voice::{KeyGlide, NotePlayer, PlayerSettings, UnisonSettings, UnisonVoicing, VoicePool},
 };
 use synth_placement::audio_rate;
 
 use crate::{
     global_param::GlobalParam,
     param::ParamId,
-    patch::Patch,
+    patch::{Patch, PlayPatch},
     voice::{Voice, VoiceBlock},
 };
 
@@ -25,12 +25,14 @@ pub const MIN_SAMPLE_RATE: f32 = 8_000.0;
 const VOICES: usize = 1;
 /// Blocks in the pool. The lanes beyond [`VOICES`] never play.
 const PACKS: usize = 1;
+/// How far the pitch wheel bends, either way.
+const BEND_SEMITONES: f32 = 2.0;
 const VOLUME_SMOOTHING_SECONDS: f32 = 0.005;
 /// Brings the loudest voice just below full scale.
 const OUTPUT_GAIN: f32 = 0.96 / SOFT_LIMIT_CEILING;
 
 /// Samples of delay memory that [`SynthEngine::new`] needs at `sample_rate`:
-/// 48 kB of `f32` at 48 kHz.
+/// 53 kB of `f32` at 48 kHz.
 pub fn delay_memory_len(sample_rate: f32) -> usize {
     VOICES * Voice::memory_len(sample_rate)
 }
@@ -105,8 +107,8 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
     }
 
     /// Applies a message at once. Numbers the instrument does not have, NaN
-    /// values, and messages for parts it does not have yet (modulation, wheels,
-    /// clock) are ignored. There is one layer, so any target means it.
+    /// values, and messages for parts it does not have yet (modulation, the
+    /// other wheels, clock) are ignored. There is one layer, so any target means it.
     pub fn handle_control(&mut self, message: impl Into<ControlMessage>) {
         let message = message.into();
         if message.carries_nan() {
@@ -130,6 +132,7 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             ControlMessage::SustainPedal { pressed } => {
                 self.player.set_sustain_pedal(&mut self.pool, pressed);
             }
+            ControlMessage::PitchBend { value } => self.pitch_bend(value),
             ControlMessage::SetUnisonChord { .. }
             | ControlMessage::SetModulation { .. }
             | ControlMessage::SetModulationSource { .. }
@@ -137,7 +140,6 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
             | ControlMessage::SetModulationAmount { .. }
             | ControlMessage::SetEditLayer(_)
             | ControlMessage::MidiRealtime(_)
-            | ControlMessage::PitchBend { .. }
             | ControlMessage::ModWheel { .. }
             | ControlMessage::Pressure { .. }
             | ControlMessage::ControlChange { .. }
@@ -153,6 +155,14 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
 
     pub fn note_off(&mut self, note: u8) {
         self.player.note_off(&mut self.pool, note);
+    }
+
+    /// Bends the pitch by up to two semitones, from -1 to 1.
+    pub fn pitch_bend(&mut self, amount: f32) {
+        let semitones = BEND_SEMITONES * amount.clamp(-1.0, 1.0);
+        for block in self.pool.blocks_mut() {
+            block.set_pitch_bend(semitones);
+        }
     }
 
     /// Sets one parameter; a note that sounds glides to it.
@@ -197,6 +207,14 @@ impl<Memory: AsMut<[f32]>> SynthEngine<Memory> {
     }
 
     fn send_patch(&mut self) {
+        let PlayPatch { glide, legato, .. } = self.patch.play;
+        let settings = &mut self.player.settings;
+        (settings.key_mode, settings.glide) = match (legato, glide > 0.0) {
+            (false, false) => (KeyMode::LastRetrigger, KeyGlide::Off),
+            (false, true) => (KeyMode::LastRetrigger, KeyGlide::Always),
+            (true, false) => (KeyMode::Last, KeyGlide::Off),
+            (true, true) => (KeyMode::Last, KeyGlide::Legato),
+        };
         for block in self.pool.blocks_mut() {
             block.set_patch(&self.patch);
         }

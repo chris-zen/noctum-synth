@@ -56,7 +56,7 @@ Notes are MIDI numbers or names with C3 = middle C = MIDI 60.";
 
 const GUIDE: &str = "\
 Signal flow: exciter, then body, then output. The synth is mono: the last key sounds. There is \
-no modulation, pitch bend, glide or effect yet.
+no modulation or effect yet. play_glide, play_legato and play_damper set how the keys play.
 Each module has an engine, three macros from 0 to 1 and a level. What a macro does depends on \
 the engine; see each description.
 exciter_contour near 0 is a pluck or a strike; near 1 it sustains while the key is held, like \
@@ -85,7 +85,8 @@ pub struct ChimeraTools {
 #[serde(untagged)]
 pub enum ParamValue {
     Number(f64),
-    /// The name of an engine.
+    Switch(bool),
+    /// The name of an engine, or on or off.
     Name(String),
 }
 
@@ -201,7 +202,8 @@ impl ChimeraTools {
 
     #[tool(
         description = "Sets parameters of the live sound, all or none of them. Engines are set \
-                       by name; values outside a range are clamped."
+                       by name and switches with true or false; values outside a range are \
+                       clamped."
     )]
     async fn set_params(
         &self,
@@ -386,7 +388,8 @@ fn describe() -> Value {
                 ParamKind::Choice { count, label } => {
                     param["choices"] = json!((0..count).map(label).collect::<Vec<_>>());
                 }
-                _ => {
+                ParamKind::Toggle => param["choices"] = json!([false, true]),
+                ParamKind::Continuous(_) => {
                     param["min"] = json!(spec.min);
                     param["max"] = json!(spec.max);
                 }
@@ -403,13 +406,21 @@ fn parse_params(args: &SetParamsArgs) -> Result<Vec<(ParamId, f32)>, String> {
         .map(|(key, value)| {
             let id = parse_key(key)?;
             let spec = id.spec();
+            let is_switch = matches!(spec.kind, ParamKind::Toggle);
             let value = match value {
                 ParamValue::Number(number) if number.is_finite() => spec.clamp(*number as f32),
+                ParamValue::Number(number) => return Err(format!("{key} cannot be {number}")),
+                ParamValue::Switch(on) if is_switch => f32::from(*on),
+                ParamValue::Switch(on) => return Err(format!("{key} cannot be {on}")),
+                ParamValue::Name(name) if is_switch => match name.to_lowercase().as_str() {
+                    "on" | "true" => 1.0,
+                    "off" | "false" => 0.0,
+                    _ => return Err(format!("{key} is true or false, not {name:?}")),
+                },
                 ParamValue::Name(name) => spec
                     .choice_index(name)
                     .map(|index| index as f32)
                     .ok_or_else(|| format!("{key} cannot be {name:?}"))?,
-                ParamValue::Number(number) => return Err(format!("{key} cannot be {number}")),
             };
             Ok((id, value))
         })
@@ -471,4 +482,45 @@ fn json_result(value: &Value) -> CallToolResult {
 
 fn error_result(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_switch_takes_booleans_and_their_names() {
+        for (value, expected) in [
+            ("true", 1.0),
+            ("false", 0.0),
+            (r#""On""#, 1.0),
+            (r#""off""#, 0.0),
+            ("1", 1.0),
+        ] {
+            let values = parse(&format!(r#"{{"play_legato": {value}}}"#)).unwrap();
+            assert_eq!(values, [(ParamId::PlayLegato, expected)], "{value}");
+        }
+        assert!(parse(r#"{"play_legato": "Modal"}"#).is_err());
+        assert!(parse(r#"{"body_damping": true}"#).is_err());
+        assert!(parse(r#"{"body_engine": false}"#).is_err());
+    }
+
+    #[test]
+    fn a_switch_is_described_as_one() {
+        let description = describe();
+        let legato = description["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|param| param["key"] == "play_legato")
+            .unwrap();
+        assert_eq!(legato["default"], json!(false));
+        assert_eq!(legato["choices"], json!([false, true]));
+        assert_eq!(legato.get("min"), None);
+    }
+
+    fn parse(params: &str) -> Result<Vec<(ParamId, f32)>, String> {
+        let args = format!(r#"{{"params": {params}}}"#);
+        parse_params(&serde_json::from_str(&args).unwrap())
+    }
 }

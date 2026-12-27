@@ -168,7 +168,8 @@ fn save(ctx: &mut McpContext<'_>, name: Option<&str>, overwrite: bool) -> Result
     Ok(())
 }
 
-/// The live sound: its name and every parameter by key, engines by name.
+/// The live sound: its name and every parameter by key, engines by name and
+/// switches as booleans.
 fn patch_json(ctx: &McpContext<'_>) -> Value {
     let mut params = Map::new();
     for id in ParamId::ALL {
@@ -187,7 +188,8 @@ fn patch_json(ctx: &McpContext<'_>) -> Value {
 pub fn param_json(id: ParamId, value: f32) -> Value {
     match id.spec().kind {
         ParamKind::Choice { label, .. } => json!(label(value as usize)),
-        _ => json!(round_sig(value)),
+        ParamKind::Toggle => json!(value >= 0.5),
+        ParamKind::Continuous(_) => json!(round_sig(value)),
     }
 }
 

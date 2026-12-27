@@ -4,20 +4,25 @@
 use synth_placement::{audio_rate, control_rate};
 
 use crate::{
-    dsp::{WhiteNoise, effects::one_pole_coefficient, exciter::REFERENCE_SAMPLE_RATE},
+    dsp::{
+        WhiteNoise,
+        exciter::{REFERENCE_SAMPLE_RATE, ToneSettings, tone::Tone},
+    },
     math::F32,
 };
 
+/// Brings the noise to the level of a wave.
+const LEVEL: f32 = 0.5;
 /// Dust gets louder as it gets sparser, to keep its power, up to this gain.
-const MAX_GRAIN_GAIN: f32 = 6.0;
+const MAX_GRAIN_GAIN: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NoiseExciterSettings {
     /// Average number of grains; as many as there are samples, or more, is
     /// white noise.
     pub grains_per_second: f32,
-    /// Corner of the lowpass, 6 dB per octave.
-    pub cutoff_hz: f32,
+    /// The noise is about as loud with any of them.
+    pub tone: ToneSettings,
 }
 
 pub struct NoiseExciter {
@@ -27,8 +32,7 @@ pub struct NoiseExciter {
     /// Chance of a grain per sample.
     density: f32,
     gain: f32,
-    lowpass: f32,
-    lowpass_coefficient: f32,
+    tone: Tone,
 }
 
 impl NoiseExciter {
@@ -40,13 +44,12 @@ impl NoiseExciter {
             grains: WhiteNoise::new_seeded(2 * voice + 1, 0),
             density: 1.0,
             gain: 0.0,
-            lowpass: 0.0,
-            lowpass_coefficient: 0.0,
+            tone: Tone::new(),
         }
     }
 
     #[control_rate]
-    pub fn set(&mut self, settings: &NoiseExciterSettings) {
+    pub fn set(&mut self, settings: &NoiseExciterSettings, ramp_samples: u32) {
         let grains = settings.grains_per_second.clamp(1.0, self.sample_rate);
         self.density = grains / self.sample_rate;
         // A grain lasts one sample, so it must be higher at a higher rate.
@@ -55,8 +58,22 @@ impl NoiseExciter {
                 .sqrt()
                 .as_f32()
                 .min(MAX_GRAIN_GAIN)
-            * (self.sample_rate / REFERENCE_SAMPLE_RATE);
-        self.lowpass_coefficient = one_pole_coefficient(settings.cutoff_hz, self.sample_rate);
+            * (self.sample_rate / REFERENCE_SAMPLE_RATE)
+            * LEVEL
+            / Self::tone_level(&settings.tone);
+        self.tone
+            .set(&settings.tone, self.sample_rate, ramp_samples);
+    }
+
+    /// Treble counts for half: a body that has no modes up there takes none of it.
+    fn tone_level(tone: &ToneSettings) -> f32 {
+        let lowpass = ToneSettings {
+            treble: 0.0,
+            ..*tone
+        };
+        let [without, with] =
+            [&lowpass, tone].map(|tone| Tone::noise_level(tone, REFERENCE_SAMPLE_RATE));
+        F32(without * with).sqrt().as_f32()
     }
 
     #[audio_rate]
@@ -69,8 +86,7 @@ impl NoiseExciter {
         } else {
             0.0
         };
-        self.lowpass += self.lowpass_coefficient * (dust - self.lowpass);
-        self.lowpass
+        self.tone.next(dust)
     }
 }
 
@@ -92,10 +108,15 @@ mod tests {
 
     fn level(sample_rate: f32, grains_per_second: f32) -> f32 {
         let mut exciter = NoiseExciter::new_seeded(sample_rate, 0);
-        exciter.set(&NoiseExciterSettings {
-            grains_per_second,
+        let tone = ToneSettings {
             cutoff_hz: 1_000.0,
-        });
+            treble: 0.0,
+        };
+        let settings = NoiseExciterSettings {
+            grains_per_second,
+            tone,
+        };
+        exciter.set(&settings, 0);
         let samples = (4.0 * sample_rate) as usize;
         let power: f64 = (0..samples)
             .map(|_| f64::from(exciter.next()))

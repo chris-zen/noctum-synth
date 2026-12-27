@@ -26,6 +26,12 @@ impl VoiceBlock {
         }
     }
 
+    pub(crate) fn set_pitch_bend(&mut self, semitones: f32) {
+        for voice in &mut self.voices {
+            voice.set_pitch_bend(semitones);
+        }
+    }
+
     /// Renders one sample of the first voices, as many as `memory` has room
     /// for, and adds them up.
     #[audio_rate]
@@ -107,10 +113,9 @@ impl VoiceLanes for VoiceBlock {
 }
 
 impl UnisonLanes for VoiceBlock {
-    /// Velocity is that of the strike, so a retuned note keeps it. There is no
-    /// glide yet.
-    fn retune(&mut self, lane: usize, note: u8, _: f32, tuning_cents: f32, _: bool) {
-        self.voices[lane].retune(note, tuning_cents);
+    /// Velocity is that of the strike, so a retuned note keeps it.
+    fn retune(&mut self, lane: usize, note: u8, _: f32, tuning_cents: f32, glide: bool) {
+        self.voices[lane].retune(note, tuning_cents, glide);
     }
 
     fn set_tuning_cents(&mut self, tuning_cents: VoicesArrayOf<f32>) {

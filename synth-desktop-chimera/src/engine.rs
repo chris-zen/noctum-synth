@@ -98,6 +98,11 @@ impl EngineControl {
         self.send(ControlMessage::NoteOff { note });
     }
 
+    /// From -1 to 1.
+    pub fn pitch_bend(&self, value: f32) {
+        self.send(ControlMessage::PitchBend { value });
+    }
+
     pub fn sustain_pedal(&self, pressed: bool) {
         self.send(ControlMessage::SustainPedal { pressed });
     }
@@ -106,8 +111,22 @@ impl EngineControl {
         self.send(ControlMessage::AllNotesOff);
     }
 
+    /// Lifts the pedal and brings the pitch wheel back to the middle.
+    pub fn reset_controllers(&self) {
+        self.sustain_pedal(false);
+        self.pitch_bend(0.0);
+    }
+
+    /// Lets go of all that is held: keys, pedal and wheel. For when the input
+    /// that holds them may never let go.
+    pub fn let_go(&self) {
+        self.all_notes_off();
+        self.reset_controllers();
+    }
+
     /// Queues a message. A full queue drops a parameter change, but notes and
-    /// the pedal wait for room, so that no note hangs.
+    /// the pedal wait for room, so that no note hangs, and so does the pitch
+    /// wheel, which must come back to the middle.
     fn send(&self, message: ControlMessage) {
         let reliable = !matches!(
             message,

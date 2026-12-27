@@ -94,6 +94,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                 damping: args.damping,
                 level: 1.0,
             },
+            ..Patch::default()
         };
         return write(&args, "custom", &[(String::from("custom"), patch, None)]);
     }
@@ -129,6 +130,7 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 damping,
                 level: 1.0,
             },
+            ..Patch::default()
         };
     let section = |label: &str, patch| (label.to_string(), patch, None);
     let sweep = |label: &str, patch, sweep| (label.to_string(), patch, Some(sweep));

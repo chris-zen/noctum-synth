@@ -24,6 +24,8 @@ const STIFF_PERIOD_SHARE: f32 = 2.0 * STAGES as f32;
 /// Shorter periods have little room for stiffness. One allpass then sets the
 /// fraction of the delay, since interpolation would soon damp such high notes.
 const SHORT_PERIOD_SAMPLES: f32 = 12.0;
+/// Highest note, as a share of the sample rate: three samples per period.
+const MAX_FREQUENCY: f32 = 0.33;
 const INPUT_GAIN: f32 = 0.7;
 /// A larger change of the delay, as a ratio, fades from one length to the other
 /// instead of gliding, which would sweep the wave through all in between.
@@ -37,13 +39,16 @@ const CORRECTED_PERIOD: f32 = 64.0;
 const MAX_OFFSET_RING: f32 = 2.0;
 /// Keeps the loop stable however long the ring.
 const MAX_FEEDBACK: f32 = 0.999_95;
+/// A burst much shorter than a period is not made up for beyond this.
+const MAX_BURST_GAIN: f32 = 2.5;
 /// Loss per period below which a held input is not turned down further.
 const MIN_LOSS: f32 = 0.001;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WaveguideStringSettings {
     pub frequency_hz: f32,
-    /// Corner of the lowpass that the wave meets once per period.
+    /// Corner of the lowpass that the wave meets once per period; none if it is
+    /// far above the audible range.
     pub cutoff_hz: f32,
     /// How far each of the four stiffness allpasses holds back low frequencies,
     /// which stretches the partials. One sample or less is a flexible string;
@@ -52,6 +57,16 @@ pub struct WaveguideStringSettings {
     /// Seconds for the fundamental to fall by 60 dB. Less with a cutoff close to
     /// the note, whose loss the loop cannot make up in full.
     pub ring_seconds: f32,
+    /// The ring whose loss the excitation makes up for: that of the held note,
+    /// also once a damper shortens `ring_seconds`. A damper then takes sound
+    /// away instead of making the string take in more.
+    pub driven_ring_seconds: f32,
+    /// Time constant of the bursts that drive the string. A longer one adds up
+    /// over more periods, which the string makes up for.
+    pub burst_seconds: f32,
+    /// Where the string is plucked or bowed, along its length from 0 to 0.5. The
+    /// partials that do not move there are missing.
+    pub strike_position: f32,
 }
 
 pub struct WaveguideString {
@@ -62,6 +77,10 @@ pub struct WaveguideString {
     /// The delay before a change of length, and how much of it is still heard.
     old_delay: f32,
     old_share: f32,
+    /// What the wave takes from the strike to the near end and back.
+    echo_delay: LinearRamp,
+    old_echo_delay: f32,
+    echo_level: LinearRamp,
     lowpass: f32,
     lowpass_coefficient: LinearRamp,
     stiffness: LinearRamp,
@@ -69,6 +88,7 @@ pub struct WaveguideString {
     /// How many of the allpasses are in the loop.
     stages: usize,
     feedback: LinearRamp,
+    gains: InputGains<LinearRamp>,
 }
 
 impl WaveguideString {
@@ -81,12 +101,16 @@ impl WaveguideString {
             delay: LinearRamp::new(MIN_DELAY_SAMPLES),
             old_delay: MIN_DELAY_SAMPLES,
             old_share: 0.0,
+            echo_delay: LinearRamp::new(MIN_DELAY_SAMPLES),
+            old_echo_delay: MIN_DELAY_SAMPLES,
+            echo_level: LinearRamp::new(1.0),
             lowpass: 0.0,
             lowpass_coefficient: LinearRamp::new(1.0),
             stiffness: LinearRamp::new(0.0),
             allpasses: [0.0; STAGES],
             stages: STAGES,
             feedback: LinearRamp::new(0.0),
+            gains: InputGains::default(),
         }
     }
 
@@ -105,20 +129,15 @@ impl WaveguideString {
         }
         let ramp_samples = self.settings.map_or(0, |_| ramp_samples);
         self.settings = Some(*settings);
-        let frequency = settings.frequency_hz.clamp(1.0, 0.3 * self.sample_rate);
+        let frequency = settings
+            .frequency_hz
+            .clamp(1.0, MAX_FREQUENCY * self.sample_rate);
         let period = self.sample_rate / frequency;
         let (sin, cos, angle) = rotation(frequency, self.sample_rate);
 
         let is_short = period < SHORT_PERIOD_SAMPLES;
-        let highest = 0.45 * self.sample_rate;
-        let cutoff = settings.cutoff_hz.min(highest);
         let half_sin = F32(0.5 * angle).accurate_sin_cos().0.as_f32();
-        let lowpass_coefficient = if is_short && settings.cutoff_hz >= highest {
-            // Open: even this corner would end so high a note at once.
-            1.0
-        } else {
-            -libm::expm1f(-TAU * cutoff / self.sample_rate)
-        };
+        let lowpass_coefficient = -libm::expm1f(-TAU * settings.cutoff_hz / self.sample_rate);
         // Its response at the fundamental, with `turn` for `1 - cos`: without a
         // difference of nearly equal numbers when the corner is low.
         let pole = 1.0 - lowpass_coefficient;
@@ -158,27 +177,54 @@ impl WaveguideString {
         }
 
         // Make up the loss of the lowpass at the fundamental, so it rings as asked.
-        let ring_seconds = settings.ring_seconds;
-        let per_period = ring_factor(1.0 / frequency, ring_seconds);
-        let feedback = (per_period / lowpass_gain)
-            .min(ring_factor(1.0 / frequency, MAX_OFFSET_RING * ring_seconds))
-            .min(MAX_FEEDBACK);
+        let feedback_for = |ring_seconds: f32| {
+            let per_period = ring_factor(1.0 / frequency, ring_seconds);
+            (per_period / lowpass_gain)
+                .min(ring_factor(1.0 / frequency, MAX_OFFSET_RING * ring_seconds))
+                .min(MAX_FEEDBACK)
+        };
+        let feedback = feedback_for(settings.ring_seconds);
+
+        let position = settings.strike_position.clamp(0.0, 0.5);
+        let echo_delay = (position * period).max(MIN_DELAY_SAMPLES);
+        // The echo leaves this of the note itself, and of all partials together
+        // the root of two; the level is right between them.
+        let note_level = 2.0 * F32(0.5 * echo_delay * angle).sin().as_f32();
+        let echo_level = 1.0 / F32(core::f32::consts::SQRT_2 * note_level).sqrt().as_f32();
+        self.echo_level.set_target(echo_level, ramp_samples);
 
         let current = self.delay.value();
         if ramp_samples == 0 {
             self.old_share = 0.0;
             self.delay.set_target(delay, 0);
+            self.echo_delay.set_target(echo_delay, 0);
         } else if self.old_share == 0.0 && (delay - current).abs() > MAX_GLIDE * current {
             self.old_share = 1.0;
             self.old_delay = current;
             self.delay.set_target(delay, 0);
+            self.old_echo_delay = self.echo_delay.value();
+            self.echo_delay.set_target(echo_delay, 0);
         } else {
             self.delay.set_target(delay, ramp_samples);
+            self.echo_delay.set_target(echo_delay, ramp_samples);
         }
         self.lowpass_coefficient
             .set_target(lowpass_coefficient, ramp_samples);
         self.stiffness.set_target(stiffness, ramp_samples);
         self.feedback.set_target(feedback, ramp_samples);
+
+        // What a wave of this level settles at, or peaks at for a burst, is about
+        // the same for all four: noise adds up by power and a held input until it
+        // makes up for the loss.
+        let loss = (1.0 - feedback_for(settings.driven_ring_seconds)).max(MIN_LOSS);
+        let burst_loss = loss + 1.0 / (settings.burst_seconds * frequency);
+        let gains = InputGains {
+            tonal_burst: burst_loss.min(MAX_BURST_GAIN),
+            tonal_held: loss,
+            noise_burst: F32((2.0 * burst_loss).min(MAX_BURST_GAIN)).sqrt().as_f32(),
+            noise_held: F32(loss).sqrt().as_f32(),
+        };
+        self.gains.set_target(&gains, ramp_samples);
     }
 
     /// Silences the string. Its memory need not be cleared, and may have been
@@ -194,20 +240,21 @@ impl WaveguideString {
     #[audio_rate]
     pub fn next(&mut self, excitation: Excitation, memory: &mut [f32]) -> f32 {
         let feedback = self.feedback.next();
-        let loss = (1.0 - feedback).max(MIN_LOSS);
-        // A held periodic input builds up faster than noise does.
+        let gains = self.gains.next();
         let Excitation { tonal, noise } = excitation;
         let input = INPUT_GAIN
-            * (tonal.burst
-                + noise.burst
-                + 2.0 * loss * tonal.held
-                + F32(loss).sqrt().as_f32() * noise.held);
+            * (gains.tonal_burst * tonal.burst
+                + gains.tonal_held * tonal.held
+                + gains.noise_burst * noise.burst
+                + gains.noise_held * noise.held);
 
         let Some(mut line) = DelayLine::new(memory, &mut self.line) else {
             return soft_limit(input);
         };
         let mut wave = line.read_hermite(self.delay.next());
+        let mut echo = line.read(self.echo_delay.next());
         if self.old_share > 0.0 {
+            echo += self.old_share * (line.read(self.old_echo_delay) - echo);
             let old = line.read_hermite(self.old_delay);
             wave += self.old_share * (old - wave);
             self.old_share =
@@ -223,7 +270,37 @@ impl WaveguideString {
         }
         let sample = soft_limit(input + feedback * wave);
         line.write(sample);
-        sample
+        // Heard at the strike instead of struck there, which is the same: the
+        // string is linear until it is driven hard.
+        self.echo_level.next() * (sample - echo)
+    }
+}
+
+/// How much of each part of the excitation enters the string.
+#[derive(Default)]
+struct InputGains<T> {
+    tonal_burst: T,
+    tonal_held: T,
+    noise_burst: T,
+    noise_held: T,
+}
+
+impl InputGains<LinearRamp> {
+    fn set_target(&mut self, gains: &InputGains<f32>, samples: u32) {
+        self.tonal_burst.set_target(gains.tonal_burst, samples);
+        self.tonal_held.set_target(gains.tonal_held, samples);
+        self.noise_burst.set_target(gains.noise_burst, samples);
+        self.noise_held.set_target(gains.noise_held, samples);
+    }
+
+    #[inline]
+    fn next(&mut self) -> InputGains<f32> {
+        InputGains {
+            tonal_burst: self.tonal_burst.next(),
+            tonal_held: self.tonal_held.next(),
+            noise_burst: self.noise_burst.next(),
+            noise_held: self.noise_held.next(),
+        }
     }
 }
 
@@ -310,6 +387,7 @@ mod tests {
             let dull = |frequency_hz| WaveguideStringSettings {
                 cutoff_hz: 2.0 * frequency_hz,
                 ring_seconds: 20.0,
+                driven_ring_seconds: 20.0,
                 ..settings(frequency_hz)
             };
             string.set(&dull(from), 0);
@@ -350,9 +428,13 @@ mod tests {
             0,
         );
         let mut memory = vec![0.0; WaveguideString::memory_len(48_000.0, LOWEST_HZ)];
-        let samples = strike(48_000.0, |input| string.next(input, &mut memory));
+        // In the loop: the echo of the strike takes it out of what is heard.
+        let samples = strike(48_000.0, |input| {
+            string.next(input, &mut memory);
+            string.lowpass
+        });
         let offset = |from: usize| samples[from..from + 48].iter().sum::<f32>();
-        let decibels = 20.0 * libm::log10f(offset(38_400) / offset(0));
+        let decibels = 20.0 * libm::log10f(offset(38_448) / offset(48));
         assert!((decibels + 60.0).abs() < 3.0, "{decibels} dB in 0.8 s");
     }
 
@@ -386,6 +468,9 @@ mod tests {
             cutoff_hz: 32.0 * frequency_hz,
             dispersion_seconds: 0.0,
             ring_seconds: 5.0,
+            driven_ring_seconds: 5.0,
+            burst_seconds: 0.001,
+            strike_position: 0.25,
         }
     }
 }

@@ -19,7 +19,7 @@ use synth_chimera::{
 
 const SAMPLE_RATE_HZ: f32 = 48_000.0;
 /// Room for [`delay_memory_len`] at this rate.
-const MEMORY_SAMPLES: usize = 12_100;
+const MEMORY_SAMPLES: usize = 13_400;
 const WARMUP_BLOCKS: usize = 128;
 const MEASURED_BLOCKS: usize = 512;
 /// Blocks in which a change of engine is over.

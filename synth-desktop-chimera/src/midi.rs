@@ -11,8 +11,10 @@ use synth_desktop_core::midi::InputContext;
 use crate::engine::EngineControl;
 
 const SUSTAIN_PEDAL: u8 = 64;
+const LEGATO_PEDAL: u8 = 68;
 const VOLUME: u8 = 7;
 const ALL_SOUND_OFF: u8 = 120;
+const RESET_CONTROLLERS: u8 = 121;
 const ALL_NOTES_OFF: u8 = 123;
 /// Controller of the first knob in the default map, the one many small
 /// controllers give their first knob.
@@ -20,7 +22,7 @@ const FIRST_KNOB: u8 = 70;
 
 /// The parameters that a controller can turn: the knobs, in the order of the
 /// panel.
-pub const KNOBS: [ParamId; 8] = [
+pub const KNOBS: [ParamId; 10] = [
     ParamId::ExciterColour,
     ParamId::ExciterShape,
     ParamId::ExciterContour,
@@ -29,6 +31,8 @@ pub const KNOBS: [ParamId; 8] = [
     ParamId::BodyBrightness,
     ParamId::BodyDamping,
     ParamId::BodyLevel,
+    ParamId::PlayGlide,
+    ParamId::PlayDamper,
 ];
 
 /// The controller of each knob, by the knob's parameter key.
@@ -67,7 +71,16 @@ impl CcMap {
 
 /// Whether `controller` has a fixed meaning and cannot be learnt.
 fn is_reserved(controller: u8) -> bool {
-    matches!(controller, VOLUME | SUSTAIN_PEDAL | ALL_SOUND_OFF..=127)
+    matches!(
+        controller,
+        VOLUME | SUSTAIN_PEDAL | LEGATO_PEDAL | ALL_SOUND_OFF..=127
+    )
+}
+
+/// The 14 bits of the pitch wheel as -1 to 1, with 0 exactly in the middle.
+fn bend_amount(position: i16) -> f32 {
+    let offset = f32::from(position - 8_192);
+    offset / if offset > 0.0 { 8_191.0 } else { 8_192.0 }
 }
 
 /// What a controller changed, for the UI to show.
@@ -93,7 +106,10 @@ pub struct MidiState {
 }
 
 impl MidiState {
-    pub fn new(control: EngineControl, map: CcMap) -> Self {
+    /// A controller of `map` that has got a fixed meaning since it was learnt
+    /// is taken from its knob.
+    pub fn new(control: EngineControl, mut map: CcMap) -> Self {
+        map.0.retain(|_, controller| !is_reserved(*controller));
         Self {
             control,
             shared: Arc::new(Mutex::new(Shared {
@@ -147,6 +163,10 @@ impl MidiState {
             0x90 if second > 0 => self.control.note_on(first, f32::from(second) / 127.0),
             0x80 | 0x90 => self.control.note_off(first),
             0xb0 => self.controller(first, second),
+            0xe0 => {
+                let position = i16::from(first) | i16::from(second) << 7;
+                self.control.pitch_bend(bend_amount(position));
+            }
             _ => {}
         }
     }
@@ -155,7 +175,16 @@ impl MidiState {
         let amount = f32::from(value) / 127.0;
         match controller {
             SUSTAIN_PEDAL => self.control.sustain_pedal(value >= 64),
+            LEGATO_PEDAL => {
+                let value = f32::from(u8::from(value >= 64));
+                self.shared
+                    .lock()
+                    .updates
+                    .push(UiUpdate::Param(ParamId::PlayLegato, value));
+                self.control.set_param(ParamId::PlayLegato, value);
+            }
             ALL_SOUND_OFF | ALL_NOTES_OFF => self.control.all_notes_off(),
+            RESET_CONTROLLERS => self.control.reset_controllers(),
             VOLUME => {
                 self.control.set_master_volume(amount);
                 self.shared
@@ -231,6 +260,48 @@ mod tests {
         assert_eq!(midi.map().controller(ParamId::ExciterColour), None);
         assert!(midi.take_updates().contains(&UiUpdate::Learnt));
         assert_eq!(sent(&mut audio).len(), 2);
+    }
+
+    #[test]
+    fn the_pitch_wheel_reaches_both_ends_and_rests_in_the_middle() {
+        let (midi, mut audio) = state();
+        for (bytes, value) in [([0, 0], -1.0), ([0, 64], 0.0), ([127, 127], 1.0)] {
+            midi.handle(&[0xe0, bytes[0], bytes[1]]);
+            assert_eq!(sent(&mut audio), [ControlMessage::PitchBend { value }]);
+        }
+    }
+
+    #[test]
+    fn the_legato_pedal_switches_legato() {
+        let (midi, mut audio) = state();
+        midi.handle(&[0xb0, LEGATO_PEDAL, 127]);
+        assert_eq!(sent(&mut audio).len(), 1);
+        assert_eq!(
+            midi.take_updates(),
+            [UiUpdate::Param(ParamId::PlayLegato, 1.0)]
+        );
+    }
+
+    #[test]
+    fn a_saved_map_loses_the_controllers_that_are_reserved_by_now() {
+        let (_audio, bridge) = create_engine_bridge();
+        let map = serde_json::from_str(r#"{"exciter_colour": 68, "exciter_shape": 71}"#).unwrap();
+        let midi = MidiState::new(bridge.control, map);
+        assert_eq!(midi.map().controller(ParamId::ExciterColour), None);
+        assert_eq!(midi.map().controller(ParamId::ExciterShape), Some(71));
+    }
+
+    #[test]
+    fn a_reset_lets_go_of_the_wheel_and_the_pedal() {
+        let (midi, mut audio) = state();
+        midi.handle(&[0xb0, RESET_CONTROLLERS, 0]);
+        assert_eq!(
+            sent(&mut audio),
+            [
+                ControlMessage::SustainPedal { pressed: false },
+                ControlMessage::PitchBend { value: 0.0 },
+            ]
+        );
     }
 
     #[test]

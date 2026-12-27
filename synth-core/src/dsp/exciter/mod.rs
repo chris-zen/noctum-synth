@@ -8,10 +8,12 @@
 mod envelope;
 mod noise;
 mod saw;
+mod tone;
 
 pub use envelope::{ExciterEnvelope, ExciterEnvelopeSettings};
 pub use noise::{NoiseExciter, NoiseExciterSettings};
-pub use saw::{SawExciter, SawExciterSettings};
+pub use saw::{SawExciter, SawExciterSettings, SawSignal};
+pub use tone::ToneSettings;
 
 use core::ops::Add;
 

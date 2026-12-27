@@ -297,18 +297,22 @@ impl MidiInputPorts {
         channel_changed
     }
 
-    pub fn tick<H>(&mut self, connect: impl Fn(InputContext) -> H)
+    /// Reconnects ports that came back, now and then. Returns whether a
+    /// connected input went away, since what it held would never be let go.
+    pub fn tick<H>(&mut self, connect: impl Fn(InputContext) -> H) -> bool
     where
         H: FnMut(u64, &[u8]) + Send + 'static,
     {
         if self.last_tick.elapsed() < RECONNECT_INTERVAL {
-            return;
+            return false;
         }
         self.last_tick = Instant::now();
         self.available_ports = list_input_ports();
 
+        let connected = self.connections.len();
         self.connections
             .retain(|port, _| port_is_available(port, &self.available_ports));
+        let has_lost_input = self.connections.len() < connected;
 
         let entries: Vec<(String, Arc<MidiInputFlags>)> = self
             .pending
@@ -328,6 +332,7 @@ impl MidiInputPorts {
                     .insert(port, ManagedInput { connection, flags });
             }
         }
+        has_lost_input
     }
 
     pub fn connection_state(&self, port: &str) -> PortConnectionState {

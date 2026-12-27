@@ -17,11 +17,14 @@ pub enum ParamId {
     BodyBrightness,
     BodyDamping,
     BodyLevel,
+    PlayGlide,
+    PlayLegato,
+    PlayDamper,
 }
 
 impl ParamId {
     /// Every parameter in index order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 13] = [
         Self::ExciterEngine,
         Self::ExciterColour,
         Self::ExciterShape,
@@ -32,6 +35,9 @@ impl ParamId {
         Self::BodyBrightness,
         Self::BodyDamping,
         Self::BodyLevel,
+        Self::PlayGlide,
+        Self::PlayLegato,
+        Self::PlayDamper,
     ];
 
     pub const fn index(self) -> ParamIndex {
@@ -72,7 +78,7 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = [
         "exciter_colour",
         "Colour",
         EXCITER,
-        "Brightness of the excitation, from dull to open.",
+        "Brightness of the excitation, from little but the note to boosted treble.",
     ),
     amount(
         ParamId::ExciterShape,
@@ -109,7 +115,7 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = [
         "body_structure",
         "Structure",
         BODY,
-        "String: from flexible to stiff. Modal: from string through bar and drum skin to plate.",
+        "String: from flexible to stiff. Modal: from string through bar and drum skin to plate. A saw also scrapes more, to reach partials that are not harmonic.",
     ),
     amount(
         ParamId::BodyBrightness,
@@ -132,10 +138,35 @@ static SPECS: [ParamSpec; ParamId::ALL.len()] = [
         BODY,
         "Level of the body in the output.",
     ),
+    amount(
+        ParamId::PlayGlide,
+        "play_glide",
+        "Glide",
+        PLAY,
+        "Time the pitch takes from one key to the next: none at 0, 2 seconds at 1.",
+    ),
+    ParamSpec {
+        kind: ParamKind::Toggle,
+        ..amount(
+            ParamId::PlayLegato,
+            "play_legato",
+            "Legato",
+            PLAY,
+            "On: a key pressed while another is held changes the pitch without a new strike, and only then does it glide. Off: every key strikes.",
+        )
+    },
+    amount(
+        ParamId::PlayDamper,
+        "play_damper",
+        "Damper",
+        PLAY,
+        "How soon a released key ends the note: 0 lets the body ring on, 1 chokes it.",
+    ),
 ];
 
 const EXCITER: &str = "exciter";
 const BODY: &str = "body";
+const PLAY: &str = "play";
 
 const fn amount(
     id: ParamId,
@@ -189,6 +220,6 @@ mod tests {
             assert_eq!(ParamId::from_index(id.index()), Some(id));
             assert_eq!(PARAMS.from_key(id.spec().key).unwrap().index, id.index());
         }
-        assert_eq!(ParamId::from_index(ParamIndex(10)), None);
+        assert_eq!(ParamId::from_index(ParamIndex(13)), None);
     }
 }

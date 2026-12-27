@@ -12,7 +12,10 @@ mod slots;
 pub(crate) use block::VoiceBlock;
 
 use synth_core::{
-    dsp::{dc_blocker::DcBlocker, parameter_smoother::ParameterSmoother, soft_limit},
+    dsp::{
+        dc_blocker::DcBlocker, linear_ramp::LinearRamp, parameter_smoother::ParameterSmoother,
+        soft_limit,
+    },
     math::vector::Vectorised,
     profiling::RenderContext,
     voice::NoteStart,
@@ -20,12 +23,14 @@ use synth_core::{
 use synth_placement::{audio_rate, control_rate};
 
 use crate::{
-    macros::MacroSmoother,
+    macros::{MacroSmoother, glide_seconds},
     patch::Patch,
     voice::{body::BodySection, exciter::ExciterSection},
 };
 
 const LEVEL_SMOOTHING_SECONDS: f32 = 0.005;
+/// Rounds off the steps of a MIDI wheel.
+const BEND_SMOOTHING_SECONDS: f32 = 0.01;
 /// A released voice below this level, 100 dB down, ...
 const SILENCE: f32 = 1e-5;
 /// ... for this long is silent. Longer than the period of the lowest note, in
@@ -40,6 +45,11 @@ pub(crate) struct Voice {
     patch: Patch,
     macros: MacroSmoother,
     note: u8,
+    velocity: f32,
+    /// The note as a pitch, which glides at the control rate.
+    pitch: LinearRamp,
+    bend: ParameterSmoother,
+    bend_target: f32,
     tuning_cents: f32,
     gate: bool,
     /// Not rendered: nothing sounds until the next note.
@@ -63,6 +73,10 @@ impl Voice {
             until_control: 0,
             macros: MacroSmoother::new(sample_rate, &patch),
             note: 60,
+            velocity: 1.0,
+            pitch: LinearRamp::new(60.0),
+            bend: ParameterSmoother::new(0.0, sample_rate, BEND_SMOOTHING_SECONDS),
+            bend_target: 0.0,
             tuning_cents: 0.0,
             gate: false,
             silent: true,
@@ -84,8 +98,9 @@ impl Voice {
     pub(crate) fn set_control_period(&mut self, samples: u32) {
         self.control_period = samples.max(1);
         self.until_control = 0;
-        self.macros
-            .set_control_rate(self.sample_rate / self.control_period as f32);
+        let control_rate = self.control_rate();
+        self.macros.set_control_rate(control_rate);
+        self.bend.set_sample_rate(control_rate);
     }
 
     /// Changes the sound. A sounding voice glides to it from the next control
@@ -102,17 +117,21 @@ impl Voice {
         self.silent
     }
 
-    /// Strikes a note at once, with the patch as it is now. A body that still rings is taken along to the new pitch, as a
-    /// string that is stopped at another fret, or rings out if the patch has
-    /// another one by now.
+    /// Strikes a note at once, with the patch as it is now. A body that still
+    /// rings is taken along to the new pitch, as a string that is stopped at
+    /// another fret, or rings out if the patch has another one by now.
     pub(crate) fn strike(&mut self, note: NoteStart) {
         let ramp_samples = if self.silent {
             self.wake();
+            if let Some(start) = note.glide.start_note {
+                self.pitch.set_target(f32::from(start), 0);
+            }
             0
         } else {
             self.control_period
         };
-        self.note = note.note;
+        self.move_to(note.note, note.glide.enabled);
+        self.velocity = note.velocity;
         self.tuning_cents = note.tuning_cents;
         self.gate = true;
         self.macros.snap(&self.patch);
@@ -123,8 +142,8 @@ impl Voice {
     }
 
     /// Moves to another pitch without a new strike.
-    pub(crate) fn retune(&mut self, note: u8, tuning_cents: f32) {
-        self.note = note;
+    pub(crate) fn retune(&mut self, note: u8, tuning_cents: f32, glide: bool) {
+        self.move_to(note, glide);
         self.tuning_cents = tuning_cents;
         self.apply(self.control_period);
     }
@@ -134,6 +153,11 @@ impl Voice {
             self.tuning_cents = tuning_cents;
             self.apply(self.control_period);
         }
+    }
+
+    /// Bends the pitch from the next control update.
+    pub(crate) fn set_pitch_bend(&mut self, semitones: f32) {
+        self.bend_target = semitones;
     }
 
     pub(crate) fn release(&mut self) {
@@ -151,6 +175,8 @@ impl Voice {
         if self.until_control == 0 {
             self.until_control = self.control_period;
             self.macros.advance(&self.patch);
+            self.pitch.next();
+            self.bend.next_toward(self.bend_target);
             self.exciter.request(self.patch.exciter.engine);
             self.body.request(self.patch.body.engine);
             self.apply(self.control_period);
@@ -167,6 +193,26 @@ impl Voice {
         soft_limit(sample) * self.body_level.next_toward(self.patch.body.level)
     }
 
+    /// Changes the note; the pitch follows at once or glides from where it is. A
+    /// glide that is on its way there goes on as it is.
+    fn move_to(&mut self, note: u8, glide: bool) {
+        if glide && note == self.note && self.pitch.is_moving() {
+            return;
+        }
+        self.note = note;
+        let seconds = if glide {
+            glide_seconds(self.patch.play.glide)
+        } else {
+            0.0
+        };
+        let updates = (seconds * self.control_rate()) as u32;
+        self.pitch.set_target(f32::from(note), updates);
+    }
+
+    fn control_rate(&self) -> f32 {
+        self.sample_rate / self.control_period as f32
+    }
+
     /// Clears what is left of the last note and jumps to the levels of the
     /// patch.
     fn wake(&mut self) {
@@ -177,6 +223,7 @@ impl Voice {
         self.body.reset_to(self.patch.body.engine);
         self.exciter_level.snap(self.patch.exciter.level);
         self.body_level.snap(self.patch.body.level);
+        self.bend.snap(self.bend_target);
         self.dc_blocker.reset_lane(0);
     }
 
@@ -184,10 +231,11 @@ impl Voice {
     /// after `ramp_samples`.
     #[control_rate]
     fn apply(&mut self, ramp_samples: u32) {
-        let macros = self.macros.value();
-        let semitones = f32::from(self.note) - 69.0 + self.tuning_cents / 100.0;
+        let macros = self.macros.value(self.velocity);
+        let semitones = self.pitch.value() + self.bend.value() - 69.0 + self.tuning_cents / 100.0;
         let frequency_hz = 440.0 * libm::exp2f(semitones / 12.0);
-        self.exciter.set(&macros, frequency_hz, ramp_samples);
+        self.exciter
+            .set(&macros, frequency_hz, self.patch.body.engine, ramp_samples);
         self.body
             .set(&macros, frequency_hz, !self.gate, ramp_samples);
     }
@@ -200,5 +248,39 @@ impl Voice {
         }
         self.quiet_samples += 1;
         self.silent = self.quiet_samples as f32 > SILENCE_SECONDS * self.sample_rate;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use synth_core::{create_render_context, voice::NoteGlide};
+
+    use super::*;
+
+    const SAMPLE_RATE: f32 = 48_000.0;
+
+    /// A MIDI wheel moves in steps, which are audible as such otherwise.
+    #[test]
+    fn the_wheel_bends_the_pitch_smoothly() {
+        let mut voice = Voice::new(SAMPLE_RATE, 0);
+        voice.set_control_period(32);
+        voice.strike(NoteStart {
+            note: 60,
+            velocity: 1.0,
+            key_press: true,
+            tuning_cents: 0.0,
+            glide: NoteGlide::default(),
+        });
+        voice.set_pitch_bend(2.0);
+        let mut memory = [0.0; 14_000];
+        let mut bend_after = |samples: usize| {
+            for _ in 0..samples {
+                voice.render(&mut memory, &mut create_render_context!());
+            }
+            voice.bend.value()
+        };
+        let soon = bend_after(96);
+        assert!((0.01..1.0).contains(&soon), "{soon}");
+        assert!((bend_after(4_800) - 2.0).abs() < 0.01);
     }
 }

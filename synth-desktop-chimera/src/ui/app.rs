@@ -168,7 +168,7 @@ impl App {
                     midi.handler(context)
                 });
         if changed_channel {
-            self.bridge.control.all_notes_off();
+            self.bridge.control.let_go();
         }
     }
 
@@ -312,8 +312,12 @@ impl App {
             if ui.button("Default CCs").clicked() {
                 self.midi.reset_map();
             }
-            if ui.button("All notes off").clicked() {
-                self.bridge.control.all_notes_off();
+            if ui
+                .button("All notes off")
+                .on_hover_text("Also lifts the pedal and centres the pitch wheel")
+                .clicked()
+            {
+                self.bridge.control.let_go();
             }
         });
     }
@@ -329,10 +333,10 @@ impl App {
             self.midi_ports.connection_state(port)
         });
         if changed {
-            // Notes held on an input that was just dropped would hang.
-            self.bridge.control.all_notes_off();
             self.config.midi_inputs = Some(self.midi_inputs.clone());
             self.sync_midi();
+            // What an input that was just dropped held would hang.
+            self.bridge.control.let_go();
         }
     }
 }
@@ -359,7 +363,9 @@ impl eframe::App for App {
         self.sync_applied_audio();
         self.main_viewport.drive(ctx);
         let midi = &self.midi;
-        self.midi_ports.tick(|context| midi.handler(context));
+        if self.midi_ports.tick(|context| midi.handler(context)) {
+            self.bridge.control.let_go();
+        }
         for update in self.midi.take_updates() {
             match update {
                 UiUpdate::Param(id, value) => self.patch.set_param(id, value),

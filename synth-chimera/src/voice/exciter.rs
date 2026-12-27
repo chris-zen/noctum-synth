@@ -2,14 +2,14 @@
 
 use synth_core::{
     create_render_context,
-    dsp::exciter::{Drive, Excitation, ExciterEnvelope, NoiseExciter, SawExciter},
+    dsp::exciter::{Drive, Excitation, ExciterEnvelope, NoiseExciter, SawExciter, SawSignal},
     profiling::RenderContext,
 };
 use synth_placement::audio_rate;
 
 use crate::{
     macros::Macros,
-    patch::ExciterEngine,
+    patch::{BodyEngine, ExciterEngine},
     voice::slots::{Entrance, SlotInput, Slots},
 };
 
@@ -73,11 +73,18 @@ impl ExciterSection {
         }
     }
 
-    pub(super) fn set(&mut self, macros: &Macros, frequency_hz: f32, ramp_samples: u32) {
+    /// `body` is the engine that this drives.
+    pub(super) fn set(
+        &mut self,
+        macros: &Macros,
+        frequency_hz: f32,
+        body: BodyEngine,
+        ramp_samples: u32,
+    ) {
         self.envelope
             .set(&macros.exciter_envelope(frequency_hz), ramp_samples);
         self.engines
-            .for_each(|exciter| exciter.set(macros, frequency_hz, ramp_samples));
+            .for_each(|exciter| exciter.set(macros, frequency_hz, body, ramp_samples));
     }
 
     /// Starts the envelope from silence. What the note before was at falls away
@@ -104,7 +111,10 @@ impl ExciterSection {
             } = input;
             let drive = if plays_note { playing } else { tail };
             match exciter {
-                Exciter::Saw(saw) => Excitation::tonal(gain * saw.next(ctx), drive),
+                Exciter::Saw(saw) => {
+                    let SawSignal { wave, scrape } = saw.next(ctx);
+                    Excitation::tonal(gain * wave, drive) + Excitation::noise(gain * scrape, drive)
+                }
                 Exciter::Noise(noise) => Excitation::noise(gain * noise.next(), drive),
             }
         })
@@ -123,7 +133,7 @@ enum Exciter {
 impl Exciter {
     fn new(engine: ExciterEngine, sample_rate: f32, voice: usize) -> Self {
         match engine {
-            ExciterEngine::Saw => Self::Saw(SawExciter::new(sample_rate)),
+            ExciterEngine::Saw => Self::Saw(SawExciter::new_seeded(sample_rate, voice)),
             ExciterEngine::Noise => Self::Noise(NoiseExciter::new_seeded(sample_rate, voice)),
         }
     }
@@ -135,14 +145,14 @@ impl Exciter {
         }
     }
 
-    fn set(&mut self, macros: &Macros, frequency_hz: f32, ramp_samples: u32) {
+    fn set(&mut self, macros: &Macros, frequency_hz: f32, body: BodyEngine, ramp_samples: u32) {
         match self {
             Self::Saw(saw) => saw.set(
-                &macros.saw(frequency_hz),
+                &macros.saw(frequency_hz, body),
                 ramp_samples,
                 &mut create_render_context!(),
             ),
-            Self::Noise(noise) => noise.set(&macros.noise(frequency_hz)),
+            Self::Noise(noise) => noise.set(&macros.noise(frequency_hz), ramp_samples),
         }
     }
 }

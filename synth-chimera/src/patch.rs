@@ -14,12 +14,17 @@ pub const PATCH_SCHEMA_VERSION: u8 = 1;
 pub struct Patch {
     pub exciter: ExciterPatch,
     pub body: BodyPatch,
+    pub play: PlayPatch,
 }
 
 impl Patch {
     /// Value of a parameter, in the unit of its [`ParamId::spec`].
     pub fn param(&self, id: ParamId) -> f32 {
-        let Self { exciter, body } = self;
+        let Self {
+            exciter,
+            body,
+            play,
+        } = self;
         match id {
             ParamId::ExciterEngine => position(&ExciterEngine::ALL, exciter.engine),
             ParamId::ExciterColour => exciter.colour,
@@ -31,6 +36,9 @@ impl Patch {
             ParamId::BodyBrightness => body.brightness,
             ParamId::BodyDamping => body.damping,
             ParamId::BodyLevel => body.level,
+            ParamId::PlayGlide => play.glide,
+            ParamId::PlayLegato => f32::from(u8::from(play.legato)),
+            ParamId::PlayDamper => play.damper,
         }
     }
 
@@ -40,7 +48,11 @@ impl Patch {
             return;
         }
         let value = id.spec().clamp(value);
-        let Self { exciter, body } = self;
+        let Self {
+            exciter,
+            body,
+            play,
+        } = self;
         match id {
             ParamId::ExciterEngine => exciter.engine = ExciterEngine::ALL[value as usize],
             ParamId::ExciterColour => exciter.colour = value,
@@ -52,6 +64,9 @@ impl Patch {
             ParamId::BodyBrightness => body.brightness = value,
             ParamId::BodyDamping => body.damping = value,
             ParamId::BodyLevel => body.level = value,
+            ParamId::PlayGlide => play.glide = value,
+            ParamId::PlayLegato => play.legato = value >= 0.5,
+            ParamId::PlayDamper => play.damper = value,
         }
     }
 
@@ -106,6 +121,27 @@ impl Default for BodyPatch {
             brightness: 0.6,
             damping: 0.35,
             level: 1.0,
+        }
+    }
+}
+
+/// How the keys play the sound.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlayPatch {
+    pub glide: f32,
+    pub legato: bool,
+    pub damper: f32,
+}
+
+impl Default for PlayPatch {
+    /// As the instrument played before it had these: a released note ends in
+    /// 0.4 seconds.
+    fn default() -> Self {
+        Self {
+            glide: 0.0,
+            legato: false,
+            damper: 0.62,
         }
     }
 }
@@ -167,6 +203,8 @@ pub struct PatchFile {
     exciter: ExciterPatch,
     #[serde(default)]
     body: BodyPatch,
+    #[serde(default)]
+    play: PlayPatch,
 }
 
 #[cfg(feature = "serde")]
@@ -176,6 +214,7 @@ impl From<&Patch> for PatchFile {
             schema_version: PATCH_SCHEMA_VERSION,
             exciter: patch.exciter,
             body: patch.body,
+            play: patch.play,
         }
     }
 }
@@ -189,8 +228,16 @@ impl PatchFile {
             schema_version,
             exciter,
             body,
+            play,
         } = self;
-        (schema_version == PATCH_SCHEMA_VERSION).then(|| Patch { exciter, body }.validated())
+        (schema_version == PATCH_SCHEMA_VERSION).then(|| {
+            Patch {
+                exciter,
+                body,
+                play,
+            }
+            .validated()
+        })
     }
 }
 
@@ -238,7 +285,7 @@ mod tests {
     fn a_file_round_trips() {
         let mut patch = Patch::default();
         for (index, id) in ParamId::ALL.into_iter().enumerate() {
-            patch.set_param(id, index as f32 * 0.09);
+            patch.set_param(id, index as f32 * 0.08);
         }
         let json = serde_json::to_string(&PatchFile::from(&patch)).unwrap();
         let file: PatchFile = serde_json::from_str(&json).unwrap();

@@ -7,15 +7,16 @@ use crate::{
         exciter::{Excitation, REFERENCE_SAMPLE_RATE},
         resonator::{ring_factor, rotation},
     },
-    math::{F32, PI},
+    math::{F32, PI, TAU},
 };
 
-const MODES: usize = 24;
+/// Enough for the partials of a low string to reach 1.3 kHz.
+const MODES: usize = 40;
 /// Seconds in which a mode that leaves the audible range falls by 60 dB.
 const LEAVING_RING_SECONDS: f32 = 0.01;
-const OUTPUT_GAIN: f32 = 0.012;
-/// A saw's edge drives the modes far harder than noise does.
-const TONAL_GAIN: f32 = 0.35;
+const OUTPUT_GAIN: f32 = 0.5;
+/// A periodic wave has less in each of its partials than noise has around a mode.
+const TONAL_GAIN: f32 = 2.0;
 /// Even a mode struck where it does not move sounds a little.
 const MIN_STRIKE: f32 = 0.15;
 
@@ -40,20 +41,26 @@ impl ModalObject {
         match self {
             Self::String => &[
                 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0, 13.0, 14.0, 15.0,
-                16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0,
+                16.0, 17.0, 18.0, 19.0, 20.0, 21.0, 22.0, 23.0, 24.0, 25.0, 26.0, 27.0, 28.0, 29.0,
+                30.0, 31.0, 32.0, 33.0, 34.0, 35.0, 36.0, 37.0, 38.0, 39.0, 40.0,
             ],
             Self::Bar => &[
-                1.0, 2.756, 5.404, 8.933, 13.34, 18.64, 24.81, 31.87, 39.81, 48.65, 58.36, 68.97,
-                80.46, 92.84, 106.1, 120.3, 135.3, 151.2, 168.0, 185.7, 204.3, 223.7, 244.1, 265.3,
+                1.0, 2.757, 5.404, 8.933, 13.34, 18.64, 24.81, 31.87, 39.81, 48.63, 58.34, 68.93,
+                80.4, 92.75, 106.0, 120.1, 135.1, 151.0, 167.7, 185.4, 203.9, 223.3, 243.6, 264.8,
+                286.8, 309.8, 333.6, 358.3, 383.9, 410.4, 437.7, 465.9, 495.1, 525.1, 555.9, 587.7,
+                620.3, 653.9, 688.3, 723.6,
             ],
             // Zeros of the Bessel functions.
             Self::Membrane => &[
-                1.0, 1.594, 2.136, 2.296, 2.653, 2.918, 3.156, 3.501, 3.6, 3.652, 4.06, 4.154,
-                4.231, 4.601, 4.61, 4.832, 4.903, 5.131, 5.412, 5.54, 5.553, 5.65, 5.977, 6.019,
+                1.0, 1.593, 2.136, 2.295, 2.653, 2.917, 3.155, 3.5, 3.598, 3.647, 4.059, 4.132,
+                4.23, 4.601, 4.61, 4.832, 4.903, 5.084, 5.131, 5.412, 5.54, 5.553, 5.651, 5.977,
+                6.019, 6.153, 6.163, 6.209, 6.483, 6.529, 6.669, 6.746, 6.849, 6.944, 7.071, 7.169,
+                7.325, 7.402, 7.468, 7.515,
             ],
             Self::Plate => &[
                 1.0, 2.5, 4.0, 5.0, 6.5, 8.5, 9.0, 10.0, 12.5, 13.0, 14.5, 16.0, 17.0, 18.5, 20.0,
-                20.5, 22.5, 25.0, 26.0, 26.5, 29.0, 30.5, 32.0, 34.0,
+                20.5, 22.5, 25.0, 26.0, 26.5, 29.0, 30.5, 32.5, 34.0, 36.0, 36.5, 37.0, 40.0, 41.0,
+                42.5, 44.5, 45.0, 48.5, 49.0, 50.0, 50.5, 52.0, 53.0, 54.5, 56.5,
             ],
         }
     }
@@ -68,6 +75,10 @@ pub struct ModalSettings {
     pub object: f32,
     /// Seconds for the first mode to fall by 60 dB.
     pub ring_seconds: f32,
+    /// The ring whose loss the excitation makes up for: that of the held note,
+    /// also once a damper shortens `ring_seconds`. A damper then takes sound
+    /// away instead of making the modes take in more.
+    pub driven_ring_seconds: f32,
     /// How much sooner higher modes die: a mode of ratio `r` rings
     /// `r^damping_slope` times shorter.
     pub damping_slope: f32,
@@ -75,11 +86,16 @@ pub struct ModalSettings {
     pub gain_slope: f32,
     /// Where the object is struck, along its length from 0 to 1.
     pub strike_position: f32,
+    /// Time constant of the bursts that drive the modes. A longer one adds up
+    /// for longer, which the bank makes up for.
+    pub burst_seconds: f32,
 }
 
 pub struct ModalResonator {
     sample_rate: f32,
     settings: Option<ModalSettings>,
+    /// Samples until the input gains reach those of the settings.
+    ramp_remaining: u32,
     modes: [Mode; MODES],
 }
 
@@ -89,17 +105,20 @@ impl ModalResonator {
         Self {
             sample_rate,
             settings: None,
+            ramp_remaining: 0,
             modes: [Mode::default(); MODES],
         }
     }
 
     /// Applies new settings. They change how the modes turn and what they take
-    /// in, not how loud they are, so a jump makes no step in the sound.
+    /// in, not how loud they are, so a jump makes no step in the sound. What they
+    /// take in moves over `ramp_samples`, except for the first settings.
     #[control_rate]
-    pub fn set(&mut self, settings: &ModalSettings) {
+    pub fn set(&mut self, settings: &ModalSettings, ramp_samples: u32) {
         if self.settings == Some(*settings) {
             return;
         }
+        let ramp_samples = self.settings.map_or(0, |_| ramp_samples);
         self.settings = Some(*settings);
         let last = ModalObject::ALL.len() - 1;
         let object = settings.object.clamp(0.0, last as f32);
@@ -108,13 +127,18 @@ impl ModalResonator {
         let lower = ModalObject::ALL[first].ratios();
         let upper = ModalObject::ALL[first + 1].ratios();
         let rate = REFERENCE_SAMPLE_RATE / self.sample_rate;
+        let burst_loss = 1.0 / (settings.burst_seconds * self.sample_rate);
+        // Radians per sample between the modes of a string.
+        let spacing = TAU * settings.frequency_hz / self.sample_rate;
+        let (mut tonal_power, mut noise_power) = (0.0, 0.0);
 
         for (index, mode) in self.modes.iter_mut().enumerate() {
             let ratio = lower[index] * F32(upper[index] / lower[index]).powf(F32(blend)).as_f32();
             let highest = 0.45 * self.sample_rate;
             let is_audible = settings.frequency_hz * ratio < highest;
             let frequency = (settings.frequency_hz * ratio).min(highest);
-            let mut ring = settings.ring_seconds / F32(ratio).powf(F32(settings.damping_slope)).0;
+            let shortening = F32(ratio).powf(F32(settings.damping_slope)).0;
+            let mut ring = settings.ring_seconds / shortening;
             if !is_audible {
                 // It takes nothing in, and a cut would click.
                 ring = ring.min(LEAVING_RING_SECONDS);
@@ -133,13 +157,46 @@ impl ModalResonator {
             } else {
                 0.0
             };
-            let loss = 1.0 - radius;
-            // A mode adds up the samples of a burst: more of them at a higher
-            // rate. A held input builds up until it makes up for the loss.
-            mode.burst_gain = gain * rate;
-            mode.held_tonal_gain = gain * 2.0 * loss;
-            mode.held_noise_gain = gain * F32(loss * rate).sqrt().as_f32();
+            let driven_ring = settings.driven_ring_seconds / shortening;
+            let loss = 1.0 - ring_factor(1.0 / self.sample_rate, driven_ring);
+            noise_power += gain * gain;
+            // The partials of a saw fall like this.
+            tonal_power += (gain / ratio) * (gain / ratio);
+            // What a mode settles at, or peaks at for a burst, is about the same
+            // for all four: noise adds up by power and a held input until it makes
+            // up for the loss.
+            let burst_loss = loss + burst_loss;
+            // Modes wider than the gaps between them answer a held input together.
+            let overlap = PI * loss / spacing;
+            let held_loss = loss / F32(1.0 + overlap * overlap).sqrt().as_f32();
+            mode.target = InputGains {
+                tonal_burst: gain * TONAL_GAIN * 2.0 * burst_loss,
+                tonal_held: gain * TONAL_GAIN * 2.0 * held_loss,
+                noise_burst: gain * F32(2.0 * burst_loss * rate).sqrt().as_f32(),
+                noise_held: gain * F32(held_loss * rate).sqrt().as_f32(),
+            };
         }
+        // As loud with a few modes as with many.
+        let [tonal, noise] =
+            [tonal_power, noise_power].map(|power: f32| 1.0 / F32(power.max(1e-6)).sqrt().as_f32());
+        let share = 1.0 / ramp_samples.max(1) as f32;
+        for mode in &mut self.modes {
+            let Mode { target, gains, .. } = mode;
+            target.tonal_burst *= tonal;
+            target.tonal_held *= tonal;
+            target.noise_burst *= noise;
+            target.noise_held *= noise;
+            if ramp_samples == 0 {
+                *gains = *target;
+            }
+            mode.gain_step = InputGains {
+                tonal_burst: share * (target.tonal_burst - gains.tonal_burst),
+                tonal_held: share * (target.tonal_held - gains.tonal_held),
+                noise_burst: share * (target.noise_burst - gains.noise_burst),
+                noise_held: share * (target.noise_held - gains.noise_held),
+            };
+        }
+        self.ramp_remaining = ramp_samples;
     }
 
     pub fn clear(&mut self) {
@@ -150,15 +207,40 @@ impl ModalResonator {
     }
 
     #[audio_rate]
+    fn ramp_gains(&mut self) {
+        let is_last = self.ramp_remaining == 0;
+        for mode in &mut self.modes {
+            let Mode {
+                gains,
+                gain_step: step,
+                target,
+                ..
+            } = mode;
+            if is_last {
+                *gains = *target;
+            } else {
+                gains.tonal_burst += step.tonal_burst;
+                gains.tonal_held += step.tonal_held;
+                gains.noise_burst += step.noise_burst;
+                gains.noise_held += step.noise_held;
+            }
+        }
+    }
+
+    #[audio_rate]
     pub fn next(&mut self, excitation: Excitation) -> f32 {
+        if self.ramp_remaining > 0 {
+            self.ramp_remaining -= 1;
+            self.ramp_gains();
+        }
         let Excitation { tonal, noise } = excitation;
-        let burst = TONAL_GAIN * tonal.burst + noise.burst;
-        let held_tonal = TONAL_GAIN * tonal.held;
         let mut output = 0.0;
         for mode in &mut self.modes {
-            let input = mode.burst_gain * burst
-                + mode.held_tonal_gain * held_tonal
-                + mode.held_noise_gain * noise.held;
+            let gains = mode.gains;
+            let input = gains.tonal_burst * tonal.burst
+                + gains.tonal_held * tonal.held
+                + gains.noise_burst * noise.burst
+                + gains.noise_held * noise.held;
             let real = mode.cos * mode.real - mode.sin * mode.imaginary + input;
             mode.imaginary = mode.sin * mode.real + mode.cos * mode.imaginary;
             mode.real = real;
@@ -174,11 +256,20 @@ struct Mode {
     /// Turn per sample, scaled by the loss.
     cos: f32,
     sin: f32,
-    burst_gain: f32,
-    held_tonal_gain: f32,
-    held_noise_gain: f32,
+    gains: InputGains,
+    gain_step: InputGains,
+    target: InputGains,
     real: f32,
     imaginary: f32,
+}
+
+/// How much of each part of the excitation enters a mode.
+#[derive(Clone, Copy, Default)]
+struct InputGains {
+    tonal_burst: f32,
+    tonal_held: f32,
+    noise_burst: f32,
+    noise_held: f32,
 }
 
 #[cfg(test)]
@@ -191,9 +282,11 @@ mod tests {
         frequency_hz: 220.0,
         object: 0.0,
         ring_seconds: 4.0,
+        driven_ring_seconds: 4.0,
         damping_slope: 0.6,
         gain_slope: 0.4,
         strike_position: 0.28,
+        burst_seconds: 0.001,
     };
 
     #[test]
@@ -202,11 +295,14 @@ mod tests {
             for frequency_hz in [55.0, 440.0, 4_186.0] {
                 for object in [0.0, 1.0, 1.5, 3.0] {
                     let mut modal = ModalResonator::new(sample_rate);
-                    modal.set(&ModalSettings {
-                        frequency_hz,
-                        object,
-                        ..SETTINGS
-                    });
+                    modal.set(
+                        &ModalSettings {
+                            frequency_hz,
+                            object,
+                            ..SETTINGS
+                        },
+                        0,
+                    );
                     let samples = strike(sample_rate, |input| modal.next(input));
                     let cents = cents_off(&samples, frequency_hz, sample_rate);
                     assert!(
@@ -222,7 +318,7 @@ mod tests {
     fn a_strike_is_as_loud_at_every_sample_rate() {
         let peaks = SAMPLE_RATES.map(|sample_rate| {
             let mut modal = ModalResonator::new(sample_rate);
-            modal.set(&SETTINGS);
+            modal.set(&SETTINGS, 0);
             strike(sample_rate, |input| modal.next(input))
                 .iter()
                 .fold(0.0_f32, |peak, sample| peak.max(sample.abs()))
@@ -235,7 +331,7 @@ mod tests {
     #[test]
     fn a_mode_that_leaves_the_audible_range_is_not_cut() {
         let mut modal = ModalResonator::new(48_000.0);
-        modal.set(&SETTINGS);
+        modal.set(&SETTINGS, 0);
         strike(48_000.0, |input| modal.next(input));
         let level = |modal: &ModalResonator| {
             let Mode {
@@ -245,10 +341,13 @@ mod tests {
         };
         // From mode 24 of a string, 5 kHz, to 58 kHz.
         let before = level(&modal);
-        modal.set(&ModalSettings {
-            object: 1.0,
-            ..SETTINGS
-        });
+        modal.set(
+            &ModalSettings {
+                object: 1.0,
+                ..SETTINGS
+            },
+            0,
+        );
         assert_eq!(level(&modal), before);
         for _ in 0..960 {
             modal.next(Excitation::default());
@@ -259,10 +358,13 @@ mod tests {
     #[test]
     fn it_rings_as_long_as_asked() {
         let mut modal = ModalResonator::new(48_000.0);
-        modal.set(&ModalSettings {
-            ring_seconds: 0.5,
-            ..SETTINGS
-        });
+        modal.set(
+            &ModalSettings {
+                ring_seconds: 0.5,
+                ..SETTINGS
+            },
+            0,
+        );
         let samples = strike(48_000.0, |input| modal.next(input));
         let peak = |from: usize| {
             samples[from..from + 480]

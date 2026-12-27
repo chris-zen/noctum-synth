@@ -1,5 +1,6 @@
 //! The playing panel: an exciter and a body column, each an engine selector and
-//! four knobs, in the order the Micro's four encoders will use.
+//! four knobs, in the order the Micro's four encoders will use, and a row for
+//! how the keys play.
 
 use eframe::egui;
 
@@ -32,10 +33,11 @@ const MODULES: [Module; 2] = [
     },
 ];
 
-/// Draws both columns, and sends what the user changes to the engine.
+/// Under both columns: how the keys play.
+const PLAY_KNOBS: [ParamId; 2] = [KNOBS[8], KNOBS[9]];
+
+/// Draws the panel, and sends what the user changes to the engine.
 pub fn show(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl, midi: &MidiState) {
-    let map = midi.map();
-    let learning = midi.learning();
     ui.columns(MODULES.len(), |columns| {
         for (ui, module) in columns.iter_mut().zip(&MODULES) {
             ui.group(|ui| {
@@ -45,26 +47,57 @@ pub fn show(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl, midi:
                 ui.add_space(8.0);
                 ui.columns(module.knobs.len(), |knobs| {
                     for (ui, &id) in knobs.iter_mut().zip(&module.knobs) {
-                        ui.vertical_centered(|ui| {
-                            param_knob(ui, id, patch, control);
-                            let text = match map.controller(id) {
-                                _ if learning == Some(id) => "turn…".to_owned(),
-                                Some(cc) => format!("CC {cc}"),
-                                None => "no CC".to_owned(),
-                            };
-                            if ui
-                                .selectable_label(learning == Some(id), text)
-                                .on_hover_text("Click, then turn a knob of your controller")
-                                .clicked()
-                            {
-                                midi.learn((learning != Some(id)).then_some(id));
-                            }
-                        });
+                        ui.vertical_centered(|ui| mapped_knob(ui, id, patch, control, midi));
                     }
                 });
             });
         }
     });
+    ui.group(|ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.heading("Play");
+            for id in PLAY_KNOBS {
+                ui.add_space(24.0);
+                ui.vertical(|ui| mapped_knob(ui, id, patch, control, midi));
+            }
+            ui.add_space(24.0);
+            let id = ParamId::PlayLegato;
+            let on = patch.param(id) > 0.0;
+            if framed_selectable(ui, on, id.spec().label)
+                .on_hover_text(id.spec().description)
+                .clicked()
+            {
+                let value = f32::from(u8::from(!on));
+                patch.set_param(id, value);
+                control.set_param(id, value);
+            }
+        });
+    });
+}
+
+/// A knob and, under it, the controller that turns it.
+fn mapped_knob(
+    ui: &mut egui::Ui,
+    id: ParamId,
+    patch: &mut Patch,
+    control: &EngineControl,
+    midi: &MidiState,
+) {
+    let learning = midi.learning();
+    param_knob(ui, id, patch, control);
+    let text = match midi.map().controller(id) {
+        _ if learning == Some(id) => "turn…".to_owned(),
+        Some(cc) => format!("CC {cc}"),
+        None => "no CC".to_owned(),
+    };
+    if ui
+        .selectable_label(learning == Some(id), text)
+        .on_hover_text("Click, then turn a knob of your controller")
+        .clicked()
+    {
+        midi.learn((learning != Some(id)).then_some(id));
+    }
 }
 
 fn engine_selector(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &EngineControl) {
@@ -214,6 +247,8 @@ mod tests {
             ("Brightness", 0),
             ("Damping", 0),
             ("Level", 1),
+            ("Glide", 0),
+            ("Damper", 0),
         ];
         for (id, (label, nth)) in KNOBS.into_iter().zip(knobs) {
             let mut panel = Panel::new();
@@ -244,5 +279,9 @@ mod tests {
 
         assert_eq!(panel.engine.patch().exciter.engine, ExciterEngine::Saw);
         assert_eq!(panel.engine.patch().body.engine, BodyEngine::Modal);
+
+        let legato = panel.find("Legato", 0);
+        panel.drag(legato, egui::Vec2::ZERO);
+        assert!(panel.engine.patch().play.legato);
     }
 }

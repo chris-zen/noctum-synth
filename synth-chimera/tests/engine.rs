@@ -49,6 +49,34 @@ fn bodies_play_in_tune_at_every_sample_rate() {
     }
 }
 
+/// The pitch wheel takes the lowest and the highest note further out.
+#[test]
+fn the_outermost_notes_bend_in_tune_at_every_sample_rate() {
+    for sample_rate in SAMPLE_RATES {
+        for body in [BodyEngine::String, BodyEngine::Modal] {
+            for (note, bend) in [(0, -1.0), (127, 1.0)] {
+                for structure in [0.0, 1.0] {
+                    let mut patch = patch(ExciterEngine::Noise, body);
+                    patch.body.structure = structure;
+                    patch.body.brightness = 1.0;
+                    patch.body.damping = 0.0;
+                    let mut engine = engine(sample_rate, &patch);
+                    engine.pitch_bend(bend);
+                    engine.note_on(note, 1.0);
+                    let samples = render(&mut engine, 3.0);
+                    let settled = &samples[(0.1 * sample_rate) as usize..];
+                    let expected = midi_to_hz(note) * (bend / 6.0).exp2();
+                    let cents = cents_off(settled, expected, sample_rate);
+                    assert!(
+                        cents.abs() <= 6.0,
+                        "{body:?} {structure} note {note} at {sample_rate} Hz: {cents} cents"
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn extremes_stay_bounded_and_release_to_silence_at_44100_hz() {
     check_extremes(44_100.0);
@@ -72,15 +100,17 @@ fn a_long_random_performance_stays_bounded() {
         let mut loudest = 0.0_f32;
         for _ in 0..3_000 {
             let note = (random.next() * 128.0) as u8;
-            match (random.next() * 8.0) as u32 {
+            match (random.next() * 9.0) as u32 {
                 0..3 => engine.note_on(note, random.next()),
                 3 => engine.note_off(note),
                 4 => engine.handle_control(ControlMessage::AllNotesOff),
                 5 => engine.handle_control(ControlMessage::SustainPedal {
                     pressed: random.next() < 0.3,
                 }),
+                6 => engine.pitch_bend(2.0 * random.next() - 1.0),
                 _ => {
-                    let id = ParamId::ALL[(random.next() * 10.0) as usize];
+                    let count = ParamId::ALL.len() as f32;
+                    let id = ParamId::ALL[(random.next() * count) as usize];
                     engine.set_param(id, random.next() * id.spec().max);
                 }
             }
@@ -89,6 +119,8 @@ fn a_long_random_performance_stays_bounded() {
         assert!((0.1..=1.0).contains(&loudest), "{loudest}");
         engine.handle_control(ControlMessage::SustainPedal { pressed: false });
         engine.handle_control(ControlMessage::AllNotesOff);
+        // However long the damper let the last body ring.
+        engine.set_param(ParamId::PlayDamper, 1.0);
         render(&mut engine, 1.5);
         assert!(!engine.is_sounding());
     }
@@ -145,12 +177,144 @@ fn it_is_as_loud_at_every_sample_rate() {
     }
 }
 
+/// From a pluck to a bow and from low to high, no note is lost and none sticks
+/// out. `chimera_loudness` in `synth-tools` reports this in detail.
+#[test]
+fn engines_notes_and_contours_are_about_as_loud() {
+    for (exciter, body) in combinations().filter(|(_, body)| *body != BodyEngine::Dry) {
+        for contour in [0.0, 0.1, 0.5, 0.9, 1.0] {
+            for note in [36, 60, 84] {
+                let mut patch = patch(exciter, body);
+                patch.exciter.contour = contour;
+                let mut engine = engine(SAMPLE_RATE, &patch);
+                engine.note_on(note, 0.8);
+                let loudest = render(&mut engine, 1.0)
+                    .chunks(4_800)
+                    .map(|part| part.iter().map(|x| x * x).sum::<f32>() / part.len() as f32)
+                    .fold(0.0, f32::max);
+                let level = 10.0 * loudest.log10();
+                assert!(
+                    (-26.0..=-10.0).contains(&level),
+                    "{exciter:?} {body:?} contour {contour} note {note}: {level} dB"
+                );
+            }
+        }
+    }
+}
+
+/// A body with a short ring takes in more to be as loud, but not once its modes
+/// are so wide that they sound together.
+#[test]
+fn damping_does_not_make_a_bowed_modal_body_louder() {
+    for structure in [0.0, 0.4, 1.0] {
+        for note in [24, 36, 48, 72] {
+            let levels = [0.0, 0.25, 0.5, 0.75, 1.0].map(|damping| {
+                let mut patch = patch(ExciterEngine::Saw, BodyEngine::Modal);
+                patch.exciter.contour = 0.9;
+                patch.body.structure = structure;
+                patch.body.damping = damping;
+                let mut engine = engine(SAMPLE_RATE, &patch);
+                engine.note_on(note, 0.8);
+                level(&render(&mut engine, 3.0)[72_000..])
+            });
+            let loudest = levels.iter().copied().fold(f32::MIN, f32::max);
+            assert!(
+                loudest < levels[0] + 4.0,
+                "structure {structure} note {note}: {levels:?}"
+            );
+        }
+    }
+}
+
+/// A damper takes sound away, while the exciter still ends.
+#[test]
+fn a_choked_note_is_never_louder_than_the_held_one_and_ends_soon() {
+    for exciter in ExciterEngine::ALL {
+        for body in [BodyEngine::String, BodyEngine::Modal] {
+            for contour in [0.65, 1.0] {
+                for (note, damping) in [(24, 0.0), (36, 0.35), (60, 0.0)] {
+                    let mut patch = patch(exciter, body);
+                    patch.exciter.contour = contour;
+                    patch.body.damping = damping;
+                    patch.play.damper = 1.0;
+                    let mut engine = engine(SAMPLE_RATE, &patch);
+                    engine.note_on(note, 0.8);
+                    let held = level(&render(&mut engine, 3.0)[120_000..]);
+                    engine.note_off(note);
+                    let released = render(&mut engine, 0.4);
+                    // As long as the lowest note takes for two periods.
+                    let loudest = released.chunks(2_936).map(level).fold(f32::MIN, f32::max);
+                    let later = level(&released[2_400..4_800]);
+                    let name = format!("{exciter:?} {body:?} contour {contour} note {note}");
+                    assert!(loudest < held + 0.5, "{name}: {loudest} after {held} dB");
+                    // The exciter alone falls by 12 dB.
+                    assert!(later < held - 15.0, "{name}: {later} after {held} dB");
+                }
+            }
+        }
+    }
+}
+
+/// A dull bowed note stays dull when it is choked.
+#[test]
+fn a_damper_does_not_click() {
+    for body in [BodyEngine::String, BodyEngine::Modal] {
+        for note in [24, 36, 48] {
+            let mut patch = patch(ExciterEngine::Saw, body);
+            patch.exciter.colour = 0.0;
+            patch.exciter.contour = 1.0;
+            patch.play.damper = 1.0;
+            let mut engine = engine(SAMPLE_RATE, &patch);
+            engine.note_on(note, 1.0);
+            let mut samples = render(&mut engine, 2.0);
+            let held = roughness(&samples[48_000..]);
+            engine.note_off(note);
+            samples.extend(render(&mut engine, 0.2));
+            let released = roughness(&samples[95_998..]);
+            // A ring that starts to shorten bends the wave a little.
+            let limit = 1.5 * held + 0.01 * peak(&samples);
+            assert!(
+                released < limit,
+                "{body:?} note {note}: {released} after {held}"
+            );
+        }
+    }
+}
+
+/// A saw has no partial at the second mode of a bar, but its scrape reaches it.
+#[test]
+fn a_bowed_bar_sounds_its_own_modes() {
+    let mut patch = patch(ExciterEngine::Saw, BodyEngine::Modal);
+    patch.exciter.contour = 1.0;
+    // The second of the four objects.
+    patch.body.structure = 1.0 / 3.0;
+    let mut engine = engine(SAMPLE_RATE, &patch);
+    engine.note_on(60, 1.0);
+    let samples = &render(&mut engine, 3.0)[48_000..];
+    let decibels = |ratio: f32| {
+        let step = std::f32::consts::TAU * midi_to_hz(60) * ratio / SAMPLE_RATE;
+        let (mut real, mut imaginary) = (0.0_f64, 0.0_f64);
+        for (index, sample) in samples.iter().enumerate() {
+            let (sin, cos) = (f64::from(step) * index as f64).sin_cos();
+            real += f64::from(*sample) * cos;
+            imaginary += f64::from(*sample) * sin;
+        }
+        20.0 * (real.hypot(imaginary) / samples.len() as f64).log10()
+    };
+    let second = decibels(2.757) - decibels(1.0);
+    assert!(second > -45.0, "{second} dB");
+}
+
 /// A jump of a control, in the middle of a steady sound, must not step the
 /// waveform by more than the sound itself moves.
 #[test]
 fn jumps_of_the_controls_do_not_click() {
     for (exciter, body) in combinations() {
         for id in ParamId::ALL {
+            // These do nothing to a held note.
+            if id.spec().group == ParamId::PlayGlide.spec().group {
+                continue;
+            }
             // Every mode sweeps to its new frequency, some by several octaves,
             // so the sound itself gets rough.
             if body == BodyEngine::Modal && id == ParamId::BodyStructure {
@@ -309,6 +473,195 @@ fn the_last_key_plays_and_a_release_falls_back_without_a_strike() {
     engine.note_off(48);
     render(&mut engine, 1.5);
     assert!(!engine.is_sounding());
+}
+
+#[test]
+fn legato_keys_change_the_pitch_without_a_strike() {
+    for legato in [false, true] {
+        let mut patch = patch(ExciterEngine::Noise, BodyEngine::String);
+        patch.play.legato = legato;
+        // By the second key the note has nearly died away.
+        patch.body.damping = 0.6;
+        let mut engine = engine(SAMPLE_RATE, &patch);
+        engine.note_on(48, 1.0);
+        let first = peak(&render(&mut engine, 0.8)[..4_800]);
+        engine.note_on(55, 1.0);
+        let second = peak(&render(&mut engine, 0.1));
+        assert_eq!(second < 0.3 * first, legato, "{second} of {first}");
+    }
+}
+
+#[test]
+fn the_pitch_glides_and_bends() {
+    let mut patch = patch(ExciterEngine::Saw, BodyEngine::String);
+    patch.exciter.contour = 1.0;
+    // 0.5 seconds.
+    patch.play.glide = 0.5;
+    let mut engine = engine(SAMPLE_RATE, &patch);
+    let check = |engine: &mut TestEngine, note: f32, name: &str| {
+        let expected = 440.0 * ((note - 69.0) / 12.0).exp2();
+        let cents = cents_off(&render(engine, 0.5), expected, SAMPLE_RATE);
+        assert!(cents.abs() < 6.0, "{name}: {cents} cents");
+    };
+    engine.note_on(48, 1.0);
+    render(&mut engine, 0.3);
+    check(&mut engine, 48.0, "first key");
+    engine.note_on(60, 1.0);
+    // Halfway there after half the time.
+    render(&mut engine, 0.23);
+    let half = cents_off(&render(&mut engine, 0.04), midi_to_hz(54), SAMPLE_RATE);
+    assert!(half.abs() < 90.0, "{half} cents");
+    render(&mut engine, 0.6);
+    check(&mut engine, 60.0, "after the glide");
+    engine.handle_control(ControlMessage::PitchBend { value: 1.0 });
+    render(&mut engine, 0.4);
+    check(&mut engine, 62.0, "bent up");
+    engine.handle_control(ControlMessage::PitchBend { value: -0.5 });
+    render(&mut engine, 0.4);
+    check(&mut engine, 59.0, "bent down");
+    engine.handle_control(ControlMessage::PitchBend { value: 0.0 });
+    render(&mut engine, 0.4);
+    check(&mut engine, 60.0, "at rest");
+}
+
+/// A key that comes while a released note still sounds takes it from its own
+/// pitch, whatever key was pressed last.
+#[test]
+fn a_glide_starts_at_the_pitch_that_sounds() {
+    let mut patch = patch(ExciterEngine::Saw, BodyEngine::Dry);
+    patch.exciter.contour = 1.0;
+    // 0.98 seconds.
+    patch.play.glide = 0.7;
+    let mut engine = engine(SAMPLE_RATE, &patch);
+    engine.note_on(48, 1.0);
+    render(&mut engine, 0.3);
+    engine.note_on(72, 1.0);
+    engine.note_off(72);
+    render(&mut engine, 1.2);
+    engine.note_off(48);
+    render(&mut engine, 0.02);
+    assert!(engine.is_sounding());
+    engine.note_on(50, 1.0);
+    let pitch = average_hz(&render(&mut engine, 0.1), SAMPLE_RATE);
+    assert!(
+        (0.9..1.15).contains(&(pitch / midi_to_hz(48))),
+        "{pitch} Hz"
+    );
+}
+
+/// After a silence there is no such pitch, and it starts at the last key.
+#[test]
+fn a_glide_after_silence_starts_at_the_last_key() {
+    let mut patch = patch(ExciterEngine::Saw, BodyEngine::Dry);
+    patch.exciter.contour = 1.0;
+    patch.play.glide = 0.7;
+    let mut engine = engine(SAMPLE_RATE, &patch);
+    engine.note_on(48, 1.0);
+    engine.note_off(48);
+    render(&mut engine, 2.0);
+    assert!(!engine.is_sounding());
+    engine.note_on(60, 1.0);
+    let pitch = average_hz(&render(&mut engine, 0.1), SAMPLE_RATE);
+    assert!(
+        (0.9..1.15).contains(&(pitch / midi_to_hz(48))),
+        "{pitch} Hz"
+    );
+}
+
+#[test]
+fn a_released_key_leaves_a_glide_alone() {
+    for legato in [false, true] {
+        let [kept, released] = [false, true].map(|releases| {
+            let mut patch = patch(ExciterEngine::Saw, BodyEngine::Dry);
+            patch.exciter.contour = 1.0;
+            // 0.5 seconds.
+            patch.play.glide = 0.5;
+            patch.play.legato = legato;
+            let mut engine = engine(SAMPLE_RATE, &patch);
+            engine.note_on(48, 1.0);
+            render(&mut engine, 0.2);
+            engine.note_on(60, 1.0);
+            let mut samples = render(&mut engine, 0.4);
+            if releases {
+                engine.note_off(48);
+            }
+            samples.extend(render(&mut engine, 0.4));
+            samples
+        });
+        assert_eq!(kept, released, "legato {legato}");
+    }
+}
+
+/// A bowed note under the wheel, a glide, and the damper on release.
+#[test]
+fn playing_controls_do_not_click() {
+    for body in BodyEngine::ALL {
+        let mut patch = patch(ExciterEngine::Saw, body);
+        patch.exciter.colour = 0.0;
+        patch.exciter.contour = 1.0;
+        patch.play.glide = 0.3;
+        patch.play.legato = true;
+        patch.play.damper = 1.0;
+        let mut engine = engine(SAMPLE_RATE, &patch);
+        engine.note_on(45, 1.0);
+        let steady = render(&mut engine, 1.0);
+        let step = |samples: &[f32]| {
+            samples
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .fold(0.0, f32::max)
+        };
+        let largest = peak(&steady[24_000..]);
+        let mut samples = steady[47_999..].to_vec();
+        engine.pitch_bend(1.0);
+        samples.extend(render(&mut engine, 0.2));
+        engine.pitch_bend(-1.0);
+        samples.extend(render(&mut engine, 0.2));
+        engine.note_on(57, 1.0);
+        samples.extend(render(&mut engine, 0.3));
+        engine.note_off(57);
+        engine.note_off(45);
+        samples.extend(render(&mut engine, 0.3));
+        let change = step(&samples);
+        assert!(change < 0.1 * largest, "{body:?}: {change} of {largest}");
+    }
+}
+
+#[test]
+fn a_released_body_rings_as_long_as_the_damper_lets_it() {
+    for body in [BodyEngine::String, BodyEngine::Modal] {
+        let mut levels = [0.0, 0.62, 1.0].map(|damper| {
+            let mut patch = patch(ExciterEngine::Noise, body);
+            patch.play.damper = damper;
+            let mut engine = engine(SAMPLE_RATE, &patch);
+            engine.note_on(48, 1.0);
+            let held = peak(&render(&mut engine, 0.1));
+            engine.note_off(48);
+            render(&mut engine, 0.2);
+            peak(&render(&mut engine, 0.05)) / held
+        });
+        assert!(levels.is_sorted_by(|a, b| *a > 3.0 * b), "{levels:?}");
+        levels.reverse();
+        assert!(levels[0] < 1e-3, "{levels:?}");
+    }
+}
+
+#[test]
+fn a_harder_key_is_louder_and_brighter() {
+    for (exciter, body) in combinations() {
+        let [soft, hard] = [0.3, 1.0].map(|velocity| {
+            let mut patch = patch(exciter, body);
+            if exciter == ExciterEngine::Saw {
+                patch.exciter.shape = 0.0;
+            }
+            let mut engine = engine(SAMPLE_RATE, &patch);
+            engine.note_on(48, velocity);
+            let samples = render(&mut engine, 0.3);
+            (peak(&samples), roughness(&samples) / peak(&samples))
+        });
+        assert!(hard.0 > 1.5 * soft.0, "{exciter:?} {body:?} level");
+        assert!(hard.1 > soft.1, "{exciter:?} {body:?} brightness");
+    }
 }
 
 #[test]
@@ -471,6 +824,21 @@ fn peak(samples: &[f32]) -> f32 {
             f32::INFINITY
         }
     })
+}
+
+/// Mean power in dB.
+fn level(samples: &[f32]) -> f32 {
+    let power: f32 = samples.iter().map(|sample| sample * sample).sum();
+    10.0 * (power / samples.len() as f32).max(1e-12).log10()
+}
+
+/// Frequency of a wave that rises through zero once per period.
+fn average_hz(samples: &[f32], sample_rate: f32) -> f32 {
+    let periods = samples
+        .windows(2)
+        .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
+        .count();
+    periods as f32 * sample_rate / samples.len() as f32
 }
 
 /// Largest second difference: small for a smooth wave, large at a step.

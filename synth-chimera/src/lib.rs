@@ -36,6 +36,6 @@ mod voice;
 pub use engine::{CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, delay_memory_len};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use param::{PARAMS, ParamId};
-pub use patch::{BodyEngine, BodyPatch, ExciterEngine, ExciterPatch, Patch};
+pub use patch::{BodyEngine, BodyPatch, ExciterEngine, ExciterPatch, Patch, PlayPatch};
 #[cfg(feature = "serde")]
 pub use patch::{PATCH_SCHEMA_VERSION, PatchFile};
