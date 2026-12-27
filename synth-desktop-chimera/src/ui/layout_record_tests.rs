@@ -21,9 +21,8 @@ use synth_desktop_core::{
 
 use crate::{config, engine::EngineBridge, instrument::Chimera};
 
-/// Of the page, without the bars of the app around it: tall enough for every section
-/// of the panel.
-const SOUND_HEIGHT: f32 = 1300.0;
+/// Of the page, without the bars of the app around it: tall enough for all of it.
+const SOUND_HEIGHT: f32 = 1100.0;
 const SETTINGS_HEIGHT: f32 = 100.0;
 const RECORDS_DIR: &str = "src/ui/layout_records";
 
@@ -35,23 +34,23 @@ fn the_sound_of_the_default_patch_matches() {
     });
 }
 
-/// Every section, the engines with the most settings, and the history.
+/// The engines with the most settings, a synced LFO and delay, a route in use and
+/// the history.
 #[test]
-fn the_sound_with_everything_open_matches() {
-    check("sound-open", SOUND_HEIGHT, |screen| {
+fn the_sound_with_the_most_settings_matches() {
+    check("sound-full", SOUND_HEIGHT, |screen| {
         let mut patch = Patch::default();
         patch.exciter.engine = ExciterEngine::Fm;
         patch.resonator.engine = ResonatorEngine::Filter;
         patch.set_param(ParamId::LfoClockSync, 1.0);
         patch.set_param(ParamId::DelaySync, 2.0);
+        patch.set_param(ParamId::Mod1Source, 1.0);
+        patch.set_param(ParamId::Mod1Destination, 3.0);
+        patch.set_param(ParamId::Mod1Amount, 0.4);
         patch.arp.enabled = true;
         let mut page = Page::new();
         page.chimera.set_patch(patch);
         screen.settle(|ui| page.sound(ui));
-        for section in ["More", "Modulation", "Arpeggiator", "Effects"] {
-            screen.click(section, |ui| page.sound(ui));
-            screen.settle(|ui| page.sound(ui));
-        }
         screen.click("History", |ui| page.sound(ui));
         screen.settle(|ui| page.sound(ui));
     });

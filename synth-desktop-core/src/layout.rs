@@ -261,25 +261,46 @@ pub fn control_rows(
 }
 
 pub fn control_cell(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+    control_cell_sized(ui, CONTROL_CELL_W, add_contents);
+}
+
+/// [`control_cell`] for a knob whose name needs `width`.
+pub fn control_cell_sized(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(
-        egui::vec2(CONTROL_CELL_W, CONTROL_CELL_H),
+        egui::vec2(width, CONTROL_CELL_H),
         egui::Layout::top_down(egui::Align::Center),
         add_contents,
     );
 }
 
+/// A bold name beside a row of controls, level with their knobs.
 pub fn strong_label(ui: &mut egui::Ui, text: &str) {
     ui.allocate_ui_with_layout(
         egui::vec2(36.0, CONTROL_CELL_H),
         egui::Layout::top_down(egui::Align::Center),
+        |ui| level_with_knobs(ui, text),
+    );
+}
+
+/// [`strong_label`] in a column of `width`, so that the controls of rows with
+/// names of different lengths line up.
+pub fn strong_label_column(ui: &mut egui::Ui, width: f32, text: &str) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, CONTROL_CELL_H),
+        egui::Layout::top_down(egui::Align::Min),
         |ui| {
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), KNOB_SIZE),
-                egui::Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.label(egui::RichText::new(text).strong());
-                },
-            );
+            ui.set_min_width(width);
+            level_with_knobs(ui, text);
+        },
+    );
+}
+
+fn level_with_knobs(ui: &mut egui::Ui, text: &str) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), KNOB_SIZE),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.label(egui::RichText::new(text).strong());
         },
     );
 }

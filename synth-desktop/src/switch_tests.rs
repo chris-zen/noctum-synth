@@ -280,9 +280,13 @@ fn the_audio_callback_of_chimera_allocates_and_frees_nothing() {
     step(&mut app, "undo");
     app.click("Init");
     step(&mut app, "the Init patch");
-    for exciter in ["Noise", "Mallet", "FM", "Wavetable", "Additive"] {
+    let mut chosen = "Noise";
+    for exciter in ["Mallet", "FM", "Wavetable", "Additive", "Noise"] {
+        // The list, which shows the one chosen, then the next.
+        app.click(chosen);
         app.click(exciter);
         step(&mut app, exciter);
+        chosen = exciter;
     }
     for source in ["Both", "Ext", "Off", "Synth"] {
         app.click_bar(source);

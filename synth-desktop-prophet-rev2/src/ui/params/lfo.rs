@@ -153,7 +153,7 @@ fn lfo_shape_selector(
     let index = state.selected_lfo;
     let names = ["Triangle", "Sawtooth", "Rev Saw", "Square", "Random"];
     let selected = layer.lfos[index].waveform.index();
-    if let Some(waveform) = shape_selector(ui, &names, selected) {
+    if let Some(waveform) = shape_selector(ui, &names, selected).inner {
         layer.lfos[index].waveform = LfoWaveform::from_index(waveform);
         apply_param(layer, engine, lfo_waveform_param(index), waveform as f32);
     }

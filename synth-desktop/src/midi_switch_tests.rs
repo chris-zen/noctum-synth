@@ -276,7 +276,8 @@ fn the_hardware_of_chimera_follows_the_panel_and_the_patches() {
 
     app.click("Legato");
     assert_eq!(controllers(&ports), [(68, 127)]);
-    // It has no controller.
+    // It has no controller: the list of the exciters, then one of them.
+    app.click("Noise");
     app.click("Mallet");
     assert_eq!(controllers(&ports), []);
     app.shortcut(Key::Z, false);

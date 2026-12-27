@@ -123,6 +123,7 @@ synth-desktop-core/src/          shared; names no instrument
 ├── library/, patches/           patch files, live patch, patch bar, browser, history
 ├── sequencer/                   pattern editor, list of patterns, transport bar
 ├── widgets.rs, layout.rs        knobs and toggles, module frames
+├── midi_learn.rs                CC map of the knobs, and the menu of a knob
 ├── icons.rs, theme.rs           icon buttons, colours by role
 └── mcp/                         MCP transport and queue, McpOp, note names, analysis types
 

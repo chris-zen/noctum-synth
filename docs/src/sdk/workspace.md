@@ -94,7 +94,7 @@ own host helpers in
 | A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-panel` draws them with the `settings` feature |
 | Quadrature, debouncing, acceleration, long press | `synth-panel` (`encoders`) |
 | The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
-| Audio devices, MIDI ports and their settings, patches and history, knobs, the pattern editor and transport bar, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `synth-desktop-core` |
+| Audio devices, MIDI ports and their settings, patches and history, knobs and MIDI learn, the pattern editor and transport bar, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `synth-desktop-core` |
 | A Rev2 panel, what the sequencer views ask of the Rev2, its own settings, or what an MCP tool does to it | `synth-desktop-prophet-rev2` |
 | Chimera's panel, its controllers, or its patches in the app | `synth-desktop-chimera` |
 | The window, its top bar and status bar, selecting an instrument, which one the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `synth-desktop` |

@@ -49,6 +49,7 @@ pub(crate) fn param_knob_f32_offset(
     param: ParamId,
     engine: &SynthEngineControl,
 ) {
+    let edit_id = knob_edit_id(param);
     if knob(
         ui,
         label,
@@ -56,8 +57,10 @@ pub(crate) fn param_knob_f32_offset(
         range,
         reset_value,
         display_offset,
-        knob_edit_id(param),
-    ) {
+        edit_id,
+    )
+    .changed()
+    {
         engine.set_param(param, *value);
     }
 }
@@ -83,7 +86,8 @@ pub fn param_knob_f32_custom(
         range,
         reset_value,
         knob_edit_id(param),
-    );
+    )
+    .changed();
     if changed {
         engine.set_param(param, *value);
     }
@@ -163,7 +167,8 @@ pub(crate) fn linked_param_knob_f32_custom(
         range,
         reset_value,
         edit_id,
-    );
+    )
+    .changed();
     if changed {
         for param in params {
             engine.set_param(param, *value);
@@ -273,7 +278,8 @@ pub fn param_knob_filter_key_amount(
         0.0..=max_raw,
         0.0,
         knob_edit_id(param),
-    );
+    )
+    .changed();
     if changed {
         *value = key_track_from_raw(raw.round().clamp(0.0, max_raw) as u16);
         engine.set_param(param, *value);
@@ -290,7 +296,7 @@ pub fn param_knob_discrete(
     engine: &SynthEngineControl,
 ) {
     let drag_id = discrete_knob_drag_id(param);
-    if discrete_knob(ui, label, value, names, reset_value, drag_id) {
+    if discrete_knob(ui, label, value, names, reset_value, drag_id).0 {
         engine.set_param(param, *value as f32);
     }
 }

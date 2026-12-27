@@ -2,7 +2,8 @@
 
 use eframe::egui;
 
-/// Returns the one that was clicked, which may be `selected` again.
+/// Returns the one that was clicked, which may be `selected` again, with the
+/// response of the list.
 pub fn choice_combo<T: Copy + PartialEq>(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash,
@@ -10,9 +11,9 @@ pub fn choice_combo<T: Copy + PartialEq>(
     selected: T,
     choices: impl IntoIterator<Item = T>,
     name: impl Fn(T) -> &'static str,
-) -> Option<T> {
+) -> egui::InnerResponse<Option<T>> {
     let mut clicked = None;
-    egui::ComboBox::from_id_salt(id)
+    let combo = egui::ComboBox::from_id_salt(id)
         .width(width)
         .selected_text(name(selected))
         .show_ui(ui, |ui| {
@@ -26,5 +27,5 @@ pub fn choice_combo<T: Copy + PartialEq>(
                 }
             }
         });
-    clicked
+    egui::InnerResponse::new(clicked, combo.response)
 }

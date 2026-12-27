@@ -3,7 +3,10 @@ use eframe::egui;
 use synth_desktop_core::{
     layout::{ModulePanelPart, fixed_panel_scroll, module_panel_with_header},
     theme,
-    widgets::{amount::amount_drag, choice::choice_combo},
+    widgets::{
+        choice::choice_combo,
+        modulation::{amount_drag, slot_button},
+    },
 };
 use synth_prophet::rev2::{DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource};
 
@@ -176,7 +179,7 @@ fn free_mod_route_row(
         changed = true;
     }
     ui.add_space(8.0);
-    changed |= amount_drag(ui, &mut layer.mod_matrix.free_slots[index].amount);
+    changed |= amount_drag(ui, &mut layer.mod_matrix.free_slots[index].amount).changed();
 
     if changed {
         send_free_mod_route(layer, engine, index);
@@ -213,7 +216,7 @@ fn dedicated_mod_route_row(
         changed = true;
     }
     ui.add_space(8.0);
-    changed |= amount_drag(ui, &mut layer.mod_matrix.dedicated[index].amount);
+    changed |= amount_drag(ui, &mut layer.mod_matrix.dedicated[index].amount).changed();
 
     if changed {
         send_dedicated_mod_route(layer, engine, index);
@@ -222,12 +225,7 @@ fn dedicated_mod_route_row(
 
 fn mod_slot_label_button(ui: &mut egui::Ui, layer: &mut LayerPatch, index: usize) -> bool {
     let enabled = layer.mod_matrix.free_slots[index].enabled;
-    let mut button = egui::Button::new((index + 1).to_string()).frame_when_inactive(true);
-    if enabled {
-        button = button.fill(theme::active(ui.visuals()));
-    }
-    if ui
-        .add_sized(MOD_SLOT_BUTTON_SIZE, button)
+    if slot_button(ui, index + 1, enabled, egui::Sense::click())
         .on_hover_text("Toggle enabled")
         .clicked()
     {
@@ -264,8 +262,8 @@ fn mod_source_combo(
 ) -> bool {
     let mut changed = false;
     ui.add_enabled_ui(enabled, |ui| {
-        if let Some(chosen) = choice_combo(ui, id, 150.0, *source, ModSource::ALL, ModSource::name)
-        {
+        let combo = choice_combo(ui, id, 150.0, *source, ModSource::ALL, ModSource::name);
+        if let Some(chosen) = combo.inner {
             *source = chosen;
             changed = true;
         }
@@ -294,7 +292,8 @@ fn mod_destination_combo(
         *destination,
         ModDestination::ALL,
         ModDestination::name,
-    );
+    )
+    .inner;
     if let Some(chosen) = chosen {
         *destination = chosen;
     }

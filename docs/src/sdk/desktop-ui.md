@@ -62,16 +62,20 @@ Low-Pass Filter, Exciter.
 - **Always open.** No folded sections: a hidden setting that sounds is a trap. A
   module too large to show whole gets a selector for its parts, as the LFOs and the
   compact view of the modulation matrix have: it shows which parts are in use.
+- Two modules that belong together are a `layout::module_pair`. The arpeggiator, the
+  effects and what is left of the instrument close the page on one
+  `layout::closing_row`.
 - Modules in a row have equal heights (`layout::equal_height_columns`,
   `layout::equal_height_row`). Two columns from 860 points, below that one.
 - When a choice changes which controls apply, they take the place of the old ones
-  and the module keeps its size. The rest of the page does not move.
+  and the module keeps its size. The rest of the page does not move. Give the row that
+  changes the height of the tallest it can hold, also when it is empty.
 
 | Measure | Points |
 | --- | --- |
 | Between modules, and between bars | 8 |
 | Inside a module's frame | 10 at the sides, 8 above and below |
-| Control cell | 46 x 64 |
+| Control cell | 46 x 64; wider for a name that does not fit (`layout::control_cell_sized`) |
 | Between cells | 12 |
 | Between segments of one control | 1 |
 
@@ -88,6 +92,10 @@ Choose by what the value is, not by what fits:
 | Which part is being edited (LFO 1 to 4) | Numbered buttons. A part that is in use but not selected has the *active* fill |
 | An action | Plain button with a verb: Save, Init |
 
+Buttons in a row of knobs stand level with the dials, with their name under them where a
+knob has its label. A row of knobs is aligned at the top (`horizontal_top`), else a
+taller cell shifts its neighbours.
+
 In a dense row or grid (a modulation slot, the tempo, the step panel) a number to
 drag takes the place of the knob. Sliders are for the step panel, the split point
 and Analysis, not for modules.
@@ -102,8 +110,10 @@ and Analysis, not for modules.
 - Knobs around zero show a sign.
 - Range and hover text come from the `ParamSpec`. The default comes from the
   instrument's init patch. Do not write either again in the panel.
-- *Planned:* right-click opens a menu: Reset, and MIDI learn where the instrument has
-  a CC map. No CC numbers on the panel.
+- Where the instrument has a CC map, right-click opens a menu
+  (`midi_learn::knob_menu`): Reset, MIDI Learn, and Forget with the present CC. It says
+  which controllers cannot be learnt. While a knob waits it is framed and its label
+  reads `Turn…`; one that leaves the page stops waiting. No CC numbers on the panel.
 
 ### Labels
 
@@ -199,16 +209,32 @@ browser while it is open, then to the pattern editor on its tab.
 
 ## For a new instrument
 
-- [ ] Every parameter in its table can be reached on the panel, or is `hidden`
-      (a test for this is *planned*)
-- [ ] Modules follow the sound's path, none is folded
-- [ ] Only core's widgets and theme roles; no colour or knob size of its own
-- [ ] Nothing cut off at 900 points, in both themes
-- [ ] Labels of 10 characters or fewer, shared names used as listed
-- [ ] Values in units, and typing reads back what is shown
-- [ ] Each control moves when MIDI or an MCP tool changes it
-- [ ] Undo, redo, Save, Save As, Init and the browser work
-- [ ] No note hangs when switching away with keys held
+Ticked for Chimera, the second instrument. Copy the list unticked for the next.
+
+- [x] Every parameter in its table can be reached on the panel, or is `hidden`. Test
+      it over the table: find each control and move it (Chimera's `ui/panel.rs`)
+- [x] Modules follow the sound's path, none is folded
+- [x] Only core's widgets and theme roles; no colour or knob size of its own
+- [x] Nothing cut off at 900 points, in both themes
+- [x] Labels of 10 characters or fewer, shared names used as listed
+- [x] Values in units, and typing reads back what is shown
+- [x] Each control moves when MIDI or an MCP tool changes it
+- [x] Undo, redo, Save, Save As, Init and the browser work
+- [x] No note hangs when switching away with keys held
+
+### What the second instrument taught
+
+- A module that draws what the Rev2 draws takes core's part for it, and only fills it:
+  `widgets::{arpeggiator, shape, choice, modulation}`, `layout::{module_pair, closing_row}`,
+  and `sequencer::{control_bar, tempo_drag, division_combo}` for tempo without a sequencer.
+  Move a part to core when the second instrument needs it, not before.
+- A `ParamSpec` label says which part it is of (`Env Attack`, `Saw Width`). The panel
+  leaves that out; a test keeps the names to 10 characters.
+- A spec of 0 to 1 says nothing of a time or a pitch. Show what the engine makes of it,
+  with the engine's own law, and search the law backwards for what is typed.
+- A page test that finds controls by parameter, not by text, outlasts a new layout. One
+  that asks that no text is cut off, wraps or lies on another finds crowding that a layout
+  record only shows.
 
 ## Known gaps
 
@@ -218,8 +244,8 @@ Where the app differs from the guide today. Do not copy these.
 | --- | --- |
 | Colours written as numbers | Oscillator and filter design views, some marks in the analysis views |
 | The text of Record, while it records, is hard to read in the light theme | Sequencer bar |
-| Defaults and ranges written again at each knob | Parameter panels |
-| Knobs have no hover text | Parameter panels |
+| Defaults and ranges written again at each knob | The Rev2's parameter panels |
+| Knobs have no hover text | The Rev2's parameter panels |
 | Checkboxes for on and off outside Settings | Sequencer and Analysis |
 | An audio device that fails to start is reported only on the console | Status bar |
 | A failed write of the autosave or of the history is not reported | Patches bar |

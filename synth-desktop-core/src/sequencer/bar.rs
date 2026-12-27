@@ -114,21 +114,22 @@ fn arpeggiator_division(ui: &mut egui::Ui, host: &mut impl SequencerHost, layer:
         return;
     };
     let help = "Steps of the arpeggiator. Each row of a pattern has its own rate";
-    if let Some(division) = division_combo(ui, "Arp Div", help, current) {
+    if let Some(division) = division_combo(ui, "Arp Div", help, current).inner {
         host.set_arp_division(layer, division);
     }
 }
 
-/// `label` and the length of a clock step. Returns the one the user chose, if any.
+/// `label` and the length of a clock step. Returns the one the user chose, if any,
+/// with the response of the list.
 pub fn division_combo(
     ui: &mut egui::Ui,
     label: &str,
     help: &str,
     current: ClockDivision,
-) -> Option<ClockDivision> {
+) -> egui::InnerResponse<Option<ClockDivision>> {
     ui.label(label).on_hover_text(help);
     let mut chosen = None;
-    egui::ComboBox::from_id_salt("sequencer_bar_clock_divide")
+    let combo = egui::ComboBox::from_id_salt("sequencer_bar_clock_divide")
         .width(72.0)
         .selected_text(current.name())
         .show_ui(ui, |ui| {
@@ -141,10 +142,8 @@ pub fn division_combo(
                     ui.close();
                 }
             }
-        })
-        .response
-        .on_hover_text(help);
-    chosen
+        });
+    egui::InnerResponse::new(chosen, combo.response.on_hover_text(help))
 }
 
 fn section_label(ui: &mut egui::Ui, label: &str, height: f32) {

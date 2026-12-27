@@ -204,15 +204,15 @@ impl Chimera {
         if let Some(clock) = self.engine.take_clock() {
             self.clock = Some(clock);
         }
-        let mut learnt = false;
+        let mut map_changed = false;
         for update in self.midi_input.take_updates() {
             match update {
                 UiUpdate::Param(id, value) => self.deck.patch.set_param(id, value),
                 UiUpdate::MasterVolume(volume) => host.master_volume = volume,
-                UiUpdate::Learnt => learnt = true,
+                UiUpdate::MapChanged => map_changed = true,
             }
         }
-        if learnt {
+        if map_changed {
             self.save_config();
         }
         // A knob that is out of view would take the next controller that moves.
@@ -299,14 +299,9 @@ impl Chimera {
             patch_bar(ui, deck, &mut player, Patch::default, |_, _, _| None);
             deck.show_dialogs(ui.ctx());
             ui.add_space(8.0);
-            ui.spacing_mut().scroll.fade.strength = 0.0;
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    let control = &self.control;
-                    let patch = &mut self.deck.patch;
-                    panel::show(ui, patch, control, &self.midi_input, followed_bpm);
-                });
+            let control = &self.control;
+            let patch = &mut self.deck.patch;
+            panel::show(ui, patch, control, &self.midi_input, followed_bpm);
         });
     }
 

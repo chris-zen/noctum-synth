@@ -28,6 +28,7 @@ pub mod layout_record;
 pub mod library;
 pub mod mcp;
 pub mod midi;
+pub mod midi_learn;
 pub mod note_name;
 pub mod patches;
 pub mod render;

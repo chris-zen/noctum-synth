@@ -1,51 +1,46 @@
-//! The playing panel: an exciter and a resonator column, each an engine selector and
-//! four knobs, in the order the Micro's four encoders will use, a row for how
-//! the keys play and one for the clock, and under them, folded away until asked
-//! for, the settings that only the chosen engines have, the modulation (the LFO,
-//! the envelope and the routes), the arpeggiator and the effects.
+//! Chimera's Sound tab: the clock, then the modules in the order of the sound, the
+//! exciter and the resonator, the modulators and their routes, and last the
+//! arpeggiator, the effects and how the keys play.
 
 use eframe::egui;
 
-use synth_chimera::{
-    MOD_SLOT_PARAMS, ParamId, Patch, comb_tuning_semitones, delay_time_seconds, envelope_seconds,
-    fm_fine_semitones, lfo_rate_hz, midi::KNOBS, reverb_decay_seconds, wavetable_detune_cents,
+use synth_chimera::{MOD_SLOT_PARAMS, ParamId, Patch, midi::KNOBS};
+use synth_core::{ClockDivision, param::ParamKind};
+use synth_desktop_core::{
+    layout::{
+        CONTROL_CELL_H, CONTROL_CELL_W, CONTROL_GAP, ClosingModule, ModulePanelPart, closing_row,
+        control_cell, control_cell_sized, control_rows, fixed_panel_scroll, module_pair,
+        module_panel, strong_label_column,
+    },
+    sequencer::{Tempo, control_bar, division_combo, tempo_drag},
+    widgets::{
+        arpeggiator::{ArpCell, TOGGLE_SIZE, WIDE_TOGGLE_SIZE, arpeggiator_rows},
+        modulation::slot_button,
+        units::format_hz_with_unit,
+    },
 };
-use synth_core::param::ParamKind;
-use synth_desktop_core::widgets::{framed_selectable, knob, knob_custom};
 
-use crate::{midi::MidiInput, output::Control};
+use crate::{
+    midi::MidiInput,
+    output::Control,
+    ui::controls::{Controls, drawn},
+};
 
-/// One column of the panel.
-struct Module {
-    title: &'static str,
-    engine: ParamId,
-    knobs: [ParamId; 4],
-}
+const ENGINE_LIST_WIDTH: f32 = 110.0;
+const ROUTE_LIST_WIDTH: f32 = 104.0;
+/// A route on one line: its number, two lists and its amount.
+const ROUTE_WIDTH: f32 = 370.0;
+const LFO_TOGGLE_SIZE: egui::Vec2 = egui::vec2(72.0, 22.0);
+/// Holds "Reverb".
+const EFFECT_NAME_WIDTH: f32 = 48.0;
+/// Of a knob of the exciter or the resonator: "Brightness" fits under it.
+const SOURCE_CELL_WIDTH: f32 = 58.0;
+/// Of the row of what only one engine has: a knob with its readout fits.
+const SETTINGS_HEIGHT: f32 = CONTROL_CELL_H + 4.0;
+/// Two knobs in their frame.
+const PLAY_WIDTH: f32 = 128.0;
 
-const MODULES: [Module; 2] = [
-    Module {
-        title: "Exciter",
-        engine: ParamId::ExciterEngine,
-        knobs: [KNOBS[0], KNOBS[1], KNOBS[2], KNOBS[3]],
-    },
-    Module {
-        title: "Resonator",
-        engine: ParamId::ResonatorEngine,
-        knobs: [KNOBS[4], KNOBS[5], KNOBS[6], KNOBS[7]],
-    },
-];
-
-/// Under both columns: how the keys play.
-const PLAY_KNOBS: [ParamId; 2] = [KNOBS[8], KNOBS[9]];
-
-const ENVELOPE_KNOBS: [(ParamId, &str); 4] = [
-    (ParamId::EnvelopeAttack, "Attack"),
-    (ParamId::EnvelopeDecay, "Decay"),
-    (ParamId::EnvelopeSustain, "Sustain"),
-    (ParamId::EnvelopeRelease, "Release"),
-];
-
-/// Draws the panel, and sends what the user changes to the engine. `followed_bpm` is
+/// Draws the page, and sends what the user changes to the engine. `followed_bpm` is
 /// the tempo of the MIDI clock while one is followed, in place of the patch's.
 pub fn show(
     ui: &mut egui::Ui,
@@ -54,240 +49,142 @@ pub fn show(
     midi: &MidiInput,
     followed_bpm: Option<f32>,
 ) {
-    ui.columns(MODULES.len(), |columns| {
-        for (ui, module) in columns.iter_mut().zip(&MODULES) {
-            ui.group(|ui| {
-                ui.set_width(ui.available_width());
-                ui.heading(module.title);
-                choice_buttons(ui, module.engine, patch, control);
-                ui.add_space(8.0);
-                ui.columns(module.knobs.len(), |knobs| {
-                    for (ui, &id) in knobs.iter_mut().zip(&module.knobs) {
-                        ui.vertical_centered(|ui| mapped_knob(ui, id, patch, control, midi));
-                    }
-                });
-            });
-        }
-    });
-    ui.group(|ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.heading("Play");
-            for id in PLAY_KNOBS {
-                ui.add_space(24.0);
-                ui.vertical(|ui| mapped_knob(ui, id, patch, control, midi));
-            }
-            ui.add_space(24.0);
-            let id = ParamId::PlayLegato;
-            toggle(ui, id, id.spec().label, patch, control);
-            toggle(ui, ParamId::ArpEnabled, "Arp", patch, control);
+    let mut controls = Controls::new(patch, control, midi);
+    clock_bar(ui, &mut controls, followed_bpm);
+    ui.add_space(8.0);
+    ui.spacing_mut().scroll.fade.strength = 0.0;
+    egui::ScrollArea::vertical()
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            sources(ui, &mut controls);
+            ui.add_space(8.0);
+            modulators(ui, &mut controls, followed_bpm);
+            ui.add_space(8.0);
+            module_panel(ui, "Modulation Matrix", |ui| routes(ui, &mut controls));
+            ui.add_space(8.0);
+            closing(ui, &mut controls);
         });
-    });
-    ui.group(|ui| {
-        ui.set_width(ui.available_width());
-        clock_row(ui, patch, control, followed_bpm);
-    });
-    let mut shows_settings = false;
-    section(ui, "More", |ui| {
-        shows_settings = true;
-        engine_settings(ui, patch, control, midi);
-    });
-    // A setting that is no longer in view would take the next controller that
-    // moves, maybe that of a knob.
-    if let Some(id) = midi.learning()
-        && !KNOBS.contains(&id)
-        && !(shows_settings && has_setting(patch, id))
-    {
-        midi.learn(None);
-    }
-    let bpm = followed_bpm.unwrap_or(patch.clock.bpm);
-    section(ui, "Modulation", |ui| {
-        sources(ui, patch, control, bpm);
-        ui.add_space(8.0);
-        routes(ui, patch, control);
-    });
-    section(ui, "Arpeggiator", |ui| arp(ui, patch, control));
-    section(ui, "Effects", |ui| effects(ui, patch, control));
-}
-
-/// Whether `id` is a setting of one of the chosen engines.
-fn has_setting(patch: &Patch, id: ParamId) -> bool {
-    patch.exciter.engine.settings().contains(&id) || patch.resonator.engine.settings().contains(&id)
-}
-
-/// What only the chosen engines have, each under its column.
-fn engine_settings(ui: &mut egui::Ui, patch: &mut Patch, control: &Control, midi: &MidiInput) {
-    let engines = [
-        (patch.exciter.engine.name(), patch.exciter.engine.settings()),
-        (
-            patch.resonator.engine.name(),
-            patch.resonator.engine.settings(),
-        ),
-    ];
-    ui.columns(engines.len(), |columns| {
-        for (ui, (engine, settings)) in columns.iter_mut().zip(engines) {
-            ui.strong(engine);
-            if settings.is_empty() {
-                ui.weak("No settings of its own");
-                continue;
-            }
-            ui.columns(settings.len(), |settings_columns| {
-                for (ui, &id) in settings_columns.iter_mut().zip(settings) {
-                    ui.vertical_centered(|ui| engine_setting(ui, id, engine, patch, control, midi));
-                }
-            });
-        }
-    });
-}
-
-fn engine_setting(
-    ui: &mut egui::Ui,
-    id: ParamId,
-    engine: &str,
-    patch: &mut Patch,
-    control: &Control,
-    midi: &MidiInput,
-) {
-    let spec = id.spec();
-    // The heading already says which engine it is of.
-    let label = spec.label.strip_prefix(engine).unwrap_or(spec.label).trim();
-    if let ParamKind::Choice { .. } = spec.kind {
-        ui.label(label).on_hover_text(spec.description);
-        choice_list(ui, id, patch, control);
-    } else {
-        let law = match id {
-            ParamId::FmFine => &FM_FINE,
-            ParamId::WavetableDetune => &WAVETABLE_DETUNE,
-            ParamId::CombTuning => &COMB_TUNING,
-            _ => &POSITION,
-        };
-        law_knob(ui, id, label, law, patch, control);
-    }
-    controller_label(ui, id, midi);
-}
-
-/// A folded group.
-fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
-    ui.group(|ui| {
-        ui.set_width(ui.available_width());
-        egui::CollapsingHeader::new(title).show(ui, content);
-    });
+    controls.stop_unseen_learning();
 }
 
 /// The tempo and the step that the arpeggiator, the LFO and the delay share.
-fn clock_row(ui: &mut egui::Ui, patch: &mut Patch, control: &Control, followed_bpm: Option<f32>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.heading("Clock");
-        ui.add_space(24.0);
-        ui.label("BPM");
-        let mut bpm = followed_bpm.unwrap_or(patch.clock.bpm);
-        let spec = ParamId::Bpm.spec();
-        let drag = ui
-            .add_enabled(
-                followed_bpm.is_none(),
-                egui::DragValue::new(&mut bpm)
-                    .range(spec.min..=spec.max)
-                    .speed(0.5)
-                    .fixed_decimals(0),
-            )
-            .on_hover_text(spec.description)
-            .on_disabled_hover_text("The tempo of the MIDI clock");
-        if drag.changed() {
-            send(ParamId::Bpm, bpm, patch, control);
+fn clock_bar(ui: &mut egui::Ui, controls: &mut Controls<'_>, followed_bpm: Option<f32>) {
+    control_bar(ui, "Clock", |ui| {
+        let tempo = Tempo {
+            bpm: followed_bpm.unwrap_or(controls.patch.clock.bpm),
+            follows_clock: followed_bpm.is_some(),
+        };
+        let (number, set) = tempo_drag(ui, tempo);
+        if let Some(bpm) = set {
+            controls.send(ParamId::Bpm, bpm);
         }
-        ui.add_space(16.0);
-        ui.label("Division")
-            .on_hover_text(ParamId::ClockDivide.spec().description);
-        choice_list(ui, ParamId::ClockDivide, patch, control);
+        drawn(ui, ParamId::Bpm, &number);
+        let help = ParamId::ClockDivide.spec().description;
+        let division = division_combo(ui, "Division", help, controls.patch.clock.divide);
+        let chosen = division.inner.and_then(|chosen| {
+            ClockDivision::ALL
+                .iter()
+                .position(|&division| division == chosen)
+        });
+        if let Some(index) = chosen {
+            controls.send(ParamId::ClockDivide, index as f32);
+        }
+        drawn(ui, ParamId::ClockDivide, &division.response);
     });
 }
 
-/// What the arpeggiator plays; [`clock_row`] has how fast.
-fn arp(ui: &mut egui::Ui, patch: &mut Patch, control: &Control) {
-    choice_buttons(ui, ParamId::ArpMode, patch, control);
-    ui.horizontal_wrapped(|ui| {
-        for (id, label) in [
-            (ParamId::ArpRange, "Range"),
-            (ParamId::ArpRepeats, "Repeats"),
-        ] {
-            ui.label(label).on_hover_text(id.spec().description);
-            choice_list(ui, id, patch, control);
-        }
-        toggle(ui, ParamId::ArpHold, "Hold", patch, control);
-        toggle(ui, ParamId::ArpRelatch, "Relatch", patch, control);
-    });
-}
-
-fn effects(ui: &mut egui::Ui, patch: &mut Patch, control: &Control) {
-    ui.horizontal(|ui| {
-        ui.strong("Delay");
-        ui.vertical(|ui| param_knob(ui, ParamId::DelayMix, patch, control));
-        ui.vertical(|ui| {
-            // A synced delay takes no notice of its time.
-            let free = patch.param(ParamId::DelaySync) == 0.0;
-            ui.add_enabled_ui(free, |ui| {
-                law_knob(ui, ParamId::DelayTime, "Time", &DELAY_TIME, patch, control);
-            });
-        });
-        ui.vertical(|ui| {
-            ui.label("Sync");
-            choice_list(ui, ParamId::DelaySync, patch, control);
-        });
-        for id in [ParamId::DelayFeedback, ParamId::DelayTone] {
-            ui.vertical(|ui| param_knob(ui, id, patch, control));
-        }
-    });
-    ui.horizontal(|ui| {
-        ui.strong("Reverb");
-        ui.vertical(|ui| param_knob(ui, ParamId::ReverbMix, patch, control));
-        ui.vertical(|ui| {
-            let id = ParamId::ReverbDecay;
-            law_knob(ui, id, "Decay", &REVERB_DECAY, patch, control);
-        });
-        ui.vertical(|ui| param_knob(ui, ParamId::ReverbTone, patch, control));
-    });
-}
-
-/// The LFO and the envelope. `bpm` is the tempo in use.
-fn sources(ui: &mut egui::Ui, patch: &mut Patch, control: &Control, bpm: f32) {
-    ui.horizontal(|ui| {
-        ui.strong("LFO");
-        // A synced LFO takes no notice of its rate.
-        let synced = patch.lfo.clock_sync;
-        ui.add_enabled_ui(!synced, |ui| {
-            ui.vertical(|ui| law_knob(ui, ParamId::LfoRate, "Rate", &LFO_RATE, patch, control));
-        });
-        ui.vertical(|ui| {
-            choice_buttons(ui, ParamId::LfoWave, patch, control);
-            ui.horizontal(|ui| {
-                toggle(ui, ParamId::LfoRetrigger, "Retrigger", patch, control);
-                toggle(ui, ParamId::LfoClockSync, "Clock Sync", patch, control);
-                ui.add_enabled_ui(synced, |ui| {
-                    let id = ParamId::LfoSyncDivision;
-                    ui.label("Length").on_hover_text(id.spec().description);
-                    choice_list(ui, id, patch, control);
-                });
-                if synced {
-                    let divide = patch.clock.divide;
-                    let quarters = 1.0
-                        / (divide.steps_per_quarter() * patch.lfo.sync_division.cycles_per_step());
-                    ui.weak(length_text(quarters, patch.lfo.hertz(bpm, divide)));
-                }
-            });
-        });
-    });
-    ui.horizontal(|ui| {
-        ui.strong("Envelope");
-        for (id, label) in ENVELOPE_KNOBS {
-            ui.add_space(8.0);
-            ui.vertical(|ui| {
-                if id == ParamId::EnvelopeSustain {
-                    param_knob(ui, id, patch, control);
+/// The exciter and the resonator: the engine, its four knobs in the order of the
+/// Micro's encoders, and under them what only the chosen engine has.
+fn sources(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
+    let modules = [
+        (ParamId::ExciterEngine, &KNOBS[0..4]),
+        (ParamId::ResonatorEngine, &KNOBS[4..8]),
+    ];
+    let titles = ["Exciter", "Resonator"];
+    module_pair(ui, "chimera_sources", titles, |index, part, ui| {
+        let (engine, knobs) = modules[index];
+        match part {
+            ModulePanelPart::HeaderRight => controls.combo(ui, engine, ENGINE_LIST_WIDTH),
+            ModulePanelPart::Contents => {
+                let settings = if engine == ParamId::ExciterEngine {
+                    controls.patch.exciter.engine.settings()
                 } else {
-                    law_knob(ui, id, label, &ENVELOPE_TIME, patch, control);
+                    controls.patch.resonator.engine.settings()
+                };
+                ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+                ui.horizontal_top(|ui| {
+                    for &id in knobs {
+                        control_cell_sized(ui, SOURCE_CELL_WIDTH, |ui| controls.knob(ui, id));
+                    }
+                });
+                ui.add_space(6.0);
+                // As high with no settings, so that nothing below moves.
+                ui.horizontal_top(|ui| {
+                    ui.set_min_height(SETTINGS_HEIGHT);
+                    for &id in settings {
+                        if matches!(id.spec().kind, ParamKind::Choice { .. }) {
+                            controls.segments(ui, id);
+                        } else {
+                            control_cell_sized(ui, SOURCE_CELL_WIDTH, |ui| controls.knob(ui, id));
+                        }
+                    }
+                });
+            }
+        }
+    });
+}
+
+fn modulators(ui: &mut egui::Ui, controls: &mut Controls<'_>, followed_bpm: Option<f32>) {
+    let titles = ["LFO", "Envelope"];
+    module_pair(ui, "chimera_modulators", titles, |index, part, ui| {
+        if matches!(part, ModulePanelPart::HeaderRight) {
+            return;
+        }
+        if index == 0 {
+            let bpm = followed_bpm.unwrap_or(controls.patch.clock.bpm);
+            lfo(ui, controls, bpm);
+        } else {
+            ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+            ui.horizontal_top(|ui| {
+                for id in [
+                    ParamId::EnvelopeAttack,
+                    ParamId::EnvelopeDecay,
+                    ParamId::EnvelopeSustain,
+                    ParamId::EnvelopeRelease,
+                ] {
+                    control_cell(ui, |ui| controls.knob(ui, id));
                 }
             });
         }
+    });
+}
+
+/// `bpm` is the tempo in use.
+fn lfo(ui: &mut egui::Ui, controls: &mut Controls<'_>, bpm: f32) {
+    ui.horizontal_top(|ui| {
+        ui.vertical(|ui| controls.shapes(ui, ParamId::LfoWave));
+        ui.add_space(16.0);
+        // Synced, the same knob steps through lengths in place of rates.
+        let synced = controls.patch.lfo.clock_sync;
+        control_cell(ui, |ui| {
+            if synced {
+                controls.stepped(ui, ParamId::LfoSyncDivision);
+            } else {
+                controls.knob(ui, ParamId::LfoRate);
+            }
+        });
+        ui.add_space(16.0);
+        ui.vertical(|ui| {
+            controls.toggle(ui, ParamId::LfoClockSync, LFO_TOGGLE_SIZE);
+            controls.toggle(ui, ParamId::LfoRetrigger, LFO_TOGGLE_SIZE);
+            if synced {
+                let patch = &controls.patch;
+                let divide = patch.clock.divide;
+                let cycles = patch.lfo.sync_division.cycles_per_step();
+                let quarters = 1.0 / (divide.steps_per_quarter() * cycles);
+                ui.weak(length_text(quarters, patch.lfo.hertz(bpm, divide)));
+            }
+        });
     });
 }
 
@@ -296,260 +193,367 @@ fn length_text(quarters: f32, hertz: f32) -> String {
     let unit = if quarters == 1.0 { "beat" } else { "beats" };
     // Rounded to thousandths, less the zeros at the end.
     let quarters = (quarters * 1_000.0).round() / 1_000.0;
-    format!("= {quarters} {unit}, {}", (LFO_RATE.show)(hertz))
+    format!("= {quarters} {unit}, {}", format_hz_with_unit(hertz))
 }
 
-/// One row for each route of the matrix.
-fn routes(ui: &mut egui::Ui, patch: &mut Patch, control: &Control) {
-    egui::Grid::new("modulation_routes")
-        .num_columns(4)
-        .show(ui, |ui| {
-            for heading in ["", "Source", "Destination", "Amount"] {
-                ui.weak(heading);
-            }
-            ui.end_row();
-            for (slot, [source, destination, amount]) in MOD_SLOT_PARAMS.into_iter().enumerate() {
-                ui.weak((slot + 1).to_string());
-                choice_list(ui, source, patch, control);
-                choice_list(ui, destination, patch, control);
-                let mut value = patch.param(amount);
-                let slider = ui.add(egui::Slider::new(&mut value, -1.0..=1.0).fixed_decimals(2));
-                if slider.double_clicked() {
-                    value = 0.0;
-                }
-                if value != patch.param(amount) {
-                    send(amount, value, patch, control);
-                }
-                ui.end_row();
-            }
-        });
-}
-
-/// A knob that shows what its position means, and takes that typed in.
-struct Law {
-    value: fn(f32) -> f32,
-    show: fn(f32) -> String,
-    /// What a typed number is multiplied by, by its unit.
-    unit: fn(&str) -> f32,
-}
-
-const LFO_RATE: Law = Law {
-    value: lfo_rate_hz,
-    show: |hertz| {
-        if hertz < 10.0 {
-            format!("{hertz:.2} Hz")
-        } else {
-            format!("{hertz:.1} Hz")
-        }
-    },
-    unit: |_| 1.0,
-};
-
-const ENVELOPE_TIME: Law = Law::seconds(envelope_seconds);
-const DELAY_TIME: Law = Law::seconds(delay_time_seconds);
-const REVERB_DECAY: Law = Law::seconds(reverb_decay_seconds);
-
-const POSITION: Law = Law {
-    value: |position| position,
-    show: |position| format!("{position:.2}"),
-    unit: |_| 1.0,
-};
-const FM_FINE: Law = Law::semitones(fm_fine_semitones);
-const COMB_TUNING: Law = Law::semitones(comb_tuning_semitones);
-const WAVETABLE_DETUNE: Law = Law {
-    value: wavetable_detune_cents,
-    show: |cents| format!("{cents:.1} ct"),
-    unit: |_| 1.0,
-};
-
-impl Law {
-    const fn semitones(value: fn(f32) -> f32) -> Self {
-        Self {
-            value,
-            show: |semitones| format!("{semitones:+.2} st"),
-            unit: |unit| if unit == "ct" { 0.01 } else { 1.0 },
-        }
-    }
-
-    const fn seconds(value: fn(f32) -> f32) -> Self {
-        Self {
-            value,
-            show: |seconds| {
-                if seconds < 1.0 {
-                    format!("{:.0} ms", 1_000.0 * seconds)
-                } else {
-                    format!("{seconds:.2} s")
-                }
-            },
-            unit: |unit| if unit == "ms" { 0.001 } else { 1.0 },
-        }
-    }
-
-    /// The position of the knob, between `min` and `max`, that comes nearest to
-    /// what `text` says.
-    fn parse(&self, text: &str, [min, max]: [f32; 2]) -> Option<f32> {
-        let text = text.trim();
-        let number = text.trim_end_matches(|c: char| c.is_alphabetic() || c == ' ');
-        let value = number.parse::<f32>().ok()? * (self.unit)(text[number.len()..].trim());
-        if value < 0.0 && min >= 0.0 {
-            return None;
-        }
-        // Every law only rises.
-        let (mut low, mut high) = (min, max);
-        for _ in 0..32 {
-            let middle = 0.5 * (low + high);
-            if (self.value)(middle) < value {
-                low = middle;
-            } else {
-                high = middle;
-            }
-        }
-        Some(high)
-    }
-}
-
-fn law_knob(
-    ui: &mut egui::Ui,
-    id: ParamId,
-    label: &str,
-    law: &Law,
-    patch: &mut Patch,
-    control: &Control,
-) {
-    let spec = id.spec();
-    let mut value = patch.param(id);
-    if knob_custom(
-        ui,
-        &|| label.to_owned(),
-        &|position| (law.show)((law.value)(position)),
-        &|text, _| law.parse(text, [spec.min, spec.max]),
-        &mut value,
-        spec.min..=spec.max,
-        Patch::default().param(id),
-        egui::Id::new(("chimera_knob", id)),
-    ) {
-        send(id, value, patch, control);
-    }
-}
-
-fn choice_list(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &Control) {
-    let ParamKind::Choice { count, label } = id.spec().kind else {
-        return;
+/// The routes of the matrix, in two columns where they fit.
+fn routes(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
+    let columns = if ui.available_width() >= 2.0 * ROUTE_WIDTH {
+        2
+    } else {
+        1
     };
-    let current = patch.param(id) as usize;
-    egui::ComboBox::from_id_salt(("chimera_choice", id))
-        .width(110.0)
-        .selected_text(label(current))
-        .show_ui(ui, |ui| {
-            for choice in 0..count {
-                if ui
-                    .selectable_label(choice == current, label(choice))
-                    .clicked()
-                {
-                    send(id, choice as f32, patch, control);
-                }
-            }
-        });
-}
-
-fn toggle(ui: &mut egui::Ui, id: ParamId, label: &str, patch: &mut Patch, control: &Control) {
-    let on = patch.param(id) > 0.0;
-    if framed_selectable(ui, on, label)
-        .on_hover_text(id.spec().description)
-        .clicked()
-    {
-        send(id, f32::from(u8::from(!on)), patch, control);
-    }
-}
-
-fn send(id: ParamId, value: f32, patch: &mut Patch, control: &Control) {
-    patch.set_param(id, value);
-    control.set_param(id, value);
-}
-
-/// A knob and, under it, the controller that turns it.
-fn mapped_knob(
-    ui: &mut egui::Ui,
-    id: ParamId,
-    patch: &mut Patch,
-    control: &Control,
-    midi: &MidiInput,
-) {
-    param_knob(ui, id, patch, control);
-    controller_label(ui, id, midi);
-}
-
-/// The controller that turns `id`; a click waits for another.
-fn controller_label(ui: &mut egui::Ui, id: ParamId, midi: &MidiInput) {
-    let learning = midi.learning();
-    let text = match midi.map().controller(id) {
-        _ if learning == Some(id) => "turn…".to_owned(),
-        Some(cc) => format!("CC {cc}"),
-        None => "no CC".to_owned(),
-    };
-    if ui
-        .selectable_label(learning == Some(id), text)
-        .on_hover_text("Click, then turn a knob of your controller")
-        .clicked()
-    {
-        midi.learn((learning != Some(id)).then_some(id));
-    }
-}
-
-fn choice_buttons(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &Control) {
-    let ParamKind::Choice { count, label } = id.spec().kind else {
-        return;
-    };
-    ui.horizontal_wrapped(|ui| {
-        for choice in 0..count {
-            let value = choice as f32;
-            if framed_selectable(ui, patch.param(id) == value, label(choice)).clicked() {
-                send(id, value, patch, control);
-            }
+    let rows = MOD_SLOT_PARAMS.len().div_ceil(columns);
+    ui.columns(columns, |columns| {
+        for (slot, params) in MOD_SLOT_PARAMS.into_iter().enumerate() {
+            let ui = &mut columns[slot / rows];
+            ui.horizontal(|ui| route(ui, controls, slot, params));
+            ui.add_space(4.0);
         }
     });
 }
 
-fn param_knob(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &Control) {
-    let spec = id.spec();
-    let mut value = patch.param(id);
-    // The column or row already says which it is.
-    let label = match id {
-        ParamId::ExciterLevel | ParamId::ResonatorLevel => "Level",
-        ParamId::EnvelopeSustain => "Sustain",
-        ParamId::DelayMix | ParamId::ReverbMix => "Mix",
-        ParamId::DelayFeedback => "Feedback",
-        ParamId::DelayTone | ParamId::ReverbTone => "Tone",
-        _ => spec.label,
-    };
-    if knob(
+fn route(ui: &mut egui::Ui, controls: &mut Controls<'_>, slot: usize, params: [ParamId; 3]) {
+    let [source, destination, amount] = params;
+    // The first source is Off.
+    let in_use = controls.patch.param(source) > 0.0;
+    slot_button(ui, slot + 1, in_use, egui::Sense::hover()).on_hover_text(if in_use {
+        "In use"
+    } else {
+        "Off: choose a source"
+    });
+    controls.combo(ui, source, ROUTE_LIST_WIDTH);
+    controls.combo(ui, destination, ROUTE_LIST_WIDTH);
+    controls.amount(ui, amount);
+}
+
+fn closing(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
+    closing_row(
         ui,
-        label,
-        &mut value,
-        spec.min..=spec.max,
-        Patch::default().param(id),
-        0.0,
-        egui::Id::new(("chimera_knob", id)),
-    ) {
-        send(id, value, patch, control);
-    }
+        "Play",
+        PLAY_WIDTH,
+        |module, ui, single_row| match module {
+            ClosingModule::Arpeggiator => arpeggiator(ui, controls, single_row),
+            ClosingModule::Effects => effects(ui, controls),
+            ClosingModule::Last => play(ui, controls),
+        },
+    );
+}
+
+fn arpeggiator(ui: &mut egui::Ui, controls: &mut Controls<'_>, single_row: bool) {
+    arpeggiator_rows(ui, single_row, |cell, ui| match cell {
+        ArpCell::On => controls.toggle(ui, ParamId::ArpEnabled, TOGGLE_SIZE),
+        ArpCell::Range => controls.stepped(ui, ParamId::ArpRange),
+        ArpCell::Choices => {
+            let width = ui.available_width();
+            controls.combo(ui, ParamId::ArpMode, width);
+        }
+        ArpCell::Hold => controls.toggle(ui, ParamId::ArpHold, TOGGLE_SIZE),
+        ArpCell::Repeats => controls.stepped(ui, ParamId::ArpRepeats),
+        ArpCell::Switches => controls.toggle(ui, ParamId::ArpRelatch, WIDE_TOGGLE_SIZE),
+    });
+}
+
+/// The delay over the reverb.
+fn effects(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
+    let width = EFFECT_NAME_WIDTH + 4.0 * CONTROL_CELL_W + 90.0 + 5.0 * CONTROL_GAP;
+    fixed_panel_scroll(ui, "chimera_effects_scroll", width, |ui| {
+        control_rows(ui, false, |ui, row| {
+            if row == 0 {
+                strong_label_column(ui, EFFECT_NAME_WIDTH, "Delay");
+                control_cell(ui, |ui| controls.knob(ui, ParamId::DelayMix));
+                // A synced delay takes no notice of its time.
+                let free = controls.patch.param(ParamId::DelaySync) == 0.0;
+                control_cell(ui, |ui| {
+                    ui.add_enabled_ui(free, |ui| controls.knob(ui, ParamId::DelayTime));
+                });
+                controls.labelled_combo(ui, ParamId::DelaySync, 72.0);
+                control_cell(ui, |ui| controls.knob(ui, ParamId::DelayFeedback));
+                control_cell(ui, |ui| controls.knob(ui, ParamId::DelayTone));
+            } else {
+                strong_label_column(ui, EFFECT_NAME_WIDTH, "Reverb");
+                for id in [
+                    ParamId::ReverbMix,
+                    ParamId::ReverbDecay,
+                    ParamId::ReverbTone,
+                ] {
+                    control_cell(ui, |ui| controls.knob(ui, id));
+                }
+            }
+        });
+    });
+}
+
+/// How the keys play.
+fn play(ui: &mut egui::Ui, controls: &mut Controls<'_>) {
+    ui.spacing_mut().item_spacing.x = CONTROL_GAP;
+    ui.horizontal_top(|ui| {
+        for &id in &KNOBS[8..] {
+            control_cell(ui, |ui| controls.knob(ui, id));
+        }
+    });
+    ui.add_space(6.0);
+    let size = egui::vec2(2.0 * CONTROL_CELL_W + CONTROL_GAP, 22.0);
+    controls.toggle(ui, ParamId::PlayLegato, size);
 }
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{
-        ArpMode, ClockDivision, DelaySync, ExciterEngine, LfoSyncDivision, LfoWaveform,
-        ModDestination, ModSource, ResonatorEngine,
-    };
+    use std::collections::BTreeMap;
+
+    use synth_chimera::{ClockDivision, ExciterEngine, ResonatorEngine};
 
     use super::*;
     use crate::{
         engine::{EngineAudio, EngineBridge, EngineCommand},
         midi::CcMap,
         output::output,
+        ui::controls::places_id,
     };
 
-    const SCREEN: egui::Vec2 = egui::vec2(768.0, 400.0);
+    const SCREEN: egui::Vec2 = egui::vec2(900.0, 1600.0);
+
+    #[test]
+    fn every_visible_parameter_is_on_the_page_and_moves() {
+        for id in ParamId::ALL {
+            let spec = id.spec();
+            if spec.hidden {
+                continue;
+            }
+            let mut panel = Panel::new();
+            panel.show_state_of(id);
+            let before = panel.patch;
+            panel.change(id);
+
+            assert_ne!(panel.patch.param(id), before.param(id), "{id:?}");
+            assert_eq!(panel.engine.patch(), &panel.patch, "{id:?}");
+            for other in ParamId::ALL.into_iter().filter(|other| *other != id) {
+                assert_eq!(panel.patch.param(other), before.param(other), "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_engine_can_be_chosen() {
+        let mut panel = Panel::new();
+        for engine in ExciterEngine::ALL {
+            panel.choose(ParamId::ExciterEngine, engine.name());
+            assert_eq!(panel.engine.patch().exciter.engine, engine);
+        }
+        for engine in ResonatorEngine::ALL {
+            panel.choose(ParamId::ResonatorEngine, engine.name());
+            assert_eq!(panel.engine.patch().resonator.engine, engine);
+        }
+        assert_eq!(panel.engine.patch(), &panel.patch);
+    }
+
+    #[test]
+    fn nothing_is_cut_off_or_overlaps_in_a_narrow_window() {
+        for width in [520.0, 620.0, SCREEN.x] {
+            for (exciter, resonator, synced) in engine_states() {
+                let mut panel = Panel::new();
+                panel.screen.x = width;
+                panel.set_engines(exciter, resonator);
+                panel.patch.lfo.clock_sync = synced;
+                panel.settle();
+
+                let what = format!("{exciter:?} into {resonator:?} at {width}");
+                for (id, rect) in panel.places() {
+                    assert!(
+                        rect.left() >= 0.0 && rect.right() <= width,
+                        "{what}: {id:?}"
+                    );
+                }
+                for (index, text) in panel.texts.iter().enumerate() {
+                    assert!(
+                        text.clip.expand(0.5).contains_rect(text.rect),
+                        "{what}: {:?} is cut off",
+                        text.text
+                    );
+                    assert_eq!(text.lines, 1, "{what}: {:?} wraps", text.text);
+                    for other in &panel.texts[index + 1..] {
+                        let shared = text.rect.shrink(1.0).intersect(other.rect.shrink(1.0));
+                        assert!(
+                            !shared.is_positive(),
+                            "{what}: {:?} overlaps {:?}",
+                            text.text,
+                            other.text
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn no_control_moves_when_an_engine_or_the_lfo_sync_changes() {
+        let mut first: Option<BTreeMap<String, egui::Rect>> = None;
+        let mut rate = None;
+        for (exciter, resonator, synced) in engine_states() {
+            let mut panel = Panel::new();
+            panel.set_engines(exciter, resonator);
+            panel.patch.lfo.clock_sync = synced;
+            panel.settle();
+
+            let mut places = BTreeMap::new();
+            for (id, rect) in panel.places() {
+                let is_setting =
+                    exciter.settings().contains(&id) || resonator.settings().contains(&id);
+                if matches!(id, ParamId::LfoRate | ParamId::LfoSyncDivision) {
+                    assert_eq!(*rate.get_or_insert(rect), rect, "{id:?}");
+                } else if !is_setting && !is_engine_list(id) {
+                    places.insert(format!("{id:?}"), rect);
+                }
+            }
+            let first = first.get_or_insert_with(|| places.clone());
+            assert_eq!(first, &places, "{exciter:?} into {resonator:?}, {synced}");
+        }
+    }
+
+    #[test]
+    fn a_double_click_on_any_knob_brings_its_default() {
+        for id in ParamId::ALL {
+            let mut panel = Panel::new();
+            panel.show_state_of(id);
+            if !panel.is_knob(id) {
+                continue;
+            }
+            let spec = id.spec();
+            let default = Patch::default().param(id);
+            let far = if default - spec.min > spec.max - default {
+                spec.min
+            } else {
+                spec.max
+            };
+            panel.patch.set_param(id, far);
+            panel.engine.apply_patch(&panel.patch);
+            panel.settle();
+
+            panel.double_click(panel.place(id).center());
+
+            assert_eq!(panel.patch.param(id), default, "{id:?}");
+            assert_eq!(panel.engine.patch(), &panel.patch, "{id:?}");
+        }
+    }
+
+    #[test]
+    fn a_knob_learns_and_forgets_a_controller_from_its_menu() {
+        let mut panel = Panel::new();
+        let reverb = ParamId::ReverbMix;
+        panel.open_menu(reverb);
+        panel.find(
+            "CC 1, 7, 64, 68, 120–127 have fixed meanings and CC 0 and 32 select banks: \
+             none can be learnt.",
+        );
+        panel.click_text("MIDI Learn");
+        assert_eq!(panel.midi.learning(), Some(reverb));
+        panel.find("Turn…");
+
+        panel.midi.handle(&[0xb0, 20, 1]);
+        panel.settle();
+        assert_eq!(panel.midi.map().controller(reverb), Some(20));
+        assert_eq!(panel.midi.learning(), None);
+
+        panel.open_menu(reverb);
+        panel.click_text("Forget CC 20");
+        assert_eq!(panel.midi.map().controller(reverb), None);
+
+        panel.patch.reverb.mix = 1.0;
+        panel.open_menu(reverb);
+        panel.click_text("Reset");
+        assert_eq!(panel.patch.reverb.mix, Patch::default().reverb.mix);
+        assert_eq!(panel.engine.patch(), &panel.patch);
+    }
+
+    #[test]
+    fn learning_can_be_stopped_from_the_menu() {
+        let mut panel = Panel::new();
+        panel.open_menu(ParamId::ExciterColour);
+        panel.find("Forget CC 70");
+        panel.click_text("MIDI Learn");
+        panel.open_menu(ParamId::ExciterColour);
+        panel.click_text("Stop Learning");
+        assert_eq!(panel.midi.learning(), None);
+        assert_eq!(panel.midi.map(), CcMap::default());
+    }
+
+    #[test]
+    fn a_setting_of_an_engine_has_the_menu_too() {
+        let mut panel = Panel::new();
+        panel.choose(ParamId::ResonatorEngine, "Tube");
+        panel.open_menu(ParamId::TubeReed);
+        panel.click_text("MIDI Learn");
+        assert_eq!(panel.midi.learning(), Some(ParamId::TubeReed));
+
+        // Buttons do too.
+        panel.midi.learn(None);
+        panel.choose(ParamId::ResonatorEngine, "Filter");
+        panel.open_menu(ParamId::FilterMode);
+        panel.click_text("MIDI Learn");
+        assert_eq!(panel.midi.learning(), Some(ParamId::FilterMode));
+    }
+
+    /// Else the next controller would move from its knob to a setting out of view.
+    #[test]
+    fn a_setting_that_goes_out_of_view_no_longer_learns() {
+        let mut panel = Panel::new();
+        panel.choose(ParamId::ResonatorEngine, "Tube");
+        panel.midi.learn(Some(ParamId::TubeReed));
+        panel.settle();
+        assert_eq!(panel.midi.learning(), Some(ParamId::TubeReed));
+        panel.choose(ParamId::ResonatorEngine, "Comb");
+        assert_eq!(panel.midi.learning(), None);
+
+        // A knob that stays keeps learning.
+        panel.midi.learn(Some(ParamId::ResonatorDamping));
+        panel.choose(ParamId::ResonatorEngine, "Tube");
+        assert_eq!(panel.midi.learning(), Some(ParamId::ResonatorDamping));
+    }
+
+    #[test]
+    fn a_synced_lfo_shows_what_its_length_comes_to() {
+        let mut panel = Panel::new();
+        panel.click_text("Clk Sync");
+        assert!(panel.engine.patch().lfo.clock_sync);
+        // A step is an eighth at 120 BPM.
+        panel.find("= 0.5 beats, 4.00 Hz");
+        panel.patch.lfo.sync_division = synth_chimera::LfoSyncDivision::Steps2;
+        panel.settle();
+        panel.find("= 1 beat, 2.00 Hz");
+        panel.followed_bpm = Some(90.0);
+        panel.settle();
+        panel.find("= 1 beat, 1.50 Hz");
+    }
+
+    /// The tempo of a followed MIDI clock shows and cannot be dragged.
+    #[test]
+    fn a_followed_clock_holds_the_tempo() {
+        let mut panel = Panel::new();
+        panel.followed_bpm = Some(97.0);
+        panel.settle();
+        panel.find("97");
+        panel.drag(panel.place(ParamId::Bpm).center(), egui::vec2(40.0, 0.0));
+        assert_eq!(panel.patch.clock.bpm, 120.0);
+    }
+
+    #[test]
+    fn a_synced_delay_holds_its_time() {
+        let mut panel = Panel::new();
+        panel.choose(ParamId::DelaySync, "1/4");
+        let time = panel.patch.delay.time;
+        let knob = panel.place(ParamId::DelayTime).center();
+        panel.drag(knob, egui::vec2(0.0, 40.0));
+        panel.drag(knob, egui::vec2(0.0, -80.0));
+        assert_eq!(panel.patch.delay.time, time);
+        assert_eq!(panel.engine.patch(), &panel.patch);
+    }
+
+    #[test]
+    fn the_clock_step_reaches_the_engine() {
+        let mut panel = Panel::new();
+        panel.choose(ParamId::ClockDivide, "1/16");
+        assert_eq!(panel.engine.patch().clock.divide, ClockDivision::Sixteenth);
+    }
 
     /// The panel, driven frame by frame, with an engine at the other end.
     struct Panel {
@@ -559,11 +563,18 @@ mod tests {
         audio: EngineAudio,
         midi: MidiInput,
         engine: synth_chimera::SynthEngine<Vec<f32>>,
-        texts: Vec<(String, egui::Pos2)>,
+        texts: Vec<Text>,
         time: f64,
         /// The tempo of the MIDI clock, if it is followed.
         followed_bpm: Option<f32>,
         screen: egui::Vec2,
+    }
+
+    struct Text {
+        text: String,
+        rect: egui::Rect,
+        clip: egui::Rect,
+        lines: usize,
     }
 
     impl Panel {
@@ -587,18 +598,27 @@ mod tests {
                 followed_bpm: None,
                 screen: SCREEN,
             };
-            panel.frame(Vec::new());
+            panel.settle();
             panel
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
-            self.time += 0.35;
+        /// Frames until popups have gone and the rows have their heights.
+        fn settle(&mut self) {
+            for _ in 0..3 {
+                self.frame(0.35, Vec::new());
+            }
+        }
+
+        fn frame(&mut self, after: f64, events: Vec<egui::Event>) {
+            self.time += after;
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.screen)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
             };
+            self.ctx
+                .data_mut(|data| data.remove::<Vec<(ParamId, egui::Rect)>>(places_id()));
             let output = self.ctx.run_ui(input, |ui| {
                 egui::CentralPanel::default().show_inside(ui, |ui| {
                     show(
@@ -614,10 +634,12 @@ mod tests {
                 .shapes
                 .iter()
                 .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Text(text) => Some((
-                        text.galley.text().to_owned(),
-                        text.visual_bounding_rect().center(),
-                    )),
+                    egui::Shape::Text(text) => Some(Text {
+                        text: text.galley.text().to_owned(),
+                        rect: text.visual_bounding_rect(),
+                        clip: clipped.clip_rect,
+                        lines: text.galley.rows.len(),
+                    }),
                     _ => None,
                 })
                 .collect();
@@ -629,405 +651,177 @@ mod tests {
             }
         }
 
-        fn click(&mut self, text: &str) {
-            let at = self.find(text, 0);
-            self.drag(at, egui::Vec2::ZERO);
+        /// Where each parameter is drawn.
+        fn places(&self) -> Vec<(ParamId, egui::Rect)> {
+            let places: Vec<(ParamId, egui::Rect)> = self
+                .ctx
+                .data_mut(|data| data.get_temp(places_id()))
+                .unwrap_or_default();
+            // The last of each, should a frame take two passes.
+            let mut last: Vec<(ParamId, egui::Rect)> = Vec::new();
+            for (id, rect) in places {
+                last.retain(|(other, _)| *other != id);
+                last.push((id, rect));
+            }
+            last
         }
 
-        /// Where `text` is drawn; `nth` counts from the left.
-        fn find(&self, text: &str, nth: usize) -> egui::Pos2 {
-            let mut found: Vec<_> = self
-                .texts
-                .iter()
-                .filter(|(shown, _)| shown == text)
-                .map(|(_, pos)| *pos)
-                .collect();
-            found.sort_by(|a, b| a.x.total_cmp(&b.x));
-            assert!(nth < found.len(), "{text:?} not among {:?}", self.texts);
-            found[nth]
+        fn place(&self, id: ParamId) -> egui::Rect {
+            let places = self.places();
+            let found = places.iter().find(|(other, _)| *other == id);
+            found
+                .unwrap_or_else(|| panic!("{id:?} is not on the page"))
+                .1
+        }
+
+        /// Sets up the patch so that `id` has a control on the page.
+        fn show_state_of(&mut self, id: ParamId) {
+            for engine in ExciterEngine::ALL {
+                if engine.settings().contains(&id) {
+                    self.patch.exciter.engine = engine;
+                }
+            }
+            for engine in ResonatorEngine::ALL {
+                if engine.settings().contains(&id) {
+                    self.patch.resonator.engine = engine;
+                }
+            }
+            self.patch.lfo.clock_sync = id == ParamId::LfoSyncDivision;
+            self.engine.apply_patch(&self.patch);
+            self.settle();
+        }
+
+        fn set_engines(&mut self, exciter: ExciterEngine, resonator: ResonatorEngine) {
+            self.patch.exciter.engine = exciter;
+            self.patch.resonator.engine = resonator;
+        }
+
+        /// Whether the control of `id` is a knob.
+        fn is_knob(&self, id: ParamId) -> bool {
+            match id.spec().kind {
+                ParamKind::Toggle => false,
+                ParamKind::Choice { .. } => matches!(
+                    id,
+                    ParamId::ArpRange | ParamId::ArpRepeats | ParamId::LfoSyncDivision
+                ),
+                _ => !is_amount(id) && id != ParamId::Bpm,
+            }
+        }
+
+        /// Changes `id` through its control, as a user would.
+        fn change(&mut self, id: ParamId) {
+            let before = self.patch.param(id);
+            let at = self.place(id);
+            match id.spec().kind {
+                ParamKind::Toggle => self.click(at.center()),
+                ParamKind::Choice { count, label } if !self.is_knob(id) => {
+                    let other = label((before as usize + 1) % count);
+                    let button = self
+                        .texts
+                        .iter()
+                        .find(|text| text.text == other && at.contains(text.rect.center()))
+                        .map(|text| text.rect.center());
+                    match button {
+                        Some(button) => self.click(button),
+                        None => self.choose(id, other),
+                    }
+                }
+                _ => {
+                    let by = if is_amount(id) || id == ParamId::Bpm {
+                        egui::vec2(40.0, 0.0)
+                    } else {
+                        // Far enough for a knob with few steps.
+                        egui::vec2(0.0, -150.0)
+                    };
+                    self.drag(at.center(), by);
+                    // It may have started at that end.
+                    if self.patch.param(id) == before {
+                        self.drag(at.center(), -by);
+                    }
+                }
+            }
+        }
+
+        /// Opens the list of `id` and takes `name`.
+        fn choose(&mut self, id: ParamId, name: &str) {
+            self.click(self.place(id).center());
+            // The list is drawn after the page.
+            let found = self.texts.iter().rev().find(|text| text.text == name);
+            let at = found.unwrap_or_else(|| panic!("no {name:?}")).rect.center();
+            self.click(at);
+        }
+
+        fn open_menu(&mut self, id: ParamId) {
+            let at = self.place(id).center();
+            self.press(at, egui::PointerButton::Secondary);
+            self.settle();
+        }
+
+        /// Where `text` is drawn, last if it is there twice: menus come last.
+        fn find(&self, text: &str) -> egui::Pos2 {
+            let found = self.texts.iter().rev().find(|shown| shown.text == text);
+            let shown: Vec<_> = self.texts.iter().map(|shown| &shown.text).collect();
+            found
+                .unwrap_or_else(|| panic!("{text:?} not among {shown:?}"))
+                .rect
+                .center()
+        }
+
+        fn click_text(&mut self, text: &str) {
+            self.click(self.find(text));
+        }
+
+        fn click(&mut self, at: egui::Pos2) {
+            self.press(at, egui::PointerButton::Primary);
+            self.settle();
+        }
+
+        fn press(&mut self, at: egui::Pos2, button: egui::PointerButton) {
+            self.frame(0.35, vec![egui::Event::PointerMoved(at)]);
+            self.frame(0.05, vec![pointer(at, button, true)]);
+            self.frame(0.05, vec![pointer(at, button, false)]);
+        }
+
+        fn double_click(&mut self, at: egui::Pos2) {
+            self.press(at, egui::PointerButton::Primary);
+            self.frame(0.05, vec![pointer(at, egui::PointerButton::Primary, true)]);
+            self.frame(0.05, vec![pointer(at, egui::PointerButton::Primary, false)]);
+            self.settle();
         }
 
         fn drag(&mut self, from: egui::Pos2, by: egui::Vec2) {
-            let button = |pos, pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            };
-            self.frame(vec![egui::Event::PointerMoved(from)]);
-            self.frame(vec![button(from, true)]);
-            self.frame(vec![egui::Event::PointerMoved(from + by)]);
-            self.frame(vec![button(from + by, false)]);
-            self.frame(Vec::new());
+            let primary = egui::PointerButton::Primary;
+            self.frame(0.35, vec![egui::Event::PointerMoved(from)]);
+            self.frame(0.35, vec![pointer(from, primary, true)]);
+            self.frame(0.35, vec![egui::Event::PointerMoved(from + by)]);
+            self.frame(0.35, vec![pointer(from + by, primary, false)]);
+            self.settle();
         }
     }
 
-    #[test]
-    fn every_knob_reaches_the_engine() {
-        let knobs = [
-            ("Colour", 0),
-            ("Shape", 0),
-            ("Contour", 0),
-            ("Level", 0),
-            ("Structure", 0),
-            ("Brightness", 0),
-            ("Damping", 0),
-            ("Level", 1),
-            ("Glide", 0),
-            ("Damper", 0),
-        ];
-        for (id, (label, nth)) in KNOBS.into_iter().zip(knobs) {
-            let mut panel = Panel::new();
-            // The knob sits above its label.
-            let knob = panel.find(label, nth) - egui::vec2(0.0, 20.0);
-            let before = panel.patch;
-            // Whichever end it starts at, one of the two directions moves it.
-            panel.drag(knob, egui::vec2(0.0, 40.0));
-            if panel.patch == before {
-                panel.drag(knob, egui::vec2(0.0, -40.0));
-            }
-
-            assert_ne!(panel.patch.param(id), before.param(id), "{id:?}");
-            assert_eq!(panel.engine.patch(), &panel.patch, "{id:?}");
-            for other in ParamId::ALL.into_iter().filter(|other| *other != id) {
-                assert_eq!(panel.patch.param(other), before.param(other), "{id:?}");
-            }
+    fn pointer(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
         }
     }
 
-    /// Six exciters are wider than their column in a narrow window.
-    #[test]
-    fn a_narrow_window_keeps_every_exciter_in_its_column() {
-        for width in [520.0, 600.0, SCREEN.x] {
-            let mut panel = Panel::new();
-            panel.screen.x = width;
-            panel.frame(Vec::new());
-            panel.frame(Vec::new());
-            let resonator = panel.find("Resonator", 0).x - 20.0;
-            for engine in ExciterEngine::ALL {
-                let at = panel.find(engine.name(), 0);
-                assert!(at.x < resonator, "{engine:?} at {width}: {at:?}");
-                panel.drag(at, egui::Vec2::ZERO);
-                assert_eq!(panel.engine.patch().exciter.engine, engine);
-            }
-        }
+    /// Every exciter and every resonator, with the LFO free and synced.
+    fn engine_states() -> impl Iterator<Item = (ExciterEngine, ResonatorEngine, bool)> {
+        ExciterEngine::ALL.into_iter().flat_map(|exciter| {
+            ResonatorEngine::ALL
+                .into_iter()
+                .flat_map(move |resonator| [false, true].map(|synced| (exciter, resonator, synced)))
+        })
     }
 
-    #[test]
-    fn a_narrow_window_shows_every_resonator() {
-        for width in [520.0, 600.0, SCREEN.x] {
-            let mut panel = Panel::new();
-            panel.screen.x = width;
-            panel.frame(Vec::new());
-            panel.frame(Vec::new());
-            for engine in ResonatorEngine::ALL {
-                let at = panel.find(engine.name(), 0);
-                assert!(at.x < width, "{engine:?} at {width}: {at:?}");
-                panel.drag(at, egui::Vec2::ZERO);
-                assert_eq!(panel.engine.patch().resonator.engine, engine);
-            }
-        }
+    fn is_engine_list(id: ParamId) -> bool {
+        matches!(id, ParamId::ExciterEngine | ParamId::ResonatorEngine)
     }
 
-    #[test]
-    fn the_modulation_reaches_the_engine() {
-        let mut panel = Panel::new();
-        panel.screen.y = 1_000.0;
-        panel.click("Modulation");
-        // It unfolds over some frames.
-        for _ in 0..4 {
-            panel.frame(Vec::new());
-        }
-
-        for (id, label) in [(ParamId::LfoRate, "Rate")]
-            .into_iter()
-            .chain(ENVELOPE_KNOBS)
-        {
-            // The knob sits above its label.
-            let knob = panel.find(label, 0) - egui::vec2(0.0, 20.0);
-            let before = panel.patch.param(id);
-            panel.drag(knob, egui::vec2(0.0, 40.0));
-            if panel.patch.param(id) == before {
-                panel.drag(knob, egui::vec2(0.0, -40.0));
-            }
-            assert_ne!(panel.patch.param(id), before, "{id:?}");
-            assert_eq!(panel.engine.patch(), &panel.patch, "{id:?}");
-        }
-
-        panel.click("Square");
-        panel.click("Retrigger");
-        assert_eq!(panel.engine.patch().lfo.wave, LfoWaveform::Square);
-        assert!(!panel.engine.patch().lfo.key_sync);
-
-        // The list of the first route, then one of its lines.
-        panel.click("Off");
-        panel.click("Mod Wheel");
-        // The first "Colour" is the knob; then the routes, from the top.
-        let destination = panel.find("Colour", 1);
-        panel.drag(destination, egui::Vec2::ZERO);
-        panel.click("Pitch");
-        // The number beside the first amount slider, right of those of Glide
-        // and Structure.
-        let amount = panel.find("0.00", 2);
-        panel.drag(amount, egui::vec2(40.0, 0.0));
-        let slot = panel.engine.patch().modulation[0];
-        assert_eq!(slot.source, ModSource::ModWheel);
-        assert_eq!(slot.destination, ModDestination::Pitch);
-        assert!(slot.amount > 0.0, "{}", slot.amount);
-        assert_eq!(panel.engine.patch(), &panel.patch);
-    }
-
-    /// Opens a folded section on a window tall enough for it.
-    fn open(panel: &mut Panel, section: &str) {
-        panel.screen.y = 1_000.0;
-        panel.frame(Vec::new());
-        panel.click(section);
-        // It unfolds over some frames.
-        for _ in 0..4 {
-            panel.frame(Vec::new());
-        }
-    }
-
-    #[test]
-    fn the_arpeggiator_reaches_the_engine() {
-        let mut panel = Panel::new();
-        panel.click("Arp");
-        assert!(panel.engine.patch().arp.enabled);
-
-        open(&mut panel, "Arpeggiator");
-        for name in ["Up-Down", "Hold", "Relatch"] {
-            panel.click(name);
-        }
-        panel.click("1 Oct");
-        panel.click("3 Oct");
-        panel.click("1x");
-        panel.click("2x");
-        let arp = panel.engine.patch().arp;
-        assert_eq!(arp.mode, ArpMode::UpDown);
-        assert_eq!((arp.range, arp.repeats), (3, 2));
-        assert!(arp.hold && arp.relatch);
-        assert_eq!(panel.engine.patch(), &panel.patch);
-    }
-
-    #[test]
-    fn the_clock_reaches_the_engine() {
-        let mut panel = Panel::new();
-        panel.screen.y = 1_000.0;
-        panel.frame(Vec::new());
-        panel.click("1/8");
-        panel.click("1/16");
-        assert_eq!(panel.engine.patch().clock.divide, ClockDivision::Sixteenth);
-
-        let bpm = panel.find("120", 0);
-        panel.drag(bpm, egui::vec2(40.0, 0.0));
-        assert!(panel.engine.patch().clock.bpm > 120.0);
-        assert_eq!(panel.engine.patch(), &panel.patch);
-    }
-
-    #[test]
-    fn the_lfo_can_follow_the_clock() {
-        let mut panel = Panel::new();
-        open(&mut panel, "Modulation");
-        // Off, its length cannot be chosen.
-        panel.click("1 Step");
-        panel.click("Clock Sync");
-        assert!(panel.engine.patch().lfo.clock_sync);
-        // A step is an eighth at 120 BPM.
-        panel.find("= 0.5 beats, 4.00 Hz", 0);
-        panel.click("1 Step");
-        panel.click("2 Steps");
-        let division = LfoSyncDivision::Steps2;
-        assert_eq!(panel.engine.patch().lfo.sync_division, division);
-        assert_eq!(panel.engine.patch(), &panel.patch);
-        panel.find("= 1 beat, 2.00 Hz", 0);
-
-        // Its rate is out of use, and a followed clock sets its speed.
-        let rate = panel.patch.lfo.rate;
-        let knob = panel.find("Rate", 0) - egui::vec2(0.0, 20.0);
-        panel.drag(knob, egui::vec2(0.0, 40.0));
-        assert_eq!(panel.patch.lfo.rate, rate);
-        panel.followed_bpm = Some(90.0);
-        panel.frame(Vec::new());
-        panel.find("= 1 beat, 1.50 Hz", 0);
-    }
-
-    /// The tempo of a followed MIDI clock shows and cannot be dragged.
-    #[test]
-    fn a_followed_clock_holds_the_tempo() {
-        let mut panel = Panel::new();
-        panel.followed_bpm = Some(97.0);
-        panel.frame(Vec::new());
-        let bpm = panel.find("97", 0);
-        panel.drag(bpm, egui::vec2(40.0, 0.0));
-        assert_eq!(panel.patch.clock.bpm, 120.0);
-    }
-
-    #[test]
-    fn the_effects_reach_the_engine() {
-        let mut panel = Panel::new();
-        open(&mut panel, "Effects");
-        let knobs = [
-            (ParamId::DelayMix, "Mix", 0),
-            (ParamId::DelayTime, "Time", 0),
-            (ParamId::DelayFeedback, "Feedback", 0),
-            (ParamId::DelayTone, "Tone", 1),
-            (ParamId::ReverbMix, "Mix", 1),
-            (ParamId::ReverbDecay, "Decay", 0),
-            (ParamId::ReverbTone, "Tone", 0),
-        ];
-        // The reverb's row is under the delay's and has fewer columns, so its
-        // Tone lies left of the delay's, and its Mix right of it.
-        for (id, label, nth) in knobs {
-            turn(&mut panel, id, label, nth);
-        }
-        panel.click("Off");
-        panel.click("1/4");
-        assert_eq!(panel.engine.patch().delay.sync, DelaySync::Quarter);
-        assert_eq!(panel.engine.patch(), &panel.patch);
-    }
-
-    /// Drags the knob above the `nth` `label` and checks that it moved `id`.
-    fn turn(panel: &mut Panel, id: ParamId, label: &str, nth: usize) {
-        let knob = panel.find(label, nth) - egui::vec2(0.0, 20.0);
-        let before = panel.patch.param(id);
-        panel.drag(knob, egui::vec2(0.0, 40.0));
-        if panel.patch.param(id) == before {
-            panel.drag(knob, egui::vec2(0.0, -40.0));
-        }
-        assert_ne!(panel.patch.param(id), before, "{id:?}");
-        assert_eq!(panel.engine.patch(), &panel.patch, "{id:?}");
-    }
-
-    #[test]
-    fn the_settings_of_every_engine_reach_the_engine() {
-        let exciters = ExciterEngine::ALL.map(|engine| (engine, ResonatorEngine::Dry));
-        let resonators = ResonatorEngine::ALL.map(|engine| (ExciterEngine::Saw, engine));
-        for (exciter, resonator) in exciters.into_iter().chain(resonators) {
-            let mut panel = Panel::new();
-            open(&mut panel, "More");
-            panel.click(exciter.name());
-            panel.click(resonator.name());
-            panel.frame(Vec::new());
-            let settings = exciter
-                .settings()
-                .iter()
-                .map(|id| (*id, exciter.name()))
-                .chain(
-                    resonator
-                        .settings()
-                        .iter()
-                        .map(|id| (*id, resonator.name())),
-                );
-            let mut left = 0.0;
-            for (id, engine) in settings {
-                let label = id.spec().label.strip_prefix(engine).unwrap().trim();
-                let at = panel.find(label, 0);
-                assert!(at.x > left && at.x < SCREEN.x, "{id:?} at {at:?}");
-                left = at.x;
-                if let ParamKind::Choice { label, .. } = id.spec().kind {
-                    panel.click(label(0));
-                    panel.click(label(1));
-                    assert_eq!(panel.engine.patch().param(id), 1.0, "{id:?}");
-                } else {
-                    turn(&mut panel, id, label, 0);
-                }
-            }
-            if resonator == ResonatorEngine::Dry {
-                panel.find("No settings of its own", 0);
-            }
-        }
-    }
-
-    #[test]
-    fn a_setting_of_an_engine_learns_a_controller() {
-        let mut panel = Panel::new();
-        open(&mut panel, "More");
-        panel.click("Tube");
-        panel.frame(Vec::new());
-        // Noise has one setting, on the left; the two of the tube follow.
-        let reed = panel.find("no CC", 2);
-        panel.drag(reed, egui::Vec2::ZERO);
-        assert_eq!(panel.midi.learning(), Some(ParamId::TubeReed));
-        panel.midi.learn(None);
-
-        // A choice does too.
-        panel.click("Filter");
-        panel.frame(Vec::new());
-        panel.drag(panel.find("no CC", 1), egui::Vec2::ZERO);
-        assert_eq!(panel.midi.learning(), Some(ParamId::FilterMode));
-    }
-
-    /// Else the next controller would move from its knob to a setting out of view.
-    #[test]
-    fn a_setting_that_goes_out_of_view_no_longer_learns() {
-        for leave in ["Comb", "More"] {
-            let mut panel = Panel::new();
-            open(&mut panel, "More");
-            panel.click("Tube");
-            panel.frame(Vec::new());
-            panel.drag(panel.find("no CC", 2), egui::Vec2::ZERO);
-            assert_eq!(panel.midi.learning(), Some(ParamId::TubeReed));
-            panel.click(leave);
-            // It folds over some frames.
-            for _ in 0..4 {
-                panel.frame(Vec::new());
-            }
-            assert_eq!(panel.midi.learning(), None, "{leave}");
-        }
-
-        // A knob is always in view.
-        let mut panel = Panel::new();
-        panel.midi.learn(Some(ParamId::ResonatorDamping));
-        panel.click("Comb");
-        assert_eq!(panel.midi.learning(), Some(ParamId::ResonatorDamping));
-    }
-
-    #[test]
-    fn a_typed_time_or_rate_finds_its_place_on_the_knob() {
-        for (law, text, value) in [
-            (&LFO_RATE, "5 Hz", 5.0),
-            (&LFO_RATE, "0.5", 0.5),
-            (&ENVELOPE_TIME, "250 ms", 0.25),
-            (&ENVELOPE_TIME, "2 s", 2.0),
-        ] {
-            let position = law.parse(text, [0.0, 1.0]).unwrap();
-            assert!(((law.value)(position) / value - 1.0).abs() < 1e-4, "{text}");
-        }
-        assert_eq!(ENVELOPE_TIME.parse("soon", [0.0, 1.0]), None);
-        assert_eq!(LFO_RATE.parse("-1", [0.0, 1.0]), None);
-        for (text, semitones) in [("-3 st", -3.0), ("50 ct", 0.5), ("0", 0.0), ("40", 12.0)] {
-            let position = COMB_TUNING.parse(text, [-1.0, 1.0]).unwrap();
-            let found = comb_tuning_semitones(position);
-            assert!((found - semitones).abs() < 1e-3, "{text}: {found}");
-        }
-    }
-
-    #[test]
-    fn the_selectors_reach_the_engine() {
-        let mut panel = Panel::new();
-        for name in ["Saw", "Modal"] {
-            let at = panel.find(name, 0);
-            panel.drag(at, egui::Vec2::ZERO);
-        }
-
-        assert_eq!(panel.engine.patch().exciter.engine, ExciterEngine::Saw);
-        assert_eq!(
-            panel.engine.patch().resonator.engine,
-            ResonatorEngine::Modal
-        );
-        for (name, engine) in [
-            ("Mallet", ExciterEngine::Mallet),
-            ("FM", ExciterEngine::Fm),
-            ("Wavetable", ExciterEngine::Wavetable),
-            ("Additive", ExciterEngine::Additive),
-        ] {
-            let at = panel.find(name, 0);
-            panel.drag(at, egui::Vec2::ZERO);
-            assert_eq!(panel.engine.patch().exciter.engine, engine);
-        }
-
-        let legato = panel.find("Legato", 0);
-        panel.drag(legato, egui::Vec2::ZERO);
-        assert!(panel.engine.patch().play.legato);
+    fn is_amount(id: ParamId) -> bool {
+        MOD_SLOT_PARAMS.iter().any(|[_, _, amount]| *amount == id)
     }
 }

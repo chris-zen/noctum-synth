@@ -1,13 +1,13 @@
 //! Knobs and buttons that any instrument panel can use. They know nothing of
 //! parameters or engines: a caller reacts to the returned change.
 
-pub mod amount;
 pub mod arpeggiator;
 pub mod choice;
 pub mod dial;
 pub mod discrete;
 pub mod log_hz;
 pub mod master;
+pub mod modulation;
 pub mod note;
 pub mod shape;
 pub mod toggle;
@@ -28,9 +28,9 @@ pub const KNOB_LABEL_OVERLAP: f32 = -6.0;
 pub const KNOB_EDIT_WIDTH: f32 = 64.0;
 pub const KNOB_EDIT_MARGIN: egui::Margin = egui::Margin::symmetric(4, 2);
 
-/// A knob with its label and a value readout that can be typed into. Returns
-/// whether `value` changed. `display_offset` is subtracted from what the
-/// readout shows.
+/// A knob with its label and a value readout that can be typed into.
+/// `display_offset` is subtracted from what the readout shows. Returns the
+/// response of the dial, which has changed if `value` did.
 #[allow(clippy::too_many_arguments)]
 pub fn knob(
     ui: &mut egui::Ui,
@@ -40,13 +40,13 @@ pub fn knob(
     reset_value: f32,
     display_offset: f32,
     edit_id: egui::Id,
-) -> bool {
+) -> egui::Response {
     let min = *range.start();
     let max = *range.end();
     let text_color = ui.visuals().text_color();
     let format_fn = format_knob_value(min - display_offset, max - display_offset);
 
-    let response = knob_dial(ui, value, range, reset_value);
+    let mut response = knob_dial(ui, value, range, reset_value);
     dial_label(ui, label);
 
     let font_id = egui::FontId::proportional(KNOB_FONT_SIZE);
@@ -63,7 +63,10 @@ pub fn knob(
         text_color,
     );
 
-    edited || response.changed()
+    if edited {
+        response.mark_changed();
+    }
+    response
 }
 
 /// Like [`knob`], with the label, readout and parsing of the caller.
@@ -77,12 +80,12 @@ pub fn knob_custom(
     range: std::ops::RangeInclusive<f32>,
     reset_value: f32,
     edit_id: egui::Id,
-) -> bool {
+) -> egui::Response {
     let min = *range.start();
     let max = *range.end();
     let text_color = ui.visuals().text_color();
 
-    let response = knob_dial(ui, value, range, reset_value);
+    let mut response = knob_dial(ui, value, range, reset_value);
     dial_label(ui, &label());
 
     let current = *value;
@@ -100,7 +103,10 @@ pub fn knob_custom(
         KNOB_EDIT_MARGIN,
     );
 
-    edited || response.changed()
+    if edited {
+        response.mark_changed();
+    }
+    response
 }
 
 /// The dial of a knob. It writes `value` only when the user turns it: a dial that

@@ -9,37 +9,37 @@ Chimera has no sequencer and no analysis views of its own yet. The [MCP tools](m
 work on it while it is selected; [Instruments](mcp.md#instruments) says which of them it
 refuses.
 
-## Panel
+## Sound
+
+The page goes the way the sound does, and everything is always on it.
+
+**Clock** is at the top: what the arpeggiator, a synced LFO and a synced delay
+[share](../../../synth-chimera/README.md#clock). The Division is a step of the
+arpeggiator and what the length of the LFO counts in. While **MIDI Clock** in Settings
+is Slave and a clock comes in, the BPM shows its tempo and cannot be changed.
 
 | Exciter | Resonator |
 | --- | --- |
 | Engine: Saw, Noise, Mallet, FM, Wavetable, Additive | Engine: Dry, String, Modal, Filter, Comb, Tube |
 | Colour, Shape, Contour, Level | Structure, Brightness, Damping, Level |
 
-Under them, **Play** has Glide, Damper and Legato: see
-[Playing](../../../synth-chimera/README.md#playing).
+Choose the engine at the top right of its module. Under the four knobs are the
+[settings that only that engine has](../../../synth-chimera/README.md#settings-of-each-engine);
+the rest of the page does not move when they change.
 
-**More** unfolds the settings that only the chosen engines have, under their
-columns: see [Settings of each engine](../../../synth-chimera/README.md#settings-of-each-engine).
-FM Fine and Comb Tuning are shown in semitones (`st`) and Wavetable Detune in
-cents, and can be typed so; for the first two, `ct` after a number means cents.
+| Module | Has |
+| --- | --- |
+| LFO | Shape, Freq, Clk Sync, Key Sync. With Clk Sync, Freq steps through lengths, and the page says what they come to |
+| Envelope | Attack, Decay, Sustain, Release |
+| Modulation Matrix | The eight [routes](../../../synth-chimera/README.md#modulation): source, destination, amount. The number of a route in use is filled |
+| Arpeggiator | On, Range, mode, Hold, Repeats, Relatch: see [Arpeggiator](../../../synth-chimera/README.md#arpeggiator) |
+| Effects | The [delay and the reverb](../../../synth-chimera/README.md#effects); each is off while its Mix is 0. A synced delay has no use for Time |
+| Play | Glide, Damper and Legato: see [Playing](../../../synth-chimera/README.md#playing) |
 
-**Clock** is what the arpeggiator, a synced LFO and a synced delay
-[share](../../../synth-chimera/README.md#clock): the BPM, and the Division, which is a
-step of the arpeggiator and what the length of the LFO counts in. While **MIDI Clock**
-in Settings is Slave and a clock comes in, the BPM shows its tempo and cannot be changed.
-
-**Arp** turns the [arpeggiator](../../../synth-chimera/README.md#arpeggiator) on, and
-**Arpeggiator** unfolds its mode, range, repeats, Hold and Relatch. **Effects** unfolds
-the [delay and the reverb](../../../synth-chimera/README.md#effects); each is off while
-its Mix is 0.
-
-**Modulation** unfolds the LFO (Rate, wave, Retrigger, and Clock Sync with its
-Length in steps, which then replaces the Rate), the envelope and the eight routes: see
-[Modulation](../../../synth-chimera/README.md#modulation). Rates and times are shown in
-Hz, ms and s and can be typed. Double-click an amount to zero it.
-
-Double-click a knob to reset it, or type into its value.
+Double-click a knob to reset it, or click its value and type: times, pitches and rates
+are read with their units (`250 ms`, `2 s`, `5 Hz`, `3 kHz`). FM Fine and Comb Tuning
+are in semitones (`st`) and Wavetable Detune in cents; for the first two, `ct` after a
+number means cents.
 
 ## MIDI
 
@@ -62,12 +62,15 @@ Chimera hears the inputs of the app, on the channels chosen there.
 | CC 121 | Lifts the pedal, centres the pitch wheel, lowers the mod wheel and lets go of the aftertouch |
 | Timing clock | Sets the tempo, from the clock source of the app. Start, Stop and Continue do nothing |
 
-To give a knob another controller, click the CC number under it, then turn a
-knob of the controller. The settings under **More** have none (`no CC`)
-until they are given one so; it then turns that setting whatever engine is chosen. A
-setting that goes out of view before a controller moves stops waiting for it. **Reset MIDI
-map**, at the bottom of Settings, restores the table above. The controllers are not
-part of a patch.
+To give a knob another controller, right-click it, choose **MIDI Learn** and turn a
+knob of the controller. The menu also shows the controller the knob has, to **Forget**
+it, and has **Reset**. Every knob can learn one, and so can a setting of an engine shown
+as buttons; only the ten knobs of the table have one at the start. A setting then answers
+to its controller whatever engine is chosen. CC 1, 7, 64, 68 and 120 to 127 have fixed
+meanings, and CC 0 and 32 select banks: none of them can be learnt. A knob that leaves the
+page before a controller moves, or that you leave the page of, stops waiting. **Reset MIDI
+map**, at the bottom of Settings, restores the table above. The controllers are not part
+of a patch.
 
 ### Hardware on the MIDI output
 

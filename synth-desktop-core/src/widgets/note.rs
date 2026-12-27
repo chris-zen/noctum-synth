@@ -32,4 +32,5 @@ pub fn note_knob(
         reset_value,
         edit_id,
     )
+    .changed()
 }

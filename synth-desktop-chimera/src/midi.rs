@@ -10,18 +10,21 @@ use synth_chimera::{
     midi::{FIRST_KNOB, KNOBS, decode, is_reserved},
 };
 use synth_core::{ControlMessage, midi::clock::MidiRealtimeEvent};
-use synth_desktop_core::midi::{InputReceiver, route::Listening};
+use synth_desktop_core::{
+    midi::{InputReceiver, route::Listening},
+    midi_learn::{self, Learning},
+};
 
 use crate::{
     engine::EngineControl,
     output::{Output, Wanted, is_own_sysex},
 };
 
-/// The controller of each knob, by the knob's parameter key. The settings that only
-/// one engine has get one when they learn it.
+/// The controller of each knob, by the knob's parameter key. The ten of
+/// [`KNOBS`] have one from the start, others when they learn it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "BTreeMap<String, u8>")]
-pub struct CcMap(BTreeMap<String, u8>);
+pub struct CcMap(midi_learn::CcMap);
 
 /// Reads a config from before the resonator had its name: it was the body.
 impl From<BTreeMap<String, u8>> for CcMap {
@@ -52,19 +55,12 @@ impl Default for CcMap {
 
 impl CcMap {
     pub fn controller(&self, id: ParamId) -> Option<u8> {
-        self.0.get(id.spec().key).copied()
+        self.0.controller(id.spec().key)
     }
 
     fn knob(&self, controller: u8) -> Option<ParamId> {
-        ParamId::ALL
-            .into_iter()
-            .find(|id| self.controller(*id) == Some(controller))
-    }
-
-    /// Gives `controller` to `id`, taking it from any other knob.
-    fn assign(&mut self, id: ParamId, controller: u8) {
-        self.0.retain(|_, taken| *taken != controller);
-        self.0.insert(id.spec().key.to_owned(), controller);
+        let key = self.0.key_of(controller)?;
+        ParamId::ALL.into_iter().find(|id| id.spec().key == key)
     }
 }
 
@@ -73,7 +69,8 @@ impl CcMap {
 pub enum UiUpdate {
     Param(ParamId, f32),
     MasterVolume(f32),
-    Learnt,
+    /// A knob learnt a controller or forgot its own.
+    MapChanged,
 }
 
 #[derive(Default)]
@@ -99,7 +96,7 @@ impl MidiInput {
     /// A controller of `map` that has got a fixed meaning since it was learnt
     /// is taken from its knob.
     pub(crate) fn new(control: EngineControl, output: Output, mut map: CcMap) -> Self {
-        map.0.retain(|_, controller| !is_reserved(*controller));
+        map.0.retain(|controller| !is_reserved(controller));
         Self {
             control,
             output,
@@ -135,6 +132,23 @@ impl MidiInput {
         self.shared.lock().learning = id;
     }
 
+    /// No controller turns the knob of `id` any more.
+    pub(crate) fn forget(&self, id: ParamId) {
+        let mut shared = self.shared.lock();
+        shared.map.0.forget(id.spec().key);
+        shared.updates.push(UiUpdate::MapChanged);
+    }
+
+    /// What the menu of the knob of `id` shows.
+    pub(crate) fn learning_of(&self, id: ParamId) -> Learning {
+        let shared = self.shared.lock();
+        Learning {
+            controller: shared.map.controller(id),
+            waiting: shared.learning == Some(id),
+            reserved: is_reserved,
+        }
+    }
+
     pub(crate) fn set_muted(&self, muted: bool) {
         self.shared.lock().muted = muted;
     }
@@ -143,7 +157,7 @@ impl MidiInput {
         std::mem::take(&mut self.shared.lock().updates)
     }
 
-    fn handle(&self, message: &[u8]) {
+    pub(crate) fn handle(&self, message: &[u8]) {
         if let [status, controller, value] = *message
             && status & 0xf0 == 0xb0
             && value <= 127
@@ -168,10 +182,11 @@ impl MidiInput {
     fn assign_learnt(&self, controller: u8) {
         let mut shared = self.shared.lock();
         if !is_reserved(controller)
+            && !midi_learn::is_bank_select(controller)
             && let Some(id) = shared.learning.take()
         {
-            shared.map.assign(id, controller);
-            shared.updates.push(UiUpdate::Learnt);
+            shared.map.0.assign(id.spec().key, controller);
+            shared.updates.push(UiUpdate::MapChanged);
         }
     }
 }
@@ -300,8 +315,25 @@ mod tests {
         assert_eq!(midi.learning(), None);
         assert_eq!(midi.map().controller(ParamId::ResonatorDamping), Some(70));
         assert_eq!(midi.map().controller(ParamId::ExciterColour), None);
-        assert!(midi.take_updates().contains(&UiUpdate::Learnt));
+        assert!(midi.take_updates().contains(&UiUpdate::MapChanged));
         assert_eq!(sent(&mut audio).len(), 2);
+    }
+
+    /// The app reads them as Bank Select, so they would turn nothing.
+    #[test]
+    fn a_knob_does_not_learn_a_bank_select_and_forgets_its_controller() {
+        let (midi, _audio) = state();
+        midi.learn(Some(ParamId::ResonatorDamping));
+        for controller in [0, 32] {
+            midi.handle(&[0xb0, controller, 1]);
+        }
+        assert_eq!(midi.learning(), Some(ParamId::ResonatorDamping));
+        assert_eq!(midi.map().controller(ParamId::ResonatorDamping), Some(76));
+
+        midi.forget(ParamId::ResonatorDamping);
+        assert_eq!(midi.map().controller(ParamId::ResonatorDamping), None);
+        assert_eq!(midi.map().controller(ParamId::ExciterColour), Some(70));
+        assert_eq!(midi.take_updates(), [UiUpdate::MapChanged]);
     }
 
     /// A setting of an engine learns a controller as a knob does, over its range.

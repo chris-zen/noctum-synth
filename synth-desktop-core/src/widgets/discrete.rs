@@ -7,8 +7,8 @@ use crate::widgets::{
     dial::{dial, dial_label},
 };
 
-/// Returns whether `value`, an index into `names`, changed. `drag_id` keeps the
-/// position between two names while dragging.
+/// Returns whether `value`, an index into `names`, changed, and the response of
+/// the dial. `drag_id` keeps the position between two names while dragging.
 pub fn discrete_knob(
     ui: &mut egui::Ui,
     label: &str,
@@ -16,9 +16,9 @@ pub fn discrete_knob(
     names: &[&str],
     reset_value: usize,
     drag_id: egui::Id,
-) -> bool {
+) -> (bool, egui::Response) {
     if names.is_empty() {
-        return false;
+        return (false, ui.response());
     }
     let maximum = names.len() - 1;
     *value = (*value).min(maximum);
@@ -58,7 +58,7 @@ pub fn discrete_knob(
             .font(egui::FontId::proportional(KNOB_FONT_SIZE))
             .color(text_color),
     );
-    changed
+    (changed, response)
 }
 
 fn round_to_usize(value: f32) -> usize {

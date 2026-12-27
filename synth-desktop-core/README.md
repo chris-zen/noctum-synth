@@ -22,6 +22,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`sequencer`](src/sequencer) | The pattern editor with its list of patterns, and the bar with tempo and transport. An instrument with a sequencer implements `SequencerHost` |
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
 | [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and icon buttons |
+| [`midi_learn`](src/midi_learn.rs) | The CC map of an instrument's knobs, and the menu of a knob where a controller is learnt or forgotten |
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings` with its `MidiSettings`, and the settings file reader |
 | [`settings`](src/settings) | The panels of the Settings page for MIDI, audio, the MCP server and the theme, and the panel and list an instrument draws its own with |
