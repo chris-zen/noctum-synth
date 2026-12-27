@@ -2,6 +2,7 @@
 
 use eframe::egui;
 
+use synth_core::midi::clock::MidiClockMode;
 use synth_desktop_core::{
     audio,
     config::DesktopSettings,
@@ -125,6 +126,37 @@ pub fn midi_settings(
                 changed = true;
             }
         }
+    });
+    changed
+}
+
+/// Whether the tempo follows MIDI clock, and the input it comes from. Returns
+/// whether either changed.
+pub fn clock_settings(
+    ui: &mut egui::Ui,
+    mode: &mut MidiClockMode,
+    source: &mut Option<String>,
+    inputs: &[MidiInputEntry],
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label("MIDI clock");
+        for choice in [MidiClockMode::Off, MidiClockMode::Slave] {
+            changed |= ui.selectable_value(mode, choice, choice.name()).changed();
+        }
+        ui.label("from");
+        ui.add_enabled_ui(mode.receives_clock(), |ui| {
+            egui::ComboBox::from_id_salt("clock_source")
+                .selected_text(source.as_deref().unwrap_or("no input"))
+                .show_ui(ui, |ui| {
+                    changed |= ui.selectable_value(source, None, "no input").changed();
+                    for entry in inputs {
+                        changed |= ui
+                            .selectable_value(source, Some(entry.port.clone()), &entry.port)
+                            .changed();
+                    }
+                });
+        });
     });
     changed
 }

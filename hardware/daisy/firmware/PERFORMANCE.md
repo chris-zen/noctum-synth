@@ -67,8 +67,9 @@ make -C hardware/daisy bench-dsp-profile-micro-4 BENCH_CONTROL_DIVISOR=2
 ```
 
 `make -C hardware/daisy bench-chimera-micro-1` times the
-[Chimera](../../../synth-chimera) engine, in cycles per sample: alone, and with
-a delay and the model's reverb after it.
+[Chimera](../../../synth-chimera) engine, in cycles per sample, with its delay
+memory in SDRAM: with its delay and reverb off, then on, and each of the two by
+itself.
 
 `micro-1` targets are also available. These commands run the ELF on the connected
 board using the configured runner. For direct Cargo use, from `hardware/daisy/`:

@@ -2,11 +2,13 @@
 //!
 //! A voice has two slots for exciter engines and two for body engines, with
 //! delay memory for both bodies. One of each plays; the other sounds only while
-//! an engine that was replaced fades out.
+//! an engine that was replaced fades out. Its modulator moves the macros, the
+//! pitch and the level once per control period.
 
 mod block;
 mod body;
 mod exciter;
+mod modulation;
 mod slots;
 
 pub(crate) use block::VoiceBlock;
@@ -24,8 +26,8 @@ use synth_placement::{audio_rate, control_rate};
 
 use crate::{
     macros::{MacroSmoother, filter_knock, glide_seconds},
-    patch::{ExciterPatch, Patch},
-    voice::{body::BodySection, exciter::ExciterSection},
+    patch::{ExciterPatch, ModDestination, Patch},
+    voice::{body::BodySection, exciter::ExciterSection, modulation::Modulator},
 };
 
 const LEVEL_SMOOTHING_SECONDS: f32 = 0.005;
@@ -36,6 +38,9 @@ const SILENCE: f32 = 1e-5;
 /// ... for this long is silent. Longer than the period of the lowest note, in
 /// which a short wave passes the end of the string only once.
 const SILENCE_SECONDS: f32 = 0.15;
+/// Modulation takes the pitch no further than the pitch wheel takes the lowest
+/// and the highest MIDI note: there is delay memory for no more.
+const MODULATED_NOTES: (f32, f32) = (-2.0, 129.0);
 
 // The sections go last: their engines are large, and what every sample reads
 // stays close to the start, within reach of a short instruction.
@@ -66,9 +71,13 @@ pub(crate) struct Voice {
     applies: u32,
     exciter_level: ParameterSmoother,
     body_level: ParameterSmoother,
+    /// What the modulation leaves of the body level.
+    level_gain: f32,
     dc_blocker: DcBlocker<1>,
     exciter: ExciterSection,
     body: BodySection,
+    /// Last: only the control rate reads it.
+    modulator: Modulator,
 }
 
 impl Voice {
@@ -97,7 +106,9 @@ impl Voice {
             body: BodySection::new(sample_rate, patch.body.engine),
             exciter_level: level(patch.exciter.level),
             body_level: level(patch.body.level),
+            level_gain: 1.0,
             dc_blocker: DcBlocker::new(sample_rate),
+            modulator: Modulator::new(sample_rate, index, &patch),
             patch,
         }
     }
@@ -113,11 +124,13 @@ impl Voice {
         let control_rate = self.control_rate();
         self.macros.set_control_rate(control_rate);
         self.bend.set_sample_rate(control_rate);
+        self.modulator.set_control_rate(control_rate);
     }
 
     /// Changes the sound. A sounding voice glides to it from the next control
     /// update; a silent one starts its next note with it.
     pub(crate) fn set_patch(&mut self, patch: &Patch) {
+        self.modulator.set_patch(&self.patch, patch);
         self.patch = *patch;
     }
 
@@ -133,7 +146,8 @@ impl Voice {
     /// rings is taken along to the new pitch, as a string that is stopped at
     /// another fret, or rings out if the patch has another one by now.
     pub(crate) fn strike(&mut self, note: NoteStart) {
-        let ramp_samples = if self.silent {
+        let was_silent = self.silent;
+        let ramp_samples = if was_silent {
             self.wake();
             if let Some(start) = note.glide.start_note {
                 self.pitch.set_target(f32::from(start), 0);
@@ -146,6 +160,12 @@ impl Voice {
         self.velocity = note.velocity;
         self.tuning_cents = note.tuning_cents;
         self.gate = true;
+        self.modulator.strike(&self.patch, note.velocity);
+        self.level_gain = self.modulator.level_gain();
+        if was_silent {
+            self.body_level
+                .snap(self.patch.body.level * self.level_gain);
+        }
         // Engines that another change is about to replace still need settings.
         if !(self.exciter.plays(self.patch.exciter.engine)
             && self.body.plays(self.patch.body.engine))
@@ -163,6 +183,8 @@ impl Voice {
             level,
             ..
         } = self.patch.exciter;
+        let contour_offset = self.modulator.offsets()[ModDestination::ExciterContour as usize];
+        let contour = (contour + contour_offset).clamp(0.0, 1.0);
         self.body
             .strike(note.velocity * level * filter_knock(engine, contour));
     }
@@ -186,12 +208,29 @@ impl Voice {
         self.bend_target = semitones;
     }
 
+    /// Moves the modulation wheel, from 0 to 1, from the next control update.
+    pub(crate) fn set_mod_wheel(&mut self, amount: f32) {
+        self.modulator.set_mod_wheel(amount);
+    }
+
+    /// Sets the key pressure, from 0 to 1, from the next control update.
+    pub(crate) fn set_pressure(&mut self, amount: f32) {
+        self.modulator.set_pressure(amount);
+    }
+
     pub(crate) fn release(&mut self) {
         if self.gate {
             self.gate = false;
             self.exciter.release();
+            self.modulator.release();
             self.schedule_apply(self.control_period);
         }
+    }
+
+    /// Silences the voice at once; the next note starts from nothing.
+    pub(crate) fn cut(&mut self) {
+        self.release();
+        self.silent = true;
     }
 
     /// Renders one sample of a voice that is not silent. `memory` must be the
@@ -203,6 +242,8 @@ impl Voice {
             self.macros.advance(&self.patch);
             self.pitch.next();
             self.bend.next_toward(self.bend_target);
+            self.modulator.advance(&self.patch, self.velocity);
+            self.level_gain = self.modulator.level_gain();
             self.exciter.request(self.patch.exciter.engine);
             self.body.request(self.patch.body.engine);
             self.schedule_apply(self.control_period);
@@ -217,7 +258,8 @@ impl Voice {
         let body = self.body.next(excitation, memory);
         let sample = self.dc_blocker.process(Vectorised::splat(body)).lane(0);
         self.detect_silence(sample);
-        soft_limit(sample) * self.body_level.next_toward(self.patch.body.level)
+        let level = self.patch.body.level * self.level_gain;
+        soft_limit(sample) * self.body_level.next_toward(level)
     }
 
     /// Changes the note; the pitch follows at once or glides from where it is. A
@@ -249,8 +291,8 @@ impl Voice {
         self.exciter.reset();
         self.body.reset_to(self.patch.body.engine);
         self.exciter_level.snap(self.patch.exciter.level);
-        self.body_level.snap(self.patch.body.level);
         self.bend.snap(self.bend_target);
+        self.modulator.wake(&self.patch);
         self.dc_blocker.reset_lane(0);
     }
 
@@ -276,8 +318,17 @@ impl Voice {
         {
             self.applies += 1;
         }
-        let macros = self.macros.value(self.velocity);
-        let semitones = self.pitch.value() + self.bend.value() - 69.0 + self.tuning_cents / 100.0;
+        let mut macros = self.macros.value(self.velocity);
+        let offsets = self.modulator.offsets();
+        macros.modulate(offsets);
+        let mut semitones =
+            self.pitch.value() + self.bend.value() - 69.0 + self.tuning_cents / 100.0;
+        let pitch_offset = offsets[ModDestination::Pitch as usize];
+        if pitch_offset != 0.0 {
+            let (lowest, highest) = (MODULATED_NOTES.0 - 69.0, MODULATED_NOTES.1 - 69.0);
+            semitones =
+                (semitones + pitch_offset).clamp(lowest.min(semitones), highest.max(semitones));
+        }
         let frequency_hz = 440.0 * libm::exp2f(semitones / 12.0);
         self.exciter
             .set(&macros, frequency_hz, self.patch.body.engine, ramp_samples);

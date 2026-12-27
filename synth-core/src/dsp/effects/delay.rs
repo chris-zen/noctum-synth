@@ -137,3 +137,88 @@ impl StereoFeedbackDelay {
         self.damped_right = 0.0;
     }
 }
+
+/// Settings of a [`DampedFeedbackDelay`] for one frame.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DampedFeedbackDelaySettings {
+    /// Delay time in samples, clamped to the memory.
+    pub delay_samples: f32,
+    /// Gain of each repeat, before saturation.
+    pub feedback: f32,
+    /// Corner of the one-pole low-pass applied to each repeat, in hertz.
+    pub damping_hz: f32,
+}
+
+/// Mono feedback delay whose repeats are low-passed and saturated: one channel
+/// of a [`StereoFeedbackDelay`] with a drive of 1, for half its time and
+/// memory. A new delay time is crossfaded to.
+#[derive(Default)]
+pub struct DampedFeedbackDelay {
+    line: DelayLineState,
+    time: DelayTimeCrossfade,
+    damping: CachedOnePole,
+    damped: f32,
+}
+
+impl DampedFeedbackDelay {
+    /// Processes one sample and returns the damped repeats, or `None`, so the
+    /// caller bypasses the effect, when `buffer` is too short.
+    #[audio_rate]
+    pub fn next(
+        &mut self,
+        input: f32,
+        buffer: &mut [f32],
+        settings: DampedFeedbackDelaySettings,
+        sample_rate: f32,
+    ) -> Option<f32> {
+        let mut delay = DelayLine::new(buffer, &mut self.line)?;
+        let (old, new, fade) =
+            self.time
+                .retarget(settings.delay_samples, delay.max_delay(), sample_rate);
+        let delayed = delay.read_crossfaded(old, new, fade);
+        let damping = self.damping.coefficient(settings.damping_hz, sample_rate);
+        self.damped += (delayed - self.damped) * damping;
+        delay.write(input + soft_clip(self.damped * settings.feedback, 1.0));
+        Some(self.damped)
+    }
+
+    /// Forgets the line's history, the delay time and the damping state.
+    pub fn clear(&mut self) {
+        self.line.clear();
+        self.time.clear();
+        self.damped = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::dsp::effects::{DampedFeedbackDelay, DampedFeedbackDelaySettings};
+
+    extern crate std;
+
+    #[test]
+    fn a_click_comes_back_after_the_delay_quieter_each_time() {
+        let mut delay = DampedFeedbackDelay::default();
+        let mut memory = std::vec![f32::NAN; 2_000];
+        let settings = DampedFeedbackDelaySettings {
+            delay_samples: 500.0,
+            feedback: 0.5,
+            damping_hz: 20_000.0,
+        };
+        let output: std::vec::Vec<f32> = (0..1_600)
+            .map(|n| {
+                let input = if n == 0 { 0.5 } else { 0.0 };
+                delay
+                    .next(input, &mut memory, settings, 48_000.0)
+                    .unwrap_or(f32::NAN)
+            })
+            .collect();
+        assert!(output[..500].iter().all(|x| *x == 0.0));
+        let peak = |range: core::ops::Range<usize>| {
+            output[range].iter().fold(0.0_f32, |a, x| a.max(x.abs()))
+        };
+        let first = peak(500..520);
+        let second = peak(1_000..1_040);
+        assert!(first > 0.3 && second > 0.05 && second < 0.6 * first);
+    }
+}

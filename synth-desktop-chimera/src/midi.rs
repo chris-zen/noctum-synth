@@ -6,10 +6,12 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
 use synth_chimera::ParamId;
+use synth_core::midi::clock::MidiRealtimeEvent;
 use synth_desktop_core::midi::InputContext;
 
 use crate::engine::EngineControl;
 
+const MOD_WHEEL: u8 = 1;
 const SUSTAIN_PEDAL: u8 = 64;
 const LEGATO_PEDAL: u8 = 68;
 const VOLUME: u8 = 7;
@@ -73,7 +75,7 @@ impl CcMap {
 fn is_reserved(controller: u8) -> bool {
     matches!(
         controller,
-        VOLUME | SUSTAIN_PEDAL | LEGATO_PEDAL | ALL_SOUND_OFF..=127
+        MOD_WHEEL | VOLUME | SUSTAIN_PEDAL | LEGATO_PEDAL | ALL_SOUND_OFF..=127
     )
 }
 
@@ -81,6 +83,17 @@ fn is_reserved(controller: u8) -> bool {
 fn bend_amount(position: i16) -> f32 {
     let offset = f32::from(position - 8_192);
     offset / if offset > 0.0 { 8_191.0 } else { 8_192.0 }
+}
+
+/// The MIDI clock or transport message that `message` is, if it is one.
+fn realtime(message: &[u8], timestamp_micros: u64) -> Option<MidiRealtimeEvent> {
+    match message {
+        [0xf8] => Some(MidiRealtimeEvent::TimingClock { timestamp_micros }),
+        [0xfa] => Some(MidiRealtimeEvent::Start),
+        [0xfb] => Some(MidiRealtimeEvent::Continue),
+        [0xfc] => Some(MidiRealtimeEvent::Stop),
+        _ => None,
+    }
 }
 
 /// What a controller changed, for the UI to show.
@@ -145,16 +158,27 @@ impl MidiState {
     /// The handler for one input port.
     pub fn handler(&self, context: InputContext) -> impl FnMut(u64, &[u8]) + Send + 'static {
         let state = self.clone();
-        move |_, message| {
-            if context.flags.control() && context.flags.accepts_channel(message) {
+        move |timestamp_micros, message| {
+            if let Some(event) = realtime(message, timestamp_micros) {
+                // Only the port chosen as the clock source, and only while the
+                // clock is followed.
+                if context.flags.clock() && context.clock_mode.get().receives_clock() {
+                    state.control.midi_realtime(event);
+                }
+            } else if context.flags.control() && context.flags.accepts_channel(message) {
                 state.handle(message);
             }
         }
     }
 
+    /// The synth is mono, so polyphonic aftertouch counts as that of the
+    /// channel.
     fn handle(&self, message: &[u8]) {
-        let &[status, first, second] = message else {
-            return;
+        let (status, first, second) = match *message {
+            // Channel aftertouch has one byte of data.
+            [status, pressure] if status & 0xf0 == 0xd0 => (status, pressure, 0),
+            [status, first, second] if status & 0xf0 != 0xd0 => (status, first, second),
+            _ => return,
         };
         if first > 127 || second > 127 {
             return;
@@ -162,7 +186,9 @@ impl MidiState {
         match status & 0xf0 {
             0x90 if second > 0 => self.control.note_on(first, f32::from(second) / 127.0),
             0x80 | 0x90 => self.control.note_off(first),
+            0xa0 => self.control.pressure(f32::from(second) / 127.0),
             0xb0 => self.controller(first, second),
+            0xd0 => self.control.pressure(f32::from(first) / 127.0),
             0xe0 => {
                 let position = i16::from(first) | i16::from(second) << 7;
                 self.control.pitch_bend(bend_amount(position));
@@ -174,6 +200,7 @@ impl MidiState {
     fn controller(&self, controller: u8, value: u8) {
         let amount = f32::from(value) / 127.0;
         match controller {
+            MOD_WHEEL => self.control.mod_wheel(amount),
             SUSTAIN_PEDAL => self.control.sustain_pedal(value >= 64),
             LEGATO_PEDAL => {
                 let value = f32::from(u8::from(value >= 64));
@@ -183,7 +210,8 @@ impl MidiState {
                     .push(UiUpdate::Param(ParamId::PlayLegato, value));
                 self.control.set_param(ParamId::PlayLegato, value);
             }
-            ALL_SOUND_OFF | ALL_NOTES_OFF => self.control.all_notes_off(),
+            ALL_SOUND_OFF => self.control.all_sound_off(),
+            ALL_NOTES_OFF => self.control.all_notes_off(),
             RESET_CONTROLLERS => self.control.reset_controllers(),
             VOLUME => {
                 self.control.set_master_volume(amount);
@@ -215,7 +243,8 @@ impl MidiState {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::{ControlMessage, control::LayerTarget};
+    use synth_core::{ControlMessage, control::LayerTarget, midi::clock::MidiClockMode};
+    use synth_desktop_core::midi::{MidiInputEntry, MidiInputFlags, SharedMidiClockMode};
 
     use super::*;
     use crate::engine::{EngineAudio, create_engine_bridge};
@@ -243,6 +272,29 @@ mod tests {
                 }]
             );
             assert_eq!(midi.take_updates(), [UiUpdate::Param(id, 1.0)]);
+        }
+    }
+
+    #[test]
+    fn only_the_clock_source_passes_the_clock_on() {
+        let (midi, mut audio) = state();
+        let entry = MidiInputEntry::new("A");
+        for (is_source, mode, passed) in [
+            (true, MidiClockMode::Slave, true),
+            (false, MidiClockMode::Slave, false),
+            (true, MidiClockMode::Off, false),
+        ] {
+            let mut handler = midi.handler(InputContext {
+                port: "A".to_owned(),
+                flags: MidiInputFlags::from_entry(&entry, is_source),
+                clock_mode: SharedMidiClockMode::new(mode),
+            });
+            handler(1_000, &[0xf8]);
+            let clock = ControlMessage::MidiRealtime(MidiRealtimeEvent::TimingClock {
+                timestamp_micros: 1_000,
+            });
+            let expected: &[_] = if passed { &[clock] } else { &[] };
+            assert_eq!(sent(&mut audio), expected, "{is_source} {mode:?}");
         }
     }
 
@@ -292,7 +344,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reset_lets_go_of_the_wheel_and_the_pedal() {
+    fn a_reset_lets_go_of_the_wheels_the_pressure_and_the_pedal() {
         let (midi, mut audio) = state();
         midi.handle(&[0xb0, RESET_CONTROLLERS, 0]);
         assert_eq!(
@@ -300,6 +352,47 @@ mod tests {
             [
                 ControlMessage::SustainPedal { pressed: false },
                 ControlMessage::PitchBend { value: 0.0 },
+                ControlMessage::ModWheel { value: 0.0 },
+                ControlMessage::Pressure { value: 0.0 },
+            ]
+        );
+    }
+
+    #[test]
+    fn the_wheel_and_both_aftertouches_reach_the_engine() {
+        let (midi, mut audio) = state();
+        midi.learn(Some(ParamId::BodyDamping));
+        midi.handle(&[0xb0, MOD_WHEEL, 127]);
+        midi.handle(&[0xd3, 127]);
+        midi.handle(&[0xa0, 60, 0]);
+        // Not messages of these kinds.
+        midi.handle(&[0xd0, 127, 0]);
+        midi.handle(&[0xa0, 60]);
+        midi.handle(&[0xd0, 200]);
+        assert_eq!(
+            sent(&mut audio),
+            [
+                ControlMessage::ModWheel { value: 1.0 },
+                ControlMessage::Pressure { value: 1.0 },
+                ControlMessage::Pressure { value: 0.0 },
+            ]
+        );
+        assert_eq!(midi.learning(), Some(ParamId::BodyDamping));
+    }
+
+    #[test]
+    fn all_sound_off_cuts_and_all_notes_off_releases() {
+        let (midi, mut audio) = state();
+        midi.handle(&[0xb0, ALL_SOUND_OFF, 0]);
+        midi.handle(&[0xb0, ALL_NOTES_OFF, 0]);
+        assert_eq!(
+            sent(&mut audio),
+            [
+                ControlMessage::ControlChange {
+                    controller: ALL_SOUND_OFF,
+                    value: 0.0
+                },
+                ControlMessage::AllNotesOff,
             ]
         );
     }

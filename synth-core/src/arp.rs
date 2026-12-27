@@ -68,7 +68,7 @@ pub enum ArpSustainMode {
 }
 
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ArpParams {
     pub enabled: bool,
     pub mode: ArpMode,
@@ -196,6 +196,15 @@ impl ArpEngine {
         self.clock.midi_tick();
     }
 
+    /// Forgets the steps that the MIDI clock counted while there was nothing
+    /// to play, which would otherwise all play at once on the next key. Call it
+    /// after [`Self::midi_clock_tick`]; with notes to play it does nothing.
+    pub fn drop_missed_steps(&mut self) {
+        if self.sequence.is_empty() {
+            self.clock.drop_pending();
+        }
+    }
+
     /// Adds a held note.
     pub fn note_on(&mut self, note: u8, velocity: f32) {
         if note >= 128 {
@@ -212,6 +221,18 @@ impl ArpEngine {
         }
         self.held_notes.press(note, velocity);
         self.rebuild_sequence();
+    }
+
+    /// Adds a held note in place of those that hold or the pedal keeps after
+    /// their key is up; keys that are down stay. For an owner that relatches
+    /// itself, with [`ArpParams::relatch`] off.
+    pub fn relatch_note_on(&mut self, note: u8, velocity: f32) {
+        if note >= 128 {
+            return;
+        }
+        // No rebuild in between: an empty pattern would start a step at once.
+        self.forget_released_notes();
+        self.note_on(note, velocity);
     }
 
     /// Releases a note.
@@ -279,9 +300,13 @@ impl ArpEngine {
 
     /// Ends the notes whose key is up, unless something still keeps them.
     fn drop_released_notes(&mut self) {
-        if self.keeps_released_notes() {
-            return;
+        if !self.keeps_released_notes() {
+            self.forget_released_notes();
         }
+    }
+
+    /// Takes the notes whose key is up out of the held ones.
+    fn forget_released_notes(&mut self) {
         let released = core::mem::take(&mut self.released_notes);
         for note in (0..128).filter(|note| released & (1 << note) != 0) {
             self.held_notes.release(note);
@@ -639,6 +664,19 @@ mod tests {
     }
 
     #[test]
+    fn a_relatched_note_replaces_the_kept_ones_and_not_the_keys_down() {
+        let mut arp = ArpEngine::new(44100.0);
+        arp.params.enabled = true;
+        arp.params.hold = true;
+        arp.note_on(60, 1.0);
+        arp.note_on(64, 1.0);
+        arp.note_off(64);
+        arp.relatch_note_on(67, 1.0);
+        let notes: Vec<u8> = (0..4).map(|_| next_note(&mut arp)).collect();
+        assert_eq!(notes, [60, 67, 60, 67]);
+    }
+
+    #[test]
     fn a_key_pressed_again_outlasts_hold() {
         let mut arp = ArpEngine::new(44100.0);
         arp.params.enabled = true;
@@ -734,6 +772,24 @@ mod tests {
         let s1 = arp.clock.nominal_samples_per_step();
         arp.set_tempo_bpm(60.0);
         assert!((arp.clock.nominal_samples_per_step() - s1 * 2.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn clock_ticks_without_keys_do_not_pile_up_as_steps() {
+        for drop in [false, true] {
+            let mut arp = ArpEngine::new(48_000.0);
+            arp.set_enabled(true);
+            arp.set_external_clock(true);
+            for _ in 0..24 * 8 {
+                arp.midi_clock_tick();
+                if drop {
+                    arp.drop_missed_steps();
+                }
+            }
+            arp.note_on(60, 1.0);
+            let steps = (0..100).filter(|_| arp.advance(1).is_some()).count();
+            assert_eq!(steps, if drop { 1 } else { 9 });
+        }
     }
 
     #[test]

@@ -20,7 +20,10 @@ mod ring_mod;
 mod saturator;
 mod swept_delay;
 
-pub use delay::{MonoFeedbackDelay, StereoFeedbackDelay, StereoFeedbackDelaySettings};
+pub use delay::{
+    DampedFeedbackDelay, DampedFeedbackDelaySettings, MonoFeedbackDelay, StereoFeedbackDelay,
+    StereoFeedbackDelaySettings,
+};
 pub use delay_line::{
     DelayLine, DelayLineState, DelayTimeCrossfade, DelayTimeGlide, MIN_BUFFER_SAMPLES,
     MIN_DELAY_SAMPLES, split_stereo,

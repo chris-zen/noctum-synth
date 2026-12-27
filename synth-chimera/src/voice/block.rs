@@ -32,6 +32,24 @@ impl VoiceBlock {
         }
     }
 
+    pub(crate) fn set_mod_wheel(&mut self, amount: f32) {
+        for voice in &mut self.voices {
+            voice.set_mod_wheel(amount);
+        }
+    }
+
+    pub(crate) fn cut(&mut self) {
+        for voice in &mut self.voices {
+            voice.cut();
+        }
+    }
+
+    pub(crate) fn set_pressure(&mut self, amount: f32) {
+        for voice in &mut self.voices {
+            voice.set_pressure(amount);
+        }
+    }
+
     /// Renders one sample of the first voices, as many as `memory` has room
     /// for, and adds them up.
     #[audio_rate]

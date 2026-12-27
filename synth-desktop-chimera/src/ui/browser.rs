@@ -165,7 +165,7 @@ impl PatchBrowser {
             BrowserAction::Keep => self.before = None,
             BrowserAction::Revert => {
                 if let Some(before) = self.before.take() {
-                    self.release_preview(live.control);
+                    self.release_preview(live.patch, live.control);
                     live.patches.restore_state(before.loaded);
                     live.play(before.patch);
                 }
@@ -183,7 +183,7 @@ impl PatchBrowser {
         match live.patches.load(path) {
             Ok(patch) => {
                 self.error = None;
-                self.release_preview(live.control);
+                self.release_preview(live.patch, live.control);
                 live.play(patch);
                 if self.browser.settings.preview_note {
                     live.control.note_on(PREVIEW_NOTE, PREVIEW_VELOCITY);
@@ -231,10 +231,11 @@ impl PatchBrowser {
         }
     }
 
-    /// Ends the preview note when it is due: call once a frame.
-    pub fn tick(&mut self, control: &EngineControl) {
+    /// Ends the preview note when it is due: call once a frame, with the sound
+    /// now playing.
+    pub fn tick(&mut self, patch: &Patch, control: &EngineControl) {
         if self.note_off_at.is_some_and(|at| at <= Instant::now()) {
-            self.release_preview(control);
+            self.release_preview(patch, control);
         }
     }
 
@@ -249,9 +250,19 @@ impl PatchBrowser {
         patches.refresh();
     }
 
-    fn release_preview(&mut self, control: &EngineControl) {
-        if self.note_off_at.take().is_some() {
-            control.note_off(PREVIEW_NOTE);
+    /// `patch` is the sound that the preview note plays.
+    fn release_preview(&mut self, patch: &Patch, control: &EngineControl) {
+        if self.note_off_at.take().is_none() {
+            return;
+        }
+        // An arpeggio on Hold would play the note on and on.
+        let holds = patch.arp.enabled && patch.arp.hold;
+        if holds {
+            control.set_param(ParamId::ArpHold, 0.0);
+        }
+        control.note_off(PREVIEW_NOTE);
+        if holds {
+            control.set_param(ParamId::ArpHold, 1.0);
         }
     }
 }
@@ -262,6 +273,35 @@ mod tests {
 
     use super::*;
     use crate::engine::{EngineAudio, create_engine_bridge};
+
+    #[test]
+    fn the_preview_of_a_held_arpeggio_ends() {
+        let (mut audio, bridge): (EngineAudio, _) = create_engine_bridge();
+        let memory = vec![0.0; delay_memory_len(48_000.0)];
+        let mut engine = synth_chimera::SynthEngine::new(48_000.0, memory).unwrap();
+        let mut patch = Patch::default();
+        patch.arp.enabled = true;
+        patch.arp.hold = true;
+        engine.apply_patch(&patch);
+        let mut browser = PatchBrowser::default();
+        let mut play = |engine: &mut synth_chimera::SynthEngine<Vec<f32>>| {
+            while let Ok(message) = audio.control.pop() {
+                engine.handle_control(message);
+            }
+            // Long enough for any note to die away.
+            let mut output = vec![0.0; 48_000 * 4];
+            engine.process_interleaved(&mut output, 1);
+        };
+
+        bridge.control.note_on(PREVIEW_NOTE, PREVIEW_VELOCITY);
+        browser.note_off_at = Some(Instant::now());
+        play(&mut engine);
+        assert!(engine.is_sounding());
+        browser.tick(&patch, &bridge.control);
+        play(&mut engine);
+        assert!(!engine.is_sounding());
+        assert_eq!(engine.patch(), &patch);
+    }
 
     #[test]
     fn browsing_plays_each_patch_and_can_go_back() {

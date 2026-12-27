@@ -16,7 +16,7 @@ use synth_core::{
     math::F32,
 };
 
-use crate::patch::{BodyEngine, ExciterEngine, Patch};
+use crate::patch::{BodyEngine, ExciterEngine, ModDestination, Patch};
 
 /// 60 dB as a natural logarithm of an amplitude.
 const SIXTY_DECIBELS: f32 = 3.0 * core::f32::consts::LN_10;
@@ -130,6 +130,66 @@ const TUBE_FLARES: [f32; 3] = [3.0, 1.0, 1.0 / 3.0];
 /// next to nothing at the few partials of a narrow one.
 const TUBE_BREATH: f32 = 0.3;
 
+/// Slowest and fastest LFO.
+const LFO_HZ: (f32, f32) = (0.05, 30.0);
+/// Shortest and longest time of the modulation envelope.
+const ENVELOPE_SECONDS: (f32, f32) = (0.001, 10.0);
+/// How far a full source takes the pitch at an amount of 1.
+const PITCH_MOD_SEMITONES: f32 = 24.0;
+
+/// The ends of the delay's time, in seconds.
+pub(crate) const DELAY_SECONDS: (f32, f32) = (0.02, 2.0);
+/// The most of an echo that comes again.
+const MOST_DELAY_FEEDBACK: f32 = 0.9;
+const DELAY_TONE_HZ: (f32, f32) = (500.0, 16_000.0);
+const REVERB_DECAY_SECONDS: (f32, f32) = (0.3, 10.0);
+const REVERB_TONE_HZ: (f32, f32) = (1_000.0, 12_000.0);
+
+/// What the modulation matrix adds at one moment, by the place of a destination
+/// in [`ModDestination::ALL`]. Zero leaves that one as it is.
+pub(crate) type ModOffsets = [f32; ModDestination::ALL.len()];
+
+/// The speed of the LFO at a rate from 0 to 1.
+pub fn lfo_rate_hz(rate: f32) -> f32 {
+    exponential(rate, LFO_HZ.0, LFO_HZ.1)
+}
+
+/// A time of the modulation envelope set from 0 to 1.
+pub fn envelope_seconds(time: f32) -> f32 {
+    exponential(time, ENVELOPE_SECONDS.0, ENVELOPE_SECONDS.1)
+}
+
+/// What a full source adds to the pitch at an `amount` from -1 to 1. Most of the
+/// travel is for vibrato and small steps.
+pub fn pitch_mod_semitones(amount: f32) -> f32 {
+    PITCH_MOD_SEMITONES * amount * amount * amount
+}
+
+/// The time between echoes at a `delay_time` from 0 to 1, without clock sync.
+pub fn delay_time_seconds(time: f32) -> f32 {
+    exponential(time, DELAY_SECONDS.0, DELAY_SECONDS.1)
+}
+
+/// The gain of each repeat at a `delay_feedback` from 0 to 1.
+pub fn delay_feedback(feedback: f32) -> f32 {
+    MOST_DELAY_FEEDBACK * feedback.clamp(0.0, 1.0)
+}
+
+/// The corner of the lowpass on the echoes at a `delay_tone` from 0 to 1.
+pub fn delay_tone_hz(tone: f32) -> f32 {
+    exponential(tone, DELAY_TONE_HZ.0, DELAY_TONE_HZ.1)
+}
+
+/// The time the reverb takes to fall by 60 dB at a `reverb_decay` from 0 to 1.
+pub fn reverb_decay_seconds(decay: f32) -> f32 {
+    exponential(decay, REVERB_DECAY_SECONDS.0, REVERB_DECAY_SECONDS.1)
+}
+
+/// The corner of the lowpass in the reverb at a `reverb_tone` from 0 to 1.
+pub fn reverb_tone_hz(tone: f32) -> f32 {
+    exponential(tone, REVERB_TONE_HZ.0, REVERB_TONE_HZ.1)
+}
+
 /// The macros at one moment, on their way to those of the patch.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Macros {
@@ -148,6 +208,29 @@ pub(crate) struct Macros {
 }
 
 impl Macros {
+    /// Moves the macros by the offsets of the matrix, within their range.
+    pub(crate) fn modulate(&mut self, offsets: &ModOffsets) {
+        let offset = |destination: ModDestination| offsets[destination as usize];
+        let moved = |value: &mut f32, offset: f32| {
+            if offset != 0.0 {
+                *value = (*value + offset).clamp(0.0, 1.0);
+            }
+        };
+        moved(&mut self.colour, offset(ModDestination::ExciterColour));
+        moved(&mut self.shape, offset(ModDestination::ExciterShape));
+        moved(&mut self.contour, offset(ModDestination::ExciterContour));
+        moved(&mut self.brightness, offset(ModDestination::BodyBrightness));
+        moved(&mut self.damping, offset(ModDestination::BodyDamping));
+        let structure = self.structure;
+        moved(&mut self.structure, offset(ModDestination::BodyStructure));
+        if self.structure != structure {
+            // By as much as the law says, so that nothing jumps where the
+            // smoothed knob is still on its way.
+            let step = stiffness_position(self.structure) - stiffness_position(structure);
+            self.stiffness = (self.stiffness + step).clamp(0.0, 1.0);
+        }
+    }
+
     pub(crate) fn exciter_envelope(&self, frequency_hz: f32) -> ExciterEnvelopeSettings {
         let contour = self.contour;
         ExciterEnvelopeSettings {
@@ -553,6 +636,7 @@ fn targets(patch: &Patch) -> [f32; 8] {
         exciter,
         body,
         play,
+        ..
     } = patch;
     [
         exciter.colour,

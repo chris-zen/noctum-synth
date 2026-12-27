@@ -72,6 +72,9 @@ impl Renderer {
         let mix_channels = buffers.mix_channels();
         let (mix, input) = buffers.mix_and_input();
         self.engine.process_interleaved(mix, mix_channels);
+        self.engine_audio
+            .tempo_bpm
+            .store(self.engine.tempo_bpm().to_bits(), Ordering::Relaxed);
         // The app does not play the input; capturing it only shows its level.
         capture_analysis_chunks(
             mix,
@@ -102,6 +105,7 @@ mod tests {
     };
 
     use synth_chimera::ParamId;
+    use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
     use synth_desktop_core::audio::MAX_AUDIO_BUF;
 
     use super::*;
@@ -170,6 +174,18 @@ mod tests {
             bridge.control.sustain_pedal(round % 2 == 0);
             bridge.control.note_off(35 + round);
             bridge.control.set_master_volume(0.8);
+            bridge.control.set_midi_clock_mode(if round % 4 < 2 {
+                MidiClockMode::Slave
+            } else {
+                MidiClockMode::Off
+            });
+            for tick in 0..30 {
+                bridge
+                    .control
+                    .midi_realtime(MidiRealtimeEvent::TimingClock {
+                        timestamp_micros: (round as u64 * 30 + tick) * 20_000,
+                    });
+            }
 
             let before = ALLOCATIONS.with(Cell::get);
             renderer.render(&mut AudioBuffers::new(
@@ -189,6 +205,15 @@ mod tests {
         }
         assert_eq!(allocations, 0);
         assert!(peak > 0.01, "nothing sounded");
+    }
+
+    #[test]
+    fn a_callback_publishes_the_tempo() {
+        let (mut renderer, bridge) = renderer();
+        bridge.control.set_param(ParamId::Bpm, 97.0);
+        let mut output = vec![0.0_f32; 512];
+        renderer.render(&mut AudioBuffers::new(&mut output, 2, (0, 1), None));
+        assert_eq!(bridge.tempo_bpm(), 97.0);
     }
 
     #[test]

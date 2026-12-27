@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use synth_chimera::PatchFile;
+use synth_core::midi::clock::MidiClockMode;
 use synth_desktop_core::{
     analysis::real_time::RealTimeViewConfig,
     config::{ConfigError, SettingsFile, instrument_dir},
@@ -24,6 +25,10 @@ pub struct ChimeraConfig {
     /// The MIDI inputs chosen; `None` until the choice is first changed, which
     /// listens to every port there is.
     pub midi_inputs: Option<Vec<MidiInputEntry>>,
+    /// Whether the tempo comes from MIDI clock: off or slave.
+    pub clock_mode: MidiClockMode,
+    /// The input port whose clock is followed.
+    pub clock_source: Option<String>,
     pub cc_map: CcMap,
     /// The sound and volume as last left.
     pub patch: Option<PatchFile>,
@@ -44,6 +49,8 @@ impl Default for ChimeraConfig {
     fn default() -> Self {
         Self {
             midi_inputs: None,
+            clock_mode: MidiClockMode::Off,
+            clock_source: None,
             cc_map: CcMap::default(),
             patch: None,
             master_volume: None,

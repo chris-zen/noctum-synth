@@ -81,6 +81,12 @@ impl StepClock {
         self.duration = self.step_duration();
     }
 
+    /// Forgets the steps that have not been reported yet, and keeps the count
+    /// towards the next one.
+    pub(crate) fn drop_pending(&mut self) {
+        self.pending_boundaries = 0;
+    }
+
     /// Makes the next advance report a step at once.
     pub fn trigger_immediate(&mut self) {
         self.pending_boundaries = self.pending_boundaries.saturating_add(1);

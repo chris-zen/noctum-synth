@@ -6,8 +6,13 @@ swapped. `#![no_std]`.
 *Layer: instruments. See the [workspace map](../docs/src/sdk/workspace.md).*
 
 ```text
-[ Exciter ] -> [ Body ] -> [ Amp ]
+[ Exciter ] -> [ Body ] -> [ Amp ] -> [ Delay ] -> [ Reverb ]
 ```
+
+An LFO, an envelope, velocity, the mod wheel and aftertouch [modulate](#modulation)
+the macros, the pitch and the level. An
+[arpeggiator](#arpeggiator-and-midi-clock) plays the held keys, and the
+[delay and reverb](#effects) are off until a patch turns them up.
 
 [`synth-desktop-chimera`](../synth-desktop-chimera) is its desktop app.
 `synth-tools`' `chimera_render` writes WAV demos.
@@ -18,7 +23,8 @@ swapped. `#![no_std]`.
 | [`param.rs`](src/param.rs), [`global_param.rs`](src/global_param.rs) | `ParamId` and `PARAMS`, the parameters of a patch; `GlobalParam` and `GLOBAL_PARAMS`, those of the instrument |
 | [`patch.rs`](src/patch.rs) | `Patch`, and `PatchFile`, its versioned file form (feature `serde`) |
 | [`macros.rs`](src/macros.rs) | What the 0 to 1 of a knob means in hertz and seconds, and its smoothing |
-| [`voice/`](src/voice) | The scalar voice: exciter and body sections, engine changes, silence detection |
+| [`voice/`](src/voice) | The scalar voice: exciter and body sections, engine changes, modulation, silence detection |
+| [`effects.rs`](src/effects.rs) | The delay and the reverb after the voice, their memory and their tails |
 
 The engines are in `synth_core::dsp::exciter` (saw, noise, mallet, FM,
 wavetable, additive) and
@@ -123,135 +129,236 @@ makes few partials. In a scan of 127,000 strikes over the macros, notes 40 to 12
 and two velocities, another partial was more than 10 dB over the note after a
 second in 16, for a moment. Most were soft notes that were still building up.
 
+## Modulation
+
+Eight routes, each a source, a destination and an amount from -1 to 1.
+
+| Source | Range |
+| --- | --- |
+| LFO | Triangle and Random from -1 to 1; Saw, Reverse Saw and Square from 0 to 1. 0.05 to 30 Hz; with Retrigger every strike starts it anew |
+| Envelope | 0 to 1: an ADSR of its own, times from 1 ms to 10 s, started by every strike (not by a legato key) |
+| Velocity | 0 to 1, of the key |
+| Mod Wheel | 0 to 1, CC 1 |
+| Aftertouch | 0 to 1. The synth is mono, so polyphonic aftertouch counts as the channel's |
+
+| Destination | What an amount does |
+| --- | --- |
+| Colour, Shape, Contour, Structure, Brightness, Damping | Adds `amount x source` to the knob, within 0 to 1. Routes add up |
+| Pitch | `24 x amount³` semitones for a full source: 0.2 is a vibrato of 0.2, 0.35 about a semitone, 0.79 an octave. No further than the pitch wheel takes the lowest and highest MIDI note |
+| Level | A depth below Body Level. Above 0 the source opens the level from `1 - amount` to all of it (an envelope swell, a wheel for volume); below 0 it takes it down. A triangle or random LFO swings over the whole depth. Two routes multiply |
+
+The modulation is added to the macros *after* their 5 ms smoothing, not to the
+patch, so a fast LFO or envelope is not dulled. It runs once per control period
+(32 samples: 1.5 kHz at 48 kHz); the engines ramp their coefficients in between,
+and the level is smoothed per sample. A change of a route or of the envelope
+takes 5 ms, so that it does not click. Without a route from them the wheel and
+aftertouch change nothing, so patches from before sound the same, bit for bit.
+
+There is one source per route: the wheel cannot scale the depth of the LFO.
+
+## Arpeggiator and MIDI clock
+
+The arpeggiator is `synth_core::arp`, the Rev2's: Up, Down, Up-Down, Assign (the
+order of the keys) and Random over one to three octaves, each note once to three
+times, a step of `clock_divide` (an eighth by default, any of the Rev2's
+divisions) at `bpm`. A step releases the last note and strikes the next, with the
+velocity of its key; there is no gate length. The first key starts it at once.
+
+- **Hold** plays on after the keys are up, and so does the sustain pedal while it
+  is down.
+- **Relatch** makes a new chord replace the notes that Hold or the pedal keeps:
+  the first key pressed after all others are up starts the arpeggio anew.
+  Without either it does nothing. (The Rev2's replaces held keys instead, and
+  does nothing with Hold on.)
+- Turned on while keys are down, it takes them over; turned off, it gives them
+  back.
+
+With the global parameter `MidiClockMode` in a slave mode, the tempo is learnt
+from the MIDI clock that the host passes on and the arpeggiator counts its ticks,
+so it waits while none come. A synced delay takes the same tempo. MIDI Start,
+Stop and Continue do nothing: there is no sequencer to start. Ticks that come
+while no key is down do not pile up into steps.
+
+## Effects
+
+The delay comes first, then the reverb, both in `synth_core::dsp::effects`. Each
+has a mix from 0 to 1, which is 0 in a new patch: then it does not run, and the
+output is that of the voice, bit for bit, as before there were effects. An effect
+adds to what goes into it and takes nothing away.
+
+| | |
+| --- | --- |
+| Delay time | 20 ms to 2 s by equal ratios, or with Sync one of the Rev2's eleven note values at the tempo, halved until it fits. A change crossfades in 35 ms |
+| Delay feedback | Up to 0.9, through a soft clip |
+| Delay tone | A lowpass in the loop, 500 Hz to 16 kHz: each repeat is darker. The delay is mono |
+| Reverb decay | 0.3 to 10 s to fall by 60 dB; the feedback delay network of eight lines, stereo |
+| Reverb tone | A lowpass in the tail, 1 to 12 kHz |
+
+Echoes and reverberation go on after the notes end, and `is_sounding` counts
+them. Once all is under -100 dB for longer than the delay time, the memory is
+forgotten and the output is exactly silent. Turning a mix to 0 fades that effect
+out, and one turned on again starts empty. With the reverb on, the two channels
+differ; `process_interleaved` with one channel gives their mean. The sum of voice
+and effects is rounded off near full scale, so the output stays within ±1.
+
 ## Memory
 
-Nothing allocates. The host gives the engine its delay memory,
-`delay_memory_len(sample_rate)` samples: room for two bodies tuned to the lowest
-MIDI note with the pitch wheel down, 53 kB at 48 kHz.
+Nothing allocates. The host gives the engine one buffer,
+`delay_memory_len(sample_rate)` samples, 514 kB at 48 kHz:
+
+| Part | Holds | At 48 kHz |
+| --- | --- | --- |
+| Voice | Two bodies tuned to the lowest MIDI note with the pitch wheel down | 53 kB |
+| Delay | 2 s | 384 kB |
+| Reverb | 0.4 s for the lines of the network | 77 kB |
+
+On the Daisy it is in SDRAM. The effects keep their part whether they are on or
+off, and none of it is cleared on the audio thread. The engine itself takes 12 kB.
 
 ## Cost on the Daisy
 
 Cycles per sample at 48 kHz, of 10,000, measured on a Daisy Seed on 2026-12-26
 with `make -C hardware/daisy bench-chimera-micro-1`: one voice, delay memory in
 SDRAM, blocks of 32 frames. Each figure is the average over 512 blocks, except
-where it says slowest block.
+where it says slowest block. With the effects off:
 
-| | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Both engines changing, slowest |
-| --- | --- | --- | --- | --- | --- |
-| Noise, no body | 411 | 427 | 452 | 547 | 4,505 |
-| Saw, no body | 722 | 830 | 815 | 883 | 4,826 |
-| Mallet, no body | 438 | 563 | 587 | 653 | 4,634 |
-| FM, no body | 613 | 617 | 655 | 765 | 4,732 |
-| Wavetable, no body | 600 | 603 | 741 | 844 | 4,717 |
-| Additive, no body | 644 | 809 | 772 | 874 | 4,830 |
-| Noise into string | 930 | 1,207 | 1,301 | 1,406 | 5,384 |
-| Saw into string | 1,355 | 1,668 | 1,725 | 1,836 | 5,707 |
-| Mallet into string | 1,002 | 1,266 | 1,479 | 1,531 | 5,424 |
-| FM into string | 1,178 | 1,448 | 1,541 | 1,649 | 5,611 |
-| Wavetable into string | 1,154 | 1,421 | 1,621 | 1,724 | 5,587 |
-| Additive into string | 1,199 | 1,616 | 1,636 | 1,740 | 5,709 |
-| Noise into modal | 1,587 | 3,610 | 3,545 | 3,640 | 5,666 |
-| Saw into modal | 1,934 | 4,023 | 3,953 | 4,054 | 5,985 |
-| Mallet into modal | 1,626 | 3,753 | 3,655 | 3,721 | 5,783 |
-| FM into modal | 1,789 | 3,779 | 3,756 | 3,859 | 5,897 |
-| Wavetable into modal | 1,781 | 3,811 | 3,855 | 3,958 | 5,871 |
-| Additive into modal | 1,819 | 3,998 | 3,866 | 3,967 | 5,985 |
-| Noise into filter | 800 | 912 | 942 | 1,045 | 4,968 |
-| Saw into filter | 1,152 | 1,366 | 1,403 | 1,438 | 5,288 |
-| Mallet into filter | 824 | 1,039 | 1,100 | 1,170 | 5,097 |
-| FM into filter | 977 | 1,110 | 1,146 | 1,224 | 5,195 |
-| Wavetable into filter | 971 | 1,081 | 1,248 | 1,337 | 5,172 |
-| Additive into filter | 1,007 | 1,305 | 1,233 | 1,339 | 5,294 |
-| Noise into comb | 1,024 | 1,346 | 1,617 | 1,734 | 5,621 |
-| Saw into comb | 1,513 | 1,832 | 2,075 | 2,200 | 5,934 |
-| Mallet into comb | 1,129 | 1,635 | 1,766 | 1,880 | 5,749 |
-| FM into comb | 1,323 | 1,606 | 1,880 | 1,998 | 5,848 |
-| Wavetable into comb | 1,319 | 1,581 | 1,995 | 2,087 | 5,826 |
-| Additive into comb | 1,316 | 1,779 | 1,953 | 2,056 | 5,941 |
-| Noise into tube | 1,135 | 1,515 | 1,679 | 1,780 | 5,666 |
-| Saw into tube | 1,457 | 1,853 | 1,978 | 2,085 | 5,983 |
-| Mallet into tube | 1,122 | 1,645 | 1,683 | 1,799 | 5,786 |
-| FM into tube | 1,300 | 1,650 | 1,815 | 1,914 | 5,893 |
-| Wavetable into tube | 1,278 | 1,627 | 1,898 | 2,000 | 5,871 |
-| Additive into tube | 1,296 | 1,809 | 1,898 | 1,996 | 5,985 |
+| | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Arpeggiated, slowest | Modulated, slowest | Modulated, four notes every block, slowest | Both engines changing, slowest |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Noise, no body | 423 | 543 | 476 | 605 | 568 | 451 | 681 | 4,649 |
+| Saw, no body | 804 | 964 | 893 | 997 | 947 | 884 | 1,119 | 4,986 |
+| Mallet, no body | 472 | 748 | 685 | 814 | 725 | 666 | 899 | 4,779 |
+| FM, no body | 645 | 772 | 695 | 828 | 822 | 696 | 915 | 4,888 |
+| Wavetable, no body | 626 | 742 | 778 | 907 | 864 | 654 | 992 | 4,866 |
+| Additive, no body | 674 | 947 | 812 | 940 | 918 | 867 | 1,095 | 4,987 |
+| Noise into string | 1,011 | 1,378 | 1,384 | 1,517 | 1,373 | 1,093 | 1,601 | 5,528 |
+| Saw into string | 1,412 | 1,842 | 1,796 | 1,936 | 1,781 | 1,543 | 2,063 | 5,874 |
+| Mallet into string | 1,053 | 1,436 | 1,588 | 1,698 | 1,609 | 1,332 | 1,863 | 5,582 |
+| FM into string | 1,253 | 1,629 | 1,626 | 1,756 | 1,621 | 1,338 | 1,841 | 5,772 |
+| Wavetable into string | 1,231 | 1,603 | 1,708 | 1,840 | 1,704 | 1,311 | 1,930 | 5,746 |
+| Additive into string | 1,273 | 1,800 | 1,720 | 1,855 | 1,723 | 1,509 | 1,960 | 5,871 |
+| Noise into modal | 1,608 | 3,745 | 3,731 | 3,852 | 3,788 | 3,673 | 3,903 | 5,815 |
+| Saw into modal | 2,000 | 4,172 | 4,145 | 4,270 | 4,187 | 4,093 | 4,327 | 6,155 |
+| Mallet into modal | 1,713 | 3,951 | 3,910 | 4,046 | 3,948 | 3,890 | 4,125 | 5,940 |
+| FM into modal | 1,874 | 3,963 | 3,971 | 4,103 | 4,011 | 3,884 | 4,125 | 6,055 |
+| Wavetable into modal | 1,863 | 3,987 | 4,061 | 4,194 | 4,118 | 3,872 | 4,208 | 6,032 |
+| Additive into modal | 1,879 | 4,183 | 4,087 | 4,218 | 4,127 | 4,074 | 4,304 | 6,146 |
+| Noise into filter | 828 | 1,049 | 984 | 1,114 | 1,168 | 968 | 1,245 | 5,127 |
+| Saw into filter | 1,235 | 1,546 | 1,479 | 1,546 | 1,544 | 1,469 | 1,709 | 5,467 |
+| Mallet into filter | 916 | 1,247 | 1,221 | 1,355 | 1,295 | 1,163 | 1,441 | 5,253 |
+| FM into filter | 1,068 | 1,315 | 1,234 | 1,363 | 1,383 | 1,212 | 1,439 | 5,352 |
+| Wavetable into filter | 1,056 | 1,269 | 1,329 | 1,456 | 1,381 | 1,194 | 1,539 | 5,336 |
+| Additive into filter | 1,072 | 1,501 | 1,366 | 1,469 | 1,487 | 1,395 | 1,624 | 5,457 |
+| Noise into comb | 1,103 | 1,497 | 1,694 | 1,822 | 1,604 | 1,265 | 1,906 | 5,775 |
+| Saw into comb | 1,571 | 2,000 | 2,150 | 2,282 | 2,069 | 1,767 | 2,414 | 6,104 |
+| Mallet into comb | 1,163 | 1,796 | 1,901 | 2,019 | 1,868 | 1,551 | 2,205 | 5,897 |
+| FM into comb | 1,363 | 1,758 | 1,940 | 2,072 | 1,875 | 1,527 | 2,159 | 6,007 |
+| Wavetable into comb | 1,355 | 1,735 | 2,059 | 2,191 | 1,981 | 1,502 | 2,279 | 5,989 |
+| Additive into comb | 1,365 | 1,920 | 2,026 | 2,157 | 1,957 | 1,681 | 2,250 | 6,102 |
+| Noise into tube | 1,174 | 1,668 | 1,738 | 1,872 | 1,657 | 1,320 | 1,962 | 5,810 |
+| Saw into tube | 1,514 | 2,012 | 2,047 | 2,183 | 1,959 | 1,692 | 2,317 | 6,142 |
+| Mallet into tube | 1,133 | 1,810 | 1,800 | 1,901 | 1,777 | 1,484 | 2,106 | 5,933 |
+| FM into tube | 1,356 | 1,810 | 1,883 | 2,010 | 1,796 | 1,480 | 2,101 | 6,048 |
+| Wavetable into tube | 1,334 | 1,785 | 1,965 | 2,094 | 1,879 | 1,455 | 2,188 | 6,029 |
+| Additive into tube | 1,376 | 1,958 | 1,950 | 2,081 | 1,899 | 1,654 | 2,173 | 6,143 |
 
-With a damped stereo delay and the Micro's reverb (FDN 8) after the voice:
+With the delay and the reverb on, both mixes at half:
 
-| | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Both engines changing, slowest |
-| --- | --- | --- | --- | --- | --- |
-| Noise into string | 2,584 | 2,870 | 3,006 | 3,100 | 7,032 |
-| Saw into string | 3,011 | 3,331 | 3,414 | 3,517 | 7,374 |
-| Mallet into string | 2,654 | 2,935 | 3,217 | 3,202 | 7,106 |
-| FM into string | 2,831 | 3,095 | 3,216 | 3,330 | 7,260 |
-| Wavetable into string | 2,810 | 3,101 | 3,323 | 3,399 | 7,258 |
-| Additive into string | 2,847 | 3,291 | 3,323 | 3,416 | 7,352 |
-| Noise into modal | 3,239 | 5,265 | 5,222 | 5,336 | 7,324 |
-| Saw into modal | 3,577 | 5,688 | 5,636 | 5,743 | 7,629 |
-| Mallet into modal | 3,271 | 5,406 | 5,340 | 5,389 | 7,449 |
-| FM into modal | 3,437 | 5,456 | 5,428 | 5,525 | 7,553 |
-| Wavetable into modal | 3,430 | 5,458 | 5,534 | 5,631 | 7,531 |
-| Additive into modal | 3,466 | 5,647 | 5,542 | 5,641 | 7,645 |
-| Noise into filter | 2,447 | 2,590 | 2,626 | 2,722 | 6,613 |
-| Saw into filter | 2,798 | 3,044 | 3,068 | 3,126 | 6,942 |
-| Mallet into filter | 2,470 | 2,694 | 2,771 | 2,854 | 6,736 |
-| FM into filter | 2,624 | 2,782 | 2,797 | 2,903 | 6,858 |
-| Wavetable into filter | 2,613 | 2,761 | 2,910 | 3,031 | 6,828 |
-| Additive into filter | 2,657 | 2,969 | 2,909 | 3,010 | 6,962 |
-| Noise into comb | 2,677 | 3,025 | 3,305 | 3,416 | 7,281 |
-| Saw into comb | 3,176 | 3,512 | 3,745 | 3,872 | 7,585 |
-| Mallet into comb | 2,788 | 3,288 | 3,558 | 3,536 | 7,414 |
-| FM into comb | 2,981 | 3,286 | 3,573 | 3,674 | 7,507 |
-| Wavetable into comb | 2,976 | 3,259 | 3,689 | 3,758 | 7,508 |
-| Additive into comb | 2,971 | 3,468 | 3,669 | 3,735 | 7,584 |
-| Noise into tube | 2,788 | 3,199 | 3,345 | 3,462 | 7,309 |
-| Saw into tube | 3,110 | 3,538 | 3,643 | 3,766 | 7,626 |
-| Mallet into tube | 2,775 | 3,301 | 3,346 | 3,462 | 7,431 |
-| FM into tube | 2,951 | 3,326 | 3,488 | 3,603 | 7,536 |
-| Wavetable into tube | 2,936 | 3,324 | 3,573 | 3,671 | 7,556 |
-| Additive into tube | 2,948 | 3,484 | 3,560 | 3,667 | 7,656 |
+| | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Arpeggiated, slowest | Modulated, slowest | Modulated, four notes every block, slowest | Both engines changing, slowest | Effect knobs moving too, slowest |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Noise, no body | 2,093 | 2,256 | 2,334 | 2,302 | 2,279 | 2,153 | 2,367 | 6,258 | 6,636 |
+| Saw, no body | 2,496 | 2,700 | 2,806 | 2,718 | 2,669 | 2,615 | 2,832 | 6,585 | 6,960 |
+| Mallet, no body | 2,161 | 2,443 | 2,568 | 2,498 | 2,398 | 2,351 | 2,588 | 6,386 | 6,689 |
+| FM, no body | 2,353 | 2,509 | 2,610 | 2,556 | 2,530 | 2,413 | 2,630 | 6,507 | 6,861 |
+| Wavetable, no body | 2,397 | 2,558 | 2,779 | 2,723 | 2,648 | 2,469 | 2,804 | 6,497 | 6,843 |
+| Additive, no body | 2,382 | 2,703 | 2,712 | 2,672 | 2,643 | 2,593 | 2,810 | 6,612 | 6,956 |
+| Noise into string | 2,610 | 2,999 | 3,187 | 3,129 | 3,000 | 2,727 | 3,217 | 7,136 | 7,555 |
+| Saw into string | 3,013 | 3,449 | 3,609 | 3,543 | 3,412 | 3,166 | 3,668 | 7,473 | 7,856 |
+| Mallet into string | 2,691 | 3,082 | 3,390 | 3,354 | 3,226 | 2,939 | 3,448 | 7,188 | 7,582 |
+| FM into string | 2,867 | 3,250 | 3,440 | 3,400 | 3,266 | 2,974 | 3,472 | 7,374 | 7,784 |
+| Wavetable into string | 2,896 | 3,296 | 3,581 | 3,552 | 3,408 | 3,005 | 3,627 | 7,360 | 7,756 |
+| Additive into string | 2,884 | 3,430 | 3,534 | 3,469 | 3,353 | 3,143 | 3,631 | 7,476 | 7,876 |
+| Noise into modal | 3,278 | 5,487 | 5,558 | 5,529 | 5,445 | 5,349 | 5,556 | 7,425 | 7,772 |
+| Saw into modal | 3,685 | 5,870 | 5,980 | 5,939 | 5,854 | 5,775 | 5,982 | 7,771 | 8,124 |
+| Mallet into modal | 3,359 | 5,609 | 5,756 | 5,755 | 5,705 | 5,589 | 5,844 | 7,541 | 7,829 |
+| FM into modal | 3,537 | 5,671 | 5,778 | 5,793 | 5,696 | 5,569 | 5,790 | 7,663 | 8,014 |
+| Wavetable into modal | 3,565 | 5,709 | 5,931 | 5,955 | 5,841 | 5,599 | 5,937 | 7,637 | 7,998 |
+| Additive into modal | 3,557 | 5,859 | 5,896 | 5,896 | 5,795 | 5,755 | 5,970 | 7,753 | 8,122 |
+| Noise into filter | 2,509 | 2,760 | 2,852 | 2,819 | 2,859 | 2,679 | 2,944 | 6,755 | 7,098 |
+| Saw into filter | 2,904 | 3,224 | 3,302 | 3,217 | 3,217 | 3,126 | 3,347 | 7,065 | 7,459 |
+| Mallet into filter | 2,568 | 2,937 | 3,120 | 3,095 | 3,011 | 2,868 | 3,161 | 6,844 | 7,137 |
+| FM into filter | 2,741 | 3,024 | 3,079 | 3,042 | 3,053 | 2,919 | 3,122 | 6,975 | 7,312 |
+| Wavetable into filter | 2,768 | 3,026 | 3,265 | 3,210 | 3,116 | 2,943 | 3,279 | 6,958 | 7,300 |
+| Additive into filter | 2,761 | 3,183 | 3,184 | 3,142 | 3,162 | 3,080 | 3,297 | 7,100 | 7,430 |
+| Noise into comb | 2,774 | 3,190 | 3,468 | 3,497 | 3,304 | 2,933 | 3,566 | 7,384 | 7,730 |
+| Saw into comb | 3,176 | 3,639 | 3,922 | 3,919 | 3,682 | 3,389 | 4,036 | 7,707 | 8,087 |
+| Mallet into comb | 2,839 | 3,424 | 3,727 | 3,690 | 3,531 | 3,185 | 3,845 | 7,502 | 7,785 |
+| FM into comb | 3,030 | 3,448 | 3,762 | 3,740 | 3,557 | 3,191 | 3,829 | 7,618 | 7,980 |
+| Wavetable into comb | 3,059 | 3,476 | 3,911 | 3,893 | 3,678 | 3,238 | 3,979 | 7,610 | 7,966 |
+| Additive into comb | 3,047 | 3,633 | 3,835 | 3,822 | 3,650 | 3,366 | 3,977 | 7,706 | 8,077 |
+| Noise into tube | 2,849 | 3,341 | 3,499 | 3,527 | 3,308 | 2,992 | 3,604 | 7,438 | 7,786 |
+| Saw into tube | 3,119 | 3,662 | 3,776 | 3,808 | 3,587 | 3,328 | 3,940 | 7,739 | 8,148 |
+| Mallet into tube | 2,782 | 3,440 | 3,556 | 3,555 | 3,396 | 3,073 | 3,724 | 7,569 | 7,825 |
+| FM into tube | 2,975 | 3,465 | 3,613 | 3,652 | 3,439 | 3,124 | 3,725 | 7,667 | 8,026 |
+| Wavetable into tube | 3,004 | 3,499 | 3,779 | 3,818 | 3,586 | 3,138 | 3,901 | 7,667 | 7,987 |
+| Additive into tube | 2,991 | 3,642 | 3,703 | 3,725 | 3,517 | 3,287 | 3,804 | 7,779 | 8,132 |
 
 A change is to every pair with another exciter and another body, with the macros
-still and moving. The delay and reverb alone take 1,684. The engine takes 8 kB
-besides its delay memory; moving that memory to DTCM changes these by less than 2%.
-The worst of all these is 77% of the time there is. The figures leave out USB,
-MIDI and the screen.
+still, moving and modulated. Modulated is a route to every destination: a fast
+LFO to the six macros and the pitch, the envelope to the level. Arpeggiated is
+four keys over three octaves at 250 BPM and the shortest step. The last column
+moves the macros together with the delay time and tone and the reverb decay and
+tone, also while both engines change, which is the worst there is: 8,148, or 81%
+of the time there is. Without the effects' knobs the worst is 7,779. A held note
+with effects costs about 1,700 more than without: 430 for the delay and 1,200 for
+the reverb, each measured by itself. The figures leave out USB, MIDI and the
+screen.
 
 Notes that start or end between two samples cost the coefficients of one: the
 voice computes them when it renders the next sample.
 
-A modal body costs twice as much while its macros move, since every mode's
-coefficients are computed again each 32 samples. If modulation needs that back,
-keep the mode ratios and their logarithms while Structure stands still.
+A modal body costs twice as much while its macros move, by a knob or by the
+modulation, since every mode's coefficients are computed again each 32 samples.
+An LFO moves them for as long as a note sounds, so this is what such a patch
+costs, not a passing peak. If that is needed back, keep the mode ratios and their
+logarithms while Structure stands still.
+
+With no body a modulated engine stays within 200 cycles of the held one.
 
 ### Budget for new engines
 
 At most 8,000 cycles for the audio of a block, so that the rest is left for USB,
-MIDI, the screen and modulation: 1,700 of them for effects, 6,300 for the voice.
+MIDI and the screen: 1,700 of them for effects, 6,300 for the voice.
 The voice is at its most expensive while both engines change, when two exciters
 and two bodies run. So the limits are such that two of each fit, with the modal
 body as one of the two bodies:
 
 | Per engine, cycles per sample, slowest block | At most | Today |
 | --- | --- | --- |
-| Exciter: its case with no body | 900 | saw, 883 |
-| Body: what it adds to that | 1,300 | comb, 1,317; tube, 1,233; string, 953; filter, 555 |
-| Modal body alone may add | 3,200 | 3,171 |
+| Exciter: its case with no body | 900 | saw, 997; additive, 947; wavetable, 907 |
+| Body: what it adds to that | 1,300 | comb, 1,285; tube, 1,267; string, 939; filter, 586 |
+| Modal body alone may add | 3,200 | 3,287 |
 
-`2 x 900 + 3,200 + 1,300 = 6,300`. The comb is 17 over its share, but the four
-most expensive engines there are still fit: `2 x 883 + 3,171 + 1,317 = 6,254`. A second
-body as expensive as the modal one would first need a change of engine to cost
-less. A body must also fit the delay memory there is now. An engine is in budget
-when `bench-chimera` says so on the board, not by a desktop figure.
+`2 x 900 + 3,200 + 1,300 = 6,300`. The most expensive engines there are add up
+to `2 x 997 + 3,287 + 1,285 = 6,566` on paper; measured, the voice takes at most
+6,155. The saw and additive exciters are over with their macros moving,
+arpeggiated or with four notes in every block, the wavetable only with the
+notes; with a route to every destination and four notes they take up to 1,119. A
+second body as expensive as the modal one would first need a change of engine to
+cost less. The effects take up to 1,740 of their 1,700 in a slowest block, and
+the audio in all stays under 8,000 unless the effects' knobs turn while both
+engines change (8,148). A body must also fit the delay memory there is now. An
+engine is in budget when `bench-chimera` says so on the board, not by a desktop
+figure.
 
-The saw exciter, the comb and the modal body are at their limits, and
-all of it depends on how the compiler lays out the voice, which moved figures of
-engines that did not change by up to 100 cycles. So after adding an engine, compare the
-whole table, not only its rows. Four things keep the rest near what it was: what
-a new engine runs stays out of line, engines are built out of line, the body
-section calls its engines without a closure (the compiler may put one in slow
-memory, for 60 cycles a sample), and the sections and slots of the voice hold
-their engines last ([`exciter.rs`](src/voice/exciter.rs),
-[`slots.rs`](src/voice/slots.rs)).
+The saw, additive and wavetable exciters, the comb and the modal body are at
+their limits or over, and all of it depends on how the compiler lays out the
+voice, which moved figures of engines that did not change by up to 100 cycles.
+So after adding an engine, compare the whole table, not only its rows. Four
+things keep the rest near what it was: what a new engine runs stays out of line,
+engines are built out of line, the body section calls its engines without a
+closure (the compiler may put one in slow memory, for 60 cycles a sample), and
+the sections and slots of the voice hold their engines last
+([`exciter.rs`](src/voice/exciter.rs), [`slots.rs`](src/voice/slots.rs)).
 
 ## Loudness
 
@@ -288,7 +395,8 @@ body fades out alone.
 
 ## Not there yet
 
-The other wheels, modulation and MIDI clock messages are ignored.
+A sequencer: pattern messages are ignored. The LFO does not follow the tempo, and
+the modulation reaches no setting of the arpeggiator or the effects.
 
 ## Tests
 

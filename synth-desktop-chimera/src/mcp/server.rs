@@ -29,7 +29,7 @@ use crate::{
     mcp::{
         McpBridge, SERVER_NAME,
         dispatch::{McpOp, McpReply, param_json, parse_key},
-        render::{RenderNote, render},
+        render::{Controllers, RenderNote, render},
     },
 };
 
@@ -46,8 +46,10 @@ const DEFAULT_VELOCITY: u8 = 100;
 
 const INSTRUCTIONS: &str = "\
 Noctum Chimera is a mono synth running live on the user's computer: an exciter (saw, noise, \
-mallet, FM, wavetable or additive) drives a body (string, modal, filter, comb, tube or none). These tools change the sound the user hears. Only \
-save_patch writes to disk.
+mallet, FM, wavetable or additive) drives a body (string, modal, filter, comb, tube or none), \
+with an LFO, an envelope, velocity, mod wheel and aftertouch to modulate them, and an \
+arpeggiator, a delay and a reverb. These tools change \
+the sound the user hears. Only save_patch writes to disk.
 
 Workflow: describe_synth once, then set_params, check with render_preview, play_note so the user \
 hears it, and save_patch when they are happy.
@@ -55,8 +57,23 @@ hears it, and save_patch when they are happy.
 Notes are MIDI numbers or names with C3 = middle C = MIDI 60.";
 
 const GUIDE: &str = "\
-Signal flow: exciter, then body, then output. The synth is mono: the last key sounds. There is \
-no modulation or effect yet. play_glide, play_legato and play_damper set how the keys play.
+Signal flow: exciter, then body, then delay, then reverb, then output. The synth is mono: the \
+last key sounds. play_glide, play_legato and play_damper set how the keys play.
+delay_mix and reverb_mix are 0 when an effect is off. delay_sync makes the echo a note value at \
+bpm; delay_time applies when it is Off. The reverb is stereo. With arp_enabled the held keys play \
+one after another, a step of clock_divide at bpm each; arp_hold keeps them playing after release. \
+play_note holds its notes for duration_ms, so an arpeggio is heard for that long. When the app \
+follows MIDI clock, that tempo replaces bpm on the live synth; render_preview always uses bpm, \
+and give it a duration_s to hear more of a long tail.
+Modulation is 8 routes, mod1 to mod8, each a source (Off, LFO, Envelope, Velocity, Mod Wheel, \
+Aftertouch), a destination (Colour, Shape, Contour, Structure, Brightness, Damping, Pitch, Level) \
+and an amount from -1 to 1, which adds to the knob. For the pitch the amount is 24 semitones \
+times its cube: 0.2 is a vibrato, 0.35 a semitone, 0.79 an octave. For the level it is a depth \
+below body_level: above 0 the source opens the level from 1 minus the amount up to full (an \
+envelope swell), below 0 it turns it down. lfo_rate, lfo_wave and lfo_sync set the LFO, env_attack, \
+env_decay, env_sustain and env_release the envelope; they do nothing without a route from them. \
+Velocity already makes a key louder and brighter without a route. To hear a route from the wheel \
+or the aftertouch, give render_preview mod_wheel or aftertouch.
 Each module has an engine, three macros from 0 to 1 and a level. What a macro does depends on \
 the engine; see each description.
 exciter_contour near 0 is a pluck or a strike; near 1 it sustains while the key is held, like \
@@ -180,12 +197,27 @@ pub struct RenderPreviewArgs {
     /// Omit to end 1.5 s after the last note.
     #[serde(default)]
     pub duration_s: Option<f32>,
+    /// Mod wheel throughout the render, 0 to 1 (default 0).
+    #[serde(default)]
+    pub mod_wheel: Option<f32>,
+    /// Aftertouch throughout the render, 0 to 1 (default 0).
+    #[serde(default)]
+    pub aftertouch: Option<f32>,
     /// Attach a spectrogram image (default true).
     #[serde(default)]
     pub spectrogram: Option<bool>,
     /// Also keep the audio as a WAV file and report its path.
     #[serde(default)]
     pub save_wav: bool,
+}
+
+impl RenderPreviewArgs {
+    fn controllers(&self) -> Controllers {
+        Controllers {
+            mod_wheel: self.mod_wheel.unwrap_or(0.0),
+            aftertouch: self.aftertouch.unwrap_or(0.0),
+        }
+    }
 }
 
 #[tool_router]
@@ -308,6 +340,7 @@ impl ChimeraTools {
             Ok(request) => request,
             Err(error) => return Ok(error_result(error)),
         };
+        let controllers = args.controllers();
         let name = args.patch.filter(|name| !name.trim().is_empty());
         let (patch, name, sample_rate) = match self.bridge.call(McpOp::Snapshot { name }).await {
             Ok(McpReply::Snapshot {
@@ -321,7 +354,7 @@ impl ChimeraTools {
         let want_image = args.spectrogram.unwrap_or(true);
         let save = args.save_wav;
         let task = tokio::task::spawn_blocking(move || {
-            let rendered = render(&patch, sample_rate, &notes, duration_s)?;
+            let rendered = render(&patch, sample_rate, &notes, controllers, duration_s)?;
             let mut report = analyse(&rendered);
             let image = want_image
                 .then(|| spectrogram_png(&rendered.mono(), sample_rate as f32))
@@ -514,6 +547,37 @@ mod tests {
         assert!(parse(r#"{"play_legato": "Modal"}"#).is_err());
         assert!(parse(r#"{"body_damping": true}"#).is_err());
         assert!(parse(r#"{"body_engine": false}"#).is_err());
+    }
+
+    #[test]
+    fn a_route_is_set_by_the_names_of_its_ends() {
+        let values = parse(
+            r#"{"mod2_source": "mod wheel", "mod2_destination": "Pitch", "mod2_amount": -3}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            values,
+            [
+                (ParamId::Mod2Amount, -1.0),
+                (ParamId::Mod2Destination, 6.0),
+                (ParamId::Mod2Source, 4.0),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_render_takes_each_controller_from_its_own_argument() {
+        let args: RenderPreviewArgs =
+            serde_json::from_str(r#"{"mod_wheel": 0.25, "aftertouch": 0.75}"#).unwrap();
+        let expected = Controllers {
+            mod_wheel: 0.25,
+            aftertouch: 0.75,
+        };
+        assert_eq!(args.controllers(), expected);
+        assert_eq!(
+            RenderPreviewArgs::default().controllers(),
+            Controllers::default()
+        );
     }
 
     #[test]

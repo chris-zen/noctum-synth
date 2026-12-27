@@ -11,6 +11,7 @@ use eframe::egui;
 use parking_lot::Mutex;
 
 use synth_chimera::{ParamId, Patch, PatchFile};
+use synth_core::midi::clock::MidiClockMode;
 use synth_desktop_core::{
     analysis::{
         real_time::{self, RealTimeState, RealTimeViewConfig},
@@ -27,7 +28,7 @@ use synth_desktop_core::{
 use crate::{
     audio_render::{AudioManager, audio_config},
     config::{Config, INSTRUMENT},
-    engine::EngineBridge,
+    engine::{EngineBridge, EngineControl},
     mcp::{
         McpServerManager,
         dispatch::{McpContext, dispatch},
@@ -155,18 +156,36 @@ impl App {
             desktop,
             last_save: Instant::now(),
         };
+        app.normalize_clock();
         app.sync_midi();
         app.send_sound();
         app
     }
 
+    /// Drops a clock mode the app does not offer, and a clock source that is
+    /// not one of the inputs.
+    fn normalize_clock(&mut self) {
+        if self.config.clock_mode.receives_clock() {
+            self.config.clock_mode = MidiClockMode::Slave;
+        } else {
+            self.config.clock_mode = MidiClockMode::Off;
+        }
+        let inputs = &self.midi_inputs;
+        self.config.clock_source = self
+            .config
+            .clock_source
+            .take()
+            .filter(|source| inputs.iter().any(|entry| entry.port == *source));
+    }
+
     fn sync_midi(&mut self) {
         let midi = &self.midi;
-        let changed_channel =
-            self.midi_ports
-                .sync(&self.midi_inputs, None, Default::default(), |context| {
-                    midi.handler(context)
-                });
+        let changed_channel = self.midi_ports.sync(
+            &self.midi_inputs,
+            self.config.clock_source.as_deref(),
+            self.config.clock_mode,
+            |context| midi.handler(context),
+        );
         if changed_channel {
             self.bridge.control.let_go();
         }
@@ -174,10 +193,12 @@ impl App {
 
     /// Brings a new engine to what the panel shows.
     fn send_sound(&self) {
-        for id in ParamId::ALL {
-            self.bridge.control.set_param(id, self.patch.param(id));
-        }
-        self.bridge.control.set_master_volume(self.master_volume);
+        send_sound(
+            &self.bridge.control,
+            &self.patch,
+            self.master_volume,
+            self.config.clock_mode,
+        );
     }
 
     fn sync_applied_audio(&mut self) {
@@ -314,10 +335,13 @@ impl App {
             }
             if ui
                 .button("All notes off")
-                .on_hover_text("Also lifts the pedal and centres the pitch wheel")
+                .on_hover_text(
+                    "Silences notes, echoes and reverb, lifts the pedal and lets go of the \
+                     wheels and aftertouch",
+                )
                 .clicked()
             {
-                self.bridge.control.let_go();
+                self.bridge.control.panic();
             }
         });
     }
@@ -334,9 +358,21 @@ impl App {
         });
         if changed {
             self.config.midi_inputs = Some(self.midi_inputs.clone());
+            self.normalize_clock();
             self.sync_midi();
             // What an input that was just dropped held would hang.
             self.bridge.control.let_go();
+        }
+        let mode = self.config.clock_mode;
+        let mut source = self.config.clock_source.clone();
+        let mut chosen = mode;
+        if settings::clock_settings(ui, &mut chosen, &mut source, &self.midi_inputs) {
+            self.config.clock_mode = chosen;
+            self.config.clock_source = source;
+            self.sync_midi();
+            // The engine starts over, so that the tempo of the old source goes.
+            self.bridge.control.set_midi_clock_mode(MidiClockMode::Off);
+            self.bridge.control.set_midi_clock_mode(chosen);
         }
     }
 }
@@ -375,7 +411,7 @@ impl eframe::App for App {
         }
 
         self.handle_mcp_requests();
-        self.browser.tick(&self.bridge.control);
+        self.browser.tick(&self.patch, &self.bridge.control);
 
         let mut blocks = std::collections::VecDeque::new();
         self.bridge.drain_audio_blocks(|block| {
@@ -417,19 +453,41 @@ impl eframe::App for App {
             .exact_size(VU_WIDTH)
             .show_inside(ui, |ui| vu_meter::draw_vu_meter(ui, &mut self.vu));
         egui::CentralPanel::default().show_inside(ui, |ui| {
-            self.patch_bar(ui);
-            self.top_bar(ui);
-            self.settings(ui);
-            if self.mcp_shown && mcp_settings::show(ui, &mut self.config.mcp, &mut self.mcp) {
-                self.save();
-            }
-            ui.separator();
-            panel::show(ui, &mut self.patch, &self.bridge.control, &self.midi);
+            // The modulation and the settings need more than a small window has.
+            egui::ScrollArea::vertical()
+                .auto_shrink(false)
+                .show(ui, |ui| {
+                    self.patch_bar(ui);
+                    self.top_bar(ui);
+                    self.settings(ui);
+                    if self.mcp_shown && mcp_settings::show(ui, &mut self.config.mcp, &mut self.mcp)
+                    {
+                        self.save();
+                    }
+                    ui.separator();
+                    let clock = self
+                        .config
+                        .clock_mode
+                        .receives_clock()
+                        .then(|| self.bridge.tempo_bpm());
+                    if panel::show(ui, &mut self.patch, &self.bridge.control, &self.midi, clock) {
+                        make_room(ui.ctx());
+                    }
+                });
         });
         let (browser, mut live) = self.live();
         browser.show_dialogs(ui.ctx(), &mut live);
         self.text_field_focused = ui.ctx().text_edit_focused();
     }
+}
+
+/// Sends all that a new engine needs to know.
+fn send_sound(control: &EngineControl, patch: &Patch, volume: f32, clock_mode: MidiClockMode) {
+    for id in ParamId::ALL {
+        control.set_param(id, patch.param(id));
+    }
+    control.set_master_volume(volume);
+    control.set_midi_clock_mode(clock_mode);
 }
 
 fn make_room(ctx: &egui::Context) {
@@ -439,5 +497,46 @@ fn make_room(ctx: &egui::Context) {
             size.x,
             BROWSING_HEIGHT,
         )));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::create_engine_bridge;
+
+    #[test]
+    fn a_new_engine_gets_the_sound_the_volume_and_the_clock_mode() {
+        let (mut audio, bridge) = create_engine_bridge();
+        let mut patch = Patch::default();
+        patch.set_param(ParamId::ArpEnabled, 1.0);
+        send_sound(&bridge.control, &patch, 0.0, MidiClockMode::Slave);
+
+        let memory = vec![0.0; synth_chimera::delay_memory_len(48_000.0)];
+        let mut engine = synth_chimera::SynthEngine::new(48_000.0, memory).unwrap();
+        while let Ok(message) = audio.control.pop() {
+            engine.handle_control(message);
+        }
+        assert_eq!(engine.patch(), &patch);
+        // Only a followed clock keeps the patch's tempo from taking over.
+        engine.handle_control(synth_core::ControlMessage::MidiRealtime(
+            synth_core::midi::clock::MidiRealtimeEvent::TimingClock {
+                timestamp_micros: 0,
+            },
+        ));
+        for tick in 1..48 {
+            engine.handle_control(synth_core::ControlMessage::MidiRealtime(
+                synth_core::midi::clock::MidiRealtimeEvent::TimingClock {
+                    timestamp_micros: tick * 25_000,
+                },
+            ));
+        }
+        assert!((engine.tempo_bpm() - 100.0).abs() < 0.1);
+        // At no volume the arpeggio is silent.
+        engine.note_on(48, 1.0);
+        let mut output = [1.0; 4_096];
+        engine.process_interleaved(&mut output, 1);
+        engine.process_interleaved(&mut output, 1);
+        assert!(output.iter().all(|sample| sample.abs() < 1e-3));
     }
 }

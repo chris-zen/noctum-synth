@@ -1,7 +1,7 @@
 //! The instrument from outside: tuning, bounds, silence, and changes while it
 //! sounds.
 
-use std::ops::{Deref, DerefMut};
+mod common;
 
 use synth_chimera::{
     BodyEngine, EngineInitError, ExciterEngine, GlobalParam, ParamId, Patch, SynthEngine,
@@ -12,6 +12,11 @@ use synth_core::{
     control::{LayerIndex, LayerTarget},
     param::ParamIndex,
     tuning::midi_to_hz,
+};
+
+use crate::common::{
+    Random, TestEngine, assert_no_spike, average_hz, cents_off, combinations, engine, level, patch,
+    peak, render, roughness, steepest,
 };
 
 const SAMPLE_RATES: [f32; 3] = [44_100.0, 48_000.0, 96_000.0];
@@ -239,8 +244,11 @@ fn a_long_random_performance_stays_bounded() {
         assert!((0.1..=1.0).contains(&loudest), "{loudest}");
         engine.handle_control(ControlMessage::SustainPedal { pressed: false });
         engine.handle_control(ControlMessage::AllNotesOff);
-        // However long the damper let the last body ring.
+        // However long the damper let the last body ring, and with no echoes
+        // to wait for.
         engine.set_param(ParamId::PlayDamper, 1.0);
+        engine.set_param(ParamId::DelayMix, 0.0);
+        engine.set_param(ParamId::ReverbMix, 0.0);
         render(&mut engine, 1.5);
         assert!(!engine.is_sounding());
     }
@@ -524,8 +532,12 @@ fn jumps_of_the_controls_do_not_click() {
             continue;
         }
         for id in ParamId::ALL {
-            // These do nothing to a held note.
-            if id.spec().group == ParamId::PlayGlide.spec().group {
+            // The knobs of the two modules. Those of play do nothing to a held
+            // note, and `modulation.rs` covers those of the modulation.
+            let group = id.spec().group;
+            if group != ParamId::ExciterColour.spec().group
+                && group != ParamId::BodyLevel.spec().group
+            {
                 continue;
             }
             // Every mode sweeps to its new frequency, some by several octaves,
@@ -1151,77 +1163,11 @@ fn random_run(
     assert!(!engine.is_sounding(), "{exciter:?} {body:?} still sounds");
 }
 
-fn combinations() -> impl Iterator<Item = (ExciterEngine, BodyEngine)> {
-    ExciterEngine::ALL
-        .into_iter()
-        .flat_map(|exciter| BodyEngine::ALL.into_iter().map(move |body| (exciter, body)))
-}
-
 /// The bodies that have a pitch of their own.
 fn ringing_bodies() -> impl Iterator<Item = BodyEngine> {
     BodyEngine::ALL
         .into_iter()
         .filter(|body| *body != BodyEngine::Dry)
-}
-
-fn patch(exciter: ExciterEngine, body: BodyEngine) -> Patch {
-    let mut patch = Patch::default();
-    patch.exciter.engine = exciter;
-    patch.body.engine = body;
-    patch
-}
-
-fn engine(sample_rate: f32, patch: &Patch) -> TestEngine {
-    let memory = vec![0.0; delay_memory_len(sample_rate)];
-    let mut engine = SynthEngine::new(sample_rate, memory).unwrap();
-    engine.apply_patch(patch);
-    TestEngine {
-        engine,
-        sample_rate,
-    }
-}
-
-/// An engine that knows its sample rate, to render seconds.
-struct TestEngine {
-    engine: SynthEngine<Vec<f32>>,
-    sample_rate: f32,
-}
-
-impl Deref for TestEngine {
-    type Target = SynthEngine<Vec<f32>>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.engine
-    }
-}
-
-impl DerefMut for TestEngine {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.engine
-    }
-}
-
-fn render(engine: &mut TestEngine, seconds: f32) -> Vec<f32> {
-    let mut samples = vec![0.0; (seconds * engine.sample_rate) as usize];
-    engine.process_interleaved(&mut samples, 1);
-    samples
-}
-
-/// Largest magnitude; infinite if a sample is not a number.
-fn peak(samples: &[f32]) -> f32 {
-    samples.iter().fold(0.0, |peak, sample| {
-        if sample.is_finite() {
-            f32::max(peak, sample.abs())
-        } else {
-            f32::INFINITY
-        }
-    })
-}
-
-/// Mean power in dB.
-fn level(samples: &[f32]) -> f32 {
-    let power: f32 = samples.iter().map(|sample| sample * sample).sum();
-    10.0 * (power / samples.len() as f32).max(1e-12).log10()
 }
 
 /// Power in dB around `hertz`, within about an eighth of it.
@@ -1247,75 +1193,6 @@ fn band_level(samples: &[f32], hertz: f32, sample_rate: f32) -> f32 {
     10.0 * (power / count).max(1e-12).log10()
 }
 
-/// Frequency of a wave that rises through zero once per period.
-fn average_hz(samples: &[f32], sample_rate: f32) -> f32 {
-    let periods = samples
-        .windows(2)
-        .filter(|pair| pair[0] < 0.0 && pair[1] >= 0.0)
-        .count();
-    periods as f32 * sample_rate / samples.len() as f32
-}
-
-/// Largest step from one sample to the next.
-fn steepest(samples: &[f32]) -> f32 {
-    samples
-        .windows(2)
-        .map(|pair| (pair[1] - pair[0]).abs())
-        .fold(0.0, f32::max)
-}
-
-/// Largest second difference: small for a smooth wave, large at a step.
-fn roughness(samples: &[f32]) -> f32 {
-    samples
-        .windows(3)
-        .map(|s| (s[0] - 2.0 * s[1] + s[2]).abs())
-        .fold(0.0, f32::max)
-}
-
-/// Fails if a stretch of 2 ms is much rougher than those a little before and after
-/// it, as a click is and a sweep is not.
-fn assert_no_spike(samples: &[f32], sample_rate: f32, name: impl Fn() -> String) {
-    let largest = peak(samples);
-    let stretch = (0.002 * sample_rate) as usize;
-    let parts: Vec<f32> = samples.chunks_exact(stretch).map(roughness).collect();
-    for around in parts.windows(7) {
-        let steady = [0, 1, 5, 6].map(|index| around[index]);
-        let steady = steady.into_iter().fold(0.0, f32::max);
-        assert!(
-            around[3] < 2.0 * steady + 0.02 * largest,
-            "{}: {} next to {steady}",
-            name(),
-            around[3]
-        );
-    }
-}
-
-/// Cents from `expected` to the strongest frequency within a semitone.
-fn cents_off(samples: &[f32], expected: f32, sample_rate: f32) -> f32 {
-    let power = |cents: f32| {
-        let hertz = f64::from(expected) * (f64::from(cents) / 1200.0).exp2();
-        let step = std::f64::consts::TAU * hertz / f64::from(sample_rate);
-        let window = std::f64::consts::TAU / samples.len() as f64;
-        let (mut real, mut imaginary) = (0.0, 0.0);
-        for (index, sample) in samples.iter().enumerate() {
-            let index = index as f64;
-            let level = f64::from(*sample) * (0.5 - 0.5 * (window * index).cos());
-            let (sin, cos) = (step * index).sin_cos();
-            real += level * cos;
-            imaginary += level * sin;
-        }
-        real * real + imaginary * imaginary
-    };
-    let strongest = |centre: f32, step: f32| {
-        (-10..=10)
-            .map(|offset| centre + step * offset as f32)
-            .map(|cents| (cents, power(cents)))
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map_or(centre, |(cents, _)| cents)
-    };
-    strongest(strongest(0.0, 10.0), 1.0)
-}
-
 /// The power of the steps over that of the wave: it grows with its mean
 /// frequency.
 fn brightness(samples: &[f32]) -> f32 {
@@ -1324,14 +1201,4 @@ fn brightness(samples: &[f32]) -> f32 {
         .map(|pair| (pair[1] - pair[0]).powi(2))
         .sum();
     steps / samples.iter().map(|sample| sample * sample).sum::<f32>()
-}
-
-/// Numbers from 0 to 1, the same in every run.
-struct Random(u32);
-
-impl Random {
-    fn next(&mut self) -> f32 {
-        self.0 = self.0.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        (self.0 >> 8) as f32 / (1 << 24) as f32
-    }
 }

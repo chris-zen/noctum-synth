@@ -23,12 +23,25 @@ left.
 Under them, **Play** has Glide, Damper and Legato: see
 [Playing](../synth-chimera/README.md#playing).
 
+**Arp** turns the [arpeggiator](../synth-chimera/README.md#arpeggiator-and-midi-clock)
+on. **Arpeggiator** unfolds its mode, octaves, repeats, Hold and Relatch, the BPM
+and the length of a step. While the app follows MIDI clock, the BPM shows that
+clock's tempo and cannot be changed. **Effects** unfolds the
+[delay and the reverb](../synth-chimera/README.md#effects); each is off while its
+Mix is 0.
+
+**Modulation** unfolds the LFO (Rate, wave, Retrigger), the envelope (Attack,
+Decay, Sustain, Release) and the eight routes: see
+[Modulation](../synth-chimera/README.md#modulation). Rates and times are shown in
+Hz, ms and s and can be typed. Double-click an amount to zero it.
+
 The knobs of each column are in the order that the Micro's four encoders will
 use. Double-click a knob to reset it, or type into its value.
 
 **Scope** opens the oscilloscope and spectrum analyser. **Audio and MIDI**
-chooses the output device, the sample rate and the MIDI inputs. Until that
-choice is changed, the app listens to every MIDI input port there is at start.
+chooses the output device, the sample rate, the MIDI inputs and the MIDI clock.
+Until the choice of inputs is changed, the app listens to every MIDI input port
+there is at start.
 
 ## Patches
 
@@ -56,7 +69,7 @@ claude mcp add --transport http noctum-chimera http://127.0.0.1:7412/mcp
 | `get_patch`, `set_params` | Read and change the live sound |
 | `list_patches`, `load_patch`, `save_patch` | The patch library |
 | `play_note` | Plays on the live synth |
-| `render_preview` | Renders offline and measures, with a spectrogram; `save_wav` keeps the audio in `chimera/captures/` |
+| `render_preview` | Renders offline and measures, with a spectrogram; `mod_wheel` and `aftertouch` set where those stand; `save_wav` keeps the audio in `chimera/captures/`. It runs at the patch's BPM, and stops 1.5 s after the last note unless `duration_s` says otherwise |
 
 `save_patch` replaces only patches saved through these tools since the app
 started, unless **Allow the AI to overwrite patches** is ticked and the call asks
@@ -72,18 +85,29 @@ to. To open the server to the network, or require a token, set `allow_lan` and
 | CC 74 to 77 | Body Structure, Brightness, Damping, Level |
 | CC 78, 79 | Glide, Damper |
 | CC 68 | Legato |
+| CC 1 | Mod wheel, a [modulation](../synth-chimera/README.md#modulation) source |
+| Channel and polyphonic aftertouch | Aftertouch, a modulation source |
 | Pitch bend | Two semitones either way |
 | CC 64 | Sustain pedal |
 | CC 7 | Volume |
-| CC 120, 123 | All notes off |
-| CC 121 | Lifts the pedal and centres the pitch wheel |
+| CC 123 | All notes off |
+| CC 120 | All sound off: all notes off, with the echoes and the reverb cut at once |
+| CC 121 | Lifts the pedal, centres the pitch wheel, lowers the mod wheel and lets go of the aftertouch |
+| Timing clock | Sets the tempo, from the chosen input while **MIDI clock** is Slave |
+
+**MIDI clock** is Off or Slave, as in the Rev2 app, and Slave takes the clock of
+one input, chosen next to it. Start, Stop and Continue do nothing. The choice is
+kept in `chimera/config.json`, not in patches.
 
 To give a knob another controller, click the CC number under it, then turn a
 knob of the controller. **Default CCs** restores the table above; it is also
 what gives Glide and Damper theirs if the app has been used before they existed.
 A knob whose controller has got a fixed meaning since, as CC 68 has, loses it.
-The mod wheel and aftertouch do nothing yet. When an input goes away, its notes,
-pedal and wheel are let go, as **All notes off** does.
+The mod wheel and aftertouch move only what a route gives them. The LFO and
+envelope knobs have no controller, nor do those of the arpeggiator and the
+effects. When an input goes away, its notes, pedal,
+wheels and aftertouch are let go. The **All notes off** button does the same and,
+as CC 120 does, cuts off what still sounds.
 
 ## Computer keyboard
 

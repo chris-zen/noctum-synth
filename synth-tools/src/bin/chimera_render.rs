@@ -1,15 +1,17 @@
 //! Renders demos of the Chimera instrument to WAV files.
 //!
-//! Without `--exciter` or `--body` it writes the demo set; with either it
-//! writes one phrase with the macros given.
+//! Without `--exciter`, `--body` or `--route` it writes the demo set; with any
+//! of them it writes one phrase with the macros and routes given.
 
 use std::{error::Error, fs, path::PathBuf, time::Instant};
 
 use clap::{Parser, ValueEnum};
 
 use synth_chimera::{
-    BodyEngine, BodyPatch, CONTROL_PERIOD, ExciterEngine, ExciterPatch, ParamId, Patch,
-    SynthEngine, delay_memory_len,
+    ArpMode, ArpPatch, BodyEngine, BodyPatch, CONTROL_PERIOD, ClockDivision, DelayPatch, DelaySync,
+    ExciterEngine, ExciterPatch, LfoPatch, LfoWaveform, MOD_SLOTS, ModDestination,
+    ModEnvelopePatch, ModSlot, ModSource, ParamId, Patch, ReverbPatch, SynthEngine,
+    delay_memory_len,
 };
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -49,6 +51,19 @@ struct Args {
     brightness: f32,
     #[arg(long, default_value_t = 0.35)]
     damping: f32,
+    /// A route as `source:destination:amount`, such as `lfo:pitch:0.2`; may
+    /// be repeated. Names are those of the panel without spaces.
+    #[arg(long, value_parser = route)]
+    route: Vec<ModSlot>,
+    /// LFO rate from 0 to 1 (0.05 to 30 Hz).
+    #[arg(long, default_value_t = 0.7)]
+    lfo_rate: f32,
+    /// Mod wheel, 0 to 1.
+    #[arg(long, default_value_t = 0.0)]
+    mod_wheel: f32,
+    /// Aftertouch, 0 to 1.
+    #[arg(long, default_value_t = 0.0)]
+    aftertouch: f32,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -75,8 +90,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     fs::create_dir_all(&args.out)?;
 
-    if args.exciter.is_some() || args.body.is_some() {
+    if args.exciter.is_some() || args.body.is_some() || !args.route.is_empty() {
+        if args.route.len() > MOD_SLOTS {
+            return Err(format!("at most {MOD_SLOTS} routes").into());
+        }
+        let mut modulation = [ModSlot::default(); MOD_SLOTS];
+        modulation[..args.route.len()].copy_from_slice(&args.route);
         let patch = Patch {
+            lfo: LfoPatch {
+                rate: args.lfo_rate,
+                ..LfoPatch::default()
+            },
+            modulation,
             exciter: ExciterPatch {
                 engine: match args.exciter.unwrap_or(Exciter::Noise) {
                     Exciter::Saw => ExciterEngine::Saw,
@@ -110,7 +135,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             },
             ..Patch::default()
         };
-        return write(&args, "custom", &[(String::from("custom"), patch, None)]);
+        let sweep = None;
+        return write(&args, "custom", &[(String::from("custom"), patch, sweep)]);
     }
 
     for (name, sections) in demos() {
@@ -120,9 +146,50 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// A name, a sound, and a macro that moves from one end of its range to the
-/// other.
-type Section = (String, Patch, Option<ParamId>);
+/// A name, a sound, and what moves from one end of its range to the other.
+type Section = (String, Patch, Option<Sweep>);
+
+#[derive(Clone, Copy)]
+enum Sweep {
+    Param(ParamId),
+    ModWheel,
+    Aftertouch,
+    /// Nothing moves: held chords are played instead of the phrase, for the
+    /// arpeggiator.
+    Chords,
+}
+
+/// Each held for [`CHORD_SECONDS`].
+const CHORDS: [[u8; 3]; 4] = [[48, 55, 63], [44, 51, 60], [51, 58, 67], [46, 53, 62]];
+const CHORD_SECONDS: f32 = 2.0;
+/// The longest that echoes and reverb are waited for after a section.
+const MOST_TAIL_SECONDS: f32 = 8.0;
+
+fn route(text: &str) -> Result<ModSlot, String> {
+    let plain = |name: &str| name.replace([' ', '_', '-'], "").to_lowercase();
+    let mut parts = text.split(':');
+    let (Some(source), Some(destination), Some(amount), None) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return Err("a route is source:destination:amount".into());
+    };
+    let source = ModSource::ALL
+        .into_iter()
+        .find(|found| plain(found.name()) == plain(source))
+        .ok_or_else(|| format!("no source {source:?}"))?;
+    let destination = ModDestination::ALL
+        .into_iter()
+        .find(|found| plain(found.name()) == plain(destination))
+        .ok_or_else(|| format!("no destination {destination:?}"))?;
+    let amount = amount
+        .parse()
+        .map_err(|_| format!("no amount {amount:?}"))?;
+    Ok(ModSlot {
+        source,
+        destination,
+        amount,
+    })
+}
 
 fn demos() -> Vec<(&'static str, Vec<Section>)> {
     use BodyEngine::{Comb, Dry, Filter, Modal, String as Str, Tube};
@@ -147,7 +214,62 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
             ..Patch::default()
         };
     let section = |label: &str, patch| (label.to_string(), patch, None);
-    let sweep = |label: &str, patch, sweep| (label.to_string(), patch, Some(sweep));
+    let sweep = |label: &str, patch, id| (label.to_string(), patch, Some(Sweep::Param(id)));
+    let played = |label: &str, patch, sweep| (label.to_string(), patch, sweep);
+    // The routes, the LFO's wave and rate, and the envelope's attack and decay.
+    let modulated = |mut patch: Patch,
+                     routes: &[(ModSource, ModDestination, f32)],
+                     (wave, rate): (LfoWaveform, f32),
+                     (attack, decay): (f32, f32)| {
+        for (slot, &(source, destination, amount)) in patch.modulation.iter_mut().zip(routes) {
+            *slot = ModSlot {
+                source,
+                destination,
+                amount,
+            };
+        }
+        patch.lfo = LfoPatch {
+            rate,
+            wave,
+            ..patch.lfo
+        };
+        patch.envelope = ModEnvelopePatch {
+            attack,
+            decay,
+            ..patch.envelope
+        };
+        patch
+    };
+
+    // Mode, octaves, repeats and step.
+    let arpeggiated = |mut patch: Patch, mode, range, repeats, divide| {
+        patch.arp = ArpPatch {
+            enabled: true,
+            mode,
+            range,
+            repeats,
+            ..ArpPatch::default()
+        };
+        patch.clock.divide = divide;
+        patch
+    };
+    // Mix, time, sync, feedback and tone.
+    let delayed = |mut patch: Patch, mix, time, sync, feedback, tone| {
+        patch.delay = DelayPatch {
+            mix,
+            time,
+            sync,
+            feedback,
+            tone,
+        };
+        patch
+    };
+    let reverberated = |mut patch: Patch, mix, decay, tone| {
+        patch.reverb = ReverbPatch { mix, decay, tone };
+        patch
+    };
+    let pluck = patch(Noise, Str, [0.75, 1.0, 0.1, 0.0, 0.6, 0.3]);
+    let bell = patch(Mallet, Modal, [0.6, 1.0, 0.1, 0.333, 0.6, 0.35]);
 
     vec![
         (
@@ -486,6 +608,187 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                 ),
             ],
         ),
+        ("13-modulation", {
+            use ModDestination::{
+                BodyBrightness, BodyDamping, BodyStructure, ExciterColour, ExciterContour,
+                ExciterShape, Level, Pitch,
+            };
+            use ModSource::{Aftertouch, Envelope, Lfo, ModWheel};
+            let calm = (LfoWaveform::Triangle, 0.72);
+            let times = (0.0, 0.6);
+            vec![
+                section(
+                    "vibrato",
+                    modulated(
+                        patch(Saw, Str, [0.5, 0.0, 0.9, 0.0, 0.6, 0.3]),
+                        &[(Lfo, Pitch, 0.22)],
+                        calm,
+                        times,
+                    ),
+                ),
+                section(
+                    "envelope drops the pitch of a drum",
+                    modulated(
+                        patch(Mallet, Modal, [0.6, 1.0, 0.1, 0.667, 0.5, 0.5]),
+                        &[(Envelope, Pitch, 0.75)],
+                        calm,
+                        (0.0, 0.45),
+                    ),
+                ),
+                section(
+                    "envelope closes colour and contour",
+                    modulated(
+                        patch(Fm, Str, [0.3, 1.0, 0.6, 0.0, 0.6, 0.3]),
+                        &[
+                            (Envelope, ExciterColour, 0.6),
+                            (Envelope, ExciterShape, -0.4),
+                        ],
+                        calm,
+                        (0.0, 0.7),
+                    ),
+                ),
+                section(
+                    "envelope swells the level",
+                    modulated(
+                        patch(Additive, Comb, [0.6, 1.0, 0.9, 0.25, 0.6, 0.3]),
+                        &[(Envelope, Level, 1.0), (Envelope, BodyBrightness, 0.3)],
+                        calm,
+                        (0.65, 0.6),
+                    ),
+                ),
+                section(
+                    "LFO turns a plate over",
+                    modulated(
+                        patch(Noise, Modal, [0.6, 0.7, 0.9, 0.7, 0.6, 0.3]),
+                        &[(Lfo, BodyStructure, 0.3)],
+                        (LfoWaveform::Triangle, 0.45),
+                        times,
+                    ),
+                ),
+                section(
+                    "random colour and damping",
+                    modulated(
+                        patch(Wavetable, Str, [0.5, 0.3, 0.9, 0.0, 0.6, 0.4]),
+                        &[(Lfo, ExciterColour, 0.4), (Lfo, BodyDamping, 0.3)],
+                        (LfoWaveform::SampleAndHold, 0.82),
+                        times,
+                    ),
+                ),
+                section(
+                    "square tremolo",
+                    modulated(
+                        patch(Saw, Filter, [0.7, 0.0, 0.9, 0.35, 0.7, 0.3]),
+                        &[(Lfo, Level, -0.8)],
+                        (LfoWaveform::Square, 0.72),
+                        times,
+                    ),
+                ),
+                played(
+                    "wheel opens brightness, colour and contour",
+                    modulated(
+                        patch(Saw, Str, [0.2, 0.0, 0.2, 0.0, 0.2, 0.3]),
+                        &[
+                            (ModWheel, ExciterColour, 0.6),
+                            (ModWheel, BodyBrightness, 0.7),
+                            (ModWheel, ExciterContour, 0.7),
+                        ],
+                        calm,
+                        times,
+                    ),
+                    Some(Sweep::ModWheel),
+                ),
+                played(
+                    "aftertouch blows a tube",
+                    modulated(
+                        patch(Noise, Tube, [0.3, 1.0, 1.0, 0.5, 0.4, 0.55]),
+                        &[
+                            (Aftertouch, BodyDamping, -0.4),
+                            (Aftertouch, BodyBrightness, 0.4),
+                            (Aftertouch, ExciterColour, 0.3),
+                        ],
+                        calm,
+                        times,
+                    ),
+                    Some(Sweep::Aftertouch),
+                ),
+            ]
+        }),
+        ("14-arpeggio", {
+            use ArpMode::{Assign, Random, Up, UpDown};
+            use ClockDivision::{Eighth, EighthTriplet, Sixteenth};
+            let chords = |label: &str, patch| played(label, patch, Some(Sweep::Chords));
+            vec![
+                chords(
+                    "up over two octaves, plucked string, eighths",
+                    arpeggiated(pluck, Up, 2, 1, Eighth),
+                ),
+                chords(
+                    "up-down sixteenths, saw into the filter, dotted delay",
+                    delayed(
+                        arpeggiated(
+                            patch(Saw, Filter, [0.6, 0.0, 0.2, 0.35, 0.6, 0.5]),
+                            UpDown,
+                            2,
+                            1,
+                            Sixteenth,
+                        ),
+                        0.4,
+                        0.0,
+                        DelaySync::EighthDotted,
+                        0.45,
+                        0.55,
+                    ),
+                ),
+                chords(
+                    "random bells, three octaves, reverb",
+                    reverberated(arpeggiated(bell, Random, 3, 1, Eighth), 0.6, 0.55, 0.55),
+                ),
+                chords(
+                    "as pressed, each twice, triplets, delay and reverb",
+                    reverberated(
+                        delayed(
+                            arpeggiated(
+                                patch(Fm, Str, [0.45, 1.0, 0.15, 0.0, 0.6, 0.4]),
+                                Assign,
+                                1,
+                                2,
+                                EighthTriplet,
+                            ),
+                            0.3,
+                            0.0,
+                            DelaySync::Quarter,
+                            0.4,
+                            0.5,
+                        ),
+                        0.3,
+                        0.4,
+                        0.5,
+                    ),
+                ),
+            ]
+        }),
+        ("15-delay-reverb", {
+            let off = DelaySync::Off;
+            vec![
+                section("dry", pluck),
+                section("delay 320 ms", delayed(pluck, 0.5, 0.6, off, 0.4, 0.6)),
+                section(
+                    "short, dark echoes that build",
+                    delayed(pluck, 0.6, 0.4, off, 0.8, 0.2),
+                ),
+                section(
+                    "synced quarter triplets",
+                    delayed(bell, 0.5, 0.0, DelaySync::HalfTriplet, 0.5, 0.7),
+                ),
+                section("small room", reverberated(pluck, 0.4, 0.15, 0.7)),
+                section("hall", reverberated(bell, 0.6, 0.6, 0.55)),
+                section("long and dark", reverberated(pluck, 0.8, 0.85, 0.25)),
+                section(
+                    "delay into reverb",
+                    reverberated(delayed(bell, 0.4, 0.55, off, 0.5, 0.5), 0.5, 0.55, 0.5),
+                ),
+            ]
+        }),
     ]
 }
 
@@ -496,7 +799,7 @@ fn write(args: &Args, name: &str, sections: &[Section]) -> Result<(), Box<dyn Er
     println!("{name}.wav");
     for (label, patch, sweep) in sections {
         let start = samples.len();
-        render(&mut samples, *patch, *sweep);
+        render(args, &mut samples, *patch, *sweep);
         // Each section is levelled by itself, so their timbres compare.
         let section = &mut samples[start..];
         let peak = section.iter().fold(0.0_f32, |peak, s| peak.max(s.abs()));
@@ -511,16 +814,25 @@ fn write(args: &Args, name: &str, sections: &[Section]) -> Result<(), Box<dyn Er
     Ok(())
 }
 
-fn render(samples: &mut Vec<f32>, patch: Patch, sweep: Option<ParamId>) {
+fn render(args: &Args, samples: &mut Vec<f32>, patch: Patch, sweep: Option<Sweep>) {
     let seconds = |time: f32| (time * SAMPLE_RATE as f32) as usize;
-    let repeats = if sweep.is_some() { 2 } else { 1 };
+    let repeats = match sweep {
+        Some(Sweep::Chords) | None => 1,
+        Some(_) => 2,
+    };
     let total = repeats * PHRASE.iter().map(|n| seconds(n.2)).sum::<usize>();
     let mut engine = engine(&patch);
+    engine.mod_wheel(args.mod_wheel);
+    engine.pressure(args.aftertouch);
     let mut elapsed = 0;
     let mut play = |engine: &mut SynthEngine<Vec<f32>>, mut frames: usize| {
         while frames > 0 {
-            if let Some(id) = sweep {
-                engine.set_param(id, elapsed as f32 / total as f32);
+            let position = elapsed as f32 / total as f32;
+            match sweep {
+                Some(Sweep::Param(id)) => engine.set_param(id, position),
+                Some(Sweep::ModWheel) => engine.mod_wheel(position),
+                Some(Sweep::Aftertouch) => engine.pressure(position),
+                Some(Sweep::Chords) | None => {}
             }
             let mut block = [0.0; CONTROL_PERIOD];
             let block = &mut block[..frames.min(CONTROL_PERIOD)];
@@ -531,14 +843,34 @@ fn render(samples: &mut Vec<f32>, patch: Patch, sweep: Option<ParamId>) {
         }
     };
 
-    for &(note, held, length) in PHRASE.iter().cycle().take(repeats * PHRASE.len()) {
-        engine.note_on(note, 0.9);
-        play(&mut engine, seconds(held));
-        engine.note_off(note);
-        play(&mut engine, seconds(length) - seconds(held));
+    if matches!(sweep, Some(Sweep::Chords)) {
+        for chord in CHORDS {
+            for note in chord {
+                engine.note_on(note, 0.9);
+            }
+            play(&mut engine, seconds(CHORD_SECONDS));
+            for note in chord {
+                engine.note_off(note);
+            }
+        }
+    } else {
+        for &(note, held, length) in PHRASE.iter().cycle().take(repeats * PHRASE.len()) {
+            engine.note_on(note, 0.9);
+            play(&mut engine, seconds(held));
+            engine.note_off(note);
+            play(&mut engine, seconds(length) - seconds(held));
+        }
     }
     // Let the last note ring out.
     play(&mut engine, seconds(0.8));
+    // And the echoes and the reverb after it.
+    if patch.delay.mix > 0.0 || patch.reverb.mix > 0.0 {
+        let mut tail = 0;
+        while engine.is_sounding() && tail < seconds(MOST_TAIL_SECONDS) {
+            play(&mut engine, seconds(0.1));
+            tail += seconds(0.1);
+        }
+    }
 }
 
 /// Host time per sample of each body, to compare them with each other. It says

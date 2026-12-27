@@ -1,9 +1,18 @@
-//! A sound: the engines and macros of the exciter and the body.
+//! A sound: the engines and macros of the exciter and the body, what modulates
+//! them, the arpeggiator and the effects.
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
+use synth_core::{
+    arp::ArpMode,
+    dsp::lfo::LfoWaveform,
+    tempo::{ClockDivision, DEFAULT_TEMPO_BPM},
+};
 
-use crate::param::ParamId;
+use crate::param::{MOD_SLOT_PARAMS, ParamId};
+
+/// Routes of the modulation matrix.
+pub const MOD_SLOTS: usize = 8;
 
 /// The version [`PatchFile`] writes.
 #[cfg(feature = "serde")]
@@ -15,6 +24,13 @@ pub struct Patch {
     pub exciter: ExciterPatch,
     pub body: BodyPatch,
     pub play: PlayPatch,
+    pub lfo: LfoPatch,
+    pub envelope: ModEnvelopePatch,
+    pub modulation: [ModSlot; MOD_SLOTS],
+    pub arp: ArpPatch,
+    pub clock: ClockPatch,
+    pub delay: DelayPatch,
+    pub reverb: ReverbPatch,
 }
 
 impl Patch {
@@ -24,7 +40,26 @@ impl Patch {
             exciter,
             body,
             play,
+            lfo,
+            envelope,
+            modulation,
+            arp,
+            clock,
+            delay,
+            reverb,
         } = self;
+        if let Some((slot, field)) = id.mod_slot() {
+            let ModSlot {
+                source,
+                destination,
+                amount,
+            } = modulation[slot];
+            return match field {
+                0 => position(&ModSource::ALL, source),
+                1 => position(&ModDestination::ALL, destination),
+                _ => amount,
+            };
+        }
         match id {
             ParamId::ExciterEngine => position(&ExciterEngine::ALL, exciter.engine),
             ParamId::ExciterColour => exciter.colour,
@@ -39,6 +74,31 @@ impl Patch {
             ParamId::PlayGlide => play.glide,
             ParamId::PlayLegato => f32::from(u8::from(play.legato)),
             ParamId::PlayDamper => play.damper,
+            ParamId::LfoRate => lfo.rate,
+            ParamId::LfoWave => lfo.wave.index() as f32,
+            ParamId::LfoSync => f32::from(u8::from(lfo.key_sync)),
+            ParamId::EnvelopeAttack => envelope.attack,
+            ParamId::EnvelopeDecay => envelope.decay,
+            ParamId::EnvelopeSustain => envelope.sustain,
+            ParamId::EnvelopeRelease => envelope.release,
+            ParamId::ArpEnabled => f32::from(u8::from(arp.enabled)),
+            ParamId::ArpMode => arp.mode.index() as f32,
+            ParamId::ArpRange => f32::from(arp.range.saturating_sub(1)),
+            ParamId::ArpRepeats => f32::from(arp.repeats.saturating_sub(1)),
+            ParamId::ArpRelatch => f32::from(u8::from(arp.relatch)),
+            ParamId::ArpHold => f32::from(u8::from(arp.hold)),
+            ParamId::Bpm => clock.bpm,
+            ParamId::ClockDivide => clock.divide.index() as f32,
+            ParamId::DelayMix => delay.mix,
+            ParamId::DelayTime => delay.time,
+            ParamId::DelaySync => position(&DelaySync::ALL, delay.sync),
+            ParamId::DelayFeedback => delay.feedback,
+            ParamId::DelayTone => delay.tone,
+            ParamId::ReverbMix => reverb.mix,
+            ParamId::ReverbDecay => reverb.decay,
+            ParamId::ReverbTone => reverb.tone,
+            // Answered above.
+            _ => 0.0,
         }
     }
 
@@ -52,7 +112,23 @@ impl Patch {
             exciter,
             body,
             play,
+            lfo,
+            envelope,
+            modulation,
+            arp,
+            clock,
+            delay,
+            reverb,
         } = self;
+        if let Some((slot, field)) = id.mod_slot() {
+            let slot = &mut modulation[slot];
+            match field {
+                0 => slot.source = ModSource::ALL[value as usize],
+                1 => slot.destination = ModDestination::ALL[value as usize],
+                _ => slot.amount = value,
+            }
+            return;
+        }
         match id {
             ParamId::ExciterEngine => exciter.engine = ExciterEngine::ALL[value as usize],
             ParamId::ExciterColour => exciter.colour = value,
@@ -67,6 +143,31 @@ impl Patch {
             ParamId::PlayGlide => play.glide = value,
             ParamId::PlayLegato => play.legato = value >= 0.5,
             ParamId::PlayDamper => play.damper = value,
+            ParamId::LfoRate => lfo.rate = value,
+            ParamId::LfoWave => lfo.wave = LfoWaveform::from_index(value as usize),
+            ParamId::LfoSync => lfo.key_sync = value >= 0.5,
+            ParamId::EnvelopeAttack => envelope.attack = value,
+            ParamId::EnvelopeDecay => envelope.decay = value,
+            ParamId::EnvelopeSustain => envelope.sustain = value,
+            ParamId::EnvelopeRelease => envelope.release = value,
+            ParamId::ArpEnabled => arp.enabled = value >= 0.5,
+            ParamId::ArpMode => arp.mode = ArpMode::from_index(value as usize),
+            ParamId::ArpRange => arp.range = value as u8 + 1,
+            ParamId::ArpRepeats => arp.repeats = value as u8 + 1,
+            ParamId::ArpRelatch => arp.relatch = value >= 0.5,
+            ParamId::ArpHold => arp.hold = value >= 0.5,
+            ParamId::Bpm => clock.bpm = value,
+            ParamId::ClockDivide => clock.divide = ClockDivision::from_index(value as usize),
+            ParamId::DelayMix => delay.mix = value,
+            ParamId::DelayTime => delay.time = value,
+            ParamId::DelaySync => delay.sync = DelaySync::ALL[value as usize],
+            ParamId::DelayFeedback => delay.feedback = value,
+            ParamId::DelayTone => delay.tone = value,
+            ParamId::ReverbMix => reverb.mix = value,
+            ParamId::ReverbDecay => reverb.decay = value,
+            ParamId::ReverbTone => reverb.tone = value,
+            // Set above: every other one is in a slot.
+            _ => debug_assert!(MOD_SLOT_PARAMS.iter().flatten().any(|other| *other == id)),
         }
     }
 
@@ -143,6 +244,361 @@ impl Default for PlayPatch {
             legato: false,
             damper: 0.62,
         }
+    }
+}
+
+/// The low-frequency oscillator.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LfoPatch {
+    /// From 0.05 to 30 Hz by equal ratios: see [`lfo_rate_hz`](crate::lfo_rate_hz).
+    pub rate: f32,
+    pub wave: LfoWaveform,
+    /// Whether every strike starts it anew.
+    pub key_sync: bool,
+}
+
+impl Default for LfoPatch {
+    fn default() -> Self {
+        Self {
+            rate: 0.7,
+            wave: LfoWaveform::Triangle,
+            key_sync: true,
+        }
+    }
+}
+
+/// The modulation envelope. Its times go from 1 ms to 10 s by equal ratios: see
+/// [`envelope_seconds`](crate::envelope_seconds).
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModEnvelopePatch {
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
+}
+
+impl Default for ModEnvelopePatch {
+    fn default() -> Self {
+        Self {
+            attack: 0.0,
+            decay: 0.6,
+            sustain: 0.0,
+            release: 0.5,
+        }
+    }
+}
+
+/// One route of the modulation matrix.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModSlot {
+    pub source: ModSource,
+    pub destination: ModDestination,
+    /// From -1 to 1. To a macro, the share of its range that a full source
+    /// adds; to the pitch, see
+    /// [`pitch_mod_semitones`](crate::pitch_mod_semitones). To the level it is
+    /// a depth below the Body Level: above 0 the source opens the level from
+    /// `1 - amount` to all of it, below 0 the source takes it down.
+    pub amount: f32,
+}
+
+impl Default for ModSlot {
+    fn default() -> Self {
+        Self {
+            source: ModSource::Off,
+            destination: ModDestination::ExciterColour,
+            amount: 0.0,
+        }
+    }
+}
+
+impl ModSlot {
+    /// Whether it changes anything.
+    pub(crate) fn is_active(&self) -> bool {
+        self.source != ModSource::Off && self.amount != 0.0
+    }
+}
+
+/// What moves a destination.
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModSource {
+    /// The slot does nothing.
+    Off,
+    /// Triangle and random swing both ways, the other waves from 0 up.
+    Lfo,
+    /// The modulation envelope, from 0 to 1.
+    Envelope,
+    /// That of the key, from 0 to 1.
+    Velocity,
+    /// Controller 1, from 0 to 1.
+    ModWheel,
+    /// Channel or polyphonic key pressure, from 0 to 1.
+    Aftertouch,
+}
+
+impl ModSource {
+    /// A new source goes at the end: a parameter value is a place in this list.
+    pub const ALL: [Self; 6] = [
+        Self::Off,
+        Self::Lfo,
+        Self::Envelope,
+        Self::Velocity,
+        Self::ModWheel,
+        Self::Aftertouch,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Lfo => "LFO",
+            Self::Envelope => "Envelope",
+            Self::Velocity => "Velocity",
+            Self::ModWheel => "Mod Wheel",
+            Self::Aftertouch => "Aftertouch",
+        }
+    }
+}
+
+/// What a source moves.
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModDestination {
+    ExciterColour,
+    ExciterShape,
+    ExciterContour,
+    BodyStructure,
+    BodyBrightness,
+    BodyDamping,
+    Pitch,
+    Level,
+}
+
+impl ModDestination {
+    /// A new destination goes at the end: a parameter value is a place in this
+    /// list.
+    pub const ALL: [Self; 8] = [
+        Self::ExciterColour,
+        Self::ExciterShape,
+        Self::ExciterContour,
+        Self::BodyStructure,
+        Self::BodyBrightness,
+        Self::BodyDamping,
+        Self::Pitch,
+        Self::Level,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::ExciterColour => "Colour",
+            Self::ExciterShape => "Shape",
+            Self::ExciterContour => "Contour",
+            Self::BodyStructure => "Structure",
+            Self::BodyBrightness => "Brightness",
+            Self::BodyDamping => "Damping",
+            Self::Pitch => "Pitch",
+            Self::Level => "Level",
+        }
+    }
+}
+
+/// The arpeggiator, which plays the held keys one after another. With
+/// [`Patch::clock`] it says when.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ArpPatch {
+    pub enabled: bool,
+    pub mode: ArpMode,
+    /// Octaves it spans, 1 to 3.
+    pub range: u8,
+    /// Times each note plays, 1 to 3.
+    pub repeats: u8,
+    /// Whether a new chord replaces the notes that hold or the pedal keeps
+    /// instead of joining them.
+    pub relatch: bool,
+    /// Whether it plays on after the keys are up.
+    pub hold: bool,
+}
+
+impl Default for ArpPatch {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: ArpMode::Up,
+            range: 1,
+            repeats: 1,
+            relatch: false,
+            hold: false,
+        }
+    }
+}
+
+/// The tempo of the arpeggiator and of a delay that follows it.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClockPatch {
+    /// From 30 to 250. MIDI clock takes its place while the instrument follows
+    /// one.
+    pub bpm: f32,
+    /// The length of an arpeggiator step.
+    pub divide: ClockDivision,
+}
+
+impl Default for ClockPatch {
+    fn default() -> Self {
+        Self {
+            bpm: DEFAULT_TEMPO_BPM,
+            divide: ClockDivision::Eighth,
+        }
+    }
+}
+
+/// The delay: mono, with darkening repeats.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DelayPatch {
+    /// Level of the echoes beside the dry sound; 0 is off.
+    pub mix: f32,
+    /// From 20 ms to 2 s by equal ratios: see
+    /// [`delay_time_seconds`](crate::delay_time_seconds).
+    pub time: f32,
+    /// A note value takes the place of `time`.
+    pub sync: DelaySync,
+    /// See [`delay_feedback`](crate::delay_feedback).
+    pub feedback: f32,
+    /// See [`delay_tone_hz`](crate::delay_tone_hz).
+    pub tone: f32,
+}
+
+impl Default for DelayPatch {
+    fn default() -> Self {
+        Self {
+            mix: 0.0,
+            time: 0.6,
+            sync: DelaySync::Off,
+            feedback: 0.4,
+            tone: 0.6,
+        }
+    }
+}
+
+/// The note value an echo takes at the tempo, as the Rev2's synced delays
+/// have them.
+#[cfg_attr(
+    feature = "serde",
+    derive(Serialize, Deserialize),
+    serde(rename_all = "snake_case")
+)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DelaySync {
+    /// The time is in seconds.
+    Off,
+    Whole,
+    HalfDotted,
+    Half,
+    QuarterDotted,
+    Quarter,
+    HalfTriplet,
+    EighthDotted,
+    Eighth,
+    EighthTriplet,
+    SixteenthDotted,
+    Sixteenth,
+}
+
+impl DelaySync {
+    /// A new value goes at the end: a parameter value is a place in this list.
+    pub const ALL: [Self; 12] = [
+        Self::Off,
+        Self::Whole,
+        Self::HalfDotted,
+        Self::Half,
+        Self::QuarterDotted,
+        Self::Quarter,
+        Self::HalfTriplet,
+        Self::EighthDotted,
+        Self::Eighth,
+        Self::EighthTriplet,
+        Self::SixteenthDotted,
+        Self::Sixteenth,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Off => "Off",
+            Self::Whole => "1/1",
+            Self::HalfDotted => "1/2 Dot",
+            Self::Half => "1/2",
+            Self::QuarterDotted => "1/4 Dot",
+            Self::Quarter => "1/4",
+            Self::HalfTriplet => "1/2 Trip",
+            Self::EighthDotted => "1/8 Dot",
+            Self::Eighth => "1/8",
+            Self::EighthTriplet => "1/8 Trip",
+            Self::SixteenthDotted => "1/16 Dot",
+            Self::Sixteenth => "1/16",
+        }
+    }
+
+    /// Its length in quarter notes, or `None` for [`Self::Off`].
+    pub const fn beats(self) -> Option<f32> {
+        Some(match self {
+            Self::Off => return None,
+            Self::Whole => 4.0,
+            Self::HalfDotted => 3.0,
+            Self::Half => 2.0,
+            Self::QuarterDotted => 1.5,
+            Self::Quarter => 1.0,
+            Self::HalfTriplet => 4.0 / 3.0,
+            Self::EighthDotted => 0.75,
+            Self::Eighth => 0.5,
+            Self::EighthTriplet => 1.0 / 3.0,
+            Self::SixteenthDotted => 0.375,
+            Self::Sixteenth => 0.25,
+        })
+    }
+}
+
+/// The reverb, after the delay.
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize), serde(default))]
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ReverbPatch {
+    /// Level of the reverberation beside what goes into it; 0 is off.
+    pub mix: f32,
+    /// See [`reverb_decay_seconds`](crate::reverb_decay_seconds).
+    pub decay: f32,
+    /// See [`reverb_tone_hz`](crate::reverb_tone_hz).
+    pub tone: f32,
+}
+
+impl Default for ReverbPatch {
+    fn default() -> Self {
+        Self {
+            mix: 0.0,
+            decay: 0.5,
+            tone: 0.56,
+        }
+    }
+}
+
+/// The name of an LFO wave, for hosts.
+pub const fn lfo_wave_name(wave: LfoWaveform) -> &'static str {
+    match wave {
+        LfoWaveform::Triangle => "Triangle",
+        LfoWaveform::Saw => "Saw",
+        LfoWaveform::ReverseSaw => "Reverse Saw",
+        LfoWaveform::Square => "Square",
+        LfoWaveform::SampleAndHold => "Random",
     }
 }
 
@@ -241,6 +697,53 @@ pub struct PatchFile {
     body: BodyPatch,
     #[serde(default)]
     play: PlayPatch,
+    #[serde(default)]
+    lfo: LfoPatch,
+    #[serde(default)]
+    envelope: ModEnvelopePatch,
+    #[serde(default, deserialize_with = "slots")]
+    modulation: [ModSlot; MOD_SLOTS],
+    #[serde(default)]
+    arp: ArpPatch,
+    #[serde(default)]
+    clock: ClockPatch,
+    #[serde(default)]
+    delay: DelayPatch,
+    #[serde(default)]
+    reverb: ReverbPatch,
+}
+
+/// Reads up to [`MOD_SLOTS`] routes: those that a file lacks stay off.
+#[cfg(feature = "serde")]
+fn slots<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<[ModSlot; MOD_SLOTS], D::Error> {
+    struct Slots;
+
+    impl<'de> serde::de::Visitor<'de> for Slots {
+        type Value = [ModSlot; MOD_SLOTS];
+
+        fn expecting(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+            write!(formatter, "at most {MOD_SLOTS} modulation routes")
+        }
+
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut sequence: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut slots = Self::Value::default();
+            let mut count = 0;
+            while let Some(slot) = sequence.next_element()? {
+                *slots
+                    .get_mut(count)
+                    .ok_or_else(|| serde::de::Error::invalid_length(count + 1, &self))? = slot;
+                count += 1;
+            }
+            Ok(slots)
+        }
+    }
+
+    deserializer.deserialize_seq(Slots)
 }
 
 #[cfg(feature = "serde")]
@@ -251,6 +754,13 @@ impl From<&Patch> for PatchFile {
             exciter: patch.exciter,
             body: patch.body,
             play: patch.play,
+            lfo: patch.lfo,
+            envelope: patch.envelope,
+            modulation: patch.modulation,
+            arp: patch.arp,
+            clock: patch.clock,
+            delay: patch.delay,
+            reverb: patch.reverb,
         }
     }
 }
@@ -265,12 +775,26 @@ impl PatchFile {
             exciter,
             body,
             play,
+            lfo,
+            envelope,
+            modulation,
+            arp,
+            clock,
+            delay,
+            reverb,
         } = self;
         (schema_version == PATCH_SCHEMA_VERSION).then(|| {
             Patch {
                 exciter,
                 body,
                 play,
+                lfo,
+                envelope,
+                modulation,
+                arp,
+                clock,
+                delay,
+                reverb,
             }
             .validated()
         })
@@ -285,6 +809,8 @@ fn position<T: PartialEq>(all: &[T], value: T) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use super::*;
 
     #[test]
@@ -292,7 +818,12 @@ mod tests {
         for id in ParamId::ALL {
             let default = Patch::default();
             let mut patch = default;
-            let value = if default.param(id) == 0.0 { 1.0 } else { 0.0 };
+            let spec = id.spec();
+            let value = if default.param(id) == spec.min {
+                spec.max
+            } else {
+                spec.min
+            };
             patch.set_param(id, value);
             for other in ParamId::ALL {
                 let expected = if other == id {
@@ -321,7 +852,7 @@ mod tests {
     fn a_file_round_trips() {
         let mut patch = Patch::default();
         for (index, id) in ParamId::ALL.into_iter().enumerate() {
-            patch.set_param(id, index as f32 * 0.08);
+            patch.set_param(id, index as f32 * 0.08 % 1.0);
         }
         let json = serde_json::to_string(&PatchFile::from(&patch)).unwrap();
         let file: PatchFile = serde_json::from_str(&json).unwrap();
@@ -363,6 +894,55 @@ mod tests {
             let json = serde_json::to_string(&engine).unwrap();
             assert_eq!(json, serde_json::to_string(name).unwrap());
         }
+    }
+
+    /// Routes, their sources and their destinations are held by name.
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_route_has_its_names_in_a_file() {
+        let sources = [
+            "off",
+            "lfo",
+            "envelope",
+            "velocity",
+            "mod_wheel",
+            "aftertouch",
+        ];
+        for (source, name) in ModSource::ALL.into_iter().zip(sources) {
+            let json = serde_json::to_string(&source).unwrap();
+            assert_eq!(json, serde_json::to_string(name).unwrap());
+        }
+        let destinations: [_; ModDestination::ALL.len()] = [
+            "exciter_colour",
+            "exciter_shape",
+            "exciter_contour",
+            "body_structure",
+            "body_brightness",
+            "body_damping",
+            "pitch",
+            "level",
+        ];
+        for (destination, name) in ModDestination::ALL.into_iter().zip(destinations) {
+            let json = serde_json::to_string(&destination).unwrap();
+            assert_eq!(json, serde_json::to_string(name).unwrap());
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn a_file_may_hold_fewer_routes_but_not_more() {
+        let read = |routes: usize| {
+            let route = r#"{"source": "lfo", "destination": "pitch", "amount": 0.5}"#;
+            let routes = std::vec![route; routes].join(",");
+            let json = std::format!(r#"{{"schema_version": 1, "modulation": [{routes}]}}"#);
+            serde_json::from_str::<PatchFile>(&json).map(|file| file.into_patch().unwrap())
+        };
+        let patch = read(2).unwrap();
+        assert_eq!(patch.modulation[1].source, ModSource::Lfo);
+        assert_eq!(patch.modulation[1].destination, ModDestination::Pitch);
+        assert_eq!(patch.modulation[2], ModSlot::default());
+        assert!(read(MOD_SLOTS).is_ok());
+        assert!(read(MOD_SLOTS + 1).is_err());
     }
 
     #[cfg(feature = "serde")]

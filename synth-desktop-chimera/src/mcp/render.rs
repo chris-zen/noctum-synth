@@ -14,11 +14,19 @@ pub struct RenderNote {
     pub length_s: f32,
 }
 
+/// Where the mod wheel and the aftertouch stand during a render, from 0 to 1.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Controllers {
+    pub mod_wheel: f32,
+    pub aftertouch: f32,
+}
+
 /// Renders `patch` playing `notes`, at full volume.
 pub fn render(
     patch: &Patch,
     sample_rate: u32,
     notes: &[RenderNote],
+    controllers: Controllers,
     duration_s: f32,
 ) -> Result<Rendered, String> {
     let rate = sample_rate as f32;
@@ -26,6 +34,8 @@ pub fn render(
     let mut engine = SynthEngine::new(rate, memory)
         .map_err(|error| format!("Could not build the render engine: {error}"))?;
     engine.apply_patch(patch);
+    engine.mod_wheel(controllers.mod_wheel);
+    engine.pressure(controllers.aftertouch);
 
     let total = (duration_s.max(0.0) * rate).ceil() as usize;
     let frame = |time: f32| ((time.max(0.0) * rate).round() as usize).min(total);
@@ -75,7 +85,7 @@ pub fn render(
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{BodyEngine, ExciterEngine};
+    use synth_chimera::{BodyEngine, ExciterEngine, ModDestination, ModSlot, ModSource};
 
     use super::*;
 
@@ -90,9 +100,37 @@ mod tests {
         for engine in ExciterEngine::ALL {
             let mut patch = Patch::default();
             patch.exciter.engine = engine;
-            let rendered = render(&patch, 48_000, &[note], 0.5).unwrap();
+            let rendered = render(&patch, 48_000, &[note], Controllers::default(), 0.5).unwrap();
             let peak = rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()));
             assert!(peak > 0.05, "{engine:?}: {peak}");
+        }
+    }
+
+    #[test]
+    fn the_wheel_and_the_aftertouch_of_a_render_reach_their_routes() {
+        let note = RenderNote {
+            note: 48,
+            velocity: 0.8,
+            start_s: 0.0,
+            length_s: 0.25,
+        };
+        for source in [ModSource::ModWheel, ModSource::Aftertouch] {
+            let mut patch = Patch::default();
+            patch.modulation[0] = ModSlot {
+                source,
+                destination: ModDestination::Level,
+                amount: 1.0,
+            };
+            let peak = |controllers| {
+                let rendered = render(&patch, 48_000, &[note], controllers, 0.3).unwrap();
+                rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()))
+            };
+            let full = Controllers {
+                mod_wheel: 1.0,
+                aftertouch: 1.0,
+            };
+            assert_eq!(peak(Controllers::default()), 0.0, "{source:?}");
+            assert!(peak(full) > 0.05, "{source:?}");
         }
     }
 
@@ -109,7 +147,7 @@ mod tests {
             length_s: 0.25,
         };
 
-        let rendered = render(&patch, 48_000, &[note], 0.5).unwrap();
+        let rendered = render(&patch, 48_000, &[note], Controllers::default(), 0.5).unwrap();
 
         // The same, in callbacks as the live app makes them.
         let memory = vec![0.0; delay_memory_len(48_000.0)];
