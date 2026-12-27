@@ -592,6 +592,7 @@ fn run_audio_thread<O, S, R, Rebind, Build>(
         }
     }
 }
+
 /// Records why there is no audio, keeping what else is known of the last session.
 fn report_failure(applied: &RwLock<AppliedAudioConfig>, error: String) {
     // One guard: reading inside an assignment to `write()` would deadlock.
@@ -1486,12 +1487,14 @@ pub fn consume_input_frame(
 #[cfg(test)]
 mod tests {
     use super::{
-        InputCapture, MAX_AUDIO_BUF, capture_analysis_chunks, capture_synth_block, channel_pair,
-        channel_pair_count, channel_pair_label, config_nearest_rate, consume_input, route_output,
+        AppliedAudioConfig, InputCapture, MAX_AUDIO_BUF, capture_analysis_chunks,
+        capture_synth_block, channel_pair, channel_pair_count, channel_pair_label,
+        config_nearest_rate, consume_input, report_failure, route_output,
     };
     use cpal::{SampleFormat, SupportedBufferSize, SupportedStreamConfigRange};
+    use parking_lot::RwLock;
     use rtrb::RingBuffer;
-    use std::time::Instant;
+    use std::{sync::Arc, time::Instant};
 
     #[test]
     #[ignore = "release-mode diagnostic benchmark"]
@@ -1768,6 +1771,30 @@ mod tests {
     fn nearest(configs: &[SupportedStreamConfigRange], rate: u32) -> Option<(u16, u32)> {
         config_nearest_rate(configs.iter().copied(), rate, 0)
             .map(|config| (config.channels(), config.sample_rate()))
+    }
+
+    #[test]
+    fn a_failure_is_reported_without_waiting_for_itself() {
+        let applied = Arc::new(RwLock::new(AppliedAudioConfig {
+            sample_rate: 48_000,
+            applying: true,
+            generation: 3,
+            ..Default::default()
+        }));
+        let (done, reported) = std::sync::mpsc::channel();
+        let shared = applied.clone();
+        std::thread::spawn(move || {
+            report_failure(&shared, "no device".into());
+            let _ = done.send(());
+        });
+        reported
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the audio thread waits for its own lock");
+
+        let applied = applied.read();
+        assert_eq!(applied.error.as_deref(), Some("no device"));
+        assert!(!applied.applying);
+        assert_eq!((applied.generation, applied.sample_rate), (3, 48_000));
     }
 
     fn f32_range(channels: u16, min_rate: u32, max_rate: u32) -> SupportedStreamConfigRange {

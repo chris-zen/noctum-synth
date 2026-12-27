@@ -78,7 +78,7 @@ without being copied to MIDI output, preventing feedback loops. The desktop and
 Daisy firmware use the same codec, so their parameter numbers and value scaling
 remain identical.
 
-The **Send** button in the Parameters **Patches** bar retransmits the current UI
+The **Send** button in the **Patches** bar of the Sound tab retransmits the current UI
 patch as a full Program Edit Buffer without changing local state. Use it to
 resynchronize after the connected hardware restarts or otherwise loses its edit
 buffer. If the previous output connection became stale, the action reconnects to

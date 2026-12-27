@@ -122,7 +122,7 @@ mod tests {
         audio::AudioBuffers,
         computer_keyboard::KeyboardNote,
         config::{DesktopSettings, SettingsFile},
-        host::HostState,
+        host::{HostState, NewSession},
         render::{HostRenderer, RenderBridge},
     };
     use synth_desktop_prophet_rev2::{self as rev2, Rev2};
@@ -151,10 +151,10 @@ mod tests {
         let bridge = RenderBridge::new();
 
         // The second session plays on as the first did.
-        for _ in 0..2 {
+        for session in [NewSession::First, NewSession::Restarted] {
             let options = instrument.render_options();
             let mut renderer = start_offline(&bridge, &links, SAMPLE_RATE, &options);
-            instrument.audio_started(&host);
+            instrument.audio_started(&host, session);
             assert_eq!(peak(&mut renderer), 0.0);
             instrument.note(KeyboardNote::On {
                 note: 60,

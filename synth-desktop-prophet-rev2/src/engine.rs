@@ -727,6 +727,20 @@ impl SynthEngineControl {
         edit_layer: LayerId,
         muted: bool,
     ) {
+        self.reload_program(patch, edit_layer, muted);
+        let _ = self.midi_output.send_program(patch);
+        self.midi_output.send_edit_layer(edit_layer);
+    }
+
+    /// Brings a new engine to `patch`, with no note held. The MIDI output gets
+    /// nothing.
+    pub fn reload_engine(&self, patch: &Program, edit_layer: LayerId, muted: bool) {
+        *self.held_notes.lock() = [false; 128];
+        self.send(ControlMessage::AllNotesOff);
+        self.reload_program(patch, edit_layer, muted);
+    }
+
+    fn reload_program(&self, patch: &Program, edit_layer: LayerId, muted: bool) {
         self.edit_layer.store(
             match edit_layer {
                 LayerId::A => 0,
@@ -737,8 +751,6 @@ impl SynthEngineControl {
         self.midi_output.set_master_bpm(patch.layer(edit_layer).bpm);
         self.send_program(patch.clone());
         self.send(ControlMessage::SetEditLayer(edit_layer.into()));
-        let _ = self.midi_output.send_program(patch);
-        self.midi_output.send_edit_layer(edit_layer);
         if muted {
             self.mute_all_layers();
         }

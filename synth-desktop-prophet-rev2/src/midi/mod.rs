@@ -346,6 +346,12 @@ impl MidiOutputHandle {
         send_messages(&mut state, &messages[..len]);
     }
 
+    /// The program the device has, or gets when it connects.
+    #[cfg(test)]
+    pub fn last_program(&self) -> Option<Program> {
+        self.port.lock().ext.desired_program.clone()
+    }
+
     pub fn send_program(&self, program: &Program) -> bool {
         let mut state = self.port.lock();
         sync_encoder_from_patch(&mut state, program);

@@ -285,7 +285,7 @@ polyphonic sequencers that patterns replaced, except for these:
 ## Desktop editor
 
 Open the **Sequencer** tab. Layer A/B selection follows the main edit layer. The
-Parameters and Sequencer views show the same **Layers** and **Sequencer** bars above
+Sound and Sequencer tabs show the same **Layers** and **Sequencer** bars above
 their scrolling content. The Sequencer bar has the BPM, **Arp Div** (the Clock
 Divide, which now sets only the steps of the arpeggiator), Play/Stop and Record.
 

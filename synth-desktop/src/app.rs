@@ -98,14 +98,14 @@ impl App {
     }
 
     fn sync_applied_audio(&mut self) {
-        if !self.host.follow_audio(self.audio_manager.applied()) {
+        let Some(session) = self.host.follow_audio(self.audio_manager.applied()) else {
             return;
-        }
+        };
         let applied = &self.host.audio;
         if applied.sample_rate > 0 {
             self.analysis.lock().real_time.sample_rate = applied.sample_rate as f32;
         }
-        self.instrument.audio_started(&self.host);
+        self.instrument.audio_started(&self.host, session);
     }
 
     fn persist(&mut self) {

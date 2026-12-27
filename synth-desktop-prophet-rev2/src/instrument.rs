@@ -13,7 +13,7 @@ use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
 
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
-    host::{EngineStatus, HostState, InstrumentInfo, Tab, WindowSettings},
+    host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab, WindowSettings},
     library::{ItemKind, LibraryPath},
     midi::MidiInputEntry,
     patches::history::Source,
@@ -152,20 +152,23 @@ impl Rev2 {
     }
 
     /// Brings the engine of a new audio session to the live patch and the
-    /// settings, and sends the patch to the MIDI output again.
-    pub fn audio_started(&mut self, host: &HostState) {
+    /// settings. After a restart the patch also goes to the MIDI output again; the
+    /// first session and a recovered one leave the hardware as it is, since it has
+    /// the patch.
+    pub fn audio_started(&mut self, host: &HostState, session: NewSession) {
         let settings = &self.config.settings;
         // With an error it is the session from before that started again.
         if host.audio.error.is_none() {
             self.threads_in_use = settings.render_threads;
         }
         let control = &self.engine.control;
-        control.all_notes_off();
-        control.reload_program_preserving_edit(
-            &self.deck.patch,
-            self.edit_layer,
-            host.synth_muted(),
-        );
+        let (patch, layer, muted) = (&self.deck.patch, self.edit_layer, host.synth_muted());
+        if session == NewSession::Restarted {
+            control.all_notes_off();
+            control.reload_program_preserving_edit(patch, layer, muted);
+        } else {
+            control.reload_engine(patch, layer, muted);
+        }
         if !host.synth_muted() {
             control.set_master_volume_audio_only(host.master_volume);
         }
@@ -656,7 +659,7 @@ mod tests {
     use synth_core::sequencer::{BankEdit, PatternEdit, RowSettings};
     use synth_desktop_core::{
         config::{DesktopSettings, SettingsFile},
-        host::{HostState, Tab},
+        host::{HostState, NewSession, Tab},
         render::Monitor,
     };
     use synth_prophet::rev2::GlobalParam;
@@ -704,11 +707,11 @@ mod tests {
     fn a_new_audio_session_gets_the_volume_of_the_app() {
         let mut app = Fixture::new();
         app.host.master_volume = 0.5;
-        app.restart_audio();
+        app.start_audio(NewSession::Restarted);
         assert_eq!(app.engine_volumes(), [0.5]);
 
         app.host.monitor = Monitor::External;
-        app.restart_audio();
+        app.start_audio(NewSession::Restarted);
         assert_eq!(app.engine_volumes(), [0.0]);
     }
 
@@ -722,13 +725,30 @@ mod tests {
 
         app.host.master_volume = 0.5;
         app.host.audio.error = Some("no such device".into());
-        app.restart_audio();
+        app.start_audio(NewSession::Recovered);
         assert_eq!(app.engine_volumes(), [0.5]);
         assert_eq!(app.rev2.threads_in_use, before);
 
         app.host.audio.error = None;
-        app.restart_audio();
+        app.start_audio(NewSession::Restarted);
         assert_eq!(app.rev2.threads_in_use, chosen);
+    }
+
+    #[test]
+    fn only_a_restart_sends_the_patch_to_the_hardware_again() {
+        let mut app = Fixture::new();
+        for (session, cutoff, sent) in [
+            (NewSession::First, 100.0, false),
+            (NewSession::Recovered, 200.0, false),
+            (NewSession::Restarted, 300.0, true),
+        ] {
+            app.rev2.deck.patch.layer_a.filter.cutoff = cutoff;
+            app.start_audio(session);
+            assert_eq!(app.engine_cutoff(), Some(cutoff), "{session:?}");
+            let hardware = app.control().midi_output().last_program().unwrap();
+            let has_it = hardware.layer_a.filter.cutoff == cutoff;
+            assert_eq!(has_it, sent, "{session:?}");
+        }
     }
 
     #[test]
@@ -826,9 +846,20 @@ mod tests {
             self.rev2.mute_changed(&self.host);
         }
 
-        fn restart_audio(&mut self) {
+        fn start_audio(&mut self, session: NewSession) {
             self.audio = self.rev2.engine.rebind();
-            self.rev2.audio_started(&self.host);
+            self.rev2.audio_started(&self.host, session);
+        }
+
+        /// The cutoff of the last program that reached the engine.
+        fn engine_cutoff(&mut self) -> Option<f32> {
+            let mut cutoff = None;
+            self.audio.control.drain(|command| {
+                if let AudioCommand::Program(program, ..) = command {
+                    cutoff = Some(program.layer_a.filter.cutoff);
+                }
+            });
+            cutoff
         }
 
         /// The master volumes that reached the engine since the last call.

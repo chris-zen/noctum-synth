@@ -102,11 +102,25 @@ fn the_audio_callback_allocates_and_frees_nothing() {
             app.click_bar(source);
             step(&mut app, source);
         }
+        // The analysis is drawn inside the main window here, and covers the bar.
+        app.screen.ctx.set_embed_viewports(false);
+        app.settle();
         app.click_bar("Analysis");
+        app.screen.ctx.set_embed_viewports(true);
+        app.settle();
+        assert!(!app.shows("Real Time"), "the analysis is still open");
+        step(&mut app, "no analysis");
+        app.key(Key::S, false);
+        app.key(Key::S, true);
+        assert!(step(&mut app, "a note to stop") > AUDIBLE);
         app.click_bar("Stop All");
+        step(&mut app, "Stop All");
+        app.play_until_silent();
         // Long enough for the times to be reported.
         sleep(Duration::from_millis(1_050));
-        step(&mut app, "Stop All");
+        step(&mut app, "a report of the times");
+        app.settle();
+        assert!(app.shows("Voices: 0/16"), "Stop All was not clicked");
         assert!(app.render.metrics().is_some(), "no report was counted");
     }
 }

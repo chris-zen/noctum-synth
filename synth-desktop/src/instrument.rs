@@ -14,7 +14,7 @@ use eframe::egui;
 
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
-    host::{EngineStatus, HostState, InstrumentInfo, WindowSettings},
+    host::{EngineStatus, HostState, InstrumentInfo, NewSession, WindowSettings},
 };
 use synth_desktop_prophet_rev2::{self as rev2, Rev2};
 
@@ -43,9 +43,10 @@ impl Instrument {
 
     /// A new session plays, and its engine knows nothing yet: send it the live
     /// patch, the engine settings and the master volume, or silence while muted.
-    pub fn audio_started(&mut self, host: &HostState) {
+    /// The instrument's MIDI output gets the patch again only after a restart.
+    pub fn audio_started(&mut self, host: &HostState, session: NewSession) {
         match self {
-            Self::Rev2(rev2) => rev2.audio_started(host),
+            Self::Rev2(rev2) => rev2.audio_started(host, session),
         }
     }
 

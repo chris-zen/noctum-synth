@@ -48,6 +48,17 @@ pub enum Tab {
     Settings,
 }
 
+/// A new audio session, whose engine knows nothing yet.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum NewSession {
+    /// The first of this run.
+    First,
+    /// Asked for, or started because a device came back.
+    Restarted,
+    /// The one from before, started again because the new settings failed.
+    Recovered,
+}
+
 /// The state of the app, as an instrument sees it.
 pub struct HostState {
     /// Settings that every instrument shares, saved in `desktop.json`.
@@ -84,17 +95,33 @@ impl HostState {
         }
     }
 
-    /// Takes over what the audio manager reports. Returns whether a new session
-    /// started since the last report, also one with the settings from before,
-    /// because the new ones failed. Its engine is new in any case.
-    pub fn follow_audio(&mut self, applied: AppliedAudioConfig) -> bool {
+    /// Takes over what the audio manager reports. Returns the session that
+    /// started since the last report, if one did.
+    pub fn follow_audio(&mut self, applied: AppliedAudioConfig) -> Option<NewSession> {
+        let first = self.audio.generation == 0;
         let started = applied.generation != self.audio.generation;
         self.audio = applied;
-        if started && self.audio.error.is_none() {
-            self.desktop.sample_rate = self.audio.sample_rate_setting;
-            self.audio_in_use = self.desktop.audio_config(());
+        if !started {
+            return None;
         }
-        started
+        if self.audio.error.is_some() {
+            return Some(if first {
+                NewSession::First
+            } else {
+                NewSession::Recovered
+            });
+        }
+        // The first may play on another device than the saved one, which is not
+        // there today. That must not replace the rate chosen for it.
+        if !first {
+            self.desktop.sample_rate = self.audio.sample_rate_setting;
+        }
+        self.audio_in_use = self.desktop.audio_config(());
+        Some(if first {
+            NewSession::First
+        } else {
+            NewSession::Restarted
+        })
     }
 
     /// Whether the instrument must be silent. The master volume is kept
@@ -131,7 +158,7 @@ mod tests {
     use crate::{
         audio::AppliedAudioConfig,
         config::{DesktopSettings, SettingsFile},
-        host::{HostState, Tab},
+        host::{HostState, NewSession, Tab},
     };
 
     #[test]
@@ -157,20 +184,37 @@ mod tests {
         assert!(host.audio_pending());
 
         // Nothing new while the old session plays.
-        assert!(!host.follow_audio(AppliedAudioConfig::default()));
+        assert_eq!(host.follow_audio(AppliedAudioConfig::default()), None);
         assert!(host.audio_pending());
 
-        assert!(host.follow_audio(applied(1, Some(96_000), None)));
+        let started = host.follow_audio(applied(1, Some(96_000), None));
+        assert_eq!(started, Some(NewSession::First));
         assert!(!host.audio_pending());
         assert_eq!(host.audio.generation, 1);
-        assert!(!host.follow_audio(applied(1, Some(96_000), None)));
+        assert_eq!(host.follow_audio(applied(1, Some(96_000), None)), None);
+    }
+
+    #[test]
+    fn only_a_restart_replaces_the_saved_rate() {
+        let mut host = host();
+        host.desktop.sample_rate = Some(96_000);
+        let first = host.follow_audio(applied(1, Some(48_000), None));
+        assert_eq!(first, Some(NewSession::First));
+        assert_eq!(host.desktop.sample_rate, Some(96_000));
+        assert!(!host.audio_pending());
+
+        let next = host.follow_audio(applied(2, Some(44_100), None));
+        assert_eq!(next, Some(NewSession::Restarted));
+        assert_eq!(host.desktop.sample_rate, Some(44_100));
     }
 
     #[test]
     fn a_recovered_session_leaves_the_failed_choice_waiting() {
         let mut host = host();
+        host.follow_audio(applied(1, None, None));
         host.desktop.audio_device = Some("Unplugged".into());
-        assert!(host.follow_audio(applied(1, None, Some("no such device"))));
+        let started = host.follow_audio(applied(2, None, Some("no such device")));
+        assert_eq!(started, Some(NewSession::Recovered));
         assert_eq!(host.desktop.audio_device.as_deref(), Some("Unplugged"));
         assert!(host.audio_pending());
     }
