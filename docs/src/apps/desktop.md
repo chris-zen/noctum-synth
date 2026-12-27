@@ -165,10 +165,11 @@ patch sends and Timing Clock are not channel messages and are unaffected.
 
 **Forward** passes what an input plays on to the selected output. **Own Input** says
 which input the synth on that output has of its own: the port where its keys and
-knobs come in. Nothing from there is sent back to it, even with Forward on, or it
-would play everything twice. While none is chosen, the app takes an input with the
-same name as the output, unless Forward is on for it. Choosing **None** keeps it at
-none.
+knobs come in. Nothing from there is sent back to it, or it would play everything twice, so it has
+no Forward. While none is chosen, the app takes an input with the same name as the
+output, unless Forward is on for it. Choosing **None** keeps it at none: do that for an
+interface with a keyboard on its input and the synth on its output, then turn on
+Forward.
 
 | What comes in | The app hears it | Sent to the output with Forward on |
 | --- | --- | --- |

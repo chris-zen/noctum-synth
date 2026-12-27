@@ -1,0 +1,123 @@
+the app is made
+  engine: SetGlobalParam { param: GlobalParamIndex(2), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: program Normal A "" cutoff 26579.5 resonance 0.000 bpm 120, B "" cutoff 26579.5 resonance 0.000 bpm 120, rows [0, 0]
+  engine: SetGlobalParam { param: GlobalParamIndex(4), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
+  open input Interface
+  open output Interface
+  Interface gets [b0, 63, 20]
+  Interface gets [b0, 62, 03]
+  Interface gets [b0, 06, 00]
+  Interface gets [b0, 26, 00]
+  Interface gets [b0, 63, 20]
+  Interface gets [b0, 62, 5e]
+  Interface gets [b0, 06, 00]
+  Interface gets [b0, 26, 00]
+  Interface gets [f0, 01, 2f, 03, 00, 18], 2344 bytes, 9b820238d20f593b
+  Interface gets [b0, 63, 20]
+  Interface gets [b0, 62, 5e]
+  Interface gets [b0, 06, 00]
+  Interface gets [b0, 26, 00]
+Settings are open
+  engine: AllNotesOff
+  engine: program Normal A "" cutoff 26579.5 resonance 0.000 bpm 120, B "" cutoff 26579.5 resonance 0.000 bpm 120, rows [0, 0]
+  engine: SetEditLayer(LayerIndex(0))
+  engine: SetGlobalParam { param: GlobalParamIndex(2), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(8), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(9), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(4), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(6), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(7), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(5), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+< Interface [90, 3c, 64]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.78740156 }
+  Interface gets [90, 3c, 64]
+< Interface [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+  Interface gets [80, 3c, 00]
+< Interface [90, 3c, 64]
+< Interface [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Interface [90, 48, 5a]
+  engine: channel 1: NoteOn { note: 72, velocity: 0.70866144 }
+  Interface gets [90, 48, 5a]
+< Interface [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Interface gets [b0, 40, 7f]
+it is not passed on
+  Interface gets [80, 48, 00]
+  Interface gets [b0, 40, 00]
+< Interface [80, 48, 00]
+  engine: channel 1: NoteOff { note: 72 }
+< Interface [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+< Interface [90, 48, 5a]
+< Interface [b0, 40, 7f]
+it is passed on
+< Interface [80, 48, 00]
+  engine: channel 1: NoteOff { note: 72 }
+< Interface [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Interface gets [b0, 40, 00]
+< Interface [90, 48, 5a]
+  engine: channel 1: NoteOn { note: 72, velocity: 0.70866144 }
+  Interface gets [90, 48, 5a]
+< Interface [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Interface gets [b0, 40, 7f]
+Stop All
+  engine: AllNotesOff
+  Interface gets [80, 48, 00]
+  Interface gets [b0, 40, 00]
+  Interface gets [b0, 7b, 00]
+  Interface gets [b0, 78, 00]
+  Interface gets [b1, 7b, 00]
+  Interface gets [b1, 78, 00]
+  Interface gets [b2, 7b, 00]
+  Interface gets [b2, 78, 00]
+  Interface gets [b3, 7b, 00]
+  Interface gets [b3, 78, 00]
+  Interface gets [b4, 7b, 00]
+  Interface gets [b4, 78, 00]
+  Interface gets [b5, 7b, 00]
+  Interface gets [b5, 78, 00]
+  Interface gets [b6, 7b, 00]
+  Interface gets [b6, 78, 00]
+  Interface gets [b7, 7b, 00]
+  Interface gets [b7, 78, 00]
+  Interface gets [b8, 7b, 00]
+  Interface gets [b8, 78, 00]
+  Interface gets [b9, 7b, 00]
+  Interface gets [b9, 78, 00]
+  Interface gets [ba, 7b, 00]
+  Interface gets [ba, 78, 00]
+  Interface gets [bb, 7b, 00]
+  Interface gets [bb, 78, 00]
+  Interface gets [bc, 7b, 00]
+  Interface gets [bc, 78, 00]
+  Interface gets [bd, 7b, 00]
+  Interface gets [bd, 78, 00]
+  Interface gets [be, 7b, 00]
+  Interface gets [be, 78, 00]
+  Interface gets [bf, 7b, 00]
+  Interface gets [bf, 78, 00]
+< Interface [80, 48, 00]
+  engine: channel 1: NoteOff { note: 72 }
+< Interface [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+< Interface [80, 48, 00]
+  engine: channel 1: NoteOff { note: 72 }
+< Interface [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+the app is gone
+  close input Interface
+  close output Interface

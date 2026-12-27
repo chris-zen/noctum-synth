@@ -126,16 +126,20 @@ pub fn midi_panel(
                                         {
                                             let enabled = !unavailable;
                                             ui.add_enabled_ui(enabled, |ui| {
-                                                let forward =
-                                                    ui.toggle_value(&mut entry.forward, "Forward");
                                                 if own_input.port() == Some(port.as_str()) {
-                                                    forward.on_hover_text(
-                                                        "This is the synth's own input: nothing is sent back to it",
+                                                    ui.add_enabled(
+                                                        false,
+                                                        egui::Button::selectable(false, "Forward"),
+                                                    )
+                                                    .on_disabled_hover_text(
+                                                        "This is the synth's own input, and nothing is sent back to it. \
+                                                         To pass it on, choose another Own Input, or None",
                                                     );
                                                 } else {
-                                                    forward.on_hover_text(
-                                                        "Passes what this input plays on to the MIDI output, on its channel",
-                                                    );
+                                                    ui.toggle_value(&mut entry.forward, "Forward")
+                                                        .on_hover_text(
+                                                            "Passes what this input plays on to the MIDI output, on its channel",
+                                                        );
                                                 }
                                                 ui.toggle_value(&mut entry.patches, "Patches").on_hover_text(
                                                     "Loads programs from this input: Bank Select and Program Change on its channel, and SysEx",

@@ -440,6 +440,110 @@ fn what_the_inputs_hold_on_the_output_is_ended_there() {
     compare("held.txt", &app.close());
 }
 
+/// The input and the output have one name, but nothing comes back from the synth.
+#[test]
+fn a_keyboard_on_the_interface_of_the_synth_leaves_nothing_on() {
+    let ports = OfflinePorts::install();
+    ports.plug("Interface");
+    let mut app = Noctum::open(
+        ports,
+        folder_with(
+            r#""inputs": [{ "port": "Interface", "forward": true }],
+               "output_port": "Interface""#,
+            None,
+        ),
+    );
+    app.click_first("Settings");
+    app.write_down("Settings are open");
+    let key = [[0x90, 60, 100], [0x80, 60, 0]];
+    for message in key.iter().chain(&key) {
+        app.receive("Interface", 0, message);
+    }
+    let hold = [[0x90, 72, 90], [0xb0, 64, 127]];
+    let let_go = [[0x80, 72, 0], [0xb0, 64, 0]];
+    for (what, list, text) in [
+        ("it is not passed on", "Input Devices", "Forward"),
+        ("it is passed on", "Input Devices", "Forward"),
+    ] {
+        for message in &hold {
+            app.receive("Interface", 0, message);
+        }
+        app.click_in(list, text);
+        app.write_down(what);
+        for message in &let_go {
+            app.receive("Interface", 0, message);
+        }
+    }
+    for message in &hold {
+        app.receive("Interface", 0, message);
+    }
+    app.click_first("Stop All");
+    app.write_down("Stop All");
+    for message in &let_go {
+        app.receive("Interface", 0, message);
+    }
+    // It really was sent back, as by a cable: that must not go round for ever.
+    for message in &let_go {
+        app.receive("Interface", 0, message);
+    }
+    compare("one-interface.txt", &app.close());
+}
+
+#[test]
+fn the_own_input_has_no_forward_until_it_is_none() {
+    let ports = OfflinePorts::install();
+    ports.plug("Interface");
+    let midi = r#""inputs": [{ "port": "Interface" }], "output_port": "Interface""#;
+    let mut app = Noctum::open(ports, folder_with(midi, None));
+    app.click_first("Settings");
+    app.click_in("Input Devices", "Forward");
+    assert!(!app.app.host.desktop.midi.inputs[0].forward);
+
+    app.click_in("Own Input", "Interface");
+    app.click_last("None");
+    app.click_in("Input Devices", "Forward");
+    app.ports.take_events();
+    let note = [0x90, 60, 90];
+    app.ports.play("Interface", 0, &note);
+    let forwarded = PortEvent::Sent("Interface".into(), note.into());
+    assert_eq!(app.ports.take_events(), [forwarded]);
+    app.close();
+}
+
+#[test]
+fn all_notes_off_from_an_input_goes_where_its_notes_go() {
+    let ports = OfflinePorts::install();
+    for port in ["Keys", "Pads", "Rev2"] {
+        ports.plug(port);
+    }
+    let mut app = Noctum::open(
+        ports,
+        folder_with(
+            r#""inputs": [
+                 { "port": "Keys", "forward": true }, { "port": "Pads" }, { "port": "Rev2" }
+               ],
+               "output_port": "Rev2", "output_channel": 4"#,
+            None,
+        ),
+    );
+    app.write_down("the start");
+    for (port, sent) in [("Pads", 0), ("Rev2", 0), ("Keys", 1)] {
+        for controller in [120, 123] {
+            app.ports.play("Keys", 0, &[0x90, 60, 90]);
+            app.write_down("a note");
+            app.ports.play(port, 0, &[0xb0, controller, 0]);
+            let engine = app.engine.take_commands();
+            assert!(
+                engine.iter().any(|command| command.contains("AllNotesOff")),
+                "{port}: {engine:?}"
+            );
+            let forwarded = PortEvent::Sent("Rev2".into(), vec![0xb4, controller, 0]);
+            assert_eq!(app.ports.take_events(), vec![forwarded; sent], "{port}");
+        }
+    }
+    app.close();
+}
+
 #[test]
 fn the_app_sends_the_clock_as_master() {
     let ports = OfflinePorts::install();

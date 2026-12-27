@@ -175,18 +175,26 @@ impl InputContext {
     /// then locks it knows that nothing goes out by the old one after that.
     fn pass_on(&self, receiver: &impl InputReceiver, message: &[u8]) -> Option<Heard> {
         let mut output = receiver.output().lock();
-        if output.is_echo(&self.port, message) {
+        let sender = self.flags.sender_of(message);
+        let echo = output.is_echo(&self.port, message);
+        // A keyboard on the same interface as the synth sends the same note off for a
+        // key again and again. To take one for an echo leaves the note on, and to hear
+        // an echo of it ends nothing.
+        if echo && (sender == Sender::OwnSynth || !held::ends(message)) {
             return None;
         }
         let route = route(
             message,
-            self.flags.sender_of(message),
+            sender,
             self.flags.switches(),
             receiver.listening(),
             output.channel(),
             self.clock_mode.get(),
         );
-        if let Some(sent) = route.sent {
+        // An echo that is passed on comes back for ever.
+        if let Some(sent) = route.sent
+            && (!echo || output.ends_for(self.player, message, sent))
+        {
             output.forward(self.player, message, sent);
         }
         route.heard
@@ -746,11 +754,19 @@ impl<X> MidiOutputState<X> {
         match sent {
             Sent::AsItIs => self.send_for(player, message),
             Sent::OnChannel(channel) => {
-                let mut moved = [0; 3];
-                let length = message.len().min(moved.len());
-                moved[..length].copy_from_slice(&message[..length]);
-                moved[0] = moved[0] & 0xf0 | channel;
+                let (moved, length) = on_channel(message, channel);
                 self.send_for(player, &moved[..length]);
+            }
+        }
+    }
+
+    /// Whether `message`, passed on as `sent` says, ends what `player` holds.
+    fn ends_for(&self, player: Player, message: &[u8], sent: Sent) -> bool {
+        match sent {
+            Sent::AsItIs => self.players.ends_for(player, message),
+            Sent::OnChannel(channel) => {
+                let (moved, length) = on_channel(message, channel);
+                self.players.ends_for(player, &moved[..length])
             }
         }
     }
@@ -1029,6 +1045,15 @@ fn spawn_master_clock_worker<X: Send + 'static>(state: &Arc<Mutex<MidiOutputStat
                 thread::sleep(sleep_for.max(Duration::from_micros(100)));
             }
         });
+}
+
+/// A channel message on another channel, and its length.
+fn on_channel(message: &[u8], channel: u8) -> ([u8; 3], usize) {
+    let mut moved = [0; 3];
+    let length = message.len().min(moved.len());
+    moved[..length].copy_from_slice(&message[..length]);
+    moved[0] = moved[0] & 0xf0 | channel;
+    (moved, length)
 }
 
 fn midi_port_names_match(left: &str, right: &str) -> bool {

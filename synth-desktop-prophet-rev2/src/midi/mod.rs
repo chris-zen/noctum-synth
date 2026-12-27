@@ -943,7 +943,8 @@ fn handle_midi_control(
                 }),
                 // The other layer plays on.
                 120 | 123 if layer.is_some() => play(ControlMessage::AllNotesOff),
-                120 | 123 => control.all_notes_off(),
+                // The output gets it only as Forward says.
+                120 | 123 => control.end_engine_notes(),
                 _ if decoder.control_change(channel.index(), controller, value, |update| {
                     let update = match layer {
                         Some(layer) => update.for_layer(layer),

@@ -665,10 +665,15 @@ impl SynthEngineControl {
         self.all_notes_off();
     }
 
-    /// Ends every note, here and on the MIDI output.
-    pub fn all_notes_off(&self) {
+    /// Ends every note of the engine, but none on the MIDI output.
+    pub fn end_engine_notes(&self) {
         *self.held_notes.lock() = [false; 128];
         self.send(ControlMessage::AllNotesOff);
+    }
+
+    /// Ends every note, here and on the MIDI output.
+    pub fn all_notes_off(&self) {
+        self.end_engine_notes();
         // Not every device honours "all notes off".
         self.midi_output.release_notes();
         for channel in 0..16 {

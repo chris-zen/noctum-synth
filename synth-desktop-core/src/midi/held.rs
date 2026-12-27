@@ -84,6 +84,15 @@ impl Players {
         }
     }
 
+    /// Whether `message` ends something that `player` holds.
+    pub fn ends_for(&self, player: Player, message: &[u8]) -> bool {
+        self.0.get(player.0).is_some_and(|state| {
+            let mut after = state.held;
+            after.follow(message);
+            ends(message) && after != state.held
+        })
+    }
+
     pub fn holds_note(&self, player: Player, channel: u8, note: u8) -> bool {
         let state = self.0.get(player.0);
         state.is_some_and(|state| state.held.has_note(channel, note))
@@ -156,7 +165,7 @@ impl Players {
 }
 
 /// Notes and controls that are not at rest.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Held {
     /// For each channel a bit for each note.
     notes: [u128; 16],
@@ -181,6 +190,8 @@ impl Held {
             }
             [status @ 0xb0..=0xbf, 1, value] => set(&mut self.modulation, status, value != 0),
             [status @ 0xb0..=0xbf, 64, value] => set(&mut self.pedal, status, value != 0),
+            // All sound or all notes off.
+            [status @ 0xb0..=0xbf, 120 | 123, _] => self.notes[usize::from(status & 0x0f)] = 0,
             [status @ 0xe0..=0xef, low, high] => {
                 set(&mut self.bend, status, [low, high] != CENTRE);
             }
@@ -247,6 +258,19 @@ impl Held {
     }
 }
 
+/// Whether `message` does nothing but end a note or bring something to rest.
+pub(super) fn ends(message: &[u8]) -> bool {
+    ended_note(message).is_some()
+        || matches!(
+            *message,
+            [0xb0..=0xbf, 1 | 64, 0]
+                | [0xe0..=0xef, 0, 64]
+                | [0xa0..=0xaf, _, 0]
+                | [0xd0..=0xdf, 0]
+                | [0xfc]
+        )
+}
+
 /// The channel and the note that `message` ends.
 fn ended_note(message: &[u8]) -> Option<(u8, u8)> {
     match *message {
@@ -274,6 +298,28 @@ mod tests {
     const PADS: Player = Player(2);
 
     #[test]
+    fn a_message_ends_only_what_its_player_holds() {
+        let mut players = Players::default();
+        for (start, end) in [
+            (&[0x90, 60, 100][..], &[0x80, 60, 0][..]),
+            (&[0x90, 60, 100], &[0x90, 60, 0]),
+            (&[0xb0, 64, 127], &[0xb0, 64, 0]),
+            (&[0xb0, 1, 9], &[0xb0, 1, 0]),
+            (&[0xe0, 1, 64], &[0xe0, 0, 64]),
+            (&[0xd0, 5], &[0xd0, 0]),
+            (&[0xfa], &[0xfc]),
+        ] {
+            assert!(!ends(start) && ends(end), "{end:x?}");
+            players.follow(KEYS, start);
+            assert!(!players.ends_for(KEYS, start));
+            assert!(players.ends_for(KEYS, end), "{end:x?}");
+            assert!(!players.ends_for(PADS, end));
+            players.follow(KEYS, end);
+            assert!(!players.ends_for(KEYS, end), "{end:x?}");
+        }
+    }
+
+    #[test]
     fn what_was_ended_is_not_held() {
         let mut players = Players::default();
         for message in [
@@ -281,6 +327,8 @@ mod tests {
             &[0x90, 64, 100],
             &[0x90, 60, 0],
             &[0x80, 64, 9],
+            &[0x90, 65, 100],
+            &[0xb0, 123, 0],
             &[0xb0, 64, 127],
             &[0xb0, 64, 0],
             &[0xb0, 1, 9],
