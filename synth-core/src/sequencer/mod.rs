@@ -20,13 +20,15 @@
 pub mod bank;
 #[cfg(feature = "serde")]
 mod file;
+pub mod name;
 pub mod pattern;
 pub mod player;
 pub mod recorder;
 pub mod scale;
 pub mod timing;
 
-pub use bank::{BankEdit, MAX_PATTERNS, PatternBank};
+pub use bank::{BankEdit, MAX_PATTERNS, PatternBank, place_after_move};
+pub use name::{NamePart, PatternName};
 pub use pattern::{
     Direction, KeySettings, MAX_LOOP_LENGTH, MAX_PITCH_OFFSET, MAX_ROWS, MAX_STEPS, NoteStep,
     ParamSettings, ParamStep, ParamTarget, Pattern, PatternEdit, PatternLoop, PatternRow, Percent,

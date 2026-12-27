@@ -19,6 +19,7 @@ use crate::sequencer::{
     RowSettings, RowSteps, RunMode, Scale, ScaleKind, ScaleSettings, StepLength, StepOffset, Swing,
     Transpose,
     bank::{MAX_PATTERNS, PatternList},
+    name::PatternName,
     pattern::MAX_LOOP_LENGTH,
 };
 
@@ -54,6 +55,8 @@ impl Serialize for Pattern {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         #[derive(Serialize)]
         struct Fields<'a> {
+            #[serde(skip_serializing_if = "str::is_empty")]
+            name: &'a str,
             #[serde(rename = "loop")]
             repeat: PatternLoop,
             #[serde(skip_serializing_if = "is_default")]
@@ -65,6 +68,7 @@ impl Serialize for Pattern {
             rows: &'a [PatternRow],
         }
         Fields {
+            name: self.name.as_str(),
             repeat: self.repeat,
             keys: self.keys,
             scale: self.scale,
@@ -80,6 +84,7 @@ impl<'de> Deserialize<'de> for Pattern {
         #[derive(Default, Deserialize)]
         #[serde(default, deny_unknown_fields)]
         struct Fields {
+            name: PatternName,
             #[serde(rename = "loop")]
             repeat: PatternLoop,
             keys: KeySettings,
@@ -88,6 +93,7 @@ impl<'de> Deserialize<'de> for Pattern {
             rows: List<heapless::Vec<PatternRow, MAX_ROWS>>,
         }
         let Fields {
+            name,
             repeat,
             keys,
             scale,
@@ -100,9 +106,30 @@ impl<'de> Deserialize<'de> for Pattern {
             keys,
             scale,
             record,
+            name,
         };
         pattern.validate();
         Ok(pattern)
+    }
+}
+
+/// Cut if it is too long, as that changes nothing that plays.
+impl<'de> Deserialize<'de> for PatternName {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct NameVisitor;
+
+        impl Visitor<'_> for NameVisitor {
+            type Value = PatternName;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a name")
+            }
+
+            fn visit_str<E: Error>(self, name: &str) -> Result<PatternName, E> {
+                Ok(PatternName::new(name))
+            }
+        }
+        deserializer.deserialize_str(NameVisitor)
     }
 }
 
@@ -720,6 +747,7 @@ mod tests {
                 fit: true,
             },
             record: RecordMode::Mono,
+            name: PatternName::new("Bass \"1\""),
             ..Pattern::default()
         };
         second.apply(PatternEdit::InsertRow {
@@ -740,6 +768,15 @@ mod tests {
         let scale = r#""scale":{"root":2,"type":"harmonic_minor","fit":true}"#;
         assert!(json.contains(scale), "{json}");
         assert!(json.contains(r#""record":"mono""#), "{json}");
+    }
+
+    #[test]
+    fn only_a_named_pattern_has_a_name_in_a_file() {
+        let json = serde_json::to_string(&Pattern::default()).unwrap();
+        assert!(!json.contains("name"), "{json}");
+        let named: Pattern = serde_json::from_str(r#"{"name":"Bass"}"#).unwrap();
+        assert_eq!(named.name, PatternName::new("Bass"));
+        assert_eq!(named.is_empty(), named.name.is_empty());
     }
 
     #[test]

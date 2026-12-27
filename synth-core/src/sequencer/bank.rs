@@ -2,7 +2,7 @@
 
 use core::{mem::MaybeUninit, ptr::addr_of_mut};
 
-use crate::sequencer::{Pattern, PatternEdit};
+use crate::sequencer::{Pattern, PatternEdit, pattern::move_item};
 
 /// Patterns a bank can have. Without the `large-patterns` feature it has room
 /// for what a layer of a Prophet Rev2 program holds: a gated and a polyphonic
@@ -148,12 +148,7 @@ impl PatternBank {
                 if pattern.max(to) > last {
                     return false;
                 }
-                let (from, place) = (usize::from(pattern), usize::from(to));
-                if from < place {
-                    self.list[from..=place].rotate_left(1);
-                } else {
-                    self.list[place..=from].rotate_right(1);
-                }
+                move_item(&mut self.list, pattern.into(), to.into());
                 self.selected = place_after_move(self.selected, pattern, to);
                 true
             }
@@ -270,8 +265,8 @@ pub enum BankEdit {
     },
 }
 
-/// Where the pattern at `place` is after the one at `from` moved to `to`.
-pub(super) fn place_after_move(place: u8, from: u8, to: u8) -> u8 {
+/// Where the item at `place` is after the one at `from` moved to `to`.
+pub fn place_after_move(place: u8, from: u8, to: u8) -> u8 {
     if place == from {
         to
     } else if from < place && place <= to {

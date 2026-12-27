@@ -8,6 +8,7 @@ use crate::sequencer::{
     pattern::{
         Direction, KeySettings, MAX_ROWS, NoteStep, ParamStep, ParamTarget, Pattern, PatternEdit,
         PatternRow, RowKind, RowSteps, RunMode, ScaleSettings, StepLength, StepOffset, Transpose,
+        move_item,
     },
     recorder::{KeyPlace, StepPlace, first_row},
     scale::MIDDLE_C,
@@ -582,6 +583,12 @@ impl PatternPlayer {
                     state.set_value(&value, step);
                 }
             }
+            PatternEdit::FillParamRow { row, value } => {
+                let state = &mut self.rows[usize::from(row)];
+                if let Some(step) = state.holds.filter(|_| value.on) {
+                    state.set_value(&value, step);
+                }
+            }
             PatternEdit::SetRow { row, .. } => {
                 let index = usize::from(row);
                 let state = &mut self.rows[index];
@@ -636,6 +643,12 @@ impl PatternPlayer {
                 self.values[index..=pattern.rows.len()].rotate_left(1);
                 self.values_changed = true;
             }
+            // Each row takes its lane and all it is doing with it.
+            PatternEdit::MoveRow { row, to } => {
+                move_item(&mut self.rows, row.into(), to.into());
+                move_item(&mut self.values, row.into(), to.into());
+                self.values_changed = true;
+            }
             PatternEdit::SetLoop(_) => {
                 self.repeat = LoopSpan::new(self.repeat.start, pattern, self.run);
                 // A loop that is already over ends at its next multiple.
@@ -657,8 +670,10 @@ impl PatternPlayer {
                     self.begin_again();
                 }
             }
-            // The next note takes them.
-            PatternEdit::SetScale(_) | PatternEdit::SetRecordMode(_) => {}
+            // The next note takes a scale. The others change nothing that plays.
+            PatternEdit::SetScale(_)
+            | PatternEdit::SetRecordMode(_)
+            | PatternEdit::SetNamePart(_) => {}
         }
         self.due = self.next_due();
         ended
@@ -997,7 +1012,7 @@ struct Pitch {
 /// place on the grid, even before the loop ends.
 #[derive(Clone, Copy)]
 struct RowState {
-    /// The row's place in events. It stays when rows before it come and go.
+    /// The row's place in events. It stays when rows come, go and move.
     lane: u8,
     /// The step played last, for the display and to find the next one.
     played: Option<u8>,
@@ -2182,6 +2197,36 @@ mod tests {
         let mut lanes: Vec<_> = player.rows.iter().map(|row| row.lane).collect();
         lanes.sort_unstable();
         assert!(lanes.iter().copied().eq(0..MAX_ROWS as u8));
+    }
+
+    #[test]
+    fn rows_play_the_same_while_they_change_places() {
+        let mut long = row(50, &[1]);
+        long.note_steps_mut()[1].length = StepLength::from_steps(5.0);
+        long.settings.step_count = 7;
+        let mut values = param_row(&[(0, 50.0), (3, -20.0)]);
+        values.settings.step_count = 5;
+        let rows = [row(40, &[0, 2, 3]), long, values];
+        let mut still = player(&rows);
+        let mut moved = player(&rows);
+        let mut order = [0, 1, 2];
+        let mut start = 0;
+        for (from, to) in [(0, 2), (1, 0), (2, 1), (2, 0), (0, 1)] {
+            let (row, place) = (from as u8, to as u8);
+            assert_eq!(moved.edit(PatternEdit::MoveRow { row, to: place }), 0);
+            move_item(&mut order, from, to);
+            let frames = 3 * STEP + STEP / 3;
+            assert_eq!(
+                play(&mut moved, frames),
+                play(&mut still, frames),
+                "after {start} frames"
+            );
+            start += frames;
+            for (place, row) in order.into_iter().enumerate() {
+                assert_eq!(moved.values()[place], still.values()[row]);
+                assert_eq!(moved.position().steps[place], still.position().steps[row]);
+            }
+        }
     }
 
     #[test]

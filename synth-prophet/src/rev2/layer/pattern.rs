@@ -370,7 +370,14 @@ mod tests {
         let expected = 0.5 * 0.5 * MATRIX_OSC_FREQ_SEMITONES_AT_FULL;
         let moved = moved_pitch(&mut layer);
         assert!((moved - expected).abs() < 1.0e-5, "{moved}");
-        edit(&mut layer, PatternEdit::RemoveRow { row: 0 });
+        // As the third parameter row it is Seq 3, which no slot has.
+        edit(&mut layer, insert_param(ModDestination::Off, 10.0));
+        edit(&mut layer, insert_param(ModDestination::Off, 10.0));
+        assert_eq!(moved_pitch(&mut layer), 0.0);
+        edit(&mut layer, PatternEdit::MoveRow { row: 2, to: 1 });
+        let moved = moved_pitch(&mut layer);
+        assert!((moved - expected).abs() < 1.0e-5, "{moved}");
+        edit(&mut layer, PatternEdit::RemoveRow { row: 1 });
         assert_eq!(moved_pitch(&mut layer), 0.0);
     }
 

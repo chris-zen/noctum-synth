@@ -5,6 +5,8 @@ use core::ptr::addr_of_mut;
 use crate::{
     control::ModDestinationIndex,
     sequencer::{
+        bank::place_after_move,
+        name::{NamePart, PatternName},
         recorder::RecordMode,
         scale::{MIDDLE_C, Scale},
         timing::{Rate, Swing},
@@ -40,6 +42,7 @@ pub struct Pattern {
     pub scale: ScaleSettings,
     /// Where recorded notes go.
     pub record: RecordMode,
+    pub name: PatternName,
 }
 
 impl Pattern {
@@ -50,13 +53,14 @@ impl Pattern {
     /// `this` must be valid for writes. What was there is not dropped.
     pub(super) unsafe fn init_at(this: *mut Self) {
         // SAFETY: the pointers are to the fields of a place that the caller
-        // made sure can be written. All five are.
+        // made sure can be written. All six are.
         unsafe {
             addr_of_mut!((*this).rows).write(heapless::Vec::new());
             addr_of_mut!((*this).repeat).write(PatternLoop::default());
             addr_of_mut!((*this).keys).write(KeySettings::default());
             addr_of_mut!((*this).scale).write(ScaleSettings::default());
             addr_of_mut!((*this).record).write(RecordMode::default());
+            addr_of_mut!((*this).name).write(PatternName::NONE);
         }
     }
 
@@ -67,6 +71,7 @@ impl Pattern {
         self.keys = KeySettings::default();
         self.scale = ScaleSettings::default();
         self.record = RecordMode::default();
+        self.name = PatternName::NONE;
     }
 
     /// Whether nothing was changed in it, so that a file can leave it out.
@@ -76,6 +81,7 @@ impl Pattern {
             && self.keys == KeySettings::default()
             && self.scale == ScaleSettings::default()
             && self.record == RecordMode::default()
+            && self.name.is_empty()
     }
 
     /// Applies an edit, with its values brought into range. Returns whether
@@ -98,6 +104,14 @@ impl Pattern {
                     return false;
                 };
                 *step = value.bounded();
+            }
+            PatternEdit::FillParamRow { row, value } => {
+                let row = self.rows.get_mut(usize::from(row));
+                let steps = row.map(PatternRow::param_steps_mut).unwrap_or_default();
+                if steps.is_empty() {
+                    return false;
+                }
+                steps.fill(value.bounded());
             }
             PatternEdit::SetRow { row, settings } => {
                 let is_second_gate = settings.kind == RowKind::Gate
@@ -130,10 +144,20 @@ impl Pattern {
                 let others = self.rows.iter_mut().map(|row| &mut row.settings);
                 follow_rows(others, |target| target.after_removal(index));
             }
+            PatternEdit::MoveRow { row, to } => {
+                let (from, place) = (usize::from(row), usize::from(to));
+                if from.max(place) >= self.rows.len() {
+                    return false;
+                }
+                move_item(&mut self.rows, from, place);
+                let rows = self.rows.iter_mut().map(|row| &mut row.settings);
+                follow_rows(rows, |target| target.after_move(row, to));
+            }
             PatternEdit::SetLoop(repeat) => self.repeat = repeat.bounded(),
             PatternEdit::SetKeys(keys) => self.keys = keys,
             PatternEdit::SetScale(scale) => self.scale = scale.bounded(),
             PatternEdit::SetRecordMode(record) => self.record = record,
+            PatternEdit::SetNamePart(part) => return self.name.set_part(part),
         }
         true
     }
@@ -181,6 +205,11 @@ impl Pattern {
         if self.record != target.record {
             f(PatternEdit::SetRecordMode(target.record));
         }
+        for (old, new) in self.name.parts().zip(target.name.parts()) {
+            if old != new {
+                f(PatternEdit::SetNamePart(new));
+            }
+        }
         // The rows that differ lie between those that both patterns start and
         // end with.
         let shorter = self.rows.len().min(target.rows.len());
@@ -198,6 +227,20 @@ impl Pattern {
         // What the edits so far make of the rows' settings.
         let mut settings: heapless::Vec<_, MAX_ROWS> =
             self.rows.iter().map(|row| row.settings).collect();
+        // A row that moved would otherwise take an edit for every step.
+        let moved = moved_row(old, new);
+        if let Some((from, to)) = moved {
+            let (from, to) = (start + from, start + to);
+            let (row, place) = (from as u8, to as u8);
+            move_item(&mut settings, from, to);
+            follow_rows(settings.iter_mut(), |target| target.after_move(row, place));
+            f(PatternEdit::MoveRow { row, to: place });
+        }
+        let (old, new) = if moved.is_some() {
+            (&[][..], &[][..])
+        } else {
+            (old, new)
+        };
         for row in (start + new.len()..start + old.len()).rev() {
             settings.remove(row);
             follow_rows(settings.iter_mut(), |target| target.after_removal(row));
@@ -245,6 +288,36 @@ impl Pattern {
                 });
             }
         }
+    }
+}
+
+/// Moves an item to another place. Those between make room.
+///
+/// It swaps neighbours, as rotating a slice of rows takes 1.7 KB more code.
+pub(super) fn move_item<T>(items: &mut [T], from: usize, to: usize) {
+    for place in from..to {
+        items.swap(place, place + 1);
+    }
+    for place in (to..from).rev() {
+        items.swap(place, place + 1);
+    }
+}
+
+/// The row of `old` that was moved to make `new`, and where it went, if that is
+/// all that changed.
+fn moved_row(old: &[PatternRow], new: &[PatternRow]) -> Option<(usize, usize)> {
+    let last = old.len().checked_sub(1).filter(|&last| last > 0)?;
+    let alike = |old: &[PatternRow], new: &[PatternRow]| {
+        old.iter().zip(new).all(|(old, new)| old.is_like(new))
+    };
+    if old.len() != new.len() {
+        None
+    } else if old[0].is_like(&new[last]) && alike(&old[1..], new) {
+        Some((0, last))
+    } else if old[last].is_like(&new[0]) && alike(old, &new[1..]) {
+        Some((last, 0))
+    } else {
+        None
     }
 }
 
@@ -621,7 +694,7 @@ pub enum ParamTarget {
     /// A destination from the instrument's own list.
     Destination(ModDestinationIndex),
     /// The glide time of a parameter row, from 0. It follows that row when
-    /// others come and go.
+    /// others come, go and move.
     GlideTime { row: u8 },
 }
 
@@ -641,6 +714,15 @@ impl ParamTarget {
             Self::GlideTime { row } if usize::from(row) > removed => {
                 Self::GlideTime { row: row - 1 }
             }
+            target => target,
+        }
+    }
+
+    fn after_move(self, from: u8, to: u8) -> Self {
+        match self {
+            Self::GlideTime { row } => Self::GlideTime {
+                row: place_after_move(row, from, to),
+            },
             target => target,
         }
     }
@@ -917,6 +999,11 @@ pub enum PatternEdit {
         step: u8,
         value: ParamStep,
     },
+    /// Sets all steps that a parameter row can have.
+    FillParamRow {
+        row: u8,
+        value: ParamStep,
+    },
     /// A row of another kind also gets new steps.
     SetRow {
         row: u8,
@@ -930,10 +1017,16 @@ pub enum PatternEdit {
     RemoveRow {
         row: u8,
     },
+    /// Takes a row to place `to`. It plays on.
+    MoveRow {
+        row: u8,
+        to: u8,
+    },
     SetLoop(PatternLoop),
     SetKeys(KeySettings),
     SetScale(ScaleSettings),
     SetRecordMode(RecordMode),
+    SetNamePart(NamePart),
 }
 
 #[cfg(test)]
@@ -1095,7 +1188,13 @@ mod tests {
             with_params(&[1, 1]),
             with_params(&[3, 2, 1, 0]),
             with_params(&[2]),
+            pattern(&[60, 40, 50]),
+            pattern(&[50, 60, 40]),
             with_gate(&[40, 50], 0),
+            Pattern {
+                name: PatternName::new("Bass"),
+                ..pattern(&[40])
+            },
             with_gate(&[40, 50], 2),
             with_gate(&[], 0),
         ];
@@ -1139,6 +1238,38 @@ mod tests {
     }
 
     #[test]
+    fn a_moved_row_is_one_edit() {
+        let mut before = with_params(&[2, 1]);
+        before.rows.push(pattern(&[50]).rows[0].clone()).unwrap();
+        for (row, to) in (0..4).flat_map(|row| (0..4).map(move |to| (row, to))) {
+            let mut after = before.clone();
+            assert!(after.apply(PatternEdit::MoveRow { row, to }));
+            let mut result = before.clone();
+            let mut edits = 0;
+            before.edits_to(&after, |edit| {
+                assert!(matches!(edit, PatternEdit::MoveRow { .. }));
+                assert!(result.apply(edit));
+                edits += 1;
+            });
+            assert_eq!((result, edits), (after, usize::from(row != to)));
+        }
+        assert!(!before.apply(PatternEdit::MoveRow { row: 0, to: 4 }));
+    }
+
+    #[test]
+    fn all_steps_of_a_parameter_row_are_set_at_once() {
+        let mut pattern = with_params(&[2]);
+        let value = ParamStep {
+            on: true,
+            ..ParamStep::default()
+        };
+        assert!(pattern.apply(PatternEdit::FillParamRow { row: 1, value }));
+        assert_eq!(pattern.rows[1].param_steps(), [value; MAX_STEPS]);
+        assert!(!pattern.apply(PatternEdit::FillParamRow { row: 0, value }));
+        assert!(!pattern.apply(PatternEdit::FillParamRow { row: 2, value }));
+    }
+
+    #[test]
     fn a_glide_target_follows_its_row() {
         let target =
             |pattern: &Pattern, row: usize| pattern.rows[row].settings.param().unwrap().target;
@@ -1150,6 +1281,8 @@ mod tests {
         pattern.apply(PatternEdit::RemoveRow { row: 0 });
         assert_eq!(target(&pattern, 0), ParamTarget::GlideTime { row: 2 });
         assert_eq!(target(&pattern, 2), ParamTarget::Off);
+        pattern.apply(PatternEdit::MoveRow { row: 2, to: 0 });
+        assert_eq!(target(&pattern, 1), ParamTarget::GlideTime { row: 0 });
     }
 
     #[test]

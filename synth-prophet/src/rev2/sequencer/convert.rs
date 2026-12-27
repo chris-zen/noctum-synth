@@ -92,8 +92,8 @@ pub fn rev2_sequence(
 }
 
 /// Puts one of the two sequences into `pattern`, in place of the rows that play.
-/// Muted rows stay, as a Rev2 does not know them, unless the sequence now has
-/// values for their track.
+/// Its name and its muted rows stay, as a Rev2 does not know them. A muted row
+/// goes if the sequence now has values for its track.
 pub fn write_pattern(
     sequence: &LayerSequence,
     kind: SequencerType,
@@ -102,7 +102,9 @@ pub fn write_pattern(
 ) {
     let rows = core::mem::take(&mut pattern.rows);
     let (repeat, record) = (pattern.repeat, pattern.record);
+    let name = pattern.name;
     pattern.clear();
+    pattern.name = name;
     let has_steps = has_steps(sequence, kind);
     if has_steps || rows.iter().any(|row| row.settings.muted) {
         match kind {
@@ -822,6 +824,8 @@ mod tests {
 
     use std::vec::Vec;
 
+    use synth_core::sequencer::PatternName;
+
     use crate::rev2::{GatedTrack, PolyStep};
 
     use super::*;
@@ -1027,11 +1031,14 @@ mod tests {
         let mut both = ties();
         both.gated.tracks[0] = track(ModDestination::Pan, &[GatedStep::Value(3)]);
         let mut bank = bank_of(&both, DIVISION);
+        let name = PatternName::new("Bass");
+        bank.get_mut(0).unwrap().name = name;
         let before = bank.clone();
         both.gated.tracks[0].steps[1] = GatedStep::Value(9);
         let kind = SequencerType::Gated;
         assert_eq!(replace_sequence(&both, kind, DIVISION, &mut bank), Some(0));
         assert_eq!(rev2_sequence(&bank, DIVISION).0.gated, both.gated);
+        assert_eq!(bank.patterns()[0].name, name);
         assert_eq!(bank.patterns()[1], before.patterns()[1]);
         assert_eq!(bank.selected_index(), 1);
 
