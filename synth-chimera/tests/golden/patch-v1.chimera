@@ -1,0 +1,99 @@
+{
+  "schema_version": 1,
+  "exciter": {
+    "engine": "saw",
+    "colour": 0.03125,
+    "shape": 0.046875,
+    "contour": 0.0625,
+    "level": 0.078125
+  },
+  "body": {
+    "engine": "dry",
+    "structure": 0.109375,
+    "brightness": 0.125,
+    "damping": 0.140625,
+    "level": 0.15625
+  },
+  "play": {
+    "glide": 0.171875,
+    "legato": true,
+    "damper": 0.203125
+  },
+  "lfo": {
+    "rate": 0.21875,
+    "wave": "Square",
+    "key_sync": false
+  },
+  "envelope": {
+    "attack": 0.265625,
+    "decay": 0.28125,
+    "sustain": 0.296875,
+    "release": 0.3125
+  },
+  "modulation": [
+    {
+      "source": "envelope",
+      "destination": "body_structure",
+      "amount": -0.609375
+    },
+    {
+      "source": "aftertouch",
+      "destination": "pitch",
+      "amount": 0.65625
+    },
+    {
+      "source": "velocity",
+      "destination": "exciter_contour",
+      "amount": -0.703125
+    },
+    {
+      "source": "lfo",
+      "destination": "body_damping",
+      "amount": 0.75
+    },
+    {
+      "source": "mod_wheel",
+      "destination": "exciter_shape",
+      "amount": -0.796875
+    },
+    {
+      "source": "envelope",
+      "destination": "body_brightness",
+      "amount": 0.84375
+    },
+    {
+      "source": "aftertouch",
+      "destination": "level",
+      "amount": -0.890625
+    },
+    {
+      "source": "velocity",
+      "destination": "body_structure",
+      "amount": 0.9375
+    }
+  ],
+  "arp": {
+    "enabled": true,
+    "mode": "UpDown",
+    "range": 2,
+    "repeats": 3,
+    "relatch": true,
+    "hold": true
+  },
+  "clock": {
+    "bpm": 93.0,
+    "divide": "EighthSwing"
+  },
+  "delay": {
+    "mix": 0.453125,
+    "time": 0.46875,
+    "sync": "eighth_triplet",
+    "feedback": 0.5,
+    "tone": 0.515625
+  },
+  "reverb": {
+    "mix": 0.53125,
+    "decay": 0.546875,
+    "tone": 0.5625
+  }
+}

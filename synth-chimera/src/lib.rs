@@ -32,6 +32,7 @@
 
 mod effects;
 mod engine;
+mod factory;
 mod global_param;
 mod macros;
 mod param;
@@ -39,6 +40,7 @@ mod patch;
 mod voice;
 
 pub use engine::{CONTROL_PERIOD, EngineInitError, MIN_SAMPLE_RATE, SynthEngine, delay_memory_len};
+pub use factory::{FACTORY_PATCHES, FactoryPatch};
 pub use global_param::{GLOBAL_PARAMS, GlobalParam};
 pub use macros::{
     delay_feedback, delay_time_seconds, delay_tone_hz, envelope_seconds, lfo_rate_hz,

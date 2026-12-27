@@ -112,6 +112,11 @@ impl App {
         // Without a config folder the library is beside the app.
         let dir = instrument_dir(INSTRUMENT);
         let mut patches = Patches::open(dir.as_deref().unwrap_or(Path::new("")));
+        if dir.is_some()
+            && let Err(error) = patches.install_factory()
+        {
+            eprintln!("Cannot install the factory patches: {error}");
+        }
         if let Some(name) = &config.loaded_patch {
             patches.reopen(name);
         }

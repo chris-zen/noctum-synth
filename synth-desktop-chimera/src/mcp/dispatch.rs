@@ -128,8 +128,9 @@ fn save(ctx: &mut McpContext<'_>, name: Option<&str>, overwrite: bool) -> Result
     ctx.patches.refresh();
     let loaded = ctx.patches.loaded().cloned();
     let path = match name.map(str::trim).filter(|name| !name.is_empty()) {
-        // The loaded patch's bare name means it, wherever it is.
-        Some(name) => match loaded.filter(|path| path.name() == name) {
+        // The loaded patch's bare name means it, wherever it is; a factory
+        // one cannot be written, so there the name makes a patch of the user's.
+        Some(name) => match loaded.filter(|path| path.name() == name && !path.is_factory()) {
             Some(path) => path,
             None => LibraryPath::parse(name).map_err(|error| error.to_string())?,
         },
@@ -309,5 +310,21 @@ mod tests {
         assert_eq!(app.patch.body.damping, 0.9);
         assert_eq!(reply["name"], "Bass/Thud");
         assert_eq!(reply["modified"], false);
+    }
+
+    #[test]
+    fn a_factory_patch_is_saved_as_one_of_the_users() {
+        let mut app = App::new();
+        app.patches.install_factory().unwrap();
+        let factory = LibraryPath::parse("Factory/Bass/Round Bass").unwrap();
+        app.patches.load(&factory).unwrap();
+
+        assert!(app.save("Factory/Bass/Round Bass", true).is_err());
+        app.save("Round Bass", false).unwrap();
+
+        assert_eq!(
+            app.patches.loaded(),
+            Some(&LibraryPath::parse("Round Bass").unwrap())
+        );
     }
 }

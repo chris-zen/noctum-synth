@@ -22,6 +22,7 @@ the macros, the pitch and the level. An
 | [`engine.rs`](src/engine.rs) | `SynthEngine`: `ControlMessage`s and notes in, audio out, around the shared `NotePlayer` (the last key plays; it strikes, or with Legato moves the pitch) |
 | [`param.rs`](src/param.rs), [`global_param.rs`](src/global_param.rs) | `ParamId` and `PARAMS`, the parameters of a patch; `GlobalParam` and `GLOBAL_PARAMS`, those of the instrument |
 | [`patch.rs`](src/patch.rs) | `Patch`, and `PatchFile`, its versioned file form (feature `serde`) |
+| [`factory.rs`](src/factory.rs) | `FACTORY_PATCHES`, the [sounds that come with it](#factory-patches) |
 | [`macros.rs`](src/macros.rs) | What the 0 to 1 of a knob means in hertz and seconds, and its smoothing |
 | [`voice/`](src/voice) | The scalar voice: exciter and body sections, engine changes, modulation, silence detection |
 | [`effects.rs`](src/effects.rs) | The delay and the reverb after the voice, their memory and their tails |
@@ -375,6 +376,50 @@ an engine or a macro law:
 cargo run --release -p synth-tools --bin chimera_loudness -- --max-spread 25
 ```
 
+## Factory patches
+
+`FACTORY_PATCHES` are 22 patches in the folders Bass, Lead, Wind, Keys, Pluck,
+Mallet, Pad and Arp, with every exciter and every body in at least one. They are
+constants of the crate, so a host needs neither files nor `serde` to have them;
+the desktop app writes them into its library's read-only `Factory` folder.
+
+`tests/factory.rs` checks that each one stays finite and under 0.9 of full
+scale (held keys too, for 10 s at the keys where pads build up), falls silent
+after its keys, that no controller detunes it, that a bass is heard at the
+pitch of its key, and that they are within 7 dB of each other
+(5.7 dB now: loudest 100 ms, K-weighted, mean of notes 36, 48 and 60, velocity
+0.8). After a change of an engine, a macro law or a patch, run it with
+`--nocapture` for the levels, and listen:
+
+```bash
+cargo run --release -p synth-tools --bin chimera_render -- --factory
+```
+
+## Frozen format
+
+The parameter list and the patch format of version 1 are frozen as of
+2026-12-26. A patch file, a controller map and a host may rely on:
+
+- the number, key, name, range and default of every parameter, and the number
+  of every global one;
+- the place and the name of every choice, both as a parameter value and as a
+  file holds it;
+- the fields of a patch file, and `schema_version` 1.
+
+What may still change without a new version: a new parameter at the end of
+`ParamId`, whose default leaves every older patch sounding as before, and a new
+choice at the end of its list. A file from before has neither and gets the
+defaults. A file from after loads in an older build as long as it holds no
+choice that the build does not know: unknown fields are passed over, an unknown
+choice fails the load. Anything else, such as another meaning, range or default
+of a parameter, takes a new `schema_version` and code that reads version 1.
+
+`tests/freeze.rs` holds the list
+([`params-v1.txt`](tests/golden/params-v1.txt)) and a patch with no value at its
+default ([`patch-v1.chimera`](tests/golden/patch-v1.chimera)). Add to them; do
+not change what is there. The sound is not frozen: what a macro means in hertz
+and seconds, and the engines, may still be refined.
+
 ## Engine changes
 
 A voice has two slots for bodies, each with its own delay memory. When the
@@ -400,8 +445,10 @@ the modulation reaches no setting of the arpeggiator or the effects.
 
 ## Tests
 
+Run them in release mode: they render a lot of audio.
+
 ```bash
 RUST_MIN_STACK=16777216 cargo test --release -p synth-chimera
-RUST_MIN_STACK=16777216 cargo test --release -p synth-chimera --no-default-features --features wide-1,voice-block-1,fast-math,filter-ota-lite,serde
+make test-chimera-matrix   # every build shape, the Daisy's included; also in CI
 cargo build -p synth-chimera --no-default-features --features wide-1,voice-block-1,fast-math,filter-ota-lite --target thumbv7em-none-eabihf
 ```

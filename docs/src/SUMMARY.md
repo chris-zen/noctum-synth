@@ -25,11 +25,13 @@
   - [Host: Getting Started](instruments/prophet-rev2/host-getting-started.md)
   - [Host: Control and Rendering](instruments/prophet-rev2/host-control-and-rendering.md)
   - [Engine Architecture](instruments/prophet-rev2/engine-architecture.md)
+- [Chimera](instruments/chimera/overview.md)
 
 # Apps
 
 - [Desktop Application](apps/desktop.md)
 - [AI Sound Design (MCP)](apps/mcp.md)
+- [Chimera App](apps/chimera.md)
 
 # Platforms
 

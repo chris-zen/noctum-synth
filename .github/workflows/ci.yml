@@ -75,6 +75,12 @@ jobs:
           RUST_MIN_STACK: "16777216"
         run: make -C synth-prophet test-matrix
 
+      - name: synth-chimera feature matrix
+        if: ${{ !cancelled() }}
+        env:
+          RUST_MIN_STACK: "16777216"
+        run: make -C synth-chimera test-matrix
+
   deny:
     runs-on: ubuntu-24.04
     steps:

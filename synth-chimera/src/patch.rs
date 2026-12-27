@@ -19,7 +19,7 @@ pub const MOD_SLOTS: usize = 8;
 pub const PATCH_SCHEMA_VERSION: u8 = 1;
 
 /// A sound as the engine plays it.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Patch {
     pub exciter: ExciterPatch,
     pub body: BodyPatch,
@@ -33,7 +33,27 @@ pub struct Patch {
     pub reverb: ReverbPatch,
 }
 
+impl Default for Patch {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 impl Patch {
+    /// The sound of a new patch.
+    pub const DEFAULT: Self = Self {
+        exciter: ExciterPatch::DEFAULT,
+        body: BodyPatch::DEFAULT,
+        play: PlayPatch::DEFAULT,
+        lfo: LfoPatch::DEFAULT,
+        envelope: ModEnvelopePatch::DEFAULT,
+        modulation: [ModSlot::DEFAULT; MOD_SLOTS],
+        arp: ArpPatch::DEFAULT,
+        clock: ClockPatch::DEFAULT,
+        delay: DelayPatch::DEFAULT,
+        reverb: ReverbPatch::DEFAULT,
+    };
+
     /// Value of a parameter, in the unit of its [`ParamId::spec`].
     pub fn param(&self, id: ParamId) -> f32 {
         let Self {
@@ -192,15 +212,19 @@ pub struct ExciterPatch {
     pub level: f32,
 }
 
+impl ExciterPatch {
+    pub const DEFAULT: Self = Self {
+        engine: ExciterEngine::Noise,
+        colour: 0.7,
+        shape: 1.0,
+        contour: 0.1,
+        level: 1.0,
+    };
+}
+
 impl Default for ExciterPatch {
     fn default() -> Self {
-        Self {
-            engine: ExciterEngine::Noise,
-            colour: 0.7,
-            shape: 1.0,
-            contour: 0.1,
-            level: 1.0,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -214,15 +238,19 @@ pub struct BodyPatch {
     pub level: f32,
 }
 
+impl BodyPatch {
+    pub const DEFAULT: Self = Self {
+        engine: BodyEngine::String,
+        structure: 0.0,
+        brightness: 0.6,
+        damping: 0.35,
+        level: 1.0,
+    };
+}
+
 impl Default for BodyPatch {
     fn default() -> Self {
-        Self {
-            engine: BodyEngine::String,
-            structure: 0.0,
-            brightness: 0.6,
-            damping: 0.35,
-            level: 1.0,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -235,15 +263,19 @@ pub struct PlayPatch {
     pub damper: f32,
 }
 
-impl Default for PlayPatch {
+impl PlayPatch {
     /// As the instrument played before it had these: a released note ends in
     /// 0.4 seconds.
+    pub const DEFAULT: Self = Self {
+        glide: 0.0,
+        legato: false,
+        damper: 0.62,
+    };
+}
+
+impl Default for PlayPatch {
     fn default() -> Self {
-        Self {
-            glide: 0.0,
-            legato: false,
-            damper: 0.62,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -258,13 +290,17 @@ pub struct LfoPatch {
     pub key_sync: bool,
 }
 
+impl LfoPatch {
+    pub const DEFAULT: Self = Self {
+        rate: 0.7,
+        wave: LfoWaveform::Triangle,
+        key_sync: true,
+    };
+}
+
 impl Default for LfoPatch {
     fn default() -> Self {
-        Self {
-            rate: 0.7,
-            wave: LfoWaveform::Triangle,
-            key_sync: true,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -279,14 +315,18 @@ pub struct ModEnvelopePatch {
     pub release: f32,
 }
 
+impl ModEnvelopePatch {
+    pub const DEFAULT: Self = Self {
+        attack: 0.0,
+        decay: 0.6,
+        sustain: 0.0,
+        release: 0.5,
+    };
+}
+
 impl Default for ModEnvelopePatch {
     fn default() -> Self {
-        Self {
-            attack: 0.0,
-            decay: 0.6,
-            sustain: 0.0,
-            release: 0.5,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -304,13 +344,17 @@ pub struct ModSlot {
     pub amount: f32,
 }
 
+impl ModSlot {
+    pub const DEFAULT: Self = Self {
+        source: ModSource::Off,
+        destination: ModDestination::ExciterColour,
+        amount: 0.0,
+    };
+}
+
 impl Default for ModSlot {
     fn default() -> Self {
-        Self {
-            source: ModSource::Off,
-            destination: ModDestination::ExciterColour,
-            amount: 0.0,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -430,16 +474,20 @@ pub struct ArpPatch {
     pub hold: bool,
 }
 
+impl ArpPatch {
+    pub const DEFAULT: Self = Self {
+        enabled: false,
+        mode: ArpMode::Up,
+        range: 1,
+        repeats: 1,
+        relatch: false,
+        hold: false,
+    };
+}
+
 impl Default for ArpPatch {
     fn default() -> Self {
-        Self {
-            enabled: false,
-            mode: ArpMode::Up,
-            range: 1,
-            repeats: 1,
-            relatch: false,
-            hold: false,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -454,12 +502,16 @@ pub struct ClockPatch {
     pub divide: ClockDivision,
 }
 
+impl ClockPatch {
+    pub const DEFAULT: Self = Self {
+        bpm: DEFAULT_TEMPO_BPM,
+        divide: ClockDivision::Eighth,
+    };
+}
+
 impl Default for ClockPatch {
     fn default() -> Self {
-        Self {
-            bpm: DEFAULT_TEMPO_BPM,
-            divide: ClockDivision::Eighth,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -480,15 +532,19 @@ pub struct DelayPatch {
     pub tone: f32,
 }
 
+impl DelayPatch {
+    pub const DEFAULT: Self = Self {
+        mix: 0.0,
+        time: 0.6,
+        sync: DelaySync::Off,
+        feedback: 0.4,
+        tone: 0.6,
+    };
+}
+
 impl Default for DelayPatch {
     fn default() -> Self {
-        Self {
-            mix: 0.0,
-            time: 0.6,
-            sync: DelaySync::Off,
-            feedback: 0.4,
-            tone: 0.6,
-        }
+        Self::DEFAULT
     }
 }
 
@@ -581,13 +637,17 @@ pub struct ReverbPatch {
     pub tone: f32,
 }
 
+impl ReverbPatch {
+    pub const DEFAULT: Self = Self {
+        mix: 0.0,
+        decay: 0.5,
+        tone: 0.56,
+    };
+}
+
 impl Default for ReverbPatch {
     fn default() -> Self {
-        Self {
-            mix: 0.0,
-            decay: 0.5,
-            tone: 0.56,
-        }
+        Self::DEFAULT
     }
 }
 

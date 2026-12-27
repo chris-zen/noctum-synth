@@ -11,6 +11,9 @@ The naming convention combines the platform with the maximum voice count:
 platform configured for a single voice. **Micro 6**, with six voices, is the
 default Micro model.
 
+[Chimera](../instruments/chimera/overview.md) is not a product yet: it has no
+firmware.
+
 | Model | Platform | Voices | Internal Rate | Output Rate | Status |
 | --- | --- | --- | --- | --- | --- |
 | [Micro 6](micro-6.md) (default) | Daisy Seed 1.1 | 6 | 24 kHz | 48 kHz | Supported |

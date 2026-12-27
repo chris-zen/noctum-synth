@@ -75,6 +75,8 @@ See [AI Sound Design (MCP)](docs/src/apps/mcp.md) for the tools and options.
 Chimera has a smaller server of its own, on another port: see
 [`synth-desktop-chimera`](synth-desktop-chimera/README.md#mcp-server).
 
+Chimera's app runs with `cargo run --release -p synth-desktop-chimera`.
+
 ## Documentation
 
 The documentation is published at
@@ -100,6 +102,7 @@ RUST_MIN_STACK=16777216 cargo test --workspace
 cargo doc --no-deps --open -p synth-core -p synth-prophet
 cargo run --release -p synth-tools --bin voice_block_perf
 cargo run --release -p synth-tools --bin filter_perf
+make test-chimera-matrix
 cargo deny check advisories bans licenses sources
 ```
 

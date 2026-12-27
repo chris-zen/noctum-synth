@@ -52,7 +52,13 @@ arrows, plays it at once. Enter keeps it; Esc goes back to the sound from before
 Folders, search, rename, duplicate and trash work as in the Rev2 app.
 
 A patch is a JSON file with the extension `.chimera` under `chimera/patches/`.
-A field that a file does not have gets its default.
+A field that a file does not have gets its default; the
+[format is frozen](../synth-chimera/README.md#frozen-format).
+
+The [factory patches](../synth-chimera/README.md#factory-patches) are in the
+`Factory` folder, which is read-only: **Save** on one asks for a new name. At
+start the app writes those that are not there, and never over a file that is, so
+after an update removing a factory file brings its new version.
 
 ## MCP server
 

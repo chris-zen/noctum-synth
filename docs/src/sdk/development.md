@@ -25,6 +25,14 @@ integration tests — see the root README):
 RUST_MIN_STACK=16777216 cargo test --workspace
 ```
 
+Run the build shapes of the sound parts and of each instrument, as CI does:
+
+```bash
+make test-core-matrix
+make test-prophet-matrix
+make test-chimera-matrix
+```
+
 Generate Rust API documentation:
 
 ```bash
@@ -35,6 +43,7 @@ Run the development harness:
 
 ```bash
 cargo run --release -p synth-desktop-prophet-rev2
+cargo run --release -p synth-desktop-chimera
 ```
 
 Run performance tools:

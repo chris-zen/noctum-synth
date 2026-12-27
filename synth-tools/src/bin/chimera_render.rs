@@ -1,7 +1,8 @@
 //! Renders demos of the Chimera instrument to WAV files.
 //!
 //! Without `--exciter`, `--body` or `--route` it writes the demo set; with any
-//! of them it writes one phrase with the macros and routes given.
+//! of them it writes one phrase with the macros and routes given. With
+//! `--factory` it writes a file for each factory patch, at the level it plays.
 
 use std::{error::Error, fs, path::PathBuf, time::Instant};
 
@@ -9,7 +10,7 @@ use clap::{Parser, ValueEnum};
 
 use synth_chimera::{
     ArpMode, ArpPatch, BodyEngine, BodyPatch, CONTROL_PERIOD, ClockDivision, DelayPatch, DelaySync,
-    ExciterEngine, ExciterPatch, LfoPatch, LfoWaveform, MOD_SLOTS, ModDestination,
+    ExciterEngine, ExciterPatch, FACTORY_PATCHES, LfoPatch, LfoWaveform, MOD_SLOTS, ModDestination,
     ModEnvelopePatch, ModSlot, ModSource, ParamId, Patch, ReverbPatch, SynthEngine,
     delay_memory_len,
 };
@@ -34,6 +35,9 @@ struct Args {
     /// Where the WAV files go.
     #[arg(long, default_value = "target/chimera")]
     out: PathBuf,
+    /// Render the factory patches into `factory/` under `--out`.
+    #[arg(long, conflicts_with_all = ["exciter", "body", "route"])]
+    factory: bool,
     #[arg(long)]
     exciter: Option<Exciter>,
     #[arg(long)]
@@ -90,6 +94,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let args = Args::parse();
     fs::create_dir_all(&args.out)?;
 
+    if args.factory {
+        return render_factory(&args);
+    }
     if args.exciter.is_some() || args.body.is_some() || !args.route.is_empty() {
         if args.route.len() > MOD_SLOTS {
             return Err(format!("at most {MOD_SLOTS} routes").into());
@@ -811,6 +818,24 @@ fn write(args: &Args, name: &str, sections: &[Section]) -> Result<(), Box<dyn Er
         );
     }
     write_wav(&args.out.join(format!("{name}.wav")), &samples)?;
+    Ok(())
+}
+
+/// Each factory patch in a file of its own, not levelled, so that the patches
+/// compare as they play. An arpeggio gets chords, the others the phrase.
+fn render_factory(args: &Args) -> Result<(), Box<dyn Error>> {
+    for factory in &FACTORY_PATCHES {
+        let path = args
+            .out
+            .join("factory")
+            .join(format!("{}.wav", factory.path));
+        let mut samples = Vec::new();
+        let chords = factory.patch.arp.enabled.then_some(Sweep::Chords);
+        render(args, &mut samples, factory.patch, chords);
+        fs::create_dir_all(path.parent().expect("under --out"))?;
+        write_wav(&path, &samples)?;
+        println!("{}", path.display());
+    }
     Ok(())
 }
 

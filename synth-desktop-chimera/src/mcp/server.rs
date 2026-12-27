@@ -49,7 +49,8 @@ Noctum Chimera is a mono synth running live on the user's computer: an exciter (
 mallet, FM, wavetable or additive) drives a body (string, modal, filter, comb, tube or none), \
 with an LFO, an envelope, velocity, mod wheel and aftertouch to modulate them, and an \
 arpeggiator, a delay and a reverb. These tools change \
-the sound the user hears. Only save_patch writes to disk.
+the sound the user hears. Only save_patch writes to disk. The patches under Factory/ come with \
+the synth and are read-only: load one to start from it.
 
 Workflow: describe_synth once, then set_params, check with render_preview, play_note so the user \
 hears it, and save_patch when they are happy.

@@ -2,9 +2,9 @@
 
 use std::{path::Path, sync::Arc};
 
-use synth_chimera::{Patch, PatchFile};
+use synth_chimera::{FACTORY_PATCHES, Patch, PatchFile};
 use synth_desktop_core::library::{
-    ItemKind, LibraryError, LibraryPath, LibraryStore, Snapshot,
+    FACTORY_FOLDER, ItemKind, LibraryError, LibraryPath, LibraryStore, Snapshot,
     ui::{Change, Item},
 };
 
@@ -31,6 +31,21 @@ impl Patches {
             loaded: None,
             baseline: None,
         }
+    }
+
+    /// Puts each factory patch that is not there into the factory folder. A
+    /// file that is there stays as it is, so that no patch is ever written
+    /// over; removing one brings the current version back at the next start.
+    pub fn install_factory(&mut self) -> Result<(), LibraryError> {
+        for factory in &FACTORY_PATCHES {
+            let path = LibraryPath::parse(&format!("{FACTORY_FOLDER}/{}", factory.path))?;
+            if !self.library.exists(ItemKind::Patch, &path) {
+                self.library
+                    .write_factory(&path, &to_json(&factory.patch)?)?;
+            }
+        }
+        self.refresh();
+        Ok(())
     }
 
     pub fn refresh(&mut self) {
@@ -85,9 +100,7 @@ impl Patches {
 
     /// Writes `patch` as `path`, which becomes the loaded patch.
     pub fn save(&mut self, path: &LibraryPath, patch: &Patch) -> Result<LibraryPath, LibraryError> {
-        let json =
-            serde_json::to_string_pretty(&PatchFile::from(patch)).map_err(std::io::Error::other)?;
-        let written = self.library.write(path, &json)?;
+        let written = self.library.write(path, &to_json(patch)?)?;
         self.refresh();
         self.loaded = Some(written.clone());
         self.baseline = Some(*patch);
@@ -132,6 +145,11 @@ impl Patches {
     pub fn exists(&self, path: &LibraryPath) -> bool {
         self.library.exists(ItemKind::Patch, path)
     }
+}
+
+/// What a file of the patch holds.
+fn to_json(patch: &Patch) -> Result<String, LibraryError> {
+    Ok(serde_json::to_string_pretty(&PatchFile::from(patch)).map_err(std::io::Error::other)?)
 }
 
 #[cfg(test)]
@@ -205,5 +223,49 @@ mod tests {
 
         assert!(patches.load(&path("Bad")).is_err());
         assert_eq!(patches.loaded(), Some(&path("Good")));
+    }
+
+    #[test]
+    fn the_factory_patches_load_from_a_read_only_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut patches = Patches::open(dir.path());
+        patches.install_factory().unwrap();
+
+        assert_eq!(patches.snapshot().patches().len(), FACTORY_PATCHES.len());
+        for factory in &FACTORY_PATCHES {
+            let found = path(&format!("Factory/{}", factory.path));
+            assert_eq!(patches.load(&found), Ok(factory.patch), "{found}");
+            assert!(matches!(
+                patches.save(&found, &Patch::default()),
+                Err(LibraryError::ReadOnly(_))
+            ));
+        }
+    }
+
+    #[test]
+    fn installing_again_writes_over_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut patches = Patches::open(dir.path());
+        let mine = Patch {
+            body: synth_chimera::BodyPatch {
+                damping: 0.9,
+                ..Default::default()
+            },
+            ..Patch::default()
+        };
+        // The user's own, under the name of a factory one.
+        patches.save(&path("Bass/Round Bass"), &mine).unwrap();
+        patches.install_factory().unwrap();
+        // A factory file changed by hand, and one removed.
+        let changed = dir.path().join("patches/Factory/Bass/Round Bass.chimera");
+        std::fs::write(&changed, "changed").unwrap();
+        let removed = dir.path().join("patches/Factory/Mallet/Marimba.chimera");
+        std::fs::remove_file(&removed).unwrap();
+
+        patches.install_factory().unwrap();
+
+        assert_eq!(patches.load(&path("Bass/Round Bass")), Ok(mine));
+        assert_eq!(std::fs::read_to_string(&changed).unwrap(), "changed");
+        assert!(removed.is_file());
     }
 }
