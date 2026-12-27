@@ -28,12 +28,6 @@ use crate::{
 /// The bank of an input before its first Bank Select.
 const FIRST_BANK: u8 = 0;
 
-/// Whether `message` takes part in choosing a program: Bank Select, as CC 0 or
-/// CC 32, or Program Change.
-pub fn chooses_program(message: &[u8]) -> bool {
-    matches!(message, [0xb0..=0xbf, 0 | 32, _] | [0xc0..=0xcf, _])
-}
-
 /// The programs of the library, as one input asks for them.
 pub struct ProgramInput {
     changes: ProgramChanges,
@@ -57,7 +51,7 @@ impl ProgramInput {
         Some(program)
     }
 
-    /// Takes a message that [`chooses_program`].
+    /// Takes a Bank Select or a Program Change.
     pub fn receive(&mut self, message: &[u8], multi_mode: Option<MultiMode>) {
         match *message {
             [status @ 0xb0..=0xbf, controller, value] => {

@@ -6,9 +6,7 @@ use synth_core::midi::clock::{MidiClockMode, MidiClockStatus, MidiTransportState
 
 use crate::{
     config::MidiSettings,
-    midi::{
-        MidiInputEntry, PortConnectionState, list_input_ports, list_output_ports, merged_port_list,
-    },
+    midi::{PortConnectionState, list_input_ports, list_output_ports, merged_port_list},
     settings::{COLUMN_HEADER_HEIGHT, SEPARATOR_WIDTH, column},
     theme,
 };
@@ -113,7 +111,7 @@ pub fn midi_panel(
                                             midi.clock_source = None;
                                         }
                                     } else {
-                                        midi.inputs.push(MidiInputEntry::new(port.clone()));
+                                        midi.add_input(port.clone());
                                     }
                                 }
 
@@ -176,7 +174,7 @@ pub fn midi_panel(
                 };
                 ui.separator();
 
-                let output = midi.output_mut(instrument);
+                let output = midi.output(instrument);
                 let configured_outputs = output.port.iter().cloned().collect::<Vec<_>>();
                 let merged_outputs = merged_port_list(&ports.outputs, &configured_outputs);
 
@@ -204,7 +202,7 @@ pub fn midi_panel(
                                 if ui.selectable_label(selected, label).clicked()
                                     && (!selected || unavailable)
                                 {
-                                    output.port = Some(port.clone());
+                                    midi.choose_output(instrument, Some(port.clone()));
                                     connect_output = true;
                                 }
                                 if selected {
@@ -213,7 +211,7 @@ pub fn midi_panel(
                                         |ui| {
                                             midi_output_channel_picker(
                                                 ui,
-                                                &mut output.channel,
+                                                &mut midi.output_mut(instrument).channel,
                                             );
                                         },
                                     );
@@ -226,7 +224,7 @@ pub fn midi_panel(
                             .clicked()
                             && !none_selected
                         {
-                            output.port = None;
+                            midi.choose_output(instrument, None);
                             connect_output = true;
                         }
                     },
@@ -375,6 +373,8 @@ fn midi_channel_label(channel: Option<u8>) -> String {
 
 #[cfg(test)]
 mod tests {
+    use crate::midi::MidiInputEntry;
+
     use super::*;
 
     #[test]

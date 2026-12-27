@@ -43,7 +43,7 @@ pub fn show(
     if asked.connect_midi_output {
         instrument.connect_midi_output(host);
     }
-    if midi_inputs.follow(&host.desktop.midi) {
+    if midi_inputs.follow(&host.desktop.midi, instrument.info().folder) {
         instrument.stop_all();
     }
     instrument.follow_midi_settings(host, &previous_midi);

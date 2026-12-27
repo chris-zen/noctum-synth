@@ -113,7 +113,7 @@ const MESSAGES: &[&[u8]] = &[
 ];
 
 #[test]
-fn every_message_reaches_the_engine_the_ui_and_the_output_as_before() {
+fn every_message_reaches_the_engine_the_ui_and_the_output() {
     let mut log = String::new();
     for (case, port, multi_mode, midi) in [
         (
@@ -234,7 +234,7 @@ fn a_session_goes_as_before() {
     app.key(Key::A, false);
     app.write_down("the key is released");
     app.receive("Keys", 0, &[0x90, 50, 90]);
-    app.receive("Rev2", 0, &[0x90, 50, 90]);
+    app.receive("Rev2", 0, &[0x94, 50, 90]);
     app.receive("Clock Box", 20_000, CLOCK);
     app.receive("Keys", 20_000, CLOCK);
 

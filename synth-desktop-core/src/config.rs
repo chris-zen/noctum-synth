@@ -20,7 +20,12 @@ use serde_json::Value;
 
 use synth_core::midi::clock::MidiClockMode;
 
-use crate::{audio::AudioConfig, host::WindowSettings, mcp::McpSettings, midi::MidiInputEntry};
+use crate::{
+    audio::AudioConfig,
+    host::WindowSettings,
+    mcp::McpSettings,
+    midi::{MidiInputEntry, Owners},
+};
 
 const APP_NAME_FOLDER: &str = "Noctum";
 
@@ -464,7 +469,63 @@ impl MidiSettings {
     pub fn add_input(&mut self, port: String) {
         if !self.inputs.iter().any(|entry| entry.port == port) {
             self.inputs.push(MidiInputEntry::new(port));
+            self.guess_own_inputs();
         }
+    }
+
+    /// Sends what `instrument` plays to `port`, or nowhere. If the device of the old
+    /// one was its own input too, that is left to be guessed again.
+    pub fn choose_output(&mut self, instrument: &str, port: Option<String>) {
+        let output = self.output_mut(instrument);
+        if let (Some(old), OwnInput::Port(own)) = (&output.port, &output.own_input)
+            && old.eq_ignore_ascii_case(own)
+        {
+            output.own_input = OwnInput::NotChosen;
+        }
+        output.port = port;
+        self.guess_own_inputs();
+    }
+
+    /// Where no own input was chosen, takes the input with the name of the output for
+    /// it, as most synths have both on one device.
+    ///
+    /// Not one with Forward on. The user wants what comes in there on the output:
+    /// it may be an interface with a keyboard at its input and the synth at its
+    /// output, or a synth whose keys play it through the app.
+    fn guess_own_inputs(&mut self) {
+        for output in self.outputs.values_mut() {
+            if output.own_input == OwnInput::NotChosen
+                && let Some(port) = &output.port
+                && let Some(input) = self
+                    .inputs
+                    .iter()
+                    .find(|input| input.port.eq_ignore_ascii_case(port))
+                && !input.forward
+            {
+                output.own_input = OwnInput::Port(input.port.clone());
+            }
+        }
+    }
+
+    /// Which instruments have the input `port` as their own, seen from the one that
+    /// is `selected`.
+    pub(crate) fn owners(&self, port: &str, selected: &str) -> Owners {
+        let mut owners = Owners::default();
+        for (instrument, output) in &self.outputs {
+            if output.own_input.port() != Some(port) {
+                continue;
+            }
+            if instrument == selected {
+                owners.selected = true;
+            } else {
+                owners.others |= 1 << output.channel.min(15);
+            }
+        }
+        if owners.selected {
+            // Two on one channel cannot be told apart.
+            owners.others &= !(1 << self.output(selected).channel.min(15));
+        }
+        owners
     }
 
     pub fn output(&self, instrument: &str) -> MidiOutputSettings {
@@ -477,6 +538,7 @@ impl MidiSettings {
 
     /// Drops choices that cannot hold: a clock source that is not one of the
     /// inputs, an output channel above 16, and clock modes the app does not offer.
+    /// Guesses the own inputs that were not chosen yet.
     pub fn normalize(&mut self) {
         if self
             .clock_source
@@ -495,6 +557,7 @@ impl MidiSettings {
             }
             output.channel = output.channel.min(15);
         }
+        self.guess_own_inputs();
     }
 }
 
@@ -507,6 +570,53 @@ pub struct MidiOutputSettings {
     pub channel: u8,
     /// The clock mode that the hardware is set to.
     pub clock_mode: MidiClockMode,
+    /// The input where what is played and turned on the hardware itself comes in.
+    #[serde(skip_serializing_if = "OwnInput::is_not_chosen")]
+    pub own_input: OwnInput,
+}
+
+/// The input that is a synth's own. Nothing that comes from it is sent back to the
+/// synth, and nothing but its keys and wheels plays another one.
+///
+/// In the file it is a port, `null` for none, or not there while it was not chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Option<String>", into = "Option<String>")]
+pub enum OwnInput {
+    /// To be guessed as soon as there is an output.
+    #[default]
+    NotChosen,
+    /// The user wants none.
+    None,
+    /// By the name it has in [`MidiSettings::inputs`].
+    Port(String),
+}
+
+impl OwnInput {
+    pub fn port(&self) -> Option<&str> {
+        match self {
+            Self::Port(port) => Some(port),
+            Self::NotChosen | Self::None => None,
+        }
+    }
+
+    fn is_not_chosen(&self) -> bool {
+        *self == Self::NotChosen
+    }
+}
+
+impl From<Option<String>> for OwnInput {
+    fn from(port: Option<String>) -> Self {
+        port.map_or(Self::None, Self::Port)
+    }
+}
+
+impl From<OwnInput> for Option<String> {
+    fn from(own_input: OwnInput) -> Self {
+        match own_input {
+            OwnInput::Port(port) => Some(port),
+            OwnInput::NotChosen | OwnInput::None => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -910,6 +1020,87 @@ mod tests {
         assert_eq!(settings.output("a").port.as_deref(), Some("Synth"));
         assert_eq!(settings.output("a").channel, 0);
         assert_eq!(settings.output("b").port, None);
+    }
+
+    #[test]
+    fn a_file_from_before_own_inputs_gets_the_device_of_its_output() {
+        let root = tempfile::tempdir().unwrap();
+        let load_with = |forward: bool| {
+            let midi = json!({
+                "inputs": [
+                    { "port": "Synth Keys", "forward": true },
+                    { "port": "Synth", "forward": forward },
+                ],
+                "outputs": { "a": { "port": "synth" }, "b": { "port": "Gone" }, "c": {} },
+            });
+            load(root.path(), json!({ "midi": midi })).midi.clone()
+        };
+        let midi = load_with(false);
+        assert_eq!(midi.output("a").own_input.port(), Some("Synth"));
+        assert_eq!(midi.output("b").own_input, OwnInput::NotChosen);
+        assert_eq!(midi.output("c").own_input, OwnInput::NotChosen);
+
+        // What was passed on goes on being passed on.
+        let midi = load_with(true);
+        assert_eq!(midi.output("a").own_input, OwnInput::NotChosen);
+        assert_eq!(midi.owners("Synth", "a"), Owners::default());
+    }
+
+    #[test]
+    fn an_own_input_of_none_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = load(root.path(), json!({}));
+        settings.midi.add_input("Synth".into());
+        settings.midi.output_mut("a").own_input = OwnInput::None;
+        settings.midi.choose_output("a", Some("Synth".into()));
+        settings.save();
+        let saved = &entries_of(&root, DESKTOP_FILE)["midi"]["outputs"]["a"];
+        assert_eq!(saved["own_input"], Value::Null);
+        assert!(saved.as_object().unwrap().contains_key("own_input"));
+        let settings = load(root.path(), json!({}));
+        assert_eq!(settings.midi.output("a").own_input, OwnInput::None);
+    }
+
+    #[test]
+    fn the_own_input_goes_with_the_device_of_the_output() {
+        let mut midi = MidiSettings::default();
+        let own = |midi: &MidiSettings| midi.output("a").own_input;
+        midi.choose_output("a", Some("One".into()));
+        assert_eq!(own(&midi), OwnInput::NotChosen);
+        for port in ["One", "Two"] {
+            midi.add_input(port.into());
+        }
+        assert_eq!(own(&midi).port(), Some("One"));
+
+        midi.choose_output("a", None);
+        assert_eq!(own(&midi), OwnInput::NotChosen);
+        midi.choose_output("a", Some("Two".into()));
+        assert_eq!(own(&midi).port(), Some("Two"));
+
+        // One of another device was chosen by the user.
+        midi.output_mut("a").own_input = OwnInput::Port("One".into());
+        midi.choose_output("a", Some("Three".into()));
+        assert_eq!(own(&midi).port(), Some("One"));
+    }
+
+    #[test]
+    fn an_input_belongs_to_those_who_have_it_as_their_own() {
+        let mut midi = MidiSettings::default();
+        for (instrument, port, channel) in [("a", "One", 0), ("b", "Two", 2), ("c", "One", 4)] {
+            let output = midi.output_mut(instrument);
+            output.own_input = OwnInput::Port(port.into());
+            output.channel = channel;
+        }
+        let owners = |port, selected| {
+            let Owners { selected, others } = midi.owners(port, selected);
+            (selected, others)
+        };
+        assert_eq!(owners("Keys", "a"), (false, 0));
+        assert_eq!(owners("One", "a"), (true, 1 << 4));
+        assert_eq!(owners("One", "b"), (false, 1 << 0 | 1 << 4));
+        assert_eq!(owners("Two", "b"), (true, 0));
+        midi.output_mut("c").channel = 0;
+        assert_eq!(midi.owners("One", "a").others, 0);
     }
 
     #[test]

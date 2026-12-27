@@ -15,27 +15,24 @@ pub struct MidiInputs {
 }
 
 impl MidiInputs {
-    /// Opens the inputs of `settings`. From here on they play, so the engines have
-    /// their volume before.
-    pub fn open(instruments: InstrumentInputs, settings: &MidiSettings) -> Self {
+    /// Opens the inputs of `settings`, for the instrument with the folder `selected`.
+    /// From here on they play, so the engines have their volume before.
+    pub fn open(instruments: InstrumentInputs, settings: &MidiSettings, selected: &str) -> Self {
         let mut inputs = Self {
             ports: MidiInputPorts::new(),
             instruments,
         };
-        inputs.follow(settings);
+        inputs.follow(settings, selected);
         inputs
     }
 
-    /// Opens and closes inputs by `settings`, and passes their switches and the clock
-    /// mode on to the open ones. Returns whether one listens to another channel now:
-    /// the notes that are held on the old one have to be ended.
-    pub fn follow(&mut self, settings: &MidiSettings) -> bool {
-        self.ports.sync(
-            &settings.inputs,
-            settings.clock_source.as_deref(),
-            settings.clock_mode,
-            |input| self.instruments.handler(input),
-        )
+    /// Opens and closes inputs by `settings`, and passes their switches, the clock
+    /// mode and which are the own input of a synth on to the open ones. Returns
+    /// whether one listens to another channel now: the notes that are held on the old
+    /// one have to be ended.
+    pub fn follow(&mut self, settings: &MidiSettings, selected: &str) -> bool {
+        self.ports
+            .sync(settings, selected, |input| self.instruments.handler(input))
     }
 
     /// Once a frame: closes the inputs that are unplugged and opens those that are
@@ -82,6 +79,8 @@ mod tests {
 
     use crate::midi::{InstrumentInputs, MidiInputs};
 
+    const SELECTED: &str = Rev2::INFO.folder;
+
     #[test]
     fn an_input_is_connected_while_its_device_is_there() {
         let devices = OfflinePorts::install();
@@ -90,7 +89,7 @@ mod tests {
         for port in ["Keys", "Not There"] {
             settings.add_input(port.to_owned());
         }
-        let mut inputs = MidiInputs::open(instruments(), &settings);
+        let mut inputs = MidiInputs::open(instruments(), &settings, SELECTED);
         assert_eq!(inputs.connected(&settings), ["Keys"]);
 
         devices.unplug("Keys");
@@ -107,12 +106,12 @@ mod tests {
         devices.plug("Keys");
         let mut settings = MidiSettings::default();
         settings.add_input("Keys".to_owned());
-        let mut inputs = MidiInputs::open(instruments(), &settings);
+        let mut inputs = MidiInputs::open(instruments(), &settings, SELECTED);
         devices.unplug("Keys");
         sleep(Duration::from_millis(550));
         inputs.tick();
         settings.inputs.clear();
-        inputs.follow(&settings);
+        inputs.follow(&settings, SELECTED);
 
         devices.plug("Keys");
         sleep(Duration::from_millis(550));
@@ -126,12 +125,12 @@ mod tests {
         devices.plug("Keys");
         let mut settings = MidiSettings::default();
         settings.add_input("Keys".to_owned());
-        let mut inputs = MidiInputs::open(instruments(), &settings);
+        let mut inputs = MidiInputs::open(instruments(), &settings, SELECTED);
         settings.inputs[0].forward = true;
-        assert!(!inputs.follow(&settings));
+        assert!(!inputs.follow(&settings, SELECTED));
         settings.inputs[0].channel = Some(3);
-        assert!(inputs.follow(&settings));
-        assert!(!inputs.follow(&settings));
+        assert!(inputs.follow(&settings, SELECTED));
+        assert!(!inputs.follow(&settings, SELECTED));
     }
 
     fn instruments() -> InstrumentInputs {

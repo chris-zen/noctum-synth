@@ -2,7 +2,8 @@
 //!
 //! Nothing here knows what the bytes mean to an instrument. Inbound messages go
 //! to a handler the application supplies for each port, which takes them to an
-//! [`InputReceiver`] with [`InputContext::deliver`]. Outbound bytes go through
+//! [`InputReceiver`] with [`InputContext::deliver`]. That plays them and passes
+//! them on to the instrument's output, as [`route`] says. Outbound bytes go through
 //! [`MidiOutputHandle`], which keeps the application's own output state (`X`)
 //! next to the connection so both sit under one lock.
 
@@ -17,7 +18,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -25,9 +26,12 @@ use std::{
 
 use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
 
-use crate::config::Entries;
 #[cfg(any(test, feature = "test-support"))]
 use crate::midi::offline::{OfflineInput, OfflineOutput, OfflinePorts};
+use crate::{
+    config::{Entries, MidiSettings},
+    midi::route::{Heard, InputSwitches, Listening, Sender, Sent, route},
+};
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
 const NOTE_ON: u8 = 0x90;
@@ -130,8 +134,8 @@ pub struct InputContext {
 }
 
 impl InputContext {
-    /// Takes a message of this port to the instrument that plays, as far as the
-    /// clock and Forward switches of the input let it.
+    /// Takes a message of this port to the instrument that plays, and to its MIDI
+    /// output, as far as [`route`] lets it.
     ///
     /// Whoever chooses between instruments does so once for the whole message, and
     /// keeps the receivers of the others for when they play again.
@@ -141,34 +145,41 @@ impl InputContext {
         timestamp_micros: u64,
         message: &[u8],
     ) {
-        if receiver.is_echo(&self.port, message) {
-            return;
+        match self.pass_on(receiver, message) {
+            None => {}
+            Some(Heard::Patches) => receiver.patches(message),
+            Some(Heard::Control) => receiver.control(message),
+            Some(Heard::Clock) => match message[0] {
+                0xfa => receiver.clock(MidiRealtimeEvent::Start),
+                0xfb => receiver.clock(MidiRealtimeEvent::Continue),
+                0xfc => receiver.clock(MidiRealtimeEvent::Stop),
+                _ => receiver.clock(MidiRealtimeEvent::TimingClock { timestamp_micros }),
+            },
         }
-        let clock = match message {
-            [0xf8] => Some(MidiRealtimeEvent::TimingClock { timestamp_micros }),
-            [0xfa] => Some(MidiRealtimeEvent::Start),
-            [0xfb] => Some(MidiRealtimeEvent::Continue),
-            [0xfc] => Some(MidiRealtimeEvent::Stop),
-            _ => None,
-        };
-        let Some(event) = clock else {
-            if self.flags.forward() {
-                receiver.forward(message);
-            }
-            receiver.receive(&self.flags, message);
-            return;
-        };
-        if !self.flags.clock() {
-            return;
+    }
+
+    /// Sends what the output gets of `message`, and returns what the instrument
+    /// hears it as.
+    ///
+    /// The settings are read while the output is locked: whoever changes one and
+    /// then locks it knows that nothing goes out by the old one after that.
+    fn pass_on(&self, receiver: &impl InputReceiver, message: &[u8]) -> Option<Heard> {
+        let mut output = receiver.output().lock();
+        if output.is_echo(&self.port, message) {
+            return None;
         }
-        let mode = self.clock_mode.get();
-        // As the master, the app sends a clock of its own.
-        if self.flags.forward() && mode != MidiClockMode::Master {
-            receiver.forward(message);
+        let route = route(
+            message,
+            self.flags.sender_of(message),
+            self.flags.switches(),
+            receiver.listening(),
+            output.channel(),
+            self.clock_mode.get(),
+        );
+        if let Some(sent) = route.sent {
+            output.forward(message, sent);
         }
-        if mode.receives_clock() {
-            receiver.clock(event);
-        }
+        route.heard
     }
 }
 
@@ -178,19 +189,33 @@ impl InputContext {
 ///
 /// Called on the thread of the port, which must not wait for a file or a device.
 pub trait InputReceiver: Send + 'static {
-    /// Whether `message` is what the instrument just sent to the device on `port`,
-    /// coming back. Asked first about every message, which goes nowhere else then.
-    fn is_echo(&mut self, port: &str, message: &[u8]) -> bool;
+    /// What the instrument keeps with its output, the `X` of [`MidiOutputHandle`].
+    type Output;
 
-    /// Passes `message` on to the instrument's MIDI output.
-    fn forward(&mut self, message: &[u8]);
+    /// Where messages are passed on to.
+    fn output(&self) -> &MidiOutputHandle<Self::Output>;
+
+    /// How the instrument takes MIDI now. Asked for each message, with the output
+    /// locked.
+    fn listening(&self) -> Listening;
 
     /// The clock that the instrument follows.
     fn clock(&mut self, event: MidiRealtimeEvent);
 
-    /// Every other message. `flags` has what is left to obey: Control, Patches and
-    /// the channel.
-    fn receive(&mut self, flags: &MidiInputFlags, message: &[u8]);
+    /// SysEx, Bank Select or Program Change.
+    fn patches(&mut self, message: &[u8]);
+
+    /// Every other channel message.
+    fn control(&mut self, message: &[u8]);
+}
+
+/// Which instruments have a port as their own input.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Owners {
+    pub selected: bool,
+    /// The channels of the others that have it, a bit for each. If the selected one
+    /// has it too, they are told apart by these.
+    pub others: u16,
 }
 
 /// Switches the user can change while a port stays connected.
@@ -201,10 +226,13 @@ pub struct MidiInputFlags {
     clock: AtomicBool,
     /// 0 to 15 for one channel, `ALL_CHANNELS` for every channel.
     channel: AtomicU8,
+    /// [`Owners`]: the channels of the others, and [`Self::SELECTED`].
+    owners: AtomicU32,
 }
 
 impl MidiInputFlags {
     const ALL_CHANNELS: u8 = 0xff;
+    const SELECTED: u32 = 1 << 16;
 
     fn channel_value(entry: &MidiInputEntry) -> u8 {
         entry
@@ -220,6 +248,7 @@ impl MidiInputFlags {
             forward: AtomicBool::new(entry.forward),
             clock: AtomicBool::new(clock),
             channel: AtomicU8::new(Self::channel_value(entry)),
+            owners: AtomicU32::new(0),
         })
     }
 
@@ -234,33 +263,35 @@ impl MidiInputFlags {
             != Self::channel_value(entry)
     }
 
-    /// Whether this input acts on notes, controllers and the like.
-    pub fn control(&self) -> bool {
-        self.control.load(Ordering::Relaxed)
+    fn set_owners(&self, owners: Owners) {
+        let selected = if owners.selected { Self::SELECTED } else { 0 };
+        let owners = u32::from(owners.others) | selected;
+        self.owners.store(owners, Ordering::Relaxed);
     }
 
-    /// Whether this input loads programs: Program Change and SysEx dumps.
-    pub fn patches(&self) -> bool {
-        self.patches.load(Ordering::Relaxed)
+    fn switches(&self) -> InputSwitches {
+        let channel = self.channel.load(Ordering::Relaxed);
+        InputSwitches {
+            control: self.control.load(Ordering::Relaxed),
+            patches: self.patches.load(Ordering::Relaxed),
+            forward: self.forward.load(Ordering::Relaxed),
+            clock: self.clock.load(Ordering::Relaxed),
+            channel: (channel != Self::ALL_CHANNELS).then_some(channel),
+        }
     }
 
-    /// Whether this input's messages are passed on to the MIDI output.
-    pub fn forward(&self) -> bool {
-        self.forward.load(Ordering::Relaxed)
-    }
-
-    /// Whether this input is the clock source.
-    pub fn clock(&self) -> bool {
-        self.clock.load(Ordering::Relaxed)
-    }
-
-    /// Whether the synth should act on `message`. Only channel messages carry a
-    /// channel; system messages are always accepted.
-    pub fn accepts_channel(&self, message: &[u8]) -> bool {
-        let wanted = self.channel.load(Ordering::Relaxed);
-        match message.first() {
-            Some(status @ 0x80..=0xef) if wanted != Self::ALL_CHANNELS => status & 0x0f == wanted,
-            _ => true,
+    fn sender_of(&self, message: &[u8]) -> Sender {
+        let owners = self.owners.load(Ordering::Relaxed);
+        let of_other = match message.first() {
+            Some(status @ 0x80..=0xef) => owners & (1 << (status & 0x0f)) != 0,
+            _ => false,
+        };
+        if owners == 0 {
+            Sender::Controller
+        } else if owners & Self::SELECTED != 0 && !of_other {
+            Sender::OwnSynth
+        } else {
+            Sender::OtherSynth
         }
     }
 }
@@ -328,20 +359,21 @@ impl MidiInputPorts {
         }
     }
 
-    /// Brings the connections in line with `entries`. Returns whether any
-    /// connected input changed the channel it listens on, since notes held on
-    /// the old channel would never see their note off.
+    /// Brings the connections in line with `settings`, for the instrument that is
+    /// `selected`, by its folder. Returns whether any connected input changed the
+    /// channel it listens on, since notes held on the old channel would never see
+    /// their note off.
     pub fn sync<H>(
         &mut self,
-        entries: &[MidiInputEntry],
-        clock_source: Option<&str>,
-        clock_mode: MidiClockMode,
+        settings: &MidiSettings,
+        selected: &str,
         connect: impl Fn(InputContext) -> H,
     ) -> bool
     where
         H: FnMut(u64, &[u8]) + Send + 'static,
     {
-        self.clock_mode.set(clock_mode);
+        let entries = &settings.inputs;
+        self.clock_mode.set(settings.clock_mode);
         let configured: HashSet<&str> = entries.iter().map(|entry| entry.port.as_str()).collect();
 
         // Clear the old source first so changing ports never creates a window
@@ -361,9 +393,11 @@ impl MidiInputPorts {
 
         let mut channel_changed = false;
         for entry in entries {
-            let is_clock_source = clock_source == Some(entry.port.as_str());
+            let is_clock_source = settings.clock_source.as_ref() == Some(&entry.port);
+            let owners = settings.owners(&entry.port, selected);
             if let Some(managed) = self.connections.get(&entry.port) {
                 channel_changed |= managed.flags.sync(entry, is_clock_source);
+                managed.flags.set_owners(owners);
                 self.pending
                     .insert(entry.port.clone(), managed.flags.clone());
                 continue;
@@ -375,6 +409,7 @@ impl MidiInputPorts {
                 .cloned()
                 .unwrap_or_else(|| MidiInputFlags::from_entry(entry, is_clock_source));
             flags.sync(entry, is_clock_source);
+            flags.set_owners(owners);
             self.pending.insert(entry.port.clone(), flags.clone());
 
             if let Some(connection) = self.connect_port(&entry.port, flags.clone(), &connect) {
@@ -606,6 +641,20 @@ impl<X> MidiOutputState<X> {
         true
     }
 
+    /// Passes on a message of an input, moved to another channel if `sent` says so.
+    fn forward(&mut self, message: &[u8], sent: Sent) {
+        match sent {
+            Sent::AsItIs => self.send(message),
+            Sent::OnChannel(channel) => {
+                let mut moved = [0; 3];
+                let length = message.len().min(moved.len());
+                moved[..length].copy_from_slice(&message[..length]);
+                moved[0] = moved[0] & 0xf0 | channel;
+                self.send(&moved[..length])
+            }
+        };
+    }
+
     /// Sends a note off for every note the device is still playing for us.
     fn release_notes(&mut self) {
         for message in self.sounding_notes.release(self.channel) {
@@ -623,7 +672,18 @@ impl<X> MidiOutputState<X> {
         self.recent_messages.push_back((now, message.to_vec()));
     }
 
-    pub fn consume_echo(&mut self, message: &[u8]) -> bool {
+    /// Whether `message` from input `input_port` is what this output just sent
+    /// to the same device, coming back; if so it is forgotten and should be
+    /// ignored.
+    fn is_echo(&mut self, input_port: &str, message: &[u8]) -> bool {
+        let same_device = self
+            .configured_port
+            .as_deref()
+            .is_some_and(|output_port| midi_port_names_match(input_port, output_port));
+        same_device && self.consume_echo(message)
+    }
+
+    fn consume_echo(&mut self, message: &[u8]) -> bool {
         let now = Instant::now();
         self.recent_messages
             .retain(|(sent_at, _)| now.duration_since(*sent_at) <= MIDI_ECHO_TTL);
@@ -774,20 +834,6 @@ impl<X> MidiOutputHandle<X> {
     /// Stops every note [`Self::send_note_on`] started.
     pub fn release_notes(&self) {
         self.state.lock().release_notes();
-    }
-
-    /// Whether `message` from input `input_port` is what this output just sent
-    /// to the same device, coming back; if so it is forgotten and should be
-    /// ignored.
-    pub fn consume_echo_from(&self, input_port: &str, message: &[u8]) -> bool {
-        let mut state = self.state.lock();
-        let Some(output_port) = state.configured_port.as_deref() else {
-            return false;
-        };
-        if !midi_port_names_match(input_port, output_port) {
-            return false;
-        }
-        state.consume_echo(message)
     }
 }
 
@@ -956,37 +1002,6 @@ mod tests {
     }
 
     #[test]
-    fn selected_channel_accepts_only_its_own_channel_messages() {
-        let flags = flags_on_channel(Some(2));
-        assert!(flags.accepts_channel(&[0x92, 60, 100]));
-        assert!(!flags.accepts_channel(&[0x90, 60, 100]));
-        assert!(!flags.accepts_channel(&[0x93, 60, 100]));
-        // Every kind of channel message is filtered, not only notes.
-        assert!(flags.accepts_channel(&[0xe2, 0, 64]));
-        assert!(!flags.accepts_channel(&[0xe0, 0, 64]));
-        assert!(flags.accepts_channel(&[0xb2, 1, 64]));
-        assert!(!flags.accepts_channel(&[0xb0, 1, 64]));
-        assert!(flags.accepts_channel(&[0xd2, 90]));
-        assert!(!flags.accepts_channel(&[0xd0, 90]));
-    }
-
-    #[test]
-    fn all_channels_accepts_every_channel() {
-        let flags = flags_on_channel(None);
-        for channel in 0..16u8 {
-            assert!(flags.accepts_channel(&[0x90 | channel, 60, 100]));
-        }
-    }
-
-    #[test]
-    fn channel_filter_leaves_sysex_and_clock_alone() {
-        let flags = flags_on_channel(Some(5));
-        assert!(flags.accepts_channel(&[0xf0, 0x01, 0xf7]));
-        assert!(flags.accepts_channel(&[0xf8]));
-        assert!(flags.accepts_channel(&[0xfa]));
-    }
-
-    #[test]
     fn changing_channel_is_reported_once() {
         let mut entry = MidiInputEntry::new("test input");
         let flags = MidiInputFlags::from_entry(&entry, false);
@@ -994,25 +1009,28 @@ mod tests {
         entry.channel = Some(9);
         assert!(flags.sync(&entry, false));
         assert!(!flags.sync(&entry, false));
-        assert!(!flags.accepts_channel(&[0x90, 60, 100]));
-        assert!(flags.accepts_channel(&[0x99, 60, 100]));
+        assert_eq!(flags.switches().channel, Some(9));
     }
 
     #[test]
     fn the_switches_of_an_input_say_what_reaches_the_instrument() {
         use MidiClockMode::{Master, Off, Slave};
+        let devices = OfflinePorts::install();
+        devices.plug("Synth");
+        let mut receiver = Listener::new();
+        assert!(receiver.output.connect(Some("Synth")));
         let note: &[u8] = &[0x90, 60, 100];
         // Of the clock an instrument hears only the source, and only as a slave.
         for (forward, clock, mode, message, heard) in [
-            (false, false, Off, note, &["receive"][..]),
-            (true, false, Master, note, &["forward", "receive"]),
+            (false, false, Off, note, &["control"][..]),
+            (true, false, Master, note, &["sent", "control"]),
             (true, false, Slave, &[0xf8], &[]),
-            (true, true, Slave, &[0xf8], &["forward", "clock"]),
+            (true, true, Slave, &[0xf8], &["sent", "clock"]),
             (false, true, Slave, &[0xfa], &["clock"]),
-            (true, true, Off, &[0xfb], &["forward"]),
+            (true, true, Off, &[0xfb], &["sent"]),
             (true, true, Master, &[0xfc], &[]),
-            (true, true, Slave, &[0xfe], &["forward", "receive"]),
-            (true, false, Off, &[0xf0, 1, 0xf7], &["forward", "receive"]),
+            (true, true, Slave, &[0xfe], &["sent"]),
+            (true, false, Off, &[0xf0, 1, 0xf7], &["sent", "patches"]),
         ] {
             let mut entry = MidiInputEntry::new("Keys");
             entry.forward = forward;
@@ -1021,51 +1039,129 @@ mod tests {
                 flags: MidiInputFlags::from_entry(&entry, clock),
                 clock_mode: SharedMidiClockMode::new(mode),
             };
-            let mut receiver = Listener::default();
+            devices.take_events();
             input.deliver(&mut receiver, 7, message);
-            assert_eq!(*receiver.heard.lock(), heard, "{message:x?} in {mode:?}");
+            let mut happened = Vec::new();
+            if !devices.take_events().is_empty() {
+                happened.push("sent");
+            }
+            happened.append(&mut receiver.heard.lock());
+            assert_eq!(happened, heard, "{message:x?} in {mode:?}");
 
             // An echo is not even passed on.
-            receiver.echo = true;
-            receiver.heard.lock().clear();
-            input.deliver(&mut receiver, 7, message);
+            let echo = InputContext {
+                port: "Synth".to_owned(),
+                ..input
+            };
+            receiver.output.lock().record_echo(message);
+            echo.deliver(&mut receiver, 7, message);
+            assert!(devices.take_events().is_empty());
             assert!(receiver.heard.lock().is_empty());
         }
     }
 
     /// As the app does with several instruments.
     #[test]
-    fn a_port_stays_open_while_its_messages_go_to_another_instrument() {
+    fn an_input_plays_the_selected_instrument_and_its_hardware_alone() {
         let devices = OfflinePorts::install();
-        devices.plug("Keys");
+        for port in ["Keys", "Synth 0", "Synth 1"] {
+            devices.plug(port);
+        }
         let selected = Arc::new(AtomicU8::new(0));
-        let instruments = [Listener::default(), Listener::default()];
+        let instruments = [Listener::new(), Listener::new()];
+        let mut settings = MidiSettings {
+            clock_mode: MidiClockMode::Slave,
+            clock_source: Some("Keys".into()),
+            ..MidiSettings::default()
+        };
+        for port in ["Keys", "Synth 0", "Synth 1"] {
+            settings.add_input(port.into());
+        }
+        for (index, instrument) in ["0", "1"].into_iter().enumerate() {
+            settings.choose_output(instrument, Some(format!("Synth {instrument}")));
+            settings.output_mut(instrument).channel = index as u8 + 4;
+            let mut output = instruments[index].output.lock();
+            output.set_channel(index as u8 + 4);
+        }
+        for input in &mut settings.inputs {
+            input.forward = true;
+        }
         let mut ports = MidiInputPorts::new();
-        ports.sync(
-            &[MidiInputEntry::new("Keys")],
-            None,
-            MidiClockMode::Off,
-            |input| {
+        let mut select = |index: u8| {
+            for (instrument, listener) in (0..).zip(&instruments) {
+                let port = format!("Synth {instrument}");
+                let port = (instrument == index).then_some(port.as_str());
+                assert!(listener.output.connect(port));
+            }
+            selected.store(index, Ordering::Relaxed);
+            ports.sync(&settings, &index.to_string(), |input| {
                 let (selected, mut receivers) = (selected.clone(), instruments.clone());
                 move |timestamp, message| {
                     let receiver = &mut receivers[usize::from(selected.load(Ordering::Relaxed))];
                     input.deliver(receiver, timestamp, message);
                 }
-            },
-        );
-        let heard = || {
-            let heard = |instrument: &Listener| instrument.heard.lock().len();
-            [heard(&instruments[0]), heard(&instruments[1])]
+            });
+            devices.take_events()
         };
-        devices.play("Keys", 0, &[0x90, 60, 100]);
-        assert_eq!(heard(), [1, 0]);
-        selected.store(1, Ordering::Relaxed);
-        devices.play("Keys", 0, &[0x80, 60, 0]);
-        assert_eq!(heard(), [1, 1]);
+        let play = |port: &str, message: &[u8]| {
+            devices.play(port, 0, message);
+            let heard = instruments
+                .each_ref()
+                .map(|i| i.heard.lock().drain(..).count());
+            let sent = devices.take_events();
+            (
+                heard,
+                sent.iter().map(PortEvent::to_string).collect::<Vec<_>>(),
+            )
+        };
+
+        select(0);
+        let knob = [0xb0, 74, 9];
         assert_eq!(
-            devices.take_events(),
-            [PortEvent::InputOpened("Keys".into())]
+            play("Keys", &[0x90, 60, 100]),
+            ([1, 0], vec!["Synth 0 gets [94, 3c, 64]".to_owned()])
         );
+        assert_eq!(
+            play("Keys", &[0xf8]),
+            ([1, 0], vec!["Synth 0 gets [f8]".to_owned()])
+        );
+        assert_eq!(play("Synth 0", &knob), ([1, 0], vec![]));
+        assert_eq!(play("Synth 1", &knob), ([0, 0], vec![]));
+
+        let events = select(1);
+        let of_input = |event: &PortEvent| event.to_string().contains("input");
+        assert!(!events.iter().any(of_input), "the inputs stay open");
+        assert_eq!(
+            play("Keys", &[0x80, 60, 0]),
+            ([0, 1], vec!["Synth 1 gets [85, 3c, 00]".to_owned()])
+        );
+        assert_eq!(play("Synth 1", &knob), ([0, 1], vec![]));
+        assert_eq!(play("Synth 0", &knob), ([0, 0], vec![]));
+        assert_eq!(
+            play("Synth 0", &[0x90, 60, 9]),
+            ([0, 1], vec!["Synth 1 gets [95, 3c, 09]".to_owned()])
+        );
+    }
+
+    /// On one port, only their channels tell the synths apart.
+    #[test]
+    fn synths_that_share_an_input_are_told_apart_by_their_channels() {
+        let flags = MidiInputFlags::from_entry(&MidiInputEntry::new("Interface"), false);
+        let sender = |message: &[u8]| flags.sender_of(message);
+        assert_eq!(sender(&[0x90, 60, 1]), Sender::Controller);
+        flags.set_owners(Owners {
+            selected: true,
+            others: 1 << 2,
+        });
+        assert_eq!(sender(&[0x90, 60, 1]), Sender::OwnSynth);
+        assert_eq!(sender(&[0x92, 60, 1]), Sender::OtherSynth);
+        assert_eq!(sender(&[0xf0, 1, 0xf7]), Sender::OwnSynth);
+        flags.set_owners(Owners {
+            selected: false,
+            others: 1 << 2,
+        });
+        assert_eq!(sender(&[0x90, 60, 1]), Sender::OtherSynth);
+        assert_eq!(sender(&[0xf8]), Sender::OtherSynth);
     }
 
     #[test]
@@ -1076,34 +1172,46 @@ mod tests {
         assert_eq!(merged, vec!["Port B".to_string(), "Port A".to_string()]);
     }
 
-    fn flags_on_channel(channel: Option<u8>) -> Arc<MidiInputFlags> {
-        let mut entry = MidiInputEntry::new("test input");
-        entry.channel = channel;
-        MidiInputFlags::from_entry(&entry, false)
-    }
-
-    /// Notes what it is asked. Clones share the notes.
-    #[derive(Clone, Default)]
+    /// Notes what it is told. Clones share the notes and the output.
+    #[derive(Clone)]
     struct Listener {
-        echo: bool,
+        output: MidiOutputHandle<()>,
         heard: Arc<Mutex<Vec<&'static str>>>,
     }
 
+    impl Listener {
+        fn new() -> Self {
+            Self {
+                output: MidiOutputHandle::new((), |_| true),
+                heard: Arc::default(),
+            }
+        }
+    }
+
     impl InputReceiver for Listener {
-        fn is_echo(&mut self, _port: &str, _message: &[u8]) -> bool {
-            self.echo
+        type Output = ();
+
+        fn output(&self) -> &MidiOutputHandle<()> {
+            &self.output
         }
 
-        fn forward(&mut self, _message: &[u8]) {
-            self.heard.lock().push("forward");
+        fn listening(&self) -> Listening {
+            Listening {
+                parts: None,
+                is_own_sysex: |_| true,
+            }
         }
 
         fn clock(&mut self, _event: MidiRealtimeEvent) {
             self.heard.lock().push("clock");
         }
 
-        fn receive(&mut self, _flags: &MidiInputFlags, _message: &[u8]) {
-            self.heard.lock().push("receive");
+        fn patches(&mut self, _message: &[u8]) {
+            self.heard.lock().push("patches");
+        }
+
+        fn control(&mut self, _message: &[u8]) {
+            self.heard.lock().push("control");
         }
     }
 }

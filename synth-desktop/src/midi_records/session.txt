@@ -53,8 +53,8 @@ the key is released
   Rev2 gets [84, 3c, 00]
 < Keys [90, 32, 5a]
   engine: channel 1: NoteOn { note: 50, velocity: 0.70866144 }
-  Rev2 gets [90, 32, 5a]
-< Rev2 [90, 32, 5a]
+  Rev2 gets [94, 32, 5a]
+< Rev2 [94, 32, 5a]
 < Clock Box [f8]
   engine: MidiRealtime(TimingClock { timestamp_micros: 20000 })
 < Keys [f8]
@@ -71,20 +71,20 @@ a frame
 a frame
 < [c0, 04]
   engine: program Normal A "" cutoff 440.0 resonance 0.000 bpm 120, B "" cutoff 880.0 resonance 0.000 bpm 120, rows [0, 0]
-  Rev2 gets [c0, 04]
+  Rev2 gets [c4, 04]
 a frame
   patch bar: ["Factory › … › F1-005-Patch"]
 < [b0, 20, 05]
-  Rev2 gets [b0, 20, 05]
+  Rev2 gets [b4, 20, 05]
 a frame
   patch bar: ["Factory › … › F1-005-Patch"]
 < [c0, 06]
   engine: program Normal A "" cutoff 880.0 resonance 0.000 bpm 120, B "" cutoff 1760.0 resonance 0.000 bpm 120, rows [0, 0]
-  Rev2 gets [c0, 06]
+  Rev2 gets [c4, 06]
 a frame
   patch bar: ["Factory › … › F2-007-Patch"]
 < [c0, 07]
-  Rev2 gets [c0, 07]
+  Rev2 gets [c4, 07]
 a frame
   patch bar: ["Factory › … › F2-007-Patch", "MIDI Program Change: the library has no patch F2-008"]
 < [c4, 04]
@@ -102,7 +102,7 @@ a frame
 a frame
 < Keys [90, 34, 5a]
   engine: channel 1: NoteOn { note: 52, velocity: 0.70866144 }
-  Rev2 gets [90, 34, 5a]
+  Rev2 gets [94, 34, 5a]
 two devices are gone
   close input Keys
   close input Rev2
@@ -157,35 +157,35 @@ the clock is made here
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 1.0 }
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [94, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [84, 37, 00]
 no clock
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [94, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [84, 37, 00]
 the clock comes from outside
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [94, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [84, 37, 00]
 another clock source
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [94, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [84, 37, 00]
 the synth ignores a clock
   Rev2 gets [b4, 63, 20]
   Rev2 gets [b4, 62, 03]
@@ -193,10 +193,10 @@ the synth ignores a clock
   Rev2 gets [b4, 26, 00]
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [94, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [84, 37, 00]
 Keys is heard on channel 3
   engine: AllNotesOff
   Rev2 gets [b0, 7b, 00]
@@ -232,9 +232,7 @@ Keys is heard on channel 3
   Rev2 gets [bf, 7b, 00]
   Rev2 gets [bf, 78, 00]
 < Keys [90, 37, 5a]
-  Rev2 gets [90, 37, 5a]
 < Keys [80, 37, 00]
-  Rev2 gets [80, 37, 00]
 Keys is heard on channel 1
   engine: AllNotesOff
   Rev2 gets [b0, 7b, 00]
@@ -271,10 +269,10 @@ Keys is heard on channel 1
   Rev2 gets [bf, 78, 00]
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [94, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [84, 37, 00]
 Keys is not passed on
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
@@ -283,10 +281,10 @@ Keys is not passed on
 Keys is passed on
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [94, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [84, 37, 00]
 sent on channel 6
   Rev2 gets [b5, 63, 20]
   Rev2 gets [b5, 62, 03]
@@ -294,26 +292,26 @@ sent on channel 6
   Rev2 gets [b5, 26, 00]
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [95, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [85, 37, 00]
 an input less
   close input Clock Box
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [95, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [85, 37, 00]
 the input again
   open input Clock Box
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [95, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [85, 37, 00]
 another output
   open output Clock Box
   close output Rev2
@@ -328,10 +326,10 @@ another output
   Clock Box gets [b5, 26, 00]
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Clock Box gets [90, 37, 5a]
+  Clock Box gets [95, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Clock Box gets [80, 37, 00]
+  Clock Box gets [85, 37, 00]
 no output
   close output Clock Box
 < Keys [90, 37, 5a]
@@ -351,10 +349,10 @@ the output again
   Rev2 gets [b5, 26, 00]
 < Keys [90, 37, 5a]
   engine: channel 1: NoteOn { note: 55, velocity: 0.70866144 }
-  Rev2 gets [90, 37, 5a]
+  Rev2 gets [95, 37, 5a]
 < Keys [80, 37, 00]
   engine: channel 1: NoteOff { note: 55 }
-  Rev2 gets [80, 37, 00]
+  Rev2 gets [85, 37, 00]
 Keys is not used
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
   engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }

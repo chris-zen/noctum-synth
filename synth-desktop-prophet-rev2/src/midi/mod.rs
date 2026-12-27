@@ -25,7 +25,10 @@ use synth_core::{
 };
 use synth_desktop_core::{
     library::LibraryPath,
-    midi::{InputReceiver, MidiInputFlags, MidiOutputHandle as PortOutput, MidiOutputState},
+    midi::{
+        InputReceiver, MidiOutputHandle as PortOutput, MidiOutputState,
+        route::{Listening, PartChannels},
+    },
 };
 use synth_prophet::{
     program::ProgramData,
@@ -40,7 +43,7 @@ use synth_prophet::{
 
 use crate::{
     engine::SynthEngineControl,
-    midi::program_change::{ProgramInput, chooses_program, start_loader},
+    midi::program_change::{ProgramInput, start_loader},
     patch_store,
 };
 
@@ -519,44 +522,52 @@ impl MidiReceiver {
 }
 
 impl InputReceiver for MidiReceiver {
-    fn is_echo(&mut self, port: &str, message: &[u8]) -> bool {
-        self.output.consume_echo_from(port, message)
+    type Output = Rev2Output;
+
+    fn output(&self) -> &PortOutput<Rev2Output> {
+        &self.output
     }
 
-    fn forward(&mut self, message: &[u8]) {
-        self.output.send_raw(message);
+    fn listening(&self) -> Listening {
+        // Multi Mode says itself which channels play, on every input.
+        let parts = self.control.multi_mode().map(|multi_mode| PartChannels {
+            first: multi_mode.base().index(),
+            count: 2,
+        });
+        Listening {
+            parts,
+            is_own_sysex,
+        }
     }
 
     fn clock(&mut self, event: MidiRealtimeEvent) {
         self.control.midi_realtime(event);
     }
 
-    fn receive(&mut self, flags: &MidiInputFlags, message: &[u8]) {
-        let control = &self.control;
+    fn patches(&mut self, message: &[u8]) {
         if message.first() == Some(&0xf0) {
-            if flags.patches() {
-                handle_midi_sysex(message, control, &self.programs);
-            }
-            return;
-        }
-
-        // Multi Mode says itself which channels play, on every input.
-        let multi_mode = control.multi_mode();
-        let heard = match multi_mode {
-            Some(_) => layer_of(message, control).is_some(),
-            None => flags.accepts_channel(message),
-        };
-        if !heard {
-            return;
-        }
-        if chooses_program(message) {
-            if flags.patches() {
-                self.programs.receive(message, multi_mode);
-            }
-        } else if flags.control() {
-            handle_midi_control(message, control, &mut self.decoder);
+            handle_midi_sysex(message, &self.control, &self.programs);
+        } else {
+            self.programs.receive(message, self.control.multi_mode());
         }
     }
+
+    fn control(&mut self, message: &[u8]) {
+        handle_midi_control(message, &self.control, &mut self.decoder);
+    }
+}
+
+/// Whether all that `message` holds, which may be several SysEx messages, is for a
+/// Rev2. It reads the programs of a Prophet '08 too.
+fn is_own_sysex(message: &[u8]) -> bool {
+    let own = |model| [0xf0, rev2::program::SYSEX_MANUFACTURER, model];
+    let (rev2, p08) = (
+        own(rev2::program::SYSEX_MODEL),
+        own(p08::program::SYSEX_MODEL),
+    );
+    message
+        .chunk_by(|_, next| *next != 0xf0)
+        .all(|message| message.starts_with(&rev2) || message.starts_with(&p08))
 }
 
 /// The layer that a channel message is for in Multi Mode.
@@ -1012,7 +1023,9 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use synth_core::sequencer::{NoteStep, PatternEdit};
-    use synth_desktop_core::midi::{InputContext, MidiInputEntry, SharedMidiClockMode};
+    use synth_desktop_core::midi::{
+        InputContext, MidiInputEntry, MidiInputFlags, SharedMidiClockMode,
+    };
 
     use super::*;
     use crate::engine::{
@@ -1739,6 +1752,20 @@ mod tests {
                 ControlMessage::NoteOn { note: 60, .. }
             ))
         ));
+    }
+
+    #[test]
+    fn its_own_sysex_is_told_from_that_of_others() {
+        let request: &[u8] = &[0xf0, 0x01, 0x2f, 0x06, 0xf7];
+        let p08 = p08_stored_program_message(0, 0);
+        let other: &[u8] = &[0xf0, 0x01, 0x2d, 0x06, 0xf7];
+        assert!(is_own_sysex(request));
+        assert!(is_own_sysex(&p08));
+        assert!(is_own_sysex(&[request, &p08].concat()));
+        assert!(!is_own_sysex(other));
+        assert!(!is_own_sysex(&[request, other].concat()));
+        // Any device answers this one.
+        assert!(!is_own_sysex(&[0xf0, 0x7e, 0x7f, 0x06, 0x01, 0xf7]));
     }
 
     #[test]

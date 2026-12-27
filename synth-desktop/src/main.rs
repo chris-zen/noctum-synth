@@ -126,7 +126,7 @@ fn open_app(
     let mut instrument = Instrument::Rev2(rev2);
     // Before the output, so that what a synth sends back of the patch is known as
     // an echo.
-    let midi_inputs = MidiInputs::open(inputs, &host.desktop.midi);
+    let midi_inputs = MidiInputs::open(inputs, &host.desktop.midi, instrument.info().folder);
     instrument.start(&host);
     App::new(cc, instrument, midi_inputs, host, audio_manager, render)
 }
