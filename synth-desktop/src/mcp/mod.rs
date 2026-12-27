@@ -19,9 +19,13 @@ mod schema;
 mod server;
 mod snapshot;
 
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use eframe::egui;
+use parking_lot::RwLock;
 
 use synth_desktop_core::{
     host::HostState,
@@ -57,36 +61,60 @@ pub type Reply = McpReply<Snapshot>;
 /// The server's end of the queue to the UI thread.
 type McpBridge = manager::McpBridge<AppOp, Reply>;
 
+/// The instrument that the tools are about, for the threads of the server. It may
+/// become another one while the server runs.
+#[derive(Clone)]
+struct SelectedInstrument(Arc<RwLock<(PathBuf, Guide)>>);
+
+impl SelectedInstrument {
+    fn guide(&self) -> Guide {
+        self.0.read().1
+    }
+
+    /// Where references are read and comparisons written.
+    fn references(&self) -> PathBuf {
+        self.0.read().0.join("references")
+    }
+
+    /// Where the WAV files of renders go.
+    fn captures(&self) -> PathBuf {
+        self.0.read().0.join("captures")
+    }
+}
+
 /// The server with its tools, and what they keep between calls.
 pub struct McpServer {
     manager: McpServerManager<AppOp, Reply>,
     /// Outlives the server, so that applying settings keeps loaded references.
     references: SharedStore,
-    /// Where references are read and captures written.
-    folder: PathBuf,
+    selected: SelectedInstrument,
 }
 
 impl McpServer {
-    pub fn new(folder: &Path) -> Self {
+    /// `folder` and `guide` are those of the selected instrument.
+    pub fn new(folder: &Path, guide: Guide) -> Self {
         Self {
             manager: Default::default(),
             references: Default::default(),
-            folder: folder.to_owned(),
+            selected: SelectedInstrument(Arc::new(RwLock::new((folder.to_owned(), guide)))),
         }
     }
 
-    /// Starts, restarts, or stops the server to match `settings`. `guide` is that
-    /// of the instrument.
-    pub fn apply(&mut self, settings: &McpSettings, ctx: &egui::Context, guide: Guide) {
+    /// Another instrument is selected. A server that runs goes on with that one.
+    pub fn select(&self, folder: &Path, guide: Guide) {
+        *self.selected.0.write() = (folder.to_owned(), guide);
+    }
+
+    /// Starts, restarts, or stops the server to match `settings`.
+    pub fn apply(&mut self, settings: &McpSettings, ctx: &egui::Context) {
         let matching = Matching::new(
             self.references.clone(),
-            self.folder.join("references"),
+            self.selected.clone(),
             settings.allow_lan,
         );
-        let captures = self.folder.join("captures");
         self.manager.apply(settings, ctx, |bridge| {
             let max_seconds = settings.render_limit_seconds();
-            NoctumTools::new(bridge, guide, max_seconds, matching, captures)
+            NoctumTools::new(bridge, self.selected.clone(), max_seconds, matching)
         });
     }
 
@@ -119,13 +147,13 @@ mod tests {
     #[test]
     fn a_note_ends_with_the_server_that_played_it() {
         let ctx = egui::Context::default();
-        let mut server = McpServer::new(Path::new(""));
+        let mut server = McpServer::new(Path::new(""), Guide::Rev2);
         let settings = McpSettings {
             enabled: true,
             port: free_port(),
             ..McpSettings::default()
         };
-        server.apply(&settings, &ctx, Guide::Rev2);
+        server.apply(&settings, &ctx);
         let client = thread::spawn(move || {
             let notes = json!({ "notes": [60, 64], "duration_ms": 10_000 });
             Client::connect(settings.port).send("play_note", notes);
@@ -141,7 +169,7 @@ mod tests {
         thread::sleep(Duration::from_millis(100));
         assert!(take_notes(&server).is_empty());
 
-        server.apply(&McpSettings::default(), &ctx, Guide::Rev2);
+        server.apply(&McpSettings::default(), &ctx);
         assert_eq!(take_notes(&server), ["off 60", "off 64"]);
         client.join().unwrap();
     }

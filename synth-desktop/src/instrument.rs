@@ -3,17 +3,22 @@
 //! Each instrument is a crate with a struct whose methods have these names, and
 //! a variant here. Every method is one `match`, so the compiler lists what a new
 //! instrument has to answer. All of them run on the UI thread, and only for the
-//! instrument that is selected.
+//! instrument that is selected. The others keep their patch, with unsaved edits and
+//! history, for when it is their turn ([`Instruments`]).
 //!
 //! The order of a frame: [`Instrument::take_keys`], [`Instrument::tick`],
 //! [`Instrument::mcp`], [`Instrument::finish_tick`], [`Instrument::undo`] or
 //! [`Instrument::redo`], [`Instrument::apply_keys`], what the user did in the top
 //! bar, then the page of the tab. The engine is not here: see [`crate::engine`].
 
-use std::path::Path;
+use std::{
+    ops::{Deref, DerefMut},
+    path::Path,
+};
 
 use eframe::egui;
 
+use synth_desktop_chimera::Chimera;
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
     config::MidiSettings,
@@ -29,17 +34,117 @@ use crate::{
     mcp::{Guide, Reply, Snapshot},
 };
 
+/// What an MCP client hears of Chimera until it answers the tools.
+const NO_TOOLS_YET: &str = "Chimera does not answer MCP tools yet. Select another instrument.";
+
+/// Which instrument.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstrumentKind {
+    Rev2,
+    Chimera,
+}
+
+impl InstrumentKind {
+    /// In the order of the selector. The first is the one of a new install.
+    pub const ALL: [Self; 2] = [Self::Rev2, Self::Chimera];
+
+    pub fn info(self) -> &'static InstrumentInfo {
+        match self {
+            Self::Rev2 => &Rev2::INFO,
+            Self::Chimera => &Chimera::INFO,
+        }
+    }
+
+    /// The one that the settings call `folder`, if this build has it.
+    pub fn with_folder(folder: &str) -> Option<Self> {
+        let mut all = Self::ALL.into_iter();
+        all.find(|kind| kind.info().folder == folder)
+    }
+}
+
+/// Every instrument, and which one is selected. It stands for that one.
+pub struct Instruments {
+    all: [Instrument; 2],
+    selected: InstrumentKind,
+    /// Those that were selected in this run. The files of the others are left alone.
+    used: Vec<InstrumentKind>,
+}
+
+impl Instruments {
+    pub fn new(rev2: Rev2, chimera: Chimera, selected: InstrumentKind) -> Self {
+        Self {
+            all: [
+                Instrument::Rev2(Box::new(rev2)),
+                Instrument::Chimera(Box::new(chimera)),
+            ],
+            selected,
+            used: vec![selected],
+        }
+    }
+
+    pub fn selected(&self) -> InstrumentKind {
+        self.selected
+    }
+
+    /// Makes `kind` the one that this stands for. What goes with that is for the app.
+    pub fn select(&mut self, kind: InstrumentKind) {
+        self.selected = kind;
+        if !self.used.contains(&kind) {
+            self.used.push(kind);
+        }
+    }
+
+    /// The app closes: each one that was used ends and saves.
+    pub fn close(&mut self) {
+        for instrument in &mut self.all {
+            if self.used.contains(&instrument.kind()) {
+                instrument.close();
+                instrument.save();
+            }
+        }
+    }
+
+    fn index(&self) -> usize {
+        let place = |instrument: &Instrument| instrument.kind() == self.selected;
+        self.all
+            .iter()
+            .position(place)
+            .expect("there is one of each kind")
+    }
+}
+
+impl Deref for Instruments {
+    type Target = Instrument;
+
+    fn deref(&self) -> &Instrument {
+        &self.all[self.index()]
+    }
+}
+
+impl DerefMut for Instruments {
+    fn deref_mut(&mut self) -> &mut Instrument {
+        let index = self.index();
+        &mut self.all[index]
+    }
+}
+
 pub enum Instrument {
-    Rev2(Rev2),
+    Rev2(Box<Rev2>),
+    Chimera(Box<Chimera>),
 }
 
 impl Instrument {
+    pub fn kind(&self) -> InstrumentKind {
+        match self {
+            Self::Rev2(_) => InstrumentKind::Rev2,
+            Self::Chimera(_) => InstrumentKind::Chimera,
+        }
+    }
+
     /// Its name and which optional parts it has. The shell leaves out what it
     /// lacks.
     pub fn info(&self) -> &'static InstrumentInfo {
-        match self {
-            Self::Rev2(_) => &Rev2::INFO,
-        }
+        self.kind().info()
     }
 
     /// The engine to start the audio with: which one, and what of its settings
@@ -47,6 +152,7 @@ impl Instrument {
     pub fn render_options(&self) -> RenderOptions {
         match self {
             Self::Rev2(rev2) => RenderOptions::Rev2(rev2.engine_options()),
+            Self::Chimera(_) => RenderOptions::Chimera,
         }
     }
 
@@ -54,14 +160,17 @@ impl Instrument {
     pub fn folder(&self) -> &Path {
         match self {
             Self::Rev2(rev2) => rev2.folder(),
+            Self::Chimera(chimera) => chimera.folder(),
         }
     }
 
-    /// Once, after the MIDI inputs are open: connect the MIDI output of
-    /// [`HostState::desktop`], and play the patch as it was left.
+    /// When it is selected, at the start of the app too: connect the MIDI output of
+    /// [`HostState::desktop`], and play the patch as it was left. The MIDI inputs are
+    /// open, and [`Self::audio_started`] follows once there is a session.
     pub fn start(&mut self, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.start(host),
+            Self::Chimera(chimera) => chimera.start(host),
         }
     }
 
@@ -71,6 +180,7 @@ impl Instrument {
     pub fn audio_started(&mut self, host: &HostState, session: NewSession) {
         match self {
             Self::Rev2(rev2) => rev2.audio_started(host, session),
+            Self::Chimera(chimera) => chimera.audio_started(host),
         }
     }
 
@@ -79,6 +189,7 @@ impl Instrument {
     pub fn note(&self, note: KeyboardNote) {
         match self {
             Self::Rev2(rev2) => rev2.note(note),
+            Self::Chimera(chimera) => chimera.note(note),
         }
     }
 
@@ -87,6 +198,7 @@ impl Instrument {
     pub fn stop_all(&self) {
         match self {
             Self::Rev2(rev2) => rev2.stop_all(),
+            Self::Chimera(chimera) => chimera.stop_all(),
         }
     }
 
@@ -95,6 +207,7 @@ impl Instrument {
     pub fn midi_inputs_changed(&self, changes: &InputChanges) {
         match self {
             Self::Rev2(rev2) => rev2.midi_inputs_changed(changes),
+            Self::Chimera(chimera) => chimera.midi_inputs_changed(changes),
         }
     }
 
@@ -103,6 +216,7 @@ impl Instrument {
     pub fn master_volume_changed(&self, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.master_volume_changed(host),
+            Self::Chimera(chimera) => chimera.master_volume_changed(host),
         }
     }
 
@@ -111,6 +225,7 @@ impl Instrument {
     pub fn mute_changed(&self, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.mute_changed(host),
+            Self::Chimera(chimera) => chimera.mute_changed(host),
         }
     }
 
@@ -119,6 +234,7 @@ impl Instrument {
     pub fn status(&self) -> EngineStatus {
         match self {
             Self::Rev2(rev2) => rev2.status(),
+            Self::Chimera(chimera) => chimera.status(),
         }
     }
 
@@ -135,6 +251,7 @@ impl Instrument {
     ) {
         match self {
             Self::Rev2(rev2) => rev2.take_keys(ctx, input, typing, host),
+            Self::Chimera(chimera) => chimera.take_keys(ctx, input, typing, host),
         }
     }
 
@@ -144,6 +261,7 @@ impl Instrument {
     pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
         match self {
             Self::Rev2(rev2) => rev2.tick(ctx, host),
+            Self::Chimera(chimera) => chimera.tick(host),
         }
     }
 
@@ -155,6 +273,7 @@ impl Instrument {
     pub fn mcp(&mut self, host: &mut HostState, op: McpOp) -> Result<Reply, String> {
         match self {
             Self::Rev2(rev2) => Ok(rev2.mcp(host, op)?.map(Snapshot::Rev2)),
+            Self::Chimera(_) => Err(NO_TOOLS_YET.to_owned()),
         }
     }
 
@@ -169,6 +288,9 @@ impl Instrument {
             (Self::Rev2(rev2), Snapshot::Rev2(attempt)) => {
                 Ok(rev2.apply_attempt(host, attempt)?.map(Snapshot::Rev2))
             }
+            (Self::Chimera(_), Snapshot::Rev2(_)) => {
+                Err("This attempt is a sound of the Prophet Rev2, and Chimera is selected.".into())
+            }
         }
     }
 
@@ -176,6 +298,7 @@ impl Instrument {
     pub fn guide(&self) -> Guide {
         match self {
             Self::Rev2(_) => Guide::Rev2,
+            Self::Chimera(_) => Guide::Chimera,
         }
     }
 
@@ -184,6 +307,7 @@ impl Instrument {
     pub fn finish_tick(&mut self, ctx: &egui::Context, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.finish_tick(ctx, host),
+            Self::Chimera(chimera) => chimera.finish_tick(ctx, host),
         }
     }
 
@@ -191,6 +315,7 @@ impl Instrument {
     pub fn undo(&mut self, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.undo(host),
+            Self::Chimera(chimera) => chimera.undo(host),
         }
     }
 
@@ -198,6 +323,7 @@ impl Instrument {
     pub fn redo(&mut self, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.redo(host),
+            Self::Chimera(chimera) => chimera.redo(host),
         }
     }
 
@@ -206,6 +332,8 @@ impl Instrument {
     pub fn apply_keys(&mut self, ctx: &egui::Context) {
         match self {
             Self::Rev2(rev2) => rev2.apply_keys(ctx),
+            // It has keys of the patch browser alone.
+            Self::Chimera(_) => {}
         }
     }
 
@@ -213,6 +341,7 @@ impl Instrument {
     pub fn sound_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.sound_tab(ui, host),
+            Self::Chimera(chimera) => chimera.sound_tab(ui, host),
         }
     }
 
@@ -220,6 +349,7 @@ impl Instrument {
     pub fn sequencer_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.sequencer_tab(ui, host),
+            Self::Chimera(_) => {}
         }
     }
 
@@ -229,6 +359,7 @@ impl Instrument {
     pub fn settings_tab(&mut self, ui: &mut egui::Ui, list_height: f32) {
         match self {
             Self::Rev2(rev2) => rev2.settings_tab(ui, list_height),
+            Self::Chimera(chimera) => chimera.settings_tab(ui),
         }
     }
 
@@ -237,6 +368,7 @@ impl Instrument {
     pub fn audio_pending(&self) -> bool {
         match self {
             Self::Rev2(rev2) => rev2.audio_pending(),
+            Self::Chimera(_) => false,
         }
     }
 
@@ -245,6 +377,7 @@ impl Instrument {
     pub fn midi_state(&self) -> MidiState {
         match self {
             Self::Rev2(rev2) => rev2.midi_state(),
+            Self::Chimera(chimera) => chimera.midi_state(),
         }
     }
 
@@ -253,6 +386,8 @@ impl Instrument {
     pub fn connect_midi_output(&self, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.connect_midi_output(host),
+            // It has none.
+            Self::Chimera(_) => {}
         }
     }
 
@@ -262,6 +397,7 @@ impl Instrument {
     pub fn follow_midi_settings(&self, host: &HostState, previous: &MidiSettings) {
         match self {
             Self::Rev2(rev2) => rev2.follow_midi_settings(host, previous),
+            Self::Chimera(chimera) => chimera.follow_midi_settings(host, previous),
         }
     }
 
@@ -271,6 +407,17 @@ impl Instrument {
     pub fn analysis_views(&self) -> AnalysisViews {
         match self {
             Self::Rev2(rev2) => AnalysisViews::Rev2(rev2.analysis_views()),
+            Self::Chimera(_) => AnalysisViews::None,
+        }
+    }
+
+    /// Another instrument is selected, and [`Self::save`] follows: end all that is held,
+    /// on the MIDI output too, and close that. Nothing calls it then until
+    /// [`Self::start`].
+    pub fn leave(&mut self) {
+        match self {
+            Self::Rev2(rev2) => rev2.leave(),
+            Self::Chimera(chimera) => chimera.leave(),
         }
     }
 
@@ -279,6 +426,7 @@ impl Instrument {
     pub fn save(&mut self) {
         match self {
             Self::Rev2(rev2) => rev2.save(),
+            Self::Chimera(chimera) => chimera.save(),
         }
     }
 
@@ -287,6 +435,7 @@ impl Instrument {
     pub fn close(&mut self) {
         match self {
             Self::Rev2(rev2) => rev2.close(),
+            Self::Chimera(chimera) => chimera.close(),
         }
     }
 }
@@ -294,6 +443,8 @@ impl Instrument {
 /// The analysis views of an instrument, apart from it.
 pub enum AnalysisViews {
     Rev2(rev2::AnalysisViews),
+    /// It has none of its own.
+    None,
 }
 
 impl AnalysisViews {
@@ -301,6 +452,7 @@ impl AnalysisViews {
     pub fn show(&self, ui: &mut egui::Ui, tab: usize) {
         match self {
             Self::Rev2(views) => views.show(ui, tab),
+            Self::None => {}
         }
     }
 }

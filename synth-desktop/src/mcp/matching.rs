@@ -1,7 +1,7 @@
 //! Tools for reproducing a sound: load an example of it, read what it is made
 //! of, and compare patches with it.
 
-use std::{path::PathBuf, sync::Arc};
+use std::sync::Arc;
 
 use parking_lot::Mutex;
 use rmcp::{
@@ -35,7 +35,7 @@ use synth_desktop_core::mcp::{
 };
 
 use crate::mcp::{
-    AppOp, Snapshot,
+    AppOp, SelectedInstrument, Snapshot,
     schema::{NoteRangeSchema, NoteSchema, TimeSchema},
     server::{NoctumTools, error_result, json_result},
 };
@@ -59,19 +59,19 @@ pub type SharedStore = Arc<Mutex<ReferenceStore<Snapshot>>>;
 #[derive(Clone)]
 pub struct Matching {
     pub store: SharedStore,
-    /// Where file names without a folder are looked up.
-    pub folder: PathBuf,
-    /// Network clients may only read files inside `folder`.
+    /// Its folder is where file names without one are looked up.
+    selected: SelectedInstrument,
+    /// Network clients may only read files inside that folder.
     pub restricted: bool,
     /// One analysis at a time, so the live audio keeps its share of the machine.
     jobs: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Matching {
-    pub fn new(store: SharedStore, folder: PathBuf, restricted: bool) -> Self {
+    pub fn new(store: SharedStore, selected: SelectedInstrument, restricted: bool) -> Self {
         Self {
             store,
-            folder,
+            selected,
             restricted,
             jobs: Default::default(),
         }
@@ -401,7 +401,7 @@ impl NoctumTools {
                         .to_owned());
                 };
                 report["files"] = json!(write_level_matched(
-                    &self.matching.folder.join("compare"),
+                    &self.matching.selected.references().join("compare"),
                     &reference.id,
                     &reference.audio,
                     &[(&first.id, &a), (&second.id, &b)],
@@ -419,12 +419,12 @@ impl NoctumTools {
     }
 
     async fn load(&self, args: LoadReferenceArgs) -> Result<Value, String> {
-        let folder = &self.matching.folder;
+        let folder = self.matching.selected.references();
         if self.matching.restricted {
             // So that there is somewhere to put the file the error asks for.
-            let _ = std::fs::create_dir_all(folder);
+            let _ = std::fs::create_dir_all(&folder);
         }
-        let path = resolve_audio_path(&args.path, Some(folder), self.matching.restricted)?;
+        let path = resolve_audio_path(&args.path, Some(&folder), self.matching.restricted)?;
         let request = ClipRequest {
             start_s: time_argument(args.start.as_ref())?,
             end_s: time_argument(args.end.as_ref())?,
@@ -503,7 +503,7 @@ impl NoctumTools {
             return Ok((
                 json!({
                     "references": references,
-                    "references_folder": self.matching.folder,
+                    "references_folder": self.matching.selected.references(),
                 }),
                 None,
             ));

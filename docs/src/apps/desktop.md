@@ -1,7 +1,7 @@
 # Application: Development Harness
 
 Noctum (`synth-desktop`) is the desktop development harness for the synthesizer: one
-window for every instrument, of which the Prophet Rev2 is the first. It is for
+window for every instrument: the Prophet Rev2 and [Chimera](chimera.md). It is for
 auditioning patches, testing MIDI behavior, selecting devices, and watching
 real-time analysis while the engine evolves. It is deliberately not positioned
 as the end-user product or a reusable host SDK.
@@ -15,8 +15,10 @@ back unchanged when the config is saved. So is one it does not know at all.
 
 ## Main views
 
-The bar at the top is the same on every view. It has the name of the instrument,
-the views Sound, Sequencer and Settings, and what you may need on any of them:
+The bar at the top is the same on every view. It has the name of the instrument, which
+opens the list to [select another](#selecting-an-instrument), the views Sound, Sequencer
+and Settings, and what you may need on any of them. An instrument without a sequencer has
+no such view.
 
 - **Analysis** opens and closes the analysis window.
 - **Stop All** ends every note, in the app and on the MIDI output.
@@ -44,6 +46,20 @@ takes.
   the software engine.
 - **Analysis** is a detached viewport for spectrum and signal inspection (see
   below). Its open state and geometry are restored between runs.
+
+### Selecting an instrument
+
+One instrument plays at a time. Selecting another ends every note, on the MIDI output too,
+closes that output and starts the audio again with the other engine, on the same devices.
+That takes a fraction of a second, in which nothing plays. Then the MIDI inputs and the
+computer keyboard play the new one, and its own MIDI output opens and gets its patch.
+
+Each instrument keeps its patch with unsaved edits, its history and its place in the
+patch browser. The devices, the inputs, the master volume and the source are the same for
+all. The app opens with the instrument that was selected last.
+
+If an engine cannot start, the one from before goes on, and the bar at the bottom says why
+until you try again.
 
 ### History
 
@@ -131,7 +147,7 @@ Nothing plays while a text field has focus or while Cmd, Ctrl or Alt is held.
 The first part of Settings is the app's: MIDI ports and clock, audio devices and
 sample rate, the optional MCP server that
 lets an AI client design sounds (see [AI Sound Design](mcp.md)), and the theme.
-Below it, under the name of the instrument, are the settings of the Prophet Rev2:
+Below it, under the name of the instrument, are the settings of that. The Prophet Rev2 has
 Multi Mode, filter oversampling and voicing, the reverb algorithm, the modulation
 rate (sample rate divided by 1 to 128) and the number of
 [render threads](#render-threads).
@@ -304,7 +320,7 @@ up. The extra threads are room for heavy patches.
 
 Open the window with the **Analysis** button in the top bar. It is a
 detached egui viewport with three tabs: Real Time, which every instrument has, and
-two of the Rev2. Only **Real Time** consumes live audio
+two that are there while the Rev2 is selected. Only **Real Time** consumes live audio
 from the engine; the design tabs render offline probes used while developing
 DSP.
 
@@ -386,7 +402,8 @@ synth-desktop [--config <dir>] [midi-port] [audio-output-device] [audio-input-de
 The settings of the app are kept in `desktop.json` in the platform config folder:
 audio devices, stereo pairs, sample rate, MIDI inputs and clock, the MIDI output of
 each instrument, the MCP server with its access token, the master volume, the theme, and how the
-window was left (its place, the view, the source, **Keys** and the analysis). Only
+window was left (the instrument, its place, the view, the source, **Keys** and the
+analysis). Only
 your user account can read the settings files.
 
 The Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
@@ -394,7 +411,8 @@ The Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
 were left), the autosaved patch
 (`patch.json`), saved patches (`patches/`), the history (`history.json`),
 which patches the AI created (`library.json`), deleted patches (`trash/`)
-and WAV captures from the MCP server (`captures/`).
+and WAV captures from the MCP server (`captures/`). Those of Chimera are in `chimera/`,
+with the controllers of its knobs in `config.json`.
 
 A settings file that is damaged stops the app with a message that names it, and is
 left as it is.

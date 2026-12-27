@@ -2,7 +2,7 @@
 
 Noctum, the desktop app: one window, one audio session and one top bar for every
 instrument. The one crate that knows all instruments; each is a library
-(`synth-desktop-prophet-rev2`) on top of
+(`synth-desktop-prophet-rev2`, `synth-desktop-chimera`) on top of
 [`synth-desktop-core`](../synth-desktop-core), which holds everything that names
 no instrument.
 *Layer: desktop app. See the [workspace map](../docs/src/sdk/workspace.md).*
@@ -17,8 +17,8 @@ Usage, views and threading are in the book:
 
 | Path | Contents |
 | --- | --- |
-| [`src/app.rs`](src/app.rs) | The window: audio session, computer keyboard, analysis window, saving, and the order of a frame |
-| [`src/instrument.rs`](src/instrument.rs) | `enum Instrument`: what the app asks of an instrument on the UI thread |
+| [`src/app.rs`](src/app.rs) | The window: audio session, computer keyboard, analysis window, saving, the order of a frame, and the switch to another instrument |
+| [`src/instrument.rs`](src/instrument.rs) | `enum Instrument`: what the app asks of an instrument on the UI thread. `Instruments`: all of them, and which is selected |
 | [`src/engine.rs`](src/engine.rs) | The same for the audio thread: which engine a session builds, and the queues to each |
 | [`src/midi.rs`](src/midi.rs) | The MIDI inputs, which stay open whichever instrument plays, and the way from them into each instrument |
 | [`src/mcp/`](src/mcp) | The MCP server: its tools with their arguments and descriptions, the references and attempts, and the enums `Guide` and `Snapshot` for what an instrument says and renders without the UI thread |
@@ -39,6 +39,9 @@ cargo test -p synth-desktop
 sound card: it draws frames, clicks and types, and runs the audio callback, which
 must neither allocate nor free. The bars and the app's settings are compared with the drawing records in
 `src/ui/layout_records/`; each instrument records its own pages.
+
+[`src/switch_tests.rs`](src/switch_tests.rs) selects one instrument after the other in
+that app: what a switch ends, what it keeps, and what happens if it fails.
 
 [`src/midi_tests.rs`](src/midi_tests.rs) plays MIDI devices that are not there: what
 comes in, what the engine and the UI make of it and what goes out is compared with

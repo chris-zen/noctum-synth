@@ -30,8 +30,8 @@
 # Apps
 
 - [Desktop Application](apps/desktop.md)
+- [Chimera in the App](apps/chimera.md)
 - [AI Sound Design (MCP)](apps/mcp.md)
-- [Chimera App](apps/chimera.md)
 
 # Platforms
 

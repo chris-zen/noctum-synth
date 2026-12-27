@@ -10,7 +10,7 @@ cannot name what it cannot depend on.
 | Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`), [`synth-chimera`](../../../synth-chimera) | everywhere (`#![no_std]`) |
 | Front panel | [`synth-panel`](../../../synth-panel) (for any instrument; names none), [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel), [`synth-chimera-panel`](../../../synth-chimera-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
-| Desktop instruments | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2) | desktop only |
+| Desktop instruments | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2), [`synth-desktop-chimera`](../../../synth-desktop-chimera) | desktop only |
 | Desktop app | [`synth-desktop`](../../../synth-desktop) | desktop only |
 
 ```mermaid
@@ -20,6 +20,7 @@ flowchart TD
     Chimera["synth-chimera<br/>instrument"]
     DCore["synth-desktop-core<br/>desktop host"]
     DRev2["synth-desktop-prophet-rev2<br/>the Rev2 in the app"]
+    DChimera["synth-desktop-chimera<br/>Chimera in the app"]
     App["synth-desktop<br/>desktop app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
     Panel["synth-prophet-rev2-panel<br/>Rev2 front panel UI"]
@@ -34,9 +35,12 @@ flowchart TD
     ChimeraPanel --> Chimera
     FW --> Panel
     App --> DRev2
+    App --> DChimera
     App --> DCore
     DRev2 --> Prophet
     DRev2 --> DCore
+    DChimera --> Chimera
+    DChimera --> DCore
     FW --> ChimeraPanel
     FW --> Chimera
     FW --> Prophet
@@ -47,8 +51,8 @@ flowchart TD
     DRev2 --> Parallel
 ```
 
-`synth-desktop-core` does not depend on `synth-prophet`;
-`synth-desktop-prophet-rev2` joins the two. `synth-desktop` is the only crate
+`synth-desktop-core` depends on no instrument; `synth-desktop-prophet-rev2` and
+`synth-desktop-chimera` each join it to one. `synth-desktop` is the only crate
 that knows every instrument of the desktop app. The instruments know neither it
 nor each other.
 
@@ -92,7 +96,8 @@ own host helpers in
 | The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports and their settings, patches and history, knobs, the pattern editor and transport bar, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `synth-desktop-core` |
 | A Rev2 panel, what the sequencer views ask of the Rev2, its own settings, or what an MCP tool does to it | `synth-desktop-prophet-rev2` |
-| The window, its top bar and status bar, which instrument the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `synth-desktop` |
+| Chimera's panel, its controllers, or its patches in the app | `synth-desktop-chimera` |
+| The window, its top bar and status bar, selecting an instrument, which one the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `synth-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `synth-parallel` |
 | Timing or measurement tools | `synth-tools` |

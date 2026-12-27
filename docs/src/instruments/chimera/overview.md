@@ -9,7 +9,7 @@ flowchart LR
     E[Exciter] --> B[Resonator] --> A[Amp] --> D[Delay] --> R[Reverb]
 ```
 
-It runs in the [Chimera app](../../apps/chimera.md). On a Daisy
+It runs in the [desktop app](../../apps/chimera.md). On a Daisy
 Seed it can be [tried with a debug probe](../../platforms/daisy.md#chimera): it
 plays from USB MIDI and has its own pages on the Micro's screen and encoders. It
 can store your patches, but does so only if it is built to.

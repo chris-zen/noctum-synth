@@ -1,7 +1,13 @@
 //! The whole app without a window or a sound card: the tests draw its frames,
 //! click and type in it, and run the audio callback themselves.
 
-use std::{path::PathBuf, thread::sleep, time::Duration};
+use std::{
+    panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
+    path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
+    thread::{self, sleep},
+    time::Duration,
+};
 
 use eframe::{
     App as _,
@@ -20,8 +26,10 @@ use synth_desktop_core::{
 };
 
 use crate::{
-    app::App,
+    Settings,
+    app::{App, Audio},
     engine::{EngineLinks, RenderOptions, Renderer, start_offline},
+    instrument::InstrumentKind,
     load_settings, open_app,
 };
 
@@ -31,7 +39,7 @@ const WINDOW: egui::Vec2 = egui::vec2(1300.0, 2700.0);
 const TABS: [&str; 3] = ["Sound", "Sequencer", "Settings"];
 /// What the audio input brings, so that it is heard when nothing else is.
 const INPUT_LEVEL: f32 = 0.001;
-const AUDIBLE: f32 = 0.01;
+pub const AUDIBLE: f32 = 0.01;
 /// Frames of the callbacks of [`Noctum::play`]. One is longer than a block of the
 /// analysis.
 const PERIODS: [usize; 5] = [128, 441, 64, 1500, 512];
@@ -102,12 +110,9 @@ fn the_audio_callback_allocates_and_frees_nothing() {
             app.click_bar(source);
             step(&mut app, source);
         }
-        // The analysis is drawn inside the main window here, and covers the bar.
-        app.screen.ctx.set_embed_viewports(false);
-        app.settle();
+        app.show_analysis(false);
         app.click_bar("Analysis");
-        app.screen.ctx.set_embed_viewports(true);
-        app.settle();
+        app.show_analysis(true);
         assert!(!app.shows("Real Time"), "the analysis is still open");
         step(&mut app, "no analysis");
         app.key(Key::S, false);
@@ -273,10 +278,10 @@ fn the_app_opens_as_an_older_build_was_left() {
     // The app has its own now, and leaves the old ones.
     app.click_bar("Sound");
     let dir = app.quit();
-    let (config, desktop) = load_settings(dir.path()).unwrap();
+    let Settings { rev2, desktop, .. } = load_settings(dir.path()).unwrap();
     assert_eq!(desktop.instrument.as_deref(), Some("prophet-rev2"));
     assert!(desktop.window.tab == Tab::Sound && desktop.window.monitor == Monitor::Both);
-    let left = config.unused();
+    let left = rev2.unused();
     assert_eq!(
         (&left["active_tab"], &left["monitor"]),
         (&"Sequencer".into(), &"both".into())
@@ -306,46 +311,51 @@ fn a_new_audio_session_plays_the_sound_as_it_is() {
 }
 
 /// What the callbacks of [`Noctum::play`] did.
-struct Heard {
-    peak: f32,
-    allocations: usize,
+pub struct Heard {
+    pub peak: f32,
+    pub allocations: usize,
 }
 
 /// The app with its files in a temporary folder, and the audio thread's side of
 /// its queues.
-struct Noctum {
+pub struct Noctum {
     dir: TempDir,
     screen: Screen,
-    app: App,
+    pub app: App,
     frame: eframe::Frame,
     links: EngineLinks,
     render: RenderBridge,
-    audio: OfflineAudio<RenderOptions>,
+    pub audio: OfflineAudio<RenderOptions>,
+    /// Those of the session that plays.
     options: RenderOptions,
-    renderer: HostRenderer<Renderer>,
+    /// `None` while the audio is stopped.
+    renderer: Option<HostRenderer<Renderer>>,
     generation: u64,
 }
 
 impl Noctum {
-    fn open(dir: TempDir) -> Self {
+    pub fn open(dir: TempDir) -> Self {
         OfflinePorts::install();
+        Self::open_with_ports(dir)
+    }
+
+    /// With the MIDI ports that the test has installed.
+    pub fn open_with_ports(dir: TempDir) -> Self {
         let screen = Screen::new(WINDOW, true);
         let cc = eframe::CreationContext::_new_kittest(screen.ctx.clone());
-        let (config, desktop) = load_settings(dir.path()).unwrap();
+        let settings = load_settings(dir.path()).unwrap();
         let links = EngineLinks::default();
         let render = RenderBridge::new();
         let (manager, audio) = AudioManager::offline();
-        let options = RenderOptions::Rev2(config.engine_options());
+        let options = settings.render_options();
         let renderer = start_offline(&render, &links, SAMPLE_RATE as f32, &options);
-        let app = open_app(
-            &cc,
-            links.clone(),
+        let audio_side = Audio {
+            links: links.clone(),
             manager,
-            render.clone(),
-            config,
-            desktop,
-            None,
-        );
+            render: render.clone(),
+            devices: settings.desktop.audio_config(()),
+        };
+        let app = open_app(&cc, audio_side, settings, None);
         let mut noctum = Self {
             dir,
             screen,
@@ -355,7 +365,7 @@ impl Noctum {
             render,
             audio,
             options,
-            renderer,
+            renderer: Some(renderer),
             generation: 0,
         };
         noctum.report_session(None);
@@ -364,17 +374,87 @@ impl Noctum {
     }
 
     /// Closes the app, and returns the folder with what it saved.
-    fn quit(mut self) -> TempDir {
+    pub fn quit(mut self) -> TempDir {
         self.app.on_exit();
         self.dir
     }
 
     /// Replaces the audio session, as the audio thread does. `error` is why it
     /// has the settings from before.
-    fn start_session(&mut self, error: Option<String>) {
+    pub fn start_session(&mut self, error: Option<String>) {
+        self.stop_audio();
         let rate = SAMPLE_RATE as f32;
-        self.renderer = start_offline(&self.render, &self.links, rate, &self.options);
+        let renderer = start_offline(&self.render, &self.links, rate, &self.options);
+        self.renderer = Some(renderer);
         self.report_session(error);
+    }
+
+    /// Chooses another instrument in the selector, without the audio session that it
+    /// asks for.
+    pub fn choose(&mut self, kind: InstrumentKind) {
+        let selected = self.app.instrument.info().name;
+        self.click_bar(selected);
+        self.click(kind.info().name);
+    }
+
+    /// Selects another instrument, and starts the audio session that it asks for.
+    pub fn switch(&mut self, kind: InstrumentKind) {
+        self.choose(kind);
+        self.start_requested_session();
+        self.settle();
+        assert_eq!(self.app.instrument.selected(), kind);
+    }
+
+    /// Starts the audio session that the app asked for.
+    pub fn start_requested_session(&mut self) {
+        self.options = self.audio.take_request().expect("a session").options;
+        self.start_session(None);
+    }
+
+    /// Whether the analysis is drawn inside the main window here, where it covers the
+    /// bar. If not, it is drawn nowhere.
+    pub fn show_analysis(&mut self, shown: bool) {
+        self.screen.ctx.set_embed_viewports(shown);
+        self.settle();
+    }
+
+    /// Runs `during` while another thread calls the audio callback, as a device does.
+    pub fn while_audio_runs(&mut self, during: impl FnOnce(&mut Self)) {
+        let mut renderer = self.renderer.take().unwrap();
+        let running = AtomicBool::new(true);
+        self.renderer = Some(thread::scope(|scope| {
+            let audio = scope.spawn(|| {
+                let mut output = vec![0.0; PERIODS[0] * 2];
+                while running.load(Ordering::Relaxed) {
+                    renderer.fill(&mut AudioBuffers::new(&mut output, 2, (0, 1), None));
+                }
+                renderer
+            });
+            // Also if it fails, or the scope would never end.
+            let result = catch_unwind(AssertUnwindSafe(|| during(self)));
+            running.store(false, Ordering::Relaxed);
+            let renderer = audio.join().unwrap();
+            if let Err(panic) = result {
+                resume_unwind(panic);
+            }
+            renderer
+        }));
+    }
+
+    /// Ends the audio session. No new one starts by itself.
+    pub fn stop_audio(&mut self) {
+        self.renderer = None;
+    }
+
+    /// Reports that no session could be started.
+    pub fn fail_session(&mut self, error: &str) {
+        self.stop_audio();
+        self.audio.report(AppliedAudioConfig {
+            sample_rate: SAMPLE_RATE,
+            error: Some(error.to_owned()),
+            generation: self.generation,
+            ..Default::default()
+        });
     }
 
     fn report_session(&mut self, error: Option<String>) {
@@ -387,33 +467,33 @@ impl Noctum {
         });
     }
 
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         let (app, frame) = (&mut self.app, &mut self.frame);
         self.screen.settle(|ui| draw(app, frame, ui));
     }
 
     /// Clicks the last text that reads `text`.
-    fn click(&mut self, text: &str) {
+    pub fn click(&mut self, text: &str) {
         let (app, frame) = (&mut self.app, &mut self.frame);
         self.screen.click(text, |ui| draw(app, frame, ui));
     }
 
     /// Clicks the first text that reads `text`, which is that of the top bar.
-    fn click_bar(&mut self, text: &str) {
+    pub fn click_bar(&mut self, text: &str) {
         let (app, frame) = (&mut self.app, &mut self.frame);
         self.screen.click_first(text, |ui| draw(app, frame, ui));
     }
 
-    fn press(&mut self, key: Key) {
+    pub fn press(&mut self, key: Key) {
         self.key(key, true);
         self.key(key, false);
     }
 
-    fn key(&mut self, key: Key, pressed: bool) {
+    pub fn key(&mut self, key: Key, pressed: bool) {
         self.key_event(key, pressed, Modifiers::NONE);
     }
 
-    fn shortcut(&mut self, key: Key, shift: bool) {
+    pub fn shortcut(&mut self, key: Key, shift: bool) {
         let modifiers = Modifiers {
             shift,
             ..Modifiers::COMMAND
@@ -442,7 +522,7 @@ impl Noctum {
 
     /// Runs the callbacks of a twentieth of a second, with sizes that a device may
     /// use and sound at the input.
-    fn play(&mut self) -> Heard {
+    pub fn play(&mut self) -> Heard {
         let mut heard = Heard {
             peak: 0.0,
             allocations: 0,
@@ -453,7 +533,7 @@ impl Noctum {
             while input.push(INPUT_LEVEL).is_ok() {}
             let mut buffers = AudioBuffers::new(&mut output, 2, (0, 1), Some(&mut captured));
             let before = allocations::on_this_thread();
-            self.renderer.fill(&mut buffers);
+            self.renderer.as_mut().unwrap().fill(&mut buffers);
             heard.allocations += allocations::on_this_thread() - before;
             heard.peak = output.iter().fold(heard.peak, |peak, x| peak.max(x.abs()));
         }
@@ -461,16 +541,16 @@ impl Noctum {
     }
 
     /// Waits for the release and the effects of what played.
-    fn play_until_silent(&mut self) {
+    pub fn play_until_silent(&mut self) {
         let silent = (0..SILENT_BY).any(|_| self.play().peak == 0.0);
         assert!(silent, "still heard after five seconds");
     }
 
-    fn shows(&self, text: &str) -> bool {
+    pub fn shows(&self, text: &str) -> bool {
         self.screen.texts().iter().any(|(shown, _)| shown == text)
     }
 
-    fn texts(&self) -> Vec<String> {
+    pub fn texts(&self) -> Vec<String> {
         let texts = self.screen.texts().iter();
         texts.map(|(text, _)| text.clone()).collect()
     }
@@ -481,7 +561,7 @@ fn draw(app: &mut App, frame: &mut eframe::Frame, ui: &mut egui::Ui) {
     app.ui(ui, frame);
 }
 
-fn new_folder() -> TempDir {
+pub fn new_folder() -> TempDir {
     folder_with(1)
 }
 

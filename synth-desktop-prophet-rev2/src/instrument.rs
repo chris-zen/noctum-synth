@@ -144,10 +144,14 @@ impl Rev2 {
         self.midi_input.clone()
     }
 
-    /// Connects the MIDI output of the app's settings, and plays the patch as it was
-    /// left, on the output too.
+    /// When the app starts and whenever the Rev2 is selected again: connects the MIDI
+    /// output of the app's settings, and plays the patch as it was left, on the output
+    /// too.
     pub fn start(&mut self, host: &HostState) {
         let (control, settings) = (&self.engine.control, &self.config.settings);
+        if control.output_muted() && !host.synth_muted() {
+            control.set_output_muted(false);
+        }
         let midi = &host.desktop.midi;
         control.set_midi_clock_mode(midi.clock_mode);
         control.set_multi_mode(settings.multi_mode());
@@ -162,6 +166,20 @@ impl Rev2 {
         control.set_blep_method(self.params_state.blep_method);
         control.set_measured_bank(self.params_state.measured_bank);
         control.set_source_engine(self.params_state.source_engine);
+        if self.edit_layer != LayerId::A {
+            control.midi_output().send_edit_layer(self.edit_layer);
+        }
+    }
+
+    /// Another instrument is selected: ends all that is held, here and on the MIDI
+    /// output, and closes the output. [`Self::start`] is what follows, if the Rev2 is
+    /// selected again.
+    pub fn leave(&mut self) {
+        let SynthEngineBridge { control, view } = &self.engine;
+        control.stop_all();
+        control.set_midi_output_port(None);
+        control.midi_output().forget_program();
+        view.forget_playback();
     }
 
     /// The engine that the present settings ask for.

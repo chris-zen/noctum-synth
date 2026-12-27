@@ -29,7 +29,11 @@ use synth_prophet::{
     rev2::{Patch, StoredProgram, midi as rev2},
 };
 
-use crate::{app::App, engine::EngineLinks, load_settings, open_app};
+use crate::{
+    app::{App, Audio},
+    engine::EngineLinks,
+    load_settings, open_app,
+};
 
 const RECORDS_DIR: &str = "src/midi_records";
 const WINDOW: egui::Vec2 = egui::vec2(1300.0, 2700.0);
@@ -581,14 +585,19 @@ impl Noctum {
     fn open(ports: OfflinePorts, dir: TempDir) -> Self {
         let screen = Screen::new(WINDOW, true);
         let cc = eframe::CreationContext::_new_kittest(screen.ctx.clone());
-        let (config, desktop) = load_settings(dir.path()).unwrap();
+        let settings = load_settings(dir.path()).unwrap();
         let links = EngineLinks::default();
         let bridge = links.rev2.clone();
         let engine = bridge.rebind();
         let (manager, audio) = AudioManager::offline();
-        let render = RenderBridge::new();
-        let makes_clock = desktop.midi.clock_mode == MidiClockMode::Master;
-        let app = open_app(&cc, links, manager, render, config, desktop, None);
+        let audio_side = Audio {
+            links,
+            manager,
+            render: RenderBridge::new(),
+            devices: settings.desktop.audio_config(()),
+        };
+        let makes_clock = settings.desktop.midi.clock_mode == MidiClockMode::Master;
+        let app = open_app(&cc, audio_side, settings, None);
         let mut noctum = Self {
             makes_clock,
             takes_updates: false,

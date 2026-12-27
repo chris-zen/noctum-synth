@@ -4,7 +4,7 @@
 //! what it answers. The doc comments of the arguments are what clients read about
 //! them.
 
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 use rmcp::{
     ErrorData, ServerHandler,
@@ -34,7 +34,7 @@ use synth_desktop_core::mcp::{
 };
 
 use crate::mcp::{
-    AppOp, Guide, McpBridge, Snapshot,
+    AppOp, McpBridge, SelectedInstrument, Snapshot,
     matching::Matching,
     schema::{NoteSchema, ParamValueSchema, SlotSchema},
 };
@@ -79,11 +79,9 @@ selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design
 #[derive(Clone)]
 pub struct NoctumTools {
     pub(super) bridge: McpBridge,
-    guide: Guide,
+    selected: SelectedInstrument,
     pub(super) max_render_seconds: f32,
     pub(super) matching: Matching,
-    /// Where WAV files of renders go.
-    captures: PathBuf,
     tool_router: ToolRouter<Self>,
 }
 
@@ -99,20 +97,17 @@ fn for_buffer(buffer: Option<String>, op: McpOp) -> McpOp {
 }
 
 impl NoctumTools {
-    /// `captures` is the folder for WAV files of renders.
     pub fn new(
         bridge: McpBridge,
-        guide: Guide,
+        selected: SelectedInstrument,
         max_render_seconds: f32,
         matching: Matching,
-        captures: PathBuf,
     ) -> Self {
         Self {
             bridge,
-            guide,
+            selected,
             max_render_seconds,
             matching,
-            captures,
             tool_router: Self::tool_router() + Self::matching_router(),
         }
     }
@@ -505,7 +500,7 @@ impl NoctumTools {
         };
         let want_image = args.spectrogram.unwrap_or(true);
         let save = args.save_wav;
-        let captures = self.captures.clone();
+        let captures = self.selected.captures();
         let analysis = tokio::task::spawn_blocking(move || {
             let mut report = analyse(&rendered);
             let image = want_image
@@ -554,7 +549,9 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<DescribeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(self.guide.describe(args.groups.as_deref())))
+        Ok(reply(
+            self.selected.guide().describe(args.groups.as_deref()),
+        ))
     }
 
     #[tool(
@@ -1023,9 +1020,18 @@ impl ServerHandler for NoctumTools {
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let (text, mime) = match request.uri.as_str() {
-            SEMANTICS_URI => (self.guide.semantics().to_owned(), "text/markdown"),
-            GUIDE_URI => (self.guide.sound_design().to_owned(), "text/markdown"),
-            PARAMETERS_URI => (pretty(&self.guide.parameters()), "application/json"),
+            SEMANTICS_URI => (
+                self.selected.guide().semantics().to_owned(),
+                "text/markdown",
+            ),
+            GUIDE_URI => (
+                self.selected.guide().sound_design().to_owned(),
+                "text/markdown",
+            ),
+            PARAMETERS_URI => (
+                pretty(&self.selected.guide().parameters()),
+                "application/json",
+            ),
             CURRENT_PATCH_URI => {
                 let patch = self
                     .ask(McpOp::GetPatch {

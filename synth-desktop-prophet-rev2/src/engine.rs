@@ -38,6 +38,14 @@ const FEEDBACK_QUEUE_CAPACITY: usize = 1024;
 const MIDI_UI_QUEUE_CAPACITY: usize = 1024;
 const MIDI_PROGRAM_IMPORT_QUEUE_CAPACITY: usize = 1024;
 
+/// Before an engine reports what plays.
+const SILENT: LayerPlaybackStatus = LayerPlaybackStatus {
+    mode: LayerMode::Normal,
+    edit_layer: LayerId::A,
+    rendered_mask: 0b01,
+    degraded: false,
+};
+
 /// A parameter change originating in the MIDI decoder that the UI must mirror.
 #[derive(Debug, Clone)]
 pub enum MidiUiUpdate {
@@ -177,6 +185,16 @@ impl SynthEngineView {
 
     pub fn layer_playback_status(&self) -> LayerPlaybackStatus {
         *self.layer_playback.read()
+    }
+
+    /// The engine is gone, and with it what it reported to play and to record.
+    pub fn forget_playback(&self) {
+        self.drain_feedback();
+        self.take_recorded_keys();
+        self.active_voices.store(0, Ordering::Relaxed);
+        *self.midi_clock.write() = None;
+        *self.sequencer_playback.write() = Default::default();
+        *self.layer_playback.write() = SILENT;
     }
 
     pub fn drain_midi_ui_updates(&self, mut handler: impl FnMut(MidiUiUpdate)) {
@@ -576,7 +594,6 @@ impl SynthEngineControl {
         self.send_midi_ui(MidiUiUpdate::MasterVolume(volume));
     }
 
-    #[cfg(test)]
     pub fn output_muted(&self) -> bool {
         self.output_muted.load(Ordering::Relaxed)
     }
@@ -962,12 +979,7 @@ pub fn create_synth_engine_bridge(total_voices: usize) -> (SynthEngineAudio, Syn
         RingBuffer::new(MIDI_PROGRAM_IMPORT_QUEUE_CAPACITY);
     let active_voices = Arc::new(AtomicUsize::new(0));
     let midi_clock = Arc::new(RwLock::new(None));
-    let layer_playback = Arc::new(RwLock::new(LayerPlaybackStatus {
-        mode: LayerMode::Normal,
-        edit_layer: LayerId::A,
-        rendered_mask: 0b01,
-        degraded: false,
-    }));
+    let layer_playback = Arc::new(RwLock::new(SILENT));
     let recorded_keys = Arc::new(Mutex::new(VecDeque::new()));
     let sequencer_playback = Arc::new(RwLock::new([SequencerPlaybackStatus::default(); 2]));
     let edit_layer = Arc::new(AtomicU8::new(0));

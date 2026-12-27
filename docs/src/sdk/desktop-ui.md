@@ -15,8 +15,7 @@ instrument is free in *which* modules it has, not in how a module works.
 
 One window for every instrument. The shell, `synth-desktop`, draws the top bar,
 the status bar and the Analysis window; the instrument draws the page of each
-tab. *Planned:* the name at the top left opens a selector. Today it is plain text,
-as there is only the Rev2.
+tab. The name at the top left is the selector of the instrument.
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
@@ -40,7 +39,7 @@ as there is only the Rev2.
 | Bars | Core, filled by the instrument | Always in this order. They do not scroll |
 | Pattern editor | Core (`sequencer`), over the instrument's patterns | The Sequencer tab below its bars |
 | Modules | Instrument | The only part it designs |
-| Status bar | Shell | Voices, timing. *Planned:* audio errors |
+| Status bar | Shell | Voices, timing, and why an instrument could not be selected. *Planned:* other audio errors |
 
 - **Supported width: 900 points and up.** At 900 nothing is cut off and nothing
   scrolls sideways except a module's own grid.
@@ -164,8 +163,8 @@ cursor, in the same module.
   asks, and goes to the trash.
 - **Moved elsewhere, seen here.** A value changed by MIDI or the AI moves on the
   panel in the same frame it arrives.
-- **Switching instruments** (*planned*) keeps each one's patch, unsaved edits, history and
-  scroll position. It asks nothing.
+- **Switching instruments** keeps each one's patch, unsaved edits, history, scroll
+  position and place in the browser. It asks nothing.
 - **No surprises in level.** Nothing the user does to a panel raises the master
   volume.
 - **Errors** stand where the action was, in words, until the next try. The

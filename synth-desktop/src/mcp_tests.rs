@@ -25,7 +25,11 @@ use synth_desktop_core::{
 };
 use synth_desktop_prophet_rev2::SynthEngineAudio;
 
-use crate::{app::App, engine::EngineLinks, load_settings, open_app};
+use crate::{
+    app::{App, Audio},
+    engine::EngineLinks,
+    load_settings, open_app,
+};
 
 const RECORDS_DIR: &str = "src/mcp_records";
 const WINDOW: eframe::egui::Vec2 = eframe::egui::vec2(1300.0, 900.0);
@@ -378,13 +382,18 @@ impl Noctum {
         OfflinePorts::install();
         let screen = Screen::new(WINDOW, true);
         let cc = eframe::CreationContext::_new_kittest(screen.ctx.clone());
-        let (config, desktop) = load_settings(dir).unwrap();
+        let settings = load_settings(dir).unwrap();
         let links = EngineLinks::default();
         let engine = links.rev2.rebind();
         let (manager, audio) = AudioManager::offline();
-        let port = desktop.mcp.port;
-        let render = RenderBridge::new();
-        let app = open_app(&cc, links, manager, render, config, desktop, None);
+        let port = settings.desktop.mcp.port;
+        let audio_side = Audio {
+            links,
+            manager,
+            render: RenderBridge::new(),
+            devices: settings.desktop.audio_config(()),
+        };
+        let app = open_app(&cc, audio_side, settings, None);
         audio.report(AppliedAudioConfig {
             sample_rate: 48_000,
             generation: 1,

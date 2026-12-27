@@ -106,6 +106,14 @@ impl ComputerKeyboard {
         notes
     }
 
+    /// Ends every note, for when another instrument is to play. The keys that are down
+    /// stay silent until they are pressed again.
+    pub fn let_go(&mut self) -> Vec<KeyboardNote> {
+        let mut notes = Vec::new();
+        self.silence(|_| true, &mut notes);
+        notes
+    }
+
     /// Records the press, even a silent one, so that key repeat is ignored.
     fn key_down(
         &mut self,

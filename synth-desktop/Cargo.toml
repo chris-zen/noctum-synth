@@ -14,6 +14,7 @@ engine-all = ["engine-analog-rev2", "engine-measured-rev2"]
 
 [dependencies]
 synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
+synth-desktop-chimera = { path = "../synth-desktop-chimera", version = "0.1.0" }
 synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0" }
 synth-desktop-prophet-rev2 = { path = "../synth-desktop-prophet-rev2", version = "0.1.0", default-features = false }
 
@@ -30,7 +31,9 @@ serde_json = "1"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time", "macros"] }
 
 [dev-dependencies]
+synth-chimera = { path = "../synth-chimera", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
+synth-desktop-chimera = { path = "../synth-desktop-chimera", version = "0.1.0", features = ["test-support"] }
 synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0", features = ["test-support"] }
 synth-desktop-prophet-rev2 = { path = "../synth-desktop-prophet-rev2", version = "0.1.0", default-features = false, features = ["test-support"] }
 synth-prophet = { path = "../synth-prophet", version = "0.1.0" }

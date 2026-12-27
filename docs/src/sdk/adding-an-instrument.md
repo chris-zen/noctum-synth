@@ -133,10 +133,12 @@ synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
 ├── ui/sequencer.rs              the Rev2 as the host of the sequencer views
 └── ui/, patch_*.rs              panels, its own settings, patch format, store, player
 
-synth-desktop/src/               depends on both; the binary
+synth-desktop-chimera/src/       the same for Chimera, which has less of it
+
+synth-desktop/src/               depends on all; the binary
 ├── main.rs, cli.rs              start, command line
 ├── app.rs, ui/                  the window: bars, Settings page, analysis, saving
-├── instrument.rs                enum Instrument, for the UI thread
+├── instrument.rs                enum Instrument, for the UI thread, and which is selected
 ├── midi.rs                      the MIDI inputs, and who hears them
 ├── mcp/                         the MCP server: tools, references, Guide and Snapshot
 └── engine.rs                    enums RenderOptions and Renderer, for the audio thread
@@ -148,14 +150,16 @@ with the `Render` trait for the audio thread and an `InputReceiver` per MIDI inp
 port. Its patches it knows through two more
 traits: `PatchFormat` (the files) and `PatchPlayer` (how to sound one).
 
-A second instrument gets a library of its own, `synth-desktop-<name>`, with a
+A new instrument gets a library of its own, `synth-desktop-<name>`, with a
 struct whose methods have the names in `synth-desktop/src/instrument.rs`; the
 comments there say what each is for and when it is called. The app holds the
 instruments in enums, and every call is a `match`, so once the variants are there
 the compiler lists what is missing. The methods get a `HostState`, in which the
 instrument reads the master volume, the source and the audio session, and asks for
-the audio to be started again. The app plays one instrument at a time. It has no
-way to choose one yet, because there is only the Rev2.
+the audio to be started again. The app plays one instrument at a time. When another is
+selected, the old one gets `leave` and `save`, and the new one `start` and
+`audio_started` once its engine plays; the others are not called at all meanwhile.
+
 The app also holds the MIDI inputs, in `synth-desktop/src/midi.rs`. Each open port
 has a receiver of every instrument and gives a message to that of the one that
 plays, on the thread of the port. Where a message goes is decided in

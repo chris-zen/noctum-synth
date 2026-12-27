@@ -2,42 +2,77 @@
 //!
 //! The inputs are the same for every instrument, by [`MidiSettings`], and stay open
 //! whichever one plays. The outputs are the instruments' own.
+//!
+//! On a switch nobody hears them for a while ([`MidiInputs::hold`]). The next one then
+//! starts afresh at every port ([`MidiInputs::play`]): it gets nothing of a message in
+//! several parts that began with the one before.
 
+use std::sync::Arc;
+
+use parking_lot::Mutex;
+
+use synth_desktop_chimera as chimera;
 use synth_desktop_core::{
     config::MidiSettings,
     midi::{InputChanges, InputContext, MidiInputPorts, PortConnectionState},
 };
 use synth_desktop_prophet_rev2 as rev2;
 
+use crate::instrument::InstrumentKind;
+
 pub struct MidiInputs {
     ports: MidiInputPorts,
     instruments: InstrumentInputs,
+    listener: Arc<Mutex<Listener>>,
 }
 
 impl MidiInputs {
-    /// Opens the inputs of `settings`, for the instrument with the folder `selected`.
-    /// From here on they play, so the engines have their volume before.
-    pub fn open(instruments: InstrumentInputs, settings: &MidiSettings, selected: &str) -> Self {
+    /// Opens the inputs of `settings`, for the instrument `selected`. From here on they
+    /// play, so the engines have their volume before.
+    pub fn open(
+        instruments: InstrumentInputs,
+        settings: &MidiSettings,
+        selected: InstrumentKind,
+    ) -> Self {
         let mut inputs = Self {
             ports: MidiInputPorts::new(),
             instruments,
+            listener: Arc::new(Mutex::new(Listener {
+                kind: Some(selected),
+                turn: 0,
+            })),
         };
         inputs.follow(settings, selected);
         inputs
     }
 
+    /// From here on no instrument hears anything, except for a message that is on its
+    /// way already.
+    pub fn hold(&self) {
+        self.listener.lock().kind = None;
+    }
+
+    /// Has `selected` hear the inputs, which have followed it before ([`Self::follow`]).
+    pub fn play(&self, selected: InstrumentKind) {
+        let mut listener = self.listener.lock();
+        listener.kind = Some(selected);
+        listener.turn += 1;
+    }
+
     /// Opens and closes inputs by `settings`, and passes their switches, the clock
     /// mode and which are the own input of a synth on to the open ones. What this
     /// leaves held is for [`crate::instrument::Instrument::midi_inputs_changed`].
-    pub fn follow(&mut self, settings: &MidiSettings, selected: &str) -> InputChanges {
-        self.ports
-            .sync(settings, selected, |input| self.instruments.handler(input))
+    pub fn follow(&mut self, settings: &MidiSettings, selected: InstrumentKind) -> InputChanges {
+        self.ports.sync(settings, selected.info().folder, |input| {
+            self.instruments.handler(input, self.listener.clone())
+        })
     }
 
     /// Once a frame: closes the inputs that are unplugged and opens those that are
     /// back. Returns the same as [`Self::follow`].
     pub fn tick(&mut self) -> InputChanges {
-        self.ports.tick(|input| self.instruments.handler(input))
+        self.ports
+            .tick(|input| self.instruments.handler(input, self.listener.clone()))
     }
 
     /// The inputs of `settings` that are open.
@@ -54,14 +89,91 @@ impl MidiInputs {
 /// The way into each instrument.
 pub struct InstrumentInputs {
     pub rev2: rev2::MidiInput,
+    pub chimera: chimera::MidiInput,
 }
 
 impl InstrumentInputs {
     /// What the thread of a port calls with each message. It has a receiver for
     /// every instrument, and gives the message to that of the selected one.
-    fn handler(&self, input: InputContext) -> impl FnMut(u64, &[u8]) + Send + use<> {
-        let mut rev2 = self.rev2.receiver();
-        move |timestamp, message| input.deliver(&mut rev2, timestamp, message)
+    fn handler(
+        &self,
+        input: InputContext,
+        listener: Arc<Mutex<Listener>>,
+    ) -> impl FnMut(u64, &[u8]) + Send + use<> {
+        let (to_rev2, to_chimera) = (self.rev2.clone(), self.chimera.clone());
+        let (mut rev2, mut chimera) = (to_rev2.receiver(), to_chimera.receiver());
+        let mut numbers = ParameterNumbers::default();
+        let mut turn = listener.lock().turn;
+        move |timestamp, message| {
+            // Not locked for longer: an instrument may wait for the UI thread, which
+            // takes what it reports, and that thread locks this too.
+            let now = *listener.lock();
+            if now.turn != turn {
+                turn = now.turn;
+                (rev2, chimera) = (to_rev2.receiver(), to_chimera.receiver());
+                numbers.forget();
+            }
+            let whole = numbers.follow(message, now.kind.is_some());
+            match now.kind {
+                Some(_) if !whole => {}
+                Some(InstrumentKind::Rev2) => input.deliver(&mut rev2, timestamp, message),
+                Some(InstrumentKind::Chimera) => input.deliver(&mut chimera, timestamp, message),
+                None => {}
+            }
+        }
+    }
+}
+
+/// Who hears the inputs.
+#[derive(Clone, Copy)]
+struct Listener {
+    /// `None` during a switch.
+    kind: Option<InstrumentKind>,
+    /// Another number for each time that an instrument begins to listen.
+    turn: u64,
+}
+
+/// Knows for which parameter an input sends values. A device names the parameter by
+/// NRPN or RPN and then sends values alone, for as long as the same knob turns. An
+/// instrument that has not heard the name would take them for another parameter, or
+/// for controllers.
+#[derive(Default)]
+struct ParameterNumbers {
+    /// The channels, a bit for each, on which a parameter was ever named.
+    named: u16,
+    /// Those on which the present instrument heard it.
+    heard: u16,
+}
+
+impl ParameterNumbers {
+    /// Another instrument listens.
+    fn forget(&mut self) {
+        self.heard = 0;
+    }
+
+    /// Returns whether the instrument can know what `message` belongs to. `heard` is
+    /// whether it gets this one.
+    fn follow(&mut self, message: &[u8], heard: bool) -> bool {
+        let &[status, controller, _] = message else {
+            return true;
+        };
+        if status & 0xf0 != 0xb0 {
+            return true;
+        }
+        let channel = 1 << (status & 0x0f);
+        match controller {
+            // The name comes in two halves, of which this is the upper.
+            99 | 101 => {
+                self.named |= channel;
+                if heard {
+                    self.heard |= channel;
+                }
+                true
+            }
+            // The value, in two halves too, or a step up or down.
+            6 | 38 | 96 | 97 => self.named & channel == 0 || self.heard & channel != 0,
+            _ => true,
+        }
     }
 }
 
@@ -69,6 +181,7 @@ impl InstrumentInputs {
 mod tests {
     use std::{path::PathBuf, thread::sleep, time::Duration};
 
+    use synth_desktop_chimera::{self as chimera, Chimera, EngineBridge};
     use synth_desktop_core::{
         config::{DesktopSettings, MidiSettings, SettingsFile},
         host::HostState,
@@ -76,9 +189,12 @@ mod tests {
     };
     use synth_desktop_prophet_rev2::{self as rev2, Rev2, SynthEngineBridge};
 
-    use crate::midi::{InstrumentInputs, MidiInputs};
+    use crate::{
+        instrument::InstrumentKind,
+        midi::{InstrumentInputs, MidiInputs, ParameterNumbers},
+    };
 
-    const SELECTED: &str = Rev2::INFO.folder;
+    const SELECTED: InstrumentKind = InstrumentKind::Rev2;
 
     #[test]
     fn an_input_is_connected_while_its_device_is_there() {
@@ -144,13 +260,50 @@ mod tests {
         assert!(!inputs.follow(&settings, SELECTED).other_channel);
     }
 
+    #[test]
+    fn values_whose_parameter_another_instrument_heard_do_not_count() {
+        let mut numbers = ParameterNumbers::default();
+        // A controller like any other, of a device without NRPN.
+        assert!(numbers.follow(&[0xb0, 6, 1], true));
+        for (message, whole) in [
+            ([0xb0, 99, 0], true),
+            ([0xb0, 98, 20], true),
+            ([0xb0, 6, 1], true),
+            ([0xb0, 38, 5], true),
+        ] {
+            assert_eq!(numbers.follow(&message, true), whole, "{message:?}");
+        }
+        numbers.forget();
+        for (message, heard, whole) in [
+            ([0xb0, 6, 1], true, false),
+            ([0xb0, 96, 0], true, false),
+            // Half a name, and one that came while nobody listened.
+            ([0xb0, 98, 20], true, true),
+            ([0xb0, 38, 5], true, false),
+            ([0xb0, 99, 1], false, true),
+            ([0xb0, 6, 1], true, false),
+            // Notes, other controllers and other channels go on.
+            ([0x90, 6, 100], true, true),
+            ([0xb0, 74, 1], true, true),
+            ([0xb1, 6, 1], true, true),
+            ([0xb0, 101, 0], true, true),
+            ([0xb0, 6, 1], true, true),
+        ] {
+            assert_eq!(numbers.follow(&message, heard), whole, "{message:?}");
+        }
+    }
+
     fn instruments() -> InstrumentInputs {
         let dir = tempfile::tempdir().unwrap();
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
+        let host = HostState::new(desktop);
         let config = rev2::load_config(dir.path()).unwrap();
-        let rev2 = Rev2::new(SynthEngineBridge::new(), config, &HostState::new(desktop));
+        let rev2 = Rev2::new(SynthEngineBridge::new(), config, &host);
+        let config = chimera::load_config(dir.path()).unwrap();
+        let chimera = Chimera::new(EngineBridge::new(), config, &host);
         InstrumentInputs {
             rev2: rev2.midi_input(),
+            chimera: chimera.midi_input(),
         }
     }
 }

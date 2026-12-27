@@ -28,7 +28,7 @@ counts and form factors, one shared engine.
 
 Noctum is a platform with three independent parts: **sound parts** (`synth-core`:
 oscillators, filters, effects, arpeggiator), **instruments** built from them
-(`synth-prophet`: the Prophet Rev2 is the first), and **platforms** that run an
+(`synth-prophet`: the Prophet Rev2; `synth-chimera`: Chimera), and **platforms** that run an
 instrument (the desktop app, Daisy Seed, Raspberry Pi). A model is one
 instrument on one platform with a voice count.
 
@@ -42,6 +42,7 @@ instrument on one platform with a voice count.
 | `synth-chimera` | Chimera, a mono exciter and resonator synth (working name), `#![no_std]` |
 | `synth-desktop-core` | What every instrument in the desktop app shares |
 | `synth-desktop-prophet-rev2` | The Rev2 in the desktop app: panels, MIDI, patches, a library |
+| `synth-desktop-chimera` | Chimera in the desktop app: panel, MIDI, patches, a library |
 | `synth-desktop` | Noctum, the desktop app around the instruments |
 | `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |
 | `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi and Orange Pi images and firmware |

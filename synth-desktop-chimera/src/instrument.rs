@@ -77,9 +77,18 @@ impl Chimera {
         self.midi_input.clone()
     }
 
-    /// Plays the patch as it was left, with nothing held.
+    /// When the app starts and whenever Chimera is selected again: plays the patch as it
+    /// was left, with nothing held.
     pub fn start(&mut self, host: &HostState) {
         self.audio_started(host);
+    }
+
+    /// Another instrument is selected: ends all that is held, and no knob waits for a
+    /// controller any more.
+    pub fn leave(&mut self) {
+        self.engine.control.panic();
+        self.midi_input.learn(None);
+        self.clock = None;
     }
 
     /// Brings the engine of a new audio session to the live patch, the volume and the

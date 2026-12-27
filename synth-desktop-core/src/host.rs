@@ -101,11 +101,14 @@ impl HostState {
         }
     }
 
-    /// Opens [`Tab::Sound`] in place of a tab that the instrument does not have.
+    /// Opens [`Tab::Sound`] in place of a tab that the instrument does not have, and
+    /// that tab again with an instrument that has it.
     pub fn fit_tab(&mut self, info: &InstrumentInfo) {
         if self.tab == Tab::Sequencer && !info.sequencer {
             self.missing_tab = Some(self.tab);
             self.tab = Tab::Sound;
+        } else if info.sequencer && self.tab == Tab::Sound {
+            self.tab = self.missing_tab.take().unwrap_or(Tab::Sound);
         } else if self.tab != Tab::Sound {
             self.missing_tab = None;
         }

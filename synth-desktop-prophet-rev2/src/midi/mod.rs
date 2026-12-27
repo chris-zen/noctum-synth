@@ -366,6 +366,11 @@ impl MidiOutputHandle {
         resend_desired_program(&mut state)
     }
 
+    /// The next connection does not send the program of this one.
+    pub fn forget_program(&self) {
+        self.port.lock().ext.desired_program = None;
+    }
+
     /// Records a program that the device already has, with these sequences.
     pub fn cache_program(&self, program: &Program, sequences: ProgramSequences) {
         let mut state = self.port.lock();

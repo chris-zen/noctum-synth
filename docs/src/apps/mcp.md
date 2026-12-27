@@ -11,6 +11,9 @@ synth. You might ask, for example:
 - "Design a catchy sequence in E minor for my patch called U08-Brass2."
 - "Create an interesting arpeggio for my current patch."
 
+The tools work on the Prophet Rev2. While [Chimera](chimera.md) is selected in the app,
+they answer that it has no answers yet.
+
 The client edits the live patch: the knobs move as it works, you can play the
 result, and nothing is written to disk until the client calls `save_patch` (or `new_patch`, which saves at once). The AI
 cannot hear the audio. Instead, it renders the patch offline and reads

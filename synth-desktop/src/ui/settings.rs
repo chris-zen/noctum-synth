@@ -43,11 +43,11 @@ pub fn show(
     if asked.connect_midi_output {
         instrument.connect_midi_output(host);
     }
-    let changes = midi_inputs.follow(&host.desktop.midi, instrument.info().folder);
+    let changes = midi_inputs.follow(&host.desktop.midi, instrument.kind());
     instrument.midi_inputs_changed(&changes);
     instrument.follow_midi_settings(host, &previous_midi);
     if asked.apply_mcp {
-        mcp.apply(&host.desktop.mcp, ui.ctx(), instrument.guide());
+        mcp.apply(&host.desktop.mcp, ui.ctx());
         host.desktop.save();
     }
 }

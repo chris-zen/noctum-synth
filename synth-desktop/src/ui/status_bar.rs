@@ -1,10 +1,16 @@
-//! The bar at the bottom: voices and the times of the audio callback.
+//! The bar at the bottom: voices, the times of the audio callback, and why an
+//! instrument could not be selected.
 
 use eframe::egui;
 
 use synth_desktop_core::{host::EngineStatus, render::AudioMetrics};
 
-pub fn status_bar(ui: &mut egui::Ui, status: EngineStatus, metrics: Option<AudioMetrics>) {
+pub fn status_bar(
+    ui: &mut egui::Ui,
+    status: EngineStatus,
+    metrics: Option<AudioMetrics>,
+    error: Option<&str>,
+) {
     egui::Panel::bottom("status_bar").show_inside(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(format!(
@@ -14,6 +20,12 @@ pub fn status_bar(ui: &mut egui::Ui, status: EngineStatus, metrics: Option<Audio
             if let Some(metrics) = metrics {
                 ui.separator();
                 ui.label(metrics_text(&metrics));
+            }
+            if let Some(error) = error {
+                ui.separator();
+                let text = egui::RichText::new(error).color(ui.visuals().error_fg_color);
+                ui.add(egui::Label::new(text).truncate())
+                    .on_hover_text(error);
             }
         });
     });

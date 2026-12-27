@@ -14,6 +14,7 @@ use std::{
 use eframe::egui;
 
 use synth_core::midi::clock::MidiClockMode;
+use synth_desktop_chimera::Chimera;
 use synth_desktop_core::{
     computer_keyboard::ComputerKeyboard,
     config::{DesktopSettings, OwnInput, SettingsFile},
@@ -26,10 +27,13 @@ use synth_desktop_core::{
 };
 use synth_desktop_prophet_rev2::Rev2;
 
-use crate::ui::{
-    settings::{self, Asked, Shown},
-    status_bar::status_bar,
-    top_bar::{Used, top_bar},
+use crate::{
+    instrument::InstrumentKind,
+    ui::{
+        settings::{self, Asked, Shown},
+        status_bar::status_bar,
+        top_bar::{Used, top_bar},
+    },
 };
 
 const RECORDS_DIR: &str = "src/ui/layout_records";
@@ -71,7 +75,7 @@ fn bars_with_a_long_name_match() {
 
 #[test]
 fn nothing_in_the_bars_is_cut_off_at_900_points() {
-    for info in [&Rev2::INFO, &NO_SEQUENCER, &LONG_NAME] {
+    for info in [&Rev2::INFO, &Chimera::INFO, &NO_SEQUENCER, &LONG_NAME] {
         let mut screen = Screen::new(egui::vec2(NARROWEST, HEIGHT), true);
         let mut bars = Bars::new();
         bars.info = info;
@@ -134,6 +138,48 @@ fn a_click_reaches_its_control_on_any_tab() {
         };
         assert_eq!(bars.take_used(), source);
     }
+}
+
+#[test]
+fn the_name_opens_a_list_of_the_instruments() {
+    let mut screen = Screen::new(egui::vec2(NARROWEST, HEIGHT), true);
+    let mut bars = Bars::new();
+    screen.settle(|ui| bars.show(ui));
+    for (name, kind) in [
+        ("Chimera", InstrumentKind::Chimera),
+        ("Prophet Rev2", InstrumentKind::Rev2),
+    ] {
+        screen.click_first("Prophet Rev2", |ui| bars.show(ui));
+        assert_eq!(bars.take_used(), Used::default());
+        screen.click(name, |ui| bars.show(ui));
+        assert_eq!(bars.take_used().instrument, Some(kind));
+    }
+
+    // Not while the audio starts.
+    bars.host.audio.applying = true;
+    screen.settle(|ui| bars.show(ui));
+    screen.click_first("Prophet Rev2", |ui| bars.show(ui));
+    let is_there = |(text, _): &(String, egui::Rect)| text == "Chimera";
+    assert!(!screen.texts().iter().any(is_there));
+}
+
+#[test]
+fn the_open_selector_matches() {
+    check("bars-selector", |screen| {
+        let mut bars = Bars::new();
+        bars.info = &Chimera::INFO;
+        screen.settle(|ui| bars.show(ui));
+        screen.click("Chimera", |ui| bars.show(ui));
+    });
+}
+
+#[test]
+fn a_switch_that_failed_matches() {
+    check("bars-failed-switch", |screen| {
+        let mut bars = Bars::new();
+        bars.error = Some("Chimera could not start: no memory (reverted to previous settings)");
+        screen.settle(|ui| bars.show(ui));
+    });
 }
 
 #[test]
@@ -286,6 +332,8 @@ struct Bars {
     info: &'static InstrumentInfo,
     /// What was used since the last look.
     used: Used,
+    /// Of the status bar.
+    error: Option<&'static str>,
     host: HostState,
     analysis_open: bool,
     keyboard: ComputerKeyboard,
@@ -297,6 +345,7 @@ impl Bars {
         Self {
             info: &Rev2::INFO,
             used: Used::default(),
+            error: None,
             host: HostState::new(desktop),
             analysis_open: false,
             keyboard: ComputerKeyboard::new(false),
@@ -311,6 +360,7 @@ impl Bars {
             &mut self.analysis_open,
             &mut self.keyboard,
         );
+        self.used.instrument = self.used.instrument.or(used.instrument);
         self.used.stop_all |= used.stop_all;
         self.used.master_volume |= used.master_volume;
         self.used.source |= used.source;
@@ -319,7 +369,7 @@ impl Bars {
             total_voices: 16,
             sequencing: false,
         };
-        status_bar(ui, status, Some(metrics()));
+        status_bar(ui, status, Some(metrics()), self.error);
         egui::CentralPanel::default().show_inside(ui, |_| {});
     }
 
