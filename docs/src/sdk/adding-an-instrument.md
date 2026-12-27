@@ -119,6 +119,7 @@ synth-desktop-core/src/          shared; names no instrument
 ├── host.rs                      what the app and an instrument tell each other
 ├── analysis/, viewport.rs       oscilloscope, spectrum, VU meter, windows
 ├── config.rs                    config root, the app's settings, settings files
+├── settings/                    their panels on the Settings page
 ├── library/, patches/           patch files, live patch, patch bar, browser, history
 ├── widgets.rs, layout.rs        knobs and toggles, module frames
 ├── icons.rs, theme.rs           icon buttons, colours by role
@@ -128,11 +129,11 @@ synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
 ├── instrument.rs                Rev2: what the app calls on the UI thread
 ├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer, and its queues
 ├── midi/, mcp/                  Rev2 MIDI handling, Rev2 MCP tools
-└── ui/, patch_*.rs              panels, Settings page, patch format, store, player
+└── ui/, patch_*.rs              panels, its own settings, patch format, store, player
 
 synth-desktop/src/               depends on both; the binary
 ├── main.rs, cli.rs              start, command line
-├── app.rs, ui/                  the window: top bar, status bar, analysis, saving
+├── app.rs, ui/                  the window: bars, Settings page, analysis, saving
 ├── instrument.rs                enum Instrument, for the UI thread
 └── engine.rs                    enums RenderOptions and Renderer, for the audio thread
 ```
@@ -157,6 +158,8 @@ Settings follow the same line. What is about the computer or the window is the
 app's and lives in `desktop.json`: audio, MIDI, the MCP server, the theme. In it the
 instrument has a MIDI output of its own, by its folder
 (`InstrumentInfo::folder`). Everything else lives in that folder.
+On the Settings page the app draws its part first; `settings_tab` of the instrument
+draws the rest, with the panels and lists of `synth_desktop_core::settings`.
 The layout is described once, in
 [Desktop Application](../apps/desktop.md#where-files-are-kept).
 

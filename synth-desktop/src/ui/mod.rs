@@ -2,6 +2,7 @@
 
 pub mod analysis;
 mod keyboard;
+pub mod settings;
 mod source;
 pub mod status_bar;
 pub mod top_bar;

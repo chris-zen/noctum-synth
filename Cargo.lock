@@ -4303,6 +4303,7 @@ dependencies = [
  "eframe",
  "parking_lot",
  "rtrb",
+ "synth-core",
  "synth-desktop-core",
  "synth-desktop-prophet-rev2",
  "tempfile",

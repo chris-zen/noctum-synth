@@ -2,8 +2,8 @@
 //!
 //! This crate never names an instrument. It opens audio devices and MIDI
 //! ports, draws the analysis views, handles the windows and the config
-//! folder, keeps the live patch with its library and history
-//! ([`patches`]), plays notes from the computer keyboard, draws
+//! folder, draws the settings of the app ([`settings`]), keeps the live patch
+//! with its library and history ([`patches`]), plays notes from the computer keyboard, draws
 //! the knobs, icons and module frames of a panel, names their colours ([`theme`]),
 //! and carries the MCP transport. An instrument depends on it
 //! and supplies what is specific to the instrument: a renderer for the
@@ -30,6 +30,7 @@ pub mod midi;
 pub mod note_name;
 pub mod patches;
 pub mod render;
+pub mod settings;
 pub mod theme;
 pub mod viewport;
 pub mod widgets;

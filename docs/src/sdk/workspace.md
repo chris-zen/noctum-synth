@@ -83,15 +83,12 @@ own host helpers in
 | --- | --- |
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
 | A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
-| A Chimera parameter, patch, macro law or voice | `synth-chimera` |
-| What is on the Rev2's pages, its special knobs, and its views of layers, mod matrix and sequencer | `synth-prophet-rev2-panel` |
-| What is on Chimera's pages, its model drawings and its mod matrix view | `synth-chimera-panel` |
-| How any front panel works, looks and reads: moving between views and pages, patch browser, canvas, widgets, status bar, what a detent is worth, units | `synth-panel` |
-| A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-panel` draws them with the `settings` feature |
-| Quadrature, debouncing, acceleration, long press | `synth-panel` (`encoders`) |
-| The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
-| Audio devices, MIDI ports, patches and history, knobs, the config folder, the MCP transport | `synth-desktop-core` |
-| A Rev2 panel, its sequencer view, the Settings tab or an MCP tool | `synth-desktop-prophet-rev2` |
+| What a hardware screen shows and its encoders change | `synth-prophet-rev2-panel` |
+| A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-prophet-rev2-panel` draws them with its `settings` feature |
+| Quadrature, debouncing, acceleration, long press | `synth-prophet-rev2-panel` (`encoders`; the UI is `ui`) |
+| The Micro's screen bus, pins and tasks | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
+| Audio devices, MIDI ports and their settings, patches and history, knobs, the config folder, the MCP transport | `synth-desktop-core` |
+| A Rev2 panel, its sequencer view, its own settings or an MCP tool | `synth-desktop-prophet-rev2` |
 | The window, its top bar and status bar, the order of a frame, the command line | `synth-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `synth-parallel` |

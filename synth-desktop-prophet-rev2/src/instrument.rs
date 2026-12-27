@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 use synth_core::{
     MeasuredBankId,
     dsp::{BandlimitingMethod, FilterType},
+    midi::clock::MidiClockMode,
 };
 use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
 
@@ -16,7 +17,9 @@ use synth_desktop_core::{
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab},
     library::{ItemKind, LibraryPath},
+    midi::PortConnectionState,
     patches::history::Source,
+    settings::{McpState, MidiState},
 };
 
 use crate::{
@@ -368,23 +371,83 @@ impl Rev2 {
         );
     }
 
-    /// The whole Settings tab, with the app's part of it: MIDI, audio, the MCP
-    /// server and the theme.
-    pub fn settings_tab(&mut self, ui: &mut egui::Ui, host: &mut HostState) {
+    /// The Rev2's part of the Settings page, with lists `list_height` high.
+    pub fn settings_tab(&mut self, ui: &mut egui::Ui, list_height: f32) {
         let filter_type = *self.filter_type.lock();
-        let save_now = settings_view::show(
+        let render_threads: Vec<_> = RenderThreads::choices().collect();
+        settings_view::show(
             ui,
             &mut self.config.settings,
-            host,
-            self.threads_in_use,
             filter_type,
             &self.engine.control,
-            &mut self.midi_inputs,
-            &mut self.mcp,
+            &render_threads,
+            list_height,
         );
-        if save_now {
-            host.desktop.save();
+    }
+
+    /// Whether a setting needs a new audio session.
+    pub fn audio_pending(&self) -> bool {
+        self.config.settings.render_threads != self.threads_in_use
+    }
+
+    /// How the ports of the app's settings are doing.
+    pub fn midi_state(&mut self, host: &HostState) -> MidiState {
+        self.midi_inputs.refresh_available_ports();
+        let output = self.engine.control.midi_output();
+        output.refresh_available_ports();
+        let connected = |port: &String| {
+            self.midi_inputs.connection_state(port) == PortConnectionState::Connected
+        };
+        let chosen = host.desktop.midi.inputs.iter().map(|entry| &entry.port);
+        MidiState {
+            connected_inputs: chosen.filter(|port| connected(port)).cloned().collect(),
+            output: Some(output.connection_state()),
+            clock: self.engine.control.clock_status_for_ui(),
+            channels_set_by: self.config.settings.multi_mode().map(|_| "Multi Mode"),
         }
+    }
+
+    /// Connects the MIDI output of the app's settings, or none.
+    pub fn connect_midi_output(&self, host: &HostState) {
+        let output = host.desktop.midi.output(INSTRUMENT);
+        self.engine
+            .control
+            .set_midi_output_port(output.port.as_deref());
+    }
+
+    /// Follows the MIDI settings after the page changed them from `previous`,
+    /// except which output is connected.
+    pub fn follow_midi_settings(&mut self, host: &HostState, previous: &MidiSettings) {
+        let control = &self.engine.control;
+        let midi = &host.desktop.midi;
+        self.midi_inputs
+            .sync(&midi.inputs, midi.clock_source.as_deref(), midi.clock_mode);
+        if midi.clock_mode != previous.clock_mode {
+            control.set_midi_clock_mode(midi.clock_mode);
+        } else if midi.clock_source != previous.clock_source && midi.clock_mode.receives_clock() {
+            // What was learned from the other source ends.
+            control.set_midi_clock_mode(MidiClockMode::Off);
+            control.set_midi_clock_mode(midi.clock_mode);
+        }
+        let (output, previous) = (midi.output(INSTRUMENT), previous.output(INSTRUMENT));
+        if output.clock_mode != previous.clock_mode {
+            control.set_midi_output_clock_mode(output.clock_mode);
+        }
+        if output.channel != previous.channel {
+            control.midi_output().set_channel(output.channel);
+        }
+    }
+
+    pub fn mcp_state(&self, host: &HostState) -> McpState {
+        McpState {
+            status: self.mcp.status().clone(),
+            pending: self.mcp.is_pending(&host.desktop.mcp),
+        }
+    }
+
+    /// Starts, restarts or stops the MCP server, by the app's settings.
+    pub fn apply_mcp(&mut self, ctx: &egui::Context, host: &HostState) {
+        self.mcp.apply(&host.desktop.mcp, ctx);
     }
 
     /// The views of [`InstrumentInfo::analysis_tabs`].
@@ -647,7 +710,10 @@ mod tests {
     use eframe::egui;
     use tempfile::TempDir;
 
-    use synth_core::sequencer::{BankEdit, PatternEdit, RowSettings};
+    use synth_core::{
+        midi::clock::MidiClockMode,
+        sequencer::{BankEdit, PatternEdit, RowSettings},
+    };
     use synth_desktop_core::{
         config::{DesktopSettings, SettingsFile},
         host::{HostState, NewSession, Tab},
@@ -656,7 +722,7 @@ mod tests {
     use synth_prophet::rev2::GlobalParam;
 
     use crate::{
-        config::Config,
+        config::{Config, INSTRUMENT},
         engine::{AudioCommand, SynthEngineAudio, SynthEngineBridge},
         instrument::Rev2,
         render_threads::RenderThreads,
@@ -740,10 +806,12 @@ mod tests {
         app.start_audio(NewSession::Recovered);
         assert_eq!(app.engine_volumes(), [0.5]);
         assert_eq!(app.rev2.threads_in_use, before);
+        assert!(app.rev2.audio_pending());
 
         app.host.audio.error = None;
         app.start_audio(NewSession::Restarted);
         assert_eq!(app.rev2.threads_in_use, chosen);
+        assert!(!app.rev2.audio_pending());
     }
 
     #[test]
@@ -807,6 +875,36 @@ mod tests {
 
     /// The instrument as the app holds it, with its files in a temporary folder
     /// and the audio thread's end of its queues.
+    #[test]
+    fn the_midi_settings_of_the_app_are_followed() {
+        let mut app = Fixture::new();
+        let previous = app.host.desktop.midi.clone();
+        let midi = &mut app.host.desktop.midi;
+        midi.clock_mode = MidiClockMode::Master;
+        midi.output_mut(INSTRUMENT).channel = 7;
+        app.rev2.follow_midi_settings(&app.host, &previous);
+        assert_eq!(app.control().midi_output().lock().channel(), 7);
+        let mut modes = Vec::new();
+        app.audio.control.drain(|command| {
+            if let AudioCommand::Control(message) = command
+                && let Some(GlobalParam::MidiClockMode(mode)) = GlobalParam::from_message(&message)
+            {
+                modes.push(mode);
+            }
+        });
+        assert_eq!(modes, [MidiClockMode::Master]);
+    }
+
+    #[test]
+    fn multi_mode_sets_the_channels_of_the_inputs() {
+        let mut app = Fixture::new();
+        assert_eq!(app.rev2.midi_state(&app.host).channels_set_by, None);
+        app.rev2.config.settings.multi_mode_channel = Some(0);
+        let state = app.rev2.midi_state(&app.host);
+        assert_eq!(state.channels_set_by, Some("Multi Mode"));
+        assert!(state.output.is_some() && state.connected_inputs.is_empty());
+    }
+
     struct Fixture {
         dir: TempDir,
         ctx: egui::Context,

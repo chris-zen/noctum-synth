@@ -27,6 +27,7 @@ use crate::{
     instrument::Instrument,
     ui::{
         analysis::{self, AnalysisState},
+        settings,
         status_bar::status_bar,
         top_bar::{Used, top_bar},
     },
@@ -253,7 +254,7 @@ impl eframe::App for App {
         egui::CentralPanel::default().show_inside(ui, |ui| match self.host.tab {
             Tab::Sound => self.instrument.sound_tab(ui, &self.host),
             Tab::Sequencer => self.instrument.sequencer_tab(ui, &self.host),
-            Tab::Settings => self.instrument.settings_tab(ui, &mut self.host),
+            Tab::Settings => settings::show(ui, &mut self.instrument, &mut self.host),
         });
         self.follow_settings(ui.ctx());
         self.text_field_focused = ui.ctx().text_edit_focused();

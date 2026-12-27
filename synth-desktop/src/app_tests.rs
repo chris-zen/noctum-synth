@@ -221,6 +221,34 @@ fn the_app_starts_no_louder_than_it_was() {
     );
 }
 
+#[test]
+fn the_settings_of_the_app_come_before_those_of_the_instrument() {
+    let mut app = Noctum::open(new_folder());
+    app.click_bar("Settings");
+    let texts = app.texts();
+    // The first one after the bar.
+    let place = |title: &str| {
+        let page = texts.iter().skip_while(|text| *text != "MIDI");
+        page.clone().position(|text| text == title)
+    };
+    let titles = [
+        "MIDI",
+        "Audio",
+        "MCP server (AI sound design)",
+        "General",
+        "Prophet Rev2",
+        "Multi Mode",
+        "Filter Oversampling",
+        "Filter Voicing",
+        "Reverb Algorithm",
+        "Modulation Rate",
+        "Render Threads",
+    ];
+    let places = titles.map(|title| place(title).unwrap_or_else(|| panic!("no {title}")));
+    assert!(places.is_sorted(), "{places:?}");
+    assert!(!app.app.host.restart_audio);
+}
+
 /// The Rev2's file had all of it before the app had settings of its own.
 #[test]
 fn the_app_opens_as_an_older_build_was_left() {

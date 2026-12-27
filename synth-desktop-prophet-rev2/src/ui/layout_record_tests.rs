@@ -10,11 +10,7 @@
 //! Nothing drawn comes from this machine: the hardware lists and history times
 //! are fixed here, and the patch library is a temporary folder.
 
-use std::{
-    fs,
-    net::SocketAddr,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::Path};
 
 use eframe::egui;
 use tempfile::TempDir;
@@ -22,17 +18,14 @@ use tempfile::TempDir;
 use synth_core::{
     MeasuredBankId, VOICE_COUNT,
     dsp::{FilterType, LfoWaveform},
-    midi::{MidiChannel, clock::MidiClockMode},
+    midi::MidiChannel,
     sequencer::{
         NoteStep, ParamSettings, ParamStep, PatternEdit, PatternPosition, RowKind, RowSettings,
     },
 };
 use synth_desktop_core::{
-    config::{DesktopSettings, SettingsFile},
-    host::HostState,
     layout_record::{self, Screen},
     library::{LibraryPath, ui::BrowserSettings},
-    midi::MidiInputEntry,
     patches::history::Source,
 };
 use synth_prophet::rev2::{
@@ -41,12 +34,9 @@ use synth_prophet::rev2::{
 };
 
 use crate::{
-    config::INSTRUMENT,
     engine::{
         SequencerPlaybackStatus, SynthEngineAudio, SynthEngineBridge, create_synth_engine_bridge,
     },
-    mcp::McpServerManager,
-    midi::MidiInputManager,
     patch_format::History,
     patch_player::PatchDeck,
     patch_store,
@@ -55,7 +45,7 @@ use crate::{
         params::{self, ParamsState},
         pattern_view::PatternView,
         sequencer_view,
-        settings_view::{self, Machine, Settings},
+        settings_view::{self, Settings},
     },
 };
 
@@ -64,8 +54,9 @@ use crate::{
 const PARAMS_HEIGHT: f32 = 2511.0;
 const SEQUENCER_HEIGHT: f32 = 1345.0;
 const EFFECTS_HEIGHT: f32 = 545.0;
-/// The Settings lists grow with the window, so this one has a usual height.
-const SETTINGS_HEIGHT: f32 = 1445.0;
+const SETTINGS_HEIGHT: f32 = 340.0;
+/// The lists grow with the window, so this is what one of a usual height gives.
+const SETTINGS_LIST_HEIGHT: f32 = 190.0;
 const RECORDS_DIR: &str = "src/ui/layout_records";
 
 #[test]
@@ -146,44 +137,13 @@ fn settings_of_a_new_install_match() {
 }
 
 #[test]
-fn settings_with_devices_chosen_match() {
+fn settings_that_were_changed_match() {
     check("settings-configured", SETTINGS_HEIGHT, |screen| {
         let mut page = SettingsPage::new();
-        page.configure();
-        screen.settle(|ui| page.show(ui));
-        screen.click("Connect an AI client", |ui| page.show(ui));
-    });
-}
-
-#[test]
-fn settings_with_the_server_running_match() {
-    check("settings-serving", SETTINGS_HEIGHT, |screen| {
-        let mut page = SettingsPage::new();
-        page.serve();
+        page.settings.multi_mode_channel = Some(0);
+        page.settings.two_pole_self_oscillation = true;
         screen.settle(|ui| page.show(ui));
     });
-}
-
-#[test]
-fn a_change_of_the_render_threads_can_be_applied_where_it_was_made() {
-    let mut screen = Screen::new(egui::vec2(900.0, SETTINGS_HEIGHT), true);
-    let mut page = SettingsPage::new();
-    let apply = |screen: &Screen| {
-        let texts = screen.texts().iter();
-        texts.filter(|(text, _)| text == "Apply changes").count()
-    };
-    screen.settle(|ui| page.show(ui));
-    assert_eq!(apply(&screen), 1);
-
-    screen.click("1 (serial)", |ui| page.show(ui));
-    assert_eq!(page.settings.render_threads, RenderThreads::fixed(1));
-    assert!(!page.host.restart_audio);
-    assert_eq!(apply(&screen), 2);
-    // Either button applies all that waits.
-    screen.click("Apply changes", |ui| page.show(ui));
-    assert!(std::mem::take(&mut page.host.restart_audio));
-    screen.click_first("Apply changes", |ui| page.show(ui));
-    assert!(page.host.restart_audio);
 }
 
 fn check(case: &str, height: f32, draw: impl Fn(&mut Screen)) {
@@ -470,86 +430,28 @@ impl SequencerPage {
 struct SettingsPage {
     engine: Engine,
     settings: Settings,
-    host: HostState,
-    midi_inputs: MidiInputManager,
-    mcp: McpServerManager,
-    machine: Machine,
 }
 
 impl SettingsPage {
     fn new() -> Self {
-        let engine = Engine::new();
-        let control = &engine.bridge.control;
-        let midi_inputs = MidiInputManager::new(control.clone(), control.midi_output());
-        let settings = Settings::default();
-        let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
         Self {
-            engine,
-            settings,
-            host: HostState::new(desktop),
-            midi_inputs,
-            mcp: McpServerManager::new(),
-            machine: Machine {
-                midi_inputs: Vec::new(),
-                midi_outputs: Vec::new(),
-                audio_outputs: Vec::new(),
-                audio_inputs: Vec::new(),
-                output_channels: None,
-                input_channels: None,
-                render_threads: [RenderThreads::AUTO]
-                    .into_iter()
-                    .chain((1..=4).map(RenderThreads::fixed))
-                    .collect(),
-            },
+            engine: Engine::new(),
+            settings: Settings::default(),
         }
     }
 
-    /// Devices listed and chosen, one of them unplugged, changes not applied,
-    /// and the MCP server enabled and open to the network.
-    fn configure(&mut self) {
-        self.machine.midi_inputs = vec!["Fixture Keys".into(), "Fixture Pads".into()];
-        self.machine.midi_outputs = vec!["Fixture Synth".into()];
-        self.machine.audio_outputs = vec!["Fixture Speakers".into()];
-        self.machine.audio_inputs = vec!["Fixture Line In".into()];
-        self.machine.output_channels = Some(4);
-        self.machine.input_channels = Some(2);
-        let midi = &mut self.host.desktop.midi;
-        midi.inputs = ["Fixture Keys", "Unplugged Controller"]
-            .map(|port| MidiInputEntry::new(port.to_owned()))
-            .into();
-        midi.output_mut(INSTRUMENT).port = Some("Fixture Synth".into());
-        midi.clock_mode = MidiClockMode::Slave;
-        self.settings.multi_mode_channel = Some(0);
-        self.settings.two_pole_self_oscillation = true;
-        self.host.desktop.mcp.enabled = true;
-        self.host.desktop.mcp.allow_lan = true;
-        self.host.desktop.mcp.auth_token = "fixture-token".into();
-        self.host.desktop.audio_device = Some("Fixture Speakers".into());
-        self.host.desktop.audio_input = Some("Unplugged Mixer".into());
-        self.host.desktop.sample_rate = Some(48_000);
-    }
-
-    fn serve(&mut self) {
-        let settings = &mut self.host.desktop.mcp;
-        settings.enabled = true;
-        let address = SocketAddr::from(([127, 0, 0, 1], settings.port));
-        self.mcp.pretend_running(settings, address);
-    }
-
     fn show(&mut self, ui: &mut egui::Ui) {
-        // The theme box shows the theme that is drawn.
-        self.host.desktop.dark_theme = ui.visuals().dark_mode;
+        let render_threads: Vec<_> = std::iter::once(RenderThreads::AUTO)
+            .chain((1..=4).map(RenderThreads::fixed))
+            .collect();
         panel(ui, |ui| {
-            settings_view::page(
+            settings_view::show(
                 ui,
                 &mut self.settings,
-                &mut self.host,
-                RenderThreads::AUTO,
                 FilterType::OtaCascade,
                 &self.engine.bridge.control,
-                &mut self.midi_inputs,
-                &mut self.mcp,
-                &self.machine,
+                &render_threads,
+                SETTINGS_LIST_HEIGHT,
             );
         });
     }

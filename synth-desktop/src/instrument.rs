@@ -14,7 +14,9 @@ use eframe::egui;
 
 use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
+    config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession},
+    settings::{McpState, MidiState},
 };
 use synth_desktop_prophet_rev2::{self as rev2, Rev2};
 
@@ -151,11 +153,59 @@ impl Instrument {
         }
     }
 
-    /// Draw the settings, the shared ones in [`HostState::desktop`] included.
-    /// [`HostState::restart_audio`] applies those of the audio.
-    pub fn settings_tab(&mut self, ui: &mut egui::Ui, host: &mut HostState) {
+    /// Draw the instrument's own settings, below those of the app and its name.
+    /// Its lists are `list_height` high, side by side, so that the page fills the
+    /// window.
+    pub fn settings_tab(&mut self, ui: &mut egui::Ui, list_height: f32) {
         match self {
-            Self::Rev2(rev2) => rev2.settings_tab(ui, host),
+            Self::Rev2(rev2) => rev2.settings_tab(ui, list_height),
+        }
+    }
+
+    /// Whether a setting of its own needs a new audio session, which gets
+    /// [`Self::render_options`] then.
+    pub fn audio_pending(&self) -> bool {
+        match self {
+            Self::Rev2(rev2) => rev2.audio_pending(),
+        }
+    }
+
+    /// How the MIDI ports of [`HostState::desktop`] are doing, asked while the
+    /// Settings page is open.
+    pub fn midi_state(&mut self, host: &HostState) -> MidiState {
+        match self {
+            Self::Rev2(rev2) => rev2.midi_state(host),
+        }
+    }
+
+    /// The user chose a MIDI output, or none: connect it. The same one again tries
+    /// again.
+    pub fn connect_midi_output(&self, host: &HostState) {
+        match self {
+            Self::Rev2(rev2) => rev2.connect_midi_output(host),
+        }
+    }
+
+    /// After each frame of the Settings page: follow the inputs, the clock and the
+    /// output's channel of [`HostState::desktop`], which were `previous` before.
+    pub fn follow_midi_settings(&mut self, host: &HostState, previous: &MidiSettings) {
+        match self {
+            Self::Rev2(rev2) => rev2.follow_midi_settings(host, previous),
+        }
+    }
+
+    /// How the MCP server is doing, and whether it runs with other settings than
+    /// those of [`HostState::desktop`].
+    pub fn mcp_state(&self, host: &HostState) -> McpState {
+        match self {
+            Self::Rev2(rev2) => rev2.mcp_state(host),
+        }
+    }
+
+    /// Start, restart or stop the MCP server, by [`HostState::desktop`].
+    pub fn apply_mcp(&mut self, ctx: &egui::Context, host: &HostState) {
+        match self {
+            Self::Rev2(rev2) => rev2.apply_mcp(ctx, host),
         }
     }
 
