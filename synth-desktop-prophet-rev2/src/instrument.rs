@@ -123,8 +123,8 @@ impl Rev2 {
             threads_in_use: config.settings.render_threads,
             midi_input: MidiInput::new(engine.control.clone(), dir),
             engine,
+            mcp: McpServerManager::new(dir),
             config,
-            mcp: McpServerManager::new(),
             mcp_created_patches: BTreeSet::new(),
             mcp_buffers: Buffers::default(),
         }

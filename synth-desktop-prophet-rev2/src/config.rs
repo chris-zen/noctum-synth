@@ -1,10 +1,10 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use synth_desktop_core::{
-    config::{ConfigError, Entries, SettingsFile, instrument_dir},
+    config::{ConfigError, Entries, SettingsFile},
     library::ui::BrowserSettings,
 };
 
@@ -60,11 +60,6 @@ impl Rev2Config {
 
 pub type Config = SettingsFile<Rev2Config>;
 
-/// The folder of the Rev2's settings and patches.
-pub fn app_dir() -> Option<PathBuf> {
-    instrument_dir(INSTRUMENT)
-}
-
 /// Reads the settings from the Rev2's folder in the config root `root`, or starts
 /// from defaults when there are none yet.
 pub fn load(root: &Path) -> Result<Config, ConfigError> {
@@ -103,6 +98,8 @@ fn app_midi(mut midi: Map<String, Value>) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use tempfile::TempDir;
 
     use synth_core::{dsp::FilterType, midi::clock::MidiClockMode};

@@ -4,7 +4,7 @@
 //! plays timed notes (and optionally the sequencers), and returns the stereo
 //! output. It never touches the live audio engine or the audio device.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use synth_core::VOICE_PACKS;
 use synth_parallel::ParallelEngine;
@@ -15,7 +15,7 @@ use synth_prophet::rev2::{
 
 use synth_desktop_core::mcp::{analysis::Rendered, captures};
 
-use crate::{config::app_dir, mcp::bridge::RenderSnapshot};
+use crate::mcp::bridge::RenderSnapshot;
 
 /// Frames per engine call, like a small audio callback.
 const BLOCK_FRAMES: usize = 48;
@@ -134,12 +134,9 @@ pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rend
     })
 }
 
-/// Saves `rendered` as a 32-bit float WAV under the app's captures folder.
-pub fn save_wav(rendered: &Rendered, label: &str) -> Result<PathBuf, String> {
-    let dir = app_dir()
-        .map(|dir| dir.join("captures"))
-        .ok_or("No configuration folder for captures")?;
-    captures::save_wav(rendered, &dir, &crate::patch_store::patch_filename(label))
+/// Saves `rendered` as a 32-bit float WAV in the folder `dir`.
+pub fn save_wav(rendered: &Rendered, dir: &Path, label: &str) -> Result<PathBuf, String> {
+    captures::save_wav(rendered, dir, &crate::patch_store::patch_filename(label))
 }
 
 #[derive(Debug, Clone, Copy)]

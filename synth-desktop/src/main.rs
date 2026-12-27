@@ -11,6 +11,8 @@ mod app_tests;
 mod cli;
 mod engine;
 mod instrument;
+#[cfg(test)]
+mod mcp_tests;
 mod midi;
 #[cfg(test)]
 mod midi_tests;

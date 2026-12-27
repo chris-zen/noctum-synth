@@ -4,7 +4,7 @@
 //! change the live synth go through [`McpBridge`] to the UI thread; describing
 //! the parameter catalogue and offline renders need no UI round trip.
 
-use std::{io, time::Duration};
+use std::{io, path::PathBuf, time::Duration};
 
 use rmcp::{
     ErrorData, ServerHandler,
@@ -97,10 +97,11 @@ pub fn start(
     settings: &McpSettings,
     bridge: McpBridge,
     matching: Matching,
+    captures: PathBuf,
 ) -> io::Result<RunningServer> {
     synth_desktop_core::mcp::start(
         settings,
-        NoctumTools::new(bridge, settings.render_limit_seconds(), matching),
+        NoctumTools::new(bridge, settings.render_limit_seconds(), matching, captures),
     )
 }
 
@@ -110,6 +111,8 @@ pub struct NoctumTools {
     pub(crate) bridge: McpBridge,
     pub(crate) max_render_seconds: f32,
     pub(crate) matching: Matching,
+    /// Where WAV files of renders go.
+    captures: PathBuf,
     tool_router: ToolRouter<Self>,
 }
 
@@ -125,11 +128,17 @@ fn for_buffer(buffer: &Option<String>, op: McpOp) -> McpOp {
 }
 
 impl NoctumTools {
-    fn new(bridge: McpBridge, max_render_seconds: f32, matching: Matching) -> Self {
+    fn new(
+        bridge: McpBridge,
+        max_render_seconds: f32,
+        matching: Matching,
+        captures: PathBuf,
+    ) -> Self {
         Self {
             bridge,
             max_render_seconds,
             matching,
+            captures,
             tool_router: Self::tool_router() + Self::matching_router(),
         }
     }
@@ -499,13 +508,14 @@ impl NoctumTools {
         };
         let want_image = args.spectrogram.unwrap_or(true);
         let save = args.save_wav;
+        let captures = self.captures.clone();
         let analysis = tokio::task::spawn_blocking(move || {
             let mut report = analyse(&rendered);
             let image = want_image
                 .then(|| spectrogram_png(&rendered.mono(), rendered.sample_rate as f32))
                 .flatten();
             if save {
-                report["wav_file"] = match save_wav(&rendered, &name) {
+                report["wav_file"] = match save_wav(&rendered, &captures, &name) {
                     Ok(path) => json!(path.display().to_string()),
                     Err(error) => json!(format!("not saved: {error}")),
                 };
@@ -1520,6 +1530,7 @@ mod tests {
         collections::BTreeSet,
         io::{Read, Write},
         net::TcpStream,
+        path::PathBuf,
         sync::mpsc,
     };
 
@@ -1564,6 +1575,7 @@ mod tests {
             &settings,
             McpBridge::new(sender, egui::Context::default()),
             Matching::new(Default::default(), None, false),
+            PathBuf::new(),
         )
         .unwrap();
         let port = server.address().port();
@@ -1847,6 +1859,7 @@ mod tests {
             &settings,
             McpBridge::new(sender, egui::Context::default()),
             Matching::new(Default::default(), Some(folder.path().to_path_buf()), true),
+            PathBuf::new(),
         )
         .unwrap();
         let client = Client::connect(server.address().port());
@@ -1951,6 +1964,7 @@ mod tests {
                 &settings,
                 McpBridge::new(sender.clone(), egui::Context::default()),
                 Matching::new(Default::default(), None, false),
+                PathBuf::new(),
             )
             .unwrap()
         };
@@ -1993,6 +2007,7 @@ mod tests {
             &settings,
             McpBridge::new(sender, egui::Context::default()),
             Matching::new(Default::default(), None, false),
+            PathBuf::new(),
         )
         .unwrap();
         let request = json!({"jsonrpc": "2.0", "id": 1, "method": "ping"});

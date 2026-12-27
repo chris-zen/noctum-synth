@@ -1,0 +1,1580 @@
+{
+  "initialize": {
+    "capabilities": {
+      "prompts": {},
+      "resources": {},
+      "tools": {}
+    },
+    "instructions": "Noctum is a Prophet Rev2-style two-layer virtual analog synth running live on the user's computer. These tools edit the patch the user hears, unless you pass a buffer. Only save_patch, new_patch and the folder tools write to disk.\n\nWorkflow: describe_synth once (parameters plus `semantics`: units, depth scales, effects, sequencers; read it before setting values). For each round of work new_buffer, then edit it with the buffer argument (set_params in batches) and check it with render_preview (source = the buffer id); apply_buffer when it is ready, save_patch when the user is happy. To match a recording: load_reference, transcribe, compare.\n\nNotes are MIDI numbers or names with C3 = middle C = MIDI 60 (an octave below C4 = 60; pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design.",
+    "protocolVersion": "2025-06-18",
+    "serverInfo": {
+      "name": "noctum-synth",
+      "version": "0.1.0+{revision}"
+    }
+  },
+  "prompts/list": {
+    "prompts": [
+      {
+        "arguments": [
+          {
+            "description": "What the sound is for, e.g. 'a pluck for Berlin-school sequences'",
+            "name": "brief",
+            "required": true
+          },
+          {
+            "description": "Name to save it under (optional)",
+            "name": "patch_name",
+            "required": false
+          }
+        ],
+        "description": "Design a sound from a description, checking it with renders",
+        "name": "design_sound"
+      },
+      {
+        "arguments": [
+          {
+            "description": "WAV file of a sound playing alone (a note, a stem or a solo line)",
+            "name": "file",
+            "required": true
+          },
+          {
+            "description": "Where the part begins, seconds or 1:23 (optional)",
+            "name": "start",
+            "required": false
+          },
+          {
+            "description": "Where it ends (optional)",
+            "name": "end",
+            "required": false
+          }
+        ],
+        "description": "Reproduce a recorded sound on the synth, comparing renders with the recording",
+        "name": "match_sound"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Style, key and feel, e.g. 'catchy, E minor, 16 steps'",
+            "name": "description",
+            "required": true
+          },
+          {
+            "description": "Patch to load first (optional)",
+            "name": "patch_name",
+            "required": false
+          }
+        ],
+        "description": "Write a polyphonic sequence for a patch",
+        "name": "design_sequence"
+      },
+      {
+        "arguments": [
+          {
+            "description": "Feel or style of the arpeggio (optional)",
+            "name": "description",
+            "required": false
+          }
+        ],
+        "description": "Create an arpeggio for the current patch",
+        "name": "design_arpeggio"
+      }
+    ]
+  },
+  "resources/list": {
+    "resources": [
+      {
+        "description": "What parameters and tools mean: note names, modulation depth scales, LFOs, effects, sequencers, init patch, renders. Read before designing",
+        "mimeType": "text/markdown",
+        "name": "semantics",
+        "uri": "synth://guide/semantics"
+      },
+      {
+        "description": "Recipes for common sounds, arpeggios and sequences, and how to read render_preview",
+        "mimeType": "text/markdown",
+        "name": "sound-design-guide",
+        "uri": "synth://guide/sound-design"
+      },
+      {
+        "description": "Every parameter key with range, unit or choices, default and meaning",
+        "mimeType": "application/json",
+        "name": "parameters",
+        "uri": "synth://parameters"
+      },
+      {
+        "description": "The live program: layers, parameter values and modulation",
+        "mimeType": "application/json",
+        "name": "current-patch",
+        "uri": "synth://patch/current"
+      }
+    ]
+  },
+  "resources/templates/list": {
+    "resourceTemplates": []
+  },
+  "tools/list": {
+    "tools": [
+      {
+        "description": "Silences every playing note on the live synth.",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        },
+        "name": "all_notes_off"
+      },
+      {
+        "description": "Loads the patch of an attempt into the live synth, replacing the sound being edited; unsaved changes are lost, so ask the user first if they may have some. Nothing is written to disk until save_patch.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "attempt": {
+              "description": "Attempt id such as \"try3\".",
+              "type": "string"
+            }
+          },
+          "required": [
+            "attempt"
+          ],
+          "type": "object"
+        },
+        "name": "apply_attempt"
+      },
+      {
+        "description": "Replaces the live sound with a buffer, the way load_patch would: unsaved edits of the live sound stay in the app's history, which the user can go back through. label says what this round did (for example \"darker bass, more drive\") and is shown in that history. The buffer stays open as the base for another round. Nothing is saved until save_patch.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "description": "Buffer id such as \"buf1\".",
+              "type": "string"
+            },
+            "label": {
+              "default": null,
+              "description": "What this round did, shown in the history.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "buffer"
+          ],
+          "type": "object"
+        },
+        "name": "apply_buffer"
+      },
+      {
+        "description": "Turns off one modulation slot.",
+        "inputSchema": {
+          "$defs": {
+            "SlotSchema": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A modulation slot: 1-8, or one of mod_wheel, pressure, breath, velocity, footswitch."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "slot": {
+              "$ref": "#/$defs/SlotSchema",
+              "description": "Slot 1-8 or a dedicated source name."
+            }
+          },
+          "required": [
+            "slot"
+          ],
+          "type": "object"
+        },
+        "name": "clear_modulation"
+      },
+      {
+        "description": "Empties the polyphonic or the gated sequence of a layer.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sequencer": {
+              "description": "\"polyphonic\" or \"gated\".",
+              "type": "string"
+            }
+          },
+          "required": [
+            "sequencer"
+          ],
+          "type": "object"
+        },
+        "name": "clear_sequence"
+      },
+      {
+        "description": "Plays the reference's notes on a patch, offline, and compares the result with the reference: a score 0-100 (only meaningful against the same reference), a distance per aspect (1 = clearly audible), and up to five differences, each with controls to try. Notes the transcription doubts (too short, far from the rest of the line, unclear pitch) are left out and listed under transcription; include_notes or all_notes brings them back. Records the attempt. The live synth and what the user hears do not change.",
+        "inputSchema": {
+          "$defs": {
+            "NoteRangeSchema": {
+              "anyOf": [
+                {
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A note of the reference as `transcribe` lists them: an index, or a range such as \"3-5\"."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "all_notes": {
+              "default": false,
+              "description": "Compare every note as transcribed, doubted or not (default false).",
+              "type": "boolean"
+            },
+            "include_notes": {
+              "default": null,
+              "description": "Notes the transcription doubts (listed in the report) are left out of the comparison.\nNotes to compare anyway: indices as transcribe lists them, or ranges such as \"3-5\".",
+              "items": {
+                "$ref": "#/$defs/NoteRangeSchema"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "label": {
+              "default": null,
+              "description": "What this attempt tries, to recognise it in list_attempts.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "leave_out_notes": {
+              "default": null,
+              "description": "More notes to leave out, as indices or ranges such as \"3-5\".",
+              "items": {
+                "$ref": "#/$defs/NoteRangeSchema"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "min_confidence": {
+              "default": null,
+              "description": "Notes whose pitch confidence is below this are doubted (default 0.7; 0 trusts them all).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "reference": {
+              "default": null,
+              "description": "Reference id; omit for the last one loaded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source": {
+              "default": null,
+              "description": "\"current\" (default) for the sound being edited, a buffer id, or the name of a saved patch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "spectrogram": {
+              "default": false,
+              "description": "Include an image: reference, candidate and difference spectrograms (default false).",
+              "type": "boolean"
+            },
+            "velocity": {
+              "default": null,
+              "description": "Velocity 1-127 the notes are played with (default 100).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "compare"
+      },
+      {
+        "description": "Makes a folder for patches. A name may hold spaces, but none of \\ : * ? \" < > |. Factory/ is refused.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "path": {
+              "description": "Folder to make, e.g. \"Bass/Acid\"; missing parents are made too.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "create_folder"
+      },
+      {
+        "description": "Moves a patch an AI created to the trash, from which the user can restore it in the app. Patches the user made cannot be deleted from here.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "name": {
+              "description": "Patch path as list_patches shows it, or the bare name if only one patch has it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "delete_patch"
+      },
+      {
+        "description": "What a reference sounds like in numbers, for one of its notes: envelope times and curve, pitch and vibrato, harmonic levels over time, spectrum, brightness over time, noise and stereo width. Without a reference id, lists the loaded references.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "note": {
+              "default": null,
+              "description": "Index of the note to describe, as transcribe lists it; omit for the longest.",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "reference": {
+              "default": null,
+              "description": "Reference id; omit to list the loaded references.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "sections": {
+              "default": null,
+              "description": "Any of \"envelope\", \"pitch\", \"harmonics\", \"spectrum\"; omit for all.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "spectrogram": {
+              "default": false,
+              "description": "Include a spectrogram image (default false).",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "describe_audio"
+      },
+      {
+        "description": "Call once before designing. Returns start_here, the parameter catalogue (key, group, range and unit or choices, default, meaning), and semantics: versioned rules for note names, modulation depth scales in semitones, modulation sources with their support status, LFO polarity and sync, effect parameter tables, sequencer rules, init patch values and how to read renders. Also lists modulation sources and destinations, layer modes and filter models. With groups it returns only those parameter groups, without semantics.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "groups": {
+              "default": null,
+              "description": "Only these parameter groups (e.g. [\"filter\", \"amp_envelope\"]); omit for all.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "describe_synth"
+      },
+      {
+        "description": "Active modulation routes of a layer (slot, source, destination, amount).",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "get_modulation"
+      },
+      {
+        "description": "Current program: name, modified flag, layer mode and split point, and per layer every parameter value and active modulation route.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "groups": {
+              "default": null,
+              "description": "Only these parameter groups; omit for all parameters plus modulation.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for every audible layer.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "get_patch"
+      },
+      {
+        "description": "The polyphonic and the gated sequence of a layer as notes and values, plus its tempo and which pattern is selected. A pattern that uses more than these have is reported under not_shown. Each polyphonic note is an object with its MIDI number, name (C3 = MIDI 60) and velocity; set_sequence takes just names or numbers. A rest reads {\"rest\": true}: write it back to set_sequence as {}.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "get_sequence"
+      },
+      {
+        "description": "Which build of the app answers: revision, interface version, the tools it has and the program being edited. Call it first after a reconnect or restart; a tool the client lists but this does not (for example load_reference) belongs to another build, so refresh the client's tool list.",
+        "inputSchema": {
+          "properties": {},
+          "type": "object"
+        },
+        "name": "get_status"
+      },
+      {
+        "description": "Resets the program (or one layer) to the init patch; the patch name is kept. Init is one saw on oscillator 1 with oscillator 2 off (osc2_enabled false, osc_mix 0), no sub or noise, the filter fully open with no envelope amount, an organ-like amplifier envelope, no LFO depth and the effect off. Enable oscillator 2 and raise osc_mix yourself if the design needs it.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\" to reset one layer; omit to reset the whole program to a single init layer.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "init_patch"
+      },
+      {
+        "description": "The attempts made at a reference with their scores, or with between: [a, b], which parameters and distances differ between two of them and how attack, centroid, upper harmonics and crest factor moved, toward the reference or away; with listen: true it also writes the reference and both attempts as WAV files at one loudness for the user to open.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "between": {
+              "default": null,
+              "description": "Two attempt ids, to see what changed between them: the parameters, and how attack,\ncentroid, upper harmonics and crest factor moved, toward the reference or away.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "listen": {
+              "default": false,
+              "description": "With between: also write the reference and both attempts as WAV files at the\nreference's loudness, for the user to open (default false). Only the newest attempts\nkeep their audio.",
+              "type": "boolean"
+            },
+            "reference": {
+              "default": null,
+              "description": "Reference id; omit for the last one loaded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "list_attempts"
+      },
+      {
+        "description": "Stored patches, as paths of folders and a name, and the folders with their patch counts. Factory patches are under Factory/ (Prophet-Rev2 and Prophet-08); they can be loaded but never overwritten.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "filter": {
+              "default": null,
+              "description": "Case-insensitive text the path must contain, e.g. \"bass\" or \"Prophet-08\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "folder": {
+              "default": null,
+              "description": "Folder to list, e.g. \"Factory/Prophet-Rev2/Bank 1\"; omit for the whole library.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "recursive": {
+              "default": null,
+              "description": "Also list what is in the folders below (default true).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "list_patches"
+      },
+      {
+        "description": "Loads a stored patch into the synth, replacing the current sound; unsaved edits are lost. Give the path as list_patches shows it, or the bare name if only one patch has it. Factory patches can be loaded.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "name": {
+              "description": "Patch path as list_patches shows it, or the bare name if only one patch has it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "load_patch"
+      },
+      {
+        "description": "Loads part of a WAV file as a reference sound to reproduce, and listens to it: notes, tempo, tuning and level. The sound must play alone (a single note, a stem, a solo passage); in a full mix or with chords the notes and comparisons are unreliable. Give start and end as seconds or \"1:23\". Nothing on the synth changes.",
+        "inputSchema": {
+          "$defs": {
+            "TimeSchema": {
+              "anyOf": [
+                {
+                  "format": "double",
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A time: seconds, or text such as \"1:23\"."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "end": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TimeSchema"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Where it ends. Omit for 8 seconds after the start; at most 30 seconds."
+            },
+            "path": {
+              "description": "Path of a .wav file; \"~/...\" works, and a bare name is looked up in the app's\nreferences folder.",
+              "type": "string"
+            },
+            "start": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/TimeSchema"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Where the part starts: seconds (83.5) or \"1:23\". Omit for the beginning."
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "load_reference"
+      },
+      {
+        "description": "Moves or renames a patch or a folder. Nothing is replaced: a taken path is refused. Factory content cannot be moved. Moving a patch you did not create, or a folder holding one, needs the app setting that allows the AI to overwrite patches; ask the user first.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "from": {
+              "description": "Patch or folder to move: its path, or a patch's bare name if only one\nhas it. End with '/' to mean the folder.",
+              "type": "string"
+            },
+            "to": {
+              "description": "Its new path, a bare name being at the top of the library; or a folder\nending with '/' to move into it under the same name.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "type": "object"
+        },
+        "name": "move_patch"
+      },
+      {
+        "description": "Opens a working copy of a sound that the live synth does not hear, and returns its id. from: \"current\" (default), \"init\" or a saved patch name. scope: \"program\" (default) keeps everything; \"tone\" starts with empty sequencers and the arpeggiators off. Edit it by passing the id as buffer to set_params, set_modulation, set_layer_setup, init_patch, the arpeggiator and sequence tools and get_patch; render_preview and compare take it as source. When it sounds right, apply_buffer replaces the live sound in one step, or save_patch with the buffer saves it as a preset without touching the live sound. Start a new buffer for each round; they are lost after 30 minutes unused or when the app closes.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "from": {
+              "default": null,
+              "description": "\"current\" (default), \"init\" or the name of a saved patch.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "scope": {
+              "default": null,
+              "description": "\"program\" (default) or \"tone\" (empty sequencers and patterns, arpeggiators off).",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "new_buffer"
+      },
+      {
+        "description": "Writes a new named patch file to disk at once, from the init sound (default) or from the current sound, and makes it the loaded patch so later save_patch calls update it. from current copies the sequences and arpeggiator too; scope \"tone\" empties the sequencers and patterns and turns the arpeggiators off first (this changes the live sound as well). Factory/ is refused, and so is the name of an existing patch unless that patch was created over MCP in this session.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "from": {
+              "default": null,
+              "description": "\"init\" (default) starts from the init patch; \"current\" keeps the sound being edited.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Name such as \"Soft pad\", or \"Folder/Name\"; none of \\ : * ? \" < > |.\nMissing folders are created.",
+              "type": "string"
+            },
+            "scope": {
+              "default": null,
+              "description": "\"program\" (default) keeps everything, sequences included; \"tone\" empties the\nsequencers and patterns and turns the arpeggiators off first (only with from \"current\").",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "type": "object"
+        },
+        "name": "new_patch"
+      },
+      {
+        "description": "Plays notes on the live synth through the user's speakers and releases them after duration_ms. Use it to let the user hear a sound; use render_preview to measure it yourself.",
+        "inputSchema": {
+          "$defs": {
+            "NoteSchema": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A note: MIDI number 0-127, or a name where C3 is middle C (MIDI 60)."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "duration_ms": {
+              "default": null,
+              "description": "How long to hold the notes, in ms (default 800, at most 10000).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "notes": {
+              "description": "Notes to play together: MIDI numbers (60 = middle C) or names (C3 = middle C).",
+              "items": {
+                "$ref": "#/$defs/NoteSchema"
+              },
+              "type": "array"
+            },
+            "velocity": {
+              "default": null,
+              "description": "Velocity 1-127 (default 100).",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "notes"
+          ],
+          "type": "object"
+        },
+        "name": "play_note"
+      },
+      {
+        "description": "Renders the sound offline in a private engine (not through the speakers; master_volume is not applied) and measures it: peak/RMS level and limiter, envelope (attack, decay, sustain, release), spectrum (centroid, rolloff, flatness, band energy, strongest partials), pitch, note onsets with pitches, rhythm, stereo width, amplitude modulation, plus a log-frequency spectrogram image (time left to right, 30 Hz bottom to 20 kHz top). Use it after each design step. Arpeggios need held notes; sequences need use_sequencer, and the gated sequencer also needs held notes. Caveats: the envelope numbers describe the whole render as one event, so with use_sequencer, an arpeggio or several notes read the onsets and the spectrogram instead. pitch is a single estimate that chords, a sub oscillator, detune or short notes can fool; confirm with strongest_partials. If the limiter engaged, lower program_volume, not master_volume.",
+        "inputSchema": {
+          "$defs": {
+            "NoteSchema": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A note: MIDI number 0-127, or a name where C3 is middle C (MIDI 60)."
+            },
+            "RenderNoteArgs": {
+              "properties": {
+                "length_s": {
+                  "default": null,
+                  "description": "How long the key is held, in seconds (default 1).",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "note": {
+                  "$ref": "#/$defs/NoteSchema",
+                  "description": "MIDI number (60 = middle C) or note name (C3 = middle C)."
+                },
+                "start_s": {
+                  "default": null,
+                  "description": "Start time in seconds (default 0).",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "velocity": {
+                  "default": null,
+                  "description": "Velocity 1-127 (default 100).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "note"
+              ],
+              "type": "object"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "duration_s": {
+              "default": null,
+              "description": "Total length in seconds; default covers the notes plus a 1.5 s tail. Capped by the app setting.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "notes": {
+              "description": "Keys to play. Default: C3 (MIDI 60) held for 1 s (none when use_sequencer is true).",
+              "items": {
+                "$ref": "#/$defs/RenderNoteArgs"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "save_wav": {
+              "default": false,
+              "description": "Also write a WAV file to the app's captures folder.",
+              "type": "boolean"
+            },
+            "source": {
+              "default": null,
+              "description": "Stored patch name or buffer id to render instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "spectrogram": {
+              "default": null,
+              "description": "Include a spectrogram image (default true).",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "use_sequencer": {
+              "default": false,
+              "description": "Starts the sequencers at time 0 (the gated sequencer also needs held notes). The\nenvelope numbers are then unreliable; read the onsets instead.",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "render_preview"
+      },
+      {
+        "description": "Saves the current sound. Without a name it saves under the loaded patch's name; a name may be \"Folder/Name\". Factory patches are read-only. Replacing an existing patch needs overwrite: true and the app setting that allows the AI to overwrite patches; a patch created over MCP in this session can be updated without either.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "default": null,
+              "description": "Name to save under; omit to save under the loaded patch's name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "overwrite": {
+              "default": false,
+              "description": "Replace an existing patch of that name (also needs the app's overwrite setting).",
+              "type": "boolean"
+            }
+          },
+          "type": "object"
+        },
+        "name": "save_patch"
+      },
+      {
+        "description": "Starts or stops sequencer playback in the app so the user can hear it. Without a layer it drives every audible layer.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "action": {
+              "description": "\"start\" or \"stop\".",
+              "type": "string"
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit to drive every audible layer.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "action"
+          ],
+          "type": "object"
+        },
+        "name": "sequencer_transport"
+      },
+      {
+        "description": "Configures the arpeggiator of a layer in one call (any field may be omitted). The arpeggiator plays held keys at the layer bpm and clock_divide; it is bypassed while the polyphonic sequencer runs. Arpeggio notes glide when glide_enabled is on. Audition with play_note (a held chord) or render_preview with held notes.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "bpm": {
+              "default": null,
+              "description": "Tempo in BPM (30-250), shared with the sequencer.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clock_divide": {
+              "default": null,
+              "description": "Note length per step, e.g. \"1/16\", \"1/8\", \"1/16 Trip\"; see describe_synth for labels.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "enabled": {
+              "default": null,
+              "description": "Turns the arpeggiator on or off.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "hold": {
+              "default": null,
+              "description": "Keeps arpeggiating after keys are released.",
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "default": null,
+              "description": "\"Up\", \"Down\", \"Up/Down\", \"Random\" or \"Assign\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "octaves": {
+              "default": null,
+              "description": "Octave range 1-3.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "repeats": {
+              "default": null,
+              "description": "Times each note repeats, 1-3.",
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "set_arpeggiator"
+      },
+      {
+        "description": "Writes gated (modulation) sequencer tracks of a layer and selects their pattern; tracks not listed keep their steps. Four tracks of up to 16 values 0-125 (125 = full scale, unipolar) or \"rest\"; 0 is a value, not a rest. Each track goes to a modulation destination, \"Off\", or \"Slew\" (tracks 2 and 4 only: track 2 smooths track 1, track 4 smooths track 3). On oscillator pitch destinations one unit is half a semitone (14 = 7 semitones, 24 = one octave). Track 1 also gates the envelopes, and a rest on it skips the gate. It advances only while a key is held, or one step per key press in Key Step mode, so render_preview needs held notes.",
+        "inputSchema": {
+          "$defs": {
+            "GatedTrackInput": {
+              "description": "One gated-sequencer track as a tool describes it.",
+              "properties": {
+                "destination": {
+                  "description": "Modulation destination name (as listed by describe_synth), \"Off\", or\n\"Slew\" (tracks 2 and 4 only: slews the previous track).",
+                  "type": "string"
+                },
+                "steps": {
+                  "description": "Up to 16 step values 0-125, or \"rest\". The track loops after its last step.",
+                  "items": {
+                    "$ref": "#/$defs/GatedValueInput"
+                  },
+                  "type": "array"
+                },
+                "track": {
+                  "description": "Track number 1-4. Track 1 also drives the envelope gate.",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "track",
+                "destination",
+                "steps"
+              ],
+              "type": "object"
+            },
+            "GatedValueInput": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A gated step value or `\"rest\"`."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "mode": {
+              "default": null,
+              "description": "\"Normal\", \"No Reset\", \"No Gate\", \"No Gate No Reset\" or \"Key Step\"; describe_synth\nsemantics says which restart on a new key and which gate the envelopes.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "tracks": {
+              "description": "Tracks to replace; tracks not listed keep their steps.",
+              "items": {
+                "$ref": "#/$defs/GatedTrackInput"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "tracks"
+          ],
+          "type": "object"
+        },
+        "name": "set_gated_sequence"
+      },
+      {
+        "description": "Layer topology and app-wide settings. mode: normal (only the selected layer sounds), stack (both layers on every key) or split (A below the split point, B from it up). Also the split point, which layer the app edits, the filter model and master_volume. master_volume is the app's output volume: it is not saved with the patch and render_preview ignores it. The per-layer level saved with the patch is the program_volume parameter (set_params).",
+        "inputSchema": {
+          "$defs": {
+            "NoteSchema": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A note: MIDI number 0-127, or a name where C3 is middle C (MIDI 60)."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "edit_layer": {
+              "default": null,
+              "description": "Layer selected for editing in the app: \"A\" or \"B\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "filter_model": {
+              "default": null,
+              "description": "Filter model name as listed by describe_synth.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "master_volume": {
+              "default": null,
+              "description": "App output volume 0-1. Not saved with the patch and not applied by render_preview;\nthe per-layer level is the program_volume parameter.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mode": {
+              "default": null,
+              "description": "\"normal\" (one layer), \"stack\" (both layers on every key) or \"split\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "split_point": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/NoteSchema"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null,
+              "description": "Split point note (name or MIDI number); layer A plays below it, B from it up."
+            }
+          },
+          "type": "object"
+        },
+        "name": "set_layer_setup"
+      },
+      {
+        "description": "Sets a matrix route: slot 1-8, or a dedicated slot (mod_wheel, pressure, breath, velocity, footswitch) whose source is fixed. The signal is source x amount x the destination's full scale. Amount is -1..1 and a negative amount inverts. Full scales: oscillator pitch 63.5 semitones (0.02 is vibrato, 0.19 about an octave); filter cutoff 127 semitones (0.1 is 12.7 semitones); most others add to a 0..1 parameter. An LFO source is already scaled by its lfoN_depth, so that depth must be above 0. The sources Noise and Audio Out always produce zero. Direct routes are parameters, not matrix slots: lfoN_destination with lfoN_depth (unipolar; pitch 15.875 semitones at depth 1) and aux_eg_destination with aux_eg_amount (bipolar).",
+        "inputSchema": {
+          "$defs": {
+            "SlotSchema": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A modulation slot: 1-8, or one of mod_wheel, pressure, breath, velocity, footswitch."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "amount": {
+              "description": "Depth -1..1; negative inverts. Full scale is 63.5 semitones on oscillator pitch and\n127 semitones on filter cutoff.",
+              "format": "float",
+              "type": "number"
+            },
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "destination": {
+              "description": "Destination name as listed by describe_synth.",
+              "type": "string"
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "slot": {
+              "$ref": "#/$defs/SlotSchema",
+              "description": "Free slot 1-8, or a dedicated source: \"mod_wheel\", \"pressure\", \"breath\", \"velocity\", \"footswitch\"."
+            },
+            "source": {
+              "default": null,
+              "description": "Source name as listed by describe_synth (ignored for dedicated slots). \"Noise\" and\n\"Audio Out\" always produce zero.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "slot",
+            "destination",
+            "amount"
+          ],
+          "type": "object"
+        },
+        "name": "set_modulation"
+      },
+      {
+        "description": "Sets parameters on one layer of the live patch, e.g. {\"params\": {\"filter_cutoff\": 900, \"amp_eg_attack\": 0.002, \"osc1_waveform\": \"Pulse\"}}. Keys, ranges, units and choice labels come from describe_synth. Numbers outside the range are clamped, and the reply lists the stored values and which were clamped. Toggles take true/false; choices take a label or an index. An unknown key or label is an error and nothing is changed. Depths are not percentages: read describe_synth semantics before setting lfoN_depth or the effect parameters.",
+        "inputSchema": {
+          "$defs": {
+            "ParamValueSchema": {
+              "anyOf": [
+                {
+                  "format": "double",
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A parameter value: a number, a toggle, or a choice label."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "params": {
+              "additionalProperties": {
+                "$ref": "#/$defs/ParamValueSchema"
+              },
+              "description": "Parameter key to value, e.g. {\"filter_cutoff\": 900, \"osc1_waveform\": \"Saw\", \"glide_enabled\": true}.",
+              "type": "object"
+            }
+          },
+          "required": [
+            "params"
+          ],
+          "type": "object"
+        },
+        "name": "set_params"
+      },
+      {
+        "description": "Replaces the whole polyphonic step sequence of a layer and selects its pattern. 1-64 steps of up to 6 notes: a step is {\"notes\": [...]}, {\"tie\": true} to hold the previous step, or {} for a rest (there is no rest field). Each note gates for half a step unless the next step is a tie. Notes play as written; keys do not transpose them. Steps take the layer's clock_divide when they are written, so pass it here. Sequencer notes never glide, whatever glide_enabled says. With unison on, a step plays as one stacked voice. Start it with sequencer_transport.",
+        "inputSchema": {
+          "$defs": {
+            "NoteInput": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A note as a name or MIDI number."
+            },
+            "PolyStepInput": {
+              "description": "One polyphonic sequencer step as a tool describes it.",
+              "properties": {
+                "notes": {
+                  "description": "Notes played on this step, at most 6: names such as \"E2\" (C3 = middle C =\nMIDI 60) or MIDI numbers. Leave empty (and tie false) for a rest.",
+                  "items": {
+                    "$ref": "#/$defs/NoteInput"
+                  },
+                  "type": "array"
+                },
+                "tie": {
+                  "default": false,
+                  "description": "Holds the previous step's notes through this step (a tie) instead of\nplaying new ones.",
+                  "type": "boolean"
+                },
+                "velocities": {
+                  "default": [],
+                  "description": "Per-note velocities in the same order as `notes`; overrides `velocity`.",
+                  "items": {
+                    "format": "uint8",
+                    "maximum": 255,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "velocity": {
+                  "default": null,
+                  "description": "Velocity 1-127 for every note of the step (default 100).",
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "bpm": {
+              "default": null,
+              "description": "Tempo in BPM (30-250).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "buffer": {
+              "default": null,
+              "description": "Edit this buffer (from new_buffer) instead of the live sound.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "clock_divide": {
+              "default": null,
+              "description": "Step length label such as \"1/16\" or \"1/8\".",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "default": null,
+              "description": "\"A\" or \"B\"; omit for the layer selected in the app.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "steps": {
+              "description": "1-64 steps; the sequence loops after the last. Each step: {\"notes\": [\"E2\",\"G2\"], \"velocity\": 100},\n{\"tie\": true} to hold the previous step, or {} for a rest. Notes gate for half a step.",
+              "items": {
+                "$ref": "#/$defs/PolyStepInput"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "steps"
+          ],
+          "type": "object"
+        },
+        "name": "set_sequence"
+      },
+      {
+        "description": "The notes of a reference: pitch, start, held length, level and confidence, with tempo, tuning offset and, when there is a tempo, arguments ready for set_sequence. Pass notes to correct what was heard; compare then plays the corrected notes.",
+        "inputSchema": {
+          "$defs": {
+            "NoteInput": {
+              "properties": {
+                "length_s": {
+                  "default": null,
+                  "description": "How long the key is held; omit to hold until the next note or the end.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "note": {
+                  "$ref": "#/$defs/NoteSchema",
+                  "description": "MIDI number (60 = middle C) or note name (C3 = middle C)."
+                },
+                "start_s": {
+                  "default": null,
+                  "description": "Seconds from the start of the reference; omit to follow the previous note.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "note"
+              ],
+              "type": "object"
+            },
+            "NoteSchema": {
+              "anyOf": [
+                {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "A note: MIDI number 0-127, or a name where C3 is middle C (MIDI 60)."
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "notes": {
+              "description": "Corrected notes, replacing what was heard; comparisons then play these.",
+              "items": {
+                "$ref": "#/$defs/NoteInput"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "reference": {
+              "default": null,
+              "description": "Reference id; omit for the last one loaded.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "transcribe"
+      }
+    ]
+  }
+}

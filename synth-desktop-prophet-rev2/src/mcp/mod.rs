@@ -18,18 +18,18 @@ pub mod semantics;
 pub mod sequence;
 pub mod server;
 
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::{
+    path::{Path, PathBuf},
+    sync::mpsc::{self, Receiver, Sender},
+};
 
 use eframe::egui;
 
 use synth_desktop_core::mcp::{McpSettings, McpStatus, RunningServer};
 
-use crate::{
-    config::app_dir,
-    mcp::{
-        bridge::{McpBridge, McpRequest},
-        matching::{Matching, SharedStore},
-    },
+use crate::mcp::{
+    bridge::{McpBridge, McpRequest},
+    matching::{Matching, SharedStore},
 };
 
 /// Owns the server thread and the UI-side end of the request queue.
@@ -41,10 +41,12 @@ pub struct McpServerManager {
     status: McpStatus,
     /// Outlives the server, so that applying settings keeps loaded references.
     references: SharedStore,
+    /// The instrument's files, where references are read and captures written.
+    folder: PathBuf,
 }
 
 impl McpServerManager {
-    pub fn new() -> Self {
+    pub fn new(folder: &Path) -> Self {
         let (sender, requests) = mpsc::channel();
         Self {
             sender,
@@ -53,6 +55,7 @@ impl McpServerManager {
             applied: None,
             status: McpStatus::Stopped,
             references: Default::default(),
+            folder: folder.to_owned(),
         }
     }
 
@@ -70,10 +73,10 @@ impl McpServerManager {
         let bridge = McpBridge::new(self.sender.clone(), ctx.clone());
         let matching = Matching::new(
             self.references.clone(),
-            app_dir().map(|dir| dir.join("references")),
+            Some(self.folder.join("references")),
             settings.allow_lan,
         );
-        match server::start(settings, bridge, matching) {
+        match server::start(settings, bridge, matching, self.folder.join("captures")) {
             Ok(running) => {
                 self.status = McpStatus::Running(running.address());
                 self.running = Some(running);
@@ -114,7 +117,7 @@ impl McpServerManager {
 
 #[cfg(test)]
 mod tests {
-    use std::net::TcpListener;
+    use std::{net::TcpListener, path::Path};
 
     use eframe::egui;
 
@@ -125,7 +128,7 @@ mod tests {
     #[test]
     fn server_starts_stops_and_reports_a_busy_port() {
         let ctx = egui::Context::default();
-        let mut manager = McpServerManager::new();
+        let mut manager = McpServerManager::new(Path::new(""));
         let port = free_port();
         let settings = McpSettings {
             enabled: true,
@@ -145,7 +148,7 @@ mod tests {
             ..settings.clone()
         }));
 
-        let mut second = McpServerManager::new();
+        let mut second = McpServerManager::new(Path::new(""));
         second.apply(&settings, &ctx);
         assert!(matches!(second.status(), McpStatus::Error(_)));
 
