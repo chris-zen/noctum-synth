@@ -979,7 +979,7 @@ mod tests {
     use serde_json::json;
 
     use synth_core::dsp::{FilterOversampling, FilterType};
-    use synth_desktop_core::library::ui::Change;
+    use synth_desktop_core::library::{LibraryPath, ui::Change};
     use synth_prophet::rev2::{
         ArpParam, FilterParam, LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId,
         Program,
@@ -1205,7 +1205,12 @@ mod tests {
         });
         assert_eq!(saved["saved"], "U10-Tone");
         assert!(dir.path().join("patches/U10-Tone.json").exists());
-        assert!(fixture.patch_mgr.is_ai_created("U10-Tone"));
+        assert!(
+            fixture
+                .patch_mgr
+                .library
+                .is_ai_made(&LibraryPath::parse("U10-Tone").unwrap())
+        );
         // The live program keeps its sequence, arpeggiator and loaded name.
         assert!(fixture.patch.layer_a.arp.enabled);
         assert!(fixture.patch.patterns.layer_a.has_rows());
@@ -1248,7 +1253,12 @@ mod tests {
             from_current: false,
             tone_only: false,
         });
-        assert!(fixture.patch_mgr.is_ai_created("U10-Idea"));
+        assert!(
+            fixture
+                .patch_mgr
+                .library
+                .is_ai_made(&LibraryPath::parse("U10-Idea").unwrap())
+        );
 
         std::fs::write(dir.path().join("patches/Mine.json"), "{}").unwrap();
         fixture.allow_overwrite = true;
@@ -1257,7 +1267,10 @@ mod tests {
             overwrite: true,
         });
         assert!(
-            !fixture.patch_mgr.is_ai_created("Mine"),
+            !fixture
+                .patch_mgr
+                .library
+                .is_ai_made(&LibraryPath::parse("Mine").unwrap()),
             "a replaced patch of the user's stays theirs"
         );
     }

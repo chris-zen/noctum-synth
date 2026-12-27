@@ -284,11 +284,6 @@ impl<F: PatchFormat> PatchStore<F> {
         self.library.mark_ai_made(path);
     }
 
-    /// Whether the app may delete the patch at `path`: an AI created it.
-    pub fn is_ai_created(&self, path: &str) -> bool {
-        LibraryPath::parse(path).is_ok_and(|path| self.library.is_ai_made(&path))
-    }
-
     /// Keeps up with a patch or folder that was moved or trashed.
     pub fn follow(&mut self, change: &Change) {
         self.browse_list = std::mem::take(&mut self.browse_list)
@@ -422,7 +417,7 @@ mod tests {
 
         store.mark_ai_created(&path("Ideas/Pad"));
         // The marks are kept in a file, so they survive a restart.
-        assert!(open(&root).is_ai_created("Ideas/Pad"));
+        assert!(open(&root).library.is_ai_made(&path("Ideas/Pad")));
     }
 
     #[test]
@@ -458,7 +453,7 @@ mod tests {
         store.mark_ai_created(&path("Idea"));
         store.set_loaded_patch("Other", &patch);
         store.save_as(&path("Idea"), &patch).unwrap();
-        assert!(!store.is_ai_created("Idea"));
+        assert!(!store.library.is_ai_made(&path("Idea")));
     }
 
     #[test]

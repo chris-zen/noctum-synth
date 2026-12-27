@@ -224,16 +224,32 @@ impl<F: PatchFormat, V> PatchDeck<F, V> {
         let actions = self
             .browser
             .show(ui, &snapshot, loaded.as_ref(), &keys, margin);
+        self.act(player, actions);
+    }
+
+    fn act(
+        &mut self,
+        player: &mut impl PatchPlayer<F::Patch, View = V>,
+        actions: Vec<BrowserAction>,
+    ) {
+        let mut load_error = None;
         for action in actions {
             match action {
                 BrowserAction::Load { patch, list } => {
                     self.store.set_browse_list(list);
+                    self.store.last_error = None;
                     self.load(player, patch.as_str());
+                    load_error.clone_from(&self.store.last_error);
                 }
                 BrowserAction::Keep => self.keep_browsed(),
                 BrowserAction::Revert => self.revert(player),
                 BrowserAction::Manage(command) => self.manage(command),
             }
+        }
+        // A click on a patch also ends a rename, whose success must not hide
+        // that the patch did not load.
+        if self.store.last_error.is_none() {
+            self.store.last_error = load_error;
         }
     }
 
@@ -439,7 +455,7 @@ mod tests {
     use crate::{
         library::{
             LibraryPath,
-            ui::{Command, Item},
+            ui::{BrowserAction, Command, Item},
         },
         patches::test_patches::{Recorder, TestPatch, deck},
     };
@@ -518,6 +534,30 @@ mod tests {
 
         deck.manage(rename("Dark"));
         assert_eq!(deck.store.last_error, None);
+    }
+
+    #[test]
+    fn a_rename_ended_by_a_click_does_not_hide_that_the_patch_did_not_load() {
+        let (_root, mut deck) = deck();
+        let path = |text| LibraryPath::parse(text).unwrap();
+
+        deck.act(
+            &mut Recorder::new(0),
+            vec![
+                BrowserAction::Load {
+                    patch: path("Missing"),
+                    list: Vec::new(),
+                },
+                BrowserAction::Manage(Command::Rename {
+                    item: Item::patch(path("Bright")),
+                    name: "Dark".to_owned(),
+                }),
+            ],
+        );
+
+        let told = deck.store.last_error.clone().unwrap();
+        assert!(told.contains("Missing"), "{told}");
+        assert!(deck.store.resolve("Dark").is_ok());
     }
 
     #[test]

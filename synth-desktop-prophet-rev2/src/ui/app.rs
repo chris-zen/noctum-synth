@@ -16,7 +16,7 @@ use synth_prophet::rev2::{LayerId, Program, SourceEngineKind};
 use synth_desktop_core::{
     computer_keyboard::{ComputerKeyboard, KeyboardNote},
     config::{DesktopSettings, SettingsFile},
-    library::ItemKind,
+    library::{ItemKind, LibraryPath},
     midi::MidiInputEntry,
     patches::history::Source,
     viewport::{DeferredViewport, RootViewport},
@@ -75,6 +75,9 @@ pub struct App {
     pub deck: PatchDeck,
     pub edit_layer: LayerId,
     pub midi_inputs: MidiInputManager,
+    /// The last received program that could not be stored, and what the patch bar
+    /// was told, to take that back once it is stored.
+    failed_import: Option<(LibraryPath, String)>,
     filter_type: Arc<Mutex<FilterType>>,
     config: Config,
     /// Settings shared by every instrument app, saved in `desktop.json`.
@@ -213,6 +216,7 @@ impl App {
             audio_manager,
             audio_baseline,
             applied_audio_generation,
+            failed_import: None,
             last_autosave: Instant::now(),
             monitor,
             keyboard,
@@ -491,6 +495,13 @@ impl eframe::App for App {
             match self.deck.store.import(&path, &patch) {
                 Ok(written) => {
                     saved_any = true;
+                    if self
+                        .failed_import
+                        .take_if(|(at, _)| *at == path)
+                        .is_some_and(|(_, told)| self.deck.store.last_error.as_ref() == Some(&told))
+                    {
+                        self.deck.store.last_error = None;
+                    }
                     eprintln!("Imported {source:?} program to {written}");
                 }
                 Err(err) => {
@@ -498,6 +509,7 @@ impl eframe::App for App {
                     let why = library.failure("import", ItemKind::Patch, &path, &err);
                     // A dump brings many, and the bar has room for the last.
                     eprintln!("{why}");
+                    self.failed_import = Some((path, why.clone()));
                     self.deck.store.last_error = Some(why);
                 }
             }
