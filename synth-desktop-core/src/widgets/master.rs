@@ -57,7 +57,9 @@ pub fn master_volume(ui: &mut egui::Ui, label: &str, value: &mut f32, edit_id: e
                     .with_background_arc(false)
                     .with_show_filled_segments(false),
             );
-            if knob_response.changed() {
+            // The knob resets the value on a double click without saying so.
+            let reset = knob_response.double_clicked() && knob_value != *value;
+            if knob_response.changed() || reset {
                 *value = knob_value;
                 changed = true;
             }
@@ -84,7 +86,23 @@ pub fn master_volume(ui: &mut egui::Ui, label: &str, value: &mut f32, edit_id: e
 mod tests {
     use eframe::egui;
 
-    use crate::widgets::master::master_volume;
+    use crate::{layout_record::Screen, widgets::master::master_volume};
+
+    #[test]
+    fn a_double_click_brings_full_volume() {
+        let mut screen = Screen::new(egui::vec2(300.0, 100.0), true);
+        let mut value = 0.3_f32;
+        let mut changed = false;
+        let mut page = |ui: &mut egui::Ui| {
+            changed |= master_volume(ui, "Master", &mut value, egui::Id::new("m"));
+        };
+        screen.settle(&mut page);
+        let label = screen.texts()[0].1;
+        // The small dial is right of its name.
+        let knob = egui::pos2(label.right() + 16.0, label.center().y);
+        screen.double_click(knob, &mut page);
+        assert_eq!((value, changed), (1.0, true));
+    }
 
     #[test]
     fn an_idle_knob_does_not_change_the_bits_of_its_value() {

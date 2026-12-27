@@ -31,7 +31,7 @@ use synth_desktop_core::{
 };
 use synth_prophet::rev2::{
     EffectType, GlideMode, LayerId, LayerMode, LayerPatch, LayerPlaybackStatus, ModDestination,
-    MultiMode, Program, SourceEngineKind,
+    MultiMode, ParamId, Program, SourceEngineKind,
 };
 
 use crate::{
@@ -75,6 +75,55 @@ fn parameters_of_a_split_program_match() {
         page.split_program();
         screen.settle(|ui| page.show(ui));
     });
+}
+
+/// Every parameter is moved away from the init patch, then every knob is double
+/// clicked: what that changes must be back at the init patch.
+#[test]
+fn a_double_click_on_any_knob_brings_its_init_value() {
+    let init = values(&Program::default().layer_a);
+    let synced = |layer: &mut LayerPatch| layer.lfos[0].clock_sync = true;
+    let unsynced = |_: &mut LayerPatch| {};
+    let mut reset = 0;
+    for setup in [unsynced as fn(&mut LayerPatch), synced] {
+        let mut page = ParamsPage::new();
+        let layer = &mut page.deck.patch.layer_a;
+        for &(id, value) in &init {
+            // To the far end of its range.
+            let spec = id.spec();
+            let low = value - spec.min > spec.max - value;
+            layer.set_param(id, if low { spec.min } else { spec.max });
+        }
+        layer.effects.effect_type = EffectType::DelayMono;
+        setup(layer);
+        let mut screen = Screen::new(egui::vec2(1300.0, PARAMS_HEIGHT), true);
+        screen.settle(|ui| page.show(ui));
+        let moved = page.deck.patch.layer_a.clone();
+        let knobs = screen.knobs().to_vec();
+        for knob in knobs {
+            // Again for each, as two knobs may turn the same parameter.
+            page.deck.patch.layer_a = moved.clone();
+            let before = values(&moved);
+            screen.double_click(knob, |ui| page.show(ui));
+            let after = values(&page.deck.patch.layer_a);
+            let changed: Vec<_> = (0..after.len())
+                .filter(|&index| before[index] != after[index])
+                .collect();
+            assert!(!changed.is_empty(), "the knob at {knob} did not reset");
+            for index in changed {
+                let ((id, got), (_, wanted)) = (after[index], init[index]);
+                assert!((got - wanted).abs() < 1e-3, "{id:?}: {got}, not {wanted}");
+                reset += 1;
+            }
+        }
+    }
+    assert!(reset > 60, "{reset}");
+}
+
+fn values(layer: &LayerPatch) -> Vec<(ParamId, f32)> {
+    let mut values = Vec::new();
+    layer.for_each_param(|id, value| values.push((id, value)));
+    values
 }
 
 /// Multi Mode, the whole modulation matrix and the patch browser.

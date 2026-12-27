@@ -75,7 +75,7 @@ pub(crate) fn lfo_module(
                             &mut layer.lfos[index].rate_hz,
                             MIN_LFO_RATE_HZ,
                             MAX_LFO_RATE_HZ,
-                            1.0,
+                            LayerPatch::default().lfos[index].rate_hz,
                             lfo_rate_param(index),
                             engine,
                         );

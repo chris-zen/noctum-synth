@@ -220,7 +220,6 @@ Where the app differs from the guide today. Do not copy these.
 | The text of Record, while it records, is hard to read in the light theme | Sequencer bar |
 | Defaults and ranges written again at each knob | Parameter panels |
 | Knobs have no hover text | Parameter panels |
-| Double-click resets only Shape Mod and the stepped knobs: `egui_knob` does not report the reset as a change | The other knobs, Master included |
 | Checkboxes for on and off outside Settings | Sequencer and Analysis |
 | An audio device that fails to start is reported only on the console | Status bar |
 | A failed write of the autosave or of the history is not reported | Patches bar |

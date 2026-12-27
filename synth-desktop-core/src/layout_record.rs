@@ -16,9 +16,11 @@
 use std::{fmt::Write as _, fs, path::Path};
 
 use eframe::egui::{
-    self, Color32, Rect, Shape,
+    self, Color32, Pos2, Rect, Shape,
     epaint::{ColorMode, PathStroke},
 };
+
+use crate::widgets::KNOB_SIZE;
 
 /// The narrowest supported window, and a usual one.
 const WIDTHS: [f32; 2] = [900.0, 1300.0];
@@ -82,6 +84,7 @@ pub struct Screen {
     time: f64,
     record: String,
     texts: Vec<(String, Rect)>,
+    knobs: Vec<Pos2>,
 }
 
 impl Screen {
@@ -98,6 +101,7 @@ impl Screen {
             time: 0.0,
             record: String::new(),
             texts: Vec::new(),
+            knobs: Vec::new(),
         }
     }
 
@@ -148,9 +152,66 @@ impl Screen {
         &self.texts
     }
 
+    /// The centre of every knob of the last frame that can be clicked, in the order
+    /// they were drawn. The small knob of the master volume is not one of them.
+    pub fn knobs(&self) -> &[Pos2] {
+        &self.knobs
+    }
+
+    /// Clicks `button` at `pos` once, or twice as fast as a double click.
+    pub fn click_at(
+        &mut self,
+        pos: Pos2,
+        button: egui::PointerButton,
+        times: usize,
+        mut page: impl FnMut(&mut egui::Ui),
+    ) {
+        // What was clicked before is not the first click of this.
+        self.frame(Vec::new(), &mut page);
+        self.frame(vec![egui::Event::PointerMoved(pos)], &mut page);
+        for pressed in [true, false].repeat(times) {
+            let event = egui::Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame_after(0.05, vec![event], &mut page);
+        }
+        self.settle(page);
+    }
+
+    pub fn double_click(&mut self, pos: Pos2, page: impl FnMut(&mut egui::Ui)) {
+        self.click_at(pos, egui::PointerButton::Primary, 2, page);
+    }
+
+    /// Presses the button at `from`, moves by `by` and lets go.
+    pub fn drag(&mut self, from: Pos2, by: egui::Vec2, mut page: impl FnMut(&mut egui::Ui)) {
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        self.frame(vec![egui::Event::PointerMoved(from)], &mut page);
+        self.frame(vec![button(from, true)], &mut page);
+        self.frame(vec![egui::Event::PointerMoved(from + by)], &mut page);
+        self.frame(vec![button(from + by, false)], &mut page);
+        self.settle(page);
+    }
+
     /// Draws one frame with `events`, half a second after the last.
     pub fn frame(&mut self, events: Vec<egui::Event>, page: &mut impl FnMut(&mut egui::Ui)) {
-        self.time += 0.5;
+        self.frame_after(0.5, events, page);
+    }
+
+    fn frame_after(
+        &mut self,
+        seconds: f64,
+        events: Vec<egui::Event>,
+        page: &mut impl FnMut(&mut egui::Ui),
+    ) {
+        self.time += seconds;
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, self.size)),
             time: Some(self.time),
@@ -160,6 +221,7 @@ impl Screen {
         let output = self.ctx.run_ui(input, |ui| page(ui));
         self.record.clear();
         self.texts.clear();
+        self.knobs.clear();
         for clipped in &output.shapes {
             self.add(&clipped.shape, clipped.clip_rect);
         }
@@ -229,15 +291,22 @@ impl Screen {
                     ],
                 )
             }
-            Shape::Circle(circle) => format!(
-                "circle {} {} r {} fill {} stroke {} {}",
-                number(circle.center.x),
-                number(circle.center.y),
-                number(circle.radius),
-                hex(circle.fill),
-                number(circle.stroke.width),
-                hex(circle.stroke.color),
-            ),
+            Shape::Circle(circle) => {
+                // The outline of a knob's dial.
+                let outline = circle.radius == KNOB_SIZE / 2.0 && circle.stroke.width > 0.0;
+                if outline && clip.contains(circle.center) {
+                    self.knobs.push(circle.center);
+                }
+                format!(
+                    "circle {} {} r {} fill {} stroke {} {}",
+                    number(circle.center.x),
+                    number(circle.center.y),
+                    number(circle.radius),
+                    hex(circle.fill),
+                    number(circle.stroke.width),
+                    hex(circle.stroke.color),
+                )
+            }
             Shape::LineSegment { points, stroke } => format!(
                 "line {} stroke {} {}",
                 outline(points),
