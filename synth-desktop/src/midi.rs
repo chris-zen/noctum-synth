@@ -5,7 +5,7 @@
 
 use synth_desktop_core::{
     config::MidiSettings,
-    midi::{InputContext, MidiInputPorts, PortConnectionState},
+    midi::{InputChanges, InputContext, MidiInputPorts, PortConnectionState},
 };
 use synth_desktop_prophet_rev2 as rev2;
 
@@ -27,18 +27,17 @@ impl MidiInputs {
     }
 
     /// Opens and closes inputs by `settings`, and passes their switches, the clock
-    /// mode and which are the own input of a synth on to the open ones. Returns
-    /// whether one listens to another channel now: the notes that are held on the old
-    /// one have to be ended.
-    pub fn follow(&mut self, settings: &MidiSettings, selected: &str) -> bool {
+    /// mode and which are the own input of a synth on to the open ones. What this
+    /// leaves held is for [`crate::instrument::Instrument::midi_inputs_changed`].
+    pub fn follow(&mut self, settings: &MidiSettings, selected: &str) -> InputChanges {
         self.ports
             .sync(settings, selected, |input| self.instruments.handler(input))
     }
 
     /// Once a frame: closes the inputs that are unplugged and opens those that are
-    /// back.
-    pub fn tick(&mut self) {
-        self.ports.tick(|input| self.instruments.handler(input));
+    /// back. Returns the same as [`Self::follow`].
+    pub fn tick(&mut self) -> InputChanges {
+        self.ports.tick(|input| self.instruments.handler(input))
     }
 
     /// The inputs of `settings` that are open.
@@ -73,7 +72,7 @@ mod tests {
     use synth_desktop_core::{
         config::{DesktopSettings, MidiSettings, SettingsFile},
         host::HostState,
-        midi::offline::OfflinePorts,
+        midi::{CutOff, InputChanges, Player, offline::OfflinePorts},
     };
     use synth_desktop_prophet_rev2::{self as rev2, Rev2, SynthEngineBridge};
 
@@ -96,8 +95,15 @@ mod tests {
         assert!(inputs.connected(&settings).is_empty());
         devices.plug("Not There");
         sleep(Duration::from_millis(550));
-        inputs.tick();
+        let gone = CutOff {
+            player: Player::input(0),
+            notes: true,
+            clock: true,
+        };
+        assert_eq!(inputs.tick().cut_off, [gone]);
         assert_eq!(inputs.connected(&settings), ["Not There"]);
+        sleep(Duration::from_millis(550));
+        assert_eq!(inputs.tick(), InputChanges::default());
     }
 
     #[test]
@@ -127,10 +133,10 @@ mod tests {
         settings.add_input("Keys".to_owned());
         let mut inputs = MidiInputs::open(instruments(), &settings, SELECTED);
         settings.inputs[0].forward = true;
-        assert!(!inputs.follow(&settings, SELECTED));
+        assert!(!inputs.follow(&settings, SELECTED).other_channel);
         settings.inputs[0].channel = Some(3);
-        assert!(inputs.follow(&settings, SELECTED));
-        assert!(!inputs.follow(&settings, SELECTED));
+        assert!(inputs.follow(&settings, SELECTED).other_channel);
+        assert!(!inputs.follow(&settings, SELECTED).other_channel);
     }
 
     fn instruments() -> InstrumentInputs {

@@ -120,6 +120,8 @@
 < Keys [b0, 7b, 00]
   engine: AllNotesOff
   Rev2 gets [b0, 7b, 00]
+  Rev2 gets [80, 3e, 00]
+  Rev2 gets [80, 3f, 00]
   Rev2 gets [b0, 7b, 00]
   Rev2 gets [b0, 78, 00]
   Rev2 gets [b1, 7b, 00]

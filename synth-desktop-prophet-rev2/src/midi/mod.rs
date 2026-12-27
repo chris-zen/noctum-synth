@@ -1024,7 +1024,8 @@ mod tests {
 
     use synth_core::sequencer::{NoteStep, PatternEdit};
     use synth_desktop_core::midi::{
-        InputContext, MidiInputEntry, MidiInputFlags, SharedMidiClockMode,
+        InputContext, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode,
+        offline::{OfflinePorts, PortEvent},
     };
 
     use super::*;
@@ -1085,6 +1086,7 @@ mod tests {
     ) -> impl FnMut(u64, &[u8]) + use<> {
         let context = InputContext {
             port: name.to_owned(),
+            player: Player::input(0),
             flags: flags.clone(),
             clock_mode: SharedMidiClockMode::new(clock_mode),
         };
@@ -1752,6 +1754,46 @@ mod tests {
                 ControlMessage::NoteOn { note: 60, .. }
             ))
         ));
+    }
+
+    #[test]
+    fn another_multi_mode_ends_what_the_inputs_hold() {
+        let devices = OfflinePorts::install();
+        devices.plug("Rev2");
+        let (_audio, bridge) = create_synth_engine_bridge(64);
+        let control = &bridge.control;
+        let multi_mode = |base| Some(MultiMode::new(MidiChannel::from_index(base)));
+        control.set_multi_mode(multi_mode(0));
+        control.set_midi_output_port(Some("Rev2"));
+        control.midi_output().set_channel(15);
+        let mut entry = MidiInputEntry::new("Keys");
+        entry.forward = true;
+        let flags = MidiInputFlags::from_entry(&entry, false);
+        let mut keys = port(&bridge, "Keys", &flags, MidiClockMode::Off);
+        devices.take_events();
+
+        for message in [[0x90, 60, 9], [0x91, 60, 9], [0x92, 60, 9]] {
+            keys(0, &message);
+        }
+        control.set_multi_mode(multi_mode(0));
+        control.set_multi_mode(multi_mode(1));
+        keys(0, &[0x91, 60, 9]);
+        control.set_multi_mode(None);
+        let sent = devices.take_events().into_iter().map(|event| match event {
+            PortEvent::Sent(_, message) => message,
+            event => panic!("{event}"),
+        });
+        assert_eq!(
+            sent.collect::<Vec<_>>(),
+            [
+                [0x9f, 60, 9],
+                [0x90, 60, 9],
+                [0x80, 60, 0],
+                [0x8f, 60, 0],
+                [0x9f, 60, 9],
+                [0x8f, 60, 0],
+            ]
+        );
     }
 
     #[test]

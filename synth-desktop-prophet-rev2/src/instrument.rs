@@ -18,6 +18,7 @@ use synth_desktop_core::{
     host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab},
     library::{ItemKind, LibraryPath},
     mcp::op::McpOp,
+    midi::InputChanges,
     patches::history::Source,
     settings::MidiState,
 };
@@ -211,9 +212,21 @@ impl Rev2 {
         }
     }
 
-    /// Ends every note, here and on the MIDI output.
+    /// Ends every note, here and on the MIDI output, where pedals, wheels and the
+    /// sequencer come to rest too.
     pub fn stop_all(&self) {
-        self.engine.control.all_notes_off();
+        self.engine.control.stop_all();
+    }
+
+    /// Ends what the MIDI inputs hold and cannot end themselves after `changes`.
+    pub fn midi_inputs_changed(&self, changes: &InputChanges) {
+        let control = &self.engine.control;
+        for &cut_off in &changes.cut_off {
+            control.midi_output().release_input(cut_off);
+        }
+        if changes.other_channel {
+            control.all_notes_off();
+        }
     }
 
     /// Takes the master volume that the user just set, and sends it to the MIDI
@@ -487,13 +500,13 @@ impl Rev2 {
     }
 
     /// Before the last [`Self::save`]: stops on the patch that is being browsed,
-    /// and ends the notes on the MIDI output.
+    /// and lets go of the MIDI output, where nothing is held after this.
     pub fn close(&mut self) {
         // Quitting on a patch is stopping on it.
         self.deck.keep_browsed();
         self.deck.history.settle();
         self.deck.record();
-        self.engine.control.midi_output().release_notes();
+        self.engine.control.set_midi_output_port(None);
     }
 
     fn sequencer_playback(&self) -> [SequencerPlaybackStatus; 2] {

@@ -19,6 +19,7 @@ use synth_desktop_core::{
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession},
     mcp::op::McpOp,
+    midi::InputChanges,
     settings::MidiState,
 };
 use synth_desktop_prophet_rev2::{self as rev2, Rev2};
@@ -82,10 +83,18 @@ impl Instrument {
     }
 
     /// Stop All: end every note, whoever started it, on the engine and on the
-    /// MIDI output.
+    /// MIDI output, where pedals, wheels and the sequencer come to rest too.
     pub fn stop_all(&self) {
         match self {
             Self::Rev2(rev2) => rev2.stop_all(),
+        }
+    }
+
+    /// After every change of the MIDI inputs, which has been made already: end what
+    /// they held and cannot end themselves any more.
+    pub fn midi_inputs_changed(&self, changes: &InputChanges) {
+        match self {
+            Self::Rev2(rev2) => rev2.midi_inputs_changed(changes),
         }
     }
 
@@ -273,8 +282,8 @@ impl Instrument {
         }
     }
 
-    /// The app closes, and saves after this: stop on the patch being browsed, and
-    /// end the notes on the MIDI output.
+    /// The app closes, and saves after this: stop on the patch being browsed, end
+    /// what is held on the MIDI output, and close it.
     pub fn close(&mut self) {
         match self {
             Self::Rev2(rev2) => rev2.close(),

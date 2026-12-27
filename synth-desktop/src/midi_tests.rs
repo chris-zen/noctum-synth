@@ -360,6 +360,86 @@ fn a_session_goes_as_before() {
     compare("session.txt", &app.close());
 }
 
+/// Whatever cuts them off, on the way or at the end, the old place gets the end of
+/// what it holds and the new one nothing of it.
+#[test]
+fn what_the_inputs_hold_on_the_output_is_ended_there() {
+    let ports = OfflinePorts::install();
+    for port in ["Keys", "Pads", "Rev2", "Other Synth"] {
+        ports.plug(port);
+    }
+    let mut app = Noctum::open(
+        ports,
+        folder_with(
+            r#""inputs": [
+                 { "port": "Keys", "forward": true, "channel": 0 },
+                 { "port": "Pads", "forward": true, "channel": 9 }
+               ],
+               "clock_mode": "Slave", "clock_source": "Keys",
+               "output_port": "Rev2", "output_channel": 4"#,
+            None,
+        ),
+    );
+    app.click_first("Keys");
+    app.click_first("Settings");
+    app.write_down("Settings are open");
+    for (what, list, text, choice) in [
+        ("sent on channel 6", "Output Device", "5", Some("6")),
+        ("another output", "Output Device", "Other Synth", None),
+        ("no output", "Output Device", "None (disconnect)", None),
+        ("the output again", "Output Device", "Rev2", None),
+        ("Keys is not passed on", "Input Devices", "Forward", None),
+        ("Keys is passed on", "Input Devices", "Forward", None),
+        (
+            "Keys is heard on channel 3",
+            "Input Devices",
+            "1",
+            Some("3"),
+        ),
+        (
+            "Keys is heard on channel 1",
+            "Input Devices",
+            "3",
+            Some("1"),
+        ),
+        ("Keys is not used", "Input Devices", "Keys", None),
+    ] {
+        app.hold_everything();
+        app.click_in(list, text);
+        if let Some(choice) = choice {
+            app.click_last(choice);
+        }
+        app.write_down(what);
+        app.let_go();
+    }
+
+    // At the end of the list now.
+    app.click_in("Input Devices", "Keys");
+    for switch in ["Forward", "Clock"] {
+        app.click_last(switch);
+    }
+    app.write_down("Keys is used and passed on");
+    app.hold_everything();
+    app.ports.unplug("Keys");
+    app.wait_for_reconnect();
+    app.write_down("Keys is gone");
+    app.ports.plug("Keys");
+    app.wait_for_reconnect();
+    app.write_down("Keys is back");
+    app.let_go();
+
+    app.hold_everything();
+    app.click_first("Stop All");
+    app.write_down("Stop All");
+    app.let_go();
+
+    app.hold_everything();
+    app.app.on_exit();
+    app.write_down("the app is told to end");
+    app.receive("Keys", 0, &[0x90, 66, 90]);
+    compare("held.txt", &app.close());
+}
+
 #[test]
 fn the_app_sends_the_clock_as_master() {
     let ports = OfflinePorts::install();
@@ -447,6 +527,43 @@ impl Noctum {
         let start = &message[..message.len().min(8)];
         let unheard = if heard { "" } else { " (not open)" };
         self.write_down(&format!("< {port}{unheard} {start:02x?}"));
+    }
+
+    /// Everyone plays the same key, and the two inputs more than that.
+    fn hold_everything(&mut self) {
+        for message in [
+            &[0xfa][..],
+            &[0x90, 60, 90],
+            &[0x90, 64, 90],
+            &[0xb0, 64, 127],
+            &[0xb0, 1, 50],
+            &[0xe0, 0, 90],
+        ] {
+            self.receive("Keys", 0, message);
+        }
+        for message in [[0x99, 60, 90], [0x99, 67, 90], [0xb9, 64, 127]] {
+            self.receive("Pads", 0, &message);
+        }
+        self.key(Key::A, true);
+        self.write_down("a key of the computer");
+    }
+
+    fn let_go(&mut self) {
+        self.key(Key::A, false);
+        self.write_down("the key is released");
+        for message in [
+            &[0x80, 60, 0][..],
+            &[0x80, 64, 0],
+            &[0xb0, 64, 0],
+            &[0xb0, 1, 0],
+            &[0xe0, 0, 64],
+            &[0xfc],
+        ] {
+            self.receive("Keys", 0, message);
+        }
+        for message in [[0x89, 60, 0], [0x89, 67, 0], [0xb9, 64, 0]] {
+            self.receive("Pads", 0, &message);
+        }
     }
 
     /// The library is read on a thread of its own. The app is told after the engine.

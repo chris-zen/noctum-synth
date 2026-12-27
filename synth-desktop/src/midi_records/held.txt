@@ -1,0 +1,847 @@
+the app is made
+  engine: SetGlobalParam { param: GlobalParamIndex(2), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+  engine: program Normal A "" cutoff 26579.5 resonance 0.000 bpm 120, B "" cutoff 26579.5 resonance 0.000 bpm 120, rows [0, 0]
+  engine: SetGlobalParam { param: GlobalParamIndex(4), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
+  open input Keys
+  open input Pads
+  open output Rev2
+  Rev2 gets [b4, 63, 20]
+  Rev2 gets [b4, 62, 03]
+  Rev2 gets [b4, 06, 00]
+  Rev2 gets [b4, 26, 00]
+  Rev2 gets [b4, 63, 20]
+  Rev2 gets [b4, 62, 5e]
+  Rev2 gets [b4, 06, 00]
+  Rev2 gets [b4, 26, 00]
+  Rev2 gets [f0, 01, 2f, 03, 00, 18], 2344 bytes, 9b820238d20f593b
+  Rev2 gets [b4, 63, 20]
+  Rev2 gets [b4, 62, 5e]
+  Rev2 gets [b4, 06, 00]
+  Rev2 gets [b4, 26, 00]
+Settings are open
+  engine: AllNotesOff
+  engine: program Normal A "" cutoff 26579.5 resonance 0.000 bpm 120, B "" cutoff 26579.5 resonance 0.000 bpm 120, rows [0, 0]
+  engine: SetEditLayer(LayerIndex(0))
+  engine: SetGlobalParam { param: GlobalParamIndex(2), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(8), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(9), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(4), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(6), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(7), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(5), value: 1.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(10), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(11), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(12), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(13), value: 0.0 }
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [94, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [94, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b4, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b4, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e4, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [94, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [94, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b4, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [94, 3c, 66]
+sent on channel 6
+  Rev2 gets [84, 3c, 00]
+  Rev2 gets [84, 40, 00]
+  Rev2 gets [84, 43, 00]
+  Rev2 gets [b4, 40, 00]
+  Rev2 gets [b4, 01, 00]
+  Rev2 gets [e4, 00, 40]
+  Rev2 gets [fc]
+  Rev2 gets [b5, 63, 20]
+  Rev2 gets [b5, 62, 03]
+  Rev2 gets [b5, 06, 00]
+  Rev2 gets [b5, 26, 00]
+the key is released
+  engine: NoteOff { note: 60 }
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+  Rev2 gets [b5, 01, 00]
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+  Rev2 gets [e5, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Rev2 gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+another output
+  Rev2 gets [85, 3c, 00]
+  Rev2 gets [85, 40, 00]
+  Rev2 gets [85, 43, 00]
+  Rev2 gets [b5, 40, 00]
+  Rev2 gets [b5, 01, 00]
+  Rev2 gets [e5, 00, 40]
+  Rev2 gets [fc]
+  open output Other Synth
+  close output Rev2
+  Other Synth gets [b5, 63, 20]
+  Other Synth gets [b5, 62, 03]
+  Other Synth gets [b5, 06, 00]
+  Other Synth gets [b5, 26, 00]
+  Other Synth gets [f0, 01, 2f, 03, 00, 18], 2344 bytes, 9b820238d20f593b
+  Other Synth gets [b5, 63, 20]
+  Other Synth gets [b5, 62, 5e]
+  Other Synth gets [b5, 06, 00]
+  Other Synth gets [b5, 26, 00]
+the key is released
+  engine: NoteOff { note: 60 }
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Other Synth gets [b5, 40, 00]
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+  Other Synth gets [b5, 01, 00]
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+  Other Synth gets [e5, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Other Synth gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Other Synth gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Other Synth gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Other Synth gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Other Synth gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Other Synth gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Other Synth gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Other Synth gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Other Synth gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Other Synth gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Other Synth gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Other Synth gets [95, 3c, 66]
+no output
+  Other Synth gets [85, 3c, 00]
+  Other Synth gets [85, 40, 00]
+  Other Synth gets [85, 43, 00]
+  Other Synth gets [b5, 40, 00]
+  Other Synth gets [b5, 01, 00]
+  Other Synth gets [e5, 00, 40]
+  Other Synth gets [fc]
+  close output Other Synth
+the key is released
+  engine: NoteOff { note: 60 }
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+< Keys [fa]
+  engine: MidiRealtime(Start)
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+the output again
+  open output Rev2
+  Rev2 gets [b5, 63, 20]
+  Rev2 gets [b5, 62, 03]
+  Rev2 gets [b5, 06, 00]
+  Rev2 gets [b5, 26, 00]
+  Rev2 gets [f0, 01, 2f, 03, 00, 18], 2344 bytes, 9b820238d20f593b
+  Rev2 gets [b5, 63, 20]
+  Rev2 gets [b5, 62, 5e]
+  Rev2 gets [b5, 06, 00]
+  Rev2 gets [b5, 26, 00]
+the key is released
+  engine: NoteOff { note: 60 }
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+  Rev2 gets [85, 40, 00]
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+  Rev2 gets [b5, 01, 00]
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+  Rev2 gets [e5, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Rev2 gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+  Rev2 gets [85, 43, 00]
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+Keys is not passed on
+  Rev2 gets [85, 40, 00]
+  Rev2 gets [b5, 01, 00]
+  Rev2 gets [e5, 00, 40]
+  Rev2 gets [fc]
+the key is released
+  engine: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+  Rev2 gets [85, 43, 00]
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+Keys is passed on
+the key is released
+  engine: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+  Rev2 gets [b5, 01, 00]
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+  Rev2 gets [e5, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Rev2 gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+  Rev2 gets [85, 43, 00]
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+Keys is heard on channel 3
+  engine: AllNotesOff
+  Rev2 gets [85, 40, 00]
+  Rev2 gets [b5, 01, 00]
+  Rev2 gets [e5, 00, 40]
+  Rev2 gets [85, 3c, 00]
+  Rev2 gets [85, 43, 00]
+  Rev2 gets [b0, 7b, 00]
+  Rev2 gets [b0, 78, 00]
+  Rev2 gets [b1, 7b, 00]
+  Rev2 gets [b1, 78, 00]
+  Rev2 gets [b2, 7b, 00]
+  Rev2 gets [b2, 78, 00]
+  Rev2 gets [b3, 7b, 00]
+  Rev2 gets [b3, 78, 00]
+  Rev2 gets [b4, 7b, 00]
+  Rev2 gets [b4, 78, 00]
+  Rev2 gets [b5, 7b, 00]
+  Rev2 gets [b5, 78, 00]
+  Rev2 gets [b6, 7b, 00]
+  Rev2 gets [b6, 78, 00]
+  Rev2 gets [b7, 7b, 00]
+  Rev2 gets [b7, 78, 00]
+  Rev2 gets [b8, 7b, 00]
+  Rev2 gets [b8, 78, 00]
+  Rev2 gets [b9, 7b, 00]
+  Rev2 gets [b9, 78, 00]
+  Rev2 gets [ba, 7b, 00]
+  Rev2 gets [ba, 78, 00]
+  Rev2 gets [bb, 7b, 00]
+  Rev2 gets [bb, 78, 00]
+  Rev2 gets [bc, 7b, 00]
+  Rev2 gets [bc, 78, 00]
+  Rev2 gets [bd, 7b, 00]
+  Rev2 gets [bd, 78, 00]
+  Rev2 gets [be, 7b, 00]
+  Rev2 gets [be, 78, 00]
+  Rev2 gets [bf, 7b, 00]
+  Rev2 gets [bf, 78, 00]
+the key is released
+  engine: NoteOff { note: 60 }
+< Keys [80, 3c, 00]
+< Keys [80, 40, 00]
+< Keys [b0, 40, 00]
+< Keys [b0, 01, 00]
+< Keys [e0, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Rev2 gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+< Keys [90, 40, 5a]
+< Keys [b0, 40, 7f]
+< Keys [b0, 01, 32]
+< Keys [e0, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+Keys is heard on channel 1
+  engine: AllNotesOff
+  Rev2 gets [85, 3c, 00]
+  Rev2 gets [85, 43, 00]
+  Rev2 gets [b0, 7b, 00]
+  Rev2 gets [b0, 78, 00]
+  Rev2 gets [b1, 7b, 00]
+  Rev2 gets [b1, 78, 00]
+  Rev2 gets [b2, 7b, 00]
+  Rev2 gets [b2, 78, 00]
+  Rev2 gets [b3, 7b, 00]
+  Rev2 gets [b3, 78, 00]
+  Rev2 gets [b4, 7b, 00]
+  Rev2 gets [b4, 78, 00]
+  Rev2 gets [b5, 7b, 00]
+  Rev2 gets [b5, 78, 00]
+  Rev2 gets [b6, 7b, 00]
+  Rev2 gets [b6, 78, 00]
+  Rev2 gets [b7, 7b, 00]
+  Rev2 gets [b7, 78, 00]
+  Rev2 gets [b8, 7b, 00]
+  Rev2 gets [b8, 78, 00]
+  Rev2 gets [b9, 7b, 00]
+  Rev2 gets [b9, 78, 00]
+  Rev2 gets [ba, 7b, 00]
+  Rev2 gets [ba, 78, 00]
+  Rev2 gets [bb, 7b, 00]
+  Rev2 gets [bb, 78, 00]
+  Rev2 gets [bc, 7b, 00]
+  Rev2 gets [bc, 78, 00]
+  Rev2 gets [bd, 7b, 00]
+  Rev2 gets [bd, 78, 00]
+  Rev2 gets [be, 7b, 00]
+  Rev2 gets [be, 78, 00]
+  Rev2 gets [bf, 7b, 00]
+  Rev2 gets [bf, 78, 00]
+the key is released
+  engine: NoteOff { note: 60 }
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+  Rev2 gets [b5, 01, 00]
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+  Rev2 gets [e5, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Rev2 gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+Keys is not used
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
+  close input Keys
+  Rev2 gets [85, 40, 00]
+  Rev2 gets [b5, 01, 00]
+  Rev2 gets [e5, 00, 40]
+  Rev2 gets [fc]
+the key is released
+  engine: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Keys (not open) [80, 3c, 00]
+< Keys (not open) [80, 40, 00]
+< Keys (not open) [b0, 40, 00]
+< Keys (not open) [b0, 01, 00]
+< Keys (not open) [e0, 00, 40]
+< Keys (not open) [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+  Rev2 gets [85, 43, 00]
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+Keys is used and passed on
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 0.0 }
+  engine: SetGlobalParam { param: GlobalParamIndex(3), value: 2.0 }
+  open input Keys
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+Keys is gone
+  close input Keys
+  Rev2 gets [85, 40, 00]
+  Rev2 gets [b5, 01, 00]
+  Rev2 gets [e5, 00, 40]
+  Rev2 gets [fc]
+Keys is back
+  open input Keys
+the key is released
+  engine: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+  Rev2 gets [b5, 01, 00]
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+  Rev2 gets [e5, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Rev2 gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+  Rev2 gets [85, 3c, 00]
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+  Rev2 gets [85, 43, 00]
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+Stop All
+  engine: AllNotesOff
+  Rev2 gets [85, 3c, 00]
+  Rev2 gets [85, 40, 00]
+  Rev2 gets [85, 43, 00]
+  Rev2 gets [b5, 40, 00]
+  Rev2 gets [b5, 01, 00]
+  Rev2 gets [e5, 00, 40]
+  Rev2 gets [fc]
+  Rev2 gets [b0, 7b, 00]
+  Rev2 gets [b0, 78, 00]
+  Rev2 gets [b1, 7b, 00]
+  Rev2 gets [b1, 78, 00]
+  Rev2 gets [b2, 7b, 00]
+  Rev2 gets [b2, 78, 00]
+  Rev2 gets [b3, 7b, 00]
+  Rev2 gets [b3, 78, 00]
+  Rev2 gets [b4, 7b, 00]
+  Rev2 gets [b4, 78, 00]
+  Rev2 gets [b5, 7b, 00]
+  Rev2 gets [b5, 78, 00]
+  Rev2 gets [b6, 7b, 00]
+  Rev2 gets [b6, 78, 00]
+  Rev2 gets [b7, 7b, 00]
+  Rev2 gets [b7, 78, 00]
+  Rev2 gets [b8, 7b, 00]
+  Rev2 gets [b8, 78, 00]
+  Rev2 gets [b9, 7b, 00]
+  Rev2 gets [b9, 78, 00]
+  Rev2 gets [ba, 7b, 00]
+  Rev2 gets [ba, 78, 00]
+  Rev2 gets [bb, 7b, 00]
+  Rev2 gets [bb, 78, 00]
+  Rev2 gets [bc, 7b, 00]
+  Rev2 gets [bc, 78, 00]
+  Rev2 gets [bd, 7b, 00]
+  Rev2 gets [bd, 78, 00]
+  Rev2 gets [be, 7b, 00]
+  Rev2 gets [be, 78, 00]
+  Rev2 gets [bf, 7b, 00]
+  Rev2 gets [bf, 78, 00]
+the key is released
+  engine: NoteOff { note: 60 }
+< Keys [80, 3c, 00]
+  engine: channel 1: NoteOff { note: 60 }
+< Keys [80, 40, 00]
+  engine: channel 1: NoteOff { note: 64 }
+< Keys [b0, 40, 00]
+  engine: channel 1: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [b0, 01, 00]
+  engine: channel 1: ModWheel { value: 0.0 }
+  Rev2 gets [b5, 01, 00]
+< Keys [e0, 00, 40]
+  engine: channel 1: PitchBend { value: 6.1035156e-5 }
+  Rev2 gets [e5, 00, 40]
+< Keys [fc]
+  engine: MidiRealtime(Stop)
+  Rev2 gets [fc]
+< Pads [89, 3c, 00]
+  engine: channel 10: NoteOff { note: 60 }
+< Pads [89, 43, 00]
+  engine: channel 10: NoteOff { note: 67 }
+< Pads [b9, 40, 00]
+  engine: channel 10: SustainPedal { pressed: false }
+  Rev2 gets [b5, 40, 00]
+< Keys [fa]
+  engine: MidiRealtime(Start)
+  Rev2 gets [fa]
+< Keys [90, 3c, 5a]
+  engine: channel 1: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Keys [90, 40, 5a]
+  engine: channel 1: NoteOn { note: 64, velocity: 0.70866144 }
+  Rev2 gets [95, 40, 5a]
+< Keys [b0, 40, 7f]
+  engine: channel 1: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+< Keys [b0, 01, 32]
+  engine: channel 1: ModWheel { value: 0.39370078 }
+  Rev2 gets [b5, 01, 32]
+< Keys [e0, 00, 5a]
+  engine: channel 1: PitchBend { value: 0.40633583 }
+  Rev2 gets [e5, 00, 5a]
+< Pads [99, 3c, 5a]
+  engine: channel 10: NoteOn { note: 60, velocity: 0.70866144 }
+  Rev2 gets [95, 3c, 5a]
+< Pads [99, 43, 5a]
+  engine: channel 10: NoteOn { note: 67, velocity: 0.70866144 }
+  Rev2 gets [95, 43, 5a]
+< Pads [b9, 40, 7f]
+  engine: channel 10: SustainPedal { pressed: true }
+  Rev2 gets [b5, 40, 7f]
+a key of the computer
+  engine: NoteOn { note: 60, velocity: 0.8 }
+  Rev2 gets [95, 3c, 66]
+the app is told to end
+  Rev2 gets [85, 3c, 00]
+  Rev2 gets [85, 40, 00]
+  Rev2 gets [85, 43, 00]
+  Rev2 gets [b5, 40, 00]
+  Rev2 gets [b5, 01, 00]
+  Rev2 gets [e5, 00, 40]
+  Rev2 gets [fc]
+  close output Rev2
+< Keys [90, 42, 5a]
+  engine: channel 1: NoteOn { note: 66, velocity: 0.70866144 }
+the app is gone
+  close input Keys
+  close input Pads
+patch.json c587888b55f0046b

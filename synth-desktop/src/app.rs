@@ -221,7 +221,8 @@ impl eframe::App for App {
         self.main_viewport.drive(ctx);
 
         // Before the instrument, which connects its output again.
-        self.midi_inputs.tick();
+        let changes = self.midi_inputs.tick();
+        self.instrument.midi_inputs_changed(&changes);
         self.instrument.tick(ctx, &mut self.host);
         self.mcp.answer(&mut self.instrument, &mut self.host);
         self.instrument.finish_tick(ctx, &self.host);

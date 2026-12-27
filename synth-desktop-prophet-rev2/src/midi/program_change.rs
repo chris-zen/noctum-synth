@@ -140,7 +140,7 @@ mod tests {
     };
     use synth_desktop_core::{
         library::LibraryPath,
-        midi::{InputContext, MidiInputEntry, MidiInputFlags, SharedMidiClockMode},
+        midi::{InputContext, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode},
     };
     use synth_prophet::rev2::{
         LayerId, LayerMode, MultiMode, Patch, Program,
@@ -300,6 +300,7 @@ mod tests {
         let mut receiver = MidiReceiver::new(bridge.control.clone(), programs);
         let port = InputContext {
             port: entry.port.clone(),
+            player: Player::input(0),
             flags: MidiInputFlags::from_entry(entry, false),
             clock_mode: SharedMidiClockMode::new(MidiClockMode::Off),
         };

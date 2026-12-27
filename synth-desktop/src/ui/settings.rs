@@ -43,9 +43,8 @@ pub fn show(
     if asked.connect_midi_output {
         instrument.connect_midi_output(host);
     }
-    if midi_inputs.follow(&host.desktop.midi, instrument.info().folder) {
-        instrument.stop_all();
-    }
+    let changes = midi_inputs.follow(&host.desktop.midi, instrument.info().folder);
+    instrument.midi_inputs_changed(&changes);
     instrument.follow_midi_settings(host, &previous_midi);
     if asked.apply_mcp {
         mcp.apply(&host.desktop.mcp, ui.ctx(), instrument.guide());

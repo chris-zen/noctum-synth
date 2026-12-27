@@ -5,8 +5,11 @@
 //! [`InputReceiver`] with [`InputContext::deliver`]. That plays them and passes
 //! them on to the instrument's output, as [`route`] says. Outbound bytes go through
 //! [`MidiOutputHandle`], which keeps the application's own output state (`X`)
-//! next to the connection so both sit under one lock.
+//! next to the connection so both sit under one lock. It remembers what the device
+//! holds because of the app and its inputs, and ends it before the message that
+//! would do so is cut off.
 
+mod held;
 #[cfg(any(test, feature = "test-support"))]
 pub mod offline;
 pub mod route;
@@ -30,8 +33,13 @@ use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
 use crate::midi::offline::{OfflineInput, OfflineOutput, OfflinePorts};
 use crate::{
     config::{Entries, MidiSettings},
-    midi::route::{Heard, InputSwitches, Listening, Sender, Sent, route},
+    midi::{
+        held::{Held, Players},
+        route::{Heard, InputSwitches, Listening, Sender, Sent, route},
+    },
 };
+
+pub use held::Player;
 
 const RECONNECT_INTERVAL: Duration = Duration::from_millis(500);
 const NOTE_ON: u8 = 0x90;
@@ -129,6 +137,8 @@ pub fn list_output_ports() -> Vec<String> {
 /// What an input handler is told about the port it serves.
 pub struct InputContext {
     pub port: String,
+    /// Who holds what this port has the MIDI output play.
+    pub player: Player,
     pub flags: Arc<MidiInputFlags>,
     pub clock_mode: SharedMidiClockMode,
 }
@@ -177,7 +187,7 @@ impl InputContext {
             self.clock_mode.get(),
         );
         if let Some(sent) = route.sent {
-            output.forward(message, sent);
+            output.forward(self.player, message, sent);
         }
         route.heard
     }
@@ -216,6 +226,48 @@ pub(crate) struct Owners {
     /// The channels of the others that have it, a bit for each. If the selected one
     /// has it too, they are told apart by these.
     pub others: u16,
+}
+
+/// What a change of the inputs leaves to do for the selected instrument.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct InputChanges {
+    /// An input listens to another channel now: the notes that are held on the old one
+    /// never see their note off.
+    pub other_channel: bool,
+    /// For [`MidiOutputHandle::release_input`].
+    pub cut_off: Vec<CutOff>,
+}
+
+/// An input whose messages do not get to the MIDI output any more. What it has the
+/// device hold has to be ended for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CutOff {
+    pub player: Player,
+    /// Its notes, pedals and wheels.
+    pub notes: bool,
+    /// Its clock, with Start and Stop.
+    pub clock: bool,
+}
+
+/// What of an input gets to the MIDI output.
+#[derive(Clone, Copy)]
+struct Passing {
+    /// Its channel messages, from these channels as [`MidiInputFlags`] has them.
+    notes: Option<u8>,
+    clock: bool,
+}
+
+impl Passing {
+    /// What is cut off when this becomes `now`, or when the port closes.
+    fn cut_off(self, now: Option<Self>, player: Player) -> Option<CutOff> {
+        let notes = self.notes.is_some() && self.notes != now.and_then(|now| now.notes);
+        let clock = self.clock && !now.is_some_and(|now| now.clock);
+        (notes || clock).then_some(CutOff {
+            player,
+            notes,
+            clock,
+        })
+    }
 }
 
 /// Switches the user can change while a port stays connected.
@@ -280,6 +332,16 @@ impl MidiInputFlags {
         }
     }
 
+    fn passing(&self, clock_mode: MidiClockMode) -> Passing {
+        let own = self.owners.load(Ordering::Relaxed) == Self::SELECTED;
+        let forward = self.forward.load(Ordering::Relaxed) && !own;
+        let clock = self.clock.load(Ordering::Relaxed);
+        Passing {
+            notes: forward.then(|| self.channel.load(Ordering::Relaxed)),
+            clock: forward && clock && clock_mode != MidiClockMode::Master,
+        }
+    }
+
     fn sender_of(&self, message: &[u8]) -> Sender {
         let owners = self.owners.load(Ordering::Relaxed);
         let of_other = match message.first() {
@@ -340,6 +402,8 @@ pub struct MidiInputPorts {
     pending: HashMap<String, Arc<MidiInputFlags>>,
     available_ports: Vec<String>,
     last_tick: Instant,
+    /// Every port that was an input, in the order of [`Player::input`].
+    players: Vec<String>,
 }
 
 impl Default for MidiInputPorts {
@@ -356,23 +420,28 @@ impl MidiInputPorts {
             pending: HashMap::new(),
             available_ports: list_input_ports(),
             last_tick: Instant::now(),
+            players: Vec::new(),
         }
     }
 
     /// Brings the connections in line with `settings`, for the instrument that is
-    /// `selected`, by its folder. Returns whether any connected input changed the
-    /// channel it listens on, since notes held on the old channel would never see
-    /// their note off.
+    /// `selected`, by its folder.
     pub fn sync<H>(
         &mut self,
         settings: &MidiSettings,
         selected: &str,
         connect: impl Fn(InputContext) -> H,
-    ) -> bool
+    ) -> InputChanges
     where
         H: FnMut(u64, &[u8]) + Send + 'static,
     {
         let entries = &settings.inputs;
+        let clock_mode = self.clock_mode.get();
+        let passed: Vec<_> = self
+            .connections
+            .iter()
+            .map(|(port, input)| (port.clone(), input.flags.passing(clock_mode)))
+            .collect();
         self.clock_mode.set(settings.clock_mode);
         let configured: HashSet<&str> = entries.iter().map(|entry| entry.port.as_str()).collect();
 
@@ -391,12 +460,12 @@ impl MidiInputPorts {
         self.pending
             .retain(|port, _| configured.contains(port.as_str()));
 
-        let mut channel_changed = false;
+        let mut other_channel = false;
         for entry in entries {
             let is_clock_source = settings.clock_source.as_ref() == Some(&entry.port);
             let owners = settings.owners(&entry.port, selected);
             if let Some(managed) = self.connections.get(&entry.port) {
-                channel_changed |= managed.flags.sync(entry, is_clock_source);
+                other_channel |= managed.flags.sync(entry, is_clock_source);
                 managed.flags.set_owners(owners);
                 self.pending
                     .insert(entry.port.clone(), managed.flags.clone());
@@ -418,25 +487,37 @@ impl MidiInputPorts {
                     .insert(entry.port.clone(), ManagedInput { connection, flags });
             }
         }
-        channel_changed
+        let mut cut_off = Vec::new();
+        for (port, before) in passed {
+            let input = self.connections.get(&port);
+            let now = input.map(|input| input.flags.passing(settings.clock_mode));
+            cut_off.extend(before.cut_off(now, self.player(&port)));
+        }
+        InputChanges {
+            other_channel,
+            cut_off,
+        }
     }
 
-    /// Reconnects ports that came back, now and then. Returns whether a
-    /// connected input went away, since what it held would never be let go.
-    pub fn tick<H>(&mut self, connect: impl Fn(InputContext) -> H) -> bool
+    /// Closes the inputs whose device is gone, and opens those whose device is back.
+    pub fn tick<H>(&mut self, connect: impl Fn(InputContext) -> H) -> InputChanges
     where
         H: FnMut(u64, &[u8]) + Send + 'static,
     {
         if self.last_tick.elapsed() < RECONNECT_INTERVAL {
-            return false;
+            return InputChanges::default();
         }
         self.last_tick = Instant::now();
         self.available_ports = list_input_ports();
 
-        let connected = self.connections.len();
-        self.connections
-            .retain(|port, _| port_is_available(port, &self.available_ports));
-        let has_lost_input = self.connections.len() < connected;
+        let mut gone = Vec::new();
+        self.connections.retain(|port, _| {
+            let available = port_is_available(port, &self.available_ports);
+            if !available {
+                gone.push(port.clone());
+            }
+            available
+        });
 
         let entries: Vec<(String, Arc<MidiInputFlags>)> = self
             .pending
@@ -456,7 +537,24 @@ impl MidiInputPorts {
                     .insert(port, ManagedInput { connection, flags });
             }
         }
-        has_lost_input
+        let cut_off = gone.iter().map(|port| CutOff {
+            player: self.player(port),
+            notes: true,
+            clock: true,
+        });
+        InputChanges {
+            cut_off: cut_off.collect(),
+            other_channel: false,
+        }
+    }
+
+    /// Who an input is to the output. It stays the same when the port is opened again.
+    fn player(&mut self, port: &str) -> Player {
+        let index = self.players.iter().position(|known| known == port);
+        Player::input(index.unwrap_or_else(|| {
+            self.players.push(port.to_owned());
+            self.players.len() - 1
+        }))
     }
 
     pub fn connection_state(&self, port: &str) -> PortConnectionState {
@@ -477,7 +575,7 @@ impl MidiInputPorts {
     }
 
     fn connect_port<H>(
-        &self,
+        &mut self,
         port_name: &str,
         flags: Arc<MidiInputFlags>,
         connect: &impl Fn(InputContext) -> H,
@@ -485,9 +583,11 @@ impl MidiInputPorts {
     where
         H: FnMut(u64, &[u8]) + Send + 'static,
     {
+        let player = self.player(port_name);
         let handler = || {
             connect(InputContext {
                 port: port_name.to_owned(),
+                player,
                 flags,
                 clock_mode: self.clock_mode.clone(),
             })
@@ -573,7 +673,7 @@ pub struct MidiOutputState<X> {
     pub output_clock_mode: MidiClockMode,
     pub master_bpm: f32,
     next_clock_deadline: Option<Instant>,
-    sounding_notes: SoundingNotes,
+    players: Players,
     /// Zero-based MIDI channel used for every outgoing channel message.
     channel: u8,
     /// Runs once the connection is up, to bring the device up to date. It
@@ -594,7 +694,7 @@ impl<X> MidiOutputState<X> {
             output_clock_mode: MidiClockMode::Off,
             master_bpm: 120.0,
             next_clock_deadline: None,
-            sounding_notes: SoundingNotes::default(),
+            players: Players::default(),
             channel: 0,
             on_connect,
             ext,
@@ -606,7 +706,7 @@ impl<X> MidiOutputState<X> {
         self.channel
     }
 
-    /// Selects [`Self::channel`], first stopping the notes held on the old one.
+    /// Selects [`Self::channel`], first ending what is held on the old one.
     /// Returns whether it changed, so the application can forget what it
     /// believes the device has.
     pub fn set_channel(&mut self, channel: u8) -> bool {
@@ -614,7 +714,7 @@ impl<X> MidiOutputState<X> {
         if self.channel == channel {
             return false;
         }
-        self.release_notes();
+        self.release_all();
         self.channel = channel;
         true
     }
@@ -623,7 +723,7 @@ impl<X> MidiOutputState<X> {
     pub fn clear(&mut self) {
         self.connection = None;
         self.recent_messages.clear();
-        self.sounding_notes = SoundingNotes::default();
+        self.players.forget();
     }
 
     /// Sends `message` if connected, remembering it so that its echo can be
@@ -641,25 +741,35 @@ impl<X> MidiOutputState<X> {
         true
     }
 
-    /// Passes on a message of an input, moved to another channel if `sent` says so.
-    fn forward(&mut self, message: &[u8], sent: Sent) {
+    /// Passes on a message of `player`, moved to another channel if `sent` says so.
+    fn forward(&mut self, player: Player, message: &[u8], sent: Sent) {
         match sent {
-            Sent::AsItIs => self.send(message),
+            Sent::AsItIs => self.send_for(player, message),
             Sent::OnChannel(channel) => {
                 let mut moved = [0; 3];
                 let length = message.len().min(moved.len());
                 moved[..length].copy_from_slice(&message[..length]);
                 moved[0] = moved[0] & 0xf0 | channel;
-                self.send(&moved[..length])
+                self.send_for(player, &moved[..length]);
             }
-        };
+        }
     }
 
-    /// Sends a note off for every note the device is still playing for us.
-    fn release_notes(&mut self) {
-        for message in self.sounding_notes.release(self.channel) {
-            self.send(&message);
+    fn send_for(&mut self, player: Player, message: &[u8]) {
+        if self.players.admit(player, message) && self.send(message) {
+            self.players.follow(player, message);
         }
+    }
+
+    fn release_all(&mut self) {
+        let held = self.players.take_all();
+        self.end(&held);
+    }
+
+    fn end(&mut self, held: &Held) {
+        held.end(|message| {
+            self.send(message);
+        });
     }
 
     pub fn record_echo(&mut self, message: &[u8]) {
@@ -730,10 +840,14 @@ impl<X> MidiOutputHandle<X> {
         self.state.lock()
     }
 
+    /// Closes the output and opens the port with `port_name` in its name, if there is
+    /// one. The old device first gets the end of all it holds, and nothing after that.
+    ///
+    /// With `None` this is how an instrument lets go of its hardware, when the app
+    /// closes or another instrument is selected.
     pub fn connect(&self, port_name: Option<&str>) -> bool {
         let mut state = self.state.lock();
-        // The old device would never see the note offs of keys still held.
-        state.release_notes();
+        state.release_all();
         state.configured_port = port_name.map(str::to_owned);
         Self::connect_locked(&mut state)
     }
@@ -816,9 +930,7 @@ impl<X> MidiOutputHandle<X> {
         }
         let mut state = self.state.lock();
         let status = NOTE_ON | state.channel;
-        if state.send(&[status, note, velocity.clamp(1, 127)]) {
-            state.sounding_notes.start(note);
-        }
+        state.send_for(Player::APP, &[status, note, velocity.clamp(1, 127)]);
     }
 
     /// Stops a note [`Self::send_note_on`] started. Does nothing if the device
@@ -826,42 +938,45 @@ impl<X> MidiOutputHandle<X> {
     pub fn send_note_off(&self, note: u8) {
         let mut state = self.state.lock();
         let channel = state.channel;
-        if let Some(message) = state.sounding_notes.stop(note, channel) {
-            state.send(&message);
+        if note <= 127 && state.players.holds_note(Player::APP, channel, note) {
+            state.send_for(Player::APP, &[NOTE_OFF | channel, note, 0]);
         }
     }
 
-    /// Stops every note [`Self::send_note_on`] started.
+    /// Ends all that the device holds because of this application, its inputs
+    /// included: the notes, then pedals up and wheels at rest, and Stop if a Start was
+    /// passed on.
+    pub fn release_all(&self) {
+        self.state.lock().release_all();
+    }
+
+    /// Ends the notes among these. Pedals, wheels and the clock stay.
     pub fn release_notes(&self) {
-        self.state.lock().release_notes();
-    }
-}
-
-/// Notes the connected device is playing because this application said so.
-struct SoundingNotes([bool; 128]);
-
-impl Default for SoundingNotes {
-    fn default() -> Self {
-        Self([false; 128])
-    }
-}
-
-impl SoundingNotes {
-    fn start(&mut self, note: u8) {
-        self.0[usize::from(note)] = true;
+        let mut state = self.state.lock();
+        let held = state.players.take_notes();
+        state.end(&held);
     }
 
-    /// The note off to send for `note`, if it is sounding.
-    fn stop(&mut self, note: u8, channel: u8) -> Option<[u8; 3]> {
-        let sounding = self.0.get_mut(usize::from(note))?;
-        std::mem::take(sounding).then_some([NOTE_OFF | channel, note, 0])
+    /// Ends what an input holds, except what the application or another input holds
+    /// too.
+    pub fn release_input(&self, cut_off: CutOff) {
+        let mut state = self.state.lock();
+        if cut_off.notes {
+            let held = state.players.take_played(cut_off.player);
+            state.end(&held);
+        }
+        if cut_off.clock {
+            let held = state.players.take_running(cut_off.player);
+            state.end(&held);
+        }
     }
 
-    /// The note offs that silence everything, forgetting the notes.
-    fn release(&mut self, channel: u8) -> Vec<[u8; 3]> {
-        (0..128)
-            .filter_map(|note| self.stop(note, channel))
-            .collect()
+    /// Ends the notes, pedals and wheels of all inputs, for when their channels are
+    /// moved to others than before.
+    pub fn release_inputs(&self) {
+        let mut state = self.state.lock();
+        let held = state.players.take_played_by_inputs();
+        state.end(&held);
     }
 }
 
@@ -924,7 +1039,10 @@ fn midi_port_names_match(left: &str, right: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::midi::offline::{OfflinePorts, PortEvent};
+    use crate::{
+        config::OwnInput,
+        midi::offline::{OfflinePorts, PortEvent},
+    };
 
     use super::*;
 
@@ -964,29 +1082,33 @@ mod tests {
     }
 
     #[test]
-    fn note_off_is_sent_only_for_a_sounding_note() {
-        let mut notes = SoundingNotes::default();
-        assert_eq!(notes.stop(60, 0), None);
-        notes.start(60);
-        assert_eq!(notes.stop(60, 0), Some([0x80, 60, 0]));
-        assert_eq!(notes.stop(60, 0), None);
-    }
-
-    #[test]
-    fn releasing_stops_each_sounding_note_once() {
-        let mut notes = SoundingNotes::default();
-        notes.start(64);
-        notes.start(60);
-        notes.start(60);
-        assert_eq!(notes.release(0), [[0x80, 60, 0], [0x80, 64, 0]]);
-        assert!(notes.release(0).is_empty());
-    }
-
-    #[test]
-    fn note_offs_use_the_given_channel() {
-        let mut notes = SoundingNotes::default();
-        notes.start(60);
-        assert_eq!(notes.stop(60, 4), Some([0x84, 60, 0]));
+    fn a_note_of_the_app_is_ended_once_and_only_if_it_sounds() {
+        let (devices, output) = connected_output();
+        output.send_note_off(60);
+        output.send_note_on(60, 100);
+        output.send_note_off(60);
+        output.send_note_off(60);
+        for note in [64, 60, 60, 200] {
+            output.send_note_on(note, 100);
+        }
+        output.lock().set_channel(4);
+        output.release_all();
+        output.send_note_on(60, 100);
+        output.send_note_off(60);
+        assert_eq!(
+            sent(&devices),
+            [
+                [0x90, 60, 100],
+                [0x80, 60, 0],
+                [0x90, 64, 100],
+                [0x90, 60, 100],
+                [0x90, 60, 100],
+                [0x80, 60, 0],
+                [0x80, 64, 0],
+                [0x94, 60, 100],
+                [0x84, 60, 0],
+            ]
+        );
     }
 
     #[test]
@@ -1036,6 +1158,7 @@ mod tests {
             entry.forward = forward;
             let input = InputContext {
                 port: entry.port.clone(),
+                player: Player::input(0),
                 flags: MidiInputFlags::from_entry(&entry, clock),
                 clock_mode: SharedMidiClockMode::new(mode),
             };
@@ -1143,6 +1266,130 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_new_output_or_channel_gets_nothing_of_what_the_old_one_holds() {
+        let (devices, output) = connected_output();
+        devices.plug("Other Synth");
+        let hold = |player: Player| {
+            for message in [&[0x90, 60, 9][..], &[0xb0, 64, 127], &[0xfa]] {
+                let sent = match message[0] {
+                    0xfa => Sent::AsItIs,
+                    _ => Sent::OnChannel(output.lock().channel()),
+                };
+                output.lock().forward(player, message, sent);
+            }
+        };
+        hold(Player::input(0));
+        output.send_note_on(60, 100);
+        devices.take_events();
+
+        output.lock().set_channel(1);
+        let ended: [&[u8]; 3] = [&[0x80, 60, 0], &[0xb0, 64, 0], &[0xfc]];
+        assert_eq!(sent(&devices), ended);
+        hold(Player::input(3));
+        devices.take_events();
+        output.connect(Some("Other Synth"));
+        let events: Vec<_> = devices
+            .take_events()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        assert_eq!(
+            events,
+            [
+                "Synth gets [81, 3c, 00]",
+                "Synth gets [b1, 40, 00]",
+                "Synth gets [fc]",
+                "open output Other Synth",
+                "close output Synth",
+            ]
+        );
+        output.connect(None);
+        let closed = PortEvent::OutputClosed("Other Synth".into());
+        assert_eq!(devices.take_events(), [closed]);
+    }
+
+    #[test]
+    fn a_key_released_after_its_note_was_ended_leaves_the_note_of_the_app() {
+        let (devices, output) = connected_output();
+        let keys = Player::input(0);
+        let play = |message| output.lock().forward(keys, message, Sent::OnChannel(0));
+        play(&[0x90, 60, 9]);
+        let cut_off = |notes, clock| CutOff {
+            player: keys,
+            notes,
+            clock,
+        };
+        output.release_input(cut_off(true, true));
+        output.send_note_on(60, 100);
+        play(&[0x80, 60, 0]);
+        play(&[0x90, 62, 0]);
+        output.release_input(cut_off(true, true));
+        output.send_note_off(60);
+        assert_eq!(
+            sent(&devices),
+            [
+                [0x90, 60, 9],
+                [0x80, 60, 0],
+                [0x90, 60, 100],
+                [0x90, 62, 0],
+                [0x80, 60, 0],
+            ]
+        );
+    }
+
+    #[test]
+    fn an_input_that_is_not_passed_on_any_more_is_cut_off() {
+        let devices = OfflinePorts::install();
+        for port in ["Keys", "Synth"] {
+            devices.plug(port);
+        }
+        let mut settings = MidiSettings {
+            clock_mode: MidiClockMode::Slave,
+            clock_source: Some("Keys".into()),
+            ..MidiSettings::default()
+        };
+        settings.add_input("Keys".into());
+        settings.inputs[0].forward = true;
+        type Change = fn(&mut MidiSettings);
+        let changes: [(Change, bool, bool); 9] = [
+            (|midi| midi.inputs[0].forward = false, true, true),
+            (|midi| midi.inputs.clear(), true, true),
+            (|midi| midi.inputs[0].channel = Some(1), true, false),
+            (|midi| midi.clock_source = None, false, true),
+            (|midi| midi.clock_mode = MidiClockMode::Master, false, true),
+            (
+                |midi| midi.output_mut("a").own_input = OwnInput::Port("Keys".into()),
+                true,
+                true,
+            ),
+            // These leave what is passed on.
+            (|midi| midi.clock_mode = MidiClockMode::Off, false, false),
+            (|midi| midi.inputs[0].control = false, false, false),
+            (
+                |midi| midi.output_mut("b").own_input = OwnInput::Port("Keys".into()),
+                false,
+                false,
+            ),
+        ];
+        for (index, (change, notes, clock)) in changes.into_iter().enumerate() {
+            let mut ports = MidiInputPorts::new();
+            let mut settings = settings.clone();
+            let mut follow = |settings: &MidiSettings| ports.sync(settings, "a", |_| |_, _: &_| {});
+            assert_eq!(follow(&settings), InputChanges::default());
+            assert_eq!(follow(&settings), InputChanges::default());
+            change(&mut settings);
+            let cut_off = CutOff {
+                player: Player::input(0),
+                notes,
+                clock,
+            };
+            let expected: &[_] = if notes || clock { &[cut_off] } else { &[] };
+            assert_eq!(follow(&settings).cut_off, expected, "change {index}");
+            assert_eq!(follow(&settings), InputChanges::default());
+        }
+    }
+
     /// On one port, only their channels tell the synths apart.
     #[test]
     fn synths_that_share_an_input_are_told_apart_by_their_channels() {
@@ -1170,6 +1417,24 @@ mod tests {
         let configured = vec!["Port B".to_string()];
         let merged = merged_port_list(&available, &configured);
         assert_eq!(merged, vec!["Port B".to_string(), "Port A".to_string()]);
+    }
+
+    fn connected_output() -> (OfflinePorts, MidiOutputHandle<()>) {
+        let devices = OfflinePorts::install();
+        devices.plug("Synth");
+        let output = MidiOutputHandle::new((), |_| true);
+        assert!(output.connect(Some("Synth")));
+        (devices, output)
+    }
+
+    /// The messages that went out since the last look.
+    fn sent(devices: &OfflinePorts) -> Vec<Vec<u8>> {
+        let events = devices.take_events().into_iter();
+        let sent = events.filter_map(|event| match event {
+            PortEvent::Sent(_, message) => Some(message),
+            _ => None,
+        });
+        sent.collect()
     }
 
     /// Notes what it is told. Clones share the notes and the output.

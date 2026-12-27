@@ -131,7 +131,7 @@ pub fn handle(ctx: &mut McpContext<'_>, op: Rev2Op) -> Result<Reply, String> {
             json!({ "note_off": note })
         }
         Rev2Op::AllNotesOff => {
-            ctx.engine.all_notes_off();
+            ctx.engine.stop_all();
             json!({ "all_notes_off": true })
         }
         Rev2Op::Snapshot { source } => {

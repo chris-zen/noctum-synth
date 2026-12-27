@@ -253,7 +253,11 @@ pub struct SynthEngineControl {
 impl SynthEngineControl {
     /// Plays each layer from a MIDI channel of its own, or none with `None`.
     pub fn set_multi_mode(&self, multi_mode: Option<MultiMode>) {
-        *self.multi_mode.lock() = multi_mode;
+        let previous = std::mem::replace(&mut *self.multi_mode.lock(), multi_mode);
+        if multi_mode != previous {
+            // From here on the inputs are moved to other channels of the output.
+            self.midi_output.release_inputs();
+        }
         // The engine ends the notes, as their keys may no longer be heard.
         *self.held_notes.lock() = [false; 128];
         self.send(GlobalParam::MultiMode(multi_mode));
@@ -662,6 +666,14 @@ impl SynthEngineControl {
         }
     }
 
+    /// Ends all that sounds, here and on the MIDI output, whose pedals, wheels and
+    /// sequencer come to rest too.
+    pub fn stop_all(&self) {
+        self.midi_output.release_all();
+        self.all_notes_off();
+    }
+
+    /// Ends every note, here and on the MIDI output.
     pub fn all_notes_off(&self) {
         *self.held_notes.lock() = [false; 128];
         self.send(ControlMessage::AllNotesOff);
