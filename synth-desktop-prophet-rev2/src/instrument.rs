@@ -32,7 +32,7 @@ use crate::{
         buffers::Buffers,
         dispatch::{self, McpContext},
     },
-    midi::{self, MidiInputManager},
+    midi::{self, MidiInput, MidiInputManager},
     patch_format::History,
     patch_player::{self, PatchDeck, Rev2Player},
     patch_store,
@@ -650,7 +650,7 @@ fn open_midi(
     settings: &MidiSettings,
 ) -> MidiInputManager {
     let control = &engine.control;
-    let mut midi_inputs = MidiInputManager::new(control.clone(), control.midi_output(), dir);
+    let mut midi_inputs = MidiInputManager::new(MidiInput::new(control.clone(), dir));
     midi_inputs.sync(
         &settings.inputs,
         settings.clock_source.as_deref(),

@@ -1,7 +1,8 @@
 //! MIDI ports: listing, connecting, reconnecting, and the master clock.
 //!
-//! Nothing here knows what the bytes mean. Inbound messages go to a handler
-//! the application supplies for each port, and outbound bytes go through
+//! Nothing here knows what the bytes mean to an instrument. Inbound messages go
+//! to a handler the application supplies for each port, which takes them to an
+//! [`InputReceiver`] with [`InputContext::deliver`]. Outbound bytes go through
 //! [`MidiOutputHandle`], which keeps the application's own output state (`X`)
 //! next to the connection so both sit under one lock.
 
@@ -21,7 +22,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use synth_core::midi::clock::MidiClockMode;
+use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
 
 #[cfg(any(test, feature = "test-support"))]
 use crate::midi::offline::{OfflineInput, OfflineOutput, OfflinePorts};
@@ -120,6 +121,70 @@ pub struct InputContext {
     pub port: String,
     pub flags: Arc<MidiInputFlags>,
     pub clock_mode: SharedMidiClockMode,
+}
+
+impl InputContext {
+    /// Takes a message of this port to the instrument that plays, as far as the
+    /// clock and Forward switches of the input let it.
+    ///
+    /// Whoever chooses between instruments does so once for the whole message, and
+    /// keeps the receivers of the others for when they play again.
+    pub fn deliver(
+        &self,
+        receiver: &mut impl InputReceiver,
+        timestamp_micros: u64,
+        message: &[u8],
+    ) {
+        if receiver.is_echo(&self.port, message) {
+            return;
+        }
+        let clock = match message {
+            [0xf8] => Some(MidiRealtimeEvent::TimingClock { timestamp_micros }),
+            [0xfa] => Some(MidiRealtimeEvent::Start),
+            [0xfb] => Some(MidiRealtimeEvent::Continue),
+            [0xfc] => Some(MidiRealtimeEvent::Stop),
+            _ => None,
+        };
+        let Some(event) = clock else {
+            if self.flags.forward() {
+                receiver.forward(message);
+            }
+            receiver.receive(&self.flags, message);
+            return;
+        };
+        if !self.flags.clock() {
+            return;
+        }
+        let mode = self.clock_mode.get();
+        // As the master, the app sends a clock of its own.
+        if self.flags.forward() && mode != MidiClockMode::Master {
+            receiver.forward(message);
+        }
+        if mode.receives_clock() {
+            receiver.clock(event);
+        }
+    }
+}
+
+/// An instrument at one input port: what it makes of the messages. Each port has
+/// one of its own, so that a message in several parts, such as an NRPN, is not
+/// mixed up with that of another port.
+///
+/// Called on the thread of the port, which must not wait for a file or a device.
+pub trait InputReceiver: Send + 'static {
+    /// Whether `message` is what the instrument just sent to the device on `port`,
+    /// coming back. Asked first about every message, which goes nowhere else then.
+    fn is_echo(&mut self, port: &str, message: &[u8]) -> bool;
+
+    /// Passes `message` on to the instrument's MIDI output.
+    fn forward(&mut self, message: &[u8]);
+
+    /// The clock that the instrument follows.
+    fn clock(&mut self, event: MidiRealtimeEvent);
+
+    /// Every other message. `flags` has what is left to obey: Control, Patches and
+    /// the channel.
+    fn receive(&mut self, flags: &MidiInputFlags, message: &[u8]);
 }
 
 /// Switches the user can change while a port stays connected.
@@ -811,6 +876,8 @@ fn midi_port_names_match(left: &str, right: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use crate::midi::offline::{OfflinePorts, PortEvent};
+
     use super::*;
 
     fn test_output_state() -> MidiOutputState<()> {
@@ -930,6 +997,76 @@ mod tests {
     }
 
     #[test]
+    fn the_switches_of_an_input_say_what_reaches_the_instrument() {
+        use MidiClockMode::{Master, Off, Slave};
+        let note: &[u8] = &[0x90, 60, 100];
+        // Of the clock an instrument hears only the source, and only as a slave.
+        for (forward, clock, mode, message, heard) in [
+            (false, false, Off, note, &["receive"][..]),
+            (true, false, Master, note, &["forward", "receive"]),
+            (true, false, Slave, &[0xf8], &[]),
+            (true, true, Slave, &[0xf8], &["forward", "clock"]),
+            (false, true, Slave, &[0xfa], &["clock"]),
+            (true, true, Off, &[0xfb], &["forward"]),
+            (true, true, Master, &[0xfc], &[]),
+            (true, true, Slave, &[0xfe], &["forward", "receive"]),
+            (true, false, Off, &[0xf0, 1, 0xf7], &["forward", "receive"]),
+        ] {
+            let mut entry = MidiInputEntry::new("Keys");
+            entry.forward = forward;
+            let input = InputContext {
+                port: entry.port.clone(),
+                flags: MidiInputFlags::from_entry(&entry, clock),
+                clock_mode: SharedMidiClockMode::new(mode),
+            };
+            let mut receiver = Listener::default();
+            input.deliver(&mut receiver, 7, message);
+            assert_eq!(*receiver.heard.lock(), heard, "{message:x?} in {mode:?}");
+
+            // An echo is not even passed on.
+            receiver.echo = true;
+            receiver.heard.lock().clear();
+            input.deliver(&mut receiver, 7, message);
+            assert!(receiver.heard.lock().is_empty());
+        }
+    }
+
+    /// As the app does with several instruments.
+    #[test]
+    fn a_port_stays_open_while_its_messages_go_to_another_instrument() {
+        let devices = OfflinePorts::install();
+        devices.plug("Keys");
+        let selected = Arc::new(AtomicU8::new(0));
+        let instruments = [Listener::default(), Listener::default()];
+        let mut ports = MidiInputPorts::new();
+        ports.sync(
+            &[MidiInputEntry::new("Keys")],
+            None,
+            MidiClockMode::Off,
+            |input| {
+                let (selected, mut receivers) = (selected.clone(), instruments.clone());
+                move |timestamp, message| {
+                    let receiver = &mut receivers[usize::from(selected.load(Ordering::Relaxed))];
+                    input.deliver(receiver, timestamp, message);
+                }
+            },
+        );
+        let heard = || {
+            let heard = |instrument: &Listener| instrument.heard.lock().len();
+            [heard(&instruments[0]), heard(&instruments[1])]
+        };
+        devices.play("Keys", 0, &[0x90, 60, 100]);
+        assert_eq!(heard(), [1, 0]);
+        selected.store(1, Ordering::Relaxed);
+        devices.play("Keys", 0, &[0x80, 60, 0]);
+        assert_eq!(heard(), [1, 1]);
+        assert_eq!(
+            devices.take_events(),
+            [PortEvent::InputOpened("Keys".into())]
+        );
+    }
+
+    #[test]
     fn merged_port_list_includes_missing_configured_ports() {
         let available = vec!["Port A".to_string()];
         let configured = vec!["Port B".to_string()];
@@ -941,5 +1078,30 @@ mod tests {
         let mut entry = MidiInputEntry::new("test input");
         entry.channel = channel;
         MidiInputFlags::from_entry(&entry, false)
+    }
+
+    /// Notes what it is asked. Clones share the notes.
+    #[derive(Clone, Default)]
+    struct Listener {
+        echo: bool,
+        heard: Arc<Mutex<Vec<&'static str>>>,
+    }
+
+    impl InputReceiver for Listener {
+        fn is_echo(&mut self, _port: &str, _message: &[u8]) -> bool {
+            self.echo
+        }
+
+        fn forward(&mut self, _message: &[u8]) {
+            self.heard.lock().push("forward");
+        }
+
+        fn clock(&mut self, _event: MidiRealtimeEvent) {
+            self.heard.lock().push("clock");
+        }
+
+        fn receive(&mut self, _flags: &MidiInputFlags, _message: &[u8]) {
+            self.heard.lock().push("receive");
+        }
     }
 }

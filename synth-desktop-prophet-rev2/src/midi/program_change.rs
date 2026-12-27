@@ -146,17 +146,17 @@ mod tests {
     };
     use synth_desktop_core::{
         library::LibraryPath,
-        midi::{MidiInputEntry, MidiInputFlags, SharedMidiClockMode},
+        midi::{InputContext, MidiInputEntry, MidiInputFlags, SharedMidiClockMode},
     };
     use synth_prophet::rev2::{
         LayerId, LayerMode, MultiMode, Patch, Program,
-        midi::{ControllerDecoder, ProgramChange, ProgramTarget},
+        midi::{ProgramChange, ProgramTarget},
     };
 
     use crate::{
         engine::{AudioCommand, MidiUiUpdate, SynthEngineBridge, create_synth_engine_bridge},
         midi::{
-            handle_message,
+            MidiReceiver,
             program_change::{ProgramInput, run_loader},
         },
     };
@@ -302,19 +302,15 @@ mod tests {
         bridge.control.set_multi_mode(multi_mode);
         audio.control.drain(drop);
         let (sender, changes) = channel();
-        let mut programs = ProgramInput::new(sender, Path::new("").into());
+        let programs = ProgramInput::new(sender, Path::new("").into());
+        let mut receiver = MidiReceiver::new(bridge.control.clone(), programs);
+        let port = InputContext {
+            port: entry.port.clone(),
+            flags: MidiInputFlags::from_entry(entry, false),
+            clock_mode: SharedMidiClockMode::new(MidiClockMode::Off),
+        };
         for message in messages {
-            handle_message(
-                &MidiInputFlags::from_entry(entry, false),
-                0,
-                message,
-                &entry.port,
-                &bridge.control,
-                &mut ControllerDecoder::default(),
-                &mut programs,
-                &bridge.control.midi_output(),
-                &SharedMidiClockMode::new(MidiClockMode::Off),
-            );
+            port.deliver(&mut receiver, 0, message);
         }
         assert!(audio.control.0.pop().is_err());
         changes.try_iter().collect()

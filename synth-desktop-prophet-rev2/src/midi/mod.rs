@@ -1,9 +1,10 @@
 //! Prophet Rev2 MIDI: what the bytes on the ports mean.
 //!
 //! `synth_desktop_core::midi` opens, lists and reconnects the ports and knows nothing about the
-//! instrument. This module supplies the inbound handler it connects to each
-//! port (NRPN, CC, SysEx and clock decoding into engine control messages) and
-//! the outbound state for the Rev2 (NRPN encoding and the cached patch).
+//! instrument. This module supplies what takes the messages of an input port
+//! ([`MidiReceiver`]: NRPN, CC, SysEx and clock decoding into engine control
+//! messages) and the outbound state for the Rev2 (NRPN encoding and the cached
+//! patch).
 
 mod program_change;
 
@@ -25,8 +26,8 @@ use synth_core::{
 use synth_desktop_core::{
     library::LibraryPath,
     midi::{
-        InputContext, MidiInputEntry, MidiInputFlags, MidiInputPorts,
-        MidiOutputHandle as PortOutput, MidiOutputState, PortConnectionState, SharedMidiClockMode,
+        InputContext, InputReceiver, MidiInputEntry, MidiInputFlags, MidiInputPorts,
+        MidiOutputHandle as PortOutput, MidiOutputState, PortConnectionState,
     },
 };
 use synth_prophet::{
@@ -475,25 +476,17 @@ impl MidiOutputHandle {
     }
 }
 
-/// The Rev2's MIDI inputs: [`MidiInputPorts`] plus what every port's handler
-/// needs to reach the engine.
+/// The Rev2's MIDI inputs: [`MidiInputPorts`] plus what makes a receiver for each.
 pub struct MidiInputManager {
     ports: MidiInputPorts,
-    control: SynthEngineControl,
-    output: MidiOutputHandle,
-    program_loader: Sender<rev2::ProgramChange>,
-    folder: Arc<Path>,
+    input: MidiInput,
 }
 
 impl MidiInputManager {
-    /// `folder` is the Rev2's, for programs of its library.
-    pub fn new(control: SynthEngineControl, output: MidiOutputHandle, folder: &Path) -> Self {
+    pub fn new(input: MidiInput) -> Self {
         Self {
             ports: MidiInputPorts::new(),
-            program_loader: start_loader(control.clone(), folder.to_owned()),
-            folder: folder.into(),
-            control,
-            output,
+            input,
         }
     }
 
@@ -503,32 +496,17 @@ impl MidiInputManager {
         clock_source: Option<&str>,
         clock_mode: MidiClockMode,
     ) {
-        let connect = self.connector();
+        let connect = |context| input_handler(context, self.input.receiver());
         let channel_changed = self.ports.sync(entries, clock_source, clock_mode, connect);
         if channel_changed {
             // Notes held on the old channel would never see their note off.
-            self.control.all_notes_off();
+            self.input.control.all_notes_off();
         }
     }
 
     pub fn tick(&mut self) {
-        let connect = self.connector();
-        self.ports.tick(connect);
-    }
-
-    /// Makes the handler of a port that connects.
-    fn connector(&self) -> impl Fn(InputContext) -> InputHandler + use<> {
-        let (control, output) = (self.control.clone(), self.output.clone());
-        let (loader, folder) = (self.program_loader.clone(), self.folder.clone());
-        move |context| {
-            let programs = ProgramInput::new(loader.clone(), folder.clone());
-            Box::new(input_handler(
-                context,
-                control.clone(),
-                output.clone(),
-                programs,
-            ))
-        }
+        self.ports
+            .tick(|context| input_handler(context, self.input.receiver()));
     }
 
     pub fn connection_state(&self, port: &str) -> PortConnectionState {
@@ -540,97 +518,97 @@ impl MidiInputManager {
     }
 }
 
-type InputHandler = Box<dyn FnMut(u64, &[u8]) + Send>;
-
 /// The closure that runs on a port's callback thread for every raw message.
 fn input_handler(
     context: InputContext,
-    control: SynthEngineControl,
-    output: MidiOutputHandle,
-    mut programs: ProgramInput,
+    mut receiver: MidiReceiver,
 ) -> impl FnMut(u64, &[u8]) + Send + 'static {
-    let mut decoder = rev2::ControllerDecoder::default();
-    move |timestamp, message| {
-        handle_message(
-            &context.flags,
-            timestamp,
-            message,
-            &context.port,
-            &control,
-            &mut decoder,
-            &mut programs,
-            &output,
-            &context.clock_mode,
-        );
+    move |timestamp, message| context.deliver(&mut receiver, timestamp, message)
+}
+
+/// Lets the app's MIDI inputs reach the Rev2: a [`MidiReceiver`] for each.
+#[derive(Clone)]
+pub struct MidiInput {
+    control: SynthEngineControl,
+    program_loader: Sender<rev2::ProgramChange>,
+    folder: Arc<Path>,
+}
+
+impl MidiInput {
+    /// `folder` is the Rev2's, for programs of its library. Starts the thread that
+    /// loads them.
+    pub(crate) fn new(control: SynthEngineControl, folder: &Path) -> Self {
+        Self {
+            program_loader: start_loader(control.clone(), folder.to_owned()),
+            folder: folder.into(),
+            control,
+        }
+    }
+
+    pub fn receiver(&self) -> MidiReceiver {
+        let programs = ProgramInput::new(self.program_loader.clone(), self.folder.clone());
+        MidiReceiver::new(self.control.clone(), programs)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn handle_message(
-    flags: &MidiInputFlags,
-    timestamp_micros: u64,
-    message: &[u8],
-    input_port: &str,
-    control: &SynthEngineControl,
-    decoder: &mut rev2::ControllerDecoder,
-    programs: &mut ProgramInput,
-    output: &MidiOutputHandle,
-    clock_mode: &SharedMidiClockMode,
-) {
-    if output.consume_echo_from(input_port, message) {
-        return;
+/// The Rev2 at one MIDI input port. What it hears goes to the engine and, for the
+/// UI, to the next [`crate::Rev2::tick`].
+pub struct MidiReceiver {
+    control: SynthEngineControl,
+    output: MidiOutputHandle,
+    decoder: rev2::ControllerDecoder,
+    programs: ProgramInput,
+}
+
+impl MidiReceiver {
+    fn new(control: SynthEngineControl, programs: ProgramInput) -> Self {
+        Self {
+            output: control.midi_output(),
+            decoder: rev2::ControllerDecoder::default(),
+            control,
+            programs,
+        }
+    }
+}
+
+impl InputReceiver for MidiReceiver {
+    fn is_echo(&mut self, port: &str, message: &[u8]) -> bool {
+        self.output.consume_echo_from(port, message)
     }
 
-    let is_clock_realtime = matches!(message, [0xf8] | [0xfa] | [0xfb] | [0xfc]);
-    let event = match message {
-        [0xf8] => Some(MidiRealtimeEvent::TimingClock { timestamp_micros }),
-        [0xfa] => Some(MidiRealtimeEvent::Start),
-        [0xfb] => Some(MidiRealtimeEvent::Continue),
-        [0xfc] => Some(MidiRealtimeEvent::Stop),
-        _ => None,
-    };
-    if is_clock_realtime {
-        if !flags.clock() {
+    fn forward(&mut self, message: &[u8]) {
+        self.output.send_raw(message);
+    }
+
+    fn clock(&mut self, event: MidiRealtimeEvent) {
+        self.control.midi_realtime(event);
+    }
+
+    fn receive(&mut self, flags: &MidiInputFlags, message: &[u8]) {
+        let control = &self.control;
+        if message.first() == Some(&0xf0) {
+            if flags.patches() {
+                handle_midi_sysex(message, control, &self.programs);
+            }
             return;
         }
-        let mode = clock_mode.get();
-        if flags.forward() && mode != MidiClockMode::Master {
-            output.send_raw(message);
-        }
-        if mode.receives_clock()
-            && let Some(event) = event
-        {
-            control.midi_realtime(event);
-        }
-        return;
-    }
 
-    if flags.forward() {
-        output.send_raw(message);
-    }
-
-    if message.first() == Some(&0xf0) {
-        if flags.patches() {
-            handle_midi_sysex(message, control, programs);
+        // Multi Mode says itself which channels play, on every input.
+        let multi_mode = control.multi_mode();
+        let heard = match multi_mode {
+            Some(_) => layer_of(message, control).is_some(),
+            None => flags.accepts_channel(message),
+        };
+        if !heard {
+            return;
         }
-        return;
-    }
-
-    // Multi Mode says itself which channels play, on every input.
-    let multi_mode = control.multi_mode();
-    let heard = match multi_mode {
-        Some(_) => layer_of(message, control).is_some(),
-        None => flags.accepts_channel(message),
-    };
-    if !heard {
-        return;
-    }
-    if chooses_program(message) {
-        if flags.patches() {
-            programs.receive(message, multi_mode);
+        if chooses_program(message) {
+            if flags.patches() {
+                self.programs.receive(message, multi_mode);
+            }
+        } else if flags.control() {
+            handle_midi_control(message, control, &mut self.decoder);
         }
-    } else if flags.control() {
-        handle_midi_control(message, control, decoder);
     }
 }
 
@@ -1087,9 +1065,12 @@ mod tests {
     use std::sync::mpsc::channel;
 
     use synth_core::sequencer::{NoteStep, PatternEdit};
+    use synth_desktop_core::midi::SharedMidiClockMode;
 
     use super::*;
-    use crate::engine::{AudioCommand, MidiUiUpdate, create_synth_engine_bridge};
+    use crate::engine::{
+        AudioCommand, MidiUiUpdate, SynthEngineBridge, create_synth_engine_bridge,
+    };
     use synth_prophet::rev2::{
         EnvId, EnvParam, FilterParam, GatedDestination, GatedStep, GlobalParam, LayerIndex,
         MultiMode, PolyLaneStep, PolyNote, PolyVelocity,
@@ -1135,8 +1116,20 @@ mod tests {
         MidiInputFlags::from_entry(&MidiInputEntry::new("test input"), false)
     }
 
-    fn shared_clock_mode(mode: MidiClockMode) -> SharedMidiClockMode {
-        SharedMidiClockMode::new(mode)
+    /// What the app opens a port with.
+    fn port(
+        bridge: &SynthEngineBridge,
+        name: &str,
+        flags: &Arc<MidiInputFlags>,
+        clock_mode: MidiClockMode,
+    ) -> impl FnMut(u64, &[u8]) + use<> {
+        let context = InputContext {
+            port: name.to_owned(),
+            flags: flags.clone(),
+            clock_mode: SharedMidiClockMode::new(clock_mode),
+        };
+        let mut receiver = MidiReceiver::new(bridge.control.clone(), no_programs());
+        move |timestamp, message| context.deliver(&mut receiver, timestamp, message)
     }
 
     #[test]
@@ -1392,20 +1385,8 @@ mod tests {
             (MidiClockMode::Master, false),
         ] {
             let (mut audio, bridge) = create_synth_engine_bridge(16);
-            let output = MidiOutputHandle::default();
             let flags = MidiInputFlags::from_entry(&MidiInputEntry::new("test input"), true);
-            let mut decoder = rev2::ControllerDecoder::default();
-            handle_message(
-                flags.as_ref(),
-                42,
-                &[0xf8],
-                "clock source",
-                &bridge.control,
-                &mut decoder,
-                &mut no_programs(),
-                &output,
-                &shared_clock_mode(mode),
-            );
+            port(&bridge, "clock source", &flags, mode)(42, &[0xf8]);
             assert_eq!(audio.control.0.pop().is_ok(), expected, "mode={mode:?}");
         }
     }
@@ -1413,7 +1394,7 @@ mod tests {
     #[test]
     fn output_echo_cache_does_not_swallow_note_off_from_another_input_port() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let output = MidiOutputHandle::default();
+        let output = bridge.control.midi_output();
         {
             let mut state = output.lock();
             state.configured_port = Some("Noctum USB MIDI (development)".to_owned());
@@ -1422,21 +1403,10 @@ mod tests {
             state.record_echo(&[0x80, 64, 0]);
             state.record_echo(&[0x80, 62, 0]);
         }
-        let mut decoder = rev2::ControllerDecoder::default();
         let flags = all_flags();
 
         for message in [[0x80, 64, 0], [0x80, 62, 0]] {
-            handle_message(
-                flags.as_ref(),
-                0,
-                &message,
-                "Arturia MiniLab mkII",
-                &bridge.control,
-                &mut decoder,
-                &mut no_programs(),
-                &output,
-                &shared_clock_mode(MidiClockMode::Off),
-            );
+            port(&bridge, "Arturia MiniLab mkII", &flags, MidiClockMode::Off)(0, &message);
         }
 
         assert!(matches!(
@@ -1459,7 +1429,7 @@ mod tests {
     #[test]
     fn echoed_patch_is_not_applied_to_ui() {
         let (_audio, bridge) = create_synth_engine_bridge(16);
-        let output = MidiOutputHandle::default();
+        let output = bridge.control.midi_output();
         let mut message = [0_u8; rev2::PROGRAM_EDIT_BUFFER_SYSEX_LEN];
         rev2::encode::program_edit_buffer(&StoredProgram::default(), &mut message).unwrap();
         {
@@ -1467,19 +1437,8 @@ mod tests {
             state.configured_port = Some("loopback".to_owned());
             state.record_echo(&message);
         }
-        let mut decoder = rev2::ControllerDecoder::default();
 
-        handle_message(
-            all_flags().as_ref(),
-            0,
-            &message,
-            "loopback",
-            &bridge.control,
-            &mut decoder,
-            &mut no_programs(),
-            &output,
-            &shared_clock_mode(MidiClockMode::Off),
-        );
+        port(&bridge, "loopback", &all_flags(), MidiClockMode::Off)(0, &message);
 
         let mut updates = 0;
         bridge.view.drain_midi_ui_updates(|_| updates += 1);
@@ -1730,28 +1689,16 @@ mod tests {
     #[test]
     fn control_flag_gates_note_messages() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut decoder = rev2::ControllerDecoder::default();
         let mut entry = MidiInputEntry::new("test input");
         entry.control = false;
         let flags = MidiInputFlags::from_entry(&entry, false);
-        handle_message(
-            flags.as_ref(),
-            0,
-            &[0x90, 60, 100],
-            "test input",
-            &bridge.control,
-            &mut decoder,
-            &mut no_programs(),
-            &MidiOutputHandle::default(),
-            &shared_clock_mode(MidiClockMode::Off),
-        );
+        port(&bridge, "test input", &flags, MidiClockMode::Off)(0, &[0x90, 60, 100]);
         assert!(audio.control.0.pop().is_err());
     }
 
     #[test]
     fn selected_clock_source_routes_realtime_with_midir_timestamp() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut decoder = rev2::ControllerDecoder::default();
         let flags = {
             let mut entry = MidiInputEntry::new("test input");
             entry.control = false;
@@ -1759,18 +1706,8 @@ mod tests {
             entry.forward = false;
             MidiInputFlags::from_entry(&entry, true)
         };
-        let clock = shared_clock_mode(MidiClockMode::Slave);
-        handle_message(
-            flags.as_ref(),
-            123_456,
-            &[0xf8],
-            "test input",
-            &bridge.control,
-            &mut decoder,
-            &mut no_programs(),
-            &MidiOutputHandle::default(),
-            &clock,
-        );
+        let mut receive = port(&bridge, "test input", &flags, MidiClockMode::Slave);
+        receive(123_456, &[0xf8]);
         assert!(matches!(
             audio.control.0.pop(),
             Ok(AudioCommand::Control(ControlMessage::MidiRealtime(
@@ -1780,17 +1717,7 @@ mod tests {
             )))
         ));
 
-        handle_message(
-            flags.as_ref(),
-            0,
-            &[0xfb],
-            "test input",
-            &bridge.control,
-            &mut decoder,
-            &mut no_programs(),
-            &MidiOutputHandle::default(),
-            &clock,
-        );
+        receive(0, &[0xfb]);
         assert!(matches!(
             audio.control.0.pop(),
             Ok(AudioCommand::Control(ControlMessage::MidiRealtime(
@@ -1802,7 +1729,6 @@ mod tests {
     #[test]
     fn patches_flag_gates_sysex_messages() {
         let (_audio, bridge) = create_synth_engine_bridge(16);
-        let mut decoder = rev2::ControllerDecoder::default();
         let flags = {
             let mut entry = MidiInputEntry::new("test input");
             entry.control = true;
@@ -1811,17 +1737,7 @@ mod tests {
             MidiInputFlags::from_entry(&entry, false)
         };
         let message = stored_program_message(4, 0);
-        handle_message(
-            flags.as_ref(),
-            0,
-            &message,
-            "test input",
-            &bridge.control,
-            &mut decoder,
-            &mut no_programs(),
-            &MidiOutputHandle::default(),
-            &shared_clock_mode(MidiClockMode::Off),
-        );
+        port(&bridge, "test input", &flags, MidiClockMode::Off)(0, &message);
 
         let mut imported = None;
         bridge
@@ -1836,20 +1752,9 @@ mod tests {
         MidiInputFlags::from_entry(&entry, false)
     }
 
-    fn pops_control_event(flags: &MidiInputFlags, message: &[u8]) -> bool {
+    fn pops_control_event(flags: &Arc<MidiInputFlags>, message: &[u8]) -> bool {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut decoder = rev2::ControllerDecoder::default();
-        handle_message(
-            flags,
-            0,
-            message,
-            "test input",
-            &bridge.control,
-            &mut decoder,
-            &mut no_programs(),
-            &MidiOutputHandle::default(),
-            &shared_clock_mode(MidiClockMode::Off),
-        );
+        port(&bridge, "test input", flags, MidiClockMode::Off)(0, message);
         audio.control.0.pop().is_ok()
     }
 
@@ -1879,19 +1784,7 @@ mod tests {
     #[test]
     fn all_flags_process_control_and_sysex() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut decoder = rev2::ControllerDecoder::default();
-        let output = MidiOutputHandle::default();
-        handle_message(
-            all_flags().as_ref(),
-            0,
-            &[0x90, 60, 100],
-            "test input",
-            &bridge.control,
-            &mut decoder,
-            &mut no_programs(),
-            &output,
-            &shared_clock_mode(MidiClockMode::Off),
-        );
+        port(&bridge, "test input", &all_flags(), MidiClockMode::Off)(0, &[0x90, 60, 100]);
         assert!(matches!(
             audio.control.0.pop(),
             Ok(AudioCommand::OnChannel(
@@ -1904,7 +1797,6 @@ mod tests {
     #[test]
     fn multi_mode_gives_each_channel_its_layer_on_every_input() {
         let (mut audio, bridge) = create_synth_engine_bridge(16);
-        let mut decoder = rev2::ControllerDecoder::default();
         // The input's own channel does not count.
         let mut entry = MidiInputEntry::new("test input");
         entry.channel = Some(0);
@@ -1913,18 +1805,9 @@ mod tests {
         bridge.control.set_multi_mode(Some(MultiMode::new(base)));
         assert!(audio.control.0.pop().is_ok(), "the engine is told");
 
+        let mut keys = port(&bridge, "test input", &flags, MidiClockMode::Off);
         let mut receive = |message: &[u8]| {
-            handle_message(
-                flags.as_ref(),
-                0,
-                message,
-                "test input",
-                &bridge.control,
-                &mut decoder,
-                &mut no_programs(),
-                &MidiOutputHandle::default(),
-                &shared_clock_mode(MidiClockMode::Off),
-            );
+            keys(0, message);
             audio.control.0.pop().ok()
         };
         for channel in [base, base.next()] {
