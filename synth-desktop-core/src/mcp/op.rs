@@ -145,6 +145,16 @@ pub enum McpReply<Snapshot> {
     Snapshot(Box<Snapshot>),
 }
 
+impl<S> McpReply<S> {
+    /// The same answer with a snapshot of another type.
+    pub fn map<T>(self, snapshot: impl FnOnce(S) -> T) -> McpReply<T> {
+        match self {
+            Self::Json(value) => McpReply::Json(value),
+            Self::Snapshot(taken) => McpReply::Snapshot(Box::new(snapshot(*taken))),
+        }
+    }
+}
+
 /// Where a render takes its patch from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PatchSource {

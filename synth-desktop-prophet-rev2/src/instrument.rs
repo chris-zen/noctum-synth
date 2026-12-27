@@ -17,9 +17,9 @@ use synth_desktop_core::{
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab},
     library::{ItemKind, LibraryPath},
-    mcp::manager::McpRequest,
+    mcp::op::McpOp,
     patches::history::Source,
-    settings::{McpState, MidiState},
+    settings::MidiState,
 };
 
 use crate::{
@@ -27,7 +27,7 @@ use crate::{
     config::{Config, INSTRUMENT, Rev2Config},
     engine::{MidiUiUpdate, SequencerPlaybackStatus, SynthEngineBridge},
     mcp::{
-        AppOp, McpServer,
+        RenderSnapshot,
         answer::{Reply, answer},
         buffers::Buffers,
         dispatch::{self, McpContext},
@@ -47,7 +47,8 @@ use crate::{
 };
 
 /// The Prophet Rev2 on the UI thread. The app calls its methods in the order of
-/// a frame: [`Self::take_keys`], [`Self::tick`], [`Self::undo`] or
+/// a frame: [`Self::take_keys`], [`Self::tick`], [`Self::mcp`] for each call that
+/// waits, [`Self::finish_tick`], [`Self::undo`] or
 /// [`Self::redo`], [`Self::apply_keys`], then the page of the tab.
 pub struct Rev2 {
     engine: SynthEngineBridge,
@@ -69,7 +70,6 @@ pub struct Rev2 {
     /// Render threads of the audio session, which change with the next one.
     threads_in_use: RenderThreads,
     midi_input: MidiInput,
-    mcp: McpServer,
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
     /// Working copies the AI edits and compares before applying one.
@@ -125,11 +125,15 @@ impl Rev2 {
             threads_in_use: config.settings.render_threads,
             midi_input: MidiInput::new(engine.control.clone(), dir),
             engine,
-            mcp: McpServer::new(dir),
             config,
             mcp_created_patches: BTreeSet::new(),
             mcp_buffers: Buffers::default(),
         }
+    }
+
+    /// The folder with its files.
+    pub fn folder(&self) -> &Path {
+        self.config.path().parent().unwrap_or(Path::new(""))
     }
 
     /// What the app's MIDI inputs play the Rev2 with. They are opened before
@@ -138,9 +142,9 @@ impl Rev2 {
         self.midi_input.clone()
     }
 
-    /// Connects the MIDI output of the app's settings, plays the patch as it was
-    /// left, on the output too, and starts the MCP server if it is on.
-    pub fn start(&mut self, ctx: &egui::Context, host: &HostState) {
+    /// Connects the MIDI output of the app's settings, and plays the patch as it was
+    /// left, on the output too.
+    pub fn start(&mut self, host: &HostState) {
         let (control, settings) = (&self.engine.control, &self.config.settings);
         let midi = &host.desktop.midi;
         control.set_midi_clock_mode(midi.clock_mode);
@@ -156,10 +160,6 @@ impl Rev2 {
         control.set_blep_method(self.params_state.blep_method);
         control.set_measured_bank(self.params_state.measured_bank);
         control.set_source_engine(self.params_state.source_engine);
-
-        if host.desktop.mcp.enabled {
-            self.mcp.apply(&host.desktop.mcp, ctx);
-        }
     }
 
     /// The engine that the present settings ask for.
@@ -279,8 +279,8 @@ impl Rev2 {
 
     /// Once a frame, before anything is drawn. The order matters: what the
     /// engine and MIDI report changes the patch, then the history looks at it,
-    /// then the MCP tools change it under their own names. The MIDI output sends
-    /// last what all of that left to send.
+    /// then the MCP tools change it under their own names ([`Self::mcp`]), and
+    /// [`Self::finish_tick`] does the rest.
     pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
         self.engine.view.drain_feedback();
         for key in self.engine.view.take_recorded_keys() {
@@ -299,7 +299,11 @@ impl Rev2 {
             self.deck
                 .record_labelled(self.pattern_view.take_change().as_deref());
         }
-        self.handle_mcp_requests(host);
+    }
+
+    /// Does what waits, once the MCP tools have had their turn. The MIDI output
+    /// sends last what all of the frame left to send.
+    pub fn finish_tick(&mut self, ctx: &egui::Context, host: &HostState) {
         self.import_programs();
 
         let (deck, mut player) = self.player(host);
@@ -438,13 +442,26 @@ impl Rev2 {
         }
     }
 
-    pub fn mcp_state(&self, host: &HostState) -> McpState {
-        self.mcp.state(&host.desktop.mcp)
+    /// Answers a call of an MCP tool against the live patch, its library or a
+    /// buffer. The history has the change under the name of the tool.
+    pub fn mcp(&mut self, host: &mut HostState, op: McpOp) -> Result<Reply, String> {
+        answer(op, |op| self.run_mcp_op(host, op))
     }
 
-    /// Starts, restarts or stops the MCP server, by the app's settings.
-    pub fn apply_mcp(&mut self, ctx: &egui::Context, host: &HostState) {
-        self.mcp.apply(&host.desktop.mcp, ctx);
+    /// Makes the sound of a comparison the live one, for the tool `apply_attempt`.
+    pub fn apply_attempt(
+        &mut self,
+        host: &mut HostState,
+        attempt: RenderSnapshot,
+    ) -> Result<Reply, String> {
+        self.run_mcp_op(
+            host,
+            Rev2Op::ApplyPatch {
+                patch: Box::new(attempt.patch),
+                edit_layer: attempt.edit_layer,
+                filter_type: attempt.filter_type,
+            },
+        )
     }
 
     /// The views of [`InstrumentInfo::analysis_tabs`].
@@ -548,23 +565,6 @@ impl Rev2 {
                     bank.apply(edit);
                 }
             }
-        }
-    }
-
-    /// Answers queued MCP tool calls against the live patch.
-    fn handle_mcp_requests(&mut self, host: &mut HostState) {
-        for McpRequest { op, reply } in self.mcp.take_requests() {
-            let _ = reply.send(match op {
-                AppOp::Instrument(op) => answer(op, |op| self.run_mcp_op(host, op)),
-                AppOp::ApplyAttempt(attempt) => self.run_mcp_op(
-                    host,
-                    Rev2Op::ApplyPatch {
-                        patch: Box::new(attempt.patch),
-                        edit_layer: attempt.edit_layer,
-                        filter_type: attempt.filter_type,
-                    },
-                ),
-            });
         }
     }
 
@@ -761,7 +761,7 @@ mod tests {
             let mut audio = bridge.rebind();
             let config = crate::load_config(dir.path()).unwrap();
             let mut rev2 = Rev2::new(bridge, config, &host);
-            rev2.start(&egui::Context::default(), &host);
+            rev2.start(&host);
 
             let volumes = volumes(&mut audio);
             assert!(!volumes.is_empty());
@@ -915,7 +915,7 @@ mod tests {
             let audio = bridge.rebind();
             let config = Config::load(dir.path().join("config.json")).unwrap();
             let mut rev2 = Rev2::new(bridge, config, &host);
-            rev2.start(&ctx, &host);
+            rev2.start(&host);
             let mut app = Self {
                 dir,
                 ctx,
@@ -933,6 +933,7 @@ mod tests {
 
         fn tick(&mut self) {
             self.rev2.tick(&self.ctx, &mut self.host);
+            self.rev2.finish_tick(&self.ctx, &self.host);
         }
 
         fn listen_to(&mut self, monitor: Monitor) {

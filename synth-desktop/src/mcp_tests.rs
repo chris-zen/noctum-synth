@@ -452,7 +452,7 @@ impl Client {
     }
 
     /// Calls a tool that is expected to succeed and returns its JSON.
-    fn call(&self, tool: &str, arguments: Value) -> Value {
+    pub fn call(&self, tool: &str, arguments: Value) -> Value {
         let arguments = json!({ "name": tool, "arguments": arguments });
         let answer = self.request("tools/call", arguments);
         let result = &answer["result"];

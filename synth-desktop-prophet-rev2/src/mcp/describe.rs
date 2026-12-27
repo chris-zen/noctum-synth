@@ -53,6 +53,11 @@ pub fn describe(groups: Option<&[String]>) -> Result<Value, String> {
     Ok(description)
 }
 
+/// Every parameter by group, as in [`describe`].
+pub fn parameters() -> Value {
+    catalogue(None)
+}
+
 fn names<'a>(names: impl Iterator<Item = &'a str>) -> Value {
     names.collect::<Vec<_>>().into()
 }

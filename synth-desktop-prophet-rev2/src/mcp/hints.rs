@@ -24,8 +24,14 @@ enum Hint {
     Do(String),
 }
 
-/// Suggestions for the patch in `snapshot`, which was the candidate.
-pub fn hints(difference: &Difference, snapshot: &RenderSnapshot) -> Vec<String> {
+impl RenderSnapshot {
+    /// Suggestions for this patch, which was the candidate.
+    pub fn hints(&self, difference: &Difference) -> Vec<String> {
+        hints(difference, self)
+    }
+}
+
+fn hints(difference: &Difference, snapshot: &RenderSnapshot) -> Vec<String> {
     let id = match snapshot.patch.mode {
         LayerMode::Normal => snapshot.edit_layer,
         LayerMode::Stack | LayerMode::Split => LayerId::A,

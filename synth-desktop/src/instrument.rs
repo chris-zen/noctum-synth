@@ -6,9 +6,11 @@
 //! instrument that is selected.
 //!
 //! The order of a frame: [`Instrument::take_keys`], [`Instrument::tick`],
-//! [`Instrument::undo`] or [`Instrument::redo`], [`Instrument::apply_keys`], what
+//! [`Instrument::mcp`], [`Instrument::finish_tick`], [`Instrument::undo`] or [`Instrument::redo`], [`Instrument::apply_keys`], what
 //! the user did in the top bar, then the page of the tab. The engine is not here:
 //! see [`crate::engine`].
+
+use std::path::Path;
 
 use eframe::egui;
 
@@ -16,11 +18,15 @@ use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession},
-    settings::{McpState, MidiState},
+    mcp::op::McpOp,
+    settings::MidiState,
 };
 use synth_desktop_prophet_rev2::{self as rev2, Rev2};
 
-use crate::engine::RenderOptions;
+use crate::{
+    engine::RenderOptions,
+    mcp::{Guide, Reply, Snapshot},
+};
 
 pub enum Instrument {
     Rev2(Rev2),
@@ -43,12 +49,18 @@ impl Instrument {
         }
     }
 
-    /// Once, after the MIDI inputs are open: connect the MIDI output of
-    /// [`HostState::desktop`], play the patch as it was left, and start the MCP
-    /// server if it is on.
-    pub fn start(&mut self, ctx: &egui::Context, host: &HostState) {
+    /// The folder with its files.
+    pub fn folder(&self) -> &Path {
         match self {
-            Self::Rev2(rev2) => rev2.start(ctx, host),
+            Self::Rev2(rev2) => rev2.folder(),
+        }
+    }
+
+    /// Once, after the MIDI inputs are open: connect the MIDI output of
+    /// [`HostState::desktop`], and play the patch as it was left.
+    pub fn start(&mut self, host: &HostState) {
+        match self {
+            Self::Rev2(rev2) => rev2.start(host),
         }
     }
 
@@ -118,11 +130,51 @@ impl Instrument {
     }
 
     /// Once a frame, before drawing, also while the window is hidden: take what
-    /// the engine, MIDI and MCP clients sent, keep the history, and do what
-    /// waits. A master volume from MIDI or a tool goes into `host`.
+    /// the engine and MIDI sent, and keep the history. A master volume from MIDI
+    /// goes into `host`.
     pub fn tick(&mut self, ctx: &egui::Context, host: &mut HostState) {
         match self {
             Self::Rev2(rev2) => rev2.tick(ctx, host),
+        }
+    }
+
+    /// Between [`Self::tick`] and [`Self::finish_tick`], for each call of an MCP
+    /// tool that waits: check what the client wrote, do it to the live patch, the
+    /// library or a buffer, and tell the history which tool it was. An error says
+    /// what would have been right, or that the instrument has no such thing. A
+    /// master volume goes into `host`.
+    pub fn mcp(&mut self, host: &mut HostState, op: McpOp) -> Result<Reply, String> {
+        match self {
+            Self::Rev2(rev2) => Ok(rev2.mcp(host, op)?.map(Snapshot::Rev2)),
+        }
+    }
+
+    /// Likewise, to make the sound of a comparison the live one. It has to be of
+    /// this instrument.
+    pub fn apply_attempt(
+        &mut self,
+        host: &mut HostState,
+        attempt: Snapshot,
+    ) -> Result<Reply, String> {
+        match (self, attempt) {
+            (Self::Rev2(rev2), Snapshot::Rev2(attempt)) => {
+                Ok(rev2.apply_attempt(host, attempt)?.map(Snapshot::Rev2))
+            }
+        }
+    }
+
+    /// What it tells MCP clients without its live patch, on their threads.
+    pub fn guide(&self) -> Guide {
+        match self {
+            Self::Rev2(_) => Guide::Rev2,
+        }
+    }
+
+    /// The rest of the tick, after the MCP tools: do what waits, and send what the
+    /// frame left for the MIDI output.
+    pub fn finish_tick(&mut self, ctx: &egui::Context, host: &HostState) {
+        match self {
+            Self::Rev2(rev2) => rev2.finish_tick(ctx, host),
         }
     }
 
@@ -201,21 +253,6 @@ impl Instrument {
     pub fn follow_midi_settings(&self, host: &HostState, previous: &MidiSettings) {
         match self {
             Self::Rev2(rev2) => rev2.follow_midi_settings(host, previous),
-        }
-    }
-
-    /// How the MCP server is doing, and whether it runs with other settings than
-    /// those of [`HostState::desktop`].
-    pub fn mcp_state(&self, host: &HostState) -> McpState {
-        match self {
-            Self::Rev2(rev2) => rev2.mcp_state(host),
-        }
-    }
-
-    /// Start, restart or stop the MCP server, by [`HostState::desktop`].
-    pub fn apply_mcp(&mut self, ctx: &egui::Context, host: &HostState) {
-        match self {
-            Self::Rev2(rev2) => rev2.apply_mcp(ctx, host),
         }
     }
 

@@ -11,6 +11,7 @@ mod app_tests;
 mod cli;
 mod engine;
 mod instrument;
+mod mcp;
 #[cfg(test)]
 mod mcp_tests;
 mod midi;
@@ -126,7 +127,7 @@ fn open_app(
     // Before the output, so that what a synth sends back of the patch is known as
     // an echo.
     let midi_inputs = MidiInputs::open(inputs, &host.desktop.midi);
-    instrument.start(&cc.egui_ctx, &host);
+    instrument.start(&host);
     App::new(cc, instrument, midi_inputs, host, audio_manager, render)
 }
 

@@ -33,13 +33,9 @@ use synth_desktop_core::mcp::{
     render::{RenderNote, RenderRequest},
     report::{Section, comparison_json, note_features_json, notes_json, overall_json, short},
 };
-use synth_prophet::rev2::LayerId;
 
 use crate::mcp::{
-    AppOp,
-    hints::hints,
-    params::{layer_params, modulation_routes},
-    render::{RenderSnapshot, render_async},
+    AppOp, Snapshot,
     schema::{NoteRangeSchema, NoteSchema, TimeSchema},
     server::{NoctumTools, error_result, json_result},
 };
@@ -57,7 +53,7 @@ const DEFAULT_VELOCITY: u8 = 100;
 const JOIN_GAP_S: f32 = 0.05;
 
 /// References and attempts, kept while the app runs.
-pub type SharedStore = Arc<Mutex<ReferenceStore<RenderSnapshot>>>;
+pub type SharedStore = Arc<Mutex<ReferenceStore<Snapshot>>>;
 
 /// What the matching tools share between calls.
 #[derive(Clone)]
@@ -203,7 +199,7 @@ pub struct ApplyAttemptArgs {
     pub attempt: String,
 }
 
-#[tool_router(router = matching_router, vis = "pub(crate)")]
+#[tool_router(router = matching_router, vis = "pub(super)")]
 impl NoctumTools {
     #[tool(
         description = "Loads part of a WAV file as a reference sound to reproduce, and listens to it: notes, tempo, tuning and level. The sound must play alone (a single note, a stem, a solo passage); in a full mix or with chords the notes and comparisons are unreliable. Give start and end as seconds or \"1:23\". Nothing on the synth changes."
@@ -318,7 +314,7 @@ impl NoctumTools {
             Some(name) => PatchSource::Named(name.to_owned()),
         };
         let mut snapshot = self.snapshot(source).await?;
-        snapshot.sample_rate = ANALYSIS_RATE;
+        snapshot.set_sample_rate(ANALYSIS_RATE);
         let choice = NoteChoice::new(&args, &reference)?;
         let plan = Playback::new(
             &reference,
@@ -326,7 +322,7 @@ impl NoctumTools {
             args.velocity.unwrap_or(DEFAULT_VELOCITY),
             &choice,
         )?;
-        let rendered = render_async(snapshot.clone(), plan.request.clone()).await?;
+        let rendered = snapshot.clone().render(plan.request.clone()).await?;
         let tuning_cents = reference.heard.tuning_cents;
         let audio = Arc::clone(&reference.audio);
         let want_image = args.spectrogram;
@@ -344,19 +340,19 @@ impl NoctumTools {
         let label = args
             .label
             .filter(|label| !label.trim().is_empty())
-            .unwrap_or_else(|| snapshot.name.clone());
+            .unwrap_or_else(|| snapshot.name().to_owned());
         let (mut report, differences) = comparison_json(&comparison);
         let differences: Vec<Value> = differences
             .into_iter()
             .zip(&comparison.differences)
             .map(|(mut entry, difference)| {
-                entry.insert("try".into(), json!(hints(difference, &snapshot)));
+                entry.insert("try".into(), json!(snapshot.hints(difference)));
                 Value::Object(entry)
             })
             .collect();
         report.insert("differences".into(), Value::Array(differences));
         report.insert("reference".into(), json!(reference.id));
-        report.insert("patch".into(), json!(snapshot.name));
+        report.insert("patch".into(), json!(snapshot.name()));
         report.insert("transcription".into(), transcription);
         if tuning_cents.abs() > 5.0 {
             report.insert(
@@ -823,7 +819,7 @@ fn judge(
     }
 }
 
-fn summary_json(attempt: &Attempt<RenderSnapshot>) -> Value {
+fn summary_json(attempt: &Attempt<Snapshot>) -> Value {
     json!({
         "attempt": attempt.id,
         "label": attempt.label,
@@ -838,40 +834,18 @@ fn summary_json(attempt: &Attempt<RenderSnapshot>) -> Value {
 }
 
 /// What differs between two attempts, in the patch and in the result.
-fn changes_json(first: &Attempt<RenderSnapshot>, second: &Attempt<RenderSnapshot>) -> Value {
-    let mut changed = Vec::new();
-    for (id, name) in [(LayerId::A, "A"), (LayerId::B, "B")] {
-        let before = first.patch.patch.layer(id);
-        let after = second.patch.patch.layer(id);
-        let new = layer_params(after, None);
-        for (key, old) in layer_params(before, None) {
-            if new.get(&key) != Some(&old) {
-                changed.push(json!({
-                    "layer": name, "param": key, "from": old, "to": new.get(&key),
-                }));
-            }
-        }
-        let routes = (modulation_routes(before), modulation_routes(after));
-        if routes.0 != routes.1 {
-            changed.push(json!({
-                "layer": name, "param": "modulation", "from": routes.0, "to": routes.1,
-            }));
-        }
-    }
-    let side = |attempt: &Attempt<RenderSnapshot>| {
+fn changes_json(first: &Attempt<Snapshot>, second: &Attempt<Snapshot>) -> Value {
+    let side = |attempt: &Attempt<Snapshot>| {
         let (mut report, _) = comparison_json(&attempt.comparison);
         report.insert("attempt".into(), json!(attempt.id));
         report.insert("label".into(), json!(attempt.label));
-        report.insert(
-            "filter_model".into(),
-            json!(attempt.patch.filter_type.name()),
-        );
+        report.extend(attempt.patch.engine_choices());
         Value::Object(report)
     };
     json!({
         "from": side(first),
         "to": side(second),
-        "changed": changed,
+        "changed": first.patch.changes_to(&second.patch),
     })
 }
 
@@ -994,11 +968,13 @@ mod tests {
         time::Region,
         transcribe::{NoteEvent, Transcription},
     };
-    use synth_desktop_core::mcp::{op::PolyStepInput, references::Reference};
+    use synth_desktop_core::mcp::references::Reference;
 
-    use crate::mcp::{
-        matching::{CompareArgs, NoteChoice, Playback, flagged_notes_json, sequence_arguments},
-        sequence::build_poly,
+    use crate::{
+        mcp::matching::{
+            CompareArgs, NoteChoice, Playback, flagged_notes_json, sequence_arguments,
+        },
+        mcp_tests::{folder_with, with_client},
     };
 
     fn reference_with(notes: Vec<NoteEvent>, corrected: bool) -> Reference {
@@ -1040,19 +1016,9 @@ mod tests {
     /// A patch compared with the transcription of its own render should score high.
     #[test]
     fn a_render_matches_the_render_of_its_own_transcription() {
-        use synth_core::{
-            MeasuredBankId,
-            dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-        };
         use synth_desktop_core::mcp::render::{RenderNote, RenderRequest};
-        use synth_prophet::rev2::{
-            EnvId, EnvParam, LayerId, ParamId, Patch, ReverbAlgorithm, SourceEngineKind,
-        };
-
-        use crate::{
-            mcp::render::{RenderSnapshot, render},
-            render_threads::RenderThreads,
-        };
+        use synth_desktop_prophet_rev2::mcp::RenderSnapshot;
+        use synth_prophet::rev2::{EnvId, EnvParam, ParamId, Patch};
 
         let (score, heard, wanted) = std::thread::Builder::new()
             .stack_size(32 << 20)
@@ -1061,19 +1027,7 @@ mod tests {
                 patch
                     .layer_a
                     .set_param(ParamId::Env(EnvId::Amp, EnvParam::Release), 0.15);
-                let snapshot = RenderSnapshot {
-                    reverb_algorithm: ReverbAlgorithm::default(),
-                    patch: patch.into(),
-                    name: "own".into(),
-                    edit_layer: LayerId::A,
-                    filter_type: FilterType::default(),
-                    filter_oversampling: FilterOversampling::Auto,
-                    source_engine: SourceEngineKind::default_engine(),
-                    blep_method: BandlimitingMethod::ALL[0],
-                    measured_bank: MeasuredBankId::ALL[0].1,
-                    sample_rate: 48_000,
-                    render_threads: RenderThreads::AUTO,
-                };
+                let snapshot = RenderSnapshot::of(patch.into());
                 let played = [
                     (36u8, 0.0f32, 0.4f32),
                     (38, 0.6, 0.4),
@@ -1093,7 +1047,7 @@ mod tests {
                     duration_s: 2.6,
                     run_sequencer: false,
                 };
-                let rendered = render(&snapshot, &request).unwrap();
+                let rendered = snapshot.render(&request).unwrap();
                 let audio = Audio::stereo_from(48_000, rendered.left, rendered.right);
                 let heard = synth_analysis::transcribe::transcribe(&audio);
                 let reference = Reference {
@@ -1115,7 +1069,7 @@ mod tests {
                     &choice(CompareArgs::default(), &reference),
                 )
                 .unwrap();
-                let again = render(&snapshot, &plan.request).unwrap();
+                let again = snapshot.render(&plan.request).unwrap();
                 let judged =
                     super::judge(&audio, &plan, again, reference.heard.tuning_cents, false);
                 (judged.comparison.score, heard.notes, plan.wanted)
@@ -1234,9 +1188,13 @@ mod tests {
         }
         assert_eq!(steps[6], serde_json::json!({}));
         assert_eq!(steps[8]["notes"][0], 45);
-        let parsed: Vec<PolyStepInput> =
-            serde_json::from_value(arguments["steps"].clone()).unwrap();
-        build_poly(&parsed).unwrap();
+        let written = with_client(&folder_with(json!({})), |client| {
+            let mut arguments = arguments.clone();
+            arguments.as_object_mut().unwrap().remove("truncated");
+            client.call("set_sequence", arguments)
+        });
+        assert_eq!(written["polyphonic"]["length"], 16, "{written}");
+        assert_eq!(written["tempo"]["bpm"], 120.0, "{written}");
         assert_eq!(sequence_arguments(&notes, None, 0.0), None);
     }
 

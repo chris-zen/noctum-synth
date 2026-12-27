@@ -10,7 +10,7 @@ use synth_desktop_core::{
     },
 };
 
-use crate::{instrument::Instrument, midi::MidiInputs};
+use crate::{instrument::Instrument, mcp::McpServer, midi::MidiInputs};
 
 /// Page height outside the lists, used until the first frame has been measured.
 const ESTIMATED_PAGE_OVERHEAD: f32 = 560.0;
@@ -24,6 +24,7 @@ pub fn show(
     ui: &mut egui::Ui,
     instrument: &mut Instrument,
     midi_inputs: &mut MidiInputs,
+    mcp: &mut McpServer,
     host: &mut HostState,
 ) {
     let previous_midi = host.desktop.midi.clone();
@@ -32,7 +33,7 @@ pub fn show(
         midi: instrument.midi_state(),
         midi_ports: MidiPorts::query(connected_inputs),
         audio: AudioDevices::query(&host.desktop),
-        mcp: instrument.mcp_state(host),
+        mcp: mcp.state(&host.desktop.mcp),
         instrument_waits: instrument.audio_pending(),
     };
     let asked = page(ui, instrument.info(), host, &shown, |ui, list_height| {
@@ -47,7 +48,7 @@ pub fn show(
     }
     instrument.follow_midi_settings(host, &previous_midi);
     if asked.apply_mcp {
-        instrument.apply_mcp(ui.ctx(), host);
+        mcp.apply(&host.desktop.mcp, ui.ctx(), instrument.guide());
         host.desktop.save();
     }
 }

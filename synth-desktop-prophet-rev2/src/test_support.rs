@@ -1,12 +1,22 @@
 //! Lets the tests of the app read the queues of the Rev2, as text: what reached
-//! the engine, and what MIDI told the UI.
+//! the engine, and what MIDI told the UI. And makes a sound to render.
 
+use synth_core::{
+    MeasuredBankId,
+    dsp::{BandlimitingMethod, FilterOversampling, FilterType},
+};
 use synth_prophet::{
     program::ProgramData,
-    rev2::{LayerPatch, Patch, ProgramPatterns},
+    rev2::{
+        LayerId, LayerPatch, Patch, Program, ProgramPatterns, ReverbAlgorithm, SourceEngineKind,
+    },
 };
 
-use crate::engine::{AudioCommand, MidiProgram, MidiUiUpdate, SynthEngineAudio, SynthEngineBridge};
+use crate::{
+    engine::{AudioCommand, MidiProgram, MidiUiUpdate, SynthEngineAudio, SynthEngineBridge},
+    mcp::RenderSnapshot,
+    render_threads::RenderThreads,
+};
 
 impl SynthEngineAudio {
     /// Takes what was sent to the engine since the last call.
@@ -33,6 +43,25 @@ impl SynthEngineBridge {
     /// Whether changes wait for [`Self::take_midi_updates`] or the next frame.
     pub fn has_midi_updates(&self) -> bool {
         self.view.has_midi_ui_updates()
+    }
+}
+
+impl RenderSnapshot {
+    /// `program` with the engine as a new user has it.
+    pub fn of(program: Program) -> Self {
+        Self {
+            patch: program,
+            name: "test".into(),
+            edit_layer: LayerId::A,
+            filter_type: FilterType::default(),
+            filter_oversampling: FilterOversampling::Auto,
+            reverb_algorithm: ReverbAlgorithm::default(),
+            source_engine: SourceEngineKind::default_engine(),
+            blep_method: BandlimitingMethod::ALL[0],
+            measured_bank: MeasuredBankId::ALL[0].1,
+            sample_rate: 48_000,
+            render_threads: RenderThreads::AUTO,
+        }
     }
 }
 

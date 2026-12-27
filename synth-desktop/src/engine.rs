@@ -116,8 +116,6 @@ impl Render for Renderer {
 mod tests {
     use std::path::PathBuf;
 
-    use eframe::egui;
-
     use synth_desktop_core::{
         audio::AudioBuffers,
         computer_keyboard::KeyboardNote,
@@ -142,7 +140,7 @@ mod tests {
         let host = HostState::new(desktop);
         let config = rev2::load_config(dir.path()).unwrap();
         let mut instrument = Instrument::Rev2(Rev2::new(links.rev2.clone(), config, &host));
-        instrument.start(&egui::Context::default(), &host);
+        instrument.start(&host);
         let bridge = RenderBridge::new();
 
         // The second session plays on as the first did.

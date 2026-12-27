@@ -1,9 +1,9 @@
 //! The window of the app around the selected instrument.
 //!
 //! The shell owns what is one for all instruments: the window and its bars, the
-//! audio session, the MIDI inputs, the analysis window, the computer keyboard, the
-//! master volume and what the speakers play. The instrument draws the pages and does the rest,
-//! in the order that [`crate::instrument`] describes.
+//! audio session, the MIDI inputs, the MCP server, the analysis window, the computer
+//! keyboard, the master volume and what the speakers play. The instrument draws the
+//! pages and does the rest, in the order that [`crate::instrument`] describes.
 
 use std::{
     sync::Arc,
@@ -25,6 +25,7 @@ use synth_desktop_core::{
 use crate::{
     engine::RenderOptions,
     instrument::Instrument,
+    mcp::McpServer,
     midi::MidiInputs,
     ui::{
         analysis::{self, AnalysisState},
@@ -45,6 +46,7 @@ pub struct App {
     /// The first to go at the end, so that nothing plays an instrument that does.
     midi_inputs: MidiInputs,
     instrument: Instrument,
+    mcp: McpServer,
     pub(crate) host: HostState,
     audio_manager: AudioManager<RenderOptions>,
     /// The host's part of the audio callback: input, analysis blocks, times.
@@ -84,6 +86,11 @@ impl App {
         };
         window.real_time.apply_to(&mut analysis.real_time);
 
+        let mut mcp = McpServer::new(instrument.folder());
+        if host.desktop.mcp.enabled {
+            mcp.apply(&host.desktop.mcp, &cc.egui_ctx, instrument.guide());
+        }
+
         Self {
             theme_dark,
             analysis: Arc::new(Mutex::new(analysis)),
@@ -98,6 +105,7 @@ impl App {
             keyboard: ComputerKeyboard::new(window.computer_keyboard),
             instrument,
             midi_inputs,
+            mcp,
             host,
             audio_manager,
             render,
@@ -215,6 +223,8 @@ impl eframe::App for App {
         // Before the instrument, which connects its output again.
         self.midi_inputs.tick();
         self.instrument.tick(ctx, &mut self.host);
+        self.mcp.answer(&mut self.instrument, &mut self.host);
+        self.instrument.finish_tick(ctx, &self.host);
 
         if self.last_autosave.elapsed() >= AUTOSAVE_INTERVAL {
             self.persist();
@@ -265,6 +275,7 @@ impl eframe::App for App {
                 ui,
                 &mut self.instrument,
                 &mut self.midi_inputs,
+                &mut self.mcp,
                 &mut self.host,
             ),
         });

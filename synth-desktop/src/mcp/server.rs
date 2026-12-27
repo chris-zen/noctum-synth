@@ -1,8 +1,8 @@
-//! MCP Streamable HTTP server and its tools.
+//! The tools, resources and prompts that clients see.
 //!
-//! The server runs a small tokio runtime on its own thread. Tools that read or
-//! change the live synth go through [`McpBridge`] to the UI thread; describing
-//! the parameter catalogue and offline renders need no UI round trip.
+//! Each tool turns its arguments into an operation for the instrument and passes on
+//! what it answers. The doc comments of the arguments are what clients read about
+//! them.
 
 use std::{path::PathBuf, time::Duration};
 
@@ -34,19 +34,15 @@ use synth_desktop_core::mcp::{
 };
 
 use crate::mcp::{
-    AppOp, McpBridge,
-    describe::{SOUND_DESIGN_GUIDE, describe},
+    AppOp, Guide, McpBridge, Snapshot,
     matching::Matching,
-    params::catalogue,
-    render::{RenderSnapshot, render_async},
     schema::{NoteSchema, ParamValueSchema, SlotSchema},
-    semantics::SEMANTICS_GUIDE,
 };
 
 /// Git revision this app was built from (with `-dirty` for uncommitted changes).
-pub const BUILD_REVISION: &str = env!("NOCTUM_REVISION");
+const BUILD_REVISION: &str = env!("NOCTUM_REVISION");
 /// Changes when a tool is removed or an argument changes meaning.
-pub const INTERFACE_VERSION: u32 = 1;
+const INTERFACE_VERSION: u32 = 1;
 /// Longest note `play_note` holds.
 const MAX_NOTE_MS: u64 = 10_000;
 /// Default `play_note` length.
@@ -82,9 +78,10 @@ selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design
 /// The MCP tool surface.
 #[derive(Clone)]
 pub struct NoctumTools {
-    pub(crate) bridge: McpBridge,
-    pub(crate) max_render_seconds: f32,
-    pub(crate) matching: Matching,
+    pub(super) bridge: McpBridge,
+    guide: Guide,
+    pub(super) max_render_seconds: f32,
+    pub(super) matching: Matching,
     /// Where WAV files of renders go.
     captures: PathBuf,
     tool_router: ToolRouter<Self>,
@@ -105,12 +102,14 @@ impl NoctumTools {
     /// `captures` is the folder for WAV files of renders.
     pub fn new(
         bridge: McpBridge,
+        guide: Guide,
         max_render_seconds: f32,
         matching: Matching,
         captures: PathBuf,
     ) -> Self {
         Self {
             bridge,
+            guide,
             max_render_seconds,
             matching,
             captures,
@@ -128,7 +127,7 @@ impl NoctumTools {
         self.json(AppOp::Instrument(op)).await
     }
 
-    pub(crate) async fn json(&self, op: AppOp) -> Result<Value, String> {
+    pub(super) async fn json(&self, op: AppOp) -> Result<Value, String> {
         match self.bridge.call(op).await? {
             McpReply::Json(value) => Ok(value),
             McpReply::Snapshot(_) => Err("Unexpected snapshot reply".into()),
@@ -136,7 +135,7 @@ impl NoctumTools {
     }
 
     /// Fetches a sound and the engine settings for an offline render.
-    pub(crate) async fn snapshot(&self, source: PatchSource) -> Result<RenderSnapshot, String> {
+    pub(super) async fn snapshot(&self, source: PatchSource) -> Result<Snapshot, String> {
         let op = AppOp::Instrument(McpOp::Snapshot { source });
         match self.bridge.call(op).await? {
             McpReply::Snapshot(snapshot) => Ok(*snapshot),
@@ -498,9 +497,9 @@ impl NoctumTools {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(error_result(error)),
         };
-        let name = snapshot.name.clone();
+        let name = snapshot.name().to_owned();
         let file_name = snapshot.file_name();
-        let rendered = match render_async(snapshot, request.clone()).await {
+        let rendered = match snapshot.render(request.clone()).await {
             Ok(rendered) => rendered,
             Err(error) => return Ok(error_result(error)),
         };
@@ -555,7 +554,7 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<DescribeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(describe(args.groups.as_deref())))
+        Ok(reply(self.guide.describe(args.groups.as_deref())))
     }
 
     #[tool(
@@ -1018,9 +1017,9 @@ impl ServerHandler for NoctumTools {
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
         let (text, mime) = match request.uri.as_str() {
-            SEMANTICS_URI => (SEMANTICS_GUIDE.to_owned(), "text/markdown"),
-            GUIDE_URI => (SOUND_DESIGN_GUIDE.to_owned(), "text/markdown"),
-            PARAMETERS_URI => (pretty(&catalogue(None)), "application/json"),
+            SEMANTICS_URI => (self.guide.semantics().to_owned(), "text/markdown"),
+            GUIDE_URI => (self.guide.sound_design().to_owned(), "text/markdown"),
+            PARAMETERS_URI => (pretty(&self.guide.parameters()), "application/json"),
             CURRENT_PATCH_URI => {
                 let patch = self
                     .ask(McpOp::GetPatch {
@@ -1253,7 +1252,7 @@ fn reply(result: Result<Value, String>) -> CallToolResult {
     }
 }
 
-pub(crate) fn json_result(value: &Value) -> CallToolResult {
+pub(super) fn json_result(value: &Value) -> CallToolResult {
     if value.is_object() {
         // Clients that read structuredContent get the object; the others get the same as text.
         CallToolResult::structured(value.clone())
@@ -1262,7 +1261,7 @@ pub(crate) fn json_result(value: &Value) -> CallToolResult {
     }
 }
 
-pub(crate) fn error_result(message: impl Into<String>) -> CallToolResult {
+pub(super) fn error_result(message: impl Into<String>) -> CallToolResult {
     CallToolResult::error(vec![ContentBlock::text(message.into())])
 }
 

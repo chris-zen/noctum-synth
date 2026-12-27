@@ -4302,13 +4302,18 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "parking_lot",
+ "rmcp",
  "rtrb",
+ "schemars",
+ "serde",
  "serde_json",
+ "synth-analysis",
  "synth-core",
  "synth-desktop-core",
  "synth-desktop-prophet-rev2",
  "synth-prophet",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -4350,12 +4355,9 @@ version = "0.1.0"
 dependencies = [
  "eframe",
  "egui",
- "hound",
  "parking_lot",
- "rmcp",
  "rtrb",
  "rustfft",
- "schemars",
  "serde",
  "serde_json",
  "synth-analysis",
@@ -4364,7 +4366,6 @@ dependencies = [
  "synth-parallel",
  "synth-prophet",
  "tempfile",
- "tokio",
  "wmidi",
 ]
 

@@ -1,7 +1,7 @@
 //! The Prophet Rev2 in the desktop app.
 //!
 //! [`Rev2`] is the instrument: its live patch with library and history, its
-//! panels, its MIDI output, its MCP tools and its settings. The app shows it in a
+//! panels, its MIDI output, its answers to MCP clients and its settings. The app shows it in a
 //! window and calls it on the UI thread. [`Renderer`] is its engine from
 //! `synth-prophet` on the audio thread, and [`SynthEngineBridge`] the queues
 //! between the two. All of it is built on the generic host in
@@ -19,7 +19,7 @@ mod config;
 mod engine;
 mod instrument;
 mod library_migration;
-mod mcp;
+pub mod mcp;
 mod midi;
 mod patch_format;
 mod patch_player;

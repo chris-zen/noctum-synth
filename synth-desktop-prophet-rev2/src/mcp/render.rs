@@ -4,6 +4,8 @@
 //! plays timed notes (and optionally the sequencers), and returns the stereo
 //! output. It never touches the live audio engine or the audio device.
 
+use serde_json::{Map, Value, json};
+
 use synth_core::{
     MeasuredBankId, VOICE_PACKS,
     dsp::{BandlimitingMethod, FilterOversampling, FilterType},
@@ -19,14 +21,16 @@ use synth_desktop_core::mcp::{
     render::{RenderNote, RenderRequest},
 };
 
-use crate::{patch_store::patch_filename, render_threads::RenderThreads};
+use crate::{
+    mcp::params::{layer_params, modulation_routes},
+    patch_store::patch_filename,
+    render_threads::RenderThreads,
+};
 
 /// Frames per engine call, like a small audio callback.
 const BLOCK_FRAMES: usize = 48;
 /// Effects delay memory per layer, in seconds of stereo audio.
 const EFFECT_SECONDS_PER_LAYER: usize = 6;
-/// The engine needs a deep stack; tokio workers do not have one.
-const RENDER_STACK_BYTES: usize = 32 * 1024 * 1024;
 
 type RenderEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
 
@@ -51,28 +55,45 @@ impl RenderSnapshot {
     pub fn file_name(&self) -> String {
         patch_filename(&self.name)
     }
+
+    /// Plays `request` with this sound and these settings. The engine needs a deep
+    /// stack, about 32 MB of it.
+    pub fn render(&self, request: &RenderRequest) -> Result<Rendered, String> {
+        render(self, request)
+    }
+
+    /// Choices of the engine that are no parameters, for the report of an attempt.
+    pub fn engine_choices(&self) -> Map<String, Value> {
+        let model = self.filter_type.name();
+        Map::from_iter([("filter_model".to_owned(), model.into())])
+    }
+
+    /// The parameters that `after` has different, with both values.
+    pub fn changes_to(&self, after: &Self) -> Vec<Value> {
+        let mut changed = Vec::new();
+        for (id, name) in [(LayerId::A, "A"), (LayerId::B, "B")] {
+            let old_layer = self.patch.layer(id);
+            let new_layer = after.patch.layer(id);
+            let new = layer_params(new_layer, None);
+            for (key, old) in layer_params(old_layer, None) {
+                if new.get(&key) != Some(&old) {
+                    changed.push(json!({
+                        "layer": name, "param": key, "from": old, "to": new.get(&key),
+                    }));
+                }
+            }
+            let routes = (modulation_routes(old_layer), modulation_routes(new_layer));
+            if routes.0 != routes.1 {
+                changed.push(json!({
+                    "layer": name, "param": "modulation", "from": routes.0, "to": routes.1,
+                }));
+            }
+        }
+        changed
+    }
 }
 
-/// Renders on a thread with a large stack and waits for the result.
-pub async fn render_async(
-    snapshot: RenderSnapshot,
-    request: RenderRequest,
-) -> Result<Rendered, String> {
-    let (sender, receiver) = tokio::sync::oneshot::channel();
-    std::thread::Builder::new()
-        .name("mcp-render".into())
-        .stack_size(RENDER_STACK_BYTES)
-        .spawn(move || {
-            let _ = sender.send(render(&snapshot, &request));
-        })
-        .map_err(|error| format!("Could not start the render thread: {error}"))?;
-    receiver
-        .await
-        .map_err(|_| "The render thread stopped unexpectedly".to_owned())?
-}
-
-/// Renders `request` with the sound and engine settings in `snapshot`.
-pub fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rendered, String> {
+fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rendered, String> {
     let sample_rate = snapshot.sample_rate;
     let rate = sample_rate as f32;
     let effects = vec![0.0; 2 * 2 * EFFECT_SECONDS_PER_LAYER * sample_rate as usize];
