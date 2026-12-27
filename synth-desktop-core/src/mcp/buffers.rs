@@ -9,45 +9,48 @@ use std::{
     time::{Duration, Instant},
 };
 
-use synth_core::dsp::FilterType;
-use synth_prophet::rev2::{LayerId, Program};
-
 /// Buffers open at once; opening another drops the one unused the longest.
 pub const MAX_BUFFERS: usize = 8;
 /// A buffer nobody used for this long is gone.
 pub const IDLE_LIMIT: Duration = Duration::from_secs(30 * 60);
 
+/// A working copy: `S` is the patch with whatever else of the instrument goes with it.
 #[derive(Clone)]
-pub struct Buffer {
-    pub patch: Program,
-    pub edit_layer: LayerId,
-    pub filter_type: FilterType,
+pub struct Buffer<S> {
+    pub sound: S,
     /// What it was made from, for replies and renders.
     pub name: String,
     used: Instant,
 }
 
-impl Buffer {
-    pub fn new(patch: Program, edit_layer: LayerId, filter_type: FilterType, name: String) -> Self {
+impl<S> Buffer<S> {
+    pub fn new(sound: S, name: String) -> Self {
         Self {
-            patch,
-            edit_layer,
-            filter_type,
+            sound,
             name,
             used: Instant::now(),
         }
     }
 }
 
-#[derive(Default)]
-pub struct Buffers {
-    map: BTreeMap<String, Buffer>,
+/// The buffers of one instrument.
+pub struct Buffers<S> {
+    map: BTreeMap<String, Buffer<S>>,
     counter: u32,
 }
 
-impl Buffers {
+impl<S> Default for Buffers<S> {
+    fn default() -> Self {
+        Self {
+            map: BTreeMap::new(),
+            counter: 0,
+        }
+    }
+}
+
+impl<S: Clone> Buffers<S> {
     /// Opens a buffer and returns its id (`buf1`, `buf2`, ...).
-    pub fn create(&mut self, buffer: Buffer) -> String {
+    pub fn create(&mut self, buffer: Buffer<S>) -> String {
         self.forget_idle(Instant::now());
         while self.map.len() >= MAX_BUFFERS {
             let oldest = self
@@ -67,11 +70,11 @@ impl Buffers {
     }
 
     /// Takes a buffer out to work on it; give it back with [`Self::put`].
-    pub fn take(&mut self, id: &str) -> Result<Buffer, String> {
+    pub fn take(&mut self, id: &str) -> Result<Buffer<S>, String> {
         self.take_at(id, Instant::now())
     }
 
-    fn take_at(&mut self, id: &str, now: Instant) -> Result<Buffer, String> {
+    fn take_at(&mut self, id: &str, now: Instant) -> Result<Buffer<S>, String> {
         self.forget_idle(now);
         self.map.remove(id).ok_or_else(|| {
             format!(
@@ -82,13 +85,13 @@ impl Buffers {
         })
     }
 
-    pub fn put(&mut self, id: &str, mut buffer: Buffer) {
+    pub fn put(&mut self, id: &str, mut buffer: Buffer<S>) {
         buffer.used = Instant::now();
         self.map.insert(id.to_owned(), buffer);
     }
 
     /// A copy of a buffer, for renders, if it exists.
-    pub fn peek(&self, id: &str) -> Option<Buffer> {
+    pub fn peek(&self, id: &str) -> Option<Buffer<S>> {
         self.map
             .get(id)
             .filter(|buffer| buffer.used.elapsed() < IDLE_LIMIT)
@@ -105,19 +108,7 @@ impl Buffers {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use synth_core::dsp::FilterType;
-    use synth_prophet::rev2::{LayerId, Program};
-
     use crate::mcp::buffers::{Buffer, Buffers, IDLE_LIMIT, MAX_BUFFERS};
-
-    fn buffer() -> Buffer {
-        Buffer::new(
-            Program::default(),
-            LayerId::A,
-            FilterType::default(),
-            "x".into(),
-        )
-    }
 
     #[test]
     fn ids_are_not_reused_and_the_least_recently_used_buffer_goes_first() {
@@ -142,5 +133,9 @@ mod tests {
         let later = Instant::now() + IDLE_LIMIT + Duration::from_secs(1);
         let error = buffers.take_at(&id, later).err().unwrap();
         assert!(error.contains("new_buffer"), "{error}");
+    }
+
+    fn buffer() -> Buffer<()> {
+        Buffer::new((), "x".into())
     }
 }

@@ -25,7 +25,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`theme`](src/theme.rs) | Colours by role, for panels and plots |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings` with its `MidiSettings`, and the settings file reader |
 | [`settings`](src/settings) | The panels of the Settings page for MIDI, audio, the MCP server and the theme, and the panel and list an instrument draws its own with |
-| [`mcp`](src/mcp) | MCP server settings and the Streamable HTTP transport; `manager`, which starts and stops the server and holds the queue to the UI thread; `op`, what the tools ask of an instrument (`McpOp`, `McpReply`); note names, references with their attempts, and the analysis types the tools return |
+| [`mcp`](src/mcp) | MCP server settings and the Streamable HTTP transport; `manager`, which starts and stops the server and holds the queue to the UI thread; `op`, what the tools ask of an instrument (`McpOp`, `McpReply`); `library`, `buffers`, `params` and `hints`, the parts of an answer that are alike for every instrument; note names, references with their attempts, and the analysis types the tools return |
 | [`note_name`](src/note_name.rs) | Note number to name |
 | [`layout_record`](src/layout_record.rs), [`allocations`](src/allocations.rs) | For tests, with the feature `test-support`: pages drawn without a window and compared with a record, and a count of allocations. `AudioManager::offline` runs an app without a sound card, and `midi::offline` with MIDI devices that the test plays |
 

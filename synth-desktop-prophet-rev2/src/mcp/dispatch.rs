@@ -4,8 +4,6 @@
 //! editor, the audio engine, the MIDI-out echo, and the "modified" marker stay in
 //! step whether a change came from the mouse or from an AI client.
 
-use std::collections::BTreeSet;
-
 use serde_json::{Map, Value, json};
 
 use synth_core::{
@@ -18,11 +16,10 @@ use synth_prophet::rev2::{
 };
 
 use synth_desktop_core::{
-    library::{
-        ItemKind, LibraryPath, ResolveError, Snapshot,
-        ui::{Change, Item},
-    },
+    library::LibraryPath,
     mcp::{
+        buffers::{Buffer, Buffers},
+        library::LibraryTools,
         notes::note_name,
         op::{BufferFrom, McpReply, PatchSource, TransportCommand},
     },
@@ -32,13 +29,12 @@ use crate::{
     engine::SynthEngineControl,
     mcp::{
         answer::Reply,
-        buffers::{Buffer, Buffers},
         op::{LayerChoice, LayerSetup, Rev2Op},
         params::{display_value, layer_params, modulation_routes, route_name},
         render::RenderSnapshot,
         sequence::{SequenceEdit, sequence_json},
     },
-    patch_store::PatchManager,
+    patch_format::Rev2Patches,
     render_threads::RenderThreads,
     ui::params::ParamsState,
 };
@@ -46,8 +42,6 @@ use crate::{
 /// Edits of at least this many parameters reload the whole program at once
 /// instead of queueing one engine message each.
 const BULK_EDIT_THRESHOLD: usize = 24;
-/// Most patch names one `list_patches` reply carries.
-const PATCH_LIST_LIMIT: usize = 200;
 /// Sample rate offline renders use when the audio device has not reported one.
 const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 
@@ -55,7 +49,7 @@ const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 pub struct McpContext<'a> {
     pub patch: &'a mut Program,
     pub edit_layer: &'a mut LayerId,
-    pub patch_mgr: &'a mut PatchManager,
+    pub library: LibraryTools<'a, Rev2Patches>,
     pub engine: &'a SynthEngineControl,
     pub params_state: &'a mut ParamsState,
     pub filter_type: &'a mut FilterType,
@@ -67,15 +61,18 @@ pub struct McpContext<'a> {
     pub sample_rate: u32,
     /// Threads offline renders use.
     pub render_threads: RenderThreads,
-    pub allow_overwrite: bool,
-    /// Patch files written over MCP this session; they may be saved again freely.
-    pub created_patches: &'a mut BTreeSet<String>,
     /// Working copies the AI edits without the live synth hearing them.
-    pub buffers: &'a mut Buffers,
-    /// What was moved or trashed, for the app to follow.
-    pub changes: &'a mut Vec<Change>,
+    pub buffers: &'a mut Buffers<BufferedProgram>,
     /// False while a buffer is edited: nothing is sent to the audio engine.
     pub live: bool,
+}
+
+/// What a buffer holds: a program with the settings that go with it.
+#[derive(Clone)]
+pub struct BufferedProgram {
+    patch: Program,
+    edit_layer: LayerId,
+    filter_type: FilterType,
 }
 
 impl McpContext<'_> {
@@ -96,7 +93,9 @@ pub fn handle(ctx: &mut McpContext<'_>, op: Rev2Op) -> Result<Reply, String> {
             filter,
             folder,
             recursive,
-        } => list_patches(ctx, filter.as_deref(), folder.as_deref(), recursive)?,
+        } => ctx
+            .library
+            .list(filter.as_deref(), folder.as_deref(), recursive)?,
         Rev2Op::LoadPatch { name } => load_patch(ctx, &name)?,
         Rev2Op::ApplyPatch {
             patch,
@@ -109,9 +108,9 @@ pub fn handle(ctx: &mut McpContext<'_>, op: Rev2Op) -> Result<Reply, String> {
             tone_only,
         } => new_patch(ctx, &name, from_current, tone_only)?,
         Rev2Op::SavePatch { name, overwrite } => save_patch(ctx, name.as_deref(), overwrite)?,
-        Rev2Op::CreateFolder { path } => create_folder(ctx, &path)?,
-        Rev2Op::MovePatch { from, to } => move_patch(ctx, &from, &to)?,
-        Rev2Op::DeletePatch { name } => delete_patch(ctx, &name)?,
+        Rev2Op::CreateFolder { path } => ctx.library.create_folder(&path)?,
+        Rev2Op::MovePatch { from, to } => ctx.library.move_item(&from, &to)?,
+        Rev2Op::DeletePatch { name } => ctx.library.delete(&name)?,
         Rev2Op::SetModulation {
             layer,
             route,
@@ -262,59 +261,13 @@ fn init_patch(ctx: &mut McpContext<'_>, layer: Option<LayerChoice>) -> Value {
     patch_summary(ctx)
 }
 
-fn list_patches(
-    ctx: &mut McpContext<'_>,
-    filter: Option<&str>,
-    folder: Option<&str>,
-    recursive: bool,
-) -> Result<Value, String> {
-    ctx.patch_mgr.refresh();
-    let needle = filter.map(str::to_ascii_lowercase).unwrap_or_default();
-    let snapshot = ctx.patch_mgr.snapshot();
-    let folder = match folder {
-        Some(name) => find_folder(&snapshot, name)?,
-        None => LibraryPath::root(),
-    };
-    let listed = |parent: LibraryPath| {
-        if recursive {
-            parent.is_within(&folder)
-        } else {
-            parent == folder
-        }
-    };
-    let matching: Vec<&LibraryPath> = snapshot
-        .patches()
-        .iter()
-        .filter(|path| listed(path.parent()))
-        .filter(|path| path.as_str().to_ascii_lowercase().contains(&needle))
-        .collect();
-    let folders: Vec<Value> = snapshot
-        .folders()
-        .iter()
-        .filter(|path| !path.is_root() && listed(path.parent()))
-        .map(|path| json!({ "path": path, "patches": snapshot.patch_count(path) }))
-        .collect();
-    let user = matching.iter().filter(|path| !path.is_factory()).count();
-    Ok(json!({
-        "folders": folders,
-        "total": matching.len(),
-        "user_patches": user,
-        "factory_patches": matching.len() - user,
-        "truncated": matching.len() > PATCH_LIST_LIMIT,
-        "names": matching.into_iter().take(PATCH_LIST_LIMIT).collect::<Vec<_>>(),
-        "loaded": ctx.patch_mgr.loaded_name(),
-    }))
-}
-
 fn load_patch(ctx: &mut McpContext<'_>, name: &str) -> Result<Value, String> {
-    ctx.patch_mgr.refresh();
-    let file_name = resolve_patch_name(ctx.patch_mgr, name)?;
-    let loaded = ctx.patch_mgr.load_patch(&file_name)?;
+    let (file_name, loaded) = ctx.library.read(name)?;
     *ctx.patch = loaded;
     *ctx.edit_layer = LayerId::A;
     ctx.engine
         .load_program_respecting_mute(ctx.patch, ctx.muted);
-    ctx.patch_mgr.set_loaded_patch(&file_name, ctx.patch);
+    ctx.library.store.set_loaded_patch(&file_name, ctx.patch);
     Ok(patch_summary(ctx))
 }
 
@@ -340,7 +293,7 @@ fn new_patch(
     from_current: bool,
     tone_only: bool,
 ) -> Result<Value, String> {
-    let target = save_target(ctx, name, false)?;
+    let path = ctx.library.save_target(name, false)?;
     if !from_current {
         *ctx.patch = Program::default();
         *ctx.edit_layer = LayerId::A;
@@ -351,7 +304,7 @@ fn new_patch(
         ctx.engine
             .reload_program_preserving_edit(ctx.patch, *ctx.edit_layer, ctx.muted);
     }
-    write_named_patch(ctx, &target)?;
+    save_named(ctx, name, &path)?;
     Ok(patch_summary(ctx))
 }
 
@@ -362,262 +315,20 @@ fn save_patch(
 ) -> Result<Value, String> {
     let name = match name {
         Some(name) => name.to_owned(),
-        None => ctx.patch_mgr.loaded_name().to_owned(),
+        None => ctx.library.store.loaded_name().to_owned(),
     };
     if name.trim().is_empty() {
         return Err("The current patch has no name yet; pass a name to save it".into());
     }
-    let target = save_target(ctx, &name, overwrite)?;
-    write_named_patch(ctx, &target)?;
+    let path = ctx.library.save_target(&name, overwrite)?;
+    save_named(ctx, &name, &path)?;
     Ok(patch_summary(ctx))
 }
 
-/// Where a save goes and what the program's layer A is called.
-struct SaveTarget {
-    path: LibraryPath,
-    display_name: PatchName,
-}
-
-fn save_target(
-    ctx: &mut McpContext<'_>,
-    name: &str,
-    overwrite: bool,
-) -> Result<SaveTarget, String> {
-    let trimmed = name.trim();
-    if trimmed.is_empty() {
-        return Err("Patch name must not be empty".into());
-    }
-    ctx.patch_mgr.refresh();
-    let path = named_path(ctx.patch_mgr, trimmed)?;
-    if path.is_factory() {
-        return Err(format!(
-            "\"{path}\" is factory content, which is read-only; choose a name such as U01-Name"
-        ));
-    }
-    let existing = ctx.patch_mgr.existing(&path).cloned();
-    if let Some(found) = &existing
-        && !ctx.created_patches.contains(found.as_str())
-    {
-        if !overwrite {
-            return Err(format!(
-                "A patch named \"{found}\" already exists; pass overwrite: true to replace it, or pick another name"
-            ));
-        }
-        if !ctx.allow_overwrite {
-            return Err(format!(
-                "Replacing the existing patch \"{found}\" needs \"Allow the AI to overwrite existing patches\" in the app's Settings > MCP server; ask the user, or save under another name"
-            ));
-        }
-    }
-    Ok(SaveTarget {
-        display_name: display_name(trimmed.rsplit('/').next().unwrap_or(trimmed)),
-        path: existing.unwrap_or(path),
-    })
-}
-
-/// The library path `name` means for a save: `Folder/Name`, or a bare name,
-/// which is the loaded patch when it is that one's and else sits at the top.
-/// Names that cannot be file names are refused.
-fn named_path(patch_mgr: &PatchManager, name: &str) -> Result<LibraryPath, String> {
-    if let Some(loaded) = patch_mgr.loaded_path()
-        && loaded.name() == name
-    {
-        // A factory one is returned as it is, to be refused.
-        return Ok(loaded);
-    }
-    let as_given = LibraryPath::parse(name).ok();
-    if let Some(found) = as_given.and_then(|path| patch_mgr.existing(&path).cloned()) {
-        return Ok(found);
-    }
-    new_path(&patch_mgr.snapshot(), name)
-}
-
-/// The path for something new, in the folder [`folder_path`] gives.
-fn new_path(snapshot: &Snapshot, name: &str) -> Result<LibraryPath, String> {
-    let (folder, leaf) = name.rsplit_once('/').unwrap_or(("", name));
-    folder_path(snapshot, folder)?
-        .join(leaf.trim().trim_end_matches(".json"))
-        .map_err(|error| error.to_string())
-}
-
-/// The folder `name` means, taking those that exist as they are spelled.
-fn folder_path(snapshot: &Snapshot, name: &str) -> Result<LibraryPath, String> {
-    name.split('/')
-        .map(str::trim)
-        .filter(|segment| !segment.is_empty())
-        .try_fold(LibraryPath::root(), |folder, segment| {
-            let existing = snapshot
-                .folders()
-                .iter()
-                .find(|path| path.parent() == folder && path.name().eq_ignore_ascii_case(segment));
-            match existing {
-                Some(path) => Ok(path.clone()),
-                None => folder.join(segment),
-            }
-        })
-        .map_err(|error| error.to_string())
-}
-
-/// Finds a folder by its path, ignoring case; "" is the top one.
-fn find_folder(snapshot: &Snapshot, name: &str) -> Result<LibraryPath, String> {
-    let wanted = name.trim().trim_matches('/');
-    if wanted.is_empty() {
-        return Ok(LibraryPath::root());
-    }
-    let folders = snapshot.folders();
-    folders
-        .iter()
-        .find(|path| path.as_str() == wanted)
-        .or_else(|| {
-            folders
-                .iter()
-                .find(|path| path.as_str().eq_ignore_ascii_case(wanted))
-        })
-        .cloned()
-        .ok_or_else(|| format!("No folder {wanted:?}; list_patches gives the folders"))
-}
-
-fn create_folder(ctx: &mut McpContext<'_>, path: &str) -> Result<Value, String> {
-    ctx.patch_mgr.refresh();
-    let trimmed = path.trim().trim_matches('/');
-    if trimmed.is_empty() {
-        return Err("Folder path must not be empty".into());
-    }
-    let path = new_path(&ctx.patch_mgr.snapshot(), trimmed)?;
-    let created = ctx
-        .patch_mgr
-        .create_folder(&path)
-        .map_err(|error| error.to_string())?;
-    Ok(json!({ "folder": created }))
-}
-
-fn move_patch(ctx: &mut McpContext<'_>, from: &str, to: &str) -> Result<Value, String> {
-    ctx.patch_mgr.refresh();
-    let snapshot = ctx.patch_mgr.snapshot();
-    let item = find_item(ctx.patch_mgr, from)?;
-    if item.path.is_factory() {
-        return Err(format!(
-            "\"{}\" is factory content, which is read-only",
-            item.path
-        ));
-    }
-    if !ctx.allow_overwrite && !made_by_ai(ctx.patch_mgr, &snapshot, &item) {
-        return Err(format!(
-            "Moving or renaming \"{}\", which holds what an AI did not create, needs \"Allow the AI to overwrite existing patches\" in the app's Settings > MCP server; ask the user",
-            item.path
-        ));
-    }
-    let to = to.trim();
-    let destination = match to.strip_suffix('/') {
-        Some(folder) => folder_path(&snapshot, folder)?
-            .join(item.path.name())
-            .map_err(|error| error.to_string())?,
-        None => new_path(&snapshot, to)?,
-    };
-    let destination = ctx
-        .patch_mgr
-        .library
-        .move_item(item.kind, &item.path, &destination)
-        .map_err(|error| error.to_string())?;
-    let reply = json!({ "moved": item.path, "to": destination });
-    follow(
-        ctx,
-        Change::Moved {
-            item,
-            to: destination,
-        },
-    );
-    Ok(reply)
-}
-
-fn delete_patch(ctx: &mut McpContext<'_>, name: &str) -> Result<Value, String> {
-    ctx.patch_mgr.refresh();
-    let name = resolve_patch_name(ctx.patch_mgr, name)?;
-    let path = LibraryPath::parse(&name).map_err(|error| error.to_string())?;
-    if !ctx.patch_mgr.library.is_ai_made(&path) {
-        return Err(format!(
-            "\"{path}\" was not created by an AI, so only the user can delete it, in the app's patch browser"
-        ));
-    }
-    ctx.patch_mgr
-        .library
-        .trash(ItemKind::Patch, &path)
-        .map_err(|error| error.to_string())?;
-    let reply = json!({
-        "deleted": path,
-        "note": "It is in the trash, from which the user can restore it in the app.",
-    });
-    follow(ctx, Change::Trashed(Item::patch(path)));
-    Ok(reply)
-}
-
-/// The patch at `name`, else the folder there, else the only patch of that name.
-/// A trailing '/' means the folder.
-fn find_item(patch_mgr: &PatchManager, name: &str) -> Result<Item, String> {
-    let trimmed = name.trim();
-    let folder_only = trimmed.ends_with('/');
-    let patch = patch_mgr.resolve(trimmed).ok();
-    if !folder_only
-        && let Some(path) = &patch
-        && path.as_str().eq_ignore_ascii_case(trimmed)
-    {
-        return Ok(Item::patch(path.clone()));
-    }
-    let folder = find_folder(&patch_mgr.snapshot(), trimmed);
-    match folder {
-        Ok(folder) if !folder.is_root() => Ok(Item::folder(folder)),
-        _ if folder_only => Err(format!("No folder {trimmed:?}")),
-        _ => {
-            let name = resolve_patch_name(patch_mgr, trimmed)?;
-            LibraryPath::parse(&name)
-                .map(Item::patch)
-                .map_err(|error| error.to_string())
-        }
-    }
-}
-
-/// Whether `item` is an AI's to move: a patch it created, or a folder holding
-/// no other patches.
-fn made_by_ai(patch_mgr: &PatchManager, snapshot: &Snapshot, item: &Item) -> bool {
-    match item.kind {
-        ItemKind::Patch => patch_mgr.library.is_ai_made(&item.path),
-        ItemKind::Folder => snapshot
-            .patches()
-            .iter()
-            .filter(|path| path.parent().is_within(&item.path))
-            .all(|path| patch_mgr.library.is_ai_made(path)),
-    }
-}
-
-/// Takes in a moved or trashed item.
-fn follow(ctx: &mut McpContext<'_>, change: Change) {
-    ctx.patch_mgr.follow(&change);
-    *ctx.created_patches = std::mem::take(ctx.created_patches)
-        .into_iter()
-        .filter_map(|name| {
-            let path = LibraryPath::parse(&name).ok()?;
-            change
-                .follow(&Item::patch(path))
-                .map(|path| path.to_string())
-        })
-        .collect();
-    ctx.patch_mgr.refresh();
-    ctx.changes.push(change);
-}
-
-fn write_named_patch(ctx: &mut McpContext<'_>, target: &SaveTarget) -> Result<(), String> {
-    let existed = ctx.patch_mgr.existing(&target.path).is_some();
-    ctx.patch.layer_a.name = target.display_name.clone();
-    let written = ctx
-        .patch_mgr
-        .save(&target.path, ctx.patch)
-        .map_err(|error| format!("Could not save \"{}\": {error}", target.path))?;
-    ctx.created_patches.insert(written.to_string());
-    if !existed {
-        // Only what the AI made is for the app to delete, not what it replaced.
-        ctx.patch_mgr.mark_ai_created(&written);
-    }
-    Ok(())
+/// Saves the live program at `path` and calls its layer A by `name`.
+fn save_named(ctx: &mut McpContext<'_>, name: &str, path: &LibraryPath) -> Result<(), String> {
+    ctx.patch.layer_a.name = display_name(name);
+    ctx.library.save(path, ctx.patch)
 }
 
 fn set_modulation(
@@ -695,14 +406,15 @@ fn snapshot(ctx: &mut McpContext<'_>, source: PatchSource) -> Result<RenderSnaps
         PatchSource::Current => (ctx.patch.clone(), current_name(ctx)),
         PatchSource::Named(name) if ctx.buffers.peek(name.trim()).is_some() => {
             let buffer = ctx.buffers.peek(name.trim()).expect("checked above");
-            edit_layer = buffer.edit_layer;
-            filter_type = buffer.filter_type;
-            (buffer.patch, format!("{} ({})", buffer.name, name.trim()))
+            edit_layer = buffer.sound.edit_layer;
+            filter_type = buffer.sound.filter_type;
+            (
+                buffer.sound.patch,
+                format!("{} ({})", buffer.name, name.trim()),
+            )
         }
         PatchSource::Named(name) => {
-            ctx.patch_mgr.refresh();
-            let file_name = resolve_patch_name(ctx.patch_mgr, &name)?;
-            let patch = ctx.patch_mgr.load_patch(&file_name)?;
+            let (file_name, patch) = ctx.library.read(&name)?;
             (patch, file_name)
         }
     };
@@ -742,9 +454,7 @@ fn new_buffer(
         BufferFrom::Current => (ctx.patch.clone(), *ctx.edit_layer, current_name(ctx)),
         BufferFrom::Init => (Program::default(), LayerId::A, "init".to_owned()),
         BufferFrom::Named(name) => {
-            ctx.patch_mgr.refresh();
-            let file_name = resolve_patch_name(ctx.patch_mgr, &name)?;
-            let patch = ctx.patch_mgr.load_patch(&file_name)?;
+            let (file_name, patch) = ctx.library.read(&name)?;
             (patch, LayerId::A, file_name)
         }
     };
@@ -752,12 +462,12 @@ fn new_buffer(
         strip_to_tone(&mut patch);
     }
     let mode = layer_mode_label(patch.mode);
-    let id = ctx.buffers.create(Buffer::new(
+    let sound = BufferedProgram {
         patch,
         edit_layer,
-        *ctx.filter_type,
-        name.clone(),
-    ));
+        filter_type: *ctx.filter_type,
+    };
+    let id = ctx.buffers.create(Buffer::new(sound, name.clone()));
     Ok(json!({
         "buffer": id,
         "from": name,
@@ -769,9 +479,9 @@ fn new_buffer(
 
 fn apply_buffer(ctx: &mut McpContext<'_>, id: &str) -> Result<Value, String> {
     let buffer = ctx.buffers.take(id)?;
-    let copy = buffer.clone();
+    let sound = buffer.sound.clone();
     ctx.buffers.put(id, buffer);
-    let mut summary = apply_patch(ctx, copy.patch, copy.edit_layer, copy.filter_type);
+    let mut summary = apply_patch(ctx, sound.patch, sound.edit_layer, sound.filter_type);
     summary["applied_buffer"] = json!(id);
     Ok(summary)
 }
@@ -787,7 +497,7 @@ fn in_buffer(ctx: &mut McpContext<'_>, id: &str, op: Rev2Op) -> Result<Value, St
 fn run_on_buffer(
     ctx: &mut McpContext<'_>,
     id: &str,
-    buffer: &mut Buffer,
+    buffer: &mut Buffer<BufferedProgram>,
     op: Rev2Op,
 ) -> Result<Value, String> {
     if let Rev2Op::SavePatch { name, overwrite } = op {
@@ -809,22 +519,19 @@ fn run_on_buffer(
     let mut master_volume = *ctx.master_volume;
     let mut no_buffers = Buffers::default();
     let mut inner = McpContext {
-        patch: &mut buffer.patch,
-        edit_layer: &mut buffer.edit_layer,
-        patch_mgr: &mut *ctx.patch_mgr,
+        patch: &mut buffer.sound.patch,
+        edit_layer: &mut buffer.sound.edit_layer,
+        library: ctx.library.reborrow(),
         engine: ctx.engine,
         params_state: &mut params_state,
-        filter_type: &mut buffer.filter_type,
+        filter_type: &mut buffer.sound.filter_type,
         master_volume: &mut master_volume,
         muted: ctx.muted,
         filter_oversampling: ctx.filter_oversampling,
         reverb_algorithm: ctx.reverb_algorithm,
         sample_rate: ctx.sample_rate,
         render_threads: ctx.render_threads,
-        allow_overwrite: ctx.allow_overwrite,
-        created_patches: &mut *ctx.created_patches,
         buffers: &mut no_buffers,
-        changes: &mut *ctx.changes,
         live: false,
     };
     let McpReply::Json(mut value) = handle(&mut inner, op)? else {
@@ -843,7 +550,7 @@ fn run_on_buffer(
 fn save_buffer(
     ctx: &mut McpContext<'_>,
     id: &str,
-    buffer: &mut Buffer,
+    buffer: &mut Buffer<BufferedProgram>,
     name: Option<&str>,
     overwrite: bool,
 ) -> Result<Value, String> {
@@ -851,18 +558,9 @@ fn save_buffer(
         .map(str::to_owned)
         .filter(|name| !name.trim().is_empty())
         .ok_or("Give a name to save the buffer under")?;
-    let target = save_target(ctx, &name, overwrite)?;
-    let existed = ctx.patch_mgr.existing(&target.path).is_some();
-    buffer.patch.layer_a.name = target.display_name.clone();
-    let written = ctx
-        .patch_mgr
-        .write_patch(&target.path, &buffer.patch)
-        .map_err(|error| format!("Could not save \"{}\": {error}", target.path))?;
-    ctx.created_patches.insert(written.to_string());
-    if !existed {
-        ctx.patch_mgr.mark_ai_created(&written);
-    }
-    buffer.name = written.to_string();
+    let path = ctx.library.save_target(&name, overwrite)?;
+    buffer.sound.patch.layer_a.name = display_name(&name);
+    buffer.name = ctx.library.write(&path, &buffer.sound.patch)?.to_string();
     Ok(json!({
         "saved": buffer.name,
         "buffer": id,
@@ -875,7 +573,7 @@ fn patch_summary(ctx: &McpContext<'_>) -> Value {
     let patch = &*ctx.patch;
     json!({
         "name": current_name(ctx),
-        "modified": ctx.patch_mgr.is_modified(patch),
+        "modified": ctx.library.store.is_modified(patch),
         "layer_mode": layer_mode_label(patch.mode),
         "split_point": {
             "note": patch.split_point,
@@ -901,7 +599,7 @@ fn tempo_json(layer: &LayerPatch) -> Value {
 }
 
 fn current_name(ctx: &McpContext<'_>) -> String {
-    let loaded = ctx.patch_mgr.loaded_name().trim();
+    let loaded = ctx.library.store.loaded_name().trim();
     if loaded.is_empty() {
         ctx.patch.layer_a.name.as_str().to_owned()
     } else {
@@ -917,36 +615,13 @@ fn audible_layers(mode: LayerMode, edit_layer: LayerId) -> Vec<LayerId> {
     }
 }
 
-/// Finds a stored patch by its path or unambiguous name, ignoring case.
-fn resolve_patch_name(patch_mgr: &PatchManager, name: &str) -> Result<String, String> {
-    let trimmed = name.trim().trim_end_matches(".json");
-    patch_mgr
-        .resolve(trimmed)
-        .map(|path| path.to_string())
-        .map_err(|error| match error {
-            ResolveError::Ambiguous(paths) => format!(
-                "Several patches are named {trimmed:?}; give the path: {}",
-                quoted(&paths)
-            ),
-            ResolveError::NotFound { similar } if similar.is_empty() => {
-                format!("No patch named {trimmed:?}; use list_patches to see what is stored")
-            }
-            ResolveError::NotFound { similar } => format!(
-                "No patch named {trimmed:?}; similar names: {}",
-                quoted(&similar)
-            ),
-        })
-}
-
-fn quoted(paths: &[LibraryPath]) -> String {
-    let names: Vec<&str> = paths.iter().map(LibraryPath::as_str).collect();
-    format!("{names:?}")
-}
-
-/// Rev2 program name: at most 20 printable ASCII characters.
+/// Rev2 program name for a patch saved as `name`: the last part of its path, at
+/// most 20 printable ASCII characters.
 fn display_name(name: &str) -> PatchName {
     let mut display = PatchName::new();
-    for character in name.chars().filter(|c| (' '..='~').contains(c)) {
+    let trimmed = name.trim();
+    let leaf = trimmed.rsplit('/').next().unwrap_or(trimmed);
+    for character in leaf.chars().filter(|c| (' '..='~').contains(c)) {
         if display.push(character).is_err() {
             break;
         }
@@ -987,7 +662,11 @@ mod tests {
     use synth_core::dsp::{FilterOversampling, FilterType};
     use synth_desktop_core::{
         library::{LibraryPath, ui::Change},
-        mcp::op::{BufferFrom, McpReply, NoteInput, PatchSource, PolyStepInput},
+        mcp::{
+            buffers::Buffers,
+            library::LibraryTools,
+            op::{BufferFrom, McpReply, NoteInput, PatchSource, PolyStepInput},
+        },
     };
     use synth_prophet::rev2::{
         ArpParam, FilterParam, LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId,
@@ -998,8 +677,7 @@ mod tests {
         engine::{AudioCommand, SynthEngineAudio, create_synth_engine_bridge},
         mcp::{
             answer::Reply,
-            buffers::Buffers,
-            dispatch::{McpContext, display_name, handle},
+            dispatch::{BufferedProgram, McpContext, display_name, handle},
             op::{LayerChoice, LayerSetup, Rev2Op},
             sequence::{SequenceEdit, build_poly},
         },
@@ -1547,7 +1225,7 @@ mod tests {
         master_volume: f32,
         allow_overwrite: bool,
         created: BTreeSet<String>,
-        buffers: Buffers,
+        buffers: Buffers<BufferedProgram>,
         changes: Vec<Change>,
         /// The library of a fixture given no folder.
         _library_dir: Option<tempfile::TempDir>,
@@ -1584,7 +1262,12 @@ mod tests {
             McpContext {
                 patch: &mut self.patch,
                 edit_layer: &mut self.edit_layer,
-                patch_mgr: &mut self.patch_mgr,
+                library: LibraryTools {
+                    store: &mut self.patch_mgr,
+                    created: &mut self.created,
+                    changes: &mut self.changes,
+                    allow_overwrite: self.allow_overwrite,
+                },
                 engine: &self.control,
                 params_state: &mut self.params_state,
                 filter_type: &mut self.filter_type,
@@ -1594,10 +1277,7 @@ mod tests {
                 reverb_algorithm: Default::default(),
                 sample_rate: 0,
                 render_threads: RenderThreads::AUTO,
-                allow_overwrite: self.allow_overwrite,
-                created_patches: &mut self.created,
                 buffers: &mut self.buffers,
-                changes: &mut self.changes,
                 live: true,
             }
         }

@@ -8,7 +8,6 @@
 //! renders on an engine of its own and never touches the live one.
 
 pub(crate) mod answer;
-pub(crate) mod buffers;
 mod describe;
 pub(crate) mod dispatch;
 mod hints;

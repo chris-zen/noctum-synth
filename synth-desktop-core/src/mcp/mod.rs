@@ -7,10 +7,14 @@
 //! instrument is an [`op::McpOp`].
 
 pub mod analysis;
+pub mod buffers;
 pub mod captures;
+pub mod hints;
+pub mod library;
 pub mod manager;
 pub mod notes;
 pub mod op;
+pub mod params;
 pub mod profile;
 pub mod references;
 pub mod render;

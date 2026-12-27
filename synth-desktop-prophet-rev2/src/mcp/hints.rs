@@ -1,28 +1,10 @@
 //! Which controls of this instrument move a difference the right way.
-//!
-//! Advice looks at the patch that was compared, so that it does not suggest
-//! turning up what is already at its end stop.
-
-use synth_prophet::rev2::{LayerId, LayerMode, LayerPatch, ParamId, ParamSpec};
 
 use synth_analysis::compare::observation::{Difference, Quality};
+use synth_desktop_core::mcp::hints::{Hint, phrases};
+use synth_prophet::rev2::{LayerId, LayerMode, LayerPatch, ParamId, ParamSpec};
 
-use crate::mcp::{params::display_value, render::RenderSnapshot};
-
-/// Most suggestions per difference.
-const MAX_HINTS: usize = 4;
-
-/// One thing to try.
-enum Hint {
-    /// Turn a control up.
-    Raise(&'static str),
-    /// Turn a control down.
-    Lower(&'static str),
-    /// Anything else, with the control it is about.
-    Set(&'static str, &'static str),
-    /// A move that is not one control.
-    Do(String),
-}
+use crate::mcp::render::RenderSnapshot;
 
 impl RenderSnapshot {
     /// Suggestions for this patch, which was the candidate.
@@ -37,11 +19,7 @@ fn hints(difference: &Difference, snapshot: &RenderSnapshot) -> Vec<String> {
         LayerMode::Stack | LayerMode::Split => LayerId::A,
     };
     let layer = snapshot.patch.layer(id);
-    suggestions(difference, layer)
-        .into_iter()
-        .filter_map(|hint| phrase(hint, layer))
-        .take(MAX_HINTS)
-        .collect()
+    phrases(suggestions(difference, layer), |key| value_of(layer, key))
 }
 
 fn suggestions(difference: &Difference, layer: &LayerPatch) -> Vec<Hint> {
@@ -179,25 +157,6 @@ fn suggestions(difference: &Difference, layer: &LayerPatch) -> Vec<Hint> {
     }
 }
 
-/// The hint in words with the current value, unless the control cannot move that
-/// way.
-fn phrase(hint: Hint, layer: &LayerPatch) -> Option<String> {
-    let described = |key: &str, verb: &str, room: &dyn Fn(&ParamSpec, f32) -> bool| {
-        let (spec, value) = value_of(layer, key)?;
-        let now = display_value(spec, value);
-        let now = now.as_str().map_or_else(|| now.to_string(), str::to_owned);
-        room(spec, value).then(|| format!("{verb} {key} (now {now})"))
-    };
-    match hint {
-        Hint::Raise(key) => described(key, "raise", &|spec, value| value < spec.max),
-        Hint::Lower(key) => described(key, "lower", &|spec, value| value > spec.min),
-        Hint::Set(key, why) => {
-            described(key, "change", &|_, _| true).map(|text| format!("{text}: {why}"))
-        }
-        Hint::Do(text) => Some(text),
-    }
-}
-
 /// A parameter of `layer` by key, hidden ones excluded.
 fn value_of(layer: &LayerPatch, key: &str) -> Option<(&'static ParamSpec, f32)> {
     let mut found = None;
@@ -213,9 +172,10 @@ fn value_of(layer: &LayerPatch, key: &str) -> Option<(&'static ParamSpec, f32)> 
 #[cfg(test)]
 mod tests {
     use synth_analysis::compare::observation::{Difference, Quality};
+    use synth_desktop_core::mcp::hints::Hint;
     use synth_prophet::rev2::{LayerPatch, ParamId};
 
-    use crate::mcp::hints::{Hint, phrase, suggestions, value_of};
+    use crate::mcp::hints::{suggestions, value_of};
 
     #[test]
     fn every_named_control_exists() {
@@ -245,9 +205,8 @@ mod tests {
         for quality in all {
             for amount in [2.0, -2.0] {
                 for hint in suggestions(&difference(quality, amount), &layer) {
-                    let key = match hint {
-                        Hint::Raise(key) | Hint::Lower(key) | Hint::Set(key, _) => key,
-                        Hint::Do(_) => continue,
+                    let Some(key) = hint.key() else {
+                        continue;
                     };
                     let known = ParamId::ALL
                         .iter()
@@ -263,8 +222,9 @@ mod tests {
         let layer = LayerPatch::default();
         let (spec, value) = value_of(&layer, "noise_level").unwrap();
         assert_eq!(value, spec.min);
-        assert_eq!(phrase(Hint::Lower("noise_level"), &layer), None);
-        let raise = phrase(Hint::Raise("noise_level"), &layer).unwrap();
+        let phrase = |hint: Hint| hint.phrase(|key| value_of(&layer, key));
+        assert_eq!(phrase(Hint::Lower("noise_level")), None);
+        let raise = phrase(Hint::Raise("noise_level")).unwrap();
         assert!(raise.starts_with("raise noise_level (now "), "{raise}");
     }
 

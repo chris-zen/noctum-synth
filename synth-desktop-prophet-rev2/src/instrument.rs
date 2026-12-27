@@ -17,7 +17,7 @@ use synth_desktop_core::{
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, NewSession, Tab},
     library::{ItemKind, LibraryPath},
-    mcp::op::McpOp,
+    mcp::{buffers::Buffers, library::LibraryTools, op::McpOp},
     midi::InputChanges,
     patches::history::Source,
     sequencer::{PatternKey, PatternView, play_or_stop, take_keys, take_play_key},
@@ -31,8 +31,7 @@ use crate::{
     mcp::{
         RenderSnapshot,
         answer::{Reply, answer},
-        buffers::Buffers,
-        dispatch::{self, McpContext},
+        dispatch::{self, BufferedProgram, McpContext},
         op::Rev2Op,
     },
     midi::{self, MidiInput},
@@ -75,7 +74,7 @@ pub struct Rev2 {
     /// Patches the MCP server created this session; it may save them again.
     mcp_created_patches: BTreeSet<String>,
     /// Working copies the AI edits and compares before applying one.
-    mcp_buffers: Buffers,
+    mcp_buffers: Buffers<BufferedProgram>,
 }
 
 impl Rev2 {
@@ -601,7 +600,12 @@ impl Rev2 {
         let mut ctx = McpContext {
             patch: &mut self.deck.patch,
             edit_layer: &mut self.edit_layer,
-            patch_mgr: &mut self.deck.store,
+            library: LibraryTools {
+                store: &mut self.deck.store,
+                created: &mut self.mcp_created_patches,
+                changes: &mut library_changes,
+                allow_overwrite: host.desktop.mcp.allow_overwrite_patches,
+            },
             engine: &self.engine.control,
             params_state: &mut self.params_state,
             filter_type: &mut filter_type,
@@ -611,10 +615,7 @@ impl Rev2 {
             reverb_algorithm: self.config.settings.reverb_algorithm,
             sample_rate: host.audio.sample_rate,
             render_threads: self.config.settings.render_threads,
-            allow_overwrite: host.desktop.mcp.allow_overwrite_patches,
-            created_patches: &mut self.mcp_created_patches,
             buffers: &mut self.mcp_buffers,
-            changes: &mut library_changes,
             live: true,
         };
         let tool = op.tool();
@@ -622,7 +623,7 @@ impl Rev2 {
         let reply = dispatch::handle(&mut ctx, op);
         self.deck.history.observe_labelled(
             ctx.patch,
-            ctx.patch_mgr.loaded_name(),
+            ctx.library.store.loaded_name(),
             Source::Ai(tool.to_owned()),
             label.as_deref(),
         );
