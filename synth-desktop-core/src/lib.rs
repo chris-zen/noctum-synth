@@ -5,7 +5,7 @@
 //! folder, keeps the live patch with its library and history
 //! ([`patches`]), plays notes from the computer keyboard, draws
 //! the knobs, icons and module frames of a panel, names their colours ([`theme`]),
-//! and carries the MCP transport. An instrument app depends on it
+//! and carries the MCP transport. An instrument depends on it
 //! and supplies what is specific to the instrument: a renderer for the
 //! audio thread ([`render::Render`]), a handler for each MIDI
 //! input port ([`midi::MidiInputPorts`]), its patch format and player

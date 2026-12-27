@@ -1,11 +1,11 @@
 # Desktop UI style guide
 
-How the desktop apps look and behave. Read it before adding or changing a panel.
-The shared parts are in `synth-desktop-core` (see [Workspace Map](workspace.md)):
+How the desktop app and the instruments in it look and behave. Read it before
+adding or changing a panel. The shared parts are in `synth-desktop-core` (see
+[Workspace Map](workspace.md)):
 [`widgets`, `layout`, `icons` and `theme`](adding-an-instrument.md#hosts). Sizes
-and colours are those of the Rev2 app. What is marked *planned* is not built
-yet, and [Known gaps](#known-gaps) lists where the Rev2 app does not follow the
-guide.
+and colours are those of the Rev2. What is marked *planned* is not built yet, and
+[Known gaps](#known-gaps) lists where the app does not follow the guide.
 
 The rule behind the others: someone who knows one instrument can use the next.
 The same thing looks the same, is in the same place and answers the same way. An
@@ -13,9 +13,10 @@ instrument is free in *which* modules it has, not in how a module works.
 
 ## The window
 
-*Planned* as a whole: one app for every instrument, with a selector, a shell
-shared by all of them and a *Sound* tab. Today there is one app, for the Rev2;
-its tabs are Parameters, Sequencer and Settings.
+One window for every instrument. The shell, `synth-desktop`, draws the top bar,
+the status bar and the Analysis window; the instrument draws the page of each
+tab. *Planned:* the name at the top left opens a selector. Today it is plain text,
+as there is only the Rev2.
 
 ```text
 ┌───────────────────────────────────────────────────────────────────────────────────┐
@@ -38,13 +39,14 @@ its tabs are Parameters, Sequencer and Settings.
 | Top bar | Shell | The same on every tab and instrument. One row when it fits, else two. An instrument adds nothing to it |
 | Bars | Core, filled by the instrument | Always in this order. They do not scroll |
 | Modules | Instrument | The only part it designs |
-| Status bar | Shell | Voices, timing, audio errors |
+| Status bar | Shell | Voices, timing. *Planned:* audio errors |
 
 - **Supported width: 900 points and up.** At 900 nothing is cut off and nothing
   scrolls sideways except a module's own grid.
 - Pages scroll vertically. Nothing opens by growing the window.
 - Only Analysis has a window of its own.
-- A part the instrument lacks is left out, not greyed.
+- A part the instrument lacks is left out, not greyed: without a sequencer
+  (`InstrumentInfo::sequencer`) there is no Sequencer tab.
 
 ## Modules
 
@@ -180,8 +182,8 @@ browser while it is open, then to the pattern editor on its tab.
 
 ## Settings
 
-- Two parts, in this order: the app (MIDI, Audio, MCP, General), then a section
-  headed with the instrument's name.
+- *Planned:* two parts, in this order: the app (MIDI, Audio, MCP, General), then a
+  section headed with the instrument's name.
 - A choice belongs in Settings if it is about this computer or the quality of the
   render. If a patch should remember it, it belongs in Sound.
 - **Words.** *Setting*: the app's. *Parameter*: the instrument's, saved in a
@@ -202,7 +204,7 @@ browser while it is open, then to the pattern editor on its tab.
 
 ## Known gaps
 
-Where the Rev2 app differs from the guide today. Do not copy these.
+Where the app differs from the guide today. Do not copy these.
 
 | What | Where |
 | --- | --- |
@@ -211,7 +213,7 @@ Where the Rev2 app differs from the guide today. Do not copy these.
 | Knobs have no hover text | Parameter panels |
 | Double-click resets only Shape Mod and the stepped knobs: `egui_knob` does not report the reset as a change | The other knobs, Master included |
 | Checkboxes for on and off outside Settings | Sequencer and Analysis |
-| Keys, Stop All, Analysis and Master only on the first tab | Window |
+| An audio device that fails to start is reported only on the console | Status bar |
 | Settings of the Rev2 sit among those of the app | Settings |
 | A failed write of the autosave or of the history is not reported | Patches bar |
 | The step panel is cut off near 900 points | Sequencer |

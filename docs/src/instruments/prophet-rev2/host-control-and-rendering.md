@@ -159,7 +159,7 @@ shared by all instruments (`synth_core::param`):
   toggles and choices to whole values.
 - Aliases and no-op ids are marked `hidden`.
 
-Text protocols and agents (such as the synth-desktop-prophet-rev2 MCP server) address
+Text protocols and agents (such as the MCP server of the desktop app) address
 parameters by key. The `LayerPatch` conversion helpers stay the authoritative
 mapping from stored typed values to message values.
 

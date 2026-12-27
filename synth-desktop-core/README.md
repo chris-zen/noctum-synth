@@ -1,6 +1,6 @@
 # synth-desktop-core
 
-The desktop host shared by every instrument app. It opens audio devices and
+What every instrument in the desktop app shares. It opens audio devices and
 MIDI ports, draws the analysis views, handles the windows and the config
 folder, keeps the live patch with its library and history, and carries
 the MCP transport. It never names an instrument and does
@@ -12,6 +12,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | --- | --- |
 | [`audio`](src/audio.rs) | Device lists, the output and input streams on the cpal thread, channel-pair routing, and `AudioManager`, which restarts a session when the device settings change |
 | [`render`](src/render.rs) | What surrounds an instrument in the audio callback: `HostRenderer` with the input mix, the capture for the analysis, output routing and timing, and `RenderBridge`, the UI's side of it. `Monitor` is the choice of what the speakers play |
+| [`host`](src/host.rs) | What the app and an instrument tell each other: `HostState` with the settings, the audio session, the tab, the source and the master volume, `InstrumentInfo`, `EngineStatus` and `WindowSettings` |
 | [`midi`](src/midi.rs) | Port lists, `MidiInputPorts` (one connection per configured input), `MidiOutputHandle`, and the MIDI clock worker |
 | [`analysis`](src/analysis) | Oscilloscope, spectrum, spectrum analyzer, VU meter, and the real-time view |
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
@@ -23,33 +24,31 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
 | [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, the analysis types the tools return, and WAV captures of renders |
 | [`note_name`](src/note_name.rs) | Note number to name |
-| [`widgets`](src/widgets.rs) | The knob with its typed value readout, and framed selectable buttons |
-| [`computer_keyboard`](src/computer_keyboard.rs) | Notes from the computer keyboard |
-| [`cli`](src/cli.rs) | The command line: `--config` and the port and device arguments |
+| [`layout_record`](src/layout_record.rs), [`allocations`](src/allocations.rs) | For tests, with the feature `test-support`: pages drawn without a window and compared with a record, and a count of allocations. `AudioManager::offline` runs an app without a device |
 
-## What an instrument app supplies
+## What an instrument supplies
 
 The host runs code it does not know through closures, passed as generic
 parameters so the audio thread pays for no `dyn` call:
 
 - **Audio.** `render::start` takes a `rebind` closure, which creates what the
   instrument needs on the audio thread before each session, and a `build` closure,
-  which turns that plus the device's sample rate and the app's own `options` into
+  which turns that plus the device's sample rate and the instrument's own `options` into
   the instrument's renderer. That is a type with the `Render` trait: `prepare`
   takes the queued messages, `render` fills the mix, `finish` reports back. The
   host keeps `options` with the device settings and hands it back untouched.
 - **MIDI.** `MidiInputPorts::sync` takes a factory that makes one handler per
-  port. A handler receives raw bytes. `MidiOutputState<X>` keeps the app's own
+  port. A handler receives raw bytes. `MidiOutputState<X>` keeps the instrument's own
   state in `X`.
 - **MCP.** `mcp::start` serves any rmcp service on the configured port; the
-  app writes the tools.
+  instrument writes the tools.
 - **Patches.** A `PatchFormat`: the patch, the serde type its files hold, its
   title and how the history names its values. A `PatchPlayer`: how the engine
   and the MIDI output take a patch the deck loads, restores or reverts.
 - **Patch bar.** To `patch_bar`: the patch that Init loads, and a closure that
-  draws the app's own buttons in it.
-- **Panels.** The app draws its own parameter panels and Settings page with
-  egui, using the views above.
+  draws the instrument's own buttons in it.
+- **Panels.** The instrument draws its own pages with egui, using the parts
+  above. The window around them is [`synth-desktop`](../synth-desktop)'s.
 
 ## Config folder
 
@@ -57,7 +56,7 @@ parameters so the audio thread pays for no `dyn` call:
 config folder for Noctum. `instrument_dir("name")` is the folder inside it for
 one instrument. `DesktopSettings` (audio device, stereo pairs, sample rate,
 theme) is saved in `desktop.json` at the root. `MidiSettings` is a type for each
-app to keep in its own file, because each instrument listens to its own
+instrument to keep in its own file, because each instrument listens to its own
 controllers. `SettingsFile<T>` reads and writes a JSON file; entries this build
 cannot read stay in the file as they were.
 

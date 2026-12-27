@@ -6,7 +6,7 @@ reference material is generated separately from this narrative book.
 ## Requirements
 
 - Rust 1.93 or newer.
-- An audio output device to run `synth-desktop-prophet-rev2`.
+- An audio output device to run the desktop app.
 - Optional MIDI keyboard or controller.
 - `mdbook` and `mdbook-mermaid` to author this book.
 
@@ -39,11 +39,10 @@ Generate Rust API documentation:
 cargo doc --no-deps -p synth-core -p synth-prophet
 ```
 
-Run the development harness:
+Run the desktop app:
 
 ```bash
-cargo run --release -p synth-desktop-prophet-rev2
-cargo run --release -p synth-desktop-chimera
+cargo run --release -p synth-desktop
 ```
 
 Run performance tools:

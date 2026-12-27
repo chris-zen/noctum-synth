@@ -45,6 +45,6 @@
 - [Workspace Map](sdk/workspace.md)
 - [Shared Parts](sdk/shared-parts.md)
 - [Phased Rendering](sdk/phased-rendering.md)
-- [Adding an Instrument or Desktop App](sdk/adding-an-instrument.md)
+- [Adding an Instrument](sdk/adding-an-instrument.md)
 - [Desktop UI Style Guide](sdk/desktop-ui.md)
 - [Development Workflow](sdk/development.md)

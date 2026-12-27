@@ -1,9 +1,6 @@
 # AI Sound Design (MCP)
 
-This page is about the Rev2 app. The [Chimera app](chimera.md#ai-sound-design)
-has a smaller server of its own.
-
-`synth-desktop-prophet-rev2` can run an embedded [Model Context Protocol](https://modelcontextprotocol.io)
+The desktop app can run an embedded [Model Context Protocol](https://modelcontextprotocol.io)
 server, so an AI client such as Claude Code can design sounds on the running
 synth. You might ask, for example:
 
@@ -21,7 +18,7 @@ measurements of the result, plus a spectrogram image.
 
 ## Enabling the server
 
-Start `synth-desktop-prophet-rev2` (`cargo run --release -p synth-desktop-prophet-rev2`) and open
+Start the app (`cargo run --release -p synth-desktop`) and open
 **Settings → MCP server (AI sound design)**:
 
 | Setting | Default | Meaning |

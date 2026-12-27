@@ -1,6 +1,6 @@
 # Workspace Map
 
-The Rust workspace has five layers, and two libraries beside them. Each layer
+The Rust workspace has six layers, and two libraries beside them. Each layer
 depends only on the ones above it in this list, and Cargo enforces that: a crate
 cannot name what it cannot depend on.
 
@@ -10,7 +10,8 @@ cannot name what it cannot depend on.
 | Instruments | [`synth-prophet`](../../../synth-prophet) (modules `rev2`, `prophet_08`, `program`), [`synth-chimera`](../../../synth-chimera) | everywhere (`#![no_std]`) |
 | Front panel | [`synth-panel`](../../../synth-panel) (for any instrument; names none), [`synth-prophet-rev2-panel`](../../../synth-prophet-rev2-panel), [`synth-chimera-panel`](../../../synth-chimera-panel) | hardware instruments (`#![no_std]`) |
 | Desktop host | [`synth-desktop-core`](../../../synth-desktop-core) | desktop only |
-| Instrument apps | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2), [`synth-desktop-chimera`](../../../synth-desktop-chimera) | desktop only |
+| Desktop instruments | [`synth-desktop-prophet-rev2`](../../../synth-desktop-prophet-rev2) | desktop only |
+| Desktop app | [`synth-desktop`](../../../synth-desktop) | desktop only |
 
 ```mermaid
 flowchart TD
@@ -18,8 +19,8 @@ flowchart TD
     Prophet["synth-prophet<br/>instruments"]
     Chimera["synth-chimera<br/>instrument"]
     DCore["synth-desktop-core<br/>desktop host"]
-    App["synth-desktop-prophet-rev2<br/>Rev2 app"]
-    ChimeraApp["synth-desktop-chimera<br/>Chimera app"]
+    DRev2["synth-desktop-prophet-rev2<br/>the Rev2 in the app"]
+    App["synth-desktop<br/>desktop app"]
     FW["hardware firmware<br/>noctum-micro, noctum"]
     Panel["synth-prophet-rev2-panel<br/>Rev2 front panel UI"]
     ChimeraPanel["synth-chimera-panel<br/>Chimera front panel UI"]
@@ -34,20 +35,22 @@ flowchart TD
     FW --> Panel
     FW --> ChimeraPanel
     FW --> Chimera
-    App --> Prophet
+    App --> DRev2
     App --> DCore
-    ChimeraApp --> Chimera
-    ChimeraApp --> DCore
+    DRev2 --> Prophet
+    DRev2 --> DCore
     FW --> Prophet
     Parallel["synth-parallel<br/>worker pool (host)"]
     Parallel --> Core
     FW -.-> Parallel
     DCore --> Parallel
-    App --> Parallel
+    DRev2 --> Parallel
 ```
 
-`synth-desktop-core` does not depend on `synth-prophet`. The instrument app
-joins the two.
+`synth-desktop-core` does not depend on `synth-prophet`;
+`synth-desktop-prophet-rev2` joins the two. `synth-desktop` is the only crate
+that knows every instrument of the desktop app. The instruments know neither it
+nor each other.
 
 [`synth-analysis`](../../../synth-analysis) is a host-only library beside the
 layers: it depends on no other crate here, and the desktop host and the tools
@@ -87,10 +90,9 @@ own host helpers in
 | A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-panel` draws them with the `settings` feature |
 | Quadrature, debouncing, acceleration, long press | `synth-panel` (`encoders`) |
 | The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
-| Audio devices, MIDI ports, the config folder, the MCP transport | `synth-desktop-core` |
-| A Rev2 panel, its settings or its MCP tools | `synth-desktop-prophet-rev2` |
-| The Chimera panel, its settings or MIDI mapping | `synth-desktop-chimera` |
-| Knobs that every app draws | `synth-desktop-core` |
+| Audio devices, MIDI ports, patches and history, knobs, the config folder, the MCP transport | `synth-desktop-core` |
+| A Rev2 panel, its sequencer view, the Settings tab or an MCP tool | `synth-desktop-prophet-rev2` |
+| The window, its top bar and status bar, the order of a frame, the command line | `synth-desktop` |
 | How audio is analysed (spectra, pitch, separation) | `synth-analysis` |
 | How render jobs are spread over threads, pinned or prioritised | `synth-parallel` |
 | Timing or measurement tools | `synth-tools` |
@@ -114,7 +116,7 @@ how the Rev2 cuts a period in
 
 - [Shared Parts](shared-parts.md) says what is shared and what is not shared
   yet. [Adding an Instrument](adding-an-instrument.md) says how to add an
-  instrument or a desktop app.
+  instrument, also to the desktop app.
 - The config folder layout is described once, in the
   [desktop application](../apps/desktop.md#where-files-are-kept).
 - Tests and the stack size they need are in

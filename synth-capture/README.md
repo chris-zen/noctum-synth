@@ -10,8 +10,8 @@ research. It does not host plugins and does not depend on Python at runtime.
 **Measure the Novation Peak's analog filter (`peak-v1`):**
 [`docs/characterise-a-filter-peak.md`](docs/characterise-a-filter-peak.md)
 
-Older reports and capture folders say `synth-app`; that is today's
-`synth-desktop-prophet-rev2`.
+Older reports and capture folders say `synth-app`; that is today's desktop app,
+`synth-desktop`.
 
 Build and test with a locked lockfile:
 
@@ -193,12 +193,12 @@ Live smoke before production capture: `devices` → `new` (with
 `--midi-input-port`) → `doctor` identity probe and ten probes green →
 capture a few cases → Ctrl-C → resume → `verify` clean.
 
-## Prophet Rev2 and synth-desktop-prophet-rev2 rehearsal (v1)
+## Prophet Rev2 and synth-desktop rehearsal (v1)
 
 `rev2-v1` is the hardware profile. It requires a MIDI return path and verifies
 the official Rev2 device-inquiry family `0x2F`. `rev2-emulation-v1` emits the
 same fingerprinted NRPN mapping but skips device identity so the real
-`synth-desktop-prophet-rev2` can be driven through virtual MIDI/audio routing.
+`synth-desktop` can be driven through virtual MIDI/audio routing.
 
 Hardware project creation also requires `--target-metadata <json>`. Start from
 `plans/analog-osc/research/profiles/rev2-target-metadata-example.json`; the

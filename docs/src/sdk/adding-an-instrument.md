@@ -1,9 +1,9 @@
-# Adding an Instrument or Desktop App
+# Adding an Instrument
 
 The Rust workspace holds two kinds of crate: `synth-core`, with parts any
 synthesizer could use, and instrument crates built from them. This page says
-how an instrument crate is organised and what adding a second instrument, or a
-desktop app for it, involves. The crate map is in the
+how an instrument crate is organised and what adding a second instrument, also to
+the desktop app, involves. The crate map is in the
 [Workspace Map](workspace.md); what is shared is in
 [Shared Parts](shared-parts.md).
 
@@ -109,13 +109,14 @@ put the new crate in D2 SRAM.
 
 ## Hosts
 
-The desktop app follows the same split. A host is shared; a front end is per
-instrument.
+The desktop app follows the same split: a shared host, a library per instrument,
+and one crate that knows them all.
 
 ```text
 synth-desktop-core/src/          shared; names no instrument
 ├── audio.rs, midi.rs            devices, streams, ports, MIDI clock
 ├── render.rs                    input mix, analysis capture and timing around an instrument
+├── host.rs                      what the app and an instrument tell each other
 ├── analysis/, viewport.rs       oscilloscope, spectrum, VU meter, windows
 ├── config.rs                    config root, desktop settings, MIDI settings type
 ├── library/, patches/           patch files, live patch, patch bar, browser, history
@@ -124,18 +125,33 @@ synth-desktop-core/src/          shared; names no instrument
 └── mcp/                         MCP transport, note names, analysis types
 
 synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
-├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer
+├── instrument.rs                Rev2: what the app calls on the UI thread
+├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer, and its queues
 ├── midi/, mcp/                  Rev2 MIDI handling, Rev2 MCP tools
 └── ui/, patch_*.rs              panels, Settings page, patch format, store, player
+
+synth-desktop/src/               depends on both; the binary
+├── main.rs, cli.rs              start, command line
+├── app.rs, ui/                  the window: top bar, status bar, analysis, saving
+├── instrument.rs                enum Instrument, for the UI thread
+└── engine.rs                    enums RenderOptions and Renderer, for the audio thread
 ```
 
 `synth-desktop-core` cannot depend on `synth-prophet`, so it cannot name the
 Rev2 either. It runs the instrument's code through type parameters: a renderer
 with the `Render` trait for the audio thread, a handler closure per MIDI input
 port, and an rmcp service for the tools. Its patches it knows through two more
-traits: `PatchFormat` (the files) and `PatchPlayer` (how to sound one). A second instrument gets its own app crate, `synth-desktop-<name>`,
-which reuses the host as it is and brings its own panels.
-Those panels follow the [Desktop UI Style Guide](desktop-ui.md).
+traits: `PatchFormat` (the files) and `PatchPlayer` (how to sound one).
+
+A second instrument gets a library of its own, `synth-desktop-<name>`, with a
+struct whose methods have the names in `synth-desktop/src/instrument.rs`; the
+comments there say what each is for and when it is called. The app holds the
+instruments in enums, and every call is a `match`, so once the variants are there
+the compiler lists what is missing. The methods get a `HostState`, in which the
+instrument reads the master volume, the source and the audio session, and asks for
+the audio to be started again. The app plays one instrument at a time. It has no
+way to choose one yet, because there is only the Rev2.
+The panels follow the [Desktop UI Style Guide](desktop-ui.md).
 
 Settings follow the same line: audio devices and theme are shared and live in
 `desktop.json`; everything else lives in a folder named after the instrument.
@@ -144,7 +160,7 @@ The layout is described once, in
 
 ## Adding an instrument today
 
-There is no instrument trait and no instrument-selecting feature, so a second
+No trait describes a whole instrument, and no feature selects one, so a second
 instrument is a second crate written by hand:
 
 1. Create `synth-<front_panel_name>/`, add it to the workspace `members`, and
@@ -177,8 +193,9 @@ instrument is a second crate written by hand:
    import its programs.
 6. Give the crate a `Makefile` test matrix next to `synth-prophet/Makefile` and
    a step in `.github/workflows/ci.yml`.
-7. Give it a desktop app, `synth-desktop-<name>`, on top of
-   `synth-desktop-core` (see [Hosts](#hosts)). The firmware is written against
+7. Add it to the desktop app: a library `synth-desktop-<name>` on top of
+   `synth-desktop-core`, and its variants in `synth-desktop` (see
+   [Hosts](#hosts)). The firmware is written against
    `synth_prophet::rev2::SynthEngine` and would need its own way to choose an
    instrument.
 

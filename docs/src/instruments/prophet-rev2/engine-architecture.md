@@ -216,7 +216,7 @@ modulation work.
 ## Portability boundary
 
 The core library does not depend on `std`, CPAL, egui, MIDI enumeration, or
-desktop configuration. `synth-desktop-prophet-rev2` owns those concerns. This boundary is the
+desktop configuration. The [desktop crates](../../sdk/workspace.md) own those concerns. This boundary is the
 reason hosts can use the same control protocol and DSP engine across different
 software runtimes, and it is the intended starting point for future hardware
 work.

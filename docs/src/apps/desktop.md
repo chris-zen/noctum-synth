@@ -1,6 +1,7 @@
 # Application: Development Harness
 
-`synth-desktop-prophet-rev2` is the desktop development harness for the synthesizer. It is for
+Noctum (`synth-desktop`) is the desktop development harness for the synthesizer: one
+window for every instrument, of which the Prophet Rev2 is the first. It is for
 auditioning patches, testing MIDI behavior, selecting devices, and watching
 real-time analysis while the engine evolves. It is deliberately not positioned
 as the end-user product or a reusable host SDK.
@@ -14,12 +15,26 @@ back unchanged when the config is saved.
 
 ## Main views
 
-- **Parameters** is the sound-design view: oscillators, filter, envelopes, LFOs,
-  modulation, effects, and master volume. Use it to audition and shape patches
+The bar at the top is the same on every view. It has the name of the instrument,
+the views Sound, Sequencer and Settings, and what you may need on any of them:
+
+- **Analysis** opens and closes the analysis window.
+- **Stop All** ends every note, in the app and on the MIDI output.
+- **Keys** plays notes from the
+  [computer keyboard](#playing-from-the-computer-keyboard).
+- **Master** is the volume. A change also goes to the MIDI output, and a volume that
+  comes in by MIDI moves it. It is not saved: the app starts at 0 dB.
+- **Off / Synth / Ext / Both** chooses what the speakers play: nothing, the synth,
+  the audio input, or both. The hardware on the MIDI output keeps its volume.
+
+The bar at the bottom shows how many voices sound and how long the audio callback
+takes.
+
+- **Sound** is the sound-design view: oscillators, filter, envelopes, LFOs,
+  modulation and effects. Use it to audition and shape patches
   while the engine is running. It also exposes a **Patches** bar for program
   load/save/send, layer mode (Normal, Stack, or Split), and sequencer transport
-  shared with the Sequencer view. Open **Analysis** from the top row when you
-  need live spectrum or scope feedback.
+  shared with the Sequencer view.
 - **Sequencer** is for writing, recording and playing the patterns of a layer.
   [Sequencers](../instruments/prophet-rev2/sequencers.md#desktop-editor)
   describes the editor and its keys.
@@ -104,7 +119,7 @@ number. Factory content can only be copied.
 
 ### Playing from the computer keyboard
 
-Turn on **Keys** in the top row of Parameters. It then plays on every view and
+Turn on **Keys** in the top bar. It then plays on every view and
 from the Analysis window. `A S D F G H J K L ;` are white keys starting at C,
 and `W E T Y U O P` are the black keys. `Z`/`X` move down or up an octave and
 `C`/`V` lower or raise the velocity; both can also be picked next to **Keys**.
@@ -257,8 +272,9 @@ up. The extra threads are room for heavy patches.
 
 ## Analysis window
 
-Open the window with the **Analysis** button in the Parameters top row. It is a
-detached egui viewport with three tabs. Only **Real Time** consumes live audio
+Open the window with the **Analysis** button in the top bar. It is a
+detached egui viewport with three tabs: Real Time, which every instrument has, and
+two of the Rev2. Only **Real Time** consumes live audio
 from the engine; the design tabs render offline probes used while developing
 DSP.
 
@@ -323,7 +339,7 @@ synchronisation) is described with the instrument, in
 ## Running it
 
 ```bash
-cargo run --release -p synth-desktop-prophet-rev2
+cargo run --release -p synth-desktop
 ```
 
 Pick devices in Settings after launch. Positional CLI filters (MIDI port, then
@@ -332,12 +348,12 @@ path. A saved channel pair applies only when the argument is the full device
 name; otherwise channels 1+2 are used.
 
 ```text
-synth-desktop-prophet-rev2 [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
+synth-desktop [--config <dir>] [midi-port] [audio-output-device] [audio-input-device]
 ```
 
 ## Where files are kept
 
-Settings shared by every instrument app (audio devices, stereo pairs, sample
+Settings shared by every instrument (audio devices, stereo pairs, sample
 rate, theme) are kept in `desktop.json` in the platform config folder. The
 Rev2's own files are in a `prophet-rev2/` folder inside it: `config.json`
 (MIDI, MCP server, window layout, engine choices), the autosaved patch
@@ -375,5 +391,5 @@ copies of the app, such as one per git worktree, keep separate settings,
 patches and captures.
 
 ```bash
-cargo run --release -p synth-desktop-prophet-rev2 -- --config /tmp/noctum-feature-a
+cargo run --release -p synth-desktop -- --config /tmp/noctum-feature-a
 ```

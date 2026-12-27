@@ -13,9 +13,10 @@ Noctum Synth — Prophet Rev2–inspired VA synth (Rust + Daisy).
 | [`synth-prophet-rev2-panel/`](synth-prophet-rev2-panel) | `#![no_std]` Rev2 front panel UI on `synth-panel`: its pages, special knobs and own views; no hardware |
 | [`synth-chimera-panel/`](synth-chimera-panel) | `#![no_std]` Chimera front panel UI on `synth-panel`: its pages, model drawings and mod matrix; no hardware |
 | [`synth-analysis/`](synth-analysis) | Host-only audio analysis: loading, spectra, pitch, separation |
-| [`synth-desktop-core/`](synth-desktop-core) | Desktop host shared by every instrument app |
-| [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | Prophet Rev2 desktop app |
+| [`synth-desktop-core/`](synth-desktop-core) | What every instrument in the desktop app shares; names no instrument |
+| [`synth-desktop-prophet-rev2/`](synth-desktop-prophet-rev2) | The Prophet Rev2 in the desktop app, a library: panels, MIDI, MCP tools |
 | [`synth-desktop-chimera/`](synth-desktop-chimera) | Chimera desktop app |
+| [`synth-desktop/`](synth-desktop) | Noctum, the desktop app: the window and audio session around the instruments |
 | [`synth-tools/`](synth-tools) | Host-only binaries |
 | [`synth-capture/`](synth-capture) | Host MIDI/audio capture + extraction |
 | [`synth-research/`](synth-research) | Oscillator experiments and reference models |
