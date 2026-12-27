@@ -13,7 +13,7 @@ use synth_chimera::{
 use synth_core::param::ParamKind;
 use synth_desktop_core::widgets::{framed_selectable, knob, knob_custom};
 
-use crate::{engine::EngineControl, midi::MidiInput};
+use crate::{midi::MidiInput, output::Control};
 
 /// One column of the panel.
 struct Module {
@@ -50,7 +50,7 @@ const ENVELOPE_KNOBS: [(ParamId, &str); 4] = [
 pub fn show(
     ui: &mut egui::Ui,
     patch: &mut Patch,
-    control: &EngineControl,
+    control: &Control,
     midi: &MidiInput,
     followed_bpm: Option<f32>,
 ) {
@@ -116,12 +116,7 @@ fn has_setting(patch: &Patch, id: ParamId) -> bool {
 }
 
 /// What only the chosen engines have, each under its column.
-fn engine_settings(
-    ui: &mut egui::Ui,
-    patch: &mut Patch,
-    control: &EngineControl,
-    midi: &MidiInput,
-) {
+fn engine_settings(ui: &mut egui::Ui, patch: &mut Patch, control: &Control, midi: &MidiInput) {
     let engines = [
         (patch.exciter.engine.name(), patch.exciter.engine.settings()),
         (
@@ -150,7 +145,7 @@ fn engine_setting(
     id: ParamId,
     engine: &str,
     patch: &mut Patch,
-    control: &EngineControl,
+    control: &Control,
     midi: &MidiInput,
 ) {
     let spec = id.spec();
@@ -180,12 +175,7 @@ fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) 
 }
 
 /// The tempo and the step that the arpeggiator, the LFO and the delay share.
-fn clock_row(
-    ui: &mut egui::Ui,
-    patch: &mut Patch,
-    control: &EngineControl,
-    followed_bpm: Option<f32>,
-) {
+fn clock_row(ui: &mut egui::Ui, patch: &mut Patch, control: &Control, followed_bpm: Option<f32>) {
     ui.horizontal_wrapped(|ui| {
         ui.heading("Clock");
         ui.add_space(24.0);
@@ -213,7 +203,7 @@ fn clock_row(
 }
 
 /// What the arpeggiator plays; [`clock_row`] has how fast.
-fn arp(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl) {
+fn arp(ui: &mut egui::Ui, patch: &mut Patch, control: &Control) {
     choice_buttons(ui, ParamId::ArpMode, patch, control);
     ui.horizontal_wrapped(|ui| {
         for (id, label) in [
@@ -228,7 +218,7 @@ fn arp(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl) {
     });
 }
 
-fn effects(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl) {
+fn effects(ui: &mut egui::Ui, patch: &mut Patch, control: &Control) {
     ui.horizontal(|ui| {
         ui.strong("Delay");
         ui.vertical(|ui| param_knob(ui, ParamId::DelayMix, patch, control));
@@ -259,7 +249,7 @@ fn effects(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl) {
 }
 
 /// The LFO and the envelope. `bpm` is the tempo in use.
-fn sources(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl, bpm: f32) {
+fn sources(ui: &mut egui::Ui, patch: &mut Patch, control: &Control, bpm: f32) {
     ui.horizontal(|ui| {
         ui.strong("LFO");
         // A synced LFO takes no notice of its rate.
@@ -310,7 +300,7 @@ fn length_text(quarters: f32, hertz: f32) -> String {
 }
 
 /// One row for each route of the matrix.
-fn routes(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl) {
+fn routes(ui: &mut egui::Ui, patch: &mut Patch, control: &Control) {
     egui::Grid::new("modulation_routes")
         .num_columns(4)
         .show(ui, |ui| {
@@ -424,7 +414,7 @@ fn law_knob(
     label: &str,
     law: &Law,
     patch: &mut Patch,
-    control: &EngineControl,
+    control: &Control,
 ) {
     let spec = id.spec();
     let mut value = patch.param(id);
@@ -442,7 +432,7 @@ fn law_knob(
     }
 }
 
-fn choice_list(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &EngineControl) {
+fn choice_list(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &Control) {
     let ParamKind::Choice { count, label } = id.spec().kind else {
         return;
     };
@@ -462,7 +452,7 @@ fn choice_list(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &Engi
         });
 }
 
-fn toggle(ui: &mut egui::Ui, id: ParamId, label: &str, patch: &mut Patch, control: &EngineControl) {
+fn toggle(ui: &mut egui::Ui, id: ParamId, label: &str, patch: &mut Patch, control: &Control) {
     let on = patch.param(id) > 0.0;
     if framed_selectable(ui, on, label)
         .on_hover_text(id.spec().description)
@@ -472,7 +462,7 @@ fn toggle(ui: &mut egui::Ui, id: ParamId, label: &str, patch: &mut Patch, contro
     }
 }
 
-fn send(id: ParamId, value: f32, patch: &mut Patch, control: &EngineControl) {
+fn send(id: ParamId, value: f32, patch: &mut Patch, control: &Control) {
     patch.set_param(id, value);
     control.set_param(id, value);
 }
@@ -482,7 +472,7 @@ fn mapped_knob(
     ui: &mut egui::Ui,
     id: ParamId,
     patch: &mut Patch,
-    control: &EngineControl,
+    control: &Control,
     midi: &MidiInput,
 ) {
     param_knob(ui, id, patch, control);
@@ -506,7 +496,7 @@ fn controller_label(ui: &mut egui::Ui, id: ParamId, midi: &MidiInput) {
     }
 }
 
-fn choice_buttons(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &EngineControl) {
+fn choice_buttons(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &Control) {
     let ParamKind::Choice { count, label } = id.spec().kind else {
         return;
     };
@@ -520,7 +510,7 @@ fn choice_buttons(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &E
     });
 }
 
-fn param_knob(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &EngineControl) {
+fn param_knob(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &Control) {
     let spec = id.spec();
     let mut value = patch.param(id);
     // The column or row already says which it is.
@@ -556,6 +546,7 @@ mod tests {
     use crate::{
         engine::{EngineAudio, EngineBridge, EngineCommand},
         midi::CcMap,
+        output::output,
     };
 
     const SCREEN: egui::Vec2 = egui::vec2(768.0, 400.0);
@@ -564,7 +555,7 @@ mod tests {
     struct Panel {
         ctx: egui::Context,
         patch: Patch,
-        control: EngineControl,
+        control: Control,
         audio: EngineAudio,
         midi: MidiInput,
         engine: synth_chimera::SynthEngine<Vec<f32>>,
@@ -579,12 +570,16 @@ mod tests {
         fn new() -> Self {
             let bridge = EngineBridge::new();
             let audio = bridge.rebind();
+            let output = output();
             let memory = vec![0.0; synth_chimera::delay_memory_len(48_000.0)];
             let mut panel = Self {
                 ctx: egui::Context::default(),
                 patch: Patch::default(),
-                midi: MidiInput::new(bridge.control.clone(), CcMap::default()),
-                control: bridge.control,
+                midi: MidiInput::new(bridge.control.clone(), output.clone(), CcMap::default()),
+                control: Control {
+                    engine: bridge.control,
+                    output,
+                },
                 audio,
                 engine: synth_chimera::SynthEngine::new(48_000.0, memory).unwrap(),
                 texts: Vec::new(),

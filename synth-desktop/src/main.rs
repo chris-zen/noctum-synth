@@ -18,6 +18,8 @@ mod mcp_switch_tests;
 mod mcp_tests;
 mod midi;
 #[cfg(test)]
+mod midi_switch_tests;
+#[cfg(test)]
 mod midi_tests;
 #[cfg(test)]
 mod switch_tests;

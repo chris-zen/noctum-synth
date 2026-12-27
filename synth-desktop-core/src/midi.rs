@@ -744,7 +744,7 @@ impl<X> MidiOutputState<X> {
     /// Sends `message` if connected, remembering it so that its echo can be
     /// ignored. A failed send drops the connection. Returns whether the message
     /// left.
-    fn send(&mut self, message: &[u8]) -> bool {
+    pub fn send(&mut self, message: &[u8]) -> bool {
         let Some(connection) = self.connection.as_mut() else {
             return false;
         };

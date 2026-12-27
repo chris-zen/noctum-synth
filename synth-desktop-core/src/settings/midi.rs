@@ -43,6 +43,9 @@ pub struct MidiState {
     pub output: Option<PortConnectionState>,
     /// What the engine makes of the clock it follows.
     pub clock: Option<MidiClockStatus>,
+    /// Whether the device on the output can be told how to treat a clock, by the
+    /// `clock_mode` of the output in the settings.
+    pub output_clock: bool,
     /// What gives the notes their channels in place of the inputs' own, such as
     /// "Multi Mode".
     pub channels_set_by: Option<&'static str>,
@@ -308,35 +311,37 @@ pub fn midi_panel(
                     if state.output.is_none() {
                         return;
                     }
-                    ui.strong("MIDI Output Clock");
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        let output = midi.output_mut(instrument);
-                        for mode in [
-                            MidiClockMode::Off,
-                            MidiClockMode::Master,
-                            MidiClockMode::Slave,
-                            MidiClockMode::SlaveThru,
-                            MidiClockMode::SlaveNoStartStop,
-                        ] {
-                            let supported = mode.is_supported();
-                            ui.add_enabled_ui(supported, |ui| {
-                                let response = ui.add(egui::Button::selectable(
-                                    output.clock_mode == mode,
-                                    mode.name(),
-                                ));
-                                if response.clicked() {
-                                    output.clock_mode = mode;
-                                }
-                                if !supported {
-                                    response.on_disabled_hover_text(
-                                        "Future work; not supported by Daisy",
-                                    );
-                                }
-                            });
-                        }
-                    });
-                    ui.end_row();
+                    if state.output_clock {
+                        ui.strong("MIDI Output Clock");
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let output = midi.output_mut(instrument);
+                            for mode in [
+                                MidiClockMode::Off,
+                                MidiClockMode::Master,
+                                MidiClockMode::Slave,
+                                MidiClockMode::SlaveThru,
+                                MidiClockMode::SlaveNoStartStop,
+                            ] {
+                                let supported = mode.is_supported();
+                                ui.add_enabled_ui(supported, |ui| {
+                                    let response = ui.add(egui::Button::selectable(
+                                        output.clock_mode == mode,
+                                        mode.name(),
+                                    ));
+                                    if response.clicked() {
+                                        output.clock_mode = mode;
+                                    }
+                                    if !supported {
+                                        response.on_disabled_hover_text(
+                                            "Future work; not supported by Daisy",
+                                        );
+                                    }
+                                });
+                            }
+                        });
+                        ui.end_row();
+                    }
 
                     ui.strong("Own Input");
                     ui.horizontal(|ui| {

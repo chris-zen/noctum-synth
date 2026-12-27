@@ -69,6 +69,28 @@ setting that goes out of view before a controller moves stops waiting for it. **
 map**, at the bottom of Settings, restores the table above. The controllers are not
 part of a patch.
 
+### Hardware on the MIDI output
+
+A Chimera Micro on the MIDI output follows the app. Chimera has an output of its own in
+Settings, with its channel and its [Own Input](desktop.md#settings), which is open while
+Chimera is selected. It gets:
+
+- the notes of the computer keyboard and of the [MCP tools](mcp.md);
+- CC 70 to 79 for the ten knobs of the table, CC 68 for Legato and CC 7 for the master
+  volume, whenever the app changes one: on the panel, with a tool, with undo, or by
+  loading a patch. A patch that you browse is sent once you stay on it;
+- all of these once when it connects;
+- Timing Clock at the BPM of the patch, while **MIDI Clock** is Master;
+- notes off and CC 120 with **Stop All**;
+- what an input with **Forward** plays, Bank Select and Program Change included. Of SysEx
+  only Chimera's own goes on, by which the hardware stores the sound it has in a slot.
+
+The other parameters have no controller, so the hardware keeps its own values for them,
+and the app cannot send it a whole patch. The controllers are always those
+of the table above, also when a knob here has learnt another one: a forwarded controller
+arrives as it is, and turns there what the table says. What an input plays without Forward,
+and what it changes on the panel, is not sent.
+
 When an input goes away, all that is held is let go. **Stop All** does the same and,
 as CC 120 does, cuts off what still sounds.
 

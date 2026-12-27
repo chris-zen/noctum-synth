@@ -24,6 +24,7 @@ use crate::{
         answer::{self, McpContext, Reply},
     },
     midi::{MidiInput, UiUpdate},
+    output::{self, Control},
     patch_format::History,
     patch_player::{ChimeraPlayer, PatchDeck},
     patch_store,
@@ -35,6 +36,8 @@ use crate::{
 /// [`Self::redo`], then the page of the tab.
 pub struct Chimera {
     engine: EngineBridge,
+    /// The same engine with the hardware on the MIDI output.
+    control: Control,
     config: Config,
     /// The live patch with its library, history and browser.
     deck: PatchDeck,
@@ -65,13 +68,22 @@ impl Chimera {
             config.browser.clone(),
             Patch::default(),
         );
-        let midi_input = MidiInput::new(engine.control.clone(), config.cc_map.clone());
+        let control = Control {
+            engine: engine.control.clone(),
+            output: output::output(),
+        };
+        let midi_input = MidiInput::new(
+            engine.control.clone(),
+            control.output.clone(),
+            config.cc_map.clone(),
+        );
         midi_input.set_muted(host.synth_muted());
         Self {
             deck,
             midi_input,
             clock: None,
             engine,
+            control,
             config,
             mcp_created_patches: BTreeSet::new(),
             mcp_buffers: Buffers::default(),
@@ -88,67 +100,80 @@ impl Chimera {
         self.midi_input.clone()
     }
 
-    /// When the app starts and whenever Chimera is selected again: plays the patch as it
-    /// was left, with nothing held.
+    /// When the app starts and whenever Chimera is selected again: connects the MIDI
+    /// output of the app's settings, and plays the patch as it was left, on the output
+    /// too, with nothing held.
     pub fn start(&mut self, host: &HostState) {
         self.audio_started(host);
+        self.control.follow(&self.deck.patch, host.master_volume);
+        let output = host.desktop.midi.output(INSTRUMENT);
+        self.control.output.lock().set_channel(output.channel);
+        self.connect_midi_output(host);
     }
 
-    /// Another instrument is selected: ends all that is held, and no knob waits for a
-    /// controller any more.
+    /// Another instrument is selected: ends all that is held, on the MIDI output too,
+    /// and closes that. No knob waits for a controller any more.
     pub fn leave(&mut self) {
         self.engine.control.panic();
+        self.control.output.connect(None);
         self.midi_input.learn(None);
         self.clock = None;
     }
 
     /// Brings the engine of a new audio session to the live patch, the volume and the
-    /// clock mode of the app.
+    /// clock mode of the app. The hardware on the MIDI output plays on as it is.
     pub fn audio_started(&mut self, host: &HostState) {
-        let control = &self.engine.control;
-        control.panic();
-        control.play_patch(&self.deck.patch);
-        control.set_midi_clock_mode(host.desktop.midi.clock_mode);
+        let engine = &self.engine.control;
+        engine.panic();
+        engine.play_patch(&self.deck.patch);
+        self.control
+            .set_midi_clock_mode(host.desktop.midi.clock_mode);
         self.mute_changed(host);
     }
 
-    /// Plays a note of the computer keyboard.
+    /// Plays a note of the computer keyboard, here and on the MIDI output.
     pub fn note(&self, note: KeyboardNote) {
         match note {
-            KeyboardNote::On { note, velocity } => self.engine.control.note_on(note, velocity),
-            KeyboardNote::Off { note } => self.engine.control.note_off(note),
+            KeyboardNote::On { note, velocity } => self.control.note_on(note, velocity),
+            KeyboardNote::Off { note } => self.control.note_off(note),
         }
     }
 
     /// Lets go of all that is held and cuts off all that sounds, echoes and reverb
-    /// too.
+    /// too. The hardware on the MIDI output does the same.
     pub fn stop_all(&self) {
-        self.engine.control.panic();
+        self.control.stop_all();
     }
 
     /// Lets go of what the MIDI inputs hold if one of them went, or listens to
-    /// another channel now. Which one holds what is not known, so all of it goes.
+    /// another channel now. Which one holds what is known for the MIDI output only, so
+    /// here all of it goes.
     pub fn midi_inputs_changed(&self, changes: &InputChanges) {
+        for &cut_off in &changes.cut_off {
+            self.control.output.release_input(cut_off);
+        }
         if changes.closed || changes.other_channel {
             self.engine.control.let_go();
         }
     }
 
-    /// Takes the master volume that the user just set. While muted it changes
-    /// nothing that sounds.
+    /// Takes the master volume that the user just set, and sends it to the MIDI
+    /// output. While muted it changes nothing that sounds.
     pub fn master_volume_changed(&self, host: &HostState) {
-        let volume = if host.synth_muted() {
-            0.0
+        if host.synth_muted() {
+            self.engine.control.set_master_volume(0.0);
         } else {
-            host.master_volume
-        };
-        self.engine.control.set_master_volume(volume);
+            self.control.set_master_volume(host.master_volume);
+        }
     }
 
-    /// Falls silent or plays again, after the user chose what to hear.
+    /// Falls silent or plays again, after the user chose what to hear. The MIDI
+    /// output is not told.
     pub fn mute_changed(&self, host: &HostState) {
-        self.midi_input.set_muted(host.synth_muted());
-        self.master_volume_changed(host);
+        let muted = host.synth_muted();
+        self.midi_input.set_muted(muted);
+        let volume = if muted { 0.0 } else { host.master_volume };
+        self.engine.control.set_master_volume(volume);
     }
 
     pub fn status(&self) -> EngineStatus {
@@ -228,7 +253,7 @@ impl Chimera {
                 changes: &mut library_changes,
                 allow_overwrite: host.desktop.mcp.allow_overwrite_patches,
             },
-            engine: &self.engine.control,
+            control: &self.control,
             muted: host.synth_muted(),
             master_volume: &mut host.master_volume,
             sample_rate: host.audio.sample_rate,
@@ -244,10 +269,13 @@ impl Chimera {
         answer
     }
 
-    /// Does what waits, such as the end of a preview note.
+    /// Does what waits, such as the end of a preview note, and connects the MIDI
+    /// output again if its device is back.
     pub fn finish_tick(&mut self, ctx: &egui::Context, host: &HostState) {
         let (deck, mut player) = self.player(host);
         deck.tick(ctx, &mut player);
+        self.control.follow(&self.deck.patch, host.master_volume);
+        self.control.output.tick();
     }
 
     pub fn undo(&mut self, host: &HostState) {
@@ -275,7 +303,7 @@ impl Chimera {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    let control = &self.engine.control;
+                    let control = &self.control;
                     let patch = &mut self.deck.patch;
                     panel::show(ui, patch, control, &self.midi_input, followed_bpm);
                 });
@@ -291,17 +319,32 @@ impl Chimera {
     }
 
     pub fn midi_state(&self) -> MidiState {
+        let output = &self.control.output;
+        output.refresh_available_ports();
         MidiState {
-            output: None,
+            output: Some(output.connection_state()),
             clock: self.clock,
+            // No message tells it to follow a clock.
+            output_clock: false,
             channels_set_by: None,
         }
     }
 
-    /// Follows the clock after the page changed the MIDI settings from `previous`.
+    /// Connects the MIDI output of the app's settings, or none.
+    pub fn connect_midi_output(&self, host: &HostState) {
+        let output = host.desktop.midi.output(INSTRUMENT);
+        self.control.output.connect(output.port.as_deref());
+    }
+
+    /// Follows the clock and the output's channel after the page changed the MIDI
+    /// settings from `previous`.
     pub fn follow_midi_settings(&self, host: &HostState, previous: &MidiSettings) {
-        let control = &self.engine.control;
+        let control = &self.control;
         let midi = &host.desktop.midi;
+        let channel = midi.output(INSTRUMENT).channel;
+        if channel != previous.output(INSTRUMENT).channel {
+            control.output.lock().set_channel(channel);
+        }
         if midi.clock_mode != previous.clock_mode {
             control.set_midi_clock_mode(midi.clock_mode);
         } else if midi.clock_source != previous.clock_source && midi.clock_mode.receives_clock() {
@@ -317,11 +360,13 @@ impl Chimera {
         self.deck.persist();
     }
 
-    /// Before the last [`Self::save`]: stops on the patch that is being browsed.
+    /// Before the last [`Self::save`]: stops on the patch that is being browsed, and
+    /// lets go of the MIDI output.
     pub fn close(&mut self) {
         self.deck.keep_browsed();
         self.deck.history.settle();
         self.deck.record();
+        self.control.output.connect(None);
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -333,7 +378,7 @@ impl Chimera {
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_patch(&mut self, patch: Patch) {
         self.deck.patch = patch;
-        self.engine.control.play_patch(&patch);
+        self.control.play_patch(&patch);
     }
 
     fn save_config(&mut self) {
@@ -344,7 +389,7 @@ impl Chimera {
 
     /// The deck, and what plays its patches.
     fn player(&mut self, host: &HostState) -> (&mut PatchDeck, ChimeraPlayer<'_>) {
-        let player = ChimeraPlayer::new(&self.engine.control, &self.deck.patch, host.synth_muted());
+        let player = ChimeraPlayer::new(&self.control, &self.deck.patch, host.synth_muted());
         (&mut self.deck, player)
     }
 }
@@ -367,13 +412,15 @@ mod tests {
         host::{HostState, Tab},
         mcp::op::McpOp,
         midi::{
-            InputChanges, InputContext, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode,
+            InputChanges, InputContext, MidiInputEntry, MidiInputFlags, Player,
+            SharedMidiClockMode,
+            offline::{OfflinePorts, PortEvent},
         },
         render::Monitor,
     };
 
     use crate::{
-        config,
+        config::{self, INSTRUMENT},
         engine::{EngineAudio, EngineBridge, EngineCommand},
         instrument::Chimera,
     };
@@ -425,6 +472,47 @@ mod tests {
         fixture.hears(&[0xb0, 7, 0]);
         fixture.chimera.tick(&mut fixture.host);
         assert_eq!(fixture.host.master_volume, 0.0);
+    }
+
+    #[test]
+    fn the_hardware_is_told_by_tools_and_the_volume_until_chimera_is_left() {
+        let ports = OfflinePorts::install();
+        ports.plug("Micro");
+        let mut fixture = Fixture::new();
+        let output = fixture.host.desktop.midi.output_mut(INSTRUMENT);
+        output.port = Some("Micro".to_owned());
+        fixture.chimera.start(&fixture.host);
+        ports.take_events();
+        let last_sent = || match ports.take_events().pop() {
+            Some(PortEvent::Sent(_, message)) => Some(message),
+            _ => None,
+        };
+
+        fixture.set(json!({ "exciter_colour": 1.0 }));
+        assert!(
+            ports
+                .take_events()
+                .contains(&PortEvent::Sent("Micro".to_owned(), vec![0xb0, 70, 127]))
+        );
+        fixture.host.master_volume = 0.0;
+        fixture.chimera.master_volume_changed(&fixture.host);
+        assert_eq!(last_sent(), Some(vec![0xb0, 7, 0]));
+        // What is heard here is no matter of the hardware's.
+        fixture.host.monitor = Monitor::External;
+        fixture.chimera.mute_changed(&fixture.host);
+        fixture.host.master_volume = 1.0;
+        fixture.chimera.master_volume_changed(&fixture.host);
+        assert_eq!(last_sent(), None);
+
+        fixture.chimera.leave();
+        assert!(!ports.has_open_outputs());
+        fixture.set(json!({ "exciter_colour": 0.0 }));
+        assert_eq!(last_sent(), None);
+        fixture.chimera.start(&fixture.host);
+        let sent = ports.take_events();
+        let is_sent =
+            |message: &[u8]| sent.contains(&PortEvent::Sent("Micro".to_owned(), message.to_vec()));
+        assert!(is_sent(&[0xb0, 70, 0]) && is_sent(&[0xb0, 7, 127]));
     }
 
     #[test]

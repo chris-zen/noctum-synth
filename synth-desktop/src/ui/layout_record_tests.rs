@@ -408,6 +408,7 @@ impl SettingsPage {
             shown: Shown {
                 midi: MidiState {
                     output: Some(PortConnectionState::Unavailable),
+                    output_clock: true,
                     ..MidiState::default()
                 },
                 midi_ports: MidiPorts::default(),

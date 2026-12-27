@@ -433,6 +433,7 @@ impl Rev2 {
         output.refresh_available_ports();
         MidiState {
             output: Some(output.connection_state()),
+            output_clock: true,
             clock: self.engine.control.clock_status_for_ui(),
             channels_set_by: self.config.settings.multi_mode().map(|_| "Multi Mode"),
         }

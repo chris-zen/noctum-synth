@@ -45,7 +45,9 @@ that app: what a switch ends, what it keeps, and what happens if it fails.
 
 [`src/midi_tests.rs`](src/midi_tests.rs) plays MIDI devices that are not there: what
 comes in, what the engine and the UI make of it and what goes out is compared with
-the records in `src/midi_records/`.
+the records in `src/midi_records/`. [`src/midi_switch_tests.rs`](src/midi_switch_tests.rs)
+does the same with hardware for each instrument: where a message goes, by the table in the
+[user's guide](../docs/src/apps/desktop.md#settings), and what a switch sends.
 
 [`src/mcp_tests.rs`](src/mcp_tests.rs) is an MCP client of the whole app, on a free
 port and with a folder of its own. What clients are told (tools, argument schemas,

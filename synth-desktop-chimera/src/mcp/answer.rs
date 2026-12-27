@@ -19,7 +19,7 @@ use synth_desktop_core::mcp::{
     round_sig,
 };
 
-use crate::{engine::EngineControl, mcp::render::RenderSnapshot, patch_format::ChimeraPatches};
+use crate::{mcp::render::RenderSnapshot, output::Control, patch_format::ChimeraPatches};
 
 /// Edits of at least this many parameters go to the engine as one patch: its queue
 /// drops single ones when it is full.
@@ -42,7 +42,8 @@ pub type Reply = McpReply<RenderSnapshot>;
 pub struct McpContext<'a> {
     pub patch: &'a mut Patch,
     pub library: LibraryTools<'a, ChimeraPatches>,
-    pub engine: &'a EngineControl,
+    /// The engine and the hardware.
+    pub control: &'a Control,
     /// The app's volume.
     pub master_volume: &'a mut f32,
     pub muted: bool,
@@ -125,15 +126,15 @@ pub fn answer(ctx: &mut McpContext<'_>, op: McpOp) -> Result<Reply, String> {
         McpOp::MovePatch { from, to } => ctx.library.move_item(&from, &to)?,
         McpOp::DeletePatch { name } => ctx.library.delete(&name)?,
         McpOp::NoteOn { note, velocity } => {
-            ctx.engine.note_on(note, velocity);
+            ctx.control.note_on(note, velocity);
             json!({ "note_on": note, "name": note_name(note) })
         }
         McpOp::NoteOff { note } => {
-            ctx.engine.note_off(note);
+            ctx.control.note_off(note);
             json!({ "note_off": note })
         }
         McpOp::AllNotesOff => {
-            ctx.engine.panic();
+            ctx.control.stop_all();
             json!({ "all_notes_off": true })
         }
         McpOp::Snapshot { source } => {
@@ -168,7 +169,7 @@ pub fn apply_patch(ctx: &mut McpContext<'_>, patch: Patch) -> Value {
 
 fn play(ctx: &mut McpContext<'_>, patch: Patch) {
     *ctx.patch = patch;
-    ctx.engine.play_patch(&patch);
+    ctx.control.play_patch(&patch);
 }
 
 /// Makes `patch`, which came of the live one, the live one.
@@ -182,7 +183,7 @@ fn play_changes(ctx: &mut McpContext<'_>, patch: Patch) {
     }
     *ctx.patch = patch;
     for id in changed {
-        ctx.engine.set_param(id, patch.param(id));
+        ctx.control.set_param(id, patch.param(id));
     }
 }
 
@@ -322,7 +323,7 @@ fn set_layer_setup(ctx: &mut McpContext<'_>, setup: &LayerSetupInput) -> Result<
     if let Some(volume) = setup.master_volume {
         *ctx.master_volume = volume.clamp(0.0, 1.0);
         if !ctx.muted {
-            ctx.engine.set_master_volume(*ctx.master_volume);
+            ctx.control.set_master_volume(*ctx.master_volume);
         }
     }
     Ok(summary(ctx))

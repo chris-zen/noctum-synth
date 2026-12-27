@@ -10,9 +10,12 @@ use synth_chimera::{
     midi::{FIRST_KNOB, KNOBS, decode, is_reserved},
 };
 use synth_core::{ControlMessage, midi::clock::MidiRealtimeEvent};
-use synth_desktop_core::midi::{InputReceiver, MidiOutputHandle, route::Listening};
+use synth_desktop_core::midi::{InputReceiver, route::Listening};
 
-use crate::engine::EngineControl;
+use crate::{
+    engine::EngineControl,
+    output::{Output, Wanted, is_own_sysex},
+};
 
 /// The controller of each knob, by the knob's parameter key. The settings that only
 /// one engine has get one when they learn it.
@@ -87,19 +90,19 @@ struct Shared {
 #[derive(Clone)]
 pub struct MidiInput {
     control: EngineControl,
-    /// Chimera has no MIDI output, so this one is never connected.
-    output: MidiOutputHandle<()>,
+    /// What an input forwards goes there.
+    output: Output,
     shared: Arc<Mutex<Shared>>,
 }
 
 impl MidiInput {
     /// A controller of `map` that has got a fixed meaning since it was learnt
     /// is taken from its knob.
-    pub(crate) fn new(control: EngineControl, mut map: CcMap) -> Self {
+    pub(crate) fn new(control: EngineControl, output: Output, mut map: CcMap) -> Self {
         map.0.retain(|_, controller| !is_reserved(*controller));
         Self {
             control,
-            output: MidiOutputHandle::new((), |_| true),
+            output,
             shared: Arc::new(Mutex::new(Shared {
                 map,
                 ..Shared::default()
@@ -180,16 +183,16 @@ pub struct MidiReceiver {
 }
 
 impl InputReceiver for MidiReceiver {
-    type Output = ();
+    type Output = Wanted;
 
-    fn output(&self) -> &MidiOutputHandle<()> {
+    fn output(&self) -> &Output {
         &self.input.output
     }
 
     fn listening(&self) -> Listening {
         Listening {
             parts: None,
-            is_own_sysex: |_| false,
+            is_own_sysex,
         }
     }
 
@@ -197,7 +200,7 @@ impl InputReceiver for MidiReceiver {
         self.input.control.midi_realtime(event);
     }
 
-    /// Chimera has no patches on MIDI.
+    /// The app's Chimera has no patches on MIDI.
     fn patches(&mut self, _message: &[u8]) {}
 
     fn control(&mut self, message: &[u8]) {
@@ -239,7 +242,10 @@ mod tests {
     };
 
     use super::*;
-    use crate::engine::{EngineAudio, EngineBridge, EngineCommand};
+    use crate::{
+        engine::{EngineAudio, EngineBridge, EngineCommand},
+        output::output,
+    };
 
     #[test]
     fn the_default_map_gives_every_knob_a_controller_in_panel_order() {
@@ -355,7 +361,7 @@ mod tests {
     #[test]
     fn a_saved_map_loses_the_controllers_that_are_reserved_by_now() {
         let map = serde_json::from_str(r#"{"exciter_colour": 68, "exciter_shape": 71}"#).unwrap();
-        let midi = MidiInput::new(EngineBridge::new().control, map);
+        let midi = MidiInput::new(EngineBridge::new().control, output(), map);
         assert_eq!(midi.map().controller(ParamId::ExciterColour), None);
         assert_eq!(midi.map().controller(ParamId::ExciterShape), Some(71));
     }
@@ -483,7 +489,10 @@ mod tests {
     fn state() -> (MidiInput, EngineAudio) {
         let bridge = EngineBridge::new();
         let audio = bridge.rebind();
-        (MidiInput::new(bridge.control, CcMap::default()), audio)
+        (
+            MidiInput::new(bridge.control, output(), CcMap::default()),
+            audio,
+        )
     }
 
     fn sent(audio: &mut EngineAudio) -> Vec<ControlMessage> {

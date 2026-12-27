@@ -431,14 +431,18 @@ impl Noctum {
         self.renderer = Some(thread::scope(|scope| {
             let audio = scope.spawn(|| {
                 let mut output = vec![0.0; PERIODS[0] * 2];
-                while running.load(Ordering::Relaxed) {
+                let mut runs = true;
+                while runs {
+                    // Once more after the end, as a device goes on: what was queued
+                    // last would leave no room for what the test does next.
+                    runs = running.load(Ordering::Acquire);
                     renderer.fill(&mut AudioBuffers::new(&mut output, 2, (0, 1), None));
                 }
                 renderer
             });
             // Also if it fails, or the scope would never end.
             let result = catch_unwind(AssertUnwindSafe(|| during(self)));
-            running.store(false, Ordering::Relaxed);
+            running.store(false, Ordering::Release);
             let renderer = audio.join().unwrap();
             if let Err(panic) = result {
                 resume_unwind(panic);

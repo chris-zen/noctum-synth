@@ -3,7 +3,7 @@
 use synth_chimera::{ParamId, Patch};
 use synth_desktop_core::patches::{PatchPlayer, deck};
 
-use crate::{engine::EngineControl, patch_format::ChimeraPatches};
+use crate::{output::Control, patch_format::ChimeraPatches};
 
 const PREVIEW_NOTE: u8 = 48;
 const PREVIEW_VELOCITY: f32 = 0.8;
@@ -12,7 +12,7 @@ const PREVIEW_VELOCITY: f32 = 0.8;
 pub type PatchDeck = deck::PatchDeck<ChimeraPatches, ()>;
 
 pub struct ChimeraPlayer<'a> {
-    control: &'a EngineControl,
+    control: &'a Control,
     /// Whether the arpeggiator holds the notes of what plays now.
     holds: bool,
     muted: bool,
@@ -20,7 +20,7 @@ pub struct ChimeraPlayer<'a> {
 
 impl<'a> ChimeraPlayer<'a> {
     /// `patch` is the one that plays now.
-    pub fn new(control: &'a EngineControl, patch: &Patch, muted: bool) -> Self {
+    pub fn new(control: &'a Control, patch: &Patch, muted: bool) -> Self {
         Self {
             control,
             holds: holds_notes(patch),
@@ -40,32 +40,37 @@ impl PatchPlayer<Patch> for ChimeraPlayer<'_> {
 
     fn play(&mut self, patch: &Patch) {
         self.holds = holds_notes(patch);
-        self.control.play_patch(patch);
+        self.control.engine.play_patch(patch);
     }
 
-    /// Chimera has no MIDI output.
-    fn send(&mut self, _patch: &Patch) {}
+    fn send(&mut self, patch: &Patch) {
+        self.control.send_patch(patch);
+    }
 
     fn restore(&mut self, _from: &Patch, to: &Patch) {
         self.play(to);
+        self.send(to);
     }
 
     fn revert(&mut self, patch: &Patch, (): ()) {
         self.play(patch);
+        self.send(patch);
     }
 
+    /// On the engine alone: the hardware does not have the patch yet.
     fn preview_note(&mut self, on: bool) {
+        let engine = &self.control.engine;
         if on {
-            self.control.note_on(PREVIEW_NOTE, PREVIEW_VELOCITY);
+            engine.note_on(PREVIEW_NOTE, PREVIEW_VELOCITY);
             return;
         }
         // An arpeggio on Hold would play the note on and on.
         if self.holds {
-            self.control.set_param(ParamId::ArpHold, 0.0);
+            engine.set_param(ParamId::ArpHold, 0.0);
         }
-        self.control.note_off(PREVIEW_NOTE);
+        engine.note_off(PREVIEW_NOTE);
         if self.holds {
-            self.control.set_param(ParamId::ArpHold, 1.0);
+            engine.set_param(ParamId::ArpHold, 1.0);
         }
     }
 
@@ -88,6 +93,7 @@ mod tests {
 
     use crate::{
         engine::{EngineAudio, EngineBridge, EngineCommand},
+        output::{Control, output},
         patch_format::History,
         patch_player::{ChimeraPlayer, PatchDeck},
         patch_store,
@@ -96,7 +102,7 @@ mod tests {
     #[test]
     fn the_preview_of_a_held_arpeggio_ends() {
         let mut played = Played::new();
-        let control = played.bridge.control.clone();
+        let control = played.control();
         let mut held = Patch::default();
         held.arp.enabled = true;
         held.arp.hold = true;
@@ -121,7 +127,7 @@ mod tests {
         let before = deck.patch;
 
         let mut played = Played::new();
-        let control = played.bridge.control.clone();
+        let control = played.control();
         let mut player = ChimeraPlayer::new(&control, &deck.patch, true);
         deck.toggle_browser(&mut player);
         deck.step(&mut player, -1);
@@ -164,7 +170,7 @@ mod tests {
         let after = deck.patch;
 
         let mut played = Played::new();
-        let control = played.bridge.control.clone();
+        let control = played.control();
         let mut player = ChimeraPlayer::new(&control, &deck.patch, false);
         deck.undo(&mut player);
         played.play();
@@ -198,6 +204,13 @@ mod tests {
                 audio: bridge.rebind(),
                 bridge,
                 engine: SynthEngine::new(48_000.0, memory).unwrap(),
+            }
+        }
+
+        fn control(&self) -> Control {
+            Control {
+                engine: self.bridge.control.clone(),
+                output: output(),
             }
         }
 

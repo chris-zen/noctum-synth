@@ -166,7 +166,8 @@ plays, on the thread of the port. Where a message goes is decided in
 `synth_desktop_core::midi::route`, the same for every instrument; the receiver only
 says which channels its parts have and which SysEx is its own. The MIDI output is the
 instrument's own. It remembers what the hardware holds, and the instrument closes it
-with `connect(None)`, which ends all of that first.
+with `connect(None)`, which ends all of that first. If its hardware can be told how to treat
+a clock, it sets `MidiState::output_clock`, and Settings shows that choice.
 
 The MCP tools are the app's, in `synth-desktop/src/mcp/`, and the same for every
 instrument. A call becomes an `McpOp` with the names and values the client wrote. The

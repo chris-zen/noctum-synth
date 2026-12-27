@@ -273,7 +273,8 @@ workflow and the points that are easiest to get wrong. They name no instrument.
 Edits go through the same code paths as the knobs. If a MIDI output is
 selected, they are also sent to it (NRPN for single edits, a Program Edit Buffer
 SysEx when a whole program is loaded or many parameters change at once), so
-connected Rev2 hardware follows along.
+connected Rev2 hardware follows along. Chimera's hardware gets a controller for each
+parameter that [has one](chimera.md#hardware-on-the-midi-output), and nothing for the rest.
 
 ## Semantics
 

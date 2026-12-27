@@ -175,7 +175,9 @@ on its channel, which pick a patch from the Rev2 factory banks of the library.
 replaced.
 
 The selected MIDI output has a channel picker (**1** to **16**, default 1) on its
-row. Notes the app plays (computer keyboard, MCP), NRPN, and controller messages
+row. The output, its channel and its **Own Input** belong to the selected instrument: each
+keeps its own, and only that of the selected one is open. Two instruments can use the same
+port on different channels. Notes the app plays (computer keyboard, MCP), NRPN, and controller messages
 to the output use that channel, and so do the messages an input forwards. SysEx
 patch sends and Timing Clock are not channel messages and are unaffected.
 
@@ -185,7 +187,9 @@ knobs come in. Nothing from there is sent back to it, or it would play everythin
 no Forward. While none is chosen, the app takes an input with the same name as the
 output, unless Forward is on for it. Choosing **None** keeps it at none: do that for an
 interface with a keyboard on its input and the synth on its output, then turn on
-Forward.
+Forward. From the own input of an instrument that is not selected, the app hears only
+notes, pitch bend, pressure, the mod wheel and the sustain pedal: its keys play the
+selected one, and its knobs change nothing.
 
 | What comes in | The app hears it | Sent to the output with Forward on |
 | --- | --- | --- |
@@ -193,7 +197,7 @@ Forward.
 | Bank Select and Program Change | With **Patches** | Moved to the output's channel |
 | The same, on a channel the input does not listen to | No | No |
 | The same, in Multi Mode | From the two channels of the layers | Layer A's on the output's channel, layer B's on the next; after 16 comes 1 |
-| SysEx | With **Patches** | Only that of the Rev2 or the Prophet '08 |
+| SysEx | With **Patches** | Only what the selected instrument's hardware reads: for the Rev2 that of the Rev2 or the Prophet '08, for Chimera its own |
 | Clock, Start, Continue and Stop | From the clock source, as Slave | From the clock source, unless the app is Master |
 | Other system messages | No | As they are |
 | Anything from the synth's own input | As above | No |
@@ -219,7 +223,7 @@ MIDI input marked as the clock source and shows the live effective BPM in the
 Sequencer bar without overwriting the patch's local BPM; Off or Master restores
 that editable local value.
 
-**MIDI Output Clock** configures a connected Rev2-compatible device through
+**MIDI Output Clock**, which only the Rev2 has, configures a connected Rev2-compatible device through
 global NRPN 4099. Off, Slave, and Slave No S/S are active; Master and Slave
 Thru are future work and disabled for Daisy. Realtime messages can be used
 locally, forwarded, or both. In harness Master mode, incoming realtime clock
@@ -380,7 +384,8 @@ resonances use a sine-probe measurement instead of a small impulse.
 
 The Rev2 MIDI handling (CC and NRPN input, SysEx program import, output
 synchronisation) is described with the instrument, in
-[MIDI Handling and Preset Import](../instruments/prophet-rev2/midi-handling.md).
+[MIDI Handling and Preset Import](../instruments/prophet-rev2/midi-handling.md), and
+Chimera's with [its page](chimera.md#midi).
 
 ## Running it
 

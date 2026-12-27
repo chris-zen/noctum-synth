@@ -195,7 +195,7 @@ impl Instrument {
 
     /// A new session plays, and its engine knows nothing yet: send it the live
     /// patch, the engine settings and the master volume, or silence while muted.
-    /// The instrument's MIDI output gets the patch again only after a restart.
+    /// The hardware on its MIDI output may need nothing.
     pub fn audio_started(&mut self, host: &HostState, session: NewSession) {
         match self {
             Self::Rev2(rev2) => rev2.audio_started(host, session),
@@ -402,8 +402,7 @@ impl Instrument {
     pub fn connect_midi_output(&self, host: &HostState) {
         match self {
             Self::Rev2(rev2) => rev2.connect_midi_output(host),
-            // It has none.
-            Self::Chimera(_) => {}
+            Self::Chimera(chimera) => chimera.connect_midi_output(host),
         }
     }
 
