@@ -12,6 +12,7 @@ description = "The Chimera instrument for the desktop app: its engine as the aud
 test-support = []
 
 [dependencies]
+synth-analysis = { path = "../synth-analysis", version = "0.1.0" }
 synth-chimera = { path = "../synth-chimera", version = "0.1.0" }
 synth-core = { path = "../synth-core", version = "0.1.0" }
 synth-desktop-core = { path = "../synth-desktop-core", version = "0.1.0" }

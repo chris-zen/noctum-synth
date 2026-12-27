@@ -1,48 +1,78 @@
 //! Offline renders for MCP feedback: a private engine that plays timed notes.
 //! It never touches the live engine or the audio device.
 
+use serde_json::{Map, Value, json};
+
 use synth_chimera::{Patch, SynthEngine, delay_memory_len};
-use synth_desktop_core::mcp::analysis::Rendered;
+use synth_desktop_core::mcp::{
+    analysis::Rendered,
+    render::{RenderNote, RenderRequest},
+};
 
-/// A note to play during a render.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RenderNote {
-    pub note: u8,
-    /// 0..1.
-    pub velocity: f32,
-    pub start_s: f32,
-    pub length_s: f32,
+use crate::mcp::answer::{NO_SEQUENCER, values};
+
+/// A copy of a sound, to render it on another thread and to keep it with an attempt.
+#[derive(Debug, Clone)]
+pub struct RenderSnapshot {
+    pub patch: Patch,
+    /// What the patch or buffer is called. The live one may have no name.
+    pub name: String,
+    pub sample_rate: u32,
 }
 
-/// Where the mod wheel and the aftertouch stand during a render, from 0 to 1.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
-pub struct Controllers {
-    pub mod_wheel: f32,
-    pub aftertouch: f32,
+impl RenderSnapshot {
+    /// The name as part of a file name.
+    pub fn file_name(&self) -> String {
+        let name = self.name.chars();
+        let name: String = name
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
+        match name.trim_matches('-') {
+            "" => "Chimera".to_owned(),
+            name => name.to_owned(),
+        }
+    }
+
+    /// Plays `request` with this sound, at full volume.
+    pub fn render(&self, request: &RenderRequest) -> Result<Rendered, String> {
+        if request.run_sequencer {
+            return Err(NO_SEQUENCER.to_owned());
+        }
+        render(&self.patch, self.sample_rate, request)
+    }
+
+    /// Choices of the engine that are no parameters, for the report of an attempt.
+    pub fn engine_choices(&self) -> Map<String, Value> {
+        Map::new()
+    }
+
+    /// The parameters that `after` has different, with both values.
+    pub fn changes_to(&self, after: &Self) -> Vec<Value> {
+        let new = values(&after.patch, None);
+        values(&self.patch, None)
+            .into_iter()
+            .filter(|(key, old)| new[key] != *old)
+            .map(|(key, old)| json!({ "param": key, "from": old, "to": new[&key] }))
+            .collect()
+    }
 }
 
-/// Renders `patch` playing `notes`, at full volume.
-pub fn render(
-    patch: &Patch,
-    sample_rate: u32,
-    notes: &[RenderNote],
-    controllers: Controllers,
-    duration_s: f32,
-) -> Result<Rendered, String> {
+fn render(patch: &Patch, sample_rate: u32, request: &RenderRequest) -> Result<Rendered, String> {
     let rate = sample_rate as f32;
     let memory = vec![0.0; delay_memory_len(rate)];
     let mut engine = SynthEngine::new(rate, memory)
         .map_err(|error| format!("Could not build the render engine: {error}"))?;
     engine.apply_patch(patch);
-    engine.mod_wheel(controllers.mod_wheel);
-    engine.pressure(controllers.aftertouch);
+    engine.mod_wheel(request.controllers.mod_wheel);
+    engine.pressure(request.controllers.aftertouch);
 
-    let total = (duration_s.max(0.0) * rate).ceil() as usize;
+    let notes = &request.notes;
+    let total = (request.duration_s.max(0.0) * rate).ceil() as usize;
     let frame = |time: f32| ((time.max(0.0) * rate).round() as usize).min(total);
     // (frame, velocity or `None` for a note off, note)
     let mut events: Vec<(usize, Option<f32>, u8)> = notes
         .iter()
-        .flat_map(|note| {
+        .flat_map(|note: &RenderNote| {
             [
                 (frame(note.start_s), Some(note.velocity), note.note),
                 (frame(note.start_s + note.length_s), None, note.note),
@@ -85,22 +115,20 @@ pub fn render(
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{ExciterEngine, ModDestination, ModSlot, ModSource, ResonatorEngine};
+    use synth_chimera::{
+        ExciterEngine, ModDestination, ModSlot, ModSource, Patch, ResonatorEngine, SynthEngine,
+        delay_memory_len,
+    };
+    use synth_desktop_core::mcp::render::{Controllers, RenderNote, RenderRequest};
 
-    use super::*;
+    use crate::mcp::render::{RenderSnapshot, render};
 
     #[test]
     fn every_exciter_renders_a_sound() {
-        let note = RenderNote {
-            note: 48,
-            velocity: 0.8,
-            start_s: 0.0,
-            length_s: 0.25,
-        };
         for engine in ExciterEngine::ALL {
             let mut patch = Patch::default();
             patch.exciter.engine = engine;
-            let rendered = render(&patch, 48_000, &[note], Controllers::default(), 0.5).unwrap();
+            let rendered = render(&patch, 48_000, &one_note(48, 0.5)).unwrap();
             let peak = rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()));
             assert!(peak > 0.05, "{engine:?}: {peak}");
         }
@@ -108,12 +136,6 @@ mod tests {
 
     #[test]
     fn the_wheel_and_the_aftertouch_of_a_render_reach_their_routes() {
-        let note = RenderNote {
-            note: 48,
-            velocity: 0.8,
-            start_s: 0.0,
-            length_s: 0.25,
-        };
         for source in [ModSource::ModWheel, ModSource::Aftertouch] {
             let mut patch = Patch::default();
             patch.modulation[0] = ModSlot {
@@ -122,7 +144,11 @@ mod tests {
                 amount: 1.0,
             };
             let peak = |controllers| {
-                let rendered = render(&patch, 48_000, &[note], controllers, 0.3).unwrap();
+                let request = RenderRequest {
+                    controllers,
+                    ..one_note(48, 0.3)
+                };
+                let rendered = render(&patch, 48_000, &request).unwrap();
                 rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()))
             };
             let full = Controllers {
@@ -140,14 +166,8 @@ mod tests {
         patch.exciter.engine = ExciterEngine::Saw;
         patch.resonator.engine = ResonatorEngine::Modal;
         patch.resonator.structure = 0.4;
-        let note = RenderNote {
-            note: 45,
-            velocity: 0.8,
-            start_s: 0.0,
-            length_s: 0.25,
-        };
 
-        let rendered = render(&patch, 48_000, &[note], Controllers::default(), 0.5).unwrap();
+        let rendered = render(&patch, 48_000, &one_note(45, 0.5)).unwrap();
 
         // The same, in callbacks as the live app makes them.
         let memory = vec![0.0; delay_memory_len(48_000.0)];
@@ -173,5 +193,50 @@ mod tests {
         assert_eq!(rendered.left, played);
         assert_eq!(rendered.right, played);
         assert!(played.iter().any(|sample| sample.abs() > 0.01));
+    }
+    #[test]
+    fn a_change_is_listed_with_both_values() {
+        let before = snapshot("Bass/Round Bass");
+        let mut after = before.clone();
+        after.patch.resonator.damping = 0.5;
+        after.patch.play.legato = true;
+        let changes = before.changes_to(&after);
+        let listed: Vec<String> = changes.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            listed,
+            [
+                r#"{"from":false,"param":"play_legato","to":true}"#,
+                r#"{"from":0.35,"param":"resonator_damping","to":0.5}"#,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_is_named_after_the_patch() {
+        assert_eq!(snapshot("Bass/Round Bass").file_name(), "Bass-Round-Bass");
+        assert_eq!(snapshot("").file_name(), "Chimera");
+    }
+
+    fn snapshot(name: &str) -> RenderSnapshot {
+        RenderSnapshot {
+            patch: Patch::default(),
+            name: name.to_owned(),
+            sample_rate: 48_000,
+        }
+    }
+
+    /// A note of a quarter of a second at the start.
+    fn one_note(note: u8, duration_s: f32) -> RenderRequest {
+        RenderRequest {
+            notes: vec![RenderNote {
+                note,
+                velocity: 0.8,
+                start_s: 0.0,
+                length_s: 0.25,
+            }],
+            duration_s,
+            run_sequencer: false,
+            controllers: Controllers::default(),
+        }
     }
 }

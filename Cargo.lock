@@ -4327,6 +4327,7 @@ dependencies = [
  "rtrb",
  "serde",
  "serde_json",
+ "synth-analysis",
  "synth-chimera",
  "synth-core",
  "synth-desktop-core",

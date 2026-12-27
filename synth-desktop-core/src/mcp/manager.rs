@@ -3,7 +3,7 @@
 //! Whoever serves the tools gives an operation (`Op`) and its answer (`Reply`).
 //! A tool runs on the server's thread, and what it cannot do there it sends as an
 //! operation through its [`McpBridge`]. Once a frame the UI thread takes what has
-//! arrived with [`McpServerManager::take_requests`], and answers it.
+//! arrived with [`McpServerManager::next_request`], and answers it.
 
 use std::{
     sync::mpsc::{self, Receiver, Sender},
@@ -46,16 +46,17 @@ impl<Op, Reply> Default for McpServerManager<Op, Reply> {
 }
 
 impl<Op, Reply> McpServerManager<Op, Reply> {
-    /// Starts, restarts, or stops the server to match `settings`. `service` makes
-    /// what answers the clients. What the server before had asked for is still
-    /// done.
-    pub fn apply<S>(
+    /// Starts, restarts, or stops the server to match `settings`. `service` gives
+    /// what makes a handler for each client that connects. What the server before
+    /// had asked for is still done.
+    pub fn apply<S, F>(
         &mut self,
         settings: &McpSettings,
         ctx: &egui::Context,
-        service: impl FnOnce(McpBridge<Op, Reply>) -> S,
+        service: impl FnOnce(McpBridge<Op, Reply>) -> F,
     ) where
-        S: ServerHandler + Clone + Send + Sync + 'static,
+        S: ServerHandler + Send + Sync + 'static,
+        F: Fn() -> S + Send + Sync + 'static,
     {
         self.stop();
         self.applied = Some(settings.clone());
@@ -92,9 +93,9 @@ impl<Op, Reply> McpServerManager<Op, Reply> {
         }
     }
 
-    /// Every queued request, in arrival order.
-    pub fn take_requests(&self) -> Vec<McpRequest<Op, Reply>> {
-        self.requests.try_iter().collect()
+    /// The queued request that came first.
+    pub fn next_request(&self) -> Option<McpRequest<Op, Reply>> {
+        self.requests.try_recv().ok()
     }
 
     /// True when `settings` differ from what the server last applied. The
@@ -139,10 +140,15 @@ impl<Op, Reply> McpBridge<Op, Reply> {
     /// Queues `op` for the UI thread and waits for its reply. If the caller stops
     /// waiting, the operation is still done.
     pub async fn call(&self, op: Op) -> Result<Reply, String> {
+        self.call_within(op, UI_TIMEOUT).await
+    }
+
+    /// Likewise for an operation that takes longer than a frame.
+    pub async fn call_within(&self, op: Op, timeout: Duration) -> Result<Reply, String> {
         let receiver = self
             .queue(op)
             .ok_or_else(|| "The synth app is shutting down".to_owned())?;
-        match tokio::time::timeout(UI_TIMEOUT, receiver).await {
+        match tokio::time::timeout(timeout, receiver).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err("The synth app dropped the request".into()),
             Err(_) => Err("The synth app UI did not respond; is the window open?".into()),
@@ -173,7 +179,6 @@ mod tests {
     use super::*;
 
     /// Serves no tools.
-    #[derive(Clone)]
     struct Nothing;
 
     impl ServerHandler for Nothing {}
@@ -191,7 +196,7 @@ mod tests {
             ..McpSettings::default()
         };
 
-        manager.apply(&settings, &ctx, |_| Nothing);
+        manager.apply(&settings, &ctx, |_| || Nothing);
         let state = manager.state(&settings);
         assert!(matches!(state.status, McpStatus::Running(addr) if addr.port() == port));
         assert!(!state.pending);
@@ -205,7 +210,7 @@ mod tests {
         }));
 
         let mut second = Manager::default();
-        second.apply(&settings, &ctx, |_| Nothing);
+        second.apply(&settings, &ctx, |_| || Nothing);
         assert!(matches!(second.status, McpStatus::Error(_)));
 
         manager.apply(
@@ -214,7 +219,7 @@ mod tests {
                 ..settings.clone()
             },
             &ctx,
-            |_| Nothing,
+            |_| || Nothing,
         );
         assert_eq!(manager.status, McpStatus::Stopped);
         TcpListener::bind(("127.0.0.1", port)).expect("port is released after stop");
@@ -237,7 +242,7 @@ mod tests {
             runtime.spawn(async move { bridge.call(op).await })
         };
         let take = || loop {
-            if let Some(request) = manager.take_requests().pop() {
+            if let Some(request) = manager.next_request() {
                 return request;
             }
             std::thread::yield_now();

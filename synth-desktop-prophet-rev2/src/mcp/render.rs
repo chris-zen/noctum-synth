@@ -108,6 +108,15 @@ fn render(snapshot: &RenderSnapshot, request: &RenderRequest) -> Result<Rendered
     let Program { patch, patterns } = snapshot.patch.clone();
     engine.apply_patch_with_patterns(patch, Box::new(patterns));
     engine.handle_control(ControlMessage::SetEditLayer(snapshot.edit_layer.into()));
+    // At rest they send nothing, as an instrument whose wheel nobody touched.
+    if request.controllers.mod_wheel > 0.0 {
+        let value = request.controllers.mod_wheel;
+        engine.handle_control(ControlMessage::ModWheel { value });
+    }
+    if request.controllers.aftertouch > 0.0 {
+        let value = request.controllers.aftertouch;
+        engine.handle_control(ControlMessage::Pressure { value });
+    }
     if request.run_sequencer {
         for layer in audible_layers(snapshot.patch.mode, snapshot.edit_layer) {
             engine.handle_control(ControlMessage::RunSequencer {
@@ -219,7 +228,7 @@ mod tests {
         VoiceParam, stress::Torture,
     };
 
-    use synth_desktop_core::mcp::render::{RenderNote, RenderRequest};
+    use synth_desktop_core::mcp::render::{Controllers, RenderNote, RenderRequest};
 
     use crate::{
         mcp::render::{EventKind, RenderSnapshot, note_events, render},
@@ -245,6 +254,7 @@ mod tests {
                     }],
                     duration_s: 1.5,
                     run_sequencer: false,
+                    controllers: Controllers::default(),
                 },
             )
             .unwrap()
@@ -277,6 +287,7 @@ mod tests {
                         }],
                         duration_s: 0.6,
                         run_sequencer: false,
+                        controllers: Controllers::default(),
                     },
                 )
                 .unwrap()
@@ -311,6 +322,7 @@ mod tests {
                         notes,
                         duration_s: 0.4,
                         run_sequencer: true,
+                        controllers: Controllers::default(),
                     },
                 )
                 .unwrap()

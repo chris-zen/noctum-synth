@@ -1,9 +1,7 @@
 use serde_json::Value;
 
+use synth_desktop_chimera::mcp as chimera;
 use synth_desktop_prophet_rev2::mcp as rev2;
-
-/// Until Chimera answers the tools.
-const NOT_YET: &str = "Chimera does not describe itself yet.";
 
 /// What an instrument tells clients that does not depend on its live patch, so
 /// that the server need not ask the UI thread.
@@ -19,7 +17,7 @@ impl Guide {
     pub fn describe(self, groups: Option<&[String]>) -> Result<Value, String> {
         match self {
             Self::Rev2 => rev2::describe(groups),
-            Self::Chimera => Err(NOT_YET.to_owned()),
+            Self::Chimera => chimera::describe(groups),
         }
     }
 
@@ -27,7 +25,7 @@ impl Guide {
     pub fn parameters(self) -> Value {
         match self {
             Self::Rev2 => rev2::parameters(),
-            Self::Chimera => NOT_YET.into(),
+            Self::Chimera => chimera::parameters(),
         }
     }
 
@@ -35,7 +33,7 @@ impl Guide {
     pub fn semantics(self) -> &'static str {
         match self {
             Self::Rev2 => rev2::SEMANTICS_GUIDE,
-            Self::Chimera => NOT_YET,
+            Self::Chimera => chimera::SEMANTICS_GUIDE,
         }
     }
 
@@ -43,7 +41,7 @@ impl Guide {
     pub fn sound_design(self) -> &'static str {
         match self {
             Self::Rev2 => rev2::SOUND_DESIGN_GUIDE,
-            Self::Chimera => NOT_YET,
+            Self::Chimera => chimera::SOUND_DESIGN_GUIDE,
         }
     }
 }

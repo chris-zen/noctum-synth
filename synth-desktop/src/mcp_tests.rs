@@ -47,7 +47,7 @@ const LISTS: [&str; 4] = [
 /// Calls of every tool with good and bad arguments, one after another in one app.
 /// Those that render are not here, since their numbers may differ between
 /// computers, nor those that show every parameter or a whole guide.
-const CALLS: &str = include_str!("mcp_records/calls.txt");
+pub const CALLS: &str = include_str!("mcp_records/calls.txt");
 
 #[test]
 fn clients_are_told_the_same_as_before() {
@@ -59,7 +59,7 @@ fn clients_are_told_the_same_as_before() {
         told
     });
     let text = serde_json::to_string_pretty(&told).unwrap();
-    compare("told.json", &(without_revision(&text) + "\n"));
+    compare_with_record("told.json", &(without_revision(&text) + "\n"));
 }
 
 #[test]
@@ -83,9 +83,9 @@ fn every_tool_answers_as_before() {
         }
         log
     });
-    log += &saved_in(dir.path());
+    log += &saved_in(&dir.path().join("prophet-rev2"));
     let log = log.replace(&dir.path().display().to_string(), "{folder}");
-    compare("answers.txt", &without_revision(&log));
+    compare_with_record("answers.txt", &without_revision(&log));
 }
 
 #[test]
@@ -454,7 +454,7 @@ impl Client {
     }
 
     /// The whole answer, an error included.
-    fn request(&self, method: &str, params: Value) -> Value {
+    pub fn request(&self, method: &str, params: Value) -> Value {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request = json!({
             "jsonrpc": "2.0", "id": id, "method": method, "params": params
@@ -472,7 +472,7 @@ impl Client {
         serde_json::from_str(text).expect("JSON content")
     }
 
-    fn resource(&self, uri: &str) -> String {
+    pub fn resource(&self, uri: &str) -> String {
         let answer = self.request("resources/read", json!({ "uri": uri }));
         let text = &answer["result"]["contents"][0]["text"];
         text.as_str().unwrap().to_owned()
@@ -547,17 +547,21 @@ fn post(port: u16, session: Option<&str>, body: &Value) -> (String, Value) {
 }
 
 /// Minimal HTTP/1.1 POST; returns the status line plus headers, and the body.
-/// The `Host` is this computer unless `extra_headers` have one.
-fn raw_post(port: u16, extra_headers: &[&str], body: &Value) -> (String, String) {
+/// The `Host` is this computer and the version one with sessions, unless
+/// `extra_headers` have them.
+pub fn raw_post(port: u16, extra_headers: &[&str], body: &Value) -> (String, String) {
     let body = body.to_string();
     let mut request = format!(
         "POST /mcp HTTP/1.1\r\nContent-Type: application/json\r\n\
-         Accept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\n\
+         Accept: application/json, text/event-stream\r\n\
          Connection: close\r\nContent-Length: {}\r\n",
         body.len()
     );
     if !extra_headers.iter().any(|line| line.starts_with("Host:")) {
         request.push_str(&format!("Host: 127.0.0.1:{port}\r\n"));
+    }
+    if !extra_headers.iter().any(|line| line.starts_with("MCP-")) {
+        request.push_str("MCP-Protocol-Version: 2025-06-18\r\n");
     }
     for header in extra_headers {
         request.push_str(header);
@@ -664,9 +668,9 @@ pub fn free_port() -> u16 {
     listener.local_addr().unwrap().port()
 }
 
-/// The history, with who changed what, and the library as the calls left it.
-fn saved_in(root: &Path) -> String {
-    let folder = root.join("prophet-rev2");
+/// The history, with who changed what, and the library as the calls left it, in the
+/// folder of an instrument.
+pub fn saved_in(folder: &Path) -> String {
     let history = fs::read_to_string(folder.join("history.json")).unwrap();
     let history: Value = serde_json::from_str(&history).unwrap();
     let mut log = "history\n".to_owned();
@@ -691,13 +695,13 @@ fn saved_in(root: &Path) -> String {
     files.sort();
     log += "library\n";
     for path in files {
-        log += &format!("  {}\n", path.strip_prefix(&folder).unwrap().display());
+        log += &format!("  {}\n", path.strip_prefix(folder).unwrap().display());
     }
     log
 }
 
 /// The revision the app was built from changes with every commit.
-fn without_revision(text: &str) -> String {
+pub fn without_revision(text: &str) -> String {
     let mut text = text.to_owned();
     for before in ["\"0.1.0+", "\"revision\":\""] {
         while let Some((_, rest)) = text.split_once(before)
@@ -711,7 +715,7 @@ fn without_revision(text: &str) -> String {
     text
 }
 
-fn compare(name: &str, text: &str) {
+pub fn compare_with_record(name: &str, text: &str) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(RECORDS_DIR);
     if let Err(difference) = layout_record::compare(&dir, name, text) {
         panic!("{difference}");

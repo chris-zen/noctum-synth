@@ -13,6 +13,8 @@ mod engine;
 mod instrument;
 mod mcp;
 #[cfg(test)]
+mod mcp_switch_tests;
+#[cfg(test)]
 mod mcp_tests;
 mod midi;
 #[cfg(test)]

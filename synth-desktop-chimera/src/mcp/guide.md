@@ -1,3 +1,5 @@
+# What the parameters of Chimera do
+
 Signal flow: exciter, then resonator, then delay, then reverb, then output. The synth is
 mono: the last key sounds. play_glide, play_legato and play_damper set how the keys
 play.

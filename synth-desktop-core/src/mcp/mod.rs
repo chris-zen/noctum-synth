@@ -160,11 +160,13 @@ impl Drop for RunningServer {
     }
 }
 
-/// Binds the port now (so errors reach Settings) and serves `service` on a
-/// background thread.
-pub fn start<S>(settings: &McpSettings, service: S) -> io::Result<RunningServer>
+/// Binds the port now (so errors reach Settings) and serves clients on a background
+/// thread. `service` makes the handler of each one that connects. A client of an MCP
+/// version without sessions gets a new one with each request.
+pub fn start<S, F>(settings: &McpSettings, service: F) -> io::Result<RunningServer>
 where
-    S: ServerHandler + Clone + Send + Sync + 'static,
+    S: ServerHandler + Send + Sync + 'static,
+    F: Fn() -> S + Send + Sync + 'static,
 {
     let listener = std::net::TcpListener::bind(settings.bind_address())?;
     listener.set_nonblocking(true)?;
@@ -191,14 +193,15 @@ where
     })
 }
 
-async fn serve<S>(
+async fn serve<S, F>(
     listener: std::net::TcpListener,
-    service: S,
+    service: F,
     token: String,
     allow_lan: bool,
     cancel: CancellationToken,
 ) where
-    S: ServerHandler + Clone + Send + Sync + 'static,
+    S: ServerHandler + Send + Sync + 'static,
+    F: Fn() -> S + Send + Sync + 'static,
 {
     let listener = match tokio::net::TcpListener::from_std(listener) {
         Ok(listener) => listener,
@@ -213,7 +216,7 @@ async fn serve<S>(
         config = config.disable_allowed_hosts();
     }
     let service: StreamableHttpService<S, LocalSessionManager> =
-        StreamableHttpService::new(move || Ok(service.clone()), Default::default(), config);
+        StreamableHttpService::new(move || Ok(service()), Default::default(), config);
     let mut router = axum::Router::new().route_service(ENDPOINT_PATH, service);
     if !token.is_empty() {
         router = router.layer(middleware::from_fn_with_state(

@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use parking_lot::Mutex;
 use rmcp::{
     ErrorData,
     handler::server::wrapper::Parameters,
@@ -29,13 +28,13 @@ use synth_desktop_core::mcp::{
     notes::{note_name, parse_note},
     op::PatchSource,
     profile::{Sound, changes as profile_changes, profile, write_level_matched},
-    references::{Attempt, Reference, ReferenceStore, resolve_audio_path},
-    render::{RenderNote, RenderRequest},
+    references::{Attempt, Reference, resolve_audio_path},
+    render::{Controllers, RenderNote, RenderRequest},
     report::{Section, comparison_json, note_features_json, notes_json, overall_json, short},
 };
 
 use crate::mcp::{
-    AppOp, SelectedInstrument, Snapshot,
+    AppOp, Snapshot,
     schema::{NoteRangeSchema, NoteSchema, TimeSchema},
     server::{NoctumTools, error_result, json_result},
 };
@@ -52,26 +51,18 @@ const DEFAULT_VELOCITY: u8 = 100;
 /// A left-out note this close after the one before it is part of that note's time.
 const JOIN_GAP_S: f32 = 0.05;
 
-/// References and attempts, kept while the app runs.
-pub type SharedStore = Arc<Mutex<ReferenceStore<Snapshot>>>;
-
 /// What the matching tools share between calls.
 #[derive(Clone)]
 pub struct Matching {
-    pub store: SharedStore,
-    /// Its folder is where file names without one are looked up.
-    selected: SelectedInstrument,
-    /// Network clients may only read files inside that folder.
+    /// Network clients may only read files inside the folder of references.
     pub restricted: bool,
     /// One analysis at a time, so the live audio keeps its share of the machine.
     jobs: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Matching {
-    pub fn new(store: SharedStore, selected: SelectedInstrument, restricted: bool) -> Self {
+    pub fn new(restricted: bool) -> Self {
         Self {
-            store,
-            selected,
             restricted,
             jobs: Default::default(),
         }
@@ -291,7 +282,7 @@ impl NoctumTools {
         Parameters(args): Parameters<ApplyAttemptArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         let found = self
-            .matching
+            .desk()
             .store
             .lock()
             .attempt(args.attempt.trim())
@@ -308,7 +299,7 @@ impl NoctumTools {
 
 impl NoctumTools {
     async fn attempt(&self, args: CompareArgs) -> Result<(Value, Option<Vec<u8>>), String> {
-        let reference = self.matching.store.lock().get(args.reference.as_deref())?;
+        let reference = self.desk().store.lock().get(args.reference.as_deref())?;
         let source = match args.source.as_deref().map(str::trim) {
             None | Some("") | Some("current") => PatchSource::Current,
             Some(name) => PatchSource::Named(name.to_owned()),
@@ -363,7 +354,7 @@ impl NoctumTools {
         if !warnings.is_empty() {
             report.insert("warnings".into(), json!(warnings));
         }
-        let mut store = self.matching.store.lock();
+        let mut store = self.desk().store.lock();
         report.insert(
             "best_before".into(),
             store.best(&reference.id).map_or(Value::Null, summary_json),
@@ -375,7 +366,7 @@ impl NoctumTools {
     }
 
     fn attempts(&self, args: ListAttemptsArgs) -> Result<Value, String> {
-        let store = self.matching.store.lock();
+        let store = self.desk().store.lock();
         if let Some(between) = &args.between {
             let [first, second] = between.as_slice() else {
                 return Err("between takes two attempt ids".to_owned());
@@ -401,7 +392,7 @@ impl NoctumTools {
                         .to_owned());
                 };
                 report["files"] = json!(write_level_matched(
-                    &self.matching.selected.references().join("compare"),
+                    &self.desk().references().join("compare"),
                     &reference.id,
                     &reference.audio,
                     &[(&first.id, &a), (&second.id, &b)],
@@ -419,7 +410,7 @@ impl NoctumTools {
     }
 
     async fn load(&self, args: LoadReferenceArgs) -> Result<Value, String> {
-        let folder = self.matching.selected.references();
+        let folder = self.desk().references();
         if self.matching.restricted {
             // So that there is somewhere to put the file the error asks for.
             let _ = std::fs::create_dir_all(&folder);
@@ -462,7 +453,7 @@ impl NoctumTools {
                 heard.unpitched
             ));
         }
-        let reference = self.matching.store.lock().add(path, region, audio, heard);
+        let reference = self.desk().store.lock().add(path, region, audio, heard);
         let mut report = reference_json(&reference);
         report["channels"] = json!(channels);
         report["peak_db"] = short(peak_db);
@@ -474,10 +465,10 @@ impl NoctumTools {
     }
 
     fn notes_of(&self, args: TranscribeArgs) -> Result<Value, String> {
-        let mut reference = self.matching.store.lock().get(args.reference.as_deref())?;
+        let mut reference = self.desk().store.lock().get(args.reference.as_deref())?;
         if let Some(inputs) = &args.notes {
             reference.notes = corrected_notes(inputs, &reference)?;
-            self.matching
+            self.desk()
                 .store
                 .lock()
                 .set_notes(&reference.id, reference.notes.clone());
@@ -491,24 +482,28 @@ impl NoctumTools {
         report["tempo_bpm"] = tempo_json(tempo);
         report["tuning_cents"] = short(tuning_cents);
         report["notes"] = flagged_notes_json(&reference);
-        report["set_sequence"] =
-            sequence_arguments(&reference.notes, tempo, tuning_cents).unwrap_or(Value::Null);
+        let sequence = if self.instrument.info().sequencer {
+            sequence_arguments(&reference.notes, tempo, tuning_cents)
+        } else {
+            None
+        };
+        report["set_sequence"] = sequence.unwrap_or(Value::Null);
         Ok(report)
     }
 
     async fn describe(&self, args: DescribeAudioArgs) -> Result<(Value, Option<Vec<u8>>), String> {
         let Some(id) = args.reference else {
-            let store = self.matching.store.lock();
+            let store = self.desk().store.lock();
             let references: Vec<Value> = store.references().map(reference_json).collect();
             return Ok((
                 json!({
                     "references": references,
-                    "references_folder": self.matching.selected.references(),
+                    "references_folder": self.desk().references(),
                 }),
                 None,
             ));
         };
-        let reference = self.matching.store.lock().get(Some(&id))?;
+        let reference = self.desk().store.lock().get(Some(&id))?;
         let sections = match &args.sections {
             Some(names) if !names.is_empty() => names
                 .iter()
@@ -733,6 +728,7 @@ impl Playback {
                 notes,
                 duration_s,
                 run_sequencer: false,
+                controllers: Controllers::default(),
             },
             wanted,
             played,
@@ -1010,7 +1006,7 @@ mod tests {
     /// A patch compared with the transcription of its own render should score high.
     #[test]
     fn a_render_matches_the_render_of_its_own_transcription() {
-        use synth_desktop_core::mcp::render::{RenderNote, RenderRequest};
+        use synth_desktop_core::mcp::render::{Controllers, RenderNote, RenderRequest};
         use synth_desktop_prophet_rev2::mcp::RenderSnapshot;
         use synth_prophet::rev2::{EnvId, EnvParam, ParamId, Patch};
 
@@ -1040,6 +1036,7 @@ mod tests {
                         .collect(),
                     duration_s: 2.6,
                     run_sequencer: false,
+                    controllers: Controllers::default(),
                 };
                 let rendered = snapshot.render(&request).unwrap();
                 let audio = Audio::stereo_from(48_000, rendered.left, rendered.right);

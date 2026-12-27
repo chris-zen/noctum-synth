@@ -1,6 +1,6 @@
 //! [`Chimera`]: the instrument as the desktop app sees it.
 
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 use eframe::egui;
 
@@ -10,14 +10,19 @@ use synth_desktop_core::{
     computer_keyboard::KeyboardNote,
     config::MidiSettings,
     host::{EngineStatus, HostState, InstrumentInfo, Tab},
+    mcp::{buffers::Buffers, library::LibraryTools, op::McpOp},
     midi::InputChanges,
-    patches::{bar::patch_bar, deck},
+    patches::{bar::patch_bar, deck, history::Source},
     settings::MidiState,
 };
 
 use crate::{
     config::{Config, INSTRUMENT},
     engine::EngineBridge,
+    mcp::{
+        RenderSnapshot,
+        answer::{self, McpContext, Reply},
+    },
     midi::{MidiInput, UiUpdate},
     patch_format::History,
     patch_player::{ChimeraPlayer, PatchDeck},
@@ -36,6 +41,10 @@ pub struct Chimera {
     midi_input: MidiInput,
     /// What the engine last made of the MIDI clock.
     clock: Option<MidiClockStatus>,
+    /// Patch files that the MCP tools wrote in this run.
+    mcp_created_patches: BTreeSet<String>,
+    /// Working copies of the MCP tools.
+    mcp_buffers: Buffers<Patch>,
 }
 
 impl Chimera {
@@ -64,6 +73,8 @@ impl Chimera {
             clock: None,
             engine,
             config,
+            mcp_created_patches: BTreeSet::new(),
+            mcp_buffers: Buffers::default(),
         }
     }
 
@@ -186,6 +197,53 @@ impl Chimera {
         self.deck.record();
     }
 
+    /// Answers a tool of the app's MCP server, between [`Self::tick`] and
+    /// [`Self::finish_tick`]. The history learns which tool made a change.
+    pub fn mcp(&mut self, host: &mut HostState, op: McpOp) -> Result<Reply, String> {
+        let tool = op.tool();
+        let label = op.label().map(str::to_owned);
+        self.with_tools(host, tool, label.as_deref(), |ctx| answer::answer(ctx, op))
+    }
+
+    /// Makes the sound of a comparison the live one.
+    pub fn apply_attempt(&mut self, host: &mut HostState, attempt: &RenderSnapshot) -> Reply {
+        self.with_tools(host, "apply_attempt", None, |ctx| {
+            Reply::Json(answer::apply_patch(ctx, attempt.patch))
+        })
+    }
+
+    fn with_tools<T>(
+        &mut self,
+        host: &mut HostState,
+        tool: &str,
+        label: Option<&str>,
+        run: impl FnOnce(&mut McpContext<'_>) -> T,
+    ) -> T {
+        let mut library_changes = Vec::new();
+        let answer = run(&mut McpContext {
+            patch: &mut self.deck.patch,
+            library: LibraryTools {
+                store: &mut self.deck.store,
+                created: &mut self.mcp_created_patches,
+                changes: &mut library_changes,
+                allow_overwrite: host.desktop.mcp.allow_overwrite_patches,
+            },
+            engine: &self.engine.control,
+            muted: host.synth_muted(),
+            master_volume: &mut host.master_volume,
+            sample_rate: host.audio.sample_rate,
+            buffers: &mut self.mcp_buffers,
+        });
+        self.deck.history.observe_labelled(
+            &self.deck.patch,
+            self.deck.store.loaded_name(),
+            Source::Ai(tool.to_owned()),
+            label,
+        );
+        self.deck.library_changed(&library_changes);
+        answer
+    }
+
     /// Does what waits, such as the end of a preview note.
     pub fn finish_tick(&mut self, ctx: &egui::Context, host: &HostState) {
         let (deck, mut player) = self.player(host);
@@ -266,6 +324,11 @@ impl Chimera {
         self.deck.record();
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn patch(&self) -> Patch {
+        self.deck.patch
+    }
+
     /// Has `patch` in place of the live one, as if the user had made it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn set_patch(&mut self, patch: Patch) {
@@ -295,13 +358,14 @@ mod tests {
     use tempfile::TempDir;
 
     use synth_chimera::{
-        ModDestination, ModSlot, ModSource, ParamId, Patch, PatchFile, SynthEngine,
-        delay_memory_len,
+        ModDestination, ModSlot, ModSource, ParamId, Patch, PatchFile, ResonatorEngine,
+        SynthEngine, delay_memory_len,
     };
     use synth_core::midi::clock::MidiClockMode;
     use synth_desktop_core::{
         config::{DesktopSettings, SettingsFile},
         host::{HostState, Tab},
+        mcp::op::McpOp,
         midi::{
             InputChanges, InputContext, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode,
         },
@@ -551,6 +615,51 @@ mod tests {
         assert_eq!(map.controller(ParamId::ExciterColour), Some(21));
     }
 
+    #[test]
+    fn what_a_tool_sets_reaches_the_panel_the_engine_and_the_history() {
+        let mut fixture = Fixture::new();
+        fixture.chimera.start(&fixture.host);
+        fixture.play();
+        fixture.set(json!({ "resonator_engine": "modal", "bpm": 90 }));
+        fixture.play();
+        let patch = fixture.chimera.deck.patch;
+        assert_eq!(patch.resonator.engine, ResonatorEngine::Modal);
+        assert_eq!(fixture.engine.patch(), &patch);
+
+        // So many go as one patch, which the queue always has room for.
+        let all = ParamId::ALL.into_iter().map(|id| id.spec());
+        let all = all.map(|spec| (spec.key.to_owned(), json!(spec.min)));
+        fixture.set(Value::Object(all.collect()));
+        let sent = fixture.audio.commands.slots();
+        assert_eq!(sent, 1);
+        fixture.play();
+        assert_eq!(fixture.engine.patch(), &fixture.chimera.deck.patch);
+        fixture.chimera.undo(&fixture.host);
+        assert_eq!(fixture.chimera.deck.patch, patch);
+    }
+
+    #[test]
+    fn a_tool_sets_a_switch_with_booleans_and_their_names() {
+        let mut fixture = Fixture::new();
+        for (value, on) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!("On"), true),
+            (json!("off"), false),
+            (json!(1), true),
+        ] {
+            fixture.set(json!({ "play_legato": value }));
+            assert_eq!(fixture.chimera.deck.patch.play.legato, on, "{value}");
+        }
+        for wrong in [
+            json!({ "play_legato": "Modal" }),
+            json!({ "resonator_damping": true }),
+            json!({ "resonator_engine": "Saw" }),
+        ] {
+            assert!(fixture.try_set(wrong.clone()).is_err(), "{wrong}");
+        }
+    }
+
     struct Fixture {
         dir: TempDir,
         ctx: egui::Context,
@@ -585,6 +694,19 @@ mod tests {
         fn reopen(&mut self) {
             let dir = std::mem::replace(&mut self.dir, tempfile::tempdir().unwrap());
             *self = Self::open(dir);
+        }
+
+        /// As the tool `set_params` does.
+        fn set(&mut self, params: Value) {
+            self.try_set(params).unwrap();
+        }
+
+        fn try_set(&mut self, params: Value) -> Result<(), String> {
+            let op = McpOp::SetParams {
+                params: params.as_object().unwrap().clone(),
+                layer: None,
+            };
+            self.chimera.mcp(&mut self.host, op).map(drop)
         }
 
         fn hears(&self, message: &[u8]) {

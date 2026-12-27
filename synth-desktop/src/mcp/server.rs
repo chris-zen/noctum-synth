@@ -3,17 +3,25 @@
 //! Each tool turns its arguments into an operation for the instrument and passes on
 //! what it answers. The doc comments of the arguments are what clients read about
 //! them.
+//!
+//! The tools and their descriptions are one fixed list for all instruments, since not
+//! every client notices that a list changes. The examples in them are the Prophet
+//! Rev2's, and an instrument refuses what it has no use for.
+//!
+//! Each client has a [`Connection`], which remembers of which instrument it last heard,
+//! and makes the [`NoctumTools`] for one call.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use rmcp::{
     ErrorData, ServerHandler,
-    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
     model::{
-        CallToolResult, ContentBlock, GetPromptRequestParams, GetPromptResponse, GetPromptResult,
-        Implementation, ListPromptsResult, ListResourcesResult, PaginatedRequestParams, Prompt,
-        PromptArgument, PromptMessage, ReadResourceRequestParams, ReadResourceResponse,
-        ReadResourceResult, Resource, ResourceContents, Role, ServerCapabilities, ServerConfig,
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+        GetPromptRequestParams, GetPromptResponse, GetPromptResult, Implementation,
+        ListPromptsResult, ListResourcesResult, PaginatedRequestParams, Prompt, PromptArgument,
+        PromptMessage, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+        Resource, ResourceContents, Role, ServerCapabilities, ServerConfig,
     },
     service::{RequestContext, RoleServer},
     tool, tool_handler, tool_router,
@@ -30,13 +38,18 @@ use synth_desktop_core::mcp::{
         ArpeggiatorInput, BufferFrom, GatedTrackInput, LayerSetupInput, McpOp, McpReply,
         PatchSource, PolyStepInput, TransportCommand,
     },
-    render::{RenderNote, RenderRequest},
+    params::normalize,
+    render::{Controllers, RenderNote, RenderRequest},
 };
 
-use crate::mcp::{
-    AppOp, McpBridge, SelectedInstrument, Snapshot,
-    matching::Matching,
-    schema::{NoteSchema, ParamValueSchema, SlotSchema},
+use crate::{
+    instrument::InstrumentKind,
+    mcp::{
+        Answer, AppOp, McpBridge, Reply, Snapshot,
+        desks::{Desk, Desks, Heard, other_selected},
+        matching::Matching,
+        schema::{NoteSchema, ParamValueSchema, SlotSchema},
+    },
 };
 
 /// Git revision this app was built from (with `-dirty` for uncommitted changes).
@@ -51,6 +64,11 @@ const DEFAULT_NOTE_MS: u64 = 800;
 const RENDER_TAIL_S: f32 = 1.5;
 /// Render length when only the sequencer plays.
 const SEQUENCER_RENDER_S: f32 = 6.0;
+/// How long `select_instrument` waits for the audio to start with another engine.
+const SELECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// These tell of the selected instrument themselves, so a client may call them without
+/// knowing that it is another one now.
+const TELL_THE_INSTRUMENT: [&str; 3] = ["describe_synth", "get_status", "select_instrument"];
 
 const SEMANTICS_URI: &str = "synth://guide/semantics";
 const GUIDE_URI: &str = "synth://guide/sound-design";
@@ -61,28 +79,81 @@ const CURRENT_PATCH_URI: &str = "synth://patch/current";
 /// them in every tool entry, so they stay short; the rules live in
 /// `describe_synth` (`semantics`) and `synth://guide/semantics`.
 const INSTRUCTIONS: &str = "\
-Noctum is a Prophet Rev2-style two-layer virtual analog synth running live on the user's computer. \
-These tools edit the patch the user hears, unless you pass a buffer. Only save_patch, \
+Noctum plays one of several synths live on the user's computer. describe_synth tells which is \
+selected and what it has; names and depths in tool descriptions are examples of one of them. \
+The tools edit the patch the user hears, unless you pass a buffer. Only save_patch, \
 new_patch and the folder tools write to disk.
 
-Workflow: describe_synth once (parameters plus `semantics`: units, depth scales, effects, \
-sequencers; read it before setting values). For each round of work new_buffer, then edit it with \
-the buffer argument (set_params in batches) and check it with render_preview (source = the buffer \
-id); apply_buffer when it is ready, save_patch when the user is happy. To match a recording: \
-load_reference, transcribe, compare.
+Workflow: describe_synth once (parameters plus `semantics`: read it before setting values). For \
+each round of work new_buffer, then edit it with the buffer argument (set_params in batches) and \
+check it with render_preview (source = the buffer id); apply_buffer when it is ready, save_patch \
+when the user is happy. To match a recording: load_reference, transcribe, compare.
 
 Notes are MIDI numbers or names with C3 = middle C = MIDI 60 (an octave below C4 = 60; \
-pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer \
-selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design.";
+pass numbers if unsure). Guides: synth://guide/semantics, synth://guide/sound-design.";
 
-/// The MCP tool surface.
-#[derive(Clone)]
+/// A client that is connected.
+pub struct Connection {
+    bridge: McpBridge,
+    desks: Desks,
+    heard: Heard,
+    max_render_seconds: f32,
+    matching: Matching,
+    router: Arc<ToolRouter<NoctumTools>>,
+}
+
+impl Connection {
+    pub fn new(
+        bridge: McpBridge,
+        desks: Desks,
+        max_render_seconds: f32,
+        matching: Matching,
+    ) -> Self {
+        Self {
+            bridge,
+            heard: desks.new_client(),
+            desks,
+            max_render_seconds,
+            matching,
+            router: Arc::new(NoctumTools::router()),
+        }
+    }
+
+    /// One for another client, which has heard of no other instrument yet.
+    pub fn for_new_client(&self) -> Self {
+        Self {
+            bridge: self.bridge.clone(),
+            desks: self.desks.clone(),
+            heard: self.desks.new_client(),
+            max_render_seconds: self.max_render_seconds,
+            matching: self.matching.clone(),
+            router: self.router.clone(),
+        }
+    }
+
+    /// The tools for a call that is about `instrument`.
+    fn tools(&self, instrument: InstrumentKind, heard: Heard) -> NoctumTools {
+        NoctumTools {
+            bridge: self.bridge.clone(),
+            desks: self.desks.clone(),
+            instrument,
+            heard,
+            max_render_seconds: self.max_render_seconds,
+            matching: self.matching.clone(),
+        }
+    }
+}
+
+/// The tools, for one call. The whole call is about one instrument, also if another is
+/// selected before it ends.
 pub struct NoctumTools {
-    pub(super) bridge: McpBridge,
-    selected: SelectedInstrument,
+    bridge: McpBridge,
+    desks: Desks,
+    pub(super) instrument: InstrumentKind,
+    /// What the client is told, for its next call.
+    heard: Heard,
     pub(super) max_render_seconds: f32,
     pub(super) matching: Matching,
-    tool_router: ToolRouter<Self>,
 }
 
 /// Routes an operation to a buffer when the client names one.
@@ -97,19 +168,13 @@ fn for_buffer(buffer: Option<String>, op: McpOp) -> McpOp {
 }
 
 impl NoctumTools {
-    pub fn new(
-        bridge: McpBridge,
-        selected: SelectedInstrument,
-        max_render_seconds: f32,
-        matching: Matching,
-    ) -> Self {
-        Self {
-            bridge,
-            selected,
-            max_render_seconds,
-            matching,
-            tool_router: Self::tool_router() + Self::matching_router(),
-        }
+    fn router() -> ToolRouter<Self> {
+        Self::tool_router() + Self::matching_router()
+    }
+
+    /// The files, references and attempts of the instrument.
+    pub(super) fn desk(&self) -> &Desk {
+        self.desks.of(self.instrument)
     }
 
     /// What the instrument says to `op`, as the answer of a tool.
@@ -119,11 +184,12 @@ impl NoctumTools {
 
     /// The instrument's answer to an operation other than a snapshot.
     async fn ask(&self, op: McpOp) -> Result<Value, String> {
-        self.json(AppOp::Instrument(op)).await
+        let of = self.instrument;
+        self.json(AppOp::Instrument { of, op }).await
     }
 
     pub(super) async fn json(&self, op: AppOp) -> Result<Value, String> {
-        match self.bridge.call(op).await? {
+        match self.call(op).await? {
             McpReply::Json(value) => Ok(value),
             McpReply::Snapshot(_) => Err("Unexpected snapshot reply".into()),
         }
@@ -131,12 +197,94 @@ impl NoctumTools {
 
     /// Fetches a sound and the engine settings for an offline render.
     pub(super) async fn snapshot(&self, source: PatchSource) -> Result<Snapshot, String> {
-        let op = AppOp::Instrument(McpOp::Snapshot { source });
-        match self.bridge.call(op).await? {
+        let (of, op) = (self.instrument, McpOp::Snapshot { source });
+        match self.call(AppOp::Instrument { of, op }).await? {
             McpReply::Snapshot(snapshot) => Ok(*snapshot),
             McpReply::Json(_) => Err("Unexpected JSON reply".into()),
         }
     }
+
+    async fn call(&self, op: AppOp) -> Result<Reply, String> {
+        match self.bridge.call(op).await? {
+            Answer::Instrument(reply) => Ok(reply),
+            Answer::OtherSelected(kind) => {
+                self.heard.set(kind);
+                Err(other_selected(kind))
+            }
+            Answer::Selected => Err("Unexpected reply".into()),
+        }
+    }
+
+    /// The answer of a tool that says which instrument is selected.
+    fn about(&self, instrument: InstrumentKind, value: Value) -> CallToolResult {
+        self.heard.set(instrument);
+        with_instrument(instrument, value)
+    }
+
+    /// Name and save state of the live patch, for tools that tell more than that.
+    async fn program(&self) -> Value {
+        let groups = Some(Vec::new());
+        match self
+            .ask(McpOp::GetPatch {
+                layer: None,
+                groups,
+            })
+            .await
+        {
+            Ok(patch) => ["name", "modified", "layer_mode"]
+                .into_iter()
+                .filter_map(|key| Some((key.to_owned(), patch.get(key)?.clone())))
+                .collect::<Map<_, _>>()
+                .into(),
+            Err(error) => json!({ "unavailable": error }),
+        }
+    }
+}
+
+/// An answer that begins with the selected instrument.
+fn with_instrument(instrument: InstrumentKind, mut value: Value) -> CallToolResult {
+    let name = |kind: InstrumentKind| kind.info().name;
+    let others: Vec<_> = instrument.others().map(name).collect();
+    // The names of an object are sorted, so that the text is put together here.
+    let mut text = format!(
+        r#"{{"instrument":{},"other_instruments":{}"#,
+        json!(name(instrument)),
+        json!(others)
+    );
+    let rest = value.to_string();
+    if rest != "{}" {
+        text.push(',');
+    }
+    text.push_str(rest.strip_prefix('{').expect("an object"));
+    value["instrument"] = json!(name(instrument));
+    value["other_instruments"] = json!(others);
+    let mut result = CallToolResult::structured(value);
+    result.content = vec![ContentBlock::text(text)];
+    result
+}
+
+/// The instrument that a client means: a name, or enough of one.
+fn parse_instrument(name: &str) -> Result<InstrumentKind, String> {
+    let wanted = normalize(name);
+    let all = InstrumentKind::ALL.into_iter();
+    let mut found = all.filter(|kind| {
+        let info = kind.info();
+        !wanted.is_empty() && normalize(info.name).contains(&wanted)
+            || normalize(info.folder) == wanted
+    });
+    match (found.next(), found.next()) {
+        (Some(kind), None) => Ok(kind),
+        _ => {
+            let names = InstrumentKind::ALL.map(|kind| kind.info().name).join(", ");
+            Err(format!("No instrument {name:?}; there are {names}"))
+        }
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SelectInstrumentArgs {
+    /// Name of the instrument as get_status lists it, e.g. "Chimera".
+    pub instrument: String,
 }
 
 #[derive(Debug, Default, Deserialize, JsonSchema)]
@@ -469,6 +617,12 @@ pub struct RenderPreviewArgs {
     /// Also write a WAV file to the app's captures folder.
     #[serde(default)]
     pub save_wav: bool,
+    /// Where the mod wheel stands during the render, 0-1 (default 0).
+    #[serde(default)]
+    pub mod_wheel: Option<f32>,
+    /// How hard the keys are pressed after they are down, 0-1 (default 0).
+    #[serde(default)]
+    pub aftertouch: Option<f32>,
 }
 
 #[tool_router]
@@ -500,7 +654,7 @@ impl NoctumTools {
         };
         let want_image = args.spectrogram.unwrap_or(true);
         let save = args.save_wav;
-        let captures = self.selected.captures();
+        let captures = self.desk().captures();
         let analysis = tokio::task::spawn_blocking(move || {
             let mut report = analyse(&rendered);
             let image = want_image
@@ -549,9 +703,11 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<DescribeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(
-            self.selected.guide().describe(args.groups.as_deref()),
-        ))
+        let described = self.instrument.guide().describe(args.groups.as_deref());
+        Ok(match described {
+            Ok(description) => self.about(self.instrument, description),
+            Err(error) => error_result(error),
+        })
     }
 
     #[tool(
@@ -874,7 +1030,7 @@ impl NoctumTools {
         let velocity = f32::from(args.velocity.unwrap_or(100).clamp(1, 127)) / 127.0;
         let duration = args.duration_ms.unwrap_or(DEFAULT_NOTE_MS).min(MAX_NOTE_MS);
         let mut held = HeldNotes {
-            bridge: &self.bridge,
+            tools: self,
             notes: Vec::with_capacity(notes.len()),
         };
         for &note in &notes {
@@ -938,28 +1094,14 @@ impl NoctumTools {
         description = "Which build of the app answers: revision, interface version, the tools it has and the program being edited. Call it first after a reconnect or restart; a tool the client lists but this does not (for example load_reference) belongs to another build, so refresh the client's tool list."
     )]
     async fn get_status(&self) -> Result<CallToolResult, ErrorData> {
-        let program = match self
-            .ask(McpOp::GetPatch {
-                layer: None,
-                groups: Some(Vec::new()),
-            })
-            .await
-        {
-            Ok(patch) => json!({
-                "name": patch["name"],
-                "modified": patch["modified"],
-                "layer_mode": patch["layer_mode"],
-            }),
-            Err(error) => json!({ "unavailable": error }),
-        };
-        let mut tools: Vec<String> = self
-            .tool_router
+        let program = self.program().await;
+        let mut tools: Vec<String> = Self::router()
             .list_all()
             .iter()
             .map(|tool| tool.name.to_string())
             .collect();
         tools.sort();
-        Ok(json_result(&json!({
+        let status = json!({
             "app": "noctum-synth",
             "version": env!("CARGO_PKG_VERSION"),
             "revision": BUILD_REVISION,
@@ -967,7 +1109,29 @@ impl NoctumTools {
             "reference_matching": tools.iter().any(|tool| tool == "load_reference"),
             "tools": tools,
             "program": program,
-        })))
+        });
+        Ok(self.about(self.instrument, status))
+    }
+
+    #[tool(
+        description = "Selects another instrument, as the user does in the app's top bar, and answers once it plays, or with the error and what is selected then. Use it only when the user asks for that instrument: it ends the sound that plays. The one that is left keeps its patch, unsaved edits included, and its buffers, references and attempts, for when it is selected again. Every other tool then works on the new one: call describe_synth, for its parameters are others."
+    )]
+    async fn select_instrument(
+        &self,
+        Parameters(args): Parameters<SelectInstrumentArgs>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let kind = match parse_instrument(&args.instrument) {
+            Ok(kind) => kind,
+            Err(error) => return Ok(error_result(error)),
+        };
+        let selecting = self.bridge.call_within(AppOp::Select(kind), SELECT_TIMEOUT);
+        Ok(match selecting.await {
+            Ok(_) => self.about(
+                kind,
+                json!({ "next": "Call describe_synth for its parameters." }),
+            ),
+            Err(error) => error_result(error),
+        })
     }
 
     #[tool(description = "Silences every playing note on the live synth.")]
@@ -976,8 +1140,29 @@ impl NoctumTools {
     }
 }
 
-#[tool_handler(router = self.tool_router)]
-impl ServerHandler for NoctumTools {
+#[tool_handler(router = self.router)]
+impl ServerHandler for Connection {
+    /// Refuses a call if the client does not know which instrument is selected.
+    async fn call_tool(
+        &self,
+        request: CallToolRequestParams,
+        context: RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, ErrorData> {
+        let heard = self.desks.memory_of(&self.heard, &context);
+        let selected = self.desks.selected();
+        let instrument = if TELL_THE_INSTRUMENT.contains(&request.name.as_ref()) {
+            selected
+        } else {
+            match heard.call_for(selected) {
+                Ok(instrument) => instrument,
+                Err(refusal) => return Ok(error_result(refusal).into()),
+            }
+        };
+        let tools = self.tools(instrument, heard);
+        let call = ToolCallContext::new(&tools, request, context);
+        self.router.call(call).await
+    }
+
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(
             ServerCapabilities::builder()
@@ -1019,21 +1204,16 @@ impl ServerHandler for NoctumTools {
         request: ReadResourceRequestParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<ReadResourceResponse, ErrorData> {
+        // Reading changes nothing, so it is about whichever instrument is selected.
+        let instrument = self.desks.selected();
+        let guide = instrument.guide();
         let (text, mime) = match request.uri.as_str() {
-            SEMANTICS_URI => (
-                self.selected.guide().semantics().to_owned(),
-                "text/markdown",
-            ),
-            GUIDE_URI => (
-                self.selected.guide().sound_design().to_owned(),
-                "text/markdown",
-            ),
-            PARAMETERS_URI => (
-                pretty(&self.selected.guide().parameters()),
-                "application/json",
-            ),
+            SEMANTICS_URI => (guide.semantics().to_owned(), "text/markdown"),
+            GUIDE_URI => (guide.sound_design().to_owned(), "text/markdown"),
+            PARAMETERS_URI => (pretty(&guide.parameters()), "application/json"),
             CURRENT_PATCH_URI => {
                 let patch = self
+                    .tools(instrument, self.desks.new_client())
                     .ask(McpOp::GetPatch {
                         layer: None,
                         groups: None,
@@ -1124,14 +1304,16 @@ impl ServerHandler for NoctumTools {
 /// Notes that `play_note` started. Those left when it ends are released: it may
 /// fail, and a server that stops ends it at any point.
 struct HeldNotes<'a> {
-    bridge: &'a McpBridge,
+    tools: &'a NoctumTools,
     notes: Vec<u8>,
 }
 
 impl Drop for HeldNotes<'_> {
     fn drop(&mut self) {
+        let of = self.tools.instrument;
         for note in self.notes.drain(..) {
-            self.bridge.post(AppOp::Instrument(McpOp::NoteOff { note }));
+            let op = McpOp::NoteOff { note };
+            self.tools.bridge.post(AppOp::Instrument { of, op });
         }
     }
 }
@@ -1215,8 +1397,8 @@ const PROMPTS: &[PromptTemplate] = &[
             false,
         )],
         template: "Create an interesting arpeggio for the current Noctum patch. {description}\n\n\
-            Use set_arpeggiator (mode, octaves, repeats, bpm, clock_divide) and add movement such as a filter LFO if \
-            it helps (LFO depth on the cutoff is in semitones: 0.1 is 12.7). Check it with render_preview holding a chord, then play_note a chord for a few seconds so I can \
+            Use set_arpeggiator (mode, octaves, repeats, bpm, clock_divide) and add movement such as an LFO on the \
+            brightness if it helps (describe_synth has the depths). Check it with render_preview holding a chord, then play_note a chord for a few seconds so I can \
             hear it.",
     },
 ];
@@ -1269,6 +1451,10 @@ fn render_request(args: &RenderPreviewArgs, max_seconds: f32) -> Result<RenderRe
         notes,
         duration_s,
         run_sequencer: args.use_sequencer,
+        controllers: Controllers {
+            mod_wheel: args.mod_wheel.unwrap_or(0.0).clamp(0.0, 1.0),
+            aftertouch: args.aftertouch.unwrap_or(0.0).clamp(0.0, 1.0),
+        },
     })
 }
 

@@ -5,7 +5,7 @@
       "resources": {},
       "tools": {}
     },
-    "instructions": "Noctum is a Prophet Rev2-style two-layer virtual analog synth running live on the user's computer. These tools edit the patch the user hears, unless you pass a buffer. Only save_patch, new_patch and the folder tools write to disk.\n\nWorkflow: describe_synth once (parameters plus `semantics`: units, depth scales, effects, sequencers; read it before setting values). For each round of work new_buffer, then edit it with the buffer argument (set_params in batches) and check it with render_preview (source = the buffer id); apply_buffer when it is ready, save_patch when the user is happy. To match a recording: load_reference, transcribe, compare.\n\nNotes are MIDI numbers or names with C3 = middle C = MIDI 60 (an octave below C4 = 60; pass numbers if unsure). Layer arguments are \"A\", \"B\", or omitted for the layer selected in the app. Guides: synth://guide/semantics, synth://guide/sound-design.",
+    "instructions": "Noctum plays one of several synths live on the user's computer. describe_synth tells which is selected and what it has; names and depths in tool descriptions are examples of one of them. The tools edit the patch the user hears, unless you pass a buffer. Only save_patch, new_patch and the folder tools write to disk.\n\nWorkflow: describe_synth once (parameters plus `semantics`: read it before setting values). For each round of work new_buffer, then edit it with the buffer argument (set_params in batches) and check it with render_preview (source = the buffer id); apply_buffer when it is ready, save_patch when the user is happy. To match a recording: load_reference, transcribe, compare.\n\nNotes are MIDI numbers or names with C3 = middle C = MIDI 60 (an octave below C4 = 60; pass numbers if unsure). Guides: synth://guide/semantics, synth://guide/sound-design.",
     "protocolVersion": "2025-06-18",
     "serverInfo": {
       "name": "noctum-synth",
@@ -908,9 +908,27 @@
           },
           "$schema": "https://json-schema.org/draft/2020-12/schema",
           "properties": {
+            "aftertouch": {
+              "default": null,
+              "description": "How hard the keys are pressed after they are down, 0-1 (default 0).",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "duration_s": {
               "default": null,
               "description": "Total length in seconds; default covers the notes plus a 1.5 s tail. Capped by the app setting.",
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "mod_wheel": {
+              "default": null,
+              "description": "Where the mod wheel stands during the render, 0-1 (default 0).",
               "format": "float",
               "type": [
                 "number",
@@ -988,6 +1006,23 @@
           "type": "object"
         },
         "name": "save_patch"
+      },
+      {
+        "description": "Selects another instrument, as the user does in the app's top bar, and answers once it plays, or with the error and what is selected then. Use it only when the user asks for that instrument: it ends the sound that plays. The one that is left keeps its patch, unsaved edits included, and its buffers, references and attempts, for when it is selected again. Every other tool then works on the new one: call describe_synth, for its parameters are others.",
+        "inputSchema": {
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "properties": {
+            "instrument": {
+              "description": "Name of the instrument as get_status lists it, e.g. \"Chimera\".",
+              "type": "string"
+            }
+          },
+          "required": [
+            "instrument"
+          ],
+          "type": "object"
+        },
+        "name": "select_instrument"
       },
       {
         "description": "Starts or stops sequencer playback in the app so the user can hear it. Without a layer it drives every audible layer.",

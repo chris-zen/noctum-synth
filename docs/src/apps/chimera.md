@@ -5,8 +5,9 @@
 app has for every instrument, such as the bars, the patch browser, the history, the
 devices and the computer keyboard, works as described there; this page is about the rest.
 
-Chimera has no sequencer, no analysis views of its own and no MIDI output yet, and it
-does not answer the [MCP tools](mcp.md) yet: they say so.
+Chimera has no sequencer and no analysis views of its own yet. The [MCP tools](mcp.md)
+work on it while it is selected; [Instruments](mcp.md#instruments) says which of them it
+refuses.
 
 ## Panel
 

@@ -21,7 +21,7 @@ Usage, views and threading are in the book:
 | [`src/instrument.rs`](src/instrument.rs) | `enum Instrument`: what the app asks of an instrument on the UI thread. `Instruments`: all of them, and which is selected |
 | [`src/engine.rs`](src/engine.rs) | The same for the audio thread: which engine a session builds, and the queues to each |
 | [`src/midi.rs`](src/midi.rs) | The MIDI inputs, which stay open whichever instrument plays, and the way from them into each instrument |
-| [`src/mcp/`](src/mcp) | The MCP server: its tools with their arguments and descriptions, the references and attempts, and the enums `Guide` and `Snapshot` for what an instrument says and renders without the UI thread |
+| [`src/mcp/`](src/mcp) | The MCP server: its tools with their arguments and descriptions, the references and attempts of each instrument, the enums `Guide` and `Snapshot` for what an instrument says and renders without the UI thread, and what each client knows of which instrument is selected (`desks.rs`) |
 | [`src/ui/`](src/ui) | Top bar, status bar, Settings page and analysis window |
 | [`src/cli.rs`](src/cli.rs) | Command line |
 
@@ -53,3 +53,7 @@ instructions, resources, prompts) and the answers to the calls in
 `src/mcp_records/calls.txt` are compared with the other records there. After a change
 that is meant, `UPDATE_LAYOUT_RECORDS=1` writes them again, as it does the drawing
 records.
+
+[`src/mcp_switch_tests.rs`](src/mcp_switch_tests.rs) has such clients while one instrument
+or the other is selected: the answers of Chimera to `src/mcp_records/chimera_calls.txt`,
+that no tool touches the other instrument, and what clients hear of a switch.

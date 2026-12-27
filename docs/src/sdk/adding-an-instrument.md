@@ -176,6 +176,13 @@ have accepted. What it does not have it refuses. Two enums hold what the server'
 threads need without the UI thread: `Guide` describes the parameters, and `Snapshot`
 is a copy of the sound that renders on an engine of its own.
 
+The server runs on when another instrument is selected, so nothing in it may keep to the
+one it started with. A call looks up the selected instrument when it comes in, and stays
+with it: its folder, references and attempts are in `mcp/desks.rs`, and an operation that
+reaches the UI thread after a switch is not done. The descriptions of the tools are one
+fixed list with the Rev2's names as examples; what a new instrument means by them belongs in
+its `describe`.
+
 An instrument with a sequencer says so in `InstrumentInfo::sequencer`, keeps a
 `synth_desktop_core::sequencer::PatternView` and implements `SequencerHost` over
 what holds its patterns and plays them: the layers and their pattern banks, edits

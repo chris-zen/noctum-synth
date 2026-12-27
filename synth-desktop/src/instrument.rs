@@ -34,9 +34,6 @@ use crate::{
     mcp::{Guide, Reply, Snapshot},
 };
 
-/// What an MCP client hears of Chimera until it answers the tools.
-const NO_TOOLS_YET: &str = "Chimera does not answer MCP tools yet. Select another instrument.";
-
 /// Which instrument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstrumentKind {
@@ -53,6 +50,19 @@ impl InstrumentKind {
             Self::Rev2 => &Rev2::INFO,
             Self::Chimera => &Chimera::INFO,
         }
+    }
+
+    /// What it tells MCP clients without its live patch, on their threads.
+    pub fn guide(self) -> Guide {
+        match self {
+            Self::Rev2 => Guide::Rev2,
+            Self::Chimera => Guide::Chimera,
+        }
+    }
+
+    /// Those that can be selected instead of this one.
+    pub fn others(self) -> impl Iterator<Item = Self> {
+        Self::ALL.into_iter().filter(move |kind| *kind != self)
     }
 
     /// The one that the settings call `folder`, if this build has it.
@@ -86,6 +96,11 @@ impl Instruments {
         self.selected
     }
 
+    /// The folder with the files of `kind`, which need not be selected.
+    pub fn folder_of(&self, kind: InstrumentKind) -> &Path {
+        self.all[self.index_of(kind)].folder()
+    }
+
     /// Makes `kind` the one that this stands for. What goes with that is for the app.
     pub fn select(&mut self, kind: InstrumentKind) {
         self.selected = kind;
@@ -105,7 +120,11 @@ impl Instruments {
     }
 
     fn index(&self) -> usize {
-        let place = |instrument: &Instrument| instrument.kind() == self.selected;
+        self.index_of(self.selected)
+    }
+
+    fn index_of(&self, kind: InstrumentKind) -> usize {
+        let place = |instrument: &Instrument| instrument.kind() == kind;
         self.all
             .iter()
             .position(place)
@@ -273,7 +292,7 @@ impl Instrument {
     pub fn mcp(&mut self, host: &mut HostState, op: McpOp) -> Result<Reply, String> {
         match self {
             Self::Rev2(rev2) => Ok(rev2.mcp(host, op)?.map(Snapshot::Rev2)),
-            Self::Chimera(_) => Err(NO_TOOLS_YET.to_owned()),
+            Self::Chimera(chimera) => Ok(chimera.mcp(host, op)?.map(Snapshot::Chimera)),
         }
     }
 
@@ -288,17 +307,14 @@ impl Instrument {
             (Self::Rev2(rev2), Snapshot::Rev2(attempt)) => {
                 Ok(rev2.apply_attempt(host, attempt)?.map(Snapshot::Rev2))
             }
-            (Self::Chimera(_), Snapshot::Rev2(_)) => {
-                Err("This attempt is a sound of the Prophet Rev2, and Chimera is selected.".into())
+            (Self::Chimera(chimera), Snapshot::Chimera(attempt)) => {
+                Ok(chimera.apply_attempt(host, &attempt).map(Snapshot::Chimera))
             }
-        }
-    }
-
-    /// What it tells MCP clients without its live patch, on their threads.
-    pub fn guide(&self) -> Guide {
-        match self {
-            Self::Rev2(_) => Guide::Rev2,
-            Self::Chimera(_) => Guide::Chimera,
+            (Self::Rev2(_), attempt @ Snapshot::Chimera(_))
+            | (Self::Chimera(_), attempt @ Snapshot::Rev2(_)) => {
+                let name = attempt.kind().info().name;
+                Err(format!("This attempt is a sound of {name}."))
+            }
         }
     }
 

@@ -21,7 +21,7 @@ How to play it is in the book: [Chimera in the app](../docs/src/apps/chimera.md)
 | [`src/ui/`](src/ui) | The panel, and Chimera's part of the Settings page |
 | [`src/patch_format.rs`](src/patch_format.rs), [`src/patch_player.rs`](src/patch_player.rs) | What a patch is to the desktop host's deck, and how the engine takes one |
 | [`src/patch_store.rs`](src/patch_store.rs) | The library with the factory patches, and the live patch as an older build left it |
-| [`src/mcp/`](src/mcp) | For the MCP tools: offline renders and the guide to the parameters |
+| [`src/mcp/`](src/mcp) | What the MCP tools do to Chimera, its description and guides, and offline renders |
 | [`src/config.rs`](src/config.rs) | The settings file |
 
 ## Where files are kept

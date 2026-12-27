@@ -3,7 +3,7 @@
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
     thread::{self, sleep},
     time::Duration,
@@ -331,6 +331,10 @@ pub struct Noctum {
     /// `None` while the audio is stopped.
     renderer: Option<HostRenderer<Renderer>>,
     generation: u64,
+    /// Why the next session that [`Self::serve`] starts has the engine from before.
+    pub session_error: Option<String>,
+    /// [`Self::serve`] starts no session.
+    pub no_device: bool,
 }
 
 impl Noctum {
@@ -367,6 +371,8 @@ impl Noctum {
             options,
             renderer: Some(renderer),
             generation: 0,
+            session_error: None,
+            no_device: false,
         };
         noctum.report_session(None);
         noctum.settle();
@@ -465,6 +471,62 @@ impl Noctum {
             generation: self.generation,
             ..Default::default()
         });
+    }
+
+    /// Draws frames while `client` runs on a thread of its own, which gets the port of
+    /// the MCP server. Starts the audio sessions that the app asks for meanwhile.
+    pub fn serve<T: Send>(&mut self, client: impl FnOnce(u16) -> T + Send) -> T {
+        self.serve_frames(client, |app| {
+            app.logic();
+            sleep(Duration::from_millis(1));
+        })
+    }
+
+    /// Likewise, and returns the peak of what was heard meanwhile.
+    pub fn serve_and_play(&mut self, client: impl FnOnce(u16) + Send) -> f32 {
+        let mut peak = 0.0_f32;
+        self.serve_frames(client, |app| {
+            app.logic();
+            peak = peak.max(app.play().peak);
+        });
+        peak
+    }
+
+    fn serve_frames<T: Send>(
+        &mut self,
+        client: impl FnOnce(u16) -> T + Send,
+        mut frame: impl FnMut(&mut Self),
+    ) -> T {
+        let port = self.app.host.desktop.mcp.port;
+        let answer = thread::scope(|threads| {
+            let client = threads.spawn(move || client(port));
+            while !client.is_finished() {
+                frame(self);
+                if let Some(request) = self.audio.take_request() {
+                    let error = self.session_error.take();
+                    if self.no_device {
+                        self.fail_session("no device");
+                        continue;
+                    }
+                    if error.is_none() {
+                        self.options = request.options;
+                    }
+                    self.start_session(error);
+                }
+            }
+            client.join()
+        });
+        answer.unwrap_or_else(|panic| resume_unwind(panic))
+    }
+
+    /// The part of a frame that a hidden window has too.
+    pub fn logic(&mut self) {
+        self.app.logic(&self.screen.ctx, &mut self.frame);
+    }
+
+    /// Where the app has its files.
+    pub fn folder(&self) -> &Path {
+        self.dir.path()
     }
 
     pub fn settle(&mut self) {

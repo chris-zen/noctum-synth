@@ -138,6 +138,69 @@ pub enum McpOp {
     },
 }
 
+impl McpOp {
+    /// The tool that asks for it, as clients name it.
+    pub fn tool(&self) -> &'static str {
+        match self {
+            Self::GetPatch { .. } => "get_patch",
+            Self::SetParams { .. } => "set_params",
+            Self::SetLayerSetup(_) => "set_layer_setup",
+            Self::InitPatch { .. } => "init_patch",
+            Self::ListPatches { .. } => "list_patches",
+            Self::LoadPatch { .. } => "load_patch",
+            Self::NewPatch { .. } => "new_patch",
+            Self::SavePatch { .. } => "save_patch",
+            Self::CreateFolder { .. } => "create_folder",
+            Self::MovePatch { .. } => "move_patch",
+            Self::DeletePatch { .. } => "delete_patch",
+            Self::GetModulation { .. } => "get_modulation",
+            Self::SetModulation { .. } => "set_modulation",
+            Self::ClearModulation { .. } => "clear_modulation",
+            Self::SetArpeggiator { .. } => "set_arpeggiator",
+            Self::GetSequence { .. } => "get_sequence",
+            Self::SetSequence { .. } => "set_sequence",
+            Self::SetGatedSequence { .. } => "set_gated_sequence",
+            Self::ClearSequence { .. } => "clear_sequence",
+            Self::Transport { .. } => "sequencer_transport",
+            Self::NoteOn { .. } | Self::NoteOff { .. } => "play_note",
+            Self::AllNotesOff => "all_notes_off",
+            Self::Snapshot { .. } => "render_preview",
+            Self::NewBuffer { .. } => "new_buffer",
+            Self::ApplyBuffer { .. } => "apply_buffer",
+            Self::InBuffer { op, .. } => op.tool(),
+        }
+    }
+
+    /// The layer that it names.
+    pub fn layer(&self) -> Option<&str> {
+        let layer = match self {
+            Self::GetPatch { layer, .. }
+            | Self::SetParams { layer, .. }
+            | Self::InitPatch { layer }
+            | Self::GetModulation { layer }
+            | Self::SetModulation { layer, .. }
+            | Self::ClearModulation { layer, .. }
+            | Self::SetArpeggiator { layer, .. }
+            | Self::GetSequence { layer }
+            | Self::SetSequence { layer, .. }
+            | Self::SetGatedSequence { layer, .. }
+            | Self::ClearSequence { layer, .. }
+            | Self::Transport { layer, .. } => layer.as_deref(),
+            Self::InBuffer { op, .. } => op.layer(),
+            _ => None,
+        };
+        layer.map(str::trim).filter(|layer| !layer.is_empty())
+    }
+
+    /// What the client calls the change, for the history.
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Self::ApplyBuffer { label, .. } => label.as_deref().filter(|label| !label.is_empty()),
+            _ => None,
+        }
+    }
+}
+
 /// Answer to an [`McpOp`], with the snapshots of whoever answers.
 #[derive(Debug)]
 pub enum McpReply<Snapshot> {

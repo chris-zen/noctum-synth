@@ -11,8 +11,8 @@ synth. You might ask, for example:
 - "Design a catchy sequence in E minor for my patch called U08-Brass2."
 - "Create an interesting arpeggio for my current patch."
 
-The tools work on the Prophet Rev2. While [Chimera](chimera.md) is selected in the app,
-they answer that it has no answers yet.
+The tools work on the instrument that is [selected in the app](desktop.md#selecting-an-instrument):
+see [Instruments](#instruments).
 
 The client edits the live patch: the knobs move as it works, you can play the
 result, and nothing is written to disk until the client calls `save_patch` (or `new_patch`, which saves at once). The AI
@@ -93,6 +93,38 @@ header. The server identifies itself as `noctum-synth`.
 By default the server only listens on `127.0.0.1` and accepts only local
 `Host` headers, which protects against DNS rebinding. Allowing network access
 removes the host check, so a token is mandatory.
+
+## Instruments
+
+There is one server with one list of tools, whichever instrument is selected.
+`describe_synth` and `get_status` begin with the selected one and the others. The
+parameters, the guides, the patches, the folders for captures and references, the buffers
+and the attempts are the selected instrument's; those of another one are there again when
+it is selected again.
+
+| Tool | Arguments | Purpose |
+|---|---|---|
+| `select_instrument` | `instrument` | Selects another instrument, as the user does in the top bar, and answers once it plays. If its engine or the audio cannot start, the answer is the error and what is selected then. Clients are told to use it only when the user asks for it, since it ends the sound that plays. |
+
+After the user selected another instrument, the next call of each connected client is
+refused once and does nothing: "The user selected Chimera. Call describe_synth". So a client does
+not edit an instrument that it does not know. `describe_synth`, `get_status` and
+`select_instrument` are not refused, since their answers tell it. While the audio starts
+with the other engine, calls wait.
+
+The tables below describe the tools for the Prophet Rev2, and so do the names and depths in the
+descriptions that clients get. On [Chimera](chimera.md):
+
+- There are no layers: a `layer`, a layer mode, a split point or a filter model is refused.
+  `set_layer_setup` sets the `master_volume` only.
+- There is no sequencer yet: `set_sequence`, `set_gated_sequence`, `get_sequence`,
+  `clear_sequence`, `sequencer_transport` and `use_sequencer` are refused, and the error
+  says to use the arpeggiator or the timed notes of `render_preview`.
+- `set_modulation` takes slots 1–8 with a `source`. None has a fixed source.
+- `scope: "tone"` turns the arpeggiator off.
+- `describe_synth` has the parameter groups `exciter`, `resonator`, `play`, `lfo`,
+  `envelope`, `arpeggiator`, `clock`, `delay`, `reverb` and `modulation`, and its rules
+  as one text under `semantics`.
 
 ## Tools
 
@@ -190,7 +222,7 @@ those under `not_shown`. Steps take the clock divide at the time they are writte
 |---|---|---|
 | `play_note` | `notes`, `velocity?`, `duration_ms?` | Plays 1–16 notes through the speakers for the user (default 800 ms, at most 10 s). They also end when the server stops. |
 | `all_notes_off` | none | Silences every note. On the MIDI output, pedals, wheels and a forwarded Start end too. |
-| `render_preview` | `source?`, `notes?`, `use_sequencer?`, `duration_s?`, `spectrogram?`, `save_wav?` | Offline render with measurements and a spectrogram (see below). |
+| `render_preview` | `source?`, `notes?`, `use_sequencer?`, `duration_s?`, `mod_wheel?`, `aftertouch?`, `spectrogram?`, `save_wav?` | Offline render with measurements and a spectrogram (see below). |
 
 ### Matching a recording
 
@@ -233,8 +265,10 @@ The `match_sound` prompt walks a client through this.
 | `design_arpeggio` | `description?` | Create an arpeggio for the current patch. |
 | `match_sound` | `file`, `start?`, `end?` | Reproduce a recorded sound, comparing renders with it. |
 
+The resources are about the instrument that is selected when they are read.
+
 The server also sends instructions at connection time with the suggested
-workflow and the points that are easiest to get wrong.
+workflow and the points that are easiest to get wrong. They name no instrument.
 
 Edits go through the same code paths as the knobs. If a MIDI output is
 selected, they are also sent to it (NRPN for single edits, a Program Edit Buffer
@@ -246,7 +280,7 @@ connected Rev2 hardware follows along.
 A client cannot read the synth's source, so the server states the rules that
 are easy to guess wrong. `describe_synth` returns them as a `semantics` object
 with a `version`, and `synth://guide/semantics` has the same rules as text.
-They cover:
+For the Prophet Rev2 they cover:
 
 - **note names and layers**: middle C is `C3` (MIDI 60); what `normal`, `stack` and `split` play;
   `program_volume` (per layer, saved) against `master_volume` (the app's
@@ -279,7 +313,8 @@ private engine, so it never interrupts live playback. It uses the app's filter
 model, oversampling, source engine, BLEP method, measured bank and sample
 rate, but not the master volume. `source` names a stored patch. Each entry of
 `notes` has `note`, `velocity?`, `start_s?` and `length_s?`; without `notes` it
-holds MIDI 60 for one second. With `use_sequencer: true` it starts the
+holds MIDI 60 for one second. `mod_wheel?` and `aftertouch?` (0 to 1) are held for the
+whole render. With `use_sequencer: true` it starts the
 sequencers, with no default note. The length defaults to the notes plus a 1.5 s
 tail (at least 6 s with the sequencer), up to **Longest render**; at most 256
 notes are accepted. `spectrogram: false` leaves out the image. The reply

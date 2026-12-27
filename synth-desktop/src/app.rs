@@ -18,6 +18,8 @@ use std::{
 use eframe::egui;
 use parking_lot::Mutex;
 
+use tokio::sync::oneshot;
+
 use synth_desktop_core::{
     analysis::real_time::{self, RealTimeViewConfig},
     audio::{AppliedAudioConfig, AudioConfig, AudioManager},
@@ -30,7 +32,7 @@ use synth_desktop_core::{
 use crate::{
     engine::{EngineLinks, RenderOptions, audio_config},
     instrument::{InstrumentKind, Instruments},
-    mcp::McpServer,
+    mcp::{Answer, AppOp, McpServer, Request},
     midi::MidiInputs,
     ui::{
         analysis::{self, AnalysisState},
@@ -67,6 +69,8 @@ pub struct App {
     switching: bool,
     /// Why the last instrument that was chosen could not be.
     switch_error: Option<String>,
+    /// An MCP client that asked for the switch, and waits for its end.
+    switch_asked_by: Option<oneshot::Sender<Result<Answer, String>>>,
     /// The host's part of the audio callback: input, analysis blocks, times.
     render: RenderBridge,
     theme_dark: bool,
@@ -120,7 +124,7 @@ impl App {
         };
         window.real_time.apply_to(&mut analysis.real_time);
 
-        let mut mcp = McpServer::new(instrument.folder(), instrument.guide());
+        let mut mcp = McpServer::new(&instrument);
         if host.desktop.mcp.enabled {
             mcp.apply(&host.desktop.mcp, &cc.egui_ctx);
         }
@@ -147,6 +151,7 @@ impl App {
             links,
             switching: false,
             switch_error: None,
+            switch_asked_by: None,
             render,
             text_field_focused: false,
             last_autosave: Instant::now(),
@@ -182,8 +187,7 @@ impl App {
     fn point_to(&mut self, kind: InstrumentKind) {
         self.instrument.select(kind);
         self.midi_inputs.follow(&self.host.desktop.midi, kind);
-        self.mcp
-            .select(self.instrument.folder(), self.instrument.guide());
+        self.mcp.select(kind);
         self.host.fit_tab(kind.info());
     }
 
@@ -257,6 +261,59 @@ impl App {
         }
         self.midi_inputs.play(self.instrument.selected());
         self.host.desktop.save();
+
+        if let Some(client) = self.switch_asked_by.take() {
+            let what_plays = match self.links.built() {
+                Some(_) if went_back => {
+                    let name = self.instrument.info().name;
+                    format!("{name} is selected again and plays.")
+                }
+                _ => plays_with_a_device(self.instrument.selected()),
+            };
+            let _ = client.send(match &self.switch_error {
+                Some(error) => Err(format!("{error}. {what_plays}")),
+                None => Ok(Answer::Selected),
+            });
+        }
+    }
+
+    /// Answers every call of an MCP client that waits, in the order they came. During a
+    /// switch they wait on, for the instrument that they are about does not play yet.
+    fn answer_mcp(&mut self, ctx: &egui::Context) {
+        while !self.switching
+            && let Some(Request { op, reply }) = self.mcp.next_request()
+        {
+            let selected = self.instrument.selected();
+            let answer = match op {
+                AppOp::Select(_) if self.host.audio.applying => {
+                    Err("The audio is starting. Try again in a moment.".to_owned())
+                }
+                AppOp::Select(kind) if kind == selected && self.other_engine_plays() => {
+                    Err(plays_with_a_device(kind))
+                }
+                AppOp::Select(kind) if kind == selected => Ok(Answer::Selected),
+                AppOp::Select(kind) => {
+                    self.switch_asked_by = Some(reply);
+                    self.select(ctx, kind);
+                    return;
+                }
+                AppOp::Instrument { of, .. } if of != selected => {
+                    Ok(Answer::OtherSelected(selected))
+                }
+                AppOp::Instrument { op, .. } => self
+                    .instrument
+                    .mcp(&mut self.host, op)
+                    .map(Answer::Instrument),
+                AppOp::ApplyAttempt(attempt) if attempt.kind() != selected => {
+                    Ok(Answer::OtherSelected(selected))
+                }
+                AppOp::ApplyAttempt(attempt) => self
+                    .instrument
+                    .apply_attempt(&mut self.host, *attempt)
+                    .map(Answer::Instrument),
+            };
+            let _ = reply.send(answer);
+        }
     }
 
     /// Whether the engine that was built last is of another instrument than the
@@ -381,7 +438,7 @@ impl eframe::App for App {
         let changes = self.midi_inputs.tick();
         self.instrument.midi_inputs_changed(&changes);
         self.instrument.tick(ctx, &mut self.host);
-        self.mcp.answer(&mut self.instrument, &mut self.host);
+        self.answer_mcp(ctx);
         self.instrument.finish_tick(ctx, &self.host);
 
         if self.last_autosave.elapsed() >= AUTOSAVE_INTERVAL {
@@ -441,6 +498,12 @@ impl eframe::App for App {
         self.follow_settings(ui.ctx());
         self.text_field_focused = ui.ctx().text_edit_focused();
     }
+}
+
+/// Tells an MCP client why it hears nothing.
+fn plays_with_a_device(kind: InstrumentKind) -> String {
+    let name = kind.info().name;
+    format!("{name} is selected, and plays once there is an audio device.")
 }
 
 const UNDO: egui::KeyboardShortcut =

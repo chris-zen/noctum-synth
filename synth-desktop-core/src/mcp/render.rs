@@ -18,4 +18,12 @@ pub struct RenderRequest {
     pub duration_s: f32,
     /// Starts the sequencers of the audible layers at time zero.
     pub run_sequencer: bool,
+    pub controllers: Controllers,
+}
+
+/// Where the mod wheel and the aftertouch stand during a render, from 0 to 1.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Controllers {
+    pub mod_wheel: f32,
+    pub aftertouch: f32,
 }

@@ -51,7 +51,7 @@ parameters so the audio thread pays for no `dyn` call:
 - **MCP.** Answers to `mcp::op::McpOp`, on the UI thread. The names and values in it
   are as the client wrote them; the instrument checks them and says what it would
   have accepted. The tools are the app's: `mcp::manager::McpServerManager` serves any
-  rmcp service on the configured port, with a queue for any type of operation.
+  rmcp service on the configured port, made anew for each client, with a queue for any type of operation.
 - **Patches.** A `PatchFormat`: the patch, the serde type its files hold, its
   title and how the history names its values. A `PatchPlayer`: how the engine
   and the MIDI output take a patch the deck loads, restores or reverts.
