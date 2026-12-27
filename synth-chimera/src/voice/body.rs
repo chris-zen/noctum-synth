@@ -37,6 +37,10 @@ impl BodySection {
         2 * WaveguideString::memory_len(sample_rate, LOWEST_HZ)
     }
 
+    pub(super) fn plays(&self, engine: BodyEngine) -> bool {
+        self.engines.playing().engine() == engine
+    }
+
     /// Fades to `engine`, once a change that is under way is over. Settings
     /// must follow.
     pub(super) fn request(&mut self, engine: BodyEngine) {

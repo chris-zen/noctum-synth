@@ -32,21 +32,60 @@ MIDI note with the pitch wheel down, 53 kB at 48 kHz.
 
 ## Cost on the Daisy
 
-Cycles per sample at 48 kHz, of 10,000, measured on 2026-12-25 with
-`make -C hardware/daisy bench-chimera-micro-1`. The engine took 2.6 kB besides
-its delay memory, which may be in SDRAM: that costs less than 1% more.
+Cycles per sample at 48 kHz, of 10,000, measured on a Daisy Seed on 2026-12-26
+with `make -C hardware/daisy bench-chimera-micro-1`: one voice, delay memory in
+SDRAM, blocks of 32 frames. Each figure is the average over 512 blocks, except
+where it says slowest block.
 
-| | Held note | All macros moving, slowest block |
+| | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Both engines changing, slowest |
+| --- | --- | --- | --- | --- | --- |
+| Noise, no body | 400 | 417 | 432 | 538 | 4,360 |
+| Saw, no body | 718 | 796 | 805 | 877 | 4,366 |
+| Noise into string | 902 | 1,194 | 1,294 | 1,398 | 5,273 |
+| Saw into string | 1,325 | 1,638 | 1,696 | 1,804 | 5,287 |
+| Noise into modal | 1,574 | 3,593 | 3,529 | 3,619 | 5,273 |
+| Saw into modal | 1,941 | 3,991 | 3,903 | 4,002 | 5,283 |
+
+With a damped stereo delay and the Micro's reverb (FDN 8) after the voice:
+
+| | Held note | All macros moving, slowest | A note every block, slowest | Four notes every block, slowest | Both engines changing, slowest |
+| --- | --- | --- | --- | --- | --- |
+| Noise into string | 2,522 | 2,815 | 2,933 | 3,045 | 6,897 |
+| Saw into string | 2,952 | 3,268 | 3,347 | 3,458 | 6,914 |
+| Noise into modal | 3,186 | 5,210 | 5,176 | 5,255 | 6,898 |
+| Saw into modal | 3,548 | 5,625 | 5,546 | 5,645 | 6,897 |
+
+A change is to every pair with another exciter and another body, with the macros
+still and moving. The delay and reverb alone take 1,626. The engine takes 6.7 kB
+besides its delay memory; moving that memory to DTCM saves less than 1%. The
+worst of all these is 69% of the time there is. The figures leave out USB, MIDI
+and the screen.
+
+Notes that start or end between two samples cost the coefficients of one: the
+voice computes them when it renders the next sample.
+
+A modal body costs twice as much while its macros move, since every mode's
+coefficients are computed again each 32 samples. If modulation needs that back,
+keep the mode ratios and their logarithms while Structure stands still.
+
+### Budget for new engines
+
+At most 8,000 cycles for the audio of a block, so that the rest is left for USB,
+MIDI, the screen and modulation: 1,700 of them for effects, 6,300 for the voice.
+The voice is at its most expensive while both engines change, when two exciters
+and two bodies run. So the limits are such that two of each fit, with the modal
+body as one of the two bodies:
+
+| Per engine, cycles per sample, slowest block | At most | Today |
 | --- | --- | --- |
-| Noise into string | 731 | 782 |
-| Saw into string | 1,113 | 1,277 |
-| Noise into modal | 1,010 | 1,794 |
-| Saw into modal | 1,285 | 2,183 |
-| Both engines changing | | 3,151 |
+| Exciter: its case with no body | 900 | saw, 877 |
+| Body: what it adds to that | 1,300 | string, 900 |
+| Modal body alone may add | 3,200 | 3,200 |
 
-These cycles are from before phase 4, which gave the modal body 40 modes instead
-of 24, the string a second read of its delay memory, and the exciters a treble
-boost. Measure them again before relying on them.
+`2 x 900 + 3,200 + 1,300 = 6,300`. A second expensive body would first need a
+change of engine to cost less. A body must also fit the delay memory there is
+now. An engine is in budget when `bench-chimera` says so on the board, not by a
+desktop figure.
 
 ## Loudness
 

@@ -45,6 +45,10 @@ impl ExciterSection {
         }
     }
 
+    pub(super) fn plays(&self, engine: ExciterEngine) -> bool {
+        self.engines.playing().engine() == engine
+    }
+
     /// Fades to `engine`, once a change that is under way is over. Settings
     /// must follow.
     pub(super) fn request(&mut self, engine: ExciterEngine) {

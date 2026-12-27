@@ -55,6 +55,12 @@ pub(crate) struct Voice {
     /// Not rendered: nothing sounds until the next note.
     silent: bool,
     quiet_samples: u32,
+    /// Ramp of an [`Self::apply`] that waits for the next sample. However many
+    /// notes start or end before it, the coefficients are computed once: each
+    /// time takes a sixth of a block with a modal body.
+    pending_ramp: Option<u32>,
+    #[cfg(test)]
+    applies: u32,
     exciter: ExciterSection,
     body: BodySection,
     exciter_level: ParameterSmoother,
@@ -81,6 +87,9 @@ impl Voice {
             gate: false,
             silent: true,
             quiet_samples: 0,
+            pending_ramp: None,
+            #[cfg(test)]
+            applies: 0,
             exciter: ExciterSection::new(sample_rate, index, patch.exciter.engine),
             body: BodySection::new(sample_rate, patch.body.engine),
             exciter_level: level(patch.exciter.level),
@@ -117,7 +126,7 @@ impl Voice {
         self.silent
     }
 
-    /// Strikes a note at once, with the patch as it is now. A body that still
+    /// Strikes a note from the next sample, with the patch as it is now. A body that still
     /// rings is taken along to the new pitch, as a string that is stopped at
     /// another fret, or rings out if the patch has another one by now.
     pub(crate) fn strike(&mut self, note: NoteStart) {
@@ -134,10 +143,16 @@ impl Voice {
         self.velocity = note.velocity;
         self.tuning_cents = note.tuning_cents;
         self.gate = true;
+        // Engines that another change is about to replace still need settings.
+        if !(self.exciter.plays(self.patch.exciter.engine)
+            && self.body.plays(self.patch.body.engine))
+        {
+            self.apply_pending();
+        }
         self.macros.snap(&self.patch);
         self.exciter.prepare_strike(self.patch.exciter.engine);
         self.body.prepare_strike(self.patch.body.engine);
-        self.apply(ramp_samples);
+        self.schedule_apply(ramp_samples);
         self.exciter.trigger(note.velocity);
     }
 
@@ -145,13 +160,13 @@ impl Voice {
     pub(crate) fn retune(&mut self, note: u8, tuning_cents: f32, glide: bool) {
         self.move_to(note, glide);
         self.tuning_cents = tuning_cents;
-        self.apply(self.control_period);
+        self.schedule_apply(self.control_period);
     }
 
     pub(crate) fn set_tuning_cents(&mut self, tuning_cents: f32) {
         if self.tuning_cents != tuning_cents {
             self.tuning_cents = tuning_cents;
-            self.apply(self.control_period);
+            self.schedule_apply(self.control_period);
         }
     }
 
@@ -164,7 +179,7 @@ impl Voice {
         if self.gate {
             self.gate = false;
             self.exciter.release();
-            self.apply(self.control_period);
+            self.schedule_apply(self.control_period);
         }
     }
 
@@ -179,9 +194,10 @@ impl Voice {
             self.bend.next_toward(self.bend_target);
             self.exciter.request(self.patch.exciter.engine);
             self.body.request(self.patch.body.engine);
-            self.apply(self.control_period);
+            self.schedule_apply(self.control_period);
         }
         self.until_control -= 1;
+        self.apply_pending();
 
         let excitation = self
             .exciter
@@ -227,10 +243,28 @@ impl Voice {
         self.dc_blocker.reset_lane(0);
     }
 
+    /// Asks for an [`Self::apply`] before the next sample. Of several ramps the
+    /// shortest counts, so that a voice that woke up still jumps.
+    fn schedule_apply(&mut self, ramp_samples: u32) {
+        let pending = self.pending_ramp.unwrap_or(ramp_samples);
+        self.pending_ramp = Some(pending.min(ramp_samples));
+    }
+
+    #[inline]
+    fn apply_pending(&mut self) {
+        if let Some(ramp_samples) = self.pending_ramp.take() {
+            self.apply(ramp_samples);
+        }
+    }
+
     /// Hands the current pitch and macros to the engines, which reach them
     /// after `ramp_samples`.
     #[control_rate]
     fn apply(&mut self, ramp_samples: u32) {
+        #[cfg(test)]
+        {
+            self.applies += 1;
+        }
         let macros = self.macros.value(self.velocity);
         let semitones = self.pitch.value() + self.bend.value() - 69.0 + self.tuning_cents / 100.0;
         let frequency_hz = 440.0 * libm::exp2f(semitones / 12.0);
@@ -258,6 +292,41 @@ mod tests {
     use super::*;
 
     const SAMPLE_RATE: f32 = 48_000.0;
+
+    /// A chord in one block must not cost a set of coefficients per note.
+    #[test]
+    fn notes_between_two_samples_compute_the_coefficients_once() {
+        let mut voice = Voice::new(SAMPLE_RATE, 0);
+        voice.set_control_period(32);
+        let note = |note| NoteStart {
+            note,
+            velocity: 1.0,
+            key_press: true,
+            tuning_cents: 0.0,
+            glide: NoteGlide::default(),
+        };
+        let mut memory = [0.0; 14_000];
+        // On a control update, between two, and on a silent voice.
+        for samples_before in [32, 7, 0] {
+            voice.silent |= samples_before == 0;
+            if samples_before > 0 {
+                voice.strike(note(48));
+            }
+            for _ in 0..samples_before {
+                voice.render(&mut memory, &mut create_render_context!());
+            }
+            let before = voice.applies;
+            for key in [60, 64, 67, 71] {
+                voice.strike(note(key));
+            }
+            voice.release();
+            voice.strike(note(72));
+            voice.retune(74, 0.0, false);
+            voice.set_tuning_cents(3.0);
+            voice.render(&mut memory, &mut create_render_context!());
+            assert_eq!(voice.applies - before, 1, "after {samples_before}");
+        }
+    }
 
     /// A MIDI wheel moves in steps, which are audible as such otherwise.
     #[test]
