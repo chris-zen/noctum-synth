@@ -28,7 +28,7 @@ use crate::{
     ui::{
         analysis::{self, AnalysisState},
         status_bar::status_bar,
-        top_bar::{Used, command_row, tab_bar},
+        top_bar::{Used, top_bar},
     },
 };
 
@@ -222,21 +222,18 @@ impl eframe::App for App {
         }
         self.instrument.apply_keys(ui.ctx());
 
-        tab_bar(ui, &mut self.host.tab);
+        let used = top_bar(
+            ui,
+            self.instrument.info(),
+            &mut self.host,
+            &mut self.analysis_viewport.open,
+            &mut self.keyboard,
+        );
+        self.answer(used);
         status_bar(ui, self.instrument.status(), self.render.metrics());
 
         egui::CentralPanel::default().show_inside(ui, |ui| match self.host.tab {
-            Tab::Sound => {
-                let used = command_row(
-                    ui,
-                    &mut self.host,
-                    &mut self.analysis_viewport.open,
-                    &mut self.keyboard,
-                );
-                self.answer(used);
-                ui.add_space(6.0);
-                self.instrument.sound_tab(ui, &self.host);
-            }
+            Tab::Sound => self.instrument.sound_tab(ui, &self.host),
             Tab::Sequencer => self.instrument.sequencer_tab(ui, &self.host),
             Tab::Settings => self.instrument.settings_tab(ui, &mut self.host),
         });

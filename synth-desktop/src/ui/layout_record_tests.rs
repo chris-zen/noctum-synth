@@ -14,18 +14,31 @@ use synth_desktop_core::{
     audio::AppliedAudioConfig,
     computer_keyboard::ComputerKeyboard,
     config::{DesktopSettings, SettingsFile},
-    host::{EngineStatus, HostState},
+    host::{EngineStatus, HostState, InstrumentInfo, Tab},
     layout_record::{self, Screen},
     render::{AudioMetrics, Monitor},
 };
+use synth_desktop_prophet_rev2::Rev2;
 
 use crate::ui::{
     status_bar::status_bar,
-    top_bar::{command_row, tab_bar},
+    top_bar::{Used, top_bar},
 };
 
 const RECORDS_DIR: &str = "src/ui/layout_records";
 const HEIGHT: f32 = 200.0;
+/// The narrowest supported window, and what its bars leave free at the sides.
+const NARROWEST: f32 = 900.0;
+const MARGIN: f32 = 8.0;
+
+const NO_SEQUENCER: InstrumentInfo = InstrumentInfo {
+    sequencer: false,
+    ..Rev2::INFO
+};
+const LONG_NAME: InstrumentInfo = InstrumentInfo {
+    name: "An Instrument With a Long Name",
+    ..Rev2::INFO
+};
 
 #[test]
 fn bars_of_a_new_install_match() {
@@ -35,12 +48,86 @@ fn bars_of_a_new_install_match() {
     });
 }
 
+/// The second row, that no instrument needs yet.
+#[test]
+fn bars_with_a_long_name_match() {
+    check("bars-long-name", |screen| {
+        let mut bars = Bars::new();
+        bars.info = &LONG_NAME;
+        screen.settle(|ui| bars.show(ui));
+    });
+}
+
+#[test]
+fn nothing_in_the_bars_is_cut_off_at_900_points() {
+    for info in [&Rev2::INFO, &NO_SEQUENCER, &LONG_NAME] {
+        let mut screen = Screen::new(egui::vec2(NARROWEST, HEIGHT), true);
+        let mut bars = Bars::new();
+        bars.info = info;
+        screen.settle(|ui| bars.show(ui));
+        let mut texts = screen.texts().to_vec();
+        for (text, area) in &texts {
+            let inside = area.left() >= MARGIN && area.right() <= NARROWEST - MARGIN;
+            assert!(inside, "{text:?} at {area}");
+        }
+        // Nor does one lie on another.
+        while let Some((text, area)) = texts.pop() {
+            let under = texts.iter().find(|(_, other)| other.intersects(area));
+            assert!(under.is_none(), "{text:?} over {under:?}");
+        }
+    }
+}
+
+#[test]
+fn an_instrument_without_a_sequencer_has_no_tab_for_it() {
+    let mut screen = Screen::new(egui::vec2(NARROWEST, HEIGHT), true);
+    let mut bars = Bars::new();
+    bars.info = &NO_SEQUENCER;
+    bars.host.tab = Tab::Sequencer;
+    screen.settle(|ui| bars.show(ui));
+    assert!(screen.texts().iter().all(|(text, _)| text != "Sequencer"));
+    assert_eq!(bars.host.tab, Tab::Sound);
+}
+
+#[test]
+fn a_click_reaches_its_control_on_any_tab() {
+    for tab in ["Sound", "Sequencer", "Settings"] {
+        let mut screen = Screen::new(egui::vec2(NARROWEST, HEIGHT), true);
+        let mut bars = Bars::new();
+        screen.settle(|ui| bars.show(ui));
+        screen.click(tab, |ui| bars.show(ui));
+        assert_eq!(bars.take_used(), Used::default());
+
+        screen.click("Analysis", |ui| bars.show(ui));
+        assert!(bars.analysis_open);
+        screen.click("Keys", |ui| bars.show(ui));
+        assert!(bars.keyboard.enabled);
+        assert_eq!(bars.take_used(), Used::default());
+
+        screen.click("Stop All", |ui| bars.show(ui));
+        let stop_all = Used {
+            stop_all: true,
+            ..Used::default()
+        };
+        assert_eq!(bars.take_used(), stop_all);
+
+        screen.click("Ext", |ui| bars.show(ui));
+        assert_eq!(bars.host.monitor, Monitor::External);
+        let source = Used {
+            source: true,
+            ..Used::default()
+        };
+        assert_eq!(bars.take_used(), source);
+    }
+}
+
 #[test]
 fn bars_in_use_match() {
     check("bars-in-use", |screen| {
         let mut bars = Bars::new();
         bars.host.master_volume = 0.4;
         bars.host.monitor = Monitor::Both;
+        bars.host.tab = Tab::Settings;
         bars.keyboard = ComputerKeyboard::new(true);
         screen.settle(|ui| bars.show(ui));
     });
@@ -52,6 +139,9 @@ fn check(case: &str, draw: impl Fn(&mut Screen)) {
 }
 
 struct Bars {
+    info: &'static InstrumentInfo,
+    /// What was used since the last look.
+    used: Used,
     host: HostState,
     analysis_open: bool,
     keyboard: ComputerKeyboard,
@@ -61,6 +151,8 @@ impl Bars {
     fn new() -> Self {
         let desktop = SettingsFile::new(PathBuf::new(), DesktopSettings::default());
         Self {
+            info: &Rev2::INFO,
+            used: Used::default(),
             host: HostState::new(desktop, AppliedAudioConfig::default()),
             analysis_open: false,
             keyboard: ComputerKeyboard::new(false),
@@ -68,21 +160,27 @@ impl Bars {
     }
 
     fn show(&mut self, ui: &mut egui::Ui) {
-        tab_bar(ui, &mut self.host.tab);
+        let used = top_bar(
+            ui,
+            self.info,
+            &mut self.host,
+            &mut self.analysis_open,
+            &mut self.keyboard,
+        );
+        self.used.stop_all |= used.stop_all;
+        self.used.master_volume |= used.master_volume;
+        self.used.source |= used.source;
         let status = EngineStatus {
             active_voices: 3,
             total_voices: 16,
             sequencing: false,
         };
         status_bar(ui, status, Some(metrics()));
-        egui::CentralPanel::default().show_inside(ui, |ui| {
-            command_row(
-                ui,
-                &mut self.host,
-                &mut self.analysis_open,
-                &mut self.keyboard,
-            );
-        });
+        egui::CentralPanel::default().show_inside(ui, |_| {});
+    }
+
+    fn take_used(&mut self) -> Used {
+        std::mem::take(&mut self.used)
     }
 }
 

@@ -80,7 +80,6 @@ pub struct Screen {
     size: egui::Vec2,
     time: f64,
     record: String,
-    /// Every text with the box around it.
     texts: Vec<(String, Rect)>,
 }
 
@@ -131,6 +130,11 @@ impl Screen {
         }
         self.frame(vec![egui::Event::PointerGone], &mut page);
         self.settle(page);
+    }
+
+    /// Every text of the last frame with the box around it.
+    pub fn texts(&self) -> &[(String, Rect)] {
+        &self.texts
     }
 
     fn frame(&mut self, events: Vec<egui::Event>, page: &mut impl FnMut(&mut egui::Ui)) {

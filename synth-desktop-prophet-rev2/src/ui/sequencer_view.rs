@@ -1,5 +1,5 @@
-//! The sequencer tab, and the bar with tempo and transport that the parameters
-//! tab shows too.
+//! The sequencer tab, and the bar with tempo and transport that the Sound tab
+//! shows too.
 
 use eframe::egui;
 
