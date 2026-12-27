@@ -1,11 +1,15 @@
-//! The exciter module of a voice: the engines and the envelope they share.
+//! The exciter module of a voice: the engines, and the envelope that all but
+//! the mallet share.
 
 use synth_core::{
     create_render_context,
-    dsp::exciter::{Drive, Excitation, ExciterEnvelope, NoiseExciter, SawExciter, SawSignal},
+    dsp::exciter::{
+        AdditiveExciter, Drive, Excitation, ExciterEnvelope, FmExciter, MalletExciter,
+        NoiseExciter, SawExciter, ScrapedSignal, WavetableExciter,
+    },
     profiling::RenderContext,
 };
-use synth_placement::audio_rate;
+use synth_placement::{audio_rate, control_rate};
 
 use crate::{
     macros::Macros,
@@ -16,10 +20,11 @@ use crate::{
 /// Time constant in which a note that is struck again lets go of the one before.
 const TAIL_SECONDS: f32 = 0.002;
 
+// The engines go last, as in [`Slots`].
+#[repr(C)]
 pub(super) struct ExciterSection {
     sample_rate: f32,
     voice: usize,
-    engines: Slots<Exciter>,
     envelope: ExciterEnvelope,
     /// Gains of the sample before.
     drive: Drive,
@@ -28,6 +33,10 @@ pub(super) struct ExciterSection {
     tail_fall: f32,
     /// The engine that plays also played the note before.
     keeps_tail: bool,
+    /// The key of the note, for an engine that takes it over.
+    velocity: f32,
+    gate: bool,
+    engines: Slots<Exciter>,
 }
 
 impl ExciterSection {
@@ -42,6 +51,8 @@ impl ExciterSection {
             tail: Drive::default(),
             tail_fall: libm::expf(-1.0 / (TAIL_SECONDS * sample_rate)),
             keeps_tail: true,
+            velocity: 0.0,
+            gate: false,
         }
     }
 
@@ -53,14 +64,34 @@ impl ExciterSection {
     /// must follow.
     pub(super) fn request(&mut self, engine: ExciterEngine) {
         if self.engines.playing().engine() != engine && !self.engines.is_fading() {
-            let exciter = Exciter::new(engine, self.sample_rate, self.voice);
-            self.engines.change_to(exciter, Entrance::CrossFade);
+            self.fade_to(engine);
         }
+    }
+
+    /// Out of line: an engine is built on the stack, and a large frame slows
+    /// the code of every sample around it.
+    #[inline(never)]
+    fn fade_to(&mut self, engine: ExciterEngine) {
+        let mut exciter = Exciter::new(engine, self.sample_rate, self.voice);
+        // A mallet that rolls goes on with a held key.
+        if let Exciter::Mallet(mallet) = &mut exciter
+            && self.gate
+        {
+            mallet.hold(self.velocity);
+        }
+        self.engines.change_to(exciter, Entrance::CrossFade);
     }
 
     /// Forgets the note before, for a voice that was silent.
     pub(super) fn reset(&mut self) {
         self.engines.finish();
+        self.engines.for_both(|exciter| match exciter {
+            Exciter::Mallet(mallet) => mallet.reset(),
+            Exciter::Fm(fm) => fm.reset(),
+            Exciter::Wavetable(wavetable) => wavetable.reset(),
+            Exciter::Additive(additive) => additive.reset(),
+            Exciter::Saw(_) | Exciter::Noise(_) => {}
+        });
         self.drive = Drive::default();
         self.tail = Drive::default();
     }
@@ -91,15 +122,26 @@ impl ExciterSection {
             .for_each(|exciter| exciter.set(macros, frequency_hz, body, ramp_samples));
     }
 
-    /// Starts the envelope from silence. What the note before was at falls away
-    /// quickly, since a cut would click.
+    /// Starts the envelope from silence, or strikes the mallet. What the note
+    /// before was at falls away quickly, since a cut would click.
     pub(super) fn trigger(&mut self, velocity: f32) {
+        self.velocity = velocity;
+        self.gate = true;
         self.tail = self.drive;
         self.envelope.trigger(velocity);
+        if let Exciter::Mallet(mallet) = self.engines.playing_mut() {
+            mallet.strike(velocity);
+        }
     }
 
     pub(super) fn release(&mut self) {
+        self.gate = false;
         self.envelope.release();
+        self.engines.for_both(|exciter| {
+            if let Exciter::Mallet(mallet) = exciter {
+                mallet.release();
+            }
+        });
     }
 
     #[audio_rate]
@@ -115,11 +157,9 @@ impl ExciterSection {
             } = input;
             let drive = if plays_note { playing } else { tail };
             match exciter {
-                Exciter::Saw(saw) => {
-                    let SawSignal { wave, scrape } = saw.next(ctx);
-                    Excitation::tonal(gain * wave, drive) + Excitation::noise(gain * scrape, drive)
-                }
+                Exciter::Saw(saw) => scraped(saw.next(ctx), gain, drive),
                 Exciter::Noise(noise) => Excitation::noise(gain * noise.next(), drive),
+                other => other.next_of_the_others(gain, drive),
             }
         })
     }
@@ -132,13 +172,51 @@ impl ExciterSection {
 enum Exciter {
     Saw(SawExciter),
     Noise(NoiseExciter),
+    Mallet(MalletExciter),
+    Fm(FmExciter),
+    Wavetable(WavetableExciter),
+    Additive(AdditiveExciter),
+}
+
+#[inline(always)]
+fn scraped(signal: ScrapedSignal, gain: f32, drive: Drive) -> Excitation {
+    Excitation::tonal(gain * signal.wave, drive) + Excitation::noise(gain * signal.scrape, drive)
 }
 
 impl Exciter {
+    /// The engines besides saw and noise. Out of line, so that they do not cost
+    /// those two anything.
+    #[inline(never)]
+    #[audio_rate]
+    fn next_of_the_others(&mut self, gain: f32, drive: Drive) -> Excitation {
+        match self {
+            // It has its own shape and velocity: the envelope is not for it.
+            Self::Mallet(mallet) => Excitation::noise(
+                gain * mallet.next(),
+                Drive {
+                    burst: 1.0,
+                    held: 0.0,
+                },
+            ),
+            Self::Fm(fm) => scraped(fm.next(), gain, drive),
+            Self::Wavetable(wavetable) => scraped(wavetable.next(), gain, drive),
+            Self::Additive(additive) => scraped(additive.next(), gain, drive),
+            Self::Saw(_) | Self::Noise(_) => Excitation::default(),
+        }
+    }
+
     fn new(engine: ExciterEngine, sample_rate: f32, voice: usize) -> Self {
         match engine {
             ExciterEngine::Saw => Self::Saw(SawExciter::new_seeded(sample_rate, voice)),
             ExciterEngine::Noise => Self::Noise(NoiseExciter::new_seeded(sample_rate, voice)),
+            ExciterEngine::Mallet => Self::Mallet(MalletExciter::new_seeded(sample_rate, voice)),
+            ExciterEngine::Fm => Self::Fm(FmExciter::new_seeded(sample_rate, voice)),
+            ExciterEngine::Wavetable => {
+                Self::Wavetable(WavetableExciter::new_seeded(sample_rate, voice))
+            }
+            ExciterEngine::Additive => {
+                Self::Additive(AdditiveExciter::new_seeded(sample_rate, voice))
+            }
         }
     }
 
@@ -146,6 +224,10 @@ impl Exciter {
         match self {
             Self::Saw(_) => ExciterEngine::Saw,
             Self::Noise(_) => ExciterEngine::Noise,
+            Self::Mallet(_) => ExciterEngine::Mallet,
+            Self::Fm(_) => ExciterEngine::Fm,
+            Self::Wavetable(_) => ExciterEngine::Wavetable,
+            Self::Additive(_) => ExciterEngine::Additive,
         }
     }
 
@@ -157,6 +239,32 @@ impl Exciter {
                 &mut create_render_context!(),
             ),
             Self::Noise(noise) => noise.set(&macros.noise(frequency_hz), ramp_samples),
+            other => other.set_of_the_others(macros, frequency_hz, body, ramp_samples),
+        }
+    }
+
+    /// As [`Self::next_of_the_others`]: inlined, these crowd the body's code.
+    #[inline(never)]
+    #[control_rate]
+    fn set_of_the_others(
+        &mut self,
+        macros: &Macros,
+        frequency_hz: f32,
+        body: BodyEngine,
+        ramp_samples: u32,
+    ) {
+        match self {
+            Self::Mallet(mallet) => {
+                mallet.set(&macros.mallet(frequency_hz, body), ramp_samples);
+            }
+            Self::Fm(fm) => fm.set(&macros.fm(frequency_hz, body), ramp_samples),
+            Self::Wavetable(wavetable) => {
+                wavetable.set(&macros.wavetable(frequency_hz, body), ramp_samples);
+            }
+            Self::Additive(additive) => {
+                additive.set(&macros.additive(frequency_hz, body), ramp_samples);
+            }
+            Self::Saw(_) | Self::Noise(_) => {}
         }
     }
 }

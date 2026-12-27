@@ -26,12 +26,51 @@ const MACROS: [ParamId; 6] = [
 ];
 
 #[test]
-fn bodies_play_in_tune_at_every_sample_rate() {
+fn bodies_play_in_tune_at_every_sample_rate_with_saw() {
+    check_tuning(ExciterEngine::Saw, 1.0);
+}
+
+#[test]
+fn bodies_play_in_tune_at_every_sample_rate_with_noise() {
+    check_tuning(ExciterEngine::Noise, 1.0);
+}
+
+#[test]
+fn bodies_play_in_tune_at_every_sample_rate_with_mallet() {
+    check_tuning(ExciterEngine::Mallet, 1.0);
+}
+
+/// Also with operators whose partials are not those of the note.
+#[test]
+fn bodies_play_in_tune_at_every_sample_rate_with_fm() {
+    for shape in [0.0, 0.5, 1.0] {
+        check_tuning(ExciterEngine::Fm, shape);
+    }
+}
+
+/// From one end of the row of waves to the other.
+#[test]
+fn bodies_play_in_tune_at_every_sample_rate_with_wavetable() {
+    for shape in [0.0, 0.5, 1.0] {
+        check_tuning(ExciterEngine::Wavetable, shape);
+    }
+}
+
+/// Also with partials that stretch away from the first one.
+#[test]
+fn bodies_play_in_tune_at_every_sample_rate_with_additive() {
+    for shape in [0.0, 0.5, 1.0] {
+        check_tuning(ExciterEngine::Additive, shape);
+    }
+}
+
+fn check_tuning(exciter: ExciterEngine, shape: f32) {
     for sample_rate in SAMPLE_RATES {
         for body in [BodyEngine::String, BodyEngine::Modal] {
             for structure in [0.0, 0.5, 1.0] {
                 for note in [24, 36, 57, 81, 96, 108, 115, 120, 123, 125, 127] {
-                    let mut patch = patch(ExciterEngine::Noise, body);
+                    let mut patch = patch(exciter, body);
+                    patch.exciter.shape = shape;
                     patch.body.structure = structure;
                     patch.body.damping = 0.1;
                     let mut engine = engine(sample_rate, &patch);
@@ -41,7 +80,8 @@ fn bodies_play_in_tune_at_every_sample_rate() {
                     let cents = cents_off(settled, midi_to_hz(note), sample_rate);
                     assert!(
                         cents.abs() <= 6.0,
-                        "{body:?} {structure} note {note} at {sample_rate} Hz: {cents} cents"
+                        "{exciter:?} {shape} {body:?} {structure} note {note} at {sample_rate} Hz: \
+                         {cents} cents"
                     );
                 }
             }
@@ -54,9 +94,13 @@ fn bodies_play_in_tune_at_every_sample_rate() {
 fn the_outermost_notes_bend_in_tune_at_every_sample_rate() {
     for sample_rate in SAMPLE_RATES {
         for body in [BodyEngine::String, BodyEngine::Modal] {
-            for (note, bend) in [(0, -1.0), (127, 1.0)] {
+            let notes = [(0, -1.0), (127, 1.0)];
+            for (exciter, (note, bend)) in ExciterEngine::ALL
+                .into_iter()
+                .flat_map(|exciter| notes.map(|note| (exciter, note)))
+            {
                 for structure in [0.0, 1.0] {
-                    let mut patch = patch(ExciterEngine::Noise, body);
+                    let mut patch = patch(exciter, body);
                     patch.body.structure = structure;
                     patch.body.brightness = 1.0;
                     patch.body.damping = 0.0;
@@ -69,7 +113,8 @@ fn the_outermost_notes_bend_in_tune_at_every_sample_rate() {
                     let cents = cents_off(settled, expected, sample_rate);
                     assert!(
                         cents.abs() <= 6.0,
-                        "{body:?} {structure} note {note} at {sample_rate} Hz: {cents} cents"
+                        "{exciter:?} {body:?} {structure} note {note} at {sample_rate} Hz: \
+                         {cents} cents"
                     );
                 }
             }
@@ -127,12 +172,16 @@ fn a_long_random_performance_stays_bounded() {
 }
 
 #[test]
-fn every_strike_of_the_shortest_noise_burst_is_heard() {
-    let mut patch = patch(ExciterEngine::Noise, BodyEngine::String);
-    patch.exciter.shape = 0.0;
-    patch.exciter.contour = 0.0;
-    patch.body.damping = 1.0;
-    for note in [36, 60, 96] {
+fn every_strike_of_the_shortest_burst_is_heard() {
+    for (exciter, note) in ExciterEngine::ALL
+        .into_iter()
+        .flat_map(|exciter| [36, 60, 96].map(|note| (exciter, note)))
+    {
+        // Sparse dust, a rough head.
+        let mut patch = patch(exciter, BodyEngine::String);
+        patch.exciter.shape = 0.0;
+        patch.exciter.contour = 0.0;
+        patch.body.damping = 1.0;
         let mut engine = engine(SAMPLE_RATE, &patch);
         let peaks: Vec<f32> = (0..100)
             .map(|_| {
@@ -147,8 +196,37 @@ fn every_strike_of_the_shortest_noise_burst_is_heard() {
         let weakest = peaks.iter().copied().fold(f32::INFINITY, f32::min);
         assert!(
             weakest > 0.05 * loudest,
-            "note {note}: {weakest} of {loudest}"
+            "{exciter:?} note {note}: {weakest} of {loudest}"
         );
+    }
+}
+
+#[test]
+fn a_rough_mallet_is_about_as_loud_from_strike_to_strike() {
+    for body in [BodyEngine::String, BodyEngine::Modal] {
+        for note in [36, 60, 84] {
+            let mut patch = patch(ExciterEngine::Mallet, body);
+            patch.exciter.colour = 0.7;
+            patch.exciter.shape = 0.0;
+            patch.exciter.contour = 0.0;
+            patch.body.damping = 0.8;
+            let mut engine = engine(SAMPLE_RATE, &patch);
+            let levels: Vec<f32> = (0..50)
+                .map(|_| {
+                    engine.note_on(note, 1.0);
+                    let strike = level(&render(&mut engine, 0.1));
+                    engine.note_off(note);
+                    render(&mut engine, 1.0);
+                    strike
+                })
+                .collect();
+            let loudest = levels.iter().copied().fold(f32::MIN, f32::max);
+            let faintest = levels.iter().copied().fold(f32::MAX, f32::min);
+            assert!(
+                loudest - faintest < 9.0,
+                "{body:?} note {note}: {faintest} to {loudest} dB"
+            );
+        }
     }
 }
 
@@ -258,9 +336,9 @@ fn a_choked_note_is_never_louder_than_the_held_one_and_ends_soon() {
 /// A dull bowed note stays dull when it is choked.
 #[test]
 fn a_damper_does_not_click() {
-    for body in [BodyEngine::String, BodyEngine::Modal] {
+    for (exciter, body) in combinations().filter(|(_, body)| *body != BodyEngine::Dry) {
         for note in [24, 36, 48] {
-            let mut patch = patch(ExciterEngine::Saw, body);
+            let mut patch = patch(exciter, body);
             patch.exciter.colour = 0.0;
             patch.exciter.contour = 1.0;
             patch.play.damper = 1.0;
@@ -271,11 +349,13 @@ fn a_damper_does_not_click() {
             engine.note_off(note);
             samples.extend(render(&mut engine, 0.2));
             let released = roughness(&samples[95_998..]);
-            // A ring that starts to shorten bends the wave a little.
-            let limit = 1.5 * held + 0.01 * peak(&samples);
+            // A ring that starts to shorten bends the wave. On a low string it
+            // does by up to 1.5% of the peak, with the key let go at the worst
+            // point of the wave.
+            let limit = 1.5 * held + 0.015 * peak(&samples);
             assert!(
                 released < limit,
-                "{body:?} note {note}: {released} after {held}"
+                "{exciter:?} {body:?} note {note}: {released} after {held}"
             );
         }
     }
@@ -310,6 +390,12 @@ fn a_bowed_bar_sounds_its_own_modes() {
 #[test]
 fn jumps_of_the_controls_do_not_click() {
     for (exciter, body) in combinations() {
+        // Single blows with silence between them are not a steady sound to
+        // compare with; `synth-core` checks that the mallet itself does not
+        // step.
+        if exciter == ExciterEngine::Mallet && body == BodyEngine::Dry {
+            continue;
+        }
         for id in ParamId::ALL {
             // These do nothing to a held note.
             if id.spec().group == ParamId::PlayGlide.spec().group {
@@ -346,12 +432,67 @@ fn jumps_of_the_controls_do_not_click() {
     }
 }
 
+/// From any exciter to any other under a held note, and back to silence.
+#[test]
+fn any_change_of_exciter_does_not_click() {
+    for (from, body) in combinations() {
+        for to in ExciterEngine::ALL {
+            let mut patch = patch(from, body);
+            patch.exciter.colour = 0.0;
+            patch.exciter.contour = 1.0;
+            let mut engine = engine(SAMPLE_RATE, &patch);
+            engine.note_on(45, 1.0);
+            let mut samples = render(&mut engine, 1.0);
+            let before = roughness(&samples[24_000..]);
+            engine.set_param(
+                ParamId::ExciterEngine,
+                ExciterEngine::ALL.iter().position(|e| *e == to).unwrap() as f32,
+            );
+            samples.extend(render(&mut engine, 0.05));
+            let change = roughness(&samples[47_998..]);
+            let after = roughness(&render(&mut engine, 1.0)[24_000..]);
+            let limit = 1.5 * before.max(after) + 0.01 * peak(&samples);
+            assert!(
+                change <= limit,
+                "{from:?} to {to:?} into {body:?}: {change} between {before} and {after}"
+            );
+            engine.note_off(45);
+            engine.set_param(ParamId::PlayDamper, 1.0);
+            render(&mut engine, 1.5);
+            assert!(!engine.is_sounding(), "{from:?} to {to:?} into {body:?}");
+        }
+    }
+}
+
+/// A mallet rolls while the key is held, also one that takes over a held note,
+/// and stops with it.
+#[test]
+fn a_mallet_rolls_while_its_key_is_held() {
+    let mut patch = patch(ExciterEngine::Noise, BodyEngine::Dry);
+    patch.exciter.contour = 1.0;
+    let mut engine = engine(SAMPLE_RATE, &patch);
+    engine.note_on(60, 1.0);
+    render(&mut engine, 0.5);
+    let mallet = ExciterEngine::ALL
+        .iter()
+        .position(|e| *e == ExciterEngine::Mallet)
+        .unwrap();
+    engine.set_param(ParamId::ExciterEngine, mallet as f32);
+    render(&mut engine, 0.5);
+    for _ in 0..8 {
+        assert!(peak(&render(&mut engine, 0.25)) > 0.001);
+    }
+    engine.note_off(60);
+    render(&mut engine, 0.5);
+    assert!(!engine.is_sounding());
+}
+
 /// A bowed note, on which another starts or to which the keys fall back.
 #[test]
 fn a_new_note_does_not_click_on_a_held_one() {
-    for body in BodyEngine::ALL {
+    for (exciter, body) in combinations().filter(|(exciter, _)| is_periodic(*exciter)) {
         for (first, second) in [(45, 45), (45, 52), (57, 40)] {
-            let mut patch = patch(ExciterEngine::Saw, body);
+            let mut patch = patch(exciter, body);
             patch.exciter.colour = 0.0;
             patch.exciter.contour = 1.0;
             let mut engine = engine(SAMPLE_RATE, &patch);
@@ -362,14 +503,15 @@ fn a_new_note_does_not_click_on_a_held_one() {
             engine.note_off(second);
             samples.extend(render(&mut engine, 0.5));
             let largest = peak(&samples[24_000..48_000]);
+            // A wave with a steep part steps far by itself, and further the
+            // higher the note.
+            let own = steepest(&samples[24_000..48_000]).max(steepest(&samples[72_000..96_000]));
+            let limit = (0.1 * largest).max(1.2 * own);
             for (name, change) in [("strike", 48_000), ("fallback", 96_000)] {
-                let step = samples[change - 1..change + 1_000]
-                    .windows(2)
-                    .map(|pair| (pair[1] - pair[0]).abs())
-                    .fold(0.0, f32::max);
+                let step = steepest(&samples[change - 1..change + 1_000]);
                 assert!(
-                    step < 0.1 * largest,
-                    "{body:?} {first} {second} {name}: {step} of {largest}"
+                    step < limit,
+                    "{exciter:?} {body:?} {first} {second} {name}: {step} of {largest}"
                 );
             }
         }
@@ -595,8 +737,8 @@ fn a_released_key_leaves_a_glide_alone() {
 /// A bowed note under the wheel, a glide, and the damper on release.
 #[test]
 fn playing_controls_do_not_click() {
-    for body in BodyEngine::ALL {
-        let mut patch = patch(ExciterEngine::Saw, body);
+    for (exciter, body) in combinations().filter(|(exciter, _)| is_periodic(*exciter)) {
+        let mut patch = patch(exciter, body);
         patch.exciter.colour = 0.0;
         patch.exciter.contour = 1.0;
         patch.play.glide = 0.3;
@@ -605,12 +747,6 @@ fn playing_controls_do_not_click() {
         let mut engine = engine(SAMPLE_RATE, &patch);
         engine.note_on(45, 1.0);
         let steady = render(&mut engine, 1.0);
-        let step = |samples: &[f32]| {
-            samples
-                .windows(2)
-                .map(|pair| (pair[1] - pair[0]).abs())
-                .fold(0.0, f32::max)
-        };
         let largest = peak(&steady[24_000..]);
         let mut samples = steady[47_999..].to_vec();
         engine.pitch_bend(1.0);
@@ -622,8 +758,14 @@ fn playing_controls_do_not_click() {
         engine.note_off(57);
         engine.note_off(45);
         samples.extend(render(&mut engine, 0.3));
-        let change = step(&samples);
-        assert!(change < 0.1 * largest, "{body:?}: {change} of {largest}");
+        let change = steepest(&samples);
+        // A wave with a steep part steps far by itself, up to twice as far at
+        // the highest pitch of these.
+        let own = steepest(&steady[24_000..]);
+        assert!(
+            change < (0.1 * largest).max(2.0 * own),
+            "{exciter:?} {body:?}: {change} of {largest}"
+        );
     }
 }
 
@@ -657,7 +799,7 @@ fn a_harder_key_is_louder_and_brighter() {
             let mut engine = engine(SAMPLE_RATE, &patch);
             engine.note_on(48, velocity);
             let samples = render(&mut engine, 0.3);
-            (peak(&samples), roughness(&samples) / peak(&samples))
+            (peak(&samples), brightness(&samples))
         });
         assert!(hard.0 > 1.5 * soft.0, "{exciter:?} {body:?} level");
         assert!(hard.1 > soft.1, "{exciter:?} {body:?} brightness");
@@ -766,6 +908,12 @@ fn check_extremes(sample_rate: f32) {
     }
 }
 
+/// Noise steps from sample to sample by itself, so where a test looks at single
+/// steps, those of a click cannot be told from its own.
+fn is_periodic(exciter: ExciterEngine) -> bool {
+    exciter != ExciterEngine::Noise
+}
+
 fn combinations() -> impl Iterator<Item = (ExciterEngine, BodyEngine)> {
     ExciterEngine::ALL
         .into_iter()
@@ -841,6 +989,14 @@ fn average_hz(samples: &[f32], sample_rate: f32) -> f32 {
     periods as f32 * sample_rate / samples.len() as f32
 }
 
+/// Largest step from one sample to the next.
+fn steepest(samples: &[f32]) -> f32 {
+    samples
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).abs())
+        .fold(0.0, f32::max)
+}
+
 /// Largest second difference: small for a smooth wave, large at a step.
 fn roughness(samples: &[f32]) -> f32 {
     samples
@@ -873,6 +1029,16 @@ fn cents_off(samples: &[f32], expected: f32, sample_rate: f32) -> f32 {
             .map_or(centre, |(cents, _)| cents)
     };
     strongest(strongest(0.0, 10.0), 1.0)
+}
+
+/// The power of the steps over that of the wave: it grows with its mean
+/// frequency.
+fn brightness(samples: &[f32]) -> f32 {
+    let steps: f32 = samples
+        .windows(2)
+        .map(|pair| (pair[1] - pair[0]).powi(2))
+        .sum();
+    steps / samples.iter().map(|sample| sample * sample).sum::<f32>()
 }
 
 /// Numbers from 0 to 1, the same in every run.

@@ -2,18 +2,28 @@
 //!
 //! A source renders a steady signal, and an [`ExciterEnvelope`] shapes it into
 //! an [`Excitation`]: from a short burst (a pluck, a strike) to a held sound (a
-//! bow, a breath). Settings are in hertz and seconds and sound alike at every
-//! sample rate.
+//! bow, a breath). A [`MalletExciter`] shapes its blows itself. Settings are in
+//! hertz and seconds and sound alike at every sample rate.
 
+mod additive;
 mod envelope;
+mod fm;
+mod mallet;
 mod noise;
 mod saw;
+mod scrape;
 mod tone;
+mod wavetable;
 
+pub use additive::{AdditiveExciter, AdditiveExciterSettings};
 pub use envelope::{ExciterEnvelope, ExciterEnvelopeSettings};
+pub use fm::{FmExciter, FmExciterSettings};
+pub use mallet::{MalletExciter, MalletExciterSettings};
 pub use noise::{NoiseExciter, NoiseExciterSettings};
-pub use saw::{SawExciter, SawExciterSettings, SawSignal};
+pub use saw::{SawExciter, SawExciterSettings};
+pub use scrape::ScrapedSignal;
 pub use tone::ToneSettings;
+pub use wavetable::{WavetableExciter, WavetableExciterSettings};
 
 use core::ops::Add;
 

@@ -37,6 +37,9 @@ const SILENCE: f32 = 1e-5;
 /// which a short wave passes the end of the string only once.
 const SILENCE_SECONDS: f32 = 0.15;
 
+// The sections go last: their engines are large, and what every sample reads
+// stays close to the start, within reach of a short instruction.
+#[repr(C)]
 pub(crate) struct Voice {
     sample_rate: f32,
     /// Samples between control updates.
@@ -61,11 +64,11 @@ pub(crate) struct Voice {
     pending_ramp: Option<u32>,
     #[cfg(test)]
     applies: u32,
-    exciter: ExciterSection,
-    body: BodySection,
     exciter_level: ParameterSmoother,
     body_level: ParameterSmoother,
     dc_blocker: DcBlocker<1>,
+    exciter: ExciterSection,
+    body: BodySection,
 }
 
 impl Voice {
@@ -270,8 +273,9 @@ impl Voice {
         let frequency_hz = 440.0 * libm::exp2f(semitones / 12.0);
         self.exciter
             .set(&macros, frequency_hz, self.patch.body.engine, ramp_samples);
+        let exciter = self.patch.exciter.engine;
         self.body
-            .set(&macros, frequency_hz, !self.gate, ramp_samples);
+            .set(&macros, frequency_hz, !self.gate, exciter, ramp_samples);
     }
 
     #[inline]

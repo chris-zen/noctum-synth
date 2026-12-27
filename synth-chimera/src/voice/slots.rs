@@ -21,8 +21,10 @@ pub(super) enum Entrance {
 /// which fades out.
 ///
 /// An engine stays in its slot for life, so a slot can have memory of its own.
+// The engines go last: they are large, and what every sample reads stays close
+// to the start, within reach of a short instruction.
+#[repr(C)]
 pub(super) struct Slots<E> {
-    engines: [E; 2],
     playing: usize,
     entrance: Entrance,
     /// How far the change has come, from 0 to 1.
@@ -30,6 +32,7 @@ pub(super) struct Slots<E> {
     step: f32,
     /// Level of an engine that was struck.
     struck_gain: f32,
+    engines: [E; 2],
 }
 
 impl<E> Slots<E> {
@@ -47,6 +50,15 @@ impl<E> Slots<E> {
 
     pub(super) const fn playing(&self) -> &E {
         &self.engines[self.playing]
+    }
+
+    pub(super) const fn playing_mut(&mut self) -> &mut E {
+        &mut self.engines[self.playing]
+    }
+
+    /// Calls `f` for both engines, heard or not.
+    pub(super) fn for_both(&mut self, f: impl FnMut(&mut E)) {
+        self.engines.iter_mut().for_each(f);
     }
 
     pub(super) fn is_fading(&self) -> bool {

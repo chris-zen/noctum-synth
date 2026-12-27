@@ -5,7 +5,7 @@ use synth_placement::{audio_rate, control_rate};
 use crate::{
     dsp::{
         WhiteNoise,
-        exciter::{REFERENCE_SAMPLE_RATE, ToneSettings, tone::Tone},
+        exciter::{REFERENCE_SAMPLE_RATE, ScrapedSignal, ToneSettings, tone::Tone},
         linear_ramp::LinearRamp,
         oscillator::analog_oscillator::{AnalogOscillator, Waveform},
     },
@@ -22,16 +22,8 @@ pub struct SawExciterSettings {
     /// 0 is a saw, 1 a triangle.
     pub shape: f32,
     pub tone: ToneSettings,
-    /// Noise that comes and goes with the wave, from 0 to 1. The partials of a
-    /// saw miss most modes of a body that is not harmonic; this sets them in
-    /// motion too.
-    pub scrape: f32,
-}
-
-/// A sample of the parts, which a resonator weighs apart.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SawSignal {
-    pub wave: f32,
+    /// Noise that comes and goes with the wave, from 0 to 1: see
+    /// [`ScrapedSignal`].
     pub scrape: f32,
 }
 
@@ -89,7 +81,7 @@ impl SawExciter {
     }
 
     #[audio_rate]
-    pub fn next(&mut self, ctx: &mut RenderContext<'_>) -> SawSignal {
+    pub fn next(&mut self, ctx: &mut RenderContext<'_>) -> ScrapedSignal {
         if self.shape.is_moving() {
             // The morph changes the wave at once, so steps of it are audible.
             self.oscillator.set_shape(self.shape.next());
@@ -98,7 +90,7 @@ impl SawExciter {
         let saw = self.oscillator.render_audio(ctx).output.lane(0);
         let noise = self.noise_gain * self.noise.render_audio().lane(0);
         let scrape = self.scrape.next() * saw.abs() * noise;
-        SawSignal {
+        ScrapedSignal {
             wave: self.tone.next(saw),
             scrape: self.scrape_tone.next(scrape),
         }
@@ -128,7 +120,7 @@ mod tests {
             saw.set(&SawExciterSettings { scrape, ..settings }, 0, ctx);
             let (mut near_zero, mut near_peak) = (0.0_f32, 0.0_f32);
             for _ in 0..48_000 {
-                let SawSignal { wave, scrape } = saw.next(ctx);
+                let ScrapedSignal { wave, scrape } = saw.next(ctx);
                 if wave.abs() < 0.2 {
                     near_zero = near_zero.max(scrape.abs());
                 } else if wave.abs() > 0.8 {

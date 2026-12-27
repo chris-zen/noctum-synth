@@ -136,7 +136,7 @@ impl Patches {
 
 #[cfg(test)]
 mod tests {
-    use synth_chimera::{BodyEngine, ParamId};
+    use synth_chimera::{BodyEngine, ExciterEngine, ParamId};
 
     use super::*;
 
@@ -180,6 +180,19 @@ mod tests {
         assert_eq!(loaded.body.engine, BodyEngine::Modal);
         assert_eq!(loaded.body.damping, Patch::default().body.damping);
         assert_eq!(loaded.exciter, Patch::default().exciter);
+    }
+
+    /// The files hold an engine by its name.
+    #[test]
+    fn a_patch_of_each_exciter_loads_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut patches = Patches::open(dir.path());
+        for engine in ExciterEngine::ALL {
+            let mut patch = Patch::default();
+            patch.exciter.engine = engine;
+            patches.save(&path(engine.name()), &patch).unwrap();
+            assert_eq!(patches.load(&path(engine.name())), Ok(patch));
+        }
     }
 
     #[test]

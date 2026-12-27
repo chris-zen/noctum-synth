@@ -17,7 +17,7 @@ left.
 
 | Exciter | Body |
 | --- | --- |
-| Engine: Saw, Noise | Engine: Dry, String, Modal |
+| Engine: Saw, Noise, Mallet, FM, Wavetable, Additive | Engine: Dry, String, Modal |
 | Colour, Shape, Contour, Level | Structure, Brightness, Damping, Level |
 
 Under them, **Play** has Glide, Damper and Legato: see

@@ -38,7 +38,7 @@ struct Args {
     body: Option<Body>,
     #[arg(long, default_value_t = 0.7)]
     colour: f32,
-    /// Defaults to 0 for a saw and 1 for noise.
+    /// Defaults to 0 for a saw and 1 for the others.
     #[arg(long)]
     shape: Option<f32>,
     #[arg(long, default_value_t = 0.1)]
@@ -55,6 +55,10 @@ struct Args {
 enum Exciter {
     Saw,
     Noise,
+    Mallet,
+    Fm,
+    Wavetable,
+    Additive,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -74,6 +78,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                 engine: match args.exciter.unwrap_or(Exciter::Noise) {
                     Exciter::Saw => ExciterEngine::Saw,
                     Exciter::Noise => ExciterEngine::Noise,
+                    Exciter::Mallet => ExciterEngine::Mallet,
+                    Exciter::Fm => ExciterEngine::Fm,
+                    Exciter::Wavetable => ExciterEngine::Wavetable,
+                    Exciter::Additive => ExciterEngine::Additive,
                 },
                 colour: args.colour,
                 shape: args.shape.unwrap_or(match args.exciter {
@@ -112,7 +120,7 @@ type Section = (String, Patch, Option<ParamId>);
 
 fn demos() -> Vec<(&'static str, Vec<Section>)> {
     use BodyEngine::{Dry, Modal, String as Str};
-    use ExciterEngine::{Noise, Saw};
+    use ExciterEngine::{Additive, Fm, Mallet, Noise, Saw, Wavetable};
 
     let patch =
         |exciter, body, [colour, shape, contour, structure, brightness, damping]: [f32; 6]| Patch {
@@ -236,6 +244,135 @@ fn demos() -> Vec<(&'static str, Vec<Section>)> {
                     "string damping",
                     patch(Noise, Str, [0.7, 1.0, 0.1, 0.0, 0.6, 0.0]),
                     ParamId::BodyDamping,
+                ),
+            ],
+        ),
+        (
+            "6-mallet",
+            vec![
+                section(
+                    "soft mallet on bar",
+                    patch(Mallet, Modal, [0.35, 1.0, 0.1, 0.333, 0.6, 0.3]),
+                ),
+                section(
+                    "hard mallet on bar",
+                    patch(Mallet, Modal, [0.95, 1.0, 0.1, 0.333, 0.6, 0.3]),
+                ),
+                section(
+                    "hammered string",
+                    patch(Mallet, Str, [0.7, 1.0, 0.1, 0.5, 0.7, 0.25]),
+                ),
+                section(
+                    "bouncing on a skin",
+                    patch(Mallet, Modal, [0.6, 1.0, 0.45, 0.667, 0.5, 0.5]),
+                ),
+                section(
+                    "rolled plate",
+                    patch(Mallet, Modal, [0.6, 1.0, 0.85, 1.0, 0.6, 0.25]),
+                ),
+                section(
+                    "rough stick on glass",
+                    patch(Mallet, Modal, [0.8, 0.0, 0.1, 0.333, 0.7, 0.3]),
+                ),
+                sweep(
+                    "mallet hardness",
+                    patch(Mallet, Modal, [0.0, 1.0, 0.1, 0.333, 0.7, 0.3]),
+                    ParamId::ExciterColour,
+                ),
+                sweep(
+                    "one blow to a roll",
+                    patch(Mallet, Str, [0.6, 1.0, 0.0, 0.0, 0.6, 0.35]),
+                    ParamId::ExciterContour,
+                ),
+            ],
+        ),
+        (
+            "7-fm",
+            vec![
+                section("fm alone", patch(Fm, Dry, [0.6, 1.0, 0.8, 0.0, 0.0, 0.0])),
+                section(
+                    "plucked string",
+                    patch(Fm, Str, [0.6, 1.0, 0.15, 0.0, 0.6, 0.3]),
+                ),
+                section(
+                    "bowed string",
+                    patch(Fm, Str, [0.5, 0.75, 0.9, 0.0, 0.6, 0.3]),
+                ),
+                section(
+                    "struck bell",
+                    patch(Fm, Modal, [0.7, 0.0, 0.15, 1.0, 0.8, 0.2]),
+                ),
+                section(
+                    "hit bar",
+                    patch(Fm, Modal, [0.6, 0.25, 0.15, 0.333, 0.6, 0.3]),
+                ),
+                sweep(
+                    "index",
+                    patch(Fm, Str, [0.0, 1.0, 0.9, 0.0, 0.7, 0.3]),
+                    ParamId::ExciterColour,
+                ),
+                sweep(
+                    "ratio",
+                    patch(Fm, Dry, [0.6, 0.0, 0.9, 0.0, 0.0, 0.0]),
+                    ParamId::ExciterShape,
+                ),
+            ],
+        ),
+        (
+            "8-wavetable",
+            vec![
+                sweep(
+                    "waves alone",
+                    patch(Wavetable, Dry, [0.6, 0.0, 0.9, 0.0, 0.0, 0.0]),
+                    ParamId::ExciterShape,
+                ),
+                sweep(
+                    "waves bowing a string",
+                    patch(Wavetable, Str, [0.6, 0.0, 0.9, 0.0, 0.6, 0.3]),
+                    ParamId::ExciterShape,
+                ),
+                section(
+                    "plucked vowel",
+                    patch(Wavetable, Str, [0.7, 0.29, 0.15, 0.0, 0.6, 0.3]),
+                ),
+                section(
+                    "glass on a bar",
+                    patch(Wavetable, Modal, [0.7, 0.0, 0.15, 0.333, 0.7, 0.3]),
+                ),
+                section(
+                    "bowed organ plate",
+                    patch(Wavetable, Modal, [0.5, 0.57, 0.9, 1.0, 0.6, 0.3]),
+                ),
+            ],
+        ),
+        (
+            "9-additive",
+            vec![
+                section(
+                    "harmonic alone",
+                    patch(Additive, Dry, [0.6, 1.0, 0.8, 0.0, 0.0, 0.0]),
+                ),
+                sweep(
+                    "stretch alone",
+                    patch(Additive, Dry, [0.6, 0.0, 0.9, 0.0, 0.0, 0.0]),
+                    ParamId::ExciterShape,
+                ),
+                sweep(
+                    "colour",
+                    patch(Additive, Str, [0.0, 1.0, 0.9, 0.0, 0.7, 0.3]),
+                    ParamId::ExciterColour,
+                ),
+                section(
+                    "plucked string",
+                    patch(Additive, Str, [0.7, 1.0, 0.15, 0.0, 0.6, 0.3]),
+                ),
+                section(
+                    "stretched bell",
+                    patch(Additive, Modal, [0.7, 0.2, 0.15, 1.0, 0.8, 0.2]),
+                ),
+                section(
+                    "stretched into a string",
+                    patch(Additive, Str, [0.7, 0.4, 0.8, 0.3, 0.7, 0.3]),
                 ),
             ],
         ),

@@ -155,15 +155,35 @@ impl Default for PlayPatch {
 pub enum ExciterEngine {
     Saw,
     Noise,
+    /// A mallet on a Hertzian contact, which may bounce and roll.
+    Mallet,
+    /// Two sine operators, after Chowning.
+    Fm,
+    /// Our own wavetables, one morphing into the next.
+    Wavetable,
+    /// A sine for each partial, which may stretch apart.
+    Additive,
 }
 
 impl ExciterEngine {
-    pub const ALL: [Self; 2] = [Self::Saw, Self::Noise];
+    /// A new engine goes at the end: a parameter value is a place in this list.
+    pub const ALL: [Self; 6] = [
+        Self::Saw,
+        Self::Noise,
+        Self::Mallet,
+        Self::Fm,
+        Self::Wavetable,
+        Self::Additive,
+    ];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::Saw => "Saw",
             Self::Noise => "Noise",
+            Self::Mallet => "Mallet",
+            Self::Fm => "FM",
+            Self::Wavetable => "Wavetable",
+            Self::Additive => "Additive",
         }
     }
 }
@@ -290,6 +310,31 @@ mod tests {
         let json = serde_json::to_string(&PatchFile::from(&patch)).unwrap();
         let file: PatchFile = serde_json::from_str(&json).unwrap();
         assert_eq!(file.into_patch(), Some(patch));
+    }
+
+    /// Files and controllers hold an engine by its place or its name, so neither
+    /// of those of an engine there is may change.
+    #[test]
+    fn an_engine_keeps_its_place() {
+        let mut patch = Patch::default();
+        let names: [_; ExciterEngine::ALL.len()] =
+            ["Saw", "Noise", "Mallet", "FM", "Wavetable", "Additive"];
+        for (value, engine) in names.into_iter().enumerate() {
+            patch.set_param(ParamId::ExciterEngine, value as f32);
+            assert_eq!(patch.exciter.engine.name(), engine);
+        }
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn every_engine_has_its_name_in_a_file() {
+        // Of the same length, so that a new engine cannot be left out.
+        let names: [_; ExciterEngine::ALL.len()] =
+            ["saw", "noise", "mallet", "fm", "wavetable", "additive"];
+        for (engine, name) in ExciterEngine::ALL.into_iter().zip(names) {
+            let json = serde_json::to_string(&engine).unwrap();
+            assert_eq!(json, serde_json::to_string(name).unwrap());
+        }
     }
 
     #[cfg(feature = "serde")]

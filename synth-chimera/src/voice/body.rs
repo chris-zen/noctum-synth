@@ -8,7 +8,7 @@ use synth_placement::audio_rate;
 
 use crate::{
     macros::Macros,
-    patch::BodyEngine,
+    patch::{BodyEngine, ExciterEngine},
     voice::slots::{Entrance, Slots},
 };
 
@@ -45,9 +45,15 @@ impl BodySection {
     /// must follow.
     pub(super) fn request(&mut self, engine: BodyEngine) {
         if self.engines.playing().engine() != engine && !self.engines.is_fading() {
-            self.engines
-                .change_to(Body::new(engine, self.sample_rate), Entrance::CrossFade);
+            self.fade_to(engine);
         }
+    }
+
+    /// Out of line, as the exciter's.
+    #[inline(never)]
+    fn fade_to(&mut self, engine: BodyEngine) {
+        self.engines
+            .change_to(Body::new(engine, self.sample_rate), Entrance::CrossFade);
     }
 
     /// Changes to `engine` for a note that starts now; the body before it rings
@@ -66,20 +72,24 @@ impl BodySection {
         self.engines.replace(Body::new(engine, self.sample_rate));
     }
 
+    /// `exciter` is the engine that drives the body.
     pub(super) fn set(
         &mut self,
         macros: &Macros,
         frequency_hz: f32,
         released: bool,
+        exciter: ExciterEngine,
         ramp_samples: u32,
     ) {
         self.engines.for_each(|body| match body {
             Body::Dry => {}
             Body::String(string) => {
-                string.set(&macros.string(frequency_hz, released), ramp_samples);
+                let settings = macros.string(frequency_hz, released, exciter);
+                string.set(&settings, ramp_samples);
             }
             Body::Modal(modal) => {
-                modal.set(&macros.modal(frequency_hz, released), ramp_samples);
+                let settings = macros.modal(frequency_hz, released, exciter);
+                modal.set(&settings, ramp_samples);
             }
         });
     }

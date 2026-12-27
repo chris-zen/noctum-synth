@@ -80,6 +80,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_exciter_renders_a_sound() {
+        let note = RenderNote {
+            note: 48,
+            velocity: 0.8,
+            start_s: 0.0,
+            length_s: 0.25,
+        };
+        for engine in ExciterEngine::ALL {
+            let mut patch = Patch::default();
+            patch.exciter.engine = engine;
+            let rendered = render(&patch, 48_000, &[note], 0.5).unwrap();
+            let peak = rendered.left.iter().fold(0.0_f32, |a, b| a.max(b.abs()));
+            assert!(peak > 0.05, "{engine:?}: {peak}");
+        }
+    }
+
+    #[test]
     fn a_render_is_what_the_engine_plays() {
         let mut patch = Patch::default();
         patch.exciter.engine = ExciterEngine::Saw;

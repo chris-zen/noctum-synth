@@ -104,7 +104,7 @@ fn engine_selector(ui: &mut egui::Ui, id: ParamId, patch: &mut Patch, control: &
     let ParamKind::Choice { count, label } = id.spec().kind else {
         return;
     };
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         for choice in 0..count {
             let value = choice as f32;
             if framed_selectable(ui, patch.param(id) == value, label(choice)).clicked() {
@@ -160,6 +160,7 @@ mod tests {
         engine: synth_chimera::SynthEngine<Vec<f32>>,
         texts: Vec<(String, egui::Pos2)>,
         time: f64,
+        screen: egui::Vec2,
     }
 
     impl Panel {
@@ -175,6 +176,7 @@ mod tests {
                 engine: synth_chimera::SynthEngine::new(48_000.0, memory).unwrap(),
                 texts: Vec::new(),
                 time: 0.0,
+                screen: SCREEN,
             };
             panel.frame(Vec::new());
             panel
@@ -183,7 +185,7 @@ mod tests {
         fn frame(&mut self, events: Vec<egui::Event>) {
             self.time += 0.35;
             let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.screen)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
@@ -269,6 +271,24 @@ mod tests {
         }
     }
 
+    /// Six exciters are wider than their column in a narrow window.
+    #[test]
+    fn a_narrow_window_keeps_every_exciter_in_its_column() {
+        for width in [520.0, 600.0, SCREEN.x] {
+            let mut panel = Panel::new();
+            panel.screen.x = width;
+            panel.frame(Vec::new());
+            panel.frame(Vec::new());
+            let body = panel.find("Body", 0).x - 20.0;
+            for engine in ExciterEngine::ALL {
+                let at = panel.find(engine.name(), 0);
+                assert!(at.x < body, "{engine:?} at {width}: {at:?}");
+                panel.drag(at, egui::Vec2::ZERO);
+                assert_eq!(panel.engine.patch().exciter.engine, engine);
+            }
+        }
+    }
+
     #[test]
     fn the_selectors_reach_the_engine() {
         let mut panel = Panel::new();
@@ -279,6 +299,16 @@ mod tests {
 
         assert_eq!(panel.engine.patch().exciter.engine, ExciterEngine::Saw);
         assert_eq!(panel.engine.patch().body.engine, BodyEngine::Modal);
+        for (name, engine) in [
+            ("Mallet", ExciterEngine::Mallet),
+            ("FM", ExciterEngine::Fm),
+            ("Wavetable", ExciterEngine::Wavetable),
+            ("Additive", ExciterEngine::Additive),
+        ] {
+            let at = panel.find(name, 0);
+            panel.drag(at, egui::Vec2::ZERO);
+            assert_eq!(panel.engine.patch().exciter.engine, engine);
+        }
 
         let legato = panel.find("Legato", 0);
         panel.drag(legato, egui::Vec2::ZERO);
