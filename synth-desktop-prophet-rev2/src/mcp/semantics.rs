@@ -29,7 +29,7 @@ use crate::mcp::{
 pub const SEMANTICS_VERSION: u32 = 6;
 /// Long-form reference served as `synth://guide/semantics`.
 pub const SEMANTICS_GUIDE: &str = include_str!("semantics_guide.md");
-pub const SEMANTICS_URI: &str = "synth://guide/semantics";
+const SEMANTICS_URI: &str = "synth://guide/semantics";
 
 /// Filter-cutoff modulation at full depth, in semitones
 /// (`LFO_CUTOFF_DEPTH_SEMITONES` in `synth-prophet/src/rev2/voice/mod.rs`).

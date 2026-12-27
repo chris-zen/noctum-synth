@@ -4,16 +4,22 @@
 //! plays timed notes (and optionally the sequencers), and returns the stereo
 //! output. It never touches the live audio engine or the audio device.
 
-use synth_core::VOICE_PACKS;
+use synth_core::{
+    MeasuredBankId, VOICE_PACKS,
+    dsp::{BandlimitingMethod, FilterOversampling, FilterType},
+};
 use synth_parallel::ParallelEngine;
 use synth_prophet::rev2::{
     ControlMessage, GlobalParam, LayerId, LayerMode, LayerTarget, Program, ProgramPatterns,
-    SynthEngineWithMemory, TransportCommand,
+    ReverbAlgorithm, SourceEngineKind, SynthEngineWithMemory, TransportCommand,
 };
 
-use synth_desktop_core::mcp::analysis::Rendered;
+use synth_desktop_core::mcp::{
+    analysis::Rendered,
+    render::{RenderNote, RenderRequest},
+};
 
-use crate::mcp::bridge::RenderSnapshot;
+use crate::{patch_store::patch_filename, render_threads::RenderThreads};
 
 /// Frames per engine call, like a small audio callback.
 const BLOCK_FRAMES: usize = 48;
@@ -24,23 +30,27 @@ const RENDER_STACK_BYTES: usize = 32 * 1024 * 1024;
 
 type RenderEngine = SynthEngineWithMemory<Vec<f32>, { VOICE_PACKS }, 2, Box<ProgramPatterns>>;
 
-/// A note to play during a render.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct RenderNote {
-    pub note: u8,
-    /// 0..1.
-    pub velocity: f32,
-    pub start_s: f32,
-    pub length_s: f32,
+/// Everything an offline render needs to sound like the live app.
+#[derive(Debug, Clone)]
+pub struct RenderSnapshot {
+    pub patch: Program,
+    pub name: String,
+    pub edit_layer: LayerId,
+    pub filter_type: FilterType,
+    pub filter_oversampling: FilterOversampling,
+    pub reverb_algorithm: ReverbAlgorithm,
+    pub source_engine: SourceEngineKind,
+    pub blep_method: BandlimitingMethod,
+    pub measured_bank: MeasuredBankId,
+    pub sample_rate: u32,
+    pub render_threads: RenderThreads,
 }
 
-/// What to play and for how long.
-#[derive(Debug, Clone, PartialEq)]
-pub struct RenderRequest {
-    pub notes: Vec<RenderNote>,
-    pub duration_s: f32,
-    /// Starts the sequencers of the audible layers at time zero.
-    pub run_sequencer: bool,
+impl RenderSnapshot {
+    /// The name as part of a file name.
+    pub fn file_name(&self) -> String {
+        patch_filename(&self.name)
+    }
 }
 
 /// Renders on a thread with a large stack and waits for the result.
@@ -188,11 +198,10 @@ mod tests {
         VoiceParam, stress::Torture,
     };
 
+    use synth_desktop_core::mcp::render::{RenderNote, RenderRequest};
+
     use crate::{
-        mcp::{
-            bridge::RenderSnapshot,
-            render::{EventKind, RenderNote, RenderRequest, note_events, render},
-        },
+        mcp::render::{EventKind, RenderSnapshot, note_events, render},
         render_threads::RenderThreads,
     };
 

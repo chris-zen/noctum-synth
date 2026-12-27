@@ -27,9 +27,11 @@ use crate::{
     config::{Config, INSTRUMENT, Rev2Config},
     engine::{MidiUiUpdate, SequencerPlaybackStatus, SynthEngineBridge},
     mcp::{
-        McpServer,
+        AppOp, McpServer,
+        answer::{Reply, answer},
         buffers::Buffers,
         dispatch::{self, McpContext},
+        op::Rev2Op,
     },
     midi::{self, MidiInput},
     patch_format::History,
@@ -551,10 +553,23 @@ impl Rev2 {
 
     /// Answers queued MCP tool calls against the live patch.
     fn handle_mcp_requests(&mut self, host: &mut HostState) {
-        let requests = self.mcp.take_requests();
-        if requests.is_empty() {
-            return;
+        for McpRequest { op, reply } in self.mcp.take_requests() {
+            let _ = reply.send(match op {
+                AppOp::Instrument(op) => answer(op, |op| self.run_mcp_op(host, op)),
+                AppOp::ApplyAttempt(attempt) => self.run_mcp_op(
+                    host,
+                    Rev2Op::ApplyPatch {
+                        patch: Box::new(attempt.patch),
+                        edit_layer: attempt.edit_layer,
+                        filter_type: attempt.filter_type,
+                    },
+                ),
+            });
         }
+    }
+
+    /// Runs one operation of a tool, and tells the history who made the change.
+    fn run_mcp_op(&mut self, host: &mut HostState, op: Rev2Op) -> Result<Reply, String> {
         let mut filter_type = self.filter_type.lock();
         let mut library_changes = Vec::new();
         let mut ctx = McpContext {
@@ -576,18 +591,17 @@ impl Rev2 {
             changes: &mut library_changes,
             live: true,
         };
-        for McpRequest { op, reply } in requests {
-            let tool = op.tool();
-            let label = op.label().map(str::to_owned);
-            let _ = reply.send(dispatch::handle(&mut ctx, op));
-            self.deck.history.observe_labelled(
-                ctx.patch,
-                ctx.patch_mgr.loaded_name(),
-                Source::Ai(tool.to_owned()),
-                label.as_deref(),
-            );
-        }
+        let tool = op.tool();
+        let label = op.label().map(str::to_owned);
+        let reply = dispatch::handle(&mut ctx, op);
+        self.deck.history.observe_labelled(
+            ctx.patch,
+            ctx.patch_mgr.loaded_name(),
+            Source::Ai(tool.to_owned()),
+            label.as_deref(),
+        );
         self.deck.library_changed(&library_changes);
+        reply
     }
 
     /// Stores the programs that arrived by MIDI for the library.

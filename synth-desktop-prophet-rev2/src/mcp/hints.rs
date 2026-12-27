@@ -7,7 +7,7 @@ use synth_prophet::rev2::{LayerId, LayerMode, LayerPatch, ParamId, ParamSpec};
 
 use synth_analysis::compare::observation::{Difference, Quality};
 
-use crate::mcp::{bridge::RenderSnapshot, params::display_value};
+use crate::mcp::{params::display_value, render::RenderSnapshot};
 
 /// Most suggestions per difference.
 const MAX_HINTS: usize = 4;

@@ -4,8 +4,6 @@
 //! them into the sequences of a Rev2 and those into the patterns of a layer, and
 //! back.
 
-use schemars::JsonSchema;
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use synth_core::{
@@ -21,7 +19,10 @@ use synth_prophet::rev2::{
     },
 };
 
-use synth_desktop_core::mcp::notes::{note_name, parse_note_name};
+use synth_desktop_core::mcp::{
+    notes::note_name,
+    op::{GatedTrackInput, GatedValueInput, PolyStepInput},
+};
 
 use crate::mcp::params::parse_mod_destination;
 
@@ -37,64 +38,7 @@ pub const GATED_MODES: [GatedSequencerMode; 5] = [
     GatedSequencerMode::KeyStep,
 ];
 
-/// One polyphonic sequencer step as a tool describes it.
-#[derive(Debug, Clone, Default, Deserialize, JsonSchema)]
-pub struct PolyStepInput {
-    /// Notes played on this step, at most 6: names such as "E2" (C3 = middle C =
-    /// MIDI 60) or MIDI numbers. Leave empty (and tie false) for a rest.
-    #[serde(default)]
-    pub notes: Vec<NoteInput>,
-    /// Velocity 1-127 for every note of the step (default 100).
-    #[serde(default)]
-    pub velocity: Option<u8>,
-    /// Per-note velocities in the same order as `notes`; overrides `velocity`.
-    #[serde(default)]
-    pub velocities: Vec<u8>,
-    /// Holds the previous step's notes through this step (a tie) instead of
-    /// playing new ones.
-    #[serde(default)]
-    pub tie: bool,
-}
-
-/// A note as a name or MIDI number.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum NoteInput {
-    Number(u8),
-    Name(String),
-}
-
-impl NoteInput {
-    pub fn midi(&self) -> Result<u8, String> {
-        match self {
-            Self::Number(note) if *note <= 127 => Ok(*note),
-            Self::Number(note) => Err(format!("Note number must be 0-127, got {note}")),
-            Self::Name(name) => parse_note_name(name),
-        }
-    }
-}
-
-/// One gated-sequencer track as a tool describes it.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-pub struct GatedTrackInput {
-    /// Track number 1-4. Track 1 also drives the envelope gate.
-    pub track: u8,
-    /// Modulation destination name (as listed by describe_synth), "Off", or
-    /// "Slew" (tracks 2 and 4 only: slews the previous track).
-    pub destination: String,
-    /// Up to 16 step values 0-125, or "rest". The track loops after its last step.
-    pub steps: Vec<GatedValueInput>,
-}
-
-/// A gated step value or `"rest"`.
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
-#[serde(untagged)]
-pub enum GatedValueInput {
-    Value(u8),
-    Word(String),
-}
-
-/// A sequence change queued for the UI thread.
+/// A change of the sequences of a layer.
 #[derive(Debug, Clone)]
 pub enum SequenceEdit {
     /// Replaces the polyphonic sequence and selects its pattern.
@@ -407,9 +351,10 @@ mod tests {
         GatedDestination, GatedSequencerMode, GatedStep, ModDestination, PolyNote, PolyVelocity,
     };
 
+    use synth_desktop_core::mcp::op::{GatedTrackInput, GatedValueInput, NoteInput, PolyStepInput};
+
     use crate::mcp::sequence::{
-        GatedTrackInput, GatedValueInput, NoteInput, PolyStepInput, SequenceEdit,
-        build_gated_tracks, build_poly, parse_gated_mode, sequence_json,
+        SequenceEdit, build_gated_tracks, build_poly, parse_gated_mode, sequence_json,
     };
 
     #[test]

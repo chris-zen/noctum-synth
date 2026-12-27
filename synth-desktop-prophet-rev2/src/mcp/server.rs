@@ -22,35 +22,25 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use synth_core::dsp::FilterType;
-use synth_prophet::rev2::{LayerId, LayerMode, ModDestination, ModSource};
-
 use synth_desktop_core::mcp::{
     analysis::{analyse, base64, spectrogram_png},
     captures::save_wav,
     notes::{note_name, parse_note},
+    op::{
+        ArpeggiatorInput, BufferFrom, GatedTrackInput, LayerSetupInput, McpOp, McpReply,
+        PatchSource, PolyStepInput, TransportCommand,
+    },
+    render::{RenderNote, RenderRequest},
 };
 
-use crate::{
-    mcp::{
-        bridge::{
-            BufferFrom, LayerChoice, LayerSetup, McpBridge, McpOp, PatchSource, TransportCommand,
-            call_json, snapshot,
-        },
-        matching::Matching,
-        params::{
-            catalogue, parse_groups, parse_mod_destination, parse_mod_source, parse_params,
-            parse_route,
-        },
-        render::{RenderNote, RenderRequest, render_async},
-        schema::{NoteSchema, ParamValueSchema, SlotSchema},
-        semantics::{SEMANTICS_GUIDE, SEMANTICS_URI, semantics},
-        sequence::{
-            GatedTrackInput, PolyStepInput, SequenceEdit, build_gated_tracks, build_poly,
-            parse_gated_mode,
-        },
-    },
-    patch_store::patch_filename,
+use crate::mcp::{
+    AppOp, McpBridge,
+    describe::{SOUND_DESIGN_GUIDE, describe},
+    matching::Matching,
+    params::catalogue,
+    render::{RenderSnapshot, render_async},
+    schema::{NoteSchema, ParamValueSchema, SlotSchema},
+    semantics::SEMANTICS_GUIDE,
 };
 
 /// Git revision this app was built from (with `-dirty` for uncommitted changes).
@@ -66,17 +56,10 @@ const RENDER_TAIL_S: f32 = 1.5;
 /// Render length when only the sequencer plays.
 const SEQUENCER_RENDER_S: f32 = 6.0;
 
-/// Cookbook served as the `synth://guide/sound-design` resource.
-const SOUND_DESIGN_GUIDE: &str = include_str!("sound_design_guide.md");
+const SEMANTICS_URI: &str = "synth://guide/semantics";
 const GUIDE_URI: &str = "synth://guide/sound-design";
 const PARAMETERS_URI: &str = "synth://parameters";
 const CURRENT_PATCH_URI: &str = "synth://patch/current";
-/// First thing `describe_synth` says, so the rules are read before values are set.
-const START_HERE: &str = "Read `semantics` before setting values: it gives the units and depth \
-    scales (LFO and matrix depths are in semitones, not percentages), LFO polarity, what each \
-    effect parameter does, the sequencer rules and the init patch. Call describe_synth without \
-    groups to get it. The same rules as text are in synth://guide/semantics; recipes are in \
-    synth://guide/sound-design.";
 
 /// Server instructions sent to clients at initialization. Some clients repeat
 /// them in every tool entry, so they stay short; the rules live in
@@ -108,7 +91,7 @@ pub struct NoctumTools {
 }
 
 /// Routes an operation to a buffer when the client names one.
-fn for_buffer(buffer: &Option<String>, op: McpOp) -> McpOp {
+fn for_buffer(buffer: Option<String>, op: McpOp) -> McpOp {
     match buffer.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
         Some(id) => McpOp::InBuffer {
             buffer: id.to_owned(),
@@ -135,8 +118,30 @@ impl NoctumTools {
         }
     }
 
+    /// What the instrument says to `op`, as the answer of a tool.
     async fn run(&self, op: McpOp) -> Result<CallToolResult, ErrorData> {
-        Ok(reply(call_json(&self.bridge, op).await))
+        Ok(reply(self.ask(op).await))
+    }
+
+    /// The instrument's answer to an operation other than a snapshot.
+    async fn ask(&self, op: McpOp) -> Result<Value, String> {
+        self.json(AppOp::Instrument(op)).await
+    }
+
+    pub(crate) async fn json(&self, op: AppOp) -> Result<Value, String> {
+        match self.bridge.call(op).await? {
+            McpReply::Json(value) => Ok(value),
+            McpReply::Snapshot(_) => Err("Unexpected snapshot reply".into()),
+        }
+    }
+
+    /// Fetches a sound and the engine settings for an offline render.
+    pub(crate) async fn snapshot(&self, source: PatchSource) -> Result<RenderSnapshot, String> {
+        let op = AppOp::Instrument(McpOp::Snapshot { source });
+        match self.bridge.call(op).await? {
+            McpReply::Snapshot(snapshot) => Ok(*snapshot),
+            McpReply::Json(_) => Err("Unexpected JSON reply".into()),
+        }
     }
 }
 
@@ -489,11 +494,12 @@ impl NoctumTools {
             None | Some("") | Some("current") => PatchSource::Current,
             Some(name) => PatchSource::Named(name.to_owned()),
         };
-        let snapshot = match snapshot(&self.bridge, source).await {
+        let snapshot = match self.snapshot(source).await {
             Ok(snapshot) => snapshot,
             Err(error) => return Ok(error_result(error)),
         };
         let name = snapshot.name.clone();
+        let file_name = snapshot.file_name();
         let rendered = match render_async(snapshot, request.clone()).await {
             Ok(rendered) => rendered,
             Err(error) => return Ok(error_result(error)),
@@ -507,7 +513,7 @@ impl NoctumTools {
                 .then(|| spectrogram_png(&rendered.mono(), rendered.sample_rate as f32))
                 .flatten();
             if save {
-                report["wav_file"] = match save_wav(&rendered, &captures, &patch_filename(&name)) {
+                report["wav_file"] = match save_wav(&rendered, &captures, &file_name) {
                     Ok(path) => json!(path.display().to_string()),
                     Err(error) => json!(format!("not saved: {error}")),
                 };
@@ -549,45 +555,7 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<DescribeArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let groups = match args.groups.as_deref().map(parse_groups).transpose() {
-            Ok(groups) => groups,
-            Err(error) => return Ok(error_result(error)),
-        };
-        let mut description = json!({
-            "start_here": START_HERE,
-            "parameters": catalogue(groups.as_deref()),
-        });
-        if groups.is_none() {
-            description["semantics"] = semantics();
-            description["modulation_sources"] = json!(
-                ModSource::ALL
-                    .iter()
-                    .map(|source| source.name())
-                    .collect::<Vec<_>>()
-            );
-            description["modulation_destinations"] = json!(
-                ModDestination::ALL
-                    .iter()
-                    .map(|destination| destination.name())
-                    .collect::<Vec<_>>()
-            );
-            description["dedicated_modulation_slots"] =
-                json!(["mod_wheel", "pressure", "breath", "velocity", "footswitch"]);
-            description["layer_modes"] = json!(["normal", "stack", "split"]);
-            description["filter_models"] = json!(
-                FilterType::ALL
-                    .iter()
-                    .filter(|model| model.is_implemented())
-                    .map(|model| model.name())
-                    .collect::<Vec<_>>()
-            );
-            description["notes"] = json!(
-                "Note names use C3 = middle C = MIDI 60. Envelope times are seconds, cutoff is Hz, \
-                 oscillator frequency is a note index (24 = no transposition with key tracking on). \
-                 Modulation depths are in semitones: see semantics."
-            );
-        }
-        Ok(json_result(&description))
+        Ok(reply(describe(args.groups.as_deref())))
     }
 
     #[tool(
@@ -597,16 +565,11 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<GetPatchArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let layer = match args.layer.as_deref().map(parse_layer).transpose() {
-            Ok(layer) => layer,
-            Err(error) => return Ok(error_result(error)),
+        let op = McpOp::GetPatch {
+            layer: args.layer,
+            groups: args.groups,
         };
-        let groups = match args.groups.as_deref().map(parse_groups).transpose() {
-            Ok(groups) => groups,
-            Err(error) => return Ok(error_result(error)),
-        };
-        self.run(for_buffer(&args.buffer, McpOp::GetPatch { layer, groups }))
-            .await
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -616,33 +579,11 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<SetParamsArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let layer = match layer_or_edit(args.layer.as_deref()) {
-            Ok(layer) => layer,
-            Err(error) => return Ok(error_result(error)),
+        let op = McpOp::SetParams {
+            layer: args.layer,
+            params: args.params,
         };
-        let parsed = match parse_params(&args.params) {
-            Ok(parsed) => parsed,
-            Err(error) => return Ok(error_result(error)),
-        };
-        let clamped: Vec<&str> = parsed
-            .iter()
-            .filter(|value| value.clamped)
-            .map(|value| value.id.spec().key)
-            .collect();
-        let values = parsed.iter().map(|value| (value.id, value.value)).collect();
-        let mut result = match call_json(
-            &self.bridge,
-            for_buffer(&args.buffer, McpOp::SetParams { layer, values }),
-        )
-        .await
-        {
-            Ok(value) => value,
-            Err(error) => return Ok(error_result(error)),
-        };
-        if !clamped.is_empty() {
-            result["clamped"] = json!(clamped);
-        }
-        Ok(json_result(&result))
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -652,13 +593,14 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<LayerSetupArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        match layer_setup(&args) {
-            Ok(setup) => {
-                self.run(for_buffer(&args.buffer, McpOp::SetLayerSetup(setup)))
-                    .await
-            }
-            Err(error) => Ok(error_result(error)),
-        }
+        let op = McpOp::SetLayerSetup(LayerSetupInput {
+            mode: args.mode,
+            split_point: args.split_point,
+            edit_layer: args.edit_layer,
+            filter_model: args.filter_model,
+            master_volume: args.master_volume,
+        });
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -668,13 +610,8 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<InitArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        match args.layer.as_deref().map(parse_layer).transpose() {
-            Ok(layer) => {
-                self.run(for_buffer(&args.buffer, McpOp::InitPatch { layer }))
-                    .await
-            }
-            Err(error) => Ok(error_result(error)),
-        }
+        let op = McpOp::InitPatch { layer: args.layer };
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -743,7 +680,7 @@ impl NoctumTools {
         Parameters(args): Parameters<SavePatchArgs>,
     ) -> Result<CallToolResult, ErrorData> {
         self.run(for_buffer(
-            &args.buffer,
+            args.buffer,
             McpOp::SavePatch {
                 name: args.name,
                 overwrite: args.overwrite,
@@ -793,31 +730,8 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<LayerArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let layer = match layer_or_edit(args.layer.as_deref()) {
-            Ok(layer) => layer,
-            Err(error) => return Ok(error_result(error)),
-        };
-        let patch = match call_json(
-            &self.bridge,
-            for_buffer(
-                &args.buffer,
-                McpOp::GetPatch {
-                    layer: Some(layer),
-                    groups: None,
-                },
-            ),
-        )
-        .await
-        {
-            Ok(patch) => patch,
-            Err(error) => return Ok(error_result(error)),
-        };
-        let routes = patch["layers"]
-            .as_object()
-            .and_then(|layers| layers.values().next())
-            .map(|layer| layer["modulation"].clone())
-            .unwrap_or_else(|| json!([]));
-        Ok(json_result(&json!({ "routes": routes })))
+        let op = McpOp::GetModulation { layer: args.layer };
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -827,22 +741,14 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<SetModulationArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let op = (|| {
-            Ok::<_, String>(McpOp::SetModulation {
-                layer: layer_or_edit(args.layer.as_deref())?,
-                route: parse_route(&args.slot)?,
-                source: match args.source.as_deref() {
-                    Some(source) => parse_mod_source(source)?,
-                    None => ModSource::Off,
-                },
-                destination: parse_mod_destination(&args.destination)?,
-                amount: args.amount,
-            })
-        })();
-        match op {
-            Ok(op) => self.run(for_buffer(&args.buffer, op)).await,
-            Err(error) => Ok(error_result(error)),
-        }
+        let op = McpOp::SetModulation {
+            layer: args.layer,
+            slot: args.slot,
+            source: args.source,
+            destination: args.destination,
+            amount: args.amount,
+        };
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(description = "Turns off one modulation slot.")]
@@ -850,19 +756,11 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<ClearModulationArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let op = (|| {
-            Ok::<_, String>(McpOp::SetModulation {
-                layer: layer_or_edit(args.layer.as_deref())?,
-                route: parse_route(&args.slot)?,
-                source: ModSource::Off,
-                destination: ModDestination::Off,
-                amount: 0.0,
-            })
-        })();
-        match op {
-            Ok(op) => self.run(for_buffer(&args.buffer, op)).await,
-            Err(error) => Ok(error_result(error)),
-        }
+        let op = McpOp::ClearModulation {
+            layer: args.layer,
+            slot: args.slot,
+        };
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -872,28 +770,19 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<ArpeggiatorArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let layer = match layer_or_edit(args.layer.as_deref()) {
-            Ok(layer) => layer,
-            Err(error) => return Ok(error_result(error)),
+        let op = McpOp::SetArpeggiator {
+            layer: args.layer,
+            arpeggiator: ArpeggiatorInput {
+                enabled: args.enabled,
+                mode: args.mode,
+                octaves: args.octaves,
+                repeats: args.repeats,
+                hold: args.hold,
+                bpm: args.bpm,
+                clock_divide: args.clock_divide,
+            },
         };
-        let mut params = Map::new();
-        if let Some(enabled) = args.enabled {
-            params.insert("arp_enabled".into(), json!(enabled));
-        }
-        if let Some(mode) = args.mode {
-            params.insert("arp_mode".into(), json!(mode));
-        }
-        if let Some(octaves) = args.octaves {
-            params.insert("arp_range".into(), json!(f32::from(octaves) - 1.0));
-        }
-        if let Some(repeats) = args.repeats {
-            params.insert("arp_repeats".into(), json!(f32::from(repeats) - 1.0));
-        }
-        if let Some(hold) = args.hold {
-            params.insert("arp_hold".into(), json!(hold));
-        }
-        insert_tempo(&mut params, args.bpm, args.clock_divide);
-        self.set_layer_params(layer, &args.buffer, &params).await
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -903,39 +792,13 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<SetSequenceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let layer = match layer_or_edit(args.layer.as_deref()) {
-            Ok(layer) => layer,
-            Err(error) => return Ok(error_result(error)),
+        let op = McpOp::SetSequence {
+            layer: args.layer,
+            steps: args.steps,
+            bpm: args.bpm,
+            clock_divide: args.clock_divide,
         };
-        let poly = match build_poly(&args.steps) {
-            Ok(poly) => poly,
-            Err(error) => return Ok(error_result(error)),
-        };
-        let mut params = Map::new();
-        insert_tempo(&mut params, args.bpm, args.clock_divide);
-        if !params.is_empty() {
-            let parsed = match parse_params(&params) {
-                Ok(parsed) => parsed,
-                Err(error) => return Ok(error_result(error)),
-            };
-            let values = parsed.iter().map(|value| (value.id, value.value)).collect();
-            if let Err(error) = call_json(
-                &self.bridge,
-                for_buffer(&args.buffer, McpOp::SetParams { layer, values }),
-            )
-            .await
-            {
-                return Ok(error_result(error));
-            }
-        }
-        self.run(for_buffer(
-            &args.buffer,
-            McpOp::EditSequence {
-                layer,
-                edit: SequenceEdit::Poly(Box::new(poly)),
-            },
-        ))
-        .await
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -945,25 +808,12 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<SetGatedSequenceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let edit = (|| {
-            Ok::<_, String>((
-                layer_or_edit(args.layer.as_deref())?,
-                SequenceEdit::Gated {
-                    mode: args.mode.as_deref().map(parse_gated_mode).transpose()?,
-                    tracks: build_gated_tracks(&args.tracks)?,
-                },
-            ))
-        })();
-        match edit {
-            Ok((layer, edit)) => {
-                self.run(for_buffer(
-                    &args.buffer,
-                    McpOp::EditSequence { layer, edit },
-                ))
-                .await
-            }
-            Err(error) => Ok(error_result(error)),
-        }
+        let op = McpOp::SetGatedSequence {
+            layer: args.layer,
+            mode: args.mode,
+            tracks: args.tracks,
+        };
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -973,13 +823,8 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<LayerArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        match layer_or_edit(args.layer.as_deref()) {
-            Ok(layer) => {
-                self.run(for_buffer(&args.buffer, McpOp::GetSequence { layer }))
-                    .await
-            }
-            Err(error) => Ok(error_result(error)),
-        }
+        let op = McpOp::GetSequence { layer: args.layer };
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(description = "Empties the polyphonic or the gated sequence of a layer.")]
@@ -987,24 +832,11 @@ impl NoctumTools {
         &self,
         Parameters(args): Parameters<ClearSequenceArgs>,
     ) -> Result<CallToolResult, ErrorData> {
-        let layer = match layer_or_edit(args.layer.as_deref()) {
-            Ok(layer) => layer,
-            Err(error) => return Ok(error_result(error)),
+        let op = McpOp::ClearSequence {
+            layer: args.layer,
+            sequencer: args.sequencer,
         };
-        let edit = match args.sequencer.trim().to_ascii_lowercase().as_str() {
-            "polyphonic" | "poly" => SequenceEdit::ClearPoly,
-            "gated" => SequenceEdit::ClearGated,
-            other => {
-                return Ok(error_result(format!(
-                    "sequencer must be \"polyphonic\" or \"gated\", got {other:?}"
-                )));
-            }
-        };
-        self.run(for_buffer(
-            &args.buffer,
-            McpOp::EditSequence { layer, edit },
-        ))
-        .await
+        self.run(for_buffer(args.buffer, op)).await
     }
 
     #[tool(
@@ -1023,10 +855,11 @@ impl NoctumTools {
                 )));
             }
         };
-        match args.layer.as_deref().map(parse_layer).transpose() {
-            Ok(layer) => self.run(McpOp::Transport { layer, command }).await,
-            Err(error) => Ok(error_result(error)),
-        }
+        self.run(McpOp::Transport {
+            layer: args.layer,
+            command,
+        })
+        .await
     }
 
     #[tool(
@@ -1045,13 +878,13 @@ impl NoctumTools {
         let velocity = f32::from(args.velocity.unwrap_or(100).clamp(1, 127)) / 127.0;
         let duration = args.duration_ms.unwrap_or(DEFAULT_NOTE_MS).min(MAX_NOTE_MS);
         for &note in &notes {
-            if let Err(error) = call_json(&self.bridge, McpOp::NoteOn { note, velocity }).await {
+            if let Err(error) = self.ask(McpOp::NoteOn { note, velocity }).await {
                 return Ok(error_result(error));
             }
         }
         tokio::time::sleep(Duration::from_millis(duration)).await;
         for &note in &notes {
-            if let Err(error) = call_json(&self.bridge, McpOp::NoteOff { note }).await {
+            if let Err(error) = self.ask(McpOp::NoteOff { note }).await {
                 return Ok(error_result(error));
             }
         }
@@ -1103,14 +936,12 @@ impl NoctumTools {
         description = "Which build of the app answers: revision, interface version, the tools it has and the program being edited. Call it first after a reconnect or restart; a tool the client lists but this does not (for example load_reference) belongs to another build, so refresh the client's tool list."
     )]
     async fn get_status(&self) -> Result<CallToolResult, ErrorData> {
-        let program = match call_json(
-            &self.bridge,
-            McpOp::GetPatch {
+        let program = match self
+            .ask(McpOp::GetPatch {
                 layer: None,
                 groups: Some(Vec::new()),
-            },
-        )
-        .await
+            })
+            .await
         {
             Ok(patch) => json!({
                 "name": patch["name"],
@@ -1140,27 +971,6 @@ impl NoctumTools {
     #[tool(description = "Silences every playing note on the live synth.")]
     async fn all_notes_off(&self) -> Result<CallToolResult, ErrorData> {
         self.run(McpOp::AllNotesOff).await
-    }
-}
-
-impl NoctumTools {
-    async fn set_layer_params(
-        &self,
-        layer: LayerChoice,
-        buffer: &Option<String>,
-        params: &Map<String, Value>,
-    ) -> Result<CallToolResult, ErrorData> {
-        if params.is_empty() {
-            return Ok(error_result("Nothing to change"));
-        }
-        match parse_params(params) {
-            Ok(parsed) => {
-                let values = parsed.iter().map(|value| (value.id, value.value)).collect();
-                self.run(for_buffer(buffer, McpOp::SetParams { layer, values }))
-                    .await
-            }
-            Err(error) => Ok(error_result(error)),
-        }
     }
 }
 
@@ -1212,15 +1022,13 @@ impl ServerHandler for NoctumTools {
             GUIDE_URI => (SOUND_DESIGN_GUIDE.to_owned(), "text/markdown"),
             PARAMETERS_URI => (pretty(&catalogue(None)), "application/json"),
             CURRENT_PATCH_URI => {
-                let patch = call_json(
-                    &self.bridge,
-                    McpOp::GetPatch {
+                let patch = self
+                    .ask(McpOp::GetPatch {
                         layer: None,
                         groups: None,
-                    },
-                )
-                .await
-                .map_err(|error| ErrorData::internal_error(error, None))?;
+                    })
+                    .await
+                    .map_err(|error| ErrorData::internal_error(error, None))?;
                 (pretty(&patch), "application/json")
             }
             other => {
@@ -1438,65 +1246,6 @@ fn render_request(args: &RenderPreviewArgs, max_seconds: f32) -> Result<RenderRe
     })
 }
 
-fn insert_tempo(params: &mut Map<String, Value>, bpm: Option<f32>, clock_divide: Option<String>) {
-    if let Some(bpm) = bpm {
-        params.insert("bpm".into(), json!(bpm));
-    }
-    if let Some(division) = clock_divide {
-        params.insert("clock_divide".into(), json!(division));
-    }
-}
-
-fn layer_setup(args: &LayerSetupArgs) -> Result<LayerSetup, String> {
-    Ok(LayerSetup {
-        mode: args
-            .mode
-            .as_deref()
-            .map(|mode| match mode.trim().to_ascii_lowercase().as_str() {
-                "normal" | "single" => Ok(LayerMode::Normal),
-                "stack" => Ok(LayerMode::Stack),
-                "split" => Ok(LayerMode::Split),
-                other => Err(format!(
-                    "mode must be \"normal\", \"stack\" or \"split\", got {other:?}"
-                )),
-            })
-            .transpose()?,
-        split_point: args.split_point.as_ref().map(parse_note).transpose()?,
-        edit_layer: args
-            .edit_layer
-            .as_deref()
-            .map(|layer| match parse_layer(layer)? {
-                LayerChoice::B => Ok::<_, String>(LayerId::B),
-                LayerChoice::A | LayerChoice::Edit => Ok(LayerId::A),
-            })
-            .transpose()?,
-        filter_type: args
-            .filter_model
-            .as_deref()
-            .map(|name| {
-                FilterType::ALL
-                    .into_iter()
-                    .find(|model| model.name().eq_ignore_ascii_case(name.trim()))
-                    .ok_or_else(|| format!("Unknown filter model {name:?}; see describe_synth"))
-            })
-            .transpose()?,
-        master_volume: args.master_volume,
-    })
-}
-
-fn layer_or_edit(layer: Option<&str>) -> Result<LayerChoice, String> {
-    layer.map_or(Ok(LayerChoice::Edit), parse_layer)
-}
-
-fn parse_layer(text: &str) -> Result<LayerChoice, String> {
-    match text.trim().to_ascii_lowercase().as_str() {
-        "a" => Ok(LayerChoice::A),
-        "b" => Ok(LayerChoice::B),
-        "" | "edit" | "current" => Ok(LayerChoice::Edit),
-        _ => Err(format!("layer must be \"A\" or \"B\", got {text:?}")),
-    }
-}
-
 fn reply(result: Result<Value, String>) -> CallToolResult {
     match result {
         Ok(value) => json_result(&value),
@@ -1521,34 +1270,7 @@ pub(crate) fn error_result(message: impl Into<String>) -> CallToolResult {
 mod tests {
     use serde_json::json;
 
-    use crate::mcp::{
-        bridge::LayerChoice,
-        server::{
-            INSTRUCTIONS, LayerSetupArgs, RenderNoteArgs, RenderPreviewArgs, SOUND_DESIGN_GUIDE,
-            layer_setup, parse_layer, render_request,
-        },
-    };
-
-    #[test]
-    fn the_guide_states_the_rules_agents_got_wrong() {
-        for phrase in [
-            "0.08 is about 10 semitones",
-            "Reverse Saw starts at 1 and falls",
-            "the feedback is soft-clipped",
-            "left and right are summed to mono",
-            "Sequencer notes do not glide",
-            "`hard_sync` restarts oscillator 1 every time oscillator 2",
-            "C3 = middle C = MIDI 60",
-            "`effect_clock_sync` only affects the three delays",
-            "\"Noise\" and \"Audio Out\" always produce zero",
-            "`master_volume` comes after the limiter",
-        ] {
-            assert!(
-                SOUND_DESIGN_GUIDE.contains(phrase),
-                "guide lacks {phrase:?}"
-            );
-        }
-    }
+    use crate::mcp::server::{INSTRUCTIONS, RenderNoteArgs, RenderPreviewArgs, render_request};
 
     #[test]
     fn the_instructions_are_short_and_point_at_semantics() {
@@ -1595,31 +1317,5 @@ mod tests {
             ..RenderPreviewArgs::default()
         };
         assert!(render_request(&sequenced, 20.0).unwrap().notes.is_empty());
-    }
-
-    #[test]
-    fn layers_parse_case_insensitively() {
-        assert_eq!(parse_layer("a").unwrap(), LayerChoice::A);
-        assert_eq!(parse_layer("B").unwrap(), LayerChoice::B);
-        assert_eq!(parse_layer("edit").unwrap(), LayerChoice::Edit);
-        assert!(parse_layer("C").is_err());
-    }
-
-    #[test]
-    fn layer_setup_parses_notes_and_modes() {
-        let setup = layer_setup(&LayerSetupArgs {
-            mode: Some("Split".into()),
-            split_point: Some(json!("C3")),
-            ..LayerSetupArgs::default()
-        })
-        .unwrap();
-        assert_eq!(setup.split_point, Some(60));
-        assert!(
-            layer_setup(&LayerSetupArgs {
-                mode: Some("triple".into()),
-                ..LayerSetupArgs::default()
-            })
-            .is_err()
-        );
     }
 }

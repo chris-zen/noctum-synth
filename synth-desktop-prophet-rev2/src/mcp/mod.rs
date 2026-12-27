@@ -1,16 +1,18 @@
-//! Embedded MCP server for AI-assisted sound design.
+//! The MCP tools of the Rev2, for AI-assisted sound design.
 //!
-//! The server runs on its own tokio thread and speaks MCP Streamable HTTP. Tool
-//! calls that read or edit the live patch are queued to the UI thread
-//! ([`bridge`]), where [`dispatch`] applies them through the same code paths the
-//! knobs use. Offline renders run on their own thread and never touch the live
-//! audio engine.
+//! The server runs on threads of its own ([`server`]). What reads or edits the live
+//! patch, its library or a buffer is queued to the UI thread, where [`answer`]
+//! checks what the client wrote, and [`dispatch`] applies it through the same code
+//! paths the knobs use. Offline renders run on their own thread and never touch the
+//! live audio engine.
 
-pub mod bridge;
+pub mod answer;
 pub mod buffers;
+pub mod describe;
 pub mod dispatch;
 pub mod hints;
 pub mod matching;
+pub mod op;
 pub mod params;
 pub mod render;
 pub mod schema;
@@ -23,19 +25,30 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 
 use synth_desktop_core::{
-    mcp::{McpSettings, manager},
+    mcp::{McpSettings, manager, op::McpOp},
     settings::McpState,
 };
 
 use crate::mcp::{
-    bridge::{McpOp, McpReply},
+    answer::Reply,
     matching::{Matching, SharedStore},
+    render::RenderSnapshot,
     server::NoctumTools,
 };
 
+/// What the tools ask of the UI thread.
+pub enum AppOp {
+    Instrument(McpOp),
+    /// Replaces the live patch with one that was compared.
+    ApplyAttempt(Box<RenderSnapshot>),
+}
+
+/// The server's end of the queue to the UI thread.
+pub type McpBridge = manager::McpBridge<AppOp, Reply>;
+
 /// The server with its tools, and what they keep between calls.
 pub struct McpServer {
-    manager: manager::McpServerManager<McpOp, McpReply>,
+    manager: manager::McpServerManager<AppOp, Reply>,
     /// Outlives the server, so that applying settings keeps loaded references.
     references: SharedStore,
     /// The instrument's files, where references are read and captures written.
@@ -69,7 +82,7 @@ impl McpServer {
     }
 
     /// Every queued tool request, in arrival order.
-    pub fn take_requests(&self) -> Vec<manager::McpRequest<McpOp, McpReply>> {
+    pub fn take_requests(&self) -> Vec<manager::McpRequest<AppOp, Reply>> {
         self.manager.take_requests()
     }
 }

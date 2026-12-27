@@ -1,41 +1,15 @@
-//! What the tools ask of the UI thread.
+//! The operations of the MCP tools in the types of the Rev2.
 //!
-//! The UI thread owns the authoritative [`Program`], so every read or edit of the
-//! live synth travels as an [`McpOp`], and is answered when `Rev2::tick` handles
-//! it.
+//! [`crate::mcp::answer`] makes them of what a client wrote, and
+//! [`crate::mcp::dispatch`] runs them.
 
-use serde_json::Value;
-
-use synth_core::{
-    MeasuredBankId,
-    dsp::{BandlimitingMethod, FilterOversampling, FilterType},
-};
-use synth_desktop_core::mcp::manager;
+use synth_core::dsp::FilterType;
+use synth_desktop_core::mcp::op::{BufferFrom, PatchSource, TransportCommand};
 use synth_prophet::rev2::{
-    LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Program, ReverbAlgorithm,
-    SourceEngineKind,
+    LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId, Program,
 };
 
-use crate::{mcp::sequence::SequenceEdit, render_threads::RenderThreads};
-
-/// The server's end of the queue to the UI thread.
-pub type McpBridge = manager::McpBridge<McpOp, McpReply>;
-
-/// Asks for an operation that answers with JSON.
-pub async fn call_json(bridge: &McpBridge, op: McpOp) -> Result<Value, String> {
-    match bridge.call(op).await? {
-        McpReply::Json(value) => Ok(value),
-        McpReply::Snapshot(_) => Err("Unexpected snapshot reply".into()),
-    }
-}
-
-/// Fetches the live patch and engine settings for an offline render.
-pub async fn snapshot(bridge: &McpBridge, source: PatchSource) -> Result<RenderSnapshot, String> {
-    match bridge.call(McpOp::Snapshot { source }).await? {
-        McpReply::Snapshot(snapshot) => Ok(*snapshot),
-        McpReply::Json(_) => Err("Unexpected JSON reply".into()),
-    }
-}
+use crate::mcp::sequence::SequenceEdit;
 
 /// Layer addressed by a tool call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -57,16 +31,10 @@ impl LayerChoice {
     }
 }
 
-/// Where a render or load takes its patch from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PatchSource {
-    Current,
-    Named(String),
-}
-
-/// Operations that touch app state and therefore run on the UI thread.
+/// What the live program, its library or a buffer can be asked for, with names
+/// already checked.
 #[derive(Debug, Clone)]
-pub enum McpOp {
+pub enum Rev2Op {
     GetPatch {
         layer: Option<LayerChoice>,
         groups: Option<Vec<&'static str>>,
@@ -159,19 +127,11 @@ pub enum McpOp {
     /// Runs an editing operation on a buffer instead of the live program.
     InBuffer {
         buffer: String,
-        op: Box<McpOp>,
+        op: Box<Rev2Op>,
     },
 }
 
-/// What a buffer starts from.
-#[derive(Debug, Clone)]
-pub enum BufferFrom {
-    Current,
-    Init,
-    Named(String),
-}
-
-impl McpOp {
+impl Rev2Op {
     /// The tool this operation answers, as clients name it.
     pub fn tool(&self) -> &'static str {
         match self {
@@ -199,9 +159,7 @@ impl McpOp {
             Self::InBuffer { op, .. } => op.tool(),
         }
     }
-}
 
-impl McpOp {
     /// What the history should call the change, when the client says.
     pub fn label(&self) -> Option<&str> {
         match self {
@@ -211,7 +169,7 @@ impl McpOp {
     }
 }
 
-/// Layer topology and engine-wide choices.
+/// Layer topology and engine-wide choices to change.
 #[derive(Debug, Clone, Default)]
 pub struct LayerSetup {
     pub mode: Option<LayerMode>,
@@ -219,32 +177,4 @@ pub struct LayerSetup {
     pub edit_layer: Option<LayerId>,
     pub filter_type: Option<FilterType>,
     pub master_volume: Option<f32>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TransportCommand {
-    Start,
-    Stop,
-}
-
-/// Answer to an [`McpOp`].
-pub enum McpReply {
-    Json(Value),
-    Snapshot(Box<RenderSnapshot>),
-}
-
-/// Everything an offline render needs to sound like the live app.
-#[derive(Debug, Clone)]
-pub struct RenderSnapshot {
-    pub patch: Program,
-    pub name: String,
-    pub edit_layer: LayerId,
-    pub filter_type: FilterType,
-    pub filter_oversampling: FilterOversampling,
-    pub reverb_algorithm: ReverbAlgorithm,
-    pub source_engine: SourceEngineKind,
-    pub blep_method: BandlimitingMethod,
-    pub measured_bank: MeasuredBankId,
-    pub sample_rate: u32,
-    pub render_threads: RenderThreads,
 }

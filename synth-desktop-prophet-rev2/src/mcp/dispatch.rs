@@ -22,18 +22,20 @@ use synth_desktop_core::{
         ItemKind, LibraryPath, ResolveError, Snapshot,
         ui::{Change, Item},
     },
-    mcp::notes::note_name,
+    mcp::{
+        notes::note_name,
+        op::{BufferFrom, McpReply, PatchSource, TransportCommand},
+    },
 };
 
 use crate::{
     engine::SynthEngineControl,
     mcp::{
-        bridge::{
-            BufferFrom, LayerChoice, LayerSetup, McpOp, McpReply, PatchSource, RenderSnapshot,
-            TransportCommand,
-        },
+        answer::Reply,
         buffers::{Buffer, Buffers},
+        op::{LayerChoice, LayerSetup, Rev2Op},
         params::{display_value, layer_params, modulation_routes, route_name},
+        render::RenderSnapshot,
         sequence::{SequenceEdit, sequence_json},
     },
     patch_store::PatchManager,
@@ -84,60 +86,60 @@ impl McpContext<'_> {
 }
 
 /// Runs `op` against the live app state.
-pub fn handle(ctx: &mut McpContext<'_>, op: McpOp) -> Result<McpReply, String> {
+pub fn handle(ctx: &mut McpContext<'_>, op: Rev2Op) -> Result<Reply, String> {
     let json = match op {
-        McpOp::GetPatch { layer, groups } => get_patch(ctx, layer, groups.as_deref()),
-        McpOp::SetParams { layer, values } => set_params(ctx, layer, &values),
-        McpOp::SetLayerSetup(setup) => set_layer_setup(ctx, &setup)?,
-        McpOp::InitPatch { layer } => init_patch(ctx, layer),
-        McpOp::ListPatches {
+        Rev2Op::GetPatch { layer, groups } => get_patch(ctx, layer, groups.as_deref()),
+        Rev2Op::SetParams { layer, values } => set_params(ctx, layer, &values),
+        Rev2Op::SetLayerSetup(setup) => set_layer_setup(ctx, &setup)?,
+        Rev2Op::InitPatch { layer } => init_patch(ctx, layer),
+        Rev2Op::ListPatches {
             filter,
             folder,
             recursive,
         } => list_patches(ctx, filter.as_deref(), folder.as_deref(), recursive)?,
-        McpOp::LoadPatch { name } => load_patch(ctx, &name)?,
-        McpOp::ApplyPatch {
+        Rev2Op::LoadPatch { name } => load_patch(ctx, &name)?,
+        Rev2Op::ApplyPatch {
             patch,
             edit_layer,
             filter_type,
         } => apply_patch(ctx, *patch, edit_layer, filter_type),
-        McpOp::NewPatch {
+        Rev2Op::NewPatch {
             name,
             from_current,
             tone_only,
         } => new_patch(ctx, &name, from_current, tone_only)?,
-        McpOp::SavePatch { name, overwrite } => save_patch(ctx, name.as_deref(), overwrite)?,
-        McpOp::CreateFolder { path } => create_folder(ctx, &path)?,
-        McpOp::MovePatch { from, to } => move_patch(ctx, &from, &to)?,
-        McpOp::DeletePatch { name } => delete_patch(ctx, &name)?,
-        McpOp::SetModulation {
+        Rev2Op::SavePatch { name, overwrite } => save_patch(ctx, name.as_deref(), overwrite)?,
+        Rev2Op::CreateFolder { path } => create_folder(ctx, &path)?,
+        Rev2Op::MovePatch { from, to } => move_patch(ctx, &from, &to)?,
+        Rev2Op::DeletePatch { name } => delete_patch(ctx, &name)?,
+        Rev2Op::SetModulation {
             layer,
             route,
             source,
             destination,
             amount,
         } => set_modulation(ctx, layer, route, source, destination, amount),
-        McpOp::GetSequence { layer } => get_sequence(ctx, layer),
-        McpOp::EditSequence { layer, edit } => edit_sequence(ctx, layer, &edit)?,
-        McpOp::Transport { layer, command } => transport(ctx, layer, command),
-        McpOp::NoteOn { note, velocity } => {
+        Rev2Op::GetSequence { layer } => get_sequence(ctx, layer),
+        Rev2Op::EditSequence { layer, edit } => edit_sequence(ctx, layer, &edit)?,
+        Rev2Op::Transport { layer, command } => transport(ctx, layer, command),
+        Rev2Op::NoteOn { note, velocity } => {
             ctx.engine.note_on(note, velocity);
             json!({ "note_on": note, "name": note_name(note) })
         }
-        McpOp::NoteOff { note } => {
+        Rev2Op::NoteOff { note } => {
             ctx.engine.note_off(note);
             json!({ "note_off": note })
         }
-        McpOp::AllNotesOff => {
+        Rev2Op::AllNotesOff => {
             ctx.engine.all_notes_off();
             json!({ "all_notes_off": true })
         }
-        McpOp::Snapshot { source } => {
+        Rev2Op::Snapshot { source } => {
             return snapshot(ctx, source).map(|snapshot| McpReply::Snapshot(Box::new(snapshot)));
         }
-        McpOp::NewBuffer { from, tone_only } => new_buffer(ctx, from, tone_only)?,
-        McpOp::ApplyBuffer { buffer, .. } => apply_buffer(ctx, &buffer)?,
-        McpOp::InBuffer { buffer, op } => in_buffer(ctx, &buffer, *op)?,
+        Rev2Op::NewBuffer { from, tone_only } => new_buffer(ctx, from, tone_only)?,
+        Rev2Op::ApplyBuffer { buffer, .. } => apply_buffer(ctx, &buffer)?,
+        Rev2Op::InBuffer { buffer, op } => in_buffer(ctx, &buffer, *op)?,
     };
     Ok(McpReply::Json(json))
 }
@@ -775,7 +777,7 @@ fn apply_buffer(ctx: &mut McpContext<'_>, id: &str) -> Result<Value, String> {
 }
 
 /// Runs an editing operation on a buffer.
-fn in_buffer(ctx: &mut McpContext<'_>, id: &str, op: McpOp) -> Result<Value, String> {
+fn in_buffer(ctx: &mut McpContext<'_>, id: &str, op: Rev2Op) -> Result<Value, String> {
     let mut buffer = ctx.buffers.take(id)?;
     let result = run_on_buffer(ctx, id, &mut buffer, op);
     ctx.buffers.put(id, buffer);
@@ -786,20 +788,20 @@ fn run_on_buffer(
     ctx: &mut McpContext<'_>,
     id: &str,
     buffer: &mut Buffer,
-    op: McpOp,
+    op: Rev2Op,
 ) -> Result<Value, String> {
-    if let McpOp::SavePatch { name, overwrite } = op {
+    if let Rev2Op::SavePatch { name, overwrite } = op {
         return save_buffer(ctx, id, buffer, name.as_deref(), overwrite);
     }
     if !matches!(
         op,
-        McpOp::GetPatch { .. }
-            | McpOp::SetParams { .. }
-            | McpOp::SetLayerSetup(_)
-            | McpOp::InitPatch { .. }
-            | McpOp::SetModulation { .. }
-            | McpOp::GetSequence { .. }
-            | McpOp::EditSequence { .. }
+        Rev2Op::GetPatch { .. }
+            | Rev2Op::SetParams { .. }
+            | Rev2Op::SetLayerSetup(_)
+            | Rev2Op::InitPatch { .. }
+            | Rev2Op::SetModulation { .. }
+            | Rev2Op::GetSequence { .. }
+            | Rev2Op::EditSequence { .. }
     ) {
         return Err("That tool works on the live synth only".to_owned());
     }
@@ -983,7 +985,10 @@ mod tests {
     use serde_json::json;
 
     use synth_core::dsp::{FilterOversampling, FilterType};
-    use synth_desktop_core::library::{LibraryPath, ui::Change};
+    use synth_desktop_core::{
+        library::{LibraryPath, ui::Change},
+        mcp::op::{BufferFrom, McpReply, NoteInput, PatchSource, PolyStepInput},
+    };
     use synth_prophet::rev2::{
         ArpParam, FilterParam, LayerId, LayerMode, ModDestination, ModRoute, ModSource, ParamId,
         Program,
@@ -992,10 +997,11 @@ mod tests {
     use crate::{
         engine::{AudioCommand, SynthEngineAudio, create_synth_engine_bridge},
         mcp::{
-            bridge::{BufferFrom, LayerChoice, LayerSetup, McpOp, McpReply, PatchSource},
+            answer::Reply,
             buffers::Buffers,
             dispatch::{McpContext, display_name, handle},
-            sequence::{NoteInput, PolyStepInput, SequenceEdit, build_poly},
+            op::{LayerChoice, LayerSetup, Rev2Op},
+            sequence::{SequenceEdit, build_poly},
         },
         patch_store::{PatchManager, factory_patch_path, open_at},
         render_threads::RenderThreads,
@@ -1005,7 +1011,7 @@ mod tests {
     #[test]
     fn set_params_updates_patch_and_engine_and_reports_values() {
         let mut fixture = Fixture::new();
-        let reply = fixture.run(McpOp::SetParams {
+        let reply = fixture.run(Rev2Op::SetParams {
             layer: LayerChoice::Edit,
             values: vec![
                 (ParamId::Filter(FilterParam::Cutoff), 800.0),
@@ -1022,7 +1028,7 @@ mod tests {
     #[test]
     fn layer_b_edits_leave_layer_a_alone() {
         let mut fixture = Fixture::new();
-        fixture.run(McpOp::SetParams {
+        fixture.run(Rev2Op::SetParams {
             layer: LayerChoice::B,
             values: vec![(ParamId::Filter(FilterParam::Cutoff), 300.0)],
         });
@@ -1033,7 +1039,7 @@ mod tests {
     #[test]
     fn layer_setup_changes_mode_split_and_edit_layer() {
         let mut fixture = Fixture::new();
-        let reply = fixture.run(McpOp::SetLayerSetup(LayerSetup {
+        let reply = fixture.run(Rev2Op::SetLayerSetup(LayerSetup {
             mode: Some(LayerMode::Split),
             split_point: Some(55),
             edit_layer: Some(LayerId::B),
@@ -1043,7 +1049,7 @@ mod tests {
         assert_eq!(fixture.patch.split_point, 55);
         assert_eq!(fixture.edit_layer, LayerId::B);
         assert_eq!(reply["split_point"]["name"], "G2");
-        let full = fixture.run(McpOp::GetPatch {
+        let full = fixture.run(Rev2Op::GetPatch {
             layer: None,
             groups: None,
         });
@@ -1053,7 +1059,7 @@ mod tests {
     #[test]
     fn modulation_routes_enable_only_with_source_and_destination() {
         let mut fixture = Fixture::new();
-        let reply = fixture.run(McpOp::SetModulation {
+        let reply = fixture.run(Rev2Op::SetModulation {
             layer: LayerChoice::Edit,
             route: ModRoute::Free(0),
             source: ModSource::Lfo1,
@@ -1065,7 +1071,7 @@ mod tests {
         assert!(slot.enabled);
         assert_eq!(slot.amount, 1.0, "amounts clamp to -1..1");
 
-        let cleared = fixture.run(McpOp::SetModulation {
+        let cleared = fixture.run(Rev2Op::SetModulation {
             layer: LayerChoice::Edit,
             route: ModRoute::Free(0),
             source: ModSource::Off,
@@ -1083,7 +1089,7 @@ mod tests {
             ..PolyStepInput::default()
         }])
         .unwrap();
-        let reply = fixture.run(McpOp::EditSequence {
+        let reply = fixture.run(Rev2Op::EditSequence {
             layer: LayerChoice::Edit,
             edit: SequenceEdit::Poly(Box::new(poly)),
         });
@@ -1091,7 +1097,7 @@ mod tests {
         assert_eq!(reply["polyphonic"]["length"], 1);
         assert!(fixture.drain_commands() >= 1);
 
-        fixture.run(McpOp::EditSequence {
+        fixture.run(Rev2Op::EditSequence {
             layer: LayerChoice::Edit,
             edit: SequenceEdit::ClearPoly,
         });
@@ -1109,11 +1115,11 @@ mod tests {
             ..PolyStepInput::default()
         }])
         .unwrap();
-        fixture.run(McpOp::EditSequence {
+        fixture.run(Rev2Op::EditSequence {
             layer: LayerChoice::Edit,
             edit: SequenceEdit::Poly(Box::new(poly)),
         });
-        fixture.run(McpOp::NewPatch {
+        fixture.run(Rev2Op::NewPatch {
             name: "U10-Tone".into(),
             from_current: true,
             tone_only: true,
@@ -1132,16 +1138,16 @@ mod tests {
     fn a_buffer_is_edited_and_rendered_while_the_live_sound_stays_and_apply_replaces_it() {
         let mut fixture = Fixture::new();
         fixture.patch.layer_a.filter.cutoff = 1234.0;
-        let opened = fixture.run(McpOp::NewBuffer {
+        let opened = fixture.run(Rev2Op::NewBuffer {
             from: BufferFrom::Current,
             tone_only: false,
         });
         let id = buffer_id(&opened);
         fixture.drain_commands();
 
-        let reply = fixture.run(McpOp::InBuffer {
+        let reply = fixture.run(Rev2Op::InBuffer {
             buffer: id.clone(),
-            op: Box::new(McpOp::SetParams {
+            op: Box::new(Rev2Op::SetParams {
                 layer: LayerChoice::Edit,
                 values: vec![(ParamId::Filter(FilterParam::Cutoff), 400.0)],
             }),
@@ -1155,7 +1161,7 @@ mod tests {
 
         // A render of the buffer sees the edit, one of the live sound does not.
         let rendered = match fixture
-            .try_run_reply(McpOp::Snapshot {
+            .try_run_reply(Rev2Op::Snapshot {
                 source: PatchSource::Named(id.clone()),
             })
             .unwrap()
@@ -1165,15 +1171,15 @@ mod tests {
         };
         assert_eq!(rendered.patch.layer_a.filter.cutoff, 400.0);
 
-        fixture.run(McpOp::ApplyBuffer {
+        fixture.run(Rev2Op::ApplyBuffer {
             buffer: id.clone(),
             label: Some("darker".into()),
         });
         assert_eq!(fixture.patch.layer_a.filter.cutoff, 400.0);
         // The buffer stays open as the base of the next round.
-        let again = fixture.run(McpOp::InBuffer {
+        let again = fixture.run(Rev2Op::InBuffer {
             buffer: id,
-            op: Box::new(McpOp::GetPatch {
+            op: Box::new(Rev2Op::GetPatch {
                 layer: None,
                 groups: Some(Vec::new()),
             }),
@@ -1192,17 +1198,17 @@ mod tests {
             ..PolyStepInput::default()
         }])
         .unwrap();
-        fixture.run(McpOp::EditSequence {
+        fixture.run(Rev2Op::EditSequence {
             layer: LayerChoice::Edit,
             edit: SequenceEdit::Poly(Box::new(poly)),
         });
-        let id = buffer_id(&fixture.run(McpOp::NewBuffer {
+        let id = buffer_id(&fixture.run(Rev2Op::NewBuffer {
             from: BufferFrom::Current,
             tone_only: true,
         }));
-        let saved = fixture.run(McpOp::InBuffer {
+        let saved = fixture.run(Rev2Op::InBuffer {
             buffer: id,
-            op: Box::new(McpOp::SavePatch {
+            op: Box::new(Rev2Op::SavePatch {
                 name: Some("U10-Tone".into()),
                 overwrite: false,
             }),
@@ -1229,18 +1235,18 @@ mod tests {
     #[test]
     fn buffers_refuse_live_only_operations_and_unknown_ids() {
         let mut fixture = Fixture::new();
-        let id = buffer_id(&fixture.run(McpOp::NewBuffer {
+        let id = buffer_id(&fixture.run(Rev2Op::NewBuffer {
             from: BufferFrom::Init,
             tone_only: false,
         }));
-        let live_only = fixture.try_run(McpOp::InBuffer {
+        let live_only = fixture.try_run(Rev2Op::InBuffer {
             buffer: id,
-            op: Box::new(McpOp::AllNotesOff),
+            op: Box::new(Rev2Op::AllNotesOff),
         });
         assert!(live_only.unwrap_err().contains("live synth only"));
-        let missing = fixture.try_run(McpOp::InBuffer {
+        let missing = fixture.try_run(Rev2Op::InBuffer {
             buffer: "buf99".into(),
-            op: Box::new(McpOp::GetPatch {
+            op: Box::new(Rev2Op::GetPatch {
                 layer: None,
                 groups: None,
             }),
@@ -1252,7 +1258,7 @@ mod tests {
     fn only_new_files_are_marked_as_made_by_the_ai() {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
-        fixture.run(McpOp::NewPatch {
+        fixture.run(Rev2Op::NewPatch {
             name: "U10-Idea".into(),
             from_current: false,
             tone_only: false,
@@ -1266,7 +1272,7 @@ mod tests {
 
         std::fs::write(dir.path().join("patches/Mine.json"), "{}").unwrap();
         fixture.allow_overwrite = true;
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("Mine".into()),
             overwrite: true,
         });
@@ -1283,7 +1289,7 @@ mod tests {
     fn saving_refuses_factory_names_and_existing_patches() {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
-        let factory = fixture.try_run(McpOp::NewPatch {
+        let factory = fixture.try_run(Rev2Op::NewPatch {
             name: "factory/Mine".into(),
             from_current: false,
             tone_only: false,
@@ -1296,18 +1302,18 @@ mod tests {
             .import(&slot, &Program::default())
             .unwrap();
         fixture.patch_mgr.refresh();
-        fixture.run(McpOp::LoadPatch {
+        fixture.run(Rev2Op::LoadPatch {
             name: "F1-001-Pad".into(),
         });
         for name in [None, Some("F1-001-Pad".into())] {
-            let refused = fixture.try_run(McpOp::SavePatch {
+            let refused = fixture.try_run(Rev2Op::SavePatch {
                 name,
                 overwrite: true,
             });
             assert!(refused.unwrap_err().contains("read-only"));
         }
 
-        fixture.run(McpOp::NewPatch {
+        fixture.run(Rev2Op::NewPatch {
             name: "U10-Test1".into(),
             from_current: false,
             tone_only: false,
@@ -1315,24 +1321,24 @@ mod tests {
         assert!(dir.path().join("patches/U10-Test1.json").exists());
         assert_eq!(fixture.patch.layer_a.name.as_str(), "U10-Test1");
         // Patches made over MCP this session can be saved again.
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: None,
             overwrite: false,
         });
 
         std::fs::write(dir.path().join("patches/Mine.json"), "{}").unwrap();
-        let existing = fixture.try_run(McpOp::SavePatch {
+        let existing = fixture.try_run(Rev2Op::SavePatch {
             name: Some("Mine".into()),
             overwrite: true,
         });
         assert!(existing.unwrap_err().contains("overwrite existing patches"));
         fixture.allow_overwrite = true;
-        let refused = fixture.try_run(McpOp::SavePatch {
+        let refused = fixture.try_run(Rev2Op::SavePatch {
             name: Some("Mine".into()),
             overwrite: false,
         });
         assert!(refused.unwrap_err().contains("overwrite: true"));
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("Mine".into()),
             overwrite: true,
         });
@@ -1342,21 +1348,21 @@ mod tests {
     fn a_save_name_may_give_the_folder() {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("My Bass/Deep one".into()),
             overwrite: false,
         });
         assert!(dir.path().join("patches/My Bass/Deep one.json").exists());
         assert_eq!(fixture.patch_mgr.loaded_name(), "My Bass/Deep one");
         // The loaded patch's own name means that patch, wherever it is.
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("Deep one".into()),
             overwrite: false,
         });
         assert_eq!(fixture.patch_mgr.loaded_name(), "My Bass/Deep one");
         assert!(!dir.path().join("patches/Deep one.json").exists());
         // What cannot be a file name is refused, not rewritten.
-        let refused = fixture.try_run(McpOp::SavePatch {
+        let refused = fixture.try_run(Rev2Op::SavePatch {
             name: Some("Lead: soft".into()),
             overwrite: false,
         });
@@ -1368,17 +1374,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
         fixture.patch.layer_a.filter.cutoff = 1234.0;
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("U08-Brass2".into()),
             overwrite: false,
         });
-        fixture.run(McpOp::InitPatch { layer: None });
-        let reply = fixture.run(McpOp::LoadPatch {
+        fixture.run(Rev2Op::InitPatch { layer: None });
+        let reply = fixture.run(Rev2Op::LoadPatch {
             name: "u08-brass2".into(),
         });
         assert_eq!(reply["name"], "U08-Brass2");
         assert_eq!(fixture.patch.layer_a.filter.cutoff, 1234.0);
-        let missing = fixture.try_run(McpOp::LoadPatch {
+        let missing = fixture.try_run(Rev2Op::LoadPatch {
             name: "Brass".into(),
         });
         assert!(missing.unwrap_err().contains("U08-Brass2"));
@@ -1388,13 +1394,13 @@ mod tests {
     fn patches_are_listed_by_folder() {
         let mut fixture = Fixture::new();
         for name in ["Keys", "Bass/Deep", "Bass/Sub/Deeper"] {
-            fixture.run(McpOp::SavePatch {
+            fixture.run(Rev2Op::SavePatch {
                 name: Some(name.into()),
                 overwrite: false,
             });
         }
         let mut list = |folder: Option<&str>, recursive| {
-            fixture.run(McpOp::ListPatches {
+            fixture.run(Rev2Op::ListPatches {
                 filter: None,
                 folder: folder.map(Into::into),
                 recursive,
@@ -1415,16 +1421,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
         std::fs::create_dir_all(dir.path().join("patches/My sounds")).unwrap();
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("my sounds/Soft pad".into()),
             overwrite: false,
         });
         assert_eq!(fixture.patch_mgr.loaded_name(), "My sounds/Soft pad");
-        let made = fixture.run(McpOp::CreateFolder {
+        let made = fixture.run(Rev2Op::CreateFolder {
             path: "My sounds/More pads".into(),
         });
         assert_eq!(made["folder"], "My sounds/More pads");
-        let factory = fixture.try_run(McpOp::CreateFolder {
+        let factory = fixture.try_run(Rev2Op::CreateFolder {
             path: "Factory/Mine".into(),
         });
         assert!(factory.is_err());
@@ -1436,43 +1442,43 @@ mod tests {
         let mut fixture = Fixture::with_patch_dir(dir.path());
         std::fs::create_dir_all(dir.path().join("patches/Mine")).unwrap();
         std::fs::write(dir.path().join("patches/Mine/Pad.json"), "{}").unwrap();
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("Idea".into()),
             overwrite: false,
         });
 
         // Its own patch moves freely, and stays the loaded one.
-        fixture.run(McpOp::MovePatch {
+        fixture.run(Rev2Op::MovePatch {
             from: "Idea".into(),
             to: "Ideas/".into(),
         });
         assert_eq!(fixture.patch_mgr.loaded_name(), "Ideas/Idea");
-        fixture.run(McpOp::MovePatch {
+        fixture.run(Rev2Op::MovePatch {
             from: "Ideas/".into(),
             to: "Kept".into(),
         });
         assert_eq!(fixture.patch_mgr.loaded_name(), "Kept/Idea");
         assert_eq!(fixture.changes.len(), 2);
         // It can still be saved again without asking.
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: None,
             overwrite: false,
         });
 
         for from in ["Mine/Pad", "Mine"] {
-            let refused = fixture.try_run(McpOp::MovePatch {
+            let refused = fixture.try_run(Rev2Op::MovePatch {
                 from: from.into(),
                 to: "Other".into(),
             });
             assert!(refused.unwrap_err().contains("overwrite existing patches"));
         }
         fixture.allow_overwrite = true;
-        let taken = fixture.try_run(McpOp::MovePatch {
+        let taken = fixture.try_run(Rev2Op::MovePatch {
             from: "Mine/Pad".into(),
             to: "Kept/Idea".into(),
         });
         assert!(taken.is_err());
-        fixture.run(McpOp::MovePatch {
+        fixture.run(Rev2Op::MovePatch {
             from: "Mine/Pad".into(),
             to: "Kept/".into(),
         });
@@ -1484,17 +1490,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut fixture = Fixture::with_patch_dir(dir.path());
         std::fs::write(dir.path().join("patches/Mine.json"), "{}").unwrap();
-        fixture.run(McpOp::SavePatch {
+        fixture.run(Rev2Op::SavePatch {
             name: Some("Ideas/Idea".into()),
             overwrite: false,
         });
         fixture.allow_overwrite = true;
-        let refused = fixture.try_run(McpOp::DeletePatch {
+        let refused = fixture.try_run(Rev2Op::DeletePatch {
             name: "Mine".into(),
         });
         assert!(refused.unwrap_err().contains("only the user"));
 
-        fixture.run(McpOp::DeletePatch {
+        fixture.run(Rev2Op::DeletePatch {
             name: "Idea".into(),
         });
         assert!(!dir.path().join("patches/Ideas/Idea.json").exists());
@@ -1509,7 +1515,7 @@ mod tests {
         let mut ctx = fixture.context();
         let McpReply::Snapshot(snapshot) = handle(
             &mut ctx,
-            McpOp::Snapshot {
+            Rev2Op::Snapshot {
                 source: PatchSource::Current,
             },
         )
@@ -1596,7 +1602,7 @@ mod tests {
             }
         }
 
-        fn try_run(&mut self, op: McpOp) -> Result<serde_json::Value, String> {
+        fn try_run(&mut self, op: Rev2Op) -> Result<serde_json::Value, String> {
             let mut ctx = self.context();
             match handle(&mut ctx, op)? {
                 McpReply::Json(value) => Ok(value),
@@ -1604,12 +1610,12 @@ mod tests {
             }
         }
 
-        fn try_run_reply(&mut self, op: McpOp) -> Result<McpReply, String> {
+        fn try_run_reply(&mut self, op: Rev2Op) -> Result<Reply, String> {
             let mut ctx = self.context();
             handle(&mut ctx, op)
         }
 
-        fn run(&mut self, op: McpOp) -> serde_json::Value {
+        fn run(&mut self, op: Rev2Op) -> serde_json::Value {
             self.try_run(op).unwrap()
         }
 

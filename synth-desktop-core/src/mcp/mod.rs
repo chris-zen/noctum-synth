@@ -3,14 +3,17 @@
 //! [`start`] binds the port and serves any [`rmcp::ServerHandler`] over MCP
 //! Streamable HTTP on a small tokio runtime of its own, with an optional bearer
 //! token. [`manager`] owns it on the UI thread, with the queue through which tools
-//! ask that thread. The tools themselves belong to the app.
+//! ask that thread. The tools themselves belong to the app, and what they ask of an
+//! instrument is an [`op::McpOp`].
 
 pub mod analysis;
 pub mod captures;
 pub mod manager;
 pub mod notes;
+pub mod op;
 pub mod profile;
 pub mod references;
+pub mod render;
 pub mod report;
 
 use std::{

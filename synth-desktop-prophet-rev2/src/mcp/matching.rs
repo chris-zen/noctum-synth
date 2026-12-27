@@ -27,17 +27,19 @@ use synth_analysis::{
 use synth_desktop_core::mcp::{
     analysis::{Rendered, base64},
     notes::{note_name, parse_note},
+    op::PatchSource,
     profile::{Sound, changes as profile_changes, profile, write_level_matched},
     references::{Attempt, Reference, ReferenceStore, resolve_audio_path},
+    render::{RenderNote, RenderRequest},
     report::{Section, comparison_json, note_features_json, notes_json, overall_json, short},
 };
 use synth_prophet::rev2::LayerId;
 
 use crate::mcp::{
-    bridge::{McpOp, PatchSource, RenderSnapshot, call_json, snapshot},
+    AppOp,
     hints::hints,
     params::{layer_params, modulation_routes},
-    render::{RenderNote, RenderRequest, render_async},
+    render::{RenderSnapshot, render_async},
     schema::{NoteRangeSchema, NoteSchema, TimeSchema},
     server::{NoctumTools, error_result, json_result},
 };
@@ -297,13 +299,9 @@ impl NoctumTools {
             .store
             .lock()
             .attempt(args.attempt.trim())
-            .map(|attempt| McpOp::ApplyPatch {
-                patch: Box::new(attempt.patch.patch.clone()),
-                edit_layer: attempt.patch.edit_layer,
-                filter_type: attempt.patch.filter_type,
-            });
+            .map(|attempt| AppOp::ApplyAttempt(Box::new(attempt.patch.clone())));
         match found {
-            Ok(op) => match call_json(&self.bridge, op).await {
+            Ok(op) => match self.json(op).await {
                 Ok(summary) => Ok(json_result(&summary)),
                 Err(error) => Ok(error_result(error)),
             },
@@ -319,7 +317,7 @@ impl NoctumTools {
             None | Some("") | Some("current") => PatchSource::Current,
             Some(name) => PatchSource::Named(name.to_owned()),
         };
-        let mut snapshot = snapshot(&self.bridge, source).await?;
+        let mut snapshot = self.snapshot(source).await?;
         snapshot.sample_rate = ANALYSIS_RATE;
         let choice = NoteChoice::new(&args, &reference)?;
         let plan = Playback::new(
@@ -996,11 +994,11 @@ mod tests {
         time::Region,
         transcribe::{NoteEvent, Transcription},
     };
-    use synth_desktop_core::mcp::references::Reference;
+    use synth_desktop_core::mcp::{op::PolyStepInput, references::Reference};
 
     use crate::mcp::{
         matching::{CompareArgs, NoteChoice, Playback, flagged_notes_json, sequence_arguments},
-        sequence::{PolyStepInput, build_poly},
+        sequence::build_poly,
     };
 
     fn reference_with(notes: Vec<NoteEvent>, corrected: bool) -> Reference {
@@ -1046,15 +1044,13 @@ mod tests {
             MeasuredBankId,
             dsp::{BandlimitingMethod, FilterOversampling, FilterType},
         };
+        use synth_desktop_core::mcp::render::{RenderNote, RenderRequest};
         use synth_prophet::rev2::{
             EnvId, EnvParam, LayerId, ParamId, Patch, ReverbAlgorithm, SourceEngineKind,
         };
 
         use crate::{
-            mcp::{
-                bridge::RenderSnapshot,
-                render::{RenderNote, RenderRequest, render},
-            },
+            mcp::render::{RenderSnapshot, render},
             render_threads::RenderThreads,
         };
 
