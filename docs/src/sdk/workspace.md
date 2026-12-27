@@ -33,12 +33,12 @@ flowchart TD
     ChimeraPanel --> PanelParts
     ChimeraPanel --> Chimera
     FW --> Panel
-    FW --> ChimeraPanel
-    FW --> Chimera
     App --> DRev2
     App --> DCore
     DRev2 --> Prophet
     DRev2 --> DCore
+    FW --> ChimeraPanel
+    FW --> Chimera
     FW --> Prophet
     Parallel["synth-parallel<br/>worker pool (host)"]
     Parallel --> Core
@@ -83,10 +83,13 @@ own host helpers in
 | --- | --- |
 | An oscillator, a filter, an effect's DSP block, the arpeggiator | `synth-core` |
 | A Rev2 parameter, patch, MIDI mapping, sequencer, voice, or effect choice and knob mapping | `synth-prophet` |
-| What a hardware screen shows and its encoders change | `synth-prophet-rev2-panel` |
-| A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-prophet-rev2-panel` draws them with its `settings` feature |
-| Quadrature, debouncing, acceleration, long press | `synth-prophet-rev2-panel` (`encoders`; the UI is `ui`) |
-| The Micro's screen bus, pins and tasks | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
+| A Chimera parameter, patch, macro law or voice | `synth-chimera` |
+| What is on the Rev2's pages, its special knobs, and its views of layers, mod matrix and sequencer | `synth-prophet-rev2-panel` |
+| What is on Chimera's pages, its model drawings and its mod matrix view | `synth-chimera-panel` |
+| How any front panel works, looks and reads: moving between views and pages, patch browser, canvas, widgets, status bar, what a detent is worth, units | `synth-panel` |
+| A board's own settings pages (choices, text, buttons, a QR code) on that screen | the board's firmware describes them as data; `synth-panel` draws them with the `settings` feature |
+| Quadrature, debouncing, acceleration, long press | `synth-panel` (`encoders`) |
+| The Micro's screen bus, pins, and each instrument's screen task | [`hardware/daisy/firmware/src/ui`](../../../hardware/daisy/firmware/src/ui) |
 | Audio devices, MIDI ports and their settings, patches and history, knobs, the pattern editor and transport bar, the config folder, the MCP transport, what a tool can ask of an instrument (`McpOp`) | `synth-desktop-core` |
 | A Rev2 panel, what the sequencer views ask of the Rev2, its own settings, or what an MCP tool does to it | `synth-desktop-prophet-rev2` |
 | The window, its top bar and status bar, which instrument the MIDI inputs play, the order of a frame, an MCP tool with its arguments and description, the command line | `synth-desktop` |

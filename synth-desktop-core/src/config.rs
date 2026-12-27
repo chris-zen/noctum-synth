@@ -48,12 +48,6 @@ pub fn config_root() -> Option<PathBuf> {
     ProjectDirs::from("", "", APP_NAME_FOLDER).map(|dirs| dirs.config_dir().to_path_buf())
 }
 
-/// The folder an instrument app keeps its own settings and patches in, named
-/// after the instrument (for example `prophet-rev2`).
-pub fn instrument_dir(name: &str) -> Option<PathBuf> {
-    config_root().map(|root| root.join(name))
-}
-
 const DESKTOP_FILE: &str = "desktop.json";
 /// See [`SettingsFile::backup`].
 const DESKTOP_BACKUP: &str = "desktop.backup.json";

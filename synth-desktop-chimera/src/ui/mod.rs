@@ -1,5 +1,6 @@
-pub mod app;
-mod browser;
-mod mcp_settings;
-mod panel;
-mod settings;
+//! What Chimera draws on the tabs of the app.
+
+#[cfg(test)]
+mod layout_record_tests;
+pub mod panel;
+pub mod settings_view;

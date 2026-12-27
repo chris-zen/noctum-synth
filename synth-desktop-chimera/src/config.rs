@@ -1,76 +1,39 @@
-//! What the app keeps in `chimera/config.json`.
+//! What Chimera keeps in `chimera/config.json`.
+
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use synth_chimera::PatchFile;
-use synth_core::midi::clock::MidiClockMode;
 use synth_desktop_core::{
-    analysis::real_time::RealTimeViewConfig,
-    config::{ConfigError, SettingsFile, instrument_dir},
+    config::{ConfigError, SettingsFile},
     library::ui::BrowserSettings,
-    mcp::McpSettings,
-    midi::MidiInputEntry,
-    viewport::WindowGeometry,
 };
 
-use crate::{mcp, midi::CcMap};
+use crate::midi::CcMap;
 
-/// Folder under the config root that holds everything of this app.
+/// Folder under the config root that holds everything of Chimera.
 pub const INSTRUMENT: &str = "chimera";
+
 const CONFIG_FILE: &str = "config.json";
 
-#[derive(Serialize, Deserialize)]
+/// Everything of `config.json` that is Chimera's.
+///
+/// The builds in which Chimera was an app of its own had more here. Their patch
+/// moved ([`crate::patch_store`]), and what they had of the app's settings gave way
+/// to those in `desktop.json`. Their entries stay in the file, so that such a build
+/// starts as it was left.
+#[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ChimeraConfig {
-    /// The MIDI inputs chosen; `None` until the choice is first changed, which
-    /// listens to every port there is.
-    pub midi_inputs: Option<Vec<MidiInputEntry>>,
-    /// Whether the tempo comes from MIDI clock: off or slave, by `clock_source`.
-    pub clock_mode: MidiClockMode,
-    /// The input port whose clock is followed.
-    pub clock_source: Option<String>,
-    pub cc_map: CcMap,
-    /// The sound and volume as last left.
-    pub patch: Option<PatchFile>,
-    pub master_volume: Option<f32>,
-    /// The patch the sound last left came from.
-    pub loaded_patch: Option<String>,
-    pub browser: BrowserSettings,
-    pub mcp: McpSettings,
-    pub main_viewport: Option<WindowGeometry>,
-    pub scope_open: bool,
-    pub scope_viewport: Option<WindowGeometry>,
-    pub scope: RealTimeViewConfig,
-    /// Whether the computer keyboard plays notes.
-    pub computer_keyboard: bool,
-}
-
-impl Default for ChimeraConfig {
-    fn default() -> Self {
-        Self {
-            midi_inputs: None,
-            clock_mode: MidiClockMode::Off,
-            clock_source: None,
-            cc_map: CcMap::default(),
-            patch: None,
-            master_volume: None,
-            loaded_patch: None,
-            browser: BrowserSettings::default(),
-            mcp: mcp::default_settings(),
-            main_viewport: None,
-            scope_open: false,
-            scope_viewport: None,
-            scope: RealTimeViewConfig::default(),
-            computer_keyboard: false,
-        }
-    }
+    pub(crate) cc_map: CcMap,
+    /// Where the patch browser was left.
+    pub(crate) browser: BrowserSettings,
 }
 
 pub type Config = SettingsFile<ChimeraConfig>;
 
-pub fn load() -> Result<Config, ConfigError> {
-    let path = instrument_dir(INSTRUMENT)
-        .ok_or(ConfigError::NoConfigDir)?
-        .join(CONFIG_FILE);
-    Config::load(path)
+/// Reads the settings from Chimera's folder in the config root `root`, or starts from
+/// defaults when there are none yet.
+pub fn load(root: &Path) -> Result<Config, ConfigError> {
+    Config::load(root.join(INSTRUMENT).join(CONFIG_FILE))
 }

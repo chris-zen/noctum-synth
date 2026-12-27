@@ -65,8 +65,8 @@ parameters so the audio thread pays for no `dyn` call:
 ## Config folder
 
 `config_root()` is the `--config` folder if one was given, else the platform's
-config folder for Noctum. `instrument_dir("name")` is the folder inside it for
-one instrument. `DesktopSettings` is saved in `desktop.json` at the root: what is
+config folder for Noctum, with a folder inside it for each instrument.
+`DesktopSettings` is saved in `desktop.json` at the root: what is
 the same for every instrument, from the audio device to the MIDI inputs, the MCP
 server and how the window was left. The MIDI outputs are in it too, one for each
 instrument by the name of its folder. `DesktopSettings::load` fills in what the

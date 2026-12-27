@@ -39,10 +39,10 @@ instrument on one platform with a voice count.
 | `synth-panel` | A hardware front panel's UI for any instrument (navigation, patch browser, pages, drawing, encoder decoding), `#![no_std]`; names no instrument |
 | `synth-prophet-rev2-panel` | The Prophet Rev2 hardware front panel's UI, `#![no_std]`, built on `synth-panel` |
 | `synth-chimera-panel` | Chimera's hardware front panel UI, `#![no_std]`, built on `synth-panel` |
+| `synth-chimera` | Chimera, a mono exciter and resonator synth (working name), `#![no_std]` |
 | `synth-desktop-core` | What every instrument in the desktop app shares |
 | `synth-desktop-prophet-rev2` | The Rev2 in the desktop app: panels, MIDI, patches, a library |
 | `synth-desktop` | Noctum, the desktop app around the instruments |
-| `synth-chimera`, `synth-desktop-chimera` | Chimera, a mono exciter and resonator synth (working name), and its desktop app |
 | `synth-tools`, `synth-capture`, `synth-research` | Host-only measurement, capture and oscillator research |
 | `hardware/` | Daisy Seed firmware and BSP, Raspberry Pi and Orange Pi images and firmware |
 
@@ -75,10 +75,6 @@ claude mcp add --transport http noctum http://127.0.0.1:7411/mcp
 ```
 
 See [AI Sound Design (MCP)](docs/src/apps/mcp.md) for the tools and options.
-Chimera has a smaller server of its own, on another port: see
-[`synth-desktop-chimera`](synth-desktop-chimera/README.md#mcp-server).
-
-Chimera's app runs with `cargo run --release -p synth-desktop-chimera`.
 
 ## Documentation
 

@@ -1,0 +1,621 @@
+//! [`Chimera`]: the instrument as the desktop app sees it.
+
+use std::path::Path;
+
+use eframe::egui;
+
+use synth_chimera::Patch;
+use synth_core::midi::clock::{MidiClockMode, MidiClockStatus};
+use synth_desktop_core::{
+    computer_keyboard::KeyboardNote,
+    config::MidiSettings,
+    host::{EngineStatus, HostState, InstrumentInfo, Tab},
+    midi::InputChanges,
+    patches::{bar::patch_bar, deck},
+    settings::MidiState,
+};
+
+use crate::{
+    config::{Config, INSTRUMENT},
+    engine::EngineBridge,
+    midi::{MidiInput, UiUpdate},
+    patch_format::History,
+    patch_player::{ChimeraPlayer, PatchDeck},
+    patch_store,
+    ui::{panel, settings_view},
+};
+
+/// Chimera on the UI thread. The app calls its methods in the order of a frame:
+/// [`Self::take_keys`], [`Self::tick`], [`Self::finish_tick`], [`Self::undo`] or
+/// [`Self::redo`], then the page of the tab.
+pub struct Chimera {
+    engine: EngineBridge,
+    config: Config,
+    /// The live patch with its library, history and browser.
+    deck: PatchDeck,
+    midi_input: MidiInput,
+    /// What the engine last made of the MIDI clock.
+    clock: Option<MidiClockStatus>,
+}
+
+impl Chimera {
+    pub const INFO: InstrumentInfo = InstrumentInfo {
+        name: "Chimera",
+        folder: INSTRUMENT,
+        sequencer: false,
+        analysis_tabs: &[],
+    };
+
+    /// Opens the patches beside the settings file of `config`. Nothing is played
+    /// before [`Self::start`] or [`Self::audio_started`].
+    pub fn new(engine: EngineBridge, config: Config, host: &HostState) -> Self {
+        let dir = config.path().parent().unwrap_or(Path::new(""));
+        let deck = deck::PatchDeck::new(
+            patch_store::open(dir, &config.unused()),
+            History::load(dir),
+            config.browser.clone(),
+            Patch::default(),
+        );
+        let midi_input = MidiInput::new(engine.control.clone(), config.cc_map.clone());
+        midi_input.set_muted(host.synth_muted());
+        Self {
+            deck,
+            midi_input,
+            clock: None,
+            engine,
+            config,
+        }
+    }
+
+    /// The folder with its files.
+    pub fn folder(&self) -> &Path {
+        self.config.path().parent().unwrap_or(Path::new(""))
+    }
+
+    /// What the app's MIDI inputs play Chimera with.
+    pub fn midi_input(&self) -> MidiInput {
+        self.midi_input.clone()
+    }
+
+    /// Plays the patch as it was left, with nothing held.
+    pub fn start(&mut self, host: &HostState) {
+        self.audio_started(host);
+    }
+
+    /// Brings the engine of a new audio session to the live patch, the volume and the
+    /// clock mode of the app.
+    pub fn audio_started(&mut self, host: &HostState) {
+        let control = &self.engine.control;
+        control.panic();
+        control.play_patch(&self.deck.patch);
+        control.set_midi_clock_mode(host.desktop.midi.clock_mode);
+        self.mute_changed(host);
+    }
+
+    /// Plays a note of the computer keyboard.
+    pub fn note(&self, note: KeyboardNote) {
+        match note {
+            KeyboardNote::On { note, velocity } => self.engine.control.note_on(note, velocity),
+            KeyboardNote::Off { note } => self.engine.control.note_off(note),
+        }
+    }
+
+    /// Lets go of all that is held and cuts off all that sounds, echoes and reverb
+    /// too.
+    pub fn stop_all(&self) {
+        self.engine.control.panic();
+    }
+
+    /// Lets go of what the MIDI inputs hold if one of them went, or listens to
+    /// another channel now. Which one holds what is not known, so all of it goes.
+    pub fn midi_inputs_changed(&self, changes: &InputChanges) {
+        if changes.closed || changes.other_channel {
+            self.engine.control.let_go();
+        }
+    }
+
+    /// Takes the master volume that the user just set. While muted it changes
+    /// nothing that sounds.
+    pub fn master_volume_changed(&self, host: &HostState) {
+        let volume = if host.synth_muted() {
+            0.0
+        } else {
+            host.master_volume
+        };
+        self.engine.control.set_master_volume(volume);
+    }
+
+    /// Falls silent or plays again, after the user chose what to hear.
+    pub fn mute_changed(&self, host: &HostState) {
+        self.midi_input.set_muted(host.synth_muted());
+        self.master_volume_changed(host);
+    }
+
+    pub fn status(&self) -> EngineStatus {
+        EngineStatus {
+            active_voices: self.engine.active_voices(),
+            total_voices: 1,
+            sequencing: false,
+        }
+    }
+
+    /// Takes the keys of the patch browser from the input of the main window, before
+    /// anything else reads them. `typing` is whether a text field has the keyboard.
+    pub fn take_keys(
+        &mut self,
+        ctx: &egui::Context,
+        input: &mut egui::RawInput,
+        typing: bool,
+        host: &HostState,
+    ) {
+        if host.tab == Tab::Sound {
+            self.deck.take_keys(ctx, input, typing);
+        }
+    }
+
+    /// Once a frame, before anything is drawn: takes what the engine and MIDI
+    /// report, and then the history looks at the patch.
+    pub fn tick(&mut self, host: &mut HostState) {
+        if let Some(clock) = self.engine.take_clock() {
+            self.clock = Some(clock);
+        }
+        let mut learnt = false;
+        for update in self.midi_input.take_updates() {
+            match update {
+                UiUpdate::Param(id, value) => self.deck.patch.set_param(id, value),
+                UiUpdate::MasterVolume(volume) => host.master_volume = volume,
+                UiUpdate::Learnt => learnt = true,
+            }
+        }
+        if learnt {
+            self.save_config();
+        }
+        // A knob that is out of view would take the next controller that moves.
+        if host.tab != Tab::Sound {
+            self.midi_input.learn(None);
+        }
+        self.deck.record();
+    }
+
+    /// Does what waits, such as the end of a preview note.
+    pub fn finish_tick(&mut self, ctx: &egui::Context, host: &HostState) {
+        let (deck, mut player) = self.player(host);
+        deck.tick(ctx, &mut player);
+    }
+
+    pub fn undo(&mut self, host: &HostState) {
+        let (deck, mut player) = self.player(host);
+        deck.undo(&mut player);
+    }
+
+    pub fn redo(&mut self, host: &HostState) {
+        let (deck, mut player) = self.player(host);
+        deck.redo(&mut player);
+    }
+
+    pub fn sound_tab(&mut self, ui: &mut egui::Ui, host: &HostState) {
+        let followed_bpm = self
+            .clock
+            .filter(|_| host.desktop.midi.clock_mode.receives_clock())
+            .and_then(|clock| clock.learned_bpm);
+        // Another instrument's page has lists and bars of the same names.
+        ui.push_id(INSTRUMENT, |ui| {
+            let (deck, mut player) = self.player(host);
+            patch_bar(ui, deck, &mut player, Patch::default, |_, _, _| None);
+            deck.show_dialogs(ui.ctx());
+            ui.add_space(8.0);
+            ui.spacing_mut().scroll.fade.strength = 0.0;
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    let control = &self.engine.control;
+                    let patch = &mut self.deck.patch;
+                    panel::show(ui, patch, control, &self.midi_input, followed_bpm);
+                });
+        });
+    }
+
+    /// Chimera's part of the Settings page.
+    pub fn settings_tab(&mut self, ui: &mut egui::Ui) {
+        if settings_view::show(ui) {
+            self.midi_input.reset_map();
+            self.save_config();
+        }
+    }
+
+    pub fn midi_state(&self) -> MidiState {
+        MidiState {
+            output: None,
+            clock: self.clock,
+            channels_set_by: None,
+        }
+    }
+
+    /// Follows the clock after the page changed the MIDI settings from `previous`.
+    pub fn follow_midi_settings(&self, host: &HostState, previous: &MidiSettings) {
+        let control = &self.engine.control;
+        let midi = &host.desktop.midi;
+        if midi.clock_mode != previous.clock_mode {
+            control.set_midi_clock_mode(midi.clock_mode);
+        } else if midi.clock_source != previous.clock_source && midi.clock_mode.receives_clock() {
+            // What was learned from the other source ends.
+            control.set_midi_clock_mode(MidiClockMode::Off);
+            control.set_midi_clock_mode(midi.clock_mode);
+        }
+    }
+
+    /// Writes what changed of the settings, the live patch and the history.
+    pub fn save(&mut self) {
+        self.save_config();
+        self.deck.persist();
+    }
+
+    /// Before the last [`Self::save`]: stops on the patch that is being browsed.
+    pub fn close(&mut self) {
+        self.deck.keep_browsed();
+        self.deck.history.settle();
+        self.deck.record();
+    }
+
+    /// Has `patch` in place of the live one, as if the user had made it.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_patch(&mut self, patch: Patch) {
+        self.deck.patch = patch;
+        self.engine.control.play_patch(&patch);
+    }
+
+    fn save_config(&mut self) {
+        self.config.cc_map = self.midi_input.map();
+        self.config.browser = self.deck.browser_settings().clone();
+        self.config.save();
+    }
+
+    /// The deck, and what plays its patches.
+    fn player(&mut self, host: &HostState) -> (&mut PatchDeck, ChimeraPlayer<'_>) {
+        let player = ChimeraPlayer::new(&self.engine.control, &self.deck.patch, host.synth_muted());
+        (&mut self.deck, player)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, path::Path};
+
+    use eframe::egui;
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+
+    use synth_chimera::{
+        ModDestination, ModSlot, ModSource, ParamId, Patch, PatchFile, SynthEngine,
+        delay_memory_len,
+    };
+    use synth_core::midi::clock::MidiClockMode;
+    use synth_desktop_core::{
+        config::{DesktopSettings, SettingsFile},
+        host::{HostState, Tab},
+        midi::{
+            InputChanges, InputContext, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode,
+        },
+        render::Monitor,
+    };
+
+    use crate::{
+        config,
+        engine::{EngineAudio, EngineBridge, EngineCommand},
+        instrument::Chimera,
+    };
+
+    #[test]
+    fn a_new_engine_gets_the_whole_sound() {
+        let mut fixture = Fixture::new();
+        fixture.host.master_volume = 0.0;
+        fixture.host.desktop.midi.clock_mode = MidiClockMode::Slave;
+        let mut patch = Patch::default();
+        for id in ParamId::ALL {
+            let spec = id.spec();
+            patch.set_param(id, 0.5 * (spec.min + spec.max));
+        }
+        patch.arp.enabled = false;
+        fixture.chimera.deck.patch = patch;
+        fixture.chimera.audio_started(&fixture.host);
+
+        assert_eq!(fixture.engine.midi_clock_mode(), MidiClockMode::Off);
+        fixture.play();
+        assert_eq!(fixture.engine.patch(), &patch);
+        assert_eq!(fixture.engine.midi_clock_mode(), MidiClockMode::Slave);
+        fixture.engine.note_on(48, 1.0);
+        assert_eq!(fixture.play(), 0.0);
+    }
+
+    #[test]
+    fn silence_and_the_volume_reach_the_engine() {
+        let mut fixture = Fixture::new();
+        fixture.chimera.start(&fixture.host);
+        fixture.play();
+        fixture.host.monitor = Monitor::Off;
+        fixture.chimera.mute_changed(&fixture.host);
+        fixture.chimera.engine.control.note_on(48, 1.0);
+        fixture.play();
+        assert_eq!(fixture.play(), 0.0);
+
+        // Neither the slider nor a controller plays while it is silent.
+        fixture.chimera.master_volume_changed(&fixture.host);
+        fixture.hears(&[0xb0, 7, 127]);
+        fixture.chimera.engine.control.note_on(48, 1.0);
+        assert_eq!(fixture.play(), 0.0);
+
+        fixture.host.monitor = Monitor::Synth;
+        fixture.chimera.mute_changed(&fixture.host);
+        fixture.chimera.engine.control.note_on(48, 1.0);
+        fixture.play();
+        assert!(fixture.play() > 0.01);
+        fixture.hears(&[0xb0, 7, 0]);
+        fixture.chimera.tick(&mut fixture.host);
+        assert_eq!(fixture.host.master_volume, 0.0);
+    }
+
+    #[test]
+    fn stop_all_and_an_input_that_goes_let_go_of_everything() {
+        let releases: [fn(&Chimera); 3] = [
+            Chimera::stop_all,
+            |chimera| {
+                chimera.midi_inputs_changed(&InputChanges {
+                    closed: true,
+                    ..InputChanges::default()
+                });
+            },
+            |chimera| {
+                chimera.midi_inputs_changed(&InputChanges {
+                    other_channel: true,
+                    ..InputChanges::default()
+                });
+            },
+        ];
+        for release in releases {
+            let mut fixture = Fixture::new();
+            // The wheel and the aftertouch each silence it.
+            let patch = &mut fixture.chimera.deck.patch;
+            for (slot, source) in [ModSource::ModWheel, ModSource::Aftertouch]
+                .into_iter()
+                .enumerate()
+            {
+                patch.modulation[slot] = ModSlot {
+                    source,
+                    destination: ModDestination::Level,
+                    amount: -1.0,
+                };
+            }
+            patch.exciter.contour = 1.0;
+            fixture.chimera.start(&fixture.host);
+            // The key goes up, and the pedal holds its note.
+            for message in [
+                [0xb0, 64, 127],
+                [0xe0, 0, 0],
+                [0x90, 48, 127],
+                [0x80, 48, 0],
+            ] {
+                fixture.hears(&message);
+            }
+            fixture
+                .chimera
+                .midi_inputs_changed(&InputChanges::default());
+            for _ in 0..8 {
+                fixture.play();
+            }
+            assert!(fixture.play() > 0.01);
+            fixture.hears(&[0xb0, 1, 127]);
+            fixture.hears(&[0xd0, 127]);
+            fixture.play();
+            assert!(fixture.play() < 0.001);
+
+            release(&fixture.chimera);
+            for _ in 0..20 {
+                fixture.play();
+            }
+            assert!(!fixture.engine.is_sounding());
+            fixture.hears(&[0x90, 48, 127]);
+            assert!(fixture.play() > 0.01);
+        }
+    }
+
+    #[test]
+    fn a_controller_moves_the_patch_and_what_it_learnt_is_saved() {
+        let mut fixture = Fixture::new();
+        fixture.chimera.midi_input.learn(Some(ParamId::TubeReed));
+        fixture.hears(&[0xb0, 21, 127]);
+        fixture.chimera.tick(&mut fixture.host);
+        assert_eq!(fixture.chimera.deck.patch.param(ParamId::TubeReed), 1.0);
+        assert_eq!(fixture.saved()["cc_map"]["tube_reed"], 21);
+
+        fixture.reopen();
+        fixture.hears(&[0xb0, 21, 0]);
+        fixture.chimera.tick(&mut fixture.host);
+        assert_eq!(fixture.chimera.deck.patch.param(ParamId::TubeReed), -1.0);
+    }
+
+    #[test]
+    fn a_knob_that_is_out_of_view_does_not_learn() {
+        let mut fixture = Fixture::new();
+        fixture.chimera.midi_input.learn(Some(ParamId::TubeReed));
+        fixture.chimera.tick(&mut fixture.host);
+        assert!(fixture.chimera.midi_input.learning().is_some());
+        fixture.host.tab = Tab::Settings;
+        fixture.chimera.tick(&mut fixture.host);
+        assert_eq!(fixture.chimera.midi_input.learning(), None);
+    }
+
+    #[test]
+    fn the_followed_clock_starts_anew_from_another_source() {
+        let mut fixture = Fixture::new();
+        fixture.host.desktop.midi.clock_mode = MidiClockMode::Slave;
+        fixture.chimera.start(&fixture.host);
+        for tick in 0..6 {
+            let mut receiver = fixture.chimera.midi_input().receiver();
+            context(true).deliver(&mut receiver, tick * 20_000, &[0xf8]);
+        }
+        fixture.play();
+        assert_eq!(fixture.engine.tempo_bpm(), 125.0);
+
+        let previous = fixture.host.desktop.midi.clone();
+        fixture.host.desktop.midi.clock_source = Some("Other".to_owned());
+        fixture
+            .chimera
+            .follow_midi_settings(&fixture.host, &previous);
+        fixture.play();
+        let bpm = fixture.chimera.deck.patch.clock.bpm;
+        assert_eq!(fixture.engine.tempo_bpm(), bpm);
+    }
+
+    #[test]
+    fn the_patch_its_history_and_the_browser_come_back() {
+        let mut fixture = Fixture::new();
+        fixture.chimera.tick(&mut fixture.host);
+        let before = fixture.chimera.deck.patch;
+        fixture.chimera.deck.patch.resonator.damping = 0.9;
+        let after = fixture.chimera.deck.patch;
+        fixture.chimera.close();
+        fixture.chimera.save();
+
+        fixture.reopen();
+        assert_eq!(fixture.chimera.deck.patch, after);
+        fixture.chimera.undo(&fixture.host);
+        assert_eq!(fixture.chimera.deck.patch, before);
+        fixture.chimera.redo(&fixture.host);
+        assert_eq!(fixture.chimera.deck.patch, after);
+    }
+
+    /// The file of the last build that was an app of its own, each entry changed.
+    #[test]
+    fn an_older_build_starts_with_its_file_as_it_left_it() {
+        let mut patch = Patch::default();
+        patch.set_param(ParamId::ResonatorDamping, 0.9);
+        let older = json!({
+            "midi_inputs": [{ "port": "Keys", "control": true, "patches": true, "forward": false, "channel": 3 }],
+            "clock_mode": "Slave",
+            "clock_source": "Keys",
+            "cc_map": { "body_damping": 21, "exciter_shape": 71 },
+            "patch": PatchFile::from(&patch),
+            "master_volume": 0.25,
+            "loaded_patch": "Factory/Bass/Round Bass",
+            "browser": { "height": 300.0, "a_later_entry": 1 },
+            "mcp": { "enabled": true, "port": 7412, "token": "not one" },
+            "main_viewport": { "position": [10.0, 20.0], "size": [768.0, 500.0] },
+            "scope_open": true,
+            "scope": { "fft_size": 4096 },
+            "computer_keyboard": true,
+        });
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), &older);
+        let mut fixture = Fixture::open(dir);
+        assert_eq!(fixture.chimera.deck.patch, patch);
+        let loaded = fixture.chimera.deck.store.loaded_name();
+        assert_eq!(loaded, "Factory/Bass/Round Bass");
+        assert!(fixture.chimera.deck.store.is_modified(&patch));
+        // The app's own settings win: nothing of these gets into them.
+        let host = &fixture.host;
+        assert_eq!(host.master_volume, DesktopSettings::default().master_volume);
+        assert!(!host.desktop.mcp.enabled && host.desktop.midi.inputs.is_empty());
+
+        fixture.chimera.deck.patch.resonator.damping = 0.1;
+        fixture.chimera.close();
+        fixture.chimera.save();
+        let mut expected = older;
+        expected["cc_map"]["resonator_damping"] = json!(21);
+        let mut saved = fixture.saved();
+        for entries in [&mut saved, &mut expected] {
+            // It gained its defaults.
+            let browser = entries["browser"].as_object_mut().unwrap();
+            browser.retain(|name, _| name == "height" || name == "a_later_entry");
+        }
+        assert_eq!(saved, expected);
+
+        // The old name of a knob does not bring back a controller it gave up.
+        fixture
+            .chimera
+            .midi_input
+            .learn(Some(ParamId::ExciterColour));
+        fixture.hears(&[0xb0, 21, 0]);
+        fixture.chimera.tick(&mut fixture.host);
+        fixture.reopen();
+        let map = fixture.chimera.midi_input.map();
+        assert_eq!(map.controller(ParamId::ResonatorDamping), None);
+        assert_eq!(map.controller(ParamId::ExciterColour), Some(21));
+    }
+
+    struct Fixture {
+        dir: TempDir,
+        ctx: egui::Context,
+        host: HostState,
+        chimera: Chimera,
+        audio: EngineAudio,
+        engine: SynthEngine<Vec<f32>>,
+    }
+
+    impl Fixture {
+        fn new() -> Self {
+            Self::open(tempfile::tempdir().unwrap())
+        }
+
+        fn open(dir: TempDir) -> Self {
+            let desktop = SettingsFile::new(dir.path().join("desktop.json"), Default::default());
+            let host = HostState::new(desktop);
+            let bridge = EngineBridge::new();
+            let audio = bridge.rebind();
+            let config = config::load(dir.path()).unwrap();
+            let memory = vec![0.0; delay_memory_len(48_000.0)];
+            Self {
+                chimera: Chimera::new(bridge, config, &host),
+                ctx: egui::Context::default(),
+                dir,
+                host,
+                audio,
+                engine: SynthEngine::new(48_000.0, memory).unwrap(),
+            }
+        }
+
+        fn reopen(&mut self) {
+            let dir = std::mem::replace(&mut self.dir, tempfile::tempdir().unwrap());
+            *self = Self::open(dir);
+        }
+
+        fn hears(&self, message: &[u8]) {
+            let mut receiver = self.chimera.midi_input().receiver();
+            context(false).deliver(&mut receiver, 0, message);
+        }
+
+        /// The loudest sample of the next quarter of a second.
+        fn play(&mut self) -> f32 {
+            self.chimera.finish_tick(&self.ctx, &self.host);
+            while let Ok(command) = self.audio.commands.pop() {
+                match command {
+                    EngineCommand::Control(message) => self.engine.handle_control(message),
+                    EngineCommand::Patch(patch) => self.engine.apply_patch(&patch),
+                }
+            }
+            let mut output = vec![0.0; 12_000];
+            self.engine.process_interleaved(&mut output, 1);
+            output
+                .iter()
+                .fold(0.0, |peak, sample| peak.max(sample.abs()))
+        }
+
+        fn saved(&self) -> Value {
+            let path = self.dir.path().join("chimera/config.json");
+            serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap()
+        }
+    }
+
+    fn write(root: &Path, config: &Value) {
+        fs::create_dir_all(root.join("chimera")).unwrap();
+        fs::write(root.join("chimera/config.json"), config.to_string()).unwrap();
+    }
+
+    fn context(is_clock_source: bool) -> InputContext {
+        InputContext {
+            port: "Keys".to_owned(),
+            player: Player::input(0),
+            flags: MidiInputFlags::from_entry(&MidiInputEntry::new("Keys"), is_clock_source),
+            clock_mode: SharedMidiClockMode::new(MidiClockMode::Slave),
+        }
+    }
+}

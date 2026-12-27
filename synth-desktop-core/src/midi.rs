@@ -242,6 +242,9 @@ pub struct InputChanges {
     /// An input listens to another channel now: the notes that are held on the old one
     /// never see their note off.
     pub other_channel: bool,
+    /// An input is gone, with its device or by the settings. What it holds sees no
+    /// end either.
+    pub closed: bool,
     /// For [`MidiOutputHandle::release_input`].
     pub cut_off: Vec<CutOff>,
 }
@@ -496,13 +499,16 @@ impl MidiInputPorts {
             }
         }
         let mut cut_off = Vec::new();
+        let mut closed = false;
         for (port, before) in passed {
             let input = self.connections.get(&port);
+            closed |= input.is_none();
             let now = input.map(|input| input.flags.passing(settings.clock_mode));
             cut_off.extend(before.cut_off(now, self.player(&port)));
         }
         InputChanges {
             other_channel,
+            closed,
             cut_off,
         }
     }
@@ -551,6 +557,7 @@ impl MidiInputPorts {
             clock: true,
         });
         InputChanges {
+            closed: !gone.is_empty(),
             cut_off: cut_off.collect(),
             other_channel: false,
         }
@@ -1410,7 +1417,9 @@ mod tests {
                 clock,
             };
             let expected: &[_] = if notes || clock { &[cut_off] } else { &[] };
-            assert_eq!(follow(&settings).cut_off, expected, "change {index}");
+            let changes = follow(&settings);
+            assert_eq!(changes.cut_off, expected, "change {index}");
+            assert_eq!(changes.closed, settings.inputs.is_empty(), "change {index}");
             assert_eq!(follow(&settings), InputChanges::default());
         }
     }

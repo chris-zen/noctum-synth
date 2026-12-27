@@ -11,12 +11,9 @@ use synth_chimera::{
     fm_fine_semitones, lfo_rate_hz, midi::KNOBS, reverb_decay_seconds, wavetable_detune_cents,
 };
 use synth_core::param::ParamKind;
-use synth_desktop_core::{
-    midi::MidiInputEntry,
-    widgets::{framed_selectable, knob, knob_custom},
-};
+use synth_desktop_core::widgets::{framed_selectable, knob, knob_custom};
 
-use crate::{engine::EngineControl, midi::MidiState};
+use crate::{engine::EngineControl, midi::MidiInput};
 
 /// One column of the panel.
 struct Module {
@@ -48,31 +45,15 @@ const ENVELOPE_KNOBS: [(ParamId, &str); 4] = [
     (ParamId::EnvelopeRelease, "Release"),
 ];
 
-/// Where the tempo comes from.
-pub struct Clock<'a> {
-    /// The tempo of the MIDI clock, while one is followed.
-    pub followed_bpm: Option<f32>,
-    /// The input whose clock is followed; `None` for the patch's tempo. The
-    /// panel changes it, and the caller acts on that.
-    pub source: Option<String>,
-    pub inputs: &'a [MidiInputEntry],
-}
-
-impl Clock<'_> {
-    fn bpm(&self, patch: &Patch) -> f32 {
-        self.followed_bpm.unwrap_or(patch.clock.bpm)
-    }
-}
-
-/// Draws the panel, and sends what the user changes to the engine. Returns
-/// whether a section was just opened, which needs more room.
+/// Draws the panel, and sends what the user changes to the engine. `followed_bpm` is
+/// the tempo of the MIDI clock while one is followed, in place of the patch's.
 pub fn show(
     ui: &mut egui::Ui,
     patch: &mut Patch,
     control: &EngineControl,
-    midi: &MidiState,
-    clock: &mut Clock<'_>,
-) -> bool {
+    midi: &MidiInput,
+    followed_bpm: Option<f32>,
+) {
     ui.columns(MODULES.len(), |columns| {
         for (ui, module) in columns.iter_mut().zip(&MODULES) {
             ui.group(|ui| {
@@ -104,10 +85,10 @@ pub fn show(
     });
     ui.group(|ui| {
         ui.set_width(ui.available_width());
-        clock_row(ui, patch, control, clock);
+        clock_row(ui, patch, control, followed_bpm);
     });
     let mut shows_settings = false;
-    let more = section(ui, "More", |ui| {
+    section(ui, "More", |ui| {
         shows_settings = true;
         engine_settings(ui, patch, control, midi);
     });
@@ -119,15 +100,14 @@ pub fn show(
     {
         midi.learn(None);
     }
-    let bpm = clock.bpm(patch);
-    let modulation = section(ui, "Modulation", |ui| {
+    let bpm = followed_bpm.unwrap_or(patch.clock.bpm);
+    section(ui, "Modulation", |ui| {
         sources(ui, patch, control, bpm);
         ui.add_space(8.0);
         routes(ui, patch, control);
     });
-    let arpeggiator = section(ui, "Arpeggiator", |ui| arp(ui, patch, control));
-    let effects = section(ui, "Effects", |ui| effects(ui, patch, control));
-    more || modulation || arpeggiator || effects
+    section(ui, "Arpeggiator", |ui| arp(ui, patch, control));
+    section(ui, "Effects", |ui| effects(ui, patch, control));
 }
 
 /// Whether `id` is a setting of one of the chosen engines.
@@ -140,7 +120,7 @@ fn engine_settings(
     ui: &mut egui::Ui,
     patch: &mut Patch,
     control: &EngineControl,
-    midi: &MidiState,
+    midi: &MidiInput,
 ) {
     let engines = [
         (patch.exciter.engine.name(), patch.exciter.engine.settings()),
@@ -171,7 +151,7 @@ fn engine_setting(
     engine: &str,
     patch: &mut Patch,
     control: &EngineControl,
-    midi: &MidiState,
+    midi: &MidiInput,
 ) {
     let spec = id.spec();
     // The heading already says which engine it is of.
@@ -191,28 +171,30 @@ fn engine_setting(
     controller_label(ui, id, midi);
 }
 
-/// A folded group. Returns whether it was just opened.
-fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) -> bool {
+/// A folded group.
+fn section(ui: &mut egui::Ui, title: &str, content: impl FnOnce(&mut egui::Ui)) {
     ui.group(|ui| {
         ui.set_width(ui.available_width());
-        let section = egui::CollapsingHeader::new(title).show(ui, content);
-        section.header_response.clicked() && !section.fully_open()
-    })
-    .inner
+        egui::CollapsingHeader::new(title).show(ui, content);
+    });
 }
 
-/// The tempo and the step that the arpeggiator, the LFO and the delay share, and
-/// where the tempo comes from.
-fn clock_row(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl, clock: &mut Clock<'_>) {
+/// The tempo and the step that the arpeggiator, the LFO and the delay share.
+fn clock_row(
+    ui: &mut egui::Ui,
+    patch: &mut Patch,
+    control: &EngineControl,
+    followed_bpm: Option<f32>,
+) {
     ui.horizontal_wrapped(|ui| {
         ui.heading("Clock");
         ui.add_space(24.0);
         ui.label("BPM");
-        let mut bpm = clock.bpm(patch);
+        let mut bpm = followed_bpm.unwrap_or(patch.clock.bpm);
         let spec = ParamId::Bpm.spec();
         let drag = ui
             .add_enabled(
-                clock.followed_bpm.is_none(),
+                followed_bpm.is_none(),
                 egui::DragValue::new(&mut bpm)
                     .range(spec.min..=spec.max)
                     .speed(0.5)
@@ -227,23 +209,6 @@ fn clock_row(ui: &mut egui::Ui, patch: &mut Patch, control: &EngineControl, cloc
         ui.label("Division")
             .on_hover_text(ParamId::ClockDivide.spec().description);
         choice_list(ui, ParamId::ClockDivide, patch, control);
-        ui.add_space(16.0);
-        ui.label("Source").on_hover_text(
-            "The patch's tempo, or the MIDI clock of an input. Not kept in patches.",
-        );
-        let name = |source: &Option<String>| match source {
-            Some(port) => format!("MIDI: {port}"),
-            None => "Internal".to_owned(),
-        };
-        egui::ComboBox::from_id_salt("clock_source")
-            .selected_text(name(&clock.source))
-            .show_ui(ui, |ui| {
-                let inputs = clock.inputs.iter().map(|entry| Some(entry.port.clone()));
-                for choice in [None].into_iter().chain(inputs) {
-                    let text = name(&choice);
-                    ui.selectable_value(&mut clock.source, choice, text);
-                }
-            });
     });
 }
 
@@ -518,14 +483,14 @@ fn mapped_knob(
     id: ParamId,
     patch: &mut Patch,
     control: &EngineControl,
-    midi: &MidiState,
+    midi: &MidiInput,
 ) {
     param_knob(ui, id, patch, control);
     controller_label(ui, id, midi);
 }
 
 /// The controller that turns `id`; a click waits for another.
-fn controller_label(ui: &mut egui::Ui, id: ParamId, midi: &MidiState) {
+fn controller_label(ui: &mut egui::Ui, id: ParamId, midi: &MidiInput) {
     let learning = midi.learning();
     let text = match midi.map().controller(id) {
         _ if learning == Some(id) => "turn…".to_owned(),
@@ -589,11 +554,10 @@ mod tests {
 
     use super::*;
     use crate::{
-        engine::{EngineAudio, create_engine_bridge},
+        engine::{EngineAudio, EngineBridge, EngineCommand},
         midi::CcMap,
     };
 
-    /// What the default window leaves the panel beside the meters.
     const SCREEN: egui::Vec2 = egui::vec2(768.0, 400.0);
 
     /// The panel, driven frame by frame, with an engine at the other end.
@@ -602,33 +566,30 @@ mod tests {
         patch: Patch,
         control: EngineControl,
         audio: EngineAudio,
-        midi: MidiState,
+        midi: MidiInput,
         engine: synth_chimera::SynthEngine<Vec<f32>>,
         texts: Vec<(String, egui::Pos2)>,
         time: f64,
         /// The tempo of the MIDI clock, if it is followed.
         followed_bpm: Option<f32>,
-        clock_source: Option<String>,
-        inputs: Vec<MidiInputEntry>,
         screen: egui::Vec2,
     }
 
     impl Panel {
         fn new() -> Self {
-            let (audio, bridge) = create_engine_bridge();
+            let bridge = EngineBridge::new();
+            let audio = bridge.rebind();
             let memory = vec![0.0; synth_chimera::delay_memory_len(48_000.0)];
             let mut panel = Self {
                 ctx: egui::Context::default(),
                 patch: Patch::default(),
-                midi: MidiState::new(bridge.control.clone(), CcMap::default()),
+                midi: MidiInput::new(bridge.control.clone(), CcMap::default()),
                 control: bridge.control,
                 audio,
                 engine: synth_chimera::SynthEngine::new(48_000.0, memory).unwrap(),
                 texts: Vec::new(),
                 time: 0.0,
                 followed_bpm: None,
-                clock_source: None,
-                inputs: vec![MidiInputEntry::new("Drum machine")],
                 screen: SCREEN,
             };
             panel.frame(Vec::new());
@@ -645,13 +606,13 @@ mod tests {
             };
             let output = self.ctx.run_ui(input, |ui| {
                 egui::CentralPanel::default().show_inside(ui, |ui| {
-                    let mut clock = Clock {
-                        followed_bpm: self.followed_bpm,
-                        source: self.clock_source.take(),
-                        inputs: &self.inputs,
-                    };
-                    show(ui, &mut self.patch, &self.control, &self.midi, &mut clock);
-                    self.clock_source = clock.source;
+                    show(
+                        ui,
+                        &mut self.patch,
+                        &self.control,
+                        &self.midi,
+                        self.followed_bpm,
+                    );
                 });
             });
             self.texts = output
@@ -665,8 +626,11 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            while let Ok(message) = self.audio.control.pop() {
-                self.engine.handle_control(message);
+            while let Ok(command) = self.audio.commands.pop() {
+                match command {
+                    EngineCommand::Control(message) => self.engine.handle_control(message),
+                    EngineCommand::Patch(patch) => self.engine.apply_patch(&patch),
+                }
             }
         }
 
@@ -863,13 +827,6 @@ mod tests {
         panel.drag(bpm, egui::vec2(40.0, 0.0));
         assert!(panel.engine.patch().clock.bpm > 120.0);
         assert_eq!(panel.engine.patch(), &panel.patch);
-
-        panel.click("Internal");
-        panel.click("MIDI: Drum machine");
-        assert_eq!(panel.clock_source.as_deref(), Some("Drum machine"));
-        panel.click("MIDI: Drum machine");
-        panel.click("Internal");
-        assert_eq!(panel.clock_source, None);
     }
 
     #[test]

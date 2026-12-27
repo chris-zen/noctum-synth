@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use synth_chimera::{
     GlobalParam, ParamId,
-    midi::{FIRST_KNOB, KNOBS, decode, is_reserved, realtime},
+    midi::{FIRST_KNOB, KNOBS, decode, is_reserved},
 };
-use synth_core::ControlMessage;
-use synth_desktop_core::midi::InputContext;
+use synth_core::{ControlMessage, midi::clock::MidiRealtimeEvent};
+use synth_desktop_core::midi::{InputReceiver, MidiOutputHandle, route::Listening};
 
 use crate::engine::EngineControl;
 
@@ -77,23 +77,29 @@ pub enum UiUpdate {
 struct Shared {
     map: CcMap,
     learning: Option<ParamId>,
+    /// Whether the app has Chimera silenced: a volume that comes in would sound.
+    muted: bool,
     updates: Vec<UiUpdate>,
 }
 
-/// The state every input callback shares with the UI.
+/// What Chimera hears at all the app's MIDI inputs, and the knobs that controllers
+/// turn. It lets the inputs reach Chimera, with a [`MidiReceiver`] for each.
 #[derive(Clone)]
-pub struct MidiState {
+pub struct MidiInput {
     control: EngineControl,
+    /// Chimera has no MIDI output, so this one is never connected.
+    output: MidiOutputHandle<()>,
     shared: Arc<Mutex<Shared>>,
 }
 
-impl MidiState {
+impl MidiInput {
     /// A controller of `map` that has got a fixed meaning since it was learnt
     /// is taken from its knob.
-    pub fn new(control: EngineControl, mut map: CcMap) -> Self {
+    pub(crate) fn new(control: EngineControl, mut map: CcMap) -> Self {
         map.0.retain(|_, controller| !is_reserved(*controller));
         Self {
             control,
+            output: MidiOutputHandle::new((), |_| true),
             shared: Arc::new(Mutex::new(Shared {
                 map,
                 ..Shared::default()
@@ -101,43 +107,37 @@ impl MidiState {
         }
     }
 
-    pub fn map(&self) -> CcMap {
+    pub fn receiver(&self) -> MidiReceiver {
+        MidiReceiver {
+            input: self.clone(),
+        }
+    }
+
+    pub(crate) fn map(&self) -> CcMap {
         self.shared.lock().map.clone()
     }
 
-    pub fn reset_map(&self) {
+    pub(crate) fn reset_map(&self) {
         let mut shared = self.shared.lock();
         shared.map = CcMap::default();
         shared.learning = None;
     }
 
     /// The knob that takes the next controller that moves.
-    pub fn learning(&self) -> Option<ParamId> {
+    pub(crate) fn learning(&self) -> Option<ParamId> {
         self.shared.lock().learning
     }
 
-    pub fn learn(&self, id: Option<ParamId>) {
+    pub(crate) fn learn(&self, id: Option<ParamId>) {
         self.shared.lock().learning = id;
     }
 
-    pub fn take_updates(&self) -> Vec<UiUpdate> {
-        std::mem::take(&mut self.shared.lock().updates)
+    pub(crate) fn set_muted(&self, muted: bool) {
+        self.shared.lock().muted = muted;
     }
 
-    /// The handler for one input port.
-    pub fn handler(&self, context: InputContext) -> impl FnMut(u64, &[u8]) + Send + 'static {
-        let state = self.clone();
-        move |timestamp_micros, message| {
-            if let Some(event) = realtime(message, timestamp_micros) {
-                // Only the port chosen as the clock source, and only while the
-                // clock is followed.
-                if context.flags.clock() && context.clock_mode.get().receives_clock() {
-                    state.control.midi_realtime(event);
-                }
-            } else if context.flags.control() && context.flags.accepts_channel(message) {
-                state.handle(message);
-            }
-        }
+    pub(crate) fn take_updates(&self) -> Vec<UiUpdate> {
+        std::mem::take(&mut self.shared.lock().updates)
     }
 
     fn handle(&self, message: &[u8]) {
@@ -150,9 +150,13 @@ impl MidiState {
         }
         let knob = |controller| self.shared.lock().map.knob(controller);
         decode(message, knob, |message| {
-            if let Some(update) = ui_update(&message) {
-                self.shared.lock().updates.push(update);
+            let update = ui_update(&message);
+            let mut shared = self.shared.lock();
+            if shared.muted && matches!(update, Some(UiUpdate::MasterVolume(_))) {
+                return;
             }
+            shared.updates.extend(update);
+            drop(shared);
             self.control.send(message);
         });
     }
@@ -166,6 +170,38 @@ impl MidiState {
             shared.map.assign(id, controller);
             shared.updates.push(UiUpdate::Learnt);
         }
+    }
+}
+
+/// Chimera at one MIDI input port. What it hears goes to the engine and, for the UI,
+/// to the next [`crate::Chimera::tick`].
+pub struct MidiReceiver {
+    input: MidiInput,
+}
+
+impl InputReceiver for MidiReceiver {
+    type Output = ();
+
+    fn output(&self) -> &MidiOutputHandle<()> {
+        &self.input.output
+    }
+
+    fn listening(&self) -> Listening {
+        Listening {
+            parts: None,
+            is_own_sysex: |_| false,
+        }
+    }
+
+    fn clock(&mut self, event: MidiRealtimeEvent) {
+        self.input.control.midi_realtime(event);
+    }
+
+    /// Chimera has no patches on MIDI.
+    fn patches(&mut self, _message: &[u8]) {}
+
+    fn control(&mut self, message: &[u8]) {
+        self.input.handle(message);
     }
 }
 
@@ -190,26 +226,20 @@ mod tests {
     use synth_chimera::{
         FilterMode, Patch,
         midi::{
-            ALL_NOTES_OFF, ALL_SOUND_OFF, LEGATO_PEDAL, MOD_WHEEL, RESET_CONTROLLERS, SUSTAIN_PEDAL,
+            ALL_NOTES_OFF, ALL_SOUND_OFF, LEGATO_PEDAL, MOD_WHEEL, RESET_CONTROLLERS,
+            SUSTAIN_PEDAL, VOLUME,
         },
     };
     use synth_core::{
         control::LayerTarget,
         midi::clock::{MidiClockMode, MidiRealtimeEvent},
     };
-    use synth_desktop_core::midi::{MidiInputEntry, MidiInputFlags, SharedMidiClockMode};
+    use synth_desktop_core::midi::{
+        InputContext, MidiInputEntry, MidiInputFlags, Player, SharedMidiClockMode,
+    };
 
     use super::*;
-    use crate::engine::{EngineAudio, create_engine_bridge};
-
-    fn state() -> (MidiState, EngineAudio) {
-        let (audio, bridge) = create_engine_bridge();
-        (MidiState::new(bridge.control, CcMap::default()), audio)
-    }
-
-    fn sent(audio: &mut EngineAudio) -> Vec<ControlMessage> {
-        std::iter::from_fn(|| audio.control.pop().ok()).collect()
-    }
+    use crate::engine::{EngineAudio, EngineBridge, EngineCommand};
 
     #[test]
     fn the_default_map_gives_every_knob_a_controller_in_panel_order() {
@@ -237,12 +267,13 @@ mod tests {
             (false, MidiClockMode::Slave, false),
             (true, MidiClockMode::Off, false),
         ] {
-            let mut handler = midi.handler(InputContext {
+            let context = InputContext {
                 port: "A".to_owned(),
+                player: Player::input(0),
                 flags: MidiInputFlags::from_entry(&entry, is_source),
                 clock_mode: SharedMidiClockMode::new(mode),
-            });
-            handler(1_000, &[0xf8]);
+            };
+            context.deliver(&mut midi.receiver(), 1_000, &[0xf8]);
             let clock = ControlMessage::MidiRealtime(MidiRealtimeEvent::TimingClock {
                 timestamp_micros: 1_000,
             });
@@ -323,9 +354,8 @@ mod tests {
 
     #[test]
     fn a_saved_map_loses_the_controllers_that_are_reserved_by_now() {
-        let (_audio, bridge) = create_engine_bridge();
         let map = serde_json::from_str(r#"{"exciter_colour": 68, "exciter_shape": 71}"#).unwrap();
-        let midi = MidiState::new(bridge.control, map);
+        let midi = MidiInput::new(EngineBridge::new().control, map);
         assert_eq!(midi.map().controller(ParamId::ExciterColour), None);
         assert_eq!(midi.map().controller(ParamId::ExciterShape), Some(71));
     }
@@ -411,5 +441,57 @@ mod tests {
                 ControlMessage::NoteOff { note: 50 },
             ]
         );
+    }
+
+    /// What an input does not play, by its channel and its switches, does not come.
+    #[test]
+    fn an_input_plays_on_its_channel_only() {
+        let (midi, mut audio) = state();
+        let mut entry = MidiInputEntry::new("A");
+        entry.channel = Some(1);
+        for (control, message, plays) in [
+            (true, [0x91, 48, 100], true),
+            (true, [0x90, 48, 100], false),
+            (false, [0x91, 48, 100], false),
+        ] {
+            entry.control = control;
+            let context = InputContext {
+                port: "A".to_owned(),
+                player: Player::input(0),
+                flags: MidiInputFlags::from_entry(&entry, false),
+                clock_mode: SharedMidiClockMode::new(MidiClockMode::Off),
+            };
+            context.deliver(&mut midi.receiver(), 0, &message);
+            assert_eq!(sent(&mut audio).len(), usize::from(plays), "{message:?}");
+        }
+    }
+
+    #[test]
+    fn a_volume_that_comes_in_while_muted_changes_nothing() {
+        let (midi, mut audio) = state();
+        midi.set_muted(true);
+        midi.handle(&[0xb0, VOLUME, 100]);
+        assert_eq!(sent(&mut audio), []);
+        assert_eq!(midi.take_updates(), []);
+
+        midi.set_muted(false);
+        midi.handle(&[0xb0, VOLUME, 127]);
+        assert_eq!(sent(&mut audio), [GlobalParam::MasterVolume(1.0).into()]);
+        assert_eq!(midi.take_updates(), [UiUpdate::MasterVolume(1.0)]);
+    }
+
+    fn state() -> (MidiInput, EngineAudio) {
+        let bridge = EngineBridge::new();
+        let audio = bridge.rebind();
+        (MidiInput::new(bridge.control, CcMap::default()), audio)
+    }
+
+    fn sent(audio: &mut EngineAudio) -> Vec<ControlMessage> {
+        std::iter::from_fn(|| audio.commands.pop().ok())
+            .map(|command| match command {
+                EngineCommand::Control(message) => message,
+                EngineCommand::Patch(_) => panic!("a patch"),
+            })
+            .collect()
     }
 }

@@ -100,7 +100,12 @@ mod tests {
             notes: true,
             clock: true,
         };
-        assert_eq!(inputs.tick().cut_off, [gone]);
+        let expected = InputChanges {
+            closed: true,
+            cut_off: vec![gone],
+            other_channel: false,
+        };
+        assert_eq!(inputs.tick(), expected);
         assert_eq!(inputs.connected(&settings), ["Not There"]);
         sleep(Duration::from_millis(550));
         assert_eq!(inputs.tick(), InputChanges::default());

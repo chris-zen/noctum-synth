@@ -4317,6 +4317,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "synth-desktop-chimera"
+version = "0.1.0"
+dependencies = [
+ "eframe",
+ "parking_lot",
+ "rtrb",
+ "serde",
+ "serde_json",
+ "synth-chimera",
+ "synth-core",
+ "synth-desktop-core",
+ "tempfile",
+]
+
+[[package]]
 name = "synth-desktop-core"
 version = "0.1.0"
 dependencies = [
