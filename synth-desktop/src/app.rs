@@ -81,7 +81,7 @@ impl App {
         render.set_analysis_enabled(window.analysis_open);
 
         let mut analysis = AnalysisState {
-            tab: window.analysis_tab,
+            view: window.analysis_view.clone(),
             ..AnalysisState::default()
         };
         window.real_time.apply_to(&mut analysis.real_time);
@@ -133,7 +133,7 @@ impl App {
             main_viewport: self.main_viewport.geometry(),
             analysis_open: self.analysis_viewport.open,
             analysis_viewport: self.analysis_viewport.geometry(),
-            analysis_tab: analysis.tab,
+            analysis_view: analysis.view.clone(),
             real_time: RealTimeViewConfig::from_state(&analysis.real_time),
             monitor: self.host.monitor,
             computer_keyboard: self.keyboard.enabled,

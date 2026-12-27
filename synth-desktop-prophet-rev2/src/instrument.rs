@@ -861,8 +861,6 @@ mod tests {
         assert!(dir.join("history.json").exists());
     }
 
-    /// The instrument as the app holds it, with its files in a temporary folder
-    /// and the audio thread's end of its queues.
     #[test]
     fn the_midi_settings_of_the_app_are_followed() {
         let mut app = Fixture::new();
@@ -893,6 +891,8 @@ mod tests {
         assert!(state.output.is_some());
     }
 
+    /// The instrument as the app holds it, with its files in a temporary folder
+    /// and the audio thread's end of its queues.
     struct Fixture {
         dir: TempDir,
         ctx: egui::Context,

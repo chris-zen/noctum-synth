@@ -6,9 +6,9 @@
 //! instrument that is selected.
 //!
 //! The order of a frame: [`Instrument::take_keys`], [`Instrument::tick`],
-//! [`Instrument::mcp`], [`Instrument::finish_tick`], [`Instrument::undo`] or [`Instrument::redo`], [`Instrument::apply_keys`], what
-//! the user did in the top bar, then the page of the tab. The engine is not here:
-//! see [`crate::engine`].
+//! [`Instrument::mcp`], [`Instrument::finish_tick`], [`Instrument::undo`] or
+//! [`Instrument::redo`], [`Instrument::apply_keys`], what the user did in the top
+//! bar, then the page of the tab. The engine is not here: see [`crate::engine`].
 
 use std::path::Path;
 

@@ -60,7 +60,7 @@ pub type SharedStore = Arc<Mutex<ReferenceStore<Snapshot>>>;
 pub struct Matching {
     pub store: SharedStore,
     /// Where file names without a folder are looked up.
-    pub folder: Option<PathBuf>,
+    pub folder: PathBuf,
     /// Network clients may only read files inside `folder`.
     pub restricted: bool,
     /// One analysis at a time, so the live audio keeps its share of the machine.
@@ -68,7 +68,7 @@ pub struct Matching {
 }
 
 impl Matching {
-    pub fn new(store: SharedStore, folder: Option<PathBuf>, restricted: bool) -> Self {
+    pub fn new(store: SharedStore, folder: PathBuf, restricted: bool) -> Self {
         Self {
             store,
             folder,
@@ -392,10 +392,6 @@ impl NoctumTools {
             }
             if args.listen {
                 let reference = store.get(Some(&first.reference_id))?;
-                let folder =
-                    self.matching.folder.clone().ok_or(
-                        "There is no references folder to write the WAV files in".to_owned(),
-                    )?;
                 let (Some(a), Some(b)) = (
                     first.sound.as_ref().and_then(|s| s.audio.clone()),
                     second.sound.as_ref().and_then(|s| s.audio.clone()),
@@ -405,7 +401,7 @@ impl NoctumTools {
                         .to_owned());
                 };
                 report["files"] = json!(write_level_matched(
-                    &folder.join("compare"),
+                    &self.matching.folder.join("compare"),
                     &reference.id,
                     &reference.audio,
                     &[(&first.id, &a), (&second.id, &b)],
@@ -423,14 +419,12 @@ impl NoctumTools {
     }
 
     async fn load(&self, args: LoadReferenceArgs) -> Result<Value, String> {
-        let folder = self.matching.folder.clone();
-        if let Some(folder) = &folder
-            && self.matching.restricted
-        {
+        let folder = &self.matching.folder;
+        if self.matching.restricted {
             // So that there is somewhere to put the file the error asks for.
             let _ = std::fs::create_dir_all(folder);
         }
-        let path = resolve_audio_path(&args.path, folder.as_deref(), self.matching.restricted)?;
+        let path = resolve_audio_path(&args.path, Some(folder), self.matching.restricted)?;
         let request = ClipRequest {
             start_s: time_argument(args.start.as_ref())?,
             end_s: time_argument(args.end.as_ref())?,

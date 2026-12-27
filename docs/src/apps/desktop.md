@@ -385,6 +385,9 @@ An older build also takes out of `desktop.json` what it does not know. That is w
 there is a copy, `desktop.backup.json`: what is missing in the one comes back from
 the other. To start again from the defaults, delete both.
 
+A folder that this build made from nothing has no old entries. An older build starts
+there with its defaults, and does not keep how its analysis window was left.
+
 Settings from before there were folders for instruments (one `config.json` at the
 top) are not read; old patches can be moved into `prophet-rev2/` by hand.
 

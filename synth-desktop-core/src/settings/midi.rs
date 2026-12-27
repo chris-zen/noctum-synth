@@ -38,8 +38,8 @@ impl MidiPorts {
 /// What an instrument says of its MIDI.
 #[derive(Default)]
 pub struct MidiState {
-    /// How its output is doing. `None` for an instrument without a MIDI output: what is about it is left
-    /// out.
+    /// How its output is doing. `None` for an instrument without a MIDI output:
+    /// what is about it is left out.
     pub output: Option<PortConnectionState>,
     /// What the engine makes of the clock it follows.
     pub clock: Option<MidiClockStatus>,

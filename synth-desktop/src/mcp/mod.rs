@@ -80,7 +80,7 @@ impl McpServer {
     pub fn apply(&mut self, settings: &McpSettings, ctx: &egui::Context, guide: Guide) {
         let matching = Matching::new(
             self.references.clone(),
-            Some(self.folder.join("references")),
+            self.folder.join("references"),
             settings.allow_lan,
         );
         let captures = self.folder.join("captures");

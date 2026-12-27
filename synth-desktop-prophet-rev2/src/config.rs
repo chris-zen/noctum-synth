@@ -10,7 +10,10 @@ use synth_desktop_core::{
 
 use crate::{
     audio_render::EngineOptions,
-    ui::{analysis::config::AnalysisConfig, settings_view::Settings},
+    ui::{
+        analysis::{self, config::AnalysisConfig},
+        settings_view::Settings,
+    },
 };
 
 /// Folder under the config root that holds everything of the Rev2.
@@ -29,8 +32,8 @@ const MOVED: [(&str, &str); 8] = [
     ("computer_keyboard", "/computer_keyboard"),
     ("mcp", "/settings/mcp"),
 ];
-/// The names `/analysis/active_tab` had, by the number it has now.
-const ANALYSIS_TABS: [&str; 3] = ["RealTime", "OscDesign", "FilterDesign"];
+/// The names that `/analysis/active_tab` had for [`analysis::TABS`].
+const OLD_ANALYSIS_TABS: [&str; 2] = ["OscDesign", "FilterDesign"];
 /// Entries of `/settings/midi` that are the output's now.
 const OUTPUT: [(&str, &str); 3] = [
     ("port", "output_port"),
@@ -77,9 +80,9 @@ pub fn app_settings(config: &Config) -> Entries {
         .filter_map(|(name, place)| Some((name.to_owned(), old.pointer(place)?.clone())))
         .collect();
     if let Some(tab) = old.pointer("/analysis/active_tab")
-        && let Some(index) = ANALYSIS_TABS.iter().position(|name| tab == name)
+        && let Some(index) = OLD_ANALYSIS_TABS.iter().position(|name| tab == name)
     {
-        entries.insert("analysis_tab".to_owned(), index.into());
+        entries.insert("analysis_view".to_owned(), analysis::TABS[index].into());
     }
     if let Some(Value::Object(midi)) = old.pointer("/settings/midi") {
         entries.insert("midi".to_owned(), app_midi(midi.clone()));
@@ -185,7 +188,7 @@ mod tests {
         assert_eq!(window.main_viewport.unwrap().h, 800.5);
         assert!(window.analysis_open);
         assert_eq!(window.analysis_viewport.unwrap().w, 600.0);
-        assert_eq!(window.analysis_tab, 2);
+        assert_eq!(window.analysis_view.as_deref(), Some("Filter Design"));
         assert_eq!(window.real_time.fft.fft_size, 1024);
         assert_eq!(window.monitor, Monitor::Both);
         assert!(window.computer_keyboard);
@@ -259,7 +262,7 @@ mod tests {
         assert_eq!(desktop.midi.inputs.len(), 2);
         assert_eq!(desktop.mcp.port, 7500);
         assert_eq!(desktop.window.monitor, Monitor::default());
-        assert_eq!(desktop.window.analysis_tab, 0);
+        assert_eq!(desktop.window.analysis_view, None);
         assert!(desktop.window.computer_keyboard);
 
         config.save();

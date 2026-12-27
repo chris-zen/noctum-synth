@@ -146,8 +146,14 @@ impl<T: Default + Serialize + DeserializeOwned> SettingsFile<T> {
                     match from_entries::<T>(&alone) {
                         Ok(_) => readable.insert(key, value),
                         Err(error) => {
+                            // The error quotes what it could not read.
+                            let why = if holds_secret(&key, &value) {
+                                String::new()
+                            } else {
+                                format!(": {error}")
+                            };
                             eprintln!(
-                                "Config: ignoring unreadable \"{key}\", kept as is in the file: {error}"
+                                "Config: ignoring unreadable \"{key}\", kept as is in the file{why}"
                             );
                             unreadable.insert(key, value)
                         }
@@ -229,6 +235,15 @@ fn read_entries(path: &Path) -> Result<Entries, ConfigError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Entries::new()),
         Err(error) => Err(ConfigError::Io(path.to_owned(), error)),
     }
+}
+
+/// Whether the settings of the MCP server, which have its access token, are in
+/// an entry.
+fn holds_secret(key: &str, value: &Value) -> bool {
+    key == "mcp"
+        || value
+            .as_object()
+            .is_some_and(|entries| entries.iter().any(|(key, value)| holds_secret(key, value)))
 }
 
 fn add_missing(entries: &mut Entries, others: Entries) {
@@ -690,6 +705,32 @@ mod tests {
     }
 
     #[test]
+    fn what_a_later_build_knows_of_an_input_is_saved_back() {
+        let root = tempfile::tempdir().unwrap();
+        let input = json!({ "port": "Keys", "transpose": { "by": 12 } });
+        let mut settings = load(root.path(), json!({ "midi": { "inputs": [input] } }));
+        settings.midi.inputs[0].forward = true;
+        settings.midi.add_input("Pads".into());
+        settings.save();
+
+        let saved = entries_of(&root, DESKTOP_FILE);
+        let inputs = &saved["midi"]["inputs"];
+        assert_eq!(inputs[0]["transpose"]["by"], 12);
+        assert_eq!(inputs[0]["forward"], true);
+        assert_eq!(inputs[1]["port"], "Pads");
+    }
+
+    #[test]
+    fn an_entry_with_the_access_token_is_told_from_others() {
+        assert!(holds_secret("mcp", &json!("a token in the wrong place")));
+        assert!(holds_secret(
+            "settings",
+            &json!({ "mcp": { "port": "a token" } })
+        ));
+        assert!(!holds_secret("midi", &json!({ "inputs": 3 })));
+    }
+
+    #[test]
     fn every_entry_is_read_again() {
         let root = tempfile::tempdir().unwrap();
         let mut settings = load(root.path(), json!({}));
@@ -939,7 +980,7 @@ mod tests {
                 main_viewport: Some(place),
                 analysis_open: true,
                 analysis_viewport: Some(place),
-                analysis_tab: 2,
+                analysis_view: Some("Views".into()),
                 real_time,
                 monitor: Monitor::Both,
                 computer_keyboard: true,

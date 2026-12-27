@@ -12,8 +12,8 @@ use crate::instrument::AnalysisViews;
 
 #[derive(Default)]
 pub struct AnalysisState {
-    /// As [`synth_desktop_core::host::WindowSettings::analysis_tab`].
-    pub tab: usize,
+    /// As [`synth_desktop_core::host::WindowSettings::analysis_view`].
+    pub view: Option<String>,
     pub real_time: RealTimeState,
 }
 
@@ -23,16 +23,37 @@ pub fn show(
     info: &InstrumentInfo,
     views: &AnalysisViews,
 ) {
+    let mut open = open_tab(state.view.as_deref(), info.analysis_tabs);
     ui.horizontal(|ui| {
-        ui.selectable_value(&mut state.tab, 0, "Real Time");
-        for (tab, name) in (1..).zip(info.analysis_tabs) {
-            ui.selectable_value(&mut state.tab, tab, *name);
+        let mut changed = ui.selectable_value(&mut open, None, "Real Time").changed();
+        for (tab, name) in info.analysis_tabs.iter().enumerate() {
+            changed |= ui.selectable_value(&mut open, Some(tab), *name).changed();
+        }
+        if changed {
+            state.view = open.map(|tab| info.analysis_tabs[tab].to_owned());
         }
     });
     ui.separator();
 
-    match state.tab.checked_sub(1) {
-        Some(tab) if tab < info.analysis_tabs.len() => views.show(ui, tab),
-        _ => real_time::show(ui, &mut state.real_time),
+    match open {
+        Some(tab) => views.show(ui, tab),
+        None => real_time::show(ui, &mut state.real_time),
+    }
+}
+
+fn open_tab(view: Option<&str>, tabs: &[&str]) -> Option<usize> {
+    tabs.iter().position(|name| view == Some(*name))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ui::analysis::open_tab;
+
+    #[test]
+    fn a_view_the_instrument_does_not_have_opens_the_shared_one() {
+        let tabs = ["Osc Design", "Filter Design"];
+        assert_eq!(open_tab(Some("Filter Design"), &tabs), Some(1));
+        assert_eq!(open_tab(Some("Phase"), &tabs), None);
+        assert_eq!(open_tab(None, &tabs), None);
     }
 }

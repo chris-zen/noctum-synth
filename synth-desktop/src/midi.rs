@@ -102,6 +102,25 @@ mod tests {
     }
 
     #[test]
+    fn an_input_removed_while_its_device_is_away_stays_closed() {
+        let devices = OfflinePorts::install();
+        devices.plug("Keys");
+        let mut settings = MidiSettings::default();
+        settings.add_input("Keys".to_owned());
+        let mut inputs = MidiInputs::open(instruments(), &settings);
+        devices.unplug("Keys");
+        sleep(Duration::from_millis(550));
+        inputs.tick();
+        settings.inputs.clear();
+        inputs.follow(&settings);
+
+        devices.plug("Keys");
+        sleep(Duration::from_millis(550));
+        inputs.tick();
+        assert!(!devices.play("Keys", 0, &[0x90, 60, 100]));
+    }
+
+    #[test]
     fn only_another_channel_of_an_open_input_ends_the_notes() {
         let devices = OfflinePorts::install();
         devices.plug("Keys");

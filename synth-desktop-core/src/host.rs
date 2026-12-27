@@ -82,8 +82,8 @@ pub struct HostState {
 }
 
 impl HostState {
-    /// The app as `desktop` says it was left. Knows of no audio session yet, so [`Self::follow_audio`] reports also one
-    /// that plays already.
+    /// The app as `desktop` says it was left. Knows of no audio session yet, so
+    /// [`Self::follow_audio`] reports also one that plays already.
     pub fn new(desktop: SettingsFile<DesktopSettings>) -> Self {
         Self {
             audio_in_use: desktop.audio_config(()),
@@ -145,8 +145,9 @@ pub struct WindowSettings {
     pub main_viewport: Option<WindowGeometry>,
     pub analysis_open: bool,
     pub analysis_viewport: Option<WindowGeometry>,
-    /// 0 is the shared view, 1 the first of [`InstrumentInfo::analysis_tabs`].
-    pub analysis_tab: usize,
+    /// The open one of [`InstrumentInfo::analysis_tabs`]. `None`, or a name that
+    /// the instrument does not have, is the shared view.
+    pub analysis_view: Option<String>,
     #[serde(rename = "analysis_real_time")]
     pub real_time: RealTimeViewConfig,
     pub monitor: Monitor,

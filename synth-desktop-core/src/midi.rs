@@ -24,6 +24,7 @@ use std::{
 
 use synth_core::midi::clock::{MidiClockMode, MidiRealtimeEvent};
 
+use crate::config::Entries;
 #[cfg(any(test, feature = "test-support"))]
 use crate::midi::offline::{OfflineInput, OfflineOutput, OfflinePorts};
 
@@ -51,6 +52,9 @@ pub struct MidiInputEntry {
     /// `None` listens on all channels.
     #[serde(default)]
     pub channel: Option<u8>,
+    /// What a later build knows of this input, to be saved back.
+    #[serde(flatten)]
+    unknown: Entries,
 }
 
 impl MidiInputEntry {
@@ -61,6 +65,7 @@ impl MidiInputEntry {
             patches: true,
             forward: false,
             channel: None,
+            unknown: Entries::new(),
         }
     }
 }
@@ -347,15 +352,11 @@ impl MidiInputPorts {
             flags.clock.store(false, Ordering::Relaxed);
         }
 
-        self.connections.retain(|port, managed| {
-            if configured.contains(port.as_str()) {
-                true
-            } else {
-                self.pending.remove(port);
-                let _ = managed;
-                false
-            }
-        });
+        self.connections
+            .retain(|port, _| configured.contains(port.as_str()));
+        // Also those whose device is away, or they would open when it is back.
+        self.pending
+            .retain(|port, _| configured.contains(port.as_str()));
 
         let mut channel_changed = false;
         for entry in entries {
