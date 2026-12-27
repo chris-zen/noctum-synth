@@ -2,7 +2,7 @@
 
 Noctum, the desktop app: one window, one audio session and one top bar for every
 instrument. The one crate that knows all instruments; each is a library
-(`synth-desktop-prophet-rev2`, `synth-desktop-chimera`) on top of
+(`synth-desktop-rev2`, `synth-desktop-chimera`) on top of
 [`synth-desktop-core`](../synth-desktop-core), which holds everything that names
 no instrument.
 *Layer: desktop app. See the [workspace map](../docs/src/sdk/workspace.md).*

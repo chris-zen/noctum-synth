@@ -1007,7 +1007,7 @@ mod tests {
     #[test]
     fn a_render_matches_the_render_of_its_own_transcription() {
         use synth_desktop_core::mcp::render::{Controllers, RenderNote, RenderRequest};
-        use synth_desktop_prophet_rev2::mcp::RenderSnapshot;
+        use synth_desktop_rev2::mcp::RenderSnapshot;
         use synth_prophet::rev2::{EnvId, EnvParam, ParamId, Patch};
 
         let (score, heard, wanted) = std::thread::Builder::new()

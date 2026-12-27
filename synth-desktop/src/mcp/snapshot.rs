@@ -6,7 +6,7 @@ use tokio::sync::oneshot;
 use synth_analysis::compare::observation::Difference;
 use synth_desktop_chimera::mcp as chimera;
 use synth_desktop_core::mcp::{analysis::Rendered, render::RenderRequest};
-use synth_desktop_prophet_rev2::mcp as rev2;
+use synth_desktop_rev2::mcp as rev2;
 
 use crate::instrument::InstrumentKind;
 

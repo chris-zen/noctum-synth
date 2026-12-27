@@ -27,7 +27,7 @@ use synth_desktop_core::{
     midi::InputChanges,
     settings::MidiState,
 };
-use synth_desktop_prophet_rev2::{self as rev2, Rev2};
+use synth_desktop_rev2::{self as rev2, Rev2};
 
 use crate::{
     engine::RenderOptions,

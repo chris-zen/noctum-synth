@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use synth_desktop_chimera::mcp as chimera;
-use synth_desktop_prophet_rev2::mcp as rev2;
+use synth_desktop_rev2::mcp as rev2;
 
 /// What an instrument tells clients that does not depend on its live patch, so
 /// that the server need not ask the UI thread.

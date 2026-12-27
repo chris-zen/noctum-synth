@@ -306,7 +306,7 @@ For the Prophet Rev2 they cover:
 - **init patch** values, and how to read a **render**.
 
 The numbers that the engine crates (`synth-core`, `synth-prophet`) export are read from them. The others restate
-private constants of the DSP code and are checked by tests in `synth-desktop-prophet-rev2`.
+private constants of the DSP code and are checked by tests in `synth-desktop-rev2`.
 
 ## Render feedback
 

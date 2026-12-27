@@ -4,7 +4,7 @@
 //! After an intended change, rewrite the records and review their diff:
 //!
 //! ```sh
-//! UPDATE_LAYOUT_RECORDS=1 cargo test -p synth-desktop-prophet-rev2 layout_record
+//! UPDATE_LAYOUT_RECORDS=1 cargo test -p synth-desktop-rev2 layout_record
 //! ```
 //!
 //! Nothing drawn comes from this machine: the hardware lists and history times

@@ -16,7 +16,7 @@ use synth_desktop_core::{
     config::MidiSettings,
     midi::{InputChanges, InputContext, MidiInputPorts, PortConnectionState},
 };
-use synth_desktop_prophet_rev2 as rev2;
+use synth_desktop_rev2 as rev2;
 
 use crate::instrument::InstrumentKind;
 
@@ -187,7 +187,7 @@ mod tests {
         host::HostState,
         midi::{CutOff, InputChanges, Player, offline::OfflinePorts},
     };
-    use synth_desktop_prophet_rev2::{self as rev2, Rev2, SynthEngineBridge};
+    use synth_desktop_rev2::{self as rev2, Rev2, SynthEngineBridge};
 
     use crate::{
         instrument::InstrumentKind,

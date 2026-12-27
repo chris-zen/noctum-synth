@@ -34,7 +34,7 @@ use synth_desktop_core::{
     render::RenderBridge,
     viewport::main_viewport_builder,
 };
-use synth_desktop_prophet_rev2::{self as rev2, Rev2};
+use synth_desktop_rev2::{self as rev2, Rev2};
 
 use crate::{
     app::{APP_TITLE, App, Audio},

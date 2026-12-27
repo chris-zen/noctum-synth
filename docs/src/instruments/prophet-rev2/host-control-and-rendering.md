@@ -6,7 +6,7 @@ This page defines the host contract of the Prophet Rev2 engine. `SynthEngine`,
 
 Keep ownership of `SynthEngine` and all calls that mutate or render it on one
 audio-processing context. Other threads should pass control events to that
-context through the host's queue or lock-free transport. `synth-desktop-prophet-rev2`
+context through the host's queue or lock-free transport. `synth-desktop-rev2`
 demonstrates that pattern with `rtrb`.
 
 ## Control messages
@@ -47,7 +47,7 @@ most 24 bytes.
 | --- | --- |
 | `LayerMode`, `SplitPoint` | Update the stored layer setup. The other global parameters are not part of the program. |
 | `MasterVolume` | Set the output level. |
-| `MidiClockMode` | Select the Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `synth-desktop-prophet-rev2` may implement Master output. Slave Thru remains inactive. |
+| `MidiClockMode` | Select the Rev2 clock policy. The core receives Slave/Slave No S/S clock; a host such as `synth-desktop-rev2` may implement Master output. Slave Thru remains inactive. |
 | `ReverbAlgorithm` | Select the reverb that the Reverb effect runs. |
 | `FilterType` | Select a filter model and reset its per-voice state. |
 | `TwoPoleSelfOscillation`, `FilterOutputSaturation` | Let the filter behave like a Peak's. |

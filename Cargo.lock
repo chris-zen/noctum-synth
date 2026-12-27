@@ -4312,7 +4312,7 @@ dependencies = [
  "synth-core",
  "synth-desktop-chimera",
  "synth-desktop-core",
- "synth-desktop-prophet-rev2",
+ "synth-desktop-rev2",
  "synth-prophet",
  "tempfile",
  "tokio",
@@ -4368,7 +4368,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "synth-desktop-prophet-rev2"
+name = "synth-desktop-rev2"
 version = "0.1.0"
 dependencies = [
  "eframe",

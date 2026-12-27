@@ -25,7 +25,7 @@ use synth_desktop_core::{
     render::{AudioMetrics, Monitor},
     settings::{AudioDevices, McpState, MidiPorts, MidiState},
 };
-use synth_desktop_prophet_rev2::Rev2;
+use synth_desktop_rev2::Rev2;
 
 use crate::{
     instrument::InstrumentKind,

@@ -23,7 +23,7 @@ use synth_desktop_core::{
     midi::offline::{OfflinePorts, PortEvent},
     render::RenderBridge,
 };
-use synth_desktop_prophet_rev2::{SynthEngineAudio, SynthEngineBridge};
+use synth_desktop_rev2::{SynthEngineAudio, SynthEngineBridge};
 use synth_prophet::{
     prophet_08::midi as p08,
     rev2::{Patch, StoredProgram, midi as rev2},

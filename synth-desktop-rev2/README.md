@@ -1,4 +1,4 @@
-# synth-desktop-prophet-rev2
+# synth-desktop-rev2
 
 The Prophet Rev2 in the desktop app, as a library: the Rev2 engine on the audio
 thread, MIDI in and out, the parameter panels, the sequencer, patch storage and
@@ -52,5 +52,5 @@ into `prophet-rev2/` by hand.
 ## Tests
 
 ```bash
-RUST_MIN_STACK=16777216 cargo test -p synth-desktop-prophet-rev2
+RUST_MIN_STACK=16777216 cargo test -p synth-desktop-rev2
 ```

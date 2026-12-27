@@ -23,7 +23,7 @@ use synth_desktop_core::{
     midi::offline::OfflinePorts,
     render::RenderBridge,
 };
-use synth_desktop_prophet_rev2::SynthEngineAudio;
+use synth_desktop_rev2::SynthEngineAudio;
 
 use crate::{
     app::{App, Audio},

@@ -127,7 +127,7 @@ synth-desktop-core/src/          shared; names no instrument
 ├── icons.rs, theme.rs           icon buttons, colours by role
 └── mcp/                         MCP transport and queue, McpOp, note names, analysis types
 
-synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
+synth-desktop-rev2/src/  depends on synth-desktop-core and synth-prophet
 ├── instrument.rs                Rev2: what the app calls on the UI thread
 ├── audio_render.rs, engine.rs   the Rev2 engine as the host's renderer, and its queues
 ├── midi/, mcp/                  Rev2 MIDI decoding and output, what MCP tools do to it

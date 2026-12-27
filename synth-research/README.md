@@ -6,7 +6,7 @@ The library remains `no_std`; host CLIs stay in `synth-tools`.
 Dependency direction:
 
 ```text
-synth-desktop ─► synth-desktop-prophet-rev2 ─► synth-prophet ─► synth-core
+synth-desktop ─► synth-desktop-rev2 ─► synth-prophet ─► synth-core
 synth-tools ─► synth-research ────► synth-core
 ```
 

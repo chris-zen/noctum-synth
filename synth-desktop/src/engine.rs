@@ -19,7 +19,7 @@ use synth_desktop_core::{
     audio::{AudioConfig, AudioManager, RenderSetup},
     render::{self, Render, RenderBridge},
 };
-use synth_desktop_prophet_rev2 as rev2;
+use synth_desktop_rev2 as rev2;
 
 use crate::instrument::InstrumentKind;
 
@@ -174,7 +174,7 @@ mod tests {
         host::{HostState, NewSession},
         render::{HostRenderer, RenderBridge},
     };
-    use synth_desktop_prophet_rev2::{self as rev2, Rev2};
+    use synth_desktop_rev2::{self as rev2, Rev2};
 
     use crate::{
         engine::{EngineLinks, Renderer, start_offline},

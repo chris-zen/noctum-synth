@@ -1,5 +1,5 @@
 [package]
-name = "synth-desktop-prophet-rev2"
+name = "synth-desktop-rev2"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
