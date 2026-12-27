@@ -11,10 +11,8 @@ use crate::{
         spectrum::{self, SpectrumConfig},
     },
     note_name::NoteNaming,
+    theme,
 };
-
-const INPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 150, 45);
-const OUTPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 205, 255);
 
 pub struct FftState {
     pub(crate) input_buffer: [f32; 4096],
@@ -269,8 +267,16 @@ fn source_selector(ui: &mut egui::Ui, source: &mut SignalSource) -> bool {
     let before = *source;
     ui.label("Signal:");
     for (value, label, color) in [
-        (SignalSource::Input, "I", Some(INPUT_LEFT_COLOR)),
-        (SignalSource::Output, "O", Some(OUTPUT_LEFT_COLOR)),
+        (
+            SignalSource::Input,
+            "I",
+            Some(theme::input_left(ui.visuals())),
+        ),
+        (
+            SignalSource::Output,
+            "O",
+            Some(theme::output_left(ui.visuals())),
+        ),
         (SignalSource::InputAndOutput, "I+O", None),
     ] {
         let text = color.map_or_else(
@@ -497,11 +503,11 @@ pub(crate) fn draw_spectrum(
     };
     let input_trace = spectrum::SpectrumTrace {
         db_values: input_db,
-        color: INPUT_LEFT_COLOR,
+        color: theme::input_left(ui.visuals()),
     };
     let output_trace = spectrum::SpectrumTrace {
         db_values: output_db,
-        color: OUTPUT_LEFT_COLOR,
+        color: theme::output_left(ui.visuals()),
     };
     let plot_rect = match state.source {
         SignalSource::Input => spectrum::render_spectra(ui, &[input_trace], &config, 0.0),

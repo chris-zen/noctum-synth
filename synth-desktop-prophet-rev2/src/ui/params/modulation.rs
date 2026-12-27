@@ -1,6 +1,9 @@
 use eframe::egui;
 
-use synth_desktop_core::layout::{ModulePanelPart, fixed_panel_scroll, module_panel_with_header};
+use synth_desktop_core::{
+    layout::{ModulePanelPart, fixed_panel_scroll, module_panel_with_header},
+    theme,
+};
 use synth_prophet::rev2::{DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource};
 
 use crate::{
@@ -122,7 +125,7 @@ fn mod_route_button(
 
     let mut button = egui::Button::selectable(selected, label).frame_when_inactive(true);
     if enabled && !selected {
-        button = button.fill(egui::Color32::from_rgb(0, 55, 90));
+        button = button.fill(theme::active(ui.visuals()));
     }
 
     let response = if route_index < 8 {
@@ -220,7 +223,7 @@ fn mod_slot_label_button(ui: &mut egui::Ui, layer: &mut LayerPatch, index: usize
     let enabled = layer.mod_matrix.free_slots[index].enabled;
     let mut button = egui::Button::new((index + 1).to_string()).frame_when_inactive(true);
     if enabled {
-        button = button.fill(egui::Color32::from_rgb(0, 55, 90));
+        button = button.fill(theme::active(ui.visuals()));
     }
     if ui
         .add_sized(MOD_SLOT_BUTTON_SIZE, button)
@@ -237,7 +240,7 @@ fn dedicated_slot_label_button(ui: &mut egui::Ui, layer: &mut LayerPatch, index:
     let label = DedicatedModSource::ALL[index].name();
     let mut button = egui::Button::new(label).frame_when_inactive(true);
     if enabled {
-        button = button.fill(egui::Color32::from_rgb(0, 55, 90));
+        button = button.fill(theme::active(ui.visuals()));
     }
     if ui
         .add_sized(

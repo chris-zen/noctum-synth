@@ -1,5 +1,7 @@
 use eframe::egui;
 
+use crate::theme;
+
 pub const FFT_LABEL_W: f32 = 38.0;
 pub const FFT_BOTTOM_H: f32 = 18.0;
 pub const FFT_TOP_H: f32 = 8.0;
@@ -82,8 +84,8 @@ pub fn render_spectra(
     );
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(plot_rect, 0.0, egui::Color32::from_rgb(20, 20, 24));
-    let grid_color = egui::Color32::from_rgb(50, 50, 58);
+    painter.rect_filled(plot_rect, 0.0, theme::plot_background(ui.visuals()));
+    let grid_color = theme::plot_grid(ui.visuals());
 
     let fft_size = config.fft_size;
     let sr = config.sample_rate;
@@ -117,7 +119,7 @@ pub fn render_spectra(
                 egui::Align2::RIGHT_CENTER,
                 format!("{:.0}", db),
                 egui::FontId::monospace(9.0),
-                egui::Color32::from_rgb(120, 120, 130),
+                theme::plot_label(ui.visuals()),
             );
         }
         db -= db_step;
@@ -166,7 +168,7 @@ pub fn render_spectra(
                 egui::Align2::CENTER_TOP,
                 text,
                 egui::FontId::monospace(9.0),
-                egui::Color32::from_rgb(120, 120, 130),
+                theme::plot_label(ui.visuals()),
             );
         }
     }

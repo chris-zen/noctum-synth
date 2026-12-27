@@ -1,6 +1,6 @@
 use eframe::egui;
 
-use crate::audio::AudioBlock;
+use crate::{audio::AudioBlock, theme};
 
 const RMS_TAU_S: f32 = 0.300;
 const PEAK_RELEASE_TAU_S: f32 = 0.080;
@@ -15,11 +15,6 @@ const LABEL_GAP: f32 = 10.0;
 const METER_GREEN: egui::Color32 = egui::Color32::from_rgb(40, 180, 70);
 const METER_YELLOW: egui::Color32 = egui::Color32::from_rgb(220, 190, 40);
 const METER_RED: egui::Color32 = egui::Color32::from_rgb(220, 50, 50);
-
-const INPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 150, 45);
-const INPUT_RIGHT_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 205, 80);
-const OUTPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 205, 255);
-const OUTPUT_RIGHT_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 125, 255);
 
 #[derive(Default)]
 pub struct VuMeterState {
@@ -183,7 +178,7 @@ pub fn draw_vu_meter(ui: &mut egui::Ui, state: &mut VuMeterState) {
     }
 
     let painter = ui.painter_at(rect);
-    painter.rect_filled(rect, 0.0, egui::Color32::from_rgb(20, 20, 24));
+    painter.rect_filled(rect, 0.0, theme::plot_background(ui.visuals()));
 
     let title_h = 18.0;
     let label_h = 14.0;
@@ -212,15 +207,15 @@ pub fn draw_vu_meter(ui: &mut egui::Ui, state: &mut VuMeterState) {
     );
 
     let channels = [
-        (&state.input_l, "IL", INPUT_LEFT_COLOR),
-        (&state.input_r, "IR", INPUT_RIGHT_COLOR),
-        (&state.output_l, "OL", OUTPUT_LEFT_COLOR),
-        (&state.output_r, "OR", OUTPUT_RIGHT_COLOR),
+        (&state.input_l, "IL", theme::input_left(ui.visuals())),
+        (&state.input_r, "IR", theme::input_right(ui.visuals())),
+        (&state.output_l, "OL", theme::output_left(ui.visuals())),
+        (&state.output_r, "OR", theme::output_right(ui.visuals())),
     ];
 
     let plot_h = bottom - top;
-    let grid_color = egui::Color32::from_rgb(50, 50, 58);
-    let label_color = egui::Color32::from_rgb(120, 120, 130);
+    let grid_color = theme::plot_grid(ui.visuals());
+    let label_color = theme::plot_label(ui.visuals());
     let hold_color = egui::Color32::from_rgb(230, 230, 240);
     let db_marks = [-48, -36, -24, -18, -12, -6, 0];
 
@@ -309,7 +304,7 @@ pub fn draw_vu_meter(ui: &mut egui::Ui, state: &mut VuMeterState) {
         egui::Align2::CENTER_BOTTOM,
         "I",
         egui::FontId::monospace(9.0),
-        INPUT_LEFT_COLOR,
+        theme::input_left(ui.visuals()),
     );
     painter.text(
         egui::pos2(
@@ -319,7 +314,7 @@ pub fn draw_vu_meter(ui: &mut egui::Ui, state: &mut VuMeterState) {
         egui::Align2::CENTER_BOTTOM,
         "O",
         egui::FontId::monospace(9.0),
-        OUTPUT_LEFT_COLOR,
+        theme::output_left(ui.visuals()),
     );
 }
 

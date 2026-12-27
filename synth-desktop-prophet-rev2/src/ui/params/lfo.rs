@@ -1,7 +1,10 @@
 use eframe::egui;
 
 use synth_core::dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ};
-use synth_desktop_core::layout::{control_cell, fixed_panel_scroll};
+use synth_desktop_core::{
+    layout::{control_cell, fixed_panel_scroll},
+    theme,
+};
 use synth_prophet::rev2::{
     LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ParamId,
 };
@@ -38,7 +41,7 @@ pub(crate) fn lfo_module(
                     let mut button = egui::Button::selectable(selected, format!("{}", index + 1))
                         .frame_when_inactive(true);
                     if active && !selected {
-                        button = button.fill(egui::Color32::from_rgb(0, 55, 90));
+                        button = button.fill(theme::active(ui.visuals()));
                     }
                     if ui.add_sized(LFO_INDEX_BUTTON_SIZE, button).clicked() {
                         state.selected_lfo = index;

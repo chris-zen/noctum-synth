@@ -12,6 +12,7 @@ use synth_prophet::rev2::{OscillatorPreview, SourceEngineKind};
 use synth_desktop_core::{
     analysis::spectrum::{self, SpectrumConfig},
     note_name::NoteNaming,
+    theme,
 };
 
 const WF_BOTTOM_H: f32 = 14.0;
@@ -654,10 +655,10 @@ fn draw_waveform(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
     );
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(plot_rect, 0.0, egui::Color32::from_rgb(20, 20, 24));
+    painter.rect_filled(plot_rect, 0.0, theme::plot_background(ui.visuals()));
 
-    let grid_color = egui::Color32::from_rgb(50, 50, 58);
-    let label_color = egui::Color32::from_rgb(120, 120, 130);
+    let grid_color = theme::plot_grid(ui.visuals());
+    let label_color = theme::plot_label(ui.visuals());
     let font_id = egui::FontId::monospace(8.0);
     let center_y = plot_rect.center().y;
     let y_scale = plot_rect.height() * 0.5;
@@ -786,7 +787,7 @@ fn draw_waveform(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
             egui::Align2::CENTER_CENTER,
             "Click Render",
             egui::FontId::monospace(12.0),
-            egui::Color32::from_rgb(120, 120, 130),
+            theme::plot_label(ui.visuals()),
         );
     }
 
@@ -837,7 +838,7 @@ fn draw_waveform(ui: &mut egui::Ui, state: &mut OscillatorViewState) {
             egui::Align2::CENTER_TOP,
             format!("{tick_ms:.0}ms"),
             egui::FontId::monospace(9.0),
-            egui::Color32::from_rgb(120, 120, 130),
+            theme::plot_label(ui.visuals()),
         );
         tick_ms += tick_interval;
     }

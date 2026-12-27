@@ -12,6 +12,7 @@ use crate::{
         spectrum_analyzer::{FftState, fill_fft_from_captured, process_fft_trace},
     },
     audio::{AudioBlock, MAX_AUDIO_BUF},
+    theme,
 };
 
 const MAX_CAPTURE_DURATION_MS: f32 = 5000.0;
@@ -24,11 +25,6 @@ const CLICK_MAD_EPS: f32 = 1e-4;
 const CLICK_MAD_SCALE: f32 = 1.4826;
 const CLICK_MIN_PERIOD: usize = 8;
 const CLICK_MAX_PERIOD: usize = 512;
-
-const INPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 150, 45);
-const INPUT_RIGHT_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 205, 80);
-const OUTPUT_LEFT_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 205, 255);
-const OUTPUT_RIGHT_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 125, 255);
 
 // ---------------------------------------------------------------------------
 // Enums
@@ -1044,8 +1040,16 @@ fn source_selector(ui: &mut egui::Ui, source: &mut SignalSource) -> bool {
     let before = *source;
     ui.label("Signal:");
     for (value, label, color) in [
-        (SignalSource::Input, "I", Some(INPUT_LEFT_COLOR)),
-        (SignalSource::Output, "O", Some(OUTPUT_LEFT_COLOR)),
+        (
+            SignalSource::Input,
+            "I",
+            Some(theme::input_left(ui.visuals())),
+        ),
+        (
+            SignalSource::Output,
+            "O",
+            Some(theme::output_left(ui.visuals())),
+        ),
         (SignalSource::InputAndOutput, "I+O", None),
     ] {
         let text = color.map_or_else(
@@ -1472,14 +1476,14 @@ pub(crate) fn draw_oscilloscope(
     );
     let painter = ui.painter_at(rect);
 
-    painter.rect_filled(plot_rect, 0.0, egui::Color32::from_rgb(20, 20, 24));
+    painter.rect_filled(plot_rect, 0.0, theme::plot_background(ui.visuals()));
 
     let y_scale = plot_rect.height() * 0.48;
     let center_y = plot_rect.center().y;
     let display_yscale = y_scale / state.y_range;
     let font_id = egui::FontId::monospace(8.0);
-    let label_color = egui::Color32::from_rgb(120, 120, 130);
-    let grid_color = egui::Color32::from_rgb(50, 50, 58);
+    let label_color = theme::plot_label(ui.visuals());
+    let grid_color = theme::plot_grid(ui.visuals());
 
     for step in -4..=4 {
         let val = step as f32 * 0.25 * state.y_range;
@@ -1762,8 +1766,8 @@ pub(crate) fn draw_oscilloscope(
             end,
             trig_f32,
             samples_to_show,
-            OUTPUT_LEFT_COLOR,
-            OUTPUT_RIGHT_COLOR,
+            theme::output_left(ui.visuals()),
+            theme::output_right(ui.visuals()),
             overlay,
         );
     }
@@ -1783,8 +1787,8 @@ pub(crate) fn draw_oscilloscope(
             end,
             trig_f32,
             samples_to_show,
-            INPUT_LEFT_COLOR,
-            INPUT_RIGHT_COLOR,
+            theme::input_left(ui.visuals()),
+            theme::input_right(ui.visuals()),
             overlay,
         );
     }

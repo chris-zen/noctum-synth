@@ -18,6 +18,7 @@ use synth_desktop_core::{
     midi::{
         MidiInputEntry, PortConnectionState, list_input_ports, list_output_ports, merged_port_list,
     },
+    theme,
 };
 
 use crate::{
@@ -177,11 +178,8 @@ const SAMPLE_RATE_COLUMN_WIDTH: f32 = 160.0;
 const RENDER_THREADS_COLUMN_WIDTH: f32 = 120.0;
 const CHANNELS_LIST_WIDTH: f32 = 60.0;
 const SEPARATOR_WIDTH: f32 = 8.0;
-const APPLY_BUTTON_FILL: egui::Color32 = egui::Color32::from_rgb(40, 100, 180);
-const UNAVAILABLE_PORT_COLOR: egui::Color32 = egui::Color32::from_rgb(220, 80, 80);
 /// Stands in for the access token while it is hidden.
 const TOKEN_MASK: &str = "********";
-const MCP_RUNNING_COLOR: egui::Color32 = egui::Color32::from_rgb(80, 180, 100);
 
 /// Snapshot of the audio settings currently in use by the live audio session.
 #[derive(Clone)]
@@ -446,7 +444,7 @@ fn midi_settings_panel(
 
                             ui.horizontal(|ui| {
                                 let label = if unavailable {
-                                    egui::RichText::new(port).color(UNAVAILABLE_PORT_COLOR)
+                                    egui::RichText::new(port).color(theme::unavailable(ui.visuals()))
                                 } else {
                                     egui::RichText::new(port)
                                 };
@@ -536,7 +534,7 @@ fn midi_settings_panel(
                                     != PortConnectionState::Connected;
 
                             let label = if unavailable {
-                                egui::RichText::new(port).color(UNAVAILABLE_PORT_COLOR)
+                                egui::RichText::new(port).color(theme::unavailable(ui.visuals()))
                             } else {
                                 egui::RichText::new(port)
                             };
@@ -854,7 +852,7 @@ fn audio_settings_panel(
                     };
                     let mut button = egui::Button::new(label);
                     if enabled {
-                        button = button.fill(APPLY_BUTTON_FILL);
+                        button = button.fill(theme::apply(ui.visuals()));
                     }
                     if ui.add_enabled(enabled, button).clicked() {
                         apply(desktop.audio_config(settings.engine_options(filter_type)));
@@ -1008,7 +1006,7 @@ fn output_device_list(ui: &mut egui::Ui, desktop: &mut DesktopSettings, output_d
         let selected = desktop.audio_device.as_deref() == Some(device.as_str());
         let unavailable = selected && !output_devices.iter().any(|listed| listed == device);
         let label = if unavailable {
-            egui::RichText::new(device).color(UNAVAILABLE_PORT_COLOR)
+            egui::RichText::new(device).color(theme::unavailable(ui.visuals()))
         } else {
             egui::RichText::new(device)
         };
@@ -1028,7 +1026,7 @@ fn input_device_list(ui: &mut egui::Ui, desktop: &mut DesktopSettings, input_dev
         let selected = desktop.audio_input.as_deref() == Some(device.as_str());
         let unavailable = selected && !input_devices.iter().any(|listed| listed == device);
         let label = if unavailable {
-            egui::RichText::new(device).color(UNAVAILABLE_PORT_COLOR)
+            egui::RichText::new(device).color(theme::unavailable(ui.visuals()))
         } else {
             egui::RichText::new(device)
         };
@@ -1057,7 +1055,7 @@ fn pair_list(ui: &mut egui::Ui, channels: Option<u16>, current: u16) -> Option<u
     // The saved pair stays listed when the device is unplugged or offers fewer channels.
     if current >= pairs {
         let label = egui::RichText::new(audio::channel_pair_label(current, channels))
-            .color(UNAVAILABLE_PORT_COLOR);
+            .color(theme::unavailable(ui.visuals()));
         truncated_selectable(ui, true, label);
     }
     clicked
@@ -1252,7 +1250,7 @@ fn mcp_panel(
                 let label = if retry { "Retry" } else { "Apply changes" };
                 let mut button = egui::Button::new(label);
                 if invalid.is_none() {
-                    button = button.fill(APPLY_BUTTON_FILL);
+                    button = button.fill(theme::apply(ui.visuals()));
                 }
                 button_clicked = ui.add_enabled(invalid.is_none(), button).clicked();
             }
@@ -1274,7 +1272,7 @@ fn mcp_panel(
                 _ => None,
             };
             if let Some(problem) = problem {
-                ui.colored_label(UNAVAILABLE_PORT_COLOR, problem);
+                ui.colored_label(theme::unavailable(ui.visuals()), problem);
             }
 
             ui.add_space(4.0);
@@ -1293,9 +1291,12 @@ fn mcp_panel(
 /// Colored dot and text for the server's state, laid out right to left.
 fn mcp_status(ui: &mut egui::Ui, status: &McpStatus) {
     let (color, text) = match status {
-        McpStatus::Running(address) => (MCP_RUNNING_COLOR, format!("Running on {address}")),
+        McpStatus::Running(address) => (
+            theme::running(ui.visuals()),
+            format!("Running on {address}"),
+        ),
         McpStatus::Stopped => (ui.visuals().weak_text_color(), "Stopped".to_owned()),
-        McpStatus::Error(_) => (UNAVAILABLE_PORT_COLOR, "Not running".to_owned()),
+        McpStatus::Error(_) => (theme::unavailable(ui.visuals()), "Not running".to_owned()),
     };
     ui.label(text);
     let (dot, _) = ui.allocate_exact_size(egui::Vec2::splat(8.0), egui::Sense::hover());
@@ -1352,7 +1353,7 @@ fn mcp_permissions(ui: &mut egui::Ui, settings: &mut McpSettings) {
     );
     if settings.allow_lan {
         ui.colored_label(
-            UNAVAILABLE_PORT_COLOR,
+            theme::unavailable(ui.visuals()),
             "Anyone on the network who has the token can change and save your patches.",
         );
     }
