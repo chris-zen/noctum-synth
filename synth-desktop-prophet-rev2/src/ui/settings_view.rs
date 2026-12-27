@@ -23,7 +23,7 @@ use synth_desktop_core::{
 };
 
 use crate::{
-    audio_render::EngineOptions, config::INSTRUMENT, engine::SynthEngineControl,
+    Rev2, audio_render::EngineOptions, config::INSTRUMENT, engine::SynthEngineControl,
     mcp::McpServerManager, midi, render_threads::RenderThreads,
 };
 
@@ -162,12 +162,11 @@ const CONTROL_DIVISOR_OPTIONS: [u32; 8] = [1, 2, 4, 8, 16, 32, 64, 128];
 /// Height of a column's title and separator, above its list.
 const COLUMN_HEADER_HEIGHT: f32 = 27.0;
 /// Page height outside the lists, used until the first frame has been measured.
-const ESTIMATED_PAGE_OVERHEAD: f32 = 420.0;
+const ESTIMATED_PAGE_OVERHEAD: f32 = 560.0;
 /// The lists stop shrinking here, and the page scrolls instead.
 const MIN_LIST_HEIGHT: f32 = 64.0;
 const PANEL_SPACING: f32 = 12.0;
 const SAMPLE_RATE_COLUMN_WIDTH: f32 = 160.0;
-const RENDER_THREADS_COLUMN_WIDTH: f32 = 120.0;
 const CHANNELS_LIST_WIDTH: f32 = 60.0;
 const SEPARATOR_WIDTH: f32 = 8.0;
 /// Stands in for the access token while it is hidden.
@@ -273,7 +272,8 @@ pub(crate) fn page(
     machine: &Machine,
 ) -> bool {
     let mut save_now = false;
-    let audio_pending = host.audio_pending() || settings.render_threads != threads_in_use;
+    // The number of render threads needs a new audio session, as the devices do.
+    let waiting = settings.render_threads != threads_in_use;
 
     let overhead_id = egui::Id::new("settings_page_overhead");
     let measured_overhead = ui.data(|data| data.get_temp::<f32>(overhead_id));
@@ -288,7 +288,7 @@ pub(crate) fn page(
                 ui,
                 full_width,
                 &mut host.desktop.midi,
-                &mut settings.multi_mode_channel,
+                settings.multi_mode_channel.is_some(),
                 midi_inputs,
                 control,
                 &machine.midi_inputs,
@@ -297,34 +297,33 @@ pub(crate) fn page(
             );
             ui.add_space(PANEL_SPACING);
 
-            audio_settings_panel(
-                ui,
-                full_width,
-                audio_pending,
-                host,
-                settings,
-                machine,
-                list_heights.audio,
-            );
-            ui.add_space(PANEL_SPACING);
-
-            // Subtracting the gaps the row adds keeps its right edge on the
-            // other panels'.
-            let gap = ui.spacing().item_spacing.x;
-            let column_width = ((full_width - 3.0 * gap) / 4.0).max(0.0);
-            let height = list_heights.engine;
-            ui.horizontal_top(|ui| {
-                oversampling_panel(ui, column_width, settings, control, height);
-                filter_voicing_panel(ui, column_width, settings, filter_type, control, height);
-                reverb_panel(ui, column_width, settings, control, height);
-                control_rate_panel(ui, column_width, settings, control, height);
-            });
+            audio_settings_panel(ui, full_width, waiting, host, machine, list_heights.audio);
             ui.add_space(PANEL_SPACING);
 
             mcp_panel(ui, full_width, &mut host.desktop.mcp, mcp, &mut save_now);
             ui.add_space(PANEL_SPACING);
 
             general_panel(ui, full_width, &mut host.desktop);
+            ui.add_space(PANEL_SPACING);
+
+            instrument_heading(ui, Rev2::INFO.name, waiting, host);
+            settings_panel(ui, full_width, "Multi Mode", |ui, _| {
+                multi_mode_picker(ui, &mut settings.multi_mode_channel);
+            });
+            ui.add_space(PANEL_SPACING);
+
+            // Subtracting the gaps the row adds keeps its right edge on the
+            // other panels'.
+            let gap = ui.spacing().item_spacing.x;
+            let column_width = ((full_width - 4.0 * gap) / 5.0).max(0.0);
+            let height = list_heights.instrument;
+            ui.horizontal_top(|ui| {
+                oversampling_panel(ui, column_width, settings, control, height);
+                filter_voicing_panel(ui, column_width, settings, filter_type, control, height);
+                reverb_panel(ui, column_width, settings, control, height);
+                control_rate_panel(ui, column_width, settings, control, height);
+                render_threads_panel(ui, column_width, settings, &machine.render_threads, height);
+            });
         });
 
     // Everything on the page except the lists, as laid out this frame. The next
@@ -342,7 +341,7 @@ fn midi_settings_panel(
     ui: &mut egui::Ui,
     width: f32,
     midi: &mut MidiSettings,
-    multi_mode_channel: &mut Option<u8>,
+    channels_from_multi_mode: bool,
     midi_inputs: &mut midi::MidiInputManager,
     control: &SynthEngineControl,
     midi_input_ports: &[String],
@@ -429,7 +428,7 @@ fn midi_settings_panel(
                                                     clock_change = Some(clock);
                                                 }
                                                 ui.add_enabled_ui(
-                                                    multi_mode_channel.is_none(),
+                                                    !channels_from_multi_mode,
                                                     |ui| {
                                                         midi_channel_picker(
                                                             ui,
@@ -525,10 +524,6 @@ fn midi_settings_panel(
                 .num_columns(2)
                 .spacing([8.0, 6.0])
                 .show(ui, |ui| {
-                    ui.strong("Multi Mode");
-                    multi_mode_picker(ui, multi_mode_channel);
-                    ui.end_row();
-
                     ui.strong("MIDI Clock");
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 4.0;
@@ -616,7 +611,8 @@ fn midi_settings_panel(
 struct ListHeights {
     midi: f32,
     audio: f32,
-    engine: f32,
+    /// Of the lists of the instrument, which sit side by side.
+    instrument: f32,
 }
 
 impl ListHeights {
@@ -631,9 +627,9 @@ impl ListHeights {
         Self::split(ui.available_height() - overhead)
     }
 
-    /// The height the lists take on the page; the engine lists sit side by side.
+    /// The height the lists take on the page.
     fn total(&self) -> f32 {
-        self.midi + self.audio + self.engine
+        self.midi + self.audio + self.instrument
     }
 
     /// Shares the height left for lists out between the panels.
@@ -643,7 +639,7 @@ impl ListHeights {
         Self {
             midi: list(1.0),
             audio: list(Self::AUDIO_WEIGHT),
-            engine: list(1.0),
+            instrument: list(1.0),
         }
     }
 }
@@ -741,18 +737,16 @@ fn midi_column_widths(content_width: f32, spacing: f32) -> (f32, f32) {
     (input, usable - input)
 }
 
-/// Widths of each device column (output and input), of the sample rate column
-/// and of the render threads column.
-fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32, f32) {
-    let gaps = spacing * 6.0;
-    let usable = (content_width - gaps - 3.0 * SEPARATOR_WIDTH).max(0.0);
+/// Widths of each device column (output and input) and of the sample rate column.
+fn audio_column_widths(content_width: f32, spacing: f32) -> (f32, f32) {
+    let gaps = spacing * 4.0;
+    let usable = (content_width - gaps - 2.0 * SEPARATOR_WIDTH).max(0.0);
     if usable <= 0.0 {
-        return (0.0, 0.0, 0.0);
+        return (0.0, 0.0);
     }
     let rate = (usable * 0.2).clamp(80.0, SAMPLE_RATE_COLUMN_WIDTH);
-    let threads = (usable * 0.16).clamp(80.0, RENDER_THREADS_COLUMN_WIDTH);
-    let device = ((usable - rate - threads) / 2.0).max(0.0);
-    (device, rate, threads)
+    let device = ((usable - rate) / 2.0).max(0.0);
+    (device, rate)
 }
 
 /// Width the channel list and its separator take inside a device column.
@@ -760,17 +754,18 @@ fn nested_channels_width(spacing: f32) -> f32 {
     CHANNELS_LIST_WIDTH + SEPARATOR_WIDTH + 2.0 * spacing
 }
 
-#[allow(clippy::too_many_arguments)]
+/// `instrument_waits` is whether a setting of the instrument needs a new session
+/// too: Apply starts one with everything that waits.
 fn audio_settings_panel(
     ui: &mut egui::Ui,
     width: f32,
-    pending: bool,
+    instrument_waits: bool,
     host: &mut HostState,
-    settings: &mut Settings,
     machine: &Machine,
     list_height: f32,
 ) {
     let applying = host.audio.applying;
+    let pending = host.audio_pending() || instrument_waits;
     let desktop: &mut DesktopSettings = &mut host.desktop;
     let restart = &mut host.restart_audio;
     let frame = egui::Frame::group(ui.style());
@@ -791,26 +786,13 @@ fn audio_settings_panel(
                         *restart = true;
                     }
 
-                    let enabled = pending && !applying;
-                    let label = if applying {
-                        "Applying..."
-                    } else {
-                        "Apply changes"
-                    };
-                    let mut button = egui::Button::new(label);
-                    if enabled {
-                        button = button.fill(theme::apply(ui.visuals()));
-                    }
-                    if ui.add_enabled(enabled, button).clicked() {
-                        *restart = true;
-                    }
+                    *restart |= apply_button(ui, pending, applying);
                 });
             });
             ui.separator();
 
             let spacing = ui.spacing().item_spacing.x;
-            let (device_width, rate_width, threads_width) =
-                audio_column_widths(content_width, spacing);
+            let (device_width, rate_width) = audio_column_widths(content_width, spacing);
 
             ui.horizontal_top(|ui| {
                 ui.set_height(COLUMN_HEADER_HEIGHT + list_height);
@@ -878,31 +860,24 @@ fn audio_settings_panel(
                         }
                     },
                 );
-                ui.separator();
-                settings_column(
-                    ui,
-                    threads_width,
-                    "Render Threads",
-                    "render_threads_list_scroll",
-                    list_height,
-                    |ui| {
-                        for &threads in &machine.render_threads {
-                            ui.selectable_value(
-                                &mut settings.render_threads,
-                                threads,
-                                threads.label(),
-                            )
-                            .on_hover_text(
-                                "The sound is the same with any number. Auto uses more \
-                                 than one where the system runs them with the audio \
-                                 callback (macOS).",
-                            );
-                        }
-                    },
-                );
             });
         });
     });
+}
+
+/// Starts the audio again with what was chosen. Returns whether it was clicked.
+fn apply_button(ui: &mut egui::Ui, pending: bool, applying: bool) -> bool {
+    let enabled = pending && !applying;
+    let label = if applying {
+        "Applying..."
+    } else {
+        "Apply changes"
+    };
+    let mut button = egui::Button::new(label);
+    if enabled {
+        button = button.fill(theme::apply(ui.visuals()));
+    }
+    ui.add_enabled(enabled, button).clicked()
 }
 
 /// A device list, with the selected device's channel pairs listed beside it.
@@ -1006,6 +981,19 @@ fn pair_list(ui: &mut egui::Ui, channels: Option<u16>, current: u16) -> Option<u
         truncated_selectable(ui, true, label);
     }
     clicked
+}
+
+/// Begins the part of the page that is the instrument's. While one of its settings
+/// waits for a new session (`waiting`), it can be applied from here too.
+fn instrument_heading(ui: &mut egui::Ui, name: &str, waiting: bool, host: &mut HostState) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(name).heading().strong());
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if waiting {
+                host.restart_audio |= apply_button(ui, true, host.audio.applying);
+            }
+        });
+    });
 }
 
 fn oversampling_panel(
@@ -1123,6 +1111,28 @@ fn filter_voicing_panel(
                 .on_disabled_hover_text(&unavailable);
             if saturation.changed() {
                 control.set_filter_output_saturation(settings.filter_output_saturation);
+            }
+        });
+    });
+}
+
+fn render_threads_panel(
+    ui: &mut egui::Ui,
+    width: f32,
+    settings: &mut Settings,
+    choices: &[RenderThreads],
+    list_height: f32,
+) {
+    settings_panel(ui, width, "Render Threads", |ui, width| {
+        settings_list(ui, "render_threads_list_scroll", width, list_height, |ui| {
+            for &threads in choices {
+                ui.selectable_value(&mut settings.render_threads, threads, threads.label())
+                    .on_hover_text(
+                        "The sound is the same with any number. Auto uses more \
+                             than one where the system runs them with the audio \
+                             callback (macOS). A change waits for Apply changes, as it \
+                             restarts the audio.",
+                    );
             }
         });
     });
@@ -1405,13 +1415,13 @@ mod tests {
     fn window_height_is_shared_by_the_lists() {
         let lists = ListHeights::split(400.0);
         assert_eq!(
-            (lists.midi, lists.audio, lists.engine),
+            (lists.midi, lists.audio, lists.instrument),
             (100.0, 200.0, 100.0)
         );
 
         let small = ListHeights::split(-30.0);
         assert_eq!(
-            (small.midi, small.audio, small.engine),
+            (small.midi, small.audio, small.instrument),
             (MIN_LIST_HEIGHT, MIN_LIST_HEIGHT, MIN_LIST_HEIGHT)
         );
     }

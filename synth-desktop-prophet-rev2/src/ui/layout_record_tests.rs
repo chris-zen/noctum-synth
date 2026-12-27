@@ -164,6 +164,28 @@ fn settings_with_the_server_running_match() {
     });
 }
 
+#[test]
+fn a_change_of_the_render_threads_can_be_applied_where_it_was_made() {
+    let mut screen = Screen::new(egui::vec2(900.0, SETTINGS_HEIGHT), true);
+    let mut page = SettingsPage::new();
+    let apply = |screen: &Screen| {
+        let texts = screen.texts().iter();
+        texts.filter(|(text, _)| text == "Apply changes").count()
+    };
+    screen.settle(|ui| page.show(ui));
+    assert_eq!(apply(&screen), 1);
+
+    screen.click("1 (serial)", |ui| page.show(ui));
+    assert_eq!(page.settings.render_threads, RenderThreads::fixed(1));
+    assert!(!page.host.restart_audio);
+    assert_eq!(apply(&screen), 2);
+    // Either button applies all that waits.
+    screen.click("Apply changes", |ui| page.show(ui));
+    assert!(std::mem::take(&mut page.host.restart_audio));
+    screen.click_first("Apply changes", |ui| page.show(ui));
+    assert!(page.host.restart_audio);
+}
+
 fn check(case: &str, height: f32, draw: impl Fn(&mut Screen)) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(RECORDS_DIR);
     layout_record::check(&dir, case, height, draw);

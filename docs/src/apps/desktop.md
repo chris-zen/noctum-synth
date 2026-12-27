@@ -128,10 +128,14 @@ Nothing plays while a text field has focus or while Cmd, Ctrl or Alt is held.
 
 ## Settings
 
-Settings covers MIDI ports, MIDI clock, audio I/O, sample rate, filter
-oversampling, the number of [render threads](#render-threads), the modulation
-rate (sample rate divided by 1 to 16), theme, and the optional MCP server that
-lets an AI client design sounds (see [AI Sound Design](mcp.md)).
+The first part of Settings is the app's: MIDI ports and clock, audio devices and
+sample rate, the optional MCP server that
+lets an AI client design sounds (see [AI Sound Design](mcp.md)), and the theme.
+Below it, under the name of the instrument, are the settings of the Prophet Rev2:
+Multi Mode, filter oversampling and voicing, the reverb algorithm, the modulation
+rate (sample rate divided by 1 to 128) and the number of
+[render threads](#render-threads).
+
 Audio device and sample-rate changes apply at runtime with a brief
 interruption; the current patch is reloaded afterward. An optional input can
 be opened at the output sample rate and summed into the synth output, or used
@@ -221,7 +225,7 @@ flowchart LR
 ### Render threads
 
 The callback's thread belongs to the audio system. With more than one render
-thread (**Settings > Audio > Render Threads**), it shares the voices and
+thread (**Settings > Prophet Rev2 > Render Threads**), it shares the voices and
 effects of each period with threads of the app's own and waits until all are
 done. The output is the same, bit for bit, whatever the number.
 

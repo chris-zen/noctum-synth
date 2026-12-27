@@ -182,8 +182,11 @@ browser while it is open, then to the pattern editor on its tab.
 
 ## Settings
 
-- *Planned:* two parts, in this order: the app (MIDI, Audio, MCP, General), then a
-  section headed with the instrument's name.
+- Two parts, in this order: the app (MIDI, Audio, MCP, General), then a section
+  headed with the instrument's name.
+- **Apply changes** in the Audio panel applies everything that needs a new audio
+  session. While a setting of the instrument waits, the button is also beside the
+  instrument's name.
 - A choice belongs in Settings if it is about this computer or the quality of the
   render. If a patch should remember it, it belongs in Sound.
 - **Words.** *Setting*: the app's. *Parameter*: the instrument's, saved in a
@@ -214,6 +217,5 @@ Where the app differs from the guide today. Do not copy these.
 | Double-click resets only Shape Mod and the stepped knobs: `egui_knob` does not report the reset as a change | The other knobs, Master included |
 | Checkboxes for on and off outside Settings | Sequencer and Analysis |
 | An audio device that fails to start is reported only on the console | Status bar |
-| Settings of the Rev2 sit among those of the app | Settings |
 | A failed write of the autosave or of the history is not reported | Patches bar |
 | The step panel is cut off near 900 points | Sequencer |
