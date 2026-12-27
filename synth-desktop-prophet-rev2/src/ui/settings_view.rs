@@ -21,7 +21,7 @@ use synth_desktop_core::{
 };
 
 use crate::{
-    audio_render::{AudioManager, EngineOptions},
+    audio_render::{AudioConfig, AudioManager, EngineOptions},
     engine::SynthEngineControl,
     mcp::McpServerManager,
     midi,
@@ -222,27 +222,105 @@ pub fn show(
     midi_inputs: &mut midi::MidiInputManager,
     mcp: &mut McpServerManager,
 ) -> bool {
-    let mut save_now = false;
     let previous_clock_mode = settings.midi.clock_mode;
     let previous_clock_source = settings.midi.clock_source.clone();
     let previous_output_clock_mode = settings.midi.output_clock_mode;
     let previous_output_channel = settings.midi.output_channel;
     let previous_multi_mode = settings.multi_mode();
-    let midi_input_ports = list_input_ports();
-    let midi_output_ports = list_output_ports();
     midi_inputs.refresh_available_ports();
     control.midi_output().refresh_available_ports();
-    let audio_devices = audio::list_output_devices();
-    let audio_inputs = audio::list_input_devices();
-    let output_channels = desktop
-        .audio_device
-        .as_deref()
-        .and_then(audio::output_channel_count);
-    let input_channels = desktop
-        .audio_input
-        .as_deref()
-        .and_then(audio::input_channel_count);
+    let machine = Machine::query(desktop);
 
+    let save_now = page(
+        ui,
+        settings,
+        desktop,
+        baseline,
+        applied,
+        &|config| audio_manager.apply(config),
+        filter_type,
+        control,
+        midi_inputs,
+        mcp,
+        &machine,
+    );
+
+    midi_inputs.sync(
+        &settings.midi.inputs,
+        settings.midi.clock_source.as_deref(),
+        settings.midi.clock_mode,
+    );
+    if settings.midi.clock_mode != previous_clock_mode {
+        control.set_midi_clock_mode(settings.midi.clock_mode);
+    } else if settings.midi.clock_source != previous_clock_source
+        && settings.midi.clock_mode.receives_clock()
+    {
+        control.set_midi_clock_mode(MidiClockMode::Off);
+        control.set_midi_clock_mode(settings.midi.clock_mode);
+    }
+    if settings.midi.output_clock_mode != previous_output_clock_mode {
+        control.set_midi_output_clock_mode(settings.midi.output_clock_mode);
+    }
+    if settings.multi_mode() != previous_multi_mode {
+        control.set_multi_mode(settings.multi_mode());
+    }
+    if settings.midi.output_channel != previous_output_channel {
+        control
+            .midi_output()
+            .set_channel(settings.midi.output_channel);
+    }
+    save_now
+}
+
+/// What the page lists of this machine's hardware.
+pub(crate) struct Machine {
+    pub midi_inputs: Vec<String>,
+    pub midi_outputs: Vec<String>,
+    pub audio_outputs: Vec<String>,
+    pub audio_inputs: Vec<String>,
+    /// Channels of the chosen devices, `None` while unavailable.
+    pub output_channels: Option<u16>,
+    pub input_channels: Option<u16>,
+    pub render_threads: Vec<RenderThreads>,
+}
+
+impl Machine {
+    fn query(desktop: &DesktopSettings) -> Self {
+        Self {
+            midi_inputs: list_input_ports(),
+            midi_outputs: list_output_ports(),
+            audio_outputs: audio::list_output_devices(),
+            audio_inputs: audio::list_input_devices(),
+            output_channels: desktop
+                .audio_device
+                .as_deref()
+                .and_then(audio::output_channel_count),
+            input_channels: desktop
+                .audio_input
+                .as_deref()
+                .and_then(audio::input_channel_count),
+            render_threads: RenderThreads::choices().collect(),
+        }
+    }
+}
+
+/// The panels of the Settings tab, for the hardware in `machine`. Returns what
+/// [`show`] does.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn page(
+    ui: &mut egui::Ui,
+    settings: &mut Settings,
+    desktop: &mut DesktopSettings,
+    baseline: &AudioBaseline,
+    applied: &AppliedAudioConfig,
+    apply: &impl Fn(AudioConfig),
+    filter_type: FilterType,
+    control: &SynthEngineControl,
+    midi_inputs: &mut midi::MidiInputManager,
+    mcp: &mut McpServerManager,
+    machine: &Machine,
+) -> bool {
+    let mut save_now = false;
     let output_pending = desktop.audio_device != baseline.audio_device
         || desktop.output_pair() != baseline.output_pair;
     let input_pending =
@@ -267,8 +345,8 @@ pub fn show(
                 &mut settings.multi_mode_channel,
                 midi_inputs,
                 control,
-                &midi_input_ports,
-                &midi_output_ports,
+                &machine.midi_inputs,
+                &machine.midi_outputs,
                 list_heights.midi,
             );
             ui.add_space(PANEL_SPACING);
@@ -281,11 +359,8 @@ pub fn show(
                 desktop,
                 settings,
                 filter_type,
-                audio_manager,
-                &audio_devices,
-                &audio_inputs,
-                output_channels,
-                input_channels,
+                apply,
+                machine,
                 list_heights.audio,
             );
             ui.add_space(PANEL_SPACING);
@@ -315,31 +390,6 @@ pub fn show(
     if measured_overhead.is_none_or(|previous| (previous - overhead).abs() > 0.5) {
         ui.data_mut(|data| data.insert_temp(overhead_id, overhead));
         ui.ctx().request_repaint();
-    }
-
-    midi_inputs.sync(
-        &settings.midi.inputs,
-        settings.midi.clock_source.as_deref(),
-        settings.midi.clock_mode,
-    );
-    if settings.midi.clock_mode != previous_clock_mode {
-        control.set_midi_clock_mode(settings.midi.clock_mode);
-    } else if settings.midi.clock_source != previous_clock_source
-        && settings.midi.clock_mode.receives_clock()
-    {
-        control.set_midi_clock_mode(MidiClockMode::Off);
-        control.set_midi_clock_mode(settings.midi.clock_mode);
-    }
-    if settings.midi.output_clock_mode != previous_output_clock_mode {
-        control.set_midi_output_clock_mode(settings.midi.output_clock_mode);
-    }
-    if settings.multi_mode() != previous_multi_mode {
-        control.set_multi_mode(settings.multi_mode());
-    }
-    if settings.midi.output_channel != previous_output_channel {
-        control
-            .midi_output()
-            .set_channel(settings.midi.output_channel);
     }
     save_now
 }
@@ -774,11 +824,8 @@ fn audio_settings_panel(
     desktop: &mut DesktopSettings,
     settings: &mut Settings,
     filter_type: FilterType,
-    audio_manager: &AudioManager,
-    output_devices: &[String],
-    input_devices: &[String],
-    output_channels: Option<u16>,
-    input_channels: Option<u16>,
+    apply: &impl Fn(AudioConfig),
+    machine: &Machine,
     list_height: f32,
 ) {
     let frame = egui::Frame::group(ui.style());
@@ -796,8 +843,7 @@ fn audio_settings_panel(
                         .add_enabled(reconnect_enabled, egui::Button::new("Reconnect"))
                         .clicked()
                     {
-                        audio_manager
-                            .apply(desktop.audio_config(settings.engine_options(filter_type)));
+                        apply(desktop.audio_config(settings.engine_options(filter_type)));
                     }
 
                     let enabled = pending && !applied.applying;
@@ -811,8 +857,7 @@ fn audio_settings_panel(
                         button = button.fill(APPLY_BUTTON_FILL);
                     }
                     if ui.add_enabled(enabled, button).clicked() {
-                        audio_manager
-                            .apply(desktop.audio_config(settings.engine_options(filter_type)));
+                        apply(desktop.audio_config(settings.engine_options(filter_type)));
                     }
                 });
             });
@@ -832,11 +877,11 @@ fn audio_settings_panel(
                     ["audio_list_scroll", "audio_output_pair_list_scroll"],
                     desktop,
                     list_height,
-                    |ui, desktop| output_device_list(ui, desktop, output_devices),
+                    |ui, desktop| output_device_list(ui, desktop, &machine.audio_outputs),
                     |ui, desktop| {
                         if desktop.audio_device.is_some()
                             && let Some(pair) =
-                                pair_list(ui, output_channels, desktop.output_pair())
+                                pair_list(ui, machine.output_channels, desktop.output_pair())
                         {
                             desktop.set_output_pair(pair);
                         }
@@ -850,10 +895,11 @@ fn audio_settings_panel(
                     ["audio_input_list_scroll", "audio_input_pair_list_scroll"],
                     desktop,
                     list_height,
-                    |ui, desktop| input_device_list(ui, desktop, input_devices),
+                    |ui, desktop| input_device_list(ui, desktop, &machine.audio_inputs),
                     |ui, desktop| {
                         if desktop.audio_input.is_some()
-                            && let Some(pair) = pair_list(ui, input_channels, desktop.input_pair())
+                            && let Some(pair) =
+                                pair_list(ui, machine.input_channels, desktop.input_pair())
                         {
                             desktop.set_input_pair(pair);
                         }
@@ -895,7 +941,7 @@ fn audio_settings_panel(
                     "render_threads_list_scroll",
                     list_height,
                     |ui| {
-                        for threads in RenderThreads::choices() {
+                        for &threads in &machine.render_threads {
                             ui.selectable_value(
                                 &mut settings.render_threads,
                                 threads,

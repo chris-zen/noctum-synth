@@ -605,29 +605,13 @@ impl eframe::App for App {
             );
         }
 
-        egui::Panel::top("tab_bar").show_inside(ui, |ui| {
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.active_tab, Tab::Parameters, "Parameters");
-                ui.selectable_value(&mut self.active_tab, Tab::Sequencer, "Sequencer");
-                ui.selectable_value(&mut self.active_tab, Tab::Settings, "Settings");
-            });
-            ui.add_space(4.0);
-        });
+        tab_bar(ui, &mut self.active_tab);
 
         let active = self.engine.view.active_voices();
         let total = self.engine.view.total_voices();
         let metrics = self.engine.view.metrics();
 
-        egui::Panel::bottom("status_bar").show_inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(format!("Voices: {active}/{total}"));
-                if let Some(metrics) = metrics {
-                    ui.separator();
-                    ui.label(metrics_text(&metrics));
-                }
-            });
-        });
+        status_bar(ui, active, total, metrics);
 
         egui::CentralPanel::default().show_inside(ui, |ui| match self.active_tab {
             Tab::Parameters => {
@@ -705,6 +689,35 @@ impl eframe::App for App {
         });
         self.text_field_focused = ui.ctx().text_edit_focused();
     }
+}
+
+pub(crate) fn tab_bar(ui: &mut egui::Ui, active_tab: &mut Tab) {
+    egui::Panel::top("tab_bar").show_inside(ui, |ui| {
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.selectable_value(active_tab, Tab::Parameters, "Parameters");
+            ui.selectable_value(active_tab, Tab::Sequencer, "Sequencer");
+            ui.selectable_value(active_tab, Tab::Settings, "Settings");
+        });
+        ui.add_space(4.0);
+    });
+}
+
+pub(crate) fn status_bar(
+    ui: &mut egui::Ui,
+    active: usize,
+    total: usize,
+    metrics: Option<AudioMetrics>,
+) {
+    egui::Panel::bottom("status_bar").show_inside(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(format!("Voices: {active}/{total}"));
+            if let Some(metrics) = metrics {
+                ui.separator();
+                ui.label(metrics_text(&metrics));
+            }
+        });
+    });
 }
 
 fn metrics_text(metrics: &AudioMetrics) -> String {
