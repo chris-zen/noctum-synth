@@ -18,7 +18,10 @@ use synth_core::sequencer::{
     ScaleKind, ScaleSettings, StepLength, StepOffset, Swing, Transpose, pattern::MAX_REPEATS,
     place_after_move,
 };
-use synth_desktop_core::note_name::NoteNaming;
+use synth_desktop_core::{
+    icons::{Icon, menu_item},
+    note_name::NoteNaming,
+};
 use synth_prophet::rev2::{
     LayerId, ModDestination, Program, RecordedKey,
     units::{SEQUENCED_PITCH_SEMITONES, pattern_glide_seconds},
@@ -27,7 +30,6 @@ use synth_prophet::rev2::{
 use crate::{
     engine::{SequencerPlaybackStatus, SynthEngineControl},
     ui::{
-        icons::{Icon, menu_item},
         params::layer_index,
         pattern_list::{self, BankEditor, DROP_MARK},
     },

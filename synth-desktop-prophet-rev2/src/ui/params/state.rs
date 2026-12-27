@@ -3,7 +3,7 @@ use synth_prophet::rev2::{
     EffectParam, EffectParams, EffectType, LayerPatch, ParamId, SourceEngineKind,
 };
 
-use crate::{engine::SynthEngineControl, ui::params::layout::apply_param};
+use crate::{engine::SynthEngineControl, ui::params::apply_param};
 
 const EFFECT_TYPE_COUNT: usize = 13;
 

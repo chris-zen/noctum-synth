@@ -1,16 +1,11 @@
 use eframe::egui;
 
+use synth_desktop_core::layout::{ModulePanelPart, fixed_panel_scroll, module_panel_with_header};
 use synth_prophet::rev2::{DedicatedModSource, LayerPatch, ModDestination, ModRoute, ModSource};
 
 use crate::{
     engine::SynthEngineControl,
-    ui::{
-        params::{
-            layout::{ModulePanelPart, fixed_panel_scroll, module_panel_with_header},
-            state::ParamsState,
-        },
-        widgets::framed_selectable,
-    },
+    ui::{params::state::ParamsState, widgets::framed_selectable},
 };
 
 const MOD_MATRIX_PANEL_WIDTH: f32 = 760.0;

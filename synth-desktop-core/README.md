@@ -15,6 +15,7 @@ way it keeps [`synth-core`](../synth-core) from naming one.
 | [`viewport`](src/viewport.rs) | Main and deferred windows, remembered geometry |
 | [`library`](src/library) | Patches in folders: validated paths, the store (save, move, trash, read-only factory content), search, `library.json`, and the [browser and Save As widgets](src/library/ui) |
 | [`widgets`](src/widgets.rs) | Knobs, toggles and framed buttons, and how knob readouts format and parse Hz, seconds, note names and dB. They return the change and leave sending it to the app |
+| [`layout`](src/layout.rs), [`icons`](src/icons.rs) | Module frames, rows of equal height, control cells, and the icon buttons of a pattern editor |
 | [`config`](src/config.rs) | Config root, per-instrument folder, `DesktopSettings`, `MidiSettings`, and the settings file reader |
 | [`mcp`](src/mcp) | MCP server settings, the Streamable HTTP transport, note names, the analysis types the tools return, and WAV captures of renders |
 | [`note_name`](src/note_name.rs) | Note number to name |

@@ -1,17 +1,14 @@
 use eframe::egui;
 
+use synth_desktop_core::layout::{
+    CONTROL_CELL_H, CONTROL_CELL_W, CONTROL_GAP, control_cell, control_rows, fixed_panel_scroll,
+};
 use synth_prophet::rev2::{EffectParam, EffectType, LayerPatch, ParamId};
 
 use crate::{
     engine::SynthEngineControl,
     ui::{
-        params::{
-            layout::{
-                CONTROL_CELL_H, CONTROL_CELL_W, CONTROL_GAP, control_cell, control_rows,
-                fixed_panel_scroll,
-            },
-            state::ParamsState,
-        },
+        params::state::ParamsState,
         widgets::{param_knob_f32, param_toggle_sized},
     },
 };

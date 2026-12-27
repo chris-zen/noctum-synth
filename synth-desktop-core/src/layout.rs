@@ -1,24 +1,21 @@
+//! Module frames, rows of panels of equal height, and the cells that controls
+//! sit in.
+
 use eframe::egui;
 
-use synth_prophet::rev2::{LayerPatch, ParamId};
+use crate::widgets::KNOB_SIZE;
 
-use crate::{engine::SynthEngineControl, ui::widgets::KNOB_SIZE};
-
-pub(crate) const CONTROL_CELL_W: f32 = 46.0;
-pub(crate) const CONTROL_CELL_H: f32 = 64.0;
-pub(crate) const CONTROL_GAP: f32 = 12.0;
+pub const CONTROL_CELL_W: f32 = 46.0;
+pub const CONTROL_CELL_H: f32 = 64.0;
+pub const CONTROL_GAP: f32 = 12.0;
 
 #[derive(Clone, Copy)]
-pub(crate) enum ModulePanelPart {
+pub enum ModulePanelPart {
     HeaderRight,
     Contents,
 }
 
-pub(crate) fn module_panel(
-    ui: &mut egui::Ui,
-    title: &str,
-    add_contents: impl FnOnce(&mut egui::Ui),
-) {
+pub fn module_panel(ui: &mut egui::Ui, title: &str, add_contents: impl FnOnce(&mut egui::Ui)) {
     let mut add_contents = Some(add_contents);
     module_panel_with_header(ui, title, 0.0, |part, ui| {
         if matches!(part, ModulePanelPart::Contents)
@@ -29,7 +26,7 @@ pub(crate) fn module_panel(
     });
 }
 
-pub(crate) fn module_panel_with_header(
+pub fn module_panel_with_header(
     ui: &mut egui::Ui,
     title: &str,
     min_height: f32,
@@ -76,7 +73,7 @@ pub(crate) fn module_panel_with_header(
     (response.rect.height() - pad_added).max(0.0)
 }
 
-pub(crate) fn equal_height_columns(
+pub fn equal_height_columns(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash,
     n: usize,
@@ -88,7 +85,7 @@ pub(crate) fn equal_height_columns(
 }
 
 /// Like [`equal_height_columns`], for panels that set their own widths.
-pub(crate) fn equal_height_row(
+pub fn equal_height_row(
     ui: &mut egui::Ui,
     id: impl std::hash::Hash,
     add_contents: impl FnOnce(&mut egui::Ui, f32) -> f32,
@@ -116,7 +113,7 @@ fn equal_height(
         .memory_mut(|mem| mem.data.insert_temp(row_id, measured_height.ceil()));
 }
 
-pub(crate) fn module_panel_with_width(
+pub fn module_panel_with_width(
     ui: &mut egui::Ui,
     width: f32,
     title: &str,
@@ -141,7 +138,7 @@ pub(crate) fn module_panel_with_width(
     .inner
 }
 
-pub(crate) fn fixed_panel_scroll(
+pub fn fixed_panel_scroll(
     ui: &mut egui::Ui,
     id: &'static str,
     min_width: f32,
@@ -163,7 +160,7 @@ pub(crate) fn fixed_panel_scroll(
 }
 
 /// Two rows of controls, or the same two side by side when `single_row`.
-pub(crate) fn control_rows(
+pub fn control_rows(
     ui: &mut egui::Ui,
     single_row: bool,
     mut add_row: impl FnMut(&mut egui::Ui, usize),
@@ -183,7 +180,7 @@ pub(crate) fn control_rows(
     });
 }
 
-pub(crate) fn control_cell(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
+pub fn control_cell(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egui::Ui)) {
     ui.allocate_ui_with_layout(
         egui::vec2(CONTROL_CELL_W, CONTROL_CELL_H),
         egui::Layout::top_down(egui::Align::Center),
@@ -191,7 +188,7 @@ pub(crate) fn control_cell(ui: &mut egui::Ui, add_contents: impl FnOnce(&mut egu
     );
 }
 
-pub(crate) fn strong_label(ui: &mut egui::Ui, text: &str) {
+pub fn strong_label(ui: &mut egui::Ui, text: &str) {
     ui.allocate_ui_with_layout(
         egui::vec2(36.0, CONTROL_CELL_H),
         egui::Layout::top_down(egui::Align::Center),
@@ -205,14 +202,4 @@ pub(crate) fn strong_label(ui: &mut egui::Ui, text: &str) {
             );
         },
     );
-}
-
-pub(crate) fn apply_param(
-    layer: &mut LayerPatch,
-    engine: &SynthEngineControl,
-    param: ParamId,
-    value: f32,
-) {
-    layer.set_param(param, value);
-    engine.set_param(param, value);
 }

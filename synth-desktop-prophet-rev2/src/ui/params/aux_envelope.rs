@@ -4,7 +4,10 @@ use synth_core::dsp::envelope::{
     DEFAULT_ATTACK_SECONDS, DEFAULT_DECAY_SECONDS, DEFAULT_RELEASE_SECONDS, DEFAULT_SUSTAIN_LEVEL,
     MIN_TIME_SECONDS,
 };
-use synth_desktop_core::widgets::units::{format_seconds_display, parse_seconds_text};
+use synth_desktop_core::{
+    layout::{CONTROL_CELL_H, CONTROL_CELL_W, control_cell, fixed_panel_scroll},
+    widgets::units::{format_seconds_display, parse_seconds_text},
+};
 use synth_prophet::rev2::{
     AuxEnvParam, EnvId, EnvParam, LayerPatch, ModDestination, ParamId,
     units::{ENVELOPE_ATTACK_DECAY_MAX_SECONDS, ENVELOPE_RELEASE_MAX_SECONDS},
@@ -13,9 +16,7 @@ use synth_prophet::rev2::{
 use crate::{
     engine::SynthEngineControl,
     ui::{
-        params::layout::{
-            CONTROL_CELL_H, CONTROL_CELL_W, apply_param, control_cell, fixed_panel_scroll,
-        },
+        params::apply_param,
         widgets::{KNOB_SIZE, param_knob_bipolar, param_knob_f32, param_knob_f32_custom},
     },
 };

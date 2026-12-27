@@ -1,6 +1,5 @@
 pub mod analysis;
 pub mod app;
-mod icons;
 pub mod params;
 mod pattern_list;
 pub mod pattern_view;

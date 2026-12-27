@@ -1,7 +1,13 @@
 use eframe::egui;
 
 use synth_core::dsp::FilterType;
-use synth_desktop_core::computer_keyboard::ComputerKeyboard;
+use synth_desktop_core::{
+    computer_keyboard::ComputerKeyboard,
+    layout::{
+        ModulePanelPart, control_cell, equal_height_columns, equal_height_row, module_panel,
+        module_panel_with_header, module_panel_with_width,
+    },
+};
 use synth_prophet::rev2::{LayerId, LayerPatch, LayerPlaybackStatus, ParamId, Program, VoiceParam};
 
 use crate::{
@@ -16,10 +22,6 @@ use crate::{
             effects::effects_module,
             filter::{filter_model_combo, filter_module},
             layers::{layer_control_bar, layer_index},
-            layout::{
-                ModulePanelPart, control_cell, equal_height_columns, equal_height_row,
-                module_panel, module_panel_with_header, module_panel_with_width,
-            },
             lfo::lfo_module,
             modulation::modulation_matrix_panel,
             monitor::Monitor,

@@ -1,13 +1,13 @@
-//! The icons on the buttons of the pattern editor, drawn with lines.
+//! The icons on the buttons of a pattern editor, drawn with lines.
 
 use eframe::egui::{self, Color32, CornerRadius, Rect, Stroke, StrokeKind, vec2};
 
 /// Width of a button with only an icon.
-pub(super) const ICON_WIDTH: f32 = 26.0;
+pub const ICON_WIDTH: f32 = 26.0;
 const ICON_SIZE: f32 = 14.0;
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum Icon {
+pub enum Icon {
     Rename,
     Copy,
     Paste,
@@ -19,7 +19,7 @@ pub(super) enum Icon {
 }
 
 /// A button with only an icon.
-pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool) -> egui::Response {
+pub fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool) -> egui::Response {
     let button = egui::Button::new("").min_size(vec2(ICON_WIDTH, 0.0));
     let response = ui.add_enabled(enabled, button);
     let mut color = ui.style().interact(&response).fg_stroke.color;
@@ -31,12 +31,7 @@ pub(super) fn icon_button(ui: &mut egui::Ui, icon: Icon, enabled: bool) -> egui:
 }
 
 /// An entry of a menu, with an icon before its name.
-pub(super) fn menu_item(
-    ui: &mut egui::Ui,
-    icon: Icon,
-    name: &str,
-    enabled: bool,
-) -> egui::Response {
+pub fn menu_item(ui: &mut egui::Ui, icon: Icon, name: &str, enabled: bool) -> egui::Response {
     ui.add_enabled_ui(enabled, |ui| {
         let place = egui::Id::new("icon");
         let space = egui::Atom::custom(place, vec2(ICON_SIZE, ICON_SIZE));

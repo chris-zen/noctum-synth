@@ -1,15 +1,15 @@
 use eframe::egui;
 
 use synth_core::{ArpMode, ArpSustainMode};
+use synth_desktop_core::layout::{
+    CONTROL_CELL_H, CONTROL_CELL_W, CONTROL_GAP, control_cell, control_rows, fixed_panel_scroll,
+};
 use synth_prophet::rev2::{ArpParam, LayerPatch, ParamId};
 
 use crate::{
     engine::SynthEngineControl,
     ui::{
-        params::layout::{
-            CONTROL_CELL_H, CONTROL_CELL_W, CONTROL_GAP, apply_param, control_cell, control_rows,
-            fixed_panel_scroll,
-        },
+        params::apply_param,
         widgets::{param_knob_discrete, param_toggle_sized},
     },
 };

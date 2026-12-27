@@ -1,6 +1,7 @@
 use eframe::egui;
 
 use synth_core::dsp::{LfoWaveform, MAX_LFO_RATE_HZ, MIN_LFO_RATE_HZ};
+use synth_desktop_core::layout::{control_cell, fixed_panel_scroll};
 use synth_prophet::rev2::{
     LayerPatch, LfoParam, LfoSlot, LfoSyncDivision, ModDestination, ParamId,
 };
@@ -8,10 +9,7 @@ use synth_prophet::rev2::{
 use crate::{
     engine::SynthEngineControl,
     ui::{
-        params::{
-            layout::{apply_param, control_cell, fixed_panel_scroll},
-            state::ParamsState,
-        },
+        params::{apply_param, state::ParamsState},
         widgets::{
             framed_selectable_sized, param_knob_discrete, param_knob_f32, param_knob_log_hz,
             param_toggle_sized,

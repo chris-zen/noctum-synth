@@ -6,12 +6,10 @@ use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 use synth_core::sequencer::{
     BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternEdit, PatternName, PatternPosition,
 };
+use synth_desktop_core::icons::{ICON_WIDTH, Icon, icon_button};
 use synth_prophet::rev2::{LayerId, SequencerType, sequencer::convert::kind_of};
 
-use crate::{
-    engine::SynthEngineControl,
-    ui::icons::{ICON_WIDTH, Icon, icon_button},
-};
+use crate::engine::SynthEngineControl;
 
 const PATTERN_WIDTH: f32 = 36.0;
 const NAME_WIDTH: f32 = 180.0;

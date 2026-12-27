@@ -3,7 +3,10 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 
 use synth_core::{KeyMode, MeasuredBankId, dsp::BandlimitingMethod};
-use synth_desktop_core::widgets::units::{format_seconds_display, parse_seconds_text};
+use synth_desktop_core::{
+    layout::{CONTROL_CELL_H, control_cell, fixed_panel_scroll, strong_label},
+    widgets::units::{format_seconds_display, parse_seconds_text},
+};
 use synth_prophet::rev2::{
     GlideMode, LayerPatch, OscParam, OscSlot, ParamId, Rev2Param, SourceEngineKind,
     UNISON_DETUNE_MAX_CENTS, UnisonMode, VoiceParam, glide_seconds,
@@ -12,9 +15,7 @@ use synth_prophet::rev2::{
 use crate::{
     engine::SynthEngineControl,
     ui::{
-        params::layout::{
-            CONTROL_CELL_H, apply_param, control_cell, fixed_panel_scroll, strong_label,
-        },
+        params::apply_param,
         widgets::{
             framed_selectable_sized, linked_param_knob_f32_custom, param_knob_f32,
             param_knob_f32_custom, param_knob_f32_offset, param_knob_note, param_knob_shape_mod,
