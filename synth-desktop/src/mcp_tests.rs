@@ -506,8 +506,10 @@ impl Client {
             match part["text"].as_str() {
                 Some(text) => lines.push(format!("  {failed}{text}")),
                 None => {
-                    let length = part["data"].as_str().map(str::len);
-                    lines.push(format!("  {} {length:?}", part["mimeType"]));
+                    // Not its size: a build of the whole workspace compresses otherwise.
+                    let data = part["data"].as_str().unwrap_or_default();
+                    assert!(!data.is_empty(), "an empty image");
+                    lines.push(format!("  {}", part["mimeType"]));
                 }
             }
         }
