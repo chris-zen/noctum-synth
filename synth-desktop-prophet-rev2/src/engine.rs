@@ -778,11 +778,10 @@ impl SynthEngineControl {
                 // The audio thread must neither free memory nor allocate it.
                 patterns.layer_b.clear();
                 patterns.reserve();
-                self.send_loaded(AudioCommand::LayerProgram(
-                    layer,
-                    program.layer_a.clone(),
-                    Box::new(patterns),
-                ));
+                push_waiting(
+                    &self.sender,
+                    AudioCommand::LayerProgram(layer, program.layer_a.clone(), Box::new(patterns)),
+                );
             }
         }
         self.send_midi_ui(MidiUiUpdate::ProgramChange(Box::new(loaded)));
@@ -824,22 +823,10 @@ impl SynthEngineControl {
                     | ControlMessage::RecordPattern { .. }
                     | ControlMessage::RunSequencer { .. }
             );
-        let mut pending = command;
-        loop {
-            let result = {
-                let mut sender = self.sender.lock();
-                sender.push(pending)
-            };
-            match result {
-                Ok(()) => return,
-                Err(PushError::Full(command)) if reliable => {
-                    pending = command;
-                    // Drop the producer lock before yielding so audio-session
-                    // rebind can replace a queue whose consumer has stopped.
-                    std::thread::yield_now();
-                }
-                Err(PushError::Full(_)) => return,
-            }
+        if reliable {
+            push_waiting(&self.sender, command);
+        } else {
+            let _ = self.sender.lock().push(command);
         }
     }
 
@@ -850,25 +837,10 @@ impl SynthEngineControl {
         } = program;
         // The audio thread must not allocate memory for an edit.
         patterns.reserve();
-        self.send_loaded(AudioCommand::Program(patch, Box::new(patterns)));
-    }
-
-    /// Sends a program, waiting for room in the queue.
-    fn send_loaded(&self, command: AudioCommand) {
-        let mut pending = command;
-        loop {
-            let result = {
-                let mut sender = self.sender.lock();
-                sender.push(pending)
-            };
-            match result {
-                Ok(()) => return,
-                Err(PushError::Full(command)) => {
-                    pending = command;
-                    std::thread::yield_now();
-                }
-            }
-        }
+        push_waiting(
+            &self.sender,
+            AudioCommand::Program(patch, Box::new(patterns)),
+        );
     }
 
     fn send_midi_ui(&self, update: MidiUiUpdate) {
@@ -882,17 +854,32 @@ impl SynthEngineControl {
                 | MidiUiUpdate::ProgramChange(_)
                 | MidiUiUpdate::ProgramChangeFailed(_)
         );
-        let mut pending = update;
-        loop {
-            let result = self.midi_ui_sender.lock().push(pending);
-            match result {
-                Ok(()) => return,
-                Err(PushError::Full(update)) if reliable => {
-                    pending = update;
-                    std::thread::yield_now();
-                }
-                Err(PushError::Full(_)) => return,
+        if reliable {
+            push_waiting(&self.midi_ui_sender, update);
+        } else {
+            let _ = self.midi_ui_sender.lock().push(update);
+        }
+    }
+}
+
+/// Queues `item`, waiting for room while somebody reads the queue. Without a
+/// reader, as after an audio session that failed to start, a full queue drops
+/// it: the next session gets the whole sound again.
+fn push_waiting<T>(sender: &Mutex<rtrb::Producer<T>>, item: T) {
+    let mut pending = item;
+    loop {
+        let (result, abandoned) = {
+            let mut sender = sender.lock();
+            (sender.push(pending), sender.is_abandoned())
+        };
+        match result {
+            Err(PushError::Full(item)) if !abandoned => {
+                pending = item;
+                // The lock is free here, so that a new audio session can replace
+                // the queue meanwhile.
+                std::thread::yield_now();
             }
+            _ => return,
         }
     }
 }
@@ -992,8 +979,13 @@ pub fn rebind_audio_channels(bridge: &SynthEngineBridge) -> SynthEngineAudio {
 
 #[cfg(test)]
 mod tests {
+    use std::{sync::mpsc, thread, time::Duration};
+
     use super::*;
     use synth_prophet::rev2::{FilterParam, LayerIndex, LayerPatch};
+
+    /// Long for a send, short for a person who waits for the test to fail.
+    const HANGS_AFTER: Duration = Duration::from_secs(10);
 
     #[test]
     fn chord_capture_tracks_unique_held_notes_and_releases() {
@@ -1067,6 +1059,66 @@ mod tests {
             );
         });
         assert!(found_note, "NoteOn must survive a saturated control ring");
+    }
+
+    #[test]
+    fn a_full_queue_that_nobody_reads_holds_no_send_up() {
+        let (audio, bridge) = create_synth_engine_bridge(16);
+        fill_control_queue(&bridge);
+        for _ in 0..MIDI_UI_QUEUE_CAPACITY {
+            bridge.control.send_midi_ui(MidiUiUpdate::MasterVolume(0.5));
+        }
+        // What is left of the bridge after a failed start, with the window gone.
+        drop(audio);
+        let SynthEngineBridge { control, view } = bridge;
+        drop(view);
+
+        let (done, returned) = mpsc::channel();
+        thread::spawn(move || {
+            control.note_on(72, 1.0);
+            control.load_program_unsent(&Program::default());
+            control.load_midi_program(MidiProgram {
+                target: ProgramTarget::Layer(LayerId::B),
+                path: LibraryPath::root(),
+                program: Program::default(),
+            });
+            control.set_midi_edit_layer(LayerId::B);
+            done.send(()).unwrap();
+        });
+        returned
+            .recv_timeout(HANGS_AFTER)
+            .expect("a send waits for a reader that is gone");
+    }
+
+    #[test]
+    fn a_program_waits_for_a_slow_reader() {
+        let (mut audio, bridge) = create_synth_engine_bridge(16);
+        fill_control_queue(&bridge);
+        let (sender, returned) = send_program_aside(&bridge);
+
+        assert!(
+            returned.recv_timeout(Duration::from_millis(50)).is_err(),
+            "the queue is full, and its reader is alive"
+        );
+        // One free place is enough.
+        audio.control.0.pop().unwrap();
+        returned.recv_timeout(HANGS_AFTER).unwrap();
+        sender.join().unwrap();
+        assert!(received_program(&mut audio));
+    }
+
+    #[test]
+    fn a_waiting_program_goes_to_the_next_audio_session() {
+        let (audio, bridge) = create_synth_engine_bridge(16);
+        fill_control_queue(&bridge);
+        let (sender, returned) = send_program_aside(&bridge);
+        assert!(returned.recv_timeout(Duration::from_millis(50)).is_err());
+
+        let mut next = rebind_audio_channels(&bridge);
+        returned.recv_timeout(HANGS_AFTER).unwrap();
+        sender.join().unwrap();
+        assert!(received_program(&mut next));
+        drop(audio);
     }
 
     #[test]
@@ -1266,5 +1318,34 @@ mod tests {
             _ => {}
         });
         assert!(saw_mode && saw_split && saw_edit && saw_running);
+    }
+
+    fn fill_control_queue(bridge: &SynthEngineBridge) {
+        for value in 0..CONTROL_QUEUE_CAPACITY {
+            bridge
+                .control
+                .set_param_audio_only(ParamId::Filter(FilterParam::Cutoff), value as f32);
+        }
+    }
+
+    /// Loads a program from another thread, which reports once that returned.
+    fn send_program_aside(
+        bridge: &SynthEngineBridge,
+    ) -> (thread::JoinHandle<()>, mpsc::Receiver<()>) {
+        let control = bridge.control.clone();
+        let (done, returned) = mpsc::channel();
+        let sender = thread::spawn(move || {
+            control.load_program_unsent(&Program::default());
+            done.send(()).unwrap();
+        });
+        (sender, returned)
+    }
+
+    fn received_program(audio: &mut SynthEngineAudio) -> bool {
+        let mut received = false;
+        audio
+            .control
+            .drain(|command| received |= matches!(command, AudioCommand::Program(..)));
+        received
     }
 }
