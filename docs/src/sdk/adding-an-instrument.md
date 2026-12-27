@@ -117,6 +117,8 @@ synth-desktop-core/src/          shared; names no instrument
 ├── audio.rs, midi.rs            devices, streams, ports, MIDI clock
 ├── analysis/, viewport.rs       oscilloscope, spectrum, VU meter, windows
 ├── config.rs                    config root, desktop settings, MIDI settings type
+├── widgets.rs, layout.rs        knobs and toggles, module frames
+├── icons.rs, theme.rs           icon buttons, colours by role
 └── mcp/                         MCP transport, note names, analysis types
 
 synth-desktop-prophet-rev2/src/  depends on synth-desktop-core and synth-prophet
@@ -130,6 +132,7 @@ Rev2 either. It runs the instrument's code through closures: a render closure
 for the audio thread, a handler per MIDI input port, and an rmcp service for
 the tools. A second instrument gets its own app crate, `synth-desktop-<name>`,
 which reuses the host as it is and brings its own panels.
+Those panels follow the [Desktop UI Style Guide](desktop-ui.md).
 
 Settings follow the same line: audio devices and theme are shared and live in
 `desktop.json`; everything else lives in a folder named after the instrument.
