@@ -477,8 +477,14 @@ impl eframe::App for App {
         for update in midi_updates {
             self.apply_midi_ui_update(update);
         }
-        self.history
-            .observe(&self.patch, &self.patch_mgr.loaded_name, Source::User);
+        if !self.pattern_view.is_drawing(ctx) {
+            self.history.observe_labelled(
+                &self.patch,
+                &self.patch_mgr.loaded_name,
+                Source::User,
+                self.pattern_view.take_change().as_deref(),
+            );
+        }
         self.handle_mcp_requests();
 
         let mut imports = Vec::new();

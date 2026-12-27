@@ -7,8 +7,8 @@
 use std::ops::{Range, RangeInclusive};
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Key, Modifiers, Rect, Sense, Stroke, StrokeKind,
-    pos2, vec2,
+    self, Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Modifiers, Rect, Sense, Stroke,
+    StrokeKind, pos2, vec2,
 };
 
 use synth_core::sequencer::{
@@ -16,6 +16,7 @@ use synth_core::sequencer::{
     ParamTarget, Pattern, PatternBank, PatternEdit, PatternPosition, PatternRecorder, PatternRow,
     Percent, Rate, RecordCursor, RecordMode, RowKind, RowSettings, RowSteps, RunMode, Scale,
     ScaleKind, ScaleSettings, StepLength, StepOffset, Swing, Transpose, pattern::MAX_REPEATS,
+    place_after_move,
 };
 use synth_desktop_core::note_name::NoteNaming;
 use synth_prophet::rev2::{
@@ -28,7 +29,7 @@ use crate::{
     ui::{
         icons::{Icon, menu_item},
         params::layer_index,
-        pattern_list::{self, BankEditor},
+        pattern_list::{self, BankEditor, DROP_MARK},
     },
 };
 
@@ -39,14 +40,21 @@ const ROW_NAME_WIDTH: f32 = HEADER_WIDTH - 8.0 - MUTE_WIDTH - 4.0;
 const RULER_HEIGHT: f32 = 20.0;
 const NOTE_ROW_HEIGHT: f32 = 36.0;
 const PARAM_ROW_HEIGHT: f32 = 64.0;
-/// Height of the header that adds a row.
+/// Height of the button that adds a row.
 const ADD_ROW_HEIGHT: f32 = 22.0;
 const ROW_GAP: f32 = 4.0;
 const CELL_GAP: f32 = 2.0;
 const SCROLL_BAR_HEIGHT: f32 = 14.0;
-const PANEL_HEIGHT: f32 = 112.0;
-/// The panels below the grid.
-const BELOW_GRID: f32 = PANEL_HEIGHT + 49.0;
+/// Height of the settings of the row and the step.
+const PANEL_HEIGHT: f32 = 98.0;
+/// What is below the grid: the line that adds a row, and the settings.
+const BELOW_GRID: f32 = ADD_ROW_HEIGHT + PANEL_HEIGHT + ROW_GAP + 38.0;
+/// Wide enough for a row of any kind, so that the step beside it stays in place.
+const ROW_PANEL_WIDTH: f32 = 336.0;
+/// Space between the lines of settings of the row and the step.
+const SETTING_GAP: f32 = 8.0;
+/// Space between the lines of a part of the section.
+const PART_GAP: f32 = 5.0;
 /// Width of the names of the parts of the section.
 const LABEL_WIDTH: f32 = 72.0;
 /// Height of the rows that the grid shows even in a low window.
@@ -73,6 +81,16 @@ const CHANCE_INCREMENT: i16 = 5;
 const VALUE_INCREMENT: f32 = 5.0;
 /// The same for a pitch, in semitones.
 const PITCH_INCREMENT: f32 = 0.5;
+/// How far up and down pitches are drawn, in semitones.
+const DRAWN_PITCH: f32 = 12.0;
+/// Space above and below the values that are drawn.
+const DRAW_MARGIN: f32 = 2.0;
+/// Height of the bar of the quietest note, of 1. It leaves room for text.
+const QUIETEST_BAR: f32 = 0.4;
+/// A dragged row scrolls the others this close to their top or bottom.
+const SCROLL_EDGE: f32 = 14.0;
+/// Points per second.
+const DRAG_SCROLL_SPEED: f32 = 400.0;
 /// Glide time of a new parameter row, in percent. Its steps only glide when
 /// they are told to.
 const FIRST_GLIDE: f32 = 40.0;
@@ -91,6 +109,8 @@ const HEADER_FILL: Color32 = Color32::from_gray(0x2b);
 const SELECTED_FILL: Color32 = Color32::from_rgb(0x00, 0x5c, 0x80);
 const RECORDING: Color32 = Color32::from_rgb(0xa0, 0x20, 0x20);
 const TEXT: Color32 = Color32::from_gray(0xe4);
+const BAR_LINE: Color32 = Color32::from_gray(0xb0);
+const BEAT_LINE: Color32 = Color32::from_gray(0x88);
 /// The name of a row whose note is not in the scale.
 const OUTSIDE_SCALE: Color32 = Color32::from_rgb(0xe8, 0xa0, 0x60);
 const FAINT_TEXT: Color32 = Color32::from_gray(0xb0);
@@ -101,6 +121,7 @@ Enter: step on or off
 Backspace: clear the step
 1-6: choose what the steps show
 Shift + up, down: change it
+Shift + drag: draw it on the notes
 Shift + left, right: length
 7: slide
 M: mute the row
@@ -113,6 +134,7 @@ Enter: step on or off
 Backspace: clear the step
 1-2: choose what the steps show
 Shift + up, down: change it
+Shift + drag: draw it
 7: glide
 M: mute the row
 Page up, down: other pattern
@@ -137,6 +159,10 @@ pub struct PatternView {
     hold_until: f64,
     copied: Option<CopiedStep>,
     copied_pattern: Option<Pattern>,
+    drawing: Option<Drawing>,
+    dragged_row: Option<usize>,
+    /// What was drawn or moved, for the history.
+    done: Option<String>,
     /// Where the section would end if it filled the window without scrolling.
     bottom: f32,
     /// Where the grid was last drawn.
@@ -144,6 +170,9 @@ pub struct PatternView {
     grid_top: f32,
     #[cfg(test)]
     grid_left: f32,
+    /// How far the settings of the row and the step reach.
+    #[cfg(test)]
+    right: f32,
     recorders: [PatternRecorder; 2],
     /// Recorded notes take the place of the ones before.
     replace: bool,
@@ -166,11 +195,16 @@ impl Default for PatternView {
             hold_until: 0.0,
             copied: None,
             copied_pattern: None,
+            drawing: None,
+            dragged_row: None,
+            done: None,
             bottom: 0.0,
             #[cfg(test)]
             grid_top: 0.0,
             #[cfg(test)]
             grid_left: 0.0,
+            #[cfg(test)]
+            right: 0.0,
             recorders: Default::default(),
             replace: false,
             on_grid: false,
@@ -180,6 +214,17 @@ impl Default for PatternView {
 }
 
 impl PatternView {
+    /// Whether the user is drawing. All of it is one change for the history.
+    pub fn is_drawing(&self, ctx: &egui::Context) -> bool {
+        self.drawing.is_some()
+            && ctx.input(|input| input.pointer.primary_down() || input.pointer.primary_released())
+    }
+
+    /// The name of a change that was just made, if it has a special one.
+    pub fn take_change(&mut self) -> Option<String> {
+        self.done.take()
+    }
+
     /// Writes a key that the engine recorded into its pattern.
     pub fn record_key(
         &mut self,
@@ -352,7 +397,10 @@ impl PatternView {
                         }
                         _ => shown.change(step, delta),
                     },
-                    |step| shown_param.change(&settings, step, delta),
+                    |step| {
+                        step.on = true;
+                        shown_param.change(&settings, step, delta);
+                    },
                 );
             }
             PatternKey::Lengthen(delta) => {
@@ -361,7 +409,10 @@ impl PatternView {
             PatternKey::Slide => editor.change_step(
                 cursor,
                 |step| step.slide = !step.slide,
-                |step| step.glide = !step.glide,
+                |step| {
+                    step.on = true;
+                    step.glide = !step.glide;
+                },
             ),
             PatternKey::Mute => editor.change_row(cursor.row, |row| row.muted = !row.muted),
             PatternKey::Copy => {
@@ -445,6 +496,7 @@ impl PatternView {
         ui.separator();
         let mut editor = PatternEditor::new(patch.patterns.layer_mut(layer), layer, engine);
         part(ui, "Playback", |ui| playback_settings(ui, &mut editor));
+        ui.add_space(PART_GAP);
         // The second line of the same part.
         part(ui, "", |ui| note_settings(ui, &mut editor));
         ui.separator();
@@ -453,30 +505,49 @@ impl PatternView {
         });
         ui.separator();
         let mut editor = PatternEditor::new(patch.patterns.layer_mut(layer), layer, engine);
-        ui.horizontal_wrapped(|ui| self.view_options(ui, &editor));
         // Another pattern may play until the selected one takes over.
         let position = position.filter(|position| position.pattern == editor.index);
         ui.add_space(4.0);
         if editor.pattern.rows.is_empty() {
-            ui.label("Empty pattern. Add a row or record to start.");
-            let size = vec2(ROW_NAME_WIDTH, ADD_ROW_HEIGHT);
-            let (place, _) = ui.allocate_exact_size(size, Sense::hover());
-            self.add_row_menu(ui, &mut editor, place);
-        } else {
-            self.grid(ui, &mut editor, position);
-        }
-        if let Some(cursor) = self.cursor[layer_index(layer)].within(editor.pattern) {
-            ui.add_space(4.0);
-            ui.horizontal_top(|ui| {
-                row_panel(ui, &mut editor, cursor.row);
-                step_panel(ui, &mut editor, cursor);
+            ui.horizontal(|ui| {
+                self.add_row_menu(ui, &mut editor);
+                ui.label("Empty pattern. Add a row or record to start.");
             });
+            return;
+        }
+        self.grid(ui, &mut editor, position);
+        ui.add_space(ROW_GAP);
+        ui.horizontal_wrapped(|ui| {
+            self.add_row_menu(ui, &mut editor);
+            // The rest starts where the steps do.
+            ui.add_space(HEADER_WIDTH - ROW_NAME_WIDTH - ui.spacing().item_spacing.x);
+            self.view_options(ui, &editor);
+        });
+        let Some(cursor) = self.cursor[layer_index(layer)].within(editor.pattern) else {
+            return;
+        };
+        ui.add_space(2.0);
+        ui.separator();
+        ui.add_space(2.0);
+        let size = vec2(ui.available_width(), PANEL_HEIGHT);
+        let layout = egui::Layout::left_to_right(egui::Align::Min);
+        let _settings = ui.allocate_ui_with_layout(size, layout, |ui| {
+            ui.vertical(|ui| {
+                ui.set_width(ROW_PANEL_WIDTH);
+                row_panel(ui, &mut editor, cursor.row);
+            });
+            ui.add(egui::Separator::default().spacing(20.0));
+            ui.vertical(|ui| step_panel(ui, &mut editor, cursor));
+        });
+        #[cfg(test)]
+        {
+            self.right = _settings.response.rect.right();
         }
     }
 
     /// What of the pattern is shown, and how. None of it changes the pattern.
     fn view_options(&mut self, ui: &mut egui::Ui, editor: &PatternEditor<'_>) {
-        let help = "What the steps show";
+        let help = "What the steps show. Hold Shift and drag over them to draw it";
         let cursor = self.cursor[layer_index(editor.layer)].within(editor.pattern);
         let on_param_row =
             cursor.is_some_and(|cursor| editor.pattern.rows[cursor.row].settings.param().is_some());
@@ -571,9 +642,7 @@ impl PatternView {
         editor: &mut PatternEditor<'_>,
         position: Option<PatternPosition>,
     ) {
-        // The header that adds a row comes after the last one.
-        let rows_height =
-            row_top(editor.pattern, editor.pattern.rows.len()) + ADD_ROW_HEIGHT + ROW_GAP;
+        let rows_height = row_top(editor.pattern, editor.pattern.rows.len());
         let room = self.bottom - ui.cursor().top() - RULER_HEIGHT - SCROLL_BAR_HEIGHT - BELOW_GRID;
         let height = rows_height.min(room.max(MIN_ROWS_HEIGHT));
         let size = vec2(
@@ -594,14 +663,23 @@ impl PatternView {
 
         let content = vec2(sixteenths * self.zoom, rows_height);
         let layer = editor.layer;
+        let draws = self.drawing.is_some() || ui.input(|input| input.modifiers.shift_only());
+        // Otherwise dragging scrolls.
+        let sense = if draws {
+            Sense::click_and_drag()
+        } else {
+            Sense::click()
+        };
         let mut cells_ui = ui.new_child(egui::UiBuilder::new().max_rect(cells));
         let output = egui::ScrollArea::both()
             .id_salt(("pattern_grid", layer_index(layer)))
             .auto_shrink(false)
             .show_viewport(&mut cells_ui, |ui, viewport| {
-                let (rect, response) = ui.allocate_exact_size(content, Sense::click());
+                let (rect, response) = ui.allocate_exact_size(content, sense);
                 self.scroll(ui, editor.pattern, layer, rect, viewport, position);
-                if let Some(pointer) = response.interact_pointer_pos()
+                if draws {
+                    self.draw(ui, editor, &response, viewport);
+                } else if let Some(pointer) = response.interact_pointer_pos()
                     && response.clicked()
                 {
                     self.click(editor, pointer - rect.min);
@@ -609,9 +687,15 @@ impl PatternView {
                 self.paint_rows(ui, editor.pattern, layer, rect, viewport, position);
             });
         // Drawn after the cells, to stay level with them while they scroll.
-        let offset = output.state.offset;
-        self.ruler(ui, editor.pattern, area, offset.x, position);
-        self.headers(ui, editor, area, cells.height(), offset.y);
+        let mut state = output.state;
+        self.ruler(ui, editor.pattern, area, state.offset.x, position);
+        let scrolled = self.headers(ui, editor, area, cells.height(), state.offset.y);
+        if scrolled != 0.0 {
+            let lowest = (rows_height - output.inner_rect.height()).max(0.0);
+            state.offset.y = (state.offset.y + scrolled).clamp(0.0, lowest);
+            state.store(ui.ctx(), output.id);
+            ui.ctx().request_repaint();
+        }
     }
 
     /// Keeps the cursor in view when it moves, and otherwise the playback.
@@ -668,6 +752,135 @@ impl PatternView {
             editor.change_step(cursor, |step| step.on = !on, |step| step.on = !on);
         }
         self.move_cursor(editor.layer, cursor);
+    }
+
+    /// Draws the setting that is shown over the steps of the row where the
+    /// pointer was pressed, wherever it goes until it is released.
+    fn draw(
+        &mut self,
+        ui: &egui::Ui,
+        editor: &mut PatternEditor<'_>,
+        response: &egui::Response,
+        viewport: Rect,
+    ) {
+        if response.hovered() || self.drawing.is_some() {
+            ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+        }
+        let (pressed, down, released, pointer) = ui.input(|input| {
+            let pointer = &input.pointer;
+            (
+                pointer.primary_pressed(),
+                pointer.primary_down(),
+                pointer.primary_released(),
+                pointer.latest_pos(),
+            )
+        });
+        let Some(pointer) = pointer else {
+            return;
+        };
+        let mut at = pointer - response.rect.min;
+        if pressed && response.is_pointer_button_down_on() {
+            let row = visible_rows(editor.pattern, egui::Rangef::point(at.y)).next();
+            self.drawing = row
+                .filter(|&row| at.x < self.row_width(&editor.pattern.rows[row]))
+                .map(|row| Drawing { row, last: at });
+        }
+        // Released while the section was not shown.
+        if !down && !released {
+            self.drawing = None;
+        }
+        let Some(drawing) = self.drawing else {
+            return;
+        };
+        // Steps out of sight stay as they are.
+        at.x = at.x.clamp(viewport.left(), viewport.right() - 1.0);
+        let text = self.draw_to(editor, drawing, at);
+        if let Some(text) = text {
+            let anchor = egui::PopupAnchor::Pointer;
+            let id = response.id.with("drawn");
+            egui::Tooltip::always_open(ui.ctx().clone(), ui.layer_id(), id, anchor)
+                .gap(16.0)
+                .show(|ui| ui.label(text));
+        }
+        self.drawing = down.then_some(Drawing {
+            last: at,
+            ..drawing
+        });
+        self.hold_until = ui.input(|input| input.time) + CURSOR_HOLD_SECONDS;
+        if !down && let Some(row) = editor.pattern.rows.get(drawing.row) {
+            let name = match row.settings.kind {
+                RowKind::Param(_) => self.shown_param.name(),
+                RowKind::Note { .. } | RowKind::Gate => self.shown.name(),
+            };
+            self.done = Some(format!(
+                "{:?} row {}: {} drawn",
+                editor.layer,
+                drawing.row + 1,
+                name.to_lowercase()
+            ));
+        }
+    }
+
+    /// Draws a line from the last place of `drawing` to `to`. Returns what the
+    /// step there now shows.
+    fn draw_to(
+        &mut self,
+        editor: &mut PatternEditor<'_>,
+        drawing: Drawing,
+        to: egui::Vec2,
+    ) -> Option<String> {
+        let Drawing { row, last: from } = drawing;
+        let settings = editor.pattern.rows.get(row)?.settings;
+        let scale = editor.pattern.scale.scale;
+        let top = row_top(editor.pattern, row) + DRAW_MARGIN;
+        let height = row_height(&editor.pattern.rows[row]) - 2.0 * DRAW_MARGIN;
+        let width = settings.rate.sixteenths() * self.zoom;
+        let last_step = usize::from(settings.step_count) - 1;
+        let step_at = |x: f32| ((x / width).max(0.0) as usize).min(last_step);
+        let (first, end) = (step_at(from.x), step_at(to.x));
+        let steps: Box<dyn Iterator<Item = usize>> = if first <= end {
+            Box::new(first..=end)
+        } else {
+            Box::new((end..=first).rev())
+        };
+        let (shown, shown_param) = (self.shown, self.shown_param);
+        for step in steps {
+            let y = if step == end {
+                to.y
+            } else {
+                // Where the line crosses the middle of the step.
+                let middle = (step as f32 + 0.5) * width;
+                let way = ((middle - from.x) / (to.x - from.x)).clamp(0.0, 1.0);
+                from.y + way * (to.y - from.y)
+            };
+            let height = (1.0 - (y - top) / height).clamp(0.0, 1.0);
+            // A note is drawn over all steps that it fills.
+            let step = note_over(&editor.pattern.rows[row], step).unwrap_or(step);
+            editor.change_step(
+                Cursor { row, step },
+                |step| {
+                    if step.on {
+                        shown.draw(&settings, scale, step, height);
+                    }
+                },
+                |step| {
+                    step.on = true;
+                    shown_param.draw(&settings, step, height);
+                },
+            );
+        }
+        self.cursor[layer_index(editor.layer)] = Cursor { row, step: end };
+        match &editor.pattern.rows[row].steps {
+            RowSteps::Notes(steps) => {
+                let step = note_over(&editor.pattern.rows[row], end)?;
+                Some(shown.text(&settings, &steps[step]))
+            }
+            RowSteps::Params(steps) => Some(shown_param.text(&settings, &steps[end])),
+        }
+    }
+
+    fn row_width(&self, row: &PatternRow) -> f32 {
+        f32::from(row.settings.step_count) * row.settings.rate.sixteenths() * self.zoom
     }
 
     fn move_cursor(&mut self, layer: LayerId, cursor: Cursor) {
@@ -813,7 +1026,7 @@ impl PatternView {
         });
         let color = if sounding { NOTE_PLAYING } else { NOTE_COLOR };
         let bright = rect.shrink(1.0);
-        let height = bright.height() * (0.4 + 0.6 * f32::from(value.velocity) / 127.0);
+        let height = bright.height() * bar_height(value.velocity);
         let bright = bright.with_min_y(bright.bottom() - height);
         painter.rect_filled(bright, 2.0, color.gamma_multiply(opacity));
         let ink = NOTE_TEXT.gamma_multiply(opacity);
@@ -922,6 +1135,7 @@ impl PatternView {
             CornerRadius::ZERO,
             CELL_ON_BEAT,
         );
+        self.bar_lines(&painter, pattern, rect, offset);
         painter.vline(end - 1.0, rect.y_range(), Stroke::new(2.0_f32, TEXT));
         // A number on every beat, or on every bar when the beats are narrow.
         let every = if self.zoom * 4.0 >= TEXT_WIDTH * 2.0 {
@@ -957,8 +1171,26 @@ impl PatternView {
         }
     }
 
+    /// A line at the start of every bar, and a short one at every other beat
+    /// unless they are too narrow.
+    fn bar_lines(&self, painter: &egui::Painter, pattern: &Pattern, ruler: Rect, offset: f32) {
+        let every = if self.zoom * 4.0 >= 8.0 { 4 } else { 16 };
+        let last = pattern_sixteenths(pattern) as usize;
+        for sixteenth in (0..=last).step_by(every) {
+            let x = ruler.left() + sixteenth as f32 * self.zoom - offset;
+            let (top, color) = if sixteenth.is_multiple_of(16) {
+                (ruler.top(), BAR_LINE)
+            } else {
+                (ruler.center().y, BEAT_LINE)
+            };
+            if ruler.x_range().contains(x) {
+                painter.vline(x + 0.5, top..=ruler.bottom(), Stroke::new(1.0_f32, color));
+            }
+        }
+    }
+
     /// The names of the rows, which stay in place when the steps scroll
-    /// sideways.
+    /// sideways. Dragging one moves its row. Returns how far that scrolls them.
     fn headers(
         &mut self,
         ui: &mut egui::Ui,
@@ -966,7 +1198,7 @@ impl PatternView {
         area: Rect,
         height: f32,
         offset: f32,
-    ) {
+    ) -> f32 {
         let column = Rect::from_min_size(
             area.min + vec2(0.0, RULER_HEIGHT),
             vec2(HEADER_WIDTH, height),
@@ -990,11 +1222,16 @@ impl PatternView {
             let header = line.with_max_x(line.left() + ROW_NAME_WIDTH);
 
             let id = ui.id().with(("pattern_row", layer_index(layer), index));
-            let response = ui.interact(header, id, Sense::click());
+            let response = ui
+                .interact(header, id, Sense::click_and_drag())
+                .on_hover_text("Drag to move the row");
+            if response.drag_started_by(egui::PointerButton::Primary) {
+                self.dragged_row = Some(index);
+            }
             let selected = cursor.is_some_and(|cursor| cursor.row == index);
             let fill = if selected { SELECTED_FILL } else { HEADER_FILL };
             ui.painter().rect_filled(header, 4.0, fill);
-            if response.hovered() {
+            if response.hovered() || self.dragged_row == Some(index) {
                 let stroke = Stroke::new(1.0_f32, FAINT_TEXT);
                 ui.painter()
                     .rect_stroke(header, 4.0, stroke, StrokeKind::Inside);
@@ -1051,22 +1288,85 @@ impl PatternView {
                 editor.change_row(index, |row| row.muted = !row.muted);
             }
         }
-
-        let top = column.top() + row_top(editor.pattern, editor.pattern.rows.len()) - offset;
-        if top < column.bottom() {
-            let size = vec2(ROW_NAME_WIDTH, ADD_ROW_HEIGHT);
-            let place = Rect::from_min_size(pos2(column.left(), top), size);
-            self.add_row_menu(&mut ui, editor, place);
-        }
+        self.drag_row(&ui, editor, column, offset)
     }
 
-    /// A button like a row header, in `place`. It asks for the kind of a new row,
-    /// which goes below the cursor.
-    fn add_row_menu(&mut self, ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, place: Rect) {
-        let button = egui::Button::new("+").fill(HEADER_FILL).corner_radius(4.0);
+    /// Shows where the dragged row goes, and moves it there when it is released.
+    /// Returns how far to scroll to bring other places into view.
+    fn drag_row(
+        &mut self,
+        ui: &egui::Ui,
+        editor: &mut PatternEditor<'_>,
+        column: Rect,
+        offset: f32,
+    ) -> f32 {
+        let Some(row) = self.dragged_row else {
+            return 0.0;
+        };
+        let pointer = ui.ctx().pointer_latest_pos();
+        let (down, cancelled, time) = ui.input(|input| {
+            let down = input.pointer.primary_down();
+            // Or released while the section was not shown.
+            let lost = !down && !input.pointer.primary_released();
+            (
+                down,
+                lost || input.key_pressed(Key::Escape),
+                input.stable_dt,
+            )
+        });
+        let Some(pointer) = pointer.filter(|_| !cancelled && row < editor.pattern.rows.len())
+        else {
+            self.dragged_row = None;
+            return 0.0;
+        };
+        let gap = row_gap_at(editor.pattern, pointer.y - column.top() + offset);
+        if down {
+            ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+            let y = column.top() + row_top(editor.pattern, gap) - offset - ROW_GAP / 2.0;
+            let y = y.clamp(column.top() + 1.5, column.bottom() - 1.5);
+            let mark = Rect::from_x_y_ranges(column.x_range(), y - 1.5..=y + 1.5);
+            ui.painter().rect_filled(mark, 1.0, DROP_MARK);
+            let step = DRAG_SCROLL_SPEED * time.min(0.1);
+            return if pointer.y < column.top() + SCROLL_EDGE {
+                -step
+            } else if pointer.y > column.bottom() - SCROLL_EDGE {
+                step
+            } else {
+                0.0
+            };
+        }
+        self.dragged_row = None;
+        // Its own place is empty once it is taken away.
+        let to = gap - usize::from(gap > row);
+        if to != row {
+            let (from, place) = (row as u8, to as u8);
+            editor.apply(PatternEdit::MoveRow {
+                row: from,
+                to: place,
+            });
+            if let Some(cursor) = self.cursor[layer_index(editor.layer)].within(editor.pattern) {
+                let row = place_after_move(cursor.row as u8, from, place).into();
+                self.move_cursor(editor.layer, Cursor { row, ..cursor });
+            }
+            self.done = Some(format!(
+                "{:?} row {} moved to {}",
+                editor.layer,
+                row + 1,
+                to + 1
+            ));
+        }
+        0.0
+    }
+
+    /// A button as wide as a row header. It asks for the kind of a new row, which
+    /// goes after the last one.
+    fn add_row_menu(&mut self, ui: &mut egui::Ui, editor: &mut PatternEditor<'_>) {
+        let button = egui::Button::new("+")
+            .fill(HEADER_FILL)
+            .corner_radius(4.0)
+            .min_size(vec2(ROW_NAME_WIDTH, ADD_ROW_HEIGHT));
         let button = ui
-            .add_enabled_ui(!editor.pattern.rows.is_full(), |ui| ui.put(place, button))
-            .inner
+            .add_enabled(!editor.pattern.rows.is_full(), button)
             .on_hover_text("Add a row")
             .on_disabled_hover_text(format!("A pattern has up to {MAX_ROWS} rows"));
         let has_gate = editor.pattern.gate_row().is_some();
@@ -1083,9 +1383,8 @@ impl PatternView {
             return;
         };
 
-        let cursor = self.cursor[layer_index(editor.layer)].within(editor.pattern);
-        let row = cursor.map_or(0, |cursor| cursor.row + 1);
-        let above = &editor.pattern.rows[..row];
+        let above = &editor.pattern.rows;
+        let row = above.len();
         let kind = if note {
             let scale = editor.pattern.scale.scale;
             let next = |note: u8| match scale {
@@ -1117,6 +1416,15 @@ impl PatternView {
                 kind,
                 muted: false,
                 ..like
+            },
+        });
+        // At 0 they leave the parameter where it is. A step that is off would
+        // hold the value of the one before.
+        editor.apply(PatternEdit::FillParamRow {
+            row: row as u8,
+            value: ParamStep {
+                on: true,
+                ..ParamStep::default()
             },
         });
         self.move_cursor(editor.layer, Cursor { row, step: 0 });
@@ -1282,122 +1590,119 @@ const fn run_help(run: RunMode) -> &'static str {
 }
 
 fn row_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, row: usize) {
-    panel(ui, 440.0, |ui| {
-        let before = editor.pattern.rows[row].settings;
-        let mut settings = before;
-        let mut remove = false;
-        ui.horizontal(|ui| {
+    let before = editor.pattern.rows[row].settings;
+    let mut settings = before;
+    let mut remove = false;
+    ui.horizontal(|ui| {
+        match &mut settings.kind {
+            RowKind::Note { note, .. } => {
+                ui.strong(format!("Row {}: {}", row + 1, note_name(*note)));
+            }
+            RowKind::Param(param) => {
+                ui.strong(format!("Row {} moves", row + 1));
+                target_combo(ui, editor.pattern, row, &mut param.target);
+            }
+            RowKind::Gate => {
+                ui.strong(format!("Row {}: gate for the held keys", row + 1));
+            }
+        }
+        remove = ui.button("Remove row").clicked();
+    });
+    header_gap(ui);
+    egui::Grid::new("pattern_row_settings")
+        .num_columns(4)
+        .spacing([12.0, SETTING_GAP])
+        .show(ui, |ui| {
             match &mut settings.kind {
                 RowKind::Note { note, .. } => {
-                    ui.strong(format!("Row {}: {}", row + 1, note_name(*note)));
+                    ui.label("Note");
+                    ui.add(
+                        egui::DragValue::new(note)
+                            .range(0..=127)
+                            .speed(0.2)
+                            .custom_formatter(|note, _| note_name(note as u8))
+                            .custom_parser(|text| NoteNaming::Keyboard.parse(text).map(f64::from)),
+                    );
                 }
                 RowKind::Param(param) => {
-                    ui.strong(format!("Row {} moves", row + 1));
-                    target_combo(ui, editor.pattern, row, &mut param.target);
+                    ui.label("Amount");
+                    let mut amount = param.amount.percent();
+                    let value = egui::DragValue::new(&mut amount)
+                        .range(-100.0..=100.0)
+                        .speed(0.5)
+                        .max_decimals(1)
+                        .suffix(" %");
+                    if ui
+                        .add(value)
+                        .on_hover_text("How far the steps move it. Below 0 turns them over")
+                        .changed()
+                    {
+                        param.amount = Percent::from_percent(amount);
+                    }
                 }
                 RowKind::Gate => {
-                    ui.strong(format!("Row {}: gate for the held keys", row + 1));
+                    ui.label("");
+                    ui.label("");
                 }
             }
-            remove = ui.button("Remove row").clicked();
+            ui.label("Rate");
+            egui::ComboBox::from_id_salt("pattern_row_rate")
+                .width(130.0)
+                .selected_text(settings.rate.name())
+                .show_ui(ui, |ui| {
+                    for rate in Rate::all() {
+                        ui.selectable_value(&mut settings.rate, rate, rate.name());
+                    }
+                });
+            ui.end_row();
+
+            ui.label("Steps");
+            ui.add(
+                egui::DragValue::new(&mut settings.step_count)
+                    .range(1..=MAX_STEPS)
+                    .speed(0.1),
+            );
+            ui.label("Direction");
+            egui::ComboBox::from_id_salt("pattern_row_direction")
+                .width(130.0)
+                .selected_text(settings.direction.name())
+                .show_ui(ui, |ui| {
+                    for direction in Direction::ALL {
+                        let name = direction.name();
+                        ui.selectable_value(&mut settings.direction, direction, name);
+                    }
+                });
+            ui.end_row();
+
+            ui.label("Swing");
+            let mut swing = settings.swing.percent();
+            let slider = egui::DragValue::new(&mut swing)
+                .range(Swing::NONE.percent()..=Swing::MAX.percent())
+                .speed(0.1)
+                .max_decimals(1)
+                .suffix(" %");
+            if ui.add(slider).changed() {
+                settings.swing = Swing::from_percent(swing);
+            }
+            match &mut settings.kind {
+                RowKind::Note { fixed, .. } => {
+                    ui.label("");
+                    ui.checkbox(fixed, "Fixed notes")
+                        .on_hover_text("Keys and the scale do not change them, as for drums");
+                }
+                RowKind::Param(param) => {
+                    ui.label("Glide time");
+                    glide_time(ui, param);
+                }
+                RowKind::Gate => {}
+            }
+            ui.end_row();
         });
-        egui::Grid::new("pattern_row_settings")
-            .num_columns(4)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                match &mut settings.kind {
-                    RowKind::Note { note, .. } => {
-                        ui.label("Note");
-                        ui.add(
-                            egui::DragValue::new(note)
-                                .range(0..=127)
-                                .speed(0.2)
-                                .custom_formatter(|note, _| note_name(note as u8))
-                                .custom_parser(|text| {
-                                    NoteNaming::Keyboard.parse(text).map(f64::from)
-                                }),
-                        );
-                    }
-                    RowKind::Param(param) => {
-                        ui.label("Amount");
-                        let mut amount = param.amount.percent();
-                        let value = egui::DragValue::new(&mut amount)
-                            .range(-100.0..=100.0)
-                            .speed(0.5)
-                            .max_decimals(1)
-                            .suffix(" %");
-                        if ui
-                            .add(value)
-                            .on_hover_text("How far the steps move it. Below 0 turns them over")
-                            .changed()
-                        {
-                            param.amount = Percent::from_percent(amount);
-                        }
-                    }
-                    RowKind::Gate => {
-                        ui.label("");
-                        ui.label("");
-                    }
-                }
-                ui.label("Rate");
-                egui::ComboBox::from_id_salt("pattern_row_rate")
-                    .width(130.0)
-                    .selected_text(settings.rate.name())
-                    .show_ui(ui, |ui| {
-                        for rate in Rate::all() {
-                            ui.selectable_value(&mut settings.rate, rate, rate.name());
-                        }
-                    });
-                ui.end_row();
-
-                ui.label("Steps");
-                ui.add(
-                    egui::DragValue::new(&mut settings.step_count)
-                        .range(1..=MAX_STEPS)
-                        .speed(0.1),
-                );
-                ui.label("Direction");
-                egui::ComboBox::from_id_salt("pattern_row_direction")
-                    .width(130.0)
-                    .selected_text(settings.direction.name())
-                    .show_ui(ui, |ui| {
-                        for direction in Direction::ALL {
-                            let name = direction.name();
-                            ui.selectable_value(&mut settings.direction, direction, name);
-                        }
-                    });
-                ui.end_row();
-
-                ui.label("Swing");
-                let mut swing = settings.swing.percent();
-                let slider = egui::DragValue::new(&mut swing)
-                    .range(Swing::NONE.percent()..=Swing::MAX.percent())
-                    .speed(0.1)
-                    .max_decimals(1)
-                    .suffix(" %");
-                if ui.add(slider).changed() {
-                    settings.swing = Swing::from_percent(swing);
-                }
-                match &mut settings.kind {
-                    RowKind::Note { fixed, .. } => {
-                        ui.label("");
-                        ui.checkbox(fixed, "Fixed notes")
-                            .on_hover_text("Keys and the scale do not change them, as for drums");
-                    }
-                    RowKind::Param(param) => {
-                        ui.label("Glide time");
-                        glide_time(ui, param);
-                    }
-                    RowKind::Gate => {}
-                }
-                ui.end_row();
-            });
-        if remove {
-            editor.apply(PatternEdit::RemoveRow { row: row as u8 });
-        } else if settings != before {
-            editor.change_row(row, |row| *row = settings);
-        }
-    });
+    if remove {
+        editor.apply(PatternEdit::RemoveRow { row: row as u8 });
+    } else if settings != before {
+        editor.change_row(row, |row| *row = settings);
+    }
 }
 
 /// Chooses what parameter row `row` moves.
@@ -1453,7 +1758,10 @@ fn step_panel(ui: &mut egui::Ui, editor: &mut PatternEditor<'_>, cursor: Cursor)
             editor.change_step(cursor, |value| *value = step, |_| {});
         }
         RowSteps::Params(steps) => {
-            let step = param_step_panel(ui, &settings, cursor.step, steps[cursor.step]);
+            let before = steps[cursor.step];
+            let mut step = param_step_panel(ui, &settings, cursor.step, before);
+            // Another value turns the step on, but not the switch itself.
+            step.on |= step != before && step.on == before.on;
             editor.change_step(cursor, |_| {}, |value| *value = step);
         }
     }
@@ -1466,44 +1774,45 @@ fn param_step_panel(
     index: usize,
     mut step: ParamStep,
 ) -> ParamStep {
-    panel(ui, 0.0, |ui| {
-        ui.horizontal(|ui| {
-            on_switch(ui, index, &mut step.on);
-            let glide = ui
-                .add(switch(step.glide, "Glide to it"))
-                .on_hover_text("Move to the value over the row's glide time instead of at once");
-            if glide.clicked() {
-                step.glide = !step.glide;
-            }
-        });
-        egui::Grid::new("pattern_value_settings")
-            .num_columns(2)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                ui.spacing_mut().slider_width = 220.0;
-                ui.label("Value");
-                // A pitch in semitones, and anything else in percent.
-                let full = full_semitones(settings);
-                let scale = full.map_or(100.0, f32::abs);
-                let mut value = step.value.share() * full.unwrap_or(100.0);
-                let slider = match full {
-                    Some(_) => exact_slider(&mut value, -scale..=scale)
-                        .step_by(f64::from(PITCH_INCREMENT))
-                        .max_decimals(1)
-                        .suffix(" semitones"),
-                    None => exact_slider(&mut value, -scale..=scale)
-                        .step_by(1.0)
-                        .suffix(" %"),
-                };
-                if ui.add(slider).changed() {
-                    step.value = Percent::from_percent(value * 100.0 / full.unwrap_or(100.0));
-                }
-                ui.end_row();
-                ui.label("Chance");
-                ui.add(egui::Slider::new(&mut step.chance, 0..=100).suffix(" %"));
-                ui.end_row();
-            });
+    ui.horizontal(|ui| {
+        on_switch(ui, index, &mut step.on);
+        let glide = ui
+            .add(switch(step.glide, "Glide to it"))
+            .on_hover_text("Move to the value over the row's glide time instead of at once");
+        if glide.clicked() {
+            step.glide = !step.glide;
+        }
     });
+    header_gap(ui);
+    // What the name and the value leave.
+    let slider_width = (ui.available_width() - 180.0).clamp(80.0, 220.0);
+    egui::Grid::new("pattern_value_settings")
+        .num_columns(2)
+        .spacing([12.0, SETTING_GAP])
+        .show(ui, |ui| {
+            ui.spacing_mut().slider_width = slider_width;
+            ui.label("Value");
+            // A pitch in semitones, and anything else in percent.
+            let full = full_semitones(settings);
+            let scale = full.map_or(100.0, f32::abs);
+            let mut value = step.value.share() * full.unwrap_or(100.0);
+            let slider = match full {
+                Some(_) => exact_slider(&mut value, -scale..=scale)
+                    .step_by(f64::from(PITCH_INCREMENT))
+                    .max_decimals(1)
+                    .suffix(" semitones"),
+                None => exact_slider(&mut value, -scale..=scale)
+                    .step_by(1.0)
+                    .suffix(" %"),
+            };
+            if ui.add(slider).changed() {
+                step.value = Percent::from_percent(value * 100.0 / full.unwrap_or(100.0));
+            }
+            ui.end_row();
+            ui.label("Chance");
+            ui.add(egui::Slider::new(&mut step.chance, 0..=100).suffix(" %"));
+            ui.end_row();
+        });
     step
 }
 
@@ -1523,76 +1832,77 @@ fn note_step_panel(
     index: usize,
     mut step: NoteStep,
 ) -> NoteStep {
-    panel(ui, 0.0, |ui| {
-        ui.horizontal(|ui| {
-            on_switch(ui, index, &mut step.on);
-            let slide = ui
-                .add(switch(step.slide, "Slide into it"))
-                .on_hover_text("The note before moves to this pitch, if it lasts until here");
-            if slide.clicked() {
-                step.slide = !step.slide;
-            }
-        });
-        egui::Grid::new("pattern_step_settings")
-            .num_columns(4)
-            .spacing([12.0, 8.0])
-            .show(ui, |ui| {
-                ui.spacing_mut().slider_width = 130.0;
-                ui.label("Velocity");
-                ui.add(egui::Slider::new(&mut step.velocity, 1..=127));
-                ui.label("Offset");
-                let mut offset = step.offset.percent();
-                let range = StepOffset::MIN.percent()..=StepOffset::MAX.percent();
-                let slider = exact_slider(&mut offset, range).step_by(1.0).suffix(" %");
-                if ui
-                    .add(slider)
-                    .on_hover_text("Earlier or later than its place, up to half a step")
-                    .changed()
-                {
-                    step.offset = StepOffset::from_percent(offset);
-                }
-                ui.end_row();
-
-                ui.label("Pitch");
-                ui.horizontal(|ui| {
-                    ui.add(egui::Slider::new(&mut step.pitch, -64..=64));
-                    ui.label(played_note(settings, &step));
-                });
-                ui.label("Repeat");
-                ui.horizontal(|ui| {
-                    ui.add(
-                        egui::DragValue::new(&mut step.repeats)
-                            .range(1..=MAX_REPEATS)
-                            .speed(0.05)
-                            .prefix("x"),
-                    )
-                    .on_hover_text("Times the note plays in the step");
-                    ui.add_enabled(
-                        step.repeats > 1,
-                        egui::DragValue::new(&mut step.ramp)
-                            .range(-100..=100)
-                            .prefix("ramp ")
-                            .suffix(" %"),
-                    )
-                    .on_hover_text("Below 0 the repeats fade out, above 0 they fade in");
-                });
-                ui.end_row();
-
-                ui.label("Length");
-                let mut length = step.length.steps();
-                let longest = f32::from(settings.step_count).max(length);
-                let slider = exact_slider(&mut length, StepLength::MIN.steps()..=longest)
-                    .logarithmic(true)
-                    .max_decimals(2)
-                    .suffix(" steps");
-                if ui.add(slider).changed() {
-                    step.length = StepLength::from_steps(length);
-                }
-                ui.label("Chance");
-                ui.add(egui::Slider::new(&mut step.chance, 0..=100).suffix(" %"));
-                ui.end_row();
-            });
+    ui.horizontal(|ui| {
+        on_switch(ui, index, &mut step.on);
+        let slide = ui
+            .add(switch(step.slide, "Slide into it"))
+            .on_hover_text("The note before moves to this pitch, if it lasts until here");
+        if slide.clicked() {
+            step.slide = !step.slide;
+        }
     });
+    header_gap(ui);
+    // What the names and the values leave to each of the two columns.
+    let slider_width = ((ui.available_width() - 270.0) / 2.0).clamp(60.0, 160.0);
+    egui::Grid::new("pattern_step_settings")
+        .num_columns(4)
+        .spacing([12.0, SETTING_GAP])
+        .show(ui, |ui| {
+            ui.spacing_mut().slider_width = slider_width;
+            ui.label("Velocity");
+            ui.add(egui::Slider::new(&mut step.velocity, 1..=127));
+            ui.label("Offset");
+            let mut offset = step.offset.percent();
+            let range = StepOffset::MIN.percent()..=StepOffset::MAX.percent();
+            let slider = exact_slider(&mut offset, range).step_by(1.0).suffix(" %");
+            if ui
+                .add(slider)
+                .on_hover_text("Earlier or later than its place, up to half a step")
+                .changed()
+            {
+                step.offset = StepOffset::from_percent(offset);
+            }
+            ui.end_row();
+
+            ui.label("Pitch");
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut step.pitch, -64..=64));
+                ui.label(played_note(settings, &step));
+            });
+            ui.label("Repeat");
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::DragValue::new(&mut step.repeats)
+                        .range(1..=MAX_REPEATS)
+                        .speed(0.05)
+                        .prefix("x"),
+                )
+                .on_hover_text("Times the note plays in the step");
+                ui.add_enabled(
+                    step.repeats > 1,
+                    egui::DragValue::new(&mut step.ramp)
+                        .range(-100..=100)
+                        .prefix("ramp ")
+                        .suffix(" %"),
+                )
+                .on_hover_text("Below 0 the repeats fade out, above 0 they fade in");
+            });
+            ui.end_row();
+
+            ui.label("Length");
+            let mut length = step.length.steps();
+            let longest = f32::from(settings.step_count).max(length);
+            let slider = exact_slider(&mut length, StepLength::MIN.steps()..=longest)
+                .logarithmic(true)
+                .max_decimals(2)
+                .suffix(" steps");
+            if ui.add(slider).changed() {
+                step.length = StepLength::from_steps(length);
+            }
+            ui.label("Chance");
+            ui.add(egui::Slider::new(&mut step.chance, 0..=100).suffix(" %"));
+            ui.end_row();
+        });
     step
 }
 
@@ -1607,18 +1917,9 @@ fn switch(on: bool, label: &str) -> egui::Button<'_> {
     egui::Button::selectable(on, label).frame_when_inactive(true)
 }
 
-fn panel(ui: &mut egui::Ui, width: f32, add_contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::group(ui.style())
-        .inner_margin(egui::Margin::symmetric(10, 8))
-        .show(ui, |ui| {
-            let width = if width > 0.0 {
-                width
-            } else {
-                ui.available_width()
-            };
-            ui.set_min_size(vec2(width, PANEL_HEIGHT));
-            ui.vertical(add_contents);
-        });
+/// Leaves as much below the first line of a panel as below the others.
+fn header_gap(ui: &mut egui::Ui) {
+    ui.add_space(SETTING_GAP - ui.spacing().item_spacing.y);
 }
 
 /// The selected pattern of a layer, with what an edit of it needs.
@@ -1732,6 +2033,14 @@ enum CopiedStep {
     Param(ParamStep),
 }
 
+/// The setting of a row that is being drawn with the pointer.
+#[derive(Debug, Clone, Copy)]
+struct Drawing {
+    row: usize,
+    /// Where the pointer was, from the top left of the steps.
+    last: egui::Vec2,
+}
+
 /// Where and how a step of a parameter row is drawn.
 struct ParamCell {
     rect: Rect,
@@ -1810,6 +2119,34 @@ impl StepValue {
             Self::Chance => step.chance = changed_chance(step.chance, delta),
         }
     }
+
+    /// Sets it to what `height` in the row stands for, from 0 to 1: the whole
+    /// range, an octave up and down, or up to one step.
+    fn draw(self, settings: &RowSettings, scale: Option<Scale>, step: &mut NoteStep, height: f32) {
+        match self {
+            Self::Velocity => {
+                let share = (height - QUIETEST_BAR) / (1.0 - QUIETEST_BAR);
+                step.velocity = (share * 127.0).round().clamp(1.0, 127.0) as u8;
+            }
+            Self::Pitch => {
+                step.pitch = ((height * 2.0 - 1.0) * DRAWN_PITCH).round() as i8;
+                if let (RowKind::Note { note, fixed: false }, Some(scale)) = (settings.kind, scale)
+                {
+                    let nearest = scale.nearest(step.note(note));
+                    step.pitch = (i16::from(nearest) - i16::from(note)) as i8;
+                }
+            }
+            Self::Length => step.length = StepLength::from_steps((height * 20.0).round() / 20.0),
+            Self::Offset => {
+                let percent = round_to((height - 0.5) * 100.0, OFFSET_INCREMENT);
+                step.offset = StepOffset::from_percent(percent);
+            }
+            Self::Repeat => {
+                step.repeats = 1 + (height * f32::from(MAX_REPEATS - 1)).round() as u8;
+            }
+            Self::Chance => step.chance = drawn_chance(height),
+        }
+    }
 }
 
 /// A setting of a step of a parameter row, for the grid to show.
@@ -1843,10 +2180,7 @@ impl ParamValue {
     fn change(self, settings: &RowSettings, step: &mut ParamStep, delta: i8) {
         match self {
             Self::Value => {
-                let (full, increment) = match full_semitones(settings) {
-                    Some(full) => (full, PITCH_INCREMENT),
-                    None => (100.0, VALUE_INCREMENT),
-                };
+                let (full, increment) = value_scale(settings);
                 // Rounded, as a value is not kept as an exact pitch.
                 let value = (step.value.share() * full * 10.0).round() / 10.0;
                 let value = next_multiple(value, increment, delta);
@@ -1855,6 +2189,34 @@ impl ParamValue {
             Self::Chance => step.chance = changed_chance(step.chance, delta),
         }
     }
+
+    /// Sets it to what `height` in the row stands for, from 0 to 1.
+    fn draw(self, settings: &RowSettings, step: &mut ParamStep, height: f32) {
+        match self {
+            Self::Value => {
+                let (full, increment) = value_scale(settings);
+                let value = round_to((height * 2.0 - 1.0) * full, increment);
+                step.value = Percent::from_percent(value / full * 100.0);
+            }
+            Self::Chance => step.chance = drawn_chance(height),
+        }
+    }
+}
+
+/// What a full value of a parameter row shows, and what its values change by.
+fn value_scale(settings: &RowSettings) -> (f32, f32) {
+    match full_semitones(settings) {
+        Some(full) => (full, PITCH_INCREMENT),
+        None => (100.0, VALUE_INCREMENT),
+    }
+}
+
+fn drawn_chance(height: f32) -> u8 {
+    round_to(height * 100.0, f32::from(CHANCE_INCREMENT)) as u8
+}
+
+fn round_to(value: f32, increment: f32) -> f32 {
+    (value / increment).round() * increment
 }
 
 fn changed_chance(chance: u8, delta: i8) -> u8 {
@@ -1999,6 +2361,19 @@ fn note_steps(steps: &[NoteStep], step: usize) -> usize {
     (steps[step].length.steps().ceil() as usize).min(steps.len() - step)
 }
 
+/// The step whose note fills `step` too, or that step itself.
+fn note_over(row: &PatternRow, step: usize) -> Option<usize> {
+    let steps = row.note_steps();
+    let steps = &steps[..steps.len().min(row.settings.step_count.into())];
+    let start = steps.get(..=step)?.iter().rposition(|step| step.on)?;
+    (start + note_steps(steps, start) > step).then_some(start)
+}
+
+/// How high the bar of a note is, of 1.
+fn bar_height(velocity: u8) -> f32 {
+    QUIETEST_BAR + (1.0 - QUIETEST_BAR) * f32::from(velocity) / 127.0
+}
+
 fn is_on(row: &PatternRow, step: usize) -> bool {
     match &row.steps {
         RowSteps::Notes(steps) => steps[step].on,
@@ -2039,6 +2414,15 @@ fn row_height(row: &PatternRow) -> f32 {
 fn row_top(pattern: &Pattern, index: usize) -> f32 {
     let above = pattern.rows[..index].iter();
     above.map(|row| row_height(row) + ROW_GAP).sum()
+}
+
+/// The place between the rows that is nearest to `y`: above the row of that
+/// index, or below the last one.
+fn row_gap_at(pattern: &Pattern, y: f32) -> usize {
+    let middle = |index| row_top(pattern, index) + row_height(&pattern.rows[index]) / 2.0;
+    (0..pattern.rows.len())
+        .take_while(|&index| y > middle(index))
+        .count()
 }
 
 /// The rows that `range` touches.
@@ -2381,6 +2765,184 @@ mod tests {
     }
 
     #[test]
+    fn changing_a_parameter_step_with_a_key_turns_it_on() {
+        let mut view = View::with_rows(0);
+        view.insert_param(0, ModDestination::FilterCutoff);
+        view.keys(&[
+            PatternKey::Change(1),
+            PatternKey::Step(1),
+            PatternKey::Slide,
+            PatternKey::Toggle,
+        ]);
+        let steps = view.pattern().rows[0].param_steps();
+        assert!(steps[0].on);
+        assert_eq!(steps[0].value, Percent::from_percent(5.0));
+        assert!(steps[1].glide && !steps[1].on, "turned off again");
+        assert_eq!(view.played(), view.patch.patterns.layer_a);
+    }
+
+    #[test]
+    fn a_new_row_goes_to_the_end_and_a_parameter_row_has_its_steps_on() {
+        let mut view = View::with_rows(3);
+        view.add_row("Note");
+        assert_eq!(view.pattern().rows[3].settings.kind, RowKind::note(39));
+        assert_eq!(view.cursor(), Cursor { row: 3, step: 0 });
+        assert!(!view.pattern().rows[3].note_steps()[0].on);
+        view.view.cursor[0].row = 1;
+        view.add_row("Parameter");
+        assert_eq!(view.cursor(), Cursor { row: 4, step: 0 });
+        let steps = view.pattern().rows[4].param_steps();
+        assert_eq!(steps.len(), MAX_STEPS);
+        assert!(
+            steps
+                .iter()
+                .all(|step| step.on && step.value == Percent::ZERO)
+        );
+        assert_eq!(view.played(), view.patch.patterns.layer_a);
+    }
+
+    #[test]
+    fn dragging_a_row_moves_it_with_the_cursor() {
+        let mut view = View::with_rows(4);
+        view.view.cursor[0] = Cursor { row: 1, step: 3 };
+        view.frame(Vec::new());
+        let notes = |view: &View| {
+            let rows = view.pattern().rows.iter();
+            rows.map(|row| match row.settings.kind {
+                RowKind::Note { note, .. } => note,
+                _ => 0,
+            })
+            .collect::<Vec<_>>()
+        };
+        let header = |view: &View, row: usize, down: f32| {
+            let top = view.view.grid_top + RULER_HEIGHT + row_top(view.pattern(), row);
+            pos2(view.view.grid_left + 40.0, top + down)
+        };
+        // Below the middle of the last row.
+        let path = [header(&view, 0, 10.0), header(&view, 3, 30.0)];
+        view.drag(&path, Modifiers::NONE);
+        assert_eq!(notes(&view), [37, 38, 39, 36]);
+        assert_eq!(view.cursor(), Cursor { row: 0, step: 3 });
+        assert_eq!(view.view.take_change().unwrap(), "A row 1 moved to 4");
+        // Above the middle of the second row.
+        let path = [header(&view, 3, 10.0), header(&view, 1, 5.0)];
+        view.drag(&path, Modifiers::NONE);
+        assert_eq!(notes(&view), [37, 36, 38, 39]);
+        // Back to its own place.
+        let path = [
+            header(&view, 1, 10.0),
+            header(&view, 3, 10.0),
+            header(&view, 1, 20.0),
+        ];
+        view.drag(&path, Modifiers::NONE);
+        assert_eq!(notes(&view), [37, 36, 38, 39]);
+        assert_eq!(view.played(), view.patch.patterns.layer_a);
+    }
+
+    #[test]
+    fn a_fast_stroke_draws_every_step_between() {
+        let mut view = View::with_rows(1);
+        view.insert_param(1, ModDestination::FilterCutoff);
+        view.frame(Vec::new());
+        // From the lowest value of step 1 to the highest of step 11.
+        let path = [view.step_pos(1, 0, 0.0), view.step_pos(1, 10, 1.0)];
+        view.drag(&path, Modifiers::SHIFT);
+        let steps = view.pattern().rows[1].param_steps();
+        let values: Vec<_> = steps[..12]
+            .iter()
+            .map(|step| step.value.percent().round() as i32)
+            .collect();
+        let line = [-100, -80, -60, -40, -20, 0, 20, 40, 60, 80, 100, 0];
+        assert_eq!(values, line);
+        assert!(steps[..11].iter().all(|step| step.on));
+        assert!(!steps[11].on);
+        assert_eq!(view.cursor(), Cursor { row: 1, step: 10 });
+        assert_eq!(view.view.take_change().unwrap(), "A row 2: value drawn");
+
+        // The other way, out of the row and past its start.
+        let above = view.step_pos(1, 4, 0.5) - vec2(0.0, 90.0);
+        let path = [view.step_pos(1, 4, 0.5), above, above - vec2(400.0, 0.0)];
+        view.drag(&path, Modifiers::SHIFT);
+        let steps = view.pattern().rows[1].param_steps();
+        assert!(steps[..5].iter().all(|step| step.value == Percent::MAX));
+        assert_eq!(view.pattern().rows[0].note_steps()[0], NoteStep::default());
+        assert_eq!(view.played(), view.patch.patterns.layer_a);
+    }
+
+    #[test]
+    fn velocities_are_drawn_only_on_notes() {
+        let mut view = View::with_rows(1);
+        view.view.shown = StepValue::Velocity;
+        for step in [1, 4] {
+            view.pattern_mut().rows[0].note_steps_mut()[step].on = true;
+        }
+        view.pattern_mut().rows[0].note_steps_mut()[4].length = StepLength::from_steps(3.0);
+        view.played = view.patch.patterns.layer_a.clone();
+        view.frame(Vec::new());
+        let path = [view.step_pos(0, 0, 1.0), view.step_pos(0, 3, 1.0)];
+        view.drag(&path, Modifiers::SHIFT);
+        // Over the second step that the long note fills.
+        let path = [view.step_pos(0, 5, 0.7)];
+        view.drag(&path, Modifiers::SHIFT);
+        let steps = view.pattern().rows[0].note_steps();
+        let on: Vec<_> = (0..16).filter(|&step| steps[step].on).collect();
+        assert_eq!(on, [1, 4]);
+        assert_eq!((steps[0].velocity, steps[1].velocity), (100, 127));
+        assert!((62..=66).contains(&steps[4].velocity), "{:?}", steps[4]);
+        assert_eq!(view.played(), view.patch.patterns.layer_a);
+    }
+
+    #[test]
+    fn every_setting_can_be_drawn_from_its_lowest_to_its_highest() {
+        let settings = RowSettings::for_note(60);
+        let drawn = |shown: StepValue, height| {
+            let mut step = NoteStep::default();
+            shown.draw(&settings, None, &mut step, height);
+            shown.text(&settings, &step)
+        };
+        for (shown, low, high) in [
+            (StepValue::Velocity, "1", "127"),
+            (StepValue::Pitch, "C2", "C4"),
+            (StepValue::Length, "0.06", "1"),
+            (StepValue::Offset, "-50%", "+50%"),
+            (StepValue::Repeat, "x1", "x8"),
+            (StepValue::Chance, "0%", "100%"),
+        ] {
+            assert_eq!([drawn(shown, 0.0), drawn(shown, 1.0)], [low, high]);
+        }
+        let scale = Scale {
+            root: 0,
+            kind: ScaleKind::Major,
+        };
+        for height in 0..=20 {
+            let mut step = NoteStep::default();
+            let height = height as f32 / 20.0;
+            StepValue::Pitch.draw(&settings, Some(scale), &mut step, height);
+            assert!(scale.contains(step.note(60)));
+        }
+        // A bar ends where the pointer is.
+        for velocity in [1, 40, 100, 127] {
+            let mut step = NoteStep::default();
+            StepValue::Velocity.draw(&settings, None, &mut step, bar_height(velocity));
+            assert_eq!(step.velocity, velocity);
+        }
+    }
+
+    #[test]
+    fn the_settings_of_every_kind_of_row_fit_a_small_window() {
+        let mut view = View::with_rows(1);
+        view.screen = vec2(900.0, 760.0);
+        view.insert_param(1, ModDestination::FilterCutoff);
+        view.insert_param(2, ModDestination::Osc1Frequency);
+        for row in 0..3 {
+            view.view.cursor[0] = Cursor { row, step: 0 };
+            view.frame(Vec::new());
+            view.frame(Vec::new());
+            assert!(view.right <= 900.0, "row {row} ends at {}", view.right);
+        }
+    }
+
+    #[test]
     fn a_click_finds_the_step_among_rows_of_both_heights() {
         let mut view = View::with_rows(1);
         view.insert_param(0, ModDestination::Pan);
@@ -2508,6 +3070,9 @@ mod tests {
         /// The patterns of the engine, from the edits it was sent.
         played: PatternBank,
         playback: SequencerPlaybackStatus,
+        screen: egui::Vec2,
+        /// How far the last frame reached to the right.
+        right: f32,
     }
 
     impl View {
@@ -2533,6 +3098,8 @@ mod tests {
                 bridge,
                 time: 0.0,
                 playback: SequencerPlaybackStatus::default(),
+                screen: SCREEN,
+                right: 0.0,
             }
         }
 
@@ -2603,14 +3170,23 @@ mod tests {
 
         /// Draws a frame and returns how many shapes it has.
         fn frame(&mut self, events: Vec<egui::Event>) -> usize {
+            self.frame_with(events, Modifiers::NONE).shapes.len()
+        }
+
+        fn frame_with(
+            &mut self,
+            events: Vec<egui::Event>,
+            modifiers: Modifiers,
+        ) -> egui::FullOutput {
             self.time += 0.35;
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, SCREEN)),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, self.screen)),
+                modifiers,
                 time: Some(self.time),
                 events,
                 ..Default::default()
             };
-            let output = self.ctx.run_ui(input, |ui| {
+            self.ctx.run_ui(input, |ui| {
                 let control = &self.bridge.control;
                 self.view.show(
                     ui,
@@ -2620,28 +3196,68 @@ mod tests {
                     self.playback,
                     false,
                 );
-            });
-            output.shapes.len()
+                self.right = self.view.right;
+            })
+        }
+
+        /// A place in a step, from its lowest value at 0 to its highest at 1.
+        fn step_pos(&self, row: usize, step: usize, height: f32) -> egui::Pos2 {
+            let pattern = self.pattern();
+            let range = row_height(&pattern.rows[row]) - 2.0 * DRAW_MARGIN;
+            let bottom = row_top(pattern, row) + DRAW_MARGIN + range;
+            pos2(
+                self.view.grid_left + HEADER_WIDTH + (step as f32 + 0.5) * self.view.zoom,
+                self.view.grid_top + RULER_HEIGHT + bottom - height * range,
+            )
         }
 
         fn click(&mut self, row: usize, step: usize) {
-            let grid_top = self.view.grid_top + RULER_HEIGHT;
-            let pos = pos2(
-                self.view.grid_left + HEADER_WIDTH + (step as f32 + 0.5) * self.view.zoom,
-                grid_top + row_top(self.pattern(), row) + NOTE_ROW_HEIGHT / 2.0,
-            );
-            for pressed in [true, false] {
-                self.frame(vec![
-                    egui::Event::PointerMoved(pos),
-                    egui::Event::PointerButton {
-                        pos,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: Modifiers::NONE,
-                    },
-                ]);
+            self.click_at(self.step_pos(row, step, 0.5));
+        }
+
+        fn click_at(&mut self, pos: egui::Pos2) {
+            self.drag(&[pos], Modifiers::NONE);
+        }
+
+        /// Presses at the first of `path`, goes to the others, a frame each, and
+        /// releases at the last.
+        fn drag(&mut self, path: &[egui::Pos2], modifiers: Modifiers) {
+            let button = |pos, pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers,
+            };
+            let (first, last) = (path[0], path[path.len() - 1]);
+            // Held before the press, as egui looks up what is under the pointer
+            // in the frame before.
+            self.frame_with(vec![egui::Event::PointerMoved(first)], modifiers);
+            self.frame_with(vec![button(first, true)], modifiers);
+            for &pos in &path[1..] {
+                self.frame_with(vec![egui::Event::PointerMoved(pos)], modifiers);
             }
+            self.frame_with(vec![button(last, false)], modifiers);
             self.frame(Vec::new());
+        }
+
+        /// Adds a row with the button and an entry of its menu.
+        fn add_row(&mut self, kind: &str) {
+            self.frame(Vec::new());
+            for text in ["+", kind] {
+                let output = self.frame_with(Vec::new(), Modifiers::NONE);
+                // The first "+" adds a pattern.
+                let place = output
+                    .shapes
+                    .iter()
+                    .rev()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(it) if it.galley.text() == text => {
+                            Some(it.visual_bounding_rect().center())
+                        }
+                        _ => None,
+                    });
+                self.click_at(place.expect(text));
+            }
         }
     }
 }

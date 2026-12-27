@@ -339,7 +339,7 @@ impl History {
                 None if bulk => bulk_label(&before, &value),
                 None => label_of(&changes, None),
             };
-            let run = (!bulk).then_some(Run { paths, first_from });
+            let run = (!bulk && label_given.is_none()).then_some(Run { paths, first_from });
             self.push(source, label, json.clone(), loaded_name, unix, run);
         }
         self.head = json;
@@ -567,7 +567,7 @@ fn bulk_label(before: &Value, after: &Value) -> String {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use synth_core::sequencer::{PatternEdit, RowSettings};
+    use synth_core::sequencer::{PatternEdit, PatternName, RowSettings};
     use synth_prophet::rev2::Program;
 
     use crate::history::{History, MAX_UNPINNED, Source};
@@ -632,6 +632,29 @@ mod tests {
         assert_eq!(history.entries().len(), 2);
         assert_eq!(history.undo().unwrap().patch.patterns, empty.patterns);
         assert_eq!(history.redo().unwrap().patch.patterns, with_row.patterns);
+    }
+
+    #[test]
+    fn a_change_with_a_label_is_an_entry_of_its_own() {
+        let mut history = History::default();
+        let now = Instant::now();
+        let mut patch = Program::default();
+        observe(&mut history, &patch, Source::User, now, 1);
+        for (name, label) in [("A", Some("first")), ("B", Some("second")), ("C", None)] {
+            for part in PatternName::new(name).parts() {
+                let pattern = patch.patterns.layer_a.selected_mut();
+                pattern.apply(PatternEdit::SetNamePart(part));
+            }
+            history.observe_at(&patch, "", Source::User, label, now, 1);
+        }
+        assert_eq!(history.entries().len(), 4);
+        assert_eq!(history.entries()[1].label, "first");
+        assert_eq!(history.entries()[2].label, "second");
+        let undone = history.undo().unwrap().patch;
+        assert_eq!(
+            undone.patterns.layer_a.selected().name,
+            PatternName::new("B")
+        );
     }
 
     #[test]

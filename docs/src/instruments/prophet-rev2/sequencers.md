@@ -139,7 +139,7 @@ what the knob is set to.
   only a source.
 
 A row that sets a glide time adds its value, times its amount, to the glide time of
-the other row. It follows that row when rows are added or removed above it, and
+the other row. It follows that row when rows are added, removed or moved, and
 has no destination any more when that row is removed.
 
 ### Recording notes
@@ -292,8 +292,12 @@ Divide, which now sets only the steps of the arpeggiator), Play/Stop and Record.
 ### Editing a pattern
 
 The tab shows the layer's selected pattern. The **+** below the
-rows adds one under the row at the cursor, and asks for its kind: **Note**,
-**Parameter** or **Gate**.
+rows adds one at the end, and asks for its kind: **Note**, **Parameter** or
+**Gate**. The steps of a new parameter row are on, with a value of 0, which leaves
+the parameter alone.
+
+Dragging the header of a row moves it to another place; Escape cancels. The row
+plays on. **Seq 1** to **Seq 4** follow the new order of the parameter rows.
 
 **Record** (or R) in the Sequencer bar records the keys into the pattern, see
 [Recording notes](#recording-notes). The **Recording** line has how: the kind of row,
@@ -301,16 +305,16 @@ rows adds one under the row at the cursor, and asks for its kind: **Note**,
 
 The **Pattern** section has these parts:
 
-- **The icons** copy the selected pattern, paste the copied one after it (also in the
+- **The icons** name the selected pattern, copy it, paste the copied one after it (also in the
   other layer or another patch), duplicate it, and remove it after a question.
-- **The patterns**, a button for each, named **Gated**, **Polyphonic** or **Empty**
-  after its rows. A click selects one, and dragging moves it to another place. An
+- **The patterns**, a button for each, called **Gated**, **Polyphonic** or **Empty**
+  after its rows if it has no name. The Micro does not keep names. A click selects one, and dragging moves it to another place. An
   arrowhead marks the one that plays, and dots the one that waits; a click on that one
   starts it at once. **+** adds an empty one at the end.
 - **Playback**: the settings of the selected pattern. What starts it, its
   loop, its scale, and whether keys transpose it.
 - **Recording**: how the next notes are recorded.
-- Above the rows, how they are shown: what the steps say, **Zoom**, **Fit** and
+- Next to the **+** below the rows, how they are shown: what the steps say, **Zoom**, **Fit** and
   **Follow**. It changes nothing in the pattern.
 
 With a scale, a new note row
@@ -319,7 +323,7 @@ Down moves a pitch by notes of the scale.
 
 Each row shows only its own steps; a step fills its cell in a dark shade, and the bright part's height is the
 velocity. A longer note also fills the steps it reaches into. An arrowhead marks
-a step that slides. The grid does not draw an offset. A click turns a
+a step that slides. The grid does not draw an offset. Lines mark the bars and, shorter, the beats. A click turns a
 step on; on a step that is on it moves the cursor there, and a second click
 turns the step off. The panels below the grid edit the row and the step at the
 cursor.
@@ -328,6 +332,10 @@ Parameter rows are taller. A bar goes up or down from the middle to the value of
 step, a step that glides has a slanted line, and a thin line shows the value that
 the steps after it hold. Pitches are shown and changed in half semitones, anything
 else in percent.
+
+**Shift and drag** over the steps of a row draws what is shown: velocity, pitch,
+length and so on, or the value of a parameter row. It changes only notes that are on, and turns on
+the steps of a parameter row. A stroke is one step of undo.
 
 **Zoom** sets the width of a sixteenth note and **Fit** fits the pattern to
 the window. With **Follow** the grid scrolls with playback, except for three
@@ -343,7 +351,7 @@ them.
 | Backspace | Clear the step |
 | 1 to 6 | Show velocity, pitch, length, offset, repeat, chance. On a parameter row: 1 value, 2 chance |
 | 7 | Turn slide on or off, or glide on a parameter row |
-| Shift + Up, Down | Raise, lower what is shown |
+| Shift + Up, Down | Raise, lower what is shown. On a parameter row it turns the step on |
 | Shift + Left, Right | Shorten, lengthen the note by a quarter of a step |
 | M | Mute the row |
 | Page up, Page down | Select the pattern before, after |

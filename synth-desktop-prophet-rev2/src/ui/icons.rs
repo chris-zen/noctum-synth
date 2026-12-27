@@ -8,6 +8,7 @@ const ICON_SIZE: f32 = 14.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Icon {
+    Rename,
     Copy,
     Paste,
     Duplicate,
@@ -66,6 +67,15 @@ fn paint_icon(painter: &egui::Painter, icon: Icon, center: egui::Pos2, color: Co
         line(vec2(-6.0, -6.5), vec2(2.0, -6.5));
     };
     match icon {
+        // A pencil, its point at the bottom left.
+        Icon::Rename => {
+            line(vec2(-5.5, 5.5), vec2(-4.5, 1.5));
+            line(vec2(-4.5, 1.5), vec2(2.5, -5.5));
+            line(vec2(2.5, -5.5), vec2(5.5, -2.5));
+            line(vec2(5.5, -2.5), vec2(-1.5, 4.5));
+            line(vec2(-1.5, 4.5), vec2(-5.5, 5.5));
+            line(vec2(0.5, -3.5), vec2(3.5, -0.5));
+        }
         Icon::Copy => {
             behind();
             outline(sheet(1.5, 1.5));

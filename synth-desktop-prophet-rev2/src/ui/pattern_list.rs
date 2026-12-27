@@ -1,9 +1,11 @@
-//! The patterns of a layer: choosing one, putting them in order, and adding,
-//! copying and removing them.
+//! The patterns of a layer: choosing and naming one, putting them in order, and
+//! adding, copying and removing them.
 
 use eframe::egui::{self, Color32, CursorIcon, Rect, Sense, pos2, vec2};
 
-use synth_core::sequencer::{BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternPosition};
+use synth_core::sequencer::{
+    BankEdit, MAX_PATTERNS, Pattern, PatternBank, PatternEdit, PatternName, PatternPosition,
+};
 use synth_prophet::rev2::{LayerId, SequencerType, sequencer::convert::kind_of};
 
 use crate::{
@@ -12,7 +14,8 @@ use crate::{
 };
 
 const PATTERN_WIDTH: f32 = 36.0;
-const DROP_MARK: Color32 = Color32::from_rgb(0x5f, 0xb0, 0xe6);
+const NAME_WIDTH: f32 = 180.0;
+pub(super) const DROP_MARK: Color32 = Color32::from_rgb(0x5f, 0xb0, 0xe6);
 
 /// The patterns of a layer, with what an edit of them needs.
 pub(super) struct BankEditor<'a> {
@@ -82,7 +85,7 @@ fn pattern_tiles(
     let mut dropped = None;
     let mut chosen = None;
     for pattern in 0..patterns.bank.patterns().len() as u8 {
-        let mut name = pattern_name(patterns.bank, pattern).to_owned();
+        let mut name = pattern_name(&patterns.bank.patterns()[usize::from(pattern)]).to_owned();
         if playing == Some(pattern) {
             name.push_str(" ▶");
         }
@@ -170,7 +173,7 @@ fn gap_mark(tiles: &[Rect], gap: usize) -> Rect {
     Rect::from_center_size(pos2(x, tile.center().y), vec2(3.0, tile.height()))
 }
 
-/// Copy, paste, duplicate and remove, for the selected pattern.
+/// Rename, copy, paste, duplicate and remove, for the selected pattern.
 fn pattern_icons(
     ui: &mut egui::Ui,
     patterns: &mut BankEditor<'_>,
@@ -181,6 +184,14 @@ fn pattern_icons(
     let selected = patterns.bank.selected_index();
     let mut reload = false;
 
+    let rename = icon_button(ui, Icon::Rename, true).on_hover_text("Name the pattern");
+    egui::Popup::menu(&rename)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            if name_field(ui, patterns, rename.clicked()) {
+                ui.close();
+            }
+        });
     if icon_button(ui, Icon::Copy, true)
         .on_hover_text("Copy the pattern, for this layer, the other one or another patch")
         .clicked()
@@ -237,9 +248,41 @@ fn pattern_icons(
     reload
 }
 
+/// The name of the selected pattern to edit, with the keyboard on it if `focus`.
+/// Returns whether the user is done.
+fn name_field(ui: &mut egui::Ui, patterns: &mut BankEditor<'_>, focus: bool) -> bool {
+    let selected = patterns.bank.selected();
+    let mut name = selected.name.as_str().to_owned();
+    let field = egui::TextEdit::singleline(&mut name)
+        .hint_text(kind_name(selected))
+        .desired_width(NAME_WIDTH);
+    let response = ui.add(field);
+    if focus {
+        response.request_focus();
+    }
+    if response.changed() {
+        let pattern = patterns.bank.selected_index();
+        for part in PatternName::new(&name).parts() {
+            let edit = PatternEdit::SetNamePart(part);
+            patterns.apply(BankEdit::Pattern { pattern, edit });
+        }
+    }
+    response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter))
+}
+
+/// The name that the user gave a pattern, or else what it is like.
+fn pattern_name(pattern: &Pattern) -> &str {
+    let name = pattern.name.as_str().trim();
+    if name.is_empty() {
+        kind_name(pattern)
+    } else {
+        name
+    }
+}
+
 /// Which of the Rev2's two sequencers a pattern is like.
-fn pattern_name(bank: &PatternBank, pattern: u8) -> &'static str {
-    match bank.patterns().get(usize::from(pattern)).and_then(kind_of) {
+fn kind_name(pattern: &Pattern) -> &'static str {
+    match kind_of(pattern) {
         Some(SequencerType::Gated) => "Gated",
         Some(SequencerType::Polyphonic) => "Polyphonic",
         None => "Empty",
@@ -248,7 +291,7 @@ fn pattern_name(bank: &PatternBank, pattern: u8) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use synth_core::sequencer::{ParamSettings, PatternEdit, RowKind, RowSettings};
+    use synth_core::sequencer::{ParamSettings, RowKind, RowSettings};
 
     use crate::engine::{AudioCommand, create_synth_engine_bridge};
     use synth_prophet::rev2::ControlMessage;
@@ -256,11 +299,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn patterns_are_named_after_the_sequencer_they_are_like() {
-        let mut bank = PatternBank::from(with_rows(0));
-        assert_eq!(pattern_name(&bank, 0), "Empty");
-        bank = PatternBank::from(with_rows(1));
-        assert_eq!(pattern_name(&bank, 0), "Polyphonic");
+    fn patterns_without_a_name_have_that_of_the_sequencer_they_are_like() {
+        assert_eq!(pattern_name(&with_rows(0)), "Empty");
+        let mut poly = with_rows(1);
+        assert_eq!(pattern_name(&poly), "Polyphonic");
+        poly.name = PatternName::new(" Bass ");
+        assert_eq!(pattern_name(&poly), "Bass");
+        poly.name = PatternName::new("  ");
+        assert_eq!(pattern_name(&poly), "Polyphonic");
         let mut gated = Pattern::default();
         gated.apply(PatternEdit::InsertRow {
             row: 0,
@@ -269,7 +315,7 @@ mod tests {
                 ..RowSettings::default()
             },
         });
-        assert_eq!(pattern_name(&PatternBank::from(gated), 0), "Gated");
+        assert_eq!(pattern_name(&gated), "Gated");
     }
 
     #[test]
@@ -293,7 +339,8 @@ mod tests {
         let (mut audio, bridge) = create_synth_engine_bridge(1);
         let mut bank = PatternBank::from_patterns([with_rows(1), with_rows(2)], 0);
         let mut played = bank.clone();
-        let copied = with_rows(3);
+        let mut copied = with_rows(3);
+        copied.name = PatternName::new("Bass");
         let mut editor = BankEditor {
             bank: &mut bank,
             layer: LayerId::A,
@@ -302,6 +349,7 @@ mod tests {
         assert!(!editor.paste(&copied));
         let rows: Vec<_> = bank.patterns().iter().map(|it| it.rows.len()).collect();
         assert_eq!((rows, bank.selected_index()), (vec![1, 3, 2], 1));
+        assert_eq!(bank.selected().name, copied.name);
         audio.control.drain(|command| {
             if let AudioCommand::Control(ControlMessage::EditPattern { edit, .. }) = command {
                 played.apply(edit);
